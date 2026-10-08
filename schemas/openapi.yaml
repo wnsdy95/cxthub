@@ -1274,7 +1274,8 @@ components:
       required: [version, hash, provider, session_id, total, before, next_before, covered, turns]
       properties:
         version: { type: integer, enum: [1, 2], description: "1 for strict requests; 2 whenever incomplete_tail=omit, including metadata and covered responses." }
-        hash: { $ref: "#/components/schemas/ContentHash", description: "Source document identity; a partial page does not independently prove this canonical hash." }
+        hash: { $ref: "#/components/schemas/ContentHash", description: "Source document hash under doc_identity; a partial page does not independently prove the full document identity." }
+        doc_identity: { $ref: "#/components/schemas/DocumentIdentity" }
         provider: { type: string, enum: [claude, codex] }
         session_id: { type: string }
         total: { type: integer, minimum: 0, description: "Total document events, not turns." }
@@ -1291,34 +1292,68 @@ components:
       properties:
         id: { $ref: "#/components/schemas/ContentHash" }
         doc_hash: { $ref: "#/components/schemas/ContentHash" }
+        doc_identity: { $ref: "#/components/schemas/DocumentIdentity" }
         state: { type: string, enum: [waiting, running, retrying, completed, rejected] }
         reason: { type: string }
         updated_at: { type: string, format: date-time }
 
     ChunkedDoc:
-      type: object
       description: |
-        SessionDoc canonical body chunk manifest. hash is not the chunk itself,
-        the ContentHash of the fully reassembled canonical CIR body.
+        Tagged descriptor union. Omitted/empty identity retains the deployed legacy
+        canonical-CIR hash. Root identity binds a canonical manifest and ordered chunk
+        descriptors, not a whole-CIR hash. Metadata validation never proves current
+        chunk ownership or bytes. Root publication uses durable finalization only;
+        synchronous full-body/ChunkedDocs publication remains legacy-only.
+      oneOf:
+        - $ref: "#/components/schemas/LegacyChunkedDoc"
+        - $ref: "#/components/schemas/RootChunkedDoc"
+
+    LegacyChunkedDoc:
+      type: object
       required: [hash, envelope, chunks]
-      additionalProperties: false
       properties:
-        identity:
-          $ref: "#/components/schemas/DocumentIdentity"
-        hash:
-          $ref: "#/components/schemas/ContentHash"
-        format:
-          type: string
-          enum: [cxt-doc-chunks-v1, cxt-doc-chunks-v2]
-          description: "Manifest assembly format. Omitted legacy wire values mean cxt-doc-chunks-v1."
-        envelope:
-          type: object
-          additionalProperties: true
-        chunks:
-          type: array
-          minItems: 1
-          items:
-            $ref: "#/components/schemas/ContentHash"
+        identity: { type: string, enum: [""] }
+        hash: { $ref: "#/components/schemas/ContentHash" }
+        format: { type: string, enum: [cxt-doc-chunks-v1, cxt-doc-chunks-v2], description: "Omitted means cxt-doc-chunks-v1." }
+        envelope: { type: object, additionalProperties: true }
+        chunks: { type: array, minItems: 1, items: { $ref: "#/components/schemas/ContentHash" } }
+      not: { required: [root_manifest] }
+
+    RootChunkedDoc:
+      type: object
+      additionalProperties: false
+      required: [hash, identity, root_manifest]
+      properties:
+        hash: { $ref: "#/components/schemas/ContentHash" }
+        identity: { type: string, const: cxt-manifest-sha256-v1 }
+        root_manifest: { $ref: "#/components/schemas/ConversationManifest" }
+
+    ConversationManifest:
+      type: object
+      additionalProperties: false
+      required: [version, identity, chunk_format, envelope, chunks, stream_bytes, event_count]
+      description: |
+        Canonical-only metadata, at most 256 KiB. Exact field order and encoding follow
+        the domain manifest codec. Every nonfinal chunk contains 524288 decoded bytes;
+        ordered occurrences, including repeated hashes, contribute to stream_bytes.
+        Empty events require zero chunks and zero stream_bytes. Counts and envelope
+        remain untrusted until the complete current dependency closure is verified.
+      properties:
+        version: { type: integer, const: 1 }
+        identity: { type: string, const: cxt-manifest-sha256-v1 }
+        chunk_format: { type: string, const: cxt-doc-chunks-v2 }
+        envelope: { type: object, additionalProperties: true }
+        chunks: { type: array, maxItems: 2048, items: { $ref: "#/components/schemas/ConversationManifestChunk" } }
+        stream_bytes: { type: integer, format: int64, minimum: 0, maximum: 1073741824 }
+        event_count: { type: integer, format: int64, minimum: 0 }
+
+    ConversationManifestChunk:
+      type: object
+      additionalProperties: false
+      required: [hash, bytes]
+      properties:
+        hash: { $ref: "#/components/schemas/ContentHash" }
+        bytes: { type: integer, format: int64, minimum: 1, maximum: 524288 }
 
     ChunkObject:
       type: object
@@ -3671,11 +3706,15 @@ paths:
         An unclassified oversized first candidate produces a bounded error, never omission.
         A gap-only page may advance next_before to the omitted tail start if older turns
         cannot be read within the remaining allowance or returned within max_bytes.
-        before=0 remains metadata-only and never reads or classifies a tail.
+        before=0 never returns or classifies a tail. Explicit root requests still verify
+        current full root dependencies before metadata or covered shortcuts. This is
+        a bounded response contract, not an O(page-size) physical read guarantee.
         covered_by proves only complete prefix containment in the same native provider/session;
         a shared text fragment or an incomplete prefix never authorizes deduplication.
       tags: [docs]
       parameters:
+        - { in: query, name: doc_identity, schema: { $ref: "#/components/schemas/DocumentIdentity" }, description: "Exact source identity; omission means legacy. Root requires matching repository-owned snapshot metadata." }
+        - { in: query, name: covered_by_identity, schema: { $ref: "#/components/schemas/DocumentIdentity" }, description: "Exact covered_by identity; only meaningful with covered_by. Both references are checked in one coherent read." }
         - { in: query, name: before, schema: { type: integer, minimum: -1, default: -1 }, description: "Exclusive complete-turn boundary; -1 starts at total events." }
         - { in: query, name: limit, schema: { type: integer, minimum: 1, maximum: 100, default: 16 } }
         - { in: query, name: max_bytes, schema: { type: integer, minimum: 1, maximum: 4194304, default: 4194304 }, description: "Maximum sum of json.Marshal(turn.events) bytes. This range cap is independent of token budgets." }

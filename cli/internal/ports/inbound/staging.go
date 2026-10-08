@@ -11,6 +11,8 @@ type StageSession struct {
 	SessionID string
 }
 type StageInput struct {
+	// DocIdentity is an explicit local capture selection; empty preserves legacy.
+	DocIdentity      domain.DocumentIdentity
 	Cwd              string
 	Sessions         []StageSession
 	ExpectedRevision domain.ContentHash

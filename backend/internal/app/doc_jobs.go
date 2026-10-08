@@ -27,7 +27,7 @@ func (s *Service) docJobs() (outbound.DocJobStore, error) {
 	return st, nil
 }
 func docJobStatus(j domain.DocFinalizationJob) inbound.DocFinalizationStatus {
-	return inbound.DocFinalizationStatus{ID: j.ID, DocHash: j.DocHash, State: j.State, Reason: j.Reason, UpdatedAt: j.UpdatedAt}
+	return inbound.DocFinalizationStatus{ID: j.ID, DocHash: j.DocHash, DocIdentity: j.DocIdentity, State: j.State, Reason: j.Reason, UpdatedAt: j.UpdatedAt}
 }
 func (s *Service) submitDocFinalizationCommand(ctx context.Context, repo domain.ContentHash, doc inbound.ChunkedDoc) (inbound.DocFinalizationStatus, error) {
 	if doc.Identity != domain.DocumentIdentityLegacy {
@@ -79,6 +79,22 @@ func (s *Service) GetDocFinalization(ctx context.Context, repo domain.ContentHas
 	return docJobStatus(j), err
 }
 func (s *Service) verifyDocJob(ctx context.Context, j domain.DocFinalizationJob) (domain.VerifiedSessionDoc, error) {
+	if err := j.Validate(); err != nil {
+		return domain.VerifiedSessionDoc{}, err
+	}
+	representation, err := j.Representation()
+	if err != nil {
+		return domain.VerifiedSessionDoc{}, err
+	}
+	if representation.Identity == domain.DocumentIdentityRootV1 {
+		manifest, err := representation.ConversationManifest()
+		if err != nil {
+			return domain.VerifiedSessionDoc{}, err
+		}
+		return s.docVerifier.VerifyConversationManifestDoc(ctx, j.DocHash, manifest, func(ctx context.Context, hash domain.ContentHash) ([]byte, error) {
+			return s.blobs.GetChunk(ctx, j.RepoID, hash)
+		})
+	}
 	return s.docVerifier.VerifyChunks(ctx, j.DocHash, j.Manifest, func(ctx context.Context, hash domain.ContentHash) ([]byte, error) {
 		// A semantic proof never authorizes another repository's chunk. Read
 		// the current owned bytes even when the verifier has seen their events.
@@ -142,7 +158,7 @@ func (s *Service) runDocJob(ctx context.Context, st outbound.DocJobStore, j doma
 	j.UpdatedAt = now
 	j.LeaseUntil = time.Time{}
 	j.NextAttempt = now.Add(time.Second << min(j.Attempts, 8))
-	if errors.Is(err, domain.ErrIntegrity) || errors.Is(err, domain.ErrValidation) || errors.Is(err, domain.ErrUnsupportedCIRVersion) {
+	if errors.Is(err, domain.ErrIntegrity) || errors.Is(err, domain.ErrValidation) || errors.Is(err, domain.ErrUnsupportedCIRVersion) || errors.Is(err, domain.ErrConversationManifest) || errors.Is(err, domain.ErrUnsupportedDocumentIdentity) {
 		j.State = "rejected"
 		j.Reason = "invalid_document"
 	}

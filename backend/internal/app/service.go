@@ -2111,7 +2111,7 @@ func (s *Service) getDoc(ctx context.Context, repoID, hash domain.ContentHash) (
 	if err := validateHashes(repoID, hash); err != nil {
 		return domain.SessionDoc{}, err
 	}
-	return s.blobs.GetDoc(ctx, repoID, hash)
+	return s.materializedDocumentRead(ctx, repoID, hash)
 }
 func (s *Service) listRefs(ctx context.Context, repoID domain.ContentHash) ([]domain.Ref, error) {
 	if err := domain.ValidateContentHash(repoID); err != nil {
@@ -2250,15 +2250,20 @@ func (s *Service) Diff(ctx context.Context, in inbound.DiffInput) (inbound.DiffO
 	if err := validateHashes(in.RepoID, in.Left, in.Right); err != nil {
 		return inbound.DiffOutput{}, err
 	}
-	left, err := s.blobs.GetDoc(ctx, in.RepoID, in.Left)
-	if err != nil {
-		return inbound.DiffOutput{}, err
-	}
-	right, err := s.blobs.GetDoc(ctx, in.RepoID, in.Right)
-	if err != nil {
-		return inbound.DiffOutput{}, err
-	}
-	return inbound.DiffOutput{Changes: diffEvents(left.CIR.Events, right.CIR.Events)}, nil
+	return repositoryRead(ctx, s, func(bound context.Context) (inbound.DiffOutput, error) {
+		left, err := s.getDoc(bound, in.RepoID, in.Left)
+		if err != nil {
+			return inbound.DiffOutput{}, err
+		}
+		right := left
+		if in.Right != in.Left {
+			right, err = s.getDoc(bound, in.RepoID, in.Right)
+			if err != nil {
+				return inbound.DiffOutput{}, err
+			}
+		}
+		return inbound.DiffOutput{Changes: diffEvents(left.CIR.Events, right.CIR.Events)}, nil
+	})
 }
 
 // eventKey is the content equality key for events (seq agnostic, content-based).
