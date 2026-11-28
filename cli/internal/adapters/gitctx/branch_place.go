@@ -2,12 +2,15 @@ package gitctx
 
 import (
 	"context"
+	"errors"
+	"os"
+	"os/exec"
 	"strconv"
 	"strings"
 )
 
-// BranchPlace reads from Git the branch a folder is on and that branch's
-// newest commits. It writes nothing.
+// BranchPlace reads from Git the branch a folder is on, that branch's newest
+// commits, and whether a commit is in its history. It writes nothing.
 type BranchPlace struct{}
 
 // NewBranchPlace creates the adapter.
@@ -37,6 +40,35 @@ func (*BranchPlace) BranchPlace(ctx context.Context, cwd string, limit int) (str
 		}
 	}
 	return branch, newest, nil
+}
+
+// InHistory reports whether sha is HEAD or an ancestor of it. A commit that
+// is not, one the folder does not have (Git answers 128, as it does past the
+// depth of a shallow clone), and a sha that is no full commit number, are
+// not in history. Any other failure of Git is returned.
+//
+// Git answers from the objects the folder has. A partial clone would
+// otherwise fetch a commit it lacks from the remote it was cloned from: over
+// the network within the hook's time, and into the repository, which this
+// adapter does not write.
+func (*BranchPlace) InHistory(ctx context.Context, cwd, sha string) (bool, error) {
+	if !fullCommitNumber(sha) {
+		return false, nil
+	}
+	cmd := exec.CommandContext(ctx, "git", "-C", cwd, "merge-base", "--is-ancestor", sha, "HEAD")
+	cmd.Env = append(os.Environ(), "GIT_OPTIONAL_LOCKS=0", "GIT_NO_LAZY_FETCH=1")
+	err := cmd.Run()
+	if ctx.Err() != nil {
+		return false, ctx.Err()
+	}
+	if err == nil {
+		return true, nil
+	}
+	var exit *exec.ExitError
+	if errors.As(err, &exit) && (exit.ExitCode() == 1 || exit.ExitCode() == 128) {
+		return false, nil
+	}
+	return false, err
 }
 
 // fullCommitNumber reports whether sha is a whole SHA-1 or SHA-256 commit

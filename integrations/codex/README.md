@@ -104,8 +104,14 @@ manual command runs only in response to an explicit user action.
 ## Desktop behavior
 
 - At session start and at a prompt, a session is given the most recent summary
-  another session wrote along the branch its folder is on, once for each
-  branch the session comes to. The text is at most 16 KiB.
+  another session wrote along the branch its folder is on, at a commit the
+  folder has, once for each branch the session comes to. It is that session's
+  record of work, under a header that says where it was found and that it is
+  no instruction: that session's request, everything it was asked by its
+  user or its parent agent, its tasks and next steps, the closing paragraphs a
+  tool writes under its own compaction summary, notices, other agents' reports
+  and home folders are left out. The text is at most 16 KiB. See `cxt hook` in
+  [docs/CLI.md](../../docs/CLI.md).
 - The remote MCP server gives the app an OAuth-scoped read-only view of the
   sessions on the server.
 - The conversation of a session is not copied into another session by a hook.

@@ -3,6 +3,7 @@ package gitctx
 import (
 	"context"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"reflect"
 	"strings"
@@ -64,6 +65,57 @@ func TestBranchPlaceReadsTheBranchAndItsNewestCommits(t *testing.T) {
 	branchIDTestGit(t, empty, "init", "-q", "-b", "start")
 	if branch, newest, err = place.BranchPlace(ctx, empty, 50); err != nil || branch != "start" || len(newest) != 0 {
 		t.Fatalf("a branch without a commit: %q %v %v", branch, newest, err)
+	}
+}
+
+// A commit is in a folder's history when HEAD is it or descends from it. A
+// commit elsewhere, one the folder does not have, and one past the depth of a
+// shallow clone are not, and none of them is an error.
+func TestInHistoryAsksGitWhetherHEADDescendsFromACommit(t *testing.T) {
+	repo := branchIDTestRepo(t)
+	ctx := context.Background()
+	place := NewBranchPlace()
+	first := branchIDTestGit(t, repo, "rev-parse", "HEAD")
+	branchIDTestGit(t, repo, "checkout", "-q", "-b", "other")
+	branchIDTestGit(t, repo, "commit", "--allow-empty", "-m", "elsewhere")
+	elsewhere := branchIDTestGit(t, repo, "rev-parse", "HEAD")
+	branchIDTestGit(t, repo, "checkout", "-q", "main")
+	branchIDTestGit(t, repo, "commit", "--allow-empty", "-m", "second")
+	second := branchIDTestGit(t, repo, "rev-parse", "HEAD")
+
+	for name, c := range map[string]struct {
+		sha  string
+		want bool
+	}{
+		"HEAD itself":                  {second, true},
+		"an ancestor":                  {first, true},
+		"a commit on another branch":   {elsewhere, false},
+		"a commit the folder lacks":    {strings.Repeat("d", 40), false},
+		"a commit number in part":      {first[:12], false},
+		"a commit number in uppercase": {strings.ToUpper(first), false},
+	} {
+		if got, err := place.InHistory(ctx, repo, c.sha); err != nil || got != c.want {
+			t.Errorf("%s: %v %v", name, got, err)
+		}
+	}
+	// A folder that is not a repository has no history.
+	if got, err := place.InHistory(ctx, t.TempDir(), first); err != nil || got {
+		t.Fatalf("outside a repository: %v %v", got, err)
+	}
+	// A shallow clone lacks what is past its depth, which Git answers with 128.
+	shallow := filepath.Join(filepath.Dir(repo), "shallow")
+	branchIDTestGit(t, filepath.Dir(repo), "clone", "-q", "--depth", "1", "--branch", "main", "file://"+repo, shallow)
+	if got, err := place.InHistory(ctx, shallow, second); err != nil || !got {
+		t.Fatalf("the shallow clone's own commit: %v %v", got, err)
+	}
+	if got, err := place.InHistory(ctx, shallow, first); err != nil || got {
+		t.Fatalf("past the depth of a shallow clone: %v %v", got, err)
+	}
+	// A Git that was stopped did not answer.
+	cancelled, cancel := context.WithCancel(ctx)
+	cancel()
+	if _, err := place.InHistory(cancelled, repo, first); err == nil {
+		t.Fatal("a cancelled read answered")
 	}
 }
 
@@ -143,5 +195,45 @@ func TestBranchSummaryGivenRemembersABranchForEachSession(t *testing.T) {
 	}
 	if _, err := given.GivenBranch(ctx, t.TempDir(), domain.ProviderClaude, "session-1"); err == nil {
 		t.Fatal("a folder that is not a repository must fail")
+	}
+}
+
+// A partial clone lacks objects it may fetch from its remote on demand. Asking
+// whether the folder has a commit fetches nothing: the hook stays off the
+// network and writes nothing into the repository, and a commit only the
+// remote holds is not in the folder's history.
+func TestInHistoryFetchesNothingIntoAPartialClone(t *testing.T) {
+	repo := branchIDTestRepo(t)
+	branchIDTestGit(t, repo, "config", "uploadpack.allowFilter", "true")
+	branchIDTestGit(t, repo, "config", "uploadpack.allowAnySHA1InWant", "true")
+	partial := filepath.Join(filepath.Dir(repo), "partial")
+	branchIDTestGit(t, filepath.Dir(repo), "clone", "-q", "--filter=blob:none", "--no-local", "file://"+repo, partial)
+	if promisor, err := exec.Command("git", "-C", partial, "config", "--get", "remote.origin.promisor").Output(); err != nil || strings.TrimSpace(string(promisor)) != "true" {
+		t.Skip("this Git made no partial clone")
+	}
+	held := branchIDTestGit(t, partial, "rev-parse", "HEAD")
+	branchIDTestGit(t, repo, "commit", "--allow-empty", "-m", "only on the remote")
+	remoteOnly := branchIDTestGit(t, repo, "rev-parse", "HEAD")
+	branchIDTestGit(t, repo, "commit", "--allow-empty", "-m", "the probe")
+	probe := branchIDTestGit(t, repo, "rev-parse", "HEAD")
+	// A Git that cannot be told not to fetch brings the probe in.
+	lacks := func(sha string) bool {
+		cmd := exec.Command("git", "-C", partial, "cat-file", "-e", sha)
+		cmd.Env = append(os.Environ(), "GIT_NO_LAZY_FETCH=1")
+		return cmd.Run() != nil
+	}
+	if !lacks(probe) {
+		t.Skip("this Git fetches what a partial clone lacks whatever it is told")
+	}
+
+	place := NewBranchPlace()
+	if got, err := place.InHistory(context.Background(), partial, remoteOnly); err != nil || got {
+		t.Fatalf("a commit only the remote holds: %v %v", got, err)
+	}
+	if !lacks(remoteOnly) {
+		t.Fatal("asking about a commit fetched it into the partial clone")
+	}
+	if got, err := place.InHistory(context.Background(), partial, held); err != nil || !got {
+		t.Fatalf("the partial clone's own commit: %v %v", got, err)
 	}
 }
