@@ -479,8 +479,10 @@ func TestSegmentSpawnPoints(t *testing.T) {
 		segmentMessage("p3", "t2", 30, "/work/app"),
 		segmentMessage("p4", "t2", 40, "/work/app"),
 	}}
-	byCall := RecordedSession{Provider: ProviderClaude, ID: "by-call", Sub: true, Parent: "parent", SpawnItem: "p1", Items: []RecordedItem{segmentMessage("c1", "", 35, "/work/app")}}
-	byTime := RecordedSession{Provider: ProviderClaude, ID: "by-time", Sub: true, Parent: "parent", Items: []RecordedItem{segmentMessage("d1", "", 35, "/work/app")}}
+	byCall := RecordedSession{Provider: ProviderClaude, ID: "by-call", Sub: true, Parent: "parent", SpawnItem: "p1", SpawnCall: "call-1", Items: []RecordedItem{segmentMessage("c1", "", 35, "/work/app")}}
+	// A call whose record the parent does not hold names no point: the
+	// session is placed by time, and the call is not reported.
+	byTime := RecordedSession{Provider: ProviderClaude, ID: "by-time", Sub: true, Parent: "parent", SpawnItem: "gone", SpawnCall: "call-gone", Items: []RecordedItem{segmentMessage("d1", "", 35, "/work/app")}}
 	orphan := RecordedSession{Provider: ProviderClaude, ID: "orphan", Sub: true, Parent: "not-read", Items: []RecordedItem{segmentMessage("o1", "", 35, "/work/app")}}
 	report := BuildSegmentReport(SegmentInputs{
 		Git:      GitRecords{Worktrees: []RecordedWorktree{segmentMain}, Commits: []RecordedCommit{segmentCommit("a", 20)}},
@@ -488,7 +490,7 @@ func TestSegmentSpawnPoints(t *testing.T) {
 	})
 	want := []SessionSpawn{
 		{Provider: ProviderClaude, Parent: "not-read", Child: "orphan"},
-		{Provider: ProviderClaude, Parent: "parent", Child: "by-call", ParentInScope: true, AtRecord: "p1", AtOrdinal: segmentOrdinal(0), ParentSegment: 1, Rule: SpawnPointToolCall},
+		{Provider: ProviderClaude, Parent: "parent", Child: "by-call", ParentInScope: true, AtRecord: "p1", AtOrdinal: segmentOrdinal(0), ParentSegment: 1, Rule: SpawnPointToolCall, CallID: "call-1"},
 		{Provider: ProviderClaude, Parent: "parent", Child: "by-time", ParentInScope: true, AtRecord: "p3", AtOrdinal: segmentOrdinal(2), ParentUncommitted: true, Rule: SpawnPointStartTime},
 	}
 	if !reflect.DeepEqual(report.Spawns, want) {
@@ -626,7 +628,7 @@ func TestSegmentReportNamesTheRecordsBehindEveryRange(t *testing.T) {
 		Git: GitRecords{Worktrees: []RecordedWorktree{segmentMain}, Commits: []RecordedCommit{segmentCommit("a", 20), segmentCommit("b", 220)}},
 		Sessions: []RecordedSession{
 			{Provider: ProviderClaude, ID: "fork", Source: "/home/dev/fork.jsonl", Items: fork},
-			{Provider: ProviderClaude, ID: "original", Source: "/home/dev/original.jsonl", Items: original},
+			{Provider: ProviderClaude, ID: "original", Source: "/home/dev/original.jsonl", Continued: []string{"/home/dev/elsewhere/original.jsonl"}, Items: original},
 			{Provider: ProviderCodex, ID: "empty"},
 		},
 	}
@@ -640,7 +642,8 @@ func TestSegmentReportNamesTheRecordsBehindEveryRange(t *testing.T) {
 	want := map[string]SessionRecordRanges{
 		// The segment that ends at the commit keeps the rest of its turn; the
 		// record after it is the uncommitted part.
-		"original": {Provider: ProviderClaude, ID: "original", Source: "/home/dev/original.jsonl", Ranges: [][]string{{"m1", "m2", "m3"}, {"m4"}}},
+		// The files of a session written in two are both named.
+		"original": {Provider: ProviderClaude, ID: "original", Source: "/home/dev/original.jsonl", Continued: []string{"/home/dev/elsewhere/original.jsonl"}, Ranges: [][]string{{"m1", "m2", "m3"}, {"m4"}}},
 		// The copied records belong to the original and are in no range of the fork.
 		"fork":  {Provider: ProviderClaude, ID: "fork", Source: "/home/dev/fork.jsonl", Ranges: [][]string{{"f1", "f2"}}},
 		"empty": {Provider: ProviderCodex, ID: "empty", Ranges: [][]string{}},
