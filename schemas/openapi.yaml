@@ -868,7 +868,8 @@ components:
             sub-agent's report, another session's message, a parent's request to its sub-agent), notice for what
             the coding tool itself wrote (a system or developer message, or one whose agent_author starts with
             harness:), and otherwise the speaker's role. A user message without those marks, as older CLIs
-            uploaded it, is read by the shared text rules of schemas/fixtures/harness-text-v1.json.
+            uploaded it, is read by the shared text rules of schemas/fixtures/harness-text-v1.json; in a Claude
+            sub-session such a message that is not a notice is the parent's, and is agent.
         snippet: { type: string, description: The text around the match, for a conversation or a note. }
         pull: { type: integer }
         branch: { type: string }
@@ -968,9 +969,11 @@ components:
         compaction summary, without system-reminder blocks, without the numbered sections of the session's own
         requests, tasks and plans (titles starting primary request, all user messages, pending tasks, open
         tasks, current work, optional next step), without the items of Recent user intent that are a tool's
-        notice or another agent's forwarded message, and with tasks_authoritative false. A summary that says
-        nothing once so given is passed over. body_hash names the body as it is stored; the commit reads of
-        summaries give it as it was written.
+        notice or another agent's forwarded message, and with tasks_authoritative false. A summary that, so
+        given, has no key fact and no line of text beyond the headings it is written under is passed over, so
+        that an older one is listed in its place: its open tasks alone do not keep it, because they were the
+        other session's. body_hash names the body as it is stored; the commit reads of summaries give it as it
+        was written.
       required: [walked, summaries]
       properties:
         branch:
@@ -984,9 +987,9 @@ components:
         base:
           type: string
           description: >-
-            The newest of the caller's commits (local) the server holds, when the walk started at them: how far
-            the server has seen the folder's history on the remote. Absent when the caller names none the server
-            holds.
+            The first of the caller's commits (local) that the server holds, in the order the caller names them,
+            newest first, when the walk started at them: how far the server has seen the folder's history on the
+            remote. Absent when the caller names none the server holds.
         walked: { type: integer, minimum: 0, description: How many commits of the remote the walk went through. }
         summaries:
           type: array
@@ -2670,14 +2673,15 @@ paths:
         finds, the summary of the newest commit first. The caller names the newest commits of the branch as its
         own folder has it in `local`; they are looked at first, in that order, so that what a member committed
         and did not push, or pushed a moment ago, is found. When the server holds some of them, the walk starts
-        at every one it holds, among the 1000 commits it holds that are older than the newest of them by at most
-        a day, whether or not the remote holds the branch: a folder behind its remote branch, or cloned without
-        its whole history, is given only what stands at a commit it has, and base names the newest of them.
-        When it holds none of them, a branch the remote holds is walked from its newest commit among the newest
-        1000 commits the server holds, and a branch it does not hold is not walked. A caller that names no
-        commit is walked along the branch from its newest commit, or along the default branch when the remote
-        holds no branch of that name. The walk goes on into the commits the branch started from, so the
-        summaries of the branch itself come first and those of the branch it was made from after them. A commit
+        at every one it holds, among the newest 1000 of the commits it holds that were committed at most a day
+        after the newest of them, whether or not the remote holds the branch: a folder behind its remote branch,
+        or cloned without its whole history, is given only what stands at a commit it has, and base names the
+        first of them in the caller's order. When it holds none of them, a branch the remote holds is walked from
+        its newest commit among the newest 1000 commits the server holds, and a branch it does not hold, or no
+        branch, is not walked. A caller that names no commit is walked along the branch from its newest commit,
+        or along the default branch when it names no branch or the remote holds no branch of that name. The walk
+        goes on into the commits the branch started from, so the summaries of the branch itself come first and
+        those of the branch it was made from after them. A commit
         a pull request was merged as, also by a squash, stands for the commits of that pull request, and a
         commit that was rebased or cherry-picked is found where its copy stands; each summary says in at which
         commit of the walk it stands at, and in pull through which pull request. A summary is listed only when
@@ -2688,8 +2692,10 @@ paths:
         - name: branch
           in: query
           description: >-
-            The branch to walk. When local names no commit the server holds, the default branch is walked when
-            this is absent, or when the remote holds no branch of that name and local is empty.
+            The branch to walk. When local names commits the server holds, the walk starts at them whatever this
+            names. When it names none the server holds, a branch the remote holds is walked from its newest
+            commit, and an absent branch or one the remote does not hold is not walked. Only when local is empty
+            is the default branch walked in place of an absent branch or one the remote does not hold.
           schema: { type: string }
         - name: local
           in: query

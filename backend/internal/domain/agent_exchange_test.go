@@ -184,6 +184,31 @@ func TestConversationSpeakerNamesNoticesAndAgents(t *testing.T) {
 	}
 }
 
+// In a Claude sub-session, what is on the user's side and is neither the
+// tool's notice nor marked otherwise came from the parent.
+func TestSubSessionSpeakerTakesTheUnmarkedUserSideForTheParent(t *testing.T) {
+	for name, c := range map[string]struct {
+		role   Role
+		agent  bool
+		author string
+		text   string
+		want   string
+	}{
+		"the parent's request, converted before the marks": {RoleUser, false, "", "Review the parser.", "agent"},
+		"a workflow's relay":           {RoleUser, false, "", "[Workflow harness — computed task] Review the parser.", "agent"},
+		"the parent's request, marked": {RoleUser, true, "parent-session", "Review the parser.", "agent"},
+		"a coordinator message":        {RoleUser, false, "", "The coordinator sent a message while you were working:\nStop.", "agent"},
+		"an unmarked notice":           {RoleUser, false, "", "[Request interrupted by user]", "notice"},
+		"a marked notice":              {RoleUser, true, "harness:claude-code", "Base directory for this skill.", "notice"},
+		"a system message":             {RoleSystem, false, "", "Approval mode changed.", "notice"},
+		"the sub-agent's answer":       {RoleAssistant, false, "", "Reviewed.", "assistant"},
+	} {
+		if got := SubSessionSpeaker(c.role, c.agent, c.author, c.text); got != c.want {
+			t.Errorf("%s: %q, want %q", name, got, c.want)
+		}
+	}
+}
+
 // The agent fields of a canonical event come first, so they are read from
 // the beginning of an event too large to read whole.
 func TestAgentMarksAreReadFromTheBeginningOfACanonicalEvent(t *testing.T) {

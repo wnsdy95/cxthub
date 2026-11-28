@@ -74,6 +74,34 @@ func (b AnchoredSummaryBody) Carried() AnchoredSummaryBody {
 	return out
 }
 
+// TellsAnotherSession reports whether a body, as Carried gives it, tells
+// another session anything: a key fact, or a summary text with a line other
+// than the headings a summary and a CLI's digest are written under. Its open
+// tasks do not count: they were the other session's, and no CLI gives a
+// session another one's tasks.
+func (b AnchoredSummaryBody) TellsAnotherSession() bool {
+	if len(b.KeyFacts) > 0 {
+		return true
+	}
+	for _, line := range strings.Split(b.Summary, "\n") {
+		if trimmed := strings.TrimSpace(line); trimmed != "" && !summaryHeading(trimmed) {
+			return true
+		}
+	}
+	return false
+}
+
+// summaryHeading reports whether a trimmed line only heads what follows it:
+// the "Summary:" line a provider writes above its numbered sections, or a
+// line a CLI writes into its digest.
+func summaryHeading(trimmed string) bool {
+	switch trimmed {
+	case "Summary:", digestFallbackHeader, digestDeltaHeader, digestDeltaMarker, digestUsersHeader, digestAssistantsHeader:
+		return true
+	}
+	return false
+}
+
 // CarriedSummaryText leaves out of a summary text what another session must
 // not be given as its own: every complete <system-reminder> block, the
 // numbered sections with a title summaryDroppedSectionPrefixes names, the
@@ -91,19 +119,19 @@ func CarriedSummaryText(summary string) string {
 }
 
 // withoutDroppedSections drops the numbered sections whose title is dropped.
-// A numbered line indented at most 3 spaces starts a section. A dropped
-// section ends at the next numbered line indented no deeper than its own
-// title, so a numbered list inside it stays inside it, or where the digest or
-// another provider summary begins.
+// A numbered line indented at most 3 spaces starts a section, unless it is
+// indented deeper than the section it is in: a numbered list inside a section
+// stays inside it, whether that section is dropped or kept. A section ends at
+// the next section, or where the digest or another provider summary begins.
 func withoutDroppedSections(summary string) string {
 	lines := strings.SplitAfter(summary, "\n")
 	out := make([]string, 0, len(lines))
-	skipping, skipIndent := false, 0
+	sectionIndent, skipping := -1, false
 	for _, line := range lines {
-		if indent, title, ok := numberedSectionLine(line); ok && (!skipping || indent <= skipIndent) {
-			skipping, skipIndent = droppedSectionTitle(title), indent
-		} else if skipping && endsDroppedSection(strings.TrimSpace(line)) {
-			skipping = false
+		if indent, title, ok := numberedSectionLine(line); ok && (sectionIndent < 0 || indent <= sectionIndent) {
+			sectionIndent, skipping = indent, droppedSectionTitle(title)
+		} else if endsSection(strings.TrimSpace(line)) {
+			sectionIndent, skipping = -1, false
 		}
 		if !skipping {
 			out = append(out, line)
@@ -112,7 +140,7 @@ func withoutDroppedSections(summary string) string {
 	return strings.Join(out, "")
 }
 
-func endsDroppedSection(trimmed string) bool {
+func endsSection(trimmed string) bool {
 	return trimmed == digestDeltaMarker || trimmed == digestFallbackHeader || trimmed == digestDeltaHeader || startsWithAny(trimmed, summaryOpenerPrefixes)
 }
 

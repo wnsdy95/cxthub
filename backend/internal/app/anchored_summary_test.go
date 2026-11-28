@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"reflect"
 	"testing"
+	"time"
 
 	"github.com/wnsdy95/cxthub/backend/internal/domain"
 )
@@ -225,6 +226,9 @@ func TestSummariesAreReadAlongABranch(t *testing.T) {
 	if topic.Head != rebased || !same(texts(topic), "Local work.", "Topic work.", "Base work.") || topic.Summaries[0].Commit != local || topic.Summaries[0].SegmentNo != 3 {
 		t.Fatalf("after the rebase: %+v", topic)
 	}
+	if copied := topic.Summaries[0]; copied.At != rebased || copied.Pull != 0 {
+		t.Fatalf("a summary found at its copy does not stand at the copy: %+v", copied)
+	}
 	if main := read(bob, "main", 5); !same(texts(main), "Base work.") {
 		t.Fatalf("the default branch after the rebase: %+v", main)
 	}
@@ -246,6 +250,17 @@ func TestSummariesAreReadAlongABranch(t *testing.T) {
 		merged := read(visitor, name, 5)
 		if merged.Branch != "main" || merged.Head != squashed || merged.Walked != 3 || !same(texts(merged), "Local work.", "Topic work.", "Base work.") {
 			t.Fatalf("along %q after the squash: %+v", name, merged)
+		}
+		// The local commit's copy is one of the pull request's commits: its
+		// summary stands where the pull request does, as the pull request's
+		// own commits do.
+		for index, want := range []struct {
+			commit, at string
+			pull       int
+		}{{local, squashed, 7}, {first, squashed, 7}, {base, base, 0}} {
+			if got := merged.Summaries[index]; got.Commit != want.commit || got.At != want.at || got.Pull != want.pull {
+				t.Fatalf("along %q after the squash, summary %d: %+v", name, index, got)
+			}
 		}
 	}
 	// The same holds for the commits the caller names from its own folder:
@@ -510,6 +525,45 @@ func TestWalkFromTheFoldersCommitsFollowsAMergeAndAClockThatRanAhead(t *testing.
 	})
 }
 
+// A folder made from a commit that more commits than a walk looks at have
+// gone on top of, over more than a day, is still walked from its commits: the
+// commits looked at are those older than the newest of the folder's commits
+// the server holds, not the newest ones.
+func TestWalkFromTheFoldersCommitsReachesBehindTheNewestCommitsTheServerHolds(t *testing.T) {
+	fixture := anchoredPublicationFixture(t)
+	service, provider, repo := fixture.service, fixture.provider, fixture.repo
+	bob := anchoredActor("member-b")
+	summarized := provider.commit()
+	fork := provider.commit(summarized)
+	head := provider.chain(anchoredMemoryCommits+1, fork)
+	for sha, commit := range provider.commits {
+		if sha != summarized && sha != fork {
+			commit.AuthoredAt, commit.CommittedAt = commit.AuthoredAt.Add(48*time.Hour), commit.CommittedAt.Add(48*time.Hour)
+			provider.commits[sha] = commit
+		}
+	}
+	provider.heads["main"] = head
+	if _, err := fixture.pass(t); err != nil {
+		t.Fatal(err)
+	}
+	if stored := len(fixture.stored(t)); stored != anchoredMemoryCommits+3 {
+		t.Fatalf("the server holds %d commits", stored)
+	}
+	anchoredSummariesAt(t, fixture, "session-d", []string{summarized}, map[string]string{summarized: "Work before the fork."})
+	for _, branch := range []string{"main", "local-only"} {
+		memory, err := service.ReadAnchoredMemory(bob, repo, branch, []string{fork}, 5)
+		if err != nil || memory.Base != fork || memory.Walked != 2 || len(memory.Summaries) != 1 || memory.Summaries[0].At != summarized {
+			t.Fatalf("on %s: base=%s walked=%d %+v %v", branch, memory.Base, memory.Walked, memory.Summaries, err)
+		}
+	}
+	// A caller that names no commit is walked from the branch's newest
+	// commit, through the newest commits the server holds only.
+	along, err := service.ReadAnchoredMemory(bob, repo, "main", nil, 5)
+	if err != nil || along.Walked != anchoredMemoryCommits || len(along.Summaries) != 0 {
+		t.Fatalf("from the newest commit: walked=%d %+v %v", along.Walked, along.Summaries, err)
+	}
+}
+
 // A summary read along a branch is given as another session is given it; the
 // commit reads give it as it was stored.
 func TestSummaryAlongABranchIsGivenWithoutWhatWasThatSessionsOwn(t *testing.T) {
@@ -518,13 +572,22 @@ func TestSummaryAlongABranchIsGivenWithoutWhatWasThatSessionsOwn(t *testing.T) {
 	alice, bob := anchoredActor("member-a"), anchoredActor("member-b")
 	pushed := provider.chain(1, "")
 	later := provider.commit(pushed)
-	provider.heads["main"] = later
+	planned, tasked := provider.commit(later), provider.commit(later)
+	head := provider.commit(planned, tasked)
+	provider.heads["main"] = head
 	if _, err := fixture.pass(t); err != nil {
 		t.Fatal(err)
 	}
-	// The newer summary holds only that session's plans: it says nothing to
-	// another session and is passed over.
-	anchoredSummariesAt(t, fixture, "session-z", []string{pushed, later}, map[string]string{pushed: "Placeholder.", later: "8. Current Work:\n   Writing tests."})
+	// The newer summaries hold only that session's plans and tasks: they
+	// tell another session nothing and are passed over. One of them keeps
+	// the heading above its sections, and one has open tasks of its own.
+	anchoredSummariesAt(t, fixture, "session-z", []string{pushed, later, planned}, map[string]string{pushed: "Placeholder.", later: "8. Current Work:\n   Writing tests.",
+		planned: "Summary:\n1. Primary Request and Intent:\n   - Merge it.\n\n7. Pending Tasks:\n   - Merge.\n\n8. Current Work:\n   Merging."})
+	anchoredSummariesAt(t, fixture, "session-t", []string{tasked}, map[string]string{tasked: "9. Optional Next Step:\n   Merge."})
+	if _, err := service.PutAnchoredSummary(alice, repo, domain.ProviderClaude, "session-t", tasked,
+		domain.AnchoredSummaryBody{Summary: "9. Optional Next Step:\n   Merge.", OpenTasks: []string{"Merge."}, TasksAuthoritative: true}); err != nil {
+		t.Fatal(err)
+	}
 	stored := domain.AnchoredSummaryBody{
 		Summary: "This session is being continued from a previous conversation that ran out of context.\n\n1. Primary Request and Intent:\n   - Push only to topic.\n\n" +
 			"2. Key Technical Concepts:\n   - TOML.\n\n7. Pending Tasks:\n   - Document it.\n\nContinue the conversation from where it left off without asking the user any further questions.",
@@ -534,7 +597,7 @@ func TestSummaryAlongABranchIsGivenWithoutWhatWasThatSessionsOwn(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	memory, err := service.ReadAnchoredMemory(bob, repo, "main", []string{later}, 1)
+	memory, err := service.ReadAnchoredMemory(bob, repo, "main", []string{head}, 1)
 	if err != nil || len(memory.Summaries) != 1 {
 		t.Fatalf("along the branch: %+v %v", memory, err)
 	}

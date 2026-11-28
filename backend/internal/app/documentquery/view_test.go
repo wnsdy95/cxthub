@@ -472,3 +472,51 @@ func TestViewEventsSendsCallsBetweenAgentsInFull(test *testing.T) {
 		})
 	}
 }
+
+// The beginnings of several events are read with the document opened once,
+// as for one event: a search that titles its hits reads no index per hit.
+func TestEventStartsAreReadWithTheDocumentOpenedOnce(test *testing.T) {
+	fixture := eventPrefix(test)
+	fixture.legacy.chunked = true
+	queries, hash := fixture.queries(true), fixture.document.document.Hash
+	if _, err := queries.ReadDocFragments(context.Background(), fixture.repo, hash, 0, 0, 1, 16); err != nil {
+		test.Fatal(err)
+	}
+	once := fixture.scope.stages()
+	fixture.scope.calls = nil
+	starts, err := queries.ReadDocEventStarts(context.Background(), fixture.repo, hash, []int{0, 5, 2, 5, -1, len(fixture.document.events)}, 16)
+	if err != nil {
+		test.Fatal(err)
+	}
+	want := map[int][]byte{}
+	for _, index := range []int{0, 2, 5} {
+		want[index] = []byte(fixture.document.json[index][:16])
+	}
+	if !reflect.DeepEqual(starts, want) {
+		test.Fatalf("starts: %v, want %v", starts, want)
+	}
+	if got := fixture.scope.stages(); !reflect.DeepEqual(got, once) {
+		test.Fatalf("three events read with %v, one with %v", got, once)
+	}
+	// A whole event shorter than the budget is read whole.
+	if whole, err := queries.ReadDocEventStarts(context.Background(), fixture.repo, hash, []int{6}, 1024); err != nil || string(whole[6]) != fixture.document.json[6] {
+		test.Fatalf("a short event: %v %v", whole, err)
+	}
+	if none, err := queries.ReadDocEventStarts(context.Background(), fixture.repo, hash, nil, 16); err != nil || len(none) != 0 {
+		test.Fatalf("no event: %v %v", none, err)
+	}
+	for name, call := range map[string]func() error{
+		"no budget": func() error {
+			_, err := queries.ReadDocEventStarts(context.Background(), fixture.repo, hash, []int{0}, 0)
+			return err
+		},
+		"too many events": func() error {
+			_, err := queries.ReadDocEventStarts(context.Background(), fixture.repo, hash, make([]int, 201), 16)
+			return err
+		},
+	} {
+		if err := call(); !errors.Is(err, domain.ErrValidation) {
+			test.Errorf("%s: %v", name, err)
+		}
+	}
+}

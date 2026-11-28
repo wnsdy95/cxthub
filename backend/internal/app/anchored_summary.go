@@ -261,8 +261,10 @@ func (s *Service) ReadAnchoredMemory(ctx context.Context, repo domain.ContentHas
 			return memory, err
 		}
 		sort.SliceStable(readable, func(left, right int) bool { return position[readable[left].Commit] < position[readable[right].Commit] })
-		// Each is given as another session is given it; one that then says
-		// nothing at all is passed over.
+		// Each is given as another session is given it. One that then tells
+		// another session nothing is passed over, so that an older one that
+		// does is given in its place: a CLI gives a session the first summary
+		// it is answered, and none gives the other session's tasks.
 		given := make([]domain.AnchoredSummary, 0, min(len(readable), limit))
 		for _, summary := range readable {
 			if len(given) == limit {
@@ -270,7 +272,7 @@ func (s *Service) ReadAnchoredMemory(ctx context.Context, repo domain.ContentHas
 			}
 			summary.At, summary.Pull = standsAt[summary.Commit], viaPull[summary.Commit]
 			summary.Body = summary.Body.Carried()
-			if summary.Body.Summary != "" || len(summary.Body.KeyFacts) > 0 || len(summary.Body.OpenTasks) > 0 {
+			if summary.Body.TellsAnotherSession() {
 				given = append(given, summary)
 			}
 		}

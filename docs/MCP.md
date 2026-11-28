@@ -126,7 +126,9 @@ the coding tool put into it, the numbered sections that hold that session's own
 requests, tasks and plans (primary request, all user messages, pending tasks,
 current work, optional next step), and items of "Recent user intent" that are
 a tool's notice or another agent's forwarded message. The web's Sessions tab
-shows the summary as it was written.
+shows the summary as it was written. `session_summaries` passes over a summary
+that, so given, has no key fact and no text beyond its headings, and lists an
+older one in its place; its open tasks alone do not keep it.
 
 A summary's `open_tasks` are what that session listed as left to do when it
 wrote the summary. `open_tasks_from_tool` is always false in these answers:
@@ -139,9 +141,10 @@ is (`kind`) and where it leads: a commit, a branch, a pull request, or a
 session with its segment and event. A conversation hit's `title` says who
 spoke: `agent` for another agent's message (a sub-agent's report, another
 session's message, a parent's request to its sub-agent), `notice` for what the
-coding tool itself wrote, and otherwise `user` or `assistant`. Only what the
-caller may read is searched. `truncated` says when more was found than is
-listed.
+coding tool itself wrote, and otherwise `user` or `assistant`. In a Claude
+sub-session, the user's side is the parent's unless it is a notice, also where
+an older CLI uploaded it without marks. Only what the caller may read is
+searched. `truncated` says when more was found than is listed.
 
 ### Following continuation cursors
 

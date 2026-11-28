@@ -65,6 +65,19 @@ func ConversationSpeaker(role Role, agentMessage bool, author, text string) stri
 	return string(role)
 }
 
+// SubSessionSpeaker names who said a message of a Claude sub-session as
+// ConversationSpeaker does, except that a user message neither a mark nor the
+// text rules tell apart is the parent's: nobody types into a sub-agent, and a
+// CLI that converted the conversation before it read the marks left the
+// parent's request and messages as the user's. The web reads a sub-session's
+// conversation by the same rule.
+func SubSessionSpeaker(role Role, agentMessage bool, author, text string) string {
+	if speaker := ConversationSpeaker(role, agentMessage, author, text); speaker != string(RoleUser) {
+		return speaker
+	}
+	return ConversationSpeakerAgent
+}
+
 // CIREventAgentMarks reads the agent fields of a message event from the
 // beginning of its canonical JSON. The canonical form sorts its keys, so
 // agent_author and agent_message come before every other key, and a prefix

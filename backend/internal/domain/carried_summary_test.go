@@ -134,6 +134,21 @@ func TestCarriedSummaryKeepsTheWorkAndLeavesOutWhatWasThatSessionsOwn(t *testing
 			"2. **Key Technical Concepts**:\n   - TOML.\n7. **Pending Tasks**:\n   - Docs.\n3. Files:\n   - parser.go",
 			"2. **Key Technical Concepts**:\n   - TOML.\n3. Files:\n   - parser.go",
 		},
+		// A numbered list inside a kept section is part of it, whatever its
+		// items begin with; the next section is still read as one.
+		"a numbered list inside a kept section": {
+			"2. Problem Solving:\n   1. Current work on the parser was blocked by a lock; fixed by retrying.\n      The retry waits 2 s.\n" +
+				"   2. Pending tasks from the importer were moved to the queue.\n   3. The cache now expires.\n3. Files:\n   - parser.go\n8. Current Work:\n   Tests.",
+			"2. Problem Solving:\n   1. Current work on the parser was blocked by a lock; fixed by retrying.\n      The retry waits 2 s.\n" +
+				"   2. Pending tasks from the importer were moved to the queue.\n   3. The cache now expires.\n3. Files:\n   - parser.go",
+		},
+		// Where another provider summary begins, its sections are read anew,
+		// whatever their indent.
+		"a second summary indented deeper than the first": {
+			"2. Key Technical Concepts:\n   - TOML.\n\nThis session is being continued from a previous conversation that ran out of context.\n" +
+				"  8. Current Work:\n     Tests.\n  3. Files:\n     - parser.go",
+			"2. Key Technical Concepts:\n   - TOML.\n\n  3. Files:\n     - parser.go",
+		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			got := CarriedSummaryText(c.stored)
@@ -171,5 +186,34 @@ func TestCarriedBodyMarksTheTasksAsNotTheToolsOwnList(t *testing.T) {
 	}
 	if empty := (AnchoredSummaryBody{}).Carried(); empty.KeyFacts == nil || empty.OpenTasks == nil || empty.Summary != "" {
 		t.Fatalf("an empty body: %+v", empty)
+	}
+}
+
+// A body tells another session something only by a line of its summary that
+// is not a heading, or by a key fact: the other session's tasks are never
+// given to it.
+func TestCarriedBodyTellsAnotherSessionOnlyByItsTextAndFacts(t *testing.T) {
+	for name, c := range map[string]struct {
+		body  AnchoredSummaryBody
+		tells bool
+	}{
+		"nothing":                        {AnchoredSummaryBody{}, false},
+		"a summary a person would write": {AnchoredSummaryBody{Summary: "Added the parser."}, true},
+		"a key fact only":                {AnchoredSummaryBody{KeyFacts: []string{"It reads TOML."}}, true},
+		"tasks only":                     {AnchoredSummaryBody{OpenTasks: []string{"Merge."}}, false},
+		// Every section of a compaction summary is the other session's own:
+		// the heading above them is left, and its tasks.
+		"a compaction of that session's own sections": {AnchoredSummaryBody{
+			Summary:   "Summary:\n1. Primary Request and Intent:\n   - Merge it.\n\n7. Pending Tasks:\n   - Merge.\n\n8. Current Work:\n   Merging.",
+			OpenTasks: []string{"Merge."}, TasksAuthoritative: true}.Carried(), false},
+		"a digest of notices only": {AnchoredSummaryBody{
+			Summary: "[cxt conversation delta v1]\nConversation after the summary above:\n\nRecent user intent:\n- [Request interrupted by user]"}.Carried(), false},
+		"an empty list under a digest": {AnchoredSummaryBody{
+			Summary: "Conversation digest (extractive fallback; provider compaction summary unavailable):\n\nRecent assistant outcomes:"}, false},
+		"a kept section": {AnchoredSummaryBody{Summary: "Summary:\n2. Key Technical Concepts:\n   - TOML.\n\n8. Current Work:\n   Merging."}.Carried(), true},
+	} {
+		if got := c.body.TellsAnotherSession(); got != c.tells {
+			t.Errorf("%s: %+v tells another session something: %v", name, c.body, got)
+		}
 	}
 }
