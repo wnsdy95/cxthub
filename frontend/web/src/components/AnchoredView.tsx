@@ -684,11 +684,15 @@ function SearchResults({ repo, query, href }: { repo: Repo; query: string; href:
             : hit.kind === 'segment' && hit.session_id ? `${anchoredShortId(hit.session_id)} · ${hit.segment_no ? t('anchored.segmentNo', { no: hit.segment_no }) : t('anchored.afterLastCommit')}`
             : hit.kind === 'note' && hit.target ? hit.target.kind === 'commit' ? anchoredShortSha(hit.target.commit) : hit.target.kind === 'branch' ? hit.target.branch : hit.target.worktree
             : '';
+          // A part of a conversation is titled by who said it: the server names another agent's message and the coding
+          // tool's notice apart from the person's words (and an older server calls a notice by its role).
+          const title = hit.kind !== 'segment' ? hit.title : hit.title === 'agent' ? t('anchored.agentRole')
+            : ['notice', 'system', 'developer'].includes(hit.title) ? t('anchored.noticeRole') : hit.title;
           return (
             <li key={`${hit.kind}:${at}`} data-hit={hit.kind}>
               <span className={`ref-badge hit-${hit.kind}`}>{t(`anchored.hit_${hit.kind}`)}</span>{' '}
-              {selection ? <AppLink href={href(selection)}><code>{where || hit.title}</code></AppLink> : <code>{where || hit.title}</code>}{' '}
-              {where && hit.title && <span>{hit.title}</span>}
+              {selection ? <AppLink href={href(selection)}><code>{where || title}</code></AppLink> : <code>{where || title}</code>}{' '}
+              {where && title && <span>{title}</span>}
               {hit.at && <> <time dateTime={hit.at}>{when(hit.at, true)}</time></>}
               {hit.snippet && <p className="anchor-card-meta">{hit.snippet}</p>}
             </li>

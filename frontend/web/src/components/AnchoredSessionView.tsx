@@ -3,7 +3,7 @@
 // and the whole conversation with a divider where each part begins.
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { AnchoredSelection } from '../route';
-import type { AnchoredProvider, Repo } from '../types';
+import type { AnchoredProvider, AnchoredSessionSummary, Repo } from '../types';
 import { api } from '../api';
 import { useAnchoredEvents, useAnchoredSession, useAnchoredSessionCalls, useSetAnchoredSessionArchived } from '../hooks';
 import {
@@ -16,7 +16,9 @@ import { when } from '../timeFormat';
 import { useT } from '../i18n';
 import { AppLink } from './AppLink';
 import { EventStream } from './EventStream';
+import { AgentExchangeContext, type AgentExchangeLinks } from './AgentExchangeRow';
 import { CONVERSATION_MODES, DEFAULT_CONVERSATION_MODE, type ConversationMode } from '../conversationView';
+import { delegateResultCandidates, messageText, workflowMessage } from '../agentExchange';
 
 type Href = (selection?: AnchoredSelection) => string;
 
@@ -57,6 +59,9 @@ export function AnchoredSessionView({ repo, provider, sessionId, segment, rest, 
   const mayArchive = Boolean(listed) && (!shared || manage);
   const setArchived = (archived: boolean) => archive.mutate({ repoId: repo.id, provider, sessionId, archived }, { onSuccess: () => setConfirming(false) });
   const children = index.children.get(key) ?? [];
+  // The parent at the part it spawned this session in, when the reader may open it.
+  const parentHref = body.parent && index.sessions.has(anchoredKey(provider, body.parent)) ? href({ kind: 'session', provider, id: body.parent,
+    ...(summary?.spawned_in?.segment_no ? { segment: summary.spawned_in.segment_no } : summary?.spawned_in?.uncommitted ? { rest: true as const } : {}) }) : undefined;
   const first = anchoredPartIndex(parts, segment, rest);
   // There is a conversation to show from the first part on.
   const readable = Boolean(body.content) && anchoredStart(parts, first) !== undefined;
@@ -85,9 +90,8 @@ export function AnchoredSessionView({ repo, provider, sessionId, segment, rest, 
         {body.parent && (
           <p className="anchor-card-meta">
             {t('anchored.spawnedBy')}{' '}
-            {index.sessions.has(anchoredKey(provider, body.parent)) ? (
-              <AppLink href={href({ kind: 'session', provider, id: body.parent,
-                ...(summary?.spawned_in?.segment_no ? { segment: summary.spawned_in.segment_no } : summary?.spawned_in?.uncommitted ? { rest: true as const } : {}) })}>
+            {parentHref ? (
+              <AppLink href={parentHref}>
                 <code>{anchoredShortId(body.parent)}</code>
               </AppLink>
             ) : (
@@ -196,7 +200,8 @@ export function AnchoredSessionView({ repo, provider, sessionId, segment, rest, 
         )}
         {readable && body.content ? (
           <AnchoredEvents key={first} repoId={repo.id} provider={provider} sessionId={sessionId} revision={listed?.revision ?? 0}
-            total={body.content.events} parts={parts} first={first} mode={mode} />
+            total={body.content.events} parts={parts} first={first} mode={mode}
+            exchanges={{ sub: body.sub, parent: body.parent, parentHref, children, index, href }} />
         ) : (
           <p className="empty-box">{t('anchored.noContent')}</p>
         )}
@@ -216,14 +221,53 @@ function PartDivider({ part }: { part: AnchoredPart }) {
   );
 }
 
-function AnchoredEvents({ repoId, provider, sessionId, revision, total, parts, first, mode }: {
+/** Who the session's exchanges are with: its parent when it is a sub-session, and the sessions it spawned. */
+interface AnchoredExchanges {
+  sub: boolean; parent?: string; parentHref?: string; children: AnchoredSessionSummary[]; index: AnchoredIndex; href: Href;
+}
+
+function AnchoredEvents({ repoId, provider, sessionId, revision, total, parts, first, mode, exchanges }: {
   repoId: string; provider: AnchoredProvider; sessionId: string; revision: number; total: number; parts: AnchoredPart[]; first: number; mode: ConversationMode;
+  exchanges: AnchoredExchanges;
 }) {
   const t = useT();
   const start = anchoredStart(parts, first) ?? total;
   const starts = useMemo(() => anchoredOpenStarts(parts), [parts]);
   const query = useAnchoredEvents(repoId, provider, sessionId, revision, start, starts, start < total);
   const runs = useMemo(() => query.data?.pages ?? [], [query.data]);
+  const { sub, parent, parentHref, children, index, href } = exchanges;
+  // What the exchanges in the conversation are read with: every page read so far, in order.
+  const events = useMemo(() => runs.flatMap(run => run.events), [runs]);
+  const context = useMemo(() => {
+    const calls = new Map<string, string>();
+    for (const event of events) if (event.kind === 'tool_call' && event.call_id && event.tool_name) calls.set(event.call_id, event.tool_name);
+    const workflow = sub && events.some(event => event.kind === 'message' && workflowMessage(messageText(event)));
+    return { provider, sub, parent, workflow, calls };
+  }, [events, provider, sub, parent]);
+  // What they link to.
+  const links = useMemo<AgentExchangeLinks>(() => {
+    // The sub-sessions by the call that spawned them, when the server says which one it was.
+    const childrenByCall = new Map<string, AnchoredSessionSummary[]>();
+    for (const child of children) {
+      const call = child.spawned_in?.call_id;
+      if (call) childrenByCall.set(call, [...(childrenByCall.get(call) ?? []), child]);
+    }
+    const delegates = new Map<string, string>();
+    for (const event of events) {
+      const description = event.kind === 'tool_call' && event.call_id && typeof event.input?.description === 'string' ? event.input.description : '';
+      if (description) for (const child of childrenByCall.get(event.call_id!) ?? []) delegates.set(child.session_id, description);
+    }
+    const positions = new Map(events.map((event, position) => [event.event_index, position]));
+    return {
+      context,
+      sessionHref: id => (index.sessions.has(anchoredKey(provider, id)) || index.archived.has(anchoredKey(provider, id)) ? href({ kind: 'session', provider, id }) : undefined),
+      parentHref, childrenByCall, delegates,
+      resultCandidates: eventIndex => {
+        const position = positions.get(eventIndex);
+        return position === undefined ? [] : delegateResultCandidates(events, position);
+      },
+    };
+  }, [events, context, provider, parentHref, children, index, href]);
   // The conversation is read by the session, never by its document's hash; this key stands for it in the cache.
   const hash = `anchored:${provider}/${sessionId}@${revision}`;
   const reader = useMemo<DocumentEventReader>(() => ({
@@ -246,6 +290,7 @@ function AnchoredEvents({ repoId, provider, sessionId, revision, total, parts, f
   return (
     <DocumentEventReaderContext.Provider value={reader}>
     <DocumentReadScope.Provider value={['anchored-events', repoId, hash, start]}>
+    <AgentExchangeContext.Provider value={links}>
       {anchoredStream(runs, parts, first).map(item => item.kind === 'divider'
         ? <PartDivider key={`divider:${item.part.kind}:${item.part.no}`} part={item.part} />
         : <EventStream key={`events:${item.part.kind}:${item.part.no}`} events={item.events} repoId={repoId} hash={hash} mode={mode}
@@ -259,6 +304,7 @@ function AnchoredEvents({ repoId, provider, sessionId, revision, total, parts, f
       {hasNextPage && !isFetching && !query.error && (
         <button ref={more} className="ghost" onClick={() => void fetchNextPage()}>{t('anchored.loadMore')}</button>
       )}
+    </AgentExchangeContext.Provider>
     </DocumentReadScope.Provider>
     </DocumentEventReaderContext.Provider>
   );

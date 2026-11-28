@@ -4,6 +4,10 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { I18nProvider, translate } from '../src/i18n/index.tsx';
 import { AnchoredView } from '../src/components/AnchoredView.tsx';
+import { EventStream } from '../src/components/EventStream.tsx';
+import { AgentExchangeContext } from '../src/components/AgentExchangeRow.tsx';
+import { DocumentEventReaderContext } from '../src/documentEventReader';
+import { DocumentReadScope } from '../src/documentReadScope';
 import { anchoredPath, type AnchoredSelection } from '../src/route';
 import type { AnchoredCommitSegment, AnchoredNote, AnchoredSession, AnchoredSearchResult, AnchoredSessionSummary, AnchoredSummary, BranchLifetime, RemoteCommit, RemoteGitView, Repo, ReportedWorktree } from '../src/types';
 
@@ -366,4 +370,107 @@ assert.match(translate('ko', 'anchored.archivedSessions'), /\uBCF4\uAD00\uD55C \
 
 assert.match(translate('ko', 'anchored.noContext'), /\uB9E5\uB77D \uC5C6\uC74C/);
 assert.match(translate('ko', 'anchored.unplaced'), /\uC704\uCE58 \uBBF8\uC0C1/);
+
+// What a session exchanged with its sub-agent, as a document converted before the CLI read the record marks holds it:
+// the Agent call in full, its result deferred, the sub-agent's report and the task notification as plain user text.
+const agentSummaries: AnchoredSessionSummary[] = [
+  { ...summaries[0], revision: 3, segments: 1, commits: [summaries[0].commits[0]], uncommitted: undefined },
+  { ...summaries[1], content: true, records: 3, spawned_in: { segment_no: 1, rule: 'tool-call', call_id: 'toolu_1' } },
+];
+const agentSegment = { ...session.body.segments[0], events: 8 };
+const agentParent: AnchoredSession = { ...session, revision: 3, body: { ...session.body, segments: [agentSegment], uncommitted: undefined, agent_calls: [], content: { events: 8 } } };
+const agentChild: AnchoredSession = { ...session, session_id: 'child-session', revision: 1, body: {
+  rule_version: 1, sub: true, parent: 'parent-session', scope: 'working-folder', records: 3, commands: 0, copied_records: 0, segments: [],
+  uncommitted: { first: 'c1', last: 'c3', first_ordinal: 0, last_ordinal: 2, commands: 0, events: 3, unplaced: true, places: [] }, content: { events: 3 },
+} };
+const lexerPrompt = 'Read lexer.go and report what it misses.';
+const parentEvents = [
+  message(0, 'user', 'Check the lexer with a sub-agent.'),
+  { kind: 'tool_call', role: 'assistant', tool_name: 'unknown:Agent', provider_tool_name: 'Agent', call_id: 'toolu_1', event_index: 1,
+    input: { description: 'Check the lexer', subagent_type: 'general-purpose', prompt: lexerPrompt } },
+  { kind: 'tool_result', seq: 2, event_index: 2, deferred: true, event_bytes: 240 },
+  message(3, 'user', 'Another Claude session sent a message:\n<agent-message from="child-session">\n[Subagent hand-back] The report follows:\n  The lexer misses tabs.'),
+  message(4, 'user', '<task-notification>\n<tool-use-id>toolu_1</tool-use-id>\n<status>completed</status>\n<summary>Agent "Check the lexer" finished</summary>\n'
+    + '<result>This agent\'s report was delivered to you as a message from "child-session" (its SubagentHandback call).</result>\n</task-notification>'),
+  message(5, 'user', '[Request interrupted by user]'),
+  message(6, 'assistant', 'The sub-agent found that tabs are missed.'),
+  message(7, 'user', '<task-notification>\n<tool-use-id>toolu_9</tool-use-id>\n<status>completed</status>\n<summary>Background command "make" completed</summary>\n</task-notification>'),
+];
+const childEvents = [
+  message(0, 'user', lexerPrompt),
+  message(1, 'assistant', 'Reading the lexer.'),
+  { kind: 'tool_call', role: 'assistant', tool_name: 'unknown:SubagentHandback', provider_tool_name: 'SubagentHandback', call_id: 'toolu_9', event_index: 2,
+    input: { message: 'The lexer misses tabs.' } },
+];
+function renderAgents(id: string, result?: unknown): string {
+  const client = new QueryClient({ defaultOptions: { queries: { staleTime: Infinity } } });
+  client.setQueryData(['anchored-sessions', repo.id], agentSummaries);
+  client.setQueryData(['branch-lifetimes', repo.id], []);
+  client.setQueryData(['anchored-session', repo.id, 'claude', 'parent-session', 3], agentParent);
+  client.setQueryData(['anchored-session', repo.id, 'claude', 'child-session', 1], agentChild);
+  client.setQueryData(['anchored-events', repo.id, 'claude', 'parent-session', 3, 0], { pageParams: [0], pages: [{ offset: 0, next: -1, events: parentEvents }] });
+  client.setQueryData(['anchored-events', repo.id, 'claude', 'child-session', 1, 0], { pageParams: [0], pages: [{ offset: 0, next: -1, events: childEvents }] });
+  // The delegate call's own result, read once from the server (a stock Claude Code result that holds the report).
+  const parentHash = 'anchored:claude/parent-session@3';
+  if (result) client.setQueryData(['anchored-events', repo.id, parentHash, 0, 'body', 'event', repo.id, parentHash, 2], result);
+  return renderToStaticMarkup(createElement(I18nProvider, null, createElement(QueryClientProvider, { client },
+    createElement(AnchoredView, { repo, selection: { kind: 'session', provider: 'claude', id }, href: (target?: AnchoredSelection) => anchoredPath(repository, target) }))));
+}
+const parentPage = renderAgents('parent-session');
+const delegateRow = parentPage.match(/<div class="msg agent out" data-agent-exchange="delegate".*?<\/div><\/div>/s)?.[0] ?? '';
+assert.match(delegateRow, /Asked a sub-agent<\/span><strong>Check the lexer<\/strong><span class="ref-badge">general-purpose<\/span><a class="agent-link"[^>]*href="\/alice\/app\?tab=sessions&amp;session=claude%3Achild-session">Open the sub-session<\/a>/,
+  'the call names what the sub-agent was asked and leads to its sub-session');
+assert.match(delegateRow, /Read lexer\.go and report what it misses\./, 'the prompt is shown without a click');
+assert.doesNotMatch(parentPage, /data-agent-report/, 'a result not read yet shows nothing');
+assert.match(parentPage, /data-agent-exchange="report" data-agent-label="reportIn"><span class="msg-role">agent<\/span><div class="msg-body"><p class="agent-head"><span class="agent-label">Report from a sub-agent<\/span><strong>Check the lexer<\/strong><a class="agent-link"[^>]*href="[^"]*session=claude%3Achild-session"/,
+  'the report is titled by what its sub-agent was asked');
+assert.match(parentPage, /<p>The lexer misses tabs\.<\/p>/, 'without the frame the hand-back came in');
+assert.match(parentPage, /<strong>Agent &quot;Check the lexer&quot; finished<\/strong><span class="ref-badge">completed<\/span><a class="agent-link"[^>]*session=claude%3Achild-session/,
+  'the task notification about the call is its report, linked to its sub-session');
+assert.doesNotMatch(parentPage, /Request interrupted|Background command/, 'notices are folded with the work');
+assert.equal(count(parentPage, /class="msg user"/g), 1, 'only the person\'s prompt is a prompt');
+assert.equal(count(parentPage, /<span aria-hidden="true">▸ <\/span>1 detail<\/button>/g), 3, 'the call\'s result and the two notices are folded as work, each before what it led to');
+assert.match(renderAgents('parent-session', { kind: 'tool_result', call_id: 'toolu_1', output: [{ type: 'text', text: 'Tabs are not tokens.' }], event_index: 2 }),
+  /data-agent-exchange="delegate".*?<div class="agent-report" data-agent-report=""><p class="agent-head"><span class="agent-label">Report from a sub-agent<\/span><\/p><div class="agent-text"><div class="md"><p>Tabs are not tokens\.<\/p>/s,
+  'a result that holds the report is shown under the call');
+assert.doesNotMatch(renderAgents('parent-session', { kind: 'tool_result', call_id: 'toolu_1', output: 'Async agent launched successfully.\nagentId: child-session', event_index: 2 }), /data-agent-report/,
+  'a launch notice is no report');
+const childPage = renderAgents('child-session');
+assert.match(childPage, /data-event-index="0"><div class="msg agent in" data-agent-exchange="received" data-agent-label="requestFromParent">.*?Request from the parent agent<\/span><a class="agent-link" href="\/alice\/app\?tab=sessions&amp;session=claude%3Aparent-session&amp;segment=1">Open the parent session<\/a>/s,
+  'the sub-session opens with its parent\'s request');
+assert.doesNotMatch(childPage, /class="msg user"/, 'nobody typed in a sub-session');
+assert.match(childPage, /Report to the parent agent.*?The lexer misses tabs\./s);
+assert.doesNotMatch(childPage, /class="asst-work"/, 'its report is shown, not folded as work');
+
+// Every row as it was recorded: a notice is one line until opened; a user message too large for its page starts no turn
+// and is read once to say what it is.
+function renderRows(events: unknown[], context = {}, fragment?: unknown): string {
+  const client = new QueryClient({ defaultOptions: { queries: { staleTime: Infinity } } });
+  const owner = ['anchored-events', repo.id, 'document', 0];
+  if (fragment) client.setQueryData([...owner, 'body', 'fragment', repo.id, 'document', 1, 0], fragment);
+  const reader = { key: 'document', event: () => new Promise<never>(() => undefined), fragment: () => new Promise<never>(() => undefined) };
+  return renderToStaticMarkup(createElement(I18nProvider, null, createElement(QueryClientProvider, { client },
+    createElement(DocumentEventReaderContext.Provider, { value: reader }, createElement(DocumentReadScope.Provider, { value: owner },
+      createElement(AgentExchangeContext.Provider, { value: { context, sessionHref: () => undefined, childrenByCall: new Map() } },
+        createElement(EventStream, { events: events as never, repoId: repo.id, hash: 'document', mode: 'all' })))))));
+}
+const rows = renderRows([message(0, 'user', '<system-reminder>\nThe date has changed.\n</system-reminder>'), message(1, 'system', 'hookPrompt: check the plan')]);
+assert.match(rows, /<div class="msg notice"><span class="msg-role">notice<\/span><div class="msg-body"><details class="tool-more"><summary><code>&lt;system-reminder&gt;<\/code> \u2026<\/summary><pre>&lt;system-reminder&gt;\nThe date has changed\.\n&lt;\/system-reminder&gt;<\/pre>/);
+assert.equal(count(rows, /class="msg notice"/g), 2, 'Codex\'s role system message is a notice too');
+const large = { kind: 'message', role: 'user', seq: 1, event_index: 1, deferred: true, event_bytes: 300_000 };
+assert.match(renderRows([message(0, 'user', 'Paste it.'), large]), /data-large-message="unread"><span class="msg-role">user<\/span>.*?Large message \u00B7 300,000 B.*?Loading/s);
+const largeHandBack = { event_index: 1, byte_offset: 0, next: 65536, total_bytes: 300_000,
+  json_fragment: '{"agent_author":"child-session","agent_message":true,"blocks":[{"text":"Another Claude session sent a message:\\n<agent-message from=\\"child-session\\">\\n[Subagent hand-back] The report follows:\\n  A long rep' };
+assert.match(renderRows([message(0, 'user', 'Paste it.'), large], { provider: 'claude' }, largeHandBack),
+  /data-large-message="exchange"><span class="msg-role">agent<\/span>.*?Report from a sub-agent.*?A long rep/s, 'its first fragment says it is a report');
+
+// A hit in a conversation is titled by who said it: another agent's message and a notice are not the person's.
+const agentHits = renderSearch('lexer', { truncated: false, hits: [
+  { kind: 'segment', title: 'agent', snippet: 'The lexer misses tabs.', provider: 'claude', session_id: 'parent-session', segment_no: 1, event: 3 },
+  { kind: 'segment', title: 'notice', snippet: 'lexer task finished', provider: 'claude', session_id: 'parent-session', segment_no: 1, event: 4 },
+  { kind: 'segment', title: 'system', snippet: 'lexer hook', provider: 'codex', session_id: 'parent-session', segment_no: 1, event: 5 },
+] });
+assert.deepEqual([...agentHits.matchAll(/<\/code><\/a> <span>([^<]+)<\/span>/g)].map(match => match[1]), ['agent', 'notice', 'notice']);
+assert.equal(translate('ko', 'anchored.agentRole'), '\uC5D0\uC774\uC804\uD2B8');
+assert.equal(translate('ko', 'anchored.agentRelayedRequest'), '\uC6CC\uD06C\uD50C\uB85C\uAC00 \uC804\uD55C \uC0AC\uB78C\uC758 \uC694\uCCAD');
 console.log('sessions tab: lists by worktree, branch and commit; a session opens with a divider at each segment');
