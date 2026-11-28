@@ -122,14 +122,26 @@ type AnchoredSummary struct {
 	Body         AnchoredSummaryBody `json:"body"`
 	SegmentNo    int                 `json:"segment_no,omitempty"`
 	UploaderName string              `json:"uploader_name,omitempty"`
+	// At is the commit of the walk the summary stands at: its own commit,
+	// the commit its pull request was merged as, or its copy. Pull is that
+	// pull request's number when the walk reached the summary through the
+	// commit the pull request became. A server that does not say where a
+	// summary stands sends neither.
+	At   string `json:"at,omitempty"`
+	Pull int    `json:"pull,omitempty"`
 }
 
 // AnchoredMemory is what the server found along a branch, the summary of the
-// newest commit first. Branch is the branch it walked: the one asked for, or
-// the default branch when the remote holds no branch of that name.
+// newest commit first. Branch is the branch it walked when it walked one:
+// the one asked for, or, from a server that does not walk from the caller's
+// commits, the default branch when the remote holds no branch of that name.
+// Base is set when the remote holds no branch of that name and the walk
+// started instead at the newest of the caller's commits the server has seen
+// on the remote; Branch is then empty.
 type AnchoredMemory struct {
 	Branch    string            `json:"branch,omitempty"`
 	Head      string            `json:"head,omitempty"`
+	Base      string            `json:"base,omitempty"`
 	Summaries []AnchoredSummary `json:"summaries"`
 }
 
@@ -145,14 +157,31 @@ const (
 )
 
 // BranchSummaryFor picks what a session is given from what was found along
-// its branch: the newest summary another session wrote. What the session
-// wrote itself is already in its own conversation.
-func BranchSummaryFor(memory AnchoredMemory, provider ProviderKind, sessionID string) (AnchoredSummary, bool) {
+// its branch: the newest summary another session wrote, at a commit the
+// session's folder has. What the session wrote itself is already in its own
+// conversation. A summary that says where it stands (At) was found by a walk
+// from the folder's own commits and is given as it is. One that does not
+// comes from a server that may walk another branch, and is given only when
+// inHistory reports its commit in the folder's history; a nil inHistory
+// gives none of them. An error of inHistory is returned.
+func BranchSummaryFor(memory AnchoredMemory, provider ProviderKind, sessionID string, inHistory func(commit string) (bool, error)) (AnchoredSummary, bool, error) {
 	for _, summary := range memory.Summaries {
 		if summary.Provider == provider && summary.SessionID == sessionID {
 			continue
 		}
-		return summary, true
+		if summary.At != "" {
+			return summary, true, nil
+		}
+		if inHistory == nil {
+			continue
+		}
+		held, err := inHistory(summary.Commit)
+		if err != nil {
+			return AnchoredSummary{}, false, err
+		}
+		if held {
+			return summary, true, nil
+		}
 	}
-	return AnchoredSummary{}, false
+	return AnchoredSummary{}, false, nil
 }

@@ -1,6 +1,7 @@
 package domain
 
 import (
+	"errors"
 	"reflect"
 	"strings"
 	"testing"
@@ -56,26 +57,72 @@ func TestAnchoredSummaryPointsAreTheEndsOfSegmentsThatEndAtACommit(t *testing.T)
 
 // A session is given the newest summary another session wrote.
 func TestBranchSummaryForStepsOverTheSessionsOwn(t *testing.T) {
+	held := func(string) (bool, error) { return true, nil }
 	memory := AnchoredMemory{Summaries: []AnchoredSummary{
 		{Provider: ProviderClaude, SessionID: "s1", Commit: "c3"},
 		{Provider: ProviderCodex, SessionID: "s1", Commit: "c2"},
 		{Provider: ProviderClaude, SessionID: "s2", Commit: "c1"},
 	}}
-	if got, ok := BranchSummaryFor(memory, ProviderClaude, "s1"); !ok || got.Commit != "c2" {
-		t.Fatalf("the same ID of another tool is another session: %+v %v", got, ok)
+	if got, ok, err := BranchSummaryFor(memory, ProviderClaude, "s1", held); err != nil || !ok || got.Commit != "c2" {
+		t.Fatalf("the same ID of another tool is another session: %+v %v %v", got, ok, err)
 	}
-	if got, ok := BranchSummaryFor(memory, ProviderCodex, "s1"); !ok || got.Commit != "c3" {
-		t.Fatalf("for the other tool: %+v %v", got, ok)
+	if got, ok, err := BranchSummaryFor(memory, ProviderCodex, "s1", held); err != nil || !ok || got.Commit != "c3" {
+		t.Fatalf("for the other tool: %+v %v %v", got, ok, err)
 	}
-	if got, ok := BranchSummaryFor(memory, ProviderClaude, "s3"); !ok || got.Commit != "c3" {
-		t.Fatalf("for a session that wrote none: %+v %v", got, ok)
+	if got, ok, err := BranchSummaryFor(memory, ProviderClaude, "s3", held); err != nil || !ok || got.Commit != "c3" {
+		t.Fatalf("for a session that wrote none: %+v %v %v", got, ok, err)
 	}
 	only := AnchoredMemory{Summaries: memory.Summaries[:1]}
-	if _, ok := BranchSummaryFor(only, ProviderClaude, "s1"); ok {
-		t.Fatal("a session was given what it wrote itself")
+	if _, ok, err := BranchSummaryFor(only, ProviderClaude, "s1", held); ok || err != nil {
+		t.Fatalf("a session was given what it wrote itself: %v", err)
 	}
-	if _, ok := BranchSummaryFor(AnchoredMemory{}, ProviderClaude, "s1"); ok {
-		t.Fatal("a summary where there is none")
+	if _, ok, err := BranchSummaryFor(AnchoredMemory{}, ProviderClaude, "s1", held); ok || err != nil {
+		t.Fatalf("a summary where there is none: %v", err)
+	}
+}
+
+// A summary that says where it stands came from a walk of the folder's own
+// commits and is given without asking Git. One that does not is given only
+// at a commit the folder has, and Git is asked about nothing else.
+func TestBranchSummaryForGivesOnlyWhatTheFolderHas(t *testing.T) {
+	var asked []string
+	inHistory := func(held ...string) func(string) (bool, error) {
+		asked = nil
+		return func(commit string) (bool, error) {
+			asked = append(asked, commit)
+			for _, sha := range held {
+				if sha == commit {
+					return true, nil
+				}
+			}
+			return false, nil
+		}
+	}
+	memory := AnchoredMemory{Summaries: []AnchoredSummary{
+		{Provider: ProviderClaude, SessionID: "s1", Commit: "c4"},
+		{Provider: ProviderClaude, SessionID: "s2", Commit: "c3"},
+		{Provider: ProviderClaude, SessionID: "s3", Commit: "c2"},
+		{Provider: ProviderClaude, SessionID: "s4", Commit: "c1"},
+	}}
+	if got, ok, err := BranchSummaryFor(memory, ProviderClaude, "s1", inHistory("c2", "c1")); err != nil || !ok || got.Commit != "c2" || strings.Join(asked, ",") != "c3,c2" {
+		t.Fatalf("the newest the folder has: %+v %v %v, asked %v", got, ok, err, asked)
+	}
+	if _, ok, err := BranchSummaryFor(memory, ProviderClaude, "s1", inHistory()); ok || err != nil || strings.Join(asked, ",") != "c3,c2,c1" {
+		t.Fatalf("none the folder has: %v %v, asked %v", ok, err, asked)
+	}
+	failing := errors.New("git failed")
+	if _, ok, err := BranchSummaryFor(memory, ProviderClaude, "s1", func(string) (bool, error) { return false, failing }); ok || !errors.Is(err, failing) {
+		t.Fatalf("a Git that cannot answer: %v %v", ok, err)
+	}
+	if _, ok, err := BranchSummaryFor(memory, ProviderClaude, "s1", nil); ok || err != nil {
+		t.Fatalf("no way to ask Git gives what the folder may not have: %v %v", ok, err)
+	}
+	walked := AnchoredMemory{Summaries: []AnchoredSummary{
+		{Provider: ProviderClaude, SessionID: "s2", Commit: "c3", At: "m1", Pull: 7},
+		{Provider: ProviderClaude, SessionID: "s3", Commit: "c2", At: "c2"},
+	}}
+	if got, ok, err := BranchSummaryFor(walked, ProviderClaude, "s1", inHistory()); err != nil || !ok || got.Commit != "c3" || len(asked) != 0 {
+		t.Fatalf("a summary that says where it stands: %+v %v %v, asked %v", got, ok, err, asked)
 	}
 }
 

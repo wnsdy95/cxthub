@@ -3,6 +3,7 @@ package memory
 import (
 	"context"
 	"fmt"
+	"os"
 
 	"github.com/wnsdy95/cxthub-cli/internal/domain"
 	"github.com/wnsdy95/cxthub-cli/internal/ports/outbound"
@@ -14,18 +15,24 @@ type SessionSummarizer struct {
 	sources   map[domain.ProviderKind]outbound.MemorySource
 	distiller outbound.MemoryDistiller
 	mask      func(folder string, native domain.NativeMemory) domain.NativeMemory
+	// home is the writer's home folder, written as ~ in what is summarized.
+	home string
 }
 
 // NewSessionSummarizer creates the summarizer. mask hides secret values in
 // the tool's own memory the way the conversation was masked.
 func NewSessionSummarizer(sources map[domain.ProviderKind]outbound.MemorySource, distiller outbound.MemoryDistiller, mask func(folder string, native domain.NativeMemory) domain.NativeMemory) *SessionSummarizer {
-	return &SessionSummarizer{sources: sources, distiller: distiller, mask: mask}
+	home, _ := os.UserHomeDir()
+	return &SessionSummarizer{sources: sources, distiller: distiller, mask: mask, home: home}
 }
 
 // Summarize distills the conversation up to each end. The tool's own memory
 // is read once, as it is now: cxt may run long after the commit, and the tool
 // keeps no earlier state of it. When it cannot be read, the conversation
-// alone is distilled, as a capture does.
+// alone is distilled, as a capture does. A summary is read by other people
+// and given to other sessions, so the writer's home folder, and the folder
+// names tools derive from a working folder, are masked in all it says
+// (domain.WithoutLocalPaths).
 func (s *SessionSummarizer) Summarize(ctx context.Context, folder string, provider domain.ProviderKind, sessionID string, conversation domain.CIRDocument, ends []int) ([]domain.MemoryDigest, error) {
 	if s.distiller == nil || s.mask == nil {
 		return nil, fmt.Errorf("session summaries unavailable")
@@ -51,9 +58,26 @@ func (s *SessionSummarizer) Summarize(ctx context.Context, folder string, provid
 		if err != nil {
 			return nil, fmt.Errorf("session %s: %w", sessionID, err)
 		}
-		digests = append(digests, digest)
+		digests = append(digests, s.withoutLocalPaths(digest))
 	}
 	return digests, nil
+}
+
+func (s *SessionSummarizer) withoutLocalPaths(digest domain.MemoryDigest) domain.MemoryDigest {
+	masked := func(items []string) []string {
+		if items == nil {
+			return nil
+		}
+		out := make([]string, len(items))
+		for index, item := range items {
+			out[index] = domain.WithoutLocalPaths(item, s.home)
+		}
+		return out
+	}
+	digest.Summary = domain.WithoutLocalPaths(digest.Summary, s.home)
+	digest.KeyFacts = masked(digest.KeyFacts)
+	digest.OpenTasks = masked(digest.OpenTasks)
+	return digest
 }
 
 var _ outbound.SessionSummarizer = (*SessionSummarizer)(nil)

@@ -45,13 +45,15 @@ func (d *RuleDistiller) Distill(_ context.Context, cir domain.CIRDocument, nativ
 				// are bounded copies of inherited memory, not the agent's cumulative
 				// compression — promoting one here would source memorize from
 				// boilerplate and mislabel it as agent-written (#38).
-				candidate := domain.LatestProviderCompactionGeneration(ev.Blocks[0].Text)
+				// The provider's closing paragraphs speak to the session it
+				// compacted, not to any reader of its memory.
+				candidate := domain.WithoutProviderContinuation(domain.LatestProviderCompactionGeneration(ev.Blocks[0].Text))
 				if !containsSyntheticSeedText(candidate) {
 					compactSummary = candidate // last wins: newest cumulative summary
 					compactSummaryAt = i
 				}
 			}
-			if ev.Role == "user" {
+			if ev.Role == "user" && userIntent(ev, messageText(ev.Blocks)) {
 				userMsgs++
 				if firstUser == "" && len(ev.Blocks) > 0 {
 					firstUser = ev.Blocks[0].Text
@@ -78,14 +80,15 @@ func (d *RuleDistiller) Distill(_ context.Context, cir domain.CIRDocument, nativ
 		if len(facts) == 0 {
 			facts = tools // unstructured summary (different format) — maintain existing fallback
 		}
-		// Native-memory source metadata is provenance, not project knowledge, so it
-		// is never added to KeyFacts. Prompt projection separately decides whether
-		// the target provider auto-loads that source in a new session.
-		suffix := extractiveConversationDigest(cir.Events[compactSummaryAt+1:])
+		// The conversation after the summary follows it under its own header.
+		// Native memory is not read here: the provider's summary is the
+		// baseline, and native provenance never becomes a key fact.
+		suffix := extractiveConversationDigest(cir.Events[compactSummaryAt+1:], domain.ExtractiveConversationDeltaHeader)
 		return domain.MemoryDigest{
 			// Provider-written compaction memory is already the authoritative
-			// distilled state. Keep it byte-for-byte in the immutable digest;
-			// seed and instruction-file renderers apply their own prompt budgets.
+			// distilled state. Keep it as the provider wrote it, less its
+			// closing paragraphs; seed and instruction-file renderers apply
+			// their own prompt budgets.
 			Summary:  domain.AppendExtractiveConversationDelta(compactSummary, suffix),
 			KeyFacts: facts,
 			// When structure extraction succeeds, this list becomes the merge authority (parent completion not inherited).
@@ -98,7 +101,7 @@ func (d *RuleDistiller) Distill(_ context.Context, cir domain.CIRDocument, nativ
 		// the current session after that memory was produced. Scope is consumed by
 		// the app layer; the immutable digest keeps the baseline for portability.
 		return domain.MemoryDigest{
-			Summary: domain.AppendExtractiveConversationDelta(native.Text, extractiveConversationDigest(cir.Events)),
+			Summary: domain.AppendExtractiveConversationDelta(native.Text, extractiveConversationDigest(cir.Events, domain.ExtractiveFallbackHeader)),
 		}, nil
 	}
 	// Codex compaction bodies can be provider-encrypted while payload.message is
@@ -106,7 +109,7 @@ func (d *RuleDistiller) Distill(_ context.Context, cir domain.CIRDocument, nativ
 	// extractive digest of meaningful conversation instead of reducing memory to
 	// counters and tool names. This is intentionally deterministic: content hashes
 	// must not depend on an external model or provider-owned decryption.
-	summary := extractiveConversationDigest(cir.Events)
+	summary := extractiveConversationDigest(cir.Events, domain.ExtractiveFallbackHeader)
 	if summary == "" {
 		// Empty/non-conversational documents retain the old diagnostic fallback.
 		// Storage artifacts are the English data layer, independent of UI language.
@@ -124,11 +127,15 @@ const (
 )
 
 // extractiveConversationDigest preserves recent user intent and assistant
-// outcomes when the provider's own compaction summary is unavailable. Tool
-// calls/results and compact-summary events are excluded; the latter already
-// have a higher-priority path above and synthetic branch seeds can be very
-// large. Selection is recent-first but rendered chronologically.
-func extractiveConversationDigest(events []domain.Event) string {
+// outcomes, under header: after the provider's compaction summary, or in
+// place of one that is unavailable. Tool calls/results and compact-summary
+// events are excluded; the latter already have a higher-priority path above
+// and synthetic branch seeds can be very large. So are the user-side
+// messages that are not what the session was asked (userIntent: notices,
+// sub-agents' reports, other sessions' messages) and messages between agents
+// on the assistant's side. Selection is recent-first but rendered
+// chronologically.
+func extractiveConversationDigest(events []domain.Event, header string) string {
 	var users, assistants []string
 	for _, ev := range events {
 		if ev.Kind != domain.EventMessage || ev.CompactSummary {
@@ -140,15 +147,32 @@ func extractiveConversationDigest(events []domain.Event) string {
 		}
 		switch ev.Role {
 		case "user":
-			users = appendRecentDistinct(users, text, extractiveItemsPerRole)
+			if userIntent(ev, text) {
+				users = appendRecentDistinct(users, text, extractiveItemsPerRole)
+			}
 		case "assistant":
-			assistants = appendRecentDistinct(assistants, text, extractiveItemsPerRole)
+			if !ev.AgentMessage {
+				assistants = appendRecentDistinct(assistants, text, extractiveItemsPerRole)
+			}
 		}
 	}
 	if len(users) == 0 && len(assistants) == 0 {
 		return ""
 	}
-	return truncate(domain.RenderExtractiveFallbackSummary(users, assistants), extractiveDigestMaxRunes-1)
+	return truncate(domain.RenderExtractiveConversation(header, users, assistants), extractiveDigestMaxRunes-1)
+}
+
+// userIntent reports whether a user-role message is what the session was
+// asked: the person's words or, in a sub-session, its parent's request or
+// message, which names the sub-agent as its recipient. A notice the tool
+// wrote (a harness author), a sub-agent's report and another session's
+// message are not. Messages converted without these marks are told apart by
+// their text, the single fallback (domain.UserIntentText).
+func userIntent(ev domain.Event, text string) bool {
+	if ev.AgentMessage {
+		return ev.AgentRecipient != "" && !domain.HarnessAuthor(ev.AgentAuthor)
+	}
+	return domain.UserIntentText(text)
 }
 
 func messageText(blocks []domain.ContentBlock) string {
@@ -237,7 +261,7 @@ func sectionBullets(lines []string, start int) []string {
 		return nil
 	}
 	const (
-		maxIndent = 6   // Only top-level bullets (empirically 3 spaces indented) — nested details are excluded
+		maxIndent = 4   // Only top-level bullets (empirically 3 spaces indented; nested ones at 5) — nested details are excluded
 		maxItems  = 10  // Seed header length limit
 		maxLen    = 300 // max length per item (bullet first line)
 	)

@@ -64,10 +64,21 @@ func IsNativeMemoryProvenanceFact(fact string) bool {
 }
 
 const (
-	extractiveFallbackHeader           = "Conversation digest (extractive fallback; provider compaction summary unavailable):"
+	extractiveFallbackHeader = "Conversation digest (extractive fallback; provider compaction summary unavailable):"
+	// extractiveConversationDeltaHeader heads the digest of the conversation
+	// after a provider's compaction summary, which is there, not unavailable.
+	extractiveConversationDeltaHeader  = "Conversation after the summary above:"
 	extractiveFallbackUsersHeader      = "Recent user intent:"
 	extractiveFallbackAssistantsHeader = "Recent assistant outcomes:"
 	extractiveFallbackDeltaMarker      = "[cxt conversation delta v1]"
+)
+
+// The headers a distiller writes a conversation digest under: the digest
+// that stands for a summary the provider did not write, and the one that
+// follows the summary it wrote.
+const (
+	ExtractiveFallbackHeader          = extractiveFallbackHeader
+	ExtractiveConversationDeltaHeader = extractiveConversationDeltaHeader
 )
 
 // AppendExtractiveConversationDelta combines a provider/native baseline with
@@ -102,8 +113,15 @@ func NormalizeExtractiveConversationItem(text string) string {
 // deterministic conversation fallback. Keeping the format in the domain lets
 // prompt projection recognize its header exactly.
 func RenderExtractiveFallbackSummary(users, assistants []string) string {
+	return RenderExtractiveConversation(extractiveFallbackHeader, users, assistants)
+}
+
+// RenderExtractiveConversation writes a deterministic conversation digest
+// under header, in the layout of RenderExtractiveFallbackSummary: the recent
+// user intent, then the recent assistant outcomes.
+func RenderExtractiveConversation(header string, users, assistants []string) string {
 	var b strings.Builder
-	b.WriteString(extractiveFallbackHeader)
+	b.WriteString(header)
 	// Preserve the established storage wire format: the header already carried
 	// one newline before writeExtractiveSection added two more.
 	b.WriteByte('\n')

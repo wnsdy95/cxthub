@@ -2,12 +2,14 @@ package gitctx
 
 import (
 	"context"
+	"errors"
+	"os/exec"
 	"strconv"
 	"strings"
 )
 
-// BranchPlace reads from Git the branch a folder is on and that branch's
-// newest commits. It writes nothing.
+// BranchPlace reads from Git the branch a folder is on, that branch's newest
+// commits, and whether a commit is in its history. It writes nothing.
 type BranchPlace struct{}
 
 // NewBranchPlace creates the adapter.
@@ -37,6 +39,25 @@ func (*BranchPlace) BranchPlace(ctx context.Context, cwd string, limit int) (str
 		}
 	}
 	return branch, newest, nil
+}
+
+// InHistory reports whether sha is HEAD or an ancestor of it. A commit that
+// is not, one the folder does not have (Git answers 128, as it does past the
+// depth of a shallow clone), and a sha that is no full commit number, are
+// not in history. Any other failure of Git is returned.
+func (*BranchPlace) InHistory(ctx context.Context, cwd, sha string) (bool, error) {
+	if !fullCommitNumber(sha) {
+		return false, nil
+	}
+	_, err := gitRead(ctx, cwd, nil, "merge-base", "--is-ancestor", sha, "HEAD")
+	if err == nil {
+		return true, nil
+	}
+	var exit *exec.ExitError
+	if errors.As(err, &exit) && (exit.ExitCode() == 1 || exit.ExitCode() == 128) {
+		return false, nil
+	}
+	return false, err
 }
 
 // fullCommitNumber reports whether sha is a whole SHA-1 or SHA-256 commit

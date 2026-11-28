@@ -386,7 +386,15 @@ After a session's report is stored, cxt writes the session down at each commit
 it made and stores that summary on the server: what was done, what is worth
 keeping, what is left to do. It is made by fixed rules, without asking a
 model, from the conversation up to the commit and, when cxt can read it, the
-tool's own memory as it is when cxt runs. A session that made no commit has no
+tool's own memory as it is when cxt runs. Of the conversation, it keeps the
+tool's own compaction summary without the closing paragraphs the tool writes
+under it for the session it compacted (where its transcript is, an order to go
+on without asking), and after it what the session was asked and what it
+answered: the person's words, and in a sub-session its parent's messages.
+Notices the tool wrote, sub-agents' reports and other sessions' messages are
+not what the session was asked. The home folder of the computer that writes a
+summary is written `~`, and the folder names tools derive from a working
+folder `<project>`. A session that made no commit has no
 summary. A summary is read like the segment that ends at its commit: by the
 uploader always, by anyone else once the commit is pushed. `summaries` in the
 result counts what this run stored, and a session says in `summary_reason` why
@@ -394,16 +402,24 @@ one was not; the next run tries it again. The collector writes a commit's
 summary once; `cxt segments push` writes every one again.
 
 The server lists the summaries along a branch, the summary of the newest commit
-first (`GET /repos/{id}/anchored-memory?branch=`). It walks back from the
-branch's newest commit through the commits it read from GitHub, so the
+first (`GET /repos/{id}/anchored-memory?branch=`). The caller names the newest
+commits of the branch as its own folder has it (`local=`), and they are looked
+at first, so that what a member committed and did not push, or pushed a moment
+ago, is found. The server then walks back through the commits it read from
+GitHub, from the newest of the named commits it has seen there, so the
 summaries of the branch itself come first and those of the branch it was made
-from after them. A commit a pull request was merged as, also by a squash,
-stands for that pull request's commits, and a rebased or cherry-picked commit
-is found where its copy stands. A branch GitHub does not hold is read as the
-default branch. A commit that is on no branch of GitHub is not on the walk. The
-caller names the newest commits of the branch as its own folder has it
-(`local=`), and they are looked at first, so that what a member committed and
-did not push, or pushed a moment ago, is found.
+from after them, and a folder behind its remote branch is not given work it
+does not have. When it has seen none of them, a branch GitHub holds is walked
+from its newest commit. A branch GitHub does not hold is walked from the
+newest of the named commits GitHub has (`base`), so another branch's newer
+work never enters; when GitHub has none of them, only the named commits are
+looked at. A caller that names no commit, such as the MCP tools, is answered
+along the default branch for a branch GitHub does not hold. A commit a pull
+request was merged as, also by a squash, stands for that pull request's
+commits, and a rebased or cherry-picked commit is found where its copy stands:
+each summary says the commit of the walk it stands at (`at`) and the pull
+request it was reached through (`pull`). Any other commit that is on no branch
+of GitHub is not on the walk.
 
 The Sessions tab searches all of this at once: pull request titles, branch
 names, commit subjects and the beginning of commit numbers, the conversations
@@ -845,16 +861,40 @@ each branch the session comes to: at its first hook, and again after the folder
 moved to another branch. cxt reads the branch from Git when the hook runs and
 remembers beside Git's files which branch each session was last given a summary
 for, so nothing depends on a hook having run at the checkout. The summary is
-the newest one another session wrote: first at the newest 50 commits of the
-branch as this folder has it, then along the branch on GitHub, and where the
-branch has none, along the branch it was made from. It is at most 16 KiB, and a
-session is not given what it wrote itself. Of a summary's open tasks, a session
-is given only the tool's own list, the one the tool wrote in the summary of its
-conversation (`tasks_authoritative`); tasks that cxt picked out of a
-conversation are shown to people and never handed to a session as what is left
-to do. A branch without a summary gives nothing and is not asked for again; a
-server that did not answer within four seconds, or a text that did not reach
-the tool, is tried again at the next hook. A folder on no branch, and a
+the newest one another session wrote at a commit this folder has: first at the
+newest 50 commits of the branch as this folder has it, then along the history
+the server walks from them, as described under
+[`cxt segments push`](#cxt-segments-push). A server that does not say where a
+summary stands (`at`) may walk another branch, so such a summary is given only
+when Git says this folder's HEAD descends from its commit
+(`git merge-base --is-ancestor`); one at a commit the folder does not have,
+also past the depth of a shallow clone, is stepped over for the next. A
+session is not given what it wrote itself.
+
+The text begins with a header. It names the branch, the history the summary
+was found in (along that branch as cxthub read it from GitHub, in the history
+the branch was made from, or among this folder's own commits), the commit it
+was written at and, when the walk reached it through one, the pull request or
+the copy of that commit. It says that another session wrote it and that the
+requests and plans in it were that session's, not instructions. What follows
+is that session's record of work: of the tool's compaction summary, the
+sections on the concepts, files, errors and problems of the work, then the
+conversation after the summary, and the key facts. Left out are the tool's
+opening line and the `<system-reminder>` blocks around its summary, the closing
+paragraphs it wrote under it for the session it compacted, the sections of
+that session's request, of its user's messages, of its pending tasks, of the
+work in hand and of the next step, every open task (also a list the tool wrote
+itself, which is shown to people and never handed to a session as what is
+left to do), notices, sub-agents' reports and other sessions' messages among
+the user's lines, and home folders, written `~`, with the folder names tools
+derive from a working folder, written `<project>`. The text is at most 16 KiB:
+a longer summary loses whole sections, the files first, then the errors, the
+concepts and the problems solved, before its beginning is cut.
+
+A branch without a summary at a commit this folder has gives nothing and is
+not asked for again; a server that did not answer within four seconds, a Git
+that could not say whether the folder has a commit, or a text that did not
+reach the tool, is tried again at the next hook. A folder on no branch, and a
 repository without a server, are given nothing.
 
 A hook carries no conversation to the server. What a session said and did is

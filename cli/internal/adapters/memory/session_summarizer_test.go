@@ -3,6 +3,7 @@ package memory
 import (
 	"context"
 	"errors"
+	"os"
 	"reflect"
 	"testing"
 
@@ -65,6 +66,46 @@ func TestSessionSummarizerDistillsTheConversationUpToEachPoint(t *testing.T) {
 	}
 	if len(conversation.Events) != 5 {
 		t.Fatal("the conversation was changed")
+	}
+}
+
+type summarizerDigestFake struct{ digest domain.MemoryDigest }
+
+func (f summarizerDigestFake) Distill(context.Context, domain.CIRDocument, *domain.NativeMemory) (domain.MemoryDigest, error) {
+	return f.digest, nil
+}
+
+// What a summary says is read by others: the writer's home folder, and the
+// folder names tools derive from a working folder, are masked in all of it.
+func TestSessionSummarizerMasksTheWritersHome(t *testing.T) {
+	distiller := summarizerDigestFake{digest: domain.MemoryDigest{
+		Summary:            "Edited /srv/people/q/app/main.go; the transcript is at /srv/people/q/.claude/projects/-home-q-app/s.jsonl.",
+		KeyFacts:           []string{"The config lives in /srv/people/q/app/config.toml."},
+		OpenTasks:          []string{"Clean /home/q/tmp."},
+		TasksAuthoritative: true,
+	}}
+	summarizer := NewSessionSummarizer(nil, distiller, func(_ string, native domain.NativeMemory) domain.NativeMemory { return native })
+	summarizer.home = "/srv/people/q"
+	digests, err := summarizer.Summarize(context.Background(), "", domain.ProviderClaude, "session-1", summarizerConversation(1), []int{1})
+	if err != nil || len(digests) != 1 {
+		t.Fatalf("digests: %+v %v", digests, err)
+	}
+	want := domain.MemoryDigest{
+		Summary:            "Edited ~/app/main.go; the transcript is at ~/.claude/projects/<project>/s.jsonl.",
+		KeyFacts:           []string{"The config lives in ~/app/config.toml."},
+		OpenTasks:          []string{"Clean ~/tmp."},
+		TasksAuthoritative: true,
+	}
+	if !reflect.DeepEqual(digests[0], want) {
+		t.Fatalf("masked:\n%+v\nwant\n%+v", digests[0], want)
+	}
+	if distiller.digest.KeyFacts[0] != "The config lives in /srv/people/q/app/config.toml." {
+		t.Fatal("the distiller's digest was changed")
+	}
+	if NewSessionSummarizer(nil, distiller, nil).home == "" {
+		if home, err := os.UserHomeDir(); err == nil && home != "" {
+			t.Fatal("the summarizer does not know the writer's home")
+		}
 	}
 }
 
