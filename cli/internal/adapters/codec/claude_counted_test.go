@@ -71,3 +71,21 @@ func TestClaudeRecordsAreCountedAndConvertInRunsAsInOne(t *testing.T) {
 		t.Fatalf("a broken record: counts=%v %v", counts, err)
 	}
 }
+
+// An attachment line is counted like any line: once, with the events it gave.
+// A queued message gives its text; any other attachment gives nothing.
+func TestClaudeAttachmentLinesAreCountedOnce(t *testing.T) {
+	lines := []string{
+		claudeCountedLines[0],
+		`{"type":"attachment","uuid":"q1","sessionId":"s","timestamp":"2031-01-02T03:04:05.500Z","attachment":{"type":"queued_command","prompt":"also the docs","origin":{"kind":"human"}}}`,
+		`{"type":"attachment","uuid":"q2","sessionId":"s","timestamp":"2031-01-02T03:04:05.600Z","attachment":{"type":"deferred_tools_record","tools":["Read"]}}`,
+		claudeCountedLines[1],
+	}
+	doc, counts, err := NewClaudeCodec().DecodeAppendCounted(context.Background(), []byte(strings.Join(lines, "\n")+"\n"), domain.Envelope{}, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(counts, []int{1, 1, 0, 3}) || len(doc.Events) != 5 || doc.Events[1].Blocks[0].Text != "also the docs" {
+		t.Fatalf("counts=%v events=%+v", counts, doc.Events)
+	}
+}

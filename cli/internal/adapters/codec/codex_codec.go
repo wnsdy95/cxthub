@@ -317,8 +317,13 @@ func codexEventToItem(ev domain.Event, full, withinReplacement bool) (codexRespo
 		} else {
 			it.Type = "message"
 			it.Role = ev.Role
+			if !full && ev.Role == "system" {
+				// What another tool wrote on the user's side reaches a Codex
+				// fork as a user message, as that tool's model saw it.
+				it.Role = "user"
+			}
 			contentType := "output_text"
-			if ev.Role == "user" || ev.Role == "developer" || ev.Role == "system" {
+			if it.Role == "user" || it.Role == "developer" || it.Role == "system" {
 				contentType = "input_text"
 			}
 			for _, block := range ev.Blocks {

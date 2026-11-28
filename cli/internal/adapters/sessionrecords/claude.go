@@ -92,7 +92,7 @@ func cacheOfClaudeFile(file claudeFile, stamp sourceStamp) claudeFileCache {
 	for id, command := range file.end.pending {
 		pending[id] = claudeCachedCommand{StartedMs: command.startedMs, Folder: command.folder}
 	}
-	return claudeFileCache{Version: recordCacheVersion, Stamp: stamp, Session: file.session, Items: file.items, Calls: file.calls,
+	return claudeFileCache{Version: recordCacheVersion, Stamp: stamp, Session: file.session, Items: file.items, Calls: file.calls, Runs: file.runs,
 		BadLines: file.badLines, FirstBadLine: file.firstBadLine, BadEntries: file.badEntries,
 		Offset: file.end.offset, PrefixHash: file.end.hash, Lines: file.end.lines, Turn: file.end.turn, Pending: pending}
 }
@@ -103,7 +103,7 @@ func (c claudeFileCache) file(path string) claudeFile {
 	for id, command := range c.Pending {
 		pending[id] = claudePending{startedMs: command.StartedMs, folder: command.Folder}
 	}
-	return claudeFile{path: path, session: c.Session, items: c.Items, calls: c.Calls,
+	return claudeFile{path: path, session: c.Session, items: c.Items, calls: c.Calls, runs: c.Runs,
 		badLines: c.BadLines, firstBadLine: c.FirstBadLine, badEntries: c.BadEntries,
 		end: claudeEnd{offset: c.Offset, hash: c.PrefixHash, lines: c.Lines, turn: c.Turn, pending: pending}}
 }
@@ -129,6 +129,51 @@ type claudeEntry struct {
 	GitBranch string          `json:"gitBranch"`
 	PromptID  string          `json:"promptId"`
 	Message   json.RawMessage `json:"message"`
+	// A tool result's record names the record of its call, and what the
+	// tool returned besides the result: for a workflow, the run it started.
+	// Neither makes a record unreadable.
+	SourceToolAssistantUUID claudeLenientString `json:"sourceToolAssistantUUID"`
+	ToolUseResult           claudeToolUseResult `json:"toolUseResult"`
+}
+
+// claudeLenientString is a text field that reads as empty when it holds
+// anything else.
+type claudeLenientString string
+
+func (s *claudeLenientString) UnmarshalJSON(raw []byte) error {
+	var text string
+	if json.Unmarshal(raw, &text) == nil {
+		*s = claudeLenientString(text)
+	}
+	return nil
+}
+
+// claudeToolUseResult is the one thing read of what a tool returned: the run
+// a workflow started. The tool writes some of these as plain text, and many
+// are large, so only an object that names a run is decoded, and nothing that
+// is there fails the record.
+type claudeToolUseResult struct {
+	RunID string
+}
+
+func (r *claudeToolUseResult) UnmarshalJSON(raw []byte) error {
+	if len(raw) == 0 || raw[0] != '{' || !bytes.Contains(raw, []byte(`"runId"`)) {
+		return nil
+	}
+	var named struct {
+		RunID claudeLenientString `json:"runId"`
+	}
+	if json.Unmarshal(raw, &named) == nil {
+		r.RunID = string(named.RunID)
+	}
+	return nil
+}
+
+// claudeRun is the call that started a workflow run, and the record that
+// made the call.
+type claudeRun struct {
+	Call   string
+	Record string
 }
 
 type claudeBlock struct {
@@ -146,6 +191,9 @@ type claudeFile struct {
 	items   []domain.RecordedItem
 	// calls maps a wanted tool-call identifier to the record that made it.
 	calls map[string]string
+	// runs maps a workflow run to the call that started it. The first tool
+	// result that names a run decides.
+	runs map[string]claudeRun
 	// What could not be read. A last line still being written is neither.
 	openErr, readErr       error
 	badLines, firstBadLine int
@@ -156,6 +204,8 @@ type claudeFile struct {
 
 type claudeSubFile struct {
 	path, folderSession, agent string
+	// run is the workflow run whose folder holds the file, if any.
+	run string
 }
 
 // ReadSessionRecords returns the sessions whose records name a working folder
@@ -212,16 +262,46 @@ func (r *ClaudeRecords) ReadSessionRecords(ctx context.Context, scope domain.Ses
 	}
 
 	inScope := newScopeMemo(scope)
-	calls := map[string]map[string]string{}
+	// One session can be written into files under several project folders:
+	// Claude Code begins a new file under another folder when the session
+	// goes on from another working folder, starting it with a copy of
+	// earlier records. The files that hold work in the repository are one
+	// session here, and what any of them says of its calls and runs is the
+	// session's. A file of it that holds none is read on its own, as every
+	// file was before, so a session that went on in another repository does
+	// not bring that work here, nor take this work there.
+	files := map[string][]claudeFile{}
+	var ids []string
 	for _, path := range sessions {
 		if err := ctx.Err(); err != nil {
 			return domain.SessionRecordBatch{}, err
 		}
-		file := r.read(path, wanted)
 		id := strings.TrimSuffix(filepath.Base(path), ".jsonl")
-		calls[id] = file.calls
-		session := domain.RecordedSession{Provider: domain.ProviderClaude, ID: id, Scope: domain.SessionScopeFolder, Source: path, Items: file.items}
-		addClaudeSession(&batch, session, file, inScope)
+		if _, seen := files[id]; !seen {
+			ids = append(ids, id)
+		}
+		files[id] = append(files[id], r.read(path, wanted))
+	}
+	calls := map[string]map[string]string{}
+	runs := map[string]map[string]claudeRun{}
+	for _, id := range ids {
+		var held []claudeFile
+		for _, file := range files[id] {
+			if claudeFileWorksIn(file, inScope) {
+				held = append(held, file)
+				continue
+			}
+			alone := domain.RecordedSession{Provider: domain.ProviderClaude, ID: id, Scope: domain.SessionScopeFolder, Source: file.path, Items: file.items}
+			addClaudeSession(&batch, alone, inScope, file)
+		}
+		if len(held) == 0 {
+			continue
+		}
+		merged := mergeClaudeFiles(held)
+		calls[id], runs[id] = merged.calls, merged.runs
+		session := domain.RecordedSession{Provider: domain.ProviderClaude, ID: id, Scope: domain.SessionScopeFolder,
+			Source: merged.sources[0], Continued: merged.sources[1:], Items: merged.items}
+		addClaudeSession(&batch, session, inScope, merged.files...)
 	}
 	for _, key := range order {
 		if err := ctx.Err(); err != nil {
@@ -233,19 +313,138 @@ func (r *ClaudeRecords) ReadSessionRecords(ctx context.Context, scope domain.Ses
 			Provider: domain.ProviderClaude, ID: group.file.agent, Sub: true, Parent: group.parent,
 			Scope: domain.SessionScopeFolder, FileCopies: group.copies, Source: group.file.path, Items: file.items,
 		}
+		// The call that spawned the sub-session: the one the tool recorded
+		// beside its file, or for a workflow's sub-session the call that
+		// started the run whose folder holds the file.
 		if call := spawnCall[key]; call != "" {
-			session.SpawnItem = calls[group.parent][call]
+			if item := calls[group.parent][call]; item != "" {
+				session.SpawnItem, session.SpawnCall = item, call
+			}
 		}
-		addClaudeSession(&batch, session, file, inScope)
+		if started, ok := runs[group.parent][group.file.run]; ok && session.SpawnItem == "" && group.file.run != "" && started.Record != "" {
+			session.SpawnItem, session.SpawnCall = started.Record, started.Call
+		}
+		addClaudeSession(&batch, session, inScope, file)
 	}
 	return batch, nil
 }
 
+// claudeSessionFiles is one session read from all of its files.
+type claudeSessionFiles struct {
+	// files are in the order they are read in, and sources are their paths.
+	files   []claudeFile
+	sources []string
+	items   []domain.RecordedItem
+	calls   map[string]string
+	runs    map[string]claudeRun
+}
+
+// mergeClaudeFiles reads the files of one session as one. A record is the
+// one of the first file that holds it: a copy is the same record, and the
+// copy a new file begins with carries that file's folder, branch and turn,
+// not the record's. So the file a copy was made from comes first. The files
+// are ordered by their first record's time, as a copy's is never earlier
+// than its original's; when the copy begins at the session's very first
+// record, by their last record's time, as the original ends where the
+// session went on; and when that is the same too, the file written first.
+// The records of all files are then put in time order, each file's own
+// order kept. Calls and runs are the first that a file in this order names.
+func mergeClaudeFiles(files []claudeFile) claudeSessionFiles {
+	type place struct {
+		file                 claudeFile
+		first, last, written int64
+	}
+	places := make([]place, len(files))
+	for index, file := range files {
+		places[index].file = file
+		if len(file.items) > 0 {
+			places[index].first, places[index].last = file.items[0].AtMs, file.items[len(file.items)-1].AtMs
+		}
+		if len(files) > 1 {
+			if stamp, ok := stampOf(file.path); ok {
+				places[index].written = stamp.ModTimeNs
+			}
+		}
+	}
+	sort.SliceStable(places, func(i, j int) bool {
+		a, b := places[i], places[j]
+		if aHas, bHas := len(a.file.items) > 0, len(b.file.items) > 0; aHas != bHas || !aHas {
+			return aHas
+		}
+		switch {
+		case a.first != b.first:
+			return a.first < b.first
+		case a.last != b.last:
+			return a.last < b.last
+		}
+		return a.written < b.written
+	})
+	ordered := make([]claudeFile, len(places))
+	for index, place := range places {
+		ordered[index] = place.file
+	}
+	out := claudeSessionFiles{files: ordered, calls: map[string]string{}, runs: map[string]claudeRun{}}
+	for _, file := range ordered {
+		out.sources = append(out.sources, file.path)
+		for call, record := range file.calls {
+			if _, known := out.calls[call]; !known {
+				out.calls[call] = record
+			}
+		}
+		for run, started := range file.runs {
+			if _, known := out.runs[run]; !known {
+				out.runs[run] = started
+			}
+		}
+	}
+	if len(ordered) == 1 {
+		out.items = ordered[0].items
+		return out
+	}
+	// What each file holds of its own: the records no earlier file holds.
+	owned := make([][]domain.RecordedItem, len(ordered))
+	seen := map[string]struct{}{}
+	for index, file := range ordered {
+		for _, item := range file.items {
+			if _, dup := seen[item.ID]; dup {
+				continue
+			}
+			seen[item.ID] = struct{}{}
+			owned[index] = append(owned[index], item)
+		}
+	}
+	next := make([]int, len(owned))
+	for {
+		pick := -1
+		for index, items := range owned {
+			if next[index] < len(items) && (pick < 0 || items[next[index]].AtMs < owned[pick][next[pick]].AtMs) {
+				pick = index
+			}
+		}
+		if pick < 0 {
+			return out
+		}
+		out.items = append(out.items, owned[pick][next[pick]])
+		next[pick]++
+	}
+}
+
+// claudeFileWorksIn reports whether a session file holds a record of work
+// inside the repository.
+func claudeFileWorksIn(file claudeFile, inScope *scopeMemo) bool {
+	for _, item := range file.items {
+		if inScope.holds(item.Folder) {
+			return true
+		}
+	}
+	return false
+}
+
 // addClaudeSession keeps a session that worked inside the repository, with
-// whatever of its file could not be read. A file that gave no record at all
-// cannot be placed in any repository, so its unread parts are reported rather
-// than dropped.
-func addClaudeSession(b *domain.SessionRecordBatch, session domain.RecordedSession, file claudeFile, inScope *scopeMemo) {
+// whatever of its files could not be read. A session whose files gave no
+// record at all cannot be placed in any repository, so their unread parts
+// are reported rather than dropped.
+func addClaudeSession(b *domain.SessionRecordBatch, session domain.RecordedSession, inScope *scopeMemo, files ...claudeFile) {
 	held := false
 	for _, item := range session.Items {
 		if inScope.holds(item.Folder) {
@@ -259,8 +458,10 @@ func addClaudeSession(b *domain.SessionRecordBatch, session domain.RecordedSessi
 	if !held && len(session.Items) > 0 {
 		return
 	}
-	for _, reason := range file.unread() {
-		b.Unread = append(b.Unread, domain.UnreadSessionRecord{Provider: domain.ProviderClaude, Source: file.path, Reason: reason})
+	for _, file := range files {
+		for _, reason := range file.unread() {
+			b.Unread = append(b.Unread, domain.UnreadSessionRecord{Provider: domain.ProviderClaude, Source: file.path, Reason: reason})
+		}
 	}
 }
 
@@ -305,11 +506,11 @@ func (r *ClaudeRecords) list() (sessions []string, subs []claudeSubFile, err err
 				sessions = append(sessions, filepath.Join(dir, entry.Name()))
 			case entry.IsDir():
 				root := filepath.Join(dir, entry.Name(), "subagents")
-				subs = appendClaudeSubFiles(subs, root, entry.Name())
+				subs = appendClaudeSubFiles(subs, root, entry.Name(), "")
 				workflows, _ := os.ReadDir(filepath.Join(root, "workflows"))
 				for _, workflow := range workflows {
 					if workflow.IsDir() {
-						subs = appendClaudeSubFiles(subs, filepath.Join(root, "workflows", workflow.Name()), entry.Name())
+						subs = appendClaudeSubFiles(subs, filepath.Join(root, "workflows", workflow.Name()), entry.Name(), workflow.Name())
 					}
 				}
 			}
@@ -320,12 +521,12 @@ func (r *ClaudeRecords) list() (sessions []string, subs []claudeSubFile, err err
 	return sessions, subs, nil
 }
 
-func appendClaudeSubFiles(subs []claudeSubFile, dir, folderSession string) []claudeSubFile {
+func appendClaudeSubFiles(subs []claudeSubFile, dir, folderSession, run string) []claudeSubFile {
 	entries, _ := os.ReadDir(dir)
 	for _, entry := range entries {
 		name := entry.Name()
 		if entry.Type().IsRegular() && strings.HasPrefix(name, "agent-") && strings.HasSuffix(name, ".jsonl") {
-			subs = append(subs, claudeSubFile{path: filepath.Join(dir, name), folderSession: folderSession, agent: strings.TrimSuffix(strings.TrimPrefix(name, "agent-"), ".jsonl")})
+			subs = append(subs, claudeSubFile{path: filepath.Join(dir, name), folderSession: folderSession, agent: strings.TrimSuffix(strings.TrimPrefix(name, "agent-"), ".jsonl"), run: run})
 		}
 	}
 	return subs
@@ -396,7 +597,7 @@ type claudeEnd struct {
 //
 // calls records the tool calls in wanted, or every tool call when all is set.
 func readClaudeFile(path string, wanted map[string]struct{}, all bool) claudeFile {
-	out, _ := continueClaudeFile(claudeFile{path: path, calls: map[string]string{}}, wanted, all)
+	out, _ := continueClaudeFile(claudeFile{path: path, calls: map[string]string{}, runs: map[string]claudeRun{}}, wanted, all)
 	return out
 }
 
@@ -408,6 +609,15 @@ func readClaudeFile(path string, wanted map[string]struct{}, all bool) claudeFil
 // beginning. What comes of going on is what a read of the whole file gives.
 func continueClaudeFile(earlier claudeFile, wanted map[string]struct{}, all bool) (claudeFile, bool) {
 	out := earlier
+	if out.calls == nil {
+		// A cache entry keeps no empty map.
+		out.calls = map[string]string{}
+	}
+	// The earlier read keeps its own runs; a cached one may be read again.
+	out.runs = make(map[string]claudeRun, len(earlier.runs))
+	for run, started := range earlier.runs {
+		out.runs[run] = started
+	}
 	file, err := providerfs.OpenRegularFile(out.path)
 	if err != nil {
 		out.openErr = err
@@ -463,6 +673,8 @@ func continueClaudeFile(earlier claudeFile, wanted map[string]struct{}, all bool
 		if !claudeConversation(entry) {
 			continue
 		}
+		// The content reader takes the same lines for records
+		// (claudeListedRecord).
 		at, timeErr := time.Parse(time.RFC3339Nano, entry.Timestamp)
 		if entry.UUID == "" || timeErr != nil {
 			out.badEntries++
@@ -486,6 +698,7 @@ func continueClaudeFile(earlier claudeFile, wanted map[string]struct{}, all bool
 		} else {
 			item.Branch = entry.GitBranch
 		}
+		run := entry.ToolUseResult.RunID
 		for _, block := range claudeBlocks(entry.Message) {
 			switch block.Type {
 			case "tool_use":
@@ -496,6 +709,12 @@ func continueClaudeFile(earlier claudeFile, wanted map[string]struct{}, all bool
 					out.calls[block.ID] = entry.UUID
 				}
 			case "tool_result":
+				// What the tool returned is the result's; the record holds
+				// one result.
+				if _, known := out.runs[run]; run != "" && block.ToolUseID != "" && !known {
+					out.runs[run] = claudeRun{Call: block.ToolUseID, Record: string(entry.SourceToolAssistantUUID)}
+				}
+				run = ""
 				started, running := pending[block.ToolUseID]
 				if !running {
 					continue

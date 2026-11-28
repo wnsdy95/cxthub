@@ -15,16 +15,39 @@ import (
 // PUT /repos/{repoID}/anchored-sessions/{provider}/{sessionID}. The server
 // takes the uploader from the signed-in account and replaces the session's
 // earlier report as a whole.
+//
+// A server from before the spawning call's identifier refuses a body that
+// names it, because it refuses every field it does not know. Only that
+// refusal is answered by sending the report once more without the field; the
+// receipt then says so, and the caller remembers what was really sent.
 func (c *BackendClient) PutAnchoredSession(ctx context.Context, repoID string, upload domain.AnchoredSessionUpload) (domain.AnchoredSessionReceipt, error) {
 	var receipt domain.AnchoredSessionReceipt
 	if err := domain.ValidateContentHash(domain.ContentHash(repoID)); err != nil {
 		return receipt, err
 	}
 	path := c.reposPath(repoID) + "/anchored-sessions/" + url.PathEscape(string(upload.Provider)) + "/" + url.PathEscape(upload.SessionID)
-	if err := c.doLimited(ctx, http.MethodPut, path, upload.Body, &receipt, 1<<20); err != nil {
+	err := c.doLimited(ctx, http.MethodPut, path, upload.Body, &receipt, 1<<20)
+	if err != nil && upload.Body.Spawn != nil && upload.Body.Spawn.CallID != "" && refusesSpawnCall(err) {
+		receipt = domain.AnchoredSessionReceipt{}
+		err = c.doLimited(ctx, http.MethodPut, path, upload.Body.WithoutSpawnCall(), &receipt, 1<<20)
+		receipt.WithoutSpawnCall = err == nil
+	}
+	if err != nil {
 		return domain.AnchoredSessionReceipt{}, err
 	}
 	return receipt, nil
+}
+
+// spawnCallUnknown is what a server's JSON decoder answers for a body field
+// it does not know, here the spawning call's identifier.
+const spawnCallUnknown = `json: unknown field "call_id"`
+
+// refusesSpawnCall reports whether the server refused a report only because
+// it does not know the spawning call's identifier.
+func refusesSpawnCall(err error) bool {
+	var rejection *HTTPError
+	return errors.As(err, &rejection) && rejection.Status == http.StatusBadRequest &&
+		rejection.Code == "bad_request" && rejection.Message == spawnCallUnknown
 }
 
 func anchoredSessionPath(c *BackendClient, repoID string, provider domain.ProviderKind, sessionID string) (string, error) {
