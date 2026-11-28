@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"errors"
+	"reflect"
 	"sort"
 	"strings"
 	"testing"
@@ -179,5 +180,62 @@ func searchFindsWhatTheReaderMayRead(t *testing.T, sizes []int) {
 	}
 	if _, err := service.SearchAnchored(systemTestContext(), repo, "parser"); !errors.Is(err, domain.ErrForbidden) {
 		t.Fatalf("a search by the server itself: %v", err)
+	}
+}
+
+// A conversation hit is titled by who said the message: another agent, the
+// coding tool, or the speaker's role. The marks decide; a user message
+// without them, as a CLI converted it before it read them, is read by the
+// shared text rules.
+func TestSearchHitSaysWhetherAnAgentOrTheToolSaidIt(t *testing.T) {
+	fixture := anchoredPublicationFixture(t)
+	service, repo := fixture.service, fixture.repo
+	alice := anchoredActor("member-a")
+	events := []domain.CIREvent{
+		{Kind: domain.EventMessage, Role: domain.RoleUser, Blocks: []domain.ContentBlock{{Type: "text", Text: "Fix the widget parser."}}},
+		{Kind: domain.EventMessage, Role: domain.RoleAssistant, Blocks: []domain.ContentBlock{{Type: "text", Text: "The widget parser is fixed."}}},
+		{Kind: domain.EventMessage, Role: domain.RoleUser, AgentMessage: true, AgentAuthor: "a1", Blocks: []domain.ContentBlock{{Type: "text", Text: "Report: the widget tests pass."}}},
+		{Kind: domain.EventMessage, Role: domain.RoleUser, AgentMessage: true, AgentAuthor: "harness:claude-code", Blocks: []domain.ContentBlock{{Type: "text", Text: "Base directory for the widget skill."}}},
+		{Kind: domain.EventMessage, Role: domain.RoleSystem, Blocks: []domain.ContentBlock{{Type: "text", Text: "Widget approval mode changed."}}},
+		{Kind: domain.EventMessage, Role: domain.RoleUser, Blocks: []domain.ContentBlock{{Type: "text", Text: "<task-notification>\n<summary>Widget build finished</summary>\n</task-notification>"}}},
+		{Kind: domain.EventMessage, Role: domain.RoleUser, Blocks: []domain.ContentBlock{{Type: "text", Text: "Another Claude session sent a message:\n<agent-message from=\"a2\">\nWidget docs written."}}},
+		{Kind: domain.EventMessage, Role: domain.RoleUser, AgentMessage: true, AgentAuthor: "parent-session", AgentRecipient: "a3", Blocks: []domain.ContentBlock{{Type: "text", Text: "Review the widget parser."}}},
+	}
+	doc := domain.SessionDoc{CIR: domain.CIRDocument{}}
+	doc.CIR.Envelope.CIRVersion, doc.CIR.Envelope.SourceProvider = domain.CIRVersionV2, "claude"
+	for index := range events {
+		events[index].Seq = index
+	}
+	doc.CIR.Events = events
+	raw, err := domain.CanonicalBytes(doc.CIR)
+	if err != nil {
+		t.Fatal(err)
+	}
+	doc.Hash = domain.HashContent(raw)
+	if _, err := fixture.storage.PutDoc(systemTestContext(), repo, doc); err != nil {
+		t.Fatal(err)
+	}
+	body := domain.AnchoredSessionBody{RuleVersion: domain.AnchoredSessionRuleVersion, Scope: domain.AnchoredScopeFolder, Records: len(events),
+		Content: &domain.AnchoredContent{Events: len(events), Parts: []domain.AnchoredContentPart{{Doc: doc.Hash, Events: len(events)}}},
+		Uncommitted: &domain.AnchoredUncommitted{AnchoredRange: domain.AnchoredRange{First: "m0", Last: "m7", FirstOrdinal: 0, LastOrdinal: len(events) - 1, FirstEvent: 0, Events: len(events)},
+			Places: []domain.AnchoredPlace{{Worktree: "app", Branch: "topic", Rule: domain.AnchoredPlaceRecorded}}}}
+	if _, err := service.PutAnchoredSession(alice, repo, domain.ProviderClaude, "session-w", body); err != nil {
+		t.Fatal(err)
+	}
+	want := map[int]string{0: "user", 1: "assistant", 2: "agent", 3: "notice", 4: "notice", 5: "notice", 6: "agent", 7: "agent"}
+	got := map[int]string{}
+	for _, query := range []string{"fix the widget", "the widget parser is", "widget tests", "widget skill", "widget approval", "widget build", "widget docs", "review the widget"} {
+		found, err := service.SearchAnchored(alice, repo, query)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, hit := range found.Hits {
+			if hit.Kind == domain.AnchoredHitSegment && hit.Event != nil {
+				got[*hit.Event] = hit.Title
+			}
+		}
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("hit titles by event:\n got %v\nwant %v", got, want)
 	}
 }

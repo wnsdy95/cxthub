@@ -97,6 +97,13 @@ type AnchoredSummary struct {
 	SegmentNo    int    `json:"segment_no,omitempty"`
 	Uploader     string `json:"uploader,omitempty"`
 	UploaderName string `json:"uploader_name,omitempty"`
+	// At and Pull are filled when summaries are read along a branch: the
+	// commit of the walk the summary stands at, and the pull request through
+	// which it stands there. At is Commit itself, or the commit a pull
+	// request was merged or squashed as (Pull is then its number), or the
+	// copy a rebase or cherry-pick made of Commit. They are never stored.
+	At   string `json:"at,omitempty"`
+	Pull int    `json:"pull,omitempty"`
 }
 
 // Validate reports whether the summary can be stored.
@@ -114,7 +121,7 @@ func (s AnchoredSummary) Validate() error {
 	if err != nil {
 		return err
 	}
-	if hash != s.BodyHash || s.CreatedAt.IsZero() || s.UpdatedAt.Before(s.CreatedAt) || s.SegmentNo != 0 || s.Uploader != "" || s.UploaderName != "" {
+	if hash != s.BodyHash || s.CreatedAt.IsZero() || s.UpdatedAt.Before(s.CreatedAt) || s.SegmentNo != 0 || s.Uploader != "" || s.UploaderName != "" || s.At != "" || s.Pull != 0 {
 		return fmt.Errorf("%w: anchored summary: the stored form does not agree with its content", ErrValidation)
 	}
 	return nil
@@ -128,17 +135,34 @@ const AnchoredMemoryLimit = 20
 const AnchoredMemoryLocalCommits = 50
 
 // AnchoredMemory is what the summaries say along a branch, the summary of
-// the newest commit first. It is found by walking the commits the server
-// read from the hosting provider back from the branch's newest commit, so it
-// goes on into the commits the branch started from: the newest summary of
-// the branch itself comes first, and where the branch has none, that of the
-// branch it was made from.
+// the newest commit first. It is found by walking back through the commits
+// the server read from the hosting provider, so it goes on into the commits
+// the branch started from: the newest summary of the branch itself comes
+// first, and where the branch has none, that of the branch it was made from.
+//
+// When the caller names the commits of its own folder and the server holds
+// some of them, the walk starts at those: every summary then stands at a
+// commit the folder has, whether or not the remote holds the branch, and
+// whatever the remote's branch went on to. Otherwise it starts at the
+// branch's newest commit on the remote, and a caller that names no commit
+// is read along the default branch when the remote holds no branch of that
+// name.
+//
+// Each summary is given as another session is given it
+// (AnchoredSummaryBody.Carried): what was true only for the session that
+// wrote it is left out, and a summary that then says nothing is passed over.
+// BodyHash still names the text as it is stored.
 type AnchoredMemory struct {
-	// Branch is the branch that was walked: the one asked for, or the
-	// default branch when the remote holds no branch of that name. Head is
-	// its newest commit. Both are empty when the remote was not read yet.
+	// Branch is the branch of the remote that was asked for, or the default
+	// branch it was read as, and Head its newest commit there. Both are empty
+	// when the remote was not read yet, and when the remote holds no branch
+	// of the name asked for and the walk started at the caller's commits.
 	Branch string `json:"branch,omitempty"`
 	Head   string `json:"head,omitempty"`
+	// Base is the newest of the caller's commits the server holds, when the
+	// walk started at the caller's commits: how far the server has seen the
+	// folder's history on the remote.
+	Base string `json:"base,omitempty"`
 	// Walked counts the commits of the remote the walk went through.
 	Walked    int               `json:"walked"`
 	Summaries []AnchoredSummary `json:"summaries"`

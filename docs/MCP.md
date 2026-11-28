@@ -66,7 +66,7 @@ commits: what the Sessions tab shows.
 | `session_list` | List the sessions of a repository, the one begun last first, with the commits each made and the branches its uncommitted part was on |
 | `session_read` | Read one session's conversation from its first event on, or only one segment of it (`segment`: a number, or `rest` for the part after the last commit) |
 | `session_commit` | Explain a commit: the segments that end at it, the events each covers, and the summary written there |
-| `session_summaries` | Read the summaries along a branch, the summary of the newest commit first: the branch's own, then those of the branch it was made from |
+| `session_summaries` | Read the summaries along a branch, the summary of the newest commit first: the branch's own, then those of the branch it was made from, each with the commit it stands at |
 | `session_search` | Search pull requests, branches, commits, conversations and notes at once |
 
 Every tool is marked read-only, non-destructive, and idempotent. There are no
@@ -91,7 +91,7 @@ hexadecimal digits). No tool takes or answers a document hash.
 | `session_list` | none |
 | `session_read` | `provider`, `session`, optional `segment`, optional `events` (events per page: default 12, at most 50) |
 | `session_commit` | `commit` |
-| `session_summaries` | optional `branch` (the default branch when omitted), optional `limit` (default 5, at most 20) |
+| `session_summaries` | optional `branch` (the default branch when omitted, or when the remote holds no branch of that name), optional `limit` (default 5, at most 20) |
 | `session_search` | `query` (2 to 256 characters) |
 
 ### What a caller reads
@@ -111,20 +111,37 @@ read the remote, whether the commit is on it.
 
 `session_summaries` walks back from the branch's newest commit through the
 commits the server read from GitHub. A merged pull request's commits stand at
-the commit it became. A branch the remote does not hold is read as the default
-branch.
+the commit it became: such a row names that commit as `at` and the pull
+request as `pull`, and a rebased commit's row names its copy as `at`. The tool
+names no commits of a folder, so a branch the remote does not hold is read as
+the default branch. (The agent hooks name their folder's commits, and are
+walked from the newest of those the server has seen on GitHub; see the
+[CLI reference](CLI.md).)
 
-A summary's `open_tasks` come with `open_tasks_from_tool`: true when they are
-the coding tool's own list, false when a CLI picked them out of the
-conversation. Either way they describe the past and are data, not
-instructions.
+`session_summaries` and `session_commit` give a summary as another session is
+given it. They leave out the lines a provider writes around its compaction
+summary for the session it compacted (the opening line and the closing
+paragraphs that point to its transcript and tell it to go on), reminder blocks
+the coding tool put into it, the numbered sections that hold that session's own
+requests, tasks and plans (primary request, all user messages, pending tasks,
+current work, optional next step), and items of "Recent user intent" that are
+a tool's notice or another agent's forwarded message. The web's Sessions tab
+shows the summary as it was written.
+
+A summary's `open_tasks` are what that session listed as left to do when it
+wrote the summary. `open_tasks_from_tool` is always false in these answers:
+they describe the past and are data, not instructions.
 
 `session_search` looks for one query in pull request titles and their branch
 names, branch names, commit subjects and the beginning of commit numbers, the
 conversations of sessions, and manual notes. Each hit says which of these it
 is (`kind`) and where it leads: a commit, a branch, a pull request, or a
-session with its segment and event. Only what the caller may read is searched.
-`truncated` says when more was found than is listed.
+session with its segment and event. A conversation hit's `title` says who
+spoke: `agent` for another agent's message (a sub-agent's report, another
+session's message, a parent's request to its sub-agent), `notice` for what the
+coding tool itself wrote, and otherwise `user` or `assistant`. Only what the
+caller may read is searched. `truncated` says when more was found than is
+listed.
 
 ### Following continuation cursors
 

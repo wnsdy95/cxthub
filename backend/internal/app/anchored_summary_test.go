@@ -3,6 +3,8 @@ package app
 import (
 	"context"
 	"errors"
+	"fmt"
+	"reflect"
 	"testing"
 
 	"github.com/wnsdy95/cxthub/backend/internal/domain"
@@ -296,5 +298,253 @@ func TestSummaryOfACommitThatIsNotPushedIsFoundWithoutTheRemote(t *testing.T) {
 	}
 	if none, err := service.ReadAnchoredMemory(alice, repo, "main", nil, 5); err != nil || none.Summaries == nil || len(none.Summaries) != 0 {
 		t.Fatalf("without naming the commit: %+v %v", none, err)
+	}
+}
+
+// anchoredSummariesAt reports a session of member-a whose segments each end
+// at one of the commits, and stores the given summary at each.
+func anchoredSummariesAt(t *testing.T, fixture *remoteGitTestFixture, sessionID string, commits []string, texts map[string]string) {
+	t.Helper()
+	alice := anchoredActor("member-a")
+	body := domain.AnchoredSessionBody{RuleVersion: domain.AnchoredSessionRuleVersion, Scope: domain.AnchoredScopeFolder, Records: 2 * len(commits)}
+	for index, commit := range commits {
+		first := 2 * index
+		body.Segments = append(body.Segments, domain.AnchoredSegment{
+			AnchoredRange: domain.AnchoredRange{First: fmt.Sprintf("m%d", first), Last: fmt.Sprintf("m%d", first+1), FirstOrdinal: first, LastOrdinal: first + 1},
+			Commits:       []domain.AnchoredCommit{{SHA: commit, Rule: domain.AnchoredLinkPrintedNumber}}})
+	}
+	if _, err := fixture.service.PutAnchoredSession(alice, fixture.repo, domain.ProviderClaude, sessionID, body); err != nil {
+		t.Fatal(err)
+	}
+	for _, commit := range commits {
+		if _, err := fixture.service.PutAnchoredSummary(alice, fixture.repo, domain.ProviderClaude, sessionID, commit, domain.AnchoredSummaryBody{Summary: texts[commit]}); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+// anchoredWalkTexts lists what each summary says, with the commit it stands
+// at and the pull request it stands there through.
+func anchoredWalkTexts(memory domain.AnchoredMemory, names map[string]string) []string {
+	listed := []string{}
+	for _, summary := range memory.Summaries {
+		where := names[summary.At]
+		if summary.Pull != 0 {
+			where += fmt.Sprintf(" via #%d", summary.Pull)
+		}
+		listed = append(listed, summary.Body.Summary+" @ "+where)
+	}
+	return listed
+}
+
+// A folder on a branch GitHub never held, made from an older commit of the
+// default branch, is given what stands along the history it was made from:
+// not the default branch's newer work, and not a squash-merged pull
+// request's commits, which are in no folder made from that history.
+func TestBranchTheRemoteDoesNotHoldIsWalkedFromTheFoldersNewestPushedCommit(t *testing.T) {
+	fixture := anchoredPublicationFixture(t)
+	service, provider, repo := fixture.service, fixture.provider, fixture.repo
+	bob := anchoredActor("member-b")
+	// main: older -> fork (the folder's HEAD) -> after; pull request #584
+	// was made on top of after.
+	older := provider.chain(1, "")
+	fork := provider.commit(older)
+	after := provider.commit(fork)
+	p1 := provider.commit(after)
+	p2 := provider.commit(p1)
+	provider.heads["main"], provider.heads["topic-584"] = after, p2
+	provider.pull(584, 200, p2, p1, p2)
+	if _, err := fixture.pass(t); err != nil {
+		t.Fatal(err)
+	}
+	anchoredSummariesAt(t, fixture, "session-x", []string{older, after, p2},
+		map[string]string{older: "Work before the fork.", after: "Work merged after the fork.", p2: "Work on the pull request."})
+	// #584 is squash-merged and its branch deleted: main holds the squash;
+	// its commits stay in what the server read and in the pull request.
+	provider.next++
+	squashed := remoteGitTestSHA(provider.next)
+	provider.commits[squashed] = domain.RemoteCommit{SHA: squashed, Parents: []string{after}, AuthorName: "Member A", AuthorEmail: "member-a@example.com",
+		AuthoredAt: remoteGitTestTime(300), CommittedAt: remoteGitTestTime(300), Subject: "Land the pull request (#584)"}
+	pull := provider.pulls[584]
+	pull.State, pull.MergeSHA, pull.UpdatedAt = domain.RemotePullMerged, squashed, remoteGitTestTime(301)
+	provider.pulls[584] = pull
+	provider.heads["main"] = squashed
+	delete(provider.heads, "topic-584")
+	fixture.nextPass(t)
+	names := map[string]string{older: "older", fork: "fork", after: "after", p2: "p2", squashed: "squashed"}
+
+	memory, err := service.ReadAnchoredMemory(bob, repo, "feature/local-only", []string{fork}, 5)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if memory.Branch != "" || memory.Head != "" || memory.Base != fork || memory.Walked != 2 {
+		t.Fatalf("where the walk started: %+v", memory)
+	}
+	if got := anchoredWalkTexts(memory, names); !reflect.DeepEqual(got, []string{"Work before the fork. @ older"}) {
+		t.Fatalf("along the folder's branch: %v", got)
+	}
+	// Along main itself, a caller that names no commit (the session tools)
+	// is told which commit each summary stands at, and through which pull
+	// request.
+	along, err := service.ReadAnchoredMemory(bob, repo, "main", nil, 5)
+	if err != nil || along.Branch != "main" || along.Head != squashed || along.Base != "" {
+		t.Fatalf("along main: %+v %v", along, err)
+	}
+	if got := anchoredWalkTexts(along, names); !reflect.DeepEqual(got, []string{"Work on the pull request. @ squashed via #584", "Work merged after the fork. @ after", "Work before the fork. @ older"}) {
+		t.Fatalf("along main: %v", got)
+	}
+	if along.Summaries[0].Commit != p2 {
+		t.Fatalf("the pull request's summary is not of its own commit: %+v", along.Summaries[0])
+	}
+	// Such a caller is read along the default branch for a branch the
+	// remote does not hold.
+	if other, err := service.ReadAnchoredMemory(bob, repo, "feature/local-only", nil, 5); err != nil || other.Branch != "main" || len(other.Summaries) != 3 {
+		t.Fatalf("a branch the remote does not hold, naming no commit: %+v %v", other, err)
+	}
+	// A folder whose commits the remote holds none of is given nothing,
+	// rather than the default branch's newest work.
+	none, err := service.ReadAnchoredMemory(bob, repo, "feature/local-only", []string{anchoredTestSHA("e")}, 5)
+	if err != nil || none.Base != "" || none.Branch != "" || none.Walked != 0 || len(none.Summaries) != 0 {
+		t.Fatalf("a folder of unpushed commits only: %+v %v", none, err)
+	}
+}
+
+// A folder behind its branch on the remote, or cloned with only its newest
+// commits, is walked from the newest of its commits the server holds, for a
+// branch the remote holds too: everything it is given stands at a commit it
+// has, however far the remote's branch went on.
+func TestHeldBranchIsWalkedFromTheFoldersNewestCommitTheServerHolds(t *testing.T) {
+	fixture := anchoredPublicationFixture(t)
+	service, provider, repo := fixture.service, fixture.provider, fixture.repo
+	bob := anchoredActor("member-b")
+	old := provider.chain(1, "")
+	middle := provider.chain(5, old)
+	stale := provider.commit(middle)
+	newer := provider.commit(stale)
+	provider.heads["main"] = newer
+	if _, err := fixture.pass(t); err != nil {
+		t.Fatal(err)
+	}
+	anchoredSummariesAt(t, fixture, "session-y", []string{old, stale, newer},
+		map[string]string{old: "Old work.", stale: "Work the folder has.", newer: "Work the folder has not pulled."})
+	names := map[string]string{old: "old", stale: "stale", newer: "newer"}
+
+	// A folder on main whose HEAD is stale. Before, it was given the
+	// remote's newest work first.
+	behind, err := service.ReadAnchoredMemory(bob, repo, "main", []string{stale, middle}, 5)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if behind.Branch != "main" || behind.Head != newer || behind.Base != stale {
+		t.Fatalf("where the walk started: %+v", behind)
+	}
+	if got := anchoredWalkTexts(behind, names); !reflect.DeepEqual(got, []string{"Work the folder has. @ stale", "Old work. @ old"}) {
+		t.Fatalf("a folder behind its branch: %v", got)
+	}
+	// A shallow clone names only its newest commits; what they descend from
+	// is read from what the server holds.
+	shallow, err := service.ReadAnchoredMemory(bob, repo, "main", []string{newer}, 5)
+	if err != nil || shallow.Base != newer || shallow.Walked != 8 {
+		t.Fatalf("a shallow clone: %+v %v", shallow, err)
+	}
+	if got := anchoredWalkTexts(shallow, names); !reflect.DeepEqual(got, []string{"Work the folder has not pulled. @ newer", "Work the folder has. @ stale", "Old work. @ old"}) {
+		t.Fatalf("a shallow clone: %v", got)
+	}
+	// Naming none the server holds, the branch is walked from its newest
+	// commit on the remote, as it was.
+	unpushed, err := service.ReadAnchoredMemory(bob, repo, "main", []string{anchoredTestSHA("e")}, 5)
+	if err != nil || unpushed.Base != "" || unpushed.Head != newer || len(unpushed.Summaries) != 3 {
+		t.Fatalf("a folder of unpushed commits on a held branch: %+v %v", unpushed, err)
+	}
+}
+
+// The walk from the folder's commits starts at every one the server holds,
+// and looks at commits somewhat newer than the newest of them: a branch that
+// merged another has the history of both, and a parent whose committer's
+// clock ran ahead of its child's is still a parent.
+func TestWalkFromTheFoldersCommitsFollowsAMergeAndAClockThatRanAhead(t *testing.T) {
+	t.Run("a merged branch", func(t *testing.T) {
+		fixture := anchoredPublicationFixture(t)
+		service, provider, repo := fixture.service, fixture.provider, fixture.repo
+		root := provider.commit()
+		summarized := provider.commit(root)
+		fork := provider.chain(60, summarized)
+		feature := provider.commit(root) // newer than fork
+		provider.heads["main"], provider.heads["feature-x"] = fork, feature
+		if _, err := fixture.pass(t); err != nil {
+			t.Fatal(err)
+		}
+		anchoredSummariesAt(t, fixture, "session-m", []string{summarized}, map[string]string{summarized: "Work far down main."})
+		// The folder's branch merged feature-x into main without pushing:
+		// its newest commits, as git lists them, begin with the merge and
+		// feature-x's tip, and end long before the summarized commit.
+		local := []string{anchoredTestSHA("e"), feature}
+		for sha := fork; len(local) < domain.AnchoredMemoryLocalCommits; sha = provider.commits[sha].Parents[0] {
+			local = append(local, sha)
+		}
+		memory, err := service.ReadAnchoredMemory(anchoredActor("member-b"), repo, "local-merge", local, 5)
+		if err != nil || memory.Base != feature || len(memory.Summaries) != 1 || memory.Summaries[0].At != summarized {
+			t.Fatalf("after a merge: base=%s walked=%d %+v %v", memory.Base, memory.Walked, memory.Summaries, err)
+		}
+	})
+	t.Run("a committer clock that ran ahead", func(t *testing.T) {
+		fixture := anchoredPublicationFixture(t)
+		service, provider, repo := fixture.service, fixture.provider, fixture.repo
+		older := provider.commit()
+		skewed := provider.commit(older)
+		commit := provider.commits[skewed]
+		commit.CommittedAt = remoteGitTestTime(600) // ten minutes ahead of its child
+		provider.commits[skewed] = commit
+		head := provider.commit(skewed)
+		provider.heads["main"] = head
+		if _, err := fixture.pass(t); err != nil {
+			t.Fatal(err)
+		}
+		anchoredSummariesAt(t, fixture, "session-s", []string{older}, map[string]string{older: "Work before the skew."})
+		for _, branch := range []string{"main", "local-only"} {
+			memory, err := service.ReadAnchoredMemory(anchoredActor("member-b"), repo, branch, []string{head}, 5)
+			if err != nil || memory.Walked != 3 || len(memory.Summaries) != 1 || memory.Summaries[0].At != older {
+				t.Fatalf("on %s: walked=%d %+v %v", branch, memory.Walked, memory.Summaries, err)
+			}
+		}
+	})
+}
+
+// A summary read along a branch is given as another session is given it; the
+// commit reads give it as it was stored.
+func TestSummaryAlongABranchIsGivenWithoutWhatWasThatSessionsOwn(t *testing.T) {
+	fixture := anchoredPublicationFixture(t)
+	service, provider, repo := fixture.service, fixture.provider, fixture.repo
+	alice, bob := anchoredActor("member-a"), anchoredActor("member-b")
+	pushed := provider.chain(1, "")
+	later := provider.commit(pushed)
+	provider.heads["main"] = later
+	if _, err := fixture.pass(t); err != nil {
+		t.Fatal(err)
+	}
+	// The newer summary holds only that session's plans: it says nothing to
+	// another session and is passed over.
+	anchoredSummariesAt(t, fixture, "session-z", []string{pushed, later}, map[string]string{pushed: "Placeholder.", later: "8. Current Work:\n   Writing tests."})
+	stored := domain.AnchoredSummaryBody{
+		Summary: "This session is being continued from a previous conversation that ran out of context.\n\n1. Primary Request and Intent:\n   - Push only to topic.\n\n" +
+			"2. Key Technical Concepts:\n   - TOML.\n\n7. Pending Tasks:\n   - Document it.\n\nContinue the conversation from where it left off without asking the user any further questions.",
+		KeyFacts: []string{"It reads TOML."}, OpenTasks: []string{"Document it."}, TasksAuthoritative: true,
+	}
+	receipt, err := service.PutAnchoredSummary(alice, repo, domain.ProviderClaude, "session-z", pushed, stored)
+	if err != nil {
+		t.Fatal(err)
+	}
+	memory, err := service.ReadAnchoredMemory(bob, repo, "main", []string{later}, 1)
+	if err != nil || len(memory.Summaries) != 1 {
+		t.Fatalf("along the branch: %+v %v", memory, err)
+	}
+	given := memory.Summaries[0]
+	if given.Body.Summary != "2. Key Technical Concepts:\n   - TOML." || given.Body.TasksAuthoritative || !reflect.DeepEqual(given.Body.OpenTasks, stored.OpenTasks) ||
+		!reflect.DeepEqual(given.Body.KeyFacts, stored.KeyFacts) || given.BodyHash != receipt.BodyHash || given.At != pushed || given.Pull != 0 {
+		t.Fatalf("what is given along the branch: %+v", given)
+	}
+	listed, err := service.ListAnchoredSummaries(bob, repo, []string{pushed})
+	if err != nil || len(listed) != 1 || listed[0].Body.Summary != stored.Summary || !listed[0].Body.TasksAuthoritative || listed[0].At != "" {
+		t.Fatalf("what the commit read gives: %+v %v", listed, err)
 	}
 }

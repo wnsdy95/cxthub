@@ -55,7 +55,12 @@ func (queries *Queries) readDocViewEvents(ctx context.Context, repo, hash domain
 				return out, err
 			}
 			shown := view == "all" || view == "raw" || (entry.Kind == domain.EventMessage && (view == "chat" || (entry.Role == string(domain.RoleUser) && !entry.CompactSummary)))
-			deferred := entry.Length > docViewBytes || (view != "raw" && (!shown || entry.Kind == domain.EventToolCall || entry.Kind == domain.EventToolResult || entry.Kind == domain.EventReasoning || entry.CompactSummary))
+			// A call between agents is sent in full where it is shown, as a
+			// message is: a reader sees what was asked and reported without
+			// opening each call. Other tool traffic and reasoning are
+			// described, and read when they are opened.
+			toolWork := entry.Kind == domain.EventToolCall && !domain.AgentExchangeTool(entry.ToolName)
+			deferred := entry.Length > docViewBytes || (view != "raw" && (!shown || toolWork || entry.Kind == domain.EventToolResult || entry.Kind == domain.EventReasoning || entry.CompactSummary))
 			event := domain.CIREvent{Kind: entry.Kind, Role: domain.Role(entry.Role), Seq: entry.Seq, ToolName: entry.ToolName, CompactSummary: entry.CompactSummary}
 			cost := entry.Length + 128
 			if deferred {

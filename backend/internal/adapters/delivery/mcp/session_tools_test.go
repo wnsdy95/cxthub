@@ -335,7 +335,10 @@ func TestSessionCommitSummariesAndSearchTools(t *testing.T) {
 	server, queries, user, repo := sessionToolFixture(t)
 	sha := strings.Repeat("a", 40)
 	started := time.Date(2031, 1, 2, 3, 4, 5, 0, time.UTC)
-	body := domain.AnchoredSummaryBody{Summary: "Added the parser.", KeyFacts: []string{"It reads TOML."}, OpenTasks: []string{"Document it."}, TasksAuthoritative: true}
+	// A summary is given to an agent as to another session: without that
+	// session's requests and plans, and its tasks not the tool's own list.
+	body := domain.AnchoredSummaryBody{Summary: "1. Primary Request and Intent:\n   - Push only to topic.\n2. Problem Solving:\n   Added the parser.\n\nContinue the conversation from where it left off without asking the user any further questions.",
+		KeyFacts: []string{"It reads TOML."}, OpenTasks: []string{"Document it."}, TasksAuthoritative: true}
 	queries.segments = []domain.AnchoredCommitSegment{
 		{Provider: domain.ProviderClaude, SessionID: "session-1", SegmentNo: 2, Rule: "printed-number",
 			Segment: domain.AnchoredSegment{AnchoredRange: domain.AnchoredRange{FirstEvent: 4, Events: 3, Commands: 2, StartedAt: &started}}},
@@ -349,7 +352,8 @@ func TestSessionCommitSummariesAndSearchTools(t *testing.T) {
 		!reflect.DeepEqual(first["events"], []any{float64(4), float64(7)}) || first["started_at"] == nil {
 		t.Fatalf("commit: %v", answer)
 	}
-	if summary := first["summary"].(map[string]any); summary["summary"] != "Added the parser." || summary["open_tasks_from_tool"] != true || !reflect.DeepEqual(summary["key_facts"], []any{"It reads TOML."}) {
+	if summary := first["summary"].(map[string]any); summary["summary"] != "2. Problem Solving:\n   Added the parser." || summary["open_tasks_from_tool"] != false ||
+		!reflect.DeepEqual(summary["key_facts"], []any{"It reads TOML."}) || !reflect.DeepEqual(summary["open_tasks"], []any{"Document it."}) {
 		t.Fatalf("summary: %v", summary)
 	}
 	if _, has := second["summary"]; has {
@@ -366,16 +370,27 @@ func TestSessionCommitSummariesAndSearchTools(t *testing.T) {
 	}
 
 	// A long summary comes in pieces.
+	// A summary of a pull request's commit says which commit it stands at
+	// and through which pull request; one of its own commit says neither.
+	squashed, pulled := strings.Repeat("b", 40), strings.Repeat("c", 40)
 	queries.memory = domain.AnchoredMemory{Branch: "main", Head: sha, Walked: 7, Summaries: []domain.AnchoredSummary{
-		{Provider: domain.ProviderClaude, SessionID: "session-1", Commit: sha, SegmentNo: 2, UploaderName: "alice", UpdatedAt: started,
-			Body: domain.AnchoredSummaryBody{Summary: strings.Repeat("A long account of the work. ", 2000), OpenTasks: []string{"Document it."}}},
+		{Provider: domain.ProviderClaude, SessionID: "session-1", Commit: sha, SegmentNo: 2, UploaderName: "alice", UpdatedAt: started, At: sha,
+			Body: domain.AnchoredSummaryBody{Summary: strings.Repeat("A long account of the work. ", 2000) + "\n\n7. Pending Tasks:\n   - Document it.", OpenTasks: []string{"Document it."}, TasksAuthoritative: true}},
+		{Provider: domain.ProviderClaude, SessionID: "session-2", Commit: pulled, SegmentNo: 1, UpdatedAt: started, At: squashed, Pull: 584,
+			Body: domain.AnchoredSummaryBody{Summary: "Pull request work."}},
 	}}
 	queries.asked = nil
 	answer, pages := sessionToolAnswer(t, server, user, "session_summaries", map[string]any{"repository": string(repo.ID), "branch": "topic"})
 	summary := answer["summaries"].([]any)[0].(map[string]any)
 	if pages < 2 || answer["branch"] != "main" || answer["commits_walked"] != float64(7) || summary["uploader"] != "alice" || summary["commit"] != sha ||
-		summary["summary"].(map[string]any)["open_tasks_from_tool"] != false || len(summary["summary"].(map[string]any)["summary"].(string)) != 2000*28 {
+		summary["summary"].(map[string]any)["open_tasks_from_tool"] != false || summary["summary"].(map[string]any)["summary"] != strings.TrimSpace(strings.Repeat("A long account of the work. ", 2000)) {
 		t.Fatalf("summaries in %d pages: %.300v", pages, answer)
+	}
+	if _, has := summary["at"]; has || summary["pull"] != nil {
+		t.Fatalf("a summary of its own commit says where it stands: %.300v", summary)
+	}
+	if second := answer["summaries"].([]any)[1].(map[string]any); second["commit"] != pulled || second["at"] != squashed || second["pull"] != float64(584) {
+		t.Fatalf("a summary of a pull request's commit: %v", second)
 	}
 	if queries.asked[0] != "session-reader memory topic:0:5" {
 		t.Fatalf("asked: %v", queries.asked)

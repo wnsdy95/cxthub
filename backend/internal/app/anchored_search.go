@@ -230,13 +230,37 @@ func (s *Service) searchAnchoredConversations(ctx context.Context, repo domain.C
 					break
 				}
 				snippet, _ := domain.AnchoredSnippet(event.Text, query)
-				hits = append(hits, domain.AnchoredSearchHit{Kind: domain.AnchoredHitSegment, Title: event.Role, Snippet: snippet,
+				title := s.anchoredSpeakerOf(reads, repo, part.Doc, event)
+				hits = append(hits, domain.AnchoredSearchHit{Kind: domain.AnchoredHitSegment, Title: title, Snippet: snippet,
 					Provider: session.view.Provider, SessionID: session.view.SessionID, SegmentNo: segmentNo, Rest: rest, Event: &index, At: session.view.Body.EndedAt})
 				kept++
 			}
 		}
 	}
 	return hits, truncated, nil
+}
+
+// anchoredSpeakerPrefix is how much of a matched event is read to learn
+// whether another agent or the coding tool said it: the agent fields come
+// first in its canonical form.
+const anchoredSpeakerPrefix = 1 << 10
+
+// anchoredSpeakerOf names who said a matched message, as a conversation hit
+// is titled: "agent" for another agent's message, "notice" for what the
+// coding tool wrote, and otherwise the speaker's role. The search index keeps
+// only the role and the text, so the beginning of the event is read for its
+// agent fields. A message that cannot be read so is named by its role and
+// text alone.
+func (s *Service) anchoredSpeakerOf(ctx context.Context, repo, doc domain.ContentHash, event domain.DocEventIndex) string {
+	role := domain.Role(event.Role)
+	if role == domain.RoleSystem || role == domain.RoleDeveloper {
+		return domain.ConversationSpeaker(role, false, "", event.Text)
+	}
+	agent, author := false, ""
+	if read, err := s.ReadDocFragments(ctx, repo, doc, event.Index, 0, 1, anchoredSpeakerPrefix); err == nil && len(read.Fragments) == 1 && read.Fragments[0].Index == event.Index {
+		agent, author = domain.CIREventAgentMarks([]byte(read.Fragments[0].JSON))
+	}
+	return domain.ConversationSpeaker(role, agent, author, event.Text)
 }
 
 var _ inbound.AnchoredSearch = (*Service)(nil)

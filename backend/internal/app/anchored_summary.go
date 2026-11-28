@@ -15,9 +15,15 @@ import (
 // anchoredSummaryCommits is the most commits one read of summaries names.
 const anchoredSummaryCommits = 200
 
-// anchoredMemoryCommits is how many of the newest commits the server holds a
-// walk along a branch looks at.
+// anchoredMemoryCommits is how many of the commits the server holds a walk
+// along a branch looks at: the newest ones, or those older than where a
+// walk from the caller's own commits starts.
 const anchoredMemoryCommits = 1000
+
+// anchoredMemoryClockMargin is how much newer than the newest commit a walk
+// starts at a commit may be and still be looked at: a parent whose
+// committer's clock ran ahead of its child's is not left out.
+const anchoredMemoryClockMargin = 24 * time.Hour
 
 func (s *Service) anchoredSummaryStore() (outbound.AnchoredSummaryStore, error) {
 	store, ok := s.meta.(outbound.AnchoredSummaryStore)
@@ -129,18 +135,28 @@ func (s *Service) ListAnchoredSummaries(ctx context.Context, repo domain.Content
 }
 
 // ReadAnchoredMemory lists the summaries along a branch that the caller may
-// read, the summary of the newest commit first. The walk goes back from the
-// branch's newest commit through the commits the server read from the
-// hosting provider, so after the branch's own commits come those of the
-// branch it was made from. A commit a pull request was merged as, also by a
-// squash, stands for that pull request's commits; a commit that was rebased
-// or cherry-picked is found at its copy. A branch the remote does not hold
-// is read as the default branch.
+// read, the summary of the newest commit first, each as another session is
+// given it (AnchoredSummaryBody.Carried). The walk goes back through the
+// commits the server read from the hosting provider, so after the branch's
+// own commits come those of the branch it was made from. A commit a pull
+// request was merged as, also by a squash, stands for that pull request's
+// commits; a commit that was rebased or cherry-picked is found at its copy.
+// Each summary says which commit of the walk it stands at, and through which
+// pull request.
 //
 // local names the newest commits of the branch as the caller's own folder
 // has it, the newest first. They are looked at first, in that order: what a
 // member committed and did not push, or pushed a moment ago, is newer than
-// anything the server read of that branch.
+// anything the server read of that branch. When the server holds some of
+// them, the walk starts at those and not at the branch's newest commit on
+// the remote, whether the remote holds the branch or not: a folder behind
+// its remote branch, or cloned without its whole history, is given only
+// what stands at a commit it has. When it holds none of them, a branch the
+// remote holds is walked from its newest commit, and one it does not hold is
+// not walked at all: the default branch's newest work is not in that folder.
+// Only a caller that names no commit (an agent through the session tools)
+// is read along the default branch when the remote holds no branch of the
+// name asked for.
 func (s *Service) ReadAnchoredMemory(ctx context.Context, repo domain.ContentHash, branch string, local []string, limit int) (domain.AnchoredMemory, error) {
 	if err := validateHashes(repo); err != nil {
 		return domain.AnchoredMemory{}, err
@@ -170,24 +186,27 @@ func (s *Service) ReadAnchoredMemory(ctx context.Context, repo domain.ContentHas
 		var ancestors []domain.RemoteCommit
 		merged := map[string]domain.RemotePull{}
 		if read {
-			if ancestors, merged, err = walkAnchoredMemory(bound, repo, remote, state.DefaultBranch, branch, &memory); err != nil {
+			if ancestors, merged, err = walkAnchoredMemory(bound, repo, remote, state.DefaultBranch, branch, local, &memory); err != nil {
 				return memory, err
 			}
 		}
 		// Where summaries are looked for, newest first: each commit, and after
 		// a commit a pull request was merged as, that pull request's commits.
+		// Each stands at a commit of the walk, through a pull request or not.
 		position, asked := map[string]int{}, []string{}
-		one := func(sha string) {
+		standsAt, viaPull := map[string]string{}, map[string]int{}
+		one := func(sha, at string, number int) {
 			if _, dup := position[sha]; !dup {
 				position[sha] = len(asked)
 				asked = append(asked, sha)
+				standsAt[sha], viaPull[sha] = at, number
 			}
 		}
 		place := func(sha string) {
-			one(sha)
+			one(sha, sha, 0)
 			if pull, ok := merged[sha]; ok {
 				for index := len(pull.Commits) - 1; index >= 0; index-- {
-					one(pull.Commits[index])
+					one(pull.Commits[index], sha, pull.Number)
 				}
 			}
 		}
@@ -224,6 +243,7 @@ func (s *Service) ReadAnchoredMemory(ctx context.Context, repo domain.ContentHas
 						if !held && at >= 0 {
 							position[commit.SHA] = at
 							asked = append(asked, commit.SHA)
+							standsAt[commit.SHA], viaPull[commit.SHA] = standsAt[asked[at]], viaPull[asked[at]]
 						}
 					}
 				}
@@ -241,10 +261,20 @@ func (s *Service) ReadAnchoredMemory(ctx context.Context, repo domain.ContentHas
 			return memory, err
 		}
 		sort.SliceStable(readable, func(left, right int) bool { return position[readable[left].Commit] < position[readable[right].Commit] })
-		if len(readable) > limit {
-			readable = readable[:limit]
+		// Each is given as another session is given it; one that then says
+		// nothing at all is passed over.
+		given := make([]domain.AnchoredSummary, 0, min(len(readable), limit))
+		for _, summary := range readable {
+			if len(given) == limit {
+				break
+			}
+			summary.At, summary.Pull = standsAt[summary.Commit], viaPull[summary.Commit]
+			summary.Body = summary.Body.Carried()
+			if summary.Body.Summary != "" || len(summary.Body.KeyFacts) > 0 || len(summary.Body.OpenTasks) > 0 {
+				given = append(given, summary)
+			}
 		}
-		memory.Summaries = readable
+		memory.Summaries = given
 		return memory, nil
 	})
 	if err != nil {
@@ -254,11 +284,16 @@ func (s *Service) ReadAnchoredMemory(ctx context.Context, repo domain.ContentHas
 	return memory, nil
 }
 
-// walkAnchoredMemory reads the commits of a branch on the remote, newest
-// first: each commit the branch's newest commit descends from, among the
-// newest commits the server holds. It also answers the merged pull requests
-// by the commit each became, and says in memory which branch it walked.
-func walkAnchoredMemory(ctx context.Context, repo domain.ContentHash, remote outbound.RemoteGitStore, defaultBranch, branch string, memory *domain.AnchoredMemory) ([]domain.RemoteCommit, map[string]domain.RemotePull, error) {
+// walkAnchoredMemory reads the commits along a branch on the remote, newest
+// first: those the walk's start descends from, among the commits the server
+// holds. The walk starts at the commits of local the server holds, when it
+// holds any. Otherwise it starts at the branch's newest commit on the remote;
+// a caller that named commits of its folder, none of them held, on a branch
+// the remote does not hold, walks nothing; and a caller that named none is
+// walked along the default branch in place of a branch the remote does not
+// hold. It also answers the merged pull requests by the commit each became,
+// and says in memory where it walked.
+func walkAnchoredMemory(ctx context.Context, repo domain.ContentHash, remote outbound.RemoteGitStore, defaultBranch, branch string, local []string, memory *domain.AnchoredMemory) ([]domain.RemoteCommit, map[string]domain.RemotePull, error) {
 	merged := map[string]domain.RemotePull{}
 	pulls, err := remote.ListRemotePulls(ctx, repo)
 	if err != nil {
@@ -277,16 +312,47 @@ func walkAnchoredMemory(ctx context.Context, repo domain.ContentHash, remote out
 	for _, listed := range branches {
 		heads[listed.Name] = listed.SHA
 	}
-	name := branch
-	if _, held := heads[name]; !held {
-		name = defaultBranch
+	head, held := heads[branch]
+	if held {
+		memory.Branch, memory.Head = branch, head
 	}
-	head, held := heads[name]
-	if !held {
+	// The folder's own commits that the remote holds: the walk starts at
+	// them. The commits listed are those older than the newest of them, with
+	// a day's margin for a committer clock that ran ahead of a child's.
+	cursor, seeds := domain.RemoteCommitCursor{}, []string(nil)
+	if len(local) > 0 {
+		found, err := remote.GetRemoteCommits(ctx, repo, local)
+		if err != nil {
+			return nil, nil, err
+		}
+		if len(found) > 0 {
+			memory.Base = found[0].SHA
+			latest := found[0].CommittedAt
+			for _, commit := range found {
+				seeds = append(seeds, commit.SHA)
+				if commit.CommittedAt.After(latest) {
+					latest = commit.CommittedAt
+				}
+			}
+			cursor = domain.RemoteCommitCursor{CommittedAt: latest.Add(anchoredMemoryClockMargin)}
+		}
+	}
+	switch {
+	case len(seeds) > 0:
+	case held:
+		seeds = []string{head}
+	case len(local) > 0:
+		// Neither the folder's branch nor any of its commits is on the
+		// remote: nothing the remote holds is known to be in the folder.
 		return nil, merged, nil
+	default:
+		if head, held = heads[defaultBranch]; !held {
+			return nil, merged, nil
+		}
+		memory.Branch, memory.Head = defaultBranch, head
+		seeds = []string{head}
 	}
-	memory.Branch, memory.Head = name, head
-	stored, err := remote.ListRemoteCommits(ctx, repo, domain.RemoteCommitCursor{}, anchoredMemoryCommits)
+	stored, err := remote.ListRemoteCommits(ctx, repo, cursor, anchoredMemoryCommits)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -294,9 +360,12 @@ func walkAnchoredMemory(ctx context.Context, repo domain.ContentHash, remote out
 	for _, commit := range stored {
 		bySHA[commit.SHA] = commit
 	}
-	// The head and what it descends from, among the commits held.
+	// The start and what it descends from, among the commits held.
 	var ancestors []domain.RemoteCommit
-	seen, queue := map[string]struct{}{head: {}}, []string{head}
+	seen, queue := make(map[string]struct{}, len(seeds)), append([]string{}, seeds...)
+	for _, sha := range seeds {
+		seen[sha] = struct{}{}
+	}
 	for len(queue) > 0 {
 		commit, ok := bySHA[queue[0]]
 		queue = queue[1:]

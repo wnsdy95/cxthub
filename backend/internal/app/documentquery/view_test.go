@@ -430,3 +430,45 @@ func TestViewEventsSayWhetherADescribedEventDrawsAnything(test *testing.T) {
 		test.Fatalf("index:deferred:empty reasoning:seed summary\n got: %v\nwant: %v", got, want)
 	}
 }
+
+// A call between agents is sent in full wherever tool calls are listed, as a
+// message is; other tool traffic, a result and an agent's own work stay
+// described. A call too large for a page is described in every view.
+func TestViewEventsSendsCallsBetweenAgentsInFull(test *testing.T) {
+	large := strings.Repeat("p", 130<<10)
+	fixture := eventPrefixWithJSON(test, []string{
+		`{"blocks":[{"text":"Review the parser.","type":"text"}],"kind":"message","role":"user","seq":0}`,
+		`{"call_id":"toolu_1","input":{"description":"Review parser","prompt":"Read parser.go and list bugs.","subagent_type":"general-purpose"},"kind":"tool_call","provider_tool_name":"Agent","seq":1,"tool_name":"unknown:Agent"}`,
+		`{"call_id":"toolu_2","input":{"command":"go test ./..."},"kind":"tool_call","provider_tool_name":"Bash","seq":2,"tool_name":"shell"}`,
+		`{"call_id":"toolu_1","kind":"tool_result","output":"Async agent launched successfully.","seq":3}`,
+		`{"call_id":"toolu_3","input":{"message":"Fixed two bugs."},"kind":"tool_call","provider_tool_name":"SubagentHandback","seq":4,"tool_name":"unknown:SubagentHandback"}`,
+		`{"call_id":"call_4","input":{"prompt":"Check it.","receiverThreadIds":["t2"],"tool":"spawnAgent"},"kind":"tool_call","seq":5,"tool_name":"unknown:collabAgentToolCall"}`,
+		`{"call_id":"call_5","input":{"status":"running"},"kind":"tool_call","seq":6,"tool_name":"unknown:subAgentActivity"}`,
+		`{"call_id":"toolu_6","input":{"prompt":"` + large + `"},"kind":"tool_call","provider_tool_name":"Agent","seq":7,"tool_name":"unknown:Agent"}`,
+	})
+	for view, want := range map[string]string{
+		"all":     "0:message:full 1:tool_call:full 2:tool_call:later 3:tool_result:later 4:tool_call:full 5:tool_call:full 6:tool_call:later 7:tool_call:later",
+		"chat":    "0:message:full 1:tool_call:later 2:tool_call:later 3:tool_result:later 4:tool_call:later 5:tool_call:later 6:tool_call:later 7:tool_call:later",
+		"prompts": "0:message:full 1:tool_call:later 2:tool_call:later 3:tool_result:later 4:tool_call:later 5:tool_call:later 6:tool_call:later 7:tool_call:later",
+		"raw":     "0:message:full 1:tool_call:full 2:tool_call:full 3:tool_result:full 4:tool_call:full 5:tool_call:full 6:tool_call:full 7:tool_call:later",
+	} {
+		test.Run(view, func(test *testing.T) {
+			var got []string
+			for offset := 0; offset >= 0; {
+				page, err := fixture.viewQueries(&viewResources{}).ReadDocViewEvents(context.Background(), fixture.repo, fixture.document.document.Hash, offset, 20, view)
+				if err != nil {
+					test.Fatal(err)
+				}
+				got = append(got, viewShape(page))
+				if view == "all" && offset == 0 && (page.Events[1].Event.Input["prompt"] != "Read parser.go and list bugs." || page.Events[1].Event.CallID != "toolu_1" ||
+					page.Events[4].Event.Input["message"] != "Fixed two bugs.") {
+					test.Fatalf("a call between agents was not sent with its input: %+v %+v", page.Events[1].Event, page.Events[4].Event)
+				}
+				offset = page.Next
+			}
+			if shape := strings.Join(got, " "); shape != want {
+				test.Fatalf("view %s\n got: %s\nwant: %s", view, shape, want)
+			}
+		})
+	}
+}
