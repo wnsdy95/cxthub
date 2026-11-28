@@ -21,7 +21,8 @@ import (
 //   - user block tool_result{tool_use_id,content}   → tool_result(call_id:tool_use_id, output:content)
 //   - user content(string|text block)               → message(role:user, blocks:[{text}]), marked by who wrote it (claudeUserSpeaker):
 //     the person: no agent fields; the tool itself (a notice): agent_message, agent_author harness:claude-code;
-//     another agent: agent_message, agent_author the sender, and agent_recipient when a parent wrote to its sub-agent
+//     another agent: agent_message, agent_author the sender, and agent_recipient when a parent wrote to its sub-agent;
+//     whoever wrote it, another Claude session's message is kept as a one-line stub that names its sender
 //   - attachment queued_command{prompt}             → message(role:user, blocks:[{text}]), marked the same way: a message
 //     Claude Code queued while the agent worked and gave it with the next request
 //   - envelope: cwd/gitBranch/sessionId/version/timestamp are embedded fields in the record, model is message.model
@@ -221,25 +222,45 @@ const (
 	claudeBridgePrefix = "bridge:"
 	// claudeCrossSessionStub stands for such a message. Its words are not
 	// uploaded; who sent it is.
-	claudeCrossSessionStub = "[A message from another Claude session: "
+	claudeCrossSessionStub = "[A message from another Claude session"
+	// claudeForwardedEnvelope and claudeCrossSessionTag are how Claude Code
+	// forwards another session's message as text (the shared fixture's
+	// forwarded envelope and session tag).
+	claudeForwardedEnvelope = "Another Claude session sent a message:"
+	claudeCrossSessionTag   = "<cross-session-message"
 )
 
 // claudeUserSpeaker says who wrote the text of a user record or a queued
+// message, and what of it is kept. Another Claude session's words are never
+// kept, whoever wrote them: that rule stands apart from the speaker's, so no
+// mark the tool adds later can publish them.
+func claudeUserSpeaker(marks claudeMarks, sessionID, text string) claudeSpeaker {
+	speaker := claudeUserWriter(marks, sessionID, text)
+	if stub, ok := claudeCrossSessionStubOf(marks.Origin, text); ok {
+		speaker.text, speaker.stub = stub, true
+	}
+	return speaker
+}
+
+// claudeUserWriter says who wrote the text of a user record or a queued
 // message. The record's own marks decide first. Then the shared text rules
 // decide, for what carries no mark (older versions, and the kinds the tool
 // never marks), before the one structural fallback: in a sub-session's own
 // file, what neither a mark nor the text names is the parent's message to
 // the sub-agent.
-func claudeUserSpeaker(marks claudeMarks, sessionID, text string) claudeSpeaker {
+func claudeUserWriter(marks claudeMarks, sessionID, text string) claudeSpeaker {
 	person := claudeSpeaker{role: "user", text: text}
 	notice := claudeSpeaker{role: "user", agent: true, author: domain.ClaudeCodeHarnessAuthor, text: text}
 	parent := claudeSpeaker{role: "user", agent: true, author: sessionID, recipient: marks.AgentID, text: text}
+	peer := func(from string) claudeSpeaker {
+		return claudeSpeaker{role: "user", agent: true, author: from, text: text}
+	}
 	if origin := marks.Origin; origin != nil {
 		switch origin.Kind {
 		case "human":
 			return person
 		case "peer":
-			return claudePeer(origin.From, origin.Name, text)
+			return peer(origin.From)
 		case "coordinator":
 			return parent
 		case "task-notification":
@@ -259,7 +280,7 @@ func claudeUserSpeaker(marks claudeMarks, sessionID, text string) claudeSpeaker 
 	from, forwarded := domain.ForwardedAgentMessage(text)
 	switch {
 	case forwarded && from != "":
-		return claudePeer(from, claudeCrossSessionName(text), text)
+		return peer(from)
 	case marks.IsSidechain && marks.AgentID != "", forwarded, domain.WorkflowMessage(text):
 		// The parent's request or message to its sub-agent: in a
 		// sub-session's own file, the coordinator line, or a workflow's
@@ -270,48 +291,99 @@ func claudeUserSpeaker(marks claudeMarks, sessionID, text string) claudeSpeaker 
 	return person
 }
 
-// claudePeer is a message another agent sent. One from another Claude
-// session is kept as a stub that names its sender.
-func claudePeer(from, name, text string) claudeSpeaker {
-	speaker := claudeSpeaker{role: "user", agent: true, author: from, text: text}
-	if !strings.HasPrefix(from, claudeBridgePrefix) {
-		return speaker
+// claudeCrossSessionStubOf says whether a user-side text is another Claude
+// session's message, and if so gives the stub that is kept in its place. It
+// is one when the origin mark names a sender from another session, whatever
+// the mark's kind; when the text forwards a message whose sender is one; or
+// when the text, after the forwarding line, opens with the tag of another
+// session's message. Text that only quotes that tag further on is not one.
+//
+// A text that is already one stub line, as a fork of an uploaded session
+// holds it, is kept as it is; anything more is a stub again.
+func claudeCrossSessionStubOf(origin *claudeOrigin, text string) (string, bool) {
+	from, name := "", ""
+	if origin != nil && strings.HasPrefix(origin.From, claudeBridgePrefix) {
+		from, name = origin.From, origin.Name
 	}
-	speaker.stub = true
-	if strings.HasPrefix(strings.TrimLeft(text, " \t\r\n"), claudeCrossSessionStub) {
-		// Already a stub, as a fork of an uploaded session holds it.
-		return speaker
+	if sender, ok := domain.ForwardedAgentMessage(text); ok && from == "" && strings.HasPrefix(sender, claudeBridgePrefix) {
+		from = sender
 	}
-	// The name is kept on one line, and a sender without one is named by
-	// its identifier.
-	if name = strings.Join(strings.Fields(name), " "); name == "" {
-		name = from
+	tag, tagged := claudeCrossSessionOpening(text)
+	if from == "" && !tagged {
+		return "", false
 	}
-	speaker.text = claudeCrossSessionStub + name + "]"
-	return speaker
+	if claudeCrossSessionStubLine(text) {
+		return text, true
+	}
+	if tagged {
+		if from == "" {
+			from = claudeTagAttribute(tag, "from")
+		}
+		if name == "" {
+			name = claudeTagAttribute(tag, "from-name")
+		}
+	}
+	// The name is kept on one line without a closing bracket, so the stub
+	// reads back as one, and a sender without one is named by its
+	// identifier.
+	one := func(text string) string { return strings.Join(strings.Fields(strings.ReplaceAll(text, "]", " ")), " ") }
+	if name = one(name); name == "" {
+		name = one(from)
+	}
+	if name == "" {
+		return claudeCrossSessionStub + "]", true
+	}
+	return claudeCrossSessionStub + ": " + name + "]", true
 }
 
-// claudeCrossSessionName reads the sender's name from the opening tag of a
-// forwarded message from another session, as in
+// claudeCrossSessionOpening returns the opening tag of another session's
+// message when the text, after any leading space and the forwarding line,
+// begins with one.
+func claudeCrossSessionOpening(text string) (string, bool) {
+	text = strings.TrimLeft(text, " \t\r\n")
+	if rest, found := strings.CutPrefix(text, claudeForwardedEnvelope); found {
+		text = strings.TrimLeft(rest, " \t\r\n")
+	}
+	rest, found := strings.CutPrefix(text, claudeCrossSessionTag)
+	if !found || (rest != "" && !strings.ContainsRune(" \t\r\n>", rune(rest[0]))) {
+		return "", false
+	}
+	if end := strings.IndexByte(text, '>'); end >= 0 {
+		text = text[:end]
+	}
+	return text, true
+}
+
+// claudeTagAttribute reads one attribute of an opening tag, as in
 // <cross-session-message from="…" from-name="…">.
-func claudeCrossSessionName(text string) string {
-	open := strings.Index(text, "<cross-session-message ")
-	if open < 0 {
-		return ""
+func claudeTagAttribute(tag, attribute string) string {
+	for at := 0; at < len(tag); {
+		index := strings.Index(tag[at:], attribute+`="`)
+		if index < 0 {
+			return ""
+		}
+		index += at
+		at = index + len(attribute) + 2
+		if index == 0 || !strings.ContainsRune(" \t\r\n", rune(tag[index-1])) {
+			continue
+		}
+		value, _, closed := strings.Cut(tag[at:], `"`)
+		if !closed {
+			return ""
+		}
+		return value
 	}
-	tag := text[open:]
-	if end := strings.IndexByte(tag, '>'); end >= 0 {
-		tag = tag[:end]
+	return ""
+}
+
+// claudeCrossSessionStubLine reports whether a text is one stub line and
+// nothing more.
+func claudeCrossSessionStubLine(text string) bool {
+	line := strings.TrimSpace(text)
+	if strings.ContainsAny(line, "\r\n") || strings.Count(line, "]") != 1 || !strings.HasSuffix(line, "]") {
+		return false
 	}
-	_, rest, found := strings.Cut(tag, ` from-name="`)
-	if !found {
-		return ""
-	}
-	name, _, closed := strings.Cut(rest, `"`)
-	if !closed {
-		return ""
-	}
-	return name
+	return line == claudeCrossSessionStub+"]" || strings.HasPrefix(line, claudeCrossSessionStub+": ")
 }
 
 // claudeMessageEvent is the message event of a user-side text.

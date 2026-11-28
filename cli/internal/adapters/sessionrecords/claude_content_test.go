@@ -211,3 +211,66 @@ func TestClaudePartsReadASessionFromItsFiles(t *testing.T) {
 		t.Fatalf("from a file that is not there: %+v %v", rest.Parts, err)
 	}
 }
+
+// Only a queued message joins a record, and only a record the listing reads:
+// one whose time cannot be read is no record there, so what was queued
+// before it waits for the next record. Another attachment, however large,
+// is neither read nor counted in a record's size.
+func TestClaudePartsReadQueuedMessagesOnlyWithRecordsTheListingReads(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "session-1.jsonl")
+	unreadable, err := json.Marshal(map[string]any{"type": "user", "uuid": "rb", "sessionId": "session-1", "timestamp": "not a time",
+		"cwd": "/work/app", "message": map[string]any{"role": "user", "content": "a record without a time"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	large := `{"type":"attachment","uuid":"x1","timestamp":"2031-01-02T03:00:00.000Z","attachment":{"type":"deferred_tools_record","tools":["` + strings.Repeat("Read", 2000) + `"]}}` + "\n"
+	lines := []string{
+		claudeContentLine(t, "user", "r1", "go"),
+		large,
+		claudeQueuedContentLine(t, "q1", "typed meanwhile", map[string]any{"kind": "human"}),
+		string(unreadable) + "\n",
+		claudeContentLine(t, "assistant", "r2", "on it"),
+	}
+	writeClaudeContent(t, path, lines...)
+
+	// The listing reader takes the record without a time for none.
+	listed := readClaudeFile(path, nil, true)
+	var ids []string
+	for _, item := range listed.items {
+		ids = append(ids, item.ID)
+	}
+	if !reflect.DeepEqual(ids, []string{"r1", "r2"}) || listed.badEntries != 1 {
+		t.Fatalf("listed %v, %d bad", ids, listed.badEntries)
+	}
+	reader := NewClaudeContent()
+	// The records and the queued message reach no more than this.
+	reader.partBytes = len(lines[0]) + len(lines[2]) + len(lines[4]) + 1
+	records := domain.SessionRecordRanges{Provider: domain.ProviderClaude, ID: "session-1", Source: path}
+	read, err := reader.ReadSessionParts(context.Background(), dir, records, ids, domain.SessionPartResume{})
+	if err != nil || len(read.Missing) != 0 || len(read.Parts) != 1 {
+		t.Fatalf("read: %+v %v", read, err)
+	}
+	part := read.Parts[0]
+	if !reflect.DeepEqual(part.Counts, []int{1, 2}) || part.Sealed {
+		t.Fatalf("counts %v, sealed %v", part.Counts, part.Sealed)
+	}
+	if texts := claudeContentTexts(part.Events); !reflect.DeepEqual(texts, []string{"go", "typed meanwhile", "on it"}) {
+		t.Fatalf("messages %v", texts)
+	}
+}
+
+// The codec's count of every line becomes a count of every record only when
+// the lines are the records and the lines queued before them.
+func TestClaudeLeadCountsFoldOnlyWhatTheLinesAre(t *testing.T) {
+	lines := map[string]claudeRecordLine{"r1": {}, "r2": {leads: 2}}
+	ids := []string{"r1", "r2"}
+	if counts, ok := foldLeadCounts([]int{3, 1, 0, 2}, ids, lines); !ok || !reflect.DeepEqual(counts, []int{3, 3}) {
+		t.Fatalf("folded %v %v", counts, ok)
+	}
+	for _, perLine := range [][]int{{3, 1, 0}, {3, 1, 0, 2, 1}, {}} {
+		if counts, ok := foldLeadCounts(perLine, ids, lines); ok {
+			t.Fatalf("%v folded as %v", perLine, counts)
+		}
+	}
+}

@@ -265,8 +265,11 @@ func (r *ClaudeRecords) ReadSessionRecords(ctx context.Context, scope domain.Ses
 	// One session can be written into files under several project folders:
 	// Claude Code begins a new file under another folder when the session
 	// goes on from another working folder, starting it with a copy of
-	// earlier records. Those files are one session, and what any of them
-	// says of its calls and runs is the session's.
+	// earlier records. The files that hold work in the repository are one
+	// session here, and what any of them says of its calls and runs is the
+	// session's. A file of it that holds none is read on its own, as every
+	// file was before, so a session that went on in another repository does
+	// not bring that work here, nor take this work there.
 	files := map[string][]claudeFile{}
 	var ids []string
 	for _, path := range sessions {
@@ -282,7 +285,19 @@ func (r *ClaudeRecords) ReadSessionRecords(ctx context.Context, scope domain.Ses
 	calls := map[string]map[string]string{}
 	runs := map[string]map[string]claudeRun{}
 	for _, id := range ids {
-		merged := mergeClaudeFiles(files[id])
+		var held []claudeFile
+		for _, file := range files[id] {
+			if claudeFileWorksIn(file, inScope) {
+				held = append(held, file)
+				continue
+			}
+			alone := domain.RecordedSession{Provider: domain.ProviderClaude, ID: id, Scope: domain.SessionScopeFolder, Source: file.path, Items: file.items}
+			addClaudeSession(&batch, alone, inScope, file)
+		}
+		if len(held) == 0 {
+			continue
+		}
+		merged := mergeClaudeFiles(held)
 		calls[id], runs[id] = merged.calls, merged.runs
 		session := domain.RecordedSession{Provider: domain.ProviderClaude, ID: id, Scope: domain.SessionScopeFolder,
 			Source: merged.sources[0], Continued: merged.sources[1:], Items: merged.items}
@@ -324,27 +339,50 @@ type claudeSessionFiles struct {
 	runs    map[string]claudeRun
 }
 
-// mergeClaudeFiles reads the files of one session as one. The files are
-// ordered by their first record, and a record is the one of the first file
-// that holds it: a copy is the same record. The records of all files are
-// then put in time order, each file's own order kept. Calls and runs are the
-// first that a file in this order names.
+// mergeClaudeFiles reads the files of one session as one. A record is the
+// one of the first file that holds it: a copy is the same record, and the
+// copy a new file begins with carries that file's folder, branch and turn,
+// not the record's. So the file a copy was made from comes first. The files
+// are ordered by their first record's time, as a copy's is never earlier
+// than its original's; when the copy begins at the session's very first
+// record, by their last record's time, as the original ends where the
+// session went on; and when that is the same too, the file written first.
+// The records of all files are then put in time order, each file's own
+// order kept. Calls and runs are the first that a file in this order names.
 func mergeClaudeFiles(files []claudeFile) claudeSessionFiles {
-	ordered := append([]claudeFile(nil), files...)
-	first := func(file claudeFile) (int64, bool) {
-		if len(file.items) == 0 {
-			return 0, false
-		}
-		return file.items[0].AtMs, true
+	type place struct {
+		file                 claudeFile
+		first, last, written int64
 	}
-	sort.SliceStable(ordered, func(i, j int) bool {
-		a, aHas := first(ordered[i])
-		b, bHas := first(ordered[j])
-		if aHas != bHas {
+	places := make([]place, len(files))
+	for index, file := range files {
+		places[index].file = file
+		if len(file.items) > 0 {
+			places[index].first, places[index].last = file.items[0].AtMs, file.items[len(file.items)-1].AtMs
+		}
+		if len(files) > 1 {
+			if stamp, ok := stampOf(file.path); ok {
+				places[index].written = stamp.ModTimeNs
+			}
+		}
+	}
+	sort.SliceStable(places, func(i, j int) bool {
+		a, b := places[i], places[j]
+		if aHas, bHas := len(a.file.items) > 0, len(b.file.items) > 0; aHas != bHas || !aHas {
 			return aHas
 		}
-		return aHas && a < b
+		switch {
+		case a.first != b.first:
+			return a.first < b.first
+		case a.last != b.last:
+			return a.last < b.last
+		}
+		return a.written < b.written
 	})
+	ordered := make([]claudeFile, len(places))
+	for index, place := range places {
+		ordered[index] = place.file
+	}
 	out := claudeSessionFiles{files: ordered, calls: map[string]string{}, runs: map[string]claudeRun{}}
 	for _, file := range ordered {
 		out.sources = append(out.sources, file.path)
@@ -389,6 +427,17 @@ func mergeClaudeFiles(files []claudeFile) claudeSessionFiles {
 		out.items = append(out.items, owned[pick][next[pick]])
 		next[pick]++
 	}
+}
+
+// claudeFileWorksIn reports whether a session file holds a record of work
+// inside the repository.
+func claudeFileWorksIn(file claudeFile, inScope *scopeMemo) bool {
+	for _, item := range file.items {
+		if inScope.holds(item.Folder) {
+			return true
+		}
+	}
+	return false
 }
 
 // addClaudeSession keeps a session that worked inside the repository, with
@@ -624,6 +673,8 @@ func continueClaudeFile(earlier claudeFile, wanted map[string]struct{}, all bool
 		if !claudeConversation(entry) {
 			continue
 		}
+		// The content reader takes the same lines for records
+		// (claudeListedRecord).
 		at, timeErr := time.Parse(time.RFC3339Nano, entry.Timestamp)
 		if entry.UUID == "" || timeErr != nil {
 			out.badEntries++

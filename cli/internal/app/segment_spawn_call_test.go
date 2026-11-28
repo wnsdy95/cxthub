@@ -78,3 +78,24 @@ func TestCollectorOffersTheSpawnCallAgainUntilTheServerTakesIt(t *testing.T) {
 		t.Fatalf("a run refused with 400: %v after %d uploads", err, len(f.remote.uploads))
 	}
 }
+
+// A report sent again from its copy to a server from before the spawning
+// call's identifier is logged as what that server holds, not as the copy.
+func TestResendLogsTheReportAServerWithoutTheSpawnCallHolds(t *testing.T) {
+	key := domain.SessionUploadKey{Provider: domain.ProviderClaude, SessionID: "child"}
+	body := domain.AnchoredSessionBody{RuleVersion: 1, Sub: true, Parent: "parent", Scope: domain.SessionScopeFolder, Records: 1,
+		Spawn:    &domain.AnchoredSpawn{AtRecord: "m2", AtOrdinal: 1, Rule: domain.SpawnPointToolCall, CallID: "toolu_1"},
+		Segments: []domain.AnchoredSegment{{AnchoredRange: domain.AnchoredRange{First: "c1", Last: "c1"}}}}
+	records := &resendRecords{record: domain.SessionUploadRecord{Provider: key.Provider, SessionID: key.SessionID, Report: &body}}
+	remote := &segmentRemoteFake{answer: func(upload domain.AnchoredSessionUpload) (domain.AnchoredSessionReceipt, error) {
+		return domain.AnchoredSessionReceipt{Revision: 2, Changed: true, WithoutSpawnCall: upload.Body.Spawn != nil && upload.Body.Spawn.CallID != ""}, nil
+	}}
+	service := segmentUploadFixture(remote).WithUploadRecords(records, func() time.Time { return time.Date(2031, 1, 2, 3, 4, 5, 0, time.UTC) })
+	result, err := service.ResendSession(context.Background(), "/work/app", key)
+	if err != nil || result.Stored != 1 || len(remote.uploads) != 1 || remote.uploads[0].Body.Spawn.CallID != "toolu_1" {
+		t.Fatalf("sent %+v: %+v %v", remote.uploads, result, err)
+	}
+	if len(records.entries) != 1 || records.entries[0].ReportHash != domain.Fingerprint(body.WithoutSpawnCall()) || records.entries[0].ReportHash == domain.Fingerprint(body) {
+		t.Fatalf("log: %+v", records.entries)
+	}
+}

@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"time"
 
 	"github.com/wnsdy95/cxthub-cli/internal/adapters/capture"
 	"github.com/wnsdy95/cxthub-cli/internal/adapters/codec"
@@ -224,12 +225,12 @@ func claudeRecordLines(ctx context.Context, files []string, start claudeAt, want
 }
 
 // claudeFileRecordLines adds the wanted records of one file to lines. A
-// record takes the queued lines written after the record line before it,
-// wanted or not, already found or not; one written twice under its
-// identifier there is read once. Leads are told apart only within one
-// record's: a place to go on from is always after a record line, so a read
-// that goes on from there reads every lead it reaches whole, and gives what
-// a read from the start gives.
+// record, a line the listing reader takes for one, takes the queued lines
+// written after the record before it, wanted or not, already found or not;
+// one written twice under its identifier there is read once. Leads are told
+// apart only within one record's: a place to go on from is always after a
+// record line, so a read that goes on from there reads every lead it reaches
+// whole, and gives what a read from the start gives.
 func claudeFileRecordLines(ctx context.Context, path string, start claudeAt, wanted map[string]struct{}, lines map[string]claudeRecordLine) error {
 	file, err := providerfs.OpenRegularFile(path)
 	if err != nil {
@@ -275,7 +276,9 @@ func claudeFileRecordLines(ctx context.Context, path string, start claudeAt, wan
 			lead, leads = append(lead, line...), leads+1
 			continue
 		}
-		if !claudeConversation(entry) || entry.UUID == "" {
+		if !claudeListedRecord(entry) {
+			// No record to the reader that lists them: what was queued
+			// waits for the next one.
 			continue
 		}
 		// What was queued before a record goes with it, or with nothing.
@@ -290,6 +293,17 @@ func claudeFileRecordLines(ctx context.Context, path string, start claudeAt, wan
 		}
 		lines[entry.UUID] = claudeRecordLine{raw: line, at: claudeAt{file: start.file, offset: begins}, lead: held, leads: heldLeads}
 	}
+}
+
+// claudeListedRecord reports whether a line is a record to the reader that
+// lists a session's records: a conversation record with an identifier and a
+// time it can read.
+func claudeListedRecord(entry claudeEntry) bool {
+	if !claudeConversation(entry) || entry.UUID == "" {
+		return false
+	}
+	_, err := time.Parse(time.RFC3339Nano, entry.Timestamp)
+	return err == nil
 }
 
 // claudeQueuedCommand reports whether an attachment line holds a queued

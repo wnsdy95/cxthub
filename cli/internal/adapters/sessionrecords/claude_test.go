@@ -481,3 +481,158 @@ func TestClaudeRecordsLinkAWorkflowSubSessionToItsRun(t *testing.T) {
 		}
 	}
 }
+
+// claudeItemsOf lists a session's records as id@folder:branch:turn.
+func claudeItemsOf(session domain.RecordedSession) []string {
+	var out []string
+	for _, item := range session.Items {
+		out = append(out, item.ID+"@"+item.Folder+":"+item.Branch+":"+item.Turn)
+	}
+	return out
+}
+
+// A session that went on from another folder before anything was compacted
+// begins its new file with a copy of its very first record. The copy carries
+// the new folder, branch and turn; the record stays the original's whatever
+// the folders are named, and the session stays in the repository it was made
+// in.
+func TestClaudeRecordsKeepTheOriginalOfACopyFromTheFirstRecord(t *testing.T) {
+	text := []any{map[string]any{"type": "text", "text": "ok"}}
+	original := []any{
+		claudeUser("u1", "s1", "p1", 0, "/work/app", "main", "start"),
+		claudeAssistant("a1", "s1", 1, "/work/app", "main", text),
+	}
+	copies := func(cwd, branch string) []any {
+		return []any{claudeUser("u1", "s1", "p9", 0, cwd, branch, "start"), claudeAssistant("a1", "s1", 1, cwd, branch, text)}
+	}
+	t.Run("in a folder outside the repository", func(t *testing.T) {
+		projects := t.TempDir()
+		writeClaudeFile(t, filepath.Join(projects, "-work-app", "s1.jsonl"), original...)
+		// '-home' sorts before '-work-app'.
+		writeClaudeFile(t, filepath.Join(projects, "-home", "s1.jsonl"), append(copies("/home", ""), claudeUser("u2", "s1", "p10", 10, "/home", "", "go on"))...)
+		session := sessionByID(t, readClaude(t, projects), "s1")
+		if got := claudeItemsOf(session); !reflect.DeepEqual(got, []string{"u1@/work/app:main:p1", "a1@/work/app:main:p1"}) {
+			t.Fatalf("records %v", got)
+		}
+	})
+	t.Run("in a folder inside the repository", func(t *testing.T) {
+		projects := t.TempDir()
+		first := filepath.Join(projects, "-work-app", "s1.jsonl")
+		writeClaudeFile(t, first, original...)
+		// '-work-app-feature' sorts before '-work-app/'.
+		second := filepath.Join(projects, "-work-app-feature", "s1.jsonl")
+		writeClaudeFile(t, second, append(copies("/work/app-feature", "feature"), claudeUser("u2", "s1", "p10", 10, "/work/app-feature", "feature", "go on"))...)
+		// The records decide before the files' times: the original may be
+		// touched after the copy was made.
+		later := time.Date(2031, 1, 2, 4, 0, 0, 0, time.UTC)
+		if err := os.Chtimes(first, later, later); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chtimes(second, later.Add(-time.Hour), later.Add(-time.Hour)); err != nil {
+			t.Fatal(err)
+		}
+		session := sessionByID(t, readClaude(t, projects), "s1")
+		if got := claudeItemsOf(session); !reflect.DeepEqual(got, []string{"u1@/work/app:main:p1", "a1@/work/app:main:p1", "u2@/work/app-feature:feature:p10"}) {
+			t.Fatalf("records %v", got)
+		}
+		if session.Source != first || !reflect.DeepEqual(session.Continued, []string{second}) {
+			t.Fatalf("files %s then %v", session.Source, session.Continued)
+		}
+	})
+	t.Run("before the new file holds a record of its own", func(t *testing.T) {
+		projects := t.TempDir()
+		first, second := filepath.Join(projects, "-work-app", "s1.jsonl"), filepath.Join(projects, "-work-app-feature", "s1.jsonl")
+		writeClaudeFile(t, first, original...)
+		writeClaudeFile(t, second, copies("/work/app-feature", "feature")...)
+		// The copy was written after the file it copies.
+		earlier := time.Date(2031, 1, 2, 3, 0, 0, 0, time.UTC)
+		if err := os.Chtimes(first, earlier, earlier); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chtimes(second, earlier.Add(time.Hour), earlier.Add(time.Hour)); err != nil {
+			t.Fatal(err)
+		}
+		session := sessionByID(t, readClaude(t, projects), "s1")
+		if got := claudeItemsOf(session); !reflect.DeepEqual(got, []string{"u1@/work/app:main:p1", "a1@/work/app:main:p1"}) || session.Source != first {
+			t.Fatalf("records %v from %s", got, session.Source)
+		}
+	})
+}
+
+// The files of one session are read as one only where they hold work in the
+// repository: a file whose records name only folders outside it stays out,
+// as it did when every file was read on its own, so neither repository gets
+// the other's part of the session.
+func TestClaudeRecordsReadOnlyTheFilesOfASessionThatWorkInTheRepository(t *testing.T) {
+	projects := t.TempDir()
+	here, there := filepath.Join(projects, "-work-app", "s1.jsonl"), filepath.Join(projects, "-other-repo", "s1.jsonl")
+	writeClaudeFile(t, here,
+		claudeUser("u1", "s1", "p1", 0, "/work/app", "main", "start"),
+		claudeAssistant("a1", "s1", 1, "/work/app", "main", []any{map[string]any{"type": "text", "text": "ok"}}),
+	)
+	writeClaudeFile(t, there,
+		claudeAssistant("a1", "s1", 1, "/other/repo", "trunk", []any{map[string]any{"type": "text", "text": "ok"}}),
+		claudeUser("u2", "s1", "p2", 10, "/other/repo", "trunk", "work on the other repository"),
+		claudeAssistant("a2", "s1", 11, "/other/repo", "trunk", []any{map[string]any{"type": "text", "text": "done"}}),
+	)
+	session := sessionByID(t, readClaude(t, projects), "s1")
+	if got := claudeItemsOf(session); !reflect.DeepEqual(got, []string{"u1@/work/app:main:p1", "a1@/work/app:main:p1"}) || session.Source != here || len(session.Continued) != 0 {
+		t.Fatalf("here: %v from %s and %v", got, session.Source, session.Continued)
+	}
+	other, err := NewClaudeRecords(projects).ReadSessionRecords(context.Background(), domain.SessionRecordScope{Folders: []string{"/other/repo"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	session = sessionByID(t, other, "s1")
+	if got := claudeItemsOf(session); !reflect.DeepEqual(got, []string{"a1@/other/repo:trunk:", "u2@/other/repo:trunk:p2", "a2@/other/repo:trunk:p2"}) || session.Source != there || len(session.Continued) != 0 {
+		t.Fatalf("there: %v from %s and %v", got, session.Source, session.Continued)
+	}
+}
+
+// Files of one session whose own records alternate in time are merged by
+// time, each file's own order kept.
+func TestClaudeRecordsMergeTheFilesOfASessionByTime(t *testing.T) {
+	projects := t.TempDir()
+	text := []any{map[string]any{"type": "text", "text": "ok"}}
+	writeClaudeFile(t, filepath.Join(projects, "-work-app", "s1.jsonl"),
+		claudeUser("u1", "s1", "p1", 0, "/work/app", "main", "start"),
+		claudeAssistant("a1", "s1", 1, "/work/app", "main", text),
+		claudeUser("u3", "s1", "p3", 5, "/work/app", "main", "here again"),
+		claudeAssistant("a3", "s1", 6, "/work/app", "main", text),
+	)
+	writeClaudeFile(t, filepath.Join(projects, "-work-app-feature", "s1.jsonl"),
+		claudeAssistant("a1", "s1", 1, "/work/app-feature", "feature", text),
+		claudeUser("u2", "s1", "p2", 3, "/work/app-feature", "feature", "there"),
+		claudeAssistant("a2", "s1", 4, "/work/app-feature", "feature", text),
+		claudeUser("u4", "s1", "p4", 8, "/work/app-feature", "feature", "there again"),
+	)
+	session := sessionByID(t, readClaude(t, projects), "s1")
+	var ids []string
+	for _, item := range session.Items {
+		ids = append(ids, item.ID)
+	}
+	if !reflect.DeepEqual(ids, []string{"u1", "a1", "u2", "a2", "u3", "a3", "u4"}) {
+		t.Fatalf("records %v", ids)
+	}
+}
+
+// A workflow run that two files of one session name is the one the earlier
+// file names: a later result cannot move where its sub-sessions were spawned.
+func TestClaudeRecordsTakeARunFromTheEarlierFile(t *testing.T) {
+	projects := t.TempDir()
+	writeClaudeFile(t, filepath.Join(projects, "-work-app", "s1.jsonl"),
+		claudeUser("u1", "s1", "p1", 0, "/work/app", "main", "review"),
+		claudeAssistant("a1", "s1", 1, "/work/app", "main", agentCall("wf-early", "Workflow")),
+		claudeWorkflowResult("u2", "s1", 2, "wf-early", "a1", "wf_1"),
+	)
+	writeClaudeFile(t, filepath.Join(projects, "-work-app-feature", "s1.jsonl"),
+		claudeUser("u5", "s1", "p5", 10, "/work/app-feature", "feature", "again"),
+		claudeAssistant("a5", "s1", 11, "/work/app-feature", "feature", agentCall("wf-late", "Workflow")),
+		claudeWorkflowResult("u6", "s1", 12, "wf-late", "a5", "wf_1"),
+	)
+	writeClaudeFile(t, filepath.Join(projects, "-work-app", "s1", "subagents", "workflows", "wf_1", "agent-worker.jsonl"), claudeUser("w1", "s1", "", 3, "/work/app", "main", "task"))
+	worker := sessionByID(t, readClaude(t, projects), "worker")
+	if worker.SpawnItem != "a1" || worker.SpawnCall != "wf-early" {
+		t.Fatalf("spawned at %s by %s", worker.SpawnItem, worker.SpawnCall)
+	}
+}

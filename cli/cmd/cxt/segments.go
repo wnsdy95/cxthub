@@ -123,9 +123,17 @@ func newSegmentCollector(cfg config) (inbound.SegmentCollector, *gitctx.Collecto
 				identity = string(captured)
 			}
 		}
-		return policy + "\n" + identity + "\n" + sessionrecords.ContentVersion
+		return segmentContentEpoch(policy, identity)
 	}
 	return service.WithCollectorState(files, time.Now, epoch), files, nil
+}
+
+// segmentContentEpoch is what a conversation the collector built was built
+// under: the masking policy, the document identity and what this release's
+// readers make of the same records. When it changes, the conversation is
+// built again.
+func segmentContentEpoch(policy, identity string) string {
+	return policy + "\n" + identity + "\n" + sessionrecords.ContentVersion
 }
 
 // newSegmentCare wires what reads the records kept in the repository's .cxt

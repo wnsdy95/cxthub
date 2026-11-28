@@ -259,9 +259,13 @@ How the report is computed:
   are listed as Codex recorded them. No relation is inferred.
 - **One session in several files.** Claude Code begins a new file under
   another project folder when a session goes on from another working folder,
-  and starts it with a copy of earlier records. The files are read as one
-  session: their records in time order, a copied record once, and the calls
-  either file recorded.
+  and starts it with a copy of earlier records. The files that hold work in
+  the repository are read as one session: their records in time order, a
+  copied record once and as the file it was copied from holds it, and the
+  calls either file recorded. A file of the session whose records name only
+  folders outside the repository is left out, so what the session went on to
+  do in another repository is not uploaded with it, and what it did here is
+  not uploaded there.
 - **Unread records.** A record that exists but cannot be read, such as an
   unknown format, a database whose layout changed or a missing `sqlite3`, is
   listed under unread records and never skipped silently. A last line a tool is
@@ -342,8 +346,9 @@ The conversation is uploaded in documents, one or more per session:
   itself (a notice, reminder, hook output, interrupt or local command output),
   kept as written; or another agent (a sub-agent's report, or the parent's
   request or message to a sub-agent). A message from another Claude session,
-  which may work in another repository, is not uploaded as written: it is a
-  one-line stub that names the session that sent it.
+  which may work in another repository, is never uploaded as written, however
+  the tool marked it: it is a one-line stub that names the session that sent
+  it.
 - A part of the conversation is sealed where the bytes of its records, as the
   tool keeps them and with the messages queued before them, reach 4 MiB. A
   sealed part is one document and never changes while records are read the
@@ -352,11 +357,14 @@ The conversation is uploaded in documents, one or more per session:
   document.
 - When a release of cxt reads the same records into other events, as the one
   that began saying who wrote each message did, the next automatic run builds
-  the conversation of every session whose records are still on this computer
-  once more, and uploads it again. Nearly every document changes then, since
-  each part carries on from the one before it, so this is about one full
-  upload of those conversations. A run you ask for always builds everything.
-  A session whose records are gone keeps the documents it has.
+  the conversation of every session it uploads once more, and uploads it
+  again: the sessions recorded since automatic reading began here (see
+  Automatic upload) whose records are still on this computer. Nearly every
+  document changes then, since each part carries on from the one before it,
+  so this is about one full upload of those conversations. Earlier sessions
+  are built again only by a run you ask for, `cxt segments push`, which
+  always builds everything. A session whose records are gone keeps the
+  documents it has.
 - The records are read back from where the tool keeps them, converted to one
   format for both tools, and masked by two steps: the values listed
   in `.cxtsecrets`, then the pattern scrub of the repository's `secrets.scrub`
