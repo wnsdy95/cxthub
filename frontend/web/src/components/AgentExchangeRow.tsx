@@ -4,11 +4,12 @@
 // away, and it has its own look: neither the person's prompt nor the agent's
 // answer. Where the other side is an uploaded session the reader may open, the
 // row links to it.
-import { createContext, useContext, useState, type ReactNode } from 'react';
+import { createContext, useContext, useMemo, useState, type ReactNode } from 'react';
 import type { AnchoredSessionSummary, DocViewEvent } from '../types';
 import { useT, type MsgKey } from '../i18n';
 import { useDocEvent } from '../hooks';
 import { DOCUMENT_RAW_EVENT_BYTES } from '../documentReads';
+import { DocumentEventReaderContext, useDocumentEventReader, type DocumentEventReader } from '../documentEventReader';
 import { anchoredShortId } from '../anchoredSessions';
 import { agentExchangeOf, delegateResultOf, type AgentExchange, type AgentExchangeLabel, type ConversationContext, type DelegateResult } from '../agentExchange';
 import { Markdown } from './Markdown';
@@ -18,7 +19,7 @@ import { AppLink } from './AppLink';
  * What an exchange row links to, and what it is read with. `sessionHref` gives the page of a session the reader may
  * open, by its id. `childrenByCall` holds the sub-sessions by the parent's call that spawned them. `delegates` names
  * what each sub-session was asked to do, by its id. `resultCandidates` gives, for a delegate call by its event index,
- * the tool results that may be its own.
+ * the tool results that may be its own. `notified` holds the calls a task notification read so far is about.
  */
 export interface AgentExchangeLinks {
   context: ConversationContext;
@@ -27,6 +28,7 @@ export interface AgentExchangeLinks {
   childrenByCall: ReadonlyMap<string, AnchoredSessionSummary[]>;
   delegates?: ReadonlyMap<string, string>;
   resultCandidates?: (index: number) => DocViewEvent[];
+  notified?: ReadonlySet<string>;
 }
 
 export const AgentExchangeContext = createContext<AgentExchangeLinks>({ context: {}, sessionHref: () => undefined, childrenByCall: new Map() });
@@ -64,6 +66,52 @@ const RESULT_READS = 3;
 
 type RowProps = { event: DocViewEvent; exchange: AgentExchange; repoId: string; hash: string };
 
+// The reads a row makes by itself, to draw what its page gave it only in part, go one after another. Conversation pages
+// and events share two read slots (documentReads.ts), so one of them is always free for the next page and for an event
+// the reader opens, however many rows on the page read themselves.
+let automaticTail: Promise<unknown> = Promise.resolve();
+
+/** Runs `read` once the reads rows made by themselves before it are done. A read given up while it waits never starts. */
+export function readByItself<T>(read: () => Promise<T>, signal?: AbortSignal): Promise<T> {
+  const turn = automaticTail.then(() => {
+    if (signal?.aborted) throw signal.reason ?? new DOMException('Aborted', 'AbortError');
+    return read();
+  });
+  automaticTail = turn.catch(() => undefined);
+  return turn;
+}
+
+// The reader the rows inside AutomaticReads were given, for what the reader opens there.
+const RequestedReader = createContext<DocumentEventReader | null>(null);
+
+/** Rows that read themselves: the events they read are read one after another, behind pages and what the reader opens. */
+export function AutomaticReads({ children }: { children: ReactNode }) {
+  const requested = useContext(RequestedReader);
+  const reader = useDocumentEventReader();
+  const automatic = useMemo<DocumentEventReader>(() => ({
+    key: reader.key,
+    event: (index, signal) => readByItself(() => reader.event(index, signal), signal),
+    fragment: (index, offset, signal) => readByItself(() => reader.fragment(index, offset, signal), signal),
+  }), [reader]);
+  if (requested) return <>{children}</>;
+  return (
+    <RequestedReader.Provider value={reader}>
+      <DocumentEventReaderContext.Provider value={automatic}>{children}</DocumentEventReaderContext.Provider>
+    </RequestedReader.Provider>
+  );
+}
+
+/** What the reader opens is read at once, also inside a row that reads itself. */
+export function RequestedReads({ children }: { children: ReactNode }) {
+  const requested = useContext(RequestedReader);
+  if (!requested) return <>{children}</>;
+  return (
+    <RequestedReader.Provider value={null}>
+      <DocumentEventReaderContext.Provider value={requested}>{children}</DocumentEventReaderContext.Provider>
+    </RequestedReader.Provider>
+  );
+}
+
 /**
  * An exchange. An event its page deferred is read once and drawn from what it holds; `plain` draws it when it turns
  * out to be no exchange, and `fallback` when it cannot be read.
@@ -90,7 +138,10 @@ function ExchangeView({ event, exchange, repoId, hash, status }: RowProps & { st
   const spawned = exchange.callId ? links.childrenByCall.get(exchange.callId) ?? [] : [];
   const title = exchange.title ?? (exchange.label === 'reportIn' && exchange.peer ? links.delegates?.get(exchange.peer) : undefined) ?? exchange.name;
   const unfinished = exchange.badge !== undefined && UNFINISHED.has(exchange.badge);
-  const probe = exchange.kind === 'delegate' && exchange.callId && !event.deferred && links.context.provider !== 'codex'
+  // A sub-agent a task notification reports on ran in the background: its call's result only says it was launched, so
+  // it is not read once the call already links its sub-session.
+  const known = exchange.callId !== undefined && spawned.length > 0 && links.notified?.has(exchange.callId);
+  const probe = exchange.kind === 'delegate' && exchange.callId && !event.deferred && links.context.provider !== 'codex' && !known
     ? links.resultCandidates?.(event.event_index!) ?? [] : [];
   return (
     <div className={`msg agent ${exchange.direction}`} data-agent-exchange={exchange.kind} data-agent-label={exchange.label}>
@@ -210,7 +261,7 @@ type ProbeProps = { callId: string; candidates: DocViewEvent[]; repoId: string; 
 function DelegateResultProbe({ candidates, ...props }: ProbeProps) {
   const [next, ...rest] = candidates;
   if (!next || props.reads >= RESULT_READS) return null;
-  if (!next.deferred) return next.call_id === props.callId ? <DelegateResultView result={delegateResultOf(next.output)} linked={props.linked} />
+  if (!next.deferred) return next.call_id === props.callId ? <DelegateResultView result={delegateResultOf(next)} linked={props.linked} />
     : <DelegateResultProbe {...props} candidates={rest} />;
   if ((next.event_bytes ?? 0) > DOCUMENT_RAW_EVENT_BYTES) return <DelegateResultProbe {...props} candidates={rest} />;
   return <DelegateResultRead {...props} event={next} rest={rest} />;
@@ -219,13 +270,24 @@ function DelegateResultProbe({ candidates, ...props }: ProbeProps) {
 function DelegateResultRead({ event, rest, ...props }: Omit<ProbeProps, 'candidates'> & { event: DocViewEvent; rest: DocViewEvent[] }) {
   const query = useDocEvent(props.repoId, props.hash, event.event_index!);
   if (!query.data) return null;
-  if (!query.data.deferred && query.data.call_id === props.callId) return <DelegateResultView result={delegateResultOf(query.data.output)} linked={props.linked} />;
+  if (!query.data.deferred && query.data.call_id === props.callId) return <DelegateResultView result={delegateResultOf(query.data)} linked={props.linked} />;
   return <DelegateResultProbe {...props} candidates={rest} reads={props.reads + 1} />;
 }
 
-/** The report a delegate call's result holds, and the sub-session it names when no spawn record linked one. */
+/**
+ * The report a delegate call's result holds, and the sub-session it names when no spawn record linked one; or the
+ * tool's error, when it refused the call and no sub-agent ran.
+ */
 function DelegateResultView({ result, linked }: { result: DelegateResult; linked: boolean }) {
   const t = useT();
+  if (result.error) {
+    return (
+      <div className="agent-report" data-agent-error="">
+        <p className="agent-head"><span className="ref-badge failed">{t('anchored.agentCallFailed')}</span></p>
+        <AgentText text={result.error} json />
+      </div>
+    );
+  }
   const link = !linked && result.agentId ? <SessionLink id={result.agentId} /> : null;
   if (!result.report) return link ? <p className="agent-head">{link}</p> : null;
   return (

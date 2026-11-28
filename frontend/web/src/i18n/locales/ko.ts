@@ -951,6 +951,7 @@ export const ko = {
     agentMessageFromParent: '부모 에이전트가 보낸 메시지',
     agentRelayedRequest: '워크플로가 전한 사람의 요청',
     agentFromSession: '다른 세션이 보낸 메시지',
+    agentCallFailed: '호출이 실패함',
     agentStatus_completed: '끝남',
     agentStatus_failed: '실패함',
     agentStatus_killed: '강제로 멈춤',

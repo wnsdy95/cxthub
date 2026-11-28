@@ -176,9 +176,10 @@ export function agentExchangeOf(event: DocViewEvent, context: ConversationContex
     const report = taskNotificationReport(text, context.calls ?? new Map());
     if (!report) return null;
     const workflow = context.calls?.get(report.call_id) === 'unknown:Workflow' || (report.title ?? '').startsWith('Dynamic workflow "');
-    const json = workflow && report.text !== undefined ? prettyJSON(report.text) : undefined;
-    return { kind: 'report', direction: 'in', label: workflow ? 'workflowReport' : 'reportIn', title: report.title, badge: report.badge, callId: report.call_id,
-      ...(report.text !== undefined ? { text: json ?? report.text, ...(json !== undefined ? { json: true } : {}) } : {}) };
+    // A workflow's result is the JSON its script returned. The tool cuts a long one and leaves raw line breaks in its
+    // strings, so it is shown as it is when it does not parse: as JSON still, never as Markdown.
+    const said = report.text === undefined ? {} : workflow ? { text: prettyJSON(report.text) ?? report.text, json: true } : { text: report.text };
+    return { kind: 'report', direction: 'in', label: workflow ? 'workflowReport' : 'reportIn', title: report.title, badge: report.badge, callId: report.call_id, ...said };
   }
   if (event.agent_message) {
     const author = event.agent_author ?? '';
@@ -272,8 +273,9 @@ function prettyJSON(text: string): string | undefined {
 
 /**
  * The words of a forwarded message without its frame: the text after "The report follows:", or after the opening tag
- * line, or after the coordinator line; a closing tag line is dropped, and two spaces are taken off every line when all
- * of them have them. Any other text is returned as it is.
+ * line, or after the coordinator line, up to the line that is the closing tag (the tool may write a paragraph of its
+ * own to the model after it); two spaces are taken off every line when all of them have them. Any other text is
+ * returned as it is.
  */
 export function agentMessageBody(text: string): string {
   let body = leftTrimmed(text);
@@ -287,7 +289,9 @@ export function agentMessageBody(text: string): string {
     if (line < 0) return text;
     body = body.slice(line + 1);
   }
-  body = body.replace(/\n?[ \t]*<\/(agent-message|cross-session-message)>\s*$/, '');
+  const close = body.search(/(^|\n)[ \t]*<\/(agent-message|cross-session-message)>[ \t]*(\n|$)/);
+  if (close >= 0) body = body.slice(0, close);
+  body = body.trimEnd();
   const lines = body.split('\n');
   if (lines.some(line => line.trim() !== '') && lines.every(line => line.trim() === '' || line.startsWith('  '))) {
     body = lines.map(line => line.slice(Math.min(2, line.length - line.trimStart().length))).join('\n');
@@ -295,24 +299,31 @@ export function agentMessageBody(text: string): string {
   return body;
 }
 
+function notificationTag(text: string, name: string): string | undefined {
+  return text.match(new RegExp(`<${name}>([\\s\\S]*?)</${name}>`))?.[1];
+}
+
+/** The tool call a task notification is about, by its call id: a call that ran in the background. */
+export function taskNotificationCall(text: string): string | undefined {
+  return leftTrimmed(text).startsWith('<task-notification>') ? notificationTag(text, 'tool-use-id') : undefined;
+}
+
 /** A task notification that reports on a sub-agent or workflow: the fixture's `report`. */
 export interface TaskNotificationReport { call_id: string; title?: string; badge?: string; text?: string }
 
 /**
- * The report a task notification carries, or null. It is one when its tool-use-id names an Agent, Task or Workflow
- * call read so far, or, when that call is not read, when its summary names an agent or a workflow. A result that only
- * points to the hand-back is no text of its own.
+ * The report a task notification carries, or null. It is one when its summary names an agent or a workflow, or when its
+ * tool-use-id names an Agent, Task or Workflow call read so far. A loaded call never makes it a notice: a sub-agent
+ * resumed with SendMessage reports through that call. A result that only points to the hand-back is no text of its own.
  */
 export function taskNotificationReport(text: string, calls: ReadonlyMap<string, string>): TaskNotificationReport | null {
-  if (!leftTrimmed(text).startsWith('<task-notification>')) return null;
-  const tag = (name: string) => text.match(new RegExp(`<${name}>([\\s\\S]*?)</${name}>`))?.[1];
-  const use = tag('tool-use-id');
+  const use = taskNotificationCall(text);
   if (use === undefined) return null;
+  const tag = (name: string) => notificationTag(text, name);
   const summary = tag('summary');
   const tool = calls.get(use);
-  const reported = tool !== undefined ? reportingTools.has(tool)
-    : summary !== undefined && (summary.startsWith('Dynamic workflow "') || summary.startsWith('Agent "'));
-  if (!reported) return null;
+  const named = summary !== undefined && (summary.startsWith('Dynamic workflow "') || summary.startsWith('Agent "'));
+  if (!named && !(tool !== undefined && reportingTools.has(tool))) return null;
   const status = tag('status');
   const result = tag('result');
   return {
@@ -323,20 +334,51 @@ export function taskNotificationReport(text: string, calls: ReadonlyMap<string, 
   };
 }
 
-/** What a delegate call's own result says: a report, when it holds one, and the sub-agent's id, when it names it. */
-export interface DelegateResult { report?: string; agentId?: string }
+/**
+ * What a delegate call's own result says: a report, when it holds one, and the sub-agent's id, when it names it; or,
+ * when the tool refused the call, its error.
+ */
+export interface DelegateResult { report?: string; agentId?: string; error?: string }
 
-/** Reads an Agent or Task call's result. A launch notice and the pointer to the hand-back are no report. */
-export function delegateResultOf(output: unknown): DelegateResult {
+/**
+ * Reads an Agent or Task call's result. A launch notice and the pointer to the hand-back are no report, and neither is
+ * what the tool adds after one: the line naming the sub-agent and its usage. An error result started no sub-agent.
+ */
+export function delegateResultOf(result: Pick<DocViewEvent, 'output' | 'is_error'>): DelegateResult {
+  const { output } = result;
   const text = typeof output === 'string' ? output : Array.isArray(output)
     ? output.map(block => (block && typeof block === 'object' && typeof (block as Record<string, unknown>).text === 'string' ? (block as { text: string }).text : '')).join('\n')
     : '';
-  const agentId = text.match(/agentId: ([A-Za-z0-9_-]+)/)?.[1] ?? text.match(new RegExp(`${handBackPointer} "([^"]+)"`))?.[1];
-  const trimmed = leftTrimmed(text);
-  // The lines naming the sub-agent after the report are for the tool, not part of what it reported.
-  const said = trimmed.replace(/(\n\s*agentId: [^\n]*)+\s*$/, '').trimEnd();
-  const report = said && !trimmed.startsWith(launchNotice) && !trimmed.startsWith(handBackPointer) ? said : undefined;
+  if (result.is_error) {
+    const error = text.trim().replace(/^<tool_use_error>([\s\S]*)<\/tool_use_error>$/, '$1').trim();
+    return error ? { error } : {};
+  }
+  const { said, agentId: named } = withoutResultMetadata(text);
+  const trimmed = leftTrimmed(said);
+  if (trimmed.startsWith(launchNotice)) {
+    const agentId = text.match(/^[ \t]*agentId: ([A-Za-z0-9_-]+)/m)?.[1];
+    return agentId ? { agentId } : {};
+  }
+  const agentId = named ?? text.match(new RegExp(`${handBackPointer} "([^"]+)"`))?.[1];
+  const report = trimmed && !trimmed.startsWith(handBackPointer) ? trimmed : undefined;
   return { ...(report !== undefined ? { report } : {}), ...(agentId ? { agentId } : {}) };
+}
+
+// The last line of a text, when it names a sub-agent.
+const agentIdLine = /(^|\n)[ \t]*agentId: ([A-Za-z0-9_-]+)[^\n]*$/;
+
+// What the tool writes after a sub-agent's report: a usage block last, and before it the lines naming the sub-agent.
+// The sub-agent's id is the one the last of those lines names, not one the report itself mentions.
+function withoutResultMetadata(text: string): { said: string; agentId?: string } {
+  let said = text.trimEnd();
+  const usage = said.lastIndexOf('<usage>');
+  if (said.endsWith('</usage>') && usage >= 0) said = said.slice(0, usage).trimEnd();
+  let agentId: string | undefined;
+  for (let line = said.match(agentIdLine); line; line = said.match(agentIdLine)) {
+    agentId ??= line[2];
+    said = said.slice(0, line.index).trimEnd();
+  }
+  return { said, ...(agentId ? { agentId } : {}) };
 }
 
 /**

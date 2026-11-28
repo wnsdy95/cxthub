@@ -402,14 +402,14 @@ const childEvents = [
   { kind: 'tool_call', role: 'assistant', tool_name: 'unknown:SubagentHandback', provider_tool_name: 'SubagentHandback', call_id: 'toolu_9', event_index: 2,
     input: { message: 'The lexer misses tabs.' } },
 ];
-function renderAgents(id: string, result?: unknown): string {
+function renderAgents(id: string, result?: unknown, events: { parent?: unknown[]; child?: unknown[] } = {}): string {
   const client = new QueryClient({ defaultOptions: { queries: { staleTime: Infinity } } });
   client.setQueryData(['anchored-sessions', repo.id], agentSummaries);
   client.setQueryData(['branch-lifetimes', repo.id], []);
   client.setQueryData(['anchored-session', repo.id, 'claude', 'parent-session', 3], agentParent);
   client.setQueryData(['anchored-session', repo.id, 'claude', 'child-session', 1], agentChild);
-  client.setQueryData(['anchored-events', repo.id, 'claude', 'parent-session', 3, 0], { pageParams: [0], pages: [{ offset: 0, next: -1, events: parentEvents }] });
-  client.setQueryData(['anchored-events', repo.id, 'claude', 'child-session', 1, 0], { pageParams: [0], pages: [{ offset: 0, next: -1, events: childEvents }] });
+  client.setQueryData(['anchored-events', repo.id, 'claude', 'parent-session', 3, 0], { pageParams: [0], pages: [{ offset: 0, next: -1, events: events.parent ?? parentEvents }] });
+  client.setQueryData(['anchored-events', repo.id, 'claude', 'child-session', 1, 0], { pageParams: [0], pages: [{ offset: 0, next: -1, events: events.child ?? childEvents }] });
   // The delegate call's own result, read once from the server (a stock Claude Code result that holds the report).
   const parentHash = 'anchored:claude/parent-session@3';
   if (result) client.setQueryData(['anchored-events', repo.id, parentHash, 0, 'body', 'event', repo.id, parentHash, 2], result);
@@ -430,17 +430,42 @@ assert.match(parentPage, /<strong>Agent &quot;Check the lexer&quot; finished<\/s
 assert.doesNotMatch(parentPage, /Request interrupted|Background command/, 'notices are folded with the work');
 assert.equal(count(parentPage, /class="msg user"/g), 1, 'only the person\'s prompt is a prompt');
 assert.equal(count(parentPage, /<span aria-hidden="true">▸ <\/span>1 detail<\/button>/g), 3, 'the call\'s result and the two notices are folded as work, each before what it led to');
-assert.match(renderAgents('parent-session', { kind: 'tool_result', call_id: 'toolu_1', output: [{ type: 'text', text: 'Tabs are not tokens.' }], event_index: 2 }),
-  /data-agent-exchange="delegate".*?<div class="agent-report" data-agent-report=""><p class="agent-head"><span class="agent-label">Report from a sub-agent<\/span><\/p><div class="agent-text"><div class="md"><p>Tabs are not tokens\.<\/p>/s,
-  'a result that holds the report is shown under the call');
-assert.doesNotMatch(renderAgents('parent-session', { kind: 'tool_result', call_id: 'toolu_1', output: 'Async agent launched successfully.\nagentId: child-session', event_index: 2 }), /data-agent-report/,
+// A call that ran in the foreground, as other Claude Code versions run it: no task notification is about it.
+const foreground = { parent: parentEvents.map(event => (event.event_index === 4 ? message(4, 'assistant', 'The sub-agent is done.') : event)) };
+const heldReport = { kind: 'tool_result', call_id: 'toolu_1', output: [{ type: 'text', text: 'Tabs are not tokens.' }, { type: 'text', text: 'agentId: child-session (to resume it)\n<usage>tool_uses: 2</usage>' }], event_index: 2 };
+const withReport = renderAgents('parent-session', heldReport, foreground);
+assert.match(withReport,
+  /data-agent-exchange="delegate".*?<div class="agent-report" data-agent-report=""><p class="agent-head"><span class="agent-label">Report from a sub-agent<\/span><\/p><div class="agent-text"><div class="md"><p>Tabs are not tokens\.<\/p><\/div><\/div><\/div>/s,
+  'a result that holds the report is shown under the call, without what the tool added after it');
+assert.doesNotMatch(withReport, /usage|agentId/);
+assert.doesNotMatch(renderAgents('parent-session', { kind: 'tool_result', call_id: 'toolu_1', output: 'Async agent launched successfully.\nagentId: child-session', event_index: 2 }, foreground), /data-agent-report/,
   'a launch notice is no report');
+assert.doesNotMatch(renderAgents('parent-session', heldReport), /data-agent-report/,
+  'a call a task notification is about ran in the background: once it links its sub-session, its result is not read');
+const refused = renderAgents('parent-session', { kind: 'tool_result', call_id: 'toolu_1', is_error: true, event_index: 2,
+  output: [{ type: 'text', text: '<tool_use_error>Agent type \'reviewr\' not found.</tool_use_error>' }] }, foreground);
+assert.match(refused, /data-agent-exchange="delegate".*?<div class="agent-report" data-agent-error=""><p class="agent-head"><span class="ref-badge failed">The call failed<\/span><\/p><div class="agent-text"><pre>Agent type &#x27;reviewr&#x27; not found\.<\/pre>/s,
+  'a call the tool refused shows its error, not a report');
+assert.doesNotMatch(refused, /data-agent-report/);
+// The calls read so far tell which notifications are reports, whatever their summary says.
+const quietSummary = renderAgents('parent-session', undefined, { parent: parentEvents.map(event => (event.event_index === 4
+  ? message(4, 'user', '<task-notification>\n<tool-use-id>toolu_1</tool-use-id>\n<status>completed</status>\n<summary>The lexer check finished</summary>\n</task-notification>') : event)) });
+assert.match(quietSummary, /<strong>The lexer check finished<\/strong><span class="ref-badge">completed<\/span><a class="agent-link"[^>]*session=claude%3Achild-session/,
+  'a notification about a loaded Agent call is its report');
 const childPage = renderAgents('child-session');
 assert.match(childPage, /data-event-index="0"><div class="msg agent in" data-agent-exchange="received" data-agent-label="requestFromParent">.*?Request from the parent agent<\/span><a class="agent-link" href="\/alice\/app\?tab=sessions&amp;session=claude%3Aparent-session&amp;segment=1">Open the parent session<\/a>/s,
   'the sub-session opens with its parent\'s request');
 assert.doesNotMatch(childPage, /class="msg user"/, 'nobody typed in a sub-session');
 assert.match(childPage, /Report to the parent agent.*?The lexer misses tabs\./s);
 assert.doesNotMatch(childPage, /class="asst-work"/, 'its report is shown, not folded as work');
+// A sub-session a workflow ran: the person's request it relays, the task it computed, and the result its script reads.
+const workflowChild = renderAgents('child-session', undefined, { child: [
+  message(0, 'user', '[Workflow harness — user request] The harness relays, verbatim and indented below, the user request.\n  Check the lexer.'),
+  message(1, 'user', '[Workflow harness — computed task] Read lexer.go and list what it misses.'),
+  { kind: 'tool_call', role: 'assistant', tool_name: 'unknown:StructuredOutput', provider_tool_name: 'StructuredOutput', call_id: 'toolu_s', event_index: 2, input: { missed: ['tabs'] } },
+] });
+assert.deepEqual([...workflowChild.matchAll(/data-agent-label="([A-Za-z]+)"/g)].map(match => match[1]), ['relayedRequest', 'requestFromParent', 'resultToWorkflow']);
+assert.match(workflowChild, /The person&#x27;s request, relayed by the workflow.*?Request from the parent agent.*?Result to the workflow.*?&quot;missed&quot;/s);
 
 // Every row as it was recorded: a notice is one line until opened; a user message too large for its page starts no turn
 // and is read once to say what it is.

@@ -18,7 +18,7 @@ import { AppLink } from './AppLink';
 import { EventStream } from './EventStream';
 import { AgentExchangeContext, type AgentExchangeLinks } from './AgentExchangeRow';
 import { CONVERSATION_MODES, DEFAULT_CONVERSATION_MODE, type ConversationMode } from '../conversationView';
-import { delegateResultCandidates, messageText, workflowMessage } from '../agentExchange';
+import { delegateResultCandidates, messageText, taskNotificationCall, workflowMessage } from '../agentExchange';
 
 type Href = (selection?: AnchoredSelection) => string;
 
@@ -253,15 +253,18 @@ function AnchoredEvents({ repoId, provider, sessionId, revision, total, parts, f
       if (call) childrenByCall.set(call, [...(childrenByCall.get(call) ?? []), child]);
     }
     const delegates = new Map<string, string>();
+    const notified = new Set<string>();
     for (const event of events) {
       const description = event.kind === 'tool_call' && event.call_id && typeof event.input?.description === 'string' ? event.input.description : '';
       if (description) for (const child of childrenByCall.get(event.call_id!) ?? []) delegates.set(child.session_id, description);
+      const call = event.kind === 'message' && !event.deferred ? taskNotificationCall(messageText(event)) : undefined;
+      if (call) notified.add(call);
     }
     const positions = new Map(events.map((event, position) => [event.event_index, position]));
     return {
       context,
       sessionHref: id => (index.sessions.has(anchoredKey(provider, id)) || index.archived.has(anchoredKey(provider, id)) ? href({ kind: 'session', provider, id }) : undefined),
-      parentHref, childrenByCall, delegates,
+      parentHref, childrenByCall, delegates, notified,
       resultCandidates: eventIndex => {
         const position = positions.get(eventIndex);
         return position === undefined ? [] : delegateResultCandidates(events, position);

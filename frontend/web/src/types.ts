@@ -200,6 +200,8 @@ export interface CIREvent {
   call_id?: string;
 /** tool_result: Tool output (string, object, or provider content block array) */
   output?: unknown;
+/** tool_result: the tool refused or failed the call */
+  is_error?: boolean;
 /** reasoning: Plain text summary (separate from locked original text) */
   redacted_summary?: string;
 /** Summary message created by agent compression (claude isCompactSummary / codex compacted.message) */

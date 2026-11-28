@@ -948,6 +948,7 @@ export const en: Messages = {
     agentMessageFromParent: 'Message from the parent agent',
     agentRelayedRequest: 'The person\'s request, relayed by the workflow',
     agentFromSession: 'Message from another session',
+    agentCallFailed: 'The call failed',
     agentStatus_completed: 'completed',
     agentStatus_failed: 'failed',
     agentStatus_killed: 'killed',

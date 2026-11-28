@@ -398,6 +398,61 @@ test('an older document still tells each exchange between agents from the person
   expect(unexpected).toEqual([]);
 });
 
+// A session whose first page holds three Agent calls an older server defers: each row reads its call by itself.
+const busySummaries = [{ ...leadSummaries[0], session_id: 'busy-session', records: 7, uncommitted: { ...leadSummaries[0].uncommitted, commands: 1 } }];
+const busySession = { ...leadSession, session_id: 'busy-session',
+  body: { ...leadSession.body, records: 7, commands: 1, uncommitted: { ...leadSession.body.uncommitted, last_ordinal: 6, commands: 1, events: 7 }, content: { doc, events: 7 } } };
+const busyCall = (index: number) => ({ kind: 'tool_call', tool_name: 'unknown:Agent', provider_tool_name: 'Agent', call_id: `toolu_${index}`, seq: index, event_index: index,
+  input: { description: `Check part ${index}`, subagent_type: 'general-purpose', prompt: `Read part ${index}.` } });
+const busyPages: Record<number, unknown> = {
+  0: { offset: 0, next: 5, events: [said(0, 'user', 'Check the three parts.'), ...[1, 2, 3].map(index => ({ kind: 'tool_call', tool_name: 'unknown:Agent', seq: index, event_index: index, deferred: true, event_bytes: 400 })),
+    said(4, 'assistant', 'Three sub-agents are reading.')] },
+  5: { offset: 5, next: -1, events: [said(5, 'user', 'What did they find?'), said(6, 'assistant', 'Nothing is missing.')] },
+};
+
+test('the next page is read at once, however many rows of the page before read themselves', async ({ page }) => {
+  const errors = capturePageErrors(page);
+  const base = fixture('member', []);
+  const pages: number[] = [];
+  const unexpected = await installApiFixture(page, request => {
+    const resource = decodeURIComponent(request.pathname).match(/^\/api\/v1\/repos\/repo\/(.+)$/)?.[1];
+    if (request.method !== 'GET') return base(request);
+    if (resource === 'anchored-sessions') return { body: busySummaries };
+    if (resource === 'anchored-sessions/claude/busy-session') return { body: busySession };
+    if (resource === 'anchored-sessions/claude/busy-session/calls') return { body: [] };
+    if (resource === 'anchored-sessions/claude/busy-session/events' && !request.searchParams.has('view')) {
+      const offset = Number(request.searchParams.get('offset'));
+      pages.push(offset);
+      return busyPages[offset] ? { body: busyPages[offset] } : undefined;
+    }
+    return base(request);
+  });
+  // The rows' reads are held until the next page has been asked for.
+  const raw: number[] = [];
+  let release = () => {};
+  const released = new Promise<void>(resolve => { release = resolve; });
+  await page.route(url => url.pathname.endsWith('/anchored-sessions/claude/busy-session/events') && url.searchParams.get('view') === 'raw', async route => {
+    const offset = Number(new URL(route.request().url()).searchParams.get('offset'));
+    raw.push(offset);
+    await released;
+    await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ offset, next: offset + 1, events: [busyCall(offset)] }) });
+  });
+  await page.goto('/alice/app?tab=sessions&session=claude%3Abusy-session');
+  const conversation = page.getByRole('region', { name: 'Conversation' });
+  await expect(conversation.getByText('Three sub-agents are reading.', { exact: true })).toBeVisible();
+  await expect.poll(() => raw.length).toBeGreaterThan(0);
+  await page.mouse.wheel(0, 20000);
+  // The page is asked for while a row's read is still out; the other rows wait their turn behind that one.
+  await expect.poll(() => pages, { timeout: 5000 }).toEqual([0, 5]);
+  await expect(conversation.getByText('Nothing is missing.', { exact: true })).toBeAttached();
+  expect(raw).toEqual([1]);
+  release();
+  for (const index of [1, 2, 3]) await expect(conversation.getByText(`Read part ${index}.`, { exact: true })).toBeVisible();
+  expect(raw).toEqual([1, 2, 3]);
+  expect(errors).toEqual([]);
+  expect(unexpected).toEqual([]);
+});
+
 test('a viewer is offered the sessions tab and reads what is pushed', async ({ page }) => {
   const errors = capturePageErrors(page);
   const reads: string[] = [];

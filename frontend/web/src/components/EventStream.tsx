@@ -7,7 +7,7 @@ import {
 } from '../conversationView';
 import { harnessAuthor, messageHeadOfFragment, messageText, noticeEvent } from '../agentExchange';
 import { Markdown } from './Markdown';
-import { AgentExchangeContext, AgentExchangeRow, AgentText, agentExchangeLabelKey } from './AgentExchangeRow';
+import { AgentExchangeContext, AgentExchangeRow, AgentText, AutomaticReads, RequestedReads, agentExchangeLabelKey } from './AgentExchangeRow';
 import { useDocEvent, useDocEventFragment } from '../hooks';
 import { ApiError } from '../api';
 import { DOCUMENT_RAW_EVENT_BYTES, DocumentReadLimitError } from '../documentReads';
@@ -96,14 +96,14 @@ function ConversationAnswerView({ answer, ...props }: RowsProps & { answer: Conv
 type DeferredEventProps = { event: DisplayEvent; repoId: string; hash: string; index: number };
 
 // An event as its row: an exchange between agents, a user message too large for its page, or, as before, an event
-// read later on request or drawn from what the page holds.
+// read later on request or drawn from what the page holds. The first two read what they need by themselves.
 function DocumentEventRow({ event, index, repoId, hash, items }: RowsProps & { event: DisplayEvent; index: number }) {
   if (event.empty_reasoning) return null;
   const item = items.get(index) ?? conversationItemOf(event);
   const deferred = <DeferredEventRow event={event} index={index} repoId={repoId} hash={hash} />;
   return <div data-event-index={index}>
-    {item.exchange ? <AgentExchangeRow event={event} exchange={item.exchange} repoId={repoId} hash={hash} plain={full => <EventRow ev={full} />} fallback={deferred} />
-      : item.role === 'large' ? <LargeMessageRow event={event} index={index} repoId={repoId} hash={hash} />
+    {item.exchange ? <AutomaticReads><AgentExchangeRow event={event} exchange={item.exchange} repoId={repoId} hash={hash} plain={full => <EventRow ev={full} />} fallback={deferred} /></AutomaticReads>
+      : item.role === 'large' ? <AutomaticReads><LargeMessageRow event={event} index={index} repoId={repoId} hash={hash} /></AutomaticReads>
       : event.deferred && event.kind !== 'compaction' ? deferred
       : <EventRow ev={event} />}
   </div>;
@@ -126,7 +126,7 @@ function DeferredEventDetails({ event, repoId, hash, index }: DeferredEventProps
     <details open={expanded} className="tool-more" data-deferred-event={index} onClick={click => click.stopPropagation()}
       onToggle={toggle => setExpanded(toggle.currentTarget.open)}>
       <summary>{translate('common.expand')} — {label}{event.event_bytes ? ` (${event.event_bytes.toLocaleString()} B)` : ''}</summary>
-      {expanded && <DeferredEventContent event={event} repoId={repoId} hash={hash} index={index} />}
+      {expanded && <RequestedReads><DeferredEventContent event={event} repoId={repoId} hash={hash} index={index} /></RequestedReads>}
     </details>
   );
 }
