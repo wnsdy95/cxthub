@@ -200,11 +200,13 @@ export interface CIREvent {
   call_id?: string;
 /** tool_result: Tool output (string, object, or provider content block array) */
   output?: unknown;
+/** tool_result: the tool refused or failed the call */
+  is_error?: boolean;
 /** reasoning: Plain text summary (separate from locked original text) */
   redacted_summary?: string;
 /** Summary message created by agent compression (claude isCompactSummary / codex compacted.message) */
   compact_summary?: boolean;
-/** Codex multi-agent message metadata; visible text is rendered as assistant conversation */
+/** A message one agent sent another (CIR v2). An agent_author starting with "harness:" names the coding tool: the message is its notice. */
   agent_message?: boolean;
   agent_author?: string;
   agent_recipient?: string;
@@ -295,7 +297,8 @@ interface AnchoredSegment extends AnchoredRange { closes_turn: boolean; commits:
 export interface AnchoredPlace { worktree: string; branch?: string; removed?: boolean; rule: AnchoredPlaceRule }
 /** `partial` is set in what another member reads of a session: the part is open up to here and goes on. */
 interface AnchoredUncommitted extends AnchoredRange { places: AnchoredPlace[]; unplaced: boolean; partial?: boolean }
-interface AnchoredSpawn { at_record: string; at_ordinal: number; rule: AnchoredSpawnRule }
+/** `call_id`: the parent's tool call that spawned the session, as the parent's conversation names it. Only with rule tool-call. */
+interface AnchoredSpawn { at_record: string; at_ordinal: number; rule: AnchoredSpawnRule; call_id?: string }
 export interface AnchoredAgentCall { tool: string; from: string; to: string[]; status?: string; at?: string; record?: string }
 /** The conversation of a session. `doc` is given to the uploader only; everyone reads the conversation through the session. */
 interface AnchoredContent { events: number; parts?: { doc: string; identity?: string; events: number }[] }
@@ -318,7 +321,8 @@ interface AnchoredSummaryCommit {
   on_remote?: boolean; copies?: string[];
 }
 interface AnchoredSummaryUncommitted { commands: number; started_at?: string; ended_at?: string; places: AnchoredPlace[]; unplaced: boolean }
-interface AnchoredSummarySpawn { segment_no?: number; uncommitted?: boolean; rule: AnchoredSpawnRule }
+/** `call_id` is given only to a reader who may read the parent at the spawn point. */
+interface AnchoredSummarySpawn { segment_no?: number; uncommitted?: boolean; rule: AnchoredSpawnRule; call_id?: string }
 export interface AnchoredSessionSummary {
   provider: AnchoredProvider; session_id: string; parent?: string; sub: boolean; revision: number; body_hash: string;
   records: number; commands: number; segments: number; machine?: string; started_at?: string; ended_at?: string; content: boolean;

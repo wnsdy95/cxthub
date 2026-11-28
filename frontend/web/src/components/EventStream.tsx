@@ -1,16 +1,22 @@
-import { useMemo, useState } from 'react';
+import { useContext, useMemo, useState } from 'react';
 import type { CIREvent, DocViewEvent } from '../types';
 import { useT } from '../i18n';
-import { conversationAnswers, conversationTurns, type ConversationAnswer, type ConversationMode, type ConversationTurn } from '../conversationView';
+import {
+  conversationAnswers, conversationItemOf, conversationItems, conversationTurns, type ConversationAnswer, type ConversationItem, type ConversationMode,
+  type ConversationTurn,
+} from '../conversationView';
+import { harnessAuthor, messageHeadOfFragment, messageText, noticeEvent } from '../agentExchange';
 import { Markdown } from './Markdown';
+import { AgentExchangeContext, AgentExchangeRow, AgentText, AutomaticReads, RequestedReads, agentExchangeLabelKey } from './AgentExchangeRow';
 import { useDocEvent, useDocEventFragment } from '../hooks';
 import { ApiError } from '../api';
 import { DOCUMENT_RAW_EVENT_BYTES, DocumentReadLimitError } from '../documentReads';
 import { documentEventIsSummary, documentSeedPrefixes } from '../documentEventClassification';
 
 type DisplayEvent = DocViewEvent & { seed_summary?: boolean; empty_reasoning?: boolean };
+type Items = ReadonlyMap<number, ConversationItem>;
 
-type RowsProps = { repoId: string; hash: string };
+type RowsProps = { repoId: string; hash: string; items: Items };
 
 /**
  * The events of a conversation, as the mode shows them. `continues` says that
@@ -20,9 +26,12 @@ type RowsProps = { repoId: string; hash: string };
 export function EventStream({ events, repoId = '', hash = '', mode = 'all', continues = false }: {
   events: DisplayEvent[]; repoId?: string; hash?: string; mode?: ConversationMode; continues?: boolean;
 }) {
-  const props = { repoId, hash };
+  // What each event is depends on whose conversation it is: in a sub-session, the parent speaks where a person would.
+  const { context } = useContext(AgentExchangeContext);
+  const items = useMemo(() => conversationItems(events, context), [events, context]);
+  const props = { repoId, hash, items };
   if (mode === 'all') return <EventRows events={events} {...props} />;
-  return conversationTurns(events).map(turn => (
+  return conversationTurns(events, items).map(turn => (
     <ConversationTurnView key={(turn.prompt ?? turn.rest[0]).event_index} turn={turn} mode={mode} continues={continues} {...props} />
   ));
 }
@@ -48,7 +57,7 @@ function ConversationTurnView({ turn, mode, continues, ...props }: RowsProps & {
 }) {
   const translate = useT();
   const [open, setOpen] = useState(false);
-  const answers = useMemo(() => (mode === 'chat' ? conversationAnswers(turn.rest) : []), [mode, turn.rest]);
+  const answers = useMemo(() => (mode === 'chat' ? conversationAnswers(turn.rest, props.items) : []), [mode, turn.rest, props.items]);
   const toggle = () => setOpen(value => !value);
   const count = turn.rest.length;
   return (
@@ -86,30 +95,95 @@ function ConversationAnswerView({ answer, ...props }: RowsProps & { answer: Conv
 
 type DeferredEventProps = { event: DisplayEvent; repoId: string; hash: string; index: number };
 
-function DocumentEventRow({ event, index, repoId, hash }: RowsProps & { event: DisplayEvent; index: number }) {
+// An event as its row: an exchange between agents, a user message too large for its page, or, as before, an event
+// read later on request or drawn from what the page holds. The first two read what they need by themselves.
+function DocumentEventRow({ event, index, repoId, hash, items }: RowsProps & { event: DisplayEvent; index: number }) {
   if (event.empty_reasoning) return null;
+  const item = items.get(index) ?? conversationItemOf(event);
+  const deferred = <DeferredEventRow event={event} index={index} repoId={repoId} hash={hash} />;
   return <div data-event-index={index}>
-    {event.deferred && event.kind !== 'compaction'
-      ? <DeferredEventRow event={event} index={index} repoId={repoId} hash={hash} />
+    {item.exchange ? <AutomaticReads><AgentExchangeRow event={event} exchange={item.exchange} repoId={repoId} hash={hash} plain={full => <EventRow ev={full} />} fallback={deferred} /></AutomaticReads>
+      : item.role === 'large' ? <AutomaticReads><LargeMessageRow event={event} index={index} repoId={repoId} hash={hash} /></AutomaticReads>
+      : event.deferred && event.kind !== 'compaction' ? deferred
       : <EventRow ev={event} />}
   </div>;
 }
 
-function DeferredEventRow({ event, repoId, hash, index }: DeferredEventProps) {
+function DeferredEventRow(props: DeferredEventProps) {
+  const { event } = props;
+  return <div className={`msg ${event.role ?? 'tool'}`}>
+    <span className="msg-role">{event.role ?? event.kind}</span>
+    <div className="msg-body"><DeferredEventDetails {...props} /></div>
+  </div>;
+}
+
+function DeferredEventDetails({ event, repoId, hash, index }: DeferredEventProps) {
   const translate = useT();
   const [expanded, setExpanded] = useState(false);
   const label = event.seed_summary ? translate('context.cxtSeedSummary') : event.compact_summary ? translate('context.compactSummary')
     : event.provider_tool_name || event.tool_name || event.role || event.kind;
-  return <div className={`msg ${event.role ?? 'tool'}`}>
-    <span className="msg-role">{event.role ?? event.kind}</span>
-    <div className="msg-body">
-      <details open={expanded} className="tool-more" data-deferred-event={index} onClick={click => click.stopPropagation()}
-        onToggle={toggle => setExpanded(toggle.currentTarget.open)}>
-        <summary>{translate('common.expand')} — {label}{event.event_bytes ? ` (${event.event_bytes.toLocaleString()} B)` : ''}</summary>
-        {expanded && <DeferredEventContent event={event} repoId={repoId} hash={hash} index={index} />}
-      </details>
+  return (
+    <details open={expanded} className="tool-more" data-deferred-event={index} onClick={click => click.stopPropagation()}
+      onToggle={toggle => setExpanded(toggle.currentTarget.open)}>
+      <summary>{translate('common.expand')} — {label}{event.event_bytes ? ` (${event.event_bytes.toLocaleString()} B)` : ''}</summary>
+      {expanded && <RequestedReads><DeferredEventContent event={event} repoId={repoId} hash={hash} index={index} /></RequestedReads>}
+    </details>
+  );
+}
+
+// A user message too large to come with its page has no marks to read, so it starts no turn. It is read once, as far as
+// one bounded read goes, to say what it is: in full when the server gives it whole, otherwise its first fragment.
+function LargeMessageRow(props: DeferredEventProps) {
+  return (props.event.event_bytes ?? 0) > DOCUMENT_RAW_EVENT_BYTES ? <LargeMessageHead {...props} /> : <LargeMessageRead {...props} />;
+}
+
+function LargeMessageRead(props: DeferredEventProps) {
+  const { context } = useContext(AgentExchangeContext);
+  const query = useDocEvent(props.repoId, props.hash, props.index);
+  if (query.data?.deferred || query.error instanceof DocumentReadLimitError || (query.error instanceof ApiError && query.error.status === 413)) {
+    return <LargeMessageHead {...props} />;
+  }
+  if (!query.data) return <LargeMessageView {...props} failed={query.isError} />;
+  const full = { ...query.data, event_index: props.index };
+  const item = conversationItemOf(full, context);
+  return item.exchange
+    ? <AgentExchangeRow event={full} exchange={item.exchange} repoId={props.repoId} hash={props.hash} plain={read => <EventRow ev={read} />}
+      fallback={<DeferredEventRow {...props} />} />
+    : <EventRow ev={full} />;
+}
+
+function LargeMessageHead(props: DeferredEventProps) {
+  const query = useDocEventFragment(props.repoId, props.hash, props.index, 0);
+  return <LargeMessageView {...props} head={query.data ? messageHeadOfFragment(query.data.json_fragment) : undefined} failed={query.isError} />;
+}
+
+// How much of a large message's beginning is shown before it is read in full.
+const LARGE_PREVIEW = 2000;
+
+function LargeMessageView({ head, failed, ...props }: DeferredEventProps & { head?: ReturnType<typeof messageHeadOfFragment>; failed?: boolean }) {
+  const t = useT();
+  const { context } = useContext(AgentExchangeContext);
+  const { event } = props;
+  const begun = head ? { ...event, ...head, deferred: false } : undefined;
+  const item = begun ? conversationItemOf(begun, context) : undefined;
+  const notice = begun ? noticeEvent(begun) : false;
+  const what = item?.exchange ? 'exchange' : notice ? 'notice' : begun ? 'prompt' : 'unread';
+  const text = item?.exchange?.text ?? (begun ? messageText(begun) : '');
+  const preview = text.length > LARGE_PREVIEW ? `${text.slice(0, LARGE_PREVIEW)}…` : text;
+  return (
+    <div className={`msg large ${item?.exchange ? 'agent in' : notice ? 'notice' : begun ? event.role ?? '' : ''}`} data-large-message={what}>
+      <span className="msg-role">{item?.exchange ? t('anchored.agentRole') : notice ? t('anchored.noticeRole') : event.role}</span>
+      <div className="msg-body">
+        <p className="agent-head">
+          {item?.exchange && <span className="agent-label">{t(agentExchangeLabelKey(item.exchange.label))}</span>}
+          <span className="ref-badge">{t('anchored.largeMessage', { bytes: (event.event_bytes ?? 0).toLocaleString() })}</span>
+          {!begun && !failed && <span role="status">{t('context.loadingEvents')}</span>}
+        </p>
+        {preview && (notice ? <pre className="notice-text">{preview}</pre> : <AgentText text={preview} />)}
+        <DeferredEventDetails {...props} />
+      </div>
     </div>
-  </div>;
+  );
 }
 
 function DeferredEventContent(props: DeferredEventProps) {
@@ -163,7 +237,8 @@ function EventRow({ ev }: { ev: DisplayEvent }) {
   if (ev.kind !== 'message' || !ev.blocks?.length) {
     return <div className="msg meta">[{ev.kind}]</div>;
   }
-  const roleLabel = ev.agent_message && ev.agent_author ? ev.agent_author : ev.role;
+  if (noticeEvent(ev)) return <NoticeRow ev={ev} />;
+  const roleLabel = ev.agent_message && ev.agent_author && !harnessAuthor(ev.agent_author) ? ev.agent_author : ev.role;
   return (
     <div className={`msg ${ev.role ?? ''}`}>
       <span className="msg-role">{roleLabel}</span>
@@ -282,6 +357,25 @@ function ToolResultRow({ ev }: { ev: CIREvent }) {
             {out.length > firstLine.length && ' …'}
           </summary>
           <pre>{out.slice(0, 8000)}</pre>
+        </details>
+      </div>
+    </div>
+  );
+}
+
+// NoticeRow — what the coding tool itself wrote into the conversation: a reminder, a hook's output, an interrupt, a task
+// notification. Neither the person's words nor the agent's, so only its first line shows until it is opened.
+function NoticeRow({ ev }: { ev: DisplayEvent }) {
+  const t = useT();
+  const text = messageText(ev);
+  const firstLine = text.trimStart().split('\n')[0].slice(0, 100);
+  return (
+    <div className="msg notice">
+      <span className="msg-role">{t('anchored.noticeRole')}</span>
+      <div className="msg-body">
+        <details className="tool-more">
+          <summary><code>{firstLine}</code>{text.trim().length > firstLine.length && ' …'}</summary>
+          <pre>{text}</pre>
         </details>
       </div>
     </div>
