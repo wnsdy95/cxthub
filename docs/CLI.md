@@ -750,7 +750,8 @@ It differs from `cxt segments push` in two ways only:
 - **How much it sends.** It remembers what the server last stored and sends
   only what changed: a report is uploaded again when it differs, a conversation
   is read back and built again when the session's records or their cut changed,
-  or when the masking policy or the document identity did, and branch IDs are
+  or when the masking policy, the document identity or the way this release
+  of cxt reads records did, and branch IDs are
   registered again when the branches on origin or their IDs changed.
 
 **After a push.** The server opens a part of a session to others once it has

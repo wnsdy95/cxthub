@@ -282,10 +282,12 @@ func claudePeer(from, name, text string) claudeSpeaker {
 		// Already a stub, as a fork of an uploaded session holds it.
 		return speaker
 	}
-	if name == "" {
+	// The name is kept on one line, and a sender without one is named by
+	// its identifier.
+	if name = strings.Join(strings.Fields(name), " "); name == "" {
 		name = from
 	}
-	speaker.text = claudeCrossSessionStub + strings.Join(strings.Fields(name), " ") + "]"
+	speaker.text = claudeCrossSessionStub + name + "]"
 	return speaker
 }
 

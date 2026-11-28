@@ -130,6 +130,8 @@ func TestClaudeUserRecordsAreMarkedByWhoWroteThem(t *testing.T) {
 			[]marked{markedFrom("bridge:session_X", crossSessionStub)}},
 		{"another session without a name", "hello", map[string]any{"origin": map[string]any{"kind": "peer", "from": "bridge:session_Y"}},
 			[]marked{markedFrom("bridge:session_Y", "[A message from another Claude session: bridge:session_Y]")}},
+		{"another session with a blank name", "hello", map[string]any{"origin": map[string]any{"kind": "peer", "from": "bridge:session_Y", "name": " \n "}},
+			[]marked{markedFrom("bridge:session_Y", "[A message from another Claude session: bridge:session_Y]")}},
 		{"a stub stays a stub", crossSessionStub, map[string]any{"isMeta": true, "origin": map[string]any{"kind": "peer", "from": "bridge:session_X"}},
 			[]marked{markedFrom("bridge:session_X", crossSessionStub)}},
 		{"several blocks of another session give one stub", []any{map[string]any{"type": "text", "text": "first"}, map[string]any{"type": "text", "text": "second"}},
