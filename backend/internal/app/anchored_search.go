@@ -6,6 +6,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/wnsdy95/cxthub/backend/internal/app/documentquery"
 	"github.com/wnsdy95/cxthub/backend/internal/domain"
 	"github.com/wnsdy95/cxthub/backend/internal/ports/inbound"
 )
@@ -219,24 +220,70 @@ func (s *Service) searchAnchoredConversations(ctx context.Context, repo domain.C
 				truncated = true
 				continue
 			}
+			found := []domain.DocEventIndex{}
 			for _, event := range events {
-				index := begins + event.Index
-				segmentNo, rest, ok := session.view.Body.EventPart(index)
-				if !ok {
+				if _, _, ok := session.view.Body.EventPart(begins + event.Index); !ok {
 					continue
 				}
-				if kept == domain.AnchoredSearchSessionHits || len(hits) == domain.AnchoredSearchKindLimit {
+				if kept == domain.AnchoredSearchSessionHits || len(hits)+len(found) == domain.AnchoredSearchKindLimit {
 					truncated, full = true, true
 					break
 				}
-				snippet, _ := domain.AnchoredSnippet(event.Text, query)
-				hits = append(hits, domain.AnchoredSearchHit{Kind: domain.AnchoredHitSegment, Title: event.Role, Snippet: snippet,
-					Provider: session.view.Provider, SessionID: session.view.SessionID, SegmentNo: segmentNo, Rest: rest, Event: &index, At: session.view.Body.EndedAt})
+				found = append(found, event)
 				kept++
+			}
+			titles := s.anchoredSpeakers(reads, repo, part.Doc, session.view.Provider == domain.ProviderClaude && session.view.Body.Sub, found)
+			for position, event := range found {
+				index := begins + event.Index
+				segmentNo, rest, _ := session.view.Body.EventPart(index)
+				snippet, _ := domain.AnchoredSnippet(event.Text, query)
+				hits = append(hits, domain.AnchoredSearchHit{Kind: domain.AnchoredHitSegment, Title: titles[position], Snippet: snippet,
+					Provider: session.view.Provider, SessionID: session.view.SessionID, SegmentNo: segmentNo, Rest: rest, Event: &index, At: session.view.Body.EndedAt})
 			}
 		}
 	}
 	return hits, truncated, nil
+}
+
+// anchoredSpeakerPrefix is how much of a matched event is read to learn
+// whether another agent or the coding tool said it: the agent fields come
+// first in its canonical form.
+const anchoredSpeakerPrefix = 1 << 10
+
+// anchoredSpeakers names who said each matched message of one document, as a
+// conversation hit is titled: "agent" for another agent's message, "notice"
+// for what the coding tool wrote, and otherwise the speaker's role; in a
+// Claude sub-session (sub), what is on the user's side is otherwise the
+// parent's. The search index keeps only the role and the text, so the
+// beginning of each message that is not a system or developer message is
+// read for its agent fields, with the document opened once for all of them.
+// When they cannot be read so, the messages are named by role and text alone.
+func (s *Service) anchoredSpeakers(ctx context.Context, repo, doc domain.ContentHash, sub bool, events []domain.DocEventIndex) []string {
+	read := make([]int, 0, len(events))
+	for _, event := range events {
+		if role := domain.Role(event.Role); role != domain.RoleSystem && role != domain.RoleDeveloper {
+			read = append(read, event.Index)
+		}
+	}
+	var starts map[int][]byte
+	if len(read) > 0 {
+		if queries, err := s.newDocumentQueries(documentquery.LegacyCompatibility, false); err == nil {
+			starts, _ = queries.ReadDocEventStarts(ctx, repo, doc, read, anchoredSpeakerPrefix)
+		}
+	}
+	speaker := domain.ConversationSpeaker
+	if sub {
+		speaker = domain.SubSessionSpeaker
+	}
+	titles := make([]string, len(events))
+	for position, event := range events {
+		agent, author := false, ""
+		if start, ok := starts[event.Index]; ok {
+			agent, author = domain.CIREventAgentMarks(start)
+		}
+		titles[position] = speaker(domain.Role(event.Role), agent, author, event.Text)
+	}
+	return titles
 }
 
 var _ inbound.AnchoredSearch = (*Service)(nil)
