@@ -15,15 +15,16 @@ type SessionSummarizer struct {
 	sources   map[domain.ProviderKind]outbound.MemorySource
 	distiller outbound.MemoryDistiller
 	mask      func(folder string, native domain.NativeMemory) domain.NativeMemory
-	// home is the writer's home folder, written as ~ in what is summarized.
-	home string
+	// homes are the ways tools write the writer's home folder
+	// (domain.HomeSpellings), each written as ~ in what is summarized.
+	homes []string
 }
 
 // NewSessionSummarizer creates the summarizer. mask hides secret values in
 // the tool's own memory the way the conversation was masked.
 func NewSessionSummarizer(sources map[domain.ProviderKind]outbound.MemorySource, distiller outbound.MemoryDistiller, mask func(folder string, native domain.NativeMemory) domain.NativeMemory) *SessionSummarizer {
 	home, _ := os.UserHomeDir()
-	return &SessionSummarizer{sources: sources, distiller: distiller, mask: mask, home: home}
+	return &SessionSummarizer{sources: sources, distiller: distiller, mask: mask, homes: domain.HomeSpellings(home)}
 }
 
 // Summarize distills the conversation up to each end. The tool's own memory
@@ -70,11 +71,11 @@ func (s *SessionSummarizer) withoutLocalPaths(digest domain.MemoryDigest) domain
 		}
 		out := make([]string, len(items))
 		for index, item := range items {
-			out[index] = domain.WithoutLocalPaths(item, s.home)
+			out[index] = domain.WithoutLocalPaths(item, s.homes...)
 		}
 		return out
 	}
-	digest.Summary = domain.WithoutLocalPaths(digest.Summary, s.home)
+	digest.Summary = domain.WithoutLocalPaths(digest.Summary, s.homes...)
 	digest.KeyFacts = masked(digest.KeyFacts)
 	digest.OpenTasks = masked(digest.OpenTasks)
 	return digest

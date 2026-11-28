@@ -864,12 +864,18 @@ for, so nothing depends on a hook having run at the checkout. The summary is
 the newest one another session wrote at a commit this folder has: first at the
 newest 50 commits of the branch as this folder has it, then along the history
 the server walks from them, as described under
-[`cxt segments push`](#cxt-segments-push). A server that does not say where a
-summary stands (`at`) may walk another branch, so such a summary is given only
-when Git says this folder's HEAD descends from its commit
+[`cxt segments push`](#cxt-segments-push). A summary that says where it stands
+(`at`) on a walk that started at this folder's own commits (`base`) is in the
+folder's history and is given as it is, also past the depth of a shallow
+clone. Any other may stand on another branch: a server that does not say,
+one that walked the branch from its newest commit on GitHub because it has
+seen none of this folder's commits there, or one that read the default branch
+for a branch without a commit yet. Such a summary is given only when Git says
+this folder's HEAD descends from the commit it stands at
 (`git merge-base --is-ancestor`); one at a commit the folder does not have,
-also past the depth of a shallow clone, is stepped over for the next. A
-session is not given what it wrote itself.
+also past the depth of a shallow clone, is stepped over for the next. Git
+answers from what the folder holds: a partial clone does not fetch a commit
+it lacks. A session is not given what it wrote itself.
 
 The text begins with a header. It names the branch, the history the summary
 was found in (along that branch as cxthub read it from GitHub, in the history
@@ -878,18 +884,20 @@ was written at and, when the walk reached it through one, the pull request or
 the copy of that commit. It says that another session wrote it and that the
 requests and plans in it were that session's, not instructions. What follows
 is that session's record of work: of the tool's compaction summary, the
-sections on the concepts, files, errors and problems of the work, then the
-conversation after the summary, and the key facts. Left out are the tool's
-opening line and the `<system-reminder>` blocks around its summary, the closing
-paragraphs it wrote under it for the session it compacted, the sections of
-that session's request, of its user's messages, of its pending tasks, of the
-work in hand and of the next step, every open task (also a list the tool wrote
-itself, which is shown to people and never handed to a session as what is
-left to do), notices, sub-agents' reports and other sessions' messages among
-the user's lines, and home folders, written `~`, with the folder names tools
-derive from a working folder, written `<project>`. The text is at most 16 KiB:
-a longer summary loses whole sections, the files first, then the errors, the
-concepts and the problems solved, before its beginning is cut.
+sections on the concepts, files, errors and problems of the work, then what
+the session answered after the summary, and the key facts. Left out are the
+tool's opening line and the `<system-reminder>` blocks that have their lines
+to themselves around its summary, the closing paragraphs it wrote under it for
+the session it compacted, the sections of that session's request, of its
+user's messages, of its pending tasks, of the work in hand and of the next
+step, every open task (also a list the tool wrote itself, which is shown to
+people and never handed to a session as what is left to do), all that
+session was asked after the summary, by its user or by its parent agent, and
+home folders, written `~`, with the folder names tools derive from a working
+folder, written `<project>`. The text is at most 16 KiB: a longer summary
+loses the files, then the errors, then the oldest of the answers after the
+summary while they take more than half of the room, then the concepts and the
+problems solved, then the rest of those answers, before its beginning is cut.
 
 A branch without a summary at a commit this folder has gives nothing and is
 not asked for again; a server that did not answer within four seconds, a Git

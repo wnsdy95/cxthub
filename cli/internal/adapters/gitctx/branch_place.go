@@ -3,6 +3,7 @@ package gitctx
 import (
 	"context"
 	"errors"
+	"os"
 	"os/exec"
 	"strconv"
 	"strings"
@@ -45,11 +46,21 @@ func (*BranchPlace) BranchPlace(ctx context.Context, cwd string, limit int) (str
 // is not, one the folder does not have (Git answers 128, as it does past the
 // depth of a shallow clone), and a sha that is no full commit number, are
 // not in history. Any other failure of Git is returned.
+//
+// Git answers from the objects the folder has. A partial clone would
+// otherwise fetch a commit it lacks from the remote it was cloned from: over
+// the network within the hook's time, and into the repository, which this
+// adapter does not write.
 func (*BranchPlace) InHistory(ctx context.Context, cwd, sha string) (bool, error) {
 	if !fullCommitNumber(sha) {
 		return false, nil
 	}
-	_, err := gitRead(ctx, cwd, nil, "merge-base", "--is-ancestor", sha, "HEAD")
+	cmd := exec.CommandContext(ctx, "git", "-C", cwd, "merge-base", "--is-ancestor", sha, "HEAD")
+	cmd.Env = append(os.Environ(), "GIT_OPTIONAL_LOCKS=0", "GIT_NO_LAZY_FETCH=1")
+	err := cmd.Run()
+	if ctx.Err() != nil {
+		return false, ctx.Err()
+	}
 	if err == nil {
 		return true, nil
 	}

@@ -132,12 +132,12 @@ type AnchoredSummary struct {
 }
 
 // AnchoredMemory is what the server found along a branch, the summary of the
-// newest commit first. Branch is the branch it walked when it walked one:
-// the one asked for, or, from a server that does not walk from the caller's
-// commits, the default branch when the remote holds no branch of that name.
-// Base is set when the remote holds no branch of that name and the walk
-// started instead at the newest of the caller's commits the server has seen
-// on the remote; Branch is then empty.
+// newest commit first. Branch is the branch of the remote it read: the one
+// asked for, or the default branch when the remote holds no branch of that
+// name and the walk did not start at the caller's commits. Base is set when
+// the walk started at the caller's commits the server holds: the newest of
+// them. Branch is empty when the remote holds no branch of that name and the
+// walk started there.
 type AnchoredMemory struct {
 	Branch    string            `json:"branch,omitempty"`
 	Head      string            `json:"head,omitempty"`
@@ -159,23 +159,30 @@ const (
 // BranchSummaryFor picks what a session is given from what was found along
 // its branch: the newest summary another session wrote, at a commit the
 // session's folder has. What the session wrote itself is already in its own
-// conversation. A summary that says where it stands (At) was found by a walk
-// from the folder's own commits and is given as it is. One that does not
-// comes from a server that may walk another branch, and is given only when
-// inHistory reports its commit in the folder's history; a nil inHistory
+// conversation. A summary that says where it stands (At) on a walk that
+// started at the folder's own commits (Base) is in the folder's history and
+// is given as it is, also past the depth of a shallow clone. Any other comes
+// from a walk that started elsewhere (the branch's newest commit on the
+// remote, the default branch, or a server that does not say), and is given
+// only when inHistory reports the commit it stands at (At, or its own commit
+// when the server does not say) in the folder's history; a nil inHistory
 // gives none of them. An error of inHistory is returned.
 func BranchSummaryFor(memory AnchoredMemory, provider ProviderKind, sessionID string, inHistory func(commit string) (bool, error)) (AnchoredSummary, bool, error) {
 	for _, summary := range memory.Summaries {
 		if summary.Provider == provider && summary.SessionID == sessionID {
 			continue
 		}
-		if summary.At != "" {
+		if summary.At != "" && memory.Base != "" {
 			return summary, true, nil
 		}
 		if inHistory == nil {
 			continue
 		}
-		held, err := inHistory(summary.Commit)
+		at := summary.At
+		if at == "" {
+			at = summary.Commit
+		}
+		held, err := inHistory(at)
 		if err != nil {
 			return AnchoredSummary{}, false, err
 		}

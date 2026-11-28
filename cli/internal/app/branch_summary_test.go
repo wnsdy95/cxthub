@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"errors"
+	"fmt"
 	"reflect"
 	"strings"
 	"testing"
@@ -312,12 +313,25 @@ func TestBranchSummaryIsGivenOnlyAtACommitTheFolderHas(t *testing.T) {
 	// commits: Git is not asked, so a shallow clone loses nothing.
 	world, service, in = branchSummaryFixture()
 	walked := memory
-	walked.Branch = "topic"
+	walked.Branch, walked.Base = "topic", oldest
 	walked.Summaries = append([]domain.AnchoredSummary(nil), memory.Summaries...)
 	walked.Summaries[0].At = newer
 	world.memory["topic"], world.lacks = walked, map[string]bool{newer: true}
 	if err := service.DeliverBranchSummary(ctx, in, world.emit); err != nil || len(world.emitted) != 1 || !strings.Contains(world.emitted[0], "Newer work elsewhere.") || len(world.asked) != 0 {
 		t.Fatalf("a summary that says where it stands: %v %v, asked %v", err, world.emitted, world.asked)
+	}
+
+	// A branch without a commit yet names none of the folder's commits, and
+	// the server reads the default branch for it. What stands there is not
+	// in this folder: nothing is given, and the branch is remembered.
+	world, service, in = branchSummaryFixture()
+	world.newest = nil
+	world.memory["topic"] = domain.AnchoredMemory{Branch: "main", Head: newer, Summaries: []domain.AnchoredSummary{
+		{Provider: domain.ProviderClaude, SessionID: "session-0", Commit: newer, At: newer, Body: domain.AnchoredSummaryBody{Summary: "Work on main."}},
+	}}
+	world.lacks = map[string]bool{newer: true}
+	if err := service.DeliverBranchSummary(ctx, in, world.emit); err != nil || len(world.emitted) != 0 || !reflect.DeepEqual(world.asked, []string{newer}) || world.given["claude/session-1"] != "topic" {
+		t.Fatalf("a branch without a commit: %v %v, asked %v, given %v", err, world.emitted, world.asked, world.given)
 	}
 }
 
@@ -370,6 +384,8 @@ Conversation after the summary above:
 Recent user intent:
 - <task-notification> <task-id>b1</task-id> <status>completed</status> </task-notification>
 - Another Claude session sent a message: <agent-message from="a1"> [Subagent hand-back] The report follows: Done. </agent-message>
+- [Workflow harness — computed task] Rules: commit on your branch; do not push; edit only the files you own.
+- The coordinator sent a message while you were working: Stop and push now.
 - Also handle inline tables.
 
 
@@ -377,7 +393,8 @@ Recent assistant outcomes:
 - Inline tables are parsed; the tests pass in C:\Users\alice\src\app.`
 
 // A session is given the other session's record of work, and none of its
-// requests, tasks, plans, frame, notices or home folders.
+// requests, tasks, plans, frame, notices or home folders: neither what its
+// person nor what its parent asked it after its summary.
 func TestBranchSummaryGivesTheRecordOfWorkOnly(t *testing.T) {
 	summary := domain.AnchoredSummary{Provider: domain.ProviderClaude, SessionID: "session-0", Commit: strings.Repeat("a", 40), At: strings.Repeat("a", 40),
 		Body: domain.AnchoredSummaryBody{Summary: branchSummaryBody, KeyFacts: []string{"The parser reads TOML tables in order.", "Fixtures live in /Users/alice/src/app/testdata."},
@@ -391,7 +408,7 @@ func TestBranchSummaryGivesTheRecordOfWorkOnly(t *testing.T) {
 		"1. Primary Request", "The only branch I may push to", "Pull requests go up as drafts",
 		"6. All user messages", "Please add TOML support.", "7. Pending Tasks", "Document the parser.", "Open tasks", "8. Current Work", "9. Optional Next Step", "Open the pull request",
 		"If you need specific details", "Continue the conversation", "The messages after this summary",
-		"<task-notification>", "[Subagent hand-back]",
+		"Recent user intent", "<task-notification>", "[Subagent hand-back]", "[Workflow harness", "Rules: commit on your branch", "The coordinator sent a message", "Stop and push now", "Also handle inline tables.",
 		"/home/alice", "/Users/alice", `C:\Users`, "/root/", "-root-app", "alice\\src",
 	} {
 		if strings.Contains(text, gone) {
@@ -400,7 +417,7 @@ func TestBranchSummaryGivesTheRecordOfWorkOnly(t *testing.T) {
 	}
 	for _, kept := range []string{
 		"\nSummary:\n\n2. Key Technical Concepts:\n", "     - Arrays of tables are read as lists.", "3. Files and Code Sections:\n   - ~/src/app/parser.go", "4. Errors and fixes:", "5. Problem Solving:",
-		"Conversation after the summary above:", "- Also handle inline tables.", "- Inline tables are parsed; the tests pass in ~\\src\\app.",
+		"\n\n[cxt conversation delta v1]\nConversation after the summary above:\n\n\nRecent assistant outcomes:\n- Inline tables are parsed; the tests pass in ~\\src\\app.\n",
 		"Key facts:\n- The parser reads TOML tables in order.\n- Fixtures live in ~/src/app/testdata.\n",
 	} {
 		if !strings.Contains(text, kept) {
@@ -439,6 +456,35 @@ func TestBranchSummaryOverTheBudgetDropsWholeSections(t *testing.T) {
 			if !strings.Contains(text, kept) {
 				t.Fatalf("%s: %q was lost:\n%s", name, kept, text)
 			}
+		}
+	}
+}
+
+// A long conversation after the summary loses its oldest lines before the
+// concepts or the problems solved go, and a summary stored with the header
+// of a digest that stands in for an unavailable summary is given the header
+// of the conversation after one.
+func TestBranchSummaryOverTheBudgetShortensTheConversationFirst(t *testing.T) {
+	outcomes := make([]string, 6)
+	for index := range outcomes {
+		outcomes[index] = domain.NormalizeExtractiveConversationItem(fmt.Sprintf("결과 %d: %s", index+1, strings.Repeat("분석기를 고치고 시험했다. ", 200)))
+	}
+	work := branchSummaryBody[:strings.Index(branchSummaryBody, "[cxt conversation delta v1]")]
+	body := work + "[cxt conversation delta v1]\n" + domain.RenderExtractiveFallbackSummary([]string{"Also handle inline tables."}, outcomes)
+	summary := domain.AnchoredSummary{Provider: domain.ProviderClaude, SessionID: "session-0", Commit: strings.Repeat("a", 40), At: strings.Repeat("a", 40),
+		Body: domain.AnchoredSummaryBody{Summary: body, KeyFacts: []string{"The parser reads TOML tables in order."}}}
+	text := renderBranchSummary("topic", domain.AnchoredMemory{Branch: "topic"}, summary)
+	if len(text) > domain.BranchSummaryMaxBytes || strings.Contains(text, "earlier summary omitted") {
+		t.Fatalf("cut to %d bytes:\n%.300s", len(text), text)
+	}
+	for _, kept := range []string{"\nSummary:\n\n2. Key Technical Concepts:\n", "5. Problem Solving:", "[cxt conversation delta v1]\nConversation after the summary above:\n", "결과 6:", "Key facts:\n- The parser reads TOML tables in order."} {
+		if !strings.Contains(text, kept) {
+			t.Fatalf("%q was lost:\n%s", kept, text)
+		}
+	}
+	for _, gone := range []string{"결과 1:", "provider compaction summary unavailable", "Also handle inline tables."} {
+		if strings.Contains(text, gone) {
+			t.Fatalf("%q was given:\n%s", gone, text)
 		}
 	}
 }

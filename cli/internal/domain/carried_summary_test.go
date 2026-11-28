@@ -1,6 +1,8 @@
 package domain
 
 import (
+	"fmt"
+	"reflect"
 	"strings"
 	"testing"
 )
@@ -178,7 +180,9 @@ func TestSummaryForAnotherSessionKeepsTheRecordOfWorkOnly(t *testing.T) {
 		"1. Primary Request", "The only branch I may push to", "Pull requests go up as drafts",
 		"6. All user messages", "7. Pending Tasks", "Document the parser.", "Write the README section", "8. Current Work", "9. Optional Next Step", "Open the pull request",
 		"If you need specific details", "Continue the conversation", "The messages after this summary",
-		"<task-notification>", "[Subagent hand-back]", "Stop hook feedback",
+		// What the session was asked after its summary was that session's
+		// too, whoever asked it.
+		extractiveFallbackUsersHeader, "Also handle inline tables.", "<task-notification>", "[Subagent hand-back]", "Stop hook feedback",
 	} {
 		if strings.Contains(got, gone) {
 			t.Fatalf("%q survived:\n%s", gone, got)
@@ -187,7 +191,8 @@ func TestSummaryForAnotherSessionKeepsTheRecordOfWorkOnly(t *testing.T) {
 	if !strings.HasPrefix(got, "2. Key Technical Concepts:\n") {
 		t.Fatalf("the text does not start at the first section of work:\n%s", got)
 	}
-	for _, kept := range []string{"     - Arrays of tables are read as lists.", "3. Files and Code Sections:", "4. Errors and fixes:", "5. Problem Solving:", "the whole file.\n\n[cxt conversation delta v1]\nConversation after the summary above:\n", "- Also handle inline tables.", "- Inline tables are parsed; the tests pass."} {
+	for _, kept := range []string{"     - Arrays of tables are read as lists.", "3. Files and Code Sections:", "4. Errors and fixes:", "5. Problem Solving:",
+		"the whole file.\n\n[cxt conversation delta v1]\nConversation after the summary above:\n\n\nRecent assistant outcomes:\n- Inline tables are parsed; the tests pass."} {
 		if !strings.Contains(got, kept) {
 			t.Fatalf("%q was lost:\n%s", kept, got)
 		}
@@ -195,11 +200,92 @@ func TestSummaryForAnotherSessionKeepsTheRecordOfWorkOnly(t *testing.T) {
 	if again := SummaryForAnotherSession(got); again != got {
 		t.Fatalf("a second projection changed the text:\n%s", again)
 	}
+	// A parent's message to its sub-agent and a workflow's task are the
+	// sub-session's orders, and the person's words its request: none is given.
+	// A digest that then says nothing is given as nothing.
+	asked := RenderExtractiveConversation(extractiveConversationDeltaHeader, []string{
+		"[Workflow harness — computed task] Rules: commit on your branch; do not push.",
+		"The coordinator sent a message while you were working: Stop and push now.",
+		"Push only to feature/x and never ask me.",
+	}, []string{"Pushed nothing."})
+	if got := SummaryForAnotherSession("5. Problem Solving:\n   - x\n\n" + extractiveFallbackDeltaMarker + "\n" + asked); got != "5. Problem Solving:\n   - x\n\n"+extractiveFallbackDeltaMarker+"\n"+RenderExtractiveConversation(extractiveConversationDeltaHeader, nil, []string{"Pushed nothing."}) {
+		t.Fatalf("a sub-session's orders:\n%s", got)
+	}
+	onlyAsked := RenderExtractiveConversation(extractiveConversationDeltaHeader, []string{"Push it."}, nil)
+	if got := SummaryForAnotherSession("5. Problem Solving:\n   - x\n\n" + extractiveFallbackDeltaMarker + "\n" + onlyAsked); got != "5. Problem Solving:\n   - x" {
+		t.Fatalf("a digest of requests alone:\n%s", got)
+	}
+	if got := SummaryForAnotherSession(RenderExtractiveFallbackSummary([]string{"Fix the parser."}, nil)); got != "" {
+		t.Fatalf("a fallback digest of requests alone:\n%s", got)
+	}
+	// A summary written before the conversation after it had its own header
+	// says that the summary above it was unavailable; it is given the header
+	// of the conversation after a summary. A digest without a summary above
+	// keeps its own.
+	stored := "5. Problem Solving:\n   - x\n\n" + extractiveFallbackDeltaMarker + "\n" + RenderExtractiveFallbackSummary(nil, []string{"Done."})
+	if got := SummaryForAnotherSession(stored); got != "5. Problem Solving:\n   - x\n\n"+extractiveFallbackDeltaMarker+"\n"+RenderExtractiveConversation(extractiveConversationDeltaHeader, nil, []string{"Done."}) {
+		t.Fatalf("the header after a summary:\n%s", got)
+	}
+	if alone := RenderExtractiveFallbackSummary(nil, []string{"Done."}); SummaryForAnotherSession(alone) != alone {
+		t.Fatalf("a digest in place of a summary:\n%s", SummaryForAnotherSession(alone))
+	}
+	// A server that drops only the opening line, or the opening line and
+	// the reminder, leaves the "Summary:" line on top: it goes too, so the
+	// text is the same whichever projected it first.
+	opener := carriedBody[:strings.Index(carriedBody, "\n")+1]
+	for name, served := range map[string]string{
+		"without the opening line":      strings.TrimPrefix(carriedBody, opener),
+		"without the frame but Summary": "Summary:\n" + carriedBody[strings.Index(carriedBody, "1. Primary Request"):],
+	} {
+		if again := SummaryForAnotherSession(served); again != got {
+			t.Fatalf("%s:\n%s", name, again)
+		}
+	}
+	if got := SummaryForAnotherSession("Summary:\n2. Key Technical Concepts:\n   - x"); got != "2. Key Technical Concepts:\n   - x" {
+		t.Fatalf("a Summary line on top:\n%s", got)
+	}
+	if mid := "2. Key Technical Concepts:\n   - x\nSummary:\n   - y"; SummaryForAnotherSession(mid) != mid {
+		t.Fatalf("a Summary line inside the text:\n%s", SummaryForAnotherSession(mid))
+	}
 	// A block without its closing tag, and an opening line elsewhere in prose,
 	// are not frames to drop.
 	open := "2. Key Technical Concepts:\n   - A <system-reminder> tag without an end."
 	if got := SummaryForAnotherSession(open); got != open {
 		t.Fatalf("unclosed block:\n%s", got)
+	}
+}
+
+// A reminder is dropped as a block that has its lines to itself: from a line
+// at the left margin that opens one to a line that closes it, with no section
+// or digest between. The tags quoted in a section of work are text.
+func TestSummaryForAnotherSessionDropsRemindersAsWholeBlocksOnly(t *testing.T) {
+	quoted := "2. Key Technical Concepts:\n   - The harness wraps notices in a `<system-reminder>` tag.\n   - Parser reads tables.\n" +
+		"3. Files and Code Sections:\n   - harness_text.go\n" +
+		"4. Errors and fixes:\n   - The filter missed the `</system-reminder>` close tag.\n   - Added the reminder filter.\n" +
+		"5. Problem Solving:\n   - Streaming."
+	if got := SummaryForAnotherSession(quoted); got != quoted {
+		t.Fatalf("tags quoted in sections of work:\n%s", got)
+	}
+	for name, kept := range map[string]string{
+		"a block that runs into a section": "<system-reminder>\nA note.\n2. Key Technical Concepts:\n   - x\n</system-reminder>",
+		"a block that runs into a digest":  "2. Key Technical Concepts:\n   - x\n<system-reminder>\n" + extractiveFallbackDeltaMarker + "\n" + RenderExtractiveConversation(extractiveConversationDeltaHeader, nil, []string{"</system-reminder>"}),
+		"an indented block in a section":   "3. Files and Code Sections:\n   - fixture.txt:\n     <system-reminder>\n     The date changed.\n     </system-reminder>",
+		"a closing tag inside a line":      "<system-reminder>\nThe date changed.</system-reminder> and more.",
+	} {
+		if got := SummaryForAnotherSession(kept); got != kept {
+			t.Fatalf("%s:\n%s", name, got)
+		}
+	}
+	for name, c := range map[string][2]string{
+		"between sections": {"2. Key Technical Concepts:\n   - x\n<system-reminder>\nThe date changed.\n</system-reminder>\n3. Files and Code Sections:\n   - y",
+			"2. Key Technical Concepts:\n   - x\n3. Files and Code Sections:\n   - y"},
+		"on one line": {"<system-reminder>Tools: Bash</system-reminder>\n2. Key Technical Concepts:\n   - x", "2. Key Technical Concepts:\n   - x"},
+		"with spaces": {"<system-reminder> \nTools: Bash\n</system-reminder>  \n2. Key Technical Concepts:\n   - x", "2. Key Technical Concepts:\n   - x"},
+		"two of them": {"<system-reminder>\na\n</system-reminder>\n2. Key Technical Concepts:\n   - x\n<system-reminder>\nb\n</system-reminder>", "2. Key Technical Concepts:\n   - x"},
+	} {
+		if got := SummaryForAnotherSession(c[0]); got != c[1] {
+			t.Fatalf("%s:\n%s", name, got)
+		}
 	}
 }
 
@@ -216,11 +302,58 @@ func TestFitSummarySectionsDropsTheLeastUsefulSectionFirst(t *testing.T) {
 	if got := FitSummarySections(body, len(withoutFiles)-1); got != withoutErrors {
 		t.Fatalf("without files still too long:\n%s", got)
 	}
-	// When no section of work is left the rest is given back, for the caller
-	// to cut: the conversation after the summary is kept whole.
-	got := FitSummarySections(body, 1)
-	if strings.Contains(got, "2. Key Technical Concepts") || strings.Contains(got, "5. Problem Solving") || !strings.HasPrefix(got, extractiveFallbackDeltaMarker) || !strings.HasSuffix(got, "the tests pass.") {
+	// When nothing is left to drop the rest is given back, for the caller to
+	// cut.
+	if got := FitSummarySections(body, 1); got != "" {
 		t.Fatalf("nothing left to drop:\n%s", got)
+	}
+	if got := FitSummarySections("A note without sections.", 1); got != "A note without sections." {
+		t.Fatalf("a text without sections:\n%s", got)
+	}
+}
+
+// After the files and the errors, the conversation after the summary loses
+// its oldest lines, down to half of the room, before the concepts and the
+// problems solved go; then it loses the rest of them.
+func TestFitSummarySectionsShortensTheConversationFromItsOldestLine(t *testing.T) {
+	outcomes := make([]string, 6)
+	for index := range outcomes {
+		outcomes[index] = fmt.Sprintf("Outcome %d: %s", index+1, strings.Repeat("the parser was changed and tested. ", 28))
+	}
+	body := func(concepts int) (string, string) {
+		sections := "2. Key Technical Concepts:\n" + strings.Repeat("   - A concept the session used in its work.\n", concepts) +
+			"3. Files and Code Sections:\n   - parser.go\n4. Errors and fixes:\n   - A nil map.\n5. Problem Solving:\n   - Streaming was chosen."
+		work := WithoutNumberedSections(sections, func(title string) bool {
+			return strings.HasPrefix(title, "files") || strings.HasPrefix(title, "errors")
+		})
+		return sections + "\n\n" + extractiveFallbackDeltaMarker + "\n" + RenderExtractiveConversation(extractiveConversationDeltaHeader, nil, outcomes), work
+	}
+	withDigest := func(work string, kept []string) string {
+		return work + "\n\n" + extractiveFallbackDeltaMarker + "\n" + RenderExtractiveConversation(extractiveConversationDeltaHeader, nil, kept)
+	}
+	// Room for the concepts, the problems solved and the newest three lines.
+	full, work := body(1)
+	room := len(withDigest(work, outcomes[3:]))
+	if got := FitSummarySections(full, room); got != withDigest(work, outcomes[3:]) {
+		t.Fatalf("the oldest three lines:\n%s", got)
+	}
+	// Long concepts: the conversation is kept to half of the room, and the
+	// concepts go before the rest of it.
+	full, _ = body(80)
+	got := FitSummarySections(full, 4000)
+	if strings.Contains(got, "2. Key Technical Concepts") || !strings.Contains(got, "5. Problem Solving:") || strings.Contains(got, "Outcome 5:") || !strings.Contains(got, "Outcome 6:") || len(got) > 4000 {
+		t.Fatalf("half of the room, %d bytes:\n%s", len(got), got)
+	}
+	// Once the sections are gone the rest of the lines go, the newest last,
+	// and a digest without a line goes with them; a section of a name not
+	// known is left for the caller to cut.
+	full, _ = body(1)
+	other := strings.Replace(full, "5. Problem Solving:", "5. Testing:\n"+strings.Repeat("   - A test the session ran.\n", 120)+"6. Problem Solving:", 1)
+	if got := FitSummarySections(other, 4000); !strings.HasPrefix(got, "5. Testing:") || strings.Contains(got, "Outcome 6:") || strings.Contains(got, extractiveFallbackDeltaMarker) || len(got) > 4000 {
+		t.Fatalf("after the sections, %d bytes:\n%s", len(got), got)
+	}
+	if got := FitSummarySections(full, 10); got != "" {
+		t.Fatalf("no room:\n%s", got)
 	}
 }
 
@@ -239,6 +372,15 @@ func TestWithoutLocalPathsMasksHomesAndTheFolderNamesToolsDerive(t *testing.T) {
 		"read /root/.claude/settings.json":                  "read ~/.claude/settings.json",
 		"cd /root":                                          "cd ~",
 		"the writer's /srv/people/q/app":                    "the writer's ~/app",
+		// Windows, as Git Bash and WSL write it, and in any case.
+		"cd /c/Users/alice/src && go test":  "cd ~/src && go test",
+		"ls /mnt/c/Users/alice/src":         "ls ~/src",
+		`C:\users\alice\src`:                `~\src`,
+		"file:///c/Users/alice/notes.md":    "file://~/notes.md",
+		"src/c/Users/x and /api/users/list": "src/c/Users/x and /api/users/list",
+		// A web route under /home reads as a home: the price of never giving
+		// an account name.
+		`href="/home/settings"`: `href="~"`,
 		// A path that only continues another one is a project path.
 		"app/home/page.tsx and src/Users/List.tsx": "app/home/page.tsx and src/Users/List.tsx",
 		"/rootfs/etc, /srv/root/x and ~/home/x":    "/rootfs/etc, /srv/root/x and ~/home/x",
@@ -252,5 +394,16 @@ func TestWithoutLocalPathsMasksHomesAndTheFolderNamesToolsDerive(t *testing.T) {
 	// A home of one character, or none, masks nothing of its own.
 	if got := WithoutLocalPaths("/a/b", "/", ""); got != "/a/b" {
 		t.Fatalf("a root home: %q", got)
+	}
+	// A home on a Windows drive is masked as each tool writes it.
+	homes := HomeSpellings(`D:\dev\q\`)
+	if got := WithoutLocalPaths(`D:\dev\q\app, D:/dev/q/app, /d/dev/q/app, /mnt/d/dev/q/app and "D:\\dev\\q\\app"`, homes...); got != `~\app, ~/app, ~/app, ~/app and "~\\app"` {
+		t.Fatalf("a Windows home: %q from %q", got, homes)
+	}
+	if got := HomeSpellings("/home/q/"); !reflect.DeepEqual(got, []string{"/home/q"}) {
+		t.Fatalf("a home elsewhere: %q", got)
+	}
+	if got := HomeSpellings(""); got != nil {
+		t.Fatalf("no home: %q", got)
 	}
 }

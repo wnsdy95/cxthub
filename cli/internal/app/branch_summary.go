@@ -94,9 +94,9 @@ func (s *BranchSummaryService) DeliverBranchSummary(ctx context.Context, in inbo
 // projection every carried memory goes through, then through
 // domain.SummaryForAnotherSession, and home folders are masked. No open task
 // is given, whatever list the summary holds. A summary longer than the room
-// left loses whole sections of work, the least useful first, before its
-// beginning is cut. A summary that says nothing after the projection gives
-// no text.
+// left loses whole parts, the least useful first (domain.FitSummarySections),
+// before its beginning is cut. A summary that says nothing after the
+// projection gives no text.
 func renderBranchSummary(branch string, memory domain.AnchoredMemory, summary domain.AnchoredSummary) string {
 	digest := boundCarriedDigest(domain.MemoryDigest{Summary: summary.Body.Summary, KeyFacts: summary.Body.KeyFacts})
 	digest.Summary = domain.WithoutLocalPaths(domain.SummaryForAnotherSession(digest.Summary))

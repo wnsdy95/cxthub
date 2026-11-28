@@ -85,7 +85,7 @@ func TestSessionSummarizerMasksTheWritersHome(t *testing.T) {
 		TasksAuthoritative: true,
 	}}
 	summarizer := NewSessionSummarizer(nil, distiller, func(_ string, native domain.NativeMemory) domain.NativeMemory { return native })
-	summarizer.home = "/srv/people/q"
+	summarizer.homes = []string{"/srv/people/q"}
 	digests, err := summarizer.Summarize(context.Background(), "", domain.ProviderClaude, "session-1", summarizerConversation(1), []int{1})
 	if err != nil || len(digests) != 1 {
 		t.Fatalf("digests: %+v %v", digests, err)
@@ -102,9 +102,13 @@ func TestSessionSummarizerMasksTheWritersHome(t *testing.T) {
 	if distiller.digest.KeyFacts[0] != "The config lives in /srv/people/q/app/config.toml." {
 		t.Fatal("the distiller's digest was changed")
 	}
-	if NewSessionSummarizer(nil, distiller, nil).home == "" {
-		if home, err := os.UserHomeDir(); err == nil && home != "" {
-			t.Fatal("the summarizer does not know the writer's home")
+	// The summarizer knows the writer's home as each tool writes it: a home
+	// on a Windows drive also as Git Bash writes it.
+	t.Setenv("HOME", `D:\people\q`)
+	if home, err := os.UserHomeDir(); err == nil && home == `D:\people\q` {
+		windows := NewSessionSummarizer(nil, summarizerDigestFake{digest: domain.MemoryDigest{Summary: `Ran go test in /d/people/q/app and D:\people\q\app.`}}, func(_ string, native domain.NativeMemory) domain.NativeMemory { return native })
+		if digests, err := windows.Summarize(context.Background(), "", domain.ProviderClaude, "session-1", summarizerConversation(1), []int{1}); err != nil || len(digests) != 1 || digests[0].Summary != `Ran go test in ~/app and ~\app.` {
+			t.Fatalf("a Windows home: %+v %v", digests, err)
 		}
 	}
 }

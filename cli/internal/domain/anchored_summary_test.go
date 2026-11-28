@@ -81,9 +81,9 @@ func TestBranchSummaryForStepsOverTheSessionsOwn(t *testing.T) {
 	}
 }
 
-// A summary that says where it stands came from a walk of the folder's own
-// commits and is given without asking Git. One that does not is given only
-// at a commit the folder has, and Git is asked about nothing else.
+// A summary that says where it stands on a walk from the folder's own commits
+// is given without asking Git. Any other is given only at a commit the folder
+// has, and Git is asked about nothing else.
 func TestBranchSummaryForGivesOnlyWhatTheFolderHas(t *testing.T) {
 	var asked []string
 	inHistory := func(held ...string) func(string) (bool, error) {
@@ -117,12 +117,31 @@ func TestBranchSummaryForGivesOnlyWhatTheFolderHas(t *testing.T) {
 	if _, ok, err := BranchSummaryFor(memory, ProviderClaude, "s1", nil); ok || err != nil {
 		t.Fatalf("no way to ask Git gives what the folder may not have: %v %v", ok, err)
 	}
-	walked := AnchoredMemory{Summaries: []AnchoredSummary{
+	walked := AnchoredMemory{Branch: "topic", Base: "c9", Summaries: []AnchoredSummary{
 		{Provider: ProviderClaude, SessionID: "s2", Commit: "c3", At: "m1", Pull: 7},
 		{Provider: ProviderClaude, SessionID: "s3", Commit: "c2", At: "c2"},
 	}}
 	if got, ok, err := BranchSummaryFor(walked, ProviderClaude, "s1", inHistory()); err != nil || !ok || got.Commit != "c3" || len(asked) != 0 {
 		t.Fatalf("a summary that says where it stands: %+v %v %v, asked %v", got, ok, err, asked)
+	}
+	// A walk that did not start at the folder's commits says where a summary
+	// stands on that walk, not that the folder has it: from the newest commit
+	// of the branch on the remote, or along the default branch for a folder
+	// that names no commit (a branch without one yet). Git is asked about the
+	// commit the summary stands at: the commit its pull request became.
+	for name, memory := range map[string]AnchoredMemory{
+		"from the branch's newest commit": {Branch: "topic", Head: "m1", Summaries: walked.Summaries},
+		"along the default branch":        {Branch: "main", Head: "m1", Summaries: walked.Summaries},
+	} {
+		if got, ok, err := BranchSummaryFor(memory, ProviderClaude, "s1", inHistory("m1")); err != nil || !ok || got.Commit != "c3" || strings.Join(asked, ",") != "m1" {
+			t.Fatalf("%s, through its pull request: %+v %v %v, asked %v", name, got, ok, err, asked)
+		}
+		if got, ok, err := BranchSummaryFor(memory, ProviderClaude, "s1", inHistory("c2", "c3")); err != nil || !ok || got.Commit != "c2" || strings.Join(asked, ",") != "m1,c2" {
+			t.Fatalf("%s: %+v %v %v, asked %v", name, got, ok, err, asked)
+		}
+		if _, ok, err := BranchSummaryFor(memory, ProviderClaude, "s1", inHistory()); ok || err != nil {
+			t.Fatalf("%s, none the folder has: %v %v", name, ok, err)
+		}
 	}
 }
 

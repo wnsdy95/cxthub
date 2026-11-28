@@ -3,6 +3,7 @@ package gitctx
 import (
 	"context"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"reflect"
 	"strings"
@@ -194,5 +195,45 @@ func TestBranchSummaryGivenRemembersABranchForEachSession(t *testing.T) {
 	}
 	if _, err := given.GivenBranch(ctx, t.TempDir(), domain.ProviderClaude, "session-1"); err == nil {
 		t.Fatal("a folder that is not a repository must fail")
+	}
+}
+
+// A partial clone lacks objects it may fetch from its remote on demand. Asking
+// whether the folder has a commit fetches nothing: the hook stays off the
+// network and writes nothing into the repository, and a commit only the
+// remote holds is not in the folder's history.
+func TestInHistoryFetchesNothingIntoAPartialClone(t *testing.T) {
+	repo := branchIDTestRepo(t)
+	branchIDTestGit(t, repo, "config", "uploadpack.allowFilter", "true")
+	branchIDTestGit(t, repo, "config", "uploadpack.allowAnySHA1InWant", "true")
+	partial := filepath.Join(filepath.Dir(repo), "partial")
+	branchIDTestGit(t, filepath.Dir(repo), "clone", "-q", "--filter=blob:none", "--no-local", "file://"+repo, partial)
+	if promisor, err := exec.Command("git", "-C", partial, "config", "--get", "remote.origin.promisor").Output(); err != nil || strings.TrimSpace(string(promisor)) != "true" {
+		t.Skip("this Git made no partial clone")
+	}
+	held := branchIDTestGit(t, partial, "rev-parse", "HEAD")
+	branchIDTestGit(t, repo, "commit", "--allow-empty", "-m", "only on the remote")
+	remoteOnly := branchIDTestGit(t, repo, "rev-parse", "HEAD")
+	branchIDTestGit(t, repo, "commit", "--allow-empty", "-m", "the probe")
+	probe := branchIDTestGit(t, repo, "rev-parse", "HEAD")
+	// A Git that cannot be told not to fetch brings the probe in.
+	lacks := func(sha string) bool {
+		cmd := exec.Command("git", "-C", partial, "cat-file", "-e", sha)
+		cmd.Env = append(os.Environ(), "GIT_NO_LAZY_FETCH=1")
+		return cmd.Run() != nil
+	}
+	if !lacks(probe) {
+		t.Skip("this Git fetches what a partial clone lacks whatever it is told")
+	}
+
+	place := NewBranchPlace()
+	if got, err := place.InHistory(context.Background(), partial, remoteOnly); err != nil || got {
+		t.Fatalf("a commit only the remote holds: %v %v", got, err)
+	}
+	if !lacks(remoteOnly) {
+		t.Fatal("asking about a commit fetched it into the partial clone")
+	}
+	if got, err := place.InHistory(context.Background(), partial, held); err != nil || !got {
+		t.Fatalf("the partial clone's own commit: %v %v", got, err)
 	}
 }
