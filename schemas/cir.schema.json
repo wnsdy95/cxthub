@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://wnsdy95.github.io/cxthub/schemas/cir.schema.json",
   "title": "CIR v1/v2 — Canonical Intermediate Representation",
-  "description": "cxt's provider-independent canonical conversation representation. CIR v2 adds explicit compaction replacement context, Codex multi-agent state, and bounded provider replay metadata; v1 remains readable for rolling upgrades.",
+  "description": "cxt's provider-independent canonical conversation representation. CIR v2 adds explicit compaction replacement context, messages between agents, and bounded provider replay metadata; v1 remains readable for rolling upgrades.",
   "type": "object",
   "additionalProperties": false,
   "required": ["envelope", "events"],
@@ -49,6 +49,7 @@
     },
     "role": {
       "type": "string",
+      "description": "Speaker. user: the person, or, when agent_message is true, another agent or the coding tool itself (see agent_author). assistant: the model. system: text the coding tool itself put into the conversation, as Codex conversations store it (hook prompts, review mode, compaction notes). developer: provider instructions.",
       "enum": ["user", "assistant", "system", "developer"]
     },
     "providerMetadata": {
@@ -227,15 +228,15 @@
         },
         "agent_message": {
           "type": "boolean",
-          "description": "CIR v2 Codex multi-agent message retained as provider active context."
+          "description": "CIR v2: a message one agent sent another: Codex multi-agent state, or for Claude Code a sub-agent's report, another session's message, or a parent's request or message to its sub-agent. When agent_author starts with 'harness:', it is instead a notice the coding tool itself wrote on the user's side, stored as role user so that readers that predate the mark keep it a user message."
         },
         "agent_author": {
           "type": "string",
-          "description": "Provider-local author identity for a multi-agent message."
+          "description": "The sender: a provider-local agent or session identifier. An author that starts with 'harness:' names the coding tool itself, for example harness:claude-code."
         },
         "agent_recipient": {
           "type": "string",
-          "description": "Provider-local recipient identity for a multi-agent message."
+          "description": "The receiver: a provider-local agent identifier. Claude Code messages set it only when the receiver is a sub-agent."
         },
         "locked": {
           "$ref": "#/$defs/lockedBlob",
