@@ -218,11 +218,12 @@ type claudeSpeaker struct {
 
 const (
 	// claudeBridgePrefix starts the sender of a message from another Claude
-	// session, which may work in another repository.
-	claudeBridgePrefix = "bridge:"
-	// claudeCrossSessionStub stands for such a message. Its words are not
-	// uploaded; who sent it is.
-	claudeCrossSessionStub = "[A message from another Claude session"
+	// session, which may work in another repository; alone, it is the sender
+	// of one that names none (the shared fixture's forwarded stub_sender).
+	claudeBridgePrefix = domain.CrossSessionStubSender
+	// claudeCrossSessionStub stands for such a message (the shared fixture's
+	// forwarded stub). Its words are not uploaded; who sent it is.
+	claudeCrossSessionStub = domain.CrossSessionStub
 	// claudeForwardedEnvelope and claudeCrossSessionTag are how Claude Code
 	// forwards another session's message as text (the shared fixture's
 	// forwarded envelope and session tag).
@@ -319,7 +320,7 @@ func claudeCrossSessionStubOf(origin *claudeOrigin, text string) (string, string
 	if tagged && from == "" {
 		from = claudeTagAttribute(tag, "from")
 	}
-	if claudeCrossSessionStubLine(text) {
+	if domain.CrossSessionStubLine(text) {
 		return text, from, true
 	}
 	if tagged {
@@ -378,16 +379,6 @@ func claudeTagAttribute(tag, attribute string) string {
 		return value
 	}
 	return ""
-}
-
-// claudeCrossSessionStubLine reports whether a text is one stub line and
-// nothing more.
-func claudeCrossSessionStubLine(text string) bool {
-	line := strings.TrimSpace(text)
-	if strings.ContainsAny(line, "\r\n") || strings.Count(line, "]") != 1 || !strings.HasSuffix(line, "]") {
-		return false
-	}
-	return line == claudeCrossSessionStub+"]" || strings.HasPrefix(line, claudeCrossSessionStub+": ")
 }
 
 // claudeMessageEvent is the message event of a user-side text.

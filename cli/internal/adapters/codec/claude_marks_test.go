@@ -286,23 +286,45 @@ func TestClaudeUnmarkedRecordsFollowTheSharedTextRules(t *testing.T) {
 	}
 	var fixture struct {
 		Cases []struct {
-			Name      string  `json:"name"`
-			Text      string  `json:"text"`
-			Harness   bool    `json:"harness"`
-			Forwarded *string `json:"forwarded"`
-			Workflow  string  `json:"workflow"`
+			Name        string  `json:"name"`
+			Text        string  `json:"text"`
+			Harness     bool    `json:"harness"`
+			Forwarded   *string `json:"forwarded"`
+			Workflow    string  `json:"workflow"`
+			AgentAuthor string  `json:"agent_author"`
 		} `json:"cases"`
 	}
 	if err := json.Unmarshal(raw, &fixture); err != nil || len(fixture.Cases) == 0 {
 		t.Fatalf("fixture: %d cases, %v", len(fixture.Cases), err)
+	}
+	// The stub the codec keeps in place of another session's message is the
+	// fixture's "cross-session stub" case, sent by that case's sender: the
+	// web reads the session's name from that text.
+	stub, sender := "", ""
+	for _, tc := range fixture.Cases {
+		if tc.Name == "cross-session stub" {
+			stub, sender = tc.Text, tc.AgentAuthor
+		}
+	}
+	if stub == "" || !strings.HasPrefix(sender, "bridge:") {
+		t.Fatal("the fixture has no cross-session stub case with its bridge sender")
 	}
 	for _, tc := range fixture.Cases {
 		want := markedPerson(tc.Text)
 		switch {
 		case tc.Harness:
 			want = markedNotice(tc.Text)
+		case tc.Forwarded != nil && domain.CrossSessionStubLine(tc.Text):
+			// A stub is kept as it is.
+			want = markedFrom(*tc.Forwarded, tc.Text)
 		case tc.Forwarded != nil && strings.HasPrefix(*tc.Forwarded, "bridge:"):
-			want = markedFrom(*tc.Forwarded, "")
+			// Another session's words are never kept. Every cross-session
+			// message of the fixture is sent by the stub case's sender under
+			// the name its stub gives.
+			if *tc.Forwarded != sender {
+				t.Fatalf("%s: sent by %q, not by the stub case's sender %q", tc.Name, *tc.Forwarded, sender)
+			}
+			want = markedFrom(sender, stub)
 		case tc.Forwarded != nil && *tc.Forwarded != "":
 			want = markedFrom(*tc.Forwarded, tc.Text)
 		case tc.Forwarded != nil, tc.Workflow != "":
@@ -312,13 +334,6 @@ func TestClaudeUnmarkedRecordsFollowTheSharedTextRules(t *testing.T) {
 		}
 		doc, _ := decodeClaudeTest(t, claudeUserText(t, tc.Text, nil))
 		got := markedOf(doc.Events)
-		if len(got) == 1 && strings.HasPrefix(want.Author, "bridge:") {
-			// Another session's words are never kept.
-			if !strings.HasPrefix(got[0].Text, "[A message from another Claude session: ") || strings.Contains(got[0].Text, "rebase") {
-				t.Errorf("%s: %v", tc.Name, got[0])
-			}
-			got[0].Text = ""
-		}
 		if len(got) != 1 || got[0] != want {
 			t.Errorf("%s:\n got  %v\n want %v", tc.Name, got, want)
 		}

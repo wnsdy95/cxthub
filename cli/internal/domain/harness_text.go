@@ -51,16 +51,32 @@ const (
 	coordinatorMessage      = "The coordinator sent a message while you were working:"
 )
 
+// CrossSessionStub begins the one-line stub the CLI keeps in place of
+// another Claude session's message, whose words are never uploaded:
+// "[A message from another Claude session: <its name>]", or the same without
+// a name.
+const CrossSessionStub = "[A message from another Claude session"
+
+// CrossSessionStubSender is the sender ForwardedAgentMessage gives for that
+// stub: a session the stub does not name by its identifier.
+const CrossSessionStubSender = "bridge:"
+
 // ForwardedAgentMessage reads user-role text that forwards another agent's
 // message: a sub-agent's report or another session's message, which name
 // their sender in from="…", or the parent's message to its sub-agent (the
-// coordinator line), which names none and gives "". The envelope line before
-// the message tag is optional and may be followed by any whitespace, so text
-// whose whitespace was collapsed into single spaces is still read.
+// coordinator line), which names none and gives "". The one-line stub kept
+// in place of another Claude session's message gives CrossSessionStubSender:
+// whoever stored it, and however it lost its marks, it is that session's
+// message, never the person's. The envelope line before the message tag is
+// optional and may be followed by any whitespace, so text whose whitespace
+// was collapsed into single spaces is still read.
 func ForwardedAgentMessage(text string) (from string, ok bool) {
 	text = leftTrimmedText(text)
 	if strings.HasPrefix(text, coordinatorMessage) {
 		return "", true
+	}
+	if CrossSessionStubLine(text) {
+		return CrossSessionStubSender, true
 	}
 	if rest, found := strings.CutPrefix(text, forwardedEnvelope); found {
 		text = leftTrimmedText(rest)
@@ -73,6 +89,17 @@ func ForwardedAgentMessage(text string) (from string, ok bool) {
 		}
 	}
 	return "", false
+}
+
+// CrossSessionStubLine reports whether a text is the one-line stub the CLI
+// keeps in place of another Claude session's message, and nothing more: a
+// text that only begins like one is somebody's words.
+func CrossSessionStubLine(text string) bool {
+	line := strings.TrimRight(leftTrimmedText(text), " \t\r\n")
+	if strings.ContainsAny(line, "\r\n") || strings.Count(line, "]") != 1 || !strings.HasSuffix(line, "]") {
+		return false
+	}
+	return line == CrossSessionStub+"]" || strings.HasPrefix(line, CrossSessionStub+": ")
 }
 
 // HarnessAuthorPrefix starts the agent_author of a message that the coding

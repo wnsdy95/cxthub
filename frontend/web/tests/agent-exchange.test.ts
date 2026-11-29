@@ -4,8 +4,8 @@ import { resolve } from 'node:path';
 import { test } from 'node:test';
 import {
   AGENT_EXCHANGE_TOOLS, FORWARDED_MESSAGE, HARNESS_AUTHOR_PREFIX, HARNESS_TEXT_PREFIXES, WORKFLOW_PREFIXES, agentExchangeOf, agentMessageBody,
-  delegateResultCandidates, delegateResultOf, forwardedAgentMessage, harnessAuthor, harnessText, messageHeadOfFragment, noticeEvent,
-  taskNotificationReport, workflowMessage, workflowUserRequest, type ConversationContext,
+  crossSessionStubLine, delegateResultCandidates, delegateResultOf, forwardedAgentMessage, harnessAuthor, harnessText, messageHeadOfFragment,
+  noticeEvent, taskNotificationReport, workflowMessage, workflowUserRequest, type ConversationContext,
 } from '../src/agentExchange';
 import type { DocViewEvent } from '../src/types';
 import { readByItself } from '../src/components/AgentExchangeRow';
@@ -63,6 +63,28 @@ test('every case of the shared fixture reads the same here', () => {
 
 let next = 0;
 const event = (extra: Partial<DocViewEvent>): DocViewEvent => ({ kind: 'message', event_index: next++, ...extra });
+
+test('the stub of another session\'s message is the fixture\'s, and names that session', () => {
+  // The CLI's codec test holds its stub for the fixture's cross-session message to the stub case's text, so the name
+  // read from that text is the one the message gave itself.
+  const stub = fixture.cases.find(entry => entry.name === 'cross-session stub');
+  const message = fixture.cases.find(entry => entry.name === 'cross-session message');
+  const name = message?.text.match(/from-name="([^"]*)"/)?.[1];
+  assert.ok(stub?.agent_author && name, 'the fixture has the stub, its sender, and the message it stands for');
+  const context: ConversationContext = { provider: 'claude' };
+  const read = (text: string, extra: Partial<DocViewEvent> = {}) => agentExchangeOf(event({ role: 'user', blocks: [{ type: 'text', text }], ...extra }), context);
+  assert.deepEqual(read(stub.text, { agent_message: true, agent_author: stub.agent_author }),
+    { kind: 'received', direction: 'in', label: 'fromSession', peer: stub.agent_author, name, text: stub.text });
+  // Without its marks it is still that session's message, from a sender the stub does not name by its id.
+  assert.deepEqual(read(stub.text), { kind: 'received', direction: 'in', label: 'fromSession', peer: FORWARDED_MESSAGE.stub_sender, name, text: stub.text });
+  const unnamed = fixture.cases.find(entry => entry.name === 'cross-session stub that names no sender');
+  assert.ok(unnamed);
+  assert.deepEqual(read(unnamed.text), { kind: 'received', direction: 'in', label: 'fromSession', peer: FORWARDED_MESSAGE.stub_sender, text: unnamed.text.trim() });
+  for (const entry of fixture.cases) {
+    assert.equal(crossSessionStubLine(entry.text), entry.forwarded === FORWARDED_MESSAGE.stub_sender, `${entry.name}: a stub line`);
+    if (entry.text.startsWith(FORWARDED_MESSAGE.stub) && entry.forwarded === undefined) assert.equal(read(entry.text), null, `${entry.name}: the person's words`);
+  }
+});
 const said = (role: string, text: string, extra: Partial<DocViewEvent> = {}) => event({ role, blocks: [{ type: 'text', text }], ...extra });
 const call = (tool_name: string, input?: Record<string, unknown>, extra: Partial<DocViewEvent> = {}) =>
   event({ kind: 'tool_call', tool_name, ...(input ? { input } : {}), ...extra });
@@ -120,6 +142,13 @@ test('a marked message is read by its marks', () => {
   assert.equal(agentExchangeOf(said('user', 'Stop.', { agent_message: true, agent_author: 'lead' }), sub)?.fromParent, true, 'the parent names no recipient');
   assert.deepEqual(agentExchangeOf(said('user', '[A message from another Claude session: n]', { agent_message: true, agent_author: 'bridge:session_X' }), claude),
     { kind: 'received', direction: 'in', label: 'fromSession', peer: 'bridge:session_X', name: 'n', text: '[A message from another Claude session: n]' });
+  // The stub without its marks (a fork by an older CLI, a Codex fork, an origin kind the CLI does not know) is still
+  // another session's message, never the person's prompt.
+  for (const context of [claude, { provider: 'codex' } as ConversationContext]) {
+    assert.deepEqual(agentExchangeOf(said('user', '[A message from another Claude session: n]'), context),
+      { kind: 'received', direction: 'in', label: 'fromSession', peer: 'bridge:', name: 'n', text: '[A message from another Claude session: n]' });
+  }
+  assert.equal(agentExchangeOf(said('user', '[A message from another Claude session: n]\nWhy was this shown?'), claude), null);
   const notice = said('user', 'Base directory for this skill: /work/skills/review', { agent_message: true, agent_author: 'harness:claude-code' });
   assert.equal(agentExchangeOf(notice, claude), null);
   assert.equal(noticeEvent(notice), true);
