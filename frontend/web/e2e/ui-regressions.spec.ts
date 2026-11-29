@@ -1,6 +1,7 @@
 import { expect, test } from '@playwright/test';
 import { createHash } from 'node:crypto';
 import { capturePageErrors, installApiFixture, type ApiRequest, type ApiResponse } from './api-fixture';
+import { ko } from '../src/i18n/locales/ko';
 
 const repoId = 'repo-1';
 const repositoryId = 'repository-1';
@@ -160,6 +161,9 @@ test('device approval names the account and words an expired code in the UI lang
     if (method === 'POST' && pathname === '/api/v1/auth/device/approve') {
       return { status: 404, body: { error: { code: 'not_found', message: 'pairing not found' } } };
     }
+    if (method === 'PATCH' && pathname === '/api/v1/me') {
+      return { body: { id: 'user-1', email: 'alice@example.test', name: 'Alice', username: 'alice', locale: 'ko' } };
+    }
     return undefined;
   });
   await page.goto('/login/device');
@@ -170,6 +174,35 @@ test('device approval names the account and words an expired code in the UI lang
   await page.getByRole('button', { name: 'Approve', exact: true }).click();
   await expect(page.locator('.device-card .err')).toHaveText('This code has expired or was already used. Run cxt login again in your terminal.');
   await expect(page.getByRole('button', { name: 'Approve', exact: true })).toHaveCount(0);
+  // The page has a language picker: the message follows it.
+  await page.locator('.device-card').getByRole('combobox', { name: 'Language' }).selectOption('ko');
+  await expect(page.locator('.device-card .err')).toHaveText(ko.device.expired);
+  expect(unexpected).toEqual([]);
+});
+
+test('an expired MCP connection request stops asking and says how to start again', async ({ page }) => {
+  const pageErrors = capturePageErrors(page);
+  const unexpected = await installApiFixture(page, ({ method, pathname }) => {
+    if (method === 'GET' && pathname === '/api/v1/me') {
+      return { body: { id: 'user-1', email: 'alice@example.test', name: 'Alice', username: 'alice', locale: 'en' } };
+    }
+    if (method === 'GET' && pathname === '/api/v1/oauth/requests/req_old') {
+      return { status: 404, body: { error: { code: 'not_found', message: 'authorization request expired' } } };
+    }
+    if (method === 'PATCH' && pathname === '/api/v1/me') {
+      return { body: { id: 'user-1', email: 'alice@example.test', name: 'Alice', username: 'alice', locale: 'ko' } };
+    }
+    return undefined;
+  });
+  await page.goto('/connect/mcp?request=req_old');
+  await expect(page.locator('.mcp-consent-card h1')).toHaveText('This connection request can’t be used');
+  await expect(page.locator('.mcp-consent-card [role="alert"]')).toHaveText('This connection request has expired or does not exist.');
+  await expect(page.locator('.mcp-consent-card')).toContainText('Start the connection again from your agent');
+  await expect(page.getByRole('button', { name: 'Connect read-only' })).toHaveCount(0);
+  await page.locator('.mcp-consent-card').getByRole('combobox', { name: 'Language' }).selectOption('ko');
+  await expect(page.locator('.mcp-consent-card h1')).toHaveText(ko.oauth.unusableTitle);
+  await expect(page.locator('.mcp-consent-card [role="alert"]')).toHaveText(ko.oauth.requestExpired);
+  expect(pageErrors).toEqual([]);
   expect(unexpected).toEqual([]);
 });
 

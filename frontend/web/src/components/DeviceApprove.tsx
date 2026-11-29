@@ -13,7 +13,8 @@ export function DeviceApprove({ code }: { code: string }) {
   const me = useMe().data;
   const logout = useLogout();
   const [state, setState] = useState<'idle' | 'busy' | 'done' | 'error'>('idle');
-  const [err, setErr] = useState('');
+  // The cause, not its words: the message follows a language change on this page.
+  const [err, setErr] = useState<unknown>(null);
 
   async function approve() {
     setState('busy');
@@ -21,7 +22,7 @@ export function DeviceApprove({ code }: { code: string }) {
       await api.approveDevice(code);
       setState('done');
     } catch (x) {
-      setErr(entryErrorMessage(x, 'device', t));
+      setErr(x);
       setState('error');
     }
   }
@@ -47,7 +48,7 @@ export function DeviceApprove({ code }: { code: string }) {
           <>
             <div className="device-code">{code}</div>
             {state === 'error' ? (
-              <p className="err" role="alert">{err}</p>
+              <p className="err" role="alert">{entryErrorMessage(err, 'device', t)}</p>
             ) : (
               <>
                 <p className="warn-red">

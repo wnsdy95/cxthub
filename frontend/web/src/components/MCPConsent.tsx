@@ -9,13 +9,14 @@ export function MCPConsent({ requestId }: { requestId: string }) {
   const t = useT();
   const me = useMe().data;
   const [request, setRequest] = useState<OAuthConsentRequest | null>(null);
-  const [error, setError] = useState('');
+  // What went wrong, not its words: the message follows a language change on this page.
+  const [failure, setFailure] = useState<{ cause: unknown } | 'invalid' | null>(null);
   const [busy, setBusy] = useState(false);
 
   useEffect(() => {
     let live = true;
     if (!requestId) {
-      setError(t('oauth.invalidRequest'));
+      setFailure('invalid');
       return () => {
         live = false;
       };
@@ -26,25 +27,26 @@ export function MCPConsent({ requestId }: { requestId: string }) {
         if (live) setRequest(value);
       })
       .catch((cause: unknown) => {
-        if (live) setError(entryErrorMessage(cause, 'oauth', t));
+        if (live) setFailure({ cause });
       });
     return () => {
       live = false;
     };
-  }, [requestId, t]);
+  }, [requestId]);
 
   async function decide(approve: boolean) {
     setBusy(true);
-    setError('');
+    setFailure(null);
     try {
       const result = await api.decideOAuthConsent(requestId, approve);
       location.assign(result.redirect_url);
     } catch (cause) {
-      setError(entryErrorMessage(cause, 'oauth', t));
+      setFailure({ cause });
       setBusy(false);
     }
   }
 
+  const error = failure === 'invalid' ? t('oauth.invalidRequest') : failure ? entryErrorMessage(failure.cause, 'oauth', t) : '';
   // Without a request there is nothing to connect: say so instead of asking.
   const unusable = Boolean(error) && !request;
   // The client name is supplied by the requesting app: show it as typed, apart from the sentence.
