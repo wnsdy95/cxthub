@@ -7,6 +7,7 @@ import { ko } from '../src/i18n/locales/ko';
 import { organizationTabAddress, organizationTabFromSearch } from '../src/accountText';
 import { enterpriseTabFromSearch } from '../src/accountText';
 import { canCreateInOrganization, requestedOwner } from '../src/accountText';
+import { leaveEnterpriseTab, leaveOrganizationTab } from '../src/accountText';
 import { invitedSomeoneElse } from '../src/accountText';
 
 const tEn = (key: MsgKey, vars?: Vars) => translate('en', key, vars);
@@ -63,6 +64,21 @@ assert.equal(organizationTabAddress('/acme', '?tab=people', 'repositories'), '/a
 assert.equal(enterpriseTabFromSearch('?tab=identity'), 'identity');
 assert.equal(enterpriseTabFromSearch('?tab=audit'), 'audit');
 assert.equal(enterpriseTabFromSearch('?tab=other'), 'organizations');
+
+// A shared `?tab=` link survives loading, and a viewer who may not open the tab lands on repositories.
+const member = { signedIn: true, organizationsLoaded: true, joined: true, roleLoaded: true, canAdmin: false };
+assert.equal(leaveOrganizationTab('repositories', { ...member, signedIn: false }), false);
+assert.equal(leaveOrganizationTab('people', { ...member, signedIn: false, organizationsLoaded: false, joined: false, roleLoaded: false }), true, 'signed out: nothing to wait for');
+assert.equal(leaveOrganizationTab('people', { ...member, organizationsLoaded: false, joined: false, roleLoaded: false }), false, 'signed in: wait for the organizations');
+assert.equal(leaveOrganizationTab('people', { ...member, joined: false, roleLoaded: false }), true, 'not a member');
+assert.equal(leaveOrganizationTab('people', member), false);
+assert.equal(leaveOrganizationTab('settings', { ...member, roleLoaded: false }), false, 'wait for the role');
+assert.equal(leaveOrganizationTab('settings', member), true);
+assert.equal(leaveOrganizationTab('audit', { ...member, canAdmin: true }), false);
+assert.equal(leaveEnterpriseTab('audit', { roleLoaded: false, canAdmin: false }), false);
+assert.equal(leaveEnterpriseTab('settings', { roleLoaded: true, canAdmin: false }), true);
+assert.equal(leaveEnterpriseTab('settings', { roleLoaded: true, canAdmin: true }), false);
+assert.equal(leaveEnterpriseTab('identity', { roleLoaded: true, canAdmin: false }), false);
 
 // A new repository's owner: the person, or an organization the address names and they belong to.
 assert.equal(requestedOwner('?owner=acme', 'alice', [{ slug: 'acme' }]), 'acme');

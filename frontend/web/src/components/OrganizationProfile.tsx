@@ -20,7 +20,7 @@ import {
 } from '../hooks';
 import { useT } from '../i18n';
 import { navigate, replacePath, repositoryCreationPath, repositoryPath } from '../route';
-import { ADMIN_TABS, auditActionLabel, MEMBER_TABS, ORGANIZATION_ROLES, organizationTabAddress, organizationTabFromSearch, repositoryRoleLabel, spaceRoleLabel, type OrganizationTab } from '../accountText';
+import { ADMIN_TABS, auditActionLabel, leaveOrganizationTab, MEMBER_TABS, ORGANIZATION_ROLES, organizationTabAddress, organizationTabFromSearch, repositoryRoleLabel, spaceRoleLabel, type OrganizationTab } from '../accountText';
 import { safeAvatarUrl } from '../urls';
 import type {
   Organization,
@@ -66,11 +66,12 @@ export function OrganizationProfile({ data }: { data: PublicOrganization }) {
   };
 
   // A tab the viewer may not open falls back to the repositories tab, once the viewer's role is known.
+  // A signed-out visitor has no organizations to wait for: their list query never runs.
+  const leave = leaveOrganizationTab(tab, { signedIn: Boolean(me), organizationsLoaded: !organizations.isPending, joined: Boolean(joined), roleLoaded: !members.isPending, canAdmin });
   useEffect(() => {
-    if (organizations.isPending || tab === 'repositories') return;
-    if (!joined || (members.isSuccess && ADMIN_TABS.includes(tab) && !canAdmin)) select('repositories');
+    if (leave) select('repositories');
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [organizations.isPending, joined, members.isSuccess, canAdmin, tab]);
+  }, [leave]);
   const tabCount = 1 + (joined ? MEMBER_TABS.length : 0) + (canAdmin ? ADMIN_TABS.length : 0);
 
   return (

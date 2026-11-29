@@ -101,6 +101,19 @@ export function organizationTabAddress(pathname: string, search: string, tab: Or
   return `${pathname}${query ? `?${query}` : ''}`;
 }
 
+/**
+ * Whether an organization page should leave this tab for the repositories tab. A viewer who is
+ * signed out, or not a member, sees only repositories. Members' and admins' tabs wait until the
+ * viewer's organizations and role have loaded, so a shared `?tab=` link is not lost while loading.
+ */
+export function leaveOrganizationTab(tab: OrganizationTab, viewer: { signedIn: boolean; organizationsLoaded: boolean; joined: boolean; roleLoaded: boolean; canAdmin: boolean }): boolean {
+  if (tab === 'repositories') return false;
+  if (!viewer.signedIn) return true;
+  if (!viewer.organizationsLoaded) return false;
+  if (!viewer.joined) return true;
+  return ADMIN_TABS.includes(tab) && viewer.roleLoaded && !viewer.canAdmin;
+}
+
 export const ENTERPRISE_TABS = ['organizations', 'members', 'policies', 'identity', 'audit', 'settings'] as const;
 export type EnterpriseTab = (typeof ENTERPRISE_TABS)[number];
 
@@ -108,6 +121,11 @@ export type EnterpriseTab = (typeof ENTERPRISE_TABS)[number];
 export function enterpriseTabFromSearch(search: string): EnterpriseTab {
  const tab = new URLSearchParams(search).get('tab');
  return ENTERPRISE_TABS.includes(tab as EnterpriseTab) ? tab as EnterpriseTab : 'organizations';
+}
+
+/** Whether an enterprise page should leave an administrators' tab once it knows the viewer is not one. */
+export function leaveEnterpriseTab(tab: EnterpriseTab, viewer: { roleLoaded: boolean; canAdmin: boolean }): boolean {
+  return (tab === 'audit' || tab === 'settings') && viewer.roleLoaded && !viewer.canAdmin;
 }
 
 /** Whether a person with this role may create a repository in an organization with this policy. */

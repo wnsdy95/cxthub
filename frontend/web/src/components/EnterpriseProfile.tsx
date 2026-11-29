@@ -3,14 +3,14 @@ import { EnterpriseDomains } from './EnterpriseDomains';
 import { EnterpriseIdentity } from './EnterpriseIdentity';
 import { RenameSpace } from './NamespaceAdministration';
 import { InvitationManager } from './CollaborationInvitations';
-import { useMemo, useState, type FormEvent } from 'react';
+import { useEffect, useMemo, useState, type FormEvent } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '../api';
 import { useMe, useOrganizations } from '../hooks';
 import { useT } from '../i18n';
 import { replacePath } from '../route';
 import { safeAvatarUrl } from '../urls';
-import { auditActionLabel, ENTERPRISE_TABS, enterpriseTabFromSearch, ORGANIZATION_ROLES, spaceRoleLabel, type EnterpriseTab } from '../accountText';
+import { auditActionLabel, ENTERPRISE_TABS, enterpriseTabFromSearch, leaveEnterpriseTab, ORGANIZATION_ROLES, spaceRoleLabel, type EnterpriseTab } from '../accountText';
 import type { Enterprise, EnterpriseMembership, EnterprisePolicy } from '../types';
 import { Logo } from './Logo';
 import { avatarColor } from './Avatar';
@@ -43,6 +43,12 @@ function EnterpriseBody({ enterprise }: { enterprise: Enterprise }) {
   const query = params.toString();
   replacePath(`${location.pathname}${query ? `?${query}` : ''}`);
  };
+ // An administrators' tab named in the address falls back to Organizations for anyone else.
+ const leave = leaveEnterpriseTab(tab, { roleLoaded: !members.isPending, canAdmin });
+ useEffect(() => {
+  if (leave) select('organizations');
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+ }, [leave]);
  const [organizationId, setOrganizationId] = useState('');
  const audit = useQuery({ queryKey: ['enterpriseAudit', enterprise.id], queryFn: () => api.listEnterpriseAudit(enterprise.id), enabled: canAdmin && tab === 'audit' });
  const mutation = useMutation({ mutationFn: (run: () => Promise<unknown>) => run(), onSuccess: async () => { await Promise.all([
