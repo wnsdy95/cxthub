@@ -172,12 +172,18 @@ export interface AgentExchange {
   peers?: string[];
   title?: string;
   badge?: string;
+  /** What kind of sub-agent a delegate call asked for (Claude Code's subagent_type): no status, said as it is. */
+  agentType?: string;
   text?: string;
   /** The text is JSON, shown as it is rather than as Markdown. */
   json?: boolean;
+  /** The JSON was cut short by the coding tool before it reached the conversation. */
+  cut?: boolean;
+  /** The message in full, when `text` is only the request a workflow's harness wrapped in its own words. */
+  frame?: string;
   /** The parent's tool call that started the sub-agent or workflow this exchange is about. */
   callId?: string;
-  /** The name another session gave itself. */
+  /** The name another session gave itself, or what a workflow call says of itself when its script names nothing. */
   name?: string;
   /** A workflow's script. */
   script?: string;
@@ -208,8 +214,11 @@ export function agentExchangeOf(event: DocViewEvent, context: ConversationContex
     const workflow = context.calls?.get(report.call_id) === 'unknown:Workflow' || (report.title ?? '').startsWith('Dynamic workflow "');
     // A workflow's result is the JSON its script returned. The tool cuts a long one and leaves raw line breaks in its
     // strings, so it is shown as it is when it does not parse: as JSON still, never as Markdown.
-    const said = report.text === undefined ? {} : workflow ? { text: prettyJSON(report.text) ?? report.text, json: true } : { text: report.text };
-    return { kind: 'report', direction: 'in', label: workflow ? 'workflowReport' : 'reportIn', title: report.title, badge: report.badge, callId: report.call_id, ...said };
+    const pretty = report.text !== undefined && workflow ? prettyJSON(report.text) : undefined;
+    const loose = report.text !== undefined && workflow && pretty === undefined ? looseJSON(report.text) : undefined;
+    const said = report.text === undefined ? {} : workflow ? { text: pretty ?? loose!.text, json: true, ...(loose?.cut ? { cut: true } : {}) } : { text: report.text };
+    const title = report.title === undefined ? {} : { title: notificationName(report.title) ?? report.title };
+    return { kind: 'report', direction: 'in', label: workflow ? 'workflowReport' : 'reportIn', ...title, badge: report.badge, callId: report.call_id, ...said };
   }
   if (event.agent_message) {
     const author = event.agent_author ?? '';
@@ -232,8 +241,37 @@ export function agentExchangeOf(event: DocViewEvent, context: ConversationContex
 }
 
 function fromParent(text: string, parent: string | undefined): AgentExchange {
+  const request = workflowMessage(text) ? workflowRequestBody(text) : undefined;
   return { kind: 'received', direction: 'in', fromParent: true, label: workflowUserRequest(text) ? 'relayedRequest' : 'messageFromParent',
-    ...(parent ? { peer: parent } : {}), text: agentMessageBody(text) };
+    ...(parent ? { peer: parent } : {}), text: request ?? agentMessageBody(text), ...(request !== undefined ? { frame: text } : {}) };
+}
+
+/**
+ * The request inside the words a workflow's harness wraps it in: the lines indented under the frame's line that ends
+ * with "follows:" or "wins:", without their indent, up to the first line that is not indented. A text without that
+ * line gives undefined.
+ */
+export function workflowRequestBody(text: string): string | undefined {
+  const lines = leftTrimmed(text).split('\n');
+  const frame = lines.findIndex(line => /(?:follows|wins):\s*$/.test(line));
+  if (frame < 0) return undefined;
+  const body: string[] = [];
+  for (const line of lines.slice(frame + 1)) {
+    if (line.trim() !== '' && !/^[ \t]/.test(line)) break;
+    body.push(line.startsWith('  ') ? line.slice(2) : line.trimStart());
+  }
+  const request = body.join('\n').trim();
+  return request === '' ? undefined : request;
+}
+
+/**
+ * The name a task notification's summary gives its sub-agent or workflow, as in Agent "Fix the parser" finished, with
+ * the reason it gives for a failure; the status itself is the notification's own field.
+ */
+export function notificationName(summary: string): string | undefined {
+  const found = summary.match(/^(?:Dynamic workflow|Agent) "(.+)" (?:completed|finished|failed|was stopped|was killed|stopped|killed)(?::\s*(.+))?\s*$/s);
+  if (!found) return undefined;
+  return found[2] ? `${found[1]} (${found[2].trim()})` : found[1];
 }
 
 function fromSession(text: string, from: string): AgentExchange {
@@ -249,7 +287,7 @@ function toolCallExchange(event: DocViewEvent, context: ConversationContext): Ag
   switch (name) {
     case 'unknown:Agent':
     case 'unknown:Task':
-      return { kind: 'delegate', direction: 'out', label: 'delegate', title: str(input?.description), badge: str(input?.subagent_type), text: str(input?.prompt), ...callId };
+      return { kind: 'delegate', direction: 'out', label: 'delegate', title: str(input?.description), agentType: str(input?.subagent_type), text: str(input?.prompt), ...callId };
     case 'unknown:SendMessage': {
       const to = str(input?.to);
       const session = bridgeSender(to) || input?.recipient_kind === 'session';
@@ -259,7 +297,9 @@ function toolCallExchange(event: DocViewEvent, context: ConversationContext): Ag
     case 'unknown:Workflow': {
       const script = str(input?.script);
       const meta = script === undefined ? undefined : workflowMetaOf(script);
-      return { kind: 'workflow', direction: 'out', label: 'workflow', ...(meta?.name ? { title: meta.name } : {}),
+      // A script without a meta literal is named, when nothing else names it, by what its call or its first comment says.
+      const named = meta?.name ? undefined : str(input?.description) ?? (script === undefined ? undefined : scriptComment(script));
+      return { kind: 'workflow', direction: 'out', label: 'workflow', ...(meta?.name ? { title: meta.name } : {}), ...(named ? { name: named } : {}),
         ...(meta?.description ? { text: meta.description } : {}), ...(script !== undefined ? { script } : {}), ...callId };
     }
     case 'unknown:SubagentHandback':
@@ -449,6 +489,58 @@ class LiteralReader {
     }
     return failed;
   }
+}
+
+/** The first comment a script begins with, on one line: what its author said it does. */
+function scriptComment(script: string): string | undefined {
+  const found = script.slice(0, 4096).match(/^\s*(?:\/\/[ \t]*(.+)|\/\*+\s*([^*\n]+))/);
+  const line = (found?.[1] ?? found?.[2])?.trim().replace(/\s+/g, ' ');
+  return line ? line.slice(0, 120) : undefined;
+}
+
+/**
+ * JSON that does not parse, as a cut or a string with raw line breaks makes it, laid out as pretty JSON would be: a
+ * line break and indent after each { [ and , outside strings, the text inside strings as it is. `cut` says the text
+ * stops inside a string or before every bracket closes.
+ */
+export function looseJSON(text: string): { text: string; cut: boolean } {
+  let out = '';
+  let depth = 0;
+  let string = false;
+  let escaped = false;
+  const indent = () => '\n' + '  '.repeat(depth);
+  const source = text.trim();
+  for (let at = 0; at < source.length; at++) {
+    const char = source[at];
+    if (string) {
+      out += char;
+      if (escaped) escaped = false;
+      else if (char === '\\') escaped = true;
+      else if (char === '"') string = false;
+      continue;
+    }
+    if (char === '"') {
+      string = true;
+      out += char;
+    } else if (char === '{' || char === '[') {
+      const close = char === '{' ? '}' : ']';
+      let next = at + 1;
+      while (next < source.length && /\s/.test(source[next])) next++;
+      if (source[next] === close) {
+        out += char + close;
+        at = next;
+        continue;
+      }
+      depth++;
+      out += char + indent();
+    } else if (char === '}' || char === ']') {
+      depth = Math.max(0, depth - 1);
+      out += indent() + char;
+    } else if (char === ',') out += ',' + indent();
+    else if (char === ':') out += ': ';
+    else if (!/\s/.test(char)) out += char;
+  }
+  return { text: out, cut: string || depth > 0 };
 }
 
 function prettyJSON(text: string): string | undefined {
