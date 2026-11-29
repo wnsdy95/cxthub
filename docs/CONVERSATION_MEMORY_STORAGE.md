@@ -27,6 +27,15 @@ and who may read which part of it, is described in the
   the server's storage, and still count toward the workspace's storage use,
   until chunks no document uses are removed; with the file store that is
   `cxtd repack`, and the PostgreSQL store has no such step yet.
+- A report that names no document is not taken over a stored report that
+  names some: the run that sent it could not upload the conversation (its
+  records changed while they were read, a document was refused, or the
+  records could not be read), and taking it would delete the conversation.
+  The server answers `conversation_kept`; the stored report and its
+  conversation stay, and the next run sends both. A report that names a
+  document the repository does not hold is answered `content_not_held`, and
+  cxt then uploads the whole conversation again instead of the parts it
+  sealed earlier.
 
 ## Compatibility and implementation boundaries
 

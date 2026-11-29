@@ -344,6 +344,58 @@ func TestSessionThatGoesOnKeepsItsEarlierDocumentsAndDropsTheOnesItNoLongerNames
 	if got := stored(sealed, grown, further); got != "kept kept kept " {
 		t.Fatalf("after a further document began: %s", got)
 	}
+	// A run that could not upload the conversation this time (its records
+	// changed while they were read, or a document was refused) sends the
+	// report without it. That report does not replace the one with the
+	// conversation (conversation_kept), whose documents all stay; the next
+	// run sends both.
+	bare := report(sealed, grown, further)
+	bare.Records, bare.Content = 6, nil
+	bare.Uncommitted.LastOrdinal, bare.Uncommitted.FirstEvent, bare.Uncommitted.Events = 5, 0, 0
+	before, err := service.GetAnchoredSession(alice, repo, domain.ProviderClaude, "session-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := service.PutAnchoredSession(alice, repo, domain.ProviderClaude, "session-1", bare); !errors.Is(err, domain.ErrConversationKept) || !errors.Is(err, domain.ErrConflict) {
+		t.Fatalf("a report without the conversation over one with it: %v", err)
+	}
+	after, err := service.GetAnchoredSession(alice, repo, domain.ProviderClaude, "session-1")
+	if err != nil || after.Revision != before.Revision || after.BodyHash != before.BodyHash {
+		t.Fatalf("the stored report changed: %+v %v", after, err)
+	}
+	if got := stored(sealed, grown, further); got != "kept kept kept " {
+		t.Fatalf("after a report without the conversation: %s", got)
+	}
+	// A report of no records at all says the session holds nothing any
+	// more: it is taken, and the documents of the report before it go.
+	if err := put("session-emptied", part(0, "Only this.")); err != nil {
+		t.Fatal(err)
+	}
+	emptied, err := service.GetAnchoredSession(alice, repo, domain.ProviderClaude, "session-emptied")
+	if err != nil {
+		t.Fatal(err)
+	}
+	empty := domain.AnchoredSessionBody{RuleVersion: domain.AnchoredSessionRuleVersion, Scope: domain.AnchoredScopeFolder}
+	if _, err := service.PutAnchoredSession(alice, repo, domain.ProviderClaude, "session-emptied", empty); err != nil {
+		t.Fatalf("a report of no records over one with the conversation: %v", err)
+	}
+	if got := stored(emptied.Body.Content.Parts...); got != "gone " {
+		t.Fatalf("after a report of no records: %s", got)
+	}
+	// Another account's report under the same identifier is still refused
+	// as another account's, whatever its content.
+	if _, err := service.PutAnchoredSession(anchoredActor("member-b"), repo, domain.ProviderClaude, "session-1", bare); !errors.Is(err, domain.ErrConflict) || errors.Is(err, domain.ErrConversationKept) {
+		t.Fatalf("another account's report without the conversation: %v", err)
+	}
+	// A session that never had a conversation on the server takes such a
+	// report, and so does one whose report had none.
+	if _, err := service.PutAnchoredSession(alice, repo, domain.ProviderClaude, "session-bare", bare); err != nil {
+		t.Fatalf("a first report without the conversation: %v", err)
+	}
+	bare.Records, bare.Uncommitted.LastOrdinal = 7, 6
+	if _, err := service.PutAnchoredSession(alice, repo, domain.ProviderClaude, "session-bare", bare); err != nil {
+		t.Fatalf("a report without the conversation over one without it: %v", err)
+	}
 	// A report may only name documents the repository holds, each of them.
 	absent := domain.AnchoredContentPart{Doc: domain.HashContent([]byte("never uploaded")), Events: 1}
 	for name, parts := range map[string][]domain.AnchoredContentPart{

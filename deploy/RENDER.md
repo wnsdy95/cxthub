@@ -352,6 +352,21 @@ References: [Render Blueprint specification](https://render.com/docs/blueprint-s
 [Render health checks](https://render.com/docs/health-checks),
 [Vercel external rewrites](https://vercel.com/docs/routing/rewrites).
 
+### Measuring what conversation content takes
+
+When a session's conversation is uploaded again, the server keeps the new
+document and drops the one it replaces, but on PostgreSQL the 512 KiB chunks
+of the replaced document stay: nothing deletes them yet. To see how much space
+that is, [`render-content-measure.yaml`](render-content-measure.yaml) runs
+[`content_measure.sql`](../schemas/db/maintenance/content_measure.sql) from
+inside the database's private network, as the account `cxthub-api` uses, with
+the IP allow list closed. It is read only: each statement runs in a read-only
+transaction and prints sizes and counts, never conversation text. Create a
+Blueprint from the file, run its one cron job, read its output in the job's
+logs, remove the job's `CXT_POSTGRES_DSN`, then delete the job. The services
+keep running while it measures; on the `0.1c-256mb` database the reads slow
+other requests for the minutes it takes.
+
 ## Before provisioning
 
 Create a local virtual environment, install `deploy/requirements-preflight.txt`,
