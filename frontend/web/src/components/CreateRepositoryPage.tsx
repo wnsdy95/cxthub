@@ -1,42 +1,64 @@
 import { useState, type FormEvent } from 'react';
-import { useCreateRepository } from '../hooks';
+import { useCreateOrganizationRepository, useCreateRepository, useOrganizationPolicy, useOrganizations } from '../hooks';
 import { useT } from '../i18n';
 import { navigate, repositoryPath } from '../route';
 import type { User } from '../types';
 import { AppLink } from './AppLink';
 import { HeaderActions } from './HeaderActions';
 import { Logo } from './Logo';
+import { ErrorText } from './SpaceParts';
+import { canCreateInOrganization, requestedOwner } from '../accountText';
+
 
 export function CreateRepositoryPage({ user }: { user: User }) {
   const t = useT();
-  const create = useCreateRepository();
+  const organizations = useOrganizations();
+  const createPersonal = useCreateRepository();
+  const createInOrganization = useCreateOrganizationRepository();
+  const [chosen, setChosen] = useState<string | null>(null);
+  const owner = chosen ?? requestedOwner(location.search, user.username, organizations.data ?? []);
+  const organization = (organizations.data ?? []).find((item) => item.slug === owner) ?? null;
+  const policy = useOrganizationPolicy(organization?.id ?? null);
   const [name, setName] = useState('');
   const trimmedName = name.trim();
   const valid = trimmedName.length <= 64 && /^[A-Za-z]([A-Za-z0-9_-]*[A-Za-z0-9])?$/.test(trimmedName);
-  const profilePath = `/${encodeURIComponent(user.username)}`;
+  const allowed = !organization || canCreateInOrganization(organization.effective_role, policy.data);
+  const busy = createPersonal.isPending || createInOrganization.isPending;
+  const error = organization ? createInOrganization.error : createPersonal.error;
+  const profilePath = `/${encodeURIComponent(organization ? organization.slug : user.username)}`;
+  const visibility = organization && policy.data?.default_repository_visibility === 'public' ? 'public' : 'private';
   function submit(event: FormEvent) {
     event.preventDefault();
-    if (!valid || create.isPending) return;
-    create.mutate(trimmedName, { onSuccess: (repository) => navigate(repositoryPath(repository)) });
+    if (!valid || busy || !allowed) return;
+    const open = { onSuccess: (repository: Parameters<typeof repositoryPath>[0]) => navigate(repositoryPath(repository)) };
+    if (organization) createInOrganization.mutate({ organizationId: organization.id, name: trimmedName }, open);
+    else createPersonal.mutate(trimmedName, open);
   }
   return <div className="app">
     <header className="topbar">
-      <AppLink href="/" className="linkish-logo" aria-label={t('common.home')}><div className="brand sm"><Logo /></div></AppLink>
+      <AppLink href={`/${encodeURIComponent(user.username)}`} className="linkish-logo" aria-label={t('common.home')}><div className="brand sm"><Logo /></div></AppLink>
       <div className="who"><HeaderActions user={user} /></div>
     </header>
     <main className="repository-create-page">
       <h1>{t('createMenu.repository')}</h1>
       <p className="repository-create-intro">{t('createMenu.repositoryHint')}</p>
       <form className="form account-create-form" onSubmit={submit}>
-        <div className="repository-create-owner"><span>{t('createMenu.personalAccount')}</span><strong>@{user.username}</strong></div>
+        {(organizations.data ?? []).length > 0 ? <label>{t('createMenu.owner')}
+          <select className="settings-select" value={owner} onChange={(event) => setChosen(event.target.value)} disabled={busy}>
+            <option value={user.username}>{t('createMenu.personalOwner', { username: user.username })}</option>
+            {(organizations.data ?? []).map((item) => <option key={item.id} value={item.slug}>{t('createMenu.organizationOwner', { name: item.name, slug: item.slug })}</option>)}
+          </select>
+        </label> : <div className="repository-create-owner"><span>{t('createMenu.personalAccount')}</span><strong>@{user.username}</strong></div>}
+        {!allowed && policy.data && <p className="warn-red">{t('createMenu.notAllowed', { name: organization!.name })}</p>}
         <label>{t('dashboard.newWsAria')}
-          <input autoFocus required maxLength={64} value={name} onChange={(event) => setName(event.target.value)} placeholder="my-project" spellCheck={false} autoComplete="off" disabled={create.isPending} aria-describedby="repository-name-rule" aria-invalid={Boolean(trimmedName && !valid)} />
+          <input autoFocus required maxLength={64} value={name} onChange={(event) => setName(event.target.value)} placeholder="my-project" spellCheck={false} autoComplete="off" disabled={busy} aria-describedby="repository-name-rule" aria-invalid={Boolean(trimmedName && !valid)} />
         </label>
         <p className={`hint${trimmedName && !valid ? ' err' : ''}`} id="repository-name-rule">{t('dashboard.nameRule')}</p>
-        {create.error && <p className="err" role="alert">{create.error.message}</p>}
+        <p className="hint">{t(visibility === 'public' ? 'createMenu.publicByPolicy' : 'createMenu.privateNote')}</p>
+        <ErrorText error={error} />
         <div className="account-form-actions">
           <AppLink href={profilePath}>{t('common.cancel')}</AppLink>
-          <button type="submit" disabled={!valid || create.isPending}>{t(create.isPending ? 'common.creating' : 'common.create')}</button>
+          <button type="submit" disabled={!valid || busy || !allowed}>{t(busy ? 'common.creating' : 'common.create')}</button>
         </div>
       </form>
     </main>

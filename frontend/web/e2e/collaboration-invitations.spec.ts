@@ -17,20 +17,20 @@ for (const kind of ['organization', 'enterprise'] as const) {
    const created=await owner.post(`/api/v1/${kind}s`,{headers,data:{name:'Invitation Space',slug:`invite-${kind}-${suffix}`}});
    expect(created.ok(),await created.text()).toBeTruthy();const space=await created.json();
    await page.goto(kind==='organization'?`/${space.slug}`:`/enterprises/${space.slug}`);
-   if(kind==='organization') await page.getByRole('tab',{name:'People',exact:true}).click();
+   if(kind==='organization') await page.getByRole('button',{name:'People',exact:true}).click();
    else await page.getByRole('button',{name:'Administration members',exact:true}).click();
    await page.getByLabel('Email or @username').fill('@'+guest.username);
    await page.getByRole('button',{name:'Create invitation',exact:true}).click();
    await expect(page.locator('.collaboration-invitations .management-rows')).toContainText(guest.email);
    await expect(page.locator('.collaboration-invitations .management-rows')).toContainText('Pending');
-   await expect(page.locator('.invitation-email-status')).toHaveText('Email not requested · share the link');
+   await expect(page.locator('.invitation-email-status')).toHaveText('No email sent. Copy the link.');
    const members=await(await owner.get(`/api/v1/${kind}s/${space.id}/members`)).json();
    expect(members.some((m:{user_id:string})=>m.user_id===guest.id)).toBe(false);
    const inbox=await(await recipient.get('/api/v1/me/invitations')).json();expect(inbox).toHaveLength(1);
    const other=await recipientContext.newPage();const guestErrors=capturePageErrors(other);
    await other.goto(`/${guest.username}`);
    await expect(other.getByRole('heading',{name:'Invitation inbox',exact:true})).toBeVisible();
-   await other.getByRole('button',{name:'Accept invitation',exact:true}).click();
+   await other.getByRole('button',{name:'View invitation',exact:true}).click();
    await expect(other).toHaveURL(new RegExp(`/invite/${inbox[0].id}$`));
    await expect(other.locator('main')).toContainText('Invitation Space');
    // Merely opening the URL must not accept.
@@ -51,7 +51,7 @@ for (const kind of ['organization', 'enterprise'] as const) {
     const response=await route.fetch();const rows=await response.json();
     await route.fulfill({response,json:rows.map((row:object)=>({...row,email_enabled:true,email_status:mailState}))});
    });
-   for(const [state,label] of [['queued','Email queued'],['retrying','Email will retry automatically'],['accepted','Resend accepted the email · inbox delivery not confirmed'],['attention','Email needs attention · check server configuration']]){
+   for(const [state,label] of [['queued','Email queued'],['retrying','Email will retry automatically'],['accepted','Email sent'],['attention','Email could not be sent. Copy the link instead.']]){
     mailState=state;await page.getByRole('button',{name:'Refresh invitations',exact:true}).click();
     await expect(page.locator('.invitation-email-status')).toHaveText(label);
    }

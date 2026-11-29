@@ -1,0 +1,129 @@
+// Words and formats shared by the account, organization and enterprise pages:
+// role names, audit actions, dates and error messages a person can act on.
+import { ApiError, ApiTransportError } from './api';
+import type { MsgKey, Vars } from './i18n';
+import type { CollaborationInvitation, Organization, OrganizationPolicy, User } from './types';
+
+type Translate = (key: MsgKey, vars?: Vars) => string;
+
+/** A date and time without seconds, in the reader's language. Empty for a missing or invalid time. */
+export function formatDateTime(value: string | undefined, locale: string): string {
+  const date = value ? new Date(value) : null;
+  if (!date || !Number.isFinite(date.getTime()) || value === '0001-01-01T00:00:00Z') return '';
+  return new Intl.DateTimeFormat(locale, { dateStyle: 'medium', timeStyle: 'short' }).format(date);
+}
+
+/** A date alone, in the reader's language. Empty for a missing or invalid time. */
+export function formatDate(value: string | undefined, locale: string): string {
+  const date = value ? new Date(value) : null;
+  if (!date || !Number.isFinite(date.getTime()) || value === '0001-01-01T00:00:00Z') return '';
+  return new Intl.DateTimeFormat(locale, { dateStyle: 'medium' }).format(date);
+}
+
+/**
+ * What to tell a person when a request failed. A lost connection, an expired sign-in, a missing
+ * permission, a missing item and a server failure each get a sentence in the reader's language.
+ * A refusal the person can fix (a taken name, a stale form) keeps the server's own words.
+ */
+export function errorText(t: Translate, error: unknown): string {
+  if (error instanceof ApiTransportError || error instanceof TypeError) return t('accountErrors.offline');
+  if (error instanceof ApiError) {
+    if (error.status === 401) return t('accountErrors.signedOut');
+    if (error.status === 403) return t('accountErrors.forbidden');
+    if (error.status === 404) return t('accountErrors.notFound');
+    if (error.status >= 400 && error.status < 500 && error.message && !/^\d{3}\b/.test(error.message)) return error.message;
+    return t('accountErrors.generic');
+  }
+  return t('accountErrors.generic');
+}
+
+export const ORGANIZATION_ROLES = ['member', 'admin', 'owner'] as const;
+export type SpaceRole = (typeof ORGANIZATION_ROLES)[number];
+
+/** An organization or enterprise role as a word, not a value. An unknown value is shown as it is. */
+export function spaceRoleLabel(t: Translate, role: string | undefined): string {
+  return (ORGANIZATION_ROLES as readonly string[]).includes(role ?? '') ? t(`accountRoles.${role as SpaceRole}`) : role ?? '';
+}
+
+const REPOSITORY_ROLES = ['viewer', 'puller', 'member', 'maintainer', 'owner'] as const;
+
+/** A repository role as a short word. An unknown value is shown as it is. */
+export function repositoryRoleLabel(t: Translate, role: string | undefined): string {
+  return (REPOSITORY_ROLES as readonly string[]).includes(role ?? '') ? t(`accountRoles.repository_${role as (typeof REPOSITORY_ROLES)[number]}`) : role ?? '';
+}
+
+/** Every audit action the server records for organizations, teams, invitations and enterprises. */
+export const AUDIT_ACTIONS = [
+  'organization.created', 'organization.profile.updated', 'organization.renamed', 'organization.policy.updated',
+  'organization.member.updated', 'organization.member.removed', 'organization.repository.created',
+  'organization.break_glass.created', 'organization.break_glass.used', 'repository.transferred',
+  'team.created', 'team.deleted', 'team.profile.updated', 'team.member.updated', 'team.member.removed',
+  'team.repository.updated', 'team.repository.removed',
+  'invitation.created', 'invitation.accept', 'invitation.revoke',
+  'enterprise.created', 'enterprise.updated', 'enterprise.renamed', 'enterprise.organization.added', 'enterprise.organization.removed',
+  'enterprise.member.updated', 'enterprise.member.removed',
+  'enterprise.domain.requested', 'enterprise.domain.verified', 'enterprise.domain.released',
+  'enterprise.oidc.configured', 'enterprise.oidc.authenticated', 'enterprise.oidc.disabled',
+  'enterprise.saml.configured', 'enterprise.saml.authenticated', 'enterprise.saml.disabled',
+  'enterprise.credential.approved', 'enterprise.credential.revoked', 'enterprise.assurance.policy_changed',
+  'enterprise.recovery.prepared', 'enterprise.recovery.confirmed', 'enterprise.recovery.redeemed', 'enterprise.recovery.revoked',
+] as const;
+
+/** The key that names an audit action, or null for an action this page does not know. */
+export function auditActionKey(action: string): MsgKey | null {
+  return (AUDIT_ACTIONS as readonly string[]).includes(action) ? (`auditLog.${action.replace(/\./g, '_')}` as MsgKey) : null;
+}
+
+/** An audit action as a sentence fragment. An action this page does not know is shown as recorded. */
+export function auditActionLabel(t: Translate, action: string): string {
+  const key = auditActionKey(action);
+  return key ? t(key) : action;
+}
+
+export type OrganizationTab = 'repositories' | 'teams' | 'people' | 'policies' | 'audit' | 'settings' | 'storage';
+export const MEMBER_TABS: OrganizationTab[] = ['teams', 'people', 'policies'];
+export const ADMIN_TABS: OrganizationTab[] = ['audit', 'storage', 'settings'];
+const ALL_TABS: OrganizationTab[] = ['repositories', ...MEMBER_TABS, ...ADMIN_TABS];
+
+/** The tab an address names with `?tab=`; the repositories tab when it names none or an unknown one. */
+export function organizationTabFromSearch(search: string): OrganizationTab {
+  const tab = new URLSearchParams(search).get('tab');
+  return ALL_TABS.includes(tab as OrganizationTab) ? (tab as OrganizationTab) : 'repositories';
+}
+
+/** The address of the current page with this tab in it. The repositories tab is the address without one. */
+export function organizationTabAddress(pathname: string, search: string, tab: OrganizationTab): string {
+  const params = new URLSearchParams(search);
+  if (tab === 'repositories') params.delete('tab'); else params.set('tab', tab);
+  const query = params.toString();
+  return `${pathname}${query ? `?${query}` : ''}`;
+}
+
+export const ENTERPRISE_TABS = ['organizations', 'members', 'policies', 'identity', 'audit', 'settings'] as const;
+export type EnterpriseTab = (typeof ENTERPRISE_TABS)[number];
+
+/** The tab an address names with `?tab=`; the organizations tab when it names none or an unknown one. */
+export function enterpriseTabFromSearch(search: string): EnterpriseTab {
+ const tab = new URLSearchParams(search).get('tab');
+ return ENTERPRISE_TABS.includes(tab as EnterpriseTab) ? tab as EnterpriseTab : 'organizations';
+}
+
+/** Whether a person with this role may create a repository in an organization with this policy. */
+export function canCreateInOrganization(role: Organization['effective_role'], policy: Pick<OrganizationPolicy, 'repository_creation'> | undefined): boolean {
+  if (role === 'owner' || role === 'admin') return true;
+  return role === 'member' && policy?.repository_creation === 'members';
+}
+
+/** The owner an address asks for with `?owner=<slug>`: the person's own account when it names nothing else. */
+export function requestedOwner(search: string, username: string, organizations: Pick<Organization, 'slug'>[]): string {
+  const asked = new URLSearchParams(search).get('owner');
+  return asked && organizations.some((organization) => organization.slug === asked) ? asked : username;
+}
+
+/** Whether the signed-in account is plainly not the one the invitation names. */
+export function invitedSomeoneElse(invite: Pick<CollaborationInvitation, 'email' | 'recipient_id'>, me: Pick<User, 'id' | 'email' | 'username'>): boolean {
+ if (invite.recipient_id) return invite.recipient_id !== me.id;
+ const named = invite.email.trim().toLowerCase();
+ if (!named) return false;
+ return named !== me.email.trim().toLowerCase() && named !== `@${me.username.toLowerCase()}`;
+}

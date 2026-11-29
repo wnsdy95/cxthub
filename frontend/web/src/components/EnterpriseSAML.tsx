@@ -12,7 +12,7 @@ export function EnterpriseSAML({ id, owner }: { id: string; owner: boolean }) {
  const disable = useMutation({ mutationFn: (revision: string) => api.samlDisable(id, revision), onSettled: refresh });
  const view = query.data; const error = query.error || verify.error || disable.error;
  return <section className="management-policy enterprise-identity" aria-label={t('enterpriseSAML.title')}>
-  <h2>{t('enterpriseSAML.title')}</h2><p className="hint">{t('enterpriseIdentity.note')}</p>
+  <h2>{t('enterpriseSAML.title')}</h2>
   {error && <p className="err" role="alert">{error.message}</p>}
   {query.isPending && <p className="hint">{t('common.loading')}</p>}
   {view && !view.available && <p className="hint">{t('enterpriseIdentity.unavailable')}</p>}
