@@ -124,6 +124,7 @@ a.first-repository-create { display: inline-block; padding: 8px 14px; border-rad
 a.account-secondary-button { color: var(--text); }
 .space-not-found .account-secondary-button, .invitation-next .account-secondary-button { display: inline-flex; padding: 7px 14px; border: 1px solid var(--line); border-radius: 6px; text-decoration: none; }
 .profile .role, .account-app .role { font-family: var(--sans); font-size: 0.78rem; }
+.organization-member-row .settings-row select { font-family: var(--sans); }
 .avatar-preview-empty.avatar-preview-initial { color: #fff; }
 .organization-github-row { display: flex; align-items: center; justify-content: space-between; gap: 16px; max-width: 560px; margin-top: 24px; padding: 14px 16px; border: 1px solid var(--line); border-radius: 8px; }
 .organization-github-row .hint { margin: 2px 0 0; }
@@ -145,6 +146,8 @@ a.account-secondary-button { color: var(--text); }
 .storage-reconcile button.ghost { border: 1px solid var(--line); border-radius: 6px; padding: 6px 12px; color: var(--text); }
 .settings-select { min-height: 36px; padding: 7px 10px; border: 1px solid var(--line); border-radius: 6px; background: #fff; color: var(--ink); font: inherit; font-size: 0.85rem; }
 .invitation-next { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; }
+.invitation-next .hint { margin: 0; }
+.invitation-page .management-form { align-items: center; }
 .audit-export { margin-left: auto; }
 @media (max-width: 720px) {
   .organization-tabs { flex-wrap: wrap; overflow-x: visible; row-gap: 2px; }
