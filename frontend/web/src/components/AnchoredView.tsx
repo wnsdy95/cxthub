@@ -15,7 +15,7 @@ import {
   useGitHubConnection, useMe, usePushOrigins, useRemoteGit, useReportedWorktrees, useSaveAnchoredNote,
 } from '../hooks';
 import {
-  ANCHORED_PROVIDERS, anchoredBranchCommits, anchoredCompare, anchoredKey, anchoredNotesFor, anchoredSegmentCommits, anchoredSessionTitle, anchoredShortId, anchoredShortSha, buildAnchoredIndex,
+  ANCHORED_PROVIDERS, anchoredBranchCommits, anchoredCompare, anchoredKey, anchoredNotesFor, anchoredSegmentCommits, anchoredSessionTitle, anchoredShortId, anchoredSnippet, anchoredShortSha, buildAnchoredIndex,
   type AnchoredBranchUse, type AnchoredCommitRow, type AnchoredIndex, type AnchoredRemote,
 } from '../anchoredSessions';
 import { layoutGitGraph, type GitRow } from '../anchoredGraph';
@@ -241,7 +241,7 @@ export function AnchoredView({ repo, member = true, manage = false, selection, h
         ) : shown.kind === 'archived' ? (
           <ArchivedDetail index={index} href={href} />
         ) : shown.kind === 'search' ? (
-          <SearchResults key={shown.query} repo={repo} query={shown.query} href={href} />
+          <SearchResults key={shown.query} repo={repo} query={shown.query} href={href} index={index} />
         ) : (
           <div className="anchor-split">
             <AnchoredCommits index={index} origins={origins} selected={shown.kind === 'commit' ? shown.sha : ''} base={base} highlighted={highlighted} marked={marked} href={href}
@@ -762,7 +762,7 @@ function hitSelection(hit: AnchoredSearchHit): AnchoredSelection | undefined {
 }
 
 /** What the query was found in. Every hit begins with what it is: a pull request, a branch, a commit, a segment or a note. */
-function SearchResults({ repo, query, href }: { repo: Repo; query: string; href: AnchoredHref }) {
+function SearchResults({ repo, query, href, index }: { repo: Repo; query: string; href: AnchoredHref; index: AnchoredIndex }) {
   const t = useT();
   const searchQ = useAnchoredSearch(repo.id, query);
   const hits = searchQ.data?.hits ?? [];
@@ -776,24 +776,33 @@ function SearchResults({ repo, query, href }: { repo: Repo; query: string; href:
       <ul className="anchor-refs anchor-hits">
         {hits.map((hit, at) => {
           const selection = hitSelection(hit);
+          // A part of a conversation is named by its session, as the session's report names it, and the part.
+          const session = hit.kind === 'segment' && hit.provider && hit.session_id ? index.sessions.get(anchoredKey(hit.provider, hit.session_id)) : undefined;
+          const part = hit.segment_no ? t('anchored.segmentNo', { no: hit.segment_no }) : t('anchored.afterLastCommit');
           const where = hit.kind === 'pull' ? `#${hit.pull}`
             : hit.kind === 'commit' && hit.commit ? anchoredShortSha(hit.commit)
-            : hit.kind === 'segment' && hit.session_id ? `${anchoredShortId(hit.session_id)} · ${hit.segment_no ? t('anchored.segmentNo', { no: hit.segment_no }) : t('anchored.afterLastCommit')}`
+            : hit.kind === 'segment' && hit.session_id ? `${sessionTitle(session, t) ?? anchoredShortId(hit.session_id)} · ${part}`
             : hit.kind === 'note' && hit.target ? hit.target.kind === 'commit' ? anchoredShortSha(hit.target.commit) : hit.target.kind === 'branch' ? hit.target.branch : hit.target.worktree
             : '';
           // A part of a conversation is titled by who said it: the server names another agent's message, the coding
           // tool's notice and a summary of an earlier context (a compaction summary, or a summary cxt seeded) apart from
-          // the person's words (and an older server calls a notice by its role).
-          const title = hit.kind !== 'segment' ? hit.title : hit.title === 'agent' ? t('anchored.agentRole')
+          // the person's words (and an older server calls a notice by its role, and the agent's words by theirs).
+          const title = hit.kind !== 'segment' ? hit.title : ['agent', 'assistant'].includes(hit.title) ? t('anchored.agentRole')
             : ['notice', 'system', 'developer'].includes(hit.title) ? t('anchored.noticeRole')
-            : hit.title === 'summary' ? t('anchored.summaryRole') : hit.title;
+            : hit.title === 'summary' ? t('anchored.summaryRole') : hit.title === 'user' ? t('anchored.personRole') : hit.title;
+          // A part of a session is named in words; a pull request, commit, branch or worktree by its code name.
+          const label = hit.kind === 'segment' && session ? <span className="anchor-hit-name">{where}</span> : <code>{where || title}</code>;
           return (
             <li key={`${hit.kind}:${at}`} data-hit={hit.kind}>
               <span className={`ref-badge hit-${hit.kind}`}>{t(`anchored.hit_${hit.kind}`)}</span>{' '}
-              {selection ? <AppLink href={href(selection)}><code>{where || title}</code></AppLink> : <code>{where || title}</code>}{' '}
+              {selection ? <AppLink href={href(selection)} title={hit.session_id}>{label}</AppLink> : label}{' '}
               {where && title && <span>{title}</span>}
-              {hit.at && <> <time dateTime={hit.at}>{when(hit.at, true)}</time></>}
-              {hit.snippet && <p className="anchor-card-meta">{hit.snippet}</p>}
+              {hit.at && <span className="anchor-hit-time"> · <time dateTime={hit.at}>{when(hit.at, true)}</time></span>}
+              {hit.snippet && (
+                <p className="anchor-card-meta">
+                  {anchoredSnippet(hit.snippet, query).map((piece, at) => (piece.found ? <mark key={at}>{piece.text}</mark> : <span key={at}>{piece.text}</span>))}
+                </p>
+              )}
             </li>
           );
         })}

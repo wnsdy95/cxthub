@@ -305,8 +305,10 @@ assert.deepEqual([...searched.matchAll(/data-hit="([a-z]+)"><span class="ref-bad
 assert.match(searched, /href="\/alice\/app\?tab=sessions&amp;pull=7"><code>#7<\/code><\/a> <span>Fix the parser<\/span>/);
 assert.match(searched, /href="\/alice\/app\?tab=sessions&amp;branch=parser-notes"><code>parser-notes<\/code>/);
 assert.match(searched, /href="\/alice\/app\?tab=sessions&amp;commit=a{40}"><code>a{10}<\/code><\/a> <span>Add the parser<\/span>/);
-assert.match(searched, /session=claude%3Aparent-session&amp;segment=2"><code>parent-s · Segment 2<\/code><\/a> <span>assistant<\/span>.*?Committed the parser\./s);
-assert.match(searched, /session=claude%3Aparent-session&amp;segment=rest"><code>parent-s · After the last commit<\/code>/);
+assert.match(searched, /title="parent-session" href="\/alice\/app\?tab=sessions&amp;session=claude%3Aparent-session&amp;segment=2"><span class="anchor-hit-name">Fix the parser tests · Segment 2<\/span><\/a> <span>agent<\/span>.*?<span>Committed the <\/span><mark>parser<\/mark><span>\.<\/span>/s,
+  'a part of a session is named by its session and part, by who said it, with the query marked');
+assert.match(searched, /session=claude%3Aparent-session&amp;segment=rest"><span class="anchor-hit-name">Fix the parser tests · After the last commit<\/span><\/a> <span>person<\/span>/);
+assert.match(searched, /<code>a{10}<\/code><\/a> <span>Add the parser<\/span><span class="anchor-hit-time"> · <time/, 'the time is set apart from the title');
 assert.match(searched, /commit=d{40}"><code>d{10}<\/code><\/a> <span>bob<\/span>.*?applied by hand/s, 'a note leads to what it was written about');
 assert.match(searched, /worktree=app&amp;machine=laptop"><code>app<\/code>/);
 assert.match(searched, /More was found than is listed\./);
@@ -548,7 +550,7 @@ const agentHits = renderSearch('lexer', { truncated: false, hits: [
   { kind: 'segment', title: 'system', snippet: 'lexer hook', provider: 'codex', session_id: 'parent-session', segment_no: 1, event: 5 },
   { kind: 'segment', title: 'summary', snippet: 'The lexer was split.', provider: 'claude', session_id: 'parent-session', segment_no: 1, event: 6 },
 ] });
-assert.deepEqual([...agentHits.matchAll(/<\/code><\/a> <span>([^<]+)<\/span>/g)].map(match => match[1]), ['agent', 'notice', 'notice', 'context summary']);
+assert.deepEqual([...agentHits.matchAll(/<\/(?:code|span)><\/a> <span>([^<]+)<\/span>/g)].map(match => match[1]), ['agent', 'notice', 'notice', 'context summary']);
 assert.equal(translate('ko', 'anchored.agentRole'), '\uC5D0\uC774\uC804\uD2B8');
 assert.equal(translate('ko', 'anchored.summaryRole'), '\uCEE8\uD14D\uC2A4\uD2B8 \uC694\uC57D');
 assert.equal(translate('ko', 'anchored.agentRelayedRequest'), '\uC6CC\uD06C\uD50C\uB85C\uAC00 \uC804\uD55C \uC0AC\uB78C\uC758 \uC694\uCCAD');

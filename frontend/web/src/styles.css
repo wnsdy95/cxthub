@@ -951,6 +951,8 @@ details.memory-box > summary { cursor: pointer; color: #8957e5; list-style: reve
 .anchor-hits li { padding: 6px 0; }
 .anchor-hits .ref-badge { margin: 0 2px 0 0; color: var(--ink); }
 .anchor-hits .anchor-card-meta { margin: 2px 0 0; }
+.anchor-hit-time { color: var(--muted); font-size: 0.74rem; }
+.anchor-hits mark { padding: 0 1px; border-radius: 2px; background: rgba(210, 153, 34, 0.25); color: inherit; }
 .anchor-compare-bar { margin: 6px 0; }
 .anchor-fork { margin: 6px 0 10px; }
 .anchor-fork > summary { cursor: pointer; display: inline-block; }

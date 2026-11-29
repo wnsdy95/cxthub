@@ -40,6 +40,32 @@ export function anchoredSessionTitle(summary: Pick<AnchoredSessionSummary, 'comm
   return undefined;
 }
 
+/**
+ * A search snippet as text: the Markdown marks a message was written with (fences, emphasis, inline code, headings)
+ * left out, and split around each place the query was found, so the view can mark them.
+ */
+export function anchoredSnippet(snippet: string, query: string): { text: string; found: boolean }[] {
+  const text = snippet
+    .replace(/```[\w-]*\n?/g, '')
+    .replace(/(\*\*|__)(?=\S)([\s\S]*?\S)\1/g, '$2')
+    .replace(/`([^`]*)`/g, '$1')
+    .replace(/^\s{0,3}#{1,6}\s+/gm, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+  const asked = query.trim().toLowerCase();
+  if (asked.length < 2) return [{ text, found: false }];
+  const parts: { text: string; found: boolean }[] = [];
+  const lower = text.toLowerCase();
+  let from = 0;
+  for (let at = lower.indexOf(asked); at !== -1; at = lower.indexOf(asked, at + asked.length)) {
+    if (at > from) parts.push({ text: text.slice(from, at), found: false });
+    parts.push({ text: text.slice(at, at + asked.length), found: true });
+    from = at + asked.length;
+  }
+  if (from < text.length) parts.push({ text: text.slice(from), found: false });
+  return parts;
+}
+
 /** A segment that ends at a commit. `copyOf` is the commit the session made, when this row is a copy of it on the remote. */
 interface AnchoredCommitLink { provider: AnchoredProvider; session_id: string; segment_no: number; rule: AnchoredLinkRule; copyOf?: string }
 export interface AnchoredCommitRow extends GitNode {

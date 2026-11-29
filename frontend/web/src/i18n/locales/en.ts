@@ -966,6 +966,7 @@ export const en: Messages = {
     noteMasked: 'Known secret formats are masked before the note is stored.',
     agentRole: 'agent',
     noticeRole: 'notice',
+    personRole: 'person',
     summaryRole: 'context summary',
     attachment: 'Attachment',
     agentDelegate: 'Asked a sub-agent',

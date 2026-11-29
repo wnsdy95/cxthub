@@ -969,6 +969,7 @@ export const ko = {
     noteMasked: '알려진 비밀 값 형식은 저장 전에 가려집니다.',
     agentRole: '에이전트',
     noticeRole: '알림',
+    personRole: '사람',
     summaryRole: '컨텍스트 요약',
     attachment: '첨부',
     agentDelegate: '하위 에이전트에게 맡김',

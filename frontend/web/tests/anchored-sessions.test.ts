@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
   anchoredBranchCommits, anchoredCompare, anchoredKey, anchoredNotesFor, anchoredOpenStarts, anchoredPartIndex, anchoredPartners, anchoredParts, anchoredSegmentCommits, anchoredStart,
-  anchoredSessionTitle, anchoredStream, buildAnchoredIndex,
+  anchoredSessionTitle, anchoredSnippet, anchoredStream, buildAnchoredIndex,
   type AnchoredRemote,
 } from '../src/anchoredSessions';
 import type { AnchoredNote, AnchoredSessionBody, AnchoredSessionSummary, BranchLifetime, RemoteCommit } from '../src/types';
@@ -352,4 +352,12 @@ test('a session is named by the newest commit it made, else by where its uncommi
     places: [{ worktree: '', rule: 'recorded-by-tool' }, { worktree: 'app', branch: 'feature', rule: 'recorded-by-tool' }] } })), { place: 'feature' });
   assert.deepEqual(anchoredSessionTitle(summary('s', { commits: [], uncommitted: { commands: 1, unplaced: false, places: [{ worktree: 'scratch', rule: 'recorded-by-tool' }] } })), { place: 'scratch' });
   assert.equal(anchoredSessionTitle(summary('s', { commits: [], uncommitted: { commands: 0, unplaced: true, places: [] } })), undefined, 'nothing is guessed');
+});
+
+test('a search snippet is read as text, with each place the query was found set apart', () => {
+  const parts = anchoredSnippet('Use **Retry** with `backoff`:\n```go\nretry()\n```\n## Next', 'retry');
+  assert.equal(parts.map(part => part.text).join(''), 'Use Retry with backoff: retry() Next', 'the Markdown marks are left out');
+  assert.deepEqual(parts.filter(part => part.found).map(part => part.text), ['Retry', 'retry'], 'every place is found, whatever its case');
+  assert.deepEqual(anchoredSnippet('a b', 'x'), [{ text: 'a b', found: false }]);
+  assert.deepEqual(anchoredSnippet('ab', 'a'), [{ text: 'ab', found: false }], 'a query too short to search marks nothing');
 });

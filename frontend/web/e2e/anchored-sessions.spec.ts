@@ -275,7 +275,7 @@ test('the sessions tab shows a member their sessions by commit, branch and workt
   await expect(results).toContainText('Fixed the parser.');
   await page.reload();
   await expect(box).toHaveValue('parser');
-  await results.getByRole('link', { name: /parent-s · Segment 2/ }).click();
+  await results.getByRole('link', { name: /Fix the parser tests · Segment 2/ }).click();
   await expect(page).toHaveURL(url('?tab=sessions&session=claude%3Aparent-session&segment=2'));
   await page.goBack();
   await box.fill('nothing like it');
