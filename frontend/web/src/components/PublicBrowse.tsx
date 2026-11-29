@@ -17,7 +17,7 @@ import {
 import { Logo } from './Logo';
 import { LocaleSwitcher } from './LocaleSwitcher';
 import { Breadcrumb } from './Breadcrumb';
-import { useT } from '../i18n';
+import { useLocale, useT } from '../i18n';
 import { AnchoredView } from './AnchoredView';
 import { AccessDenied } from './AccessDenied';
 import { AppLink } from './AppLink';
@@ -34,6 +34,7 @@ export function PublicBrowse({
   onLogin?: () => void;
 }) {
   const t = useT();
+  const [locale] = useLocale();
   const me = useMe().data;
   const repositories = useRepositories().data ?? [];
   const detailsOpen = useUiStore((state) => state.repositoryDetailsOpen);
@@ -71,7 +72,7 @@ export function PublicBrowse({
   if (!repositoryMetadata) return null;
 
   return (
-    <div className="app">
+    <div className="app" lang={locale}>
       <header className="topbar public-topbar">
         <div className="topbar-left">
           <button className="linkish-logo" onClick={() => navigate('/')} aria-label={t('common.home')}>

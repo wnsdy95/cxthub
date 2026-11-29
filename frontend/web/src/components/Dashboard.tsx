@@ -28,7 +28,7 @@ import {
 import { Logo } from './Logo';
 import { HeaderActions } from './HeaderActions';
 import { AppLink } from './AppLink';
-import { useT } from '../i18n';
+import { useLocale, useT } from '../i18n';
 import { Breadcrumb } from './Breadcrumb';
 import { AnchoredView } from './AnchoredView';
 import { RepositorySettings } from './Settings';
@@ -50,6 +50,7 @@ const INVITE_STATUSES = ['pending', 'accepted', 'revoked'] as const;
 
 export function Dashboard() {
   const t = useT();
+  const [locale] = useLocale();
   const roleLabel = useRoleLabels();
   const user = useMe().data;
   const selectedId = useUiStore((s) => s.selectedRepositoryId);
@@ -129,7 +130,7 @@ export function Dashboard() {
   const setupAddress = selected ? `${location.origin}/${selected.owner_username}/${selected.slug}` : '';
 
   return (
-    <div className="app">
+    <div className="app" lang={locale}>
       <header className="topbar">
         <div className="topbar-left">
           <button className="linkish-logo" onClick={() => navigate('/')} aria-label={t('common.home')}>
