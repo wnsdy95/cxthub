@@ -545,3 +545,18 @@ assert.equal(translate('ko', 'anchored.agentRole'), '\uC5D0\uC774\uC804\uD2B8');
 assert.equal(translate('ko', 'anchored.summaryRole'), '\uCEE8\uD14D\uC2A4\uD2B8 \uC694\uC57D');
 assert.equal(translate('ko', 'anchored.agentRelayedRequest'), '\uC6CC\uD06C\uD50C\uB85C\uAC00 \uC804\uD55C \uC0AC\uB78C\uC758 \uC694\uCCAD');
 console.log('sessions tab: lists by worktree, branch and commit; a session opens with a divider at each segment');
+
+// A list that could not be read says what that means in a sentence, keeps the server's words folded under it, and
+// leaves the rest of the tab in place: the lists on the left, the search, and no setup guide for a list that failed.
+{
+  const client = new QueryClient({ defaultOptions: { queries: { staleTime: Infinity, retry: false, retryOnMount: false } } });
+  client.setQueryData(['branch-lifetimes', repo.id], lifetimes);
+  client.getQueryCache().build(client, { queryKey: ['anchored-sessions', repo.id] })
+    .setState({ status: 'error', error: new Error('internal server error'), fetchStatus: 'idle', data: undefined, dataUpdatedAt: 0, errorUpdatedAt: 1 });
+  const failed = renderToStaticMarkup(createElement(I18nProvider, null, createElement(QueryClientProvider, { client },
+    createElement(AnchoredView, { repo, href: (target?: AnchoredSelection) => anchoredPath(repository, target) }))));
+  assert.match(failed, /<div role="alert" class="anchor-failure"><p>The sessions could not be loaded\. Nothing is lost; try again in a moment\. <button type="button" class="ghost mini">Retry<\/button><\/p><details><summary>What the server said<\/summary><code>internal server error<\/code><\/details><\/div>/);
+  assert.match(failed, /<nav class="anchor-nav"/, 'the lists stay');
+  assert.match(failed, /role="search"/, 'the search stays');
+  assert.doesNotMatch(failed, /class="empty-box">[^<]*No session has been read/, 'a list that failed is not called empty');
+}

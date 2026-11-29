@@ -64,13 +64,6 @@ export function AnchoredView({ repo, member = true, manage = false, selection, h
   const [highlighted, setHighlighted] = useState<string[]>([]);
 
   if (sessionsQ.isLoading) return <div className="skel" role="status" aria-label={t('anchored.loading')} style={{ height: 120 }} />;
-  if (sessionsQ.error) {
-    return (
-      <p role="alert" className="err">
-        {sessionsQ.error.message} <button onClick={() => void sessionsQ.refetch()}>{t('context.retryRead')}</button>
-      </p>
-    );
-  }
   // The list of work before a push is a member's own; anyone else is shown every session instead.
   const shown = !selection || (selection.kind === 'held' && !member) ? { kind: 'all' as const } : selection;
   const notes = notesQ.data ?? [];
@@ -167,6 +160,7 @@ export function AnchoredView({ repo, member = true, manage = false, selection, h
             {t('anchored.ownCollectorHint')}
           </p>
         ))}
+        {sessionsQ.error && <Failure message={t('anchored.loadFailed')} error={sessionsQ.error} retry={() => void sessionsQ.refetch()} />}
         <div className="anchor-bar">
           <span>
             {t(member ? 'anchored.ownOnly' : 'anchored.openOnly')}{' '}
@@ -185,8 +179,8 @@ export function AnchoredView({ repo, member = true, manage = false, selection, h
             {sessionsQ.isFetching ? t('anchored.refreshing') : t('anchored.refresh')}
           </button>
         </div>
-        {lifetimesQ.error && <p role="alert" className="err">{lifetimesQ.error.message}</p>}
-        {index.sessions.size === 0 && index.archived.size === 0 && (member ? (
+        {lifetimesQ.error && <Failure message={t('anchored.lifetimesFailed')} error={lifetimesQ.error} retry={() => void lifetimesQ.refetch()} />}
+        {!sessionsQ.error && index.sessions.size === 0 && index.archived.size === 0 && (member ? (
           <div className="empty-box">
             {t('anchored.emptyLead')}
             <br />
@@ -223,6 +217,28 @@ export function AnchoredView({ repo, member = true, manage = false, selection, h
       </div>
     </div>
     </Member.Provider>
+  );
+}
+
+/**
+ * A read or a write that failed: what that means for the reader, in a sentence, and the server's own words folded
+ * away under it for whoever needs them.
+ */
+function Failure({ message, error, retry }: { message: string; error: Error; retry?: () => void }) {
+  const t = useT();
+  return (
+    <div role="alert" className="anchor-failure">
+      <p>
+        {message}
+        {retry && <> <button type="button" className="ghost mini" onClick={retry}>{t('context.retryRead')}</button></>}
+      </p>
+      {error.message && (
+        <details>
+          <summary>{t('anchored.failureDetails')}</summary>
+          <code>{error.message}</code>
+        </details>
+      )}
+    </div>
   );
 }
 
@@ -403,7 +419,7 @@ function Notes({ repo, notes, target, canAdd: nothingExplains }: { repo: Repo; n
         <button type="submit" disabled={save.isPending || !text.trim()}>{save.isPending ? t('common.saving') : t('common.save')}</button>
         <button type="button" className="ghost" disabled={save.isPending} onClick={() => setEditing(null)}>{t('common.cancel')}</button>
       </div>
-      {save.error && <p role="alert" className="err">{save.error.message}</p>}
+      {save.error && <Failure message={t('anchored.noteSaveFailed')} error={save.error} />}
     </form>
   );
   return (
@@ -429,7 +445,7 @@ function Notes({ repo, notes, target, canAdd: nothingExplains }: { repo: Repo; n
           )}
         </article>
       ))}
-      {remove.error && <p role="alert" className="err">{remove.error.message}</p>}
+      {remove.error && <Failure message={t('anchored.noteDeleteFailed')} error={remove.error} />}
       {canAdd && editing !== 'new' && <button className="ghost" onClick={() => open('new', '')}>{t('anchored.writeNote')}</button>}
       {editing === 'new' && form()}
     </section>
@@ -583,7 +599,7 @@ function CommitDetail({ repo, index, notes, sha, base, href, onHighlight, origin
           );
         })}
       </ul>
-      {segmentsQ.error && <p role="alert" className="err">{segmentsQ.error.message}</p>}
+      {segmentsQ.error && <Failure message={t('anchored.segmentsFailed')} error={segmentsQ.error} retry={() => void segmentsQ.refetch()} />}
       {merged && (
         <section className="anchor-use">
           <h6>{t('anchored.mergedPull')} <PullLink pull={merged} href={href} /> <span className="anchor-card-meta">{merged.title}</span></h6>
@@ -674,7 +690,7 @@ function SearchResults({ repo, query, href }: { repo: Repo; query: string; href:
       <h5 className="anchor-detail-title">{t('anchored.searchResults', { query })}</h5>
       {query.trim().length < 2 && <p className="empty-box">{t('anchored.searchShort')}</p>}
       {searchQ.isLoading && <div className="skel" role="status" aria-label={t('anchored.loading')} style={{ height: 60 }} />}
-      {searchQ.error && <p role="alert" className="err">{searchQ.error.message}</p>}
+      {searchQ.error && <Failure message={t('anchored.searchFailed')} error={searchQ.error} retry={() => void searchQ.refetch()} />}
       {searchQ.data && hits.length === 0 && <p className="empty-box">{t('anchored.searchNone')}</p>}
       <ul className="anchor-refs anchor-hits">
         {hits.map((hit, at) => {

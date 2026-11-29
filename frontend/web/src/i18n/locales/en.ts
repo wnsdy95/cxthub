@@ -774,6 +774,13 @@ export const en: Messages = {
   },
   anchored: {
     loading: 'Loading sessions…',
+    loadFailed: 'The sessions could not be loaded. Nothing is lost; try again in a moment.',
+    lifetimesFailed: 'The branch history could not be loaded, so earlier uses of a branch name may be missing. Try again in a moment.',
+    segmentsFailed: 'The parts of the sessions behind this commit could not be loaded. Try again in a moment.',
+    searchFailed: 'The search could not be run. Try again in a moment.',
+    noteSaveFailed: 'The note was not saved. Your text is still here; try saving again.',
+    noteDeleteFailed: 'The note was not deleted. Try again in a moment.',
+    failureDetails: 'What the server said',
     navAria: 'Worktrees and branches',
     allSessions: 'All sessions',
     held: 'On Hold',

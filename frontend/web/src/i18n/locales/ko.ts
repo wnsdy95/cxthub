@@ -777,6 +777,13 @@ export const ko = {
   },
   anchored: {
     loading: '세션을 불러오는 중…',
+    loadFailed: '세션을 불러오지 못했습니다. 잃어버린 것은 없으니 잠시 뒤 다시 시도하세요.',
+    lifetimesFailed: '브랜치 기록을 불러오지 못해, 같은 이름 브랜치의 이전 기록이 빠져 있을 수 있습니다. 잠시 뒤 다시 시도하세요.',
+    segmentsFailed: '이 커밋에 이어진 세션 조각을 불러오지 못했습니다. 잠시 뒤 다시 시도하세요.',
+    searchFailed: '검색하지 못했습니다. 잠시 뒤 다시 시도하세요.',
+    noteSaveFailed: '메모를 저장하지 못했습니다. 쓴 내용은 그대로 있으니 다시 저장해 보세요.',
+    noteDeleteFailed: '메모를 지우지 못했습니다. 잠시 뒤 다시 시도하세요.',
+    failureDetails: '서버가 보낸 메시지',
     navAria: '워크트리와 브랜치',
     allSessions: '전체 세션',
     held: 'On Hold',
