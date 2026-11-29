@@ -367,6 +367,41 @@ logs, remove the job's `CXT_POSTGRES_DSN`, then delete the job. The services
 keep running while it measures; on the `0.1c-256mb` database the reads slow
 other requests for the minutes it takes.
 
+### Converting the earlier conversation documents
+
+Conversations uploaded while the server published the manifest-root format
+(`cxt-manifest-sha256-v1`) are kept as documents of that format, which the
+server no longer reads: their sessions are listed, and opening one answers
+`unsupported document identity`. Such a document is made of the same 512 KiB
+chunks as the document the server reads of the same conversation, so it is
+converted without uploading anything: `cxt-admin convert-root-docs` reads its
+chunks, checking each, publishes the document the server reads through the job
+an upload uses, points every session report that names it at the new document,
+and deletes it, in one repository transaction per document. A report keeps
+everything else: its events, times, archive mark and commit links. The server
+refuses a report that names a document of that format, so a cxt that still
+remembers one cannot point a converted report back at it.
+
+[`render-convert-root-docs.yaml`](render-convert-root-docs.yaml) runs it as
+the account `cxthub-api` uses, from inside the database's private network,
+while the services keep running. It prints one JSON line per document, with
+hashes and counts only, and a summary.
+
+1. Create a Blueprint from the file and run the job once as it is
+   (`CONVERT_APPLY=false`): nothing is changed. Every line should say
+   `would-convert`; the summary gives the documents, their bytes and events,
+   those whose text holds the NUL character (search leaves it out of the
+   text it keeps), and any right the account lacks.
+2. Set `CONVERT_APPLY=true` and `CONVERT_LIMIT=3`, run it, and open those
+   sessions on the web: each reads to its end, and search finds it.
+3. Set `CONVERT_LIMIT=0` and run it again; it converts what is left, one
+   document at a time, `CONVERT_PAUSE` (1s) apart, and stops before a
+   document once the database is `CONVERT_MAX_DB_BYTES` (18 GB). A document it
+   leaves as it was says why (`skip:` to try again, `failed:` for a person to
+   look at), and the job then ends with an error. Running it again converts
+   only what is left.
+4. Remove the job's `CXT_POSTGRES_DSN`, then delete the job and its Blueprint.
+
 ## Before provisioning
 
 Create a local virtual environment, install `deploy/requirements-preflight.txt`,

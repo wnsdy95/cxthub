@@ -1253,6 +1253,7 @@ components:
                 - git_origin_mismatch
                 - conflict
                 - conversation_kept
+                - unsupported_document_identity
                 - validation
                 - content_not_held
                 - csrf_rejected
@@ -2166,7 +2167,7 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
-        '409': { description: 'The identifier is already reported by another account, the session was removed from the server and not allowed again, or storage is unavailable. A report of one or more records that names no document over a stored report that names some is not taken (code conversation_kept): the stored report and its conversation stay, and the client sends the report again once it can send the conversation too.' }
+        '409': { description: 'The identifier is already reported by another account, the session was removed from the server and not allowed again, or storage is unavailable. A report of one or more records that names no document over a stored report that names some is not taken (code conversation_kept): the stored report and its conversation stay, and the client sends the report again once it can send the conversation too. A report that names a document in the earlier manifest-root format (a part whose identity is cxt-manifest-sha256-v1) is not taken (code unsupported_document_identity); the same report sent again unchanged is answered as stored.' }
         '413': { description: Report exceeds the 4 MiB transport limit }
         '415': { description: Content-Type must be application/json }
         '422': { description: 'Report is not well formed. A report that names a document the repository does not hold is answered with code content_not_held; the client uploads the whole conversation again.' }

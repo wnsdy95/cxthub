@@ -35,3 +35,19 @@ func TestDocReadIndexUsesCanonicalEventOrder(t *testing.T) {
 		t.Fatal("index creation reordered caller input")
 	}
 }
+
+// A database text column cannot hold the NUL character, so the text search
+// keeps of an event leaves it out; the rest of the text is kept as it was.
+func TestSearchableEventTextLeavesOutTheNULCharacter(t *testing.T) {
+	for _, event := range []CIREvent{
+		{Kind: EventMessage, Blocks: []ContentBlock{{Type: "text", Text: "before\x00after"}, {Type: "text", Text: "\x00한국어\x00"}}},
+		{Kind: EventReasoning, RedactedSummary: "before\x00after\n한국어"},
+	} {
+		if got := SearchableEventText(event); got != "beforeafter\n한국어" {
+			t.Fatalf("searchable text %q", got)
+		}
+	}
+	if got := SearchableEventText(CIREvent{Kind: EventMessage, Blocks: []ContentBlock{{Type: "text", Text: "plain"}}}); got != "plain" {
+		t.Fatalf("searchable text %q", got)
+	}
+}

@@ -26,9 +26,13 @@ type DocEventIndex struct {
 	Text   string      `json:"text,omitempty"`
 }
 
+// SearchableEventText is the text of an event that search looks in. It leaves
+// out the NUL character, which a database text column cannot hold and nobody
+// searches for: a conversation that has one in a message is still stored,
+// and its text found by the rest of the message.
 func SearchableEventText(e CIREvent) string {
 	if e.Kind == EventReasoning {
-		return e.RedactedSummary
+		return withoutNUL(e.RedactedSummary)
 	}
 	if e.Kind != EventMessage && e.Kind != EventTurn {
 		return ""
@@ -39,7 +43,14 @@ func SearchableEventText(e CIREvent) string {
 			parts = append(parts, b.Text)
 		}
 	}
-	return strings.Join(parts, "\n")
+	return withoutNUL(strings.Join(parts, "\n"))
+}
+
+func withoutNUL(text string) string {
+	if strings.IndexByte(text, 0) < 0 {
+		return text
+	}
+	return strings.ReplaceAll(text, "\x00", "")
 }
 
 func BuildDocReadIndex(doc SessionDoc) (DocReadIndex, error) {
