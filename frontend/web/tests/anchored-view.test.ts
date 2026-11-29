@@ -573,6 +573,7 @@ console.log('sessions tab: lists by worktree, branch and commit; a session opens
   assert.doesNotMatch(failed, /class="empty-box anchor-setup"/, 'a list that failed is not called empty');
   assert.match(failed, /data-commit="e{40}"/, 'the commits read from GitHub stay');
   assert.doesNotMatch(failed, /No session/, 'while the sessions are not known, no commit is said to have none');
+  assert.doesNotMatch(failed, /(All sessions|On Hold) <span class="count-badge">/, 'nor is any list said to hold none');
 }
 
 // A repository nothing was uploaded to: a member is told how to install cxt and connect a clone with this repository's

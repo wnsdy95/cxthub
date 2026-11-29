@@ -111,11 +111,12 @@ export function AnchoredView({ repo, member = true, manage = false, selection, h
       <nav id={navId} className={`anchor-nav${navOpen ? ' open' : ''}`} aria-label={t('anchored.navAria')}
         onClick={event => { if ((event.target as Element).closest('a')) setNavOpen(false); }}>
         <AppLink className={`anchor-nav-item${shown.kind === 'all' ? ' on' : ''}`} href={href({ kind: 'all' })} aria-current={shown.kind === 'all' ? 'page' : undefined}>
-          {t('anchored.allSessions')} <span className="count-badge">{index.roots.length}</span>
+          {/* While the sessions could not be read, no count is given: it would say there are none. */}
+          {t('anchored.allSessions')} {!sessionsQ.error && <span className="count-badge">{index.roots.length}</span>}
         </AppLink>
         {member && (
           <AppLink className={`anchor-nav-item${shown.kind === 'held' ? ' on' : ''}`} href={href({ kind: 'held' })} aria-current={shown.kind === 'held' ? 'page' : undefined}>
-            {t('anchored.held')} <span className="count-badge">{index.held.commits.length + index.held.uncommitted.length}</span>
+            {t('anchored.held')} {!sessionsQ.error && <span className="count-badge">{index.held.commits.length + index.held.uncommitted.length}</span>}
             <span className="ref-badge pending">{t('anchored.heldOnlyYou')}</span>
           </AppLink>
         )}
