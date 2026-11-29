@@ -196,7 +196,7 @@ test('linear inline scanning exactly matches the plain grammar on small finite i
     '[', ']', '](', ')', '**', '*', '_', '`', 'plain',
   ];
   for (const first of fragments) for (const second of fragments) compare(first + second);
-  for (const whitespace of [' ', '\t', '\n', '\r', '\f', '\v', '\u0085', ' ', ' ', ' ', '﻿', '\u0000']) {
+  for (const whitespace of [' ', '\t', '\n', '\r', '\f', '\v', '\u0085', '\u00a0', '\u2028', '\u2029', '\ufeff', '\u0000']) {
     compare(`[label](https://example.test/${whitespace})`);
     compare(`[label${whitespace}tail](https://example.test)`);
     if (whitespace !== '\n') compare(`*a${whitespace}*`);
@@ -204,16 +204,16 @@ test('linear inline scanning exactly matches the plain grammar on small finite i
 });
 
 test('JavaScript line, whitespace, heading and fence semantics remain unchanged', () => {
-  assert.deepEqual(parseMarkdownPresentation(' \n﻿\n\t\r\n \n'), []);
+  assert.deepEqual(parseMarkdownPresentation('\u00a0\n\ufeff\n\t\r\n\u2028\n'), []);
   assert.deepEqual(parseMarkdownPresentation('before\r\nsecond\rafter'), [paragraph(text('before\r\nsecond\rafter'))]);
-  assert.deepEqual(parseMarkdownPresentation('# Title\r\n# \n- \n1) '), [
-    paragraph(text('# Title\r')),
+  assert.deepEqual(parseMarkdownPresentation('#\u00a0Title\r\n# \n- \n1) '), [
+    paragraph(text('#\u00a0Title\r')),
     { type: 'heading', level: 1, children: [] },
     { type: 'list', ordered: false, items: [{ children: [] }] },
     { type: 'list', ordered: true, items: [{ children: [] }] },
   ]);
-  assert.deepEqual(parseMarkdownPresentation('# Title'), [{ type: 'heading', level: 1, children: [text('Title')] }]);
-  assert.deepEqual(parseMarkdownPresentation('﻿  ````ignored\n  **literal**\r\n ```suffix\n```unclosed\nlast\n'), [
+  assert.deepEqual(parseMarkdownPresentation('#\u00a0Title'), [{ type: 'heading', level: 1, children: [text('Title')] }]);
+  assert.deepEqual(parseMarkdownPresentation('\ufeff  ````ignored\n  **literal**\r\n\u00a0```suffix\n```unclosed\nlast\n'), [
     { type: 'pre', text: '  **literal**\r' },
     { type: 'pre', text: 'last\n' },
   ]);
@@ -223,7 +223,7 @@ test('JavaScript line, whitespace, heading and fence semantics remain unchanged'
 });
 
 test('malformed headings become literal paragraphs and always advance', () => {
-  for (const separator of [' ', ' ', '\r']) {
+  for (const separator of ['\u2028', '\u2029', '\r']) {
     const malformed = `# before${separator}after`;
     assert.deepEqual(parseMarkdownPresentation(malformed), [paragraph(text(malformed))]);
     assert.deepEqual(parseMarkdownPresentation(`before\n${malformed}\nafter\n## valid`), [
@@ -241,7 +241,7 @@ test('renderer keeps existing element structure, literal content and URL securit
     '<div class="md"><h4>First</h4><h5>Second</h5><h6>Third</h6><ul><li><strong>bold</strong></li><li><code>code</code></li></ul><ol><li><a href="https://example.test/" target="_blank" rel="noopener noreferrer">link</a></li></ol><pre>&lt;literal&gt;</pre><p>last</p></div>');
   assert.equal(render('[credentials](https://user:pass@example.test/private) [invalid](https://?)'), '<div class="md"><p>credentials invalid</p></div>');
   assert.equal(render('<script>alert(1)</script> [label](javascript:alert(1))'), '<div class="md"><p>&lt;script&gt;alert(1)&lt;/script&gt; [label](javascript:alert(1))</p></div>');
-  assert.equal(render('# before after'), '<div class="md"><p># before after</p></div>');
+  assert.equal(render('# before\u2028after'), '<div class="md"><p># before\u2028after</p></div>');
 });
 
 test('renderer draws tables, quotes, rules, italics, minor headings and the first number of a list', () => {
