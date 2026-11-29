@@ -365,7 +365,11 @@ The conversation is uploaded in documents, one or more per session:
   so this is about one full upload of those conversations. Earlier sessions
   are built again only by a run you ask for, `cxt segments push`, which
   always builds everything. A session whose records are gone keeps the
-  documents it has.
+  documents it has. The documents a rebuild replaces are deleted on the
+  server, but the chunks they were stored in still count toward the
+  workspace's storage use until chunks no document uses are removed: with
+  the file store, run `cxtd repack` after the rebuild; the PostgreSQL store
+  has no such step yet.
 - The records are read back from where the tool keeps them, converted to one
   format for both tools, and masked by two steps: the values listed
   in `.cxtsecrets`, then the pattern scrub of the repository's `secrets.scrub`
