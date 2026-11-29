@@ -9,6 +9,7 @@ import { AgentExchangeContext } from '../src/components/AgentExchangeRow.tsx';
 import { DocumentEventReaderContext } from '../src/documentEventReader';
 import { DocumentReadScope } from '../src/documentReadScope';
 import { anchoredPath, type AnchoredSelection } from '../src/route';
+import { ApiError } from '../src/api';
 import type { AnchoredCommitSegment, AnchoredNote, AnchoredSession, AnchoredSearchResult, AnchoredSessionSummary, AnchoredSummary, BranchLifetime, RemoteCommit, RemoteGitView, Repo, ReportedWorktree } from '../src/types';
 
 const repo = { id: `sha256:${'9'.repeat(64)}`, remote_url: 'https://example.test/alice/app', default_branch: 'main' } as Repo;
@@ -138,6 +139,38 @@ assert.match(opened, /Sub-sessions spawned in this segment:.*?session=claude%3Ac
 assert.match(opened, /Calls between agents/);
 assert.match(opened, /child-se · 1 sent · 0 received/);
 assert.doesNotMatch(opened, /Show from the beginning/);
+// A session the server does not have says so in the reader's words and leads back to the list: reading it again cannot
+// help. A read that failed says so and offers to read again. The server's own words are kept for a hover.
+function renderSessionError(error: Error): string {
+  const client = new QueryClient({ defaultOptions: { queries: { staleTime: Infinity, retry: false, retryOnMount: false } } });
+  client.setQueryData(['anchored-sessions', repo.id], summaries);
+  client.setQueryData(['branch-lifetimes', repo.id], lifetimes);
+  client.getQueryCache().build(client, { queryKey: ['anchored-session', repo.id, 'claude', 'parent-session', 2] })
+    .setState({ status: 'error', error, fetchStatus: 'idle', errorUpdatedAt: 1 });
+  return renderToStaticMarkup(createElement(I18nProvider, null, createElement(QueryClientProvider, { client },
+    createElement(AnchoredView, { repo, selection: { kind: 'session', provider: 'claude', id: 'parent-session' }, href: (target?: AnchoredSelection) => anchoredPath(repository, target) }))));
+}
+const missing = renderSessionError(new ApiError('Session not found', 'not_found', 404));
+assert.match(missing, /<p role="alert" class="err anchor-session-missing" title="Session not found">This session is not in this repository\. It may have been deleted, or not uploaded yet\. <a href="\/alice\/app\?tab=sessions&amp;show=all">All sessions<\/a><\/p>/);
+assert.doesNotMatch(missing, />Retry</, 'reading a session the server does not have again cannot help');
+const unreadable = renderSessionError(new ApiError('internal server error', 'internal', 500));
+assert.match(unreadable, /<p role="alert" class="err" title="internal server error">The session could not be loaded\. Try again\. <button>Retry<\/button><\/p>/);
+assert.doesNotMatch(unreadable, />internal server error</, 'the server\'s words are not the message');
+// A long list of segments shows the open one and those next to it, and all of them on request.
+{
+  const parts = Array.from({ length: 7 }, (_, index) => ({ first: `l${index}`, last: `l${index}`, first_ordinal: index, last_ordinal: index, commands: 1,
+    first_event: index, events: 1, closes_turn: true, commits: [{ sha: String(index + 1).repeat(40), rule: 'printed-number' as const, subject: `Step ${index + 1}` }] }));
+  const long: AnchoredSession = { ...session, session_id: 'long-session', revision: 1, body: { ...session.body, segments: parts, uncommitted: undefined, agent_calls: [], content: { doc, events: 7 } } };
+  const client = new QueryClient({ defaultOptions: { queries: { staleTime: Infinity } } });
+  client.setQueryData(['anchored-sessions', repo.id], [{ ...summaries[0], session_id: 'long-session', revision: 1, segments: 7, commits: [], uncommitted: undefined }]);
+  client.setQueryData(['branch-lifetimes', repo.id], lifetimes);
+  client.setQueryData(['anchored-session', repo.id, 'claude', 'long-session', 1], long);
+  const shown = renderToStaticMarkup(createElement(I18nProvider, null, createElement(QueryClientProvider, { client },
+    createElement(AnchoredView, { repo, selection: { kind: 'session', provider: 'claude', id: 'long-session', segment: 4 }, href: (target?: AnchoredSelection) => anchoredPath(repository, target) }))));
+  const listed = shown.match(/<section class="anchor-parts".*?<\/section>/s)?.[0] ?? '';
+  assert.deepEqual([...listed.matchAll(/>Segment (\d)<\/a>/g)].map(match => match[1]), ['3', '4', '5']);
+  assert.match(listed, /<button type="button" class="ghost anchor-parts-more">Show all 7 segments<\/button>/);
+}
 const second = render({ kind: 'session', provider: 'claude', id: 'parent-session', segment: 2 });
 assert.match(second, /Show from the beginning/);
 assert.equal(count(second, /<h4 class="session-divider anchor-divider"/g), 2, 'reading has reached the part after the second segment');
