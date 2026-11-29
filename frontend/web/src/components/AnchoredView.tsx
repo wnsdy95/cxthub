@@ -237,7 +237,7 @@ export function AnchoredView({ repo, member = true, manage = false, selection, h
         ))}
         {shown.kind === 'session' ? (
           <AnchoredSessionView key={anchoredKey(shown.provider, shown.id)} repo={repo} provider={shown.provider} sessionId={shown.id}
-            segment={shown.segment} rest={shown.rest} index={index} href={href} manage={manage} />
+            segment={shown.segment} rest={shown.rest} event={shown.event} view={shown.view} index={index} href={href} manage={manage} />
         ) : shown.kind === 'held' ? (
           <HeldDetail index={index} href={href} />
         ) : shown.kind === 'archived' ? (
@@ -780,7 +780,8 @@ function hitSelection(hit: AnchoredSearchHit): AnchoredSelection | undefined {
   if (hit.kind === 'branch' && hit.branch) return { kind: 'branch', name: hit.branch };
   if (hit.kind === 'commit' && hit.commit) return { kind: 'commit', sha: hit.commit };
   if (hit.kind === 'segment' && hit.provider && hit.session_id) {
-    return { kind: 'session', provider: hit.provider, id: hit.session_id, ...(hit.segment_no ? { segment: hit.segment_no } : hit.rest ? { rest: true as const } : {}) };
+    return { kind: 'session', provider: hit.provider, id: hit.session_id, ...(hit.segment_no ? { segment: hit.segment_no } : hit.rest ? { rest: true as const } : {}),
+      ...(hit.event !== undefined ? { event: hit.event } : {}) };
   }
   const target = hit.kind === 'note' ? hit.target : undefined;
   if (target?.kind === 'commit') return { kind: 'commit', sha: target.commit };

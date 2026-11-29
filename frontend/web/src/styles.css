@@ -6,6 +6,8 @@
   --text: #24272e;
   --muted: #667085;
   --faint: #b6bcc6;
+  /* Small readable text that must stay legible: 5.8:1 on the page background. --faint is for lines only. */
+  --text-muted: #5f6673;
   --line: #e8eaee;
   --bg: #fcfcfd;
   --hover: #f3f4f6;
@@ -206,33 +208,37 @@ a.ghost:hover, summary.ghost:hover { color: var(--ink); background: var(--hover)
 
 .msg { display: flex; gap: 12px; padding: 12px 14px; }
 .msg + .msg { border-top: 1px solid var(--line); }
-.msg-role { font-family: var(--mono); font-size: 0.68rem; color: var(--faint); flex: none; width: 64px;
-  padding-top: 2px; text-transform: uppercase; letter-spacing: 0.08em; }
+.msg-role { font-family: var(--mono); font-size: 0.7rem; color: var(--text-muted); flex: none; width: 64px;
+  padding-top: 2px; text-transform: uppercase; letter-spacing: 0.06em; overflow: hidden; text-overflow: ellipsis; }
 .msg.user .msg-role { color: var(--ink); font-weight: 600; }
 .msg-body { min-width: 0; font-size: 0.88rem; line-height: 1.6; }
-.msg-body p { margin: 0 0 6px; white-space: pre-wrap; word-break: break-word; }
+.msg-body p { margin: 0 0 6px; white-space: pre-wrap; word-break: keep-all; overflow-wrap: anywhere; }
 .msg-body p:last-child { margin-bottom: 0; }
 .msg-block { font-family: var(--mono); font-size: 0.76rem; color: var(--muted); }
-.msg.meta { font-family: var(--mono); font-size: 0.74rem; color: var(--faint); }
+.msg.meta { font-family: var(--mono); font-size: 0.75rem; color: var(--text-muted); }
 /* What one agent sent another: neither the person's prompt nor the agent's answer, so it has its own dashed edge. */
 .msg.agent { border-left: 2px dashed color-mix(in srgb, var(--assistant-ink, var(--muted)) 55%, transparent); background: var(--hover); }
-.msg.agent .msg-role { color: var(--assistant-ink, var(--muted)); font-weight: 600; }
-.agent-head { display: flex; flex-wrap: wrap; gap: 6px; align-items: baseline; margin: 0 0 4px; font-size: 0.8rem; color: var(--muted); }
+.msg.agent .msg-role { color: color-mix(in srgb, var(--assistant-ink, var(--text)) 70%, #000); font-weight: 600; }
+.agent-head { display: flex; flex-wrap: wrap; gap: 6px; align-items: baseline; margin: 0 0 4px; font-size: 0.8rem; color: var(--text-muted); }
 .agent-head strong { color: var(--ink); font-weight: 600; }
-.agent-head .agent-link, .agent-children a { font-family: var(--mono); font-size: 0.74rem; }
+.agent-children a { font-family: var(--mono); font-size: 0.75rem; }
+.agent-head a, .agent-children a { color: var(--ink); text-decoration-color: var(--faint); }
+.agent-head a:hover, .agent-children a:hover { text-decoration-color: currentColor; }
 .agent-children { display: inline-flex; flex-wrap: wrap; gap: 6px; align-items: baseline; }
-.agent-missing { font-size: 0.74rem; color: var(--faint); font-style: italic; }
+.agent-missing { font-size: 0.75rem; color: var(--text-muted); font-style: italic; }
+.agent-note { margin: 4px 0 0; font-size: 0.75rem; color: var(--text-muted); }
+.agent-kind { font-size: 0.75rem; color: var(--text-muted); }
 .agent-text.clamped { max-height: 14em; overflow: hidden; -webkit-mask-image: linear-gradient(to bottom, #000 70%, transparent); mask-image: linear-gradient(to bottom, #000 70%, transparent); }
 .agent-text pre, .msg.large .notice-text { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; font-family: var(--mono); font-size: 0.76rem; }
-.agent-more { background: none; border: 0; padding: 2px 0; font-size: 0.76rem; color: var(--muted); cursor: pointer; }
+.agent-more { background: none; border: 0; padding: 2px 0; font-size: 0.76rem; color: var(--text-muted); cursor: pointer; }
 .agent-more:hover { color: var(--ink); }
 .agent-report { margin-top: 8px; padding-top: 6px; border-top: 1px dashed var(--line); }
 .agent-script { margin-top: 4px; }
 .ref-badge.failed { color: var(--danger); border-color: rgba(180, 69, 44, 0.4); }
 /* What the coding tool itself wrote into the conversation: a quiet line, opened on demand. */
-.msg.notice { font-family: var(--mono); font-size: 0.74rem; color: var(--faint); }
+.msg.notice { font-family: var(--mono); font-size: 0.75rem; color: var(--text-muted); }
 .msg.notice .msg-body { font-size: inherit; }
-.msg.notice .notice-summary { color: var(--muted); }
+.msg.notice .notice-summary { color: var(--text); }
 /* A message of the person's without text, as an image becomes: a quiet line, never an empty prompt. */
 .msg.attachment { padding-top: 6px; padding-bottom: 6px; font-style: italic; }
 
@@ -347,17 +353,50 @@ button.copy.done { color: var(--ok); border-color: var(--ok); }
 /* Show prompt only — keep user prompt, click to open AI event for that turn. */
 .dl-btn.on { color: var(--ink); border-color: var(--ink); background: var(--hover); }
 .turn + .turn { border-top: 1px solid var(--line); }
-.turn-lead { display: block; width: 100%; text-align: left; padding: 6px 14px; border: 0;
-  background: var(--hover); cursor: pointer; font-family: var(--mono); font-size: 0.72rem; color: var(--muted); }
-.turn-lead:hover { color: var(--ink); }
+.turn-lead { display: block; width: calc(100% - 90px); margin-left: 90px; text-align: left; padding: 6px 0 2px; border: 0;
+  background: transparent; cursor: pointer; font-family: var(--sans); font-size: 0.76rem; color: var(--text-muted); }
+.turn-lead:hover { color: var(--ink); text-decoration: underline; }
+/* Each answer starts a little apart from the one above, so that its button reads as its own. */
+.turn-answer + .turn-answer { margin-top: 6px; border-top: 1px solid var(--line); }
+.turn-answer > .turn-lead + .asst-work { margin-top: 2px; }
 /* The work before an answer: tools and reasoning, indented under a guide in a light tone of the provider's ink. */
 .asst-work { margin-left: 12px; padding-left: 14px;
   border-left: 2px solid color-mix(in srgb, var(--assistant-ink, var(--faint)) 38%, transparent); }
-.view-mode { font-family: var(--mono); font-size: 0.72rem; border: 1px solid var(--line); border-radius: 6px;
-  background: transparent; color: var(--muted); padding: 3px 6px; }
+.view-mode { font-family: var(--sans); font-size: 0.78rem; border: 1px solid var(--line); border-radius: 6px;
+  background: transparent; color: var(--text); padding: 4px 8px; min-height: 28px; }
 .view-mode:hover { border-color: var(--faint); color: var(--text); }
 
 .viewer { scroll-margin-top: 68px; }
+/* A message a link points to, as a search hit: marked for a moment once it is scrolled to. */
+[data-event-index].target > * { animation: event-target 2.4s ease-out; }
+@keyframes event-target { from { background: rgba(210, 153, 34, 0.28); } to { background: transparent; } }
+@media (prefers-reduced-motion: reduce) { [data-event-index].target > * { animation: none; outline: 2px solid rgba(210, 153, 34, 0.6); } }
+/* A tool result that failed. */
+.msg.tool.failed .tool-more summary code { color: var(--danger); }
+/* Where the person stopped the agent. */
+.msg.interrupt { padding-top: 4px; padding-bottom: 4px; font-size: 0.78rem; color: var(--text-muted); font-style: italic; }
+/* Messages and errors inside the conversation panel keep its inner margin. */
+.anchor-conversation > .err, .anchor-conversation > [role=status], .anchor-conversation > .empty-box { padding: 0 14px; }
+.anchor-conversation > button.ghost { margin: 4px 10px; }
+.anchor-session-missing a { color: var(--ink); }
+/* The spawn line is one sentence: its link is spaced as a word, not by the margin links in a list of them keep. */
+.anchor-card-meta.anchor-spawned-by a { margin-right: 0; }
+.anchor-lead { margin: 0 0 6px; color: var(--text-muted); font-size: 0.78rem; }
+.anchor-parts-more { margin: 4px 0 0 8px; }
+.anchor-part-spawned summary { cursor: pointer; }
+.anchor-part-spawned[open] { flex-basis: 100%; flex-wrap: wrap; }
+h4.session-divider { margin: 10px 0; font-size: 0.72rem; font-weight: 500; color: var(--text-muted); }
+.anchor-title { margin: 4px 0 0; font-size: 1rem; font-weight: 600; color: var(--ink); overflow-wrap: anywhere; }
+@media (max-width: 720px) {
+  .msg { flex-direction: column; gap: 2px; }
+  .msg-role { width: auto; }
+  .asst-work { margin-left: 4px; padding-left: 8px; }
+  .tool-more summary, .tool-more summary code { overflow-wrap: anywhere; }
+  .turn-lead { width: 100%; margin-left: 0; padding-left: 14px; }
+  .turn-lead, .view-mode, .agent-more { min-height: 40px; }
+  /* On a phone a table cell keeps room for a few words, and a long path in one breaks rather than leaving the other columns one word wide. */
+  .md td, .md th { min-width: 7em; overflow-wrap: anywhere; }
+}
 
 /* Right rail graph: the 44px sticky lane header and 300px row viewport share
    one vertical/horizontal scroll surface so labels track their SVG lanes. */
@@ -599,20 +638,20 @@ button.copy.done { color: var(--ok); border-color: var(--ok); }
 .settings-row input[type="password"] { flex: 1; }
 
 /* Tool call log — Edit=diff, Write=+, Bash=$, result/reasoning is collapsible */
-.msg.tool .msg-role { color: var(--faint); }
+.msg.tool .msg-role { color: var(--text-muted); }
 .tool-head { margin: 0; font-size: 0.82rem; }
 .tool-head strong { font-family: var(--mono); font-weight: 600; color: var(--ink); }
-.tool-head code { color: var(--muted); font-size: 0.78rem; }
+.tool-head code { color: var(--text-muted); font-size: 0.78rem; overflow-wrap: anywhere; }
 .tool-diff { font-family: var(--mono); font-size: 0.74rem; line-height: 1.5; margin-top: 4px;
   border: 1px solid var(--line); border-radius: 6px; padding: 6px 10px; overflow-x: auto; }
 .diff-line { white-space: pre; }
 .diff-line.add { color: var(--ok); }
 .diff-line.del { color: var(--danger); opacity: 0.85; }
 .diff-line.more { color: var(--faint); }
-.tool-cmd { font-family: var(--mono); font-size: 0.76rem; color: var(--muted); margin: 4px 0 0;
+.tool-cmd { font-family: var(--mono); font-size: 0.76rem; color: var(--text-muted); margin: 4px 0 0;
   white-space: pre-wrap; word-break: break-all; }
 .tool-more { margin-top: 2px; font-size: 0.78rem; }
-.tool-more summary { cursor: pointer; color: var(--muted); }
+.tool-more summary { cursor: pointer; color: var(--text-muted); }
 .tool-more summary:hover { color: var(--ink); }
 .tool-more summary code { font-size: 0.9em; }
 .tool-more pre { font-family: var(--mono); font-size: 0.72rem; line-height: 1.5; color: var(--muted);
@@ -836,23 +875,32 @@ button.copy.done { color: var(--ok); border-color: var(--ok); }
 /* A session's summary at a commit stays collapsible. */
 details.memory-box > summary { cursor: pointer; color: #8957e5; list-style: revert; }
 
-/* Assistant body — provider main color (viewer container's --assistant-ink). */
-.msg.assistant .msg-body p { color: var(--assistant-ink, var(--text)); }
+/* An answer reads in the text colour; the provider's ink marks its edge and its label, darkened to stay legible. */
+.msg.assistant { box-shadow: inset 2px 0 var(--assistant-ink, var(--line)); }
+.msg.assistant .msg-role { color: color-mix(in srgb, var(--assistant-ink, var(--text)) 70%, #000); font-weight: 600; }
 
 /* Markdown in conversations and summaries — small type in the panel. */
 .md { font-size: 0.84rem; line-height: 1.6; }
 .md h4, .md h5, .md h6 { margin: 10px 0 4px; font-size: 0.86rem; color: var(--ink); }
 .md h4 { font-size: 0.92rem; }
-.md p { margin: 6px 0; white-space: pre-wrap; }
+.md p { margin: 6px 0; white-space: pre-wrap; word-break: keep-all; overflow-wrap: anywhere; }
 .md ul, .md ol { margin: 4px 0 8px; padding-left: 20px; }
-.md li { margin: 2px 0; }
+.md li { margin: 2px 0; word-break: keep-all; overflow-wrap: anywhere; }
 .md pre { background: var(--hover); border: 1px solid var(--line); border-radius: 6px; padding: 8px 10px;
   overflow-x: auto; font-size: 0.78rem; }
 .md code { background: var(--hover); border-radius: 3px; padding: 0 4px; font-size: 0.92em; }
 .md a { color: inherit; text-decoration: underline; }
+.md h6.md-minor { font-size: 0.82rem; color: var(--text); }
+.md-table { overflow-x: auto; margin: 6px 0 8px; }
+.md table { border-collapse: collapse; font-size: 0.95em; }
+.md th, .md td { border: 1px solid var(--line); padding: 4px 8px; text-align: left; vertical-align: top; word-break: keep-all; }
+.md th { background: var(--hover); font-weight: 600; color: var(--ink); }
+.md blockquote { margin: 6px 0; padding: 0 0 0 10px; border-left: 3px solid var(--line); color: var(--text-muted); }
+.md hr { border: 0; border-top: 1px solid var(--line); margin: 10px 0; }
+.md li > ul, .md li > ol { margin: 2px 0; }
 /* Within the conversation body, follows message typo (panel reduced size not applied). */
 .msg-body .md { font-size: inherit; }
-.msg-body .md p { margin: 0 0 6px; word-break: break-word; }
+.msg-body .md p { margin: 0 0 6px; word-break: keep-all; overflow-wrap: anywhere; }
 .msg-body .md p:last-child { margin-bottom: 0; }
 
 .storage-usage { min-width: 0; padding: 14px 0; }

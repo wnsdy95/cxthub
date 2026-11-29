@@ -839,6 +839,9 @@ components:
               deferred: { type: boolean, description: Only presentation metadata is present; read the body with view=raw or by fragments. }
               empty_reasoning: { type: boolean, description: On a deferred reasoning event, it has no readable summary and draws nothing. }
               seed_summary: { type: boolean, description: On a deferred message, it is a summary cxt wrote to seed a session. }
+              head: { type: string, maxLength: 512, description: "On a deferred tool call or result small enough for the server to read: the call's argument (a command's first line, a patch's file, a path, a pattern or an address) or the result's first line, on one line and cut to 120 characters. Absent when the server did not read it." }
+              provider_tool_name: { type: string, description: "On a deferred tool call that carries a head: the tool's name as the coding tool calls it." }
+              is_error: { type: boolean, description: On a deferred tool result that carries a head, the tool said it failed. }
               kind: { type: string }
         offset: { type: integer, minimum: 0 }
         next: { type: integer, minimum: -1, description: The next event to ask for, or -1 at the end of what is open to the caller from here. }
