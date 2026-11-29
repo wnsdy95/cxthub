@@ -4,7 +4,7 @@
 :root {
   --ink: #16181d;
   --text: #24272e;
-  --muted: #8a919e;
+  --muted: #667085;
   --faint: #b6bcc6;
   --line: #e8eaee;
   --bg: #fcfcfd;
@@ -129,7 +129,7 @@ button.ghost:hover { color: var(--ink); opacity: 1; }
 /* Sidebar — Sticky, remains in place (topbar 52px below viewport height). */
 .app-side { border-right: 1px solid var(--line); padding: 28px 20px; display: flex; flex-direction: column; gap: 16px; min-height: 0; overflow: hidden;
   position: sticky; top: 52px; height: calc(100vh - 52px); align-self: start; }
-.count-badge { font-family: var(--mono); font-size: 0.7rem; color: var(--faint); }
+.count-badge { font-family: var(--mono); font-size: 0.7rem; color: var(--muted); }
 
 /* Main — Section + Header without card */
 .main { padding: 40px 48px 64px; max-width: 1100px; width: 100%; min-width: 0; }
@@ -444,7 +444,7 @@ button.copy.done { color: var(--ok); border-color: var(--ok); }
 .repository-card:hover { border-color: var(--faint); background: var(--hover); }
 .repository-card-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .repository-card-name { font-weight: 600; color: var(--ink); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.repository-card-path { font-family: var(--mono); font-size: 0.74rem; color: var(--faint); }
+.repository-card-path { font-family: var(--mono); font-size: 0.74rem; color: var(--muted); }
 .repository-card-vis { display: inline-flex; align-items: center; gap: 4px; flex: none; font-family: var(--mono); font-size: 0.66rem;
   color: var(--muted); border: 1px solid var(--line); border-radius: 99px; padding: 2px 8px; }
 .linkish-logo { background: none; border: 0; padding: 0; cursor: pointer; display: inline-flex; }
@@ -465,7 +465,7 @@ button.copy.done { color: var(--ok); border-color: var(--ok); }
 .organization-inline-form input { flex: 1; min-width: 0; }
 .organization-inline-form select { min-width: 112px; }
 .organization-repository-card { position: relative; min-width: 0; }
-.organization-repository-card .repository-card { width: 100%; min-height: 112px; }
+.organization-repository-card .repository-card { width: 100%; }
 .organization-repository-card .repository-card:disabled { cursor: default; opacity: 0.72; }
 .organization-repository-card .repository-card:disabled:hover { border-color: var(--line); background: transparent; }
 .repository-card-access { color: #b4452c; font-size: 0.72rem; line-height: 1.35; }
@@ -486,6 +486,8 @@ button.copy.done { color: var(--ok); border-color: var(--ok); }
 .organization-audit-row code, .organization-audit-row time { color: var(--muted); font-size: 0.68rem; }
 .organization-audit-row p { grid-column: 1 / -1; margin: 4px 0 0; color: var(--text); }
 .organization-settings-form { max-width: 560px; margin-top: 16px; }
+.organization-settings-form > label { display: flex; flex-direction: column; gap: 6px; font-size: 0.85rem; }
+.organization-settings-form > button { align-self: flex-start; }
 
 @media (max-width: 900px) {
   .profile-grid { grid-template-columns: 1fr; }
@@ -843,6 +845,7 @@ details.memory-box > summary { cursor: pointer; color: #8957e5; list-style: reve
 .invitation-page .management-form { margin-top: 1.5rem; }
 
 .management-rows small { display: block; margin-top: 4px; color: var(--muted); font-size: .76rem; }
+.management-rows .team-github-badge { display: inline-block; margin-left: 8px; vertical-align: 1px; }
 
 .github-connections-body { width: min(960px, 100%); margin: 0 auto; padding: 32px 24px; }
 .github-owner, .github-identity { border: 1px solid var(--line); border-radius: 12px; padding: 24px; margin: 24px 0; }
