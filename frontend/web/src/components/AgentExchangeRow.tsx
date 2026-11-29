@@ -64,6 +64,12 @@ const UNFINISHED = new Set(['failed', 'killed', 'stopped']);
 // Results of a delegate call read at most, to find its own.
 const RESULT_READS = 3;
 
+/** A sub-agent's or a background task's status, marked when it did not finish its work. */
+export function StatusBadge({ status }: { status: string }) {
+  const t = useT();
+  return <span className={UNFINISHED.has(status) ? 'ref-badge failed' : 'ref-badge'}>{STATUSES[status] ? t(STATUSES[status]) : status}</span>;
+}
+
 type RowProps = { event: DocViewEvent; exchange: AgentExchange; repoId: string; hash: string };
 
 // The reads a row makes by itself, to draw what its page gave it only in part, go one after another. Conversation pages
@@ -137,7 +143,6 @@ function ExchangeView({ event, exchange, repoId, hash, status }: RowProps & { st
   const links = useContext(AgentExchangeContext);
   const spawned = exchange.callId ? links.childrenByCall.get(exchange.callId) ?? [] : [];
   const title = exchange.title ?? (exchange.label === 'reportIn' && exchange.peer ? links.delegates?.get(exchange.peer) : undefined) ?? exchange.name;
-  const unfinished = exchange.badge !== undefined && UNFINISHED.has(exchange.badge);
   // A sub-agent a task notification reports on ran in the background: its call's result only says it was launched, so
   // it is not read once the call already links its sub-session.
   const known = exchange.callId !== undefined && spawned.length > 0 && links.notified?.has(exchange.callId);
@@ -150,9 +155,7 @@ function ExchangeView({ event, exchange, repoId, hash, status }: RowProps & { st
         <p className="agent-head">
           <span className="agent-label">{t(LABELS[exchange.label])}</span>
           {title && <strong>{title}</strong>}
-          {exchange.badge && (
-            <span className={unfinished ? 'ref-badge failed' : 'ref-badge'}>{STATUSES[exchange.badge] ? t(STATUSES[exchange.badge]) : exchange.badge}</span>
-          )}
+          {exchange.badge && <StatusBadge status={exchange.badge} />}
           <ExchangeLinks exchange={exchange} spawned={spawned} />
           {status && <span role="status">{status}</span>}
         </p>

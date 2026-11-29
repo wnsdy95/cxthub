@@ -497,6 +497,25 @@ export function taskNotificationCall(text: string): string | undefined {
   return leftTrimmed(text).startsWith('<task-notification>') ? notificationTag(text, 'tool-use-id') : undefined;
 }
 
+// How much of a task notification's summary labels it, folded.
+const NOTIFICATION_LABEL = 200;
+
+/**
+ * What a task notification folded as a notice says of itself: its summary, on one line, and its status. A text that is
+ * no task notification, or one that says neither, gives undefined.
+ */
+export function taskNotificationLabel(text: string): { summary?: string; status?: string } | undefined {
+  if (!leftTrimmed(text).startsWith('<task-notification>')) return undefined;
+  const line = (value: string | undefined) => value?.trim().replace(/\s+/g, ' ') || undefined;
+  const summary = line(notificationTag(text, 'summary'));
+  const status = line(notificationTag(text, 'status'));
+  if (!summary && !status) return undefined;
+  return {
+    ...(summary ? { summary: summary.length > NOTIFICATION_LABEL ? `${summary.slice(0, NOTIFICATION_LABEL)}…` : summary } : {}),
+    ...(status ? { status } : {}),
+  };
+}
+
 /** A task notification that reports on a sub-agent or workflow: the fixture's `report`. */
 export interface TaskNotificationReport { call_id: string; title?: string; badge?: string; text?: string }
 

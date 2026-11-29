@@ -482,6 +482,11 @@ function renderRows(events: unknown[], context = {}, fragment?: unknown): string
 const rows = renderRows([message(0, 'user', '<system-reminder>\nThe date has changed.\n</system-reminder>'), message(1, 'system', 'hookPrompt: check the plan')]);
 assert.match(rows, /<div class="msg notice"><span class="msg-role">notice<\/span><div class="msg-body"><details class="tool-more"><summary><code>&lt;system-reminder&gt;<\/code> \u2026<\/summary><pre>&lt;system-reminder&gt;\nThe date has changed\.\n&lt;\/system-reminder&gt;<\/pre>/);
 assert.equal(count(rows, /class="msg notice"/g), 2, 'Codex\'s role system message is a notice too');
+// A task notification folded as a notice is labelled by its summary and its status, not by its opening tag.
+const notified = renderRows([message(0, 'user', '<task-notification>\n<task-id>b1</task-id>\n<tool-use-id>toolu_B1</tool-use-id>\n<status>failed</status>\n'
+  + '<summary>Background command "go test ./..." failed (exit code 1)</summary>\n</task-notification>')], { provider: 'claude' });
+assert.match(notified, /<div class="msg notice"><span class="msg-role">notice<\/span><div class="msg-body"><details class="tool-more"><summary><span class="notice-summary">Background command &quot;go test \.\/\.\.\.&quot; failed \(exit code 1\)<\/span> <span class="ref-badge failed">failed<\/span><\/summary><pre>&lt;task-notification&gt;/);
+assert.doesNotMatch(notified, /<code>&lt;task-notification&gt;<\/code>/);
 // A workflow's row is named by the meta literal its script begins with; the script itself stays folded.
 const workflowScript = 'export const meta = {\n  name: \'review-parser\',\n  description: \'Review the parser change, then verify each finding\',\n};\nexport default async () => 1;';
 const workflowRow = renderRows([{ kind: 'tool_call', tool_name: 'unknown:Workflow', call_id: 'toolu_w', event_index: 0, input: { script: workflowScript } }], { provider: 'claude' });

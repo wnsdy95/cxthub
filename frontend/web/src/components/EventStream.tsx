@@ -5,9 +5,9 @@ import {
   conversationAnswers, conversationItemOf, conversationItems, conversationTurns, type ConversationAnswer, type ConversationItem, type ConversationMode,
   type ConversationTurn,
 } from '../conversationView';
-import { harnessAuthor, messageHeadOfFragment, messageText, noticeEvent } from '../agentExchange';
+import { harnessAuthor, messageHeadOfFragment, messageText, noticeEvent, taskNotificationLabel } from '../agentExchange';
 import { Markdown } from './Markdown';
-import { AgentExchangeContext, AgentExchangeRow, AgentText, AutomaticReads, RequestedReads, agentExchangeLabelKey } from './AgentExchangeRow';
+import { AgentExchangeContext, AgentExchangeRow, AgentText, AutomaticReads, RequestedReads, StatusBadge, agentExchangeLabelKey } from './AgentExchangeRow';
 import { useDocEvent, useDocEventFragment } from '../hooks';
 import { ApiError } from '../api';
 import { DOCUMENT_RAW_EVENT_BYTES, DocumentReadLimitError } from '../documentReads';
@@ -364,17 +364,23 @@ function ToolResultRow({ ev }: { ev: CIREvent }) {
 }
 
 // NoticeRow — what the coding tool itself wrote into the conversation: a reminder, a hook's output, an interrupt, a task
-// notification. Neither the person's words nor the agent's, so only its first line shows until it is opened.
+// notification. Neither the person's words nor the agent's, so only its first line shows until it is opened; a task
+// notification, whose first line is always its opening tag, shows its summary and its status instead.
 function NoticeRow({ ev }: { ev: DisplayEvent }) {
   const t = useT();
   const text = messageText(ev);
   const firstLine = text.trimStart().split('\n')[0].slice(0, 100);
+  const notification = taskNotificationLabel(text);
   return (
     <div className="msg notice">
       <span className="msg-role">{t('anchored.noticeRole')}</span>
       <div className="msg-body">
         <details className="tool-more">
-          <summary><code>{firstLine}</code>{text.trim().length > firstLine.length && ' …'}</summary>
+          <summary>
+            {notification?.summary ? <span className="notice-summary">{notification.summary}</span>
+              : <><code>{firstLine}</code>{text.trim().length > firstLine.length && ' …'}</>}
+            {notification?.status && <> <StatusBadge status={notification.status} /></>}
+          </summary>
           <pre>{text}</pre>
         </details>
       </div>

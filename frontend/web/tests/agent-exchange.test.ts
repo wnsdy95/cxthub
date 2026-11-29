@@ -5,7 +5,7 @@ import { test } from 'node:test';
 import {
   AGENT_EXCHANGE_TOOLS, FORWARDED_MESSAGE, HARNESS_AUTHOR_PREFIX, HARNESS_TEXT_PREFIXES, WORKFLOW_PREFIXES, agentExchangeOf, agentMessageBody,
   crossSessionStubLine, delegateResultCandidates, delegateResultOf, forwardedAgentMessage, harnessAuthor, harnessText, messageHeadOfFragment,
-  noticeEvent, taskNotificationReport, workflowMessage, workflowMetaOf, workflowUserRequest, type ConversationContext,
+  noticeEvent, taskNotificationLabel, taskNotificationReport, workflowMessage, workflowMetaOf, workflowUserRequest, type ConversationContext,
 } from '../src/agentExchange';
 import type { DocViewEvent } from '../src/types';
 import { readByItself } from '../src/components/AgentExchangeRow';
@@ -118,6 +118,15 @@ test('a sub-agent reports back to its parent; a structured result is one only in
   assert.equal(agentExchangeOf(call('unknown:StructuredOutput', { verdict: 'ok' }), { ...sub, workflow: true })?.label, 'resultToWorkflow');
   assert.deepEqual(agentExchangeOf(call('unknown:Workflow', { script: 'return 1' }, { call_id: 'toolu_w' }), claude),
     { kind: 'workflow', direction: 'out', label: 'workflow', script: 'return 1', callId: 'toolu_w' });
+});
+
+test('a task notification folded as a notice is labelled by its summary and status', () => {
+  assert.deepEqual(taskNotificationLabel('<task-notification>\n<task-id>b1</task-id>\n<status>completed</status>\n<summary>Background command\n  "make"  completed</summary>\n</task-notification>'),
+    { summary: 'Background command "make" completed', status: 'completed' });
+  assert.deepEqual(taskNotificationLabel(' <task-notification>\n<status>pending</status>\n</task-notification>'), { status: 'pending' });
+  assert.equal(taskNotificationLabel('<task-notification>\n<task-id>b1</task-id>\n</task-notification>'), undefined, 'one that says neither keeps its first line');
+  assert.equal(taskNotificationLabel('<system-reminder>\n<summary>No.</summary>\n</system-reminder>'), undefined, 'only a task notification');
+  assert.equal(taskNotificationLabel(`<task-notification>\n<summary>${'x'.repeat(300)}</summary>\n</task-notification>`)?.summary, `${'x'.repeat(200)}\u2026`);
 });
 
 test('a workflow is named by the meta literal its script begins with, read without running it', () => {
