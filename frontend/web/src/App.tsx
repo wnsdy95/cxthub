@@ -60,10 +60,10 @@ function Root() {
   useEffect(() => {
     const onNav = () => {
       // Back from the sign-in card, or a move to another address, closes it.
-      if (!signInEntry(history.state)) {
-        setForceLogin(false);
-        setRepositoryUnavailable(false);
-      }
+      // Opening the card never fires this event, so any move leaves the card's
+      // entry, even one onto an older sign-in entry that a reload left behind.
+      setForceLogin(false);
+      setRepositoryUnavailable(false);
       routeTick((n) => n + 1);
     };
     window.addEventListener('popstate', onNav);

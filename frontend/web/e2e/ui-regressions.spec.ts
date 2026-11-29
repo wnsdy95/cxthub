@@ -119,6 +119,19 @@ test('sign-in from the landing opens the chosen form, and Back returns to the la
   await page.locator('.landing-header').getByRole('button', { name: 'Sign in', exact: true }).click();
   await page.locator('.auth-card').getByRole('button', { name: /Back/ }).click();
   await expect(page.locator('.landing-hero')).toBeVisible();
+
+  // A reload keeps the card's history entry but not the card. A card opened after
+  // that still closes on the first Back, from the browser or from the card.
+  await page.locator('.landing-header').getByRole('button', { name: 'Sign in', exact: true }).click();
+  await page.reload();
+  await expect(page.locator('.landing-hero')).toBeVisible();
+  await page.locator('.landing-header').getByRole('button', { name: 'Sign in', exact: true }).click();
+  await page.goBack();
+  await expect(page.locator('.landing-hero')).toBeVisible();
+  await page.locator('.landing-header').getByRole('button', { name: 'Sign in', exact: true }).click();
+  await page.locator('.auth-card').getByRole('button', { name: /Back/ }).click();
+  await expect(page.locator('.landing-hero')).toBeVisible();
+  await expect(page).toHaveURL(/\/$/);
   expect(pageErrors).toEqual([]);
   expect(unexpected).toEqual([]);
 });
