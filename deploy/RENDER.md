@@ -65,8 +65,10 @@ The deployed release does not start on a database with 0171, and this release
 does not start without it, so the services are stopped for the window:
 
 1. Before the window, build the operator image of this release
-   (`deploy/Dockerfile.migrate`), and turn off automatic deploys of
-   `cxthub-api` and `cxthub-mcp` so that this release is not deployed before
+   (`deploy/Dockerfile.migrate`), and check that automatic deploys of
+   `cxthub-api` and `cxthub-mcp` are off, as
+   [`render-repositories.yaml`](render-repositories.yaml) sets them
+   (`autoDeployTrigger: "off"`), so that this release is not deployed before
    0171 is applied.
 2. Suspend `cxthub-api` and `cxthub-mcp` and keep them suspended. A free
    instance that is only asleep wakes on the next request and would start the
@@ -97,7 +99,8 @@ does not start without it, so the services are stopped for the window:
    `cxthub-api` did, `cxthub-mcp` kept its earlier deploy), so check which
    commit each service is live on and deploy the one that is not on this
    release.
-7. Turn automatic deploys of `cxthub-api` and `cxthub-mcp` back on.
+7. Leave automatic deploys off: each release is deployed by hand, as
+   [repository distribution](../docs/REPOSITORY_DISTRIBUTION.md) requires.
 
 0171 cannot be undone from the database. To go back, suspend both services,
 restore `before-0171.dump` into a new, empty database with its owners and
