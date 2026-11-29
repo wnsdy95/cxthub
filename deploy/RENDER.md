@@ -236,6 +236,33 @@ PostgreSQL: sessions are uploaded again by the CLI with `cxt segments push`.
 Never run two processes against the same FS store. A standalone MCP server
 refuses startup without PostgreSQL even locally.
 
+## Rolling back below the release that accepts `spawn.call_id`
+
+The release whose API accepts `spawn.call_id` in a session report is a floor
+for rollbacks. Once a CLI that sends `spawn.call_id` has uploaded a report to a
+deployment, do not roll the API or the MCP service back below that release,
+and do not downgrade a self-hosted server below it. Release such a CLI only
+after the API that accepts the field has held.
+
+An older build does not know the field. It drops `call_id` as it reads the
+stored report, hashes the body it is left with, finds that the hash is not the
+`body_hash` stored with the report, and refuses the report as an integrity
+failure (`anchored session body hash mismatch`). Those builds fail the whole
+session list of every repository that holds such a report, not only that
+session: the Sessions tab, search, the agent hooks' anchored-memory and the
+MCP session tools all answer with an error.
+
+From this release on, a list of a repository's sessions leaves out a report
+the server cannot accept and logs the repository, the report's provider and
+session id and the check it failed, never its content (`anchored sessions of
+repository …: the claude session "…" is left out of the list: …`); reading
+that one session still fails. A field that a later release adds to the report
+body therefore costs a server rolled back below that release only the reports
+that carry the field, not a repository's whole list. Those reports stay stored
+and are listed again once a build that knows the field is deployed. Builds
+released before this one are not protected this way, so the floor above still
+holds.
+
 ## Local verification
 
 Use a disposable PostgreSQL database and build both binaries with `postgres`:
