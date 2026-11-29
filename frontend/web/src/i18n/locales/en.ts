@@ -212,7 +212,6 @@ export const en: Messages = {
  },
  enterprise: {
   identity: "Identity",
-  title: "Enterprises",
   label: "Enterprise",
   tabsAria: "Enterprise administration",
   unlinkConfirm: "Unlink {name} from this enterprise? Its shared policies stop applying to that organization.",
