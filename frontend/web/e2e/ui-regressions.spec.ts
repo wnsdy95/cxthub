@@ -578,14 +578,13 @@ test('Organization owner opens repositories directly and retains audited adminis
 
   await page.goto('/acme');
   await expect(page.locator('.profile-name')).toHaveText('Acme Engineering');
-  await expect(page.locator('.organization-access-note')).toContainText('owners have owner access to every repository');
-  await expect(page.getByRole('tab', { name: 'People' })).toBeVisible();
-  await expect(page.getByRole('tab', { name: 'Audit log' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'People' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Audit log' })).toBeVisible();
   await expect(page.locator('.repository-card')).toBeEnabled();
   await expect(page.getByRole('button',{name:'Emergency read access'})).toHaveCount(0);
 
   expect(usageReads).toBe(0);
-  await page.getByRole('tab', { name: 'Storage usage' }).click();
+  await page.getByRole('button', { name: 'Storage usage' }).click();
   await expect(page.locator('.storage-state')).toHaveText('Storage limit reached');
   await expect(page.locator('.storage-totals')).toContainText('50 GiB');
   await expect(page.locator('.storage-totals')).toContainText('56 GiB');
@@ -595,13 +594,15 @@ test('Organization owner opens repositories directly and retains audited adminis
   await expect(page.locator('.storage-totals')).toContainText('49 GiB');
   expect(usageReads).toBeGreaterThan(1);
 
-	await page.getByRole('tab', { name: 'People' }).click();
-	const lastOwnerRole = page.getByRole('combobox', { name: "Change Owner's Organization role" });
+	await page.getByRole('button', { name: 'People' }).click();
+	await expect(page.locator('.organization-access-note')).toContainText('owners have owner access to every repository');
+	await expect(page).toHaveURL(/\/acme\?tab=people$/);
+	const lastOwnerRole = page.getByRole('combobox', { name: "Change Owner's organization role" });
 	await expect(lastOwnerRole).toBeDisabled();
-	await expect(lastOwnerRole).toHaveAttribute('title', 'An Organization must always retain at least one Owner.');
+	await expect(lastOwnerRole).toHaveAttribute('title', 'An organization must always keep at least one owner.');
 	await expect(page.getByLabel('Email or @username')).toBeVisible();
   await expect(page.getByRole('button', {name:'Create invitation',exact:true})).toBeVisible();
-	await page.getByRole('tab', { name: 'Repositories' }).click();
+	await page.getByRole('button', { name: 'Repositories' }).click();
 
   expect(pageErrors).toEqual([]);
   expect(unexpected).toEqual([]);
@@ -775,8 +776,9 @@ test('independent API and MCP complete remote OAuth consent, PKCE, read-only cal
   await expect(page.getByText('Connected MCP applications', {exact:true})).toBeVisible();
   await expect(page.getByRole('main')).toContainText('Codex App E2E');
   await expect(page.getByRole('dialog')).toHaveCount(0);
+  page.once('dialog', dialog => void dialog.accept());
   await page.getByRole('button', {name:'Disconnect application',exact:true}).click();
-  await expect(page.getByText('No connected applications', {exact:true})).toBeVisible();
+  await expect(page.getByText(/^No connected applications\./)).toBeVisible();
   const refresh = await api.post('/oauth/token', {form:{grant_type:'refresh_token',client_id:client.client_id,refresh_token:tokens.refresh_token,resource:`${origin}/mcp`}});
   expect(refresh.status()).toBe(400);
   const afterRevoke = await api.post('/mcp', {

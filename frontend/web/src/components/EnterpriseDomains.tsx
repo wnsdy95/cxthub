@@ -3,9 +3,10 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '../api';
 import { useT } from '../i18n';
 import type { EnterpriseDomain } from '../enterpriseDomains';
+import { useDateFormat } from './SpaceParts';
 
 export function EnterpriseDomains({ id, owner }: { id: string; owner: boolean }) {
- const t = useT(); const qc = useQueryClient(); const [name, setName] = useState('');
+ const t = useT(); const qc = useQueryClient(); const [name, setName] = useState(''); const { dateTime } = useDateFormat();
  const key = ['enterpriseDomains', id];
  const list = useQuery({ queryKey: key, queryFn: () => api.enterpriseDomains(id) });
  const mutation = useMutation({
@@ -28,8 +29,8 @@ export function EnterpriseDomains({ id, owner }: { id: string; owner: boolean })
    <h3>{row.domain} <span className="role">{t(`enterpriseDomains.${row.state}`)}</span></h3>
    <label>{t('enterpriseDomains.recordName')}<input readOnly value={row.record_name} /></label>
    <label>{t('enterpriseDomains.recordValue')}<input readOnly value={row.challenge} /></label>
-   <p className="hint">{t('enterpriseDomains.challengeExpiry')} <time>{new Date(row.challenge_expires_at).toLocaleString()}</time></p>
-   {row.state === 'verified' && <p className="hint">{t('enterpriseDomains.verifiedUntil')} <time>{new Date(row.verified_until).toLocaleString()}</time></p>}
+   <p className="hint">{t('enterpriseDomains.challengeExpiry')} <time>{dateTime(row.challenge_expires_at)}</time></p>
+   {row.state === 'verified' && <p className="hint">{t('enterpriseDomains.verifiedUntil')} <time>{dateTime(row.verified_until)}</time></p>}
    {owner && <div className="management-form">
     <button disabled={mutation.isPending} onClick={() => run('verify', row)}>{t('enterpriseDomains.verify')}</button>
     <button className="ghost" disabled={mutation.isPending} onClick={() => run('request', row)}>{t('enterpriseDomains.renew')}</button>

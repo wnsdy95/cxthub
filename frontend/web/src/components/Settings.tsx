@@ -23,6 +23,8 @@ import {
 } from '../hooks';
 import { useT, Rich } from '../i18n';
 import { safeAvatarUrl } from '../urls';
+import { avatarColor } from './Avatar';
+import { ErrorText, useDateFormat } from './SpaceParts';
 
 // resizeToDataURL reduces uploaded images to a 256px square JPEG data URL (center crop).
 // Stores the record as is, keeping it small (server limit ~700KB).
@@ -101,11 +103,11 @@ export function AccountSettings({ user }: { user: User }) {
             <p>{t('accountUI.profileHint')}</p>
           </header>
           <div className="avatar-field">
-            <div className="avatar-preview">
+            <div className="avatar-preview" style={avatar ? undefined : { background: avatarColor(user.username) }}>
               {avatar ? (
                 <img src={avatar} alt={t('settings.avatarPreview')} />
               ) : (
-                <span className="avatar-preview-empty">
+                <span className="avatar-preview-empty avatar-preview-initial">
                   {(nickname || username || '?').trim().charAt(0).toUpperCase()}
                 </span>
               )}
@@ -350,6 +352,7 @@ function WebSessionSection() {
   const tr = useT();
   const sessions = useWebSessions(true).data ?? [];
   const revoke = useRevokeWebSession();
+  const { date } = useDateFormat();
   return (
     <section className="account-card" aria-labelledby="account-sessions-title">
       <h3 id="account-sessions-title">{tr('settings.webSessions')}</h3>
@@ -360,15 +363,15 @@ function WebSessionSection() {
             <code>…{t.suffix}</code>
             {t.label && <span className="dev-label">{t.label}</span>}
             {t.current && <span className="vis-chip cur">{tr('settings.currentSession')}</span>}
-            <em>{tr('settings.loginExpiry', { login: t.created_at.slice(0, 10), expiry: t.expires_at.slice(0, 10) })}</em>
+            <em>{tr('settings.loginExpiry', { login: date(t.created_at), expiry: date(t.expires_at) })}</em>
           </div>
           <button type="button" className="ghost mini" onClick={() => revoke.mutate(t.suffix)} disabled={revoke.isPending}>
-            {t.current ? tr('common.logout') : tr('settings.endSession')}
+            {tr('common.logout')}
           </button>
         </div>
       ))}
       {(sessions ?? []).length === 0 && <p className="account-empty-state">{tr('settings.noSessions')}</p>}
-      {revoke.error && <p className="err">{revoke.error.message}</p>}
+      <ErrorText error={revoke.error} />
     </section>
   );
 }
@@ -380,6 +383,7 @@ function CliTokenSection() {
   const revoke = useRevokeCliToken();
   const tokens = useCliTokens(true).data ?? [];
   const [copied, setCopied] = useState(false);
+  const { date } = useDateFormat();
   const tok = create.data?.token;
 
   function copy() {
@@ -405,9 +409,9 @@ function CliTokenSection() {
           <div className="settings-slot-info">
             <code>…{t.suffix}</code>
             {t.label && <span className="dev-label">{t.label}</span>}
-            <em>{tr('settings.issuedExpiry', { issued: t.created_at.slice(0, 10), expiry: t.expires_at.slice(0, 10) })}</em>
+            <em>{tr('settings.issuedExpiry', { issued: date(t.created_at), expiry: date(t.expires_at) })}</em>
           </div>
-          <button type="button" className="ghost mini" onClick={() => revoke.mutate(t.suffix)} disabled={revoke.isPending}>
+          <button type="button" className="ghost mini" onClick={() => { if (confirm(tr('settings.revokeTokenConfirm', { suffix: t.suffix, label: t.label || tr('settings.unnamedToken') }))) revoke.mutate(t.suffix); }} disabled={revoke.isPending}>
             {tr('settings.revokeToken')}
           </button>
         </div>
@@ -421,7 +425,7 @@ function CliTokenSection() {
         </div>
       )}
       {tok && <p className="warn-red">{tr('settings.tokenOnce')}</p>}
-      {(create.error || revoke.error) && <p className="err">{(create.error ?? revoke.error)!.message}</p>}
+      <ErrorText error={create.error ?? revoke.error} />
     </section>
   );
 }
@@ -503,7 +507,7 @@ export function RepositorySettings({ repositoryMetadata }: { repositoryMetadata:
   return (
     <form onSubmit={submit} className="form repository-settings-form">
               <div className="vis-row">
-                <span className="warn-red-label">{t('settings.visibility')}</span>
+                <span className={!ghSync && pub !== (repositoryMetadata.visibility === 'public') ? 'warn-red-label' : 'label'}>{t('settings.visibility')}</span>
                 <button
                   type="button"
                   role="switch"
@@ -531,7 +535,7 @@ export function RepositorySettings({ repositoryMetadata }: { repositoryMetadata:
                   <p className="hint">
                     <Rich>{t('settings.nonMemberHint')}</Rich>
                   </p>
-                  <select value={publicRole} onChange={(e) => setPublicRole(e.target.value as 'viewer' | 'puller')}>
+                  <select className="settings-select" value={publicRole} onChange={(e) => setPublicRole(e.target.value as 'viewer' | 'puller')}>
                     <option value="viewer">{t('settings.roleViewerWeb')}</option>
                     <option value="puller">{t('settings.rolePullerWeb')}</option>
                   </select>

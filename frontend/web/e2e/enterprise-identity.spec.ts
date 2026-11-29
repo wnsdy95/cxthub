@@ -44,7 +44,7 @@ test('credential approvals require recent verification, isolate a target and rec
   view.credentials[0] = { ...view.credentials[0], state: 'revoked' }; await route.fulfill({ json: { status: 'revoked' } });
  });
  await page.reload();
- const row = section.getByRole('listitem').filter({ hasText: target });
+ const row = section.locator(`li[data-credential="${target}"]`);
  await row.getByRole('button', { name: 'Approve this connection' }).click();
  await expect(section.getByRole('alert')).toContainText('Verification changed');
  await expect(row.getByRole('button', { name: 'Approve this connection' })).toBeDisabled();
@@ -52,7 +52,7 @@ test('credential approvals require recent verification, isolate a target and rec
  await section.getByRole('button', { name: 'Refresh connections' }).click();
  await row.getByRole('button', { name: 'Approve this connection' }).click();
  await expect(row).toContainText('Identity approved');
- await expect(section.getByRole('listitem').filter({ hasText: sibling })).toContainText('Not approved');
+ await expect(section.locator(`li[data-credential="${sibling}"]`)).toContainText('Not approved');
  await row.getByRole('button', { name: 'Revoke approval' }).click();
  await expect(row).toContainText('Approval revoked');
  await page.setViewportSize({ width: 390, height: 844 });
@@ -72,7 +72,7 @@ test('identity UI reports availability and clears secrets after a revisioned sav
  await owner.patch('/api/v1/me', { headers, data: { locale: 'en' } });
  const e = await (await owner.post('/api/v1/enterprises', { headers, data: { name: 'Identity Group', slug: `identity-${suffix}` } })).json();
  await page.goto(`/enterprises/${e.slug}?tab=identity`);
- const section = page.getByRole('region', { name: 'Enterprise identity' });
+ const section = page.getByRole('region', { name: 'OpenID Connect identity' });
  await expect(section).toContainText('Your operator has not enabled identity connections yet.');
  await expect(section.getByRole('button', { name: 'Verify with identity provider' })).toHaveCount(0);
  // UI interaction fixtures only. Signed callbacks, authorization and replay use
@@ -100,7 +100,7 @@ test('identity UI reports availability and clears secrets after a revisioned sav
  await section.getByText('Configure OpenID Connect', { exact: true }).click();
  await expect(section.getByLabel('Client secret', { exact: true })).toHaveValue('');
  await expect(section).toContainText('This browser session has not been verified.');
- await expect(section).toContainText('This does not grant membership or enable mandatory SSO.');
+ await expect(page.locator('.enterprise-identity-intro')).toContainText('This does not add members, open repositories or force single sign-on.');
  await section.screenshot({ path: testInfo.outputPath('enterprise-identity.png') });
  expect(submitted?.domain).toBe('example.test');
  expect(errors).toEqual([]);

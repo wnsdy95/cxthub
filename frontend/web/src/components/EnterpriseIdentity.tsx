@@ -6,12 +6,18 @@ import type { OIDCInput, OIDCView } from '../federation';
 import { EnterpriseSAML } from './EnterpriseSAML';
 import { EnterpriseCredentialAssurances } from './EnterpriseCredentialAssurances';
 import { EnterpriseOwnerRecovery } from './EnterpriseOwnerRecovery';
+import { useDateFormat } from './SpaceParts';
 
 export function EnterpriseIdentity({ id, owner }: { id: string; owner: boolean }) {
- return <><OIDCIdentity id={id} owner={owner} /><EnterpriseSAML id={id} owner={owner} /><EnterpriseCredentialAssurances id={id} owner={owner} />{owner && <EnterpriseOwnerRecovery key={id} id={id} />}</>;
+ return <><IdentityIntro /><OIDCIdentity id={id} owner={owner} /><EnterpriseSAML id={id} owner={owner} /><EnterpriseCredentialAssurances id={id} owner={owner} />{owner && <EnterpriseOwnerRecovery key={id} id={id} />}</>;
+}
+/** What the Identity tab is for, said once above its parts. */
+function IdentityIntro() {
+ const t = useT();
+ return <p className="organization-access-note enterprise-identity-intro">{t('enterpriseIdentity.intro')}</p>;
 }
 function OIDCIdentity({ id, owner }: { id: string; owner: boolean }) {
- const t = useT(); const qc = useQueryClient();
+ const t = useT(); const qc = useQueryClient(); const { dateTime } = useDateFormat();
  const key = ['enterpriseOIDC', id];
  const query = useQuery({ queryKey: key, queryFn: () => api.oidcView(id) });
  const refresh = () => Promise.all([qc.invalidateQueries({ queryKey: key }), qc.invalidateQueries({ queryKey: ['enterpriseAudit', id] })]);
@@ -20,14 +26,14 @@ function OIDCIdentity({ id, owner }: { id: string; owner: boolean }) {
  const error = query.error || verify.error || disable.error;
  const view = query.data;
  return <section className="management-policy enterprise-identity" aria-label={t('enterpriseIdentity.title')}>
-  <h2>{t('enterpriseIdentity.title')}</h2><p className="hint">{t('enterpriseIdentity.note')}</p>
+  <h2>{t('enterpriseIdentity.title')}</h2>
   {error && <p className="err" role="alert">{error.message}</p>}
   {query.isPending && <p className="hint">{t('common.loading')}</p>}
   {view && !view.available && <p className="hint">{t('enterpriseIdentity.unavailable')}</p>}
   {view?.available && <>
    {view.configured ? <>
     <p>{t('enterpriseIdentity.provider')} <code>{view.connection?.issuer}</code></p>
-    <p className="hint">{view.verified_until ? <>{t('enterpriseIdentity.verified')} <time>{new Date(view.verified_until).toLocaleString()}</time></> : t('enterpriseIdentity.unverified')}</p>
+    <p className="hint">{view.verified_until ? <>{t('enterpriseIdentity.verified')} <time>{dateTime(view.verified_until)}</time></> : t('enterpriseIdentity.unverified')}</p>
     <button disabled={verify.isPending} onClick={() => verify.mutate()}>{t('enterpriseIdentity.verify')}</button>
    </> : <p className="hint">{t('enterpriseIdentity.empty')}</p>}
    {owner && <>
