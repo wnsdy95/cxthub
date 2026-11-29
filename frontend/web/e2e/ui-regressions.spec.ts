@@ -236,6 +236,25 @@ test('an unknown address shows the site header and a way home', async ({ page })
   expect(unexpected).toEqual([]);
 });
 
+test('signed in, the landing and pricing lead to my repositories', async ({ page }) => {
+  // Only where the buttons lead is checked here; the pages they open have their own tests.
+  await installApiFixture(page, ({ method, pathname }) => {
+    if (method === 'GET' && pathname === '/api/v1/me') {
+      return { body: { id: 'user-1', email: 'alice@example.test', name: 'Alice', username: 'alice', locale: 'en' } };
+    }
+    return undefined;
+  });
+  await page.goto('/');
+  await page.locator('.landing-hero').getByRole('button', { name: 'My repositories', exact: true }).click();
+  await expect(page).toHaveURL(/\/alice$/);
+  await page.goto('/');
+  await page.locator('.landing-cta').getByRole('button', { name: 'Create a repository', exact: true }).click();
+  await expect(page).toHaveURL(/\/settings\/repositories\/new$/);
+  await page.goto('/pricing');
+  await page.getByRole('button', { name: 'Go to my repositories', exact: true }).click();
+  await expect(page).toHaveURL(/\/alice$/);
+});
+
 test('pricing offers free access without a billable allowance or calculator', async ({ page }) => {
   const pageErrors = capturePageErrors(page);
   const unexpected = await installApiFixture(page, ({ method, pathname }) => {
