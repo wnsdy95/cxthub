@@ -3,9 +3,10 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '../api';
 import { useT } from '../i18n';
 import type { SAMLInput, SAMLView, SAMLSigningInput } from '../federation';
+import { useDateFormat } from './SpaceParts';
 
 export function EnterpriseSAML({ id, owner }: { id: string; owner: boolean }) {
- const t = useT(); const qc = useQueryClient(); const key = ['enterpriseSAML', id];
+ const t = useT(); const qc = useQueryClient(); const key = ['enterpriseSAML', id]; const { dateTime } = useDateFormat();
  const query = useQuery({ queryKey: key, queryFn: () => api.samlView(id) });
  const refresh = () => Promise.all([qc.invalidateQueries({ queryKey: key }), qc.invalidateQueries({ queryKey: ['enterpriseOIDC', id] }), qc.invalidateQueries({ queryKey: ['enterpriseAudit', id] })]);
  const verify = useMutation({ mutationFn: () => api.samlAuthorize(id), onSuccess: ({ url }) => window.location.assign(url) });
@@ -19,7 +20,7 @@ export function EnterpriseSAML({ id, owner }: { id: string; owner: boolean }) {
   {view?.available && <>
    {view.configured ? <>
     <p>{t('enterpriseIdentity.provider')} <code>{view.connection?.issuer}</code></p>
-    <p className="hint">{view.verified_until ? <>{t('enterpriseIdentity.verified')} <time>{new Date(view.verified_until).toLocaleString()}</time></> : t('enterpriseIdentity.unverified')}</p>
+    <p className="hint">{view.verified_until ? <>{t('enterpriseIdentity.verified')} <time>{dateTime(view.verified_until)}</time></> : t('enterpriseIdentity.unverified')}</p>
     <button disabled={verify.isPending} onClick={() => verify.mutate()}>{t('enterpriseSAML.verify')}</button>
     <p><a href={view.entity_id} target="_blank" rel="noreferrer">{t('enterpriseSAML.download')}</a></p>
    </> : <p className="hint">{t('enterpriseIdentity.empty')}</p>}
@@ -32,14 +33,14 @@ export function EnterpriseSAML({ id, owner }: { id: string; owner: boolean }) {
  </section>;
 }
 function SAMLSigning({ id, view, onSaved }: { id: string; view: SAMLView; onSaved: () => Promise<unknown> }) {
- const t = useT(); const [confirmed, setConfirmed] = useState(false);
+ const t = useT(); const [confirmed, setConfirmed] = useState(false); const { dateTime } = useDateFormat();
  const c = view.connection!; const r = c.rotation;
  const change = useMutation({ mutationFn: (action: SAMLSigningInput['action']) => api.samlSigning(id, { action, revision: c.revision, trust_confirmed: confirmed }), onSettled: onSaved });
  const button = (action: SAMLSigningInput['action'], label: string, blocked = false) => <button disabled={change.isPending || blocked} onClick={() => change.mutate(action)}>{label}</button>;
  return <section aria-label={t('enterpriseSAML.signing')}>
   <h3>{t('enterpriseSAML.signing')}</h3>
-  {view.signing_certificate && <p className="hint">{t('enterpriseSAML.current')} · {t(`enterpriseSAML.${view.signing_certificate.status}`)} · <time>{new Date(view.signing_certificate.not_after).toLocaleString()}</time><br /><code style={{ overflowWrap: 'anywhere' }}>{view.signing_certificate.fingerprint}</code></p>}
-  {view.alternate_certificate && <p className="hint">{r?.state === 'prepared' ? t('enterpriseSAML.upcoming') : t('enterpriseSAML.previous')} · <time>{new Date(view.alternate_certificate.not_after).toLocaleString()}</time><br /><code style={{ overflowWrap: 'anywhere' }}>{view.alternate_certificate.fingerprint}</code></p>}
+  {view.signing_certificate && <p className="hint">{t('enterpriseSAML.current')} · {t(`enterpriseSAML.${view.signing_certificate.status}`)} · <time>{dateTime(view.signing_certificate.not_after)}</time><br /><code style={{ overflowWrap: 'anywhere' }}>{view.signing_certificate.fingerprint}</code></p>}
+  {view.alternate_certificate && <p className="hint">{r?.state === 'prepared' ? t('enterpriseSAML.upcoming') : t('enterpriseSAML.previous')} · <time>{dateTime(view.alternate_certificate.not_after)}</time><br /><code style={{ overflowWrap: 'anywhere' }}>{view.alternate_certificate.fingerprint}</code></p>}
   {change.error && <p className="err" role="alert">{change.error.message}</p>}
   {!r && button('prepare', t('enterpriseSAML.prepare'))}
   {r?.state === 'prepared' && <>
