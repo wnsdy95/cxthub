@@ -56,7 +56,7 @@ test('landing renders every captured product view without placeholders', async (
   await expect(page.locator('.product-shot img')).toHaveCount(6);
   await expect(page.locator('.landing-nav a')).toHaveText(['Sessions at commits', 'Product', 'Security', 'Pricing']);
 
-  const expected = ['setup.jpg', 'context.jpg', 'onhold.jpg', 'profile.jpg', 'security.jpg', 'permissions.jpg'];
+  const expected = ['setup.jpg', 'commit.jpg', 'held.jpg', 'conversation.jpg', 'secrets.jpg', 'settings.jpg'];
   const images = page.locator('.product-shot img');
   for (let i = 0; i < expected.length; i += 1) {
     const image = images.nth(i);
@@ -69,9 +69,31 @@ test('landing renders every captured product view without placeholders', async (
     }))).toEqual({ complete: true, width: 1200, height: 700 });
   }
 
+  // The setup command names this server and the address a repository page shows.
+  const origin = new URL(page.url()).origin;
+  await expect(page.locator('.get-started li')).toHaveCount(5);
+  await expect(page.locator('.get-started')).toContainText(`cxt setup ${origin}/<owner>/<repository>`);
+  await expect(page.locator('.landing-hero')).not.toContainText('cxthub.com');
+  await expect(page.locator('.install-box').first()).toContainText('macOS · Linux');
+
   await page.locator('.landing-nav a').filter({ hasText: 'Pricing' }).click();
   await expect(page).toHaveURL(/\/pricing$/);
   await expect.poll(() => page.evaluate(() => window.scrollY)).toBe(0);
+  // Pricing shows the same links, which open the landing at its sections.
+  await expect(page.locator('.landing-nav a')).toHaveText(['Sessions at commits', 'Product', 'Security', 'Pricing']);
+  await page.locator('.landing-nav a').filter({ hasText: 'Security' }).click();
+  await expect(page).toHaveURL(/\/#security$/);
+  await expect.poll(() => page.evaluate(() => window.scrollY)).toBeGreaterThan(0);
+
+  // At phone width the setup command wraps inside the page, and the links stay in the header.
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto('/');
+  await expect(page.locator('.landing-nav a').first()).toBeVisible();
+  const setup = page.locator('.get-started code');
+  await setup.scrollIntoViewIfNeeded();
+  const box = await setup.boundingBox();
+  expect(box && box.x + box.width).toBeLessThanOrEqual(390);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
 
   expect(pageErrors).toEqual([]);
   expect(unexpected).toEqual([]);

@@ -624,16 +624,25 @@ button.copy.done { color: var(--ok); border-color: var(--ok); }
 .integration-pill { display: inline-flex; align-items: center; gap: 7px; padding: 7px 11px; border: 1px solid var(--line);
   border-radius: 999px; background: color-mix(in srgb, #fff 78%, transparent); color: var(--muted); font-size: 0.76rem; }
 .integration-pill img { width: 17px; height: 17px; border-radius: 50%; object-fit: cover; }
-.integration-pill.cli code { color: var(--ink); font-size: 0.8rem; }
+.hero-integrations-note { margin: -24px 0 30px; color: var(--muted); font-size: 0.74rem; }
 .install-box { display: flex; align-items: center; gap: 12px; background: var(--ink); border: 1px solid #292c33; border-radius: 12px;
   padding: 14px 15px 14px 18px; max-width: 850px; margin: 0 auto; text-align: left; flex-wrap: wrap;
   box-shadow: 0 18px 44px rgba(22, 24, 29, 0.13); }
 .install-box .install-label { font-family: var(--mono); font-size: 0.63rem; letter-spacing: 0.12em; text-transform: uppercase;
   color: #8a919e; flex: none; }
+.install-box .install-platforms { margin-left: 6px; color: #c9ced6; letter-spacing: 0.06em; text-transform: none; }
+.install-box .install-manual { flex-basis: 100%; color: #e8eaee; font-size: 0.76rem; }
 .install-box code { flex: 1; min-width: 0; color: #e8eaee; font-size: 0.82rem; overflow-x: auto; white-space: nowrap; }
 .install-box .btn-primary { background: #fff; color: var(--ink); border-color: #fff; padding: 8px 13px; }
-.install-next { font-size: 0.84rem; color: var(--muted); line-height: 1.72; margin: 20px auto 0; max-width: 820px; }
-.install-next code { color: var(--text); font-size: 0.82rem; }
+.get-started { max-width: 640px; margin: 26px auto 0; padding-left: 1.4em; text-align: left; color: var(--text); font-size: 0.9rem; line-height: 1.65; }
+.get-started li + li { margin-top: 8px; }
+.get-started li::marker { color: var(--muted); font-family: var(--mono); font-size: 0.8rem; }
+.get-started code { color: var(--ink); font-size: 0.84rem; background: var(--hover); padding: 1px 5px; border-radius: 4px; overflow-wrap: anywhere; }
+.get-started-more { color: var(--muted); }
+.landing-actions { display: flex; justify-content: center; flex-wrap: wrap; gap: 10px; margin-top: 26px; }
+.landing-secondary { background: transparent; color: var(--ink); border: 1px solid var(--line); border-radius: 6px; padding: 8px 16px; font-size: 0.85rem; font-weight: 500; }
+.landing-secondary.lg { padding: 13px 26px; font-size: 0.95rem; }
+.landing-secondary:hover { border-color: var(--ink); opacity: 1; }
 .landing-source { display: inline-block; margin-top: 17px; color: var(--text); font-family: var(--mono); font-size: 0.72rem;
   text-decoration: none; border-bottom: 1px solid var(--faint); }
 .landing-source:hover { color: var(--ink); border-color: var(--ink); }
@@ -674,6 +683,7 @@ button.copy.done { color: var(--ok); border-color: var(--ok); }
 .landing-cta h2 { font-size: clamp(2rem, 4vw, 3rem); letter-spacing: -0.04em; color: var(--ink); margin: 15px 0 12px; }
 .landing-cta > p { max-width: 590px; margin: 0 auto 28px; color: var(--muted); line-height: 1.7; }
 .landing-cta .install-box { margin-bottom: 24px; }
+.landing-cta .landing-actions { margin-top: 0; }
 .landing-footer { display: flex; align-items: center; justify-content: center; flex-wrap: wrap; gap: 12px; padding: 30px; border-top: 1px solid var(--line);
   color: var(--muted); font-size: 0.8rem; }
 .landing-footer .brand-logo { height: 20px; }
@@ -719,7 +729,9 @@ button.copy.done { color: var(--ok); border-color: var(--ok); }
 .pricing-steps span { color: var(--muted); font-size: 0.78rem; line-height: 1.65; }
 
 @media (max-width: 960px) {
-  .landing-nav { display: none; }
+  /* The links stay reachable: a row under the header that scrolls sideways. */
+  .landing-header { flex-wrap: wrap; height: auto; min-height: 64px; }
+  .landing-nav { order: 3; flex-basis: 100%; margin: 0; padding: 0 0 10px; gap: 18px; overflow-x: auto; white-space: nowrap; }
   .landing-hero { padding-top: 84px; }
   .landing-feat, .landing-feat.reverse { grid-template-columns: 1fr; gap: 34px; max-width: 760px; }
   .landing-feat.reverse .feat-text { order: 0; }
@@ -731,7 +743,7 @@ button.copy.done { color: var(--ok); border-color: var(--ok); }
 }
 
 @media (max-width: 680px) {
-  .landing-header { height: 58px; padding: 0 14px; }
+  .landing-header { min-height: 58px; padding: 0 14px; }
   .landing-header .brand.sm .brand-logo { height: 34px; }
   .landing-header .who { gap: 2px; }
   .landing-header .who > span:not(.avatar) { display: none; }
