@@ -38,7 +38,7 @@ type SessionUploadLogEntry struct {
 // Eventful reports whether the entry says that something was sent, done or
 // failed. An entry that is not eventful is not logged.
 func (e SessionUploadLogEntry) Eventful() bool {
-	return e.Report == SegmentPushStored || e.Report == SegmentPushRefused || e.Summaries > 0 || e.Action != "" ||
+	return e.Report == SegmentPushStored || e.Report == SegmentPushRefused || e.Report == SegmentPushKept || e.Summaries > 0 || e.Action != "" ||
 		e.Reason != "" || e.ContentReason != "" || e.SummaryReason != ""
 }
 

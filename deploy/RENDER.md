@@ -51,11 +51,65 @@ lines, then delete the job. An unprepared or mismatched schema refuses startup.
 This is a release requirement, not an automatically provisioned Render service
 or pre-deploy hook. No new resources or credential grants are activated here.
 
-Use the complete **169-migration** bundle and digest in the
+Use the complete **171-migration** bundle and digest in the
 [current release catalog](../docs/DATABASE_MIGRATIONS.md#current-release-catalog).
 Bounded API, MCP, and worker roles use process admission **protocol 7**. The
 historical schema-152 and protocol-v2/v3 qualifications are not current release
 identities or evidence of production compatibility.
+
+### Upgrading a 0170 database to 0171
+
+Migration 0171 drops the tables of the capture approach and destroys their data
+(see the [current release catalog](../docs/DATABASE_MIGRATIONS.md#current-release-catalog)).
+The deployed release does not start on a database with 0171, and this release
+does not start without it, so the services are stopped for the window:
+
+1. Before the window, build the operator image of this release
+   (`deploy/Dockerfile.migrate`), and check that automatic deploys of
+   `cxthub-api` and `cxthub-mcp` are off, as
+   [`render-repositories.yaml`](render-repositories.yaml) sets them
+   (`autoDeployTrigger: "off"`), so that this release is not deployed before
+   0171 is applied.
+2. Suspend `cxthub-api` and `cxthub-mcp` and keep them suspended. A free
+   instance that is only asleep wakes on the next request and would start the
+   previous release.
+3. Take a backup. Allow external access to the database from the operator's IP
+   only, run `pg_dump --format=custom --file=before-0171.dump` with the
+   operator connection string, and check it with `pg_restore --list`. Keep the
+   file until this release has run well.
+   - The connection string the dashboard shows carries the password Render
+     first gave the account. If the password was changed since, the database
+     refuses it (`password authentication failed`); give the current password
+     as `PGPASSWORD` instead.
+   - The dashboard's export (the database's Recovery page, Create export) holds
+     no rights: its table of contents has no `ACL` entry. If you keep that
+     export instead of a `pg_dump` of your own, also take
+     `pg_dump --schema-only --format=custom --file=before-0171-schema.dump`
+     before step 4, and check that `pg_restore --list` shows `ACL` entries in
+     it. On the 0171 window of cxthub.io the export took about seven hours
+     (7.2 GB compressed); the schema-only dump took seconds.
+4. From the same machine, run the operator image of this release with
+   `--apply`; it prints `{"mode":"apply","applied":1,"verified":true}`. Then
+   run it without arguments; it prints `"verified":true`. 0171 needs no new
+   runtime rights, so the rights job need not run again.
+5. Restore `ipAllowList: []`.
+6. Deploy this release to both services and resume them. Each log shows
+   `schema: verified`; then open a repository's Sessions tab. Resuming a
+   service can itself deploy the newest commit of its branch (on cxthub.io
+   `cxthub-api` did, `cxthub-mcp` kept its earlier deploy), so check which
+   commit each service is live on and deploy the one that is not on this
+   release.
+7. Leave automatic deploys off: each release is deployed by hand, as
+   [repository distribution](../docs/REPOSITORY_DISTRIBUTION.md) requires.
+
+0171 cannot be undone from the database. To go back, suspend both services,
+restore `before-0171.dump` into a new, empty database with its owners and
+rights (not with `--no-acl`); from the dashboard's export, restore it and then
+the `ACL` entries of `before-0171-schema.dump` (list them with
+`pg_restore --list`, keep the `ACL` lines, and give that list to
+`pg_restore --use-list`). Then run `SELECT cxt_reset_catalog(id) FROM repos
+ORDER BY id;` on it in one transaction as the operator, and deploy the previous
+release against it. What was written after the backup is lost.
 
 ## Provision
 
@@ -196,12 +250,42 @@ Only then replace the API image with the version that removes MCP/OAuth routes.
 This order avoids an OAuth outage. Upgrade both images from the same revision;
 roll out backward-compatible schema changes before removing old application
 versions. To roll back, restore the old combined API and then revert the proxy.
+That rollback has a floor: once a CLI that sends `spawn.call_id` has uploaded,
+do not roll back below the release that accepts it (see
+[Rolling back below the release that accepts `spawn.call_id`](#rolling-back-below-the-release-that-accepts-spawncall_id)).
 
 A local development FS store is not a shared production database. This change
 neither migrates nor deletes existing FS data, and no tool moves that dataset to
 PostgreSQL: sessions are uploaded again by the CLI with `cxt segments push`.
 Never run two processes against the same FS store. A standalone MCP server
 refuses startup without PostgreSQL even locally.
+
+## Rolling back below the release that accepts `spawn.call_id`
+
+The release whose API accepts `spawn.call_id` in a session report is a floor
+for rollbacks. Once a CLI that sends `spawn.call_id` has uploaded a report to a
+deployment, do not roll the API or the MCP service back below that release,
+and do not downgrade a self-hosted server below it. Release such a CLI only
+after the API that accepts the field has held.
+
+An older build does not know the field. It drops `call_id` as it reads the
+stored report, hashes the body it is left with, finds that the hash is not the
+`body_hash` stored with the report, and refuses the report as an integrity
+failure (`anchored session body hash mismatch`). Those builds fail the whole
+session list of every repository that holds such a report, not only that
+session: the Sessions tab, search, the agent hooks' anchored-memory and the
+MCP session tools all answer with an error.
+
+From this release on, a list of a repository's sessions leaves out a report
+the server cannot accept and logs the repository, the report's provider and
+session id and the check it failed, never its content (`anchored sessions of
+repository …: the claude session "…" is left out of the list: …`); reading
+that one session still fails. A field that a later release adds to the report
+body therefore costs a server rolled back below that release only the reports
+that carry the field, not a repository's whole list. Those reports stay stored
+and are listed again once a build that knows the field is deployed. Builds
+released before this one are not protected this way, so the floor above still
+holds.
 
 ## Local verification
 
@@ -267,6 +351,21 @@ Preserve the public domain when reconnecting a custom domain or rolling back.
 References: [Render Blueprint specification](https://render.com/docs/blueprint-spec),
 [Render health checks](https://render.com/docs/health-checks),
 [Vercel external rewrites](https://vercel.com/docs/routing/rewrites).
+
+### Measuring what conversation content takes
+
+When a session's conversation is uploaded again, the server keeps the new
+document and drops the one it replaces, but on PostgreSQL the 512 KiB chunks
+of the replaced document stay: nothing deletes them yet. To see how much space
+that is, [`render-content-measure.yaml`](render-content-measure.yaml) runs
+[`content_measure.sql`](../schemas/db/maintenance/content_measure.sql) from
+inside the database's private network, as the account `cxthub-api` uses, with
+the IP allow list closed. It is read only: each statement runs in a read-only
+transaction and prints sizes and counts, never conversation text. Create a
+Blueprint from the file, run its one cron job, read its output in the job's
+logs, remove the job's `CXT_POSTGRES_DSN`, then delete the job. The services
+keep running while it measures; on the `0.1c-256mb` database the reads slow
+other requests for the minutes it takes.
 
 ## Before provisioning
 

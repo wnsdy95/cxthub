@@ -1,8 +1,11 @@
 package store
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
+	"log"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -175,6 +178,138 @@ func checkAnchoredSessionPersistence(t *testing.T, ctx context.Context, storage 
 	if _, err := storage.ListAnchoredCommitLinks(ctx, repo, "abc1234"); !errors.Is(err, domain.ErrValidation) {
 		t.Fatalf("a short commit number: %v", err)
 	}
+}
+
+// anchoredSessionCorruptions change a stored report in place, as each store
+// keeps it. fromANewerServer gives its body a field this server does not know
+// and records the hash a newer server would have recorded with it: the body
+// this server reads back no longer hashes to it. undecodable leaves a body
+// that does not decode, and returns how the log names that report. Both put
+// content into the report that the log must never show.
+type anchoredSessionCorruptions struct {
+	fromANewerServer func(t *testing.T, provider domain.ProviderKind, sessionID, content string)
+	undecodable      func(t *testing.T, provider domain.ProviderKind, sessionID, content string) (loggedAs string)
+}
+
+// captureLog gives what the standard logger writes until the test ends.
+func captureLog(t *testing.T) *bytes.Buffer {
+	t.Helper()
+	var written bytes.Buffer
+	writer := log.Writer()
+	log.SetOutput(&written)
+	t.Cleanup(func() { log.SetOutput(writer) })
+	return &written
+}
+
+// checkAnchoredSessionListLeavesOutAReportItDoesNotAccept is the contract
+// both stores keep for a stored report they do not accept as it is: the list
+// of the repository's sessions leaves it out and says so in the log by its
+// key, never by what it holds, and lists every other report; a read of it by
+// its key still fails; and a document it names is never taken for unused.
+func checkAnchoredSessionListLeavesOutAReportItDoesNotAccept(t *testing.T, ctx context.Context, storage outbound.AnchoredSessionStore, repo domain.ContentHash, corrupt anchoredSessionCorruptions) {
+	t.Helper()
+	a := anchoredStoreSHA("a")
+	named := domain.HashContent([]byte("the newer report's document"))
+	for _, session := range []domain.AnchoredSession{
+		anchoredStoreSession(t, repo, domain.ProviderClaude, "session-a", "uploader-1", a),
+		anchoredStoreSessionWithContent(t, repo, domain.ProviderClaude, "session-b", "uploader-1", a, named),
+		anchoredStoreSession(t, repo, domain.ProviderCodex, "session-c", "uploader-2", a),
+		anchoredStoreSession(t, repo, domain.ProviderCodex, "session-d", "uploader-2", a),
+	} {
+		if err := storage.PutAnchoredSession(ctx, session); err != nil {
+			t.Fatal(err)
+		}
+	}
+	const content = "words-the-log-must-never-show"
+	corrupt.fromANewerServer(t, domain.ProviderClaude, "session-b", content)
+	undecodable := corrupt.undecodable(t, domain.ProviderCodex, "session-c", content)
+
+	logged := captureLog(t)
+	listed, err := storage.ListRepositoryAnchoredSessions(ctx, repo)
+	if err != nil {
+		t.Fatalf("one report this server does not accept failed the whole list: %v", err)
+	}
+	var keys []string
+	for _, session := range listed {
+		keys = append(keys, string(session.Provider)+"/"+session.SessionID)
+	}
+	if want := []string{"claude/session-a", "codex/session-d"}; !reflect.DeepEqual(keys, want) {
+		t.Fatalf("listed %v, want %v", keys, want)
+	}
+	lines := strings.Split(strings.TrimSpace(logged.String()), "\n")
+	if len(lines) != 2 || strings.Contains(logged.String(), content) {
+		t.Fatalf("the log:\n%s", logged)
+	}
+	for index, want := range [][]string{
+		{string(repo), `claude session "session-b"`, "is left out of the list", "does not hash to the body hash stored with it"},
+		{string(repo), "codex", undecodable, "is left out of the list", "does not decode"},
+	} {
+		for _, part := range want {
+			if !strings.Contains(lines[index], part) {
+				t.Errorf("log line %d does not say %q:\n%s", index+1, part, lines[index])
+			}
+		}
+	}
+
+	// Read by its key, each still fails; the others read as they were stored.
+	for _, key := range []struct {
+		provider domain.ProviderKind
+		id       string
+	}{{domain.ProviderClaude, "session-b"}, {domain.ProviderCodex, "session-c"}} {
+		if _, err := storage.GetAnchoredSession(ctx, repo, key.provider, key.id); !errors.Is(err, domain.ErrIntegrity) {
+			t.Fatalf("reading %s/%s: %v", key.provider, key.id, err)
+		}
+	}
+	if got, err := storage.GetAnchoredSession(ctx, repo, domain.ProviderCodex, "session-d"); err != nil || got.Uploader != "uploader-2" {
+		t.Fatalf("a report beside them: %+v %v", got, err)
+	}
+	// The document the newer report names may still be in use: the check
+	// says so, or fails, but never answers that it is not.
+	if used, err := storage.AnchoredContentInUse(ctx, repo, named); err == nil && !used {
+		t.Fatal("a document a stored report names was taken for unused")
+	}
+}
+
+func TestFSAnchoredSessionListLeavesOutAReportItDoesNotAccept(t *testing.T) {
+	storage := NewFSStore(t.TempDir())
+	repo := domain.HashContent([]byte(t.Name()))
+	rewrite := func(t *testing.T, provider domain.ProviderKind, sessionID string, change func(stored map[string]any) []byte) string {
+		t.Helper()
+		path := storage.anchoredSessionPath(repo, provider, sessionID)
+		raw, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var stored map[string]any
+		if err := json.Unmarshal(raw, &stored); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, change(stored), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return filepath.Base(path)
+	}
+	checkAnchoredSessionListLeavesOutAReportItDoesNotAccept(t, context.Background(), storage, repo, anchoredSessionCorruptions{
+		fromANewerServer: func(t *testing.T, provider domain.ProviderKind, sessionID, content string) {
+			rewrite(t, provider, sessionID, func(stored map[string]any) []byte {
+				body := stored["body"].(map[string]any)
+				body["field_of_a_newer_server"] = content
+				encoded, err := json.Marshal(body)
+				if err != nil {
+					t.Fatal(err)
+				}
+				stored["body_hash"] = domain.HashContent(encoded)
+				raw, err := json.Marshal(stored)
+				if err != nil {
+					t.Fatal(err)
+				}
+				return raw
+			})
+		},
+		undecodable: func(t *testing.T, provider domain.ProviderKind, sessionID, content string) string {
+			return rewrite(t, provider, sessionID, func(map[string]any) []byte { return []byte(`{"body": "` + content) })
+		},
+	})
 }
 
 func TestFSAnchoredSessionPersistence(t *testing.T) {

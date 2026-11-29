@@ -11,8 +11,25 @@ interface UiState {
   setRepositoryDetailsOpen: (open: boolean) => void;
 }
 
+/** The width under which the details panel would stand in the way of the repository's content. */
+export const NARROW_REPOSITORY = '(max-width: 1000px)';
+
+/**
+ * Whether the repository details panel is open: as the person last left it, otherwise open on a wide screen and
+ * closed on a narrow one, where it would come before the sessions.
+ */
+export function repositoryDetailsOpenByDefault(stored: string | null, narrow: boolean): boolean {
+  if (stored === 'hidden') return false;
+  if (stored === 'visible') return true;
+  return !narrow;
+}
+
 function readRepositoryDetailsOpen(): boolean {
-  try { return localStorage.getItem('cxt:repository-details') !== 'hidden'; } catch { return true; }
+  let stored: string | null = null;
+  try { stored = localStorage.getItem('cxt:repository-details'); } catch {}
+  let narrow = false;
+  try { narrow = window.matchMedia(NARROW_REPOSITORY).matches; } catch {}
+  return repositoryDetailsOpenByDefault(stored, narrow);
 }
 
 export const useUiStore = create<UiState>((set) => ({

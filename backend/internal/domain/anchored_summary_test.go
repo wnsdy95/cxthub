@@ -55,9 +55,21 @@ func TestAnchoredSummaryHashIsOfItsCanonicalForm(t *testing.T) {
 	if err := stored.Validate(); err != nil {
 		t.Fatal(err)
 	}
-	stored.Uploader = "member-a"
-	if err := stored.Validate(); !errors.Is(err, ErrValidation) {
-		t.Fatalf("a summary carrying what is only read: %v", err)
+	for name, read := range map[string]func(*AnchoredSummary){
+		"its uploader":            func(s *AnchoredSummary) { s.Uploader = "member-a" },
+		"the commit it stands at": func(s *AnchoredSummary) { s.At = strings.Repeat("b", 40) },
+		"the pull request":        func(s *AnchoredSummary) { s.Pull = 584 },
+	} {
+		carrying := stored
+		read(&carrying)
+		if err := carrying.Validate(); !errors.Is(err, ErrValidation) {
+			t.Fatalf("a summary carrying %s, which is only read: %v", name, err)
+		}
+	}
+	// What is only read is left out of the JSON where it is not set.
+	encoded, err := json.Marshal(stored)
+	if err != nil || strings.Contains(string(encoded), `"at"`) || strings.Contains(string(encoded), `"pull"`) {
+		t.Fatalf("a stored summary as JSON: %s %v", encoded, err)
 	}
 }
 

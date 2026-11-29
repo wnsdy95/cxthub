@@ -16,7 +16,7 @@ test('base access, namespace rename, repository move and audit use the real serv
   const repo=await(await owner.post(`/api/v1/organizations/${source.id}/repositories`,{headers,data:{name:'API'}})).json();
   expect(await(await guest.get('/api/v1/repositories')).json()).toEqual([]);
   await page.goto(`/${source.slug}`);
-  await page.getByRole('tab',{name:'Policies',exact:true}).click();
+  await page.getByRole('button',{name:'Policies',exact:true}).click();
   // Hold the real successful response after the server commits. An edit made
   // now used to be overwritten by the delayed mutation success callback.
   let releaseSave!: () => void;
@@ -38,11 +38,11 @@ test('base access, namespace rename, repository move and audit use the real serv
   await page.getByRole('combobox',{name:'Base repository permission',exact:true}).selectOption('');
   await page.getByRole('button',{name:'Save',exact:true}).click();
   await expect.poll(async()=>(await(await guest.get('/api/v1/repositories')).json()).length).toBe(0);
-  await page.getByRole('tab',{name:'Settings',exact:true}).click();
+  await page.getByRole('button',{name:'Settings',exact:true}).click();
   const next=`renamed-${suffix}`;
-  await page.getByLabel('New URL slug',{exact:true}).fill(next);
-  await page.getByLabel(`Rename the current space ${source.slug}`,{exact:true}).check();
-  await page.getByRole('button',{name:'Rename space URL',exact:true}).click();
+  await page.getByLabel('New address',{exact:true}).fill(next);
+  await page.getByLabel(`Change the address from ${source.slug} to ${next}`,{exact:true}).check();
+  await page.getByRole('button',{name:'Change organization address',exact:true}).click();
   await expect(page).toHaveURL(new RegExp(`/${next}$`));
   const old=await owner.get(`/api/v1/public/repositories/${source.slug}/${repo.slug}`);expect(old.ok(),await old.text()).toBeTruthy();
   await page.goto(`/${next}/${repo.slug}?tab=settings`);
@@ -53,8 +53,8 @@ test('base access, namespace rename, repository move and audit use the real serv
   const moved=(await(await owner.get(`/api/v1/repositories`)).json()).find((item:{id:string})=>item.id===repo.id);
   expect(moved.id).toBe(repo.id);expect(moved.owner_namespace_id).toBe(target.namespace_id);
   await page.goto(`/${target.slug}`);
-  await page.getByRole('tab',{name:'Audit log',exact:true}).click();
-  await expect(page.locator('.organization-audit-list')).toContainText('repository.transferred');
+  await page.getByRole('button',{name:'Audit log',exact:true}).click();
+  await expect(page.locator('.organization-audit-list')).toContainText('Moved a repository');
   await expect(page.locator('.organization-audit-list')).toContainText('req_');
   const [download]=await Promise.all([page.waitForEvent('download'),page.getByRole('button',{name:'Export loaded records (JSONL)',exact:true}).click()]);
   expect(download.suggestedFilename()).toBe('organization-audit.jsonl');

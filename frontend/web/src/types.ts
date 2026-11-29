@@ -8,8 +8,6 @@ export interface User {
   username: string;
 /** Display alias — URL agnostic, free to change */
   nickname?: string;
-/** Context load default fidelity (account global personal settings) — CLI consumes at point of use */
-  load_mode?: string;
 /** Profile picture data URL (data:image/…;base64,…). Fallback to initials if none */
   avatar?: string;
 /** UI display language personal setting (ko|en). Fallback to client browser detection if none */
@@ -122,16 +120,6 @@ export interface OrganizationAuditEvent {
   created_at: string;
 }
 
-export interface BreakGlassGrant {
-  id: string;
-  organization_id: string;
-  repository_id: string;
-  user_id: string;
-  reason: string;
-  created_at: string;
-  expires_at: string;
-}
-
 /** Update repository settings (owner only) */
 export interface RepositoryPatch {
   visibility?: 'private' | 'public';
@@ -163,7 +151,7 @@ export interface Invite {
 export interface Repo {
   id: string;
   remote_url: string;
-/** Code repo git origin (GitHub etc.) — Linked tab link */
+/** Git remote of the code (GitHub or another host), linked from the Connected tab */
   git_remote_url?: string;
   description?: string;
   website?: string;
@@ -173,32 +161,6 @@ export interface Repo {
 /** Team default settings bundle upload payload */
 export interface SettingsUpload {
   files: { path: string; content_b64: string }[];
-}
-
-/** Branch/tag/HEAD pointer */
-export interface Ref {
-  branch_id?: string;
-  kind: string;
-  name: string;
-  repo_id: string;
-  target: string;
-  symbolic?: string;
-}
-
-/** Uncommitted context pointer for each session — latest captured snapshot outside branch refs. This is durable capture state, not proof that a provider process is currently alive. */
-export interface Pending {
-  repo_id: string;
-  session_id: string;
-  branch: string;
-  provider: string;
-/** Hash of the latest hook capture snapshot (= doc hash, content-addressed). */
-  target: string;
-  author?: { name: string; email: string; team: string };
-  updated_at: string;
-  /** Actual transcript activity, not the time this pointer was synchronized. */
-  activity_at?: string;
-/** Session hidden in the user's uncommitted list (data not deleted, sticky) — true to exclude from list. */
-  dismissed?: boolean;
 }
 
 /** CIR event block (text / tool_use / tool_result / thinking, etc.) */
@@ -212,6 +174,11 @@ export interface DocViewEvent extends CIREvent {
   deferred?: boolean;
   event_index?: number;
   event_bytes?: number;
+  /**
+   * Of a deferred tool call or result, when the server read it: the call's argument (a command's first line, a path or
+   * a pattern) or the result's first line, cut short. With it come provider_tool_name and is_error.
+   */
+  head?: string;
 }
 
 export interface DocFragmentPage {
@@ -238,11 +205,13 @@ export interface CIREvent {
   call_id?: string;
 /** tool_result: Tool output (string, object, or provider content block array) */
   output?: unknown;
+/** tool_result: the tool refused or failed the call */
+  is_error?: boolean;
 /** reasoning: Plain text summary (separate from locked original text) */
   redacted_summary?: string;
 /** Summary message created by agent compression (claude isCompactSummary / codex compacted.message) */
   compact_summary?: boolean;
-/** Codex multi-agent message metadata; visible text is rendered as assistant conversation */
+/** A message one agent sent another (CIR v2). An agent_author starting with "harness:" names the coding tool: the message is its notice. */
   agent_message?: boolean;
   agent_author?: string;
   agent_recipient?: string;
@@ -252,33 +221,6 @@ export interface CIREvent {
   replacement_complete?: boolean;
 /** reasoning/compaction provider-locked opaque state */
   locked?: { provider?: string; scheme?: string; blob?: string };
-}
-
-/** Compressed memory distilled from snapshot */
-export interface MemoryDigest {
-  claims_version?: 1;
-  snapshot_id: string;
-  previous_memory_hash?: string;
-  summary: string;
-  key_facts: string[] | null;
-  open_tasks: string[] | null;
-  provider: string;
-  fragments?: Array<{
-    source_snapshot: string;
-    summary?: string;
-    key_facts?: string[];
-    open_tasks?: string[];
-    tasks_authoritative?: boolean;
-    claims?: Array<{ kind: 'code' | 'decision' | 'rationale'; text: string; code?: { commit: string; parent?: string; paths: string[] } }>;
-  }>;
-  graft_coverage?: {
-    projection_version: number;
-    projection_complete: boolean;
-    lineage_fingerprint?: string;
-    graft_seq: number;
-    graft_parents?: string[];
-    pinned_sources?: string[];
-  };
 }
 
 export interface StorageUsageReport {
@@ -360,7 +302,8 @@ interface AnchoredSegment extends AnchoredRange { closes_turn: boolean; commits:
 export interface AnchoredPlace { worktree: string; branch?: string; removed?: boolean; rule: AnchoredPlaceRule }
 /** `partial` is set in what another member reads of a session: the part is open up to here and goes on. */
 interface AnchoredUncommitted extends AnchoredRange { places: AnchoredPlace[]; unplaced: boolean; partial?: boolean }
-interface AnchoredSpawn { at_record: string; at_ordinal: number; rule: AnchoredSpawnRule }
+/** `call_id`: the parent's tool call that spawned the session, as the parent's conversation names it. Only with rule tool-call. */
+interface AnchoredSpawn { at_record: string; at_ordinal: number; rule: AnchoredSpawnRule; call_id?: string }
 export interface AnchoredAgentCall { tool: string; from: string; to: string[]; status?: string; at?: string; record?: string }
 /** The conversation of a session. `doc` is given to the uploader only; everyone reads the conversation through the session. */
 interface AnchoredContent { events: number; parts?: { doc: string; identity?: string; events: number }[] }
@@ -383,7 +326,8 @@ interface AnchoredSummaryCommit {
   on_remote?: boolean; copies?: string[];
 }
 interface AnchoredSummaryUncommitted { commands: number; started_at?: string; ended_at?: string; places: AnchoredPlace[]; unplaced: boolean }
-interface AnchoredSummarySpawn { segment_no?: number; uncommitted?: boolean; rule: AnchoredSpawnRule }
+/** `call_id` is given only to a reader who may read the parent at the spawn point. */
+interface AnchoredSummarySpawn { segment_no?: number; uncommitted?: boolean; rule: AnchoredSpawnRule; call_id?: string }
 export interface AnchoredSessionSummary {
   provider: AnchoredProvider; session_id: string; parent?: string; sub: boolean; revision: number; body_hash: string;
   records: number; commands: number; segments: number; machine?: string; started_at?: string; ended_at?: string; content: boolean;

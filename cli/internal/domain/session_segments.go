@@ -108,8 +108,10 @@ type RecordedSession struct {
 	Sub      bool
 	// Parent is the session the tool says spawned this one.
 	Parent string
-	// SpawnItem is the parent's item that made the recorded spawning call.
+	// SpawnItem is the parent's item that made the recorded spawning call,
+	// and SpawnCall that call's identifier in the parent's conversation.
 	SpawnItem   string
+	SpawnCall   string
 	StartFolder string
 	// StartedMs is the creation time the tool recorded, when it recorded one.
 	StartedMs int64
@@ -121,7 +123,11 @@ type RecordedSession struct {
 	// that returns to them for their content: the session file of Claude
 	// Code. It never leaves this computer.
 	Source string
-	Items  []RecordedItem
+	// Continued names the further files the tool wrote the same session
+	// into, in the order they are read after Source. A record that an
+	// earlier file holds is that file's.
+	Continued []string
+	Items     []RecordedItem
 }
 
 // RecordedAgentCall is one agent-to-agent call a tool recorded. Sender and
@@ -319,6 +325,9 @@ type SessionSpawn struct {
 	ParentSegment     int            `json:"parent_segment,omitempty"`
 	ParentUncommitted bool           `json:"parent_uncommitted,omitempty"`
 	Rule              SpawnPointRule `json:"rule,omitempty"`
+	// CallID is the parent's tool call that spawned the session, as the
+	// parent's conversation names it. It is set only with rule tool-call.
+	CallID string `json:"call_id,omitempty"`
 }
 
 // SessionAgentCall is one recorded agent-to-agent call.
@@ -462,8 +471,11 @@ type segmentSpan struct {
 type SessionRecordRanges struct {
 	Provider ProviderKind
 	ID       string
-	Source   string
-	Ranges   [][]string
+	// Source and Continued are where the tool keeps the records, as the
+	// session has them.
+	Source    string
+	Continued []string
+	Ranges    [][]string
 }
 
 // BuildSegmentReport applies the linking and cutting rules to the records.
@@ -512,7 +524,8 @@ func BuildSegmentReportWithRecords(in SegmentInputs) (SegmentReport, []SessionRe
 	records := make([]SessionRecordRanges, len(report.Sessions))
 	for index, session := range report.Sessions {
 		state := byKey[sessionKey{session.Provider, session.ID, session.Parent}]
-		ranges := SessionRecordRanges{Provider: session.Provider, ID: session.ID, Source: state.record.Source, Ranges: [][]string{}}
+		ranges := SessionRecordRanges{Provider: session.Provider, ID: session.ID, Source: state.record.Source,
+			Continued: append([]string(nil), state.record.Continued...), Ranges: [][]string{}}
 		ids := func(first, last int) []string {
 			out := make([]string, 0, last-first+1)
 			for position := first; position <= last; position++ {
@@ -1139,6 +1152,9 @@ func assembleSessionSpawns(states []*segmentSessionState) []SessionSpawn {
 			}
 			if position >= 0 {
 				spawn.AtRecord, spawn.Rule = parent.record.Items[parent.own[position]].ID, rule
+				if rule == SpawnPointToolCall {
+					spawn.CallID = child.record.SpawnCall
+				}
 				ordinal := position
 				spawn.AtOrdinal = &ordinal
 				spawn.ParentUncommitted = position >= parent.rest

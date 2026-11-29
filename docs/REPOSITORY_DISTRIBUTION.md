@@ -23,7 +23,7 @@ intentionally share the full backend module, whose existing module path stays
 distributions, not a new Go package split.
 
 The CLI additionally includes `docs/CLI.md`, `integrations/**` including tracked
-dotfiles, `schemas/cir.schema.json`, `schemas/testdata/**`, and
+dotfiles, `schemas/cir.schema.json`, `schemas/fixtures/harness-text-v1.json` and
 `scripts/test-go-batches.py` at those root-relative paths. Help and integration
 tests require the CLI reference and integration assets; preserve their paths
 and dotfiles rather than copying only visible directory entries. `NOTICE`

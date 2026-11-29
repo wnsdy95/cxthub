@@ -23,6 +23,60 @@ export function anchoredShortSha(sha: string): string {
   return sha.slice(0, 10);
 }
 
+/**
+ * What a session is about, as far as its report says: the subject of the newest commit it made, or, for a session
+ * that made none, the branch or worktree its uncommitted work was done on. Nothing is guessed from the conversation.
+ */
+export type AnchoredSessionTitle = { subject: string } | { place: string } | undefined;
+export function anchoredSessionTitle(summary: Pick<AnchoredSessionSummary, 'commits' | 'uncommitted'>): AnchoredSessionTitle {
+  const at = (commit: AnchoredSessionSummary['commits'][number]) => Date.parse(commit.created_at ?? commit.authored_at ?? '') || 0;
+  const named = summary.commits.filter(commit => commit.subject?.trim());
+  if (named.length > 0) {
+    const newest = named.reduce((best, commit) => (at(commit) > at(best) || (at(commit) === at(best) && commit.segment_no > best.segment_no) ? commit : best));
+    return { subject: newest.subject!.trim() };
+  }
+  const place = summary.uncommitted?.places.find(entry => entry.branch || entry.worktree);
+  if (place) return { place: place.branch || place.worktree };
+  return undefined;
+}
+
+/**
+ * The name a session goes by everywhere it is listed or opened: its newest commit's subject, or, before its first
+ * commit, the place it is on (worded by notCommitted). Undefined when nothing names it.
+ */
+export function anchoredSessionName(summary: Pick<AnchoredSessionSummary, 'commits' | 'uncommitted'> | undefined,
+  notCommitted: (place: string) => string): string | undefined {
+  const title = summary && anchoredSessionTitle(summary);
+  if (!title) return undefined;
+  return 'subject' in title ? title.subject : notCommitted(title.place);
+}
+
+/**
+ * A search snippet as text: the Markdown marks a message was written with (fences, emphasis, inline code, headings)
+ * left out, and split around each place the query was found, so the view can mark them.
+ */
+export function anchoredSnippet(snippet: string, query: string): { text: string; found: boolean }[] {
+  const text = snippet
+    .replace(/```[\w-]*\n?/g, '')
+    .replace(/(\*\*|__)(?=\S)([\s\S]*?\S)\1/g, '$2')
+    .replace(/`([^`]*)`/g, '$1')
+    .replace(/^\s{0,3}#{1,6}\s+/gm, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+  const asked = query.trim().toLowerCase();
+  if (asked.length < 2) return [{ text, found: false }];
+  const parts: { text: string; found: boolean }[] = [];
+  const lower = text.toLowerCase();
+  let from = 0;
+  for (let at = lower.indexOf(asked); at !== -1; at = lower.indexOf(asked, at + asked.length)) {
+    if (at > from) parts.push({ text: text.slice(from, at), found: false });
+    parts.push({ text: text.slice(at, at + asked.length), found: true });
+    from = at + asked.length;
+  }
+  if (from < text.length) parts.push({ text: text.slice(from), found: false });
+  return parts;
+}
+
 /** A segment that ends at a commit. `copyOf` is the commit the session made, when this row is a copy of it on the remote. */
 interface AnchoredCommitLink { provider: AnchoredProvider; session_id: string; segment_no: number; rule: AnchoredLinkRule; copyOf?: string }
 export interface AnchoredCommitRow extends GitNode {

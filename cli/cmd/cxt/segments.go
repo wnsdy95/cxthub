@@ -50,7 +50,7 @@ func newSegmentUploader(cfg config, cache string) (*app.SegmentUploadService, er
 	if err != nil {
 		return nil, err
 	}
-	remote := backendclient.NewResolvedBackendClient(func() (string, string, error) { return configuredTransport(cfg) }, cfg.Identity)
+	remote := backendclient.NewResolvedBackendClient(func() (string, string, error) { return configuredTransport(cfg) })
 	// The label tells the uploader's own computers apart, like a device login's.
 	machine, _ := os.Hostname()
 	service := app.NewSegmentUploadService(reports, remote, remotecfg.Wrap(cfg.RepoRoot, gitctx.NewGitContextAdapter()).CurrentRepo, machine)
@@ -113,7 +113,8 @@ func newSegmentCollector(cfg config) (inbound.SegmentCollector, *gitctx.Collecto
 		return nil, nil, err
 	}
 	files := gitctx.NewCollectorFiles()
-	// Content is rebuilt when the masking policy or the document identity changes.
+	// Content is rebuilt when the masking policy, the document identity or
+	// what the readers make of the same records changes.
 	epoch := func(ctx context.Context, _ string) string {
 		policy, _ := capture.ScrubPolicyFingerprint(cfg.RepoRoot)
 		identity := ""
@@ -122,9 +123,17 @@ func newSegmentCollector(cfg config) (inbound.SegmentCollector, *gitctx.Collecto
 				identity = string(captured)
 			}
 		}
-		return policy + "\n" + identity
+		return segmentContentEpoch(policy, identity)
 	}
 	return service.WithCollectorState(files, time.Now, epoch), files, nil
+}
+
+// segmentContentEpoch is what a conversation the collector built was built
+// under: the masking policy, the document identity and what this release's
+// readers make of the same records. When it changes, the conversation is
+// built again.
+func segmentContentEpoch(policy, identity string) string {
+	return policy + "\n" + identity + "\n" + sessionrecords.ContentVersion
 }
 
 // newSegmentCare wires what reads the records kept in the repository's .cxt
@@ -144,7 +153,7 @@ func newSegmentCareWithServer(cfg config) (*app.SegmentCareService, error) {
 	if err != nil {
 		return nil, err
 	}
-	remote := backendclient.NewResolvedBackendClient(func() (string, string, error) { return configuredTransport(cfg) }, cfg.Identity)
+	remote := backendclient.NewResolvedBackendClient(func() (string, string, error) { return configuredTransport(cfg) })
 	return newSegmentCare().WithServer(remote, remotecfg.Wrap(cfg.RepoRoot, gitctx.NewGitContextAdapter()).CurrentRepo, uploader, time.Now).
 		WithLocalFacts(reporter, segmentLocalFacts, gitctx.CommitsOnOrigin), nil
 }
@@ -203,7 +212,7 @@ func segmentFlagValue(args []string, name string) string {
 // continued conversation the repository's server and the writers of each
 // tool's session files.
 func newSessionFork(cfg config) *app.SessionForkService {
-	remote := backendclient.NewResolvedBackendClient(func() (string, string, error) { return configuredTransport(cfg) }, cfg.Identity)
+	remote := backendclient.NewResolvedBackendClient(func() (string, string, error) { return configuredTransport(cfg) })
 	return app.NewSessionForkService(gitctx.NewForkBranches(), remote, remotecfg.Wrap(cfg.RepoRoot, gitctx.NewGitContextAdapter()).CurrentRepo,
 		map[domain.ProviderKind]outbound.ProviderCodec{domain.ProviderClaude: codec.NewClaudeCodec(), domain.ProviderCodex: codec.NewCodexCodec()},
 		map[domain.ProviderKind]outbound.SessionMaterializer{domain.ProviderClaude: adaptersession.NewClaudeMaterializer(), domain.ProviderCodex: adaptersession.NewCodexMaterializer()})

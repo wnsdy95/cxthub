@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
   anchoredBranchCommits, anchoredCompare, anchoredKey, anchoredNotesFor, anchoredOpenStarts, anchoredPartIndex, anchoredPartners, anchoredParts, anchoredSegmentCommits, anchoredStart,
-  anchoredStream, buildAnchoredIndex,
+  anchoredSessionTitle, anchoredSnippet, anchoredStream, buildAnchoredIndex,
   type AnchoredRemote,
 } from '../src/anchoredSessions';
 import type { AnchoredNote, AnchoredSessionBody, AnchoredSessionSummary, BranchLifetime, RemoteCommit } from '../src/types';
@@ -336,4 +336,28 @@ test('a pull request merged by squash joins its branch to the commit it became; 
   assert.equal(merge.remote, false);
   assert.equal(merge.merged, 6);
   assert.equal(merge.joined, undefined, 'its parents are not known, so a join could stand where a parent is');
+});
+
+test('a session is named by the newest commit it made, else by where its uncommitted work was done', () => {
+  assert.deepEqual(anchoredSessionTitle(summary('s', { commits: [
+    { sha: sha('a'), segment_no: 1, rule: 'printed-number', subject: 'Add the parser', created_at: at(10) },
+    { sha: sha('b'), segment_no: 2, rule: 'printed-number', subject: '  Fix the parser  ', created_at: at(20) },
+    { sha: sha('c'), segment_no: 3, rule: 'printed-number', created_at: at(30) },
+  ] })), { subject: 'Fix the parser' }, 'a commit without a subject names nothing');
+  assert.deepEqual(anchoredSessionTitle(summary('s', { commits: [
+    { sha: sha('a'), segment_no: 1, rule: 'printed-number', subject: 'First' },
+    { sha: sha('b'), segment_no: 2, rule: 'printed-number', subject: 'Second' },
+  ] })), { subject: 'Second' }, 'without times the later segment is the newer');
+  assert.deepEqual(anchoredSessionTitle(summary('s', { commits: [], uncommitted: { commands: 1, unplaced: false,
+    places: [{ worktree: '', rule: 'recorded-by-tool' }, { worktree: 'app', branch: 'feature', rule: 'recorded-by-tool' }] } })), { place: 'feature' });
+  assert.deepEqual(anchoredSessionTitle(summary('s', { commits: [], uncommitted: { commands: 1, unplaced: false, places: [{ worktree: 'scratch', rule: 'recorded-by-tool' }] } })), { place: 'scratch' });
+  assert.equal(anchoredSessionTitle(summary('s', { commits: [], uncommitted: { commands: 0, unplaced: true, places: [] } })), undefined, 'nothing is guessed');
+});
+
+test('a search snippet is read as text, with each place the query was found set apart', () => {
+  const parts = anchoredSnippet('Use **Retry** with `backoff`:\n```go\nretry()\n```\n## Next', 'retry');
+  assert.equal(parts.map(part => part.text).join(''), 'Use Retry with backoff: retry() Next', 'the Markdown marks are left out');
+  assert.deepEqual(parts.filter(part => part.found).map(part => part.text), ['Retry', 'retry'], 'every place is found, whatever its case');
+  assert.deepEqual(anchoredSnippet('a b', 'x'), [{ text: 'a b', found: false }]);
+  assert.deepEqual(anchoredSnippet('ab', 'a'), [{ text: 'ab', found: false }], 'a query too short to search marks nothing');
 });

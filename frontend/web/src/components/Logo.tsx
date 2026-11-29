@@ -4,5 +4,5 @@
 import logo from '../assets/cxt-logo-light-theme.svg';
 
 export function Logo({ className }: { className?: string }) {
-  return <img src={logo} alt="cxthub" className={className ? `brand-logo ${className}` : 'brand-logo'} />;
+  return <img src={logo} alt="CXTHub" className={className ? `brand-logo ${className}` : 'brand-logo'} />;
 }

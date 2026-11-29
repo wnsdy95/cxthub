@@ -38,6 +38,10 @@ type BranchSummaryPlace interface {
 	// none, and the newest commits of that branch, the newest first and at
 	// most limit.
 	BranchPlace(ctx context.Context, cwd string, limit int) (branch string, newest []string, err error)
+	// InHistory reports whether the commit sha is in the history of the
+	// folder's HEAD. A commit the folder does not have is not; only a Git
+	// that cannot answer is an error.
+	InHistory(ctx context.Context, cwd, sha string) (bool, error)
 }
 
 // BranchSummaryGiven remembers for which branch a session was last given a

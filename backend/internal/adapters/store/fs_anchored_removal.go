@@ -73,12 +73,18 @@ func (s *FSStore) DeleteAnchoredSession(ctx context.Context, repo domain.Content
 }
 
 // AnchoredContentInUse reports whether a stored report names the document as
-// a part of its content.
+// a part of its content. A report this server does not accept as it is fails
+// the check instead of being left out, as the list of sessions leaves it out:
+// a document it names may still be in use, and is never deleted for want of
+// reading it.
 func (s *FSStore) AnchoredContentInUse(ctx context.Context, repo, doc domain.ContentHash) (bool, error) {
 	if err := validateHashes(repo, doc); err != nil {
 		return false, err
 	}
-	sessions, err := s.ListRepositoryAnchoredSessions(ctx, repo)
+	lock := s.anchoredSessionLock(repo)
+	lock.Lock()
+	sessions, err := s.listAnchoredSessions(ctx, repo, false)
+	lock.Unlock()
 	if err != nil {
 		return false, err
 	}

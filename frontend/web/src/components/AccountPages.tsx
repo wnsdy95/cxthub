@@ -10,6 +10,8 @@ import { HeaderActions } from './HeaderActions';
 import { AppLink } from './AppLink';
 import { avatarColor } from './Avatar';
 import { Logo } from './Logo';
+import { ErrorText } from './SpaceParts';
+import { spaceRoleLabel } from '../accountText';
 import { AccountSettings } from './Settings';
 
 export function AccountPage({ user, section, create = false }: { user: User; section: AccountSection; create?: boolean }) {
@@ -17,9 +19,9 @@ export function AccountPage({ user, section, create = false }: { user: User; sec
   const title = section === 'account' ? t('settings.account') : create
     ? t(section === 'organizations' ? 'organization.createTitle' : 'enterprise.create')
     : t(section === 'organizations' ? 'accountNav.organizations' : 'accountNav.enterprises');
-  return <div className={`app account-app${section === 'account' ? ' account-settings-page' : ''}`}>
+  return <div className="app account-app">
     <header className="topbar">
-      <AppLink href="/" className="linkish-logo" aria-label={t('common.home')}><div className="brand sm"><Logo /></div></AppLink>
+      <AppLink href={`/${encodeURIComponent(user.username)}`} className="linkish-logo" aria-label={t('common.home')}><div className="brand sm"><Logo /></div></AppLink>
       <div className="who"><HeaderActions user={user} /></div>
     </header>
     <div className="account-layout">
@@ -52,17 +54,17 @@ function SpaceDirectory({ section, spaces, loading, error, retry }: {
   const t = useT();
   return <>
     <div className="account-page-actions">
-      {!loading && !error && <span className="count-badge">{spaces.length}</span>}
+      {!loading && !error && spaces.length > 0 && <span className="account-space-count">{t(section === 'organizations' ? 'accountNav.organizationCount' : 'accountNav.enterpriseCount', { count: spaces.length })}</span>}
       <AppLink className="account-create-link" href={accountCreationPath(section)}>{t(section === 'organizations' ? 'organization.createTitle' : 'enterprise.create')}</AppLink>
     </div>
-    {loading ? <p role="status">{t('accountNav.loading')}</p> : error ? <div className="empty-box"><p className="err" role="alert">{error.message}</p><button type="button" onClick={retry}>{t('accountNav.retry')}</button></div> : spaces.length === 0 ? <p className="empty-box">{t(section === 'organizations' ? 'accountNav.noOrganizations' : 'enterprise.empty')}</p> :
+    {loading ? <p role="status">{t('accountNav.loading')}</p> : error ? <div className="empty-box"><ErrorText error={error} /><button type="button" onClick={retry}>{t('accountNav.retry')}</button></div> : spaces.length === 0 ? <p className="empty-box">{t(section === 'organizations' ? 'accountNav.noOrganizations' : 'enterprise.empty')}</p> :
       <ul className="account-space-list">{spaces.map((space) => {
         const href = section === 'organizations' ? `/${encodeURIComponent(space.slug)}` : enterprisePath(space.slug);
         const logo = safeAvatarUrl(space.logo);
         return <li key={space.id}><AppLink className="account-space-card" href={href}>
           {logo ? <img src={logo} alt="" /> : <span className="account-space-avatar" style={{ background: avatarColor(space.slug) }} aria-hidden="true">{space.name.charAt(0).toUpperCase()}</span>}
           <span className="account-space-name"><strong>{space.name}</strong><small>{href}</small></span>
-          {space.effective_role && <span className="role">{space.effective_role}</span>}
+          {space.effective_role && <span className="role">{spaceRoleLabel(t, space.effective_role)}</span>}
           <span aria-hidden="true">→</span>
         </AppLink></li>;
       })}</ul>}
@@ -96,7 +98,7 @@ function SpaceForm({ section, onSubmit, busy, error }: { section: Exclude<Accoun
     </label>
     <p id="space-slug-hint" className="hint">{t(section === 'organizations' ? 'organization.createHint' : 'accountNav.enterpriseSlugHint')}</p>
     <div className="account-form-actions"><AppLink href={accountPath(section)}>{t('common.cancel')}</AppLink><button disabled={busy || !name.trim()}>{busy ? t('common.creating') : t('common.create')}</button></div>
-    {error && <p className="err" role="alert">{error.message}</p>}
+    <ErrorText error={error} />
   </form>;
 }
 

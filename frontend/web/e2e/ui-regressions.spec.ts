@@ -1,6 +1,7 @@
 import { expect, test } from '@playwright/test';
 import { createHash } from 'node:crypto';
 import { capturePageErrors, installApiFixture, type ApiRequest, type ApiResponse } from './api-fixture';
+import { ko } from '../src/i18n/locales/ko';
 
 const repoId = 'repo-1';
 const repositoryId = 'repository-1';
@@ -56,7 +57,7 @@ test('landing renders every captured product view without placeholders', async (
   await expect(page.locator('.product-shot img')).toHaveCount(6);
   await expect(page.locator('.landing-nav a')).toHaveText(['Sessions at commits', 'Product', 'Security', 'Pricing']);
 
-  const expected = ['setup.jpg', 'context.jpg', 'onhold.jpg', 'profile.jpg', 'security.jpg', 'permissions.jpg'];
+  const expected = ['setup.jpg', 'commit.jpg', 'held.jpg', 'conversation.jpg', 'secrets.jpg', 'settings.jpg'];
   const images = page.locator('.product-shot img');
   for (let i = 0; i < expected.length; i += 1) {
     const image = images.nth(i);
@@ -69,12 +70,189 @@ test('landing renders every captured product view without placeholders', async (
     }))).toEqual({ complete: true, width: 1200, height: 700 });
   }
 
+  // The setup command names this server and the address a repository page shows.
+  const origin = new URL(page.url()).origin;
+  await expect(page.locator('.get-started li')).toHaveCount(5);
+  await expect(page.locator('.get-started')).toContainText(`cxt setup ${origin}/<owner>/<repository>`);
+  await expect(page.locator('.landing-hero')).not.toContainText('cxthub.com');
+  await expect(page.locator('.install-box').first()).toContainText('macOS · Linux');
+
   await page.locator('.landing-nav a').filter({ hasText: 'Pricing' }).click();
   await expect(page).toHaveURL(/\/pricing$/);
   await expect.poll(() => page.evaluate(() => window.scrollY)).toBe(0);
+  // Pricing shows the same links, which open the landing at its sections.
+  await expect(page.locator('.landing-nav a')).toHaveText(['Sessions at commits', 'Product', 'Security', 'Pricing']);
+  await page.locator('.landing-nav a').filter({ hasText: 'Security' }).click();
+  await expect(page).toHaveURL(/\/#security$/);
+  await expect.poll(() => page.evaluate(() => window.scrollY)).toBeGreaterThan(0);
+
+  // At phone width the setup command wraps inside the page, and the links stay in the header.
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto('/');
+  await expect(page.locator('.landing-nav a').first()).toBeVisible();
+  const setup = page.locator('.get-started code');
+  await setup.scrollIntoViewIfNeeded();
+  const box = await setup.boundingBox();
+  expect(box && box.x + box.width).toBeLessThanOrEqual(390);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
 
   expect(pageErrors).toEqual([]);
   expect(unexpected).toEqual([]);
+});
+
+function anonymousApi({ method, pathname }: ApiRequest): ApiResponse | undefined {
+  if (method === 'GET' && pathname === '/api/v1/me') return { status: 401, body: { error: { message: 'anonymous fixture' } } };
+  return undefined;
+}
+
+test('sign-in from the landing opens the chosen form, and Back returns to the landing', async ({ page }) => {
+  const pageErrors = capturePageErrors(page);
+  const unexpected = await installApiFixture(page, anonymousApi);
+  await page.goto('/');
+  await page.locator('.landing-header').getByRole('button', { name: 'Sign in', exact: true }).click();
+  await expect(page.locator('.auth-card')).toBeVisible();
+  await expect(page.locator('.auth-card').getByRole('combobox', { name: 'Language' })).toBeVisible();
+  await expect(page.locator('.auth-card .mode-chip')).toHaveText('DEV');
+  await page.goBack();
+  await expect(page.locator('.landing-hero')).toBeVisible();
+  await expect(page).toHaveURL(/\/$/);
+
+  await page.locator('.landing-header').getByRole('button', { name: 'Sign in', exact: true }).click();
+  await page.locator('.auth-card').getByRole('button', { name: /Back/ }).click();
+  await expect(page.locator('.landing-hero')).toBeVisible();
+
+  // A reload keeps the card's history entry but not the card. A card opened after
+  // that still closes on the first Back, from the browser or from the card.
+  await page.locator('.landing-header').getByRole('button', { name: 'Sign in', exact: true }).click();
+  await page.reload();
+  await expect(page.locator('.landing-hero')).toBeVisible();
+  await page.locator('.landing-header').getByRole('button', { name: 'Sign in', exact: true }).click();
+  await page.goBack();
+  await expect(page.locator('.landing-hero')).toBeVisible();
+  await page.locator('.landing-header').getByRole('button', { name: 'Sign in', exact: true }).click();
+  await page.locator('.auth-card').getByRole('button', { name: /Back/ }).click();
+  await expect(page.locator('.landing-hero')).toBeVisible();
+  await expect(page).toHaveURL(/\/$/);
+  expect(pageErrors).toEqual([]);
+  expect(unexpected).toEqual([]);
+});
+
+test('the sign-in card says why a link needs an account', async ({ page }) => {
+  const unexpected = await installApiFixture(page, (request) => {
+    if (request.method === 'GET' && request.pathname === '/api/v1/public/repositories/alice/secret-plans') {
+      return { status: 404, body: { error: { code: 'not_found', message: 'not found' } } };
+    }
+    return anonymousApi(request);
+  });
+  await page.goto('/alice/secret-plans');
+  await expect(page.locator('.auth-reason')).toHaveText('alice/secret-plans is private or does not exist. Sign in if you were given access.');
+  await page.goto('/login/device?code=WDJB-MJHT');
+  await expect(page.locator('.auth-reason')).toContainText('finish connecting cxt on your computer');
+  await page.goto('/connect/mcp?request=req_1');
+  await expect(page.locator('.auth-reason')).toContainText('whether an agent may read your CXTHub sessions');
+  expect(unexpected).toEqual([]);
+});
+
+test('device approval names the account and words an expired code in the UI language', async ({ page }) => {
+  const unexpected = await installApiFixture(page, ({ method, pathname }) => {
+    if (method === 'GET' && pathname === '/api/v1/me') {
+      return { body: { id: 'user-1', email: 'alice@example.test', name: 'Alice', username: 'alice', locale: 'en' } };
+    }
+    if (method === 'POST' && pathname === '/api/v1/auth/device/approve') {
+      return { status: 404, body: { error: { code: 'not_found', message: 'pairing not found' } } };
+    }
+    if (method === 'PATCH' && pathname === '/api/v1/me') {
+      return { body: { id: 'user-1', email: 'alice@example.test', name: 'Alice', username: 'alice', locale: 'ko' } };
+    }
+    return undefined;
+  });
+  await page.goto('/login/device');
+  await expect(page.locator('.device-help')).toContainText('Open the link that cxt login printed');
+  await expect(page.locator('.device-code')).toHaveCount(0);
+  await page.goto('/login/device?code=WDJB-MJHT');
+  await expect(page.locator('.device-account')).toContainText('Signed in as alice@example.test');
+  await page.getByRole('button', { name: 'Approve', exact: true }).click();
+  await expect(page.locator('.device-card .err')).toHaveText('This code has expired or was already used. Run cxt login again in your terminal.');
+  await expect(page.getByRole('button', { name: 'Approve', exact: true })).toHaveCount(0);
+  // The page has a language picker: the message follows it.
+  await page.locator('.device-card').getByRole('combobox', { name: 'Language' }).selectOption('ko');
+  await expect(page.locator('.device-card .err')).toHaveText(ko.device.expired);
+  expect(unexpected).toEqual([]);
+});
+
+test('an expired MCP connection request stops asking and says how to start again', async ({ page }) => {
+  const pageErrors = capturePageErrors(page);
+  const unexpected = await installApiFixture(page, ({ method, pathname }) => {
+    if (method === 'GET' && pathname === '/api/v1/me') {
+      return { body: { id: 'user-1', email: 'alice@example.test', name: 'Alice', username: 'alice', locale: 'en' } };
+    }
+    if (method === 'GET' && pathname === '/api/v1/oauth/requests/req_old') {
+      return { status: 404, body: { error: { code: 'not_found', message: 'authorization request expired' } } };
+    }
+    if (method === 'PATCH' && pathname === '/api/v1/me') {
+      return { body: { id: 'user-1', email: 'alice@example.test', name: 'Alice', username: 'alice', locale: 'ko' } };
+    }
+    return undefined;
+  });
+  await page.goto('/connect/mcp?request=req_old');
+  await expect(page.locator('.mcp-consent-card h1')).toHaveText('This connection request can’t be used');
+  await expect(page.locator('.mcp-consent-card [role="alert"]')).toHaveText('This connection request has expired or does not exist.');
+  await expect(page.locator('.mcp-consent-card')).toContainText('Start the connection again from your agent');
+  await expect(page.getByRole('button', { name: 'Connect read-only' })).toHaveCount(0);
+  await page.locator('.mcp-consent-card').getByRole('combobox', { name: 'Language' }).selectOption('ko');
+  await expect(page.locator('.mcp-consent-card h1')).toHaveText(ko.oauth.unusableTitle);
+  await expect(page.locator('.mcp-consent-card [role="alert"]')).toHaveText(ko.oauth.requestExpired);
+  expect(pageErrors).toEqual([]);
+  expect(unexpected).toEqual([]);
+});
+
+test('joining a repository through an invite link says so, with the role', async ({ page }) => {
+  const pageErrors = capturePageErrors(page);
+  const joined = { id: repositoryId, name: 'cxthub', slug: 'cxthub', owner_id: 'user-2', owner_username: 'alice', effective_role: 'member', visibility: 'private', created_at: '2026-08-01T00:00:00Z' };
+  const unexpected = await installApiFixture(page, ({ method, pathname, searchParams }) => {
+    if (method === 'GET' && pathname === '/api/v1/me') {
+      return { body: { id: 'user-1', email: 'bob@example.test', name: 'Bob', username: 'bob', locale: 'en' } };
+    }
+    if (method === 'POST' && pathname === '/api/v1/invites/inv_e2e/accept') return { body: joined };
+    if (method === 'GET' && pathname === '/api/v1/repositories') return { body: [joined] };
+    if (method === 'GET' && pathname === '/api/v1/repos' && searchParams.get('repository') === repositoryId) return { body: [] };
+    if (method === 'GET' && pathname === `/api/v1/repositories/${repositoryId}/members`) return { body: [] };
+    return undefined;
+  });
+  await page.goto('/invite/inv_e2e');
+  await expect(page).toHaveURL(/\/alice\/cxthub$/);
+  await expect(page.locator('.toast')).toHaveText('Joined repository "cxthub" as member.');
+  expect(pageErrors).toEqual([]);
+  expect(unexpected).toEqual([]);
+});
+
+test('an unknown address shows the site header and a way home', async ({ page }) => {
+  const unexpected = await installApiFixture(page, anonymousApi);
+  await page.goto('/settings/no-such-page');
+  await expect(page.locator('.not-found h1')).toHaveText('Page not found.');
+  await expect(page.locator('.landing-header')).toBeVisible();
+  await page.locator('.not-found').getByRole('button', { name: 'Home', exact: true }).click();
+  await expect(page.locator('.landing-hero')).toBeVisible();
+  expect(unexpected).toEqual([]);
+});
+
+test('signed in, the landing and pricing lead to my repositories', async ({ page }) => {
+  // Only where the buttons lead is checked here; the pages they open have their own tests.
+  await installApiFixture(page, ({ method, pathname }) => {
+    if (method === 'GET' && pathname === '/api/v1/me') {
+      return { body: { id: 'user-1', email: 'alice@example.test', name: 'Alice', username: 'alice', locale: 'en' } };
+    }
+    return undefined;
+  });
+  await page.goto('/');
+  await page.locator('.landing-hero').getByRole('button', { name: 'My repositories', exact: true }).click();
+  await expect(page).toHaveURL(/\/alice$/);
+  await page.goto('/');
+  await page.locator('.landing-cta').getByRole('button', { name: 'Create a repository', exact: true }).click();
+  await expect(page).toHaveURL(/\/settings\/repositories\/new$/);
+  await page.goto('/pricing');
+  await page.getByRole('button', { name: 'Go to my repositories', exact: true }).click();
+  await expect(page).toHaveURL(/\/alice$/);
 });
 
 test('pricing offers free access without a billable allowance or calculator', async ({ page }) => {
@@ -178,14 +356,14 @@ test('members page orders invites, role capabilities, and members without page o
 
   await page.reload();
   await expect(matrix).toBeVisible();
-  await page.locator('.tabs').getByRole('button', { name: /^Connected/ }).click();
+  await page.locator('.tabs').getByRole('button', { name: /^Code repositories/ }).click();
   await expect(page).toHaveURL(/\/alice\/cxthub\?tab=connections$/);
-  await expect(page.locator('.tab.on')).toContainText('Connected');
+  await expect(page.locator('.tab.on')).toContainText('Code repositories');
   await page.goBack();
   await expect(page).toHaveURL(/\/alice\/cxthub\?tab=members$/);
   await expect(matrix).toBeVisible();
   await page.goForward();
-  await expect(page.locator('.tab.on')).toContainText('Connected');
+  await expect(page.locator('.tab.on')).toContainText('Code repositories');
   await page.locator('.tabs').getByRole('button', { name: 'Settings', exact: true }).click();
   await expect(page).toHaveURL(/\/alice\/cxthub\?tab=settings$/);
   await expect(page.locator('.permission-controls')).toBeVisible();
@@ -400,14 +578,13 @@ test('Organization owner opens repositories directly and retains audited adminis
 
   await page.goto('/acme');
   await expect(page.locator('.profile-name')).toHaveText('Acme Engineering');
-  await expect(page.locator('.organization-access-note')).toContainText('owners have owner access to every repository');
-  await expect(page.getByRole('tab', { name: 'People' })).toBeVisible();
-  await expect(page.getByRole('tab', { name: 'Audit log' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'People' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Audit log' })).toBeVisible();
   await expect(page.locator('.repository-card')).toBeEnabled();
   await expect(page.getByRole('button',{name:'Emergency read access'})).toHaveCount(0);
 
   expect(usageReads).toBe(0);
-  await page.getByRole('tab', { name: 'Storage usage' }).click();
+  await page.getByRole('button', { name: 'Storage usage' }).click();
   await expect(page.locator('.storage-state')).toHaveText('Storage limit reached');
   await expect(page.locator('.storage-totals')).toContainText('50 GiB');
   await expect(page.locator('.storage-totals')).toContainText('56 GiB');
@@ -417,13 +594,15 @@ test('Organization owner opens repositories directly and retains audited adminis
   await expect(page.locator('.storage-totals')).toContainText('49 GiB');
   expect(usageReads).toBeGreaterThan(1);
 
-	await page.getByRole('tab', { name: 'People' }).click();
-	const lastOwnerRole = page.getByRole('combobox', { name: "Change Owner's Organization role" });
+	await page.getByRole('button', { name: 'People' }).click();
+	await expect(page.locator('.organization-access-note')).toContainText('owners have owner access to every repository');
+	await expect(page).toHaveURL(/\/acme\?tab=people$/);
+	const lastOwnerRole = page.getByRole('combobox', { name: "Change Owner's organization role" });
 	await expect(lastOwnerRole).toBeDisabled();
-	await expect(lastOwnerRole).toHaveAttribute('title', 'An Organization must always retain at least one Owner.');
+	await expect(lastOwnerRole).toHaveAttribute('title', 'An organization must always keep at least one owner.');
 	await expect(page.getByLabel('Email or @username')).toBeVisible();
   await expect(page.getByRole('button', {name:'Create invitation',exact:true})).toBeVisible();
-	await page.getByRole('tab', { name: 'Repositories' }).click();
+	await page.getByRole('button', { name: 'Repositories' }).click();
 
   expect(pageErrors).toEqual([]);
   expect(unexpected).toEqual([]);
@@ -597,8 +776,9 @@ test('independent API and MCP complete remote OAuth consent, PKCE, read-only cal
   await expect(page.getByText('Connected MCP applications', {exact:true})).toBeVisible();
   await expect(page.getByRole('main')).toContainText('Codex App E2E');
   await expect(page.getByRole('dialog')).toHaveCount(0);
+  page.once('dialog', dialog => void dialog.accept());
   await page.getByRole('button', {name:'Disconnect application',exact:true}).click();
-  await expect(page.getByText('No connected applications', {exact:true})).toBeVisible();
+  await expect(page.getByText(/^No connected applications\./)).toBeVisible();
   const refresh = await api.post('/oauth/token', {form:{grant_type:'refresh_token',client_id:client.client_id,refresh_token:tokens.refresh_token,resource:`${origin}/mcp`}});
   expect(refresh.status()).toBe(400);
   const afterRevoke = await api.post('/mcp', {

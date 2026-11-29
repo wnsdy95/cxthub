@@ -220,9 +220,10 @@ func (f *SessionUploadFiles) KeepSessionUpload(ctx context.Context, cwd string, 
 	if err != nil {
 		return err
 	}
-	// The report of a refused upload is not what the server holds; the copy
-	// kept stays the one that was last sent and taken.
-	if entry.Report != domain.SegmentPushRefused {
+	// The report of a refused upload, or of one the server did not take
+	// because it kept the earlier report, is not what the server holds; the
+	// copy kept stays the one that was last sent and taken.
+	if entry.Report != domain.SegmentPushRefused && entry.Report != domain.SegmentPushKept {
 		report, err := json.MarshalIndent(sessionUploadReportFile{Provider: upload.Provider, SessionID: upload.SessionID, Body: upload.Body}, "", "  ")
 		if err != nil {
 			return err

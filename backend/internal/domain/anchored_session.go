@@ -169,6 +169,11 @@ type AnchoredSpawn struct {
 	AtRecord  string `json:"at_record"`
 	AtOrdinal int    `json:"at_ordinal"`
 	Rule      string `json:"rule"`
+	// CallID is the parent's tool call that spawned this session, as the
+	// parent's conversation names it, when the spawn point is that call. It
+	// is an identifier the coding tool gave the call, as the record is one it
+	// gave the record, and says nothing of what the call asked.
+	CallID string `json:"call_id,omitempty"`
 }
 
 // AnchoredAgentCall is one agent-to-agent call the session's tool recorded.
@@ -270,6 +275,10 @@ type AnchoredSummarySpawn struct {
 	SegmentNo   int    `json:"segment_no,omitempty"`
 	Uncommitted bool   `json:"uncommitted,omitempty"`
 	Rule        string `json:"rule"`
+	// CallID is the parent's tool call that spawned the session, when the
+	// report names it: the parent's conversation links that call to this
+	// session.
+	CallID string `json:"call_id,omitempty"`
 }
 
 // AnchoredSummaryCommit is a commit one of the session's segments ends at.
@@ -395,6 +404,9 @@ func (b AnchoredSessionBody) Validate() error {
 	}
 	if b.Spawn != nil && (b.Parent == "" || !anchoredText(b.Spawn.AtRecord, anchoredNameLimit, true) || b.Spawn.AtOrdinal < 0 || !anchoredOneOf(b.Spawn.Rule, AnchoredSpawnToolCall, AnchoredSpawnStartTime)) {
 		return anchoredInvalid("spawn point needs a parent, a record and a known rule")
+	}
+	if b.Spawn != nil && b.Spawn.CallID != "" && (b.Spawn.Rule != AnchoredSpawnToolCall || !anchoredText(b.Spawn.CallID, anchoredNameLimit, true)) {
+		return anchoredInvalid("a spawning call is named only for a spawn point found at that call, as plain text")
 	}
 	if !anchoredText(b.Machine, anchoredNameLimit, false) {
 		return anchoredInvalid("machine label is not plain text")
@@ -625,11 +637,11 @@ func (s AnchoredSession) Summary() AnchoredSessionSummary {
 func (b AnchoredSessionBody) SpawnedIn(spawn AnchoredSpawn) (AnchoredSummarySpawn, bool) {
 	for index, segment := range b.Segments {
 		if spawn.AtOrdinal >= segment.FirstOrdinal && spawn.AtOrdinal <= segment.LastOrdinal {
-			return AnchoredSummarySpawn{SegmentNo: index + 1, Rule: spawn.Rule}, true
+			return AnchoredSummarySpawn{SegmentNo: index + 1, Rule: spawn.Rule, CallID: spawn.CallID}, true
 		}
 	}
 	if part := b.Uncommitted; part != nil && spawn.AtOrdinal >= part.FirstOrdinal && spawn.AtOrdinal <= part.LastOrdinal {
-		return AnchoredSummarySpawn{Uncommitted: true, Rule: spawn.Rule}, true
+		return AnchoredSummarySpawn{Uncommitted: true, Rule: spawn.Rule, CallID: spawn.CallID}, true
 	}
 	return AnchoredSummarySpawn{}, false
 }

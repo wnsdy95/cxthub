@@ -99,7 +99,7 @@ test('profile menu opens four real pages with reload and browser history', async
   await expect(page.getByRole('heading', { name: 'Account settings', exact: true })).toBeVisible();
   await expect(page.getByRole('dialog')).toHaveCount(0);
   await page.reload();
-  await expect(page.getByLabel('Username — URL handle', { exact: true })).toHaveValue('alice');
+  await expect(page.getByLabel('Username (used in your address)', { exact: true })).toHaveValue('alice');
   await followMenu(page, 'My profile');
   await expect(page).toHaveURL(/\/alice$/);
   await page.getByRole('link', { name: 'Edit profile', exact: true }).click();
@@ -115,16 +115,16 @@ test('account page saves without a modal and refreshes the profile and its URL',
   await page.getByRole('link', { name: 'Edit profile', exact: true }).click();
   const save = page.getByRole('button', { name: 'Save', exact: true });
   await expect(save).toBeDisabled();
-  await page.getByLabel('Nickname — display name', { exact: true }).fill('Alice Updated');
-  await page.getByLabel('Username — URL handle', { exact: true }).fill('taken');
+  await page.getByLabel('Display name', { exact: true }).fill('Alice Updated');
+  await page.getByLabel('Username (used in your address)', { exact: true }).fill('taken');
   await save.click();
   await expect(page.getByRole('alert')).toContainText('already taken');
-  await expect(page.getByLabel('Nickname — display name', { exact: true })).toHaveValue('Alice Updated');
-  await page.getByLabel('Username — URL handle', { exact: true }).fill('Alice-Updated');
+  await expect(page.getByLabel('Display name', { exact: true })).toHaveValue('Alice Updated');
+  await page.getByLabel('Username (used in your address)', { exact: true }).fill('Alice-Updated');
   await save.click();
   await expect(page.getByRole('status').filter({ hasText: 'Saved' })).toBeVisible();
   await expect(save).toBeDisabled();
-  await expect(page.getByLabel('Username — URL handle', { exact: true })).toHaveValue('alice-updated');
+  await expect(page.getByLabel('Username (used in your address)', { exact: true })).toHaveValue('alice-updated');
   await expect(page).toHaveURL(/\/settings\/account$/);
   await expect(page.getByText('Connected MCP applications', { exact: true })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Issue token', exact: true })).toBeVisible();
@@ -134,7 +134,7 @@ test('account page saves without a modal and refreshes the profile and its URL',
   await expect(page).toHaveURL(/\/alice-updated$/);
   await expect(page.locator('.profile-name')).toHaveText('Alice Updated');
   await page.goBack();
-  await expect(page.getByLabel('Nickname — display name', { exact: true })).toHaveValue('Alice Updated');
+  await expect(page.getByLabel('Display name', { exact: true })).toHaveValue('Alice Updated');
   expect(fixture.writes.at(-1)?.body).toEqual({ username: 'Alice-Updated', nickname: 'Alice Updated' });
   expect(errors).toEqual([]);
   expect(fixture.unexpected).toEqual([]);
@@ -147,7 +147,7 @@ for (const section of ['organizations', 'enterprises'] as const) {
     const isOrganization = section === 'organizations';
     await page.goto(`/settings/${section}`);
     await expect(page.locator('main .empty-box')).toBeVisible();
-    await page.getByRole('link', { name: isOrganization ? 'Create an Organization' : 'Create enterprise', exact: true }).click();
+    await page.getByRole('link', { name: isOrganization ? 'Create organization' : 'Create enterprise', exact: true }).click();
     await expect(page).toHaveURL(new RegExp(`/settings/${section}/new$`));
     await page.reload();
     const form = page.locator('.account-create-form');
@@ -167,8 +167,8 @@ for (const section of ['organizations', 'enterprises'] as const) {
 test('list errors stay distinct from empty membership and can retry', async ({ page }) => {
   const fixture = await accountFixture(page, { failList: true });
   await page.goto('/settings/organizations');
-  await expect(page.getByRole('alert')).toHaveText('Cannot load organizations', { timeout: 15_000 });
-  await expect(page.getByText('You haven’t joined any organizations yet.', { exact: true })).toHaveCount(0);
+  await expect(page.getByRole('alert')).toHaveText('You don’t have permission to see or change this.', { timeout: 15_000 });
+  await expect(page.getByText(/^You haven’t joined any organizations yet./)).toHaveCount(0);
   fixture.recover();
   await page.getByRole('button', { name: 'Try again', exact: true }).click();
   await expect(page.getByRole('link', { name: /Acme Engineering/ })).toBeVisible();
@@ -228,11 +228,9 @@ for (const width of [1280, 390]) {
       await expect(page.locator('.settings-slot')).toHaveCount(2);
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
       expect(await page.locator('.account-field-grid').evaluate((element) => getComputedStyle(element).gridTemplateColumns.split(' ').length)).toBe(width > 700 ? 2 : 1);
-      const help = page.locator('.account-context-help');
-      await expect(help).not.toHaveAttribute('open');
-      await help.locator('summary').click();
-      await expect(help.locator('p')).toContainText('cxt config load.mode');
-      await help.locator('summary').click();
+      // Language is the only preference: it applies at once, and saving is for the profile alone.
+      await expect(page.locator('section[aria-labelledby="account-preferences-title"] select')).toHaveCount(1);
+      await expect(page.locator('.account-savebar [role="status"]')).toHaveText(locale === 'en' ? 'Save to apply profile changes.' : ko.accountUI.saveHint);
       expect(fixture.reads.some((url) => url.includes('/storage'))).toBe(false);
       await page.evaluate(() => window.scrollTo(0, 0));
       await page.screenshot({ path: testInfo.outputPath(`account-polished-${locale}-${width}.png`), fullPage: true });
@@ -296,7 +294,7 @@ for (const width of [1280, 390]) {
     await trigger.click();
     await menu.getByRole('menuitem', { name: 'New organization' }).click();
     await expect(page).toHaveURL(/\/settings\/organizations\/new$/);
-    await expect(page.getByRole('heading', { name: 'Create an Organization' })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Create organization' })).toBeVisible();
     await page.goBack();
     await trigger.click();
     await page.getByRole('button', { name: 'Profile menu', exact: true }).click();

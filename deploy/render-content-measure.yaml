@@ -1,0 +1,27 @@
+# A one-off, read-only operator job for the Render deployment described in
+# RENDER.md: it measures how much of the database conversation content takes,
+# and how much of it no stored session report or pending upload still needs
+# (schemas/db/maintenance/content_measure.sql). It runs from inside the private
+# network of cxthub-postgres, as the account cxthub-api uses, so the IP allow
+# list stays closed and no credential leaves Render. It writes nothing.
+#
+# Create a Blueprint from this file (it defines only this cron job and changes
+# no other resource), run the job once, read its output in its logs, remove the
+# job's CXT_POSTGRES_DSN, then delete the job. Running it again only measures
+# again.
+services:
+  - type: cron
+    name: cxthub-content-measure
+    runtime: docker
+    dockerfilePath: ./deploy/content-measure.Dockerfile
+    dockerContext: .
+    plan: starter
+    region: singapore
+    # Once a year at most; it is meant to be run by hand and then deleted.
+    schedule: "0 0 1 1 *"
+    envVars:
+      - key: CXT_POSTGRES_DSN
+        fromService:
+          type: web
+          name: cxthub-api
+          envVarKey: CXT_POSTGRES_DSN

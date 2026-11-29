@@ -41,7 +41,7 @@ not run is made up for by the next one that does.
 |---|---|
 | `git commit` | The session that made the commit is cut at it. That part is a segment linked to the commit, and a summary of the session is written at that commit |
 | `git push` | Once the server sees the commit on GitHub, the segments that explain it open to whoever may view the repository |
-| `git switch` / `git checkout` | Nothing is restored or replaced. At its start or next prompt, a session on the branch is given the most recent summary another session wrote along that branch |
+| `git switch` / `git checkout` | Nothing is restored or replaced. At its start or next prompt, a session on the branch is given the most recent summary another session wrote along that branch, at a commit the folder has |
 | `git rebase` / `git cherry-pick` | The server recognizes the copy of a commit by its author time, author and subject, so the segment still opens when the copy is pushed |
 
 ## What CXTHub carries forward
@@ -53,8 +53,10 @@ not run is made up for by the next one that does.
 - **Summaries** — at each commit a session made: what was done, what is worth
   keeping, and what is left to do. They are made by fixed rules, without
   asking a model.
-- **Branch handoff** — a new session is given the most recent summary along
-  the branch its folder is on.
+- **Branch handoff** — a new session is given the most recent summary another
+  session wrote along the branch its folder is on, at a commit that folder has.
+  It records that session's work; that session's own requests, tasks and plans
+  are left out.
 - **Team reading** — a part of a session is read by you alone until the commit
   it explains is pushed. After that it is read by whoever may view the
   repository on your team's `cxtd` server, which you can host yourself.
@@ -163,8 +165,12 @@ An agent hook does one of two things. At the end of a turn and of a session it
 wakes the collector, which then reads the rest of a turn that committed or
 pushed in its middle. At session start and at a prompt it gives the session
 the most recent summary another session wrote along the branch its folder is
-on, once for each branch the session comes to. That text is at most 16 KiB. A hook carries no conversation to the
-server, and it never writes to the tool's own files.
+on, once for each branch the session comes to. The server walks that branch
+back from the newest of the folder's commits it has seen on GitHub, so what is
+given stands at a commit the folder has, even when the folder is behind its
+remote branch or on a branch GitHub does not hold. That text is at most 16 KiB
+and leaves out that session's own requests, tasks and plans. A hook carries no
+conversation to the server, and it never writes to the tool's own files.
 
 Claude Desktop's general **Chat** tab is not a Claude Code session and does not
 run these hooks. It is outside this integration.
