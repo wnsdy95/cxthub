@@ -92,6 +92,8 @@
     {"name": "workflow computed task", "text": "[Workflow harness — computed task] A workflow script computed the task below.\n  Review the parser change.", "harness": false, "workflow": "any"},
     {"name": "notice marked by its author", "text": "Base directory for this skill: /work/skills/review\n\nReview the change in small steps.", "harness": false, "agent_author": "harness:claude-code", "harness_author": true},
     {"name": "hand-back marked by its author", "text": "Another Claude session sent a message:\n<agent-message from=\"a1\">\n[Subagent hand-back] The text below is the final report of a sub-agent. The report follows:\n  Done.", "harness": false, "forwarded": "a1", "agent_author": "a1", "harness_author": false},
-    {"name": "cross-session stub", "text": "[A message from another Claude session: n]", "harness": false, "agent_author": "bridge:session_X", "harness_author": false}
+    {"name": "cross-session stub", "text": "[A message from another Claude session: n]", "harness": false, "agent_author": "bridge:session_X", "harness_author": false},
+    {"name": "resumed agent failure reported through its SendMessage call", "text": "<task-notification>\n<task-id>a3</task-id>\n<tool-use-id>toolu_S1</tool-use-id>\n<status>failed</status>\n<summary>Agent \"Fix the parser\" failed: rate limited</summary>\n</task-notification>", "harness": true, "calls": {"toolu_S1": "unknown:SendMessage"}, "report": {"call_id": "toolu_S1", "title": "Agent \"Fix the parser\" failed: rate limited", "badge": "failed"}},
+    {"name": "hand-back record with the tool's paragraph after the closing tag", "text": "Another Claude session sent a message:\n<agent-message from=\"a1\">\n[Subagent hand-back] The report follows:\n  Fixed the parser.\n</agent-message>\n\nThat \"other Claude session\" is an agent working inside this same session.", "harness": false, "forwarded": "a1"}
   ]
 }
