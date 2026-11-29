@@ -139,9 +139,13 @@ func (s *Service) PutAnchoredSession(ctx context.Context, repo domain.ContentHas
 		// server held in it were converted, and a cxt that still remembers
 		// them would point its report back at a document nobody can read. The
 		// same report sent again is answered above, as unchanged; a report
-		// already stored this way is still listed and still read.
-		if err := legacyContentOnly(body.Content); err != nil {
-			return domain.AnchoredSessionReceipt{}, err
+		// already stored this way is still listed. A server set up to publish
+		// that format (CXT_CONVERSATION_ROOT_PUBLICATION) takes reports that
+		// name it, as it takes the documents.
+		if !s.RootPublicationEnabled() {
+			if err := legacyContentOnly(body.Content); err != nil {
+				return domain.AnchoredSessionReceipt{}, err
+			}
 		}
 		if err := store.PutAnchoredSession(bound, next); err != nil {
 			return domain.AnchoredSessionReceipt{}, err

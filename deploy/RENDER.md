@@ -389,17 +389,31 @@ hashes and counts only, and a summary.
 
 1. Create a Blueprint from the file and run the job once as it is
    (`CONVERT_APPLY=false`): nothing is changed. Every line should say
-   `would-convert`; the summary gives the documents, their bytes and events,
-   those whose text holds the NUL character (search leaves it out of the
-   text it keeps), and any right the account lacks.
-2. Set `CONVERT_APPLY=true` and `CONVERT_LIMIT=3`, run it, and open those
-   sessions on the web: each reads to its end, and search finds it.
-3. Set `CONVERT_LIMIT=0` and run it again; it converts what is left, one
-   document at a time, `CONVERT_PAUSE` (1s) apart, and stops before a
-   document once the database is `CONVERT_MAX_DB_BYTES` (18 GB). A document it
-   leaves as it was says why (`skip:` to try again, `failed:` for a person to
-   look at), and the job then ends with an error. Running it again converts
-   only what is left.
+   `would-convert`. Each line names the reports that name the document, as
+   `named` (`codex:<session id>`), and gives its largest event
+   (`max_event_bytes`). The summary gives the documents, their bytes and
+   events, the largest event, those whose text holds the NUL character
+   (search leaves it out of the text it keeps), and any right the account
+   lacks. A document with an event the job that publishes documents cannot
+   take (32 MiB or more) is `failed:event-too-large` and is left for a
+   person.
+2. Pick a session you know from step 1's `named` (the one you saw answer
+   `unsupported document identity`, for one), set `CONVERT_ONLY` to that
+   line's `repo:root`, set `CONVERT_APPLY=true`, run the job, then set
+   `CONVERT_APPLY=false` again. Open the session on the web: it reads to its
+   end, and search finds it. Do the same with `CONVERT_LIMIT=3` and no
+   `CONVERT_ONLY`; each converted line names the sessions to open.
+3. Before each apply run, look at the database's disk on Render (the
+   metric counts the write-ahead log too) and run only with 2 GB or more
+   free. Set `CONVERT_ONLY` and `CONVERT_LIMIT` empty or `0`,
+   `CONVERT_APPLY=true`, and run it; it converts what is left, one document
+   at a time, `CONVERT_PAUSE` (1s) apart, and stops before a document once
+   the database is `CONVERT_MAX_DB_BYTES` (18 GB), with an error and the
+   `next_cursor` to go on from (`CONVERT_AFTER`). A document it leaves as it
+   was says why (`skip:` to try again, `failed:` for a person to look at),
+   and the job then ends with an error. Running it again converts only what
+   is left. Set `CONVERT_APPLY=false` again afterwards: the job keeps a
+   yearly schedule until it is deleted.
 4. Remove the job's `CXT_POSTGRES_DSN`, then delete the job and its Blueprint.
 
 ## Before provisioning

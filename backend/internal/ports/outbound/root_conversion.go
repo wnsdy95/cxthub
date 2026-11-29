@@ -24,10 +24,10 @@ type RootConversionStore interface {
 	// repository holds in the format the server reads, from its read index.
 	// A document not held, or held without its read index, is ErrNotFound.
 	ConvertedDocEvents(ctx context.Context, repo, doc domain.ContentHash) (int64, error)
-	// LockAnchoredSessionsNaming locks, in the caller's repository
-	// transaction, every stored report of the repository that names the
-	// document as a part, archived ones included, and lists them.
-	LockAnchoredSessionsNaming(ctx context.Context, repo, doc domain.ContentHash) ([]domain.AnchoredSessionName, error)
+	// AnchoredSessionsNaming lists every stored report of the repository
+	// that names the document as a part, archived ones included. With lock,
+	// it locks them in the caller's repository transaction.
+	AnchoredSessionsNaming(ctx context.Context, repo, doc domain.ContentHash, lock bool) ([]domain.AnchoredSessionName, error)
 	// ReplaceAnchoredSessionBody stores the session's body, body hash and
 	// revision when its stored body still has the previous hash, and
 	// changes nothing else: its uploader, times, archive mark, parent and

@@ -83,16 +83,20 @@ func (s *PostgresStore) ConvertedDocEvents(ctx context.Context, repo, doc domain
 	return events, nil
 }
 
-func (s *PostgresStore) LockAnchoredSessionsNaming(ctx context.Context, repo, doc domain.ContentHash) ([]domain.AnchoredSessionName, error) {
+func (s *PostgresStore) AnchoredSessionsNaming(ctx context.Context, repo, doc domain.ContentHash, lock bool) ([]domain.AnchoredSessionName, error) {
 	if err := validateHashes(repo, doc); err != nil {
 		return nil, err
 	}
-	if _, ok := ctx.Value(repositoryTxKey{}).(*repositoryTx); !ok {
-		return nil, fmt.Errorf("%w: reports are locked inside a repository transaction", domain.ErrValidation)
-	}
-	rows, err := s.db(ctx).Query(ctx, `SELECT provider, session_id FROM anchored_sessions
+	query := `SELECT provider, session_id FROM anchored_sessions
  WHERE repo_id=$1 AND body->'content'->'parts' @> jsonb_build_array(jsonb_build_object('doc',$2::text))
- ORDER BY provider, session_id FOR UPDATE`, string(repo), string(doc))
+ ORDER BY provider, session_id`
+	if lock {
+		if _, ok := ctx.Value(repositoryTxKey{}).(*repositoryTx); !ok {
+			return nil, fmt.Errorf("%w: reports are locked inside a repository transaction", domain.ErrValidation)
+		}
+		query += ` FOR UPDATE`
+	}
+	rows, err := s.db(ctx).Query(ctx, query, string(repo), string(doc))
 	if err != nil {
 		return nil, err
 	}

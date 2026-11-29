@@ -1,7 +1,6 @@
 package app
 
 import (
-	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -51,11 +50,16 @@ type RootConversion struct {
 	StreamBytes int64 `json:"stream_bytes"`
 	Events      int64 `json:"events"`
 	Parts       int   `json:"parts"`
-	// Sessions is the number of reports pointed at the converted document.
-	Sessions int `json:"sessions"`
-	// NUL counts the NUL characters the events may hold; search leaves them
-	// out of an event's text.
-	NUL int `json:"nul_suspect,omitempty"`
+	// MaxEventBytes is the size of the largest event.
+	MaxEventBytes int64 `json:"max_event_bytes"`
+	// Sessions is the number of reports pointed at the converted document,
+	// and Named the reports that name the root document, as provider:id, to
+	// open on the web.
+	Sessions int      `json:"sessions"`
+	Named    []string `json:"named,omitempty"`
+	// NUL counts the NUL characters the events hold; search leaves them out
+	// of an event's text.
+	NUL int `json:"nul,omitempty"`
 	// State is would-convert, converted, skip:<why> (left as it is, to try
 	// again) or failed:<why> (left as it is, for a person to look at).
 	State string `json:"state"`
@@ -110,13 +114,14 @@ func (s *Service) ConvertRootDocument(ctx context.Context, worker interface {
 		out.State = "failed:report-events"
 		return out, nil
 	}
-	if rootConversionNULs(nil, manifest.Envelope) > 0 {
+	var envelope rootStreamScan
+	if envelope.write(manifest.Envelope); envelope.nul > 0 {
 		// The envelope is kept as JSON the database checks, which cannot
 		// hold the character; such a document is left for a person.
 		out.State = "failed:nul-in-envelope"
 		return out, nil
 	}
-	legacy, nul, err := s.rootConversionHash(ctx, item.Repo, manifest)
+	legacy, scan, err := s.rootConversionHash(ctx, item.Repo, manifest)
 	if errors.Is(err, domain.ErrIntegrity) || errors.Is(err, domain.ErrNotFound) {
 		out.State = "failed:chunks"
 		return out, nil
@@ -124,7 +129,16 @@ func (s *Service) ConvertRootDocument(ctx context.Context, worker interface {
 	if err != nil {
 		return out, err
 	}
-	out.Legacy, out.NUL = legacy, nul
+	out.Legacy, out.NUL, out.MaxEventBytes = legacy, scan.nul, scan.largest()
+	if out.MaxEventBytes >= rootConversionEventLimit {
+		// The job that publishes the document refuses an event this large,
+		// and would try again for ever; such a document is left for a person.
+		out.State = "failed:event-too-large"
+		return out, nil
+	}
+	if out.Named, err = rootConversionNames(target.AnchoredSessionsNaming(ctx, item.Repo, item.Root, false)); err != nil {
+		return out, err
+	}
 	events, err := target.ConvertedDocEvents(ctx, item.Repo, legacy)
 	switch {
 	case err == nil:
@@ -157,68 +171,120 @@ func (s *Service) ConvertRootDocument(ctx context.Context, worker interface {
 		out.State = "failed:legacy-events"
 		return out, nil
 	}
-	out.Sessions, out.State, err = s.repointRootReports(ctx, target, item.Repo, item.Root, legacy)
+	var named []string
+	out.Sessions, named, out.State, err = s.repointRootReports(ctx, target, item.Repo, item.Root, legacy)
+	if out.State == "converted" {
+		out.Named = named
+	}
 	return out, err
 }
 
+// rootConversionEventLimit is the largest event the job that publishes a
+// document takes, less one byte; a test sets it lower.
+var rootConversionEventLimit int64 = domain.MaxLegacyStreamEventBytes
+
+func rootConversionNames(names []domain.AnchoredSessionName, err error) ([]string, error) {
+	if err != nil {
+		return nil, err
+	}
+	out := make([]string, len(names))
+	for i, name := range names {
+		out[i] = string(name.Provider) + ":" + name.SessionID
+	}
+	return out, nil
+}
+
 // rootConversionHash reads the root's chunks one at a time, checking each,
-// and hashes the document they make in the format the server reads.
-func (s *Service) rootConversionHash(ctx context.Context, repo domain.ContentHash, manifest domain.ConversationManifest) (domain.ContentHash, int, error) {
+// and hashes the document they make in the format the server reads. It
+// scans the events on the way: their sizes, and the NUL characters in them.
+func (s *Service) rootConversionHash(ctx context.Context, repo domain.ContentHash, manifest domain.ConversationManifest) (domain.ContentHash, rootStreamScan, error) {
 	sum := sha256.New()
 	sum.Write([]byte(`{"envelope":`))
 	sum.Write(manifest.Envelope)
 	sum.Write([]byte(`,"events":[`))
-	var carry []byte
-	nul := 0
+	var scan rootStreamScan
 	var streamed int64
 	for _, chunk := range manifest.Chunks {
 		body, err := s.blobs.GetChunk(ctx, repo, chunk.Hash)
 		if err != nil {
-			return "", 0, err
+			return "", scan, err
 		}
 		if int64(len(body)) != chunk.Bytes || domain.HashContent(body) != chunk.Hash {
-			return "", 0, fmt.Errorf("%w: chunk %s of the root document", domain.ErrIntegrity, chunk.Hash)
+			return "", scan, fmt.Errorf("%w: chunk %s of the root document", domain.ErrIntegrity, chunk.Hash)
 		}
 		streamed += chunk.Bytes
 		sum.Write(body)
-		nul += rootConversionNULs(carry, body)
-		carry = append(carry[:0], body[max(0, len(body)-rootConversionCarry):]...)
+		scan.write(body)
 	}
 	if streamed != manifest.StreamBytes {
-		return "", 0, fmt.Errorf("%w: the root document's chunks are not its stream", domain.ErrIntegrity)
+		return "", scan, fmt.Errorf("%w: the root document's chunks are not its stream", domain.ErrIntegrity)
 	}
 	sum.Write([]byte(`]}`))
-	return domain.ContentHash("sha256:" + hex.EncodeToString(sum.Sum(nil))), nul, nil
+	return domain.ContentHash("sha256:" + hex.EncodeToString(sum.Sum(nil))), scan, nil
 }
 
-// The character NUL is written \u0000 in the canonical JSON of an event; one
-// written across two chunks is counted once, by keeping the end of the
-// chunk before. A backslash written \\ before u0000 is text, not NUL.
-const rootConversionCarry = 6
+// rootStreamScan reads the canonical JSON of the events, the events one
+// after another with a comma between, a piece at a time as the chunks cut
+// it, wherever they cut it. It keeps the size of the largest event and
+// counts the NUL characters, which JSON writes \u0000 inside a string.
+type rootStreamScan struct {
+	depth             int
+	quoted, escaped   bool
+	unicode           int // the zeros read of a \u escape
+	event, maxEvent   int64
+	nul               int
+	unicodeInProgress bool
+}
 
-var rootConversionNUL = []byte(`\u0000`)
-
-func rootConversionNULs(carry, body []byte) int {
-	joined := append(append([]byte(nil), carry...), body...)
-	count := 0
-	for at := 0; ; {
-		found := bytes.Index(joined[at:], rootConversionNUL)
-		if found < 0 {
-			return count
+func (scan *rootStreamScan) write(body []byte) {
+	for _, char := range body {
+		if scan.depth == 0 && !scan.quoted && char == ',' {
+			scan.maxEvent = max(scan.maxEvent, scan.event)
+			scan.event = 0
+			continue
 		}
-		found += at
-		escapes := 0
-		for before := found - 1; before >= 0 && joined[before] == '\\'; before-- {
-			escapes++
+		scan.event++
+		if scan.quoted {
+			switch {
+			case scan.unicodeInProgress:
+				if char == '0' {
+					if scan.unicode++; scan.unicode == 4 {
+						scan.nul++
+						scan.unicodeInProgress = false
+					}
+					continue
+				}
+				// Another character, written as its four hexadecimal digits:
+				// the rest of them are ordinary text.
+				scan.unicodeInProgress = false
+				if char == '"' {
+					scan.quoted = false
+				}
+			case scan.escaped:
+				scan.escaped = false
+				if char == 'u' {
+					scan.unicodeInProgress, scan.unicode = true, 0
+				}
+			case char == '\\':
+				scan.escaped = true
+			case char == '"':
+				scan.quoted = false
+			}
+			continue
 		}
-		// One found wholly inside the carried end was counted with the chunk
-		// it came from.
-		if escapes%2 == 0 && found+len(rootConversionNUL) > len(carry) {
-			count++
+		switch char {
+		case '"':
+			scan.quoted = true
+		case '{', '[':
+			scan.depth++
+		case '}', ']':
+			scan.depth--
 		}
-		at = found + 1
 	}
 }
+
+// largest is the size of the largest event read.
+func (scan *rootStreamScan) largest() int64 { return max(scan.maxEvent, scan.event) }
 
 // publishConvertedDoc publishes the converted document through the job an
 // upload uses, and runs the jobs itself until that one ends. It answers a
@@ -235,6 +301,9 @@ func (s *Service) publishConvertedDoc(ctx context.Context, worker interface {
 	})
 	if errors.Is(err, domain.ErrValidation) || errors.Is(err, domain.ErrIntegrity) || errors.Is(err, domain.ErrForbidden) {
 		return "failed:job-refused", nil
+	}
+	if rootConversionBusy(err) {
+		return "skip:busy", nil
 	}
 	if err != nil {
 		return "", err
@@ -262,6 +331,11 @@ func (s *Service) publishConvertedDoc(ctx context.Context, worker interface {
 		case "rejected":
 			return "failed:job-rejected:" + job.Reason, nil
 		}
+		if job.Reason == "resource_limit" {
+			// The server could not hold the document within its limits; it
+			// tries again by itself, and a person decides what to do.
+			return "failed:job-resource-limit", nil
+		}
 		if time.Now().After(deadline) {
 			return "skip:job-unfinished", nil
 		}
@@ -285,23 +359,37 @@ func (s *Service) publishConvertedDoc(ctx context.Context, worker interface {
 // when no report names it any more. Each report keeps everything else: its
 // events, times, archive mark and commit links. When one report cannot be
 // pointed at it (it names both, it changed since it was read, its lock is
-// held), the write is undone as a whole and the document is left for the
-// next run.
-func (s *Service) repointRootReports(ctx context.Context, target outbound.RootConversionStore, repo, root, legacy domain.ContentHash) (int, string, error) {
+// held), or the converted document is no longer held, the write is undone
+// as a whole and the document is left for the next run. It answers the
+// reports it pointed at the converted document.
+func (s *Service) repointRootReports(ctx context.Context, target outbound.RootConversionStore, repo, root, legacy domain.ContentHash) (int, []string, string, error) {
 	store, err := s.anchoredSessionStore()
 	if err != nil {
-		return 0, "", err
+		return 0, nil, "", err
 	}
 	ctx = auditOperation(ctx, "anchored_session.converted")
+	var named []string
 	sessions, err := repositoryWrite(ctx, s, repo, func(bound context.Context) (int, error) {
-		have, err := s.blobs.HasDocs(bound, repo, []domain.ContentHash{root})
+		named = nil
+		// A report that is replaced or removed while the conversion waited
+		// for the repository may have taken the converted document with it;
+		// what is read here, under the repository's lock, stays until the
+		// write ends.
+		have, err := s.blobs.HasDocs(bound, repo, []domain.ContentHash{root, legacy})
 		if err != nil {
 			return 0, err
 		}
-		if len(have) == 0 {
+		held := map[domain.ContentHash]bool{}
+		for _, doc := range have {
+			held[doc] = true
+		}
+		if !held[root] {
 			return 0, rootConversionLeft("skip:root-not-held")
 		}
-		names, err := target.LockAnchoredSessionsNaming(bound, repo, root)
+		if !held[legacy] {
+			return 0, rootConversionLeft("skip:legacy-not-held")
+		}
+		names, err := target.AnchoredSessionsNaming(bound, repo, root, true)
 		if err != nil {
 			return 0, err
 		}
@@ -333,6 +421,7 @@ func (s *Service) repointRootReports(ctx context.Context, target outbound.RootCo
 				return 0, err
 			}
 			sessions++
+			named = append(named, string(name.Provider)+":"+name.SessionID)
 		}
 		if used, err := store.AnchoredContentInUse(bound, repo, root); err != nil {
 			return 0, err
@@ -342,19 +431,24 @@ func (s *Service) repointRootReports(ctx context.Context, target outbound.RootCo
 		return sessions, s.blobs.DeleteDoc(bound, repo, root)
 	})
 	var left rootConversionLeft
-	var state interface{ SQLState() string }
 	switch {
 	case err == nil:
-		return sessions, "converted", nil
+		return sessions, named, "converted", nil
 	case errors.As(err, &left):
-		return 0, string(left), nil
-	case errors.As(err, &state) && (state.SQLState() == "55P03" || state.SQLState() == "57014"):
-		// A lock another write holds, or a statement that took too long:
-		// the API is busy with the repository.
-		return 0, "skip:busy", nil
+		return 0, nil, string(left), nil
+	case rootConversionBusy(err):
+		return 0, nil, "skip:busy", nil
 	default:
-		return 0, "", err
+		return 0, nil, "", err
 	}
+}
+
+// rootConversionBusy is a lock another write holds, or a statement that
+// took too long: the API is busy with the repository, and the document is
+// left for the next run.
+func rootConversionBusy(err error) bool {
+	var state interface{ SQLState() string }
+	return errors.As(err, &state) && (state.SQLState() == "55P03" || state.SQLState() == "57014")
 }
 
 // rootConversionLeft undoes a repository write that leaves the document as

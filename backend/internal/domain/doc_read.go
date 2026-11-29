@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"strings"
+	"unicode/utf8"
 )
 
 // DocReadIndex is a rebuildable projection of verified canonical bytes. Offsets
@@ -26,13 +27,21 @@ type DocEventIndex struct {
 	Text   string      `json:"text,omitempty"`
 }
 
-// SearchableEventText is the text of an event that search looks in. It leaves
-// out the NUL character, which a database text column cannot hold and nobody
+// MaxSearchableEventTextBytes bounds the text search keeps of one event.
+// The database takes many times a text's size in memory to store and index
+// it, so a pasted log of megabytes would take more than a small database
+// has. The whole event is still stored and read; search finds it by the
+// start of its text.
+const MaxSearchableEventTextBytes = 256 << 10
+
+// SearchableEventText is the text of an event that search looks in, at most
+// MaxSearchableEventTextBytes of it, cut between characters. It leaves out
+// the NUL character, which a database text column cannot hold and nobody
 // searches for: a conversation that has one in a message is still stored,
 // and its text found by the rest of the message.
 func SearchableEventText(e CIREvent) string {
 	if e.Kind == EventReasoning {
-		return withoutNUL(e.RedactedSummary)
+		return searchableText(e.RedactedSummary)
 	}
 	if e.Kind != EventMessage && e.Kind != EventTurn {
 		return ""
@@ -43,14 +52,21 @@ func SearchableEventText(e CIREvent) string {
 			parts = append(parts, b.Text)
 		}
 	}
-	return withoutNUL(strings.Join(parts, "\n"))
+	return searchableText(strings.Join(parts, "\n"))
 }
 
-func withoutNUL(text string) string {
-	if strings.IndexByte(text, 0) < 0 {
+func searchableText(text string) string {
+	if strings.IndexByte(text, 0) >= 0 {
+		text = strings.ReplaceAll(text, "\x00", "")
+	}
+	if len(text) <= MaxSearchableEventTextBytes {
 		return text
 	}
-	return strings.ReplaceAll(text, "\x00", "")
+	cut := MaxSearchableEventTextBytes
+	for cut > 0 && !utf8.RuneStart(text[cut]) {
+		cut--
+	}
+	return text[:cut]
 }
 
 func BuildDocReadIndex(doc SessionDoc) (DocReadIndex, error) {

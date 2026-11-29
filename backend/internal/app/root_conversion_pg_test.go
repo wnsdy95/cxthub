@@ -164,7 +164,9 @@ func (f *rootConversionPGFixture) held(t *testing.T, doc domain.ContentHash) boo
 
 func (f *rootConversionPGFixture) work(t *testing.T) []domain.RootConversionItem {
 	t.Helper()
-	items, err := f.storage.RootConversionWork(f.system, "", "", 100)
+	// The listing starts at this fixture's repository: documents of other
+	// tests' repositories, before it, are not this test's.
+	items, err := f.storage.RootConversionWork(f.system, f.repo, "", 100)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -301,7 +303,7 @@ func TestPGRootDocumentIsConvertedToTheFormatTheServerReads(t *testing.T) {
 	// Converting.
 	conversion, err = f.service.ConvertRootDocument(context.Background(), f.workers.Finalization, items[0], RootConversionOptions{Apply: true, Poll: 10 * time.Millisecond, Wait: 20 * time.Second})
 	conversion = rootConversionStates(t, conversion, err, "converted")
-	if conversion.Legacy != legacy || conversion.Sessions != 2 {
+	if conversion.Legacy != legacy || conversion.Sessions != 2 || !slices.Equal(conversion.Named, []string{"codex:fork", "codex:original"}) || conversion.MaxEventBytes < int64(len(long)) {
 		t.Fatalf("the conversion: %+v", conversion)
 	}
 	for _, session := range []domain.AnchoredSession{original, fork} {
@@ -406,7 +408,9 @@ func TestPGRootConversionGoesOnWhereItStoppedAndLeavesWhatChanged(t *testing.T) 
 	if job := f.finish(t, status.ID); job.State != "completed" {
 		t.Fatalf("the converted document's job: %s %s", job.State, job.Reason)
 	}
-	both := f.storeReport(t, "both", "", domain.AnchoredContentPart{Doc: root, Identity: domain.DocumentIdentityRootV1, Events: 2}, domain.AnchoredContentPart{Doc: legacy, Events: 2})
+	// It sorts after the other report, which is pointed at the converted
+	// document first: that change is undone with the rest.
+	both := f.storeReport(t, "zz-both", "", domain.AnchoredContentPart{Doc: root, Identity: domain.DocumentIdentityRootV1, Events: 2}, domain.AnchoredContentPart{Doc: legacy, Events: 2})
 	items := f.work(t)
 	if len(items) != 1 {
 		t.Fatalf("the work: %+v", items)
@@ -423,7 +427,7 @@ func TestPGRootConversionGoesOnWhereItStoppedAndLeavesWhatChanged(t *testing.T) 
 	}
 	// Once that report is gone, the next run finishes the document.
 	if err := f.storage.WithinRepository(f.system, f.repo, func(bound context.Context) error {
-		return f.storage.DeleteAnchoredSession(bound, f.repo, domain.ProviderCodex, "both")
+		return f.storage.DeleteAnchoredSession(bound, f.repo, domain.ProviderCodex, "zz-both")
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -463,6 +467,50 @@ func TestPGRootConversionGoesOnWhereItStoppedAndLeavesWhatChanged(t *testing.T) 
 	rootConversionStates(t, conversion, err, "failed:report-events")
 	if now, err := f.storage.GetAnchoredSession(f.system, f.repo, domain.ProviderCodex, "odd"); err != nil || now.BodyHash != oddReport.BodyHash || !f.held(t, oddRoot) {
 		t.Fatalf("a document left for a person changed: %+v %v", now, err)
+	}
+	if err := f.storage.WithinRepository(f.system, f.repo, func(bound context.Context) error {
+		return f.storage.DeleteAnchoredSession(bound, f.repo, domain.ProviderCodex, "odd")
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	// A document with an event larger than the job that publishes it takes
+	// is left for a person, before any job is sent.
+	large := rootConversionCIR(t, "large-"+suffix, "Large "+suffix, strings.Repeat("x", 4096))
+	if err := f.service.ConfigureConversationRootPublication(true); err != nil {
+		t.Fatal(err)
+	}
+	largeRoot, _ := f.publishRoot(t, large)
+	if err := f.service.ConfigureConversationRootPublication(false); err != nil {
+		t.Fatal(err)
+	}
+	f.storeReport(t, "large", "", domain.AnchoredContentPart{Doc: largeRoot, Identity: domain.DocumentIdentityRootV1, Events: 2})
+	items = f.work(t)
+	if len(items) != 1 || items[0].Root != largeRoot {
+		t.Fatalf("the work: %+v", items)
+	}
+	limit := rootConversionEventLimit
+	rootConversionEventLimit = 4096
+	conversion, err = f.service.ConvertRootDocument(context.Background(), f.workers.Finalization, items[0], RootConversionOptions{Apply: true, Wait: 20 * time.Second})
+	rootConversionEventLimit = limit
+	conversion = rootConversionStates(t, conversion, err, "failed:event-too-large")
+	largeCanonical, err := domain.CanonicalBytes(large)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if f.held(t, domain.HashContent(largeCanonical)) || !f.held(t, largeRoot) || conversion.MaxEventBytes <= 4096 {
+		t.Fatalf("a document with an event too large: %+v", conversion)
+	}
+
+	// When the converted document is gone by the time the reports are
+	// pointed at it (a report that named it was replaced or removed while
+	// the conversion waited), nothing is changed.
+	gone := domain.HashContent([]byte("a converted document no longer held " + suffix))
+	if _, _, state, err := f.service.repointRootReports(f.system, f.storage, f.repo, largeRoot, gone); err != nil || state != "skip:legacy-not-held" {
+		t.Fatalf("pointing reports at a document not held: %s %v", state, err)
+	}
+	if now, err := f.storage.GetAnchoredSession(f.system, f.repo, domain.ProviderCodex, "large"); err != nil || now.Body.Content.Parts[0].Doc != largeRoot || !f.held(t, largeRoot) {
+		t.Fatalf("after pointing reports at a document not held: %+v %v", now, err)
 	}
 }
 

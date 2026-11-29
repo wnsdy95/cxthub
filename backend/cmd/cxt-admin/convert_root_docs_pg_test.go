@@ -67,61 +67,67 @@ func TestConvertRootDocsPGCommandLooksConvertsAndFindsNothingLeft(test *testing.
 	if err != nil {
 		test.Fatal(err)
 	}
-	cir := domain.CIRDocument{Envelope: domain.CIREnvelope{CIRVersion: "1", SourceProvider: "codex", SessionOriginID: "convert-" + suffix}, Events: []domain.CIREvent{
-		{Kind: domain.EventMessage, Seq: 0, Role: domain.RoleUser, Blocks: []domain.ContentBlock{{Type: "text", Text: "Convert this " + suffix}}},
-		{Kind: domain.EventMessage, Seq: 1, Role: domain.RoleAssistant, Blocks: []domain.ContentBlock{{Type: "text", Text: "Converted."}}},
-	}}
-	manifest, bodies, err := domain.ConversationManifestForCIR(cir)
-	if err != nil {
-		test.Fatal(err)
-	}
-	root, err := domain.ConversationManifestHash(manifest)
-	if err != nil {
-		test.Fatal(err)
-	}
-	raw, err := domain.CanonicalConversationManifest(manifest)
-	if err != nil {
-		test.Fatal(err)
-	}
-	if _, _, err := storage.PutChunks(system, repo, bodies); err != nil {
-		test.Fatal(err)
-	}
-	status, err := service.SubmitDocFinalization(system, repo, domain.DocumentRepresentation{Hash: root, Identity: domain.DocumentIdentityRootV1, RootManifest: raw})
-	if err != nil {
-		test.Fatal(err)
-	}
-	for attempt := 0; ; attempt++ {
-		job, err := storage.GetDocJob(system, repo, status.ID)
+	publish := func(name string) (domain.CIRDocument, domain.ContentHash) {
+		test.Helper()
+		cir := domain.CIRDocument{Envelope: domain.CIREnvelope{CIRVersion: "1", SourceProvider: "codex", SessionOriginID: name + "-" + suffix}, Events: []domain.CIREvent{
+			{Kind: domain.EventMessage, Seq: 0, Role: domain.RoleUser, Blocks: []domain.ContentBlock{{Type: "text", Text: "Convert this " + name + " " + suffix}}},
+			{Kind: domain.EventMessage, Seq: 1, Role: domain.RoleAssistant, Blocks: []domain.ContentBlock{{Type: "text", Text: "Converted."}}},
+		}}
+		manifest, bodies, err := domain.ConversationManifestForCIR(cir)
 		if err != nil {
 			test.Fatal(err)
 		}
-		if job.State == "completed" {
-			break
+		root, err := domain.ConversationManifestHash(manifest)
+		if err != nil {
+			test.Fatal(err)
 		}
-		if !job.Pending() || attempt > 200 {
-			test.Fatalf("the root document's job: %+v", job)
+		raw, err := domain.CanonicalConversationManifest(manifest)
+		if err != nil {
+			test.Fatal(err)
 		}
-		_ = workers.Finalization.Process(system, 1)
-		time.Sleep(20 * time.Millisecond)
+		if _, _, err := storage.PutChunks(system, repo, bodies); err != nil {
+			test.Fatal(err)
+		}
+		status, err := service.SubmitDocFinalization(system, repo, domain.DocumentRepresentation{Hash: root, Identity: domain.DocumentIdentityRootV1, RootManifest: raw})
+		if err != nil {
+			test.Fatal(err)
+		}
+		for attempt := 0; ; attempt++ {
+			job, err := storage.GetDocJob(system, repo, status.ID)
+			if err != nil {
+				test.Fatal(err)
+			}
+			if job.State == "completed" {
+				break
+			}
+			if !job.Pending() || attempt > 200 {
+				test.Fatalf("the root document's job: %+v", job)
+			}
+			_ = workers.Finalization.Process(system, 1)
+			time.Sleep(20 * time.Millisecond)
+		}
+		body := domain.AnchoredSessionBody{
+			RuleVersion: domain.AnchoredSessionRuleVersion, Scope: domain.AnchoredScopeFolder, Records: 2,
+			Content: &domain.AnchoredContent{Events: 2, Parts: []domain.AnchoredContentPart{{Doc: root, Identity: domain.DocumentIdentityRootV1, Events: 2}}},
+			Uncommitted: &domain.AnchoredUncommitted{AnchoredRange: domain.AnchoredRange{First: "m1", Last: "m2", FirstOrdinal: 0, LastOrdinal: 1, FirstEvent: 0, Events: 2},
+				Places: []domain.AnchoredPlace{{Worktree: "app", Branch: "main", Rule: domain.AnchoredPlaceRecorded}}},
+		}.Canonical()
+		bodyHash, err := body.Hash()
+		if err != nil {
+			test.Fatal(err)
+		}
+		at := time.Now().UTC().Truncate(time.Microsecond)
+		if err := storage.WithinRepository(system, repo, func(bound context.Context) error {
+			return storage.PutAnchoredSession(bound, domain.AnchoredSession{RepoID: repo, Provider: domain.ProviderCodex, SessionID: name + "-" + suffix,
+				Uploader: owner.ID, Revision: 1, BodyHash: bodyHash, CreatedAt: at, UpdatedAt: at, Body: body})
+		}); err != nil {
+			test.Fatal(err)
+		}
+		return cir, root
 	}
-	body := domain.AnchoredSessionBody{
-		RuleVersion: domain.AnchoredSessionRuleVersion, Scope: domain.AnchoredScopeFolder, Records: 2,
-		Content: &domain.AnchoredContent{Events: 2, Parts: []domain.AnchoredContentPart{{Doc: root, Identity: domain.DocumentIdentityRootV1, Events: 2}}},
-		Uncommitted: &domain.AnchoredUncommitted{AnchoredRange: domain.AnchoredRange{First: "m1", Last: "m2", FirstOrdinal: 0, LastOrdinal: 1, FirstEvent: 0, Events: 2},
-			Places: []domain.AnchoredPlace{{Worktree: "app", Branch: "main", Rule: domain.AnchoredPlaceRecorded}}},
-	}.Canonical()
-	bodyHash, err := body.Hash()
-	if err != nil {
-		test.Fatal(err)
-	}
-	at := time.Now().UTC().Truncate(time.Microsecond)
-	if err := storage.WithinRepository(system, repo, func(bound context.Context) error {
-		return storage.PutAnchoredSession(bound, domain.AnchoredSession{RepoID: repo, Provider: domain.ProviderCodex, SessionID: "session-" + suffix,
-			Uploader: owner.ID, Revision: 1, BodyHash: bodyHash, CreatedAt: at, UpdatedAt: at, Body: body})
-	}); err != nil {
-		test.Fatal(err)
-	}
-
+	cir, root := publish("session")
+	_, other := publish("other")
+	_, third := publish("third")
 	test.Setenv("CXT_POSTGRES_DSN", dsn)
 	test.Setenv("CXT_MIGRATIONS_DIR", migrations)
 	only := string(repo) + ":" + string(root)
@@ -177,5 +183,28 @@ func TestConvertRootDocsPGCommandLooksConvertsAndFindsNothingLeft(test *testing.
 	lines, summary, _, err = run("--only", only, "--apply")
 	if err != nil || len(lines) != 0 || summary["documents"] != float64(0) {
 		test.Fatalf("converting again: %v %v %v", lines, summary, err)
+	}
+	// A run that stops at the size the database may reach ends with an
+	// error and leaves the document as it was.
+	otherOnly := string(repo) + ":" + string(other)
+	lines, summary, _, err = run("--only", otherOnly, "--apply", "--max-db-bytes", "1")
+	if err == nil || len(lines) != 0 || summary["stopped_for"] != "max-db-bytes" {
+		test.Fatalf("stopping at the database's size: %v %v %v", lines, summary, err)
+	}
+	// A run given the cursor a stopped run printed goes on with the first
+	// document that run did not look at. The two documents left sort by
+	// their hash, after every other repository's before this one.
+	first, second := other, third
+	if second < first {
+		first, second = second, first
+	}
+	before := string(repo) + ":sha256:" + strings.Repeat("0", 64)
+	lines, summary, _, err = run("--after", before, "--limit", "1", "--pause", "0s")
+	if err != nil || len(lines) != 1 || lines[0]["root"] != string(first) || summary["stopped_for"] != "limit" || summary["next_cursor"] != string(repo)+":"+string(first) {
+		test.Fatalf("a run of one document: %v %v %v", lines, summary, err)
+	}
+	lines, _, _, err = run("--after", summary["next_cursor"].(string), "--limit", "1", "--pause", "0s")
+	if err != nil || len(lines) != 1 || lines[0]["root"] != string(second) {
+		test.Fatalf("going on from the printed cursor: %v %v", lines, err)
 	}
 }

@@ -187,6 +187,7 @@ type convertRootDocsSummary struct {
 	MaxStreamBytes   int64          `json:"max_stream_bytes"`
 	Events           int64          `json:"events"`
 	MaxEvents        int64          `json:"max_events"`
+	MaxEventBytes    int64          `json:"max_event_bytes"`
 	Sessions         int            `json:"sessions"`
 	NULDocuments     int            `json:"nul_documents"`
 	PendingRootJobs  int64          `json:"pending_root_jobs"`
@@ -261,6 +262,13 @@ func runConvertRootDocs(ctx context.Context, args []string, stdout, stderr io.Wr
 		return errors.New("convert-root-docs: " + summary.StoppedFor)
 	}
 	afterRepo, afterRoot := options.afterRepo, options.afterRoot
+	// The cursor printed when the run stops is the last document it looked
+	// at: --after takes the documents after it, so a run given it goes on
+	// with the first one this run did not look at.
+	cursor := ""
+	if options.afterRepo != "" {
+		cursor = string(options.afterRepo) + ":" + string(options.afterRoot)
+	}
 	converted, ordinal := 0, 0
 	var last time.Time
 work:
@@ -279,7 +287,7 @@ work:
 			}
 			if counted := map[bool]int{true: converted, false: ordinal}[options.apply]; options.limit > 0 && counted >= options.limit {
 				summary.StoppedFor = "limit"
-				summary.NextCursor = string(item.Repo) + ":" + string(item.Root)
+				summary.NextCursor = cursor
 				break work
 			}
 			size, err := target.DatabaseBytes(ctx)
@@ -288,7 +296,7 @@ work:
 			}
 			if options.apply && size >= options.maxDatabase {
 				summary.StoppedFor = "max-db-bytes"
-				summary.NextCursor = string(item.Repo) + ":" + string(item.Root)
+				summary.NextCursor = cursor
 				break work
 			}
 			if !last.IsZero() {
@@ -306,11 +314,12 @@ work:
 			result, err := service.ConvertRootDocument(ctx, workers.Finalization, item, app.RootConversionOptions{Apply: options.apply, Wait: options.wait})
 			if err != nil {
 				summary.StoppedFor = "error"
-				summary.NextCursor = string(item.Repo) + ":" + string(item.Root)
+				summary.NextCursor = cursor
 				_ = encoder.Encode(map[string]any{"summary": summary})
 				return fmt.Errorf("convert-root-docs: %s:%s: %w", item.Repo, item.Root, err)
 			}
 			last = time.Now()
+			cursor = string(item.Repo) + ":" + string(item.Root)
 			ordinal++
 			if result.State == "converted" {
 				converted++
@@ -325,6 +334,7 @@ work:
 			summary.MaxStreamBytes = max(summary.MaxStreamBytes, result.StreamBytes)
 			summary.Events += result.Events
 			summary.MaxEvents = max(summary.MaxEvents, result.Events)
+			summary.MaxEventBytes = max(summary.MaxEventBytes, result.MaxEventBytes)
 			summary.Sessions += result.Sessions
 			if result.NUL > 0 {
 				summary.NULDocuments++
@@ -339,6 +349,9 @@ work:
 	}
 	if err := encoder.Encode(map[string]any{"summary": summary}); err != nil {
 		return err
+	}
+	if summary.StoppedFor == "max-db-bytes" {
+		return fmt.Errorf("convert-root-docs: stopped before the database grew past %d bytes; documents are left to convert after next_cursor", options.maxDatabase)
 	}
 	if summary.FailedOrSkipped > 0 {
 		return fmt.Errorf("convert-root-docs: %d documents were left as they were; their lines say why", summary.FailedOrSkipped)

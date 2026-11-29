@@ -1,7 +1,9 @@
 package domain
 
 import (
+	"strings"
 	"testing"
+	"unicode/utf8"
 )
 
 func TestDocReadIndexUsesCanonicalEventOrder(t *testing.T) {
@@ -50,5 +52,21 @@ func TestSearchableEventTextLeavesOutTheNULCharacter(t *testing.T) {
 	}
 	if got := SearchableEventText(CIREvent{Kind: EventMessage, Blocks: []ContentBlock{{Type: "text", Text: "plain"}}}); got != "plain" {
 		t.Fatalf("searchable text %q", got)
+	}
+}
+
+// Search keeps at most MaxSearchableEventTextBytes of an event's text, cut
+// between characters, so a pasted log of megabytes does not take the
+// database's memory; the rest of the event is still stored and read.
+func TestSearchableEventTextKeepsTheStartOfAVeryLongMessage(t *testing.T) {
+	// Korean text is written as escapes: the source tree is English only.
+	long := strings.Repeat("a\ud55c", MaxSearchableEventTextBytes)
+	got := SearchableEventText(CIREvent{Kind: EventMessage, Blocks: []ContentBlock{{Type: "text", Text: long}}})
+	if len(got) > MaxSearchableEventTextBytes || len(got) < MaxSearchableEventTextBytes-3 || !utf8.ValidString(got) || !strings.HasPrefix(long, got) {
+		t.Fatalf("kept %d bytes, valid %v", len(got), utf8.ValidString(got))
+	}
+	exact := strings.Repeat("b", MaxSearchableEventTextBytes)
+	if got := SearchableEventText(CIREvent{Kind: EventMessage, Blocks: []ContentBlock{{Type: "text", Text: exact}}}); got != exact {
+		t.Fatalf("a text of exactly the bound was cut to %d bytes", len(got))
 	}
 }
