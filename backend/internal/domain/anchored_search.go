@@ -115,6 +115,18 @@ func AnchoredSnippet(text, query string) (string, bool) {
 // in: the number of a segment, or the part after the last commit. In the
 // view another account is given, a part that is not open holds no event, so
 // an event of it is in no part.
+func (b AnchoredSessionBody) EventPart(event int) (segmentNo int, rest bool, ok bool) {
+	for index, segment := range b.Segments {
+		if !segment.Hidden && event >= segment.FirstEvent && event < segment.FirstEvent+segment.Events {
+			return index + 1, false, true
+		}
+	}
+	if part := b.Uncommitted; part != nil && event >= part.FirstEvent && event < part.FirstEvent+part.Events {
+		return 0, true, true
+	}
+	return 0, false, false
+}
+
 // PartEndedAt is when the part of the body that EventPart names ended: a
 // segment's end, or the end of the part after the last commit. A part whose
 // end is not known gives the session's end.
@@ -142,16 +154,4 @@ func CIREventTime(raw []byte) *time.Time {
 		return nil
 	}
 	return &at
-}
-
-func (b AnchoredSessionBody) EventPart(event int) (segmentNo int, rest bool, ok bool) {
-	for index, segment := range b.Segments {
-		if !segment.Hidden && event >= segment.FirstEvent && event < segment.FirstEvent+segment.Events {
-			return index + 1, false, true
-		}
-	}
-	if part := b.Uncommitted; part != nil && event >= part.FirstEvent && event < part.FirstEvent+part.Events {
-		return 0, true, true
-	}
-	return 0, false, false
 }
