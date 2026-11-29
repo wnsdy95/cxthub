@@ -134,6 +134,19 @@ func (s *Service) PutAnchoredSession(ctx context.Context, repo domain.ContentHas
 		default:
 			next.Revision, next.CreatedAt = existing.Revision+1, existing.CreatedAt
 		}
+		// A report names its conversation in the format the server reads. The
+		// earlier manifest-root format is no longer taken: the documents the
+		// server held in it were converted, and a cxt that still remembers
+		// them would point its report back at a document nobody can read. The
+		// same report sent again is answered above, as unchanged; a report
+		// already stored this way is still listed. A server set up to publish
+		// that format (CXT_CONVERSATION_ROOT_PUBLICATION) takes reports that
+		// name it, as it takes the documents.
+		if !s.RootPublicationEnabled() {
+			if err := legacyContentOnly(body.Content); err != nil {
+				return domain.AnchoredSessionReceipt{}, err
+			}
+		}
 		if err := store.PutAnchoredSession(bound, next); err != nil {
 			return domain.AnchoredSessionReceipt{}, err
 		}
@@ -160,6 +173,20 @@ func (s *Service) PutAnchoredSession(ctx context.Context, repo domain.ContentHas
 		}
 		return domain.AnchoredSessionReceipt{Revision: next.Revision, BodyHash: hash, Changed: true}, nil
 	})
+}
+
+// legacyContentOnly refuses content with a part in another format than the
+// one the server reads.
+func legacyContentOnly(content *domain.AnchoredContent) error {
+	if content == nil {
+		return nil
+	}
+	for _, part := range content.Parts {
+		if part.Identity != domain.DocumentIdentityLegacy {
+			return fmt.Errorf("%w: the report names a conversation document in the earlier format %s, which the server no longer takes; update cxt, or run: cxt config capture.identity legacy", domain.ErrUnsupportedDocumentIdentity, part.Identity)
+		}
+	}
+	return nil
 }
 
 func (s *Service) anchoredPublicationStore() (outbound.AnchoredPublicationStore, error) {

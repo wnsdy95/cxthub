@@ -177,7 +177,11 @@ before it named, that document is deleted when no other report uses it. A
 report that names no document is not taken over one that names some
 (`conversation_kept`): the run that sent it could not upload the
 conversation, and the stored report and its conversation stay until a run
-sends both.
+sends both. A report that names a document in the earlier manifest-root
+format is refused (`unsupported_document_identity`): the server reads only
+the hash of the canonical document, and the documents it held in the earlier
+format were converted (`cxt-admin convert-root-docs`, see
+[deploy/RENDER.md](../deploy/RENDER.md)).
 
 Two document identities exist: the hash of the canonical document, and the
 manifest-root identity described in

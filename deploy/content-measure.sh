@@ -1,6 +1,6 @@
 #!/bin/sh
-# The job of render-content-measure.yaml: psql runs the read-only measurement
-# of how much space conversation content takes, as the account in
+# The job of render-content-measure.yaml: psql runs the read-only measurements
+# of how much space conversation content takes, and what it belongs to, as the account in
 # CXT_POSTGRES_DSN. Where PGPASSWORD is set, it is that account's password, and
 # the one in the address is left out.
 set -eu
@@ -31,4 +31,13 @@ case $dsn in
     dsn=$base${query:+?$query}
     ;;
 esac
-exec psql "$dsn" -X -P pager=off -f /measure/content_measure.sql
+# Every measurement runs, one after another, each in its own session; with
+# MEASURE_FILES set (names separated by spaces), only those, in that order.
+files=/measure/*.sql
+if [ -n "${MEASURE_FILES:-}" ]; then
+  files=$(for name in $MEASURE_FILES; do printf '/measure/%s ' "$name"; done)
+fi
+for file in $files; do
+  echo "=== $(basename "$file")"
+  psql "$dsn" -X -P pager=off -f "$file" || echo "=== $(basename "$file") ended with status $?"
+done

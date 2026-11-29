@@ -1,0 +1,36 @@
+# A one-off operator job for the Render deployment described in RENDER.md: it
+# converts the conversation documents stored in the earlier manifest-root
+# format, which the server no longer reads, into the format it reads, and
+# points the session reports that name them at the converted documents
+# (cxt-admin convert-root-docs). It runs from inside the private network of
+# cxthub-postgres, as the account cxthub-api uses, while the API serves, so the
+# IP allow list stays closed and no credential leaves Render.
+#
+# Without CONVERT_APPLY=true it changes nothing: each document's line in the
+# job's logs says what converting it would do. Run it so first, read the
+# summary, then set CONVERT_APPLY=true with CONVERT_ONLY or a small
+# CONVERT_LIMIT, check the sessions each line names on the web, and run it
+# again without them. Running it again converts only what is left. Set
+# CONVERT_APPLY=false after every apply run: the job keeps the yearly schedule
+# below until it is deleted. Afterwards remove the job's CXT_POSTGRES_DSN and
+# delete the job.
+services:
+  - type: cron
+    name: cxthub-convert-root-docs
+    runtime: docker
+    dockerfilePath: ./deploy/convert-root-docs.Dockerfile
+    dockerContext: .
+    plan: starter
+    region: singapore
+    # Once a year at most; it is meant to be run by hand and then deleted.
+    schedule: "0 0 1 1 *"
+    envVars:
+      - key: CXT_POSTGRES_DSN
+        fromService:
+          type: web
+          name: cxthub-api
+          envVarKey: CXT_POSTGRES_DSN
+      - key: CONVERT_APPLY
+        value: "false"
+      - key: CONVERT_LIMIT
+        value: "0"

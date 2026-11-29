@@ -36,6 +36,17 @@ and who may read which part of it, is described in the
   document the repository does not hold is answered `content_not_held`, and
   cxt then uploads the whole conversation again instead of the parts it
   sealed earlier.
+- A report that names a document in the manifest-root format is refused
+  (`unsupported_document_identity`), whatever the repository requires; the
+  same report sent again unchanged is answered as stored. The server reads
+  conversations only as the hash of the canonical document. The root
+  documents it held were converted into that format from the chunks it held
+  already, and each report that named one names the converted document
+  (`cxt-admin convert-root-docs`, see [deploy/RENDER.md](../deploy/RENDER.md)).
+  The text search keeps of an event leaves out the NUL character, which a
+  database text column cannot hold, and is at most the first 256 KiB of the
+  event's text: the database takes many times a text's size in memory to
+  store and index it. The whole event is still stored and read.
 
 ## Compatibility and implementation boundaries
 
