@@ -91,12 +91,12 @@ export function PublicBrowse({
           )}
         </div>
         <div className="who">
+          <LocaleSwitcher />
+          {repositoryMetadata.visibility === 'public'
+            ? <span className="repository-card-vis public-view-chip">{t('common.publicView')}</span>
+            : <span className="vis-chip emergency">{t('organization.emergencyReadOnly')}</span>}
           {activeRepo && <RepositorySidebarToggle />}
           {me && <HeaderActions user={me} />}
-          <LocaleSwitcher />
-          <span className={`vis-chip${repositoryMetadata.visibility === 'public' ? '' : ' emergency'}`}>
-            {repositoryMetadata.visibility === 'public' ? t('common.publicView') : t('organization.emergencyReadOnly')}
-          </span>
           {onLogin && (
             <button
               className="ghost"
@@ -116,9 +116,9 @@ export function PublicBrowse({
           <div className="repository-head">
             <h2>
               {repositoryMetadata.name}
-              <span className={`vis-chip${repositoryMetadata.visibility === 'public' ? '' : ' emergency'}`}>
-                {repositoryMetadata.visibility === 'public' ? t('common.public') : t('common.private')}
-              </span>
+              {repositoryMetadata.visibility === 'public'
+                ? <span className="repository-card-vis">{t('common.public')}</span>
+                : <span className="vis-chip emergency">{t('common.private')}</span>}
             </h2>
             <p className="repository-meta">
               <code>

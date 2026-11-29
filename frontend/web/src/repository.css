@@ -7,7 +7,7 @@
 .repository-details-heading { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 .repository-details-heading h3 { margin: 0; font-size: 0.85rem; font-weight: 600; }
 .repository-details-heading button { font-size: 1.25rem; line-height: 1; min-height: 30px; min-width: 30px; }
-button.repository-side-toggle { display: inline-flex; align-items: center; gap: 7px; border: 1px solid var(--line); border-radius: 6px; padding: 6px 9px; white-space: nowrap; }
+button.ghost.repository-side-toggle { display: inline-flex; align-items: center; gap: 7px; border: 1px solid var(--line); border-radius: 6px; padding: 6px 9px; white-space: nowrap; }
 .repository-side-toggle[aria-expanded="true"] { color: var(--ink); background: var(--hover); }
 .repository-side-toggle svg { flex: none; }
 .app-side-right .about { margin: 0; }
@@ -23,7 +23,8 @@ button.repository-side-toggle { display: inline-flex; align-items: center; gap: 
   .repository-cols > .main { grid-column: 1; grid-row: 1; }
 }
 @media (max-width: 720px) {
-  .public-topbar { height: auto; min-height: 52px; flex-wrap: wrap; gap: 12px; padding: 12px 20px; }
+  .topbar.public-topbar { height: auto; min-height: 52px; flex-wrap: wrap; gap: 12px; padding: 12px 20px; }
+  .public-topbar .public-view-chip { display: none; }
   .public-topbar .topbar-left, .public-topbar .who { width: 100%; }
   .public-topbar .who { justify-content: flex-end; flex-wrap: wrap; }
   .public-topbar .create-menu-panel { position: absolute; top: calc(100% + 8px); right: 0; }
