@@ -955,6 +955,7 @@ export const en: Messages = {
     agentStatus_failed: 'failed',
     agentStatus_killed: 'killed',
     agentStatus_stopped: 'stopped',
+    agentStatus_pending: 'pending',
     openSubSession: 'Open the sub-session',
     openParentSession: 'Open the parent session',
     subSessionNotReported: 'Its sub-session is not uploaded or not open to you.',

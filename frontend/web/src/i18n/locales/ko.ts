@@ -958,6 +958,7 @@ export const ko = {
     agentStatus_failed: '실패함',
     agentStatus_killed: '강제로 멈춤',
     agentStatus_stopped: '멈춤',
+    agentStatus_pending: '대기 중',
     openSubSession: '하위 세션 열기',
     openParentSession: '부모 세션 열기',
     subSessionNotReported: '이 하위 세션은 올라와 있지 않거나 볼 수 없습니다.',

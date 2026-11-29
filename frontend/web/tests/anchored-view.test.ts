@@ -487,6 +487,13 @@ const notified = renderRows([message(0, 'user', '<task-notification>\n<task-id>b
   + '<summary>Background command "go test ./..." failed (exit code 1)</summary>\n</task-notification>')], { provider: 'claude' });
 assert.match(notified, /<div class="msg notice"><span class="msg-role">notice<\/span><div class="msg-body"><details class="tool-more"><summary><span class="notice-summary">Background command &quot;go test \.\/\.\.\.&quot; failed \(exit code 1\)<\/span> <span class="ref-badge failed">failed<\/span><\/summary><pre>&lt;task-notification&gt;/);
 assert.doesNotMatch(notified, /<code>&lt;task-notification&gt;<\/code>/);
+// A notification still waiting says so in every language; a status with no label of its own shows no badge.
+const notification = (status: string) => message(0, 'user', `<task-notification>\n<status>${status}</status>\n<summary>2 queued messages</summary>\n</task-notification>`);
+assert.match(renderRows([notification('pending')], { provider: 'claude' }), /<span class="notice-summary">2 queued messages<\/span> <span class="ref-badge">pending<\/span><\/summary>/);
+assert.equal(translate('ko', 'anchored.agentStatus_pending'), '\uB300\uAE30 \uC911');
+for (const status of ['queued', 'constructor']) {
+  assert.match(renderRows([notification(status)], { provider: 'claude' }), /<span class="notice-summary">2 queued messages<\/span><\/summary>/, status);
+}
 // A message of the person's without text, as an image becomes, is a quiet line in the turn of the prompt it came with.
 const withImage = [{ ...message(0, 'user', ''), ts: at(1) }, { ...message(1, 'user', 'Why is this red?'), ts: at(1) }, message(2, 'assistant', 'A lint error.')];
 for (const mode of ['chat', 'prompts'] as const) {

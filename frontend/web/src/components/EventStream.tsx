@@ -7,7 +7,7 @@ import {
 } from '../conversationView';
 import { harnessAuthor, messageHeadOfFragment, messageText, noticeEvent, taskNotificationLabel } from '../agentExchange';
 import { Markdown } from './Markdown';
-import { AgentExchangeContext, AgentExchangeRow, AgentText, AutomaticReads, RequestedReads, StatusBadge, agentExchangeLabelKey } from './AgentExchangeRow';
+import { AgentExchangeContext, AgentExchangeRow, AgentText, AutomaticReads, RequestedReads, StatusBadge, agentExchangeLabelKey, knownStatus } from './AgentExchangeRow';
 import { useDocEvent, useDocEventFragment } from '../hooks';
 import { ApiError } from '../api';
 import { DOCUMENT_RAW_EVENT_BYTES, DocumentReadLimitError } from '../documentReads';
@@ -385,7 +385,8 @@ function ToolResultRow({ ev }: { ev: CIREvent }) {
 
 // NoticeRow — what the coding tool itself wrote into the conversation: a reminder, a hook's output, an interrupt, a task
 // notification. Neither the person's words nor the agent's, so only its first line shows until it is opened; a task
-// notification, whose first line is always its opening tag, shows its summary and its status instead.
+// notification, whose first line is always its opening tag, shows its summary and its status instead: a status with a
+// label of its own, so that no word of the tool's shows untranslated.
 function NoticeRow({ ev }: { ev: DisplayEvent }) {
   const t = useT();
   const text = messageText(ev);
@@ -399,7 +400,7 @@ function NoticeRow({ ev }: { ev: DisplayEvent }) {
           <summary>
             {notification?.summary ? <span className="notice-summary">{notification.summary}</span>
               : <><code>{firstLine}</code>{text.trim().length > firstLine.length && ' …'}</>}
-            {notification?.status && <> <StatusBadge status={notification.status} /></>}
+            {notification?.status && knownStatus(notification.status) && <> <StatusBadge status={notification.status} /></>}
           </summary>
           <pre>{text}</pre>
         </details>
