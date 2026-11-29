@@ -26,7 +26,12 @@ export const DEFAULT_CONVERSATION_MODE: ConversationMode = 'chat';
  * everything else, the coding tool's notices among it.
  */
 export type ConversationRole = 'prompt' | 'answer' | 'exchange' | 'large' | 'attachment' | 'work';
-export interface ConversationItem { role: ConversationRole; exchange?: AgentExchange }
+/**
+ * `merged`: the event draws no row of its own, because the row of the one before it stands for it: a message without
+ * text right after another from the same moment. One message of the person's that held an image and an empty text, or
+ * two images, becomes two such events, and is shown as one attachment.
+ */
+export interface ConversationItem { role: ConversationRole; exchange?: AgentExchange; merged?: boolean }
 
 /** What one event is, read on its own. */
 export function conversationItemOf(event: ShownEvent, context: ConversationContext = {}): ConversationItem {
@@ -42,18 +47,22 @@ export function conversationItemOf(event: ShownEvent, context: ConversationConte
 /**
  * What each event is, by its event_index. Reading them in order also tells the first message from the parent, when
  * the events begin the conversation: that one is the request the sub-agent was started with. A request a workflow
- * relays from the person comes before it and is not it.
+ * relays from the person comes before it and is not it. It tells, too, which messages without text are one with the one
+ * before them (`merged`).
  */
 export function conversationItems(events: readonly ShownEvent[], context: ConversationContext = {}): Map<number, ConversationItem> {
   const items = new Map<number, ConversationItem>();
   let request = events[0]?.event_index === 0;
+  let previous: { event: ShownEvent; item: ConversationItem } | undefined;
   for (const event of events) {
     const item = conversationItemOf(event, context);
     if (item.exchange?.fromParent && item.exchange.label === 'messageFromParent' && request) {
       item.exchange = { ...item.exchange, label: 'requestFromParent' };
       request = false;
     } else if (item.role === 'answer' || item.role === 'prompt' || event.kind === 'tool_call') request = false;
+    if (item.role === 'attachment' && previous?.item.role === 'attachment' && sameMoment(previous.event, event)) item.merged = true;
     if (event.event_index !== undefined) items.set(event.event_index, item);
+    previous = { event, item };
   }
   return items;
 }
@@ -82,22 +91,24 @@ export interface ConversationTurn<Event> { prompt: Event | null; rest: Event[]; 
 export function conversationTurns<Event extends ShownEvent>(events: readonly Event[], items?: ReadonlyMap<number, ConversationItem>): ConversationTurn<Event>[] {
   const turns: ConversationTurn<Event>[] = [];
   let current: ConversationTurn<Event> = { prompt: null, rest: [] };
-  // Messages without text wait for what follows them: a prompt from the same moment takes them into its turn;
-  // anything else leaves them where they are, as rows of their own.
+  // Messages without text wait for what follows them: a prompt takes those from its own moment into its turn; anything
+  // else leaves them where they are, as rows of their own.
   let held: Event[] = [];
   for (const event of events) {
     const item = itemOf(items, event);
+    if (item.merged) continue;
     const prompt = item.role === 'prompt' || item.exchange?.fromParent;
     if (item.role === 'attachment') {
       held.push(event);
       continue;
     }
     if (!prompt && !conversationEventIsShown(event)) continue;
-    const joined = item.role === 'prompt' && held.length > 0 && held.every(attachment => sameMoment(attachment, event));
-    if (!joined) current.rest.push(...held);
+    let kept = held.length;
+    while (item.role === 'prompt' && kept > 0 && sameMoment(held[kept - 1], event)) kept--;
+    current.rest.push(...held.slice(0, kept));
     if (prompt) {
       if (current.prompt || current.rest.length) turns.push(current);
-      current = { prompt: event, rest: [], ...(joined ? { attachments: held } : {}) };
+      current = { prompt: event, rest: [], ...(kept < held.length ? { attachments: held.slice(kept) } : {}) };
     } else current.rest.push(event);
     held = [];
   }
@@ -106,7 +117,7 @@ export function conversationTurns<Event extends ShownEvent>(events: readonly Eve
   return turns;
 }
 
-// Events of one record share its moment.
+// Events of one record share its moment; an event without one shares it with none.
 function sameMoment(first: ShownEvent, second: ShownEvent): boolean {
   return first.ts !== undefined && first.ts === second.ts;
 }

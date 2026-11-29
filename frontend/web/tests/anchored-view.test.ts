@@ -502,8 +502,18 @@ for (const mode of ['chat', 'prompts'] as const) {
   assert.match(shown, /^<div class="turn"><div data-event-index="0"><div class="msg meta attachment" data-attachment=""><span class="msg-role"><\/span><div class="msg-body">Attachment<\/div><\/div><\/div><div data-event-index="1"><div class="msg user">/, mode);
 }
 const allRows = renderRows(withImage, { provider: 'claude' });
-assert.equal(count(allRows, /<span class="msg-role">user<\/span>/g), 1, 'the message without text is no prompt in any mode');
+assert.equal(count(allRows, /class="msg user"/g), 1, 'the message without text is no prompt in any mode');
 assert.equal(count(allRows, /data-attachment=""/g), 1);
+// A message that held only an image becomes two messages without text from one moment: one row says it was there, and
+// whose it was, since no prompt stands below it.
+const imageOnly = [message(0, 'assistant', 'Send a screenshot.'), { ...message(1, 'user', ''), ts: at(2) }, { ...message(2, 'user', ''), ts: at(2) },
+  message(3, 'assistant', 'The button is red.')];
+for (const mode of ['chat', 'all'] as const) {
+  const shown = renderRows(imageOnly, { provider: 'claude' }, undefined, mode);
+  assert.equal(count(shown, /data-attachment=""/g), 1, `${mode}: one row for one message`);
+  assert.match(shown, /<div data-event-index="1"><div class="msg meta attachment" data-attachment=""><span class="msg-role">user<\/span><div class="msg-body">Attachment<\/div><\/div><\/div>(<\/div><div class="turn-answer">)?<div data-event-index="3">/, mode);
+  assert.doesNotMatch(shown, /data-event-index="2"/, mode);
+}
 assert.equal(translate('ko', 'anchored.attachment'), '\uCCA8\uBD80');
 // A compaction summary too large for its page is labelled as a summary, never by its role.
 const deferredSummary = renderRows([message(0, 'user', 'Go on.'), { kind: 'message', role: 'user', compact_summary: true, seq: 1, event_index: 1, deferred: true, event_bytes: 19_407 }]);

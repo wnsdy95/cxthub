@@ -36,8 +36,9 @@ export function EventStream({ events, repoId = '', hash = '', mode = 'all', cont
   ));
 }
 
-function EventRows({ events, ...props }: RowsProps & { events: DisplayEvent[] }) {
-  return events.map(event => <DocumentEventRow key={event.event_index} event={event} index={event.event_index!} {...props} />);
+// `attached`: the rows are the attachments of the prompt below them, which says whose they are.
+function EventRows({ events, attached, ...props }: RowsProps & { events: DisplayEvent[]; attached?: boolean }) {
+  return events.map(event => <DocumentEventRow key={event.event_index} event={event} index={event.event_index!} attached={attached} {...props} />);
 }
 
 /** A button that opens and closes what it names; the arrow is drawn, not read. */
@@ -62,7 +63,8 @@ function ConversationTurnView({ turn, mode, continues, ...props }: RowsProps & {
   const count = turn.rest.length;
   return (
     <div className={`turn${open ? ' open' : ''}`}>
-      {turn.prompt && <EventRows events={[...(turn.attachments ?? []), turn.prompt]} {...props} />}
+      {turn.prompt && turn.attachments && <EventRows events={turn.attachments} attached {...props} />}
+      {turn.prompt && <EventRows events={[turn.prompt]} {...props} />}
       {mode === 'prompts' && count > 0 && (
         <FoldButton open={open} toggle={toggle}>
           {translate(turn.prompt ? 'anchored.turnEvents' : continues ? 'anchored.continuedEvents' : 'anchored.leadingEvents', { count })}
@@ -97,25 +99,26 @@ type DeferredEventProps = { event: DisplayEvent; repoId: string; hash: string; i
 
 // An event as its row: an exchange between agents, a user message too large for its page, or, as before, an event
 // read later on request or drawn from what the page holds. The first two read what they need by themselves.
-function DocumentEventRow({ event, index, repoId, hash, items }: RowsProps & { event: DisplayEvent; index: number }) {
-  if (event.empty_reasoning) return null;
+function DocumentEventRow({ event, index, repoId, hash, items, attached }: RowsProps & { event: DisplayEvent; index: number; attached?: boolean }) {
   const item = items.get(index) ?? conversationItemOf(event);
+  // Reasoning that left no readable summary draws nothing, nor does a message the row before it stands for.
+  if (event.empty_reasoning || item.merged) return null;
   const deferred = <DeferredEventRow event={event} index={index} repoId={repoId} hash={hash} />;
   return <div data-event-index={index}>
     {item.exchange ? <AutomaticReads><AgentExchangeRow event={event} exchange={item.exchange} repoId={repoId} hash={hash} plain={full => <EventRow ev={full} />} fallback={deferred} /></AutomaticReads>
       : item.role === 'large' ? <AutomaticReads><LargeMessageRow event={event} index={index} repoId={repoId} hash={hash} /></AutomaticReads>
-      : item.role === 'attachment' ? <AttachmentRow />
+      : item.role === 'attachment' ? <AttachmentRow role={attached ? undefined : event.role} />
       : event.deferred && event.kind !== 'compaction' ? deferred
       : <EventRow ev={event} />}
   </div>;
 }
 
 // A message of the person's that holds no text, as an image they sent becomes: what it held is not uploaded, so a quiet
-// line says it was there.
-function AttachmentRow() {
+// line says it was there. Above the prompt it came with, the prompt says whose it was; anywhere else its role does.
+function AttachmentRow({ role }: { role?: string }) {
   const t = useT();
   return <div className="msg meta attachment" data-attachment="">
-    <span className="msg-role" />
+    <span className="msg-role">{role}</span>
     <div className="msg-body">{t('anchored.attachment')}</div>
   </div>;
 }
