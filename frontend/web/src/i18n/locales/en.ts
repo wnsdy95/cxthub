@@ -14,6 +14,7 @@ export const en: Messages = {
   personalOwner: '@{username} (you)',
   organizationOwner: '{name} · {slug}',
   privateNote: 'New repositories are private: only their members can open them. You can make one public in its Settings.',
+  privateOnly: 'New repositories are private: only their members can open them. This organization does not allow public repositories.',
   publicByPolicy: 'This organization makes new repositories public. Anyone can read a public repository’s pushed sessions.',
   notAllowed: 'In {name}, only admins and owners can create repositories. Ask one of them, or choose another owner.',
  },

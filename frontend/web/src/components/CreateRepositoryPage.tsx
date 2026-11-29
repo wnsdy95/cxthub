@@ -1,5 +1,7 @@
 import { useState, type FormEvent } from 'react';
-import { useCreateOrganizationRepository, useCreateRepository, useOrganizationPolicy, useOrganizations } from '../hooks';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { api } from '../api';
+import { useCreateOrganizationRepository, useCreateRepository, useOrganizations } from '../hooks';
 import { useT } from '../i18n';
 import { navigate, repositoryPath } from '../route';
 import type { User } from '../types';
@@ -7,18 +9,23 @@ import { AppLink } from './AppLink';
 import { HeaderActions } from './HeaderActions';
 import { Logo } from './Logo';
 import { ErrorText } from './SpaceParts';
-import { canCreateInOrganization, requestedOwner } from '../accountText';
-
+import { canCreateInOrganization, newRepositoryVisibility, requestedOwner } from '../accountText';
 
 export function CreateRepositoryPage({ user }: { user: User }) {
   const t = useT();
+  const qc = useQueryClient();
   const organizations = useOrganizations();
   const createPersonal = useCreateRepository();
   const createInOrganization = useCreateOrganizationRepository();
   const [chosen, setChosen] = useState<string | null>(null);
   const owner = chosen ?? requestedOwner(location.search, user.username, organizations.data ?? []);
   const organization = (organizations.data ?? []).find((item) => item.slug === owner) ?? null;
-  const policy = useOrganizationPolicy(organization?.id ?? null);
+  // The server decides with the effective policy: an enterprise can make the organization's stricter.
+  const policy = useQuery({
+    queryKey: ['organizationEffectivePolicy', organization?.id],
+    queryFn: () => api.effectiveOrganizationPolicy(organization!.id),
+    enabled: Boolean(organization),
+  });
   const [name, setName] = useState('');
   const trimmedName = name.trim();
   const valid = trimmedName.length <= 64 && /^[A-Za-z]([A-Za-z0-9_-]*[A-Za-z0-9])?$/.test(trimmedName);
@@ -26,11 +33,15 @@ export function CreateRepositoryPage({ user }: { user: User }) {
   const busy = createPersonal.isPending || createInOrganization.isPending;
   const error = organization ? createInOrganization.error : createPersonal.error;
   const profilePath = `/${encodeURIComponent(organization ? organization.slug : user.username)}`;
-  const visibility = organization && policy.data?.default_repository_visibility === 'public' ? 'public' : 'private';
+  const visibility = organization ? newRepositoryVisibility(policy.data) : 'private';
   function submit(event: FormEvent) {
     event.preventDefault();
     if (!valid || busy || !allowed) return;
-    const open = { onSuccess: (repository: Parameters<typeof repositoryPath>[0]) => navigate(repositoryPath(repository)) };
+    // Read the repository list again first, so the new repository's page finds it there.
+    const open = { onSuccess: async (repository: Parameters<typeof repositoryPath>[0]) => {
+      await qc.invalidateQueries({ queryKey: ['repositories'], refetchType: 'all' });
+      navigate(repositoryPath(repository));
+    } };
     if (organization) createInOrganization.mutate({ organizationId: organization.id, name: trimmedName }, open);
     else createPersonal.mutate(trimmedName, open);
   }
@@ -54,7 +65,7 @@ export function CreateRepositoryPage({ user }: { user: User }) {
           <input autoFocus required maxLength={64} value={name} onChange={(event) => setName(event.target.value)} placeholder="my-project" spellCheck={false} autoComplete="off" disabled={busy} aria-describedby="repository-name-rule" aria-invalid={Boolean(trimmedName && !valid)} />
         </label>
         <p className={`hint${trimmedName && !valid ? ' err' : ''}`} id="repository-name-rule">{t('dashboard.nameRule')}</p>
-        <p className="hint">{t(visibility === 'public' ? 'createMenu.publicByPolicy' : 'createMenu.privateNote')}</p>
+        <p className="hint">{t(visibility === 'public' ? 'createMenu.publicByPolicy' : visibility === 'privateOnly' ? 'createMenu.privateOnly' : 'createMenu.privateNote')}</p>
         <ErrorText error={error} />
         <div className="account-form-actions">
           <AppLink href={profilePath}>{t('common.cancel')}</AppLink>

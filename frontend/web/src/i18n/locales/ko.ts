@@ -17,6 +17,7 @@ export const ko = {
   personalOwner: '@{username} (나)',
   organizationOwner: '{name} · {slug}',
   privateNote: '새 레포지토리는 비공개입니다. 멤버만 열 수 있습니다. 공개로 바꾸려면 레포지토리 설정에서 바꾸세요.',
+  privateOnly: '새 레포지토리는 비공개입니다. 멤버만 열 수 있습니다. 이 조직은 공개 레포지토리를 허용하지 않습니다.',
   publicByPolicy: '이 조직은 새 레포지토리를 공개로 만듭니다. 공개 레포지토리에서 push된 세션은 누구나 읽을 수 있습니다.',
   notAllowed: '{name}에서는 관리자와 소유자만 레포지토리를 만들 수 있습니다. 그분들께 요청하거나 다른 소유자를 고르세요.',
  },

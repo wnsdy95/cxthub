@@ -6,7 +6,7 @@ import { en } from '../src/i18n/locales/en';
 import { ko } from '../src/i18n/locales/ko';
 import { organizationTabAddress, organizationTabFromSearch } from '../src/accountText';
 import { enterpriseTabFromSearch } from '../src/accountText';
-import { canCreateInOrganization, requestedOwner } from '../src/accountText';
+import { canCreateInOrganization, newRepositoryVisibility, requestedOwner } from '../src/accountText';
 import { leaveEnterpriseTab, leaveOrganizationTab } from '../src/accountText';
 import { invitedSomeoneElse } from '../src/accountText';
 
@@ -89,6 +89,11 @@ assert.equal(canCreateInOrganization('admin', { repository_creation: 'admins' })
 assert.equal(canCreateInOrganization('member', { repository_creation: 'admins' }), false);
 assert.equal(canCreateInOrganization('member', { repository_creation: 'members' }), true);
 assert.equal(canCreateInOrganization('member', undefined), false);
+// What a new repository will be follows the effective policy the server applies.
+assert.equal(newRepositoryVisibility(undefined), 'private');
+assert.equal(newRepositoryVisibility({ default_repository_visibility: 'public', allow_public_repositories: true }), 'public');
+assert.equal(newRepositoryVisibility({ default_repository_visibility: 'private', allow_public_repositories: true }), 'private');
+assert.equal(newRepositoryVisibility({ default_repository_visibility: 'private', allow_public_repositories: false }), 'privateOnly');
 
 // An invitation names another account only when it plainly does.
 const me = { id: 'u1', email: 'Alice@Example.com', username: 'alice' };

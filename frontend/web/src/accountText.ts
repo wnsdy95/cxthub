@@ -128,6 +128,17 @@ export function leaveEnterpriseTab(tab: EnterpriseTab, viewer: { roleLoaded: boo
   return (tab === 'audit' || tab === 'settings') && viewer.roleLoaded && !viewer.canAdmin;
 }
 
+/**
+ * What a new repository will be, as the server decides it from the organization's effective policy
+ * (an enterprise can make it stricter): private, public, or private with no way to make it public.
+ * A personal repository is private and can be made public later.
+ */
+export function newRepositoryVisibility(policy: Pick<OrganizationPolicy, 'default_repository_visibility' | 'allow_public_repositories'> | null | undefined): 'private' | 'public' | 'privateOnly' {
+  if (!policy) return 'private';
+  if (!policy.allow_public_repositories) return 'privateOnly';
+  return policy.default_repository_visibility === 'public' ? 'public' : 'private';
+}
+
 /** Whether a person with this role may create a repository in an organization with this policy. */
 export function canCreateInOrganization(role: Organization['effective_role'], policy: Pick<OrganizationPolicy, 'repository_creation'> | undefined): boolean {
   if (role === 'owner' || role === 'admin') return true;
