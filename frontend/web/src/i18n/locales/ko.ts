@@ -879,7 +879,7 @@ export const ko = {
     partlyOpen: '마지막 푸시까지 보임',
     noContentBadge: '대화 없음',
     sessionCounts: '기록 {records} · 명령 {commands} · 조각 {segments}',
-    recordCount: '기록 {count}개',
+    recordCount: '기록 {count}',
     spawnedCount: '하위 세션 {count}',
     subSessionsShown: '{count}개 중 {shown}개를 보여 줍니다. 커밋을 만든 것부터, 그다음 큰 것부터입니다.',
     showAllCount: '{count}개 모두 보기',
