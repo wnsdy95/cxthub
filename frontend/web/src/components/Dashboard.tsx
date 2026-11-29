@@ -38,10 +38,7 @@ import { myRole, atLeast, ROLES } from '../roles';
 import { gitWebUrl, sanitizeRemoteUrl } from '../urls';
 import { AccessDenied } from './AccessDenied';
 import { RepositorySidebar, RepositorySidebarToggle } from './RepositorySidebar';
-
-function short(hash: string): string {
-  return hash.replace(/^sha256:/, '').slice(0, 12);
-}
+import { CopyButton, CopyCommand } from './CopyCommand';
 
 export function Dashboard() {
   const t = useT();
@@ -119,6 +116,8 @@ export function Dashboard() {
   }
 
   const err = repositoriesQ.error;
+  // What `cxt setup` connects a clone of the code repository with.
+  const setupAddress = selected ? `${location.origin}/${selected.owner_username}/${selected.slug}` : '';
 
   return (
     <div className="app">
@@ -256,20 +255,21 @@ export function Dashboard() {
               ) : tab === 'sessions' ? (
                 <section className="panel">
                   <div className="panel-head">
-                    <h4>
-                      {t('dashboard.sessions')}{' '}
-                      {activeRepo && <code className="repo-tag">{sanitizeRemoteUrl(activeRepo.remote_url) || short(activeRepo.id)}</code>}
-                    </h4>
+                    <h4>{t('dashboard.sessions')}</h4>
+                    <span className="setup-address">
+                      <span>{t('dashboard.setupAddress')}</span>
+                      <code className="repo-tag">{setupAddress}</code>
+                      <CopyButton text={setupAddress} label={t('dashboard.setupAddress')} />
+                    </span>
                   </div>
                   {activeRepo ? (
-                    <AnchoredView key={activeRepo.id} repo={activeRepo} member={atLeast(role, 'member')} manage={atLeast(role, 'maintainer')} selection={anchoredSelection} href={(selection) => anchoredPath(selected, selection)} />
+                    <AnchoredView key={activeRepo.id} repo={activeRepo} member={atLeast(role, 'member')} manage={atLeast(role, 'maintainer')} selection={anchoredSelection}
+                      href={(selection) => anchoredPath(selected, selection)} setupAddress={setupAddress} />
                   ) : (
                     <div className="empty-box">
                       {t('dashboard.sessionsEmptyLead')}
                       <br />
-                      <code>
-                        cxt setup {location.origin}/{selected.owner_username}/{selected.slug}
-                      </code>
+                      <CopyCommand text={`cxt setup ${setupAddress}`} />
                       <br />
                       {t('dashboard.sessionsEmptyTail')}
                     </div>
@@ -301,10 +301,12 @@ export function Dashboard() {
                       {t('dashboard.connectedRepos')} <span className="count-badge">{repos.length}</span>
                     </h4>
                   </div>
+                  <p className="hint connected-hint">{t('dashboard.connectedHint')}</p>
                   {repos.length > 0 ? (
                     <ul className="repos">
                       {repos.map((r) => {
                         const gh = gitWebUrl(r.git_remote_url);
+                        const address = sanitizeRemoteUrl(r.remote_url) || setupAddress;
                         return (
                           <li key={r.id}>
                             <button
@@ -314,9 +316,10 @@ export function Dashboard() {
                               }}
                               title={t('dashboard.viewRepoSessions')}
                             >
-                              <code>{short(r.id)}</code>
-                              <span className="remote">{sanitizeRemoteUrl(r.remote_url) || '(local)'}</span>
+                              <span className="repo-label">{t('dashboard.setupAddress')}</span>
+                              <span className="remote">{address}</span>
                             </button>
+                            <CopyButton text={address} label={t('dashboard.setupAddress')} />
                             {gh && (
                               <a
                                 className="gh-link"
@@ -336,9 +339,7 @@ export function Dashboard() {
                   ) : (
                     <div className="empty-box">
                       {t('dashboard.connEmptyPre')}
-                      <code>
-                        cxt setup {location.origin}/{selected.owner_username}/{selected.slug}
-                      </code>
+                      <CopyCommand text={`cxt setup ${setupAddress}`} />
                       {t('dashboard.connEmptyTail')}
                     </div>
                   )}

@@ -156,9 +156,9 @@ test('right details are collapsible without reading the sessions again and persi
   await page.keyboard.press('Escape');
   await expect(panel).toHaveCount(0);
   await page.getByRole('button', { name: 'Show repository details' }).click();
-  await page.locator('.tabs').getByRole('button', { name: /^Connected/ }).click();
+  await page.locator('.tabs').getByRole('button', { name: /^Code repositories/ }).click();
   await expect(panel).toBeVisible();
-  await expect(page.locator('.tab.on')).toContainText('Connected');
+  await expect(page.locator('.tab.on')).toContainText('Code repositories');
   expect(errors).toEqual([]);
   expect(fixture.unexpected).toEqual([]);
 });

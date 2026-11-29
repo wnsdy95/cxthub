@@ -21,8 +21,9 @@ import {
 import { layoutGitGraph, type GitRow } from '../anchoredGraph';
 import { commitOrigin, ownFailingCollectors, pushOriginsByHead, type CommitOrigin } from '../pushOrigins';
 import { when } from '../timeFormat';
-import { useT } from '../i18n';
+import { Rich, useT } from '../i18n';
 import { AppLink } from './AppLink';
+import { CopyCommand } from './CopyCommand';
 import { AnchoredSessionView } from './AnchoredSessionView';
 import { Markdown } from './Markdown';
 
@@ -33,9 +34,13 @@ const COMMIT_STEP = 100;
 const LANE = 14;
 const ROW = 46;
 const LANE_COLORS = ['#16181d', '#2e7d5b', '#8250df', '#b4452c', '#0969da', '#bf8700'];
+/** How cxt is installed, as the README and the landing page give it. */
+const CXT_INSTALL = 'curl -fsSL https://raw.githubusercontent.com/wnsdy95/cxthub/main/distrib/install | sh';
 
-export function AnchoredView({ repo, member = true, manage = false, selection, href }: {
+export function AnchoredView({ repo, member = true, manage = false, selection, href, setupAddress }: {
   repo: Repo; selection?: AnchoredSelection; href: AnchoredHref;
+  /** The address `cxt setup` connects a clone of the code repository with, shown to a member when nothing is uploaded yet. */
+  setupAddress?: string;
   /** False for a reader who only views the repository: a viewer, or a visitor who is not signed in. Such a reader is shown what is pushed. */
   member?: boolean;
   /** True for a reader who manages the repository: such a reader archives and restores any member's session. */
@@ -181,12 +186,13 @@ export function AnchoredView({ repo, member = true, manage = false, selection, h
         </div>
         {lifetimesQ.error && <Failure message={t('anchored.lifetimesFailed')} error={lifetimesQ.error} retry={() => void lifetimesQ.refetch()} />}
         {!sessionsQ.error && index.sessions.size === 0 && index.archived.size === 0 && (member ? (
-          <div className="empty-box">
-            {t('anchored.emptyLead')}
-            <br />
-            <code>cxt segments push</code>
-            <br />
-            {t('anchored.emptyTail')}
+          <div className="empty-box anchor-setup">
+            <p>{t('anchored.emptySetupLead')}</p>
+            <ol>
+              <li>{t('anchored.emptySetupInstall')} <CopyCommand text={CXT_INSTALL} /></li>
+              <li>{t('anchored.emptySetupRun')} <CopyCommand text={`cxt setup ${setupAddress ?? '<address>'}`} /></li>
+            </ol>
+            <p><Rich>{t('anchored.emptyPushHint')}</Rich></p>
           </div>
         ) : (
           <div className="empty-box">{t('anchored.emptyOpen')}</div>

@@ -560,3 +560,19 @@ console.log('sessions tab: lists by worktree, branch and commit; a session opens
   assert.match(failed, /role="search"/, 'the search stays');
   assert.doesNotMatch(failed, /class="empty-box">[^<]*No session has been read/, 'a list that failed is not called empty');
 }
+
+// A repository nothing was uploaded to: a member is told how to install cxt and connect a clone with this repository's
+// own address, and that later sessions upload by themselves; a reader who only views is told nothing is pushed yet.
+{
+  const client = new QueryClient({ defaultOptions: { queries: { staleTime: Infinity } } });
+  client.setQueryData(['anchored-sessions', repo.id], []);
+  client.setQueryData(['branch-lifetimes', repo.id], []);
+  const view = (member: boolean) => renderToStaticMarkup(createElement(I18nProvider, null, createElement(QueryClientProvider, { client },
+    createElement(AnchoredView, { repo, member, setupAddress: 'https://hub.example.test/alice/app', href: (target?: AnchoredSelection) => anchoredPath(repository, target) }))));
+  const empty = view(true);
+  assert.match(empty, /If cxt is not on your computer yet, install it: <span class="copy-command"><code>curl -fsSL https:\/\/raw\.githubusercontent\.com\/[^<]+\/distrib\/install \| sh<\/code>/);
+  assert.match(empty, /<code>cxt setup https:\/\/hub\.example\.test\/alice\/app<\/code><button type="button" class="copy mini"/);
+  assert.match(empty, /<code>cxt push<\/code><span> uploads the ones recorded before setup\.<\/span>/);
+  assert.doesNotMatch(empty, /segments push/, 'the first step is setup, not an upload that needs it');
+  assert.match(view(false), /Nothing of this repository&#x27;s sessions is pushed yet\./);
+}
