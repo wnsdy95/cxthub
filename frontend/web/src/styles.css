@@ -1036,4 +1036,6 @@ details.memory-box > summary { cursor: pointer; color: #8957e5; list-style: reve
 }
 @media (max-width: 720px) {
   .anchor-commit-meta [data-origin] { display: none; }
+  .anchor-search { flex: 1 1 auto; margin-left: 0; }
+  .anchor-search input { flex: 1; width: auto; max-width: none; min-width: 0; }
 }
