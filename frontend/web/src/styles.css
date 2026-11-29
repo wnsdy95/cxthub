@@ -72,7 +72,12 @@ button.crumb-trigger:hover, button.crumb-trigger[aria-expanded="true"] { backgro
 .auth-wrap { min-height: 100vh; display: grid; place-items: center; padding: 24px; background: var(--bg); }
 .auth-card { width: 320px; max-width: 100%; }
 .auth-head { display: flex; align-items: baseline; justify-content: space-between; }
-.mode-chip { font-family: var(--mono); font-size: 0.62rem; letter-spacing: 0.12em; color: var(--faint); }
+.mode-chip { font-family: var(--mono); font-size: 0.62rem; letter-spacing: 0.12em; color: var(--muted); }
+.auth-head-side { display: flex; align-items: center; gap: 10px; }
+.auth-tagline { color: var(--text); font-size: 0.86rem; line-height: 1.5; margin: 6px 0 18px; }
+.auth-reason { color: var(--ink); font-size: 0.84rem; line-height: 1.55; margin: -6px 0 18px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--hover); }
+button.ghost.auth-back { margin: 0 0 18px -8px; }
+button.auth-link { background: none; border: 0; padding: 0; color: var(--ink); font: inherit; text-decoration: underline; }
 .mcp-consent-card { width: min(520px, 100%); }
 .mcp-consent-card h1 { margin: 28px 0 10px; font-size: clamp(1.35rem, 4vw, 1.9rem); letter-spacing: -0.03em; }
 .mcp-consent-scope { margin: 24px 0 16px; border: 1px solid var(--line); border-radius: 10px; overflow: hidden; }
@@ -684,6 +689,9 @@ button.copy.done { color: var(--ok); border-color: var(--ok); }
 .landing-cta > p { max-width: 590px; margin: 0 auto 28px; color: var(--muted); line-height: 1.7; }
 .landing-cta .install-box { margin-bottom: 24px; }
 .landing-cta .landing-actions { margin-top: 0; }
+.not-found { max-width: 640px; margin: 0 auto; padding: 120px 24px 140px; text-align: center; }
+.not-found h1 { margin: 14px 0 12px; color: var(--ink); font-size: clamp(2rem, 5vw, 3rem); letter-spacing: -0.04em; }
+.not-found p { margin: 0; color: var(--text); line-height: 1.7; }
 .landing-footer { display: flex; align-items: center; justify-content: center; flex-wrap: wrap; gap: 12px; padding: 30px; border-top: 1px solid var(--line);
   color: var(--muted); font-size: 0.8rem; }
 .landing-footer .brand-logo { height: 20px; }

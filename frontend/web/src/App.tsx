@@ -18,6 +18,8 @@ import { Pricing } from './components/Pricing';
 import { DeviceApprove } from './components/DeviceApprove';
 import { InvitationPage } from './components/CollaborationInvitations';
 import { MCPConsent } from './components/MCPConsent';
+import { NotFound } from './components/NotFound';
+import { loginReason, markSignIn, signInEntry, type SignInMode } from './signIn';
 
 const queryClient = new QueryClient({
   defaultOptions: { queries: { staleTime: 30_000, refetchOnWindowFocus: false } },
@@ -48,15 +50,51 @@ function Root() {
     if ((u.locale === 'ko' || u.locale === 'en') && u.locale !== uiLocale) setUiLocale(u.locale);
   }, [me.data, uiLocale, setUiLocale]);
   const [notice, setNotice] = useState<string | null>(null);
-  const [forceLogin, setForceLogin] = useState(false); // On 'Login' click in public view
+  // The sign-in card drawn over a public page: the form it opens in, and whether
+  // it appeared because the repository at this address cannot be shown.
+  const [forceLogin, setForceLogin] = useState<false | SignInMode>(false);
+  const [repositoryUnavailable, setRepositoryUnavailable] = useState(false);
 
   // When route type changes (repository ↔ profile, etc.), the Root is re-rendered to dispatch the correct component. Since navigate() synthesizes a popstate event, we subscribe here to re-evaluate on path changes.
   const [, routeTick] = useState(0);
   useEffect(() => {
-    const onNav = () => routeTick((n) => n + 1);
+    const onNav = () => {
+      // Back from the sign-in card, or a move to another address, closes it.
+      if (!signInEntry(history.state)) {
+        setForceLogin(false);
+        setRepositoryUnavailable(false);
+      }
+      routeTick((n) => n + 1);
+    };
     window.addEventListener('popstate', onNav);
     return () => window.removeEventListener('popstate', onNav);
   }, []);
+  // Once signed in, the card's work is done; signing out later shows the page again.
+  useEffect(() => {
+    if (authed) {
+      setForceLogin(false);
+      setRepositoryUnavailable(false);
+    }
+  }, [authed]);
+
+  function openSignIn(mode: SignInMode) {
+    markSignIn('pushed', history, location.href);
+    setForceLogin(mode);
+  }
+  function openSignInForUnavailable() {
+    markSignIn('replaced', history, location.href);
+    setRepositoryUnavailable(true);
+    setForceLogin('login');
+  }
+  function leaveSignIn() {
+    if (signInEntry(history.state) === 'pushed') {
+      history.back();
+      return;
+    }
+    setForceLogin(false);
+    setRepositoryUnavailable(false);
+    navigate('/');
+  }
 
   // Invite link (/invite/<token>): Automatically accept if logged in.
   useEffect(() => {
@@ -65,7 +103,9 @@ function Root() {
     if (r?.kind !== 'invite' || r.token.startsWith('ci_')) return;
     accept.mutate(r.token, {
       onSuccess: (w) => {
-        setNotice(t('app.joinedRepository', { name: w.name }));
+        setNotice(w.effective_role
+          ? t('app.joinedRepositoryAs', { name: w.name, role: w.effective_role })
+          : t('app.joinedRepository', { name: w.name }));
         replacePath(repositoryPath(w)); // Redirect to the joined repository path (/<owner>/<slug>)
       },
       onError: (x) => setNotice(t('app.acceptFailed', { msg: x.message })),
@@ -76,38 +116,48 @@ function Root() {
 
   // Boot loader only during initial session check. Without isFetched, background re-fetches (status='pending' on no data) will unmount the entire subtree, causing a remount loop.
   if (me.isLoading && !me.isFetched) return <div className="loading">…</div>;
-  if (parseRoute()?.kind === 'notFound') {
-    return (
-      <main className="loading">
-        <section style={{ textAlign: 'center' }}>
-          <h1>404</h1>
-          <p>{t('common.pageNotFound')}</p>
-          <button onClick={() => navigate('/')}>{t('common.home')}</button>
-        </section>
-      </main>
+  const content = routedContent();
+  return (
+    <>
+      {content}
+      {notice && (
+        <div className="toast" role="status" onClick={() => setNotice(null)} title={t('app.dismissToast')}>
+          {notice}
+        </div>
+      )}
+    </>
+  );
+
+  function routedContent() {
+    const r = parseRoute();
+    const reason = loginReason(r, repositoryUnavailable);
+    const login = (
+      <Login
+        key={forceLogin || 'login'}
+        initialMode={forceLogin || 'login'}
+        reason={reason ? t(reason.key, reason.vars) : undefined}
+        onBack={leaveSignIn}
+      />
     );
-  }
-  if (!authed) {
-    // Non-logged in + /<username>/<slug> → public repository: read-only view (determined by server). /login/device re-renders to approval page after login.
-    const r = parseRoute();
-    if (r?.kind === 'mcpConsent') return <Login />;
-    if (!forceLogin && r?.kind === 'repository') {
-      return <PublicBrowse route={r} onLogin={() => setForceLogin(true)} />;
+    if (r?.kind === 'notFound') return !authed && forceLogin ? login : <NotFound onSignIn={openSignIn} />;
+    if (!authed) {
+      // Non-logged in + /<username>/<slug> → public repository: read-only view (determined by server). /login/device re-renders to approval page after login.
+      if (r?.kind === 'mcpConsent') return login;
+      if (!forceLogin && r?.kind === 'repository') {
+        return <PublicBrowse route={r} onLogin={(why) => (why === 'unavailable' ? openSignInForUnavailable() : openSignIn('login'))} />;
+      }
+      if (!forceLogin && r?.kind === 'user') {
+        return <UserProfile username={r.username} onLogin={() => openSignIn('login')} />;
+      }
+      if (!forceLogin && r?.kind === 'pricing') {
+        return <Pricing onSignIn={openSignIn} />;
+      }
+      if (!forceLogin && r === null) {
+        // Home (/) — non-logged in: landing (CLI installation + Sign in/up + feature description). Click Login.
+        return <Landing onSignIn={openSignIn} />;
+      }
+      return login;
     }
-    if (!forceLogin && r?.kind === 'user') {
-      return <UserProfile username={r.username} onLogin={() => setForceLogin(true)} />;
-    }
-    if (!forceLogin && r?.kind === 'pricing') {
-      return <Pricing onSignIn={() => setForceLogin(true)} />;
-    }
-    if (!forceLogin && r === null) {
-      // Home (/) — non-logged in: landing (CLI installation + Sign in/up + feature description). Click Login.
-      return <Landing onSignIn={() => setForceLogin(true)} />;
-    }
-    return <Login />;
-  }
-  {
-    const r = parseRoute();
     if (r?.kind === 'account') return <AccountPage user={me.data!} section={r.section} create={r.create} />;
     if (r?.kind === 'repositoryCreate') return <CreateRepositoryPage user={me.data!} />;
     if (r?.kind === 'invite' && r.token.startsWith('ci_')) return <InvitationPage key={r.token} id={r.token} />;
@@ -120,17 +170,8 @@ function Root() {
     if (r?.kind === 'repository') return <AuthenticatedRepository route={r} />;
     // Home (/) shows landing even in login state — clicking logo does not redirect to repository. (Dashboard mounts only in repository paths, so automatic redirects do not occur)
     if (r === null) return <Landing />;
+    return <Dashboard />;
   }
-  return (
-    <>
-      <Dashboard />
-      {notice && (
-        <div className="toast" role="status" onClick={() => setNotice(null)} title={t('app.dismissToast')}>
-          {notice}
-        </div>
-      )}
-    </>
-  );
 }
 
 function AuthenticatedRepository({ route }: { route: Extract<NonNullable<ReturnType<typeof parseRoute>>, { kind: 'repository' }> }) {

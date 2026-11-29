@@ -99,6 +99,76 @@ test('landing renders every captured product view without placeholders', async (
   expect(unexpected).toEqual([]);
 });
 
+function anonymousApi({ method, pathname }: ApiRequest): ApiResponse | undefined {
+  if (method === 'GET' && pathname === '/api/v1/me') return { status: 401, body: { error: { message: 'anonymous fixture' } } };
+  return undefined;
+}
+
+test('sign-in from the landing opens the chosen form, and Back returns to the landing', async ({ page }) => {
+  const pageErrors = capturePageErrors(page);
+  const unexpected = await installApiFixture(page, anonymousApi);
+  await page.goto('/');
+  await page.locator('.landing-header').getByRole('button', { name: 'Sign in', exact: true }).click();
+  await expect(page.locator('.auth-card')).toBeVisible();
+  await expect(page.locator('.auth-card').getByRole('combobox', { name: 'Language' })).toBeVisible();
+  await expect(page.locator('.auth-card .mode-chip')).toHaveText('DEV');
+  await page.goBack();
+  await expect(page.locator('.landing-hero')).toBeVisible();
+  await expect(page).toHaveURL(/\/$/);
+
+  await page.locator('.landing-header').getByRole('button', { name: 'Sign in', exact: true }).click();
+  await page.locator('.auth-card').getByRole('button', { name: /Back/ }).click();
+  await expect(page.locator('.landing-hero')).toBeVisible();
+  expect(pageErrors).toEqual([]);
+  expect(unexpected).toEqual([]);
+});
+
+test('the sign-in card says why a link needs an account', async ({ page }) => {
+  const unexpected = await installApiFixture(page, (request) => {
+    if (request.method === 'GET' && request.pathname === '/api/v1/public/repositories/alice/secret-plans') {
+      return { status: 404, body: { error: { code: 'not_found', message: 'not found' } } };
+    }
+    return anonymousApi(request);
+  });
+  await page.goto('/alice/secret-plans');
+  await expect(page.locator('.auth-reason')).toHaveText('alice/secret-plans is private or does not exist. Sign in if you were given access.');
+  await page.goto('/login/device?code=WDJB-MJHT');
+  await expect(page.locator('.auth-reason')).toContainText('finish connecting cxt on your computer');
+  await page.goto('/connect/mcp?request=req_1');
+  await expect(page.locator('.auth-reason')).toContainText('whether an agent may read your CXTHub sessions');
+  expect(unexpected).toEqual([]);
+});
+
+test('joining a repository through an invite link says so, with the role', async ({ page }) => {
+  const pageErrors = capturePageErrors(page);
+  const joined = { id: repositoryId, name: 'cxthub', slug: 'cxthub', owner_id: 'user-2', owner_username: 'alice', effective_role: 'member', visibility: 'private', created_at: '2026-08-01T00:00:00Z' };
+  const unexpected = await installApiFixture(page, ({ method, pathname, searchParams }) => {
+    if (method === 'GET' && pathname === '/api/v1/me') {
+      return { body: { id: 'user-1', email: 'bob@example.test', name: 'Bob', username: 'bob', locale: 'en' } };
+    }
+    if (method === 'POST' && pathname === '/api/v1/invites/inv_e2e/accept') return { body: joined };
+    if (method === 'GET' && pathname === '/api/v1/repositories') return { body: [joined] };
+    if (method === 'GET' && pathname === '/api/v1/repos' && searchParams.get('repository') === repositoryId) return { body: [] };
+    if (method === 'GET' && pathname === `/api/v1/repositories/${repositoryId}/members`) return { body: [] };
+    return undefined;
+  });
+  await page.goto('/invite/inv_e2e');
+  await expect(page).toHaveURL(/\/alice\/cxthub$/);
+  await expect(page.locator('.toast')).toHaveText('Joined repository "cxthub" as member.');
+  expect(pageErrors).toEqual([]);
+  expect(unexpected).toEqual([]);
+});
+
+test('an unknown address shows the site header and a way home', async ({ page }) => {
+  const unexpected = await installApiFixture(page, anonymousApi);
+  await page.goto('/settings/no-such-page');
+  await expect(page.locator('.not-found h1')).toHaveText('Page not found.');
+  await expect(page.locator('.landing-header')).toBeVisible();
+  await page.locator('.not-found').getByRole('button', { name: 'Home', exact: true }).click();
+  await expect(page.locator('.landing-hero')).toBeVisible();
+  expect(unexpected).toEqual([]);
+});
+
 test('pricing offers free access without a billable allowance or calculator', async ({ page }) => {
   const pageErrors = capturePageErrors(page);
   const unexpected = await installApiFixture(page, ({ method, pathname }) => {
