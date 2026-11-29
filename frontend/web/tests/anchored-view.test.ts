@@ -437,8 +437,10 @@ assert.doesNotMatch(parentPage, /Background command/, 'notices are folded with t
 assert.match(parentPage, /<div class="msg notice interrupt" data-interrupt=""><span class="msg-role"><\/span><div class="msg-body"><details class="tool-more"><summary>The person stopped the agent here<\/summary>/,
   'an interrupt shows where the person stopped the agent');
 assert.equal(count(parentPage, /class="msg user"/g), 1, 'only the person\'s prompt is a prompt');
-assert.equal(count(parentPage, /<span aria-hidden="true">▸ <\/span>Show the work before this answer \(1 step\)<\/button>/g), 2,
-  'the call\'s result and the last notice are folded as work, each before what it led to');
+assert.equal(count(parentPage, /<span aria-hidden="true">▸ <\/span>Show the work before this answer \(1 step\)<\/button>/g), 1,
+  'the call\'s result is folded as work before what it led to');
+assert.equal(count(parentPage, /<span aria-hidden="true">▸ <\/span>Show the work that followed \(1 step\)<\/button>/g), 1,
+  'the last notice is folded as work, and no answer follows it');
 // A call that ran in the foreground, as other Claude Code versions run it: no task notification is about it.
 const foreground = { parent: parentEvents.map(event => (event.event_index === 4 ? message(4, 'assistant', 'The sub-agent is done.') : event)) };
 const heldReport = { kind: 'tool_result', call_id: 'toolu_1', output: [{ type: 'text', text: 'Tabs are not tokens.' }, { type: 'text', text: 'agentId: child-session (to resume it)\n<usage>tool_uses: 2</usage>' }], event_index: 2 };
@@ -528,6 +530,24 @@ assert.equal(translate('ko', 'anchored.attachment'), '\uCCA8\uBD80 (\uC62C\uB9AC
 const deferredSummary = renderRows([message(0, 'user', 'Go on.'), { kind: 'message', role: 'user', compact_summary: true, seq: 1, event_index: 1, deferred: true, event_bytes: 19_407 }]);
 assert.match(deferredSummary, /<div data-event-index="1"><div class="msg meta compact-summary"><span class="msg-role"><\/span><div class="msg-body"><details class="tool-more" data-deferred-event="1"><summary>\u25C8 Expand — Context compaction summary \(agent-written\) \(19,407 B\)<\/summary>/);
 assert.equal(count(deferredSummary, /<span class="msg-role">user<\/span>/g), 1, 'only the prompt is the user\'s');
+// A tool row the page describes says what it did when the server read it for that: the coding tool's name for the tool
+// and its argument, a result's first line and whether it failed. Without that it is described by its size, as before.
+const described = renderRows([
+  message(0, 'user', 'Run the tests.'),
+  { kind: 'tool_call', tool_name: 'shell', provider_tool_name: 'Bash', head: 'go test ./...', seq: 1, event_index: 1, deferred: true, event_bytes: 330 },
+  { kind: 'tool_result', head: 'FAIL: TestParser', is_error: true, seq: 2, event_index: 2, deferred: true, event_bytes: 2_738 },
+  { kind: 'tool_call', tool_name: 'read_file', seq: 3, event_index: 3, deferred: true, event_bytes: 255 },
+], { provider: 'claude' });
+assert.match(described, /<div data-event-index="1"><div class="msg tool"><span class="msg-role">tool<\/span><div class="msg-body"><details class="tool-more" data-deferred-event="1"><summary title="Expand \(330 B\)"><strong>Bash<\/strong> <code>\(go test \.\/\.\.\.\)<\/code><\/summary>/);
+assert.match(described, /<div data-event-index="2"><div class="msg tool failed"><span class="msg-role"><\/span><div class="msg-body"><details class="tool-more" data-deferred-event="2"><summary title="Expand \(2,738 B\)">↳ <code>FAIL: TestParser<\/code> <span class="ref-badge failed">failed<\/span><\/summary>/);
+assert.match(described, /<div data-event-index="3"><div class="msg tool"><span class="msg-role">tool<\/span><div class="msg-body"><details class="tool-more" data-deferred-event="3"><summary>Expand — read_file \(255 B\)<\/summary>/);
+assert.doesNotMatch(described, /TOOL_|tool_call|tool_result/, 'no row is named by the protocol\'s kinds');
+// Work at the end of what was read, which no answer follows yet, is not said to come before an answer.
+const unanswered = renderRows([message(0, 'user', 'Run the tests.'), message(1, 'assistant', 'Running them.'),
+  { kind: 'tool_call', tool_name: 'shell', seq: 2, event_index: 2, deferred: true, event_bytes: 300 }], { provider: 'claude' }, undefined, 'chat');
+assert.match(unanswered, /<span aria-hidden="true">▸ <\/span>Show the work that followed \(1 step\)<\/button>/);
+assert.doesNotMatch(unanswered, /before this answer/);
+assert.equal(translate('ko', 'anchored.trailingWork', { count: 2 }), '\uC774\uC5B4\uC11C \uD55C \uC791\uC5C5 2\uAC1C \uBCF4\uAE30');
 // A workflow's row is named by the meta literal its script begins with; the script itself stays folded.
 const workflowScript = 'export const meta = {\n  name: \'review-parser\',\n  description: \'Review the parser change, then verify each finding\',\n};\nexport default async () => 1;';
 const workflowRow = renderRows([{ kind: 'tool_call', tool_name: 'unknown:Workflow', call_id: 'toolu_w', event_index: 0, input: { script: workflowScript } }], { provider: 'claude' });

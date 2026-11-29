@@ -908,6 +908,7 @@ export const ko = {
     viewMode_prompts: '프롬프트만',
     viewMode_all: '전체',
     answerWork: '이 답변 전에 한 작업 {count}개 보기',
+    trailingWork: '이어서 한 작업 {count}개 보기',
     turnEvents: '이 턴 펼치기 ({count}개)',
     leadingEvents: '첫 프롬프트 이전 {count}개',
     continuedEvents: '위 턴에서 이어진 {count}개',

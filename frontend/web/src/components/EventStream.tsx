@@ -100,9 +100,10 @@ function ConversationAnswerView({ answer, ...props }: RowsProps & { answer: Conv
   useEffect(() => { if (holds) setOpen(true); }, [holds]);
   return (
     <div className="turn-answer">
+      {/* Work that no answer follows yet, as at the end of what is read, is not said to come before one. */}
       {answer.work.length > 0 && (
         <FoldButton open={open} toggle={() => setOpen(value => !value)}>
-          {translate('anchored.answerWork', { count: answer.work.length })}
+          {translate(answer.answer ? 'anchored.answerWork' : 'anchored.trailingWork', { count: answer.work.length })}
         </FoldButton>
       )}
       {open && <div className="asst-work"><EventRows events={answer.work} {...props} /></div>}

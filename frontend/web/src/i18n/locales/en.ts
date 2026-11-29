@@ -905,6 +905,7 @@ export const en: Messages = {
     viewMode_prompts: 'Prompts only',
     viewMode_all: 'Everything',
     answerWork: 'Show the work before this answer ({count} step)|Show the work before this answer ({count} steps)',
+    trailingWork: 'Show the work that followed ({count} step)|Show the work that followed ({count} steps)',
     turnEvents: 'Show this turn ({count} event)|Show this turn ({count} events)',
     leadingEvents: '{count} event before the first prompt|{count} events before the first prompt',
     continuedEvents: '{count} event of the turn above|{count} events of the turn above',
