@@ -1041,7 +1041,7 @@ function PullDetail({ repo, index, number, href, origins }: { repo: Repo; index:
         {' → '}
         <AppLink className="ref-badge branch" href={href({ kind: 'branch', name: pull.base_ref })}>{pull.base_ref}</AppLink>
         {pull.merge_sha && <> · {t('anchored.mergedAs')} <AppLink href={href({ kind: 'commit', sha: pull.merge_sha })}><code>{anchoredShortSha(pull.merge_sha)}</code></AppLink></>}
-        {web && <> · <a href={`${web}/pull/${pull.number}`} target="_blank" rel="noreferrer">{t('anchored.openOnGitHub')}</a></>}
+        {web && <> · <a className="anchor-external" href={`${web}/pull/${pull.number}`} target="_blank" rel="noreferrer">{t('anchored.openOnGitHub')}</a></>}
       </p>
       {!explained && pull.commits.length > 0 && (
         <>

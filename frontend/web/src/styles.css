@@ -995,6 +995,7 @@ details.memory-box > summary { cursor: pointer; color: #8957e5; list-style: reve
 .anchor-card-head time { margin-left: auto; color: var(--muted); font-size: 0.72rem; }
 .anchor-card-meta { margin: 4px 0 0; color: var(--muted); font-size: 0.76rem; }
 .anchor-card-meta a { margin-right: 6px; }
+.anchor-external { white-space: nowrap; }
 .anchor-detail > .anchor-card-meta .ref-badge + .ref-badge { margin-left: 0; }
 .anchor-note-hint { margin: 6px 0 0; color: var(--muted); font-size: 0.78rem; }
 .anchor-note-label { display: grid; gap: 4px; color: var(--muted); font-size: 0.76rem; }
@@ -1036,6 +1037,7 @@ details.memory-box > summary { cursor: pointer; color: #8957e5; list-style: reve
 }
 @media (max-width: 720px) {
   .anchor-commit-meta [data-origin] { display: none; }
-  .anchor-search { flex: 1 1 auto; margin-left: 0; }
-  .anchor-search input { flex: 1; width: auto; max-width: none; min-width: 0; }
+  /* The search takes what Refresh leaves of the row, so the two stay on one line. */
+  .anchor-search { flex: 1 1 0; min-width: 0; margin-left: 0; }
+  .anchor-search input { flex: 1 1 0; width: 0; max-width: none; min-width: 0; }
 }

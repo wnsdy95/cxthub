@@ -642,7 +642,7 @@ console.log('sessions tab: lists by worktree, branch and commit; a session opens
     { number: 8, title: 'Quiet change', state: 'open', head_ref: 'quiet', head_sha: sha('d'), base_ref: 'main', commits: [sha('d')], updated_at: at(58) }] }] });
   const pullView = (number: number) => renderToStaticMarkup(createElement(I18nProvider, null, createElement(QueryClientProvider, { client },
     createElement(AnchoredView, { repo: linked, selection: { kind: 'pull', number }, href: (target?: AnchoredSelection) => anchoredPath(repository, target) }))));
-  assert.match(pullView(8), /<a href="https:\/\/github\.com\/alice\/app\/pull\/8" target="_blank" rel="noreferrer">Open on GitHub ↗<\/a>/);
+  assert.match(pullView(8), /<a class="anchor-external" href="https:\/\/github\.com\/alice\/app\/pull\/8" target="_blank" rel="noreferrer">Open on GitHub ↗<\/a>/);
   assert.match(pullView(8), /No agent session made a commit of this pull request\./);
   assert.doesNotMatch(pullView(7), /No agent session made a commit/, 'pull request 7 has sessions');
 }
