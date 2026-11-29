@@ -75,18 +75,36 @@ does not start without it, so the services are stopped for the window:
    only, run `pg_dump --format=custom --file=before-0171.dump` with the
    operator connection string, and check it with `pg_restore --list`. Keep the
    file until this release has run well.
+   - The connection string the dashboard shows carries the password Render
+     first gave the account. If the password was changed since, the database
+     refuses it (`password authentication failed`); give the current password
+     as `PGPASSWORD` instead.
+   - The dashboard's export (the database's Recovery page, Create export) holds
+     no rights: its table of contents has no `ACL` entry. If you keep that
+     export instead of a `pg_dump` of your own, also take
+     `pg_dump --schema-only --format=custom --file=before-0171-schema.dump`
+     before step 4, and check that `pg_restore --list` shows `ACL` entries in
+     it. On the 0171 window of cxthub.io the export took about seven hours
+     (7.2 GB compressed); the schema-only dump took seconds.
 4. From the same machine, run the operator image of this release with
    `--apply`; it prints `{"mode":"apply","applied":1,"verified":true}`. Then
    run it without arguments; it prints `"verified":true`. 0171 needs no new
    runtime rights, so the rights job need not run again.
 5. Restore `ipAllowList: []`.
 6. Deploy this release to both services and resume them. Each log shows
-   `schema: verified`; then open a repository's Sessions tab.
+   `schema: verified`; then open a repository's Sessions tab. Resuming a
+   service can itself deploy the newest commit of its branch (on cxthub.io
+   `cxthub-api` did, `cxthub-mcp` kept its earlier deploy), so check which
+   commit each service is live on and deploy the one that is not on this
+   release.
 7. Turn automatic deploys of `cxthub-api` and `cxthub-mcp` back on.
 
 0171 cannot be undone from the database. To go back, suspend both services,
 restore `before-0171.dump` into a new, empty database with its owners and
-rights (not with `--no-acl`), run `SELECT cxt_reset_catalog(id) FROM repos
+rights (not with `--no-acl`); from the dashboard's export, restore it and then
+the `ACL` entries of `before-0171-schema.dump` (list them with
+`pg_restore --list`, keep the `ACL` lines, and give that list to
+`pg_restore --use-list`). Then run `SELECT cxt_reset_catalog(id) FROM repos
 ORDER BY id;` on it in one transaction as the operator, and deploy the previous
 release against it. What was written after the backup is lost.
 
