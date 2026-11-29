@@ -6,6 +6,8 @@
   --text: #24272e;
   --muted: #8a919e;
   --faint: #b6bcc6;
+  /* Small readable text that must stay legible: 5.8:1 on the page background. --faint is for lines only. */
+  --text-muted: #5f6673;
   --line: #e8eaee;
   --bg: #fcfcfd;
   --hover: #f3f4f6;
@@ -789,6 +791,14 @@ details.memory-box > summary { cursor: pointer; color: #8957e5; list-style: reve
   overflow-x: auto; font-size: 0.78rem; }
 .md code { background: var(--hover); border-radius: 3px; padding: 0 4px; font-size: 0.92em; }
 .md a { color: inherit; text-decoration: underline; }
+.md h6.md-minor { font-size: 0.82rem; color: var(--text); }
+.md-table { overflow-x: auto; margin: 6px 0 8px; }
+.md table { border-collapse: collapse; font-size: 0.95em; }
+.md th, .md td { border: 1px solid var(--line); padding: 4px 8px; text-align: left; vertical-align: top; }
+.md th { background: var(--hover); font-weight: 600; color: var(--ink); }
+.md blockquote { margin: 6px 0; padding: 0 0 0 10px; border-left: 3px solid var(--line); color: var(--text-muted); }
+.md hr { border: 0; border-top: 1px solid var(--line); margin: 10px 0; }
+.md li > ul, .md li > ol { margin: 2px 0; }
 /* Within the conversation body, follows message typo (panel reduced size not applied). */
 .msg-body .md { font-size: inherit; }
 .msg-body .md p { margin: 0 0 6px; word-break: break-word; }
