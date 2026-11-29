@@ -43,11 +43,12 @@ go test $(go list ./... | grep -v '/internal/adapters/delivery/cli$')
 python3 scripts/test-go-batches.py ./internal/adapters/delivery/cli/
 ```
 
-CI runs ordinary tests for the other CLI packages and bounded serial batches
-for the delivery/CLI package. The export includes `docs/CLI.md`,
-`integrations/**` including tracked dotfiles, `schemas/cir.schema.json` and
-`scripts/test-go-batches.py` at their root-relative paths. The CLI reference and integration assets are required by help and
-integration tests; they are not optional packaging extras.
+CI runs ordinary tests for the other CLI packages and bounded serial batches for
+the delivery/CLI package. The export includes `docs/CLI.md`, `integrations/**`
+including tracked dotfiles, `schemas/cir.schema.json`,
+`schemas/fixtures/harness-text-v1.json` and `scripts/test-go-batches.py` at
+their root-relative paths. The CLI reference and integration assets are required
+by help and integration tests; they are not optional packaging extras.
 
 The export does not include the backend or frontend. Cross-module parity checks
 and full-stack integration tests run in the monorepo, not this CI. Successful

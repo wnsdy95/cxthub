@@ -14,6 +14,28 @@ func TestPGAnchoredSessionPersistence(t *testing.T) {
 	checkAnchoredSessionPersistence(t, ctx, st, repo)
 }
 
+func TestPGAnchoredSessionListLeavesOutAReportItDoesNotAccept(t *testing.T) {
+	st, ctx, repo := sessionArchivePG(t)
+	update := func(t *testing.T, statement string, args ...any) {
+		t.Helper()
+		tag, err := st.pool.Exec(ctx, statement, args...)
+		if err != nil || tag.RowsAffected() != 1 {
+			t.Fatalf("%d rows: %v", tag.RowsAffected(), err)
+		}
+	}
+	checkAnchoredSessionListLeavesOutAReportItDoesNotAccept(t, ctx, st, repo, anchoredSessionCorruptions{
+		fromANewerServer: func(t *testing.T, provider domain.ProviderKind, sessionID, content string) {
+			update(t, `UPDATE anchored_sessions SET body = body || jsonb_build_object('field_of_a_newer_server', $4::text), body_hash = $5
+ WHERE repo_id=$1 AND provider=$2 AND session_id=$3`, repo, provider, sessionID, content, domain.HashContent([]byte(content)))
+		},
+		undecodable: func(t *testing.T, provider domain.ProviderKind, sessionID, content string) string {
+			update(t, `UPDATE anchored_sessions SET body = jsonb_build_object('segments', $4::text) WHERE repo_id=$1 AND provider=$2 AND session_id=$3`,
+				repo, provider, sessionID, content)
+			return `session "` + sessionID + `"`
+		},
+	})
+}
+
 // Removing a report removes its index entries with it, and the checks the
 // table itself makes hold even for a writer that skips the application.
 func TestPGAnchoredSessionTableConstraints(t *testing.T) {

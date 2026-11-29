@@ -194,6 +194,27 @@ button.ghost:hover { color: var(--ink); opacity: 1; }
 .msg-body p:last-child { margin-bottom: 0; }
 .msg-block { font-family: var(--mono); font-size: 0.76rem; color: var(--muted); }
 .msg.meta { font-family: var(--mono); font-size: 0.74rem; color: var(--faint); }
+/* What one agent sent another: neither the person's prompt nor the agent's answer, so it has its own dashed edge. */
+.msg.agent { border-left: 2px dashed color-mix(in srgb, var(--assistant-ink, var(--muted)) 55%, transparent); background: var(--hover); }
+.msg.agent .msg-role { color: var(--assistant-ink, var(--muted)); font-weight: 600; }
+.agent-head { display: flex; flex-wrap: wrap; gap: 6px; align-items: baseline; margin: 0 0 4px; font-size: 0.8rem; color: var(--muted); }
+.agent-head strong { color: var(--ink); font-weight: 600; }
+.agent-head .agent-link, .agent-children a { font-family: var(--mono); font-size: 0.74rem; }
+.agent-children { display: inline-flex; flex-wrap: wrap; gap: 6px; align-items: baseline; }
+.agent-missing { font-size: 0.74rem; color: var(--faint); font-style: italic; }
+.agent-text.clamped { max-height: 14em; overflow: hidden; -webkit-mask-image: linear-gradient(to bottom, #000 70%, transparent); mask-image: linear-gradient(to bottom, #000 70%, transparent); }
+.agent-text pre, .msg.large .notice-text { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; font-family: var(--mono); font-size: 0.76rem; }
+.agent-more { background: none; border: 0; padding: 2px 0; font-size: 0.76rem; color: var(--muted); cursor: pointer; }
+.agent-more:hover { color: var(--ink); }
+.agent-report { margin-top: 8px; padding-top: 6px; border-top: 1px dashed var(--line); }
+.agent-script { margin-top: 4px; }
+.ref-badge.failed { color: var(--danger); border-color: rgba(180, 69, 44, 0.4); }
+/* What the coding tool itself wrote into the conversation: a quiet line, opened on demand. */
+.msg.notice { font-family: var(--mono); font-size: 0.74rem; color: var(--faint); }
+.msg.notice .msg-body { font-size: inherit; }
+.msg.notice .notice-summary { color: var(--muted); }
+/* A message of the person's without text, as an image becomes: a quiet line, never an empty prompt. */
+.msg.attachment { padding-top: 6px; padding-bottom: 6px; font-style: italic; }
 
 /* Empty state — quiet guidance text */
 .empty-box { color: var(--muted); font-size: 0.84rem; padding: 6px 0 14px; }

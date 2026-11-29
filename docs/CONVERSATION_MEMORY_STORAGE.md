@@ -21,10 +21,12 @@ and who may read which part of it, is described in the
   range starts in the conversation and how many events it holds. The report
   is stored separately from the documents.
 - When a report no longer names a document the report before it named,
-  because the session went on or was masked another way, that document is
-  deleted when no other report uses it. The pieces it was stored in stay in the server's
-  storage until pieces no document uses are removed; with the file store that
-  is `cxtd repack`, and the PostgreSQL store has no such step yet.
+  because the session went on, was masked another way or was built again by
+  a release of cxt that reads the records into other events, that document is
+  deleted when no other report uses it. The chunks it was stored in stay in
+  the server's storage, and still count toward the workspace's storage use,
+  until chunks no document uses are removed; with the file store that is
+  `cxtd repack`, and the PostgreSQL store has no such step yet.
 
 ## Compatibility and implementation boundaries
 

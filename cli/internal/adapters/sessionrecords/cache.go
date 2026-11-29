@@ -22,7 +22,7 @@ import (
 
 // recordCacheVersion changes whenever a reader would make something else of
 // the same source.
-const recordCacheVersion = 2
+const recordCacheVersion = 3
 
 // sourceStamp is what a source looked like when it was read.
 type sourceStamp struct {
@@ -78,13 +78,15 @@ func storeCache(path string, value any) {
 
 // claudeFileCache is a parsed session file with the stamp it was parsed at.
 // Calls holds every tool call of the file, so that one entry answers a read
-// for any set of wanted calls.
+// for any set of wanted calls. Runs holds the workflow runs the file's tool
+// results name, with the call that started each.
 type claudeFileCache struct {
 	Version      int
 	Stamp        sourceStamp
 	Session      string
 	Items        []domain.RecordedItem
 	Calls        map[string]string
+	Runs         map[string]claudeRun
 	BadLines     int
 	FirstBadLine int
 	BadEntries   int

@@ -19,6 +19,7 @@
         ["docs/CLI.md", "docs/CLI.md"],
         ["integrations/", "integrations/"],
         ["schemas/cir.schema.json", "schemas/cir.schema.json"],
+        ["schemas/fixtures/harness-text-v1.json", "schemas/fixtures/harness-text-v1.json"],
         ["scripts/test-go-batches.py", "scripts/test-go-batches.py"],
         ["distrib/repository-templates/cli/", ""]
       ]
@@ -44,6 +45,7 @@
         ["schemas/fixtures/markdown-display-v1.json", "tests/fixtures/markdown-display-v1.json"],
         ["schemas/fixtures/event-display-v1.json", "tests/fixtures/event-display-v1.json"],
         ["schemas/fixtures/tool-display-v1.json", "tests/fixtures/tool-display-v1.json"],
+        ["schemas/fixtures/harness-text-v1.json", "tests/fixtures/harness-text-v1.json"],
         ["distrib/repository-templates/frontend/", ""]
       ]
     },

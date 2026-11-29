@@ -1,0 +1,467 @@
+package domain
+
+import (
+	"regexp"
+	"strings"
+)
+
+// The functions in this file prepare a stored summary for a session other
+// than the one that wrote it. Each one reads text and returns text, keeps
+// what it does not recognise, and gives its input back when it changes
+// nothing, so applying one twice gives what applying it once gave. The
+// server projects the summaries it answers the same way, with the same lists
+// (schemas/fixtures/harness-text-v1.json), whose summary_projection_cases
+// hold SummaryForAnotherSession and the server to the same output; this copy
+// keeps a CLI correct against a server that does not project.
+
+// WithoutProviderContinuation cuts the paragraphs a provider writes under its
+// compaction summary for the session it compacted: where that session's
+// transcript is, an order to go on without asking, and a note on the messages
+// kept after it. They are no record of work and are false anywhere else. The
+// cut starts at the first line at the left margin, after the summary's last
+// numbered section at the left margin, that opens one of those paragraphs
+// (SummaryClosingPrefixes), and ends at the cxt conversation delta that
+// follows the summary, or at the end. An indented line, or one inside a
+// section before the last, that quotes such a paragraph is kept.
+func WithoutProviderContinuation(summary string) string {
+	lines := strings.SplitAfter(summary, "\n")
+	lastSection := -1
+	for index, line := range lines {
+		if strings.TrimSpace(line) == extractiveFallbackDeltaMarker {
+			break
+		}
+		if indent, _, ok := numberedLine(line); ok && indent == 0 {
+			lastSection = index
+		}
+	}
+	out := make([]string, 0, len(lines))
+	cutting, cut := false, false
+	for index, line := range lines {
+		trimmed := strings.TrimSpace(line)
+		if trimmed == extractiveFallbackDeltaMarker {
+			cutting = false
+		} else if !cutting && index > lastSection && atLeftMargin(line) && startsWithAny(trimmed, SummaryClosingPrefixes) {
+			cutting, cut = true, true
+		}
+		if !cutting {
+			out = append(out, line)
+		}
+	}
+	if !cut {
+		return summary
+	}
+	return strings.TrimRight(strings.Join(out, ""), " \t\r\n")
+}
+
+// WithoutNumberedSections drops the numbered sections whose title drop
+// accepts. drop is given the title as numberedMemorySectionTitle reads it: in
+// lower case, without the number and the surrounding '*', '#', ':' and
+// spaces. A numbered line indented at most three spaces starts a section
+// unless it is indented deeper than the section it is in, so a numbered list
+// inside a section stays inside it. A section ends at the next section, at
+// the cxt conversation delta, at either header of an extractive digest, or at
+// a provider's continuation header.
+func WithoutNumberedSections(summary string, drop func(title string) bool) string {
+	if summary == "" {
+		return ""
+	}
+	lines := strings.SplitAfter(summary, "\n")
+	out := make([]string, 0, len(lines))
+	sectionIndent, skipping := -1, false
+	for _, line := range lines {
+		if indent, title, ok := numberedLine(line); ok && (sectionIndent < 0 || indent <= sectionIndent) {
+			sectionIndent, skipping = indent, drop(title)
+		} else if summaryPartBoundary(strings.TrimSpace(line)) {
+			// The blank line that set the part apart went with the dropped
+			// section; it is put back.
+			if skipping && len(out) > 0 && strings.TrimSpace(out[len(out)-1]) != "" {
+				out = append(out, "\n")
+			}
+			sectionIndent, skipping = -1, false
+		}
+		if !skipping {
+			out = append(out, line)
+		}
+	}
+	return strings.TrimSpace(strings.Join(out, ""))
+}
+
+// summaryPartBoundary reports whether a trimmed line starts a part of a
+// stored summary that no numbered section of the part before runs into.
+func summaryPartBoundary(trimmed string) bool {
+	return trimmed == extractiveFallbackDeltaMarker || trimmed == extractiveFallbackHeader ||
+		trimmed == extractiveConversationDeltaHeader || isProviderContinuationHeader(trimmed)
+}
+
+func numberedLine(line string) (indent int, title string, ok bool) {
+	body := strings.TrimRight(line, "\r\n")
+	title, ok = numberedMemorySectionTitle(body)
+	return len(body) - len(strings.TrimLeft(body, " ")), title, ok
+}
+
+func atLeftMargin(line string) bool {
+	return line != "" && line[0] != ' ' && line[0] != '\t'
+}
+
+// UserIntentText reports whether user-role text that carries no mark of its
+// own is what the session was asked: the person's words, or in a sub-session
+// the parent's message to it (the coordinator line, which names no sender).
+// A notice the tool wrote, a sub-agent's report and another session's message
+// are not.
+func UserIntentText(text string) bool {
+	if HarnessText(text) {
+		return false
+	}
+	from, forwarded := ForwardedAgentMessage(text)
+	return !forwarded || from == ""
+}
+
+// WithoutHarnessIntent drops, from the user lines of a cxt conversation
+// digest, the items a tool or another agent wrote (UserIntentText), for
+// digests stored before such text was told apart when they were made. A user
+// heading left with no item is dropped with them.
+func WithoutHarnessIntent(summary string) string {
+	return withoutDigestItems(summary, func(heading, item string) bool {
+		return heading == extractiveFallbackUsersHeader && !UserIntentText(item)
+	})
+}
+
+// withoutDigestItems drops the items of the lists of a cxt conversation
+// digest (its user lines and its assistant outcomes) that drop names. A
+// heading left with no item goes with them, and so do the blank lines after
+// it. A text from which nothing is dropped is given back as it is.
+func withoutDigestItems(summary string, drop func(heading, item string) bool) string {
+	lines := strings.SplitAfter(summary, "\n")
+	out := make([]string, 0, len(lines))
+	heading, at, kept, dropped, changed := "", -1, 0, 0, false
+	closeList := func() {
+		// Only blank lines follow the heading of a list whose items all went.
+		if at >= 0 && kept == 0 && dropped > 0 {
+			out = out[:at]
+		}
+		heading, at, kept, dropped = "", -1, 0, 0
+	}
+	for _, line := range lines {
+		trimmed := strings.TrimSpace(line)
+		switch {
+		case trimmed == extractiveFallbackUsersHeader || trimmed == extractiveFallbackAssistantsHeader:
+			closeList()
+			heading, at = trimmed, len(out)
+		case at >= 0 && strings.HasPrefix(trimmed, "- "):
+			if drop(heading, strings.TrimPrefix(trimmed, "- ")) {
+				dropped, changed = dropped+1, true
+				continue
+			}
+			kept++
+		case trimmed != "":
+			closeList()
+		}
+		out = append(out, line)
+	}
+	closeList()
+	if !changed {
+		return summary
+	}
+	return strings.TrimRight(strings.Join(out, ""), " \t\r\n")
+}
+
+// OtherSessionSection reports whether a numbered section title, read as
+// WithoutNumberedSections gives it, records the writing session's own
+// requests, tasks or plans (SummaryDroppedSectionPrefixes): the person's
+// request and rules, every message the person sent, the open tasks, the work
+// in hand and the next step. They were that session's and are no instruction
+// for another one.
+func OtherSessionSection(title string) bool {
+	return startsWithAny(title, SummaryDroppedSectionPrefixes)
+}
+
+// SummaryForAnotherSession returns what a session is given of a summary
+// another session wrote: its record of work. The sections of work (concepts,
+// files, errors, problem solving) and the assistant outcomes of the
+// conversation after the summary are kept. Left out are the provider's
+// closing paragraphs, the sections of the writer's own requests, tasks and
+// plans, the provider's opening line with the "Summary:" line under it, the
+// reminder blocks around them, and the user lines of the conversation after
+// the summary: what that session was asked, by its person or by its parent,
+// was asked of that session. A conversation digest left with no line goes,
+// and one stored after a summary under the header of a digest that stands in
+// for an unavailable summary is given the header of the conversation after
+// one.
+func SummaryForAnotherSession(summary string) string {
+	summary = withConversationDeltaHeader(WithoutProviderContinuation(summary))
+	summary = withoutDigestItems(summary, func(heading, _ string) bool { return heading == extractiveFallbackUsersHeader })
+	summary = WithoutNumberedSections(summary, OtherSessionSection)
+	summary = withoutProviderFrame(withoutSystemReminders(summary))
+	return strings.TrimSpace(withoutEmptyDigest(summary))
+}
+
+const (
+	systemReminderOpen  = "<system-reminder>"
+	systemReminderClose = "</system-reminder>"
+)
+
+// withoutSystemReminders removes each reminder block that has its lines to
+// itself: text the tool put around the conversation, such as the tools used
+// before a compaction. A block runs from a line at the left margin that
+// starts with <system-reminder> to the first line, the same one included,
+// that ends with </system-reminder>. The tags quoted inside a line, an
+// indented block, a block without its closing line, and one that runs into a
+// numbered section or a cxt digest, are text of the summary and are kept.
+func withoutSystemReminders(text string) string {
+	lines := strings.SplitAfter(text, "\n")
+	out := make([]string, 0, len(lines))
+	changed := false
+	for index := 0; index < len(lines); index++ {
+		if end := systemReminderEnd(lines, index); end >= 0 {
+			index, changed = end, true
+			continue
+		}
+		out = append(out, lines[index])
+	}
+	if !changed {
+		return text
+	}
+	return strings.Join(out, "")
+}
+
+// systemReminderEnd returns the line that closes the reminder block opened at
+// lines[start], or -1 when no block opens there.
+func systemReminderEnd(lines []string, start int) int {
+	if !strings.HasPrefix(lines[start], systemReminderOpen) {
+		return -1
+	}
+	for index := start; index < len(lines); index++ {
+		trimmed := strings.TrimSpace(lines[index])
+		if index > start {
+			if _, _, section := numberedLine(lines[index]); section || summaryPartBoundary(trimmed) {
+				return -1
+			}
+		}
+		if strings.HasSuffix(trimmed, systemReminderClose) {
+			return index
+		}
+	}
+	return -1
+}
+
+// withoutProviderFrame drops the provider's opening line, which tells the
+// session it compacted that it is being continued, and the "Summary:" line
+// that stands first under it, or first in the text when a server dropped the
+// opening line already.
+func withoutProviderFrame(summary string) string {
+	lines := strings.SplitAfter(summary, "\n")
+	out := make([]string, 0, len(lines))
+	top, changed := true, false
+	for _, line := range lines {
+		trimmed := strings.TrimSpace(line)
+		switch {
+		case startsWithAny(trimmed, SummaryOpenerPrefixes):
+			top, changed = true, true
+			continue
+		case top && trimmed == "":
+			continue
+		case top && trimmed == "Summary:":
+			top, changed = false, true
+			continue
+		}
+		top = false
+		out = append(out, line)
+	}
+	if !changed {
+		return summary
+	}
+	return strings.TrimSpace(strings.Join(out, ""))
+}
+
+// withConversationDeltaHeader gives the conversation digest that follows a
+// summary, after the cxt marker, the header of the conversation after one. A
+// CLI that wrote it before the two had their own headers wrote the header of
+// a digest that stands in for an unavailable summary, which the summary
+// above it shows is not so.
+func withConversationDeltaHeader(summary string) string {
+	lines := strings.SplitAfter(summary, "\n")
+	changed := false
+	for index := 1; index < len(lines); index++ {
+		if strings.TrimSpace(lines[index-1]) == extractiveFallbackDeltaMarker && strings.TrimSpace(lines[index]) == extractiveFallbackHeader {
+			lines[index] = strings.Replace(lines[index], extractiveFallbackHeader, extractiveConversationDeltaHeader, 1)
+			changed = true
+		}
+	}
+	if !changed {
+		return summary
+	}
+	return strings.Join(lines, "")
+}
+
+// withoutEmptyDigest drops a cxt conversation digest that ends the text with
+// no line under its header: the header, and the marker before it.
+func withoutEmptyDigest(summary string) string {
+	lines := strings.SplitAfter(summary, "\n")
+	for index := len(lines) - 1; index >= 0; index-- {
+		trimmed := strings.TrimSpace(lines[index])
+		switch trimmed {
+		case "":
+			continue
+		case extractiveFallbackHeader, extractiveConversationDeltaHeader:
+			if index > 0 && strings.TrimSpace(lines[index-1]) == extractiveFallbackDeltaMarker {
+				index--
+			}
+		case extractiveFallbackDeltaMarker:
+		default:
+			return summary
+		}
+		return strings.TrimRight(strings.Join(lines[:index], ""), " \t\r\n")
+	}
+	return summary
+}
+
+// FitSummarySections makes a summary at most room bytes by dropping whole
+// parts of it, the least useful to another session first: the files the
+// session touched, then the errors it met; then the oldest lines of the
+// conversation after the summary, while that conversation takes more than
+// half of the room; then the concepts it used (whose top-level items a
+// branch summary then gives as key facts) and the problems it solved; then
+// the rest of those lines, the newest last. What is still too long is the
+// caller's to cut.
+func FitSummarySections(summary string, room int) string {
+	withoutSections := func(prefixes ...string) {
+		for _, prefix := range prefixes {
+			if len(summary) <= room {
+				return
+			}
+			summary = WithoutNumberedSections(summary, func(title string) bool { return strings.HasPrefix(title, prefix) })
+		}
+	}
+	withoutSections("files", "errors")
+	summary = withoutOldestDigestLines(summary, room, room/2)
+	withoutSections("key technical concepts", "problem solving")
+	return withoutOldestDigestLines(summary, room, 0)
+}
+
+// withoutOldestDigestLines drops the lines of the cxt conversation digest at
+// the end of a summary one at a time, in the order the digest lists them
+// (each list from its oldest line), while the summary is longer than room and
+// the digest longer than floor. A digest left with no line goes.
+func withoutOldestDigestLines(summary string, room, floor int) string {
+	for len(summary) > room && digestLength(summary) > floor {
+		first := true
+		shorter := withoutDigestItems(summary, func(string, string) bool {
+			drop := first
+			first = false
+			return drop
+		})
+		if shorter == summary {
+			break
+		}
+		summary = withoutEmptyDigest(shorter)
+	}
+	return summary
+}
+
+// digestLength is how much of a summary its cxt conversation digest takes:
+// from the marker, or the digest's header, to the end.
+func digestLength(summary string) int {
+	offset := 0
+	for _, line := range strings.SplitAfter(summary, "\n") {
+		if trimmed := strings.TrimSpace(line); trimmed == extractiveFallbackDeltaMarker || trimmed == extractiveFallbackHeader || trimmed == extractiveConversationDeltaHeader {
+			return len(summary) - offset
+		}
+		offset += len(line)
+	}
+	return 0
+}
+
+// accountName matches the folder name of an account: anything up to a
+// separator, a space, a quote or punctuation that ends a path in prose.
+const accountName = `[^/\\\s"'<>:;,()\[\]{}` + "`" + `*|]+`
+
+var (
+	// A home folder on a Windows drive, C:\Users\<name>, written with either
+	// separator or with a doubled backslash as JSON writes it, and Users in
+	// any case, as Windows reads it.
+	driveHome = regexp.MustCompile(`(^|[^\w])[A-Za-z]:(?:\\{1,2}|/)(?i:users)(?:\\{1,2}|/)` + accountName)
+	// A home folder under /Users or /home, or C:\Users as Git Bash (/c/Users)
+	// and WSL (/mnt/c/Users) write it. Only a path that starts there is a
+	// home: app/home/page.tsx is a project path. A web route under /home is
+	// taken for a home too, the price of never giving an account name.
+	unixHome = regexp.MustCompile(`(^|[^\w.~/\\-]|//)(?:/Users|/home|(?:/mnt)?/[A-Za-z]/(?i:users))/` + accountName)
+	// A folder name a coding tool derives from a working folder, which spells
+	// the account: -home-<name>-… or -Users-<name>-…, also with a drive letter.
+	encodedFolderName = regexp.MustCompile(`([/\\])(?:[A-Za-z]-)?-(?:Users|home)-[\w.-]+`)
+)
+
+// wellKnownHomes are home folders that name no account and are masked for
+// every writer.
+var wellKnownHomes = []string{"/root"}
+
+// WithoutLocalPaths writes the home folders of a writer as ~ and the folder
+// names coding tools derive from a working folder as <project>: homes are the
+// exact home folders the writer knows (HomeSpellings), and /root,
+// /Users/<name>, /home/<name> and C:\Users\<name> (also as Git Bash and WSL
+// write it) are masked for anyone. A path is masked only where it starts, not
+// where it continues another path.
+func WithoutLocalPaths(text string, homes ...string) string {
+	for _, home := range append(append([]string(nil), homes...), wellKnownHomes...) {
+		text = withoutHome(text, home)
+	}
+	text = encodedFolderName.ReplaceAllString(text, "${1}<project>")
+	text = driveHome.ReplaceAllString(text, "${1}~")
+	return unixHome.ReplaceAllString(text, "${1}~")
+}
+
+// HomeSpellings returns the ways tools write a home folder: as the system
+// names it and, for a folder on a Windows drive, with forward slashes, with
+// doubled backslashes as JSON writes it, and as Git Bash (/c/…) and WSL
+// (/mnt/c/…) write it. No home gives none.
+func HomeSpellings(home string) []string {
+	if home = strings.TrimRight(home, `/\`); home == "" {
+		return nil
+	}
+	if len(home) < 3 || home[1] != ':' || (home[2] != '\\' && home[2] != '/') || !asciiLetter(home[0]) {
+		return []string{home}
+	}
+	slashed := strings.ReplaceAll(home, `\`, "/")
+	drive := strings.ToLower(home[:1])
+	return []string{home, strings.ReplaceAll(home, `\`, `\\`), slashed, "/" + drive + slashed[2:], "/mnt/" + drive + slashed[2:]}
+}
+
+func asciiLetter(c byte) bool {
+	return c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z'
+}
+
+// withoutHome writes home as ~ where it starts a path.
+func withoutHome(text, home string) string {
+	if home = strings.TrimRight(home, `/\`); len(home) < 2 {
+		return text
+	}
+	var b strings.Builder
+	rest := text
+	for {
+		at := strings.Index(rest, home)
+		if at < 0 {
+			break
+		}
+		end := at + len(home)
+		before := len(text) - len(rest) + at
+		if (before == 0 || !pathByte(text[before-1])) && (end == len(rest) || !nameByte(rest[end])) {
+			b.WriteString(rest[:at])
+			b.WriteByte('~')
+		} else {
+			b.WriteString(rest[:end])
+		}
+		rest = rest[end:]
+	}
+	if b.Len() == 0 {
+		return text
+	}
+	b.WriteString(rest)
+	return b.String()
+}
+
+func nameByte(c byte) bool {
+	return c == '.' || c == '_' || c == '-' || c >= '0' && c <= '9' || c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z'
+}
+
+func pathByte(c byte) bool {
+	return nameByte(c) || c == '/' || c == '\\' || c == '~'
+}

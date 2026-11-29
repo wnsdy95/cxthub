@@ -48,6 +48,10 @@ func TestAnchoredSessionBodyValidates(t *testing.T) {
 	if err := sub.Validate(); err != nil {
 		t.Fatalf("a spawned session was rejected: %v", err)
 	}
+	sub.Spawn.CallID = "toolu_01Spawn"
+	if err := sub.Validate(); err != nil {
+		t.Fatalf("a spawned session that names its spawning call was rejected: %v", err)
+	}
 
 	for name, mutate := range map[string]func(*AnchoredSessionBody){
 		"an unknown rule version":        func(b *AnchoredSessionBody) { b.RuleVersion = 2 },
@@ -59,6 +63,19 @@ func TestAnchoredSessionBodyValidates(t *testing.T) {
 		},
 		"a spawn point before the first record": func(b *AnchoredSessionBody) {
 			b.Parent, b.Spawn = "parent", &AnchoredSpawn{AtRecord: "p1", AtOrdinal: -1, Rule: AnchoredSpawnToolCall}
+		},
+		// A spawning call is named only where the spawn point is that call.
+		"a spawning call for a point found by its time": func(b *AnchoredSessionBody) {
+			b.Parent, b.Spawn = "parent", &AnchoredSpawn{AtRecord: "p1", Rule: AnchoredSpawnStartTime, CallID: "toolu_1"}
+		},
+		"an over-long spawning call": func(b *AnchoredSessionBody) {
+			b.Parent, b.Spawn = "parent", &AnchoredSpawn{AtRecord: "p1", Rule: AnchoredSpawnToolCall, CallID: strings.Repeat("c", anchoredNameLimit+1)}
+		},
+		"a spawning call with a control code": func(b *AnchoredSessionBody) {
+			b.Parent, b.Spawn = "parent", &AnchoredSpawn{AtRecord: "p1", Rule: AnchoredSpawnToolCall, CallID: "toolu\n1"}
+		},
+		"a spawning call with surrounding spaces": func(b *AnchoredSessionBody) {
+			b.Parent, b.Spawn = "parent", &AnchoredSpawn{AtRecord: "p1", Rule: AnchoredSpawnToolCall, CallID: " toolu_1"}
 		},
 		"a negative count":                     func(b *AnchoredSessionBody) { b.CopiedRecords = -1 },
 		"a copied-from entry that is no id":    func(b *AnchoredSessionBody) { b.CopiedFrom = []string{"a b"} },
@@ -205,6 +222,38 @@ func TestAnchoredSpawnPointIsPlacedInTheParentAsItIsCutNow(t *testing.T) {
 	}
 	if _, found := parent.SpawnedIn(AnchoredSpawn{AtRecord: "p", AtOrdinal: 6, Rule: AnchoredSpawnToolCall}); found {
 		t.Error("a record the parent no longer holds was placed")
+	}
+	// The spawning call goes with the place, in a segment and after the
+	// last commit alike.
+	for ordinal, want := range map[int]AnchoredSummarySpawn{
+		1: {SegmentNo: 1, Rule: AnchoredSpawnToolCall, CallID: "toolu_1"},
+		4: {Uncommitted: true, Rule: AnchoredSpawnToolCall, CallID: "toolu_1"},
+	} {
+		if got, found := parent.SpawnedIn(AnchoredSpawn{AtRecord: "p", AtOrdinal: ordinal, Rule: AnchoredSpawnToolCall, CallID: "toolu_1"}); !found || got != want {
+			t.Errorf("record %d with its call placed at %+v (%v), want %+v", ordinal, got, found, want)
+		}
+	}
+}
+
+// Another account reads a spawned session's spawn point as the uploader
+// sent it, with the spawning call: an identifier the tool gave the call, as
+// at_record is the one it gave the record.
+func TestOpenViewKeepsTheSpawningCall(t *testing.T) {
+	body := anchoredTestBody()
+	body.Sub, body.Parent, body.Spawn = true, "parent-session", &AnchoredSpawn{AtRecord: "p3", AtOrdinal: 3, Rule: AnchoredSpawnToolCall, CallID: "toolu_1"}
+	session := AnchoredSession{Provider: ProviderClaude, SessionID: "child", Uploader: "member-a", Body: body}
+	open := []AnchoredPublishedRange{{FirstOrdinal: 0, LastOrdinal: 5, By: AnchoredPublicationReason{Kind: AnchoredPublishedBySpawn, Parent: "parent-session"}}}
+	view, ok := session.OpenView(open)
+	if !ok || view.Body.Spawn == nil || *view.Body.Spawn != *body.Spawn {
+		t.Fatalf("the spawn point another account reads: %+v", view.Body.Spawn)
+	}
+	view.Body.Spawn.CallID = "changed"
+	if body.Spawn.CallID != "toolu_1" {
+		t.Fatal("the view shares the report's spawn point")
+	}
+	encoded, err := json.Marshal(AnchoredSpawn{AtRecord: "p3", Rule: AnchoredSpawnStartTime})
+	if err != nil || strings.Contains(string(encoded), "call_id") {
+		t.Fatalf("a spawn point without a call: %s %v", encoded, err)
 	}
 }
 

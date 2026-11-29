@@ -69,33 +69,10 @@ func isProviderContinuationHeader(line string) bool {
 	}
 }
 
+// withoutStructuredTaskNarrative drops the task sections of a summary
+// narrative, with every line nested in them, numbered or not.
 func withoutStructuredTaskNarrative(summary string) string {
-	if summary == "" {
-		return ""
-	}
-	lines := strings.SplitAfter(summary, "\n")
-	out := make([]string, 0, len(lines))
-	skipping := false
-	for _, line := range lines {
-		trimmed := strings.TrimSpace(line)
-		title, numbered := numberedMemorySectionTitle(line)
-		if numbered {
-			if isTaskSectionTitle(title) {
-				skipping = true
-				continue
-			}
-			if skipping {
-				skipping = false
-			}
-		} else if skipping && (trimmed == extractiveFallbackDeltaMarker ||
-			trimmed == extractiveFallbackHeader || isProviderContinuationHeader(trimmed)) {
-			skipping = false
-		}
-		if !skipping {
-			out = append(out, line)
-		}
-	}
-	return strings.TrimSpace(strings.Join(out, ""))
+	return WithoutNumberedSections(summary, isTaskSectionTitle)
 }
 
 func numberedMemorySectionTitle(line string) (string, bool) {
@@ -222,10 +199,12 @@ func WithoutCodeAssessment(text string) string {
 	return text
 }
 
-// HistoricalPromptProjection removes obsolete code assessments, then applies
-// PromptStructuredProjection, when inherited history is prepared for a tool.
+// HistoricalPromptProjection prepares inherited history for a tool: it
+// removes obsolete code assessments, the provider's closing paragraphs (which
+// speak to the session that was compacted) and stored user intent that a
+// tool or another agent wrote, then applies PromptStructuredProjection.
 func HistoricalPromptProjection(d MemoryDigest) MemoryDigest {
 	out := d
-	out.Summary = WithoutCodeAssessment(d.Summary)
+	out.Summary = WithoutHarnessIntent(WithoutProviderContinuation(WithoutCodeAssessment(d.Summary)))
 	return PromptStructuredProjection(out)
 }

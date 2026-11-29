@@ -113,7 +113,8 @@ func newSegmentCollector(cfg config) (inbound.SegmentCollector, *gitctx.Collecto
 		return nil, nil, err
 	}
 	files := gitctx.NewCollectorFiles()
-	// Content is rebuilt when the masking policy or the document identity changes.
+	// Content is rebuilt when the masking policy, the document identity or
+	// what the readers make of the same records changes.
 	epoch := func(ctx context.Context, _ string) string {
 		policy, _ := capture.ScrubPolicyFingerprint(cfg.RepoRoot)
 		identity := ""
@@ -122,9 +123,17 @@ func newSegmentCollector(cfg config) (inbound.SegmentCollector, *gitctx.Collecto
 				identity = string(captured)
 			}
 		}
-		return policy + "\n" + identity
+		return segmentContentEpoch(policy, identity)
 	}
 	return service.WithCollectorState(files, time.Now, epoch), files, nil
+}
+
+// segmentContentEpoch is what a conversation the collector built was built
+// under: the masking policy, the document identity and what this release's
+// readers make of the same records. When it changes, the conversation is
+// built again.
+func segmentContentEpoch(policy, identity string) string {
+	return policy + "\n" + identity + "\n" + sessionrecords.ContentVersion
 }
 
 // newSegmentCare wires what reads the records kept in the repository's .cxt

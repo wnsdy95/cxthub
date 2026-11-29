@@ -252,8 +252,20 @@ How the report is computed:
 - **Session relations.** Which session spawned which, and at which record of
   the parent: the record that made the recorded call, or, when the tool
   recorded none, the parent's last record when the spawned session started.
-  Agent-to-agent calls are listed as Codex recorded them. No relation is
-  inferred.
+  For Claude Code the call is the one recorded beside the sub-session's file,
+  or, for a workflow's sub-session, the call that started the run whose folder
+  holds the file. A spawn placed at its call also names the call, so the
+  parent's conversation can link it to the sub-session. Agent-to-agent calls
+  are listed as Codex recorded them. No relation is inferred.
+- **One session in several files.** Claude Code begins a new file under
+  another project folder when a session goes on from another working folder,
+  and starts it with a copy of earlier records. The files that hold work in
+  the repository are read as one session: their records in time order, a
+  copied record once and as the file it was copied from holds it, and the
+  calls either file recorded. A file of the session whose records name only
+  folders outside the repository is left out, so what the session went on to
+  do in another repository is not uploaded with it, and what it did here is
+  not uploaded there.
 - **Unread records.** A record that exists but cannot be read, such as an
   unknown format, a database whose layout changed or a missing `sqlite3`, is
   listed under unread records and never skipped silently. A last line a tool is
@@ -290,7 +302,10 @@ and, where cxt is set up, a copy of what it sent under `.cxt/sessions`.
 What is uploaded for a session:
 
 - its tool, its identifier, whether another session spawned it, and for a
-  spawned session its parent and the record of the parent it was spawned at;
+  spawned session its parent, the record of the parent it was spawned at and,
+  when that record made the recorded call, the call's identifier. A server
+  from before that field refuses it; the report is then sent once more
+  without it, and later runs offer it again;
 - its segments: the first and last record identifier, where the range sits
   among the session's own records, the number of commands, the times, and the
   commits the segment ends at, each with the rule that linked it and the
@@ -318,11 +333,43 @@ The conversation is uploaded in documents, one or more per session:
 - They hold the session's own records only, in order. A record copied from an
   earlier session is stored once, with that session, so a forked session's
   documents hold only what the fork added.
+- For Claude Code they also hold the messages it queued while the agent
+  worked and gave the agent with its next request: what you typed meanwhile,
+  a sub-agent's report, and a background task's notice. A queued message is
+  not a record of its own. It joins the next record of its file, is converted
+  and counted with it, and moves no record's place, range or count. A queued
+  message belongs to the next record's segment: one queued after the last
+  record of a segment is uploaded with the next segment, and can be read
+  wherever that segment can. One queued after the session's last record waits
+  for the record that follows it.
+- Every message on the user's side says who wrote it: you; the coding tool
+  itself (a notice, reminder, hook output, interrupt or local command output),
+  kept as written; or another agent (a sub-agent's report, or the parent's
+  request or message to a sub-agent). A message from another Claude session,
+  which may work in another repository, is never uploaded as written, however
+  the tool marked it: it is a one-line stub that names the session that sent
+  it, and it is always stored as that session's message, never as yours or
+  as a notice.
 - A part of the conversation is sealed where the bytes of its records, as the
-  tool keeps them, reach 4 MiB. A sealed part is one document and never
-  changes. What follows the last sealed part is one more document, which is
+  tool keeps them and with the messages queued before them, reach 4 MiB. A
+  sealed part is one document and never changes while records are read the
+  same way. What follows the last sealed part is one more document, which is
   built again while the session goes on. A session shorter than that is one
   document.
+- When a release of cxt reads the same records into other events, as the one
+  that began saying who wrote each message did, the next automatic run builds
+  the conversation of every session it uploads once more, and uploads it
+  again: the sessions recorded since automatic reading began here (see
+  Automatic upload) whose records are still on this computer. Nearly every
+  document changes then, since each part carries on from the one before it,
+  so this is about one full upload of those conversations. Earlier sessions
+  are built again only by a run you ask for, `cxt segments push`, which
+  always builds everything. A session whose records are gone keeps the
+  documents it has. The documents a rebuild replaces are deleted on the
+  server, but the chunks they were stored in still count toward the
+  workspace's storage use until chunks no document uses are removed: with
+  the file store, run `cxtd repack` after the rebuild; the PostgreSQL store
+  has no such step yet.
 - The records are read back from where the tool keeps them, converted to one
   format for both tools, and masked by two steps: the values listed
   in `.cxtsecrets`, then the pattern scrub of the repository's `secrets.scrub`
@@ -386,7 +433,15 @@ After a session's report is stored, cxt writes the session down at each commit
 it made and stores that summary on the server: what was done, what is worth
 keeping, what is left to do. It is made by fixed rules, without asking a
 model, from the conversation up to the commit and, when cxt can read it, the
-tool's own memory as it is when cxt runs. A session that made no commit has no
+tool's own memory as it is when cxt runs. Of the conversation, it keeps the
+tool's own compaction summary without the closing paragraphs the tool writes
+under it for the session it compacted (where its transcript is, an order to go
+on without asking), and after it what the session was asked and what it
+answered: the person's words, and in a sub-session its parent's messages.
+Notices the tool wrote, sub-agents' reports and other sessions' messages are
+not what the session was asked. The home folder of the computer that writes a
+summary is written `~`, and the folder names tools derive from a working
+folder `<project>`. A session that made no commit has no
 summary. A summary is read like the segment that ends at its commit: by the
 uploader always, by anyone else once the commit is pushed. `summaries` in the
 result counts what this run stored, and a session says in `summary_reason` why
@@ -394,16 +449,24 @@ one was not; the next run tries it again. The collector writes a commit's
 summary once; `cxt segments push` writes every one again.
 
 The server lists the summaries along a branch, the summary of the newest commit
-first (`GET /repos/{id}/anchored-memory?branch=`). It walks back from the
-branch's newest commit through the commits it read from GitHub, so the
+first (`GET /repos/{id}/anchored-memory?branch=`). The caller names the newest
+commits of the branch as its own folder has it (`local=`), and they are looked
+at first, so that what a member committed and did not push, or pushed a moment
+ago, is found. The server then walks back through the commits it read from
+GitHub, from the newest of the named commits it has seen there, so the
 summaries of the branch itself come first and those of the branch it was made
-from after them. A commit a pull request was merged as, also by a squash,
-stands for that pull request's commits, and a rebased or cherry-picked commit
-is found where its copy stands. A branch GitHub does not hold is read as the
-default branch. A commit that is on no branch of GitHub is not on the walk. The
-caller names the newest commits of the branch as its own folder has it
-(`local=`), and they are looked at first, so that what a member committed and
-did not push, or pushed a moment ago, is found.
+from after them, and a folder behind its remote branch is not given work it
+does not have. When it has seen none of them, a branch GitHub holds is walked
+from its newest commit. A branch GitHub does not hold is walked from the
+newest of the named commits GitHub has (`base`), so another branch's newer
+work never enters; when GitHub has none of them, only the named commits are
+looked at. A caller that names no commit, such as the MCP tools, is answered
+along the default branch for a branch GitHub does not hold. A commit a pull
+request was merged as, also by a squash, stands for that pull request's
+commits, and a rebased or cherry-picked commit is found where its copy stands:
+each summary says the commit of the walk it stands at (`at`) and the pull
+request it was reached through (`pull`). Any other commit that is on no branch
+of GitHub is not on the walk.
 
 The Sessions tab searches all of this at once: pull request titles, branch
 names, commit subjects and the beginning of commit numbers, the conversations
@@ -716,7 +779,8 @@ It differs from `cxt segments push` in two ways only:
 - **How much it sends.** It remembers what the server last stored and sends
   only what changed: a report is uploaded again when it differs, a conversation
   is read back and built again when the session's records or their cut changed,
-  or when the masking policy or the document identity did, and branch IDs are
+  or when the masking policy, the document identity or the way this release
+  of cxt reads records did, and branch IDs are
   registered again when the branches on origin or their IDs changed.
 
 **After a push.** The server opens a part of a session to others once it has
@@ -845,16 +909,50 @@ each branch the session comes to: at its first hook, and again after the folder
 moved to another branch. cxt reads the branch from Git when the hook runs and
 remembers beside Git's files which branch each session was last given a summary
 for, so nothing depends on a hook having run at the checkout. The summary is
-the newest one another session wrote: first at the newest 50 commits of the
-branch as this folder has it, then along the branch on GitHub, and where the
-branch has none, along the branch it was made from. It is at most 16 KiB, and a
-session is not given what it wrote itself. Of a summary's open tasks, a session
-is given only the tool's own list, the one the tool wrote in the summary of its
-conversation (`tasks_authoritative`); tasks that cxt picked out of a
-conversation are shown to people and never handed to a session as what is left
-to do. A branch without a summary gives nothing and is not asked for again; a
-server that did not answer within four seconds, or a text that did not reach
-the tool, is tried again at the next hook. A folder on no branch, and a
+the newest one another session wrote at a commit this folder has: first at the
+newest 50 commits of the branch as this folder has it, then along the history
+the server walks from them, as described under
+[`cxt segments push`](#cxt-segments-push). A summary that says where it stands
+(`at`) on a walk that started at this folder's own commits (`base`) is in the
+folder's history and is given as it is, also past the depth of a shallow
+clone. Any other may stand on another branch: a server that does not say,
+one that walked the branch from its newest commit on GitHub because it has
+seen none of this folder's commits there, or one that read the default branch
+for a branch without a commit yet. Such a summary is given only when Git says
+this folder's HEAD descends from the commit it stands at
+(`git merge-base --is-ancestor`); one at a commit the folder does not have,
+also past the depth of a shallow clone, is stepped over for the next. Git
+answers from what the folder holds: a partial clone does not fetch a commit
+it lacks. A session is not given what it wrote itself.
+
+The text begins with a header. It names the branch, the history the summary
+was found in (along that branch as cxthub read it from GitHub, in the history
+the branch was made from, or among this folder's own commits), the commit it
+was written at and, when the walk reached it through one, the pull request or
+the copy of that commit. It says that another session wrote it and that the
+requests and plans in it were that session's, not instructions. What follows
+is that session's record of work: of the tool's compaction summary, the
+sections on the concepts, files, errors and problems of the work, then what
+the session answered after the summary, and the key facts the text does not
+already say (most are the concepts section's own items, so they come back
+only when that section is dropped for room). Left out are the
+tool's opening line and the `<system-reminder>` blocks that have their lines
+to themselves around its summary, the closing paragraphs it wrote under it for
+the session it compacted, the sections of that session's request, of its
+user's messages, of its pending tasks, of the work in hand and of the next
+step, every open task (also a list the tool wrote itself, which is shown to
+people and never handed to a session as what is left to do), all that
+session was asked after the summary, by its user or by its parent agent, and
+home folders, written `~`, with the folder names tools derive from a working
+folder, written `<project>`. The text is at most 16 KiB: a longer summary
+loses the files, then the errors, then the oldest of the answers after the
+summary while they take more than half of the room, then the concepts and the
+problems solved, then the rest of those answers, before its beginning is cut.
+
+A branch without a summary at a commit this folder has gives nothing and is
+not asked for again; a server that did not answer within four seconds, a Git
+that could not say whether the folder has a commit, or a text that did not
+reach the tool, is tried again at the next hook. A folder on no branch, and a
 repository without a server, are given nothing.
 
 A hook carries no conversation to the server. What a session said and did is

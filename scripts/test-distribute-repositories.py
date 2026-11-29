@@ -287,6 +287,16 @@ class DistributionTests(unittest.TestCase):
             self.assertEqual(fixture["version"], 1)
             self.assertGreaterEqual(len(fixture["cases"]), minimum)
 
+    def test_cli_and_frontend_exports_carry_the_harness_text_fixture(self):
+        root = Path(__file__).resolve().parents[1]
+        config = json.loads((root / distribution.CONFIG).read_text())
+        source = "schemas/fixtures/harness-text-v1.json"
+        self.assertIn([source, source], config["components"]["cli"]["paths"])
+        self.assertIn([source, "tests/fixtures/harness-text-v1.json"], config["components"]["frontend"]["paths"])
+        fixture = json.loads((root / source).read_text())
+        self.assertEqual(fixture["version"], 1)
+        self.assertGreaterEqual(len(fixture["cases"]), 30)
+
 
 if __name__ == "__main__":
     unittest.main()

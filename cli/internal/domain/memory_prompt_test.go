@@ -103,3 +103,51 @@ func TestPromptProjectionDoesNotCarryPreviousCodeAssessment(t *testing.T) {
 		t.Fatal("unclosed marker deleted history")
 	}
 }
+
+// A numbered list nested in a task section is part of that section: none of
+// it is given as a task, and the section after it is kept.
+func TestPromptStructuredProjectionDropsNumberedListsNestedInTaskSections(t *testing.T) {
+	summary := providerContinuation + `
+
+Summary:
+2. Key Technical Concepts:
+   - The parser reads TOML.
+7. Pending Tasks:
+   - Document the parser.
+     1. Add an example.
+   1. Push the branch.
+   2. Open the pull request.
+8. Current Work:
+   Writing the README section.`
+	got := PromptStructuredProjection(MemoryDigest{Summary: summary}).Summary
+	for _, gone := range []string{"Pending Tasks", "Document the parser.", "Add an example.", "Push the branch.", "Open the pull request."} {
+		if strings.Contains(got, gone) {
+			t.Fatalf("%q leaked:\n%s", gone, got)
+		}
+	}
+	if !strings.Contains(got, "The parser reads TOML.") || !strings.HasSuffix(got, "8. Current Work:\n   Writing the README section.") {
+		t.Fatalf("what is around the task section was lost:\n%s", got)
+	}
+}
+
+// Inherited history loses the provider's closing paragraphs and the stored
+// user intent a tool or another agent wrote, and keeps the rest.
+func TestHistoricalPromptProjectionDropsTheClosingBlockAndHarnessIntent(t *testing.T) {
+	summary := AppendExtractiveConversationDelta(providerContinuation+`
+
+Summary:
+5. Problem Solving:
+   - Streaming was chosen.
+
+Continue the conversation from where it left off without asking the user any further questions.`,
+		RenderExtractiveConversation(ExtractiveConversationDeltaHeader, []string{"<task-notification> done </task-notification>", "Also handle inline tables."}, []string{"Inline tables are parsed."}))
+	got := HistoricalPromptProjection(MemoryDigest{Summary: summary}).Summary
+	if strings.Contains(got, "Continue the conversation") || strings.Contains(got, "task-notification") {
+		t.Fatalf("closing block or notice survived:\n%s", got)
+	}
+	for _, kept := range []string{providerContinuation, "Streaming was chosen.", "- Also handle inline tables.", "- Inline tables are parsed."} {
+		if !strings.Contains(got, kept) {
+			t.Fatalf("%q was lost:\n%s", kept, got)
+		}
+	}
+}

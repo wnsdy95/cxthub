@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
 	"os"
 	"path/filepath"
 	"sort"
@@ -19,6 +20,48 @@ import (
 var _ outbound.AnchoredSessionStore = (*FSStore)(nil)
 
 var fsAnchoredSessionLocks sync.Map
+
+// errAnchoredSessionBodyHash says that a report's body does not hash to the
+// hash recorded with it. A stored report fails so when a newer server stored
+// it with a field this one does not know: the field is dropped as the body is
+// read, and the body this server hashes is not the one that was stored.
+var errAnchoredSessionBodyHash = fmt.Errorf("%w: anchored session body hash mismatch", domain.ErrIntegrity)
+
+// storedAnchoredSessionFault is a stored report this server does not accept
+// as it is: it does not decode, it fails validateAnchoredSession, or it is
+// not stored under its own key. Its message is the one a read of the report
+// gives; check names the check it failed, and nothing the report holds.
+type storedAnchoredSessionFault struct {
+	err   error
+	check string
+}
+
+func (f *storedAnchoredSessionFault) Error() string { return f.err.Error() }
+func (f *storedAnchoredSessionFault) Unwrap() error { return f.err }
+
+func storedAnchoredSessionInvalid(err error) error {
+	check := "it does not pass validation"
+	if errors.Is(err, errAnchoredSessionBodyHash) {
+		check = "its body does not hash to the body hash stored with it; a newer server may have stored a field this one does not know"
+	}
+	return &storedAnchoredSessionFault{err: fmt.Errorf("%w: invalid stored anchored session: %v", domain.ErrIntegrity, err), check: check}
+}
+
+// leftOutOfAnchoredSessionList reports whether err says that a stored report
+// is not accepted as it is (storedAnchoredSessionFault), and if so writes to
+// the server's log that the list of the repository's sessions leaves it out.
+// The line names the repository, the report (which) and the check it failed,
+// never what the report holds. One report a newer server wrote, or one
+// damaged where it is stored, so hides none of the others; a read of that
+// session by its key still fails.
+func leftOutOfAnchoredSessionList(repo domain.ContentHash, which string, err error) bool {
+	var fault *storedAnchoredSessionFault
+	if !errors.As(err, &fault) {
+		return false
+	}
+	log.Printf("anchored sessions of repository %s: %s is left out of the list: %s", repo, which, fault.check)
+	return true
+}
 
 // validateAnchoredSession checks a stored report: its key, its attribution and
 // that its recorded hash is the hash of its body.
@@ -43,7 +86,7 @@ func validateAnchoredSession(session domain.AnchoredSession) error {
 		return err
 	}
 	if hash != session.BodyHash {
-		return fmt.Errorf("%w: anchored session body hash mismatch", domain.ErrIntegrity)
+		return errAnchoredSessionBodyHash
 	}
 	return nil
 }
@@ -80,13 +123,13 @@ func (s *FSStore) readAnchoredSessionFile(repo domain.ContentHash, path string) 
 		return session, err
 	}
 	if err = json.Unmarshal(raw, &session); err != nil {
-		return session, fmt.Errorf("%w: invalid anchored session JSON: %v", domain.ErrIntegrity, err)
+		return session, &storedAnchoredSessionFault{err: fmt.Errorf("%w: invalid anchored session JSON: %v", domain.ErrIntegrity, err), check: "it does not decode"}
 	}
 	if err = validateAnchoredSession(session); err != nil {
-		return session, fmt.Errorf("%w: invalid stored anchored session: %v", domain.ErrIntegrity, err)
+		return session, storedAnchoredSessionInvalid(err)
 	}
 	if session.RepoID != repo || path != s.anchoredSessionPath(repo, session.Provider, session.SessionID) {
-		return session, fmt.Errorf("%w: anchored session path mismatch", domain.ErrIntegrity)
+		return session, &storedAnchoredSessionFault{err: fmt.Errorf("%w: anchored session path mismatch", domain.ErrIntegrity), check: "it is not stored under its own key"}
 	}
 	return session, nil
 }
@@ -107,7 +150,10 @@ func (s *FSStore) GetAnchoredSession(ctx context.Context, repo domain.ContentHas
 	return s.readAnchoredSessionFile(repo, s.anchoredSessionPath(repo, provider, sessionID))
 }
 
-func (s *FSStore) listAnchoredSessions(ctx context.Context, repo domain.ContentHash) ([]domain.AnchoredSession, error) {
+// listAnchoredSessions reads every stored report of a repository. With
+// leaveOutFaults a report that is not accepted as it is is left out and
+// logged (leftOutOfAnchoredSessionList); without it, it fails the list.
+func (s *FSStore) listAnchoredSessions(ctx context.Context, repo domain.ContentHash, leaveOutFaults bool) ([]domain.AnchoredSession, error) {
 	sessions := []domain.AnchoredSession{}
 	for _, provider := range []domain.ProviderKind{domain.ProviderClaude, domain.ProviderCodex} {
 		dir := s.anchoredSessionDir(repo, provider)
@@ -130,6 +176,15 @@ func (s *FSStore) listAnchoredSessions(ctx context.Context, repo domain.ContentH
 			}
 			session, err := s.readAnchoredSessionFile(repo, filepath.Join(dir, entry.Name()))
 			if err != nil {
+				// A file that does not decode names no session; its name is
+				// the hash of the session's identifier.
+				which := fmt.Sprintf("the %s report in file %s", provider, entry.Name())
+				if session.SessionID != "" {
+					which = fmt.Sprintf("the %s session %q (file %s)", provider, session.SessionID, entry.Name())
+				}
+				if leaveOutFaults && leftOutOfAnchoredSessionList(repo, which, err) {
+					continue
+				}
 				return nil, err
 			}
 			sessions = append(sessions, session)
@@ -151,7 +206,7 @@ func (s *FSStore) ListAnchoredSessions(ctx context.Context, repo domain.ContentH
 	lock := s.anchoredSessionLock(repo)
 	lock.Lock()
 	defer lock.Unlock()
-	all, err := s.listAnchoredSessions(ctx, repo)
+	all, err := s.listAnchoredSessions(ctx, repo, false)
 	if err != nil {
 		return nil, err
 	}
@@ -164,6 +219,10 @@ func (s *FSStore) ListAnchoredSessions(ctx context.Context, repo domain.ContentH
 	return sessions, nil
 }
 
+// ListRepositoryAnchoredSessions lists every stored report of a repository. A
+// report this server does not accept as it is, such as one a newer server
+// stored with a field this one does not know, is left out and logged, so that
+// it hides no other; GetAnchoredSession still fails for it.
 func (s *FSStore) ListRepositoryAnchoredSessions(ctx context.Context, repo domain.ContentHash) ([]domain.AnchoredSession, error) {
 	if err := validateHash(repo); err != nil {
 		return nil, err
@@ -171,7 +230,7 @@ func (s *FSStore) ListRepositoryAnchoredSessions(ctx context.Context, repo domai
 	lock := s.anchoredSessionLock(repo)
 	lock.Lock()
 	defer lock.Unlock()
-	return s.listAnchoredSessions(ctx, repo)
+	return s.listAnchoredSessions(ctx, repo, true)
 }
 
 // validateAnchoredSessionArchive checks a change of a session's archive mark:
@@ -256,7 +315,7 @@ func (s *FSStore) ListAnchoredCommitLinks(ctx context.Context, repo domain.Conte
 	lock := s.anchoredSessionLock(repo)
 	lock.Lock()
 	defer lock.Unlock()
-	all, err := s.listAnchoredSessions(ctx, repo)
+	all, err := s.listAnchoredSessions(ctx, repo, false)
 	if err != nil {
 		return nil, err
 	}

@@ -16,10 +16,35 @@ const summaries = [
       { sha: sha('c'), segment_no: 2, rule: 'same-folder-and-time', subject: 'Fix the parser tests', created_at: at(21) },
     ],
     uncommitted: { commands: 1, started_at: at(40), ended_at: at(50), unplaced: false, places: [{ worktree: 'app', branch: 'feature', rule: 'recorded-by-tool' }] } },
-  { provider: 'claude', session_id: 'child-session', sub: true, parent: 'parent-session', revision: 1, body_hash: hash, records: 2, commands: 0, segments: 0,
-    machine: 'laptop', started_at: at(15), content: false, commits: [], spawned_in: { segment_no: 2, rule: 'tool-call' }, updated_at: at(55),
+  // Spawned by the Agent call of segment 2, which the server names because the reader may read the parent there.
+  { provider: 'claude', session_id: 'child-session', sub: true, parent: 'parent-session', revision: 1, body_hash: hash, records: 3, commands: 0, segments: 0,
+    machine: 'laptop', started_at: at(15), content: true, commits: [], spawned_in: { segment_no: 2, rule: 'tool-call', call_id: 'toolu_1' }, updated_at: at(55),
     uncommitted: { commands: 0, unplaced: true, places: [] } },
 ];
+const lexerPrompt = 'Read lexer.go and report what it misses.';
+const childSession = {
+  repo_id: 'repo', provider: 'claude', session_id: 'child-session', uploader: 'member', revision: 1, body_hash: hash, created_at: at(55), updated_at: at(55),
+  body: { rule_version: 1, sub: true, parent: 'parent-session', spawn: { at_record: 'm4', at_ordinal: 3, rule: 'tool-call', call_id: 'toolu_1' }, scope: 'working-folder',
+    machine: 'laptop', started_at: at(15), records: 3, commands: 0, copied_records: 0, segments: [],
+    uncommitted: { first: 'c1', last: 'c3', first_ordinal: 0, last_ordinal: 2, commands: 0, events: 3, unplaced: true, places: [] }, content: { doc, events: 3 } },
+};
+// The sub-session as a CLI that predates the record marks uploaded it: the parent's request is a plain user message.
+const childEvents = [
+  { kind: 'message', role: 'user', seq: 0, event_index: 0, blocks: [{ type: 'text', text: lexerPrompt }] },
+  { kind: 'message', role: 'assistant', seq: 1, event_index: 1, blocks: [{ type: 'text', text: 'The lexer drops tabs.' }] },
+  { kind: 'tool_call', role: 'assistant', tool_name: 'unknown:SubagentHandback', provider_tool_name: 'SubagentHandback', call_id: 'toolu_9', seq: 2, event_index: 2,
+    input: { message: 'Tabs are not read as whitespace.' } },
+];
+// Event 22 is the agent's work before its answer 23, a Read call that the page defers as the server does; event 24 is
+// the Agent call, which the server sends in full.
+const readCall = { kind: 'tool_call', role: 'assistant', tool_name: 'Read', provider_tool_name: 'Read', call_id: 'toolu_r', input: { file_path: 'parser.go' }, seq: 22, event_index: 22 };
+const agentCall = { kind: 'tool_call', role: 'assistant', tool_name: 'unknown:Agent', provider_tool_name: 'Agent', call_id: 'toolu_1', seq: 24, event_index: 24,
+  input: { description: 'Check the lexer', subagent_type: 'general-purpose', prompt: lexerPrompt } };
+function parentEvent(index: number) {
+  if (index === 22) return { kind: 'tool_call', tool_name: 'Read', seq: 22, event_index: 22, deferred: true, event_bytes: 120 };
+  if (index === 24) return agentCall;
+  return { kind: 'message', role: index % 2 ? 'assistant' : 'user', seq: index, event_index: index, blocks: [{ type: 'text', text: `conversation ${index}` }] };
+}
 const segments = [
   { first: 'm1', last: 'm2', first_ordinal: 0, last_ordinal: 1, commands: 1, events: 20, closes_turn: false, commits: [{ sha: sha('a'), rule: 'printed-number', subject: 'Add the parser' }] },
   { first: 'm3', last: 'm4', first_ordinal: 2, last_ordinal: 3, commands: 1, first_event: 20, events: 5, closes_turn: true,
@@ -89,12 +114,16 @@ function fixture(role: string, reads: string[], withRemote = false) {
     if (resource === 'anchored-sessions/claude/parent-session/events' && !searchParams.has('view') && searchParams.get('limit') === '20') {
       const offset = Number(searchParams.get('offset'));
       const end = Math.min(45, offset + 20);
-      return { body: { offset, next: end === 45 ? -1 : end,
-        // Event 22 is the agent's work before its answer 23: a tool call.
-        events: Array.from({ length: end - offset }, (_, index) => offset + index === 22
-          ? { kind: 'tool_call', role: 'assistant', tool_name: 'Read', input: { file_path: 'parser.go' }, seq: 22, event_index: 22 }
-          : ({ kind: 'message', role: index % 2 ? 'assistant' : 'user', seq: offset + index, event_index: offset + index,
-            blocks: [{ type: 'text', text: `conversation ${offset + index}` }] })) } };
+      return { body: { offset, next: end === 45 ? -1 : end, events: Array.from({ length: end - offset }, (_, index) => parentEvent(offset + index)) } };
+    }
+    // The deferred Read call, read in full when it is opened.
+    if (resource === 'anchored-sessions/claude/parent-session/events' && searchParams.get('view') === 'raw' && searchParams.get('offset') === '22') {
+      return { body: { offset: 22, next: 23, events: [readCall] } };
+    }
+    if (resource === 'anchored-sessions/claude/child-session') return { body: childSession };
+    if (resource === 'anchored-sessions/claude/child-session/calls') return { body: [] };
+    if (resource === 'anchored-sessions/claude/child-session/events' && !searchParams.has('view') && searchParams.get('offset') === '0') {
+      return { body: { offset: 0, next: -1, events: childEvents } };
     }
     return undefined;
   };
@@ -140,32 +169,60 @@ test('the sessions tab shows a member their sessions by commit, branch and workt
   await expect(conversation.getByRole('separator')).toHaveText([/^Segment 2/, 'After the last commit']);
   await expect(conversation.getByText('conversation 20', { exact: true })).toBeVisible();
   await expect(conversation.getByText('conversation 19', { exact: true })).toHaveCount(0);
-  // Only what was said shows; the work before an answer opens from the button above it.
+  // Only what was said shows; the work before an answer opens from the button above it. What the agent asked a
+  // sub-agent is said too: it shows without a click, with its own look.
   const shows = conversation.getByRole('combobox', { name: 'What the conversation shows' });
   await expect(shows).toHaveValue('chat');
   await expect(conversation.getByText('conversation 23', { exact: true })).toBeVisible();
-  await expect(conversation.getByText('(parser.go)')).toHaveCount(0);
+  const delegate = conversation.locator('.msg.agent[data-agent-exchange="delegate"]');
+  await expect(delegate).toContainText('Asked a sub-agent');
+  await expect(delegate).toContainText('Check the lexer');
+  await expect(delegate.getByText(lexerPrompt)).toBeVisible();
+  await expect(conversation.locator('[data-event-index="20"] > .msg.user')).toHaveCount(1);
+  await expect(conversation.locator('[data-event-index="24"] > .msg.user')).toHaveCount(0);
+  const readRow = conversation.getByText('Expand — Read (120 B)');
+  await expect(readRow).toHaveCount(0);
   const work = conversation.getByRole('button', { name: '1 detail', exact: true });
   await work.click();
+  // The Read call came deferred, as the server sends work; it is read in full when it is opened.
+  await expect(readRow).toBeVisible();
+  await readRow.click();
   await expect(conversation.getByText('(parser.go)')).toBeVisible();
   await expect(work).toHaveAttribute('aria-expanded', 'true');
   await work.click();
   await expect(work).toHaveAttribute('aria-expanded', 'false');
   await expect(conversation.getByText('(parser.go)')).toHaveCount(0);
   // Only the prompts: the button under a prompt opens its turn. The part after
-  // the last commit begins with the answer to the last prompt of segment 2.
+  // the last commit begins with the answer that followed the Agent call.
   await shows.selectOption('prompts');
   await expect(conversation.getByText('conversation 21', { exact: true })).toHaveCount(0);
+  await expect(delegate).toHaveCount(0);
   await expect(conversation.getByRole('button', { name: '1 event of the turn above', exact: true })).toBeVisible();
   await expect(conversation.getByRole('button', { name: /before the first prompt/ })).toHaveCount(0);
-  await conversation.getByRole('button', { name: '3 more', exact: true }).click();
+  await conversation.getByRole('button', { name: '4 more', exact: true }).click();
   await expect(conversation.getByText('conversation 21', { exact: true })).toBeVisible();
-  await expect(conversation.getByText('(parser.go)')).toBeVisible();
-  // Everything: every event as it was recorded, with no button in between.
+  await expect(readRow).toBeVisible();
+  await expect(delegate).toBeVisible();
+  // Everything: every event as it was recorded, with no button in between, the exchange in its place.
   await shows.selectOption('all');
-  await expect(conversation.getByText('(parser.go)')).toBeVisible();
+  await expect(readRow).toBeVisible();
   await expect(conversation.getByRole('button', { name: /detail/ })).toHaveCount(0);
+  const order = await conversation.locator('[data-event-index]').evaluateAll(rows => rows.map(row => row.getAttribute('data-event-index')));
+  expect(order.slice(0, 6)).toEqual(['20', '21', '22', '23', '24', '25']);
+  await expect(conversation.locator('[data-event-index="24"] > .msg.agent')).toContainText('Check the lexer');
   await shows.selectOption('chat');
+  // The Agent call leads to the sub-session it spawned. Nobody typed there: it opens with the parent's request, and
+  // its report to the parent is said, not folded.
+  await delegate.getByRole('link', { name: 'Open the sub-session' }).click();
+  await expect(page).toHaveURL(url('?tab=sessions&session=claude%3Achild-session'));
+  const request = conversation.locator('.msg.agent[data-agent-label="requestFromParent"]');
+  await expect(request).toContainText('Request from the parent agent');
+  await expect(request.getByText(lexerPrompt)).toBeVisible();
+  await expect(conversation.locator('.msg.user')).toHaveCount(0);
+  await expect(conversation.locator('.msg.agent[data-agent-label="reportOut"]')).toContainText('Tabs are not read as whitespace.');
+  await expect(request.getByRole('link', { name: 'Open the parent session' })).toHaveAttribute('href', '/alice/app?tab=sessions&session=claude%3Aparent-session&segment=2');
+  await page.goBack();
+  await expect(page).toHaveURL(url('?tab=sessions&session=claude%3Aparent-session&segment=2'));
   await conversation.getByRole('link', { name: 'Show from the beginning' }).click();
   await expect(page).toHaveURL(url('?tab=sessions&session=claude%3Aparent-session'));
   await expect(conversation.getByText('conversation 0', { exact: true })).toBeVisible();
@@ -232,6 +289,172 @@ test('the sessions tab shows a member their sessions by commit, branch and workt
 // What whoever may view the repository is given: another account's session as far as it is pushed, with its uploader's handle.
 const pushedOnly = [{ ...summaries[0], session_id: 'their-session', uploader: 'other-account', uploader_name: 'bob', shared: true, machine: undefined, segments: 1,
   commits: [{ ...summaries[0].commits[0], on_remote: true }], uncommitted: undefined }];
+
+// A session as an older server sends it and an older CLI uploaded it: agent calls deferred, reports and notices as
+// plain user text, no spawn call named. Each exchange is still told apart from the person's words, read once each.
+const leadSummaries = [
+  { provider: 'claude', session_id: 'lead-session', sub: false, revision: 1, body_hash: hash, records: 12, commands: 2, segments: 0, machine: 'laptop',
+    started_at: at(0), ended_at: at(30), content: true, commits: [], updated_at: at(55),
+    uncommitted: { commands: 2, started_at: at(0), ended_at: at(30), unplaced: false, places: [{ worktree: 'app', branch: 'feature', rule: 'recorded-by-tool' }] } },
+  { provider: 'claude', session_id: 'lead-child', sub: true, parent: 'lead-session', revision: 1, body_hash: hash, records: 3, commands: 0, segments: 0,
+    machine: 'laptop', started_at: at(2), content: false, commits: [], spawned_in: { uncommitted: true, rule: 'start-time' }, updated_at: at(55),
+    uncommitted: { commands: 0, unplaced: true, places: [] } },
+];
+const leadSession = {
+  repo_id: 'repo', provider: 'claude', session_id: 'lead-session', uploader: 'member', revision: 1, body_hash: hash, created_at: at(55), updated_at: at(55),
+  body: { rule_version: 1, sub: false, scope: 'working-folder', machine: 'laptop', started_at: at(0), ended_at: at(30), records: 12, commands: 2, copied_records: 0, segments: [],
+    uncommitted: { first: 'l1', last: 'l12', first_ordinal: 0, last_ordinal: 11, commands: 2, events: 12, unplaced: false,
+      places: [{ worktree: 'app', branch: 'feature', rule: 'recorded-by-tool' }] }, content: { doc, events: 12 } },
+};
+const said = (index: number, role: string, text: string) => ({ kind: 'message', role, seq: index, event_index: index, blocks: [{ type: 'text', text }] });
+const notification = (use: string, summary: string, result?: string) =>
+  `<task-notification>\n<task-id>t${use}</task-id>\n<tool-use-id>${use}</tool-use-id>\n<status>completed</status>\n<summary>${summary}</summary>\n${result === undefined ? '' : `<result>${result}</result>\n`}</task-notification>`;
+const pastedLog = `Here is the whole build log:\n${'ok  \tparser\t0.1s\n'.repeat(40)}`;
+const leadEvents = [
+  said(0, 'user', 'Look at the lexer with a sub-agent.'),
+  { kind: 'tool_call', tool_name: 'unknown:Agent', seq: 1, event_index: 1, deferred: true, event_bytes: 400 },
+  { kind: 'tool_result', seq: 2, event_index: 2, deferred: true, event_bytes: 300 },
+  said(3, 'user', 'Another Claude session sent a message:\n<agent-message from="lead-child">\n[Subagent hand-back] The report follows:\n  Tabs are dropped by the lexer.'),
+  said(4, 'user', notification('toolu_7', 'Agent "Check the lexer" finished')),
+  { kind: 'message', role: 'user', seq: 5, event_index: 5, deferred: true, event_bytes: 300_000 },
+  said(6, 'user', '[Request interrupted by user]'),
+  said(7, 'assistant', 'The sub-agent says the lexer drops tabs.'),
+  said(8, 'user', notification('toolu_b', 'Background command "go test ./..." completed (exit code 0)')),
+  { kind: 'tool_call', tool_name: 'unknown:Workflow', provider_tool_name: 'Workflow', call_id: 'toolu_w', seq: 9, event_index: 9, input: { script: 'export default async () => ({ findings: ["tabs"] })' } },
+  said(10, 'user', notification('toolu_w', 'Dynamic workflow "Review the lexer" completed', '{"findings":["tabs"]}')),
+  said(11, 'assistant', 'Both say the same: tabs.'),
+];
+const leadReads = {
+  1: { kind: 'tool_call', tool_name: 'unknown:Agent', provider_tool_name: 'Agent', call_id: 'toolu_7', seq: 1, event_index: 1,
+    input: { description: 'Check the lexer', subagent_type: 'general-purpose', prompt: 'Find what the lexer misses.' } },
+  // A result that holds the report itself, as other Claude Code versions write it.
+  2: { kind: 'tool_result', call_id: 'toolu_7', seq: 2, event_index: 2, output: [{ type: 'text', text: 'The lexer drops tabs between tokens.\n\nagentId: lead-child' }] },
+} as Record<number, unknown>;
+const largeHead = `{"blocks":[{"text":${JSON.stringify(pastedLog).slice(0, 200)}`;
+
+test('an older document still tells each exchange between agents from the person\'s words, reading each once', async ({ page }) => {
+  const errors = capturePageErrors(page);
+  const base = fixture('member', []);
+  const raw: string[] = [];
+  const unexpected = await installApiFixture(page, request => {
+    const resource = decodeURIComponent(request.pathname).match(/^\/api\/v1\/repos\/repo\/(.+)$/)?.[1];
+    const { searchParams } = request;
+    if (request.method !== 'GET') return base(request);
+    if (resource === 'anchored-sessions') return { body: leadSummaries };
+    if (resource === 'anchored-sessions/claude/lead-session') return { body: leadSession };
+    if (resource === 'anchored-sessions/claude/lead-session/calls') return { body: [] };
+    if (resource === 'anchored-sessions/claude/lead-session/events' && searchParams.get('view') === 'raw') {
+      const offset = Number(searchParams.get('offset'));
+      raw.push(`event ${offset}`);
+      return leadReads[offset] ? { body: { offset, next: offset + 1, events: [leadReads[offset]] } } : undefined;
+    }
+    if (resource === 'anchored-sessions/claude/lead-session/events' && searchParams.get('offset') === '0') return { body: { offset: 0, next: -1, events: leadEvents } };
+    if (resource === 'anchored-sessions/claude/lead-session/event-fragments' && searchParams.get('index') === '5' && searchParams.get('offset') === '0') {
+      raw.push('fragment 5');
+      return { body: { event_index: 5, byte_offset: 0, next: largeHead.length, total_bytes: 300_000, json_fragment: largeHead } };
+    }
+    return base(request);
+  });
+  await page.goto('/alice/app?tab=sessions&session=claude%3Alead-session');
+  const conversation = page.getByRole('region', { name: 'Conversation' });
+  // The person wrote one prompt; everything else on the user's side is a sub-agent's, a workflow's or the tool's.
+  await expect(conversation.locator('.msg.user:not(.large) .msg-body')).toHaveText(['Look at the lexer with a sub-agent.']);
+  // The deferred Agent call reads itself, then its own result, which holds the report and names the sub-session.
+  const delegate = conversation.locator('.msg.agent[data-agent-exchange="delegate"]');
+  await expect(delegate).toContainText('Check the lexer');
+  await expect(delegate.getByText('Find what the lexer misses.')).toBeVisible();
+  await expect(delegate.locator('[data-agent-report] .agent-text')).toHaveText('The lexer drops tabs between tokens.');
+  await expect(delegate.getByRole('link', { name: 'Open the sub-session' })).toHaveAttribute('href', '/alice/app?tab=sessions&session=claude%3Alead-child');
+  // The hand-back is the sub-agent's report, and the task notification about the same call says how it ended.
+  const reports = conversation.locator('.msg.agent[data-agent-exchange="report"]');
+  await expect(reports).toHaveCount(3);
+  await expect(reports.nth(0)).toContainText('Report from a sub-agent');
+  await expect(reports.nth(0)).toContainText('Tabs are dropped by the lexer.');
+  await expect(reports.nth(1)).toContainText('Agent "Check the lexer" finished');
+  await expect(reports.nth(1).locator('.ref-badge')).toHaveText('completed');
+  // A workflow's report is its result, as JSON.
+  await expect(conversation.locator('.msg.agent[data-agent-exchange="workflow"]')).toContainText('Started a workflow');
+  await expect(reports.nth(2)).toContainText('Report from the workflow');
+  await expect(reports.nth(2)).toContainText('Dynamic workflow "Review the lexer" completed');
+  await expect(reports.nth(2).locator('pre')).toHaveText('{\n  "findings": [\n    "tabs"\n  ]\n}');
+  // A message too large for its page is read as far as its first fragment, and starts no turn.
+  const large = conversation.locator('[data-large-message]');
+  await expect(large).toHaveAttribute('data-large-message', 'prompt');
+  await expect(large).toContainText('Large message · 300,000 B');
+  await expect(large).toContainText('Here is the whole build log:');
+  // Notices are folded with the work: an interrupt, a background command's notification.
+  await expect(conversation.getByText('[Request interrupted by user]')).toHaveCount(0);
+  const shows = conversation.getByRole('combobox', { name: 'What the conversation shows' });
+  await shows.selectOption('all');
+  await expect(conversation.locator('.msg.notice')).toHaveCount(2);
+  await expect(conversation.locator('.msg.notice').first().locator('summary')).toHaveText('[Request interrupted by user]');
+  // A task notification is labelled by its summary and its status, not by its opening tag.
+  await expect(conversation.locator('.msg.notice').nth(1).locator('summary .notice-summary')).toHaveText('Background command "go test ./..." completed (exit code 0)');
+  await expect(conversation.locator('.msg.notice').nth(1).locator('summary .ref-badge')).toHaveText('completed');
+  await shows.selectOption('prompts');
+  await expect(conversation.locator('.turn')).toHaveCount(1);
+  await shows.selectOption('chat');
+  await expect(delegate.locator('[data-agent-report]')).toBeVisible();
+  // Each read once, whatever the conversation shows.
+  expect(raw.sort()).toEqual(['event 1', 'event 2', 'fragment 5']);
+  expect(errors).toEqual([]);
+  expect(unexpected).toEqual([]);
+});
+
+// A session whose first page holds three Agent calls an older server defers: each row reads its call by itself.
+const busySummaries = [{ ...leadSummaries[0], session_id: 'busy-session', records: 7, uncommitted: { ...leadSummaries[0].uncommitted, commands: 1 } }];
+const busySession = { ...leadSession, session_id: 'busy-session',
+  body: { ...leadSession.body, records: 7, commands: 1, uncommitted: { ...leadSession.body.uncommitted, last_ordinal: 6, commands: 1, events: 7 }, content: { doc, events: 7 } } };
+const busyCall = (index: number) => ({ kind: 'tool_call', tool_name: 'unknown:Agent', provider_tool_name: 'Agent', call_id: `toolu_${index}`, seq: index, event_index: index,
+  input: { description: `Check part ${index}`, subagent_type: 'general-purpose', prompt: `Read part ${index}.` } });
+const busyPages: Record<number, unknown> = {
+  0: { offset: 0, next: 5, events: [said(0, 'user', 'Check the three parts.'), ...[1, 2, 3].map(index => ({ kind: 'tool_call', tool_name: 'unknown:Agent', seq: index, event_index: index, deferred: true, event_bytes: 400 })),
+    said(4, 'assistant', 'Three sub-agents are reading.')] },
+  5: { offset: 5, next: -1, events: [said(5, 'user', 'What did they find?'), said(6, 'assistant', 'Nothing is missing.')] },
+};
+
+test('the next page is read at once, however many rows of the page before read themselves', async ({ page }) => {
+  const errors = capturePageErrors(page);
+  const base = fixture('member', []);
+  const pages: number[] = [];
+  const unexpected = await installApiFixture(page, request => {
+    const resource = decodeURIComponent(request.pathname).match(/^\/api\/v1\/repos\/repo\/(.+)$/)?.[1];
+    if (request.method !== 'GET') return base(request);
+    if (resource === 'anchored-sessions') return { body: busySummaries };
+    if (resource === 'anchored-sessions/claude/busy-session') return { body: busySession };
+    if (resource === 'anchored-sessions/claude/busy-session/calls') return { body: [] };
+    if (resource === 'anchored-sessions/claude/busy-session/events' && !request.searchParams.has('view')) {
+      const offset = Number(request.searchParams.get('offset'));
+      pages.push(offset);
+      return busyPages[offset] ? { body: busyPages[offset] } : undefined;
+    }
+    return base(request);
+  });
+  // The rows' reads are held until the next page has been asked for.
+  const raw: number[] = [];
+  let release = () => {};
+  const released = new Promise<void>(resolve => { release = resolve; });
+  await page.route(url => url.pathname.endsWith('/anchored-sessions/claude/busy-session/events') && url.searchParams.get('view') === 'raw', async route => {
+    const offset = Number(new URL(route.request().url()).searchParams.get('offset'));
+    raw.push(offset);
+    await released;
+    await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ offset, next: offset + 1, events: [busyCall(offset)] }) });
+  });
+  await page.goto('/alice/app?tab=sessions&session=claude%3Abusy-session');
+  const conversation = page.getByRole('region', { name: 'Conversation' });
+  await expect(conversation.getByText('Three sub-agents are reading.', { exact: true })).toBeVisible();
+  await expect.poll(() => raw.length).toBeGreaterThan(0);
+  await page.mouse.wheel(0, 20000);
+  // The page is asked for while a row's read is still out; the other rows wait their turn behind that one.
+  await expect.poll(() => pages, { timeout: 5000 }).toEqual([0, 5]);
+  await expect(conversation.getByText('Nothing is missing.', { exact: true })).toBeAttached();
+  expect(raw).toEqual([1]);
+  release();
+  for (const index of [1, 2, 3]) await expect(conversation.getByText(`Read part ${index}.`, { exact: true })).toBeVisible();
+  expect(raw).toEqual([1, 2, 3]);
+  expect(errors).toEqual([]);
+  expect(unexpected).toEqual([]);
+});
 
 test('a viewer is offered the sessions tab and reads what is pushed', async ({ page }) => {
   const errors = capturePageErrors(page);

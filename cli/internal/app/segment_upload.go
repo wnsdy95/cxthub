@@ -578,6 +578,15 @@ func (s *SegmentUploadService) push(ctx context.Context, cwd string, auto *colle
 			}
 			receipt, err = s.remote.PutAnchoredSession(ctx, string(repo.ID), upload)
 			remembered.Sent = ""
+			if err == nil && receipt.WithoutSpawnCall {
+				// The server took the report only without the spawning
+				// call's identifier. What it holds is what was sent and is
+				// remembered, so a later run offers the identifier again.
+				upload.Body = upload.Body.WithoutSpawnCall()
+				if sent != "" {
+					sent = domain.Fingerprint(upload.Body)
+				}
+			}
 		}
 		switch {
 		case known:
@@ -912,6 +921,9 @@ func (s *SegmentUploadService) ResendSession(ctx context.Context, cwd string, ke
 		session.Content = domain.SegmentContentStored
 	}
 	receipt, err := s.remote.PutAnchoredSession(ctx, string(repo.ID), upload)
+	if err == nil && receipt.WithoutSpawnCall {
+		upload.Body = upload.Body.WithoutSpawnCall()
+	}
 	switch {
 	case err == nil && receipt.Changed:
 		session.State, session.Revision, result.Stored = domain.SegmentPushStored, receipt.Revision, 1

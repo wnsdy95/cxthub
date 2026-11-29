@@ -23,10 +23,14 @@ func TestClaudeRecordsWithCacheGiveTheSameAndReadOnlyWhatChanged(t *testing.T) {
 		claudeAssistant("a2", "parent", 2, "/work/app", "main", bashCall("call-1")),
 		claudeUser("u2", "parent", "p1", 5, "/work/app", "main", toolResult("call-1", "[main abc1234] first")),
 		"<not a session record>\n",
+		claudeAssistant("a3", "parent", 6, "/work/app", "main", agentCall("wf-call", "Workflow")),
+		claudeWorkflowResult("u3", "parent", 7, "wf-call", "a3", "wf_1"),
 	)
 	sub := filepath.Join(dir, "parent", "subagents", "agent-helper.jsonl")
 	writeClaudeFile(t, sub, claudeUser("s1", "parent", "", 3, "/work/app", "main", "sub task"))
 	writeClaudeFile(t, filepath.Join(dir, "parent", "subagents", "agent-helper.meta.json"), `{"toolUseId":"spawn-1"}`)
+	worker := filepath.Join(dir, "parent", "subagents", "workflows", "wf_1", "agent-worker.jsonl")
+	writeClaudeFile(t, worker, claudeUser("w1", "parent", "", 8, "/work/app", "main", "workflow task"))
 	other := filepath.Join(dir, "other.jsonl")
 	writeClaudeFile(t, other, claudeUser("o1", "other", "p1", 9, "/work/app", "main", "another session"))
 
@@ -44,18 +48,31 @@ func TestClaudeRecordsWithCacheGiveTheSameAndReadOnlyWhatChanged(t *testing.T) {
 	if !reflect.DeepEqual(first, plain) {
 		t.Fatalf("with a cache:\n got %+v\nwant %+v", first, plain)
 	}
-	// The spawning call is found through the cache as without it.
-	if helper := sessionByID(t, first, "helper"); helper.SpawnItem != "a1" || !helper.Sub {
-		t.Fatalf("helper = %+v", helper)
+	// The spawning call is found through the cache as without it, and so
+	// is the call that started a workflow's run.
+	spawnedAt := func(batch domain.SessionRecordBatch) [2][2]string {
+		t.Helper()
+		helper, inRun := sessionByID(t, batch, "helper"), sessionByID(t, batch, "worker")
+		return [2][2]string{{helper.SpawnItem, helper.SpawnCall}, {inRun.SpawnItem, inRun.SpawnCall}}
+	}
+	if got := spawnedAt(first); got != [2][2]string{{"a1", "spawn-1"}, {"a3", "wf-call"}} {
+		t.Fatalf("spawned at %v", got)
 	}
 	entries, err := os.ReadDir(cache)
-	if err != nil || len(entries) != 3 {
+	if err != nil || len(entries) != 4 {
 		t.Fatalf("cache entries: %v %v", entries, err)
 	}
 	for _, entry := range entries {
 		if info, err := entry.Info(); err != nil || info.Mode().Perm() != 0o600 {
 			t.Fatalf("cache entry %s: %v %v", entry.Name(), info, err)
 		}
+	}
+	// The entries of version 3 keep the runs a file's results name; one of
+	// an earlier version holds none and is read again.
+	var kept claudeFileCache
+	if !loadCache(cacheFile(cache, "claude", parent), &kept) || kept.Version != 3 || recordCacheVersion != 3 ||
+		!reflect.DeepEqual(kept.Runs, map[string]claudeRun{"wf_1": {Call: "wf-call", Record: "a3"}}) {
+		t.Fatalf("the parent's cache entry: version %d, runs %v", kept.Version, kept.Runs)
 	}
 
 	// Unchanged files are answered from the cache: make them unreadable and
@@ -85,7 +102,7 @@ func TestClaudeRecordsWithCacheGiveTheSameAndReadOnlyWhatChanged(t *testing.T) {
 	}
 	garble(parent)
 	garble(other)
-	if again := read(cached); !reflect.DeepEqual(again, plain) {
+	if again := read(cached); !reflect.DeepEqual(again, plain) || spawnedAt(again) != spawnedAt(plain) {
 		t.Fatalf("unchanged files were read again:\n got %+v\nwant %+v", again, plain)
 	}
 
@@ -98,7 +115,7 @@ func TestClaudeRecordsWithCacheGiveTheSameAndReadOnlyWhatChanged(t *testing.T) {
 	if session := sessionByID(t, grown, "other"); len(session.Items) != 2 || session.Items[1].ID != "o2" {
 		t.Fatalf("the grown session: %+v", session)
 	}
-	if session := sessionByID(t, grown, "parent"); len(session.Items) != 4 || len(session.Items[3].Commands) != 1 {
+	if session := sessionByID(t, grown, "parent"); len(session.Items) != 6 || len(session.Items[3].Commands) != 1 {
 		t.Fatalf("the unchanged session: %+v", session)
 	}
 	// What could not be read is reported from the cache too.

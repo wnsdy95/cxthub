@@ -33,7 +33,7 @@ func anchoredUploadReport() (SegmentReport, []RecordedCommit) {
 				Segments: []SessionSegment{}, Uncommitted: &UncommittedPart{SegmentRange: SegmentRange{First: "m1", Last: "m1", Records: 1}, Unplaced: true}},
 		},
 		Spawns: []SessionSpawn{
-			{Provider: ProviderCodex, Parent: "parent", Child: "child", ParentInScope: true, AtRecord: "t1/i2", AtOrdinal: segmentOrdinal(1), ParentSegment: 1, Rule: SpawnPointToolCall},
+			{Provider: ProviderCodex, Parent: "parent", Child: "child", ParentInScope: true, AtRecord: "t1/i2", AtOrdinal: segmentOrdinal(1), ParentSegment: 1, Rule: SpawnPointToolCall, CallID: "call-7"},
 			{Provider: ProviderClaude, Parent: "not-read", Child: "orphan"},
 		},
 		AgentCalls: []SessionAgentCall{
@@ -94,7 +94,7 @@ func TestAnchoredUploadPlanCarriesTheReportWithoutAddingToIt(t *testing.T) {
 	}
 
 	child := plan.Uploads[1].Body
-	if !child.Sub || child.Parent != "parent" || child.Spawn == nil || *child.Spawn != (AnchoredSpawn{AtRecord: "t1/i2", AtOrdinal: 1, Rule: SpawnPointToolCall}) ||
+	if !child.Sub || child.Parent != "parent" || child.Spawn == nil || *child.Spawn != (AnchoredSpawn{AtRecord: "t1/i2", AtOrdinal: 1, Rule: SpawnPointToolCall, CallID: "call-7"}) ||
 		child.Scope != SessionScopeOriginURL || child.Records != 0 || child.Uncommitted != nil || len(child.Segments) != 0 {
 		t.Fatalf("child: %+v", child)
 	}
@@ -184,5 +184,34 @@ func TestAnchoredCommitSubjectIsCutAtACharacter(t *testing.T) {
 	long := strings.Repeat("a", AnchoredCommitSubjectLimit-1) + "é and more"
 	if got := AnchoredCommitSubject(long); got != strings.Repeat("a", AnchoredCommitSubjectLimit-1) || !utf8.ValidString(got) {
 		t.Fatalf("a long subject was cut to %d bytes", len(got))
+	}
+}
+
+// The spawning call goes up only with a point found at that call. A body
+// without it is what a server from before the field takes, and the body it
+// came from is left as it was.
+func TestAnchoredSpawnNamesItsCallOnlyAtTheCall(t *testing.T) {
+	report, commits := anchoredUploadReport()
+	report.Spawns[0].Rule = SpawnPointStartTime
+	if spawn := BuildAnchoredUploadPlan(report, commits, "laptop").Uploads[1].Body.Spawn; spawn == nil || spawn.CallID != "" {
+		t.Fatalf("a spawn placed by time: %+v", spawn)
+	}
+	report, commits = anchoredUploadReport()
+	body := BuildAnchoredUploadPlan(report, commits, "laptop").Uploads[1].Body
+	raw, err := json.Marshal(body.Spawn)
+	if err != nil || string(raw) != `{"at_record":"t1/i2","at_ordinal":1,"rule":"tool-call","call_id":"call-7"}` {
+		t.Fatalf("spawn: %s %v", raw, err)
+	}
+	without := body.WithoutSpawnCall()
+	if without.Spawn == nil || body.Spawn.CallID != "call-7" || *without.Spawn != (AnchoredSpawn{AtRecord: "t1/i2", AtOrdinal: 1, Rule: SpawnPointToolCall}) {
+		t.Fatalf("without the call: %+v, the body: %+v", without.Spawn, body.Spawn)
+	}
+	if Fingerprint(without) == Fingerprint(body) {
+		t.Fatal("the two bodies have one fingerprint")
+	}
+	// A body with no spawn stays the same.
+	parent := BuildAnchoredUploadPlan(report, commits, "laptop").Uploads[0].Body
+	if !reflect.DeepEqual(parent.WithoutSpawnCall(), parent) {
+		t.Fatal("a body without a spawn changed")
 	}
 }
