@@ -795,7 +795,7 @@ export const en: Messages = {
     noteDeleteFailed: 'The note was not deleted. Try again in a moment.',
     failureDetails: 'What the server said',
     navAria: 'Worktrees and branches',
-    navToggle: 'Sessions, worktrees, branches and pull requests',
+    navToggle: 'Browse',
     allSessions: 'All sessions',
     held: 'On Hold',
     heldOnlyYou: 'only you',

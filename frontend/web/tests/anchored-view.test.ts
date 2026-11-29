@@ -98,7 +98,7 @@ const count = (html: string, pattern: RegExp) => html.match(pattern)?.length ?? 
 const overview = render();
 assert.match(overview, /<nav id="[^"]+" class="anchor-nav" aria-label="Worktrees and branches">/);
 // On a narrow screen the lists fold into one button that names what is open.
-assert.match(overview, /<button type="button" class="ghost anchor-nav-toggle" aria-expanded="false" aria-controls="([^"]+)"><span>Sessions, worktrees, branches and pull requests<\/span><em>All sessions<\/em>/);
+assert.match(overview, /<button type="button" class="ghost anchor-nav-toggle" aria-expanded="false" aria-controls="([^"]+)"><span>Browse<\/span><em>All sessions<\/em>/);
 assert.match(render({ kind: 'branch', name: 'feature' }), /anchor-nav-toggle"[^>]*><span>[^<]+<\/span><em>Branch feature<\/em>/);
 assert.match(overview, /href="\/alice\/app\?tab=sessions&amp;worktree=app&amp;machine=laptop"/);
 assert.match(overview, /href="\/alice\/app\?tab=sessions&amp;branch=feature"[^>]*>.*?1 earlier branch/s, 'a reused branch name shows its earlier use');
@@ -562,6 +562,7 @@ console.log('sessions tab: lists by worktree, branch and commit; a session opens
 {
   const client = new QueryClient({ defaultOptions: { queries: { staleTime: Infinity, retry: false, retryOnMount: false } } });
   client.setQueryData(['branch-lifetimes', repo.id], lifetimes);
+  client.setQueryData(['remote-git', repo.id], { pageParams: [''], pages: [remotePage] });
   client.getQueryCache().build(client, { queryKey: ['anchored-sessions', repo.id] })
     .setState({ status: 'error', error: new Error('internal server error'), fetchStatus: 'idle', data: undefined, dataUpdatedAt: 0, errorUpdatedAt: 1 });
   const failed = renderToStaticMarkup(createElement(I18nProvider, null, createElement(QueryClientProvider, { client },
@@ -569,7 +570,9 @@ console.log('sessions tab: lists by worktree, branch and commit; a session opens
   assert.match(failed, /<div role="alert" class="anchor-failure"><p>The sessions could not be loaded\. Nothing is lost; try again in a moment\. <button type="button" class="ghost mini">Retry<\/button><\/p><details><summary>What the server said<\/summary><code>internal server error<\/code><\/details><\/div>/);
   assert.match(failed, /class="anchor-nav"/, 'the lists stay');
   assert.match(failed, /role="search"/, 'the search stays');
-  assert.doesNotMatch(failed, /class="empty-box">[^<]*No session has been read/, 'a list that failed is not called empty');
+  assert.doesNotMatch(failed, /class="empty-box anchor-setup"/, 'a list that failed is not called empty');
+  assert.match(failed, /data-commit="e{40}"/, 'the commits read from GitHub stay');
+  assert.doesNotMatch(failed, /No session/, 'while the sessions are not known, no commit is said to have none');
 }
 
 // A repository nothing was uploaded to: a member is told how to install cxt and connect a clone with this repository's

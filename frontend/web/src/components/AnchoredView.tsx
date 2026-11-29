@@ -246,7 +246,8 @@ export function AnchoredView({ repo, member = true, manage = false, selection, h
         ) : (
           <div className="anchor-split">
             <AnchoredCommits index={index} origins={origins} selected={shown.kind === 'commit' ? shown.sha : ''} base={base} highlighted={highlighted} marked={marked} href={href}
-              more={remoteQ.hasNextPage ? () => void remoteQ.fetchNextPage() : undefined} loading={remoteQ.isFetchingNextPage} reading={remoteQ.isLoading} read={Boolean(synced)} />
+              more={remoteQ.hasNextPage ? () => void remoteQ.fetchNextPage() : undefined} loading={remoteQ.isFetchingNextPage} reading={remoteQ.isLoading} read={Boolean(synced)}
+              sessionsRead={!sessionsQ.error} />
             <section className="anchor-detail" aria-label={t('anchored.detailAria')}>
               {shown.kind === 'commit' && <CommitDetail key={shown.sha} repo={repo} index={index} notes={notes} sha={shown.sha} base={base} href={href} onHighlight={setHighlighted}
                 origin={commitOrigin(origins, index.commitBySha.get(shown.sha)?.pushHead)} />}
@@ -343,10 +344,12 @@ function Lanes({ row, width, missing }: { row: GitRow<AnchoredCommitRow>; width:
   );
 }
 
-function AnchoredCommits({ index, origins, selected, base, highlighted, marked, href, more, loading, reading = false, read = false }: {
+function AnchoredCommits({ index, origins, selected, base, highlighted, marked, href, more, loading, reading = false, read = false, sessionsRead = true }: {
   index: AnchoredIndex; selected: string; highlighted: string[]; marked: string[]; href: AnchoredHref; more?: () => void; loading: boolean;
   /** The commit list is being read from the provider for the first time, and whether it has been read at all. */
   reading?: boolean; read?: boolean;
+  /** False when the sessions could not be read: a commit is then not said to have none. */
+  sessionsRead?: boolean;
   /** Where each push came from, by its newest commit. */
   origins: Map<string, CommitOrigin>;
   /** The commit chosen to compare with: every commit opened from the list is compared with it. */
@@ -373,7 +376,7 @@ function AnchoredCommits({ index, origins, selected, base, highlighted, marked, 
           // Only once the remote was read can a commit be said to be missing there.
           const missing = index.remoteRead && !commit.remote;
           // A commit without a session says where it was pushed from, when that is known.
-          const origin = commit.links.length === 0 ? commitOrigin(origins, commit.pushHead) : undefined;
+          const origin = commit.links.length === 0 && sessionsRead ? commitOrigin(origins, commit.pushHead) : undefined;
           return (
             <li key={commit.sha}>
               <AppLink className={`anchor-commit${on ? ' on' : ''}${highlighted.includes(commit.sha) ? ' hl' : ''}${marked.includes(commit.sha) ? ' in' : ''}`}
@@ -391,7 +394,7 @@ function AnchoredCommits({ index, origins, selected, base, highlighted, marked, 
                     {commit.at && <time dateTime={commit.at}>{when(commit.at, true)}</time>}
                     {commit.links.length > 0
                       ? <span className="count-badge">{t('anchored.segmentCount', { count: commit.links.length })}</span>
-                      : <span className="anchor-none">{t('anchored.noContext')}</span>}
+                      : sessionsRead && <span className="anchor-none">{t('anchored.noContext')}</span>}
                     {origin && <span className="anchor-none" data-origin={origin.push.state}>{t(`anchored.origin_${origin.push.state}`)}</span>}
                     {missing && <span className="anchor-none">{t('anchored.notPushed')}</span>}
                   </span>

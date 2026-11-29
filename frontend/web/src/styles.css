@@ -251,6 +251,8 @@ button.copy.done { color: var(--ok); border-color: var(--ok); }
 .copy-command code { min-width: 0; overflow-wrap: anywhere; }
 .copy-command button.copy, .setup-address button.copy, .repos button.copy { flex: none; padding: 2px 8px; font-size: 0.72rem; }
 .setup-address { display: inline-flex; align-items: center; gap: 8px; min-width: 0; color: var(--muted); font-size: 0.76rem; }
+.setup-address > span { white-space: nowrap; }
+.panel-head:has(.setup-address) { flex-wrap: wrap; gap: 6px 12px; }
 .setup-address code { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .connected-hint { margin: -6px 0 12px; }
 .repos .repo-label { flex: none; color: var(--muted); font-size: 0.74rem; }
@@ -283,6 +285,8 @@ button.copy.done { color: var(--ok); border-color: var(--ok); }
   .tab { flex: 0 0 auto; }
   .members em { display: none; }
   .members .member-id em { display: block; }
+  .members li { flex-wrap: wrap; }
+  .members .member-id { flex: 1 0 100%; }
   .members.invites li { flex-wrap: wrap; }
   .members.invites em { display: inline; margin-left: 0; white-space: normal; }
   .role-capabilities-scroll { -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 28px), transparent); mask-image: linear-gradient(to right, #000 calc(100% - 28px), transparent); }
@@ -952,7 +956,7 @@ details.memory-box > summary { cursor: pointer; color: #8957e5; list-style: reve
 .anchor-refs li { padding: 3px 0; border-bottom: 1px solid var(--line); }
 .anchor-refs .ref-badge { margin-left: 4px; text-decoration: none; }
 .anchor-search { display: flex; gap: 6px; margin-left: auto; }
-.anchor-search input { width: 220px; max-width: 40vw; padding: 3px 8px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); color: var(--text); font: inherit; }
+.anchor-search input { width: 290px; max-width: 40vw; padding: 3px 8px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); color: var(--text); font: inherit; }
 .anchor-hits li { padding: 6px 0; }
 .anchor-hits .ref-badge { margin: 0 2px 0 0; color: var(--ink); }
 .anchor-hits .anchor-card-meta { margin: 2px 0 0; }

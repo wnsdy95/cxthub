@@ -798,7 +798,7 @@ export const ko = {
     noteDeleteFailed: '메모를 지우지 못했습니다. 잠시 뒤 다시 시도하세요.',
     failureDetails: '서버가 보낸 메시지',
     navAria: '워크트리와 브랜치',
-    navToggle: '세션, 워크트리, 브랜치, PR',
+    navToggle: '찾아보기',
     allSessions: '전체 세션',
     held: '푸시 대기',
     heldOnlyYou: '나만 봄',
