@@ -18,7 +18,7 @@ import (
 //   - assistant block thinking{thinking,signature} → reasoning(locked{scheme:signature,blob:signature}, redacted_summary=thinking, cross_replayable:false)
 //   - assistant block text{text}                    → message(role:assistant, blocks:[{text}])
 //   - assistant block tool_use{id,name,input}       → tool_call(call_id:id, provider_tool_name:name, tool_name:canonical(name), input)
-//   - user block tool_result{tool_use_id,content}   → tool_result(call_id:tool_use_id, output:content)
+//   - user block tool_result{tool_use_id,content,is_error} → tool_result(call_id:tool_use_id, output:content, is_error)
 //   - user content(string|text block)               → message(role:user, blocks:[{text}]), marked by who wrote it (claudeUserSpeaker):
 //     the person: no agent fields; the tool itself (a notice): agent_message, agent_author harness:claude-code;
 //     another agent: agent_message, agent_author the sender, and agent_recipient when a parent wrote to its sub-agent;
@@ -443,6 +443,9 @@ type claudeBlock struct {
 	Input     map[string]interface{} `json:"input,omitempty"`
 	ToolUseID string                 `json:"tool_use_id,omitempty"`
 	Content   json.RawMessage        `json:"content,omitempty"`
+	// IsError marks a tool result as the tool's refusal or failure, as when
+	// an Agent call names a sub-agent type that does not exist.
+	IsError bool `json:"is_error,omitempty"`
 }
 
 // DecodeAppendCounted consumes complete native records, carrying only envelope
@@ -564,6 +567,7 @@ func (c *ClaudeCodec) DecodeAppendCounted(_ context.Context, raw []byte, previou
 				ev.Kind = domain.EventToolResult
 				ev.CallID = b.ToolUseID
 				ev.Output = normalizeToolResultOutput(decodeJSONValue(b.Content))
+				ev.IsError = b.IsError
 			default:
 				// Unknown block: preserved as text (to prevent loss)
 				ev.Kind = domain.EventMessage
@@ -674,7 +678,7 @@ func (c *ClaudeCodec) Encode(_ context.Context, doc domain.CIRDocument, _ domain
 			// Native image/document etc. preserved in full round trip, Codex input_text/output_text arrays forced to plain text to prevent resume 400.
 			out, _ := json.Marshal(claudeToolResultContent(ev.Output, full))
 			base.Message = &claudeMessage{Role: "user", Content: marshalClaudeBlocks([]claudeBlock{{
-				Type: "tool_result", ToolUseID: ev.CallID, Content: out,
+				Type: "tool_result", ToolUseID: ev.CallID, Content: out, IsError: ev.IsError,
 			}})}
 		case domain.EventReasoning:
 			if full && ev.Locked != nil && ev.Locked.Scheme == "signature" {

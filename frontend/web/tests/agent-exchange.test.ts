@@ -224,6 +224,11 @@ test('a delegate call\'s own result: a report, or only the sub-agent it names', 
   assert.deepEqual(result([{ type: 'text', text: '<tool_use_error>Agent type \'reviewr\' not found. Available agents: general-purpose</tool_use_error>' }], { is_error: true }),
     { error: 'Agent type \'reviewr\' not found. Available agents: general-purpose' });
   assert.deepEqual(result('Cancelled.', { is_error: true }), { error: 'Cancelled.' });
+  // The result of a refused Agent call exactly as the CLI's Claude codec writes it (refusedAgentResultCIR in
+  // cli/internal/adapters/codec/claude_tool_result_test.go): the tool's error, and without its mark it would be a report.
+  const refused = JSON.parse('{"call_id":"toolu_R1","is_error":true,"kind":"tool_result","output":"<tool_use_error>Agent type \'reviewr\' not found. Available agents: general-purpose</tool_use_error>","seq":1,"ts":"2031-01-02T03:04:05.000Z"}') as DocViewEvent;
+  assert.deepEqual(delegateResultOf(refused), { error: 'Agent type \'reviewr\' not found. Available agents: general-purpose' });
+  assert.ok(delegateResultOf({ ...refused, is_error: undefined }).report, 'the mark is what tells the error from a report');
   // Three calls in one batch, then their three results: each call's own result is read first.
   next = 100;
   const events = [said('assistant', 'Starting three.'), call('unknown:Agent'), call('unknown:Agent'), call('unknown:Agent'),
