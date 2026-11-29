@@ -7,7 +7,7 @@
 // and the notes written where no session explains it.
 // A session opens as its whole conversation with a divider where each
 // segment begins.
-import { createContext, useContext, useMemo, useState, type ReactNode } from 'react';
+import { createContext, useContext, useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
 import { navigate, type AnchoredSelection } from '../route';
 import type { AnchoredNote, AnchoredNoteTarget, AnchoredSearchHit, AnchoredSessionSummary, AnchoredSummary, PushCollector, RemotePull, Repo } from '../types';
 import {
@@ -21,6 +21,7 @@ import {
 import { layoutGitGraph, type GitRow } from '../anchoredGraph';
 import { commitOrigin, ownFailingCollectors, pushOriginsByHead, type CommitOrigin } from '../pushOrigins';
 import { when } from '../timeFormat';
+import { NARROW_REPOSITORY } from '../store';
 import { Rich, useT } from '../i18n';
 import { AppLink } from './AppLink';
 import { CopyCommand } from './CopyCommand';
@@ -68,6 +69,21 @@ export function AnchoredView({ repo, member = true, manage = false, selection, h
   // Commits that share the segment under the pointer are marked together.
   const [highlighted, setHighlighted] = useState<string[]>([]);
 
+  // On a narrow screen the lists fold away above the content, and what was picked is brought into view: below the
+  // lists and the commit graph it would otherwise open out of sight.
+  const [navOpen, setNavOpen] = useState(false);
+  const navId = useId();
+  const body = useRef<HTMLDivElement>(null);
+  const selectionKey = JSON.stringify(selection ?? null);
+  const shownFor = useRef(selection ? '' : selectionKey);
+  useEffect(() => {
+    if (sessionsQ.isLoading || shownFor.current === selectionKey) return;
+    shownFor.current = selectionKey;
+    if (!window.matchMedia?.(NARROW_REPOSITORY).matches) return;
+    const target = selection?.kind === 'session' ? body.current : body.current?.querySelector('.anchor-detail') ?? body.current;
+    target?.scrollIntoView({ block: 'start' });
+  }, [selectionKey, sessionsQ.isLoading, selection?.kind]);
+
   if (sessionsQ.isLoading) return <div className="skel" role="status" aria-label={t('anchored.loading')} style={{ height: 120 }} />;
   // The list of work before a push is a member's own; anyone else is shown every session instead.
   const shown = !selection || (selection.kind === 'held' && !member) ? { kind: 'all' as const } : selection;
@@ -85,7 +101,13 @@ export function AnchoredView({ repo, member = true, manage = false, selection, h
   return (
     <Member.Provider value={member}>
     <div className="anchor">
-      <nav className="anchor-nav" aria-label={t('anchored.navAria')}>
+      <button type="button" className="ghost anchor-nav-toggle" aria-expanded={navOpen} aria-controls={navId} onClick={() => setNavOpen(!navOpen)}>
+        <span>{t('anchored.navToggle')}</span>
+        {navCurrent(shown, t) && <em>{navCurrent(shown, t)}</em>}
+        <span className="anchor-nav-chevron" aria-hidden="true">{navOpen ? '▴' : '▾'}</span>
+      </button>
+      <nav id={navId} className={`anchor-nav${navOpen ? ' open' : ''}`} aria-label={t('anchored.navAria')}
+        onClick={event => { if ((event.target as Element).closest('a')) setNavOpen(false); }}>
         <AppLink className={`anchor-nav-item${shown.kind === 'all' ? ' on' : ''}`} href={href({ kind: 'all' })} aria-current={shown.kind === 'all' ? 'page' : undefined}>
           {t('anchored.allSessions')} <span className="count-badge">{index.sessions.size}</span>
         </AppLink>
@@ -152,7 +174,7 @@ export function AnchoredView({ repo, member = true, manage = false, selection, h
           </>
         )}
       </nav>
-      <div className="anchor-body">
+      <div className="anchor-body" ref={body}>
         {githubQ.data?.state === 'not_connected' && (
           <p role="alert" className="err" data-github-connection="not_connected">
             {t('anchored.githubNotConnected')}{' '}
@@ -224,6 +246,19 @@ export function AnchoredView({ repo, member = true, manage = false, selection, h
     </div>
     </Member.Provider>
   );
+}
+
+/** What the lists on the left have open, named on the button that unfolds them on a narrow screen. */
+function navCurrent(shown: AnchoredSelection, t: ReturnType<typeof useT>): string {
+  switch (shown.kind) {
+    case 'all': return t('anchored.allSessions');
+    case 'held': return t('anchored.held');
+    case 'archived': return t('anchored.archivedSessions');
+    case 'worktree': return `${t('anchored.worktreeTitle')} ${shown.name}`;
+    case 'branch': return `${t('anchored.branchTitle')} ${shown.name}`;
+    case 'pull': return t('anchored.pullTitle', { number: shown.number });
+    default: return '';
+  }
 }
 
 /**

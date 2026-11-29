@@ -982,7 +982,15 @@ details.memory-box > summary { cursor: pointer; color: #8957e5; list-style: reve
 .anchor-conversation-head { display: flex; align-items: center; gap: 12px; }
 .anchor-conversation-head .view-mode { margin-left: auto; }
 .anchor-divider { margin: 10px 0; }
+/* On a narrow screen the lists fold into one button above the content. */
+.anchor-nav-toggle { display: none; }
 @media (max-width: 1000px) {
   .anchor, .anchor-split { grid-template-columns: minmax(0, 1fr); }
   .anchor-nav { position: static; max-height: none; }
+  .anchor { gap: 12px; }
+  button.ghost.anchor-nav-toggle { display: flex; align-items: center; gap: 8px; width: 100%; min-height: 40px; padding: 8px 12px; border: 1px solid var(--line); border-radius: 8px; color: var(--text); font-size: 0.84rem; text-align: left; }
+  .anchor-nav-toggle em { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); font-style: normal; }
+  .anchor-nav-chevron { margin-left: auto; color: var(--muted); }
+  .anchor-nav:not(.open) { display: none; }
+  .anchor-body, .anchor-detail { scroll-margin-top: 64px; }
 }

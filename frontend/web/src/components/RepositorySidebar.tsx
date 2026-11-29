@@ -1,6 +1,6 @@
 import type { Repo, Repository } from '../types';
 import { atLeast, canWriteAsset, type Role } from '../roles';
-import { useUiStore } from '../store';
+import { NARROW_REPOSITORY, useUiStore } from '../store';
 import { useT } from '../i18n';
 import { About, SecretsPanel, TeamSettings } from './About';
 
@@ -9,7 +9,11 @@ export function RepositorySidebarToggle() {
   const open = useUiStore((state) => state.repositoryDetailsOpen);
   const setOpen = useUiStore((state) => state.setRepositoryDetailsOpen);
   const label = t(open ? 'repositorySidebar.hide' : 'repositorySidebar.show');
-  return <button type="button" id="repository-details-toggle" className="ghost repository-side-toggle" aria-label={label} title={label} aria-expanded={open} aria-controls="repository-details" onClick={() => setOpen(!open)}>
+  return <button type="button" id="repository-details-toggle" className="ghost repository-side-toggle" aria-label={label} title={label} aria-expanded={open} aria-controls="repository-details" onClick={() => {
+    setOpen(!open);
+    // On a narrow screen the panel opens below the content: bring it into view.
+    if (!open && window.matchMedia?.(NARROW_REPOSITORY).matches) requestAnimationFrame(() => document.getElementById('repository-details')?.scrollIntoView({ block: 'start' }));
+  }}>
     <svg width="18" height="18" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.5" aria-hidden="true">
       <rect x="2" y="3" width="16" height="14" rx="2" />
       <path d="M12 3v14" />

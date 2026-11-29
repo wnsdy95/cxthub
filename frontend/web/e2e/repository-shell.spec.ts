@@ -219,6 +219,12 @@ for (const width of [390, 900]) {
     expect(bounds!.x + bounds!.width).toBeLessThanOrEqual(width);
     await page.screenshot({ path: testInfo.outputPath(`repository-menu-${width}.png`), fullPage: true });
     await page.getByRole('combobox', { name: 'Search repositories' }).press('Escape');
+    // Below 1000px the details start closed, so the sessions come first; opened, they follow the content.
+    await page.getByRole('button', { name: 'Show repository details' }).click();
+    const details = page.getByRole('complementary', { name: 'Repository details' });
+    await expect(details).toBeVisible();
+    expect((await details.boundingBox())!.y).toBeGreaterThan((await page.locator('main').boundingBox())!.y);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
     await page.getByRole('button', { name: 'Hide repository details' }).click();
     await expect(page.locator('main')).toBeVisible();
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);

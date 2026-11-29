@@ -19,8 +19,8 @@ button.repository-side-toggle { display: inline-flex; align-items: center; gap: 
 
 @media (max-width: 1000px) {
   .cols.repository-cols { grid-template-columns: minmax(0, 1fr); }
-  .repository-cols > .app-side-right { grid-column: 1; grid-row: 1; position: static; height: auto; border-left: 0; border-bottom: 1px solid var(--line); }
-  .repository-cols > .main { grid-column: 1; grid-row: 2; }
+  .repository-cols > .app-side-right { grid-column: 1; grid-row: 2; position: static; height: auto; border-left: 0; border-top: 1px solid var(--line); }
+  .repository-cols > .main { grid-column: 1; grid-row: 1; }
 }
 @media (max-width: 720px) {
   .public-topbar { height: auto; min-height: 52px; flex-wrap: wrap; gap: 12px; padding: 12px 20px; }
