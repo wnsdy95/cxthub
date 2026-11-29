@@ -903,6 +903,11 @@ details.memory-box > summary { cursor: pointer; color: #8957e5; list-style: reve
 .anchor-nav-item:hover { background: var(--hover); }
 .anchor-nav-item.on { background: var(--hover); color: var(--ink); font-weight: 600; }
 .anchor-nav-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* What tells an item apart (its machine, a removed worktree, an earlier use, a pull request's state) sits on a line of its own. */
+.anchor-nav-item:has(.anchor-nav-sub) { flex-wrap: wrap; row-gap: 1px; }
+.anchor-nav-item:has(.anchor-nav-sub) .anchor-nav-name { flex: 1 1 0; }
+.anchor-nav-sub { display: flex; flex: 1 0 100%; align-items: center; gap: 6px; min-width: 0; font-weight: 400; }
+.anchor-nav-sub em, .anchor-nav-sub .ref-badge { flex: none; white-space: nowrap; }
 .anchor-nav-item em, .anchor-card-head em, .anchor-card-meta em, .anchor-detail-title em, .anchor-call-list em { font-style: normal; color: var(--faint); font-size: 0.74rem; }
 .anchor-nav-empty { margin: 0 0 8px; padding: 0 8px; color: var(--faint); }
 /* A read or write that failed, and a notice that needs the reader's attention without anything being broken. */

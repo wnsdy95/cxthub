@@ -95,6 +95,7 @@ export function AnchoredView({ repo, member = true, manage = false, selection, h
   const marked = shown.kind === 'branch' ? anchoredBranchCommits(index, shown.name).shas
     : shown.kind === 'pull' ? index.pulls.find(pull => pull.number === shown.number)?.commits ?? []
     : shown.kind === 'commit' && base && base !== shown.sha ? anchoredCompare(index, base, shown.sha).shas : [];
+  const machines = new Set(index.worktrees.map(worktree => worktree.machine)).size;
   const refresh = () => {
     void sessionsQ.refetch(); void lifetimesQ.refetch(); void worktreesQ.refetch(); void notesQ.refetch(); void remoteQ.refetch(); void originsQ.refetch();
   };
@@ -127,13 +128,19 @@ export function AnchoredView({ repo, member = true, manage = false, selection, h
         <ul>
           {index.worktrees.map(worktree => {
             const on = shown.kind === 'worktree' && shown.name === worktree.name && (shown.machine ?? '') === worktree.machine;
+            // The machine tells worktrees apart only when there is more than one.
+            const machine = machines > 1 ? worktree.machine : '';
             return (
               <li key={worktree.key}>
-                <AppLink className={`anchor-nav-item${on ? ' on' : ''}`} aria-current={on ? 'page' : undefined}
+                <AppLink className={`anchor-nav-item${on ? ' on' : ''}`} aria-current={on ? 'page' : undefined} title={[worktree.name, worktree.machine].filter(Boolean).join(' · ')}
                   href={href({ kind: 'worktree', name: worktree.name, ...(worktree.machine ? { machine: worktree.machine } : {}) })}>
                   <span className="anchor-nav-name">{worktree.name}</span>
-                  {worktree.machine && <em>{worktree.machine}</em>}
-                  {worktree.removed && <span className="ref-badge archived">{t('anchored.removedWorktree')}</span>}
+                  {(machine || worktree.removed) && (
+                    <span className="anchor-nav-sub">
+                      {machine && <em>{machine}</em>}
+                      {worktree.removed && <span className="ref-badge archived">{t('anchored.removedWorktree')}</span>}
+                    </span>
+                  )}
                 </AppLink>
               </li>
             );
@@ -146,9 +153,9 @@ export function AnchoredView({ repo, member = true, manage = false, selection, h
             const on = shown.kind === 'branch' && shown.name === branch.name;
             return (
               <li key={branch.name}>
-                <AppLink className={`anchor-nav-item${on ? ' on' : ''}`} aria-current={on ? 'page' : undefined} href={href({ kind: 'branch', name: branch.name })}>
+                <AppLink className={`anchor-nav-item${on ? ' on' : ''}`} aria-current={on ? 'page' : undefined} href={href({ kind: 'branch', name: branch.name })} title={branch.name}>
                   <span className="anchor-nav-name">{branch.name}</span>
-                  {branch.earlier.length > 0 && <span className="ref-badge archived">{t('anchored.earlierUses', { count: branch.earlier.length })}</span>}
+                  {branch.earlier.length > 0 && <span className="anchor-nav-sub"><span className="ref-badge archived">{t('anchored.earlierUses', { count: branch.earlier.length })}</span></span>}
                 </AppLink>
               </li>
             );
@@ -165,7 +172,7 @@ export function AnchoredView({ repo, member = true, manage = false, selection, h
                     <AppLink className={`anchor-nav-item${on ? ' on' : ''}`} aria-current={on ? 'page' : undefined} href={href({ kind: 'pull', number: pull.number })} title={pull.title}>
                       <code>#{pull.number}</code>
                       <span className="anchor-nav-name">{pull.title}</span>
-                      {pull.state !== 'open' && <em>{t(`anchored.pullState_${pull.state}`)}</em>}
+                      {pull.state !== 'open' && <span className="anchor-nav-sub"><em>{t(`anchored.pullState_${pull.state}`)}</em></span>}
                     </AppLink>
                   </li>
                 );
