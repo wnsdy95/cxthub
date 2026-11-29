@@ -30,7 +30,16 @@ type harnessTextFixture struct {
 		UserRequest string `json:"user_request"`
 		Any         string `json:"any"`
 	} `json:"workflow_prefixes"`
-	Cases []harnessTextCase `json:"cases"`
+	Cases                  []harnessTextCase       `json:"cases"`
+	SummaryProjectionCases []summaryProjectionCase `json:"summary_projection_cases"`
+}
+
+// A summary projection case is a stored summary and what another session is
+// given of it, by the CLI and by the server alike.
+type summaryProjectionCase struct {
+	Name   string `json:"name"`
+	Input  string `json:"input"`
+	Output string `json:"output"`
 }
 
 // A case states what the text rules give for one user-role text. calls and

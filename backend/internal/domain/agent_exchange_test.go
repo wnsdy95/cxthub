@@ -47,6 +47,13 @@ type harnessTextFixture struct {
 			Text   string `json:"text"`
 		} `json:"report"`
 	} `json:"cases"`
+	// A summary projection case is a stored summary and what another session
+	// is given of it, by the server and by the CLI alike.
+	SummaryProjectionCases []struct {
+		Name   string `json:"name"`
+		Input  string `json:"input"`
+		Output string `json:"output"`
+	} `json:"summary_projection_cases"`
 }
 
 func readHarnessTextFixture(t *testing.T) harnessTextFixture {

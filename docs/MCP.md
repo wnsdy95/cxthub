@@ -119,16 +119,19 @@ walked from the newest of those the server has seen on GitHub; see the
 [CLI reference](CLI.md).)
 
 `session_summaries` and `session_commit` give a summary as another session is
-given it. They leave out the lines a provider writes around its compaction
-summary for the session it compacted (the opening line and the closing
-paragraphs that point to its transcript and tell it to go on), reminder blocks
-the coding tool put into it, the numbered sections that hold that session's own
-requests, tasks and plans (primary request, all user messages, pending tasks,
-current work, optional next step), and items of "Recent user intent" that are
-a tool's notice or another agent's forwarded message. The web's Sessions tab
-shows the summary as it was written. `session_summaries` passes over a summary
-that, so given, has no key fact and no text beyond its headings, and lists an
-older one in its place; its open tasks alone do not keep it.
+given it, the same text the CLI gives a session it starts. They leave out the
+lines a provider writes around its compaction summary for the session it
+compacted (the opening line with the "Summary:" line under it, and the closing
+paragraphs that point to its transcript and tell it to go on), the reminder
+blocks the coding tool put into it on lines of their own, the numbered sections
+that hold that session's own requests, tasks and plans (primary request, all
+user messages, pending tasks, current work, optional next step), and the whole
+"Recent user intent" list of the digest of the conversation after the summary:
+what that session was asked, by its person or by its parent. The web's
+Sessions tab shows the summary as it was written. `session_summaries` passes
+over a summary that, so given, has no key fact and no text beyond its
+headings, and lists an older one in its place; its open tasks alone do not
+keep it.
 
 A summary's `open_tasks` are what that session listed as left to do when it
 wrote the summary. `open_tasks_from_tool` is always false in these answers:

@@ -9,9 +9,10 @@ import (
 // than the one that wrote it. Each one reads text and returns text, keeps
 // what it does not recognise, and gives its input back when it changes
 // nothing, so applying one twice gives what applying it once gave. The
-// server projects the summaries it answers with the same lists
-// (schemas/fixtures/harness-text-v1.json); this copy keeps a CLI correct
-// against a server that does not.
+// server projects the summaries it answers the same way, with the same lists
+// (schemas/fixtures/harness-text-v1.json), whose summary_projection_cases
+// hold SummaryForAnotherSession and the server to the same output; this copy
+// keeps a CLI correct against a server that does not project.
 
 // WithoutProviderContinuation cuts the paragraphs a provider writes under its
 // compaction summary for the session it compacted: where that session's

@@ -579,8 +579,9 @@ func TestSummaryAlongABranchIsGivenWithoutWhatWasThatSessionsOwn(t *testing.T) {
 		t.Fatal(err)
 	}
 	// The newer summaries hold only that session's plans and tasks: they
-	// tell another session nothing and are passed over. One of them keeps
-	// the heading above its sections, and one has open tasks of its own.
+	// tell another session nothing and are passed over. One of them is
+	// written under the heading above its sections, and one has open tasks
+	// of its own.
 	anchoredSummariesAt(t, fixture, "session-z", []string{pushed, later, planned}, map[string]string{pushed: "Placeholder.", later: "8. Current Work:\n   Writing tests.",
 		planned: "Summary:\n1. Primary Request and Intent:\n   - Merge it.\n\n7. Pending Tasks:\n   - Merge.\n\n8. Current Work:\n   Merging."})
 	anchoredSummariesAt(t, fixture, "session-t", []string{tasked}, map[string]string{tasked: "9. Optional Next Step:\n   Merge."})

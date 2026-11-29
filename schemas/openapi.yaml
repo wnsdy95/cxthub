@@ -965,15 +965,17 @@ components:
       type: object
       description: >-
         What the summaries say along a branch, the summary of the newest commit first. Each body is given as
-        another session is given it: without the provider's opening line and closing paragraphs around a
-        compaction summary, without system-reminder blocks, without the numbered sections of the session's own
-        requests, tasks and plans (titles starting primary request, all user messages, pending tasks, open
-        tasks, current work, optional next step), without the items of Recent user intent that are a tool's
-        notice or another agent's forwarded message, and with tasks_authoritative false. A summary that, so
-        given, has no key fact and no line of text beyond the headings it is written under is passed over, so
-        that an older one is listed in its place: its open tasks alone do not keep it, because they were the
-        other session's. body_hash names the body as it is stored; the commit reads of summaries give it as it
-        was written.
+        another session is given it, as the CLI gives it (the shared cases of
+        schemas/fixtures/harness-text-v1.json hold both to the same text): without the provider's opening line
+        and the Summary line under it, without its closing paragraphs, without the system-reminder blocks that
+        have their lines to themselves, without the numbered sections of the session's own requests, tasks and
+        plans (titles starting primary request, all user messages, pending tasks, open tasks, current work,
+        optional next step), without the whole Recent user intent list of the CLI's digest of the conversation
+        after the summary (what that session was asked, by its person or by its parent), and with
+        tasks_authoritative false. A summary that, so given, has no key fact and no line of text beyond the
+        headings it is written under is passed over, so that an older one is listed in its place: its open
+        tasks alone do not keep it, because they were the other session's. body_hash names the body as it is
+        stored; the commit reads of summaries give it as it was written.
       required: [walked, summaries]
       properties:
         branch:
