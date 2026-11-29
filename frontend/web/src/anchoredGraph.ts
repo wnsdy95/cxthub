@@ -92,8 +92,19 @@ export function layoutGitGraph<Node extends GitNode>(nodes: Node[], pin?: string
   }
   const lanes: (string | null)[] = [];
   const soft: boolean[] = [];
-  const open = (lane: number, sha: string | null, dotted: boolean) => { lanes[lane] = sha; soft[lane] = sha !== null && dotted; };
-  if (pin && available.has(pin)) open(0, pin, false);
+  const open = (lane: number, sha: string | null, dotted: boolean) => {
+    while (lanes.length < lane) { lanes.push(null); soft.push(false); }
+    lanes[lane] = sha; soft[lane] = sha !== null && dotted;
+  };
+  const pinned = Boolean(pin && available.has(pin));
+  if (pinned) open(0, pin!, false);
+  // Once the pinned line goes on below the window, its lane stays its own: no other commit is drawn there as if it
+  // were that line's history.
+  let kept = -1;
+  let pinLine = pinned;
+  const free = (except = -1) => {
+    for (let index = 0; ; index++) if ((index >= lanes.length || lanes[index] === null) && index !== kept && index !== except) return index;
+  };
   const rows: GitRow<Node>[] = [];
   let laneCount = 0;
   for (const node of ordered) {
@@ -103,8 +114,7 @@ export function layoutGitGraph<Node extends GitNode>(nodes: Node[], pin?: string
     let lane = lanes.findIndex((waiting, index) => waiting === node.sha && !soft[index]);
     if (lane === -1) lane = lanes.indexOf(node.sha);
     if (lane === -1) {
-      lane = lanes.indexOf(null);
-      if (lane === -1) lane = lanes.length;
+      lane = free();
       open(lane, node.sha, false);
     }
     const mergesIn: number[] = [];
@@ -124,11 +134,14 @@ export function layoutGitGraph<Node extends GitNode>(nodes: Node[], pin?: string
     // that are shown branch out on lanes of their own.
     const first = real[0]?.sha === node.parents[0] ? real[0] : undefined;
     open(lane, first?.sha ?? null, false);
+    if (pinLine && lane === 0 && !first) {
+      pinLine = false;
+      if (node.parents.length > 0) kept = 0;
+    }
     for (const parent of [...(first ? real.slice(1) : real), ...shown.filter(edge => edge.soft)]) {
       let target = lanes.indexOf(parent.sha);
       if (target === -1) {
-        target = lanes.findIndex((waiting, index) => waiting === null && index !== lane);
-        if (target === -1) target = Math.max(lanes.length, lane + 1);
+        target = free(lane);
         open(target, parent.sha, parent.soft);
       } else if (!parent.soft) soft[target] = false;
       branchesOut.push(target);

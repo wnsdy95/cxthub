@@ -132,3 +132,22 @@ test('a merge whose first parent is outside the window keeps the merged line on 
   const whole = layoutGitGraph([node('root', 1), node('f1', 3, 'root'), node('f2', 5, 'f1'), node('m', 6, 'root', 'f2')], 'm');
   assert.deepEqual(whole.rows.map(row => [row.node.sha, row.lane]), [['m', 0], ['f2', 1], ['f1', 1], ['root', 0]]);
 });
+
+test('below the place where main goes on past the window, no other commit takes main\'s lane', () => {
+  // main: root - m (merge of f2), feature: root - f1 - f2, and d, a branch from root not merged yet; the window ends above root.
+  const window = [node('f1', 3, 'root'), node('f2', 4, 'f1'), node('d', 5, 'root'), node('m', 6, 'root', 'f2')];
+  const { rows } = layoutGitGraph(window, 'm');
+  const shape = Object.fromEntries(rows.map(row => [row.node.sha, [row.lane, row.branchesOut, row.cut]]));
+  assert.deepEqual(shape, {
+    m: [0, [1], true],
+    d: [2, [], true],
+    f2: [1, [], false],
+    f1: [1, [], true],
+  }, 'the unmerged branch is not drawn as main\'s history');
+  for (const row of rows.slice(1)) assert.equal(row.incoming[0] ?? null, null, `nothing is drawn on main's lane at ${row.node.sha}`);
+  // Loaded down to the root, every commit keeps its lane.
+  const whole = layoutGitGraph([node('root', 1), ...window], 'm');
+  assert.deepEqual(whole.rows.map(row => [row.node.sha, row.lane]), [['m', 0], ['d', 2], ['f2', 1], ['f1', 1], ['root', 0]]);
+  // Without a pinned line, a lane that ends is free again.
+  assert.equal(layoutGitGraph(window).rows.find(row => row.node.sha === 'd')!.lane, 0);
+});
