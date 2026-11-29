@@ -110,7 +110,7 @@ export function AnchoredView({ repo, member = true, manage = false, selection, h
       <nav id={navId} className={`anchor-nav${navOpen ? ' open' : ''}`} aria-label={t('anchored.navAria')}
         onClick={event => { if ((event.target as Element).closest('a')) setNavOpen(false); }}>
         <AppLink className={`anchor-nav-item${shown.kind === 'all' ? ' on' : ''}`} href={href({ kind: 'all' })} aria-current={shown.kind === 'all' ? 'page' : undefined}>
-          {t('anchored.allSessions')} <span className="count-badge">{index.sessions.size}</span>
+          {t('anchored.allSessions')} <span className="count-badge">{index.roots.length}</span>
         </AppLink>
         {member && (
           <AppLink className={`anchor-nav-item${shown.kind === 'held' ? ' on' : ''}`} href={href({ kind: 'held' })} aria-current={shown.kind === 'held' ? 'page' : undefined}>
@@ -183,20 +183,27 @@ export function AnchoredView({ repo, member = true, manage = false, selection, h
       </nav>
       <div className="anchor-body" ref={body}>
         {githubQ.data?.state === 'not_connected' && (
-          <p role="alert" className="err" data-github-connection="not_connected">
-            {t('anchored.githubNotConnected')}{' '}
-            {githubQ.data.connect_url && <a href={githubQ.data.connect_url}>{t('anchored.githubConnect')}</a>}
-          </p>
+          <div role="alert" className="anchor-notice" data-github-connection="not_connected">
+            <p>{t('anchored.githubNotConnected')}</p>
+            {/* Only one who manages the repository can connect it; anyone else is told whom to ask. */}
+            <p>
+              {manage && githubQ.data.connect_url
+                ? <a className="button-link mini" href={githubQ.data.connect_url}>{t('anchored.githubConnect')}</a>
+                : t('anchored.githubAskMaintainer')}
+            </p>
+          </div>
         )}
         {ownFailingCollectors(originsQ.data).map(collector => (
-          <p key={collector.machine ?? ''} role="alert" className="err" data-own-collector={collector.machine ?? ''}>
-            {t('anchored.ownCollectorFailing', { machine: collector.machine || t('anchored.originThisComputer') })}{collector.run_error ? ` ${collector.run_error}` : ''}{' '}
-            {t('anchored.ownCollectorHint')}
-          </p>
+          <div key={collector.machine ?? ''} role="alert" className="anchor-notice" data-own-collector={collector.machine ?? ''}>
+            <p>{t('anchored.ownCollectorFailing', { machine: collector.machine || t('anchored.originThisComputer') })}</p>
+            {collector.run_error && <pre aria-label={t('anchored.ownCollectorSaid')}><code>{collector.run_error}</code></pre>}
+            <p><Rich>{t('anchored.ownCollectorHint')}</Rich></p>
+          </div>
         ))}
         {sessionsQ.error && <Failure message={t('anchored.loadFailed')} error={sessionsQ.error} retry={() => void sessionsQ.refetch()} />}
         <div className="anchor-bar">
           <span>
+            {t('anchored.lead')}{' '}
             {t(member ? 'anchored.ownOnly' : 'anchored.openOnly')}{' '}
             {remoteQ.error ? t('anchored.remoteError') : synced ? <>{t('anchored.remoteReadAt')} <time dateTime={synced}>{when(synced, true)}</time></> : remoteQ.isLoading ? null : t('anchored.remoteNotRead')}
           </span>
@@ -238,7 +245,7 @@ export function AnchoredView({ repo, member = true, manage = false, selection, h
         ) : (
           <div className="anchor-split">
             <AnchoredCommits index={index} origins={origins} selected={shown.kind === 'commit' ? shown.sha : ''} base={base} highlighted={highlighted} marked={marked} href={href}
-              more={remoteQ.hasNextPage ? () => void remoteQ.fetchNextPage() : undefined} loading={remoteQ.isFetchingNextPage} />
+              more={remoteQ.hasNextPage ? () => void remoteQ.fetchNextPage() : undefined} loading={remoteQ.isFetchingNextPage} reading={remoteQ.isLoading} read={Boolean(synced)} />
             <section className="anchor-detail" aria-label={t('anchored.detailAria')}>
               {shown.kind === 'commit' && <CommitDetail key={shown.sha} repo={repo} index={index} notes={notes} sha={shown.sha} base={base} href={href} onHighlight={setHighlighted}
                 origin={commitOrigin(origins, index.commitBySha.get(shown.sha)?.pushHead)} />}
@@ -335,8 +342,10 @@ function Lanes({ row, width, missing }: { row: GitRow<AnchoredCommitRow>; width:
   );
 }
 
-function AnchoredCommits({ index, origins, selected, base, highlighted, marked, href, more, loading }: {
+function AnchoredCommits({ index, origins, selected, base, highlighted, marked, href, more, loading, reading = false, read = false }: {
   index: AnchoredIndex; selected: string; highlighted: string[]; marked: string[]; href: AnchoredHref; more?: () => void; loading: boolean;
+  /** The commit list is being read from the provider for the first time, and whether it has been read at all. */
+  reading?: boolean; read?: boolean;
   /** Where each push came from, by its newest commit. */
   origins: Map<string, CommitOrigin>;
   /** The commit chosen to compare with: every commit opened from the list is compared with it. */
@@ -353,7 +362,9 @@ function AnchoredCommits({ index, origins, selected, base, highlighted, marked, 
       <h5 className="label">
         {t('anchored.commits')} <span className="count-badge">{index.commits.length}</span>
       </h5>
-      {index.commits.length === 0 && <p className="empty-box">{t('anchored.noCommits')}</p>}
+      {index.commits.length === 0 && (reading
+        ? <div className="skel" role="status" aria-label={t('anchored.loading')} style={{ height: 46 }} />
+        : <p className="empty-box">{t(read ? 'anchored.noCommits' : 'anchored.commitsNotRead')}</p>)}
       <ol className="anchor-commit-list">
         {rows.map(row => {
           const commit = row.node;
@@ -443,7 +454,7 @@ function SessionCard({ summary, selection, index, href, children }: {
         {summary.started_at && <time dateTime={summary.started_at}>{when(summary.started_at, true)}</time>}
       </div>
       <p className="anchor-card-meta">
-        {t('anchored.sessionCounts', { records: summary.records, commands: summary.commands, segments: summary.segments })}
+        {[t('anchored.recordCount', { count: summary.records }), t('anchored.commandCount', { count: summary.commands }), t('anchored.segmentCount', { count: summary.segments })].join(' · ')}
         {spawned > 0 && <> · {t('anchored.spawnedCount', { count: spawned })}</>}
       </p>
       {children}
@@ -626,8 +637,8 @@ function CommitDetail({ repo, index, notes, sha, base, href, onHighlight, origin
       </p>
       {base && <Compare index={index} base={base} sha={sha} href={href} />}
       <ForkBox sha={sha} sessions={(commit?.links ?? []).map(link => ({ provider: link.provider, id: link.session_id, at: link.copyOf ?? sha }))} />
-      {(commit?.links.length ?? 0) === 0 && <p className="empty-box">{t('anchored.noContext')}</p>}
-      {(commit?.links.length ?? 0) === 0 && origin && <OriginNote origin={origin} />}
+      {(commit?.links.length ?? 0) === 0 && <p className="empty-box">{t(merged ? 'anchored.mergeSessionsBelow' : 'anchored.noContext')}</p>}
+      {(commit?.links.length ?? 0) === 0 && !merged && origin && <OriginNote origin={origin} />}
       <ul className="anchor-cards">
         {(commit?.links ?? []).map(link => {
           const key = anchoredKey(link.provider, link.session_id);
@@ -642,7 +653,7 @@ function CommitDetail({ repo, index, notes, sha, base, href, onHighlight, origin
               onMouseEnter={() => onHighlight(shared)} onMouseLeave={() => onHighlight([])} onFocus={() => onHighlight(shared)} onBlur={() => onHighlight([])}>
               <SessionCard summary={summary} index={index} href={href} selection={{ kind: 'session', provider: link.provider, id: link.session_id, segment: link.segment_no }}>
                 <p className="anchor-card-meta">
-                  {t('anchored.segmentOf', { no: link.segment_no, total: summary.segments })} · {t(`anchored.rule_${link.rule}`)}
+                  <span title={t(`anchored.rule_${link.rule}`)}>{t('anchored.segmentOf', { no: link.segment_no, total: summary.segments })}</span>
                   {link.copyOf && <> · {t('anchored.copyOf')} <code>{anchoredShortSha(link.copyOf)}</code></>}
                   {range && <> · {t('anchored.commandCount', { count: range.commands })}</>}
                   {range?.started_at && <> · <time dateTime={range.started_at}>{when(range.started_at, true)}</time></>}
@@ -675,7 +686,8 @@ function CommitDetail({ repo, index, notes, sha, base, href, onHighlight, origin
           <CommitRefs shas={[...merged.commits].reverse()} index={index} href={href} />
         </section>
       )}
-      <Notes repo={repo} notes={notes} target={{ kind: 'commit', commit: sha }} canAdd={(commit?.links.length ?? 0) === 0} />
+      {/* A merge commit is explained by the commits it merged. */}
+      <Notes repo={repo} notes={notes} target={{ kind: 'commit', commit: sha }} canAdd={(commit?.links.length ?? 0) === 0 && !merged} />
     </>
   );
 }

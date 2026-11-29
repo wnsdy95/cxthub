@@ -913,7 +913,9 @@ details.memory-box > summary { cursor: pointer; color: #8957e5; list-style: reve
 /* A read or write that failed, and a notice that needs the reader's attention without anything being broken. */
 .anchor-failure, .anchor-notice { margin: 0 0 10px; padding: 8px 12px; border: 1px solid rgba(180, 69, 44, 0.35); border-radius: 8px; color: var(--text); font-size: 0.84rem; }
 .anchor-failure p, .anchor-notice p { margin: 0; }
-.anchor-failure p + p, .anchor-notice p + p, .anchor-notice pre { margin-top: 4px; }
+.anchor-failure p + p, .anchor-notice p + p, .anchor-notice .button-link { display: inline-block; padding: 4px 11px; border: 1px solid var(--ink); border-radius: 6px; color: var(--ink); font-size: 0.78rem; font-weight: 500; text-decoration: none; }
+.anchor-notice .button-link:hover { background: var(--hover); }
+.anchor-notice pre { margin-top: 4px; }
 .anchor-failure summary { margin-top: 4px; color: var(--muted); font-size: 0.76rem; cursor: pointer; }
 .anchor-failure code { font-size: 0.76rem; overflow-wrap: anywhere; }
 .anchor-notice { border-color: rgba(210, 153, 34, 0.55); background: rgba(210, 153, 34, 0.08); }
@@ -922,6 +924,8 @@ details.memory-box > summary { cursor: pointer; color: #8957e5; list-style: reve
 .anchor-setup ol { margin: 8px 0; padding-left: 20px; display: grid; gap: 8px; }
 .anchor-setup li .copy-command { display: flex; margin-top: 4px; }
 .anchor-bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 12px; margin-bottom: 10px; color: var(--muted); font-size: 0.78rem; }
+/* The sentence about the tab has a line of its own; the search and Refresh stay together under it. */
+.anchor-bar > span { flex: 1 1 100%; }
 .anchor-split { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 20px; align-items: start; }
 .anchor-commit { display: flex; align-items: center; gap: 8px; height: 46px; padding: 0 8px 0 4px; border-left: 2px solid transparent; color: var(--text); text-decoration: none; }
 .anchor-lanes { flex: none; }

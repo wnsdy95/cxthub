@@ -142,7 +142,7 @@ test('the sessions tab shows a member their sessions by commit, branch and workt
   await expect(page.locator('.anchor-commit .anchor-commit-subject')).toHaveText(['Fix the parser tests', 'Fix the parser', 'Add the parser']);
   const nav = page.getByRole('navigation', { name: 'Worktrees and branches' });
   await expect(nav.getByRole('link', { name: /^app/ })).toBeVisible();
-  await expect(nav.getByRole('link', { name: /^feature/ })).toContainText('1 earlier use');
+  await expect(nav.getByRole('link', { name: /^feature/ })).toContainText('1 earlier branch');
   // A spawned session sits under its parent; one with no place says so instead of guessing one.
   await page.getByText('1 sub-session', { exact: true }).click();
   await expect(page.getByText('location unknown')).toBeVisible();
@@ -246,9 +246,9 @@ test('the sessions tab shows a member their sessions by commit, branch and workt
   // A reused branch name is split into the name as it is now and its earlier use.
   await nav.getByRole('link', { name: /^feature/ }).click();
   await expect(page).toHaveURL(url('?tab=sessions&branch=feature'));
-  await expect(page.locator('.anchor-use h6')).toHaveText([/^Current/, /^Earlier use/]);
+  await expect(page.locator('.anchor-use h6')).toHaveText([/^Current/, /^Earlier branch of this name/]);
   await expect(page.locator('.anchor-use').first()).toContainText('After the last commit · 1 command');
-  await expect(page.locator('.anchor-use').nth(1)).toContainText('No context');
+  await expect(page.locator('.anchor-use').nth(1)).toContainText('No session');
   await nav.getByRole('link', { name: /^app/ }).click();
   await expect(page).toHaveURL(url('?tab=sessions&worktree=app&machine=laptop'));
   await expect(page.getByRole('region', { name: 'Selected item' })).toContainText('Uncommitted conversations worked in this worktree.');
@@ -477,7 +477,7 @@ test('a viewer is offered the sessions tab and reads what is pushed', async ({ p
   await expect(page.locator('.anchor-commit')).toHaveCount(5);
   // A commit nothing explains offers no note to one who is not a member.
   await page.locator(`[data-commit="${sha('d')}"]`).click();
-  await expect(page.getByRole('region', { name: 'Selected item' })).toContainText('No context');
+  await expect(page.getByRole('region', { name: 'Selected item' })).toContainText('No session');
   await expect(page.getByRole('button', { name: 'Write a note' })).toHaveCount(0);
   // The member list is not asked for names: they come with the sessions.
   expect(reads).toContain('remote-git');
@@ -559,7 +559,7 @@ test('the graph holds commits no session made, and a note can be written where n
   await expect(subjects).toHaveText([/Merge pull request$/, /Quiet change$/, /Fix the parser tests$/, 'Fix the parser', 'Add the parser']);
   await expect(page.locator(`[data-commit="${sha('e')}"]`)).toContainText('main');
   await expect(page.locator(`[data-commit="${sha('e')}"]`)).toContainText('#7');
-  await expect(page.locator(`[data-commit="${sha('d')}"]`)).toContainText('No context');
+  await expect(page.locator(`[data-commit="${sha('d')}"]`)).toContainText('No session');
   await expect(page.locator(`[data-commit="${sha('b')}"]`)).toContainText('1 segment');
   await expect(page.locator('.anchor-commit svg.anchor-lanes')).toHaveCount(5);
   // Older commits are read on request.
@@ -570,7 +570,7 @@ test('the graph holds commits no session made, and a note can be written where n
 
   // A commit no session made says so, and takes a note. The stored note is what the server kept: masked.
   await page.locator(`[data-commit="${sha('d')}"]`).click();
-  await expect(detail).toContainText('No context');
+  await expect(detail).toContainText('No session');
   await detail.getByRole('button', { name: 'Write a note' }).click();
   const text = detail.getByRole('textbox', { name: 'Note text' });
   await expect(detail.getByRole('button', { name: 'Save', exact: true })).toBeDisabled();
@@ -625,7 +625,7 @@ test('the graph holds commits no session made, and a note can be written where n
   await nav.getByRole('link', { name: /^scratch/ }).click();
   await expect(page).toHaveURL(url('?tab=sessions&worktree=scratch&machine=laptop'));
   await expect(detail).toContainText('removed worktree');
-  await expect(detail).toContainText('No context');
+  await expect(detail).toContainText('No session');
   await nav.getByRole('link', { name: /^app/ }).click();
   await expect(detail).toContainText('Checked out now:');
 
@@ -755,7 +755,7 @@ test('two commits are compared: a base is set, and another commit shows what lie
   await page.locator(`[data-commit="${sha('d')}"]`).click();
   await expect(compare).toContainText('1 commit');
   await page.reload();
-  await expect(compare.locator('.anchor-refs li')).toHaveText([/Quiet change.*No context/]);
+  await expect(compare.locator('.anchor-refs li')).toHaveText([/Quiet change.*No session/]);
   await detail.getByRole('link', { name: 'Clear compare base' }).click();
   await expect(page).toHaveURL(url(`?tab=sessions&commit=${sha('d')}`));
   await expect(compare).toHaveCount(0);
@@ -838,7 +838,7 @@ test('a commit without a session says where it was pushed from, and the owner of
   });
   await page.goto('/alice/app?tab=sessions&show=all');
   const row = (letter: string) => page.locator(`[data-commit="${sha(letter)}"]`);
-  await expect(row('1')).toContainText('No context');
+  await expect(row('1')).toContainText('No session');
   await expect(row('1').locator('[data-origin]')).toHaveText('cxt failed');
   await expect(row('2').locator('[data-origin]')).toHaveText('pushed without cxt');
   // Two commits that came with one push say the same.
@@ -846,7 +846,7 @@ test('a commit without a session says where it was pushed from, and the owner of
   await expect(row('4').locator('[data-origin]')).toHaveText('origin not known yet');
   await expect(row('6').locator('[data-origin]')).toHaveText('no agent session');
   // A commit that came with no push the server saw says nothing more.
-  await expect(row('5')).toContainText('No context');
+  await expect(row('5')).toContainText('No session');
   await expect(row('5').locator('[data-origin]')).toHaveCount(0);
 
   // The member whose cxt failed is told so, with what went wrong.
@@ -888,9 +888,15 @@ test('a member is told that the repository is not connected to GitHub and where 
   });
   await page.goto('/alice/app?tab=sessions&show=all');
   const notice = page.locator('[data-github-connection]');
-  await expect(notice).toContainText('CXTHub is not connected to this repository on GitHub.');
+  await expect(notice).toContainText('CXTHub is not connected to this repository on GitHub');
   await expect(notice).toHaveAttribute('data-github-connection', 'not_connected');
+  // A member cannot connect it, and is told whom to ask; a maintainer is given the way there.
+  await expect(notice).toContainText('Ask a maintainer of the repository to connect it.');
+  await expect(notice.getByRole('link', { name: 'Connect GitHub' })).toHaveCount(0);
+  state.role = 'maintainer';
+  await page.reload();
   await expect(notice.getByRole('link', { name: 'Connect GitHub' })).toHaveAttribute('href', connectAt);
+  state.role = 'member';
 
   // The answer is read again with everything else the tab shows: once the
   // repository is connected, the notice goes. A server without a GitHub App
