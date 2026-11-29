@@ -408,9 +408,9 @@ const childEvents = [
   { kind: 'tool_call', role: 'assistant', tool_name: 'unknown:SubagentHandback', provider_tool_name: 'SubagentHandback', call_id: 'toolu_9', event_index: 2,
     input: { message: 'The lexer misses tabs.' } },
 ];
-function renderAgents(id: string, result?: unknown, events: { parent?: unknown[]; child?: unknown[] } = {}): string {
+function renderAgents(id: string, result?: unknown, events: { parent?: unknown[]; child?: unknown[] } = {}, sessions = agentSummaries): string {
   const client = new QueryClient({ defaultOptions: { queries: { staleTime: Infinity } } });
-  client.setQueryData(['anchored-sessions', repo.id], agentSummaries);
+  client.setQueryData(['anchored-sessions', repo.id], sessions);
   client.setQueryData(['branch-lifetimes', repo.id], []);
   client.setQueryData(['anchored-session', repo.id, 'claude', 'parent-session', 3], agentParent);
   client.setQueryData(['anchored-session', repo.id, 'claude', 'child-session', 1], agentChild);
@@ -469,6 +469,15 @@ assert.match(childPage, /data-event-index="0"><div class="msg agent in" data-age
 assert.doesNotMatch(childPage, /class="msg user"/, 'nobody typed in a sub-session');
 assert.match(childPage, /Report to the parent agent.*?The lexer misses tabs\./s);
 assert.doesNotMatch(childPage, /class="asst-work"/, 'its report is shown, not folded as work');
+// A session that made no commit has no part after a last commit: its only part says no commit was made yet. Where it was
+// started says whose segment that is; how the link was found is told on demand.
+assert.match(childPage, /<a href="[^"]*session=claude%3Achild-session&amp;segment=rest">No commit yet<\/a>/);
+assert.match(childPage, /data-part="rest">No commit yet<\/h4>/);
+assert.doesNotMatch(childPage, /After the last commit/);
+assert.match(childPage, /<p class="anchor-card-meta anchor-spawned-by">Started by session <a [^>]*><code>parent-s<\/code><\/a> <span title="Found by the call that started it">in its segment 1<\/span><\/p>/);
+// A parent that is not uploaded is named without a link, still a word apart from where it started the session.
+const orphan = renderAgents('child-session', undefined, {}, agentSummaries.slice(1));
+assert.match(orphan, /Started by session <code title="The parent session has not been uploaded\.">parent-s<\/code> <span title="Found by the call that started it">in its segment 1<\/span>/);
 // A sub-session a workflow ran: the person's request it relays, the task it computed, and the result its script reads.
 const workflowChild = renderAgents('child-session', undefined, { child: [
   message(0, 'user', '[Workflow harness — user request] The harness relays, verbatim and indented below, the user request.\n  Check the lexer.'),

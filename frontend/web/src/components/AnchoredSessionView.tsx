@@ -114,7 +114,7 @@ export function AnchoredSessionView({ repo, provider, sessionId, segment, rest, 
           </span>
         </p>
         {body.parent && (
-          <p className="anchor-card-meta">
+          <p className="anchor-card-meta anchor-spawned-by">
             {t('anchored.spawnedBy')}{' '}
             {parentHref ? (
               <AppLink href={parentHref}>
@@ -125,9 +125,9 @@ export function AnchoredSessionView({ repo, provider, sessionId, segment, rest, 
             )}
             {/* Where in the parent it started; how that was found is said on demand. */}
             {summary?.spawned_in && (
-              <span title={t(`anchored.spawn_${summary.spawned_in.rule}`)}>
+              <>{' '}<span title={t(`anchored.spawn_${summary.spawned_in.rule}`)}>
                 {summary.spawned_in.segment_no ? t('anchored.spawnedInSegment', { no: summary.spawned_in.segment_no }) : t('anchored.spawnedAfterLastCommit')}
-              </span>
+              </span></>
             )}
           </p>
         )}

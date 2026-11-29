@@ -339,6 +339,8 @@ button.copy.done { color: var(--ok); border-color: var(--ok); }
 .anchor-conversation > .err, .anchor-conversation > [role=status], .anchor-conversation > .empty-box { padding: 0 14px; }
 .anchor-conversation > button.ghost { margin: 4px 10px; }
 .anchor-session-missing a { color: var(--ink); }
+/* The spawn line is one sentence: its link is spaced as a word, not by the margin links in a list of them keep. */
+.anchor-card-meta.anchor-spawned-by a { margin-right: 0; }
 .anchor-lead { margin: 0 0 6px; color: var(--text-muted); font-size: 0.78rem; }
 .anchor-parts-more { margin: 4px 0 0 8px; }
 .anchor-part-spawned summary { cursor: pointer; }
