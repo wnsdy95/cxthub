@@ -62,7 +62,7 @@ function ConversationTurnView({ turn, mode, continues, ...props }: RowsProps & {
   const count = turn.rest.length;
   return (
     <div className={`turn${open ? ' open' : ''}`}>
-      {turn.prompt && <EventRows events={[turn.prompt]} {...props} />}
+      {turn.prompt && <EventRows events={[...(turn.attachments ?? []), turn.prompt]} {...props} />}
       {mode === 'prompts' && count > 0 && (
         <FoldButton open={open} toggle={toggle}>
           {translate(turn.prompt ? 'anchored.turnEvents' : continues ? 'anchored.continuedEvents' : 'anchored.leadingEvents', { count })}
@@ -104,8 +104,19 @@ function DocumentEventRow({ event, index, repoId, hash, items }: RowsProps & { e
   return <div data-event-index={index}>
     {item.exchange ? <AutomaticReads><AgentExchangeRow event={event} exchange={item.exchange} repoId={repoId} hash={hash} plain={full => <EventRow ev={full} />} fallback={deferred} /></AutomaticReads>
       : item.role === 'large' ? <AutomaticReads><LargeMessageRow event={event} index={index} repoId={repoId} hash={hash} /></AutomaticReads>
+      : item.role === 'attachment' ? <AttachmentRow />
       : event.deferred && event.kind !== 'compaction' ? deferred
       : <EventRow ev={event} />}
+  </div>;
+}
+
+// A message of the person's that holds no text, as an image they sent becomes: what it held is not uploaded, so a quiet
+// line says it was there.
+function AttachmentRow() {
+  const t = useT();
+  return <div className="msg meta attachment" data-attachment="">
+    <span className="msg-role" />
+    <div className="msg-body">{t('anchored.attachment')}</div>
   </div>;
 }
 

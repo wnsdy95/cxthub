@@ -469,7 +469,7 @@ assert.match(workflowChild, /The person&#x27;s request, relayed by the workflow.
 
 // Every row as it was recorded: a notice is one line until opened; a user message too large for its page starts no turn
 // and is read once to say what it is.
-function renderRows(events: unknown[], context = {}, fragment?: unknown): string {
+function renderRows(events: unknown[], context = {}, fragment?: unknown, mode: 'all' | 'chat' | 'prompts' = 'all'): string {
   const client = new QueryClient({ defaultOptions: { queries: { staleTime: Infinity } } });
   const owner = ['anchored-events', repo.id, 'document', 0];
   if (fragment) client.setQueryData([...owner, 'body', 'fragment', repo.id, 'document', 1, 0], fragment);
@@ -477,7 +477,7 @@ function renderRows(events: unknown[], context = {}, fragment?: unknown): string
   return renderToStaticMarkup(createElement(I18nProvider, null, createElement(QueryClientProvider, { client },
     createElement(DocumentEventReaderContext.Provider, { value: reader }, createElement(DocumentReadScope.Provider, { value: owner },
       createElement(AgentExchangeContext.Provider, { value: { context, sessionHref: () => undefined, childrenByCall: new Map() } },
-        createElement(EventStream, { events: events as never, repoId: repo.id, hash: 'document', mode: 'all' })))))));
+        createElement(EventStream, { events: events as never, repoId: repo.id, hash: 'document', mode })))))));
 }
 const rows = renderRows([message(0, 'user', '<system-reminder>\nThe date has changed.\n</system-reminder>'), message(1, 'system', 'hookPrompt: check the plan')]);
 assert.match(rows, /<div class="msg notice"><span class="msg-role">notice<\/span><div class="msg-body"><details class="tool-more"><summary><code>&lt;system-reminder&gt;<\/code> \u2026<\/summary><pre>&lt;system-reminder&gt;\nThe date has changed\.\n&lt;\/system-reminder&gt;<\/pre>/);
@@ -487,6 +487,17 @@ const notified = renderRows([message(0, 'user', '<task-notification>\n<task-id>b
   + '<summary>Background command "go test ./..." failed (exit code 1)</summary>\n</task-notification>')], { provider: 'claude' });
 assert.match(notified, /<div class="msg notice"><span class="msg-role">notice<\/span><div class="msg-body"><details class="tool-more"><summary><span class="notice-summary">Background command &quot;go test \.\/\.\.\.&quot; failed \(exit code 1\)<\/span> <span class="ref-badge failed">failed<\/span><\/summary><pre>&lt;task-notification&gt;/);
 assert.doesNotMatch(notified, /<code>&lt;task-notification&gt;<\/code>/);
+// A message of the person's without text, as an image becomes, is a quiet line in the turn of the prompt it came with.
+const withImage = [{ ...message(0, 'user', ''), ts: at(1) }, { ...message(1, 'user', 'Why is this red?'), ts: at(1) }, message(2, 'assistant', 'A lint error.')];
+for (const mode of ['chat', 'prompts'] as const) {
+  const shown = renderRows(withImage, { provider: 'claude' }, undefined, mode);
+  assert.equal(count(shown, /class="turn"/g), 1, `${mode}: one turn`);
+  assert.match(shown, /^<div class="turn"><div data-event-index="0"><div class="msg meta attachment" data-attachment=""><span class="msg-role"><\/span><div class="msg-body">Attachment<\/div><\/div><\/div><div data-event-index="1"><div class="msg user">/, mode);
+}
+const allRows = renderRows(withImage, { provider: 'claude' });
+assert.equal(count(allRows, /<span class="msg-role">user<\/span>/g), 1, 'the message without text is no prompt in any mode');
+assert.equal(count(allRows, /data-attachment=""/g), 1);
+assert.equal(translate('ko', 'anchored.attachment'), '\uCCA8\uBD80');
 // A compaction summary too large for its page is labelled as a summary, never by its role.
 const deferredSummary = renderRows([message(0, 'user', 'Go on.'), { kind: 'message', role: 'user', compact_summary: true, seq: 1, event_index: 1, deferred: true, event_bytes: 19_407 }]);
 assert.match(deferredSummary, /<div data-event-index="1"><div class="msg meta compact-summary"><span class="msg-role"><\/span><div class="msg-body"><details class="tool-more" data-deferred-event="1"><summary>\u25C8 Expand — Context compaction summary \(agent-written\) \(19,407 B\)<\/summary>/);

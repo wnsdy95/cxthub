@@ -938,6 +938,7 @@ export const ko = {
     agentRole: '에이전트',
     noticeRole: '알림',
     summaryRole: '압축 요약',
+    attachment: '첨부',
     agentDelegate: '하위 에이전트에게 맡김',
     agentWorkflow: '워크플로를 시작함',
     agentMessageOut: '다른 에이전트에게 메시지를 보냄',

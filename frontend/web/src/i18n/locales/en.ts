@@ -935,6 +935,7 @@ export const en: Messages = {
     agentRole: 'agent',
     noticeRole: 'notice',
     summaryRole: 'compaction summary',
+    attachment: 'Attachment',
     agentDelegate: 'Asked a sub-agent',
     agentWorkflow: 'Started a workflow',
     agentMessageOut: 'Sent a message to another agent',

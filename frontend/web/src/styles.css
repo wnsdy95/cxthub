@@ -213,6 +213,8 @@ button.ghost:hover { color: var(--ink); opacity: 1; }
 .msg.notice { font-family: var(--mono); font-size: 0.74rem; color: var(--faint); }
 .msg.notice .msg-body { font-size: inherit; }
 .msg.notice .notice-summary { color: var(--muted); }
+/* A message of the person's without text, as an image becomes: a quiet line, never an empty prompt. */
+.msg.attachment { padding-top: 6px; padding-bottom: 6px; font-style: italic; }
 
 /* Empty state — quiet guidance text */
 .empty-box { color: var(--muted); font-size: 0.84rem; padding: 6px 0 14px; }
