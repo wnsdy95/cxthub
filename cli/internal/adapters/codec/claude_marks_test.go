@@ -179,8 +179,10 @@ func TestClaudeUserRecordsAreMarkedByWhoWroteThem(t *testing.T) {
 }
 
 // Another Claude session's words are not kept whatever marks the record
-// carries: who wrote it is what the marks say, and its text is the stub. A
-// text is taken for a stub only when it is one stub line.
+// carries: its text is the stub, and whatever the other marks say, it is
+// sent by its bridge sender with no recipient, the shape every reader knows
+// a cross-session message by. A text is taken for a stub only when it is one
+// stub line.
 func TestClaudeAnotherSessionsWordsAreNeverKept(t *testing.T) {
 	const words = "SECRET WORDS"
 	envelope := "Another Claude session sent a message:\n<cross-session-message from=\"bridge:session_X\" from-name=\"n\">\n" + words + "\n</cross-session-message>"
@@ -190,20 +192,26 @@ func TestClaudeAnotherSessionsWordsAreNeverKept(t *testing.T) {
 		fields  map[string]any
 		want    []marked
 	}{
-		{"isMeta alone", envelope, map[string]any{"isMeta": true}, []marked{markedNotice("[A message from another Claude session: n]")}},
-		{"promptSource system alone", envelope, map[string]any{"promptSource": "system"}, []marked{markedNotice("[A message from another Claude session: n]")}},
-		{"an origin kind not known here", envelope, map[string]any{"origin": map[string]any{"kind": "teammate"}}, []marked{markedPerson("[A message from another Claude session: n]")}},
+		{"isMeta alone", envelope, map[string]any{"isMeta": true}, []marked{markedFrom("bridge:session_X", "[A message from another Claude session: n]")}},
+		{"promptSource system alone", envelope, map[string]any{"promptSource": "system"}, []marked{markedFrom("bridge:session_X", "[A message from another Claude session: n]")}},
+		{"an origin kind not known here", envelope, map[string]any{"origin": map[string]any{"kind": "teammate"}}, []marked{markedFrom("bridge:session_X", "[A message from another Claude session: n]")}},
 		{"a bridge sender in an origin of another kind", words, map[string]any{"origin": map[string]any{"kind": "teammate", "from": "bridge:session_Z"}},
-			[]marked{markedPerson("[A message from another Claude session: bridge:session_Z]")}},
+			[]marked{markedFrom("bridge:session_Z", "[A message from another Claude session: bridge:session_Z]")}},
+		{"a bridge sender in a human origin", words, map[string]any{"origin": map[string]any{"kind": "human", "from": "bridge:session_Z", "name": "z"}},
+			[]marked{markedFrom("bridge:session_Z", "[A message from another Claude session: z]")}},
 		{"a body that begins like a stub", "[A message from another Claude session: x]\n" + words, map[string]any{"origin": map[string]any{"kind": "peer", "from": "bridge:session_X", "name": "n"}},
 			[]marked{markedFrom("bridge:session_X", "[A message from another Claude session: n]")}},
 		{"a one-line body that holds more than a stub", "[A message from another Claude session: x] " + words + "]", map[string]any{"origin": map[string]any{"kind": "peer", "from": "bridge:session_X", "name": "n"}},
 			[]marked{markedFrom("bridge:session_X", "[A message from another Claude session: n]")}},
 		{"the tag's attributes in another order", "<cross-session-message from-name=\"n\" from=\"bridge:session_X\">\n" + words, nil,
-			[]marked{markedPerson("[A message from another Claude session: n]")}},
-		{"the tag without a sender", "<cross-session-message>\n" + words, nil, []marked{markedPerson("[A message from another Claude session]")}},
+			[]marked{markedFrom("bridge:session_X", "[A message from another Claude session: n]")}},
+		{"the tag in a sub-session's file", "<cross-session-message from-name=\"n\" from=\"bridge:session_X\">\n" + words, map[string]any{"isSidechain": true, "agentId": "agent-1"},
+			[]marked{markedFrom("bridge:session_X", "[A message from another Claude session: n]")}},
+		{"the tag without a sender", "<cross-session-message>\n" + words, nil, []marked{markedFrom("bridge:", "[A message from another Claude session]")}},
+		{"the tag naming a sender of another form", "<cross-session-message from=\"session_X\">\n" + words, nil,
+			[]marked{markedFrom("bridge:", "[A message from another Claude session: session_X]")}},
 		{"a sub-agent's tag naming a bridge sender", "<agent-message from=\"bridge:session_X\">\n" + words, map[string]any{"isMeta": true},
-			[]marked{markedNotice("[A message from another Claude session: bridge:session_X]")}},
+			[]marked{markedFrom("bridge:session_X", "[A message from another Claude session: bridge:session_X]")}},
 		{"a name with a bracket", words, map[string]any{"origin": map[string]any{"kind": "peer", "from": "bridge:session_X", "name": "a]b"}},
 			[]marked{markedFrom("bridge:session_X", "[A message from another Claude session: a b]")}},
 		{"a stub without a sender stays a stub", "[A message from another Claude session]", map[string]any{"origin": map[string]any{"kind": "peer", "from": "bridge:session_X"}},
@@ -223,14 +231,21 @@ func TestClaudeAnotherSessionsWordsAreNeverKept(t *testing.T) {
 	// A queued message is read by the same rule.
 	queued := map[string]any{"type": "queued_command", "prompt": envelope, "isMeta": true}
 	doc, _ := decodeClaudeTest(t, claudeQueuedLine(t, queued, nil))
-	if got := markedOf(doc.Events); !reflect.DeepEqual(got, []marked{markedNotice("[A message from another Claude session: n]")}) {
+	if got := markedOf(doc.Events); !reflect.DeepEqual(got, []marked{markedFrom("bridge:session_X", "[A message from another Claude session: n]")}) {
 		t.Fatalf("a queued message: %v", got)
 	}
-	// The stub of a notice comes back as the stub it is.
-	_, wire := encodeClaudeTest(t, doc)
-	again, _ := decodeClaudeTest(t, strings.Split(strings.TrimSpace(string(wire)), "\n")...)
-	if got := markedOf(again.Events); !reflect.DeepEqual(got, markedOf(doc.Events)) {
-		t.Fatalf("after a fork: %v", got)
+	// A stub comes back from a fork as the stub it is, also one that names
+	// no sender.
+	for _, content := range []string{envelope, "<cross-session-message>\n" + words} {
+		doc, _ := decodeClaudeTest(t, claudeUserText(t, content, map[string]any{"isMeta": true}))
+		records, wire := encodeClaudeTest(t, doc)
+		if len(records) != 1 || records[0].Origin == nil || records[0].Origin.Kind != "peer" || !strings.HasPrefix(records[0].Origin.From, "bridge:") {
+			t.Fatalf("a stub written back: %s", wire)
+		}
+		again, _ := decodeClaudeTest(t, strings.Split(strings.TrimSpace(string(wire)), "\n")...)
+		if got := markedOf(again.Events); !reflect.DeepEqual(got, markedOf(doc.Events)) {
+			t.Fatalf("after a fork: %v", got)
+		}
 	}
 }
 

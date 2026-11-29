@@ -22,7 +22,7 @@ import (
 //   - user content(string|text block)               → message(role:user, blocks:[{text}]), marked by who wrote it (claudeUserSpeaker):
 //     the person: no agent fields; the tool itself (a notice): agent_message, agent_author harness:claude-code;
 //     another agent: agent_message, agent_author the sender, and agent_recipient when a parent wrote to its sub-agent;
-//     whoever wrote it, another Claude session's message is kept as a one-line stub that names its sender
+//     however it is marked, another Claude session's message is kept as a one-line stub, sent by its bridge sender
 //   - attachment queued_command{prompt}             → message(role:user, blocks:[{text}]), marked the same way: a message
 //     Claude Code queued while the agent worked and gave it with the next request
 //   - envelope: cwd/gitBranch/sessionId/version/timestamp are embedded fields in the record, model is message.model
@@ -231,15 +231,18 @@ const (
 )
 
 // claudeUserSpeaker says who wrote the text of a user record or a queued
-// message, and what of it is kept. Another Claude session's words are never
-// kept, whoever wrote them: that rule stands apart from the speaker's, so no
-// mark the tool adds later can publish them.
+// message, and what of it is kept. Another Claude session's message is told
+// apart before any other mark, so no mark the tool adds later can publish its
+// words: it is kept as a stub, sent by its bridge sender (the bare prefix when
+// it names none), in the one shape every reader knows it by.
 func claudeUserSpeaker(marks claudeMarks, sessionID, text string) claudeSpeaker {
-	speaker := claudeUserWriter(marks, sessionID, text)
-	if stub, ok := claudeCrossSessionStubOf(marks.Origin, text); ok {
-		speaker.text, speaker.stub = stub, true
+	if stub, from, ok := claudeCrossSessionStubOf(marks.Origin, text); ok {
+		if !strings.HasPrefix(from, claudeBridgePrefix) {
+			from = claudeBridgePrefix
+		}
+		return claudeSpeaker{role: "user", agent: true, author: from, text: stub, stub: true}
 	}
-	return speaker
+	return claudeUserWriter(marks, sessionID, text)
 }
 
 // claudeUserWriter says who wrote the text of a user record or a queued
@@ -292,15 +295,16 @@ func claudeUserWriter(marks claudeMarks, sessionID, text string) claudeSpeaker {
 }
 
 // claudeCrossSessionStubOf says whether a user-side text is another Claude
-// session's message, and if so gives the stub that is kept in its place. It
-// is one when the origin mark names a sender from another session, whatever
-// the mark's kind; when the text forwards a message whose sender is one; or
-// when the text, after the forwarding line, opens with the tag of another
-// session's message. Text that only quotes that tag further on is not one.
+// session's message, and if so gives the stub that is kept in its place and
+// the sender it names. It is one when the origin mark names a sender from
+// another session, whatever the mark's kind; when the text forwards a message
+// whose sender is one; or when the text, after the forwarding line, opens with
+// the tag of another session's message. Text that only quotes that tag
+// further on is not one.
 //
 // A text that is already one stub line, as a fork of an uploaded session
 // holds it, is kept as it is; anything more is a stub again.
-func claudeCrossSessionStubOf(origin *claudeOrigin, text string) (string, bool) {
+func claudeCrossSessionStubOf(origin *claudeOrigin, text string) (string, string, bool) {
 	from, name := "", ""
 	if origin != nil && strings.HasPrefix(origin.From, claudeBridgePrefix) {
 		from, name = origin.From, origin.Name
@@ -310,15 +314,15 @@ func claudeCrossSessionStubOf(origin *claudeOrigin, text string) (string, bool) 
 	}
 	tag, tagged := claudeCrossSessionOpening(text)
 	if from == "" && !tagged {
-		return "", false
+		return "", "", false
+	}
+	if tagged && from == "" {
+		from = claudeTagAttribute(tag, "from")
 	}
 	if claudeCrossSessionStubLine(text) {
-		return text, true
+		return text, from, true
 	}
 	if tagged {
-		if from == "" {
-			from = claudeTagAttribute(tag, "from")
-		}
 		if name == "" {
 			name = claudeTagAttribute(tag, "from-name")
 		}
@@ -331,9 +335,9 @@ func claudeCrossSessionStubOf(origin *claudeOrigin, text string) (string, bool) 
 		name = one(from)
 	}
 	if name == "" {
-		return claudeCrossSessionStub + "]", true
+		return claudeCrossSessionStub + "]", from, true
 	}
-	return claudeCrossSessionStub + ": " + name + "]", true
+	return claudeCrossSessionStub + ": " + name + "]", from, true
 }
 
 // claudeCrossSessionOpening returns the opening tag of another session's

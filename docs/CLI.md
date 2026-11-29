@@ -348,7 +348,8 @@ The conversation is uploaded in documents, one or more per session:
   request or message to a sub-agent). A message from another Claude session,
   which may work in another repository, is never uploaded as written, however
   the tool marked it: it is a one-line stub that names the session that sent
-  it.
+  it, and it is always stored as that session's message, never as yours or
+  as a notice.
 - A part of the conversation is sealed where the bytes of its records, as the
   tool keeps them and with the messages queued before them, reach 4 MiB. A
   sealed part is one document and never changes while records are read the
