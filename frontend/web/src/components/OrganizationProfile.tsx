@@ -143,7 +143,7 @@ export function OrganizationProfile({ data }: { data: PublicOrganization }) {
             <OrganizationPeople organization={organization as Organization} members={members.data ?? []} role={role} />
           )}
           {tab === 'policies' && joined && <OrganizationPolicies organizationId={joined.id} canAdmin={canAdmin} canOwner={role === 'owner'} />}
-          {tab === 'audit' && joined && canAdmin && <OrganizationAudit organizationId={joined.id} members={members.data ?? []} />}
+          {tab === 'audit' && joined && canAdmin && <OrganizationAudit organizationId={joined.id} organizationName={organization.name} members={members.data ?? []} />}
           {tab === 'storage' && joined && canAdmin && <StorageUsage namespace={joined.namespace_id} canReconcile={role === 'owner'} />}
           {tab === 'settings' && joined && canAdmin && (
             <><OrganizationSettings organization={organization as Organization} namespace={joined.namespace_id} canRename={role === 'owner'} />{role === 'owner' && <RenameSpace key={organization.slug} kind="organization" id={organization.id} slug={organization.slug} />}</>
@@ -283,17 +283,6 @@ function OrganizationPeople({
                 <strong>{display}</strong>
                 <code>{member.user?.username ? `@${member.user.username}` : member.user_id}</code>
               </div>
-              {removing === member.user_id && <form className="management-form organization-member-removal" aria-label={t('organization.removeTitle', { name: display, organization: organization.name })} onSubmit={event => {
-               event.preventDefault(); if (!removalAccess) return;
-               remove.mutate({organizationId:organization.id,userId:removing,access:removalAccess},{onSuccess:()=>setRemoving('')});
-              }}>
-               <strong className="organization-member-removal-title">{t('organization.removeTitle', { name: display, organization: organization.name })}</strong>
-               <label>{t('organization.removalAccess')}<select autoFocus required value={removalAccess} onChange={event=>setRemovalAccess(event.target.value as 'revoke' | 'retain')}>
-                <option value="">{t('organization.chooseRemovalAccess')}</option><option value="revoke">{t('organization.revokeDirectAccess')}</option><option value="retain">{t('organization.retainDirectAccess')}</option>
-               </select></label>
-               <p className="hint">{t('organization.removalHint')}</p>
-               <button disabled={!removalAccess || remove.isPending}>{t('common.remove')}</button><button type="button" className="ghost" onClick={cancelRemoval}>{t('common.cancel')}</button>
-              </form>}
               {canAdmin ? (
                 <div className="settings-row">
                   {canAssignOwner ? (
@@ -329,6 +318,17 @@ function OrganizationPeople({
               ) : (
                 <span className="ref-badge">{spaceRoleLabel(t, member.role)}</span>
               )}
+              {removing === member.user_id && <form className="management-form organization-member-removal" aria-label={t('organization.removeTitle', { name: display, organization: organization.name })} onSubmit={event => {
+               event.preventDefault(); if (!removalAccess) return;
+               remove.mutate({organizationId:organization.id,userId:removing,access:removalAccess},{onSuccess:()=>setRemoving('')});
+              }}>
+               <strong className="organization-member-removal-title">{t('organization.removeTitle', { name: display, organization: organization.name })}</strong>
+               <label>{t('organization.removalAccess')}<select autoFocus required value={removalAccess} onChange={event=>setRemovalAccess(event.target.value as 'revoke' | 'retain')}>
+                <option value="">{t('organization.chooseRemovalAccess')}</option><option value="revoke">{t('organization.revokeDirectAccess')}</option><option value="retain">{t('organization.retainDirectAccess')}</option>
+               </select></label>
+               <p className="hint">{t('organization.removalHint')}</p>
+               <button disabled={!removalAccess || remove.isPending}>{t('common.remove')}</button><button type="button" className="ghost" onClick={cancelRemoval}>{t('common.cancel')}</button>
+              </form>}
             </div>
           );
         })}
@@ -432,17 +432,17 @@ function OrganizationPolicies({ organizationId, canAdmin, canOwner }: { organiza
   );
 }
 
-function OrganizationAudit({ organizationId, members }: { organizationId: string; members: OrganizationMembership[] }) {
+function OrganizationAudit({ organizationId, organizationName, members }: { organizationId: string; organizationName: string; members: OrganizationMembership[] }) {
   const t = useT();
   const audit = useInfiniteQuery({ queryKey: ['organization-audit', organizationId, 'pages'], initialPageParam: '', queryFn: ({ pageParam }) => api.organizationAuditPage(organizationId, pageParam), getNextPageParam: page => page.next_cursor || undefined });
   const repositories = useOrganizationRepositories(organizationId);
   const events = audit.data?.pages.flatMap(page => page.events) ?? [];
   const names = useMemo(() => {
-    const known = new Map<string, string>();
+    const known = new Map<string, string>([[organizationId, organizationName]]);
     for (const member of members) known.set(member.user_id, member.user?.nickname || member.user?.name || (member.user?.username ? `@${member.user.username}` : member.user_id));
     for (const repository of repositories.data ?? []) known.set(repository.id, `${repository.owner_username}/${repository.slug}`);
     return known;
-  }, [members, repositories.data]);
+  }, [organizationId, organizationName, members, repositories.data]);
   return <AuditList
     title={t('organization.audit')}
     loading={audit.isLoading}

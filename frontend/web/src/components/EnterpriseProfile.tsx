@@ -61,11 +61,11 @@ function EnterpriseBody({ enterprise }: { enterprise: Enterprise }) {
  const logo = safeAvatarUrl(enterprise.logo);
  const memberLabel = (member: EnterpriseMembership) => member.user?.nickname || member.user?.name || member.user?.username || member.user_id;
  const names = useMemo(() => {
-  const known = new Map<string, string>();
+  const known = new Map<string, string>([[enterprise.id, enterprise.name]]);
   for (const member of members.data ?? []) known.set(member.user_id, memberLabel(member));
   for (const organization of organizations.data ?? []) known.set(organization.id, organization.name);
   return known;
- }, [members.data, organizations.data]);
+ }, [enterprise.id, enterprise.name, members.data, organizations.data]);
  const tabs = ENTERPRISE_TABS.filter((item) => canAdmin || (item !== 'audit' && item !== 'settings'));
  return <div className="profile"><div className="profile-grid">
   <aside className="profile-side">{logo ? <img className="avatar-lg avatar-img organization-logo" src={logo} alt={enterprise.name} /> : <div className="avatar-lg organization-logo" style={{ background: avatarColor(enterprise.slug) }} aria-hidden="true">{enterprise.name.charAt(0).toUpperCase()}</div>}<div className="profile-id"><h1 className="profile-name">{enterprise.name}</h1><div className="profile-handle">{enterprise.slug}</div></div><span className="organization-badge">{t('enterprise.label')}</span></aside>
