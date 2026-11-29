@@ -1252,7 +1252,9 @@ components:
                 - ref_conflict
                 - git_origin_mismatch
                 - conflict
+                - conversation_kept
                 - validation
+                - content_not_held
                 - csrf_rejected
                 - integrity_violation
             message:
@@ -2164,10 +2166,10 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
-        '409': { description: 'The identifier is already reported by another account, the session was removed from the server and not allowed again, or storage is unavailable' }
+        '409': { description: 'The identifier is already reported by another account, the session was removed from the server and not allowed again, or storage is unavailable. A report that names no document over a stored report that names some is not taken (code conversation_kept): the stored report and its conversation stay, and the client sends the report again once it can send the conversation too.' }
         '413': { description: Report exceeds the 4 MiB transport limit }
         '415': { description: Content-Type must be application/json }
-        '422': { description: Report is not well formed }
+        '422': { description: 'Report is not well formed. A report that names a document the repository does not hold is answered with code content_not_held; the client uploads the whole conversation again.' }
         '503': { description: Anchored session service unavailable }
     delete:
       operationId: removeAnchoredSession

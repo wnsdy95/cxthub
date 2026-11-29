@@ -304,11 +304,16 @@ func refusedSessionReport(err error) bool {
 	return code == 409 || code == 413 || code == 422
 }
 
-// contentNotHeld reports the server's answer that a report names a
-// conversation document the repository does not hold.
-func contentNotHeld(err error) bool {
+// serverCode is the server's code for a refusal, such as content_not_held
+// (the report names a conversation document the repository does not hold) or
+// conversation_kept (a report without the conversation was not taken over one
+// with it). It is empty for an error that carries none.
+func serverCode(err error) string {
 	var coded interface{ ErrorCode() string }
-	return errors.As(err, &coded) && coded.ErrorCode() == "content_not_held"
+	if errors.As(err, &coded) {
+		return coded.ErrorCode()
+	}
+	return ""
 }
 
 // PushSegments uploads every session of the repository holding cwd. It is
@@ -608,10 +613,21 @@ func (s *SegmentUploadService) push(ctx context.Context, cwd string, auto *colle
 			session.State, session.Revision = domain.SegmentPushUnchanged, receipt.Revision
 			result.Unchanged++
 			remembered.Sent = sent
+		case serverCode(err) == "conversation_kept":
+			// This run could not upload the conversation, and the server
+			// keeps the earlier report with its conversation rather than
+			// take one without it. The next run reads the conversation again
+			// and sends both.
+			session.State = domain.SegmentPushKept
+			session.Reason = "the server keeps the earlier report of this session and its conversation, because this run could not upload the conversation; the next run tries again"
+			result.Kept++
+			if session.Content == domain.SegmentContentNotUploaded {
+				result.ContentNotUploaded--
+			}
 		case refusedSessionReport(err):
 			session.State, session.Reason = domain.SegmentPushRefused, err.Error()
 			result.Refused++
-			if contentNotHeld(err) {
+			if serverCode(err) == "content_not_held" {
 				// The report named a part sealed in an earlier run, which
 				// this run did not upload again, and the server no longer
 				// holds it. The next run reads the whole conversation and

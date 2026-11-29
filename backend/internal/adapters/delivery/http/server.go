@@ -762,6 +762,8 @@ func mapError(err error) (code string, status int) {
 		return "root_publication_disabled", http.StatusConflict
 	case errors.Is(err, domain.ErrUnsupportedDocumentIdentity):
 		return "unsupported_document_identity", http.StatusConflict
+	case errors.Is(err, domain.ErrConversationKept):
+		return "conversation_kept", http.StatusConflict
 	case errors.Is(err, domain.ErrConflict):
 		return "conflict", http.StatusConflict
 	case errors.Is(err, domain.ErrContentNotHeld):

@@ -49,6 +49,7 @@ func TestEveryErrorHasOneCodeAndOneStatus(t *testing.T) {
 		{domain.ErrConflict, "conflict", http.StatusConflict},
 		{domain.ErrValidation, "validation", http.StatusUnprocessableEntity},
 		{fmt.Errorf("%w: anchored session: %w", domain.ErrValidation, domain.ErrContentNotHeld), "content_not_held", http.StatusUnprocessableEntity},
+		{fmt.Errorf("%w: %w", domain.ErrConflict, domain.ErrConversationKept), "conversation_kept", http.StatusConflict},
 	}
 	codes := map[string]error{}
 	for _, answer := range answers {

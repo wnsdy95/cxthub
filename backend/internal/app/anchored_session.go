@@ -121,6 +121,15 @@ func (s *Service) PutAnchoredSession(ctx context.Context, repo domain.ContentHas
 			return domain.AnchoredSessionReceipt{}, fmt.Errorf("%w: this identifier is already reported by another account", domain.ErrConflict)
 		case existing.BodyHash == hash:
 			return domain.AnchoredSessionReceipt{Revision: existing.Revision, BodyHash: hash}, nil
+		case len(existing.Body.Content.Docs()) > 0 && len(body.Content.Docs()) == 0:
+			// A report without the conversation does not replace one with
+			// it. The run that sent it could not upload the conversation
+			// (its records changed while they were read, a document was
+			// refused, or the tool's records could not be read), and taking
+			// the report would delete the conversation the server holds. The
+			// stored report and its conversation stay until a run sends the
+			// report with the conversation.
+			return domain.AnchoredSessionReceipt{}, fmt.Errorf("%w: %w; the stored report stays until one with the conversation is sent", domain.ErrConflict, domain.ErrConversationKept)
 		default:
 			next.Revision, next.CreatedAt = existing.Revision+1, existing.CreatedAt
 		}
@@ -130,28 +139,17 @@ func (s *Service) PutAnchoredSession(ctx context.Context, repo domain.ContentHas
 		// A document the earlier report named and this one does not is no
 		// longer part of the session's conversation: a session that grew has
 		// another last part, and one that was masked another way has other
-		// parts altogether. It is deleted when nothing else uses it.
-		//
-		// A report that names no document at all does not delete any: the
-		// run that sent it could not upload the conversation this time (its
-		// records changed while they were read, a document was refused, or
-		// the tool's records could not be read), not that the conversation
-		// is gone. The report is taken, so its segments and commits move on,
-		// and the documents stay, so a later run that names them again, as
-		// the parts it sealed earlier, still finds them.
-		//
-		// A deletion that fails does not fail the report; the document then
+		// parts altogether. It is deleted when nothing else uses it. A
+		// deletion that fails does not fail the report; the document then
 		// stays, named by no report, and the log says why.
-		if len(body.Content.Docs()) > 0 {
-			kept := map[domain.ContentHash]struct{}{}
-			for _, doc := range body.Content.Docs() {
-				kept[doc] = struct{}{}
-			}
-			for _, doc := range existing.Body.Content.Docs() {
-				if _, named := kept[doc]; !named {
-					if err := s.dropAnchoredContent(bound, store, repo, doc); err != nil {
-						log.Printf("session report %s: replaced conversation document %s is kept: %v", repo, doc, err)
-					}
+		kept := map[domain.ContentHash]struct{}{}
+		for _, doc := range body.Content.Docs() {
+			kept[doc] = struct{}{}
+		}
+		for _, doc := range existing.Body.Content.Docs() {
+			if _, named := kept[doc]; !named {
+				if err := s.dropAnchoredContent(bound, store, repo, doc); err != nil {
+					log.Printf("session report %s: replaced conversation document %s is kept: %v", repo, doc, err)
 				}
 			}
 		}

@@ -346,9 +346,9 @@ func TestSessionThatGoesOnKeepsItsEarlierDocumentsAndDropsTheOnesItNoLongerNames
 	}
 	// A run that could not upload the conversation this time (its records
 	// changed while they were read, or a document was refused) sends the
-	// report without it. The report is taken, so its segments move on, but
-	// it deletes no document: they all stay, and the next run, which names
-	// the parts it sealed earlier without uploading them again, is taken.
+	// report without it. That report does not replace the one with the
+	// conversation (conversation_kept), whose documents all stay; the next
+	// run sends both.
 	bare := report(sealed, grown, further)
 	bare.Records, bare.Content = 6, nil
 	bare.Uncommitted.LastOrdinal, bare.Uncommitted.FirstEvent, bare.Uncommitted.Events = 5, 0, 0
@@ -356,15 +356,20 @@ func TestSessionThatGoesOnKeepsItsEarlierDocumentsAndDropsTheOnesItNoLongerNames
 	if err != nil {
 		t.Fatal(err)
 	}
-	receipt, err := service.PutAnchoredSession(alice, repo, domain.ProviderClaude, "session-1", bare)
-	if err != nil || !receipt.Changed || receipt.Revision != before.Revision+1 {
-		t.Fatalf("a report without the conversation over one with it: %+v %v", receipt, err)
+	if _, err := service.PutAnchoredSession(alice, repo, domain.ProviderClaude, "session-1", bare); !errors.Is(err, domain.ErrConversationKept) || !errors.Is(err, domain.ErrConflict) {
+		t.Fatalf("a report without the conversation over one with it: %v", err)
+	}
+	after, err := service.GetAnchoredSession(alice, repo, domain.ProviderClaude, "session-1")
+	if err != nil || after.Revision != before.Revision || after.BodyHash != before.BodyHash {
+		t.Fatalf("the stored report changed: %+v %v", after, err)
 	}
 	if got := stored(sealed, grown, further); got != "kept kept kept " {
 		t.Fatalf("after a report without the conversation: %s", got)
 	}
-	if err := put("session-1", sealed, grown, further); err != nil {
-		t.Fatalf("the next report names the documents again: %v", err)
+	// Another account's report under the same identifier is still refused
+	// as another account's, whatever its content.
+	if _, err := service.PutAnchoredSession(anchoredActor("member-b"), repo, domain.ProviderClaude, "session-1", bare); !errors.Is(err, domain.ErrConflict) || errors.Is(err, domain.ErrConversationKept) {
+		t.Fatalf("another account's report without the conversation: %v", err)
 	}
 	// A session that never had a conversation on the server takes such a
 	// report, and so does one whose report had none.

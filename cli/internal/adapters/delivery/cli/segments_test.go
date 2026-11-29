@@ -222,6 +222,38 @@ func (f segmentUploaderFunc) PushSegmentsOf(ctx context.Context, cwd string, key
 	return result, err
 }
 
+// A session whose conversation could not be uploaded, and whose earlier
+// report and conversation the server kept, is listed as kept with the reason,
+// not as refused or as stored without its conversation, and is no failure.
+func TestRunSegmentsPushListsSessionsTheServerKeptAsTheyWere(t *testing.T) {
+	result := domain.SegmentPushResult{Version: 1, Stored: 1, Kept: 1, ContentNotUploaded: 1,
+		Sessions: []domain.SegmentPushSession{
+			{Provider: domain.ProviderClaude, ID: "stored", State: domain.SegmentPushStored, Revision: 1, Content: domain.SegmentContentNotUploaded, ContentReason: "synthetic gap"},
+			{Provider: domain.ProviderClaude, ID: "kept", State: domain.SegmentPushKept, Reason: "synthetic kept", Content: domain.SegmentContentNotUploaded, ContentReason: "1 records changed while they were read; the next run uploads the conversation"},
+		},
+	}
+	uploader := segmentUploaderFunc(func(context.Context, string) (domain.SegmentPushResult, error) { return result, nil })
+	var out bytes.Buffer
+	if err := RunSegmentsPush(context.Background(), uploader, "/work/app", nil, false, &out); err != nil {
+		t.Fatalf("a kept session failed the command: %v\n%s", err, out.String())
+	}
+	for _, want := range []string{
+		"Session reports: 1 stored, 0 unchanged, 0 refused, 1 kept as they were (2 sessions)",
+		"Conversation: uploaded for 0 sessions, not uploaded for 1",
+		"Kept as they were (1) — the server keeps the earlier report and conversation of these sessions, because this run could not upload the conversation; the next run tries again",
+		"  claude kept: 1 records changed while they were read; the next run uploads the conversation",
+		"Without conversation (1) — these reports are on the server, their conversation is not",
+		"  claude stored: synthetic gap",
+	} {
+		if !strings.Contains(out.String(), want) {
+			t.Fatalf("missing %q in:\n%s", want, out.String())
+		}
+	}
+	if strings.Contains(out.String(), "Refused") || strings.Count(out.String(), "claude kept:") != 1 {
+		t.Fatalf("a kept session is listed as refused or twice:\n%s", out.String())
+	}
+}
+
 func TestRunSegmentsPushListsWhatIsNotOnTheServer(t *testing.T) {
 	result := domain.SegmentPushResult{Version: 1, Stored: 1, Unchanged: 1, Refused: 1, ContentNotUploaded: 1, AgentCallsWithoutSender: 2,
 		Sessions: []domain.SegmentPushSession{
