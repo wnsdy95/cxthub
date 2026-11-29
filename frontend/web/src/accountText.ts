@@ -26,7 +26,9 @@ export function formatDate(value: string | undefined, locale: string): string {
  * A refusal the person can fix (a taken name, a stale form) keeps the server's own words.
  */
 export function errorText(t: Translate, error: unknown): string {
-  if (error instanceof ApiTransportError || error instanceof TypeError) return t('accountErrors.offline');
+  // api.ts turns a failed fetch into ApiTransportError. Any other TypeError is a fault in the page,
+  // not a lost connection, so it must not tell the person to check their network.
+  if (error instanceof ApiTransportError) return t('accountErrors.offline');
   if (error instanceof ApiError) {
     if (error.status === 401) return t('accountErrors.signedOut');
     if (error.status === 403) return t('accountErrors.forbidden');

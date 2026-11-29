@@ -30,6 +30,8 @@ assert.equal(errorText(tEn, new ApiError('nope', '', 401)), en.accountErrors.sig
 assert.equal(errorText(tEn, new ApiError('nope', '', 404)), en.accountErrors.notFound);
 assert.equal(errorText(tKo, new ApiError('500 Internal Server Error', '', 500)), ko.accountErrors.generic);
 assert.equal(errorText(tEn, new Error('boom')), en.accountErrors.generic);
+// A fault in the page is not a lost connection: only a failed fetch says to check the network.
+assert.equal(errorText(tEn, new TypeError("Cannot read properties of undefined (reading 'id')")), en.accountErrors.generic);
 // A refusal the person can fix keeps the server's words; a bare status line does not.
 assert.equal(errorText(tEn, new ApiError('Repository name already taken', 'conflict', 409)), 'Repository name already taken');
 assert.equal(errorText(tEn, new ApiError('409 Conflict', '', 409)), en.accountErrors.generic);
