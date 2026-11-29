@@ -1,9 +1,13 @@
 import { useEffect, useState } from 'react';
 import { api, type OAuthConsentRequest } from '../api';
+import { useMe } from '../hooks';
 import { useT } from '../i18n';
+import { entryErrorMessage } from '../entryErrors';
+import { LocaleSwitcher } from './LocaleSwitcher';
 
 export function MCPConsent({ requestId }: { requestId: string }) {
   const t = useT();
+  const me = useMe().data;
   const [request, setRequest] = useState<OAuthConsentRequest | null>(null);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
@@ -21,8 +25,8 @@ export function MCPConsent({ requestId }: { requestId: string }) {
       .then((value) => {
         if (live) setRequest(value);
       })
-      .catch((cause: Error) => {
-        if (live) setError(cause.message);
+      .catch((cause: unknown) => {
+        if (live) setError(entryErrorMessage(cause, 'oauth', t));
       });
     return () => {
       live = false;
@@ -36,10 +40,15 @@ export function MCPConsent({ requestId }: { requestId: string }) {
       const result = await api.decideOAuthConsent(requestId, approve);
       location.assign(result.redirect_url);
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : String(cause));
+      setError(entryErrorMessage(cause, 'oauth', t));
       setBusy(false);
     }
   }
+
+  // Without a request there is nothing to connect: say so instead of asking.
+  const unusable = Boolean(error) && !request;
+  // The client name is supplied by the requesting app: show it as typed, apart from the sentence.
+  const [descriptionBefore, descriptionAfter = ''] = t('oauth.description', { client: '\u0000' }).split('\u0000');
 
   return (
     <div className="auth-wrap">
@@ -48,13 +57,21 @@ export function MCPConsent({ requestId }: { requestId: string }) {
           <div className="brand">
             cxthub<span>/</span>
           </div>
-          <span className="mode-chip">MCP · READ ONLY</span>
+          <div className="auth-head-side">
+            <span className="mode-chip">{t('oauth.chip')}</span>
+            <LocaleSwitcher className="in-form" />
+          </div>
         </div>
-        <h1>{t('oauth.title')}</h1>
+        <h1>{unusable ? t('oauth.unusableTitle') : t('oauth.title')}</h1>
         {!request && !error && <p className="sub">{t('oauth.loading')}</p>}
         {request && (
           <>
-            <p className="sub">{t('oauth.description', { client: request.client_name })}</p>
+            <p className="mcp-consent-desc">
+              {descriptionBefore}
+              <strong className="mcp-consent-client">{request.client_name}</strong>
+              {descriptionAfter}
+            </p>
+            {me && <p className="hint mcp-consent-account">{t('oauth.signedInAs', { email: me.email })}</p>}
             <dl className="mcp-consent-scope">
               <div>
                 <dt>{t('oauth.permission')}</dt>
@@ -90,6 +107,7 @@ export function MCPConsent({ requestId }: { requestId: string }) {
             {error}
           </p>
         )}
+        {unusable && <p className="hint">{t('oauth.restartHint')}</p>}
       </main>
     </div>
   );

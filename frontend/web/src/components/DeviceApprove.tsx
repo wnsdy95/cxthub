@@ -3,10 +3,15 @@
 // The secret is not passed through this page — only an approval signal is sent.
 import { useState } from 'react';
 import { api } from '../api';
+import { useLogout, useMe } from '../hooks';
 import { useT } from '../i18n';
+import { entryErrorMessage } from '../entryErrors';
+import { LocaleSwitcher } from './LocaleSwitcher';
 
 export function DeviceApprove({ code }: { code: string }) {
   const t = useT();
+  const me = useMe().data;
+  const logout = useLogout();
   const [state, setState] = useState<'idle' | 'busy' | 'done' | 'error'>('idle');
   const [err, setErr] = useState('');
 
@@ -16,7 +21,7 @@ export function DeviceApprove({ code }: { code: string }) {
       await api.approveDevice(code);
       setState('done');
     } catch (x) {
-      setErr(x instanceof Error ? x.message : String(x));
+      setErr(entryErrorMessage(x, 'device', t));
       setState('error');
     }
   }
@@ -24,8 +29,11 @@ export function DeviceApprove({ code }: { code: string }) {
   return (
     <div className="auth-wrap">
       <div className="auth-card device-card">
-        <div className="brand">
-          cxthub<span>/</span>
+        <div className="auth-head">
+          <div className="brand">
+            cxthub<span>/</span>
+          </div>
+          <LocaleSwitcher className="in-form" />
         </div>
         <p className="sub">{t('device.title')}</p>
         {state === 'done' ? (
@@ -33,19 +41,34 @@ export function DeviceApprove({ code }: { code: string }) {
             <p className="device-done">{t('device.approved')}</p>
             <p className="hint">{t('device.approvedHint')}</p>
           </>
+        ) : !code ? (
+          <p className="device-help" role="status">{t('device.noCodeHelp')}</p>
         ) : (
           <>
-            <div className="device-code">{code || t('device.noCode')}</div>
-            <p className="warn-red">
-              {t('device.warnPre')}
-              <strong>{t('device.warnStrong')}</strong>
-              {t('device.warnPost')}
-            </p>
-            <button onClick={approve} disabled={state === 'busy' || !code} style={{ width: '100%' }}>
-              {state === 'busy' ? t('device.approving') : t('device.approve')}
-            </button>
-            {state === 'error' && <p className="err">{err}</p>}
+            <div className="device-code">{code}</div>
+            {state === 'error' ? (
+              <p className="err" role="alert">{err}</p>
+            ) : (
+              <>
+                <p className="warn-red">
+                  {t('device.warnPre')}
+                  <strong>{t('device.warnStrong')}</strong>
+                  {t('device.warnPost')}
+                </p>
+                <button onClick={approve} disabled={state === 'busy'} style={{ width: '100%' }}>
+                  {state === 'busy' ? t('device.approving') : t('device.approve')}
+                </button>
+              </>
+            )}
           </>
+        )}
+        {me && state !== 'done' && (
+          <p className="hint device-account">
+            {t('device.signedInAs', { email: me.email })}{' '}
+            <button type="button" className="auth-link" disabled={logout.isPending} onClick={() => logout.mutate()}>
+              {t('device.notYou')}
+            </button>
+          </p>
         )}
       </div>
     </div>

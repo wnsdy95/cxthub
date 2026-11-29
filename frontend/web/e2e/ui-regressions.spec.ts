@@ -139,6 +139,27 @@ test('the sign-in card says why a link needs an account', async ({ page }) => {
   expect(unexpected).toEqual([]);
 });
 
+test('device approval names the account and words an expired code in the UI language', async ({ page }) => {
+  const unexpected = await installApiFixture(page, ({ method, pathname }) => {
+    if (method === 'GET' && pathname === '/api/v1/me') {
+      return { body: { id: 'user-1', email: 'alice@example.test', name: 'Alice', username: 'alice', locale: 'en' } };
+    }
+    if (method === 'POST' && pathname === '/api/v1/auth/device/approve') {
+      return { status: 404, body: { error: { code: 'not_found', message: 'pairing not found' } } };
+    }
+    return undefined;
+  });
+  await page.goto('/login/device');
+  await expect(page.locator('.device-help')).toContainText('Open the link that cxt login printed');
+  await expect(page.locator('.device-code')).toHaveCount(0);
+  await page.goto('/login/device?code=WDJB-MJHT');
+  await expect(page.locator('.device-account')).toContainText('Signed in as alice@example.test');
+  await page.getByRole('button', { name: 'Approve', exact: true }).click();
+  await expect(page.locator('.device-card .err')).toHaveText('This code has expired or was already used. Run cxt login again in your terminal.');
+  await expect(page.getByRole('button', { name: 'Approve', exact: true })).toHaveCount(0);
+  expect(unexpected).toEqual([]);
+});
+
 test('joining a repository through an invite link says so, with the role', async ({ page }) => {
   const pageErrors = capturePageErrors(page);
   const joined = { id: repositoryId, name: 'cxthub', slug: 'cxthub', owner_id: 'user-2', owner_username: 'alice', effective_role: 'member', visibility: 'private', created_at: '2026-08-01T00:00:00Z' };

@@ -86,7 +86,10 @@ button.auth-link { background: none; border: 0; padding: 0; color: var(--ink); f
 .mcp-consent-scope dt { color: var(--muted); font: 0.68rem/1.4 var(--mono); text-transform: uppercase; letter-spacing: 0.08em; }
 .mcp-consent-scope dd { min-width: 0; margin: 0; font-size: 0.86rem; line-height: 1.5; }
 .mcp-consent-scope code { display: block; overflow-wrap: anywhere; color: var(--ink); }
-.mcp-consent-warning { color: var(--danger); }
+.hint.mcp-consent-warning { color: var(--danger); }
+.mcp-consent-desc { color: var(--text); font-size: 0.92rem; line-height: 1.55; margin: 4px 0 6px; }
+.mcp-consent-client { color: var(--ink); font-family: var(--mono); font-weight: 600; overflow-wrap: anywhere; }
+.mcp-consent-account { margin: 6px 0 0; }
 .mcp-consent-actions { display: flex; justify-content: flex-end; gap: 10px; margin-top: 22px; }
 @media (max-width: 480px) {
   .mcp-consent-scope > div { grid-template-columns: 1fr; gap: 6px; }
@@ -595,6 +598,8 @@ button.copy.done { color: var(--ok); border-color: var(--ok); }
 .device-code { font-family: var(--mono); font-size: 2rem; letter-spacing: 0.12em; color: var(--ink);
   border: 1px solid var(--line); border-radius: 10px; padding: 18px 0; text-align: center; margin: 18px 0 14px; }
 .device-done { font-size: 1.1rem; color: var(--ok); margin: 24px 0 4px; }
+.device-help { color: var(--text); font-size: 0.9rem; line-height: 1.6; margin: 8px 0 0; }
+.device-account { margin-top: 18px; }
 .device-card .warn-red { margin-bottom: 16px; }
 
 /* ── Home (landing) page ────────────────────────────────────────────── */

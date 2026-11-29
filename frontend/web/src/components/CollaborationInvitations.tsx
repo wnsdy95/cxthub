@@ -3,6 +3,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '../api';
 import { useT } from '../i18n';
 import { invitePath, navigate } from '../route';
+import { entryErrorMessage } from '../entryErrors';
 import type { CollaborationInvitation, OrganizationRole } from '../types';
 
 function useInvitationAction() {
@@ -59,7 +60,7 @@ export function InvitationPage({id}:{id:string}) {
  const t=useT(); const query=useQuery({queryKey:['invitation',id],queryFn:()=>api.getCollaborationInvitation(id)});
  const action=useInvitationAction(); const invite=query.data; const error=query.error??action.error;
  return <main className="invitation-page"><h1>{t('invitations.title')}</h1><p>{t('invitations.account')}</p>
-  {error && <p className="err" role="alert">{error.message}</p>}
+  {error && <p className="err" role="alert">{entryErrorMessage(error, 'invitation', t)}</p>}
   {query.isLoading && <p>…</p>}
   {invite && <><InvitationDescription invite={invite}/>
    {invite.status==='pending' && <div className="management-form"><button className="primary" disabled={action.isPending} onClick={()=>action.mutate({id,action:'accept'})}>{t('invitations.accept')}</button><button disabled={action.isPending} onClick={()=>action.mutate({id,action:'decline'})}>{t('invitations.decline')}</button></div>}

@@ -383,7 +383,6 @@ export const ko = {
     title: 'CLI 로그인 승인',
     approved: '✓ 승인됨',
     approvedHint: '터미널로 돌아가세요 — cxt가 자동으로 로그인을 완료합니다. 이 탭은 닫아도 됩니다.',
-    noCode: '코드 없음',
     noCodeHelp: '이 주소에는 코드가 없습니다. 터미널에서 cxt login이 보여 준 링크를 열거나, cxt login을 다시 실행하세요.',
     signedInAs: '{email} 계정으로 로그인했습니다. 이 컴퓨터의 cxt가 이 계정으로 동작합니다.',
     notYou: '본인이 아닌가요? 로그아웃',

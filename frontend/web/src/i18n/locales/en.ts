@@ -380,7 +380,6 @@ export const en: Messages = {
     title: 'Approve CLI sign-in',
     approved: '✓ Approved',
     approvedHint: 'Return to your terminal — cxt will finish signing in automatically. You can close this tab.',
-    noCode: 'No code',
     noCodeHelp: 'There is no code in this address. Open the link that cxt login printed in your terminal, or run cxt login again.',
     signedInAs: 'Signed in as {email}. cxt on your computer will act as this account.',
     notYou: 'Not you? Sign out',
