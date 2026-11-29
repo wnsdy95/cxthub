@@ -168,6 +168,11 @@ button.ghost:hover { color: var(--ink); opacity: 1; }
 .role-select { font-family: var(--mono); font-size: 0.7rem; color: var(--muted); border: 1px solid var(--line);
   border-radius: 6px; padding: 3px 6px; background: transparent; margin-left: auto; flex: none; }
 .members li .mini { flex: none; }
+/* A member's name with the email under it, so the role and the action line up on the right. */
+.members .member-id { display: flex; flex-direction: column; min-width: 0; margin-right: auto; }
+.members .member-id > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.members .member-id em { margin-left: 0; overflow: hidden; text-overflow: ellipsis; }
+.members .member-id + .role, .members .member-id + .role-select { margin-left: 0; }
 .repos code { color: var(--muted); font-size: 0.78rem; flex: none; }
 .repos .remote { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
@@ -272,6 +277,10 @@ button.copy.done { color: var(--ok); border-color: var(--ok); }
   .tabs::-webkit-scrollbar { display: none; }
   .tab { flex: 0 0 auto; }
   .members em { display: none; }
+  .members .member-id em { display: block; }
+  .members.invites li { flex-wrap: wrap; }
+  .members.invites em { display: inline; margin-left: 0; white-space: normal; }
+  .role-capabilities-scroll { -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 28px), transparent); mask-image: linear-gradient(to right, #000 calc(100% - 28px), transparent); }
 }
 
 /* Small rounded badges: branches, roles, states and pull request numbers. */

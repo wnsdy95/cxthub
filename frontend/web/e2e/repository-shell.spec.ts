@@ -38,7 +38,7 @@ test('repository name opens searchable switching with keyboard, history and outs
   await page.goto('/alice/cxthub');
   await expect(page.locator('.tab.on')).toHaveText('Sessions');
   await expect(page.locator('.app-side-left, .repository-list')).toHaveCount(0);
-  const trigger = page.getByRole('button', { name: 'Switch repository', exact: true });
+  const trigger = page.getByRole('button', { name: /, Switch repository$/ });
   await expect(trigger).toContainText('cxthub');
   await trigger.click();
   const search = page.getByRole('combobox', { name: 'Search repositories' });
@@ -177,7 +177,7 @@ test('signed-in public nonmembers retain accessible mobile header controls', asy
     const navigation = (await header.locator('.topbar-left').boundingBox())!;
     const controls = (await header.locator('.who').boundingBox())!;
     expect(controls.y).toBeGreaterThanOrEqual(navigation.y + navigation.height);
-    const trigger = header.getByRole('button', { name: 'Switch repository', exact: true });
+    const trigger = header.getByRole('button', { name: /, Switch repository$/ });
     expect((await trigger.boundingBox())!.width).toBeGreaterThan(40);
     await trigger.click();
     await expect(page.getByRole('combobox', { name: 'Search repositories' })).toBeFocused();

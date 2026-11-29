@@ -36,3 +36,5 @@ button.ghost.repository-side-toggle { display: inline-flex; align-items: center;
 .repository-create-intro { color: var(--muted); font-size: 0.88rem; margin: 0 0 28px; }
 .repository-create-owner { display: flex; flex-direction: column; gap: 6px; font-size: 0.85rem; margin-bottom: 12px; }
 .repository-create-owner strong { color: var(--ink); }
+.repository-head .public-about { margin: 6px 0 0; }
+.repository-head .public-about a { color: var(--ink); }

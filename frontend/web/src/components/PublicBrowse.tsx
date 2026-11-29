@@ -20,6 +20,7 @@ import { Breadcrumb } from './Breadcrumb';
 import { useT } from '../i18n';
 import { AnchoredView } from './AnchoredView';
 import { AccessDenied } from './AccessDenied';
+import { AppLink } from './AppLink';
 import { useMe, useRepositories } from '../hooks';
 import { HeaderActions } from './HeaderActions';
 import { RepositorySidebar, RepositorySidebarToggle } from './RepositorySidebar';
@@ -126,17 +127,23 @@ export function PublicBrowse({
               </code>
             </p>
             {repositoryMetadata.visibility !== 'public' && <p className="warn-red">{t('organization.emergencySessionNotice')}</p>}
+            {/* A visitor who is not signed in is told what this page is. */}
+            {!me && repositoryMetadata.visibility === 'public' && (
+              <p className="hint public-about">
+                {t('anchored.publicAbout')} <AppLink href="/">{t('anchored.publicAboutLink')}</AppLink>
+              </p>
+            )}
           </div>
 
           <nav className="tabs" aria-label={t('dashboard.tabsAria')}>
-            <button className={`tab${tab === 'sessions' ? ' on' : ''}`} onClick={() => navigate(anchoredPath(repositoryMetadata))}>
+            <button className={`tab${tab === 'sessions' ? ' on' : ''}`} aria-current={tab === 'sessions' ? 'page' : undefined} onClick={() => navigate(anchoredPath(repositoryMetadata))}>
               {t('dashboard.sessions')}
             </button>
           </nav>
 
           <section className="panel">
             {tab === 'settings' ? (
-              <AccessDenied message={t('dashboard.repositoryAccessDenied')} />
+              <AccessDenied message={onLogin ? `${t('dashboard.repositoryAccessDenied')} ${t('dashboard.signInAsOwner')}` : t('dashboard.repositoryAccessDenied')} />
             ) : activeRepo && (tab === 'sessions' || tab === undefined) ? (
               // Whoever may view the repository reads its sessions as far as they are pushed.
               <AnchoredView key={activeRepo.id} repo={activeRepo} member={false} selection={route.anchored} href={(selection) => anchoredPath(repositoryMetadata, selection)} />
