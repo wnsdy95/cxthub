@@ -132,6 +132,9 @@ a.account-secondary-button { color: var(--text); }
 .organization-member-row { flex-wrap: wrap; }
 .organization-member-row > .organization-member-removal { flex-basis: 100%; margin: 4px 0 0; padding: 12px; border: 1px solid rgba(180, 69, 44, 0.35); border-radius: 8px; }
 .organization-member-removal-title { flex-basis: 100%; color: var(--ink); }
+.organization-member-removal > label, .organization-member-removal > .hint { flex-basis: 100%; }
+.organization-member-removal > label select { align-self: flex-start; }
+.organization-member-removal > .hint { margin: 0; }
 .management-form label.check-row { flex-direction: row; align-items: center; gap: 8px; flex-basis: 100%; }
 .danger-zone > h3 { margin: 4px 0 0; }
 .danger-zone > h3 + .hint, .danger-zone > .warn-red-label + .hint { margin-top: 0; }
