@@ -2,6 +2,7 @@ import type { Repo, Repository } from '../types';
 import { atLeast, canWriteAsset, type Role } from '../roles';
 import { NARROW_REPOSITORY, useUiStore } from '../store';
 import { useT } from '../i18n';
+import { useMembers } from '../hooks';
 import { About, SecretsPanel, TeamSettings } from './About';
 
 export function RepositorySidebarToggle() {
@@ -25,12 +26,18 @@ export function RepositorySidebarToggle() {
 
 export function RepositorySidebar({ repo, repositoryMetadata, role }: {
   repo: Repo;
-  repositoryMetadata: Pick<Repository, 'visibility'> & Partial<Pick<Repository, 'settings_policy' | 'secrets_policy'>>;
+  repositoryMetadata: Pick<Repository, 'visibility'> & Partial<Pick<Repository, 'id' | 'settings_policy' | 'secrets_policy'>>;
   role: Role | null;
 }) {
   const t = useT();
   const open = useUiStore((state) => state.repositoryDetailsOpen);
   const setOpen = useUiStore((state) => state.setRepositoryDetailsOpen);
+  // Who uploaded the team defaults and secrets is named as the member list names them; only a member reads that list.
+  const members = useMembers(open && atLeast(role, 'puller') ? repositoryMetadata.id ?? null : null).data ?? [];
+  const nameOf = (account: string) => {
+    const member = members.find((entry) => entry.user_id === account);
+    return member?.user?.nickname || member?.user?.name || t('anchored.aMember');
+  };
   function close() {
     setOpen(false);
     document.getElementById('repository-details-toggle')?.focus();
@@ -48,8 +55,8 @@ export function RepositorySidebar({ repo, repositoryMetadata, role }: {
     </div>
     <About repo={repo} canEdit={canWriteAsset(role, undefined)} />
     {atLeast(role, 'puller') && <>
-      <TeamSettings repoId={repo.id} canWrite={canWriteAsset(role, repositoryMetadata.settings_policy)} showLockedControl={repositoryMetadata.visibility === 'public'} />
-      <SecretsPanel key={repo.id} repoId={repo.id} canWrite={canWriteAsset(role, repositoryMetadata.secrets_policy)} showLockedControl={repositoryMetadata.visibility === 'public'} />
+      <TeamSettings repoId={repo.id} canWrite={canWriteAsset(role, repositoryMetadata.settings_policy)} showLockedControl={repositoryMetadata.visibility === 'public'} nameOf={nameOf} />
+      <SecretsPanel key={repo.id} repoId={repo.id} canWrite={canWriteAsset(role, repositoryMetadata.secrets_policy)} showLockedControl={repositoryMetadata.visibility === 'public'} nameOf={nameOf} />
     </>}
   </aside>;
 }

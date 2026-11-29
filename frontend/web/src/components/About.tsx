@@ -10,7 +10,7 @@ import { encryptSecrets, decryptSecrets, fingerprint } from '../secretscrypto';
 import { generatePassphrase, passphraseError } from '../passphrase';
 import { buildZip, b64ToBytes, saveBlob } from '../zip';
 import { useT, Rich } from '../i18n';
-import { Portal } from './Portal';
+import { Modal } from './Portal';
 
 // Chromium File System Access API support for writing .cxtsecrets directly to a selected local folder.
 declare global {
@@ -124,7 +124,7 @@ export function About({ repo, canEdit }: { repo: Repo; canEdit: boolean }) {
   return (
     <div className="about">
       <div className="about-head">
-        <span className="label">About</span>
+        <span className="label">{t('about.label')}</span>
         {canEdit && <GearBtn label={t('about.editDetails')} onClick={() => setOpen(true)} />}
       </div>
 
@@ -153,9 +153,7 @@ export function About({ repo, canEdit }: { repo: Repo; canEdit: boolean }) {
       )}
 
       {open && (
-        <Portal>
-        <div className="modal-back" onClick={() => setOpen(false)}>
-          <div className="modal" role="dialog" aria-label={t('about.editDetails')} onClick={(e) => e.stopPropagation()}>
+        <Modal label={t('about.editDetails')} onClose={() => setOpen(false)}>
             <h3>{t('about.editDetails')}</h3>
             <form onSubmit={submit} className="form">
               <label>
@@ -188,9 +186,7 @@ export function About({ repo, canEdit }: { repo: Repo; canEdit: boolean }) {
               {websiteErr && <p className="err">{websiteErr}</p>}
               {save.error && <p className="err">{save.error.message}</p>}
             </form>
-          </div>
-        </div>
-        </Portal>
+        </Modal>
       )}
     </div>
   );
@@ -199,14 +195,19 @@ export function About({ repo, canEdit }: { repo: Repo; canEdit: boolean }) {
 // TeamSettings manages shared .claude/.agents/.codex defaults in the side rail.
 // Pullers can view status and download. Public repositories keep the management
 // affordance visible, but deny it before mounting the dialog when canWrite is false.
+/** Names an account by the member list, for who uploaded something; an account that is not listed is "a member". */
+export type NameOf = (account: string) => string;
+
 export function TeamSettings({
   repoId,
   canWrite,
   showLockedControl = false,
+  nameOf,
 }: {
   repoId: string;
   canWrite: boolean;
   showLockedControl?: boolean;
+  nameOf: NameOf;
 }) {
   const t = useT();
   const [open, setOpen] = useState(false);
@@ -229,9 +230,10 @@ export function TeamSettings({
           />
         )}
       </div>
-      <SettingsRow repoId={repoId} kind="claude" />
-      <SettingsRow repoId={repoId} kind="agents" />
-      <SettingsRow repoId={repoId} kind="codex" />
+      <p className="side-hint"><Rich>{t('about.teamDefaultsHint')}</Rich></p>
+      <SettingsRow repoId={repoId} kind="claude" nameOf={nameOf} />
+      <SettingsRow repoId={repoId} kind="agents" nameOf={nameOf} />
+      <SettingsRow repoId={repoId} kind="codex" nameOf={nameOf} />
       {denied && (
         <p className="err slot-msg" role="alert">
           {t('about.teamSettingsAccessDenied')}
@@ -239,9 +241,7 @@ export function TeamSettings({
       )}
 
       {open && (
-        <Portal>
-        <div className="modal-back" onClick={() => setOpen(false)}>
-          <div className="modal" role="dialog" aria-label={t('about.uploadTeamSettings')} onClick={(e) => e.stopPropagation()}>
+        <Modal label={t('about.uploadTeamSettings')} onClose={() => setOpen(false)}>
             <h3>{t('about.uploadTeamSettings')}</h3>
             <div className="guide">
               <p>
@@ -262,24 +262,22 @@ export function TeamSettings({
                 </li>
               </ul>
             </div>
-            <SettingsSlot repoId={repoId} kind="claude" />
-            <SettingsSlot repoId={repoId} kind="agents" />
-            <SettingsSlot repoId={repoId} kind="codex" />
+            <SettingsSlot repoId={repoId} kind="claude" nameOf={nameOf} />
+            <SettingsSlot repoId={repoId} kind="agents" nameOf={nameOf} />
+            <SettingsSlot repoId={repoId} kind="codex" nameOf={nameOf} />
             <div className="modal-actions">
               <button type="button" className="ghost" onClick={() => setOpen(false)}>
                 {t('common.close')}
               </button>
             </div>
-          </div>
-        </div>
-        </Portal>
+        </Modal>
       )}
     </div>
   );
 }
 
 // SettingsRow — Row for displaying the rail: current status (file count, uploader) and download button (zip).
-function SettingsRow({ repoId, kind }: { repoId: string; kind: 'claude' | 'agents' | 'codex' }) {
+function SettingsRow({ repoId, kind, nameOf }: { repoId: string; kind: 'claude' | 'agents' | 'codex'; nameOf: NameOf }) {
   const t = useT();
   const current = useSettingsBundle(repoId, kind, true);
   function download() {
@@ -294,7 +292,7 @@ function SettingsRow({ repoId, kind }: { repoId: string; kind: 'claude' | 'agent
         <code>{kind}</code> <span className="arrow">→ .{kind}/</span>
         <em>
           {current.data
-            ? `${t('about.filesN', { count: current.data.files.length })}${current.data.updated_by ? ` · by ${current.data.updated_by}` : ''}`
+            ? `${t('about.filesN', { count: current.data.files.length })}${current.data.updated_by ? ` · ${t('about.byName', { name: nameOf(current.data.updated_by) })}` : ''}`
             : t('common.unset')}
         </em>
       </div>
@@ -308,7 +306,7 @@ function SettingsRow({ repoId, kind }: { repoId: string; kind: 'claude' | 'agent
 }
 
 // SettingsSlot — Upload row in the ⚙ modal: status + folder selection.
-function SettingsSlot({ repoId, kind }: { repoId: string; kind: 'claude' | 'agents' | 'codex' }) {
+function SettingsSlot({ repoId, kind, nameOf }: { repoId: string; kind: 'claude' | 'agents' | 'codex'; nameOf: NameOf }) {
   const t = useT();
   const put = usePutSettings();
   const current = useSettingsBundle(repoId, kind, true);
@@ -337,7 +335,7 @@ function SettingsSlot({ repoId, kind }: { repoId: string; kind: 'claude' | 'agen
         <code>{kind}</code> <span className="arrow">→ .{kind}/</span>
         <em>
           {current.data
-            ? `${t('about.filesN', { count: current.data.files.length })}${current.data.updated_by ? ` · by ${current.data.updated_by}` : ''}`
+            ? `${t('about.filesN', { count: current.data.files.length })}${current.data.updated_by ? ` · ${t('about.byName', { name: nameOf(current.data.updated_by) })}` : ''}`
             : t('common.unset')}
         </em>
       </div>
@@ -366,10 +364,12 @@ export function SecretsPanel({
   repoId,
   canWrite,
   showLockedControl = false,
+  nameOf,
 }: {
   repoId: string;
   canWrite: boolean;
   showLockedControl?: boolean;
+  nameOf: NameOf;
 }) {
   const t = useT();
   const [open, setOpen] = useState(false);
@@ -546,7 +546,7 @@ export function SecretsPanel({
   }
 
   const status = envelope.data
-    ? `${t('about.configured')}${envelope.data.fingerprint ? ` · id ${envelope.data.fingerprint}` : ''}${envelope.data.updated_at ? ` · ${envelope.data.updated_at.slice(0, 10)}` : ''}${envelope.data.updated_by ? ` · by ${envelope.data.updated_by}` : ''}`
+    ? `${t('about.configured')}${envelope.data.fingerprint ? ` · ${t('about.fingerprint', { id: envelope.data.fingerprint })}` : ''}${envelope.data.updated_at ? ` · ${envelope.data.updated_at.slice(0, 10)}` : ''}${envelope.data.updated_by ? ` · ${t('about.byName', { name: nameOf(envelope.data.updated_by) })}` : ''}`
     : t('common.unset');
 
   return (
@@ -572,11 +572,19 @@ export function SecretsPanel({
           <em>{status}</em>
         </div>
       </div>
-      <div className="settings-row">
-        <button type="button" className="mini" onClick={saveLocal} disabled={busy}>
-          {busy ? '…' : t('about.saveLocal')}
-        </button>
-      </div>
+      {/* What is listed here can be written to a clone only once something is set; until then the panel says what it is for. */}
+      {envelope.data ? (
+        <div className="settings-row">
+          <button type="button" className="ghost mini" onClick={saveLocal} disabled={busy}>
+            {busy ? '…' : t('about.saveLocal')}
+          </button>
+        </div>
+      ) : (
+        <p className="side-hint">
+          {t('about.secretsUnsetHint')}
+          {canWrite && <> <button type="button" className="ghost mini" onClick={() => void openEditor()}>{t('about.secretsSetUp')}</button></>}
+        </p>
+      )}
       {!open && msg && (
         <p className={msg.startsWith('✓') ? 'hint ok-msg slot-msg' : 'err slot-msg'} role="alert">
           {msg}
@@ -584,9 +592,7 @@ export function SecretsPanel({
       )}
 
       {open && (
-        <Portal>
-        <div className="modal-back" onClick={() => setOpen(false)}>
-          <div className="modal" role="dialog" aria-label={t('about.secretsSettings')} onClick={(e) => e.stopPropagation()}>
+        <Modal label={t('about.secretsSettings')} onClose={() => setOpen(false)}>
             <h3>{t('about.secretsSettings')}</h3>
             <div className="guide">
               <p>
@@ -721,9 +727,7 @@ export function SecretsPanel({
                   </button>
                 ))}
             </div>
-          </div>
-        </div>
-        </Portal>
+        </Modal>
       )}
     </div>
   );

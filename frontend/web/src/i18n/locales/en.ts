@@ -537,6 +537,9 @@ export const en: Messages = {
   },
   about: {
     editDetails: 'Edit repository details',
+    label: 'About',
+    byName: 'by {name}',
+    fingerprint: 'key {id}',
     empty: 'No description, website, or topics provided.',
     description: 'Description',
     website: 'Website',
@@ -546,6 +549,7 @@ export const en: Messages = {
     urlInvalid: 'Enter a single-line http or https URL.',
     saveChanges: 'Save changes',
     teamSettings: 'Team defaults',
+    teamDefaultsHint: 'Shared `.claude/`, `.agents/` and `.codex/` folders. Teammates apply them with `cxt settings pull`.',
     uploadTeamSettings: 'Upload team defaults',
     teamSettingsAccessDenied:
       'Team defaults settings require maintainer or owner access. Repository policy may restrict them to owners.',
@@ -577,6 +581,8 @@ export const en: Messages = {
       '.cxtsecrets settings require maintainer or owner access. Repository policy may restrict them to owners.',
     e2e: 'End-to-end encrypted',
     saveLocal: 'Save locally',
+    secretsUnsetHint: 'Values listed here are masked before a conversation is uploaded. Nothing is set yet.',
+    secretsSetUp: 'Set up',
     secretsGuideIntro: 'Values masked before a conversation is uploaded. **One value per line** (the value, not the key name).',
     secretsGuide1: 'Encrypted in the browser before upload — the server **never sees plaintext** (PBKDF2 600k + AES-256-GCM, end-to-end).',
     secretsGuide2: 'The team passphrase is never sent to the server — share it with teammates over a separate channel.',

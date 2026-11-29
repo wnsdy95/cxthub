@@ -131,7 +131,9 @@ test('right details are collapsible without reading the sessions again and persi
   const panel = page.getByRole('complementary', { name: 'Repository details' });
   await expect(panel).toContainText('Team defaults');
   await expect(panel).toContainText('.cxtsecrets');
-  await expect(panel).toContainText('Save locally');
+  // Nothing is set: the panel says what the secrets are for instead of offering to save them.
+  await expect(panel).toContainText('Values listed here are masked before a conversation is uploaded.');
+  await expect(panel.getByRole('button', { name: 'Save locally' })).toHaveCount(0);
   await expect(page.locator('.tab.on')).toHaveText('Sessions');
   const main = page.locator('main');
   const before = await main.boundingBox();

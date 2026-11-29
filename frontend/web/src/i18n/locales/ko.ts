@@ -540,6 +540,9 @@ export const ko = {
   },
   about: {
     editDetails: '저장소 정보 편집',
+    label: '소개',
+    byName: '올린 사람 {name}',
+    fingerprint: '키 {id}',
     empty: '설명·웹사이트·토픽이 없습니다.',
     description: '설명',
     website: '웹사이트',
@@ -549,6 +552,7 @@ export const ko = {
     urlInvalid: '한 줄 URL만 입력할 수 있습니다. http 또는 https 주소를 사용하세요.',
     saveChanges: '변경 저장',
     teamSettings: '팀 기본 세팅',
+    teamDefaultsHint: '팀이 함께 쓰는 `.claude/`, `.agents/`, `.codex/` 폴더입니다. 팀원은 `cxt settings pull`로 적용합니다.',
     uploadTeamSettings: '팀 기본 세팅 업로드',
     teamSettingsAccessDenied:
       '팀 기본 세팅은 maintainer(관리자) 또는 owner만 설정할 수 있습니다. 레포지토리 정책에 따라 owner 전용일 수 있습니다.',
@@ -580,6 +584,8 @@ export const ko = {
       '.cxtsecrets는 maintainer(관리자) 또는 owner만 설정할 수 있습니다. 레포지토리 정책에 따라 owner 전용일 수 있습니다.',
     e2e: '종단간 암호화',
     saveLocal: '로컬에 저장',
+    secretsUnsetHint: '여기 적어 둔 값은 대화를 올리기 전에 가려집니다. 아직 설정된 값이 없습니다.',
+    secretsSetUp: '설정하기',
     secretsGuideIntro: '대화를 올리기 전에 마스킹할 시크릿 값 목록입니다. **한 줄에 값 하나**(키 이름이 아니라 값).',
     secretsGuide1: '브라우저에서 암호화된 뒤 저장됩니다 — 서버는 **평문을 볼 수 없습니다**(PBKDF2 600k + AES-256-GCM, 종단간).',
     secretsGuide2: '팀 패스프레이즈는 서버로 전송되지 않으며, 팀원과 별도 채널로 공유하세요.',
