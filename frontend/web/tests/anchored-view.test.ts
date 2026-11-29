@@ -482,6 +482,12 @@ function renderRows(events: unknown[], context = {}, fragment?: unknown): string
 const rows = renderRows([message(0, 'user', '<system-reminder>\nThe date has changed.\n</system-reminder>'), message(1, 'system', 'hookPrompt: check the plan')]);
 assert.match(rows, /<div class="msg notice"><span class="msg-role">notice<\/span><div class="msg-body"><details class="tool-more"><summary><code>&lt;system-reminder&gt;<\/code> \u2026<\/summary><pre>&lt;system-reminder&gt;\nThe date has changed\.\n&lt;\/system-reminder&gt;<\/pre>/);
 assert.equal(count(rows, /class="msg notice"/g), 2, 'Codex\'s role system message is a notice too');
+// A workflow's row is named by the meta literal its script begins with; the script itself stays folded.
+const workflowScript = 'export const meta = {\n  name: \'review-parser\',\n  description: \'Review the parser change, then verify each finding\',\n};\nexport default async () => 1;';
+const workflowRow = renderRows([{ kind: 'tool_call', tool_name: 'unknown:Workflow', call_id: 'toolu_w', event_index: 0, input: { script: workflowScript } }], { provider: 'claude' });
+assert.match(workflowRow, /data-agent-exchange="workflow".*?<span class="agent-label">Started a workflow<\/span><strong>review-parser<\/strong>.*?<p>Review the parser change, then verify each finding<\/p>.*?View the script/s);
+assert.doesNotMatch(renderRows([{ kind: 'tool_call', tool_name: 'unknown:Workflow', call_id: 'toolu_w', event_index: 0, input: { script: 'export default async () => 1;' } }], { provider: 'claude' }),
+  /<strong>/, 'a script without a meta literal keeps the row as it was');
 const large = { kind: 'message', role: 'user', seq: 1, event_index: 1, deferred: true, event_bytes: 300_000 };
 assert.match(renderRows([message(0, 'user', 'Paste it.'), large]), /data-large-message="unread"><span class="msg-role">user<\/span>.*?Large message \u00B7 300,000 B.*?Loading/s);
 const largeHandBack = { event_index: 1, byte_offset: 0, next: 65536, total_bytes: 300_000,

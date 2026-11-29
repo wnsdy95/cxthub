@@ -5,7 +5,7 @@ import { test } from 'node:test';
 import {
   AGENT_EXCHANGE_TOOLS, FORWARDED_MESSAGE, HARNESS_AUTHOR_PREFIX, HARNESS_TEXT_PREFIXES, WORKFLOW_PREFIXES, agentExchangeOf, agentMessageBody,
   crossSessionStubLine, delegateResultCandidates, delegateResultOf, forwardedAgentMessage, harnessAuthor, harnessText, messageHeadOfFragment,
-  noticeEvent, taskNotificationReport, workflowMessage, workflowUserRequest, type ConversationContext,
+  noticeEvent, taskNotificationReport, workflowMessage, workflowMetaOf, workflowUserRequest, type ConversationContext,
 } from '../src/agentExchange';
 import type { DocViewEvent } from '../src/types';
 import { readByItself } from '../src/components/AgentExchangeRow';
@@ -118,6 +118,46 @@ test('a sub-agent reports back to its parent; a structured result is one only in
   assert.equal(agentExchangeOf(call('unknown:StructuredOutput', { verdict: 'ok' }), { ...sub, workflow: true })?.label, 'resultToWorkflow');
   assert.deepEqual(agentExchangeOf(call('unknown:Workflow', { script: 'return 1' }, { call_id: 'toolu_w' }), claude),
     { kind: 'workflow', direction: 'out', label: 'workflow', script: 'return 1', callId: 'toolu_w' });
+});
+
+test('a workflow is named by the meta literal its script begins with, read without running it', () => {
+  const script = [
+    '// The review.',
+    'export const meta = {',
+    '  name: \'review-parser\',',
+    '  description: \'Review the parser change from two angles,\\n then verify each finding\',',
+    '  phases: [',
+    '    { title: "Review", detail: `two reviewers`, weight: -1.5e2 },',
+    '    /* the last phase */ { title: \'Verify\', optional: true, owner: null },',
+    '  ],',
+    '};',
+    'export default async function run() { return 1; }',
+  ].join('\n');
+  assert.deepEqual(agentExchangeOf(call('unknown:Workflow', { script }, { call_id: 'toolu_w' }), claude),
+    { kind: 'workflow', direction: 'out', label: 'workflow', title: 'review-parser', text: 'Review the parser change from two angles, then verify each finding', script, callId: 'toolu_w' });
+  assert.deepEqual(workflowMetaOf('export const meta = { "name": "a \\u0062 \\x63", }'), { name: 'a b c' }, 'quoted keys, escapes and a trailing comma');
+  // What is not a literal of data gives nothing, so the row stays as it was: nothing of the script is run.
+  for (const other of [
+    'const meta = { name: \'x\' }',
+    'export const meta = load({ name: \'x\' })',
+    'export const meta = { name: \'x\', phases: steps }',
+    'export const meta = { name: `x${y}` }',
+    'export const meta = { name: \'x\' + \'y\' }',
+    'export const meta = { name: \'unterminated }',
+    'export const meta = { description: \'no name\' }',
+    'export const meta = { name: 42 }',
+    'export const meta = { name: \'x\' ',
+    `export const meta = ${'['.repeat(40)}`,
+  ]) {
+    assert.equal(workflowMetaOf(other), undefined, other);
+    const exchange = agentExchangeOf(call('unknown:Workflow', { script: other }), claude);
+    assert.equal(exchange?.title, undefined, other);
+    assert.equal(exchange?.text, undefined, other);
+    assert.equal(exchange?.script, other);
+  }
+  assert.equal(workflowMetaOf(`export const meta = ${'{ a: '.repeat(40)}1${' }'.repeat(40)}`), undefined, 'a literal that nests too deep');
+  const resumed = agentExchangeOf(call('unknown:Workflow', { resumeFromRunId: 'run-1', scriptPath: '/work/flow.js' }), claude);
+  assert.deepEqual(resumed, { kind: 'workflow', direction: 'out', label: 'workflow' }, 'a resumed run has no script to read');
 });
 
 test('Codex collab calls are read by the tool they name', () => {

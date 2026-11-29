@@ -256,8 +256,12 @@ function toolCallExchange(event: DocViewEvent, context: ConversationContext): Ag
       return { kind: 'message', direction: 'out', label: session ? 'messageToSession' : 'messageOut', ...(to ? { peer: to } : {}),
         title: str(input?.summary), text: str(input?.message) };
     }
-    case 'unknown:Workflow':
-      return { kind: 'workflow', direction: 'out', label: 'workflow', script: str(input?.script), ...callId };
+    case 'unknown:Workflow': {
+      const script = str(input?.script);
+      const meta = script === undefined ? undefined : workflowMetaOf(script);
+      return { kind: 'workflow', direction: 'out', label: 'workflow', ...(meta?.name ? { title: meta.name } : {}),
+        ...(meta?.description ? { text: meta.description } : {}), ...(script !== undefined ? { script } : {}), ...callId };
+    }
     case 'unknown:SubagentHandback':
       return { kind: 'report', direction: 'out', label: 'reportOut', ...(context.parent ? { peer: context.parent } : {}), text: str(input?.message) };
     case 'unknown:StructuredOutput':
@@ -290,6 +294,160 @@ function collabExchange(event: DocViewEvent, input: Record<string, unknown> | un
     }
     default:
       return null;
+  }
+}
+
+/** What a workflow's script says it is: the name and description of the meta literal at its top. */
+export interface WorkflowMeta { name: string; description?: string }
+
+// How much of a script's beginning is read for its meta literal, and how deep the literal may nest.
+const META_BYTES = 64 * 1024;
+const META_DEPTH = 16;
+
+/**
+ * The name and description a workflow's script gives itself in the `export const meta = {...}` literal it begins with,
+ * read as data: the literal may hold only strings (quoted, or in backticks without a placeholder), numbers, true,
+ * false, null, arrays and objects, with comments and trailing commas. Nothing of the script is run. A script that does
+ * not begin so, or a literal that holds anything else, gives nothing, and so does a meta without a name.
+ */
+export function workflowMetaOf(script: string): WorkflowMeta | undefined {
+  const reader = new LiteralReader(script.slice(0, META_BYTES));
+  reader.space();
+  for (const word of ['export', 'const', 'meta']) {
+    if (reader.word() !== word) return undefined;
+    reader.space();
+  }
+  if (!reader.take('=')) return undefined;
+  reader.space();
+  if (reader.text[reader.at] !== '{') return undefined;
+  const meta = reader.value(0);
+  if (meta === failed || !meta || typeof meta !== 'object' || Array.isArray(meta)) return undefined;
+  const { name, description } = meta as Record<string, unknown>;
+  const line = (value: unknown) => (typeof value === 'string' ? value.trim().replace(/\s+/g, ' ') : '');
+  if (!line(name)) return undefined;
+  return { name: line(name), ...(line(description) ? { description: line(description) } : {}) };
+}
+
+const failed = Symbol('failed');
+const stringEscapes: Readonly<Record<string, string>> = { n: '\n', r: '\r', t: '\t', b: '\b', f: '\f', v: '\v', 0: '\0' };
+
+const blankPattern = /\s+/y;
+const wordPattern = /[A-Za-z_$][\w$]*/y;
+const numberPattern = /-?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?/y;
+
+// Reads a JavaScript literal of data, never code. Every read either moves on or gives `failed`.
+class LiteralReader {
+  at = 0;
+  constructor(readonly text: string) {}
+
+  // What the pattern (sticky) matches where the reader is, read past.
+  match(pattern: RegExp): string | undefined {
+    pattern.lastIndex = this.at;
+    const found = pattern.exec(this.text)?.[0];
+    if (found) this.at += found.length;
+    return found;
+  }
+
+  space(): void {
+    for (;;) {
+      if (this.match(blankPattern)) continue;
+      if (this.text.startsWith('//', this.at)) {
+        const end = this.text.indexOf('\n', this.at);
+        this.at = end < 0 ? this.text.length : end + 1;
+      } else if (this.text.startsWith('/*', this.at)) {
+        const end = this.text.indexOf('*/', this.at + 2);
+        this.at = end < 0 ? this.text.length : end + 2;
+      } else return;
+    }
+  }
+
+  take(literal: string): boolean {
+    if (!this.text.startsWith(literal, this.at)) return false;
+    this.at += literal.length;
+    return true;
+  }
+
+  word(): string | undefined {
+    return this.match(wordPattern);
+  }
+
+  value(depth: number): unknown {
+    if (depth > META_DEPTH) return failed;
+    this.space();
+    const next = this.text[this.at];
+    if (next === '{') return this.object(depth);
+    if (next === '[') return this.array(depth);
+    if (next === '"' || next === "'" || next === '`') return this.string();
+    const number = this.match(numberPattern);
+    if (number) return Number(number);
+    const word = this.word();
+    if (word === 'true') return true;
+    if (word === 'false') return false;
+    if (word === 'null') return null;
+    return failed;
+  }
+
+  object(depth: number): unknown {
+    this.at++;
+    const out: Record<string, unknown> = {};
+    for (;;) {
+      this.space();
+      if (this.take('}')) return out;
+      const quote = this.text[this.at];
+      const key = quote === '"' || quote === "'" ? this.string() : this.word();
+      if (typeof key !== 'string') return failed;
+      this.space();
+      if (!this.take(':')) return failed;
+      const value = this.value(depth + 1);
+      if (value === failed) return failed;
+      if (key !== '__proto__') out[key] = value;
+      this.space();
+      if (this.take('}')) return out;
+      if (!this.take(',')) return failed;
+    }
+  }
+
+  array(depth: number): unknown {
+    this.at++;
+    const out: unknown[] = [];
+    for (;;) {
+      this.space();
+      if (this.take(']')) return out;
+      const value = this.value(depth + 1);
+      if (value === failed) return failed;
+      out.push(value);
+      this.space();
+      if (this.take(']')) return out;
+      if (!this.take(',')) return failed;
+    }
+  }
+
+  string(): string | typeof failed {
+    const quote = this.text[this.at++];
+    let out = '';
+    while (this.at < this.text.length) {
+      const char = this.text[this.at++];
+      if (char === quote) return out;
+      if (quote === '`' && char === '$' && this.text[this.at] === '{') return failed;
+      if (quote !== '`' && (char === '\n' || char === '\r')) return failed;
+      if (char !== '\\') {
+        out += char;
+        continue;
+      }
+      const escaped = this.text[this.at++];
+      if (escaped === undefined) return failed;
+      if (escaped === 'u' || escaped === 'x') {
+        const hex = escaped === 'x' ? this.match(/[0-9a-fA-F]{2}/y) : this.match(/\{[0-9a-fA-F]{1,6}\}|[0-9a-fA-F]{4}/y);
+        if (!hex) return failed;
+        const code = parseInt(hex.replace(/[{}]/g, ''), 16);
+        if (code > 0x10ffff) return failed;
+        out += String.fromCodePoint(code);
+      } else if (escaped === '\r' || escaped === '\n') {
+        // A line continuation.
+        if (escaped === '\r' && this.text[this.at] === '\n') this.at++;
+      } else out += stringEscapes[escaped] ?? escaped;
+    }
+    return failed;
   }
 }
 
