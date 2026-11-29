@@ -487,6 +487,10 @@ const notified = renderRows([message(0, 'user', '<task-notification>\n<task-id>b
   + '<summary>Background command "go test ./..." failed (exit code 1)</summary>\n</task-notification>')], { provider: 'claude' });
 assert.match(notified, /<div class="msg notice"><span class="msg-role">notice<\/span><div class="msg-body"><details class="tool-more"><summary><span class="notice-summary">Background command &quot;go test \.\/\.\.\.&quot; failed \(exit code 1\)<\/span> <span class="ref-badge failed">failed<\/span><\/summary><pre>&lt;task-notification&gt;/);
 assert.doesNotMatch(notified, /<code>&lt;task-notification&gt;<\/code>/);
+// A compaction summary too large for its page is labelled as a summary, never by its role.
+const deferredSummary = renderRows([message(0, 'user', 'Go on.'), { kind: 'message', role: 'user', compact_summary: true, seq: 1, event_index: 1, deferred: true, event_bytes: 19_407 }]);
+assert.match(deferredSummary, /<div data-event-index="1"><div class="msg meta compact-summary"><span class="msg-role"><\/span><div class="msg-body"><details class="tool-more" data-deferred-event="1"><summary>\u25C8 Expand — Context compaction summary \(agent-written\) \(19,407 B\)<\/summary>/);
+assert.equal(count(deferredSummary, /<span class="msg-role">user<\/span>/g), 1, 'only the prompt is the user\'s');
 // A workflow's row is named by the meta literal its script begins with; the script itself stays folded.
 const workflowScript = 'export const meta = {\n  name: \'review-parser\',\n  description: \'Review the parser change, then verify each finding\',\n};\nexport default async () => 1;';
 const workflowRow = renderRows([{ kind: 'tool_call', tool_name: 'unknown:Workflow', call_id: 'toolu_w', event_index: 0, input: { script: workflowScript } }], { provider: 'claude' });

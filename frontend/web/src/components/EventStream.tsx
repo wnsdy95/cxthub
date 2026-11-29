@@ -111,6 +111,14 @@ function DocumentEventRow({ event, index, repoId, hash, items }: RowsProps & { e
 
 function DeferredEventRow(props: DeferredEventProps) {
   const { event } = props;
+  // A summary of an earlier context is nobody's message, though it is stored on the user's side: before it is read it
+  // looks as the summary row does, by its summary label.
+  if (documentEventIsSummary(event)) {
+    return <div className="msg meta compact-summary">
+      <span className="msg-role" />
+      <div className="msg-body"><DeferredEventDetails {...props} /></div>
+    </div>;
+  }
   return <div className={`msg ${event.role ?? 'tool'}`}>
     <span className="msg-role">{event.role ?? event.kind}</span>
     <div className="msg-body"><DeferredEventDetails {...props} /></div>
@@ -120,12 +128,13 @@ function DeferredEventRow(props: DeferredEventProps) {
 function DeferredEventDetails({ event, repoId, hash, index }: DeferredEventProps) {
   const translate = useT();
   const [expanded, setExpanded] = useState(false);
+  const summary = documentEventIsSummary(event);
   const label = event.seed_summary ? translate('context.cxtSeedSummary') : event.compact_summary ? translate('context.compactSummary')
     : event.provider_tool_name || event.tool_name || event.role || event.kind;
   return (
     <details open={expanded} className="tool-more" data-deferred-event={index} onClick={click => click.stopPropagation()}
       onToggle={toggle => setExpanded(toggle.currentTarget.open)}>
-      <summary>{translate('common.expand')} — {label}{event.event_bytes ? ` (${event.event_bytes.toLocaleString()} B)` : ''}</summary>
+      <summary>{summary ? '◈ ' : ''}{translate('common.expand')} — {label}{event.event_bytes ? ` (${event.event_bytes.toLocaleString()} B)` : ''}</summary>
       {expanded && <RequestedReads><DeferredEventContent event={event} repoId={repoId} hash={hash} index={index} /></RequestedReads>}
     </details>
   );
