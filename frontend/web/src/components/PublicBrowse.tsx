@@ -30,7 +30,8 @@ export function PublicBrowse({
   onLogin,
 }: {
   route: Extract<NonNullable<Route>, { kind: 'repository' }>;
-  onLogin?: () => void;
+  /** Opens sign-in; 'unavailable' when the repository is private or missing. */
+  onLogin?: (why?: 'unavailable') => void;
 }) {
   const t = useT();
   const me = useMe().data;
@@ -61,7 +62,7 @@ export function PublicBrowse({
   // private or non-existent — Do not leak existence, redirect to login (no setState during render → effect).
   const notFound = !repositoryQuery.isLoading && !repositoryMetadata;
   useEffect(() => {
-    if (notFound) onLogin?.();
+    if (notFound) onLogin?.('unavailable');
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [notFound]);
 
