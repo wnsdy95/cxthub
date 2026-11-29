@@ -381,3 +381,21 @@ func TestCollectorTriesAgainWhenTheServerKeptTheEarlierConversation(t *testing.T
 		t.Fatalf("the next run: %+v", result)
 	}
 }
+
+// A refused report did not go up, so its session is counted as refused only,
+// not also as a report on the server without its conversation.
+func TestCollectorCountsARefusedReportOnceWhateverItsConversation(t *testing.T) {
+	f := newCollectorFixture(t)
+	f.began(time.Date(2031, 1, 1, 0, 0, 0, 0, time.UTC))
+	f.collectorGrow("w2")
+	f.source.missing = map[string][]string{"without-commit": {"w2"}}
+	f.remote.answer = func(upload domain.AnchoredSessionUpload) (domain.AnchoredSessionReceipt, error) {
+		if upload.SessionID == "without-commit" {
+			return domain.AnchoredSessionReceipt{}, segmentUploadCoded{409, "conflict"}
+		}
+		return domain.AnchoredSessionReceipt{Revision: 1, Changed: true}, nil
+	}
+	if result := f.run(t); result.Refused != 1 || result.ContentNotUploaded != 0 || result.Stored != 1 {
+		t.Fatalf("a refused report whose conversation could not be read: %+v", result)
+	}
+}

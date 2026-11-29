@@ -302,7 +302,7 @@ func writeSegmentPushResult(w io.Writer, result domain.SegmentPushResult) {
 	if result.ContentNotUploaded > 0 {
 		fmt.Fprintf(w, "\nWithout conversation (%d) — these reports are on the server, their conversation is not\n", result.ContentNotUploaded)
 		for _, session := range result.Sessions {
-			if session.Content == domain.SegmentContentNotUploaded && session.State != domain.SegmentPushKept {
+			if session.Content == domain.SegmentContentNotUploaded && session.State != domain.SegmentPushKept && session.State != domain.SegmentPushRefused {
 				fmt.Fprintf(w, "  %s %s: %s\n", session.Provider, session.ID, session.ContentReason)
 			}
 		}
@@ -571,6 +571,11 @@ func RunSegmentsResend(ctx context.Context, uploader inbound.SegmentUploader, cw
 			return fmt.Errorf("%s %s is removed from the server", key.Provider, key.SessionID)
 		case domain.SegmentPushRefused:
 			return fmt.Errorf("the server refused the copy of %s %s: %s", key.Provider, key.SessionID, sent.Reason)
+		case domain.SegmentPushKept:
+			if !asJSON {
+				fmt.Fprintf(w, "Nothing needs to be sent again: %s\n", sent.Reason)
+			}
+			return nil
 		}
 		if !asJSON {
 			fmt.Fprintf(w, "Sent again from the copy under .cxt/sessions: report %s (revision %d)", sent.State, sent.Revision)

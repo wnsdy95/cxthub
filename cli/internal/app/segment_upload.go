@@ -395,7 +395,7 @@ func (s *SegmentUploadService) CollectSegments(ctx context.Context, cwd string) 
 	// Whether the run ended well or not: the server is told which pushes
 	// this clone made, and what went wrong.
 	s.reportCollector(ctx, cwd, string(repo.ID), &state, runErr)
-	state.LastRun = &domain.CollectorRun{At: now.Format(time.RFC3339Nano), Millis: s.now().UTC().Sub(now).Milliseconds(), Stored: result.Stored, Unchanged: result.Unchanged, Refused: result.Refused}
+	state.LastRun = &domain.CollectorRun{At: now.Format(time.RFC3339Nano), Millis: s.now().UTC().Sub(now).Milliseconds(), Stored: result.Stored, Unchanged: result.Unchanged, Refused: result.Refused, Kept: result.Kept}
 	if runErr != nil {
 		state.LastRun.Error = runErr.Error()
 	}
@@ -624,9 +624,20 @@ func (s *SegmentUploadService) push(ctx context.Context, cwd string, auto *colle
 			if session.Content == domain.SegmentContentNotUploaded {
 				result.ContentNotUploaded--
 			}
+			if session.ContentReason == "" {
+				session.ContentReason = "this run found no conversation in the session's records"
+			}
+			// Whatever this run made of the records, the next one reads
+			// them again.
+			remembered.ContentKey, remembered.Content, remembered.FirstEvent, remembered.Events = "", nil, nil, nil
 		case refusedSessionReport(err):
 			session.State, session.Reason = domain.SegmentPushRefused, err.Error()
 			result.Refused++
+			// The report did not go up, so it is no report on the server
+			// without its conversation.
+			if session.Content == domain.SegmentContentNotUploaded {
+				result.ContentNotUploaded--
+			}
 			if serverCode(err) == "content_not_held" {
 				// The report named a part sealed in an earlier run, which
 				// this run did not upload again, and the server no longer
@@ -960,12 +971,17 @@ func (s *SegmentUploadService) ResendSession(ctx context.Context, cwd string, ke
 		session.State, session.Revision, result.Stored = domain.SegmentPushStored, receipt.Revision, 1
 	case err == nil:
 		session.State, session.Revision, result.Unchanged = domain.SegmentPushUnchanged, receipt.Revision, 1
+	case serverCode(err) == "conversation_kept":
+		// The copy has no conversation, and the server holds a report of
+		// this session with one: it keeps that one, and nothing needs to be
+		// sent again.
+		session.State, session.Reason, result.Kept = domain.SegmentPushKept, "the server holds a report of this session with its conversation and keeps it; the copy, which has none, was not taken", 1
 	case refusedSessionReport(err):
 		session.State, session.Reason, result.Refused = domain.SegmentPushRefused, err.Error(), 1
 	default:
 		return result, err
 	}
-	if s.summaryRemote != nil && s.summarizer != nil && len(record.Parts) > 0 && session.State != domain.SegmentPushRefused {
+	if s.summaryRemote != nil && s.summarizer != nil && len(record.Parts) > 0 && session.State != domain.SegmentPushRefused && session.State != domain.SegmentPushKept {
 		remembered := domain.CollectorSessionState{}
 		whole := func() (domain.CIRDocument, error) { return domain.SessionDocumentsConversation(record.Parts), nil }
 		written, reason, err := s.pushSummaries(ctx, string(repo.ID), cwd, upload, whole, &remembered, false)

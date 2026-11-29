@@ -366,6 +366,22 @@ func TestSessionThatGoesOnKeepsItsEarlierDocumentsAndDropsTheOnesItNoLongerNames
 	if got := stored(sealed, grown, further); got != "kept kept kept " {
 		t.Fatalf("after a report without the conversation: %s", got)
 	}
+	// A report of no records at all says the session holds nothing any
+	// more: it is taken, and the documents of the report before it go.
+	if err := put("session-emptied", part(0, "Only this.")); err != nil {
+		t.Fatal(err)
+	}
+	emptied, err := service.GetAnchoredSession(alice, repo, domain.ProviderClaude, "session-emptied")
+	if err != nil {
+		t.Fatal(err)
+	}
+	empty := domain.AnchoredSessionBody{RuleVersion: domain.AnchoredSessionRuleVersion, Scope: domain.AnchoredScopeFolder}
+	if _, err := service.PutAnchoredSession(alice, repo, domain.ProviderClaude, "session-emptied", empty); err != nil {
+		t.Fatalf("a report of no records over one with the conversation: %v", err)
+	}
+	if got := stored(emptied.Body.Content.Parts...); got != "gone " {
+		t.Fatalf("after a report of no records: %s", got)
+	}
 	// Another account's report under the same identifier is still refused
 	// as another account's, whatever its content.
 	if _, err := service.PutAnchoredSession(anchoredActor("member-b"), repo, domain.ProviderClaude, "session-1", bare); !errors.Is(err, domain.ErrConflict) || errors.Is(err, domain.ErrConversationKept) {

@@ -523,15 +523,24 @@ summaries of that one session are sent. A session the tools' records on this
 computer do not hold makes the command fail and is named under `not_found`.
 
 Every session is listed with what happened to it: `stored`, `unchanged`,
-`refused` or `removed`. A session that was removed from the server (see
+`refused`, `removed` or `kept`. A session that was removed from the server (see
 `cxt segments remove`) is `removed`: nothing of it is read back or sent, the
 reason says who removed it and what brings it back, and it is no failure. A
+session is `kept` when this run could not upload its conversation (its records
+changed while they were read, a document was refused, or the records could not
+be read) and the server already holds a report of it with its conversation:
+the server keeps that earlier report and conversation rather than take a
+report without it, the output says why the conversation could not go up, and
+it is no failure; the next run reads the conversation again and sends both. A
 run that is about to send something first asks the server, once, which of your
 sessions are removed.
 
 A report is refused when another account already reported the same
 session identifier, when the tool's identifier cannot be used as a key, or when
-the server finds the report too large or not well formed. The other sessions
+the server finds the report too large or not well formed. When the server
+answers that the report names a part of the conversation it no longer holds
+(`content_not_held`), the collector forgets the parts it sealed for that
+session, and the next run uploads the whole conversation again. The other sessions
 are still uploaded, and the command then exits with a failure so that the gap
 is noticed. A caller the server does not accept, such as a missing login or no
 member access, stops the run at the first request. Records that could not be
@@ -540,7 +549,9 @@ of agent calls recorded by a session outside this repository, which are
 uploaded with no session.
 
 `--json` prints one JSON object with `version`, `stored`, `unchanged`,
-`refused`, `content_not_uploaded`, `sessions`, `unread`,
+`refused`, `removed` and `kept` (when not zero), `content_not_uploaded` (the
+reports that went up without their conversation; kept and refused sessions
+are not counted), `sessions`, `unread`,
 `agent_calls_without_sender` and `branches` (`with_id`, `assigned`,
 `on_origin`, `registered`, and `not_assigned` or `not_registered` with the
 reason when a step did not happen) and `local_records`. Each session carries
@@ -574,7 +585,8 @@ ignores:
   much disk as the conversations uploaded from this computer, compressed.
 - A log line says when the run was, whether a person asked for it or the
   collector ran, what the server did with the report (`stored` with its
-  revision, `unchanged`, or `refused` with the reason), how many documents the
+  revision, `unchanged`, `refused` with the reason, or `kept`: not replaced,
+  because the server kept the earlier report and its conversation), how many documents the
   report names for the conversation (`parts`) and which is the last of them
   (`doc`), how many summaries were stored, and why something was not. A run in which nothing was sent and nothing failed leaves
   no line, and a failure that repeats is logged once.

@@ -121,14 +121,15 @@ func (s *Service) PutAnchoredSession(ctx context.Context, repo domain.ContentHas
 			return domain.AnchoredSessionReceipt{}, fmt.Errorf("%w: this identifier is already reported by another account", domain.ErrConflict)
 		case existing.BodyHash == hash:
 			return domain.AnchoredSessionReceipt{Revision: existing.Revision, BodyHash: hash}, nil
-		case len(existing.Body.Content.Docs()) > 0 && len(body.Content.Docs()) == 0:
+		case len(existing.Body.Content.Docs()) > 0 && len(body.Content.Docs()) == 0 && body.Records > 0:
 			// A report without the conversation does not replace one with
 			// it. The run that sent it could not upload the conversation
 			// (its records changed while they were read, a document was
 			// refused, or the tool's records could not be read), and taking
 			// the report would delete the conversation the server holds. The
 			// stored report and its conversation stay until a run sends the
-			// report with the conversation.
+			// report with the conversation. A report of no records at all
+			// says the session holds nothing any more, and is taken.
 			return domain.AnchoredSessionReceipt{}, fmt.Errorf("%w: %w; the stored report stays until one with the conversation is sent", domain.ErrConflict, domain.ErrConversationKept)
 		default:
 			next.Revision, next.CreatedAt = existing.Revision+1, existing.CreatedAt

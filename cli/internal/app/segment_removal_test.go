@@ -521,3 +521,26 @@ func TestResendSendsTheKeptCopyAndNothingFromTheTool(t *testing.T) {
 		t.Fatalf("a refused copy: %+v %v", result, err)
 	}
 }
+
+// A copy without a conversation, sent again while the server holds a report
+// of the session with one, is not taken (conversation_kept): the session is
+// kept as it is on the server, nothing needs sending, and no summary is made.
+func TestResendOfACopyWithoutConversationLeavesTheServersReport(t *testing.T) {
+	key := domain.SessionUploadKey{Provider: domain.ProviderClaude, SessionID: "copy-without-conversation"}
+	body := domain.AnchoredSessionBody{RuleVersion: 1, Scope: domain.SessionScopeFolder, Records: 1,
+		Uncommitted: &domain.AnchoredUncommitted{AnchoredRange: domain.AnchoredRange{First: "m1", Last: "m1"}}}
+	records := &resendRecords{record: domain.SessionUploadRecord{Provider: key.Provider, SessionID: key.SessionID, Report: &body}}
+	remote := &segmentRemoteFake{answer: func(domain.AnchoredSessionUpload) (domain.AnchoredSessionReceipt, error) {
+		return domain.AnchoredSessionReceipt{}, segmentUploadCoded{409, "conversation_kept"}
+	}}
+	summarizer, summaries := &segmentSummarizerFake{}, &segmentSummaryRemoteFake{}
+	service := segmentUploadFixture(remote).WithSessionContent(&segmentContentRemoteFake{}, map[domain.ProviderKind]outbound.SessionContentSource{domain.ProviderClaude: &segmentContentSourceFake{}}).
+		WithSummaries(summaries, summarizer).WithRemovals(&removalRemoteFake{}).WithUploadRecords(records, func() time.Time { return time.Date(2031, 1, 2, 3, 4, 5, 0, time.UTC) })
+	result, err := service.ResendSession(context.Background(), "/work/app", key)
+	if err != nil || result.Kept != 1 || result.Refused != 0 || len(result.Sessions) != 1 || result.Sessions[0].State != domain.SegmentPushKept || len(summaries.stored) != 0 {
+		t.Fatalf("result: %+v %v summaries=%v", result, err, summaries.stored)
+	}
+	if len(records.entries) != 1 || records.entries[0].Report != domain.SegmentPushKept {
+		t.Fatalf("log: %+v", records.entries)
+	}
+}
