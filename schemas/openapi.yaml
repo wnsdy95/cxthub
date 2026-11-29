@@ -867,9 +867,14 @@ components:
             conversation, or the handle of a note's author. Who spoke is agent for another agent's message (a
             sub-agent's report, another session's message, a parent's request to its sub-agent), notice for what
             the coding tool itself wrote (a system or developer message, or one whose agent_author starts with
-            harness:), and otherwise the speaker's role. A user message without those marks, as older CLIs
-            uploaded it, is read by the shared text rules of schemas/fixtures/harness-text-v1.json; in a Claude
-            sub-session such a message that is not a notice is the parent's, and is agent.
+            harness:), summary for a summary of an earlier context (a user message without agent marks that
+            opens with the line a provider writes above its compaction summary, the fixture's
+            summary_projection.opener_prefixes, or with the line cxt begins a seed summary with, "[cxt seed]
+            Branch-switch context:" or "[cxt] This session was resumed from a branch context seed.", the
+            messages seed_summary marks), and otherwise the speaker's role. A user message without those marks,
+            as older CLIs uploaded it, is read by the shared text rules of schemas/fixtures/harness-text-v1.json;
+            in a Claude sub-session such a message that is neither a notice nor a summary is the parent's, and
+            is agent.
         snippet: { type: string, description: The text around the match, for a conversation or a note. }
         pull: { type: integer }
         branch: { type: string }

@@ -5,9 +5,9 @@ import {
   conversationAnswers, conversationItemOf, conversationItems, conversationTurns, type ConversationAnswer, type ConversationItem, type ConversationMode,
   type ConversationTurn,
 } from '../conversationView';
-import { harnessAuthor, messageHeadOfFragment, messageText, noticeEvent } from '../agentExchange';
+import { harnessAuthor, messageHeadOfFragment, messageText, noticeEvent, taskNotificationLabel } from '../agentExchange';
 import { Markdown } from './Markdown';
-import { AgentExchangeContext, AgentExchangeRow, AgentText, AutomaticReads, RequestedReads, agentExchangeLabelKey } from './AgentExchangeRow';
+import { AgentExchangeContext, AgentExchangeRow, AgentText, AutomaticReads, RequestedReads, StatusBadge, agentExchangeLabelKey, knownStatus } from './AgentExchangeRow';
 import { useDocEvent, useDocEventFragment } from '../hooks';
 import { ApiError } from '../api';
 import { DOCUMENT_RAW_EVENT_BYTES, DocumentReadLimitError } from '../documentReads';
@@ -36,8 +36,9 @@ export function EventStream({ events, repoId = '', hash = '', mode = 'all', cont
   ));
 }
 
-function EventRows({ events, ...props }: RowsProps & { events: DisplayEvent[] }) {
-  return events.map(event => <DocumentEventRow key={event.event_index} event={event} index={event.event_index!} {...props} />);
+// `attached`: the rows are the attachments of the prompt below them, which says whose they are.
+function EventRows({ events, attached, ...props }: RowsProps & { events: DisplayEvent[]; attached?: boolean }) {
+  return events.map(event => <DocumentEventRow key={event.event_index} event={event} index={event.event_index!} attached={attached} {...props} />);
 }
 
 /** A button that opens and closes what it names; the arrow is drawn, not read. */
@@ -62,6 +63,7 @@ function ConversationTurnView({ turn, mode, continues, ...props }: RowsProps & {
   const count = turn.rest.length;
   return (
     <div className={`turn${open ? ' open' : ''}`}>
+      {turn.prompt && turn.attachments && <EventRows events={turn.attachments} attached {...props} />}
       {turn.prompt && <EventRows events={[turn.prompt]} {...props} />}
       {mode === 'prompts' && count > 0 && (
         <FoldButton open={open} toggle={toggle}>
@@ -97,20 +99,40 @@ type DeferredEventProps = { event: DisplayEvent; repoId: string; hash: string; i
 
 // An event as its row: an exchange between agents, a user message too large for its page, or, as before, an event
 // read later on request or drawn from what the page holds. The first two read what they need by themselves.
-function DocumentEventRow({ event, index, repoId, hash, items }: RowsProps & { event: DisplayEvent; index: number }) {
-  if (event.empty_reasoning) return null;
+function DocumentEventRow({ event, index, repoId, hash, items, attached }: RowsProps & { event: DisplayEvent; index: number; attached?: boolean }) {
   const item = items.get(index) ?? conversationItemOf(event);
+  // Reasoning that left no readable summary draws nothing, nor does a message the row before it stands for.
+  if (event.empty_reasoning || item.merged) return null;
   const deferred = <DeferredEventRow event={event} index={index} repoId={repoId} hash={hash} />;
   return <div data-event-index={index}>
     {item.exchange ? <AutomaticReads><AgentExchangeRow event={event} exchange={item.exchange} repoId={repoId} hash={hash} plain={full => <EventRow ev={full} />} fallback={deferred} /></AutomaticReads>
       : item.role === 'large' ? <AutomaticReads><LargeMessageRow event={event} index={index} repoId={repoId} hash={hash} /></AutomaticReads>
+      : item.role === 'attachment' ? <AttachmentRow role={attached ? undefined : event.role} />
       : event.deferred && event.kind !== 'compaction' ? deferred
       : <EventRow ev={event} />}
   </div>;
 }
 
+// A message of the person's that holds no text, as an image they sent becomes: what it held is not uploaded, so a quiet
+// line says it was there. Above the prompt it came with, the prompt says whose it was; anywhere else its role does.
+function AttachmentRow({ role }: { role?: string }) {
+  const t = useT();
+  return <div className="msg meta attachment" data-attachment="">
+    <span className="msg-role">{role}</span>
+    <div className="msg-body">{t('anchored.attachment')}</div>
+  </div>;
+}
+
 function DeferredEventRow(props: DeferredEventProps) {
   const { event } = props;
+  // A summary of an earlier context is nobody's message, though it is stored on the user's side: before it is read it
+  // looks as the summary row does, by its summary label.
+  if (documentEventIsSummary(event)) {
+    return <div className="msg meta compact-summary">
+      <span className="msg-role" />
+      <div className="msg-body"><DeferredEventDetails {...props} /></div>
+    </div>;
+  }
   return <div className={`msg ${event.role ?? 'tool'}`}>
     <span className="msg-role">{event.role ?? event.kind}</span>
     <div className="msg-body"><DeferredEventDetails {...props} /></div>
@@ -120,12 +142,13 @@ function DeferredEventRow(props: DeferredEventProps) {
 function DeferredEventDetails({ event, repoId, hash, index }: DeferredEventProps) {
   const translate = useT();
   const [expanded, setExpanded] = useState(false);
+  const summary = documentEventIsSummary(event);
   const label = event.seed_summary ? translate('context.cxtSeedSummary') : event.compact_summary ? translate('context.compactSummary')
     : event.provider_tool_name || event.tool_name || event.role || event.kind;
   return (
     <details open={expanded} className="tool-more" data-deferred-event={index} onClick={click => click.stopPropagation()}
       onToggle={toggle => setExpanded(toggle.currentTarget.open)}>
-      <summary>{translate('common.expand')} — {label}{event.event_bytes ? ` (${event.event_bytes.toLocaleString()} B)` : ''}</summary>
+      <summary>{summary ? '◈ ' : ''}{translate('common.expand')} — {label}{event.event_bytes ? ` (${event.event_bytes.toLocaleString()} B)` : ''}</summary>
       {expanded && <RequestedReads><DeferredEventContent event={event} repoId={repoId} hash={hash} index={index} /></RequestedReads>}
     </details>
   );
@@ -364,17 +387,24 @@ function ToolResultRow({ ev }: { ev: CIREvent }) {
 }
 
 // NoticeRow — what the coding tool itself wrote into the conversation: a reminder, a hook's output, an interrupt, a task
-// notification. Neither the person's words nor the agent's, so only its first line shows until it is opened.
+// notification. Neither the person's words nor the agent's, so only its first line shows until it is opened; a task
+// notification, whose first line is always its opening tag, shows its summary and its status instead: a status with a
+// label of its own, so that no word of the tool's shows untranslated.
 function NoticeRow({ ev }: { ev: DisplayEvent }) {
   const t = useT();
   const text = messageText(ev);
   const firstLine = text.trimStart().split('\n')[0].slice(0, 100);
+  const notification = taskNotificationLabel(text);
   return (
     <div className="msg notice">
       <span className="msg-role">{t('anchored.noticeRole')}</span>
       <div className="msg-body">
         <details className="tool-more">
-          <summary><code>{firstLine}</code>{text.trim().length > firstLine.length && ' …'}</summary>
+          <summary>
+            {notification?.summary ? <span className="notice-summary">{notification.summary}</span>
+              : <><code>{firstLine}</code>{text.trim().length > firstLine.length && ' …'}</>}
+            {notification?.status && knownStatus(notification.status) && <> <StatusBadge status={notification.status} /></>}
+          </summary>
           <pre>{text}</pre>
         </details>
       </div>

@@ -5,6 +5,7 @@ package app
 import (
 	"context"
 	"reflect"
+	"strings"
 	"testing"
 	"time"
 
@@ -161,7 +162,8 @@ func TestPGSpawningCallIsKeptWithTheReport(t *testing.T) {
 }
 
 // A conversation hit on PostgreSQL is titled from the matched event's agent
-// fields, read from the beginning of the event.
+// fields, read from the beginning of the event, and a compaction summary or
+// a summary cxt seeded, longer than that beginning, from its first line.
 func TestPGSearchHitSaysWhetherAnAgentOrTheToolSaidIt(t *testing.T) {
 	provider := newRemoteGitTestProvider(100)
 	provider.heads["main"] = provider.chain(1, "")
@@ -173,6 +175,10 @@ func TestPGSearchHitSaysWhetherAnAgentOrTheToolSaidIt(t *testing.T) {
 		{Kind: domain.EventMessage, Seq: 0, Role: domain.RoleUser, Blocks: []domain.ContentBlock{{Type: "text", Text: "Fix the gadget parser."}}},
 		{Kind: domain.EventMessage, Seq: 1, Role: domain.RoleUser, AgentMessage: true, AgentAuthor: "a1", Blocks: []domain.ContentBlock{{Type: "text", Text: "The gadget tests pass."}}},
 		{Kind: domain.EventMessage, Seq: 2, Role: domain.RoleUser, AgentMessage: true, AgentAuthor: "harness:claude-code", Blocks: []domain.ContentBlock{{Type: "text", Text: "Base directory for the gadget skill."}}},
+		{Kind: domain.EventMessage, Seq: 3, Role: domain.RoleUser, CompactSummary: true, Blocks: []domain.ContentBlock{{Type: "text",
+			Text: "This session is being continued from a previous conversation that ran out of context.\n\nSummary:\n1. " + strings.Repeat("The lexer was split. ", 80) + "The lexer tokens were counted."}}},
+		{Kind: domain.EventMessage, Seq: 4, Role: domain.RoleUser, CompactSummary: true, Blocks: []domain.ContentBlock{{Type: "text",
+			Text: "[cxt seed] Branch-switch context: main -> topic\n\n" + strings.Repeat("The scanner was kept. ", 80) + "The gauge cache was dropped."}}},
 	}
 	raw, err := domain.CanonicalBytes(doc.CIR)
 	if err != nil {
@@ -182,28 +188,35 @@ func TestPGSearchHitSaysWhetherAnAgentOrTheToolSaidIt(t *testing.T) {
 	if _, err := storage.PutDoc(ctx, repo, doc); err != nil {
 		t.Fatal(err)
 	}
-	body := domain.AnchoredSessionBody{RuleVersion: domain.AnchoredSessionRuleVersion, Scope: domain.AnchoredScopeFolder, Records: 3,
-		Content:     &domain.AnchoredContent{Events: 3, Parts: []domain.AnchoredContentPart{{Doc: doc.Hash, Events: 3}}},
-		Uncommitted: &domain.AnchoredUncommitted{AnchoredRange: domain.AnchoredRange{First: "m1", Last: "m3", FirstOrdinal: 0, LastOrdinal: 2, FirstEvent: 0, Events: 3}, Places: []domain.AnchoredPlace{}, Unplaced: true}}
+	body := domain.AnchoredSessionBody{RuleVersion: domain.AnchoredSessionRuleVersion, Scope: domain.AnchoredScopeFolder, Records: 5,
+		Content:     &domain.AnchoredContent{Events: 5, Parts: []domain.AnchoredContentPart{{Doc: doc.Hash, Events: 5}}},
+		Uncommitted: &domain.AnchoredUncommitted{AnchoredRange: domain.AnchoredRange{First: "m1", Last: "m5", FirstOrdinal: 0, LastOrdinal: 4, FirstEvent: 0, Events: 5}, Places: []domain.AnchoredPlace{}, Unplaced: true}}
 	if _, err := service.PutAnchoredSession(alice, repo, domain.ProviderClaude, "session-1", body); err != nil {
 		t.Fatal(err)
 	}
-	var found domain.AnchoredSearchResult
-	for round := 0; round < 5; round++ {
-		if found, err = service.SearchAnchored(alice, repo, "gadget"); err != nil {
-			t.Fatal(err)
-		}
-		if !found.Truncated {
-			break
-		}
-	}
+	// A session gives at most three hits, so each summary is looked for on its
+	// own.
 	titles := map[int]string{}
-	for _, hit := range found.Hits {
-		if hit.Kind == domain.AnchoredHitSegment && hit.Event != nil {
-			titles[*hit.Event] = hit.Title
+	for _, query := range []string{"gadget", "lexer tokens", "gauge cache"} {
+		var found domain.AnchoredSearchResult
+		for round := 0; round < 5; round++ {
+			if found, err = service.SearchAnchored(alice, repo, query); err != nil {
+				t.Fatal(err)
+			}
+			if !found.Truncated {
+				break
+			}
+		}
+		if found.Truncated {
+			t.Fatalf("%q: the search stays truncated", query)
+		}
+		for _, hit := range found.Hits {
+			if hit.Kind == domain.AnchoredHitSegment && hit.Event != nil {
+				titles[*hit.Event] = hit.Title
+			}
 		}
 	}
-	if want := map[int]string{0: "user", 1: "agent", 2: "notice"}; !reflect.DeepEqual(titles, want) {
-		t.Fatalf("hit titles: %v (truncated %v)", titles, found.Truncated)
+	if want := map[int]string{0: "user", 1: "agent", 2: "notice", 3: "summary", 4: "summary"}; !reflect.DeepEqual(titles, want) {
+		t.Fatalf("hit titles: %v", titles)
 	}
 }

@@ -18,11 +18,11 @@ import (
 //   - assistant block thinking{thinking,signature} → reasoning(locked{scheme:signature,blob:signature}, redacted_summary=thinking, cross_replayable:false)
 //   - assistant block text{text}                    → message(role:assistant, blocks:[{text}])
 //   - assistant block tool_use{id,name,input}       → tool_call(call_id:id, provider_tool_name:name, tool_name:canonical(name), input)
-//   - user block tool_result{tool_use_id,content}   → tool_result(call_id:tool_use_id, output:content)
+//   - user block tool_result{tool_use_id,content,is_error} → tool_result(call_id:tool_use_id, output:content, is_error)
 //   - user content(string|text block)               → message(role:user, blocks:[{text}]), marked by who wrote it (claudeUserSpeaker):
 //     the person: no agent fields; the tool itself (a notice): agent_message, agent_author harness:claude-code;
 //     another agent: agent_message, agent_author the sender, and agent_recipient when a parent wrote to its sub-agent;
-//     whoever wrote it, another Claude session's message is kept as a one-line stub that names its sender
+//     however it is marked, another Claude session's message is kept as a one-line stub, sent by its bridge sender
 //   - attachment queued_command{prompt}             → message(role:user, blocks:[{text}]), marked the same way: a message
 //     Claude Code queued while the agent worked and gave it with the next request
 //   - envelope: cwd/gitBranch/sessionId/version/timestamp are embedded fields in the record, model is message.model
@@ -218,11 +218,12 @@ type claudeSpeaker struct {
 
 const (
 	// claudeBridgePrefix starts the sender of a message from another Claude
-	// session, which may work in another repository.
-	claudeBridgePrefix = "bridge:"
-	// claudeCrossSessionStub stands for such a message. Its words are not
-	// uploaded; who sent it is.
-	claudeCrossSessionStub = "[A message from another Claude session"
+	// session, which may work in another repository; alone, it is the sender
+	// of one that names none (the shared fixture's forwarded stub_sender).
+	claudeBridgePrefix = domain.CrossSessionStubSender
+	// claudeCrossSessionStub stands for such a message (the shared fixture's
+	// forwarded stub). Its words are not uploaded; who sent it is.
+	claudeCrossSessionStub = domain.CrossSessionStub
 	// claudeForwardedEnvelope and claudeCrossSessionTag are how Claude Code
 	// forwards another session's message as text (the shared fixture's
 	// forwarded envelope and session tag).
@@ -231,15 +232,18 @@ const (
 )
 
 // claudeUserSpeaker says who wrote the text of a user record or a queued
-// message, and what of it is kept. Another Claude session's words are never
-// kept, whoever wrote them: that rule stands apart from the speaker's, so no
-// mark the tool adds later can publish them.
+// message, and what of it is kept. Another Claude session's message is told
+// apart before any other mark, so no mark the tool adds later can publish its
+// words: it is kept as a stub, sent by its bridge sender (the bare prefix when
+// it names none), in the one shape every reader knows it by.
 func claudeUserSpeaker(marks claudeMarks, sessionID, text string) claudeSpeaker {
-	speaker := claudeUserWriter(marks, sessionID, text)
-	if stub, ok := claudeCrossSessionStubOf(marks.Origin, text); ok {
-		speaker.text, speaker.stub = stub, true
+	if stub, from, ok := claudeCrossSessionStubOf(marks.Origin, text); ok {
+		if !strings.HasPrefix(from, claudeBridgePrefix) {
+			from = claudeBridgePrefix
+		}
+		return claudeSpeaker{role: "user", agent: true, author: from, text: stub, stub: true}
 	}
-	return speaker
+	return claudeUserWriter(marks, sessionID, text)
 }
 
 // claudeUserWriter says who wrote the text of a user record or a queued
@@ -292,15 +296,16 @@ func claudeUserWriter(marks claudeMarks, sessionID, text string) claudeSpeaker {
 }
 
 // claudeCrossSessionStubOf says whether a user-side text is another Claude
-// session's message, and if so gives the stub that is kept in its place. It
-// is one when the origin mark names a sender from another session, whatever
-// the mark's kind; when the text forwards a message whose sender is one; or
-// when the text, after the forwarding line, opens with the tag of another
-// session's message. Text that only quotes that tag further on is not one.
+// session's message, and if so gives the stub that is kept in its place and
+// the sender it names. It is one when the origin mark names a sender from
+// another session, whatever the mark's kind; when the text forwards a message
+// whose sender is one; or when the text, after the forwarding line, opens with
+// the tag of another session's message. Text that only quotes that tag
+// further on is not one.
 //
 // A text that is already one stub line, as a fork of an uploaded session
 // holds it, is kept as it is; anything more is a stub again.
-func claudeCrossSessionStubOf(origin *claudeOrigin, text string) (string, bool) {
+func claudeCrossSessionStubOf(origin *claudeOrigin, text string) (string, string, bool) {
 	from, name := "", ""
 	if origin != nil && strings.HasPrefix(origin.From, claudeBridgePrefix) {
 		from, name = origin.From, origin.Name
@@ -310,15 +315,15 @@ func claudeCrossSessionStubOf(origin *claudeOrigin, text string) (string, bool) 
 	}
 	tag, tagged := claudeCrossSessionOpening(text)
 	if from == "" && !tagged {
-		return "", false
+		return "", "", false
 	}
-	if claudeCrossSessionStubLine(text) {
-		return text, true
+	if tagged && from == "" {
+		from = claudeTagAttribute(tag, "from")
+	}
+	if domain.CrossSessionStubLine(text) {
+		return text, from, true
 	}
 	if tagged {
-		if from == "" {
-			from = claudeTagAttribute(tag, "from")
-		}
 		if name == "" {
 			name = claudeTagAttribute(tag, "from-name")
 		}
@@ -331,9 +336,9 @@ func claudeCrossSessionStubOf(origin *claudeOrigin, text string) (string, bool) 
 		name = one(from)
 	}
 	if name == "" {
-		return claudeCrossSessionStub + "]", true
+		return claudeCrossSessionStub + "]", from, true
 	}
-	return claudeCrossSessionStub + ": " + name + "]", true
+	return claudeCrossSessionStub + ": " + name + "]", from, true
 }
 
 // claudeCrossSessionOpening returns the opening tag of another session's
@@ -374,16 +379,6 @@ func claudeTagAttribute(tag, attribute string) string {
 		return value
 	}
 	return ""
-}
-
-// claudeCrossSessionStubLine reports whether a text is one stub line and
-// nothing more.
-func claudeCrossSessionStubLine(text string) bool {
-	line := strings.TrimSpace(text)
-	if strings.ContainsAny(line, "\r\n") || strings.Count(line, "]") != 1 || !strings.HasSuffix(line, "]") {
-		return false
-	}
-	return line == claudeCrossSessionStub+"]" || strings.HasPrefix(line, claudeCrossSessionStub+": ")
 }
 
 // claudeMessageEvent is the message event of a user-side text.
@@ -443,6 +438,9 @@ type claudeBlock struct {
 	Input     map[string]interface{} `json:"input,omitempty"`
 	ToolUseID string                 `json:"tool_use_id,omitempty"`
 	Content   json.RawMessage        `json:"content,omitempty"`
+	// IsError marks a tool result as the tool's refusal or failure, as when
+	// an Agent call names a sub-agent type that does not exist.
+	IsError bool `json:"is_error,omitempty"`
 }
 
 // DecodeAppendCounted consumes complete native records, carrying only envelope
@@ -564,6 +562,7 @@ func (c *ClaudeCodec) DecodeAppendCounted(_ context.Context, raw []byte, previou
 				ev.Kind = domain.EventToolResult
 				ev.CallID = b.ToolUseID
 				ev.Output = normalizeToolResultOutput(decodeJSONValue(b.Content))
+				ev.IsError = b.IsError
 			default:
 				// Unknown block: preserved as text (to prevent loss)
 				ev.Kind = domain.EventMessage
@@ -674,7 +673,7 @@ func (c *ClaudeCodec) Encode(_ context.Context, doc domain.CIRDocument, _ domain
 			// Native image/document etc. preserved in full round trip, Codex input_text/output_text arrays forced to plain text to prevent resume 400.
 			out, _ := json.Marshal(claudeToolResultContent(ev.Output, full))
 			base.Message = &claudeMessage{Role: "user", Content: marshalClaudeBlocks([]claudeBlock{{
-				Type: "tool_result", ToolUseID: ev.CallID, Content: out,
+				Type: "tool_result", ToolUseID: ev.CallID, Content: out, IsError: ev.IsError,
 			}})}
 		case domain.EventReasoning:
 			if full && ev.Locked != nil && ev.Locked.Scheme == "signature" {

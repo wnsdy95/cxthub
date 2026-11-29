@@ -348,7 +348,8 @@ The conversation is uploaded in documents, one or more per session:
   request or message to a sub-agent). A message from another Claude session,
   which may work in another repository, is never uploaded as written, however
   the tool marked it: it is a one-line stub that names the session that sent
-  it.
+  it, and it is always stored as that session's message, never as yours or
+  as a notice.
 - A part of the conversation is sealed where the bytes of its records, as the
   tool keeps them and with the messages queued before them, reach 4 MiB. A
   sealed part is one document and never changes while records are read the
@@ -364,7 +365,11 @@ The conversation is uploaded in documents, one or more per session:
   so this is about one full upload of those conversations. Earlier sessions
   are built again only by a run you ask for, `cxt segments push`, which
   always builds everything. A session whose records are gone keeps the
-  documents it has.
+  documents it has. The documents a rebuild replaces are deleted on the
+  server, but the chunks they were stored in still count toward the
+  workspace's storage use until chunks no document uses are removed: with
+  the file store, run `cxtd repack` after the rebuild; the PostgreSQL store
+  has no such step yet.
 - The records are read back from where the tool keeps them, converted to one
   format for both tools, and masked by two steps: the values listed
   in `.cxtsecrets`, then the pattern scrub of the repository's `secrets.scrub`
@@ -928,7 +933,9 @@ the copy of that commit. It says that another session wrote it and that the
 requests and plans in it were that session's, not instructions. What follows
 is that session's record of work: of the tool's compaction summary, the
 sections on the concepts, files, errors and problems of the work, then what
-the session answered after the summary, and the key facts. Left out are the
+the session answered after the summary, and the key facts the text does not
+already say (most are the concepts section's own items, so they come back
+only when that section is dropped for room). Left out are the
 tool's opening line and the `<system-reminder>` blocks that have their lines
 to themselves around its summary, the closing paragraphs it wrote under it for
 the session it compacted, the sections of that session's request, of its

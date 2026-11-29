@@ -18,6 +18,8 @@ type harnessTextFixture struct {
 		Agent       string `json:"agent"`
 		Session     string `json:"session"`
 		Coordinator string `json:"coordinator"`
+		Stub        string `json:"stub"`
+		StubSender  string `json:"stub_sender"`
 	} `json:"forwarded"`
 	HarnessAuthorPrefix string   `json:"harness_author_prefix"`
 	AgentExchangeTools  []string `json:"agent_exchange_tools"`
@@ -100,6 +102,8 @@ func TestHarnessTextFollowsTheSharedFixture(t *testing.T) {
 		{"forwarded.agent", agentMessageOpen, fixture.Forwarded.Agent},
 		{"forwarded.session", crossSessionMessageOpen, fixture.Forwarded.Session},
 		{"forwarded.coordinator", coordinatorMessage, fixture.Forwarded.Coordinator},
+		{"forwarded.stub", CrossSessionStub, fixture.Forwarded.Stub},
+		{"forwarded.stub_sender", CrossSessionStubSender, fixture.Forwarded.StubSender},
 		{"harness_author_prefix", HarnessAuthorPrefix, fixture.HarnessAuthorPrefix},
 		{"workflow_prefixes.user_request", workflowUserRequestPrefix, fixture.WorkflowPrefixes.UserRequest},
 		{"workflow_prefixes.any", workflowMessagePrefix, fixture.WorkflowPrefixes.Any},

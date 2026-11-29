@@ -9,6 +9,7 @@ package sessionrecords
 // content-2: a Claude Code record is marked by who wrote it (the person, the
 // tool, or another agent), the messages Claude Code queued while the agent
 // worked are read with the record after them, a message from another Claude
-// session is kept as a stub, and a session written into several files is
+// session is kept as a stub, a tool result keeps the mark that the tool
+// refused or failed the call, and a session written into several files is
 // read as one.
 const ContentVersion = "content-2"

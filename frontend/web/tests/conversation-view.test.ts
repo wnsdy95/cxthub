@@ -179,3 +179,70 @@ test('a user message too large for its page starts no turn until it is read', ()
   assert.deepEqual(conversationAnswers(turns[0].rest, items).map(found => found.answer?.event_index), [large.event_index, answer.event_index], 'it shows, as an answer would');
   assert.equal(conversationItemOf(event({ role: 'assistant', deferred: true }), claude).role, 'answer', 'a large answer stays an answer');
 });
+
+test('a message of the person\'s without text starts no turn, and joins the prompt it came with', () => {
+  next = 0;
+  const at = (second: number) => `2031-01-02T03:04:${String(second).padStart(2, '0')}.000Z`;
+  const first = said('user', 'Fix the parser.', { ts: at(1) });
+  const answer = said('assistant', 'Fixed.', { ts: at(2) });
+  // One record held an image and words: the image became a message without text, from the same moment.
+  const image = said('user', '', { ts: at(3) });
+  const words = said('user', 'Why is this red?', { ts: at(3) });
+  const reply = said('assistant', 'A lint error.', { ts: at(4) });
+  // Two of them from one record, with no words after them from that moment, then a prompt a moment later: one message,
+  // so one row.
+  const lone = said('user', ' \n\t', { ts: at(5) });
+  const second = event({ role: 'user', blocks: [], ts: at(5) });
+  const later = said('user', 'And this one?', { ts: at(6) });
+  const events = [first, answer, image, words, reply, lone, second, later];
+  const items = conversationItems(events, claude);
+  assert.deepEqual(events.map(shown => items.get(shown.event_index!)?.role), ['prompt', 'answer', 'attachment', 'prompt', 'answer', 'attachment', 'attachment', 'prompt']);
+  assert.deepEqual(events.filter(shown => items.get(shown.event_index!)?.merged).map(shown => shown.event_index), [second.event_index]);
+  assert.equal(conversationEventIsPrompt(image, claude), false);
+  const turns = conversationTurns(events, items);
+  assert.deepEqual(turns.map(turn => ({ prompt: turn.prompt?.event_index, attachments: turn.attachments?.map(shown => shown.event_index), rest: indexes(turn.rest) })), [
+    { prompt: first.event_index, attachments: undefined, rest: [answer.event_index] },
+    { prompt: words.event_index, attachments: [image.event_index], rest: [reply.event_index, lone.event_index] },
+    { prompt: later.event_index, attachments: undefined, rest: [] },
+  ]);
+  assert.deepEqual(conversationAnswers(turns[1].rest, items).map(found => found.answer?.event_index), [reply.event_index, lone.event_index],
+    'one that joins no prompt is a row of its own');
+  // Before the first prompt, and in a sub-session, where an unmarked user message is otherwise the parent's.
+  next = 0;
+  const leading = said('user', '', { ts: at(1) });
+  const prompt = said('user', 'Go on.', { ts: at(2) });
+  assert.deepEqual(conversationTurns([leading, prompt], conversationItems([leading, prompt], claude)).map(turn => [turn.prompt?.event_index ?? null, indexes(turn.rest)]),
+    [[null, [leading.event_index]], [prompt.event_index, []]]);
+  assert.equal(conversationItemOf(said('user', ''), sub).role, 'attachment');
+  assert.equal(conversationItemOf(said('user', '', { agent_message: true, agent_author: 'a1' }), claude).role, 'exchange', 'an agent\'s message is not the person\'s');
+  assert.equal(conversationItemOf(said('assistant', ''), claude).role, 'answer');
+});
+
+test('the messages without text of one moment are one row, whatever follows them', () => {
+  next = 0;
+  const at = (second: number) => `2031-01-02T03:04:${String(second).padStart(2, '0')}.000Z`;
+  const ask = said('assistant', 'Send a screenshot.', { ts: at(1) });
+  // One record held an image and an empty text: two messages without text, from one moment, and no words.
+  const image = said('user', '', { ts: at(2) });
+  const empty = said('user', '', { ts: at(2) });
+  const work = event({ kind: 'tool_call', tool_name: 'Read', call_id: 'c1', ts: at(3) });
+  const reply = said('assistant', 'The button is red.', { ts: at(4) });
+  // Others a moment apart stay apart; a later pair before words of its own moment joins them once.
+  const apart = said('user', '', { ts: at(5) });
+  const pair = [said('user', '', { ts: at(6) }), said('user', '', { ts: at(6) })];
+  const words = said('user', 'And these?', { ts: at(6) });
+  const events = [ask, image, empty, work, reply, apart, ...pair, words];
+  const items = conversationItems(events, claude);
+  assert.deepEqual(events.filter(shown => items.get(shown.event_index!)?.merged).map(shown => shown.event_index), [empty.event_index, pair[1].event_index]);
+  const turns = conversationTurns(events, items);
+  assert.deepEqual(turns.map(turn => ({ prompt: turn.prompt?.event_index ?? null, attachments: turn.attachments?.map(shown => shown.event_index), rest: indexes(turn.rest) })), [
+    { prompt: null, attachments: undefined, rest: [ask.event_index, image.event_index, work.event_index, reply.event_index, apart.event_index] },
+    { prompt: words.event_index, attachments: [pair[0].event_index], rest: [] },
+  ]);
+  assert.deepEqual(conversationAnswers(turns[0].rest, items).map(found => [indexes(found.work), found.answer?.event_index]),
+    [[[], ask.event_index], [[], image.event_index], [[work.event_index], reply.event_index], [[], apart.event_index]]);
+  // Without a moment of their own, they stay apart.
+  next = 0;
+  const untimed = [said('user', ''), said('user', '')];
+  assert.deepEqual([...conversationItems(untimed, claude).values()].map(item => item.merged ?? false), [false, false]);
+});

@@ -357,9 +357,28 @@ func docRangeJSONText(raw []byte, limit int, trimStart bool) string {
 	return string(prefix[:length])
 }
 
+// The lines a summary cxt seeded into a session starts with: the context of
+// the branch it switched to, or the omitted span of the session it resumed.
+// Such a summary is stored as a user message, as a compaction summary is, and
+// is nobody's words. The web keeps the same pair (documentSeedPrefixes in
+// frontend/web/src/documentEventClassification.ts).
+const (
+	branchSeedSummaryPrefix  = "[cxt seed] Branch-switch context:"
+	resumedSeedSummaryPrefix = "[cxt] This session was resumed from a branch context seed."
+)
+
+// seedSummaryPrefixes are both; docRangeSeedSummary reads as many characters
+// as the longer holds.
+var seedSummaryPrefixes = []string{branchSeedSummaryPrefix, resumedSeedSummaryPrefix}
+
+// seedSummaryText reports whether a message's text is a summary cxt seeded,
+// read past the leading space the range index skips (docRangeSeedSummary),
+// so that a reader of the text alone tells it as the index does.
+func seedSummaryText(text string) bool {
+	return startsWithAny(strings.TrimLeftFunc(text, docRangePresentationSpace), seedSummaryPrefixes)
+}
+
 func docRangeSeedSummary(raw []byte) bool {
-	const branchPrefix = "[cxt seed] Branch-switch context:"
-	const resumedPrefix = "[cxt] This session was resumed from a branch context seed."
 	if len(raw) == 0 || raw[0] != '[' {
 		return false
 	}
@@ -369,9 +388,9 @@ func docRangeSeedSummary(raw []byte) bool {
 			break
 		}
 		block, rest := docRangeJSONValue(raw)
-		prefix := docRangeJSONText(docRangeJSONField(block, "text"), len(resumedPrefix), true)
+		prefix := docRangeJSONText(docRangeJSONField(block, "text"), len(resumedSeedSummaryPrefix), true)
 		if prefix != "" {
-			return strings.HasPrefix(prefix, branchPrefix) || strings.HasPrefix(prefix, resumedPrefix)
+			return startsWithAny(prefix, seedSummaryPrefixes)
 		}
 		raw = rest
 	}

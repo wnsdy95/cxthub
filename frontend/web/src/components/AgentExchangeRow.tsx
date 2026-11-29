@@ -54,7 +54,12 @@ const STATUSES: Record<string, MsgKey> = {
   failed: 'anchored.agentStatus_failed',
   killed: 'anchored.agentStatus_killed',
   stopped: 'anchored.agentStatus_stopped',
+  pending: 'anchored.agentStatus_pending',
 };
+/** Whether a status has a label of its own, in every language. */
+export function knownStatus(status: string): boolean {
+  return Object.hasOwn(STATUSES, status);
+}
 /** The i18n key of what an exchange row says it is. */
 export function agentExchangeLabelKey(label: AgentExchangeLabel): MsgKey {
   return LABELS[label];
@@ -63,6 +68,15 @@ export function agentExchangeLabelKey(label: AgentExchangeLabel): MsgKey {
 const UNFINISHED = new Set(['failed', 'killed', 'stopped']);
 // Results of a delegate call read at most, to find its own.
 const RESULT_READS = 3;
+
+/**
+ * A sub-agent's or a background task's status, marked when it did not finish its work. A badge with no label of its
+ * own, as a sub-agent's type, shows as it is.
+ */
+export function StatusBadge({ status }: { status: string }) {
+  const t = useT();
+  return <span className={UNFINISHED.has(status) ? 'ref-badge failed' : 'ref-badge'}>{knownStatus(status) ? t(STATUSES[status]) : status}</span>;
+}
 
 type RowProps = { event: DocViewEvent; exchange: AgentExchange; repoId: string; hash: string };
 
@@ -137,7 +151,6 @@ function ExchangeView({ event, exchange, repoId, hash, status }: RowProps & { st
   const links = useContext(AgentExchangeContext);
   const spawned = exchange.callId ? links.childrenByCall.get(exchange.callId) ?? [] : [];
   const title = exchange.title ?? (exchange.label === 'reportIn' && exchange.peer ? links.delegates?.get(exchange.peer) : undefined) ?? exchange.name;
-  const unfinished = exchange.badge !== undefined && UNFINISHED.has(exchange.badge);
   // A sub-agent a task notification reports on ran in the background: its call's result only says it was launched, so
   // it is not read once the call already links its sub-session.
   const known = exchange.callId !== undefined && spawned.length > 0 && links.notified?.has(exchange.callId);
@@ -150,9 +163,7 @@ function ExchangeView({ event, exchange, repoId, hash, status }: RowProps & { st
         <p className="agent-head">
           <span className="agent-label">{t(LABELS[exchange.label])}</span>
           {title && <strong>{title}</strong>}
-          {exchange.badge && (
-            <span className={unfinished ? 'ref-badge failed' : 'ref-badge'}>{STATUSES[exchange.badge] ? t(STATUSES[exchange.badge]) : exchange.badge}</span>
-          )}
+          {exchange.badge && <StatusBadge status={exchange.badge} />}
           <ExchangeLinks exchange={exchange} spawned={spawned} />
           {status && <span role="status">{status}</span>}
         </p>

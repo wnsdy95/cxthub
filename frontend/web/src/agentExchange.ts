@@ -51,6 +51,8 @@ export const FORWARDED_MESSAGE = {
   agent: '<agent-message from="',
   session: '<cross-session-message from="',
   coordinator: 'The coordinator sent a message while you were working:',
+  stub: '[A message from another Claude session',
+  stub_sender: 'bridge:',
 } as const;
 
 /** The agent_author of a notice the coding tool itself wrote starts with this. */
@@ -84,6 +86,7 @@ export function harnessText(text: string): boolean {
 export function forwardedAgentMessage(text: string): { from: string } | null {
   let rest = leftTrimmed(text);
   if (rest.startsWith(FORWARDED_MESSAGE.coordinator)) return { from: '' };
+  if (crossSessionStubLine(rest)) return { from: FORWARDED_MESSAGE.stub_sender };
   if (rest.startsWith(FORWARDED_MESSAGE.envelope)) rest = leftTrimmed(rest.slice(FORWARDED_MESSAGE.envelope.length));
   for (const open of [FORWARDED_MESSAGE.agent, FORWARDED_MESSAGE.session]) {
     if (!rest.startsWith(open)) continue;
@@ -91,6 +94,33 @@ export function forwardedAgentMessage(text: string): { from: string } | null {
     if (end > open.length) return { from: rest.slice(open.length, end) };
   }
   return null;
+}
+
+/**
+ * The one-line stub the CLI keeps in place of another Claude session's message, and nothing more: whoever stored it,
+ * and however it lost its marks, it is that session's message. A text that only begins like one is somebody's words.
+ */
+export function crossSessionStubLine(text: string): boolean {
+  const line = stubLine(text);
+  if (/[\r\n]/.test(line) || line.split(']').length !== 2 || !line.endsWith(']')) return false;
+  return line === `${FORWARDED_MESSAGE.stub}]` || line.startsWith(`${FORWARDED_MESSAGE.stub}: `);
+}
+
+function stubLine(text: string): string {
+  return leftTrimmed(text).replace(/[ \t\r\n]+$/, '');
+}
+
+/** The name the stub of another session's message gives that session, when it gives one. */
+function stubName(text: string): string | undefined {
+  if (!crossSessionStubLine(text)) return undefined;
+  const line = stubLine(text);
+  const named = `${FORWARDED_MESSAGE.stub}: `;
+  return line.startsWith(named) ? line.slice(named.length, -1) : undefined;
+}
+
+/** A sender from another Claude session, which may work in another repository: its id starts as the stub's sender. */
+function bridgeSender(sender: string | undefined): boolean {
+  return (sender ?? '').startsWith(FORWARDED_MESSAGE.stub_sender);
 }
 
 /** An agent_author that names the coding tool itself. */
@@ -185,14 +215,14 @@ export function agentExchangeOf(event: DocViewEvent, context: ConversationContex
     const author = event.agent_author ?? '';
     if (context.provider === 'codex') return { kind: 'message', direction: 'in', label: 'messageIn', ...(author ? { peer: author } : {}), text };
     if (event.agent_recipient || (context.sub && author !== '' && author === context.parent)) return fromParent(text, author);
-    if (author.startsWith('bridge:')) return fromSession(text, author);
+    if (bridgeSender(author)) return fromSession(text, author);
     return { kind: 'report', direction: 'in', label: 'reportIn', ...(author ? { peer: author } : {}), text: agentMessageBody(text) };
   }
   if (event.role !== 'user' || event.deferred) return null;
   const forwarded = forwardedAgentMessage(text);
   if (forwarded) {
     if (forwarded.from === '') return fromParent(text, context.parent);
-    if (forwarded.from.startsWith('bridge:')) return fromSession(text, forwarded.from);
+    if (bridgeSender(forwarded.from)) return fromSession(text, forwarded.from);
     return { kind: 'report', direction: 'in', label: 'reportIn', peer: forwarded.from, text: agentMessageBody(text) };
   }
   // In a Claude sub-session nobody types: what is on the user's side and is not the tool's own text came from the
@@ -207,7 +237,7 @@ function fromParent(text: string, parent: string | undefined): AgentExchange {
 }
 
 function fromSession(text: string, from: string): AgentExchange {
-  const name = text.match(/from-name="([^"]*)"/)?.[1] ?? text.match(/^\[A message from another Claude session: (.*)\]$/)?.[1];
+  const name = text.match(/from-name="([^"]*)"/)?.[1] ?? stubName(text);
   return { kind: 'received', direction: 'in', label: 'fromSession', peer: from, ...(name ? { name } : {}), text: agentMessageBody(text) };
 }
 
@@ -222,12 +252,16 @@ function toolCallExchange(event: DocViewEvent, context: ConversationContext): Ag
       return { kind: 'delegate', direction: 'out', label: 'delegate', title: str(input?.description), badge: str(input?.subagent_type), text: str(input?.prompt), ...callId };
     case 'unknown:SendMessage': {
       const to = str(input?.to);
-      const session = (to ?? '').startsWith('bridge:') || input?.recipient_kind === 'session';
+      const session = bridgeSender(to) || input?.recipient_kind === 'session';
       return { kind: 'message', direction: 'out', label: session ? 'messageToSession' : 'messageOut', ...(to ? { peer: to } : {}),
         title: str(input?.summary), text: str(input?.message) };
     }
-    case 'unknown:Workflow':
-      return { kind: 'workflow', direction: 'out', label: 'workflow', script: str(input?.script), ...callId };
+    case 'unknown:Workflow': {
+      const script = str(input?.script);
+      const meta = script === undefined ? undefined : workflowMetaOf(script);
+      return { kind: 'workflow', direction: 'out', label: 'workflow', ...(meta?.name ? { title: meta.name } : {}),
+        ...(meta?.description ? { text: meta.description } : {}), ...(script !== undefined ? { script } : {}), ...callId };
+    }
     case 'unknown:SubagentHandback':
       return { kind: 'report', direction: 'out', label: 'reportOut', ...(context.parent ? { peer: context.parent } : {}), text: str(input?.message) };
     case 'unknown:StructuredOutput':
@@ -263,6 +297,160 @@ function collabExchange(event: DocViewEvent, input: Record<string, unknown> | un
   }
 }
 
+/** What a workflow's script says it is: the name and description of the meta literal at its top. */
+export interface WorkflowMeta { name: string; description?: string }
+
+// How much of a script's beginning is read for its meta literal, and how deep the literal may nest.
+const META_BYTES = 64 * 1024;
+const META_DEPTH = 16;
+
+/**
+ * The name and description a workflow's script gives itself in the `export const meta = {...}` literal it begins with,
+ * read as data: the literal may hold only strings (quoted, or in backticks without a placeholder), numbers, true,
+ * false, null, arrays and objects, with comments and trailing commas. Nothing of the script is run. A script that does
+ * not begin so, or a literal that holds anything else, gives nothing, and so does a meta without a name.
+ */
+export function workflowMetaOf(script: string): WorkflowMeta | undefined {
+  const reader = new LiteralReader(script.slice(0, META_BYTES));
+  reader.space();
+  for (const word of ['export', 'const', 'meta']) {
+    if (reader.word() !== word) return undefined;
+    reader.space();
+  }
+  if (!reader.take('=')) return undefined;
+  reader.space();
+  if (reader.text[reader.at] !== '{') return undefined;
+  const meta = reader.value(0);
+  if (meta === failed || !meta || typeof meta !== 'object' || Array.isArray(meta)) return undefined;
+  const { name, description } = meta as Record<string, unknown>;
+  const line = (value: unknown) => (typeof value === 'string' ? value.trim().replace(/\s+/g, ' ') : '');
+  if (!line(name)) return undefined;
+  return { name: line(name), ...(line(description) ? { description: line(description) } : {}) };
+}
+
+const failed = Symbol('failed');
+const stringEscapes: Readonly<Record<string, string>> = { n: '\n', r: '\r', t: '\t', b: '\b', f: '\f', v: '\v', 0: '\0' };
+
+const blankPattern = /\s+/y;
+const wordPattern = /[A-Za-z_$][\w$]*/y;
+const numberPattern = /-?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?/y;
+
+// Reads a JavaScript literal of data, never code. Every read either moves on or gives `failed`.
+class LiteralReader {
+  at = 0;
+  constructor(readonly text: string) {}
+
+  // What the pattern (sticky) matches where the reader is, read past.
+  match(pattern: RegExp): string | undefined {
+    pattern.lastIndex = this.at;
+    const found = pattern.exec(this.text)?.[0];
+    if (found) this.at += found.length;
+    return found;
+  }
+
+  space(): void {
+    for (;;) {
+      if (this.match(blankPattern)) continue;
+      if (this.text.startsWith('//', this.at)) {
+        const end = this.text.indexOf('\n', this.at);
+        this.at = end < 0 ? this.text.length : end + 1;
+      } else if (this.text.startsWith('/*', this.at)) {
+        const end = this.text.indexOf('*/', this.at + 2);
+        this.at = end < 0 ? this.text.length : end + 2;
+      } else return;
+    }
+  }
+
+  take(literal: string): boolean {
+    if (!this.text.startsWith(literal, this.at)) return false;
+    this.at += literal.length;
+    return true;
+  }
+
+  word(): string | undefined {
+    return this.match(wordPattern);
+  }
+
+  value(depth: number): unknown {
+    if (depth > META_DEPTH) return failed;
+    this.space();
+    const next = this.text[this.at];
+    if (next === '{') return this.object(depth);
+    if (next === '[') return this.array(depth);
+    if (next === '"' || next === "'" || next === '`') return this.string();
+    const number = this.match(numberPattern);
+    if (number) return Number(number);
+    const word = this.word();
+    if (word === 'true') return true;
+    if (word === 'false') return false;
+    if (word === 'null') return null;
+    return failed;
+  }
+
+  object(depth: number): unknown {
+    this.at++;
+    const out: Record<string, unknown> = {};
+    for (;;) {
+      this.space();
+      if (this.take('}')) return out;
+      const quote = this.text[this.at];
+      const key = quote === '"' || quote === "'" ? this.string() : this.word();
+      if (typeof key !== 'string') return failed;
+      this.space();
+      if (!this.take(':')) return failed;
+      const value = this.value(depth + 1);
+      if (value === failed) return failed;
+      if (key !== '__proto__') out[key] = value;
+      this.space();
+      if (this.take('}')) return out;
+      if (!this.take(',')) return failed;
+    }
+  }
+
+  array(depth: number): unknown {
+    this.at++;
+    const out: unknown[] = [];
+    for (;;) {
+      this.space();
+      if (this.take(']')) return out;
+      const value = this.value(depth + 1);
+      if (value === failed) return failed;
+      out.push(value);
+      this.space();
+      if (this.take(']')) return out;
+      if (!this.take(',')) return failed;
+    }
+  }
+
+  string(): string | typeof failed {
+    const quote = this.text[this.at++];
+    let out = '';
+    while (this.at < this.text.length) {
+      const char = this.text[this.at++];
+      if (char === quote) return out;
+      if (quote === '`' && char === '$' && this.text[this.at] === '{') return failed;
+      if (quote !== '`' && (char === '\n' || char === '\r')) return failed;
+      if (char !== '\\') {
+        out += char;
+        continue;
+      }
+      const escaped = this.text[this.at++];
+      if (escaped === undefined) return failed;
+      if (escaped === 'u' || escaped === 'x') {
+        const hex = escaped === 'x' ? this.match(/[0-9a-fA-F]{2}/y) : this.match(/\{[0-9a-fA-F]{1,6}\}|[0-9a-fA-F]{4}/y);
+        if (!hex) return failed;
+        const code = parseInt(hex.replace(/[{}]/g, ''), 16);
+        if (code > 0x10ffff) return failed;
+        out += String.fromCodePoint(code);
+      } else if (escaped === '\r' || escaped === '\n') {
+        // A line continuation.
+        if (escaped === '\r' && this.text[this.at] === '\n') this.at++;
+      } else out += stringEscapes[escaped] ?? escaped;
+    }
+    return failed;
+  }
+}
+
 function prettyJSON(text: string): string | undefined {
   try {
     return JSON.stringify(JSON.parse(text), null, 2);
@@ -274,13 +462,14 @@ function prettyJSON(text: string): string | undefined {
 /**
  * The words of a forwarded message without its frame: the text after "The report follows:", or after the opening tag
  * line, or after the coordinator line, up to the line that is the closing tag (the tool may write a paragraph of its
- * own to the model after it); two spaces are taken off every line when all of them have them. Any other text is
- * returned as it is.
+ * own to the model after it); two spaces are taken off every line when all of them have them. The stub of another
+ * session's message is its one line. Any other text is returned as it is.
  */
 export function agentMessageBody(text: string): string {
   let body = leftTrimmed(text);
   const forwarded = forwardedAgentMessage(body);
   if (!forwarded) return text;
+  if (crossSessionStubLine(body)) return stubLine(body);
   const follows = body.indexOf(reportFollows);
   if (follows >= 0) body = body.slice(follows + reportFollows.length);
   else {
@@ -306,6 +495,25 @@ function notificationTag(text: string, name: string): string | undefined {
 /** The tool call a task notification is about, by its call id: a call that ran in the background. */
 export function taskNotificationCall(text: string): string | undefined {
   return leftTrimmed(text).startsWith('<task-notification>') ? notificationTag(text, 'tool-use-id') : undefined;
+}
+
+// How much of a task notification's summary labels it, folded.
+const NOTIFICATION_LABEL = 200;
+
+/**
+ * What a task notification folded as a notice says of itself: its summary, on one line, and its status. A text that is
+ * no task notification, or one that says neither, gives undefined.
+ */
+export function taskNotificationLabel(text: string): { summary?: string; status?: string } | undefined {
+  if (!leftTrimmed(text).startsWith('<task-notification>')) return undefined;
+  const line = (value: string | undefined) => value?.trim().replace(/\s+/g, ' ') || undefined;
+  const summary = line(notificationTag(text, 'summary'));
+  const status = line(notificationTag(text, 'status'));
+  if (!summary && !status) return undefined;
+  return {
+    ...(summary ? { summary: summary.length > NOTIFICATION_LABEL ? `${summary.slice(0, NOTIFICATION_LABEL)}…` : summary } : {}),
+    ...(status ? { status } : {}),
+  };
 }
 
 /** A task notification that reports on a sub-agent or workflow: the fixture's `report`. */

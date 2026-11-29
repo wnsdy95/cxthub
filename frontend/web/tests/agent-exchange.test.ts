@@ -4,8 +4,8 @@ import { resolve } from 'node:path';
 import { test } from 'node:test';
 import {
   AGENT_EXCHANGE_TOOLS, FORWARDED_MESSAGE, HARNESS_AUTHOR_PREFIX, HARNESS_TEXT_PREFIXES, WORKFLOW_PREFIXES, agentExchangeOf, agentMessageBody,
-  delegateResultCandidates, delegateResultOf, forwardedAgentMessage, harnessAuthor, harnessText, messageHeadOfFragment, noticeEvent,
-  taskNotificationReport, workflowMessage, workflowUserRequest, type ConversationContext,
+  crossSessionStubLine, delegateResultCandidates, delegateResultOf, forwardedAgentMessage, harnessAuthor, harnessText, messageHeadOfFragment,
+  noticeEvent, taskNotificationLabel, taskNotificationReport, workflowMessage, workflowMetaOf, workflowUserRequest, type ConversationContext,
 } from '../src/agentExchange';
 import type { DocViewEvent } from '../src/types';
 import { readByItself } from '../src/components/AgentExchangeRow';
@@ -63,6 +63,28 @@ test('every case of the shared fixture reads the same here', () => {
 
 let next = 0;
 const event = (extra: Partial<DocViewEvent>): DocViewEvent => ({ kind: 'message', event_index: next++, ...extra });
+
+test('the stub of another session\'s message is the fixture\'s, and names that session', () => {
+  // The CLI's codec test holds its stub for the fixture's cross-session message to the stub case's text, so the name
+  // read from that text is the one the message gave itself.
+  const stub = fixture.cases.find(entry => entry.name === 'cross-session stub');
+  const message = fixture.cases.find(entry => entry.name === 'cross-session message');
+  const name = message?.text.match(/from-name="([^"]*)"/)?.[1];
+  assert.ok(stub?.agent_author && name, 'the fixture has the stub, its sender, and the message it stands for');
+  const context: ConversationContext = { provider: 'claude' };
+  const read = (text: string, extra: Partial<DocViewEvent> = {}) => agentExchangeOf(event({ role: 'user', blocks: [{ type: 'text', text }], ...extra }), context);
+  assert.deepEqual(read(stub.text, { agent_message: true, agent_author: stub.agent_author }),
+    { kind: 'received', direction: 'in', label: 'fromSession', peer: stub.agent_author, name, text: stub.text });
+  // Without its marks it is still that session's message, from a sender the stub does not name by its id.
+  assert.deepEqual(read(stub.text), { kind: 'received', direction: 'in', label: 'fromSession', peer: FORWARDED_MESSAGE.stub_sender, name, text: stub.text });
+  const unnamed = fixture.cases.find(entry => entry.name === 'cross-session stub that names no sender');
+  assert.ok(unnamed);
+  assert.deepEqual(read(unnamed.text), { kind: 'received', direction: 'in', label: 'fromSession', peer: FORWARDED_MESSAGE.stub_sender, text: unnamed.text.trim() });
+  for (const entry of fixture.cases) {
+    assert.equal(crossSessionStubLine(entry.text), entry.forwarded === FORWARDED_MESSAGE.stub_sender, `${entry.name}: a stub line`);
+    if (entry.text.startsWith(FORWARDED_MESSAGE.stub) && entry.forwarded === undefined) assert.equal(read(entry.text), null, `${entry.name}: the person's words`);
+  }
+});
 const said = (role: string, text: string, extra: Partial<DocViewEvent> = {}) => event({ role, blocks: [{ type: 'text', text }], ...extra });
 const call = (tool_name: string, input?: Record<string, unknown>, extra: Partial<DocViewEvent> = {}) =>
   event({ kind: 'tool_call', tool_name, ...(input ? { input } : {}), ...extra });
@@ -98,6 +120,55 @@ test('a sub-agent reports back to its parent; a structured result is one only in
     { kind: 'workflow', direction: 'out', label: 'workflow', script: 'return 1', callId: 'toolu_w' });
 });
 
+test('a task notification folded as a notice is labelled by its summary and status', () => {
+  assert.deepEqual(taskNotificationLabel('<task-notification>\n<task-id>b1</task-id>\n<status>completed</status>\n<summary>Background command\n  "make"  completed</summary>\n</task-notification>'),
+    { summary: 'Background command "make" completed', status: 'completed' });
+  assert.deepEqual(taskNotificationLabel(' <task-notification>\n<status>pending</status>\n</task-notification>'), { status: 'pending' });
+  assert.equal(taskNotificationLabel('<task-notification>\n<task-id>b1</task-id>\n</task-notification>'), undefined, 'one that says neither keeps its first line');
+  assert.equal(taskNotificationLabel('<system-reminder>\n<summary>No.</summary>\n</system-reminder>'), undefined, 'only a task notification');
+  assert.equal(taskNotificationLabel(`<task-notification>\n<summary>${'x'.repeat(300)}</summary>\n</task-notification>`)?.summary, `${'x'.repeat(200)}\u2026`);
+});
+
+test('a workflow is named by the meta literal its script begins with, read without running it', () => {
+  const script = [
+    '// The review.',
+    'export const meta = {',
+    '  name: \'review-parser\',',
+    '  description: \'Review the parser change from two angles,\\n then verify each finding\',',
+    '  phases: [',
+    '    { title: "Review", detail: `two reviewers`, weight: -1.5e2 },',
+    '    /* the last phase */ { title: \'Verify\', optional: true, owner: null },',
+    '  ],',
+    '};',
+    'export default async function run() { return 1; }',
+  ].join('\n');
+  assert.deepEqual(agentExchangeOf(call('unknown:Workflow', { script }, { call_id: 'toolu_w' }), claude),
+    { kind: 'workflow', direction: 'out', label: 'workflow', title: 'review-parser', text: 'Review the parser change from two angles, then verify each finding', script, callId: 'toolu_w' });
+  assert.deepEqual(workflowMetaOf('export const meta = { "name": "a \\u0062 \\x63", }'), { name: 'a b c' }, 'quoted keys, escapes and a trailing comma');
+  // What is not a literal of data gives nothing, so the row stays as it was: nothing of the script is run.
+  for (const other of [
+    'const meta = { name: \'x\' }',
+    'export const meta = load({ name: \'x\' })',
+    'export const meta = { name: \'x\', phases: steps }',
+    'export const meta = { name: `x${y}` }',
+    'export const meta = { name: \'x\' + \'y\' }',
+    'export const meta = { name: \'unterminated }',
+    'export const meta = { description: \'no name\' }',
+    'export const meta = { name: 42 }',
+    'export const meta = { name: \'x\' ',
+    `export const meta = ${'['.repeat(40)}`,
+  ]) {
+    assert.equal(workflowMetaOf(other), undefined, other);
+    const exchange = agentExchangeOf(call('unknown:Workflow', { script: other }), claude);
+    assert.equal(exchange?.title, undefined, other);
+    assert.equal(exchange?.text, undefined, other);
+    assert.equal(exchange?.script, other);
+  }
+  assert.equal(workflowMetaOf(`export const meta = ${'{ a: '.repeat(40)}1${' }'.repeat(40)}`), undefined, 'a literal that nests too deep');
+  const resumed = agentExchangeOf(call('unknown:Workflow', { resumeFromRunId: 'run-1', scriptPath: '/work/flow.js' }), claude);
+  assert.deepEqual(resumed, { kind: 'workflow', direction: 'out', label: 'workflow' }, 'a resumed run has no script to read');
+});
+
 test('Codex collab calls are read by the tool they name', () => {
   const codex = { provider: 'codex' };
   assert.deepEqual(agentExchangeOf(call('unknown:collabAgentToolCall', { tool: 'spawnAgent', prompt: 'Write tests.', receiverThreadIds: ['worker'] }, { call_id: 'i1' }), codex),
@@ -120,6 +191,13 @@ test('a marked message is read by its marks', () => {
   assert.equal(agentExchangeOf(said('user', 'Stop.', { agent_message: true, agent_author: 'lead' }), sub)?.fromParent, true, 'the parent names no recipient');
   assert.deepEqual(agentExchangeOf(said('user', '[A message from another Claude session: n]', { agent_message: true, agent_author: 'bridge:session_X' }), claude),
     { kind: 'received', direction: 'in', label: 'fromSession', peer: 'bridge:session_X', name: 'n', text: '[A message from another Claude session: n]' });
+  // The stub without its marks (a fork by an older CLI, a Codex fork, an origin kind the CLI does not know) is still
+  // another session's message, never the person's prompt.
+  for (const context of [claude, { provider: 'codex' } as ConversationContext]) {
+    assert.deepEqual(agentExchangeOf(said('user', '[A message from another Claude session: n]'), context),
+      { kind: 'received', direction: 'in', label: 'fromSession', peer: 'bridge:', name: 'n', text: '[A message from another Claude session: n]' });
+  }
+  assert.equal(agentExchangeOf(said('user', '[A message from another Claude session: n]\nWhy was this shown?'), claude), null);
   const notice = said('user', 'Base directory for this skill: /work/skills/review', { agent_message: true, agent_author: 'harness:claude-code' });
   assert.equal(agentExchangeOf(notice, claude), null);
   assert.equal(noticeEvent(notice), true);
@@ -224,6 +302,11 @@ test('a delegate call\'s own result: a report, or only the sub-agent it names', 
   assert.deepEqual(result([{ type: 'text', text: '<tool_use_error>Agent type \'reviewr\' not found. Available agents: general-purpose</tool_use_error>' }], { is_error: true }),
     { error: 'Agent type \'reviewr\' not found. Available agents: general-purpose' });
   assert.deepEqual(result('Cancelled.', { is_error: true }), { error: 'Cancelled.' });
+  // The result of a refused Agent call exactly as the CLI's Claude codec writes it (refusedAgentResultCIR in
+  // cli/internal/adapters/codec/claude_tool_result_test.go): the tool's error, and without its mark it would be a report.
+  const refused = JSON.parse('{"call_id":"toolu_R1","is_error":true,"kind":"tool_result","output":"<tool_use_error>Agent type \'reviewr\' not found. Available agents: general-purpose</tool_use_error>","seq":1,"ts":"2031-01-02T03:04:05.000Z"}') as DocViewEvent;
+  assert.deepEqual(delegateResultOf(refused), { error: 'Agent type \'reviewr\' not found. Available agents: general-purpose' });
+  assert.ok(delegateResultOf({ ...refused, is_error: undefined }).report, 'the mark is what tells the error from a report');
   // Three calls in one batch, then their three results: each call's own result is read first.
   next = 100;
   const events = [said('assistant', 'Starting three.'), call('unknown:Agent'), call('unknown:Agent'), call('unknown:Agent'),

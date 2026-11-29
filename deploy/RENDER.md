@@ -229,6 +229,9 @@ Only then replace the API image with the version that removes MCP/OAuth routes.
 This order avoids an OAuth outage. Upgrade both images from the same revision;
 roll out backward-compatible schema changes before removing old application
 versions. To roll back, restore the old combined API and then revert the proxy.
+That rollback has a floor: once a CLI that sends `spawn.call_id` has uploaded,
+do not roll back below the release that accepts it (see
+[Rolling back below the release that accepts `spawn.call_id`](#rolling-back-below-the-release-that-accepts-spawncall_id)).
 
 A local development FS store is not a shared production database. This change
 neither migrates nor deletes existing FS data, and no tool moves that dataset to

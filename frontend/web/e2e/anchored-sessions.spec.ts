@@ -388,6 +388,9 @@ test('an older document still tells each exchange between agents from the person
   await shows.selectOption('all');
   await expect(conversation.locator('.msg.notice')).toHaveCount(2);
   await expect(conversation.locator('.msg.notice').first().locator('summary')).toHaveText('[Request interrupted by user]');
+  // A task notification is labelled by its summary and its status, not by its opening tag.
+  await expect(conversation.locator('.msg.notice').nth(1).locator('summary .notice-summary')).toHaveText('Background command "go test ./..." completed (exit code 0)');
+  await expect(conversation.locator('.msg.notice').nth(1).locator('summary .ref-badge')).toHaveText('completed');
   await shows.selectOption('prompts');
   await expect(conversation.locator('.turn')).toHaveCount(1);
   await shows.selectOption('chat');

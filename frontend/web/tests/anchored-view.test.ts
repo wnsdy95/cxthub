@@ -469,7 +469,7 @@ assert.match(workflowChild, /The person&#x27;s request, relayed by the workflow.
 
 // Every row as it was recorded: a notice is one line until opened; a user message too large for its page starts no turn
 // and is read once to say what it is.
-function renderRows(events: unknown[], context = {}, fragment?: unknown): string {
+function renderRows(events: unknown[], context = {}, fragment?: unknown, mode: 'all' | 'chat' | 'prompts' = 'all'): string {
   const client = new QueryClient({ defaultOptions: { queries: { staleTime: Infinity } } });
   const owner = ['anchored-events', repo.id, 'document', 0];
   if (fragment) client.setQueryData([...owner, 'body', 'fragment', repo.id, 'document', 1, 0], fragment);
@@ -477,11 +477,54 @@ function renderRows(events: unknown[], context = {}, fragment?: unknown): string
   return renderToStaticMarkup(createElement(I18nProvider, null, createElement(QueryClientProvider, { client },
     createElement(DocumentEventReaderContext.Provider, { value: reader }, createElement(DocumentReadScope.Provider, { value: owner },
       createElement(AgentExchangeContext.Provider, { value: { context, sessionHref: () => undefined, childrenByCall: new Map() } },
-        createElement(EventStream, { events: events as never, repoId: repo.id, hash: 'document', mode: 'all' })))))));
+        createElement(EventStream, { events: events as never, repoId: repo.id, hash: 'document', mode })))))));
 }
 const rows = renderRows([message(0, 'user', '<system-reminder>\nThe date has changed.\n</system-reminder>'), message(1, 'system', 'hookPrompt: check the plan')]);
 assert.match(rows, /<div class="msg notice"><span class="msg-role">notice<\/span><div class="msg-body"><details class="tool-more"><summary><code>&lt;system-reminder&gt;<\/code> \u2026<\/summary><pre>&lt;system-reminder&gt;\nThe date has changed\.\n&lt;\/system-reminder&gt;<\/pre>/);
 assert.equal(count(rows, /class="msg notice"/g), 2, 'Codex\'s role system message is a notice too');
+// A task notification folded as a notice is labelled by its summary and its status, not by its opening tag.
+const notified = renderRows([message(0, 'user', '<task-notification>\n<task-id>b1</task-id>\n<tool-use-id>toolu_B1</tool-use-id>\n<status>failed</status>\n'
+  + '<summary>Background command "go test ./..." failed (exit code 1)</summary>\n</task-notification>')], { provider: 'claude' });
+assert.match(notified, /<div class="msg notice"><span class="msg-role">notice<\/span><div class="msg-body"><details class="tool-more"><summary><span class="notice-summary">Background command &quot;go test \.\/\.\.\.&quot; failed \(exit code 1\)<\/span> <span class="ref-badge failed">failed<\/span><\/summary><pre>&lt;task-notification&gt;/);
+assert.doesNotMatch(notified, /<code>&lt;task-notification&gt;<\/code>/);
+// A notification still waiting says so in every language; a status with no label of its own shows no badge.
+const notification = (status: string) => message(0, 'user', `<task-notification>\n<status>${status}</status>\n<summary>2 queued messages</summary>\n</task-notification>`);
+assert.match(renderRows([notification('pending')], { provider: 'claude' }), /<span class="notice-summary">2 queued messages<\/span> <span class="ref-badge">pending<\/span><\/summary>/);
+assert.equal(translate('ko', 'anchored.agentStatus_pending'), '\uB300\uAE30 \uC911');
+for (const status of ['queued', 'constructor']) {
+  assert.match(renderRows([notification(status)], { provider: 'claude' }), /<span class="notice-summary">2 queued messages<\/span><\/summary>/, status);
+}
+// A message of the person's without text, as an image becomes, is a quiet line in the turn of the prompt it came with.
+const withImage = [{ ...message(0, 'user', ''), ts: at(1) }, { ...message(1, 'user', 'Why is this red?'), ts: at(1) }, message(2, 'assistant', 'A lint error.')];
+for (const mode of ['chat', 'prompts'] as const) {
+  const shown = renderRows(withImage, { provider: 'claude' }, undefined, mode);
+  assert.equal(count(shown, /class="turn"/g), 1, `${mode}: one turn`);
+  assert.match(shown, /^<div class="turn"><div data-event-index="0"><div class="msg meta attachment" data-attachment=""><span class="msg-role"><\/span><div class="msg-body">Attachment<\/div><\/div><\/div><div data-event-index="1"><div class="msg user">/, mode);
+}
+const allRows = renderRows(withImage, { provider: 'claude' });
+assert.equal(count(allRows, /class="msg user"/g), 1, 'the message without text is no prompt in any mode');
+assert.equal(count(allRows, /data-attachment=""/g), 1);
+// A message that held only an image becomes two messages without text from one moment: one row says it was there, and
+// whose it was, since no prompt stands below it.
+const imageOnly = [message(0, 'assistant', 'Send a screenshot.'), { ...message(1, 'user', ''), ts: at(2) }, { ...message(2, 'user', ''), ts: at(2) },
+  message(3, 'assistant', 'The button is red.')];
+for (const mode of ['chat', 'all'] as const) {
+  const shown = renderRows(imageOnly, { provider: 'claude' }, undefined, mode);
+  assert.equal(count(shown, /data-attachment=""/g), 1, `${mode}: one row for one message`);
+  assert.match(shown, /<div data-event-index="1"><div class="msg meta attachment" data-attachment=""><span class="msg-role">user<\/span><div class="msg-body">Attachment<\/div><\/div><\/div>(<\/div><div class="turn-answer">)?<div data-event-index="3">/, mode);
+  assert.doesNotMatch(shown, /data-event-index="2"/, mode);
+}
+assert.equal(translate('ko', 'anchored.attachment'), '\uCCA8\uBD80');
+// A compaction summary too large for its page is labelled as a summary, never by its role.
+const deferredSummary = renderRows([message(0, 'user', 'Go on.'), { kind: 'message', role: 'user', compact_summary: true, seq: 1, event_index: 1, deferred: true, event_bytes: 19_407 }]);
+assert.match(deferredSummary, /<div data-event-index="1"><div class="msg meta compact-summary"><span class="msg-role"><\/span><div class="msg-body"><details class="tool-more" data-deferred-event="1"><summary>\u25C8 Expand — Context compaction summary \(agent-written\) \(19,407 B\)<\/summary>/);
+assert.equal(count(deferredSummary, /<span class="msg-role">user<\/span>/g), 1, 'only the prompt is the user\'s');
+// A workflow's row is named by the meta literal its script begins with; the script itself stays folded.
+const workflowScript = 'export const meta = {\n  name: \'review-parser\',\n  description: \'Review the parser change, then verify each finding\',\n};\nexport default async () => 1;';
+const workflowRow = renderRows([{ kind: 'tool_call', tool_name: 'unknown:Workflow', call_id: 'toolu_w', event_index: 0, input: { script: workflowScript } }], { provider: 'claude' });
+assert.match(workflowRow, /data-agent-exchange="workflow".*?<span class="agent-label">Started a workflow<\/span><strong>review-parser<\/strong>.*?<p>Review the parser change, then verify each finding<\/p>.*?View the script/s);
+assert.doesNotMatch(renderRows([{ kind: 'tool_call', tool_name: 'unknown:Workflow', call_id: 'toolu_w', event_index: 0, input: { script: 'export default async () => 1;' } }], { provider: 'claude' }),
+  /<strong>/, 'a script without a meta literal keeps the row as it was');
 const large = { kind: 'message', role: 'user', seq: 1, event_index: 1, deferred: true, event_bytes: 300_000 };
 assert.match(renderRows([message(0, 'user', 'Paste it.'), large]), /data-large-message="unread"><span class="msg-role">user<\/span>.*?Large message \u00B7 300,000 B.*?Loading/s);
 const largeHandBack = { event_index: 1, byte_offset: 0, next: 65536, total_bytes: 300_000,
@@ -489,13 +532,16 @@ const largeHandBack = { event_index: 1, byte_offset: 0, next: 65536, total_bytes
 assert.match(renderRows([message(0, 'user', 'Paste it.'), large], { provider: 'claude' }, largeHandBack),
   /data-large-message="exchange"><span class="msg-role">agent<\/span>.*?Report from a sub-agent.*?A long rep/s, 'its first fragment says it is a report');
 
-// A hit in a conversation is titled by who said it: another agent's message and a notice are not the person's.
+// A hit in a conversation is titled by who said it: another agent's message, a notice and a summary of an earlier context
+// (a compaction summary, or a summary cxt seeded) are not the person's.
 const agentHits = renderSearch('lexer', { truncated: false, hits: [
   { kind: 'segment', title: 'agent', snippet: 'The lexer misses tabs.', provider: 'claude', session_id: 'parent-session', segment_no: 1, event: 3 },
   { kind: 'segment', title: 'notice', snippet: 'lexer task finished', provider: 'claude', session_id: 'parent-session', segment_no: 1, event: 4 },
   { kind: 'segment', title: 'system', snippet: 'lexer hook', provider: 'codex', session_id: 'parent-session', segment_no: 1, event: 5 },
+  { kind: 'segment', title: 'summary', snippet: 'The lexer was split.', provider: 'claude', session_id: 'parent-session', segment_no: 1, event: 6 },
 ] });
-assert.deepEqual([...agentHits.matchAll(/<\/code><\/a> <span>([^<]+)<\/span>/g)].map(match => match[1]), ['agent', 'notice', 'notice']);
+assert.deepEqual([...agentHits.matchAll(/<\/code><\/a> <span>([^<]+)<\/span>/g)].map(match => match[1]), ['agent', 'notice', 'notice', 'context summary']);
 assert.equal(translate('ko', 'anchored.agentRole'), '\uC5D0\uC774\uC804\uD2B8');
+assert.equal(translate('ko', 'anchored.summaryRole'), '\uCEE8\uD14D\uC2A4\uD2B8 \uC694\uC57D');
 assert.equal(translate('ko', 'anchored.agentRelayedRequest'), '\uC6CC\uD06C\uD50C\uB85C\uAC00 \uC804\uD55C \uC0AC\uB78C\uC758 \uC694\uCCAD');
 console.log('sessions tab: lists by worktree, branch and commit; a session opens with a divider at each segment');

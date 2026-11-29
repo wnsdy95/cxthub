@@ -34,19 +34,26 @@ func AgentExchangeTool(toolName string) bool {
 }
 
 // What a message of a conversation is, as a search hit names it: words of
-// another agent, a notice the coding tool itself wrote, or else the role of
-// its speaker.
+// another agent, a notice the coding tool itself wrote, a summary of an
+// earlier context (the one a provider wrote of the context it compacted, or
+// the one cxt seeded a session with), or else the role of its speaker.
 const (
-	ConversationSpeakerAgent  = "agent"
-	ConversationSpeakerNotice = "notice"
+	ConversationSpeakerAgent   = "agent"
+	ConversationSpeakerNotice  = "notice"
+	ConversationSpeakerSummary = "summary"
 )
 
 // ConversationSpeaker names who said a message: ConversationSpeakerNotice for
 // what the coding tool wrote (a system or developer message, or one whose
 // agent_author names the tool), ConversationSpeakerAgent for another agent's
-// message, and otherwise the role. A user message that carries no agent mark
-// is read by the shared text rules, the fallback for conversations converted
-// before the marks were read.
+// message, ConversationSpeakerSummary for a compaction summary or a summary
+// cxt seeded, and otherwise the role. A user message that carries no agent
+// mark is read by the shared text rules, the fallback for conversations
+// converted before the marks were read. Both summaries are stored as user
+// messages, and the search index does not keep their compact_summary flag,
+// so a compaction summary is known by the line the provider writes above it
+// (the shared opener prefixes), and a seed summary by the line cxt begins it
+// with, as the range index knows it (seedSummaryPrefixes).
 func ConversationSpeaker(role Role, agentMessage bool, author, text string) string {
 	switch {
 	case role == RoleSystem || role == RoleDeveloper:
@@ -57,6 +64,8 @@ func ConversationSpeaker(role Role, agentMessage bool, author, text string) stri
 		return ConversationSpeakerAgent
 	case role == RoleUser && HarnessText(text):
 		return ConversationSpeakerNotice
+	case role == RoleUser && (startsWithAny(leftTrimmedText(text), summaryOpenerPrefixes) || seedSummaryText(text)):
+		return ConversationSpeakerSummary
 	case role == RoleUser:
 		if _, forwarded := ForwardedAgentMessage(text); forwarded {
 			return ConversationSpeakerAgent
@@ -69,8 +78,10 @@ func ConversationSpeaker(role Role, agentMessage bool, author, text string) stri
 // ConversationSpeaker does, except that a user message neither a mark nor the
 // text rules tell apart is the parent's: nobody types into a sub-agent, and a
 // CLI that converted the conversation before it read the marks left the
-// parent's request and messages as the user's. The web reads a sub-session's
-// conversation by the same rule.
+// parent's request and messages as the user's. A compaction summary or a
+// summary cxt seeded is not the parent's: it is named a summary, as in any
+// other conversation. The web reads a sub-session's conversation by the same
+// rule.
 func SubSessionSpeaker(role Role, agentMessage bool, author, text string) string {
 	if speaker := ConversationSpeaker(role, agentMessage, author, text); speaker != string(RoleUser) {
 		return speaker
