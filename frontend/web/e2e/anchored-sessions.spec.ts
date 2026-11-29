@@ -151,7 +151,8 @@ test('the sessions tab shows a member their sessions by commit, branch and workt
   await page.locator(`[data-commit="${sha('b')}"]`).click();
   await expect(page).toHaveURL(url(`?tab=sessions&commit=${sha('b')}`));
   const card = page.locator('[data-segment="claude:parent-session#2"]');
-  await expect(card).toContainText('Segment 2 of 2 · linked by the same folder and time · 1 command');
+  await expect(card).toContainText('Segment 2 of 2 · 1 command');
+  await expect(card.getByText('Segment 2 of 2', { exact: true })).toHaveAttribute('title', 'linked by the same folder and time');
   await expect(card).toContainText('Sub-sessions spawned in this segment:');
   await expect(page.locator('.anchor-commit.hl')).toHaveCount(0);
   await card.hover();
@@ -577,7 +578,8 @@ test('the graph holds commits no session made, and a note can be written where n
   notes.fail = true;
   await text.fill('Applied by hand with ghp_' + 'a1B2'.repeat(9));
   await detail.getByRole('button', { name: 'Save', exact: true }).click();
-  await expect(detail.getByRole('alert')).toHaveText('note text is empty');
+  await expect(detail.getByRole('alert')).toContainText('The note was not saved. Your text is still here; try saving again.');
+  await expect(detail.getByRole('alert').locator('details code')).toHaveText('note text is empty');
   await expect(text).toHaveValue(/^Applied by hand/);
   notes.fail = false;
   await detail.getByRole('button', { name: 'Save', exact: true }).click();
