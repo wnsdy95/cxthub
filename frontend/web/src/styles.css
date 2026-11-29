@@ -1001,7 +1001,8 @@ details.memory-box > summary { cursor: pointer; color: #8957e5; list-style: reve
 .anchor-note-label { display: grid; gap: 4px; color: var(--muted); font-size: 0.76rem; }
 .anchor-sub-more { color: var(--muted); font-size: 0.76rem; }
 .anchor-card-head a, .anchor-card-meta a, .anchor-crumb a, .anchor-parts a { color: var(--ink); }
-.anchor a:not([class]), .anchor-refs a, .anchor-archived a { color: var(--ink); text-decoration-color: var(--faint); }
+/* Links of the tab read as text; the links inside a message keep the message's own style. */
+.anchor a:not([class]):not(.md a), .anchor-refs a, .anchor-archived a { color: var(--ink); text-decoration-color: var(--faint); }
 .anchor-card details { margin-top: 6px; }
 .anchor-card summary { color: var(--muted); font-size: 0.76rem; cursor: pointer; }
 .anchor-divider code { color: var(--muted); }
