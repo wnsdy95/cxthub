@@ -467,7 +467,7 @@ func TestBranchSummaryOverTheBudgetDropsWholeSections(t *testing.T) {
 func TestBranchSummaryOverTheBudgetShortensTheConversationFirst(t *testing.T) {
 	outcomes := make([]string, 6)
 	for index := range outcomes {
-		outcomes[index] = domain.NormalizeExtractiveConversationItem(fmt.Sprintf("결과 %d: %s", index+1, strings.Repeat("분석기를 고치고 시험했다. ", 200)))
+		outcomes[index] = domain.NormalizeExtractiveConversationItem(fmt.Sprintf("Outcome %d: %s", index+1, strings.Repeat("parser ✓✓✓✓✓✓✓✓✓✓ ", 200)))
 	}
 	work := branchSummaryBody[:strings.Index(branchSummaryBody, "[cxt conversation delta v1]")]
 	body := work + "[cxt conversation delta v1]\n" + domain.RenderExtractiveFallbackSummary([]string{"Also handle inline tables."}, outcomes)
@@ -477,12 +477,12 @@ func TestBranchSummaryOverTheBudgetShortensTheConversationFirst(t *testing.T) {
 	if len(text) > domain.BranchSummaryMaxBytes || strings.Contains(text, "earlier summary omitted") {
 		t.Fatalf("cut to %d bytes:\n%.300s", len(text), text)
 	}
-	for _, kept := range []string{"\nSummary:\n\n2. Key Technical Concepts:\n", "5. Problem Solving:", "[cxt conversation delta v1]\nConversation after the summary above:\n", "결과 6:", "Key facts:\n- The parser reads TOML tables in order."} {
+	for _, kept := range []string{"\nSummary:\n\n2. Key Technical Concepts:\n", "5. Problem Solving:", "[cxt conversation delta v1]\nConversation after the summary above:\n", "Outcome 6:", "Key facts:\n- The parser reads TOML tables in order."} {
 		if !strings.Contains(text, kept) {
 			t.Fatalf("%q was lost:\n%s", kept, text)
 		}
 	}
-	for _, gone := range []string{"결과 1:", "provider compaction summary unavailable", "Also handle inline tables."} {
+	for _, gone := range []string{"Outcome 1:", "provider compaction summary unavailable", "Also handle inline tables."} {
 		if strings.Contains(text, gone) {
 			t.Fatalf("%q was given:\n%s", gone, text)
 		}
