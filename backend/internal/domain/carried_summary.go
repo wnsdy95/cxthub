@@ -1,9 +1,6 @@
 package domain
 
-import (
-	"regexp"
-	"strings"
-)
+import "strings"
 
 // A summary read along a branch is given to another session: a CLI puts it
 // into the conversation of a session that starts on that branch, and an
@@ -11,19 +8,36 @@ import (
 // work is kept. What was true only for the session that wrote it is left out:
 // the lines the provider wrote around its compaction summary for the session
 // it compacted, the reminders the coding tool put into it, that session's own
-// requests, tasks and plans, and the notices and forwarded messages an older
-// CLI took for the person's words. The stored summary is not changed; the web
-// and the commit reads of summaries give it as it was written.
+// requests, tasks and plans, and what it was asked after the summary. The
+// stored summary is not changed; the web and the commit reads of summaries
+// give it as it was written.
 //
-// The lists are shared with the CLI and the web through
-// schemas/fixtures/harness-text-v1.json (summary_projection). The CLI applies
-// the same projection itself, for servers that do not; applying it again
+// The projection is the CLI's (SummaryForAnotherSession in
+// cli/internal/domain/carried_summary.go), rule for rule, so that every CLI,
+// old ones included, and every agent reading the session tools is given the
+// same text. The lists are shared with the CLI and the web through
+// schemas/fixtures/harness-text-v1.json (summary_projection), and its
+// summary_projection_cases hold both projections to the same output. The CLI
+// applies the projection itself, for servers that do not; applying it again
 // changes nothing.
+
+// providerContinuationPrefix starts the line a provider writes above its
+// compaction summary.
+const providerContinuationPrefix = "This session is being continued from a previous conversation"
 
 // summaryOpenerPrefixes start the line a provider writes above its compaction
 // summary, which is false for any session but the one it compacted.
 var summaryOpenerPrefixes = []string{
-	"This session is being continued from a previous conversation",
+	providerContinuationPrefix,
+}
+
+// providerContinuationEndings complete providerContinuationPrefix into the
+// whole opening lines a provider writes. Such a line begins a summary anew, so
+// no numbered section of the text before it runs past it.
+var providerContinuationEndings = []string{
+	".",
+	" that ran out of context.",
+	" that ran out of context. The summary below covers the earlier portion of the conversation.",
 }
 
 // summaryClosingPrefixes start the paragraphs a provider writes below its
@@ -59,9 +73,10 @@ const (
 	digestAssistantsHeader = "Recent assistant outcomes:"
 )
 
-// systemReminderBlock is a reminder the coding tool put into the text: from
-// an opening tag at the start of a line to the first closing tag after it.
-var systemReminderBlock = regexp.MustCompile(`(?ms)^[ \t]*<system-reminder>.*?</system-reminder>[ \t]*\n?`)
+const (
+	systemReminderOpen  = "<system-reminder>"
+	systemReminderClose = "</system-reminder>"
+)
 
 // Carried returns the body as it is given to another session: the summary
 // text projected by CarriedSummaryText, the key facts as they are, and the
@@ -102,91 +117,31 @@ func summaryHeading(trimmed string) bool {
 	return false
 }
 
-// CarriedSummaryText leaves out of a summary text what another session must
-// not be given as its own: every complete <system-reminder> block, the
-// numbered sections with a title summaryDroppedSectionPrefixes names, the
-// provider's opening line, the provider's closing paragraphs, and the items
-// of the digest's "Recent user intent" that are a tool's notice or another
-// agent's forwarded message. Sections 2 to 5 of a compaction summary and the
-// digest's assistant outcomes are kept as they are.
+// CarriedSummaryText returns what another session is given of a summary: its
+// record of work. The sections of work (concepts, files, errors, problem
+// solving) and the assistant outcomes of the CLI's digest of the
+// conversation after the summary are kept. Left out are the provider's
+// closing paragraphs, the numbered sections with a title
+// summaryDroppedSectionPrefixes names, the provider's opening line with the
+// "Summary:" line under it, the reminder blocks that have their lines to
+// themselves, and the whole "Recent user intent" list of the digest: what that
+// session was asked, by its person or by its parent, was asked of that
+// session. A digest left with no line goes, and one stored after a summary
+// under the header of a digest that stands in for an unavailable summary is
+// given the header of the conversation after one.
 func CarriedSummaryText(summary string) string {
-	text := systemReminderBlock.ReplaceAllString(summary, "")
-	text = withoutDroppedSections(text)
-	text = withoutProviderOpener(text)
-	text = withoutProviderClosing(text)
-	text = withoutHarnessIntent(text)
-	return withoutBlankRuns(text)
-}
-
-// withoutDroppedSections drops the numbered sections whose title is dropped.
-// A numbered line indented at most 3 spaces starts a section, unless it is
-// indented deeper than the section it is in: a numbered list inside a section
-// stays inside it, whether that section is dropped or kept. A section ends at
-// the next section, or where the digest or another provider summary begins.
-func withoutDroppedSections(summary string) string {
-	lines := strings.SplitAfter(summary, "\n")
-	out := make([]string, 0, len(lines))
-	sectionIndent, skipping := -1, false
-	for _, line := range lines {
-		if indent, title, ok := numberedSectionLine(line); ok && (sectionIndent < 0 || indent <= sectionIndent) {
-			sectionIndent, skipping = indent, droppedSectionTitle(title)
-		} else if endsSection(strings.TrimSpace(line)) {
-			sectionIndent, skipping = -1, false
-		}
-		if !skipping {
-			out = append(out, line)
-		}
-	}
-	return strings.Join(out, "")
-}
-
-func endsSection(trimmed string) bool {
-	return trimmed == digestDeltaMarker || trimmed == digestFallbackHeader || trimmed == digestDeltaHeader || startsWithAny(trimmed, summaryOpenerPrefixes)
-}
-
-func droppedSectionTitle(title string) bool {
-	return startsWithAny(title, summaryDroppedSectionPrefixes)
-}
-
-// numberedSectionLine reads a line such as "7. Pending Tasks:": its indent,
-// and its title in lower case without the surrounding '*', '#', ':' and
-// spaces. A line indented more than 3 spaces is no section title.
-func numberedSectionLine(line string) (indent int, title string, ok bool) {
-	line = strings.TrimRight(line, "\r\n")
-	trimmed := strings.TrimLeft(line, " ")
-	indent = len(line) - len(trimmed)
-	if indent > 3 {
-		return 0, "", false
-	}
-	trimmed = strings.TrimSpace(trimmed)
-	digits := 0
-	for digits < len(trimmed) && trimmed[digits] >= '0' && trimmed[digits] <= '9' {
-		digits++
-	}
-	if digits == 0 || trimmed[0] == '0' || digits+1 >= len(trimmed) || trimmed[digits] != '.' || trimmed[digits+1] != ' ' {
-		return 0, "", false
-	}
-	return indent, strings.ToLower(strings.Trim(trimmed[digits+2:], "*#: ")), true
-}
-
-// withoutProviderOpener drops the lines that open a provider's compaction
-// summary.
-func withoutProviderOpener(summary string) string {
-	lines := strings.SplitAfter(summary, "\n")
-	out := make([]string, 0, len(lines))
-	for _, line := range lines {
-		if !startsWithAny(strings.TrimSpace(line), summaryOpenerPrefixes) {
-			out = append(out, line)
-		}
-	}
-	return strings.Join(out, "")
+	summary = withConversationDeltaHeader(withoutProviderClosing(summary))
+	summary = withoutUserIntent(summary)
+	summary = withoutDroppedSections(summary)
+	summary = withoutProviderFrame(withoutSystemReminders(summary))
+	return strings.TrimSpace(withoutEmptyDigest(summary))
 }
 
 // withoutProviderClosing cuts the provider's closing block: from the first
-// line at the left margin, after the summary's last numbered section, that
-// opens one of the closing paragraphs, up to the CLI's digest that follows
-// the summary, or the end. A line in a section, or an indented one, that
-// quotes such a paragraph is kept.
+// line at the left margin, after the summary's last numbered section at the
+// left margin, that opens one of the closing paragraphs, up to the CLI's
+// digest that follows the summary, or the end. A line in a section before
+// the last, or an indented one, that quotes such a paragraph is kept.
 func withoutProviderClosing(summary string) string {
 	lines := strings.SplitAfter(summary, "\n")
 	lastSection := -1
@@ -199,75 +154,253 @@ func withoutProviderClosing(summary string) string {
 		}
 	}
 	out := make([]string, 0, len(lines))
-	cutting := false
+	cutting, cut := false, false
 	for index, line := range lines {
 		trimmed := strings.TrimSpace(line)
 		if trimmed == digestDeltaMarker {
 			cutting = false
-		} else if !cutting && index > lastSection && !strings.HasPrefix(line, " ") && !strings.HasPrefix(line, "\t") && startsWithAny(trimmed, summaryClosingPrefixes) {
-			cutting = true
+		} else if !cutting && index > lastSection && atLeftMargin(line) && startsWithAny(trimmed, summaryClosingPrefixes) {
+			cutting, cut = true, true
 		}
 		if !cutting {
 			out = append(out, line)
 		}
 	}
-	return strings.Join(out, "")
+	if !cut {
+		return summary
+	}
+	return strings.TrimRight(strings.Join(out, ""), " \t\r\n")
 }
 
-// withoutHarnessIntent drops, from the user lines of a CLI's conversation
-// digest, the items a coding tool or another agent wrote: digests made before
-// a CLI told such text apart hold them as the person's words. A list left
-// with no item loses its header too.
-func withoutHarnessIntent(summary string) string {
+// withConversationDeltaHeader gives the digest that follows a summary, after
+// the CLI's marker, the header of the conversation after one. A CLI that
+// wrote it before the two had their own headers wrote the header of a digest
+// that stands in for an unavailable summary, which the summary above it shows
+// is not so.
+func withConversationDeltaHeader(summary string) string {
+	lines := strings.SplitAfter(summary, "\n")
+	changed := false
+	for index := 1; index < len(lines); index++ {
+		if strings.TrimSpace(lines[index-1]) == digestDeltaMarker && strings.TrimSpace(lines[index]) == digestFallbackHeader {
+			lines[index] = strings.Replace(lines[index], digestFallbackHeader, digestDeltaHeader, 1)
+			changed = true
+		}
+	}
+	if !changed {
+		return summary
+	}
+	return strings.Join(lines, "")
+}
+
+// withoutUserIntent drops the "Recent user intent" lists of the CLI's digest:
+// the heading, its items and the blank lines after it. Its other lists are
+// kept. A text without such a list is given back as it is.
+func withoutUserIntent(summary string) string {
 	lines := strings.SplitAfter(summary, "\n")
 	out := make([]string, 0, len(lines))
-	// header is where in out the header of the list being read stands, while
-	// none of its items is kept.
-	inUsers, header := false, -1
+	// at is where in out the heading of the list being read stands.
+	heading, at, kept, dropped, changed := "", -1, 0, 0, false
 	closeList := func() {
-		if header >= 0 {
-			out = append(out[:header], out[header+1:]...)
+		// Only blank lines follow the heading of a list whose items all went.
+		if at >= 0 && kept == 0 && dropped > 0 {
+			out = out[:at]
 		}
-		inUsers, header = false, -1
+		heading, at, kept, dropped = "", -1, 0, 0
 	}
 	for _, line := range lines {
 		trimmed := strings.TrimSpace(line)
 		switch {
-		case trimmed == digestUsersHeader:
+		case trimmed == digestUsersHeader || trimmed == digestAssistantsHeader:
 			closeList()
-			inUsers, header = true, len(out)
-		case !inUsers || trimmed == "":
-		case strings.HasPrefix(trimmed, "- "):
-			item := strings.TrimPrefix(trimmed, "- ")
-			if _, forwarded := ForwardedAgentMessage(item); forwarded || HarnessText(item) {
+			heading, at = trimmed, len(out)
+		case at >= 0 && strings.HasPrefix(trimmed, "- "):
+			if heading == digestUsersHeader {
+				dropped, changed = dropped+1, true
 				continue
 			}
-			header = -1
-		default:
+			kept++
+		case trimmed != "":
 			closeList()
 		}
 		out = append(out, line)
 	}
 	closeList()
+	if !changed {
+		return summary
+	}
+	return strings.TrimRight(strings.Join(out, ""), " \t\r\n")
+}
+
+// withoutDroppedSections drops the numbered sections whose title is dropped.
+// A numbered line indented at most 3 spaces starts a section, unless it is
+// indented deeper than the section it is in: a numbered list inside a section
+// stays inside it, whether that section is dropped or kept. A section ends at
+// the next section, or where the digest or another provider summary begins;
+// the blank line that set that part apart, if it went with a dropped
+// section, is put back.
+func withoutDroppedSections(summary string) string {
+	if summary == "" {
+		return ""
+	}
+	lines := strings.SplitAfter(summary, "\n")
+	out := make([]string, 0, len(lines))
+	sectionIndent, skipping := -1, false
+	for _, line := range lines {
+		if indent, title, ok := numberedSectionLine(line); ok && (sectionIndent < 0 || indent <= sectionIndent) {
+			sectionIndent, skipping = indent, startsWithAny(title, summaryDroppedSectionPrefixes)
+		} else if summaryPartBoundary(strings.TrimSpace(line)) {
+			if skipping && len(out) > 0 && strings.TrimSpace(out[len(out)-1]) != "" {
+				out = append(out, "\n")
+			}
+			sectionIndent, skipping = -1, false
+		}
+		if !skipping {
+			out = append(out, line)
+		}
+	}
+	return strings.TrimSpace(strings.Join(out, ""))
+}
+
+// summaryPartBoundary reports whether a trimmed line starts a part of a
+// stored summary that no numbered section of the part before runs into: the
+// CLI's digest, by its marker or either header, or a provider's whole opening
+// line.
+func summaryPartBoundary(trimmed string) bool {
+	return trimmed == digestDeltaMarker || trimmed == digestFallbackHeader || trimmed == digestDeltaHeader || providerContinuationHeader(trimmed)
+}
+
+func providerContinuationHeader(trimmed string) bool {
+	rest, found := strings.CutPrefix(trimmed, providerContinuationPrefix)
+	if !found {
+		return false
+	}
+	for _, ending := range providerContinuationEndings {
+		if rest == ending {
+			return true
+		}
+	}
+	return false
+}
+
+// numberedSectionLine reads a line such as "7. Pending Tasks:": its indent,
+// and its title in lower case without the surrounding '*', '#', ':' and
+// spaces. A line indented more than 3 spaces is no section title, and neither
+// is one that does not start with its number.
+func numberedSectionLine(line string) (indent int, title string, ok bool) {
+	line = strings.TrimRight(line, "\r\n")
+	trimmed := strings.TrimLeft(line, " ")
+	indent = len(line) - len(trimmed)
+	if indent > 3 {
+		return 0, "", false
+	}
+	trimmed = strings.TrimSpace(trimmed)
+	if trimmed == "" || trimmed[0] < '1' || trimmed[0] > '9' {
+		return 0, "", false
+	}
+	digits := 1
+	for digits < len(trimmed) && trimmed[digits] >= '0' && trimmed[digits] <= '9' {
+		digits++
+	}
+	if digits+1 >= len(trimmed) || trimmed[digits] != '.' || trimmed[digits+1] != ' ' {
+		return 0, "", false
+	}
+	return indent, strings.ToLower(strings.Trim(strings.TrimSpace(trimmed[digits+2:]), "*#: ")), true
+}
+
+func atLeftMargin(line string) bool {
+	return line != "" && line[0] != ' ' && line[0] != '\t'
+}
+
+// withoutSystemReminders removes each reminder block that has its lines to
+// itself: text the coding tool put around the conversation, such as the tools
+// used before a compaction. A block runs from a line that starts with
+// <system-reminder> at the left margin to the first line, the same one
+// included, whose text ends with </system-reminder>. The tags quoted inside a
+// line, an indented block, a block without its closing line, and one that
+// runs into a numbered section or the CLI's digest, are text of the summary
+// and are kept.
+func withoutSystemReminders(text string) string {
+	lines := strings.SplitAfter(text, "\n")
+	out := make([]string, 0, len(lines))
+	changed := false
+	for index := 0; index < len(lines); index++ {
+		if end := systemReminderEnd(lines, index); end >= 0 {
+			index, changed = end, true
+			continue
+		}
+		out = append(out, lines[index])
+	}
+	if !changed {
+		return text
+	}
 	return strings.Join(out, "")
 }
 
-// withoutBlankRuns keeps at most one empty line between two lines and trims
-// the text. A line that holds only spaces counts as empty.
-func withoutBlankRuns(text string) string {
-	lines := strings.Split(text, "\n")
-	out := make([]string, 0, len(lines))
-	blank := false
-	for _, line := range lines {
-		if strings.TrimSpace(line) == "" {
-			if !blank && len(out) > 0 {
-				out = append(out, "")
+// systemReminderEnd returns the line that closes the reminder block opened at
+// lines[start], or -1 when no block opens there.
+func systemReminderEnd(lines []string, start int) int {
+	if !strings.HasPrefix(lines[start], systemReminderOpen) {
+		return -1
+	}
+	for index := start; index < len(lines); index++ {
+		trimmed := strings.TrimSpace(lines[index])
+		if index > start {
+			if _, _, section := numberedSectionLine(lines[index]); section || summaryPartBoundary(trimmed) {
+				return -1
 			}
-			blank = true
+		}
+		if strings.HasSuffix(trimmed, systemReminderClose) {
+			return index
+		}
+	}
+	return -1
+}
+
+// withoutProviderFrame drops the provider's opening line, which tells the
+// session it compacted that it is being continued, and the "Summary:" line
+// that stands first under it, or first in the text.
+func withoutProviderFrame(summary string) string {
+	lines := strings.SplitAfter(summary, "\n")
+	out := make([]string, 0, len(lines))
+	top, changed := true, false
+	for _, line := range lines {
+		trimmed := strings.TrimSpace(line)
+		switch {
+		case startsWithAny(trimmed, summaryOpenerPrefixes):
+			top, changed = true, true
+			continue
+		case top && trimmed == "":
+			continue
+		case top && trimmed == "Summary:":
+			top, changed = false, true
 			continue
 		}
-		blank = false
+		top = false
 		out = append(out, line)
 	}
-	return strings.TrimSpace(strings.Join(out, "\n"))
+	if !changed {
+		return summary
+	}
+	return strings.TrimSpace(strings.Join(out, ""))
+}
+
+// withoutEmptyDigest drops a CLI's digest that ends the text with no line
+// under its header: the header, and the marker before it.
+func withoutEmptyDigest(summary string) string {
+	lines := strings.SplitAfter(summary, "\n")
+	for index := len(lines) - 1; index >= 0; index-- {
+		switch strings.TrimSpace(lines[index]) {
+		case "":
+			continue
+		case digestFallbackHeader, digestDeltaHeader:
+			if index > 0 && strings.TrimSpace(lines[index-1]) == digestDeltaMarker {
+				index--
+			}
+		case digestDeltaMarker:
+		default:
+			return summary
+		}
+		return strings.TrimRight(strings.Join(lines[:index], ""), " \t\r\n")
+	}
+	return summary
 }

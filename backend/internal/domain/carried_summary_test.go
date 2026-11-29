@@ -67,8 +67,7 @@ Recent user intent:
 Recent assistant outcomes:
 - Made the parser strict.`
 
-const carriedTestCompactionGiven = `Summary:
-2. Key Technical Concepts:
+const carriedTestCompactionGiven = `2. Key Technical Concepts:
    - The parser reads TOML.
      - Tables are read in order.
 
@@ -86,86 +85,55 @@ const carriedTestCompactionGiven = `Summary:
 [cxt conversation delta v1]
 Conversation after the summary above:
 
-Recent user intent:
-- Make the parser strict.
-
 Recent assistant outcomes:
 - Made the parser strict.`
 
 func TestCarriedSummaryKeepsTheWorkAndLeavesOutWhatWasThatSessionsOwn(t *testing.T) {
-	for name, c := range map[string]struct{ stored, given string }{
-		"a compaction summary with the CLI's digest after it": {carriedTestCompaction, carriedTestCompactionGiven},
-		// Without sections 6 to 9 the closing paragraphs follow section 5
-		// and are cut on their own; a line in a section that quotes one, or
-		// an indented one, is kept.
-		"a closing block after the last kept section": {
-			"1. Key Technical Concepts:\n   - Continue the conversation from where it left off is what the provider writes.\n\n" +
-				"2. Problem Solving:\n   Done.\n\n  Continue the conversation from where it left off, said an indented line.\n\n" +
-				"Continue the conversation from where it left off without asking the user any further questions.\n\n" +
-				"The messages after this summary are the most recent messages from before compaction.\n\n" +
-				"[cxt conversation delta v1]\nConversation digest (extractive fallback; provider compaction summary unavailable):\n\nRecent assistant outcomes:\n- Shipped it.",
-			"1. Key Technical Concepts:\n   - Continue the conversation from where it left off is what the provider writes.\n\n" +
-				"2. Problem Solving:\n   Done.\n\n  Continue the conversation from where it left off, said an indented line.\n\n" +
-				"[cxt conversation delta v1]\nConversation digest (extractive fallback; provider compaction summary unavailable):\n\nRecent assistant outcomes:\n- Shipped it.",
-		},
-		// A digest that only a tool's notices made says nothing of the
-		// person's intent, and loses that list.
-		"a digest of notices only": {
-			"Conversation digest (extractive fallback; provider compaction summary unavailable):\n\nRecent user intent:\n" +
-				"- [Request interrupted by user]\n- The coordinator sent a message while you were working: Stop.\n" +
-				"- Another Claude session sent a message: <cross-session-message from=\"bridge:session_X\" from-name=\"n\"> Can you rebase?\n\n" +
-				"Recent assistant outcomes:\n- Rebased the branch.",
-			"Conversation digest (extractive fallback; provider compaction summary unavailable):\n\nRecent assistant outcomes:\n- Rebased the branch.",
-		},
-		"a summary a person would write": {"Added the parser.\n\nIt reads TOML.", "Added the parser.\n\nIt reads TOML."},
-		// A reminder is cut where it starts a line; a mention of the tag in
-		// the text is not a reminder.
-		"a reminder inside a section": {
-			"2. Key Technical Concepts:\n   - Why does the log say <system-reminder>?\n   <system-reminder>Plan mode is on.</system-reminder>\n   - TOML.",
-			"2. Key Technical Concepts:\n   - Why does the log say <system-reminder>?\n   - TOML.",
-		},
-		// A dropped section ends where the digest begins, even when no
-		// numbered line follows it.
-		"a digest right after a dropped section": {
-			"3. Files:\n   - parser.go\n\n8. Current Work:\n   Tests.\n\n[cxt conversation delta v1]\nConversation after the summary above:\n\nRecent assistant outcomes:\n- Tested.",
-			"3. Files:\n   - parser.go\n\n[cxt conversation delta v1]\nConversation after the summary above:\n\nRecent assistant outcomes:\n- Tested.",
-		},
-		"a title in bold with its number": {
-			"2. **Key Technical Concepts**:\n   - TOML.\n7. **Pending Tasks**:\n   - Docs.\n3. Files:\n   - parser.go",
-			"2. **Key Technical Concepts**:\n   - TOML.\n3. Files:\n   - parser.go",
-		},
-		// A numbered list inside a kept section is part of it, whatever its
-		// items begin with; the next section is still read as one.
-		"a numbered list inside a kept section": {
-			"2. Problem Solving:\n   1. Current work on the parser was blocked by a lock; fixed by retrying.\n      The retry waits 2 s.\n" +
-				"   2. Pending tasks from the importer were moved to the queue.\n   3. The cache now expires.\n3. Files:\n   - parser.go\n8. Current Work:\n   Tests.",
-			"2. Problem Solving:\n   1. Current work on the parser was blocked by a lock; fixed by retrying.\n      The retry waits 2 s.\n" +
-				"   2. Pending tasks from the importer were moved to the queue.\n   3. The cache now expires.\n3. Files:\n   - parser.go",
-		},
-		// Where another provider summary begins, its sections are read anew,
-		// whatever their indent.
-		"a second summary indented deeper than the first": {
-			"2. Key Technical Concepts:\n   - TOML.\n\nThis session is being continued from a previous conversation that ran out of context.\n" +
-				"  8. Current Work:\n     Tests.\n  3. Files:\n     - parser.go",
-			"2. Key Technical Concepts:\n   - TOML.\n\n  3. Files:\n     - parser.go",
-		},
-	} {
-		t.Run(name, func(t *testing.T) {
-			got := CarriedSummaryText(c.stored)
-			if got != c.given {
-				t.Fatalf("given:\n%s\n--- want:\n%s", got, c.given)
-			}
-			if again := CarriedSummaryText(got); again != got {
-				t.Fatalf("projected twice:\n%s\n--- once:\n%s", again, got)
-			}
-		})
-	}
 	given := CarriedSummaryText(carriedTestCompaction)
-	for _, gone := range []string{"This session is being continued", "system-reminder", "The only branch I may push", "Fix the parser", "Document the parser",
-		"Writing tests", "go test", "/home/dev", "Continue the conversation", "most recent messages", "task-notification", "Stop hook", "agent-message"} {
+	if given != carriedTestCompactionGiven {
+		t.Fatalf("given:\n%s\n--- want:\n%s", given, carriedTestCompactionGiven)
+	}
+	if again := CarriedSummaryText(given); again != given {
+		t.Fatalf("projected twice:\n%s\n--- once:\n%s", again, given)
+	}
+	// What the session was asked after its summary was that session's too,
+	// whoever asked it: the person's own request goes with the notices.
+	for _, gone := range []string{"This session is being continued", "system-reminder", "Summary:", "The only branch I may push", "Fix the parser", "Document the parser",
+		"Writing tests", "go test", "/home/dev", "Continue the conversation", "most recent messages", "Recent user intent", "task-notification", "Stop hook",
+		"agent-message", "Make the parser strict."} {
 		if strings.Contains(given, gone) {
 			t.Errorf("%q is still given", gone)
 		}
+	}
+}
+
+// Every summary of the shared fixture's summary_projection_cases is given as
+// the case says: what the CLI gives another session of it
+// (SummaryForAnotherSession in cli/internal/domain), which is held to the
+// same cases. Given again, it stays as it is, so the CLI's own projection of
+// the server's answer changes nothing.
+func TestCarriedSummaryFollowsTheSharedCases(t *testing.T) {
+	cases := readHarnessTextFixture(t).SummaryProjectionCases
+	if len(cases) == 0 {
+		t.Fatal("the fixture has no summary_projection_cases")
+	}
+	names := map[string]bool{}
+	for _, c := range cases {
+		if c.Name == "" || names[c.Name] {
+			t.Fatalf("case name %q is empty or repeated", c.Name)
+		}
+		names[c.Name] = true
+		t.Run(c.Name, func(t *testing.T) {
+			if got := CarriedSummaryText(c.Input); got != c.Output {
+				t.Fatalf("given:\n%s\n--- the fixture says:\n%s", got, c.Output)
+			}
+			if again := CarriedSummaryText(c.Output); again != c.Output {
+				t.Fatalf("projected twice:\n%s", again)
+			}
+			if body := (AnchoredSummaryBody{Summary: c.Input}).Carried(); body.Summary != c.Output {
+				t.Fatalf("the carried body:\n%s", body.Summary)
+			}
+		})
 	}
 }
 

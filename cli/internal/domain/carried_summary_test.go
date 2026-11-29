@@ -255,6 +255,45 @@ func TestSummaryForAnotherSessionKeepsTheRecordOfWorkOnly(t *testing.T) {
 	}
 }
 
+// Every summary of the shared fixture's summary_projection_cases is given to
+// another session as the case says; the server's projection
+// (backend/internal/domain CarriedSummaryText) is held to the same cases. The
+// cases hold no home folder and fit the room of a branch summary, so what the
+// CLI does with a summary it is answered, before and after this projection,
+// changes none of them: a stored summary and the server's output of it are
+// given the same text.
+func TestSummaryForAnotherSessionFollowsTheSharedCases(t *testing.T) {
+	cases := readHarnessTextFixture(t).SummaryProjectionCases
+	if len(cases) == 0 {
+		t.Fatal("the fixture has no summary_projection_cases")
+	}
+	room := BranchSummaryMaxBytes / 2
+	names := map[string]bool{}
+	for _, c := range cases {
+		if c.Name == "" || names[c.Name] {
+			t.Fatalf("case name %q is empty or repeated", c.Name)
+		}
+		names[c.Name] = true
+		t.Run(c.Name, func(t *testing.T) {
+			if len(c.Input) > room || WithoutLocalPaths(c.Input) != c.Input {
+				t.Fatalf("a case is at most %d bytes and holds no home folder", room)
+			}
+			if got := SummaryForAnotherSession(c.Input); got != c.Output {
+				t.Fatalf("given:\n%s\n--- the fixture says:\n%s", got, c.Output)
+			}
+			// As renderBranchSummary reads an anchored-memory answer: the
+			// historical projection (tasks not the tool's own), this one, the
+			// home folders and the room.
+			for name, body := range map[string]string{"stored": c.Input, "served": c.Output} {
+				projected := HistoricalPromptProjection(MemoryDigest{Summary: body}).Summary
+				if got := FitSummarySections(WithoutLocalPaths(SummaryForAnotherSession(projected)), room); got != c.Output {
+					t.Errorf("%s, through what the CLI does with it:\n%s", name, got)
+				}
+			}
+		})
+	}
+}
+
 // A reminder is dropped as a block that has its lines to itself: from a line
 // at the left margin that opens one to a line that closes it, with no section
 // or digest between. The tags quoted in a section of work are text.

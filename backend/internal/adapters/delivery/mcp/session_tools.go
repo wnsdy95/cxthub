@@ -230,8 +230,8 @@ type sessionSummaryText struct {
 
 // sessionSummaryOf gives a summary to an agent as another session is given
 // it: without the provider's lines for the session it compacted, that
-// session's own requests, tasks and plans, and the notices an older CLI took
-// for the person's words, and with its open tasks not the tool's own list.
+// session's own requests, tasks and plans, and what it was asked after the
+// summary, and with its open tasks not the tool's own list.
 func sessionSummaryOf(body domain.AnchoredSummaryBody) sessionSummaryText {
 	body = body.Carried()
 	return sessionSummaryText{Summary: body.Summary, KeyFacts: body.KeyFacts, OpenTasks: body.OpenTasks, TasksFromTool: body.TasksAuthoritative}
