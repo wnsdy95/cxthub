@@ -227,7 +227,7 @@ Claude Desktop's general **Chat** tab does not run Claude Code lifecycle hooks
 and is outside this integration.
 
 To let the Codex app or the Claude app read sessions that are on the server,
-use the default product connector at `https://cxthub.com/mcp` (or the
+use the default product connector at `https://mcp.cxthub.io/mcp` (or the
 corresponding self-hosted origin). This is an OAuth-protected Streamable HTTP
 service; it is separate from the hooks and from the `cxt` CLI. See
 [MCP connections](MCP.md) for setup, permissions, and deployment boundaries.
