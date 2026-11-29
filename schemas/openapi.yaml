@@ -869,7 +869,8 @@ components:
             the coding tool itself wrote (a system or developer message, or one whose agent_author starts with
             harness:), and otherwise the speaker's role. A user message without those marks, as older CLIs
             uploaded it, is read by the shared text rules of schemas/fixtures/harness-text-v1.json; in a Claude
-            sub-session such a message that is not a notice is the parent's, and is agent.
+            sub-session such a message that is neither a notice nor a compaction summary is the parent's, and is
+            agent.
         snippet: { type: string, description: The text around the match, for a conversation or a note. }
         pull: { type: integer }
         branch: { type: string }

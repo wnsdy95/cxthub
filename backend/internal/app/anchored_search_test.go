@@ -279,10 +279,12 @@ func TestSearchHitInASubSessionTakesItsUserSideForTheParent(t *testing.T) {
 		text(domain.RoleUser, "Review the gizmo parser."),
 		text(domain.RoleUser, "[Request interrupted by user] Gizmo stop."),
 		text(domain.RoleAssistant, "The gizmo parser is reviewed."),
+		{Kind: domain.EventMessage, Role: domain.RoleUser, CompactSummary: true, Blocks: []domain.ContentBlock{{Type: "text",
+			Text: "This session is being continued from a previous conversation that ran out of context.\n\nSummary:\n1. The gizmo tokens were counted."}}},
 	})
 	put(domain.ProviderCodex, "child-codex", []domain.CIREvent{text(domain.RoleUser, "Review the gizmo lexer.")})
 	got := map[string]string{}
-	for _, query := range []string{"review the gizmo", "gizmo stop", "gizmo parser is"} {
+	for _, query := range []string{"review the gizmo", "gizmo stop", "gizmo parser is", "gizmo tokens"} {
 		found, err := service.SearchAnchored(alice, repo, query)
 		if err != nil {
 			t.Fatal(err)
@@ -293,7 +295,7 @@ func TestSearchHitInASubSessionTakesItsUserSideForTheParent(t *testing.T) {
 			}
 		}
 	}
-	want := map[string]string{"child-claude/0": "agent", "child-claude/1": "notice", "child-claude/2": "assistant", "child-codex/0": "user"}
+	want := map[string]string{"child-claude/0": "agent", "child-claude/1": "notice", "child-claude/2": "assistant", "child-claude/3": "user", "child-codex/0": "user"}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("hit titles:\n got %v\nwant %v", got, want)
 	}

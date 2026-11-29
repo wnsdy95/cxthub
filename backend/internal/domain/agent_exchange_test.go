@@ -213,6 +213,7 @@ func TestSubSessionSpeakerTakesTheUnmarkedUserSideForTheParent(t *testing.T) {
 		"a marked notice":              {RoleUser, true, "harness:claude-code", "Base directory for this skill.", "notice"},
 		"a system message":             {RoleSystem, false, "", "Approval mode changed.", "notice"},
 		"the sub-agent's answer":       {RoleAssistant, false, "", "Reviewed.", "assistant"},
+		"a compaction summary":         {RoleUser, false, "", "This session is being continued from a previous conversation that ran out of context.\n\nSummary:\n1. Review the parser.", "user"},
 	} {
 		if got := SubSessionSpeaker(c.role, c.agent, c.author, c.text); got != c.want {
 			t.Errorf("%s: %q, want %q", name, got, c.want)

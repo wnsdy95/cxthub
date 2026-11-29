@@ -69,10 +69,13 @@ func ConversationSpeaker(role Role, agentMessage bool, author, text string) stri
 // ConversationSpeaker does, except that a user message neither a mark nor the
 // text rules tell apart is the parent's: nobody types into a sub-agent, and a
 // CLI that converted the conversation before it read the marks left the
-// parent's request and messages as the user's. The web reads a sub-session's
+// parent's request and messages as the user's. A compaction summary is not
+// the parent's: it keeps its role, as in any other conversation. The search
+// index does not keep the compact_summary flag, so the summary is known by
+// the line the provider writes above it. The web reads a sub-session's
 // conversation by the same rule.
 func SubSessionSpeaker(role Role, agentMessage bool, author, text string) string {
-	if speaker := ConversationSpeaker(role, agentMessage, author, text); speaker != string(RoleUser) {
+	if speaker := ConversationSpeaker(role, agentMessage, author, text); speaker != string(RoleUser) || startsWithAny(leftTrimmedText(text), summaryOpenerPrefixes) {
 		return speaker
 	}
 	return ConversationSpeakerAgent
