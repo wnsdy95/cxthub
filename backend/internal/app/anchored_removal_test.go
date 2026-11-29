@@ -344,6 +344,36 @@ func TestSessionThatGoesOnKeepsItsEarlierDocumentsAndDropsTheOnesItNoLongerNames
 	if got := stored(sealed, grown, further); got != "kept kept kept " {
 		t.Fatalf("after a further document began: %s", got)
 	}
+	// A run that could not upload the conversation this time (its records
+	// changed while they were read, or a document was refused) sends the
+	// report without it. That report does not replace the one with the
+	// conversation, whose documents all stay; the next run sends both.
+	bare := report(sealed, grown, further)
+	bare.Records, bare.Content = 6, nil
+	bare.Uncommitted.LastOrdinal, bare.Uncommitted.FirstEvent, bare.Uncommitted.Events = 5, 0, 0
+	before, err := service.GetAnchoredSession(alice, repo, domain.ProviderClaude, "session-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := service.PutAnchoredSession(alice, repo, domain.ProviderClaude, "session-1", bare); !errors.Is(err, domain.ErrConflict) {
+		t.Fatalf("a report without the conversation over one with it: %v", err)
+	}
+	after, err := service.GetAnchoredSession(alice, repo, domain.ProviderClaude, "session-1")
+	if err != nil || after.Revision != before.Revision || after.BodyHash != before.BodyHash {
+		t.Fatalf("the stored report changed: %+v %v", after, err)
+	}
+	if got := stored(sealed, grown, further); got != "kept kept kept " {
+		t.Fatalf("after a report without the conversation: %s", got)
+	}
+	// A session that never had a conversation on the server takes such a
+	// report, and so does one whose report had none.
+	if _, err := service.PutAnchoredSession(alice, repo, domain.ProviderClaude, "session-bare", bare); err != nil {
+		t.Fatalf("a first report without the conversation: %v", err)
+	}
+	bare.Records, bare.Uncommitted.LastOrdinal = 7, 6
+	if _, err := service.PutAnchoredSession(alice, repo, domain.ProviderClaude, "session-bare", bare); err != nil {
+		t.Fatalf("a report without the conversation over one without it: %v", err)
+	}
 	// A report may only name documents the repository holds, each of them.
 	absent := domain.AnchoredContentPart{Doc: domain.HashContent([]byte("never uploaded")), Events: 1}
 	for name, parts := range map[string][]domain.AnchoredContentPart{
