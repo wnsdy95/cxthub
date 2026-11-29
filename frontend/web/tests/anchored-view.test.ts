@@ -170,7 +170,7 @@ assert.match(quiet, /href="\/alice\/app\?tab=sessions&amp;branch=quiet"/);
 assert.doesNotMatch(render({ kind: 'commit', sha: sha('b') }, true), /Write a note/);
 // The merge commit leads through its pull request to the segments of the commits it merged.
 const mergeCommit = render({ kind: 'commit', sha: sha('e') }, true);
-assert.match(mergeCommit, /Merged pull request .*?pull=7.*?commit=c{40}.*?parent-s · Segment 2.*?commit=b{40}.*?parent-s · Segment 2/s);
+assert.match(mergeCommit, /Merged pull request .*?pull=7.*?commit=c{40}.*?title="Fix the parser tests · parent-session"[^>]*>Claude parent-s · Segment 2.*?commit=b{40}.*?Claude parent-s · Segment 2/s);
 const pull = render({ kind: 'pull', number: 7 }, true);
 assert.match(pull, /Pull request #7 <span class="ref-badge">merged<\/span>/);
 assert.match(pull, /branch=feature"[^>]*>feature<\/a> → .*?branch=main.*?merged as .*?commit=e{40}/s);
@@ -220,7 +220,8 @@ function renderShared(selection?: AnchoredSelection, reader: { member?: boolean;
     createElement(AnchoredView, { repo, member: reader.member, manage: reader.manage, selection, href: (target?: AnchoredSelection) => anchoredPath(repository, target) }))));
 }
 const sharedList = renderShared();
-assert.match(sharedList, /their-se<\/code><\/a><span class="ref-badge joined">bob<\/span>/, 'a teammate\'s session names its uploader');
+assert.match(sharedList, /title="Add the parser"[^>]*>Add the parser<\/a><code class="anchor-session-id" title="their-session">their-se<\/code><span class="ref-badge joined">bob<\/span>/,
+  'a teammate\'s session is named by the commit it made, with its uploader');
 assert.doesNotMatch(sharedList, /worktree=&amp;|<span class="anchor-nav-name"><\/span>/, 'a teammate\'s places make no worktree');
 const sharedOpened = renderShared({ kind: 'session', provider: 'claude', id: 'their-session' });
 assert.match(sharedOpened, /Session of bob\. You see the parts that are pushed\./);
@@ -239,7 +240,7 @@ assert.match(quiet, /class="ghost mini"[^>]*>Edit<\/button>/, 'the author does')
 // no work of their own to list and writes no note.
 for (const signedIn of [true, false]) {
   const viewed = renderShared(undefined, { member: false, signedIn });
-  assert.match(viewed, /their-se<\/code><\/a><span class="ref-badge joined">bob<\/span>/);
+  assert.match(viewed, /their-se<\/code><span class="ref-badge joined">bob<\/span>/);
   assert.match(viewed, /Sessions are shown as far as they are pushed\./);
   assert.doesNotMatch(viewed, /On Hold|only you|>Worktrees<|Your sessions are shown in full/);
   assert.match(viewed, /<h5 class="label">Branches<\/h5>/, 'branches and pull requests are everyone\'s');
@@ -357,7 +358,7 @@ assert.doesNotMatch(afterArchive, /session=claude%3Aparent-session/);
 const archivedList = render({ kind: 'archived' }, false, withArchived);
 assert.match(archivedList, /class="anchor-nav-item on" aria-current="page" href="\/alice\/app\?tab=sessions&amp;show=archived">/);
 assert.match(archivedList, /It is opened from here; nothing of it is removed\./);
-assert.match(archivedList, /<ul class="anchor-archived"><li><a href="\/alice\/app\?tab=sessions&amp;session=claude%3Aparent-session">.*?<code>parent-s<\/code><\/a>.*?archived <time/s);
+assert.match(archivedList, /<ul class="anchor-archived"><li><span class="anchor-provider"[^>]*>Claude<\/span> <a class="anchor-session-link" title="Fix the parser tests" href="\/alice\/app\?tab=sessions&amp;session=claude%3Aparent-session">Fix the parser tests<\/a><code class="anchor-session-id" title="parent-session">parent-s<\/code>.*?archived <time/s);
 assert.doesNotMatch(archivedList, /class="anchor-commits"/, 'the list stands in place of the commit graph');
 assert.match(render({ kind: 'archived' }), /No archived sessions\./);
 const openedArchived = render({ kind: 'session', provider: 'claude', id: 'parent-session' }, false, withArchived);
@@ -368,7 +369,7 @@ assert.doesNotMatch(renderShared({ kind: 'session', provider: 'claude', id: 'the
 assert.match(renderShared({ kind: 'session', provider: 'claude', id: 'their-session' }, { manage: true }), /<button type="button" class="ghost">Archive session<\/button>/,
   'a reader who manages the repository archives any session');
 assert.match(renderShared({ kind: 'archived' }, { member: false, signedIn: false, listed: { ...theirs, archived_at: at(56) } }),
-  /session=claude%3Atheir-session">.*?<code>their-se<\/code><\/a>.*? · bob.*?archived <time/s, 'a visitor opens what is pushed of an archived session');
+  /session=claude%3Atheir-session"[^>]*>Add the parser<\/a><code class="anchor-session-id" title="their-session">their-se<\/code>.*? · bob.*?archived <time/s, 'a visitor opens what is pushed of an archived session');
 assert.match(translate('ko', 'anchored.archivedSessions'), /\uBCF4\uAD00\uD55C \uC138\uC158/);
 
 assert.match(translate('ko', 'anchored.noContext'), /\uB9E5\uB77D \uC5C6\uC74C/);

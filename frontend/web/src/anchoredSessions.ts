@@ -23,6 +23,23 @@ export function anchoredShortSha(sha: string): string {
   return sha.slice(0, 10);
 }
 
+/**
+ * What a session is about, as far as its report says: the subject of the newest commit it made, or, for a session
+ * that made none, the branch or worktree its uncommitted work was done on. Nothing is guessed from the conversation.
+ */
+export type AnchoredSessionTitle = { subject: string } | { place: string } | undefined;
+export function anchoredSessionTitle(summary: Pick<AnchoredSessionSummary, 'commits' | 'uncommitted'>): AnchoredSessionTitle {
+  const at = (commit: AnchoredSessionSummary['commits'][number]) => Date.parse(commit.created_at ?? commit.authored_at ?? '') || 0;
+  const named = summary.commits.filter(commit => commit.subject?.trim());
+  if (named.length > 0) {
+    const newest = named.reduce((best, commit) => (at(commit) > at(best) || (at(commit) === at(best) && commit.segment_no > best.segment_no) ? commit : best));
+    return { subject: newest.subject!.trim() };
+  }
+  const place = summary.uncommitted?.places.find(entry => entry.branch || entry.worktree);
+  if (place) return { place: place.branch || place.worktree };
+  return undefined;
+}
+
 /** A segment that ends at a commit. `copyOf` is the commit the session made, when this row is a copy of it on the remote. */
 interface AnchoredCommitLink { provider: AnchoredProvider; session_id: string; segment_no: number; rule: AnchoredLinkRule; copyOf?: string }
 export interface AnchoredCommitRow extends GitNode {

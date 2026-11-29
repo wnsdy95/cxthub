@@ -957,6 +957,8 @@ details.memory-box > summary { cursor: pointer; color: #8957e5; list-style: reve
 .anchor-card { margin-bottom: 8px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; }
 .anchor-card:focus-visible { outline: 2px solid var(--ink); outline-offset: 1px; }
 .anchor-card-head { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; font-size: 0.84rem; }
+.anchor-card-head .anchor-session-link { min-width: 0; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
+.anchor-session-id { color: var(--muted); font-size: 0.72rem; }
 .anchor-card-head time { margin-left: auto; color: var(--faint); font-size: 0.72rem; }
 .anchor-card-meta { margin: 4px 0 0; color: var(--muted); font-size: 0.76rem; }
 .anchor-card-meta a { margin-right: 6px; }

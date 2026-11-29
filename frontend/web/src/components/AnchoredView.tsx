@@ -15,7 +15,7 @@ import {
   useGitHubConnection, useMe, usePushOrigins, useRemoteGit, useReportedWorktrees, useSaveAnchoredNote,
 } from '../hooks';
 import {
-  ANCHORED_PROVIDERS, anchoredBranchCommits, anchoredCompare, anchoredKey, anchoredNotesFor, anchoredSegmentCommits, anchoredShortId, anchoredShortSha, buildAnchoredIndex,
+  ANCHORED_PROVIDERS, anchoredBranchCommits, anchoredCompare, anchoredKey, anchoredNotesFor, anchoredSegmentCommits, anchoredSessionTitle, anchoredShortId, anchoredShortSha, buildAnchoredIndex,
   type AnchoredBranchUse, type AnchoredCommitRow, type AnchoredIndex, type AnchoredRemote,
 } from '../anchoredSessions';
 import { layoutGitGraph, type GitRow } from '../anchoredGraph';
@@ -391,6 +391,28 @@ function AnchoredCommits({ index, origins, selected, base, highlighted, marked, 
   );
 }
 
+/** A session's name in a list: what it is about, as its report says, when it says anything. */
+function sessionTitle(summary: AnchoredSessionSummary | undefined, t: ReturnType<typeof useT>): string | undefined {
+  const title = summary && anchoredSessionTitle(summary);
+  if (!title) return undefined;
+  return 'subject' in title ? title.subject : t('anchored.notCommittedYet', { place: title.place });
+}
+
+/** A link to a session named by what it is about, with its short identifier beside it; the identifier alone when nothing names it. */
+function SessionName({ summary, href }: { summary: AnchoredSessionSummary; href: string }) {
+  const t = useT();
+  const title = sessionTitle(summary, t);
+  const id = anchoredShortId(summary.session_id);
+  return title ? (
+    <>
+      <AppLink className="anchor-session-link" href={href} title={title}>{title}</AppLink>
+      <code className="anchor-session-id" title={summary.session_id}>{id}</code>
+    </>
+  ) : (
+    <AppLink href={href} title={summary.session_id}><code>{id}</code></AppLink>
+  );
+}
+
 function ProviderMark({ provider }: { provider: AnchoredSessionSummary['provider'] }) {
   return <span className="anchor-provider" style={{ color: ANCHORED_PROVIDERS[provider]?.ink }}>{ANCHORED_PROVIDERS[provider]?.name ?? provider}</span>;
 }
@@ -405,9 +427,7 @@ function SessionCard({ summary, selection, index, href, children }: {
     <>
       <div className="anchor-card-head">
         <ProviderMark provider={summary.provider} />
-        <AppLink href={href(selection)} title={summary.session_id}>
-          <code>{anchoredShortId(summary.session_id)}</code>
-        </AppLink>
+        <SessionName summary={summary} href={href(selection)} />
         {summary.shared && <span className="ref-badge joined">{summary.uploader_name || t('anchored.aMember')}</span>}
         {summary.sub && <span className="ref-badge">{t('anchored.subSession')}</span>}
         {summary.uncommitted?.unplaced && <span className="ref-badge pending">{t('anchored.unplaced')}</span>}
@@ -506,9 +526,10 @@ function CommitRefs({ shas, index, href }: { shas: string[]; index: AnchoredInde
             <span>{commit?.subject}</span>{' '}
             {commit?.links.length
               ? commit.links.map(link => (
-                <AppLink key={`${link.provider}:${link.session_id}#${link.segment_no}`} className="ref-badge" title={link.session_id}
+                <AppLink key={`${link.provider}:${link.session_id}#${link.segment_no}`} className="ref-badge"
+                  title={[sessionTitle(index.sessions.get(anchoredKey(link.provider, link.session_id)), t), link.session_id].filter(Boolean).join(' · ')}
                   href={href({ kind: 'session', provider: link.provider, id: link.session_id, segment: link.segment_no })}>
-                  {anchoredShortId(link.session_id)} · {t('anchored.segmentNo', { no: link.segment_no })}
+                  {ANCHORED_PROVIDERS[link.provider]?.name ?? link.provider} {anchoredShortId(link.session_id)} · {t('anchored.segmentNo', { no: link.segment_no })}
                 </AppLink>
               ))
               : <span className="anchor-none">{t('anchored.noContext')}</span>}
@@ -776,10 +797,8 @@ function ArchivedDetail({ index, href }: { index: AnchoredIndex; href: AnchoredH
         <ul className="anchor-archived">
           {sessions.map(session => (
             <li key={anchoredKey(session.provider, session.session_id)}>
-              <AppLink href={href({ kind: 'session', provider: session.provider, id: session.session_id })}>
-                <span className="anchor-provider" style={{ color: ANCHORED_PROVIDERS[session.provider]?.ink }}>{ANCHORED_PROVIDERS[session.provider]?.name ?? session.provider}</span>{' '}
-                <code>{anchoredShortId(session.session_id)}</code>
-              </AppLink>
+              <ProviderMark provider={session.provider} />{' '}
+              <SessionName summary={session} href={href({ kind: 'session', provider: session.provider, id: session.session_id })} />
               <span className="anchor-card-meta">
                 {session.shared && <> · {session.uploader_name || t('anchored.aMember')}</>}
                 {session.archived_at && <> · {t('anchored.archivedOn')} <time dateTime={session.archived_at}>{when(session.archived_at)}</time></>}

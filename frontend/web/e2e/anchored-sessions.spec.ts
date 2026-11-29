@@ -163,7 +163,7 @@ test('the sessions tab shows a member their sessions by commit, branch and workt
   await expect(card.getByText('The parser reads TOML.')).toBeVisible();
 
   // The session opens at that segment; the earlier part is one click away.
-  await card.getByRole('link', { name: 'parent-s', exact: true }).click();
+  await card.getByRole('link', { name: 'Fix the parser tests', exact: true }).click();
   await expect(page).toHaveURL(url('?tab=sessions&session=claude%3Aparent-session&segment=2'));
   const conversation = page.getByRole('region', { name: 'Conversation' });
   await expect(conversation.getByRole('separator')).toHaveText([/^Segment 2/, 'After the last commit']);
@@ -262,7 +262,7 @@ test('the sessions tab shows a member their sessions by commit, branch and workt
   await expect(held.locator('.anchor-card')).toHaveCount(2);
   await expect(held.locator('.anchor-card').first()).toContainText('After the last commit · 1 command');
   await expect(page.locator('.anchor-commits')).toHaveCount(0);
-  await held.getByRole('link', { name: 'parent-s', exact: true }).click();
+  await held.getByRole('link', { name: 'Fix the parser tests', exact: true }).click();
   await expect(page).toHaveURL(url('?tab=sessions&session=claude%3Aparent-session&segment=rest'));
 
   // A search lists what the query was found in; each hit says what it is and leads to it.
@@ -711,7 +711,7 @@ test('a member archives a session, finds it only among the archived sessions, an
   // It is opened from the archived sessions, with its conversation, and restored there.
   await nav.getByRole('link', { name: /Archived sessions/ }).click();
   await expect(page).toHaveURL(url('?tab=sessions&show=archived'));
-  await page.locator('.anchor-archived').getByRole('link', { name: /parent-s/ }).click();
+  await page.locator('.anchor-archived').getByRole('link').first().click();
   await expect(page).toHaveURL(url('?tab=sessions&session=claude%3Aparent-session'));
   await expect(page.getByText('conversation 0', { exact: true })).toBeVisible();
   await page.getByRole('button', { name: 'Restore session' }).click();

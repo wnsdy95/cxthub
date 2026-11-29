@@ -856,6 +856,7 @@ export const ko = {
     segmentCount: '조각 {count}',
     showMore: '{count}개 더 보기',
     subSession: '하위 세션',
+    notCommittedYet: '아직 커밋 전 · {place}',
     unplaced: '위치 미상',
     sharedBy: '{name}의 세션입니다. 푸시된 부분만 보입니다.',
     notOpen: '아직 푸시 안 됨',

@@ -853,6 +853,7 @@ export const en: Messages = {
     segmentCount: '{count} segment|{count} segments',
     showMore: 'Show {count} more',
     subSession: 'sub-session',
+    notCommittedYet: 'Not committed yet, on {place}',
     unplaced: 'location unknown',
     sharedBy: 'Session of {name}. You see the parts that are pushed.',
     notOpen: 'not pushed yet',
