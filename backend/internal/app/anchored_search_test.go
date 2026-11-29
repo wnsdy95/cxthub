@@ -201,6 +201,8 @@ func TestSearchHitSaysWhetherAnAgentOrTheToolSaidIt(t *testing.T) {
 		{Kind: domain.EventMessage, Role: domain.RoleUser, Blocks: []domain.ContentBlock{{Type: "text", Text: "<task-notification>\n<summary>Widget build finished</summary>\n</task-notification>"}}},
 		{Kind: domain.EventMessage, Role: domain.RoleUser, Blocks: []domain.ContentBlock{{Type: "text", Text: "Another Claude session sent a message:\n<agent-message from=\"a2\">\nWidget docs written."}}},
 		{Kind: domain.EventMessage, Role: domain.RoleUser, AgentMessage: true, AgentAuthor: "parent-session", AgentRecipient: "a3", Blocks: []domain.ContentBlock{{Type: "text", Text: "Review the widget parser."}}},
+		{Kind: domain.EventMessage, Role: domain.RoleUser, CompactSummary: true, Blocks: []domain.ContentBlock{{Type: "text",
+			Text: "This session is being continued from a previous conversation that ran out of context.\n\nSummary:\n1. The widget lexer was split."}}},
 	}
 	doc := domain.SessionDoc{CIR: domain.CIRDocument{}}
 	doc.CIR.Envelope.CIRVersion, doc.CIR.Envelope.SourceProvider = domain.CIRVersionV2, "claude"
@@ -218,14 +220,14 @@ func TestSearchHitSaysWhetherAnAgentOrTheToolSaidIt(t *testing.T) {
 	}
 	body := domain.AnchoredSessionBody{RuleVersion: domain.AnchoredSessionRuleVersion, Scope: domain.AnchoredScopeFolder, Records: len(events),
 		Content: &domain.AnchoredContent{Events: len(events), Parts: []domain.AnchoredContentPart{{Doc: doc.Hash, Events: len(events)}}},
-		Uncommitted: &domain.AnchoredUncommitted{AnchoredRange: domain.AnchoredRange{First: "m0", Last: "m7", FirstOrdinal: 0, LastOrdinal: len(events) - 1, FirstEvent: 0, Events: len(events)},
+		Uncommitted: &domain.AnchoredUncommitted{AnchoredRange: domain.AnchoredRange{First: "m0", Last: "m8", FirstOrdinal: 0, LastOrdinal: len(events) - 1, FirstEvent: 0, Events: len(events)},
 			Places: []domain.AnchoredPlace{{Worktree: "app", Branch: "topic", Rule: domain.AnchoredPlaceRecorded}}}}
 	if _, err := service.PutAnchoredSession(alice, repo, domain.ProviderClaude, "session-w", body); err != nil {
 		t.Fatal(err)
 	}
-	want := map[int]string{0: "user", 1: "assistant", 2: "agent", 3: "notice", 4: "notice", 5: "notice", 6: "agent", 7: "agent"}
+	want := map[int]string{0: "user", 1: "assistant", 2: "agent", 3: "notice", 4: "notice", 5: "notice", 6: "agent", 7: "agent", 8: "summary"}
 	got := map[int]string{}
-	for _, query := range []string{"fix the widget", "the widget parser is", "widget tests", "widget skill", "widget approval", "widget build", "widget docs", "review the widget"} {
+	for _, query := range []string{"fix the widget", "the widget parser is", "widget tests", "widget skill", "widget approval", "widget build", "widget docs", "review the widget", "widget lexer"} {
 		found, err := service.SearchAnchored(alice, repo, query)
 		if err != nil {
 			t.Fatal(err)
@@ -295,7 +297,7 @@ func TestSearchHitInASubSessionTakesItsUserSideForTheParent(t *testing.T) {
 			}
 		}
 	}
-	want := map[string]string{"child-claude/0": "agent", "child-claude/1": "notice", "child-claude/2": "assistant", "child-claude/3": "user", "child-codex/0": "user"}
+	want := map[string]string{"child-claude/0": "agent", "child-claude/1": "notice", "child-claude/2": "assistant", "child-claude/3": "summary", "child-codex/0": "user"}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("hit titles:\n got %v\nwant %v", got, want)
 	}

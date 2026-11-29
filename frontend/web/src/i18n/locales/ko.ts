@@ -937,6 +937,7 @@ export const ko = {
     noteMasked: '알려진 비밀 값 형식은 저장 전에 가려집니다.',
     agentRole: '에이전트',
     noticeRole: '알림',
+    summaryRole: '압축 요약',
     agentDelegate: '하위 에이전트에게 맡김',
     agentWorkflow: '워크플로를 시작함',
     agentMessageOut: '다른 에이전트에게 메시지를 보냄',

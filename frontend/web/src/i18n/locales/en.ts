@@ -934,6 +934,7 @@ export const en: Messages = {
     noteMasked: 'Known secret formats are masked before the note is stored.',
     agentRole: 'agent',
     noticeRole: 'notice',
+    summaryRole: 'compaction summary',
     agentDelegate: 'Asked a sub-agent',
     agentWorkflow: 'Started a workflow',
     agentMessageOut: 'Sent a message to another agent',
