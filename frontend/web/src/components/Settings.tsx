@@ -224,7 +224,7 @@ function ArchiveSection({ repositoryMetadata }: { repositoryMetadata: Repository
     <div className={archived ? 'danger-zone' : 'settings-upload archive-divider'}>
       <span className={archived ? 'warn-red-label' : 'label'}>{t('settings.archive')}</span>
       <p className={archived ? 'warn-red' : 'hint'}>
-        {archived ? t('settings.archivedDesc') : t('settings.archiveDesc')}
+        <Rich>{archived ? t('settings.archivedDesc') : t('settings.archiveDesc')}</Rich>
       </p>
       <button
         type="button"

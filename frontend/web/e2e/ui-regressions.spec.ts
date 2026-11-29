@@ -356,14 +356,14 @@ test('members page orders invites, role capabilities, and members without page o
 
   await page.reload();
   await expect(matrix).toBeVisible();
-  await page.locator('.tabs').getByRole('button', { name: /^Connected/ }).click();
+  await page.locator('.tabs').getByRole('button', { name: /^Code repositories/ }).click();
   await expect(page).toHaveURL(/\/alice\/cxthub\?tab=connections$/);
-  await expect(page.locator('.tab.on')).toContainText('Connected');
+  await expect(page.locator('.tab.on')).toContainText('Code repositories');
   await page.goBack();
   await expect(page).toHaveURL(/\/alice\/cxthub\?tab=members$/);
   await expect(matrix).toBeVisible();
   await page.goForward();
-  await expect(page.locator('.tab.on')).toContainText('Connected');
+  await expect(page.locator('.tab.on')).toContainText('Code repositories');
   await page.locator('.tabs').getByRole('button', { name: 'Settings', exact: true }).click();
   await expect(page).toHaveURL(/\/alice\/cxthub\?tab=settings$/);
   await expect(page.locator('.permission-controls')).toBeVisible();

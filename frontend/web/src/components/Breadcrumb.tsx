@@ -131,7 +131,7 @@ export function Breadcrumb({
               }
               setOpen(!open);
             }}
-            aria-label={t('common.switchRepository')}
+            aria-label={`${name}, ${t('common.switchRepository')}`}
             aria-expanded={open}
             aria-haspopup="dialog"
             aria-controls={open ? menuId : undefined}

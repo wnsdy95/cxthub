@@ -38,7 +38,7 @@ test('repository name opens searchable switching with keyboard, history and outs
   await page.goto('/alice/cxthub');
   await expect(page.locator('.tab.on')).toHaveText('Sessions');
   await expect(page.locator('.app-side-left, .repository-list')).toHaveCount(0);
-  const trigger = page.getByRole('button', { name: 'Switch repository', exact: true });
+  const trigger = page.getByRole('button', { name: /, Switch repository$/ });
   await expect(trigger).toContainText('cxthub');
   await trigger.click();
   const search = page.getByRole('combobox', { name: 'Search repositories' });
@@ -131,7 +131,9 @@ test('right details are collapsible without reading the sessions again and persi
   const panel = page.getByRole('complementary', { name: 'Repository details' });
   await expect(panel).toContainText('Team defaults');
   await expect(panel).toContainText('.cxtsecrets');
-  await expect(panel).toContainText('Save locally');
+  // Nothing is set: the panel says what the secrets are for instead of offering to save them.
+  await expect(panel).toContainText('Values listed here are masked before a conversation is uploaded.');
+  await expect(panel.getByRole('button', { name: 'Save locally' })).toHaveCount(0);
   await expect(page.locator('.tab.on')).toHaveText('Sessions');
   const main = page.locator('main');
   const before = await main.boundingBox();
@@ -156,9 +158,9 @@ test('right details are collapsible without reading the sessions again and persi
   await page.keyboard.press('Escape');
   await expect(panel).toHaveCount(0);
   await page.getByRole('button', { name: 'Show repository details' }).click();
-  await page.locator('.tabs').getByRole('button', { name: /^Connected/ }).click();
+  await page.locator('.tabs').getByRole('button', { name: /^Code repositories/ }).click();
   await expect(panel).toBeVisible();
-  await expect(page.locator('.tab.on')).toContainText('Connected');
+  await expect(page.locator('.tab.on')).toContainText('Code repositories');
   expect(errors).toEqual([]);
   expect(fixture.unexpected).toEqual([]);
 });
@@ -177,7 +179,7 @@ test('signed-in public nonmembers retain accessible mobile header controls', asy
     const navigation = (await header.locator('.topbar-left').boundingBox())!;
     const controls = (await header.locator('.who').boundingBox())!;
     expect(controls.y).toBeGreaterThanOrEqual(navigation.y + navigation.height);
-    const trigger = header.getByRole('button', { name: 'Switch repository', exact: true });
+    const trigger = header.getByRole('button', { name: /, Switch repository$/ });
     expect((await trigger.boundingBox())!.width).toBeGreaterThan(40);
     await trigger.click();
     await expect(page.getByRole('combobox', { name: 'Search repositories' })).toBeFocused();
@@ -219,6 +221,12 @@ for (const width of [390, 900]) {
     expect(bounds!.x + bounds!.width).toBeLessThanOrEqual(width);
     await page.screenshot({ path: testInfo.outputPath(`repository-menu-${width}.png`), fullPage: true });
     await page.getByRole('combobox', { name: 'Search repositories' }).press('Escape');
+    // Below 1000px the details start closed, so the sessions come first; opened, they follow the content.
+    await page.getByRole('button', { name: 'Show repository details' }).click();
+    const details = page.getByRole('complementary', { name: 'Repository details' });
+    await expect(details).toBeVisible();
+    expect((await details.boundingBox())!.y).toBeGreaterThan((await page.locator('main').boundingBox())!.y);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
     await page.getByRole('button', { name: 'Hide repository details' }).click();
     await expect(page.locator('main')).toBeVisible();
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
