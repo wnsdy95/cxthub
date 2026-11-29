@@ -162,8 +162,8 @@ func TestPGSpawningCallIsKeptWithTheReport(t *testing.T) {
 }
 
 // A conversation hit on PostgreSQL is titled from the matched event's agent
-// fields, read from the beginning of the event, and a compaction summary
-// longer than that beginning from the line above it.
+// fields, read from the beginning of the event, and a compaction summary or
+// a summary cxt seeded, longer than that beginning, from its first line.
 func TestPGSearchHitSaysWhetherAnAgentOrTheToolSaidIt(t *testing.T) {
 	provider := newRemoteGitTestProvider(100)
 	provider.heads["main"] = provider.chain(1, "")
@@ -177,6 +177,8 @@ func TestPGSearchHitSaysWhetherAnAgentOrTheToolSaidIt(t *testing.T) {
 		{Kind: domain.EventMessage, Seq: 2, Role: domain.RoleUser, AgentMessage: true, AgentAuthor: "harness:claude-code", Blocks: []domain.ContentBlock{{Type: "text", Text: "Base directory for the gadget skill."}}},
 		{Kind: domain.EventMessage, Seq: 3, Role: domain.RoleUser, CompactSummary: true, Blocks: []domain.ContentBlock{{Type: "text",
 			Text: "This session is being continued from a previous conversation that ran out of context.\n\nSummary:\n1. " + strings.Repeat("The lexer was split. ", 80) + "The lexer tokens were counted."}}},
+		{Kind: domain.EventMessage, Seq: 4, Role: domain.RoleUser, CompactSummary: true, Blocks: []domain.ContentBlock{{Type: "text",
+			Text: "[cxt seed] Branch-switch context: main -> topic\n\n" + strings.Repeat("The scanner was kept. ", 80) + "The gauge cache was dropped."}}},
 	}
 	raw, err := domain.CanonicalBytes(doc.CIR)
 	if err != nil {
@@ -186,16 +188,16 @@ func TestPGSearchHitSaysWhetherAnAgentOrTheToolSaidIt(t *testing.T) {
 	if _, err := storage.PutDoc(ctx, repo, doc); err != nil {
 		t.Fatal(err)
 	}
-	body := domain.AnchoredSessionBody{RuleVersion: domain.AnchoredSessionRuleVersion, Scope: domain.AnchoredScopeFolder, Records: 4,
-		Content:     &domain.AnchoredContent{Events: 4, Parts: []domain.AnchoredContentPart{{Doc: doc.Hash, Events: 4}}},
-		Uncommitted: &domain.AnchoredUncommitted{AnchoredRange: domain.AnchoredRange{First: "m1", Last: "m4", FirstOrdinal: 0, LastOrdinal: 3, FirstEvent: 0, Events: 4}, Places: []domain.AnchoredPlace{}, Unplaced: true}}
+	body := domain.AnchoredSessionBody{RuleVersion: domain.AnchoredSessionRuleVersion, Scope: domain.AnchoredScopeFolder, Records: 5,
+		Content:     &domain.AnchoredContent{Events: 5, Parts: []domain.AnchoredContentPart{{Doc: doc.Hash, Events: 5}}},
+		Uncommitted: &domain.AnchoredUncommitted{AnchoredRange: domain.AnchoredRange{First: "m1", Last: "m5", FirstOrdinal: 0, LastOrdinal: 4, FirstEvent: 0, Events: 5}, Places: []domain.AnchoredPlace{}, Unplaced: true}}
 	if _, err := service.PutAnchoredSession(alice, repo, domain.ProviderClaude, "session-1", body); err != nil {
 		t.Fatal(err)
 	}
-	// A session gives at most three hits, so the summary is looked for on its
+	// A session gives at most three hits, so each summary is looked for on its
 	// own.
 	titles := map[int]string{}
-	for _, query := range []string{"gadget", "lexer tokens"} {
+	for _, query := range []string{"gadget", "lexer tokens", "gauge cache"} {
 		var found domain.AnchoredSearchResult
 		for round := 0; round < 5; round++ {
 			if found, err = service.SearchAnchored(alice, repo, query); err != nil {
@@ -214,7 +216,7 @@ func TestPGSearchHitSaysWhetherAnAgentOrTheToolSaidIt(t *testing.T) {
 			}
 		}
 	}
-	if want := map[int]string{0: "user", 1: "agent", 2: "notice", 3: "summary"}; !reflect.DeepEqual(titles, want) {
+	if want := map[int]string{0: "user", 1: "agent", 2: "notice", 3: "summary", 4: "summary"}; !reflect.DeepEqual(titles, want) {
 		t.Fatalf("hit titles: %v", titles)
 	}
 }

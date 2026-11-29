@@ -252,9 +252,10 @@ const anchoredSpeakerPrefix = 1 << 10
 
 // anchoredSpeakers names who said each matched message of one document, as a
 // conversation hit is titled: "agent" for another agent's message, "notice"
-// for what the coding tool wrote, and otherwise the speaker's role; in a
-// Claude sub-session (sub), what is on the user's side is otherwise the
-// parent's. The search index keeps only the role and the text, so the
+// for what the coding tool wrote, "summary" for a compaction summary or a
+// summary cxt seeded, and otherwise the speaker's role; in a Claude
+// sub-session (sub), what is on the user's side is otherwise the parent's.
+// The search index keeps only the role and the text, so the
 // beginning of each message that is not a system or developer message is
 // read for its agent fields, with the document opened once for all of them.
 // When they cannot be read so, the messages are named by role and text alone.

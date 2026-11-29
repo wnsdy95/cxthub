@@ -685,8 +685,8 @@ function SearchResults({ repo, query, href }: { repo: Repo; query: string; href:
             : hit.kind === 'note' && hit.target ? hit.target.kind === 'commit' ? anchoredShortSha(hit.target.commit) : hit.target.kind === 'branch' ? hit.target.branch : hit.target.worktree
             : '';
           // A part of a conversation is titled by who said it: the server names another agent's message, the coding
-          // tool's notice and a compaction summary apart from the person's words (and an older server calls a notice by
-          // its role).
+          // tool's notice and a summary of an earlier context (a compaction summary, or a summary cxt seeded) apart from
+          // the person's words (and an older server calls a notice by its role).
           const title = hit.kind !== 'segment' ? hit.title : hit.title === 'agent' ? t('anchored.agentRole')
             : ['notice', 'system', 'developer'].includes(hit.title) ? t('anchored.noticeRole')
             : hit.title === 'summary' ? t('anchored.summaryRole') : hit.title;

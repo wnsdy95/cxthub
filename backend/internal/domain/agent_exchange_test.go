@@ -192,6 +192,11 @@ func TestConversationSpeakerNamesNoticesAndAgents(t *testing.T) {
 		"a summary after leading space":     {RoleUser, false, "", "\n This session is being continued from a previous conversation.", "summary"},
 		"a person quoting the opening line": {RoleUser, false, "", "Why does it say This session is being continued from a previous conversation?", "user"},
 		"an agent passing a summary on":     {RoleUser, true, "a1", "This session is being continued from a previous conversation.", "agent"},
+		"a branch seed summary":             {RoleUser, false, "", "[cxt seed] Branch-switch context: main -> topic\n\nSummary:\n1. Fix the parser.", "summary"},
+		"a resumed seed summary":            {RoleUser, false, "", "[cxt] This session was resumed from a branch context seed. 12 events were omitted.", "summary"},
+		"a seed after leading space":        {RoleUser, false, "", " \ufeff\n[cxt seed] Branch-switch context: main", "summary"},
+		"a person quoting a seed line":      {RoleUser, false, "", "What is [cxt seed] Branch-switch context: for?", "user"},
+		"an incomplete seed line":           {RoleUser, false, "", "[cxt seed] Branch-switch context", "user"},
 	} {
 		if got := ConversationSpeaker(c.role, c.agent, c.author, c.text); got != c.want {
 			t.Errorf("%s: %q, want %q", name, got, c.want)
@@ -218,6 +223,8 @@ func TestSubSessionSpeakerTakesTheUnmarkedUserSideForTheParent(t *testing.T) {
 		"a system message":             {RoleSystem, false, "", "Approval mode changed.", "notice"},
 		"the sub-agent's answer":       {RoleAssistant, false, "", "Reviewed.", "assistant"},
 		"a compaction summary":         {RoleUser, false, "", "This session is being continued from a previous conversation that ran out of context.\n\nSummary:\n1. Review the parser.", "summary"},
+		"a branch seed summary":        {RoleUser, false, "", "[cxt seed] Branch-switch context: main -> topic", "summary"},
+		"a resumed seed summary":       {RoleUser, false, "", "\n[cxt] This session was resumed from a branch context seed. 12 events were omitted.", "summary"},
 	} {
 		if got := SubSessionSpeaker(c.role, c.agent, c.author, c.text); got != c.want {
 			t.Errorf("%s: %q, want %q", name, got, c.want)

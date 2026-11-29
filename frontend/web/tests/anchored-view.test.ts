@@ -515,16 +515,16 @@ const largeHandBack = { event_index: 1, byte_offset: 0, next: 65536, total_bytes
 assert.match(renderRows([message(0, 'user', 'Paste it.'), large], { provider: 'claude' }, largeHandBack),
   /data-large-message="exchange"><span class="msg-role">agent<\/span>.*?Report from a sub-agent.*?A long rep/s, 'its first fragment says it is a report');
 
-// A hit in a conversation is titled by who said it: another agent's message, a notice and a compaction summary are not
-// the person's.
+// A hit in a conversation is titled by who said it: another agent's message, a notice and a summary of an earlier context
+// (a compaction summary, or a summary cxt seeded) are not the person's.
 const agentHits = renderSearch('lexer', { truncated: false, hits: [
   { kind: 'segment', title: 'agent', snippet: 'The lexer misses tabs.', provider: 'claude', session_id: 'parent-session', segment_no: 1, event: 3 },
   { kind: 'segment', title: 'notice', snippet: 'lexer task finished', provider: 'claude', session_id: 'parent-session', segment_no: 1, event: 4 },
   { kind: 'segment', title: 'system', snippet: 'lexer hook', provider: 'codex', session_id: 'parent-session', segment_no: 1, event: 5 },
   { kind: 'segment', title: 'summary', snippet: 'The lexer was split.', provider: 'claude', session_id: 'parent-session', segment_no: 1, event: 6 },
 ] });
-assert.deepEqual([...agentHits.matchAll(/<\/code><\/a> <span>([^<]+)<\/span>/g)].map(match => match[1]), ['agent', 'notice', 'notice', 'compaction summary']);
+assert.deepEqual([...agentHits.matchAll(/<\/code><\/a> <span>([^<]+)<\/span>/g)].map(match => match[1]), ['agent', 'notice', 'notice', 'context summary']);
 assert.equal(translate('ko', 'anchored.agentRole'), '\uC5D0\uC774\uC804\uD2B8');
-assert.equal(translate('ko', 'anchored.summaryRole'), '\uC555\uCD95 \uC694\uC57D');
+assert.equal(translate('ko', 'anchored.summaryRole'), '\uCEE8\uD14D\uC2A4\uD2B8 \uC694\uC57D');
 assert.equal(translate('ko', 'anchored.agentRelayedRequest'), '\uC6CC\uD06C\uD50C\uB85C\uAC00 \uC804\uD55C \uC0AC\uB78C\uC758 \uC694\uCCAD');
 console.log('sessions tab: lists by worktree, branch and commit; a session opens with a divider at each segment');
