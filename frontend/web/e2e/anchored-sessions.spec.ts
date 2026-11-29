@@ -280,6 +280,14 @@ test('the sessions tab shows a member their sessions by commit, branch and workt
   await results.getByRole('link', { name: /parent-s · Segment 2/ }).click();
   await expect(page).toHaveURL(url('?tab=sessions&session=claude%3Aparent-session&segment=2&event=21'));
   await expect(page.locator('[data-event-index="21"].target')).toBeInViewport();
+  // Another link into the same part, as the next hit, is brought into view as well.
+  await expect(page.locator('[data-event-index="39"]')).not.toBeInViewport();
+  await page.evaluate(() => {
+    history.pushState(null, '', `${location.pathname}?tab=sessions&session=claude%3Aparent-session&segment=2&event=39`);
+    dispatchEvent(new PopStateEvent('popstate'));
+  });
+  await expect(page.locator('[data-event-index="39"].target')).toBeInViewport();
+  await page.goBack();
   await page.goBack();
   await box.fill('nothing like it');
   await box.press('Enter');

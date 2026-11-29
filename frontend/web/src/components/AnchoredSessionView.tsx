@@ -351,16 +351,17 @@ function AnchoredEvents({ repoId, provider, sessionId, revision, total, parts, f
   useEffect(() => {
     if (!reached && hasNextPage && !isFetching && !query.error) void fetchNextPage();
   }, [reached, hasNextPage, isFetching, query.error, fetchNextPage]);
-  const scrolled = useRef(false);
+  // The event last brought into view: another link into the same part, as the next search hit, is brought into view too.
+  const scrolled = useRef<number>();
   useEffect(() => {
-    if (target === undefined || scrolled.current || !reached) return;
+    if (target === undefined || scrolled.current === target || !reached) return;
     let frame = 0;
     let tries = 0;
     // A fold that holds the event opens a render later, so it is looked for over a few frames.
     const look = () => {
       const row = document.querySelector(`.anchor-conversation [data-event-index="${target}"]`);
       if (row) {
-        scrolled.current = true;
+        scrolled.current = target;
         row.scrollIntoView({ block: 'center' });
       } else if (tries++ < 30) frame = requestAnimationFrame(look);
     };
