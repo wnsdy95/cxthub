@@ -95,7 +95,10 @@ func (s *BranchSummaryService) DeliverBranchSummary(ctx context.Context, in inbo
 // domain.SummaryForAnotherSession, and home folders are masked. No open task
 // is given, whatever list the summary holds. A summary longer than the room
 // left loses whole parts, the least useful first (domain.FitSummarySections),
-// before its beginning is cut. A summary that says nothing after the
+// before its beginning is cut. A key fact is given only when the summary as
+// it is given does not already say it: the facts are read from the
+// summary's own sections, so most are said there, and one comes back when
+// its section is dropped for room. A summary that says nothing after the
 // projection gives no text.
 func renderBranchSummary(branch string, memory domain.AnchoredMemory, summary domain.AnchoredSummary) string {
 	digest := boundCarriedDigest(domain.MemoryDigest{Summary: summary.Body.Summary, KeyFacts: summary.Body.KeyFacts})
@@ -111,9 +114,50 @@ func renderBranchSummary(branch string, memory domain.AnchoredMemory, summary do
 	intro := branchSummaryHeader(branch, memory, summary) + "\nSummary:\n"
 	// renderSeedDigestWithHeader gives the summary what the header and the
 	// key facts leave, less the two line ends around it; there is no task.
-	keyFacts := renderSeedBulletSection("Key facts:", seedWorthyFacts(digest.KeyFacts), domain.BranchSummaryMaxBytes/6)
-	digest.Summary = domain.FitSummarySections(digest.Summary, domain.BranchSummaryMaxBytes-len(intro)-len(keyFacts)-2)
+	// Fewer sections leave more facts unsaid and less room, so the facts and
+	// the room are worked out again until they agree; each round gives more
+	// facts, so there are at most as many rounds as facts.
+	whole, facts := digest.Summary, seedWorthyFacts(digest.KeyFacts)
+	unsaid := unsaidFacts(whole, facts)
+	for round := 0; ; round++ {
+		keyFacts := renderSeedBulletSection("Key facts:", unsaid, domain.BranchSummaryMaxBytes/6)
+		digest.Summary = domain.FitSummarySections(whole, domain.BranchSummaryMaxBytes-len(intro)-len(keyFacts)-2)
+		more := unsaidFacts(digest.Summary, facts)
+		if len(more) <= len(unsaid) || round >= len(facts) {
+			break
+		}
+		unsaid = more
+	}
+	digest.KeyFacts = unsaid
 	return renderSeedDigestWithHeader(digest, intro, domain.BranchSummaryMaxBytes)
+}
+
+// unsaidFacts gives the facts that the summary, as a session is given it,
+// does not say, in their order. A fact is said when its words appear in the
+// summary in the same order, whatever the spaces and bold marks between
+// them; a fact cut short with an ellipsis is said when what is left of it
+// begins words of the summary.
+func unsaidFacts(summary string, facts []string) []string {
+	said := " " + sameWords(domain.HistoricalPromptProjection(domain.MemoryDigest{Summary: summary}).Summary) + " "
+	out := make([]string, 0, len(facts))
+	for _, fact := range facts {
+		fact = strings.TrimSpace(fact)
+		left, cut := strings.CutSuffix(fact, "…")
+		words := " " + sameWords(left)
+		if !cut {
+			words += " "
+		}
+		if strings.TrimSpace(words) == "" || !strings.Contains(said, words) {
+			out = append(out, fact)
+		}
+	}
+	return out
+}
+
+// sameWords is a text with its bold marks taken out and its spaces made
+// single, as the distiller reads a key fact from a summary's bullet.
+func sameWords(text string) string {
+	return strings.Join(strings.Fields(strings.ReplaceAll(text, "**", "")), " ")
 }
 
 // branchSummaryHeader says where the summary comes from: which history the

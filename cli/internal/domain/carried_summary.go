@@ -319,9 +319,10 @@ func withoutEmptyDigest(summary string) string {
 // parts of it, the least useful to another session first: the files the
 // session touched, then the errors it met; then the oldest lines of the
 // conversation after the summary, while that conversation takes more than
-// half of the room; then the concepts it used (whose top-level items are also
-// given as key facts) and the problems it solved; then the rest of those
-// lines, the newest last. What is still too long is the caller's to cut.
+// half of the room; then the concepts it used (whose top-level items a
+// branch summary then gives as key facts) and the problems it solved; then
+// the rest of those lines, the newest last. What is still too long is the
+// caller's to cut.
 func FitSummarySections(summary string, room int) string {
 	withoutSections := func(prefixes ...string) {
 		for _, prefix := range prefixes {

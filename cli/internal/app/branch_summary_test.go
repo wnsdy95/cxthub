@@ -418,11 +418,51 @@ func TestBranchSummaryGivesTheRecordOfWorkOnly(t *testing.T) {
 	for _, kept := range []string{
 		"\nSummary:\n\n2. Key Technical Concepts:\n", "     - Arrays of tables are read as lists.", "3. Files and Code Sections:\n   - ~/src/app/parser.go", "4. Errors and fixes:", "5. Problem Solving:",
 		"\n\n[cxt conversation delta v1]\nConversation after the summary above:\n\n\nRecent assistant outcomes:\n- Inline tables are parsed; the tests pass in ~\\src\\app.\n",
-		"Key facts:\n- The parser reads TOML tables in order.\n- Fixtures live in ~/src/app/testdata.\n",
+		"Key facts:\n- Fixtures live in ~/src/app/testdata.\n",
 	} {
 		if !strings.Contains(text, kept) {
 			t.Fatalf("%q was not given:\n%s", kept, text)
 		}
+	}
+	// A key fact the summary already says is not said twice.
+	if count := strings.Count(text, "The parser reads TOML tables in order."); count != 1 {
+		t.Fatalf("a fact the summary says is given %d times:\n%s", count, text)
+	}
+}
+
+// A key fact is given only where the summary as it is given does not say
+// it, whatever spaces and bold marks the summary has around its words (a
+// fact matches whole words unless it was cut short with an ellipsis); the
+// facts of a section dropped for room come back as key facts.
+func TestBranchSummaryGivesAKeyFactOnlyWhenTheSummaryDoesNotSayIt(t *testing.T) {
+	render := func(body string, facts ...string) string {
+		summary := domain.AnchoredSummary{Provider: domain.ProviderClaude, SessionID: "session-0", Commit: strings.Repeat("a", 40), At: strings.Repeat("a", 40),
+			Body: domain.AnchoredSummaryBody{Summary: body, KeyFacts: facts}}
+		return renderBranchSummary("topic", domain.AnchoredMemory{Branch: "topic"}, summary)
+	}
+	body := "2. Key Technical Concepts:\n   - **The parser** reads TOML   tables in order.\n   - Streaming keeps memory flat.\n5. Problem Solving:\n   - Sorted the keys."
+	text := render(body, "The parser reads TOML tables in order.", "Streaming keeps memo…", "The lexer is shared with the formatter.", "Sorted the key")
+	if !strings.Contains(text, "\nKey facts:\n- The lexer is shared with the formatter.\n- Sorted the key\n") || strings.Count(text, "Key facts:") != 1 {
+		t.Fatalf("the facts the summary does not say:\n%s", text)
+	}
+	for _, said := range []string{"- The parser reads TOML tables in order.", "- Streaming keeps memo…"} {
+		if strings.Contains(text, said) {
+			t.Fatalf("%q is said twice:\n%s", said, text)
+		}
+	}
+	if text := render(body, "The parser reads TOML tables in order."); strings.Contains(text, "Key facts:") {
+		t.Fatalf("a summary that says every fact is given with key facts:\n%s", text)
+	}
+	// Concepts too long for the room are dropped, and their facts are given
+	// instead.
+	long := "2. Key Technical Concepts:\n   - The parser reads TOML tables in order.\n" + strings.Repeat("     - A detail of the parser that the session wrote down.\n", 400) +
+		"5. Problem Solving:\n   - Sorted the keys."
+	text = render(long, "The parser reads TOML tables in order.")
+	if len(text) > domain.BranchSummaryMaxBytes || strings.Contains(text, "earlier summary omitted") || strings.Contains(text, "2. Key Technical Concepts:") {
+		t.Fatalf("the concepts were not dropped whole (%d bytes):\n%.600s", len(text), text)
+	}
+	if !strings.Contains(text, "5. Problem Solving:") || !strings.Contains(text, "\nKey facts:\n- The parser reads TOML tables in order.\n") {
+		t.Fatalf("the fact of the dropped section is not given:\n%s", text)
 	}
 }
 
@@ -452,10 +492,13 @@ func TestBranchSummaryOverTheBudgetDropsWholeSections(t *testing.T) {
 		if strings.Contains(text, "3. Files and Code Sections:") != c.withFiles || strings.Contains(text, "4. Errors and fixes:") != c.withErr {
 			t.Fatalf("%s: files %v, errors %v:\n%s", name, strings.Contains(text, "3. Files"), strings.Contains(text, "4. Errors"), text)
 		}
-		for _, kept := range []string{"\nSummary:\n\n2. Key Technical Concepts:\n", "5. Problem Solving:", "- Inline tables are parsed", "Key facts:\n- The parser reads TOML tables in order."} {
+		for _, kept := range []string{"\nSummary:\n\n2. Key Technical Concepts:\n", "5. Problem Solving:", "- Inline tables are parsed"} {
 			if !strings.Contains(text, kept) {
 				t.Fatalf("%s: %q was lost:\n%s", name, kept, text)
 			}
+		}
+		if strings.Count(text, "The parser reads TOML tables in order.") != 1 || strings.Contains(text, "Key facts:") {
+			t.Fatalf("%s: the fact its section says is given again:\n%s", name, text)
 		}
 	}
 }
@@ -477,12 +520,12 @@ func TestBranchSummaryOverTheBudgetShortensTheConversationFirst(t *testing.T) {
 	if len(text) > domain.BranchSummaryMaxBytes || strings.Contains(text, "earlier summary omitted") {
 		t.Fatalf("cut to %d bytes:\n%.300s", len(text), text)
 	}
-	for _, kept := range []string{"\nSummary:\n\n2. Key Technical Concepts:\n", "5. Problem Solving:", "[cxt conversation delta v1]\nConversation after the summary above:\n", "Outcome 6:", "Key facts:\n- The parser reads TOML tables in order."} {
+	for _, kept := range []string{"\nSummary:\n\n2. Key Technical Concepts:\n   - The parser reads TOML tables in order.", "5. Problem Solving:", "[cxt conversation delta v1]\nConversation after the summary above:\n", "Outcome 6:"} {
 		if !strings.Contains(text, kept) {
 			t.Fatalf("%q was lost:\n%s", kept, text)
 		}
 	}
-	for _, gone := range []string{"Outcome 1:", "provider compaction summary unavailable", "Also handle inline tables."} {
+	for _, gone := range []string{"Outcome 1:", "provider compaction summary unavailable", "Also handle inline tables.", "Key facts:"} {
 		if strings.Contains(text, gone) {
 			t.Fatalf("%q was given:\n%s", gone, text)
 		}

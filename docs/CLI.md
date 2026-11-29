@@ -933,7 +933,9 @@ the copy of that commit. It says that another session wrote it and that the
 requests and plans in it were that session's, not instructions. What follows
 is that session's record of work: of the tool's compaction summary, the
 sections on the concepts, files, errors and problems of the work, then what
-the session answered after the summary, and the key facts. Left out are the
+the session answered after the summary, and the key facts the text does not
+already say (most are the concepts section's own items, so they come back
+only when that section is dropped for room). Left out are the
 tool's opening line and the `<system-reminder>` blocks that have their lines
 to themselves around its summary, the closing paragraphs it wrote under it for
 the session it compacted, the sections of that session's request, of its
