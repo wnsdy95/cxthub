@@ -5,6 +5,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/wnsdy95/cxthub/backend/internal/app/documentquery"
 	"github.com/wnsdy95/cxthub/backend/internal/domain"
@@ -232,13 +233,19 @@ func (s *Service) searchAnchoredConversations(ctx context.Context, repo domain.C
 				found = append(found, event)
 				kept++
 			}
-			titles := s.anchoredSpeakers(reads, repo, part.Doc, session.view.Provider == domain.ProviderClaude && session.view.Body.Sub, found)
+			titles, times := s.anchoredSpeakers(reads, repo, part.Doc, session.view.Provider == domain.ProviderClaude && session.view.Body.Sub, found)
 			for position, event := range found {
 				index := begins + event.Index
 				segmentNo, rest, _ := session.view.Body.EventPart(index)
 				snippet, _ := domain.AnchoredSnippet(event.Text, query)
+				// A hit is dated by when its message was recorded; when that
+				// cannot be read, by the end of the part it is in.
+				at := times[position]
+				if at == nil {
+					at = session.view.Body.PartEndedAt(segmentNo, rest)
+				}
 				hits = append(hits, domain.AnchoredSearchHit{Kind: domain.AnchoredHitSegment, Title: titles[position], Snippet: snippet,
-					Provider: session.view.Provider, SessionID: session.view.SessionID, SegmentNo: segmentNo, Rest: rest, Event: &index, At: session.view.Body.EndedAt})
+					Provider: session.view.Provider, SessionID: session.view.SessionID, SegmentNo: segmentNo, Rest: rest, Event: &index, At: at})
 			}
 		}
 	}
@@ -247,8 +254,9 @@ func (s *Service) searchAnchoredConversations(ctx context.Context, repo domain.C
 
 // anchoredSpeakerPrefix is how much of a matched event is read to learn
 // whether another agent or the coding tool said it: the agent fields come
-// first in its canonical form.
-const anchoredSpeakerPrefix = 1 << 10
+// first in its canonical form. An event no longer than this is read whole,
+// and so also says when it was recorded.
+const anchoredSpeakerPrefix = 16 << 10
 
 // anchoredSpeakers names who said each matched message of one document, as a
 // conversation hit is titled: "agent" for another agent's message, "notice"
@@ -259,7 +267,8 @@ const anchoredSpeakerPrefix = 1 << 10
 // beginning of each message that is not a system or developer message is
 // read for its agent fields, with the document opened once for all of them.
 // When they cannot be read so, the messages are named by role and text alone.
-func (s *Service) anchoredSpeakers(ctx context.Context, repo, doc domain.ContentHash, sub bool, events []domain.DocEventIndex) []string {
+// It also gives the time each message read whole was recorded at, or nil.
+func (s *Service) anchoredSpeakers(ctx context.Context, repo, doc domain.ContentHash, sub bool, events []domain.DocEventIndex) ([]string, []*time.Time) {
 	read := make([]int, 0, len(events))
 	for _, event := range events {
 		if role := domain.Role(event.Role); role != domain.RoleSystem && role != domain.RoleDeveloper {
@@ -277,14 +286,16 @@ func (s *Service) anchoredSpeakers(ctx context.Context, repo, doc domain.Content
 		speaker = domain.SubSessionSpeaker
 	}
 	titles := make([]string, len(events))
+	times := make([]*time.Time, len(events))
 	for position, event := range events {
 		agent, author := false, ""
 		if start, ok := starts[event.Index]; ok {
 			agent, author = domain.CIREventAgentMarks(start)
+			times[position] = domain.CIREventTime(start)
 		}
 		titles[position] = speaker(domain.Role(event.Role), agent, author, event.Text)
 	}
-	return titles
+	return titles, times
 }
 
 var _ inbound.AnchoredSearch = (*Service)(nil)
