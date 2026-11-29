@@ -2,9 +2,9 @@
 // the sessions spawned inside each part, the agents it exchanged calls with,
 // and the whole conversation with a divider where each part begins.
 import { useEffect, useMemo, useRef, useState } from 'react';
-import type { AnchoredSelection } from '../route';
+import { replacePath, type AnchoredSelection } from '../route';
 import type { AnchoredProvider, AnchoredSessionSummary, Repo } from '../types';
-import { api } from '../api';
+import { api, ApiError } from '../api';
 import { useAnchoredEvents, useAnchoredSession, useAnchoredSessionCalls, useSetAnchoredSessionArchived } from '../hooks';
 import {
   ANCHORED_PROVIDERS, anchoredKey, anchoredOpenStarts, anchoredPartIndex, anchoredPartners, anchoredParts, anchoredShortId, anchoredShortSha,
@@ -17,13 +17,17 @@ import { useT } from '../i18n';
 import { AppLink } from './AppLink';
 import { EventStream } from './EventStream';
 import { AgentExchangeContext, type AgentExchangeLinks } from './AgentExchangeRow';
-import { CONVERSATION_MODES, DEFAULT_CONVERSATION_MODE, type ConversationMode } from '../conversationView';
-import { delegateResultCandidates, messageText, taskNotificationCall, workflowMessage } from '../agentExchange';
+import { CONVERSATION_MODES, DEFAULT_CONVERSATION_MODE, conversationItems, type ConversationMode } from '../conversationView';
+import { delegateResultCandidates, messageText, notificationName, taskNotificationCall, workflowMessage } from '../agentExchange';
 
 type Href = (selection?: AnchoredSelection) => string;
 
-export function AnchoredSessionView({ repo, provider, sessionId, segment, rest, index, href, manage = false }: {
+export function AnchoredSessionView({ repo, provider, sessionId, segment, rest, event, view, index, href, manage = false }: {
   repo: Repo; provider: AnchoredProvider; sessionId: string; segment?: number; rest?: boolean; index: AnchoredIndex; href: Href;
+  /** The event a link points to, as a search hit: the conversation is read and scrolled to it. */
+  event?: number;
+  /** How the conversation is shown, when the address says it. */
+  view?: 'prompts' | 'all';
   /** True for a reader who manages the repository and so archives and restores any member's session. */
   manage?: boolean;
 }) {
@@ -32,8 +36,11 @@ export function AnchoredSessionView({ repo, provider, sessionId, segment, rest, 
   const listed = index.sessions.get(anchoredKey(provider, sessionId)) ?? index.archived.get(anchoredKey(provider, sessionId));
   const archive = useSetAnchoredSessionArchived();
   const [confirming, setConfirming] = useState(false);
-  // The conversation opens with only what was said; the work behind an answer opens on demand.
-  const [mode, setMode] = useState<ConversationMode>(DEFAULT_CONVERSATION_MODE);
+  // The conversation opens with only what was said; the work behind an answer opens on demand. The address keeps another choice.
+  const mode: ConversationMode = view ?? DEFAULT_CONVERSATION_MODE;
+  // The session's first prompt, once the conversation is read from its beginning: what the session is about.
+  const [lead, setLead] = useState<string>();
+  const [allParts, setAllParts] = useState(false);
   const sessionQ = useAnchoredSession(repo.id, provider, sessionId, listed?.revision);
   const body = sessionQ.data?.body;
   const parts = useMemo(() => (body ? anchoredParts(body) : []), [body]);
@@ -46,9 +53,15 @@ export function AnchoredSessionView({ repo, provider, sessionId, segment, rest, 
   const partners = useMemo(() => anchoredPartners(sessionId, callsQ.data ?? body?.agent_calls ?? []), [sessionId, callsQ.data, body]);
   if (sessionQ.isLoading) return <div className="skel" role="status" aria-label={t('anchored.loading')} style={{ height: 120 }} />;
   if (sessionQ.error || !body) {
-    return (
-      <p role="alert" className="err">
-        {sessionQ.error?.message ?? t('anchored.sessionMissing')} <button onClick={() => void sessionQ.refetch()}>{t('context.retryRead')}</button>
+    // A session the server does not have cannot come back by reading it again; a failed read can.
+    const missing = !sessionQ.error || (sessionQ.error instanceof ApiError && sessionQ.error.status === 404);
+    return missing ? (
+      <p role="alert" className="err" title={sessionQ.error?.message}>
+        {t('anchored.sessionMissing')} <AppLink href={href({ kind: 'all' })}>{t('anchored.allSessions')}</AppLink>
+      </p>
+    ) : (
+      <p role="alert" className="err" title={sessionQ.error?.message}>
+        {t('anchored.sessionReadFailed')} <button onClick={() => void sessionQ.refetch()}>{t('context.retryRead')}</button>
       </p>
     );
   }
@@ -65,18 +78,29 @@ export function AnchoredSessionView({ repo, provider, sessionId, segment, rest, 
   const first = anchoredPartIndex(parts, segment, rest);
   // There is a conversation to show from the first part on.
   const readable = Boolean(body.content) && anchoredStart(parts, first) !== undefined;
-  const session = (part?: AnchoredPart): AnchoredSelection => ({
+  const session = (part?: AnchoredPart): Extract<AnchoredSelection, { kind: 'session' }> => ({
     kind: 'session', provider, id: sessionId,
     ...(part?.kind === 'segment' ? { segment: part.no } : part?.kind === 'uncommitted' ? { rest: true as const } : {}),
+    ...(view ? { view } : {}),
   });
+  const setMode = (next: ConversationMode) => {
+    replacePath(href({ kind: 'session', provider, id: sessionId, ...(segment ? { segment } : rest ? { rest: true as const } : {}),
+      ...(event !== undefined ? { event } : {}), ...(next !== DEFAULT_CONVERSATION_MODE ? { view: next as 'prompts' | 'all' } : {}) }));
+  };
+  // A session that made no commit has only the part a commit would have closed.
+  const restLabel = body.segments.length === 0 ? t('anchored.noCommitYet') : t('anchored.afterLastCommit');
+  // A long list of segments shows the open one and those next to it until all are asked for.
+  const shownParts = allParts || parts.length <= 5 ? parts.map((part, position) => ({ part, position }))
+    : parts.map((part, position) => ({ part, position })).filter(({ position }) => Math.abs(position - first) <= 1);
   return (
     <article className="anchor-session">
       <header className="anchor-session-head">
         <p className="anchor-crumb">
           <AppLink href={href({ kind: 'all' })}>{t('anchored.allSessions')}</AppLink> /{' '}
           <span className="anchor-provider" style={{ color: ANCHORED_PROVIDERS[provider]?.ink }}>{ANCHORED_PROVIDERS[provider]?.name ?? provider}</span>{' '}
-          <code>{sessionId}</code>
+          <code title={sessionId}>{lead ? anchoredShortId(sessionId) : sessionId}</code>
         </p>
+        {lead && <h4 className="anchor-title">{lead}</h4>}
         {shared && (
           <p className="anchor-card-meta anchor-shared">{t('anchored.sharedBy', { name: listed?.uploader_name || t('anchored.aMember') })}</p>
         )}
@@ -85,7 +109,9 @@ export function AnchoredSessionView({ repo, provider, sessionId, segment, rest, 
           {body.started_at && <time dateTime={body.started_at}>{when(body.started_at)}</time>}
           {body.ended_at && <> – <time dateTime={body.ended_at}>{when(body.ended_at)}</time></>}
           {(body.started_at || body.ended_at) && ' · '}
-          {t('anchored.sessionCounts', { records: body.records, commands: body.commands, segments: body.segments.length })}
+          <span title={t('anchored.sessionCountsHint', { records: body.records })}>
+            {t('anchored.commandCount', { count: body.commands })} · {t('anchored.segmentCount', { count: body.segments.length })}
+          </span>
         </p>
         {body.parent && (
           <p className="anchor-card-meta">
@@ -97,7 +123,12 @@ export function AnchoredSessionView({ repo, provider, sessionId, segment, rest, 
             ) : (
               <code title={t('anchored.parentNotReported')}>{anchoredShortId(body.parent)}</code>
             )}
-            {summary?.spawned_in && <> · {summary.spawned_in.segment_no ? t('anchored.segmentNo', { no: summary.spawned_in.segment_no }) : t('anchored.afterLastCommit')} · {t(`anchored.spawn_${summary.spawned_in.rule}`)}</>}
+            {/* Where in the parent it started; how that was found is said on demand. */}
+            {summary?.spawned_in && (
+              <span title={t(`anchored.spawn_${summary.spawned_in.rule}`)}>
+                {summary.spawned_in.segment_no ? t('anchored.spawnedInSegment', { no: summary.spawned_in.segment_no }) : t('anchored.spawnedAfterLastCommit')}
+              </span>
+            )}
           </p>
         )}
         {body.copied_records > 0 && <p className="anchor-card-meta">{t('anchored.copiedRecords', { count: body.copied_records })}</p>}
@@ -127,8 +158,9 @@ export function AnchoredSessionView({ repo, provider, sessionId, segment, rest, 
 
       <section className="anchor-parts" aria-label={t('anchored.parts')}>
         <h5 className="label">{t('anchored.parts')}</h5>
+        <p className="anchor-lead">{t('anchored.partsLead')}</p>
         <ol>
-          {parts.map((part, position) => {
+          {shownParts.map(({ part, position }) => {
             const spawned = children.filter(child => (part.kind === 'segment' ? child.spawned_in?.segment_no === part.no : child.spawned_in?.uncommitted));
             return (
               <li key={part.kind + part.no} className={position === first ? 'on' : part.hidden ? 'hidden' : undefined}>
@@ -139,7 +171,7 @@ export function AnchoredSessionView({ repo, provider, sessionId, segment, rest, 
                   </>
                 ) : (
                   <>
-                    <AppLink href={href(session(part))}>{part.kind === 'segment' ? t('anchored.segmentNo', { no: part.no }) : t('anchored.afterLastCommit')}</AppLink>
+                    <AppLink href={href(session(part))}>{part.kind === 'segment' ? t('anchored.segmentNo', { no: part.no }) : restLabel}</AppLink>
                     {!part.partial && <span className="anchor-card-meta"> · {t('anchored.commandCount', { count: part.range.commands })}</span>}
                     {part.partial && <span className="ref-badge pending">{t('anchored.partlyOpen')}</span>}
                   </>
@@ -158,19 +190,23 @@ export function AnchoredSessionView({ repo, provider, sessionId, segment, rest, 
                 ))}
                 {part.unplaced && <span className="ref-badge pending">{t('anchored.unplaced')}</span>}
                 {spawned.length > 0 && (
-                  <span className="anchor-part-spawned">
+                  <details className="anchor-part-spawned">
+                    <summary>{t('anchored.spawnedCount', { count: spawned.length })}</summary>
                     {t('anchored.spawnedHere')}{' '}
                     {spawned.map(child => (
                       <AppLink key={child.session_id} href={href({ kind: 'session', provider: child.provider, id: child.session_id })} title={child.session_id}>
                         <code>{anchoredShortId(child.session_id)}</code>
                       </AppLink>
                     ))}
-                  </span>
+                  </details>
                 )}
               </li>
             );
           })}
         </ol>
+        {shownParts.length < parts.length && (
+          <button type="button" className="ghost anchor-parts-more" onClick={() => setAllParts(true)}>{t('anchored.showAllParts', { count: parts.length })}</button>
+        )}
         {children.some(child => !child.spawned_in) && (
           <p className="anchor-card-meta">
             {t('anchored.spawnedUnplaced')}{' '}
@@ -192,7 +228,7 @@ export function AnchoredSessionView({ repo, provider, sessionId, segment, rest, 
             {first > 0 && <AppLink href={href(session())}>{t('anchored.fromStart')}</AppLink>}
             {readable && (
               <select className="view-mode" aria-label={t('anchored.viewMode')} title={t('anchored.viewModeHint')} value={mode}
-                onChange={event => setMode(event.target.value as ConversationMode)}>
+                onChange={change => setMode(change.target.value as ConversationMode)}>
                 {CONVERSATION_MODES.map(value => <option key={value} value={value}>{t(`anchored.viewMode_${value}`)}</option>)}
               </select>
             )}
@@ -200,7 +236,7 @@ export function AnchoredSessionView({ repo, provider, sessionId, segment, rest, 
         )}
         {readable && body.content ? (
           <AnchoredEvents key={first} repoId={repo.id} provider={provider} sessionId={sessionId} revision={listed?.revision ?? 0}
-            total={body.content.events} parts={parts} first={first} mode={mode}
+            total={body.content.events} parts={parts} first={first} mode={mode} target={event} onLead={setLead} restLabel={restLabel}
             exchanges={{ sub: body.sub, parent: body.parent, parentHref, children, index, href }} />
         ) : (
           <p className="empty-box">{t('anchored.noContent')}</p>
@@ -210,15 +246,26 @@ export function AnchoredSessionView({ repo, provider, sessionId, segment, rest, 
   );
 }
 
-function PartDivider({ part }: { part: AnchoredPart }) {
+// Where a part begins in the conversation: a heading, so that a screen reader says it and moves from one to the next.
+function PartDivider({ part, restLabel }: { part: AnchoredPart; restLabel: string }) {
   const t = useT();
   return (
-    <div className={part.hidden ? 'session-divider anchor-divider hidden' : 'session-divider anchor-divider'} role="separator" data-part={part.kind === 'segment' ? part.no : 'rest'}>
-      {part.kind === 'segment' ? t('anchored.segmentNo', { no: part.no }) : t('anchored.afterLastCommit')}
+    <h4 className={part.hidden ? 'session-divider anchor-divider hidden' : 'session-divider anchor-divider'} data-part={part.kind === 'segment' ? part.no : 'rest'}>
+      {part.kind === 'segment' ? t('anchored.segmentNo', { no: part.no }) : restLabel}
       {part.commits.map(commit => <code key={commit.sha}>{anchoredShortSha(commit.sha)}</code>)}
       {part.hidden && <span> · {t('anchored.notOpenYet')}</span>}
-    </div>
+    </h4>
   );
+}
+
+// How long the first prompt may be as the session's title.
+const LEAD_LENGTH = 80;
+
+/** What a prompt says first, on one line and without Markdown marks, cut to a title's length. */
+export function promptLead(text: string): string | undefined {
+  const line = text.split('\n').map(value => value.replace(/^[#>\-*\s]+/, '').replace(/\*\*|__|`/g, '').trim()).find(value => value !== '');
+  if (!line) return undefined;
+  return line.length > LEAD_LENGTH ? `${line.slice(0, LEAD_LENGTH - 1).trimEnd()}…` : line;
 }
 
 /** Who the session's exchanges are with: its parent when it is a sub-session, and the sessions it spawned. */
@@ -226,9 +273,9 @@ interface AnchoredExchanges {
   sub: boolean; parent?: string; parentHref?: string; children: AnchoredSessionSummary[]; index: AnchoredIndex; href: Href;
 }
 
-function AnchoredEvents({ repoId, provider, sessionId, revision, total, parts, first, mode, exchanges }: {
+function AnchoredEvents({ repoId, provider, sessionId, revision, total, parts, first, mode, target, onLead, restLabel, exchanges }: {
   repoId: string; provider: AnchoredProvider; sessionId: string; revision: number; total: number; parts: AnchoredPart[]; first: number; mode: ConversationMode;
-  exchanges: AnchoredExchanges;
+  target?: number; onLead: (lead: string | undefined) => void; restLabel: string; exchanges: AnchoredExchanges;
 }) {
   const t = useT();
   const start = anchoredStart(parts, first) ?? total;
@@ -254,17 +301,24 @@ function AnchoredEvents({ repoId, provider, sessionId, revision, total, parts, f
     }
     const delegates = new Map<string, string>();
     const notified = new Set<string>();
+    const workflowNames = new Map<string, string>();
     for (const event of events) {
       const description = event.kind === 'tool_call' && event.call_id && typeof event.input?.description === 'string' ? event.input.description : '';
       if (description) for (const child of childrenByCall.get(event.call_id!) ?? []) delegates.set(child.session_id, description);
-      const call = event.kind === 'message' && !event.deferred ? taskNotificationCall(messageText(event)) : undefined;
-      if (call) notified.add(call);
+      const text = event.kind === 'message' && !event.deferred ? messageText(event) : '';
+      const call = text ? taskNotificationCall(text) : undefined;
+      if (call) {
+        notified.add(call);
+        const summary = text.match(/<summary>([\s\S]*?)<\/summary>/)?.[1];
+        const name = summary?.trim().startsWith('Dynamic workflow "') ? notificationName(summary.trim()) : undefined;
+        if (name) workflowNames.set(call, name);
+      }
     }
     const positions = new Map(events.map((event, position) => [event.event_index, position]));
     return {
       context,
       sessionHref: id => (index.sessions.has(anchoredKey(provider, id)) || index.archived.has(anchoredKey(provider, id)) ? href({ kind: 'session', provider, id }) : undefined),
-      parentHref, childrenByCall, delegates, notified,
+      parentHref, childrenByCall, delegates, notified, workflowNames,
       resultCandidates: eventIndex => {
         const position = positions.get(eventIndex);
         return position === undefined ? [] : delegateResultCandidates(events, position);
@@ -280,6 +334,39 @@ function AnchoredEvents({ repoId, provider, sessionId, revision, total, parts, f
   }), [hash, repoId, provider, sessionId]);
   const more = useRef<HTMLButtonElement>(null);
   const { hasNextPage, isFetching, fetchNextPage } = query;
+  // The session's first prompt names it, when the conversation is read from its beginning.
+  const lead = useMemo(() => {
+    if (start !== 0 || !events.length) return undefined;
+    const items = conversationItems(events, context);
+    const prompt = events.find(event => {
+      const item = items.get(event.event_index!);
+      return item?.role === 'prompt' || item?.exchange?.fromParent;
+    });
+    const item = prompt ? items.get(prompt.event_index!) : undefined;
+    return prompt ? promptLead(item?.exchange?.text ?? messageText(prompt)) : undefined;
+  }, [start, events, context]);
+  useEffect(() => onLead(lead), [lead, onLead]);
+  // A link to one event reads the conversation as far as it, then brings it into view once.
+  const reached = target === undefined || events.some(event => event.event_index! >= target);
+  useEffect(() => {
+    if (!reached && hasNextPage && !isFetching && !query.error) void fetchNextPage();
+  }, [reached, hasNextPage, isFetching, query.error, fetchNextPage]);
+  const scrolled = useRef(false);
+  useEffect(() => {
+    if (target === undefined || scrolled.current || !reached) return;
+    let frame = 0;
+    let tries = 0;
+    // A fold that holds the event opens a render later, so it is looked for over a few frames.
+    const look = () => {
+      const row = document.querySelector(`.anchor-conversation [data-event-index="${target}"]`);
+      if (row) {
+        scrolled.current = true;
+        row.scrollIntoView({ block: 'center' });
+      } else if (tries++ < 30) frame = requestAnimationFrame(look);
+    };
+    look();
+    return () => cancelAnimationFrame(frame);
+  }, [target, reached, events, mode]);
   // The next page is read when the end of what is shown scrolls into view.
   useEffect(() => {
     const node = more.current;
@@ -295,13 +382,13 @@ function AnchoredEvents({ repoId, provider, sessionId, revision, total, parts, f
     <DocumentReadScope.Provider value={['anchored-events', repoId, hash, start]}>
     <AgentExchangeContext.Provider value={links}>
       {anchoredStream(runs, parts, first).map(item => item.kind === 'divider'
-        ? <PartDivider key={`divider:${item.part.kind}:${item.part.no}`} part={item.part} />
+        ? <PartDivider key={`divider:${item.part.kind}:${item.part.no}`} part={item.part} restLabel={restLabel} />
         : <EventStream key={`events:${item.part.kind}:${item.part.no}`} events={item.events} repoId={repoId} hash={hash} mode={mode}
-          continues={item.part.firstEvent > 0} />)}
+          continues={item.part.firstEvent > 0} target={target} />)}
       {isFetching && <p role="status">{t('context.loadingEvents')}</p>}
       {query.error && (
-        <p role="alert" className="err">
-          {query.error.message} <button onClick={() => void (runs.length ? fetchNextPage() : query.refetch())}>{t('context.retryRead')}</button>
+        <p role="alert" className="err" title={query.error.message}>
+          {t('anchored.conversationReadFailed')} <button onClick={() => void (runs.length ? fetchNextPage() : query.refetch())}>{t('context.retryRead')}</button>
         </p>
       )}
       {hasNextPage && !isFetching && !query.error && (

@@ -127,15 +127,20 @@ assert.match(render({ kind: 'worktree', name: 'app', machine: 'laptop' }), /Work
 
 // A session: its parts, the calls it exchanged, and the conversation with a divider where each part begins.
 const opened = render({ kind: 'session', provider: 'claude', id: 'parent-session' });
-assert.equal(count(opened, /role="separator"/g), 3);
-assert.match(opened, /data-part="1">Segment 1<code>a{10}<\/code><\/div>.*?Write the parser\..*?Committed the parser\..*?data-part="2".*?Fixed the parser\..*?data-part="rest">After the last commit<\/div>.*?What is left\?/s);
+// Each divider is a heading, so that a screen reader says where a segment begins and moves between them.
+assert.equal(count(opened, /<h4 class="session-divider anchor-divider"/g), 3);
+assert.match(opened, /data-part="1">Segment 1<code>a{10}<\/code><\/h4>.*?Write the parser\..*?Committed the parser\..*?data-part="2".*?Fixed the parser\..*?data-part="rest">After the last commit<\/h4>.*?What is left\?/s);
+assert.match(opened, /A session is cut at each commit it made\. Pick a segment to read from there\./);
+assert.match(opened, /<span title="Commands are the shell commands the agent ran\. The coding tool&#x27;s log of this session has 6 lines\.">3 commands · 2 segments<\/span>/,
+  'the counts are counted, and what a record is is said on demand');
+assert.match(opened, /<summary>1 sub-session<\/summary>/, 'the sub-sessions of a segment are counted, and listed when opened');
 assert.match(opened, /Sub-sessions spawned in this segment:.*?session=claude%3Achild-session/s);
 assert.match(opened, /Calls between agents/);
 assert.match(opened, /child-se · 1 sent · 0 received/);
 assert.doesNotMatch(opened, /Show from the beginning/);
 const second = render({ kind: 'session', provider: 'claude', id: 'parent-session', segment: 2 });
 assert.match(second, /Show from the beginning/);
-assert.equal(count(second, /role="separator"/g), 2, 'reading has reached the part after the second segment');
+assert.equal(count(second, /<h4 class="session-divider anchor-divider"/g), 2, 'reading has reached the part after the second segment');
 assert.doesNotMatch(second, /Write the parser\./);
 assert.match(second, /Load more/, 'more of the conversation is read on request');
 
@@ -223,7 +228,7 @@ const sharedOpened = renderShared({ kind: 'session', provider: 'claude', id: 'th
 assert.match(sharedOpened, /Session of bob\. You see the parts that are pushed\./);
 assert.match(sharedOpened, /<span>Segment 2<\/span><span class="ref-badge pending">not pushed yet<\/span>/);
 assert.match(sharedOpened, /shown up to the last push/);
-assert.match(sharedOpened, /Write the parser\..*?Committed the parser\..*?class="session-divider anchor-divider hidden"[^>]*data-part="2">Segment 2<span> · not pushed yet, so not shown<\/span>.*?data-part="rest">After the last commit<\/div>.*?What is left\?/s,
+assert.match(sharedOpened, /Write the parser\..*?Committed the parser\..*?class="session-divider anchor-divider hidden"[^>]*data-part="2">Segment 2<span> · not pushed yet, so not shown<\/span>.*?data-part="rest">After the last commit<\/h4>.*?What is left\?/s,
   'reading goes on past the part that is not open');
 assert.doesNotMatch(sharedOpened, /Fixed the parser\./);
 assert.doesNotMatch(sharedOpened, /Calls between agents/);
@@ -297,8 +302,9 @@ assert.deepEqual([...searched.matchAll(/data-hit="([a-z]+)"><span class="ref-bad
 assert.match(searched, /href="\/alice\/app\?tab=sessions&amp;pull=7"><code>#7<\/code><\/a> <span>Fix the parser<\/span>/);
 assert.match(searched, /href="\/alice\/app\?tab=sessions&amp;branch=parser-notes"><code>parser-notes<\/code>/);
 assert.match(searched, /href="\/alice\/app\?tab=sessions&amp;commit=a{40}"><code>a{10}<\/code><\/a> <span>Add the parser<\/span>/);
-assert.match(searched, /session=claude%3Aparent-session&amp;segment=2"><code>parent-s · Segment 2<\/code><\/a> <span>assistant<\/span>.*?Committed the parser\./s);
-assert.match(searched, /session=claude%3Aparent-session&amp;segment=rest"><code>parent-s · After the last commit<\/code>/);
+// A conversation hit leads to its message, not only to the top of its segment.
+assert.match(searched, /session=claude%3Aparent-session&amp;segment=2&amp;event=1"><code>parent-s · Segment 2<\/code><\/a> <span>assistant<\/span>.*?Committed the parser\./s);
+assert.match(searched, /session=claude%3Aparent-session&amp;segment=rest&amp;event=3"><code>parent-s · After the last commit<\/code>/);
 assert.match(searched, /commit=d{40}"><code>d{10}<\/code><\/a> <span>bob<\/span>.*?applied by hand/s, 'a note leads to what it was written about');
 assert.match(searched, /worktree=app&amp;machine=laptop"><code>app<\/code>/);
 assert.match(searched, /More was found than is listed\./);
@@ -418,18 +424,21 @@ function renderAgents(id: string, result?: unknown, events: { parent?: unknown[]
 }
 const parentPage = renderAgents('parent-session');
 const delegateRow = parentPage.match(/<div class="msg agent out" data-agent-exchange="delegate".*?<\/div><\/div>/s)?.[0] ?? '';
-assert.match(delegateRow, /Asked a sub-agent<\/span><strong>Check the lexer<\/strong><span class="ref-badge">general-purpose<\/span><a class="agent-link"[^>]*href="\/alice\/app\?tab=sessions&amp;session=claude%3Achild-session">Open the sub-session<\/a>/,
+assert.match(delegateRow, /Asked a sub-agent<\/span><strong>Check the lexer<\/strong><span class="agent-kind">general-purpose agent<\/span><a class="agent-link"[^>]*href="\/alice\/app\?tab=sessions&amp;session=claude%3Achild-session">Open the sub-session<\/a>/,
   'the call names what the sub-agent was asked and leads to its sub-session');
 assert.match(delegateRow, /Read lexer\.go and report what it misses\./, 'the prompt is shown without a click');
 assert.doesNotMatch(parentPage, /data-agent-report/, 'a result not read yet shows nothing');
 assert.match(parentPage, /data-agent-exchange="report" data-agent-label="reportIn"><span class="msg-role">agent<\/span><div class="msg-body"><p class="agent-head"><span class="agent-label">Report from a sub-agent<\/span><strong>Check the lexer<\/strong><a class="agent-link"[^>]*href="[^"]*session=claude%3Achild-session"/,
   'the report is titled by what its sub-agent was asked');
 assert.match(parentPage, /<p>The lexer misses tabs\.<\/p>/, 'without the frame the hand-back came in');
-assert.match(parentPage, /<strong>Agent &quot;Check the lexer&quot; finished<\/strong><span class="ref-badge">completed<\/span><a class="agent-link"[^>]*session=claude%3Achild-session/,
+assert.match(parentPage, /<strong>Check the lexer<\/strong><span class="ref-badge">completed<\/span><a class="agent-link"[^>]*session=claude%3Achild-session/,
   'the task notification about the call is its report, linked to its sub-session');
-assert.doesNotMatch(parentPage, /Request interrupted|Background command/, 'notices are folded with the work');
+assert.doesNotMatch(parentPage, /Background command/, 'notices are folded with the work');
+assert.match(parentPage, /<div class="msg notice interrupt" data-interrupt=""><span class="msg-role"><\/span><div class="msg-body"><details class="tool-more"><summary>The person stopped the agent here<\/summary>/,
+  'an interrupt shows where the person stopped the agent');
 assert.equal(count(parentPage, /class="msg user"/g), 1, 'only the person\'s prompt is a prompt');
-assert.equal(count(parentPage, /<span aria-hidden="true">▸ <\/span>1 detail<\/button>/g), 3, 'the call\'s result and the two notices are folded as work, each before what it led to');
+assert.equal(count(parentPage, /<span aria-hidden="true">▸ <\/span>Show the work before this answer \(1 step\)<\/button>/g), 2,
+  'the call\'s result and the last notice are folded as work, each before what it led to');
 // A call that ran in the foreground, as other Claude Code versions run it: no task notification is about it.
 const foreground = { parent: parentEvents.map(event => (event.event_index === 4 ? message(4, 'assistant', 'The sub-agent is done.') : event)) };
 const heldReport = { kind: 'tool_result', call_id: 'toolu_1', output: [{ type: 'text', text: 'Tabs are not tokens.' }, { type: 'text', text: 'agentId: child-session (to resume it)\n<usage>tool_uses: 2</usage>' }], event_index: 2 };
@@ -499,7 +508,7 @@ const withImage = [{ ...message(0, 'user', ''), ts: at(1) }, { ...message(1, 'us
 for (const mode of ['chat', 'prompts'] as const) {
   const shown = renderRows(withImage, { provider: 'claude' }, undefined, mode);
   assert.equal(count(shown, /class="turn"/g), 1, `${mode}: one turn`);
-  assert.match(shown, /^<div class="turn"><div data-event-index="0"><div class="msg meta attachment" data-attachment=""><span class="msg-role"><\/span><div class="msg-body">Attachment<\/div><\/div><\/div><div data-event-index="1"><div class="msg user">/, mode);
+  assert.match(shown, /^<div class="turn"><div data-event-index="0"><div class="msg meta attachment" data-attachment=""><span class="msg-role"><\/span><div class="msg-body">Attachment \(not uploaded\)<\/div><\/div><\/div><div data-event-index="1"><div class="msg user">/, mode);
 }
 const allRows = renderRows(withImage, { provider: 'claude' });
 assert.equal(count(allRows, /class="msg user"/g), 1, 'the message without text is no prompt in any mode');
@@ -511,10 +520,10 @@ const imageOnly = [message(0, 'assistant', 'Send a screenshot.'), { ...message(1
 for (const mode of ['chat', 'all'] as const) {
   const shown = renderRows(imageOnly, { provider: 'claude' }, undefined, mode);
   assert.equal(count(shown, /data-attachment=""/g), 1, `${mode}: one row for one message`);
-  assert.match(shown, /<div data-event-index="1"><div class="msg meta attachment" data-attachment=""><span class="msg-role">user<\/span><div class="msg-body">Attachment<\/div><\/div><\/div>(<\/div><div class="turn-answer">)?<div data-event-index="3">/, mode);
+  assert.match(shown, /<div data-event-index="1"><div class="msg meta attachment" data-attachment=""><span class="msg-role">user<\/span><div class="msg-body">Attachment \(not uploaded\)<\/div><\/div><\/div>(<\/div><div class="turn-answer">)?<div data-event-index="3">/, mode);
   assert.doesNotMatch(shown, /data-event-index="2"/, mode);
 }
-assert.equal(translate('ko', 'anchored.attachment'), '\uCCA8\uBD80');
+assert.equal(translate('ko', 'anchored.attachment'), '\uCCA8\uBD80 (\uC62C\uB9AC\uC9C0 \uC54A\uC74C)');
 // A compaction summary too large for its page is labelled as a summary, never by its role.
 const deferredSummary = renderRows([message(0, 'user', 'Go on.'), { kind: 'message', role: 'user', compact_summary: true, seq: 1, event_index: 1, deferred: true, event_bytes: 19_407 }]);
 assert.match(deferredSummary, /<div data-event-index="1"><div class="msg meta compact-summary"><span class="msg-role"><\/span><div class="msg-body"><details class="tool-more" data-deferred-event="1"><summary>\u25C8 Expand — Context compaction summary \(agent-written\) \(19,407 B\)<\/summary>/);
@@ -543,5 +552,5 @@ const agentHits = renderSearch('lexer', { truncated: false, hits: [
 assert.deepEqual([...agentHits.matchAll(/<\/code><\/a> <span>([^<]+)<\/span>/g)].map(match => match[1]), ['agent', 'notice', 'notice', 'context summary']);
 assert.equal(translate('ko', 'anchored.agentRole'), '\uC5D0\uC774\uC804\uD2B8');
 assert.equal(translate('ko', 'anchored.summaryRole'), '\uCEE8\uD14D\uC2A4\uD2B8 \uC694\uC57D');
-assert.equal(translate('ko', 'anchored.agentRelayedRequest'), '\uC6CC\uD06C\uD50C\uB85C\uAC00 \uC804\uD55C \uC0AC\uB78C\uC758 \uC694\uCCAD');
+assert.equal(translate('ko', 'anchored.agentRelayedRequest'), '\uC6CC\uD06C\uD50C\uB85C\uAC00 \uC804\uB2EC\uD55C \uC0AC\uC6A9\uC790 \uC694\uCCAD');
 console.log('sessions tab: lists by worktree, branch and commit; a session opens with a divider at each segment');

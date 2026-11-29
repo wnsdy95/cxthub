@@ -166,7 +166,8 @@ test('the sessions tab shows a member their sessions by commit, branch and workt
   await card.getByRole('link', { name: 'parent-s', exact: true }).click();
   await expect(page).toHaveURL(url('?tab=sessions&session=claude%3Aparent-session&segment=2'));
   const conversation = page.getByRole('region', { name: 'Conversation' });
-  await expect(conversation.getByRole('separator')).toHaveText([/^Segment 2/, 'After the last commit']);
+  // Each part begins with a heading a screen reader moves between.
+  await expect(conversation.locator('h4.anchor-divider')).toHaveText([/^Segment 2/, 'After the last commit']);
   await expect(conversation.getByText('conversation 20', { exact: true })).toBeVisible();
   await expect(conversation.getByText('conversation 19', { exact: true })).toHaveCount(0);
   // Only what was said shows; the work before an answer opens from the button above it. What the agent asked a
@@ -182,7 +183,7 @@ test('the sessions tab shows a member their sessions by commit, branch and workt
   await expect(conversation.locator('[data-event-index="24"] > .msg.user')).toHaveCount(0);
   const readRow = conversation.getByText('Expand — Read (120 B)');
   await expect(readRow).toHaveCount(0);
-  const work = conversation.getByRole('button', { name: '1 detail', exact: true });
+  const work = conversation.getByRole('button', { name: 'Show the work before this answer (1 step)', exact: true });
   await work.click();
   // The Read call came deferred, as the server sends work; it is read in full when it is opened.
   await expect(readRow).toBeVisible();
@@ -199,7 +200,7 @@ test('the sessions tab shows a member their sessions by commit, branch and workt
   await expect(delegate).toHaveCount(0);
   await expect(conversation.getByRole('button', { name: '1 event of the turn above', exact: true })).toBeVisible();
   await expect(conversation.getByRole('button', { name: /before the first prompt/ })).toHaveCount(0);
-  await conversation.getByRole('button', { name: '4 more', exact: true }).click();
+  await conversation.getByRole('button', { name: 'Show this turn (4 events)', exact: true }).click();
   await expect(conversation.getByText('conversation 21', { exact: true })).toBeVisible();
   await expect(readRow).toBeVisible();
   await expect(delegate).toBeVisible();
@@ -232,7 +233,7 @@ test('the sessions tab shows a member their sessions by commit, branch and workt
     await page.mouse.wheel(0, 20000);
     await expect(conversation.getByText(`conversation ${last}`, { exact: true })).toBeAttached();
   }
-  await expect(conversation.getByRole('separator')).toHaveText([/^Segment 1/, /^Segment 2/, 'After the last commit']);
+  await expect(conversation.locator('h4.anchor-divider')).toHaveText([/^Segment 1/, /^Segment 2/, 'After the last commit']);
   await expect(conversation.getByRole('button', { name: 'Load more' })).toHaveCount(0);
 
   // Back and Forward walk the selections; a reload keeps one.
@@ -275,8 +276,10 @@ test('the sessions tab shows a member their sessions by commit, branch and workt
   await expect(results).toContainText('Fixed the parser.');
   await page.reload();
   await expect(box).toHaveValue('parser');
+  // A conversation hit leads to its message, read as far as it and brought into view.
   await results.getByRole('link', { name: /parent-s · Segment 2/ }).click();
-  await expect(page).toHaveURL(url('?tab=sessions&session=claude%3Aparent-session&segment=2'));
+  await expect(page).toHaveURL(url('?tab=sessions&session=claude%3Aparent-session&segment=2&event=21'));
+  await expect(page.locator('[data-event-index="21"].target')).toBeInViewport();
   await page.goBack();
   await box.fill('nothing like it');
   await box.press('Enter');
@@ -370,24 +373,26 @@ test('an older document still tells each exchange between agents from the person
   await expect(reports).toHaveCount(3);
   await expect(reports.nth(0)).toContainText('Report from a sub-agent');
   await expect(reports.nth(0)).toContainText('Tabs are dropped by the lexer.');
-  await expect(reports.nth(1)).toContainText('Agent "Check the lexer" finished');
+  // It is titled by the name, since its status says how it ended.
+  await expect(reports.nth(1).locator('strong')).toHaveText('Check the lexer');
   await expect(reports.nth(1).locator('.ref-badge')).toHaveText('completed');
   // A workflow's report is its result, as JSON.
   await expect(conversation.locator('.msg.agent[data-agent-exchange="workflow"]')).toContainText('Started a workflow');
   await expect(reports.nth(2)).toContainText('Report from the workflow');
-  await expect(reports.nth(2)).toContainText('Dynamic workflow "Review the lexer" completed');
+  await expect(reports.nth(2).locator('strong')).toHaveText('Review the lexer');
   await expect(reports.nth(2).locator('pre')).toHaveText('{\n  "findings": [\n    "tabs"\n  ]\n}');
   // A message too large for its page is read as far as its first fragment, and starts no turn.
   const large = conversation.locator('[data-large-message]');
   await expect(large).toHaveAttribute('data-large-message', 'prompt');
   await expect(large).toContainText('Large message · 300,000 B');
   await expect(large).toContainText('Here is the whole build log:');
-  // Notices are folded with the work: an interrupt, a background command's notification.
-  await expect(conversation.getByText('[Request interrupted by user]')).toHaveCount(0);
+  // Notices are folded with the work, as a background command's notification; where the person stopped the agent shows.
+  await expect(conversation.getByText('Background command "go test ./..." completed (exit code 0)')).toHaveCount(0);
+  await expect(conversation.locator('[data-interrupt] summary')).toHaveText('The person stopped the agent here');
   const shows = conversation.getByRole('combobox', { name: 'What the conversation shows' });
   await shows.selectOption('all');
   await expect(conversation.locator('.msg.notice')).toHaveCount(2);
-  await expect(conversation.locator('.msg.notice').first().locator('summary')).toHaveText('[Request interrupted by user]');
+  await expect(conversation.locator('.msg.notice').first().locator('summary')).toHaveText('The person stopped the agent here');
   // A task notification is labelled by its summary and its status, not by its opening tag.
   await expect(conversation.locator('.msg.notice').nth(1).locator('summary .notice-summary')).toHaveText('Background command "go test ./..." completed (exit code 0)');
   await expect(conversation.locator('.msg.notice').nth(1).locator('summary .ref-badge')).toHaveText('completed');
@@ -686,7 +691,8 @@ test('a member archives a session, finds it only among the archived sessions, an
 
   await page.goto('/alice/app?tab=sessions&session=claude%3Aparent-session');
   const nav = page.getByRole('navigation', { name: 'Worktrees and branches' });
-  await expect(page.locator('.anchor-session-head')).toContainText('parent-session');
+  // Read from its beginning, the session is titled by its first prompt; its id stays in the address and on hover.
+  await expect(page.locator('.anchor-session-head .anchor-crumb code')).toHaveAttribute('title', 'parent-session');
   await expect(nav.getByRole('link', { name: /Archived sessions/ })).toHaveCount(0);
 
   // Asking shows what archiving does; nothing is sent before it is confirmed, and it can be called off.
@@ -713,7 +719,7 @@ test('a member archives a session, finds it only among the archived sessions, an
   await expect(page).toHaveURL(url('?tab=sessions&show=archived'));
   await page.locator('.anchor-archived').getByRole('link', { name: /parent-s/ }).click();
   await expect(page).toHaveURL(url('?tab=sessions&session=claude%3Aparent-session'));
-  await expect(page.getByText('conversation 0', { exact: true })).toBeVisible();
+  await expect(page.getByRole('region', { name: 'Conversation' }).getByText('conversation 0', { exact: true })).toBeVisible();
   await page.getByRole('button', { name: 'Restore session' }).click();
   await page.getByRole('group', { name: 'Restore session' }).getByRole('button', { name: 'Restore session' }).click();
   await expect(page.locator('.anchor-archived-note')).toHaveCount(0);
