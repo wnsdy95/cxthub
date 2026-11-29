@@ -118,11 +118,13 @@ export function layoutGitGraph<Node extends GitNode>(nodes: Node[], pin?: string
     const real = shown.filter(edge => !edge.soft);
     const branchesOut: number[] = [];
     const softOut: number[] = [];
-    // The commit's own lane goes on only to its first parent. A joined commit
-    // never takes it: where no parent is shown the lane ends, and the row says
-    // that history goes on below.
-    open(lane, real[0]?.sha ?? null, false);
-    for (const parent of [...real.slice(1), ...shown.filter(edge => edge.soft)]) {
+    // The commit's own lane goes on only to its first parent. Neither a joined
+    // commit nor a later parent takes it: where the first parent is not shown
+    // the lane ends, the row says that history goes on below, and the parents
+    // that are shown branch out on lanes of their own.
+    const first = real[0]?.sha === node.parents[0] ? real[0] : undefined;
+    open(lane, first?.sha ?? null, false);
+    for (const parent of [...(first ? real.slice(1) : real), ...shown.filter(edge => edge.soft)]) {
       let target = lanes.indexOf(parent.sha);
       if (target === -1) {
         target = lanes.findIndex((waiting, index) => waiting === null && index !== lane);
