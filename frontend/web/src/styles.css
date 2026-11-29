@@ -4,7 +4,7 @@
 :root {
   --ink: #16181d;
   --text: #24272e;
-  --muted: #8a919e;
+  --muted: #667085;
   --faint: #b6bcc6;
   --line: #e8eaee;
   --bg: #fcfcfd;
@@ -16,6 +16,8 @@
 }
 * { box-sizing: border-box; }
 body { margin: 0; background: var(--bg); color: var(--text); font-family: var(--sans); line-height: 1.55; }
+/* Korean breaks between words, not inside them; a word longer than its line still wraps. */
+:lang(ko) body { word-break: keep-all; overflow-wrap: break-word; }
 code { font-family: var(--mono); }
 
 .brand { font-family: var(--mono); font-weight: 600; font-size: 1.6rem; letter-spacing: -0.04em; color: var(--ink); }
@@ -639,7 +641,7 @@ button.copy.done { color: var(--ok); border-color: var(--ok); }
   border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); }
 .hero-proof span { display: flex; align-items: center; gap: 11px; padding: 16px 20px; color: var(--muted); font-size: 0.78rem; text-align: left; }
 .hero-proof span + span { border-left: 1px solid var(--line); }
-.hero-proof b { color: var(--faint); font: 0.62rem var(--mono); letter-spacing: 0.08em; }
+.hero-proof b { color: var(--muted); font: 0.62rem var(--mono); letter-spacing: 0.08em; }
 
 .landing-story-head { max-width: 760px; margin: 0 auto; padding: 92px 28px 34px; text-align: center; }
 .landing-story-head h2 { color: var(--ink); font-size: clamp(2rem, 4vw, 3.1rem); line-height: 1.13; letter-spacing: -0.04em; margin: 14px 0 17px; }
@@ -650,7 +652,7 @@ button.copy.done { color: var(--ok); border-color: var(--ok); }
 .landing-feat.reverse { grid-template-columns: minmax(0, 1.22fr) minmax(0, 0.78fr); }
 .landing-feat.reverse .feat-text { order: 2; }
 .feat-label { display: flex; align-items: center; justify-content: space-between; border-bottom: 1px solid var(--line); padding-bottom: 11px; }
-.feat-label > span:last-child { color: var(--faint); font: 0.62rem var(--mono); letter-spacing: 0.08em; }
+.feat-label > span:last-child { color: var(--muted); font: 0.62rem var(--mono); letter-spacing: 0.08em; }
 .feat-kicker { font-family: var(--mono); font-size: 0.67rem; letter-spacing: 0.14em; text-transform: uppercase; color: var(--muted); }
 .feat-text h2 { font-size: clamp(1.75rem, 3vw, 2.35rem); letter-spacing: -0.035em; color: var(--ink); margin: 18px 0 18px; line-height: 1.2; }
 .feat-text p { font-size: 0.96rem; color: var(--text); line-height: 1.78; margin: 0 0 14px; }
@@ -712,7 +714,7 @@ button.copy.done { color: var(--ok); border-color: var(--ok); }
 .pricing-steps { list-style: none; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 1px; margin: 42px 0 0;
   padding: 1px; background: var(--line); border-radius: 12px; overflow: hidden; }
 .pricing-steps li { display: grid; align-content: start; gap: 8px; min-height: 210px; padding: 26px; background: var(--bg); }
-.pricing-steps b { color: var(--faint); font-family: var(--mono); font-size: 0.68rem; }
+.pricing-steps b { color: var(--muted); font-family: var(--mono); font-size: 0.68rem; }
 .pricing-steps strong { margin-top: 18px; color: var(--ink); font-size: 0.92rem; }
 .pricing-steps span { color: var(--muted); font-size: 0.78rem; line-height: 1.65; }
 
@@ -734,7 +736,7 @@ button.copy.done { color: var(--ok); border-color: var(--ok); }
   .landing-header .who { gap: 2px; }
   .landing-header .who > span:not(.avatar) { display: none; }
   .landing-hero { padding: 70px 18px 58px; }
-  .landing-hero h1 { font-size: clamp(2.35rem, 10.5vw, 2.75rem); word-break: keep-all; }
+  .landing-hero h1 { font-size: clamp(2.35rem, 10.5vw, 2.75rem); }
   .landing-hero h1 br { display: none; }
   .hero-sub { font-size: 0.98rem; }
   .hero-integrations { margin-bottom: 28px; }
