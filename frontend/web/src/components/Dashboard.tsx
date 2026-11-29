@@ -124,7 +124,7 @@ export function Dashboard() {
     <div className="app">
       <header className="topbar">
         <div className="topbar-left">
-          <button className="linkish-logo" onClick={() => navigate('/')} aria-label={t('common.home')}>
+          <button className="linkish-logo" onClick={() => navigate(user ? `/${encodeURIComponent(user.username)}` : '/')} aria-label={t('common.home')}>
             <div className="brand sm">
               <Logo />
             </div>
