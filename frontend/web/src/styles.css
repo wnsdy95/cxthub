@@ -289,6 +289,10 @@ button.copy.done { color: var(--ok); border-color: var(--ok); }
   .members .member-id { flex: 1 0 100%; }
   .members.invites li { flex-wrap: wrap; }
   .members.invites em { display: inline; margin-left: 0; white-space: normal; }
+  /* A code repository's address takes its own line; its copy button and GitHub link go under it. */
+  .repos li { flex-wrap: wrap; }
+  .repos .repo-row { flex: 1 0 100%; }
+  .repos .gh-link { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
   .role-capabilities-scroll { -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 28px), transparent); mask-image: linear-gradient(to right, #000 calc(100% - 28px), transparent); }
 }
 
