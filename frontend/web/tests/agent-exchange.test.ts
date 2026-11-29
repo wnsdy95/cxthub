@@ -261,6 +261,13 @@ test('a task notification about a sub-agent or a workflow is its report', () => 
   assert.equal(truncated?.json, true);
   assert.equal(truncated?.cut, true);
   assert.equal(truncated?.text, '{\n  "confirmed": [\n    {\n      "note": "line one\nline two",\n      "file": "parser.go"\n    }\n  ],\n  "rejected": [\n    {\n      "note": "... (trunc');
+  // A result that is no JSON at all, as an error the script threw, keeps its words and its spaces, and is not called cut.
+  const thrown = 'Error: the script threw: x is not defined, at line 3';
+  const thrownReport = agentExchangeOf(said('user', `<task-notification>\n<tool-use-id>toolu_W</tool-use-id>\n<status>failed</status>\n<summary>Dynamic workflow "Review" failed</summary>\n<result>${thrown}</result>\n</task-notification>`),
+    { provider: 'claude', calls });
+  assert.equal(thrownReport?.text, thrown);
+  assert.equal(thrownReport?.json, true);
+  assert.equal(thrownReport?.cut, undefined);
 });
 
 test('JSON that does not parse is laid out without changing a string, and a whole one is not called cut', () => {

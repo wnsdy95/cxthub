@@ -215,8 +215,9 @@ export function agentExchangeOf(event: DocViewEvent, context: ConversationContex
     // A workflow's result is the JSON its script returned. The tool cuts a long one and leaves raw line breaks in its
     // strings, so it is shown as it is when it does not parse: as JSON still, never as Markdown.
     const pretty = report.text !== undefined && workflow ? prettyJSON(report.text) : undefined;
-    const loose = report.text !== undefined && workflow && pretty === undefined ? looseJSON(report.text) : undefined;
-    const said = report.text === undefined ? {} : workflow ? { text: pretty ?? loose!.text, json: true, ...(loose?.cut ? { cut: true } : {}) } : { text: report.text };
+    // Only what begins as JSON is laid out as JSON; any other text, as an error the tool gave, stays as it was written.
+    const loose = report.text !== undefined && workflow && pretty === undefined && /^[[{]/.test(report.text.trimStart()) ? looseJSON(report.text) : undefined;
+    const said = report.text === undefined ? {} : workflow ? { text: pretty ?? loose?.text ?? report.text, json: true, ...(loose?.cut ? { cut: true } : {}) } : { text: report.text };
     const title = report.title === undefined ? {} : { title: notificationName(report.title) ?? report.title };
     return { kind: 'report', direction: 'in', label: workflow ? 'workflowReport' : 'reportIn', ...title, badge: report.badge, callId: report.call_id, ...said };
   }
