@@ -128,7 +128,8 @@ assert.match(render({ kind: 'commit', sha: sha('f') }), /No session/, 'a commit 
 
 // A branch: the name as it is now and its earlier use, each with the uncommitted parts that fall in it.
 const branch = render({ kind: 'branch', name: 'feature' });
-assert.match(branch, /<h6>Current .*?<\/h6><ul class="anchor-cards">.*?segment=rest/s);
+assert.match(branch, /<h6>Current .*?<\/h6><p class="anchor-card-meta">Uncommitted conversations worked on this branch\.<\/p><ul class="anchor-cards">.*?segment=rest/s,
+  'the lead stands with the conversations it is about');
 assert.match(branch, /<h6>Earlier branch of this name .*?<\/h6><p class="empty-box">No session<\/p>/s);
 assert.match(render({ kind: 'worktree', name: 'app', machine: 'laptop' }), /Worktree <code>app<\/code> <em>laptop<\/em>.*?After the last commit · 1 command/s);
 
@@ -250,7 +251,7 @@ for (const signedIn of [true, false]) {
   assert.match(viewed, /<h5 class="label">Branches<\/h5>/, 'branches and pull requests are everyone\'s');
   const viewedNote = renderShared({ kind: 'commit', sha: sha('d') }, { member: false, signedIn });
   assert.match(viewedNote, /manual note<\/span><em>bob<\/em>.*?Applied by hand\./s);
-  assert.doesNotMatch(viewedNote, /Write a note|class="ghost mini"/, 'a note is written by a member');
+  assert.doesNotMatch(viewedNote, /Write a note|>Edit<\/button>|>Delete<\/button>/, 'a note is written by a member');
   assert.doesNotMatch(renderShared({ kind: 'held' }, { member: false, signedIn }), /Only you see this list/, 'the list of work before a push is a member\'s own');
 }
 assert.match(renderShared(undefined, { member: false, signedIn: false, listed: { ...theirs, uploader_name: undefined } }), /<span class="ref-badge joined">a member<\/span>/,
@@ -321,12 +322,12 @@ assert.match(translate('ko', 'anchored.heldOnlyYou'), /\uB098\uB9CC \uBD04/);
 
 // Two commits are compared: one is set as the base, and every commit opened from the list afterwards shows what lies
 // between the two, each commit with the segments that explain it.
-assert.match(commit, /<a class="ghost" href="\/alice\/app\?tab=sessions&amp;commit=b{40}&amp;base=b{40}">⇆ Set as compare base<\/a>/);
+assert.match(commit, /<a class="ghost mini" href="\/alice\/app\?tab=sessions&amp;commit=b{40}&amp;base=b{40}">⇆ Set as compare base<\/a>/);
 const picking = render({ kind: 'commit', sha: sha('a'), base: sha('a') }, true);
 assert.match(picking, /This commit is the compare base\. Open another commit from the list/);
 assert.match(picking, /data-commit="e{40}"[^>]*href="\/alice\/app\?tab=sessions&amp;commit=e{40}&amp;base=a{40}"/, 'the list keeps the base while another commit is opened');
 assert.match(picking, /data-commit="a{40}"[^>]*>.*?<span class="ref-badge pending">base<\/span>Add the parser/s);
-assert.match(picking, /<a class="ghost" href="\/alice\/app\?tab=sessions&amp;commit=a{40}">Clear compare base<\/a>/);
+assert.match(picking, /<a class="ghost mini" href="\/alice\/app\?tab=sessions&amp;commit=a{40}">Clear compare base<\/a>/);
 const compared = render({ kind: 'commit', sha: sha('e'), base: sha('a') }, true);
 assert.match(compared, /<section class="anchor-use anchor-compare" aria-label="Compare"><h6>Compare: <a href="[^"]*commit=a{40}&amp;base=a{40}"><code>a{10}<\/code><\/a> → <code>e{10}<\/code><span class="anchor-card-meta"> · 3 commits<\/span>/);
 assert.deepEqual([...compared.match(/<section class="anchor-use anchor-compare".*?<\/section>/s)![0].matchAll(/commit=([0-9a-f]{40})"><code>/g)].map(match => match[1][0]), ['e', 'c', 'b'],
@@ -340,7 +341,7 @@ assert.match(translate('ko', 'anchored.compareSet'), /\uBE44\uAD50 \uAE30\uC900/
 
 // A commit can be forked from: the page shows the command that makes a Git branch there, and, for each session a
 // segment of which ends at the commit, the command that continues that conversation up to it.
-assert.match(commit, /<details class="anchor-fork" data-fork="b{40}"><summary class="ghost">⑂ Fork from this commit<\/summary>/);
+assert.match(commit, /<details class="anchor-fork" data-fork="b{40}"><summary class="ghost mini">⑂ Fork from this commit<\/summary>/);
 assert.match(commit, /<pre class="anchor-fork-command"><code>cxt segments fork --at b{40} --branch &lt;name&gt;<\/code><\/pre>/);
 assert.match(commit, /<pre class="anchor-fork-command"><code>cxt segments fork claude parent-session --at b{40}<\/code><\/pre>/);
 assert.equal(count(commit, /class="anchor-fork-command"/g), 1 + count(commit, /data-segment="/g), 'one command for the branch and one for each session at the commit');
@@ -625,4 +626,48 @@ console.log('sessions tab: lists by worktree, branch and commit; a session opens
   const merge = render({ kind: 'commit', sha: sha('e') }, true);
   assert.match(merge, /<p class="empty-box">This merge commit has no session of its own\. The sessions are on the merged commits below\.<\/p>/);
   assert.doesNotMatch(merge, /Write a note/);
+}
+
+// A pull request links to GitHub and, when no session made any of its commits, says so.
+{
+  const linked = { ...repo, git_remote_url: 'https://github.com/alice/app.git' } as Repo;
+  const client = new QueryClient({ defaultOptions: { queries: { staleTime: Infinity } } });
+  client.setQueryData(['anchored-sessions', linked.id], summaries);
+  client.setQueryData(['branch-lifetimes', linked.id], lifetimes);
+  client.setQueryData(['remote-git', linked.id], { pageParams: [''], pages: [{ ...remotePage, pulls: [...remotePage.pulls,
+    { number: 8, title: 'Quiet change', state: 'open', head_ref: 'quiet', head_sha: sha('d'), base_ref: 'main', commits: [sha('d')], updated_at: at(58) }] }] });
+  const pullView = (number: number) => renderToStaticMarkup(createElement(I18nProvider, null, createElement(QueryClientProvider, { client },
+    createElement(AnchoredView, { repo: linked, selection: { kind: 'pull', number }, href: (target?: AnchoredSelection) => anchoredPath(repository, target) }))));
+  assert.match(pullView(8), /<a href="https:\/\/github\.com\/alice\/app\/pull\/8" target="_blank" rel="noreferrer">Open on GitHub ↗<\/a>/);
+  assert.match(pullView(8), /No agent session made a commit of this pull request\./);
+  assert.doesNotMatch(pullView(7), /No agent session made a commit/, 'pull request 7 has sessions');
+}
+
+// The details: the badges of a commit are set apart from its time; a note says what it is for and its box has a label.
+{
+  const quietCommit = render({ kind: 'commit', sha: sha('d') }, true);
+  assert.match(quietCommit, /<\/time> · <a class="ref-badge branch"[^>]*>quiet<\/a>/);
+  assert.match(quietCommit, /No agent session explains this\. A note says why, for everyone who can read the repository\. <button class="ghost mini">Write a note<\/button>/);
+}
+
+// A branch merged and deleted, no longer on GitHub and holding nothing now, shows only its earlier use.
+{
+  const gone: BranchLifetime[] = [{ repo_id: repo.id, ledger_id: 'c'.repeat(32), name: 'gone', opened_at: at(1), opened_by: { kind: 'registered', account: 'alice' }, closed_at: at(5), closed_by: { kind: 'hosting-push' }, linked: [] }];
+  const client = new QueryClient({ defaultOptions: { queries: { staleTime: Infinity } } });
+  client.setQueryData(['anchored-sessions', repo.id], summaries);
+  client.setQueryData(['branch-lifetimes', repo.id], gone);
+  const page = renderToStaticMarkup(createElement(I18nProvider, null, createElement(QueryClientProvider, { client },
+    createElement(AnchoredView, { repo, selection: { kind: 'branch', name: 'gone' }, href: (target?: AnchoredSelection) => anchoredPath(repository, target) }))));
+  assert.doesNotMatch(page, /<h6>Current|never seen|not on GitHub now/);
+  assert.match(page, /<h6>Earlier branch of this name /);
+}
+
+// A long list of sub-sessions shows ten, those that made commits first, and the rest on request.
+{
+  const children: AnchoredSessionSummary[] = Array.from({ length: 12 }, (_, at) => ({ ...summaries[1], session_id: `child-${String(at).padStart(2, '0')}-session`,
+    records: at, commits: at === 3 ? [{ sha: sha('a'), segment_no: 1, rule: 'printed-number', subject: 'Child commit' }] : [] }));
+  const page = render(undefined, false, [summaries[0], ...children]);
+  assert.match(page, /<summary>12 sub-sessions<\/summary><ul class="anchor-sub"><li class="anchor-sub-more">Showing 10 of 12: [^<]*<button type="button" class="ghost mini">Show all 12<\/button><\/li><li>.*?Child commit/s);
+  assert.equal(count(page, /child-\d\d-se/g), 20, 'ten are listed, each linked by its address and named in its tooltip');
+  assert.doesNotMatch(page, /child-00-session/, 'the smallest without a commit waits');
 }

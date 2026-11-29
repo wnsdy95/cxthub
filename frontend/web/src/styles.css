@@ -111,6 +111,9 @@ button.google { width: 100%; margin-top: 10px; background: transparent; color: v
 button.google:hover { border-color: var(--faint); opacity: 1; }
 button.ghost { background: transparent; color: var(--muted); border: 0; padding: 4px 8px; font-size: 0.8rem; }
 button.ghost:hover { color: var(--ink); opacity: 1; }
+/* A link or a fold that acts as a quiet control looks like the quiet button. */
+a.ghost, summary.ghost { display: inline-block; padding: 4px 8px; border-radius: 6px; color: var(--muted); font-size: 0.8rem; text-decoration: none; cursor: pointer; }
+a.ghost:hover, summary.ghost:hover { color: var(--ink); background: var(--hover); }
 
 .hint { color: var(--muted); font-size: 0.74rem; line-height: 1.6; margin: 20px 0 0; }
 .hint code, .invite code { font-size: 0.9em; }
@@ -953,8 +956,10 @@ details.memory-box > summary { cursor: pointer; color: #8957e5; list-style: reve
 .anchor-hits .anchor-card-meta { margin: 2px 0 0; }
 .anchor-hit-time { color: var(--muted); font-size: 0.74rem; }
 .anchor-hits mark { padding: 0 1px; border-radius: 2px; background: rgba(210, 153, 34, 0.25); color: inherit; }
-.anchor-compare-bar { margin: 6px 0; }
-.anchor-fork { margin: 6px 0 10px; }
+.anchor-compare-bar { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 4px 8px; margin: 6px 0 10px; }
+.anchor-compare-bar a.ghost, .anchor-compare-bar summary.ghost { border: 1px solid var(--line); }
+.anchor-fork { margin: 0; }
+.anchor-fork[open] { flex: 1 1 100%; }
 .anchor-fork > summary { cursor: pointer; display: inline-block; }
 .anchor-fork-command { margin: 4px 0 8px; padding: 6px 8px; overflow-x: auto; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); font-size: 12px; user-select: all; }
 .anchor-compare { margin-bottom: 10px; padding: 0 10px 8px; border: 1px solid var(--line); border-radius: 8px; }
@@ -971,8 +976,10 @@ details.memory-box > summary { cursor: pointer; color: #8957e5; list-style: reve
 .anchor-commit:hover { background: var(--hover); }
 .anchor-commit.on { border-left-color: var(--ink); background: var(--hover); }
 .anchor-commit.hl { border-left-color: #d29922; background: rgba(210, 153, 34, 0.1); }
+.anchor-commit.on.hl { border-left-color: var(--ink); }
 .anchor-commit-subject { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 0.86rem; }
-.anchor-commit-meta { display: flex; align-items: center; gap: 8px; color: var(--faint); font-size: 0.72rem; }
+.anchor-commit-meta { display: flex; align-items: center; gap: 8px; min-width: 0; overflow: hidden; white-space: nowrap; color: var(--faint); font-size: 0.72rem; }
+.anchor-commit-meta > * { flex: none; }
 .anchor-detail-title { margin: 0 0 6px; font-size: 0.92rem; }
 .anchor-card { margin-bottom: 8px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; }
 .anchor-card:focus-visible { outline: 2px solid var(--ink); outline-offset: 1px; }
@@ -982,7 +989,12 @@ details.memory-box > summary { cursor: pointer; color: #8957e5; list-style: reve
 .anchor-card-head time { margin-left: auto; color: var(--faint); font-size: 0.72rem; }
 .anchor-card-meta { margin: 4px 0 0; color: var(--muted); font-size: 0.76rem; }
 .anchor-card-meta a { margin-right: 6px; }
+.anchor-detail > .anchor-card-meta .ref-badge + .ref-badge { margin-left: 0; }
+.anchor-note-hint { margin: 6px 0 0; color: var(--muted); font-size: 0.78rem; }
+.anchor-note-label { display: grid; gap: 4px; color: var(--muted); font-size: 0.76rem; }
+.anchor-sub-more { color: var(--muted); font-size: 0.76rem; }
 .anchor-card-head a, .anchor-card-meta a, .anchor-crumb a, .anchor-parts a { color: var(--ink); }
+.anchor a:not([class]), .anchor-refs a, .anchor-archived a { color: var(--ink); text-decoration-color: var(--faint); }
 .anchor-card details { margin-top: 6px; }
 .anchor-card summary { color: var(--muted); font-size: 0.76rem; cursor: pointer; }
 .anchor-divider code { color: var(--muted); }
@@ -1015,4 +1027,7 @@ details.memory-box > summary { cursor: pointer; color: #8957e5; list-style: reve
   .anchor-nav-chevron { margin-left: auto; color: var(--muted); }
   .anchor-nav:not(.open) { display: none; }
   .anchor-body, .anchor-detail { scroll-margin-top: 64px; }
+}
+@media (max-width: 720px) {
+  .anchor-commit-meta [data-origin] { display: none; }
 }
