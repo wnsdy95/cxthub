@@ -142,7 +142,7 @@ test('the sessions tab shows a member their sessions by commit, branch and workt
   await expect(page.locator('.anchor-commit .anchor-commit-subject')).toHaveText(['Fix the parser tests', 'Fix the parser', 'Add the parser']);
   const nav = page.getByRole('navigation', { name: 'Worktrees and branches' });
   await expect(nav.getByRole('link', { name: /^app/ })).toBeVisible();
-  await expect(nav.getByRole('link', { name: /^feature/ })).toContainText('1 earlier use');
+  await expect(nav.getByRole('link', { name: /^feature/ })).toContainText('1 earlier branch');
   // A spawned session sits under its parent; one with no place says so instead of guessing one.
   await page.getByText('1 sub-session', { exact: true }).click();
   await expect(page.getByText('location unknown')).toBeVisible();
@@ -151,7 +151,8 @@ test('the sessions tab shows a member their sessions by commit, branch and workt
   await page.locator(`[data-commit="${sha('b')}"]`).click();
   await expect(page).toHaveURL(url(`?tab=sessions&commit=${sha('b')}`));
   const card = page.locator('[data-segment="claude:parent-session#2"]');
-  await expect(card).toContainText('Segment 2 of 2 · linked by the same folder and time · 1 command');
+  await expect(card).toContainText('Segment 2 of 2 · 1 command');
+  await expect(card.getByText('Segment 2 of 2', { exact: true })).toHaveAttribute('title', 'linked by the same folder and time');
   await expect(card).toContainText('Sub-sessions spawned in this segment:');
   await expect(page.locator('.anchor-commit.hl')).toHaveCount(0);
   await card.hover();
@@ -163,10 +164,11 @@ test('the sessions tab shows a member their sessions by commit, branch and workt
   await expect(card.getByText('The parser reads TOML.')).toBeVisible();
 
   // The session opens at that segment; the earlier part is one click away.
-  await card.getByRole('link', { name: 'parent-s', exact: true }).click();
+  await card.getByRole('link', { name: 'Fix the parser tests', exact: true }).click();
   await expect(page).toHaveURL(url('?tab=sessions&session=claude%3Aparent-session&segment=2'));
   const conversation = page.getByRole('region', { name: 'Conversation' });
-  await expect(conversation.getByRole('separator')).toHaveText([/^Segment 2/, 'After the last commit']);
+  // Each part begins with a heading a screen reader moves between.
+  await expect(conversation.locator('h4.anchor-divider')).toHaveText([/^Segment 2/, 'After the last commit']);
   await expect(conversation.getByText('conversation 20', { exact: true })).toBeVisible();
   await expect(conversation.getByText('conversation 19', { exact: true })).toHaveCount(0);
   // Only what was said shows; the work before an answer opens from the button above it. What the agent asked a
@@ -182,7 +184,7 @@ test('the sessions tab shows a member their sessions by commit, branch and workt
   await expect(conversation.locator('[data-event-index="24"] > .msg.user')).toHaveCount(0);
   const readRow = conversation.getByText('Expand — Read (120 B)');
   await expect(readRow).toHaveCount(0);
-  const work = conversation.getByRole('button', { name: '1 detail', exact: true });
+  const work = conversation.getByRole('button', { name: 'Show the work before this answer (1 step)', exact: true });
   await work.click();
   // The Read call came deferred, as the server sends work; it is read in full when it is opened.
   await expect(readRow).toBeVisible();
@@ -199,7 +201,7 @@ test('the sessions tab shows a member their sessions by commit, branch and workt
   await expect(delegate).toHaveCount(0);
   await expect(conversation.getByRole('button', { name: '1 event of the turn above', exact: true })).toBeVisible();
   await expect(conversation.getByRole('button', { name: /before the first prompt/ })).toHaveCount(0);
-  await conversation.getByRole('button', { name: '4 more', exact: true }).click();
+  await conversation.getByRole('button', { name: 'Show this turn (4 events)', exact: true }).click();
   await expect(conversation.getByText('conversation 21', { exact: true })).toBeVisible();
   await expect(readRow).toBeVisible();
   await expect(delegate).toBeVisible();
@@ -232,7 +234,7 @@ test('the sessions tab shows a member their sessions by commit, branch and workt
     await page.mouse.wheel(0, 20000);
     await expect(conversation.getByText(`conversation ${last}`, { exact: true })).toBeAttached();
   }
-  await expect(conversation.getByRole('separator')).toHaveText([/^Segment 1/, /^Segment 2/, 'After the last commit']);
+  await expect(conversation.locator('h4.anchor-divider')).toHaveText([/^Segment 1/, /^Segment 2/, 'After the last commit']);
   await expect(conversation.getByRole('button', { name: 'Load more' })).toHaveCount(0);
 
   // Back and Forward walk the selections; a reload keeps one.
@@ -246,9 +248,9 @@ test('the sessions tab shows a member their sessions by commit, branch and workt
   // A reused branch name is split into the name as it is now and its earlier use.
   await nav.getByRole('link', { name: /^feature/ }).click();
   await expect(page).toHaveURL(url('?tab=sessions&branch=feature'));
-  await expect(page.locator('.anchor-use h6')).toHaveText([/^Current/, /^Earlier use/]);
+  await expect(page.locator('.anchor-use h6')).toHaveText([/^Current/, /^Earlier branch of this name/]);
   await expect(page.locator('.anchor-use').first()).toContainText('After the last commit · 1 command');
-  await expect(page.locator('.anchor-use').nth(1)).toContainText('No context');
+  await expect(page.locator('.anchor-use').nth(1)).toContainText('No session');
   await nav.getByRole('link', { name: /^app/ }).click();
   await expect(page).toHaveURL(url('?tab=sessions&worktree=app&machine=laptop'));
   await expect(page.getByRole('region', { name: 'Selected item' })).toContainText('Uncommitted conversations worked in this worktree.');
@@ -262,7 +264,7 @@ test('the sessions tab shows a member their sessions by commit, branch and workt
   await expect(held.locator('.anchor-card')).toHaveCount(2);
   await expect(held.locator('.anchor-card').first()).toContainText('After the last commit · 1 command');
   await expect(page.locator('.anchor-commits')).toHaveCount(0);
-  await held.getByRole('link', { name: 'parent-s', exact: true }).click();
+  await held.getByRole('link', { name: 'Fix the parser tests', exact: true }).click();
   await expect(page).toHaveURL(url('?tab=sessions&session=claude%3Aparent-session&segment=rest'));
 
   // A search lists what the query was found in; each hit says what it is and leads to it.
@@ -275,8 +277,18 @@ test('the sessions tab shows a member their sessions by commit, branch and workt
   await expect(results).toContainText('Fixed the parser.');
   await page.reload();
   await expect(box).toHaveValue('parser');
-  await results.getByRole('link', { name: /parent-s · Segment 2/ }).click();
-  await expect(page).toHaveURL(url('?tab=sessions&session=claude%3Aparent-session&segment=2'));
+  // A conversation hit leads to its message, read as far as it and brought into view.
+  await results.getByRole('link', { name: /Fix the parser tests · Segment 2/ }).click();
+  await expect(page).toHaveURL(url('?tab=sessions&session=claude%3Aparent-session&segment=2&event=21'));
+  await expect(page.locator('[data-event-index="21"].target')).toBeInViewport();
+  // Another link into the same part, as the next hit, is brought into view as well.
+  await expect(page.locator('[data-event-index="39"]')).not.toBeInViewport();
+  await page.evaluate(() => {
+    history.pushState(null, '', `${location.pathname}?tab=sessions&session=claude%3Aparent-session&segment=2&event=39`);
+    dispatchEvent(new PopStateEvent('popstate'));
+  });
+  await expect(page.locator('[data-event-index="39"].target')).toBeInViewport();
+  await page.goBack();
   await page.goBack();
   await box.fill('nothing like it');
   await box.press('Enter');
@@ -332,6 +344,32 @@ const leadReads = {
 } as Record<number, unknown>;
 const largeHead = `{"blocks":[{"text":${JSON.stringify(pastedLog).slice(0, 200)}`;
 
+test('on a phone, a link to a message lands on it, the tab bar shows every tab, and the page has the name the lists give', async ({ page }) => {
+  const errors = capturePageErrors(page);
+  const reads: string[] = [];
+  const unexpected = await installApiFixture(page, fixture('member', reads));
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto('/alice/app?tab=sessions&session=claude%3Aparent-session&segment=2&event=21');
+  await expect(page.locator('[data-event-index="21"].target')).toBeInViewport();
+  // The page is headed by the session's name in the lists: its newest commit.
+  await expect(page.locator('.anchor-session-head .anchor-title')).toHaveText('Fix the parser tests');
+  // The next hit in the part already open is brought into view, not the top of the content.
+  await expect(page.locator('[data-event-index="39"]')).not.toBeInViewport();
+  await page.evaluate(() => {
+    history.pushState(null, '', `${location.pathname}?tab=sessions&session=claude%3Aparent-session&segment=2&event=39`);
+    dispatchEvent(new PopStateEvent('popstate'));
+  });
+  await expect(page.locator('[data-event-index="39"].target')).toBeInViewport();
+  // Tabs wrap instead of scrolling out of sight.
+  const tabs = page.locator('nav.tabs .tab');
+  for (let i = 0; i < await tabs.count(); i++) {
+    const box = await tabs.nth(i).boundingBox();
+    expect(box && box.x + box.width <= 390).toBe(true);
+  }
+  expect(errors).toEqual([]);
+  expect(unexpected).toEqual([]);
+});
+
 test('an older document still tells each exchange between agents from the person\'s words, reading each once', async ({ page }) => {
   const errors = capturePageErrors(page);
   const base = fixture('member', []);
@@ -370,24 +408,26 @@ test('an older document still tells each exchange between agents from the person
   await expect(reports).toHaveCount(3);
   await expect(reports.nth(0)).toContainText('Report from a sub-agent');
   await expect(reports.nth(0)).toContainText('Tabs are dropped by the lexer.');
-  await expect(reports.nth(1)).toContainText('Agent "Check the lexer" finished');
+  // It is titled by the name, since its status says how it ended.
+  await expect(reports.nth(1).locator('strong')).toHaveText('Check the lexer');
   await expect(reports.nth(1).locator('.ref-badge')).toHaveText('completed');
   // A workflow's report is its result, as JSON.
   await expect(conversation.locator('.msg.agent[data-agent-exchange="workflow"]')).toContainText('Started a workflow');
   await expect(reports.nth(2)).toContainText('Report from the workflow');
-  await expect(reports.nth(2)).toContainText('Dynamic workflow "Review the lexer" completed');
+  await expect(reports.nth(2).locator('strong')).toHaveText('Review the lexer');
   await expect(reports.nth(2).locator('pre')).toHaveText('{\n  "findings": [\n    "tabs"\n  ]\n}');
   // A message too large for its page is read as far as its first fragment, and starts no turn.
   const large = conversation.locator('[data-large-message]');
   await expect(large).toHaveAttribute('data-large-message', 'prompt');
   await expect(large).toContainText('Large message · 300,000 B');
   await expect(large).toContainText('Here is the whole build log:');
-  // Notices are folded with the work: an interrupt, a background command's notification.
-  await expect(conversation.getByText('[Request interrupted by user]')).toHaveCount(0);
+  // Notices are folded with the work, as a background command's notification; where the person stopped the agent shows.
+  await expect(conversation.getByText('Background command "go test ./..." completed (exit code 0)')).toHaveCount(0);
+  await expect(conversation.locator('[data-interrupt] summary')).toHaveText('The person stopped the agent here');
   const shows = conversation.getByRole('combobox', { name: 'What the conversation shows' });
   await shows.selectOption('all');
   await expect(conversation.locator('.msg.notice')).toHaveCount(2);
-  await expect(conversation.locator('.msg.notice').first().locator('summary')).toHaveText('[Request interrupted by user]');
+  await expect(conversation.locator('.msg.notice').first().locator('summary')).toHaveText('The person stopped the agent here');
   // A task notification is labelled by its summary and its status, not by its opening tag.
   await expect(conversation.locator('.msg.notice').nth(1).locator('summary .notice-summary')).toHaveText('Background command "go test ./..." completed (exit code 0)');
   await expect(conversation.locator('.msg.notice').nth(1).locator('summary .ref-badge')).toHaveText('completed');
@@ -477,7 +517,7 @@ test('a viewer is offered the sessions tab and reads what is pushed', async ({ p
   await expect(page.locator('.anchor-commit')).toHaveCount(5);
   // A commit nothing explains offers no note to one who is not a member.
   await page.locator(`[data-commit="${sha('d')}"]`).click();
-  await expect(page.getByRole('region', { name: 'Selected item' })).toContainText('No context');
+  await expect(page.getByRole('region', { name: 'Selected item' })).toContainText('No session');
   await expect(page.getByRole('button', { name: 'Write a note' })).toHaveCount(0);
   // The member list is not asked for names: they come with the sessions.
   expect(reads).toContain('remote-git');
@@ -559,7 +599,7 @@ test('the graph holds commits no session made, and a note can be written where n
   await expect(subjects).toHaveText([/Merge pull request$/, /Quiet change$/, /Fix the parser tests$/, 'Fix the parser', 'Add the parser']);
   await expect(page.locator(`[data-commit="${sha('e')}"]`)).toContainText('main');
   await expect(page.locator(`[data-commit="${sha('e')}"]`)).toContainText('#7');
-  await expect(page.locator(`[data-commit="${sha('d')}"]`)).toContainText('No context');
+  await expect(page.locator(`[data-commit="${sha('d')}"]`)).toContainText('No session');
   await expect(page.locator(`[data-commit="${sha('b')}"]`)).toContainText('1 segment');
   await expect(page.locator('.anchor-commit svg.anchor-lanes')).toHaveCount(5);
   // Older commits are read on request.
@@ -570,14 +610,15 @@ test('the graph holds commits no session made, and a note can be written where n
 
   // A commit no session made says so, and takes a note. The stored note is what the server kept: masked.
   await page.locator(`[data-commit="${sha('d')}"]`).click();
-  await expect(detail).toContainText('No context');
+  await expect(detail).toContainText('No session');
   await detail.getByRole('button', { name: 'Write a note' }).click();
   const text = detail.getByRole('textbox', { name: 'Note text' });
   await expect(detail.getByRole('button', { name: 'Save', exact: true })).toBeDisabled();
   notes.fail = true;
   await text.fill('Applied by hand with ghp_' + 'a1B2'.repeat(9));
   await detail.getByRole('button', { name: 'Save', exact: true }).click();
-  await expect(detail.getByRole('alert')).toHaveText('note text is empty');
+  await expect(detail.getByRole('alert')).toContainText('The note was not saved. Your text is still here; try saving again.');
+  await expect(detail.getByRole('alert').locator('details code')).toHaveText('note text is empty');
   await expect(text).toHaveValue(/^Applied by hand/);
   notes.fail = false;
   await detail.getByRole('button', { name: 'Save', exact: true }).click();
@@ -625,7 +666,7 @@ test('the graph holds commits no session made, and a note can be written where n
   await nav.getByRole('link', { name: /^scratch/ }).click();
   await expect(page).toHaveURL(url('?tab=sessions&worktree=scratch&machine=laptop'));
   await expect(detail).toContainText('removed worktree');
-  await expect(detail).toContainText('No context');
+  await expect(detail).toContainText('No session');
   await nav.getByRole('link', { name: /^app/ }).click();
   await expect(detail).toContainText('Checked out now:');
 
@@ -686,7 +727,8 @@ test('a member archives a session, finds it only among the archived sessions, an
 
   await page.goto('/alice/app?tab=sessions&session=claude%3Aparent-session');
   const nav = page.getByRole('navigation', { name: 'Worktrees and branches' });
-  await expect(page.locator('.anchor-session-head')).toContainText('parent-session');
+  // Read from its beginning, the session is titled by its first prompt; its id stays in the address and on hover.
+  await expect(page.locator('.anchor-session-head .anchor-crumb code')).toHaveAttribute('title', 'parent-session');
   await expect(nav.getByRole('link', { name: /Archived sessions/ })).toHaveCount(0);
 
   // Asking shows what archiving does; nothing is sent before it is confirmed, and it can be called off.
@@ -711,9 +753,9 @@ test('a member archives a session, finds it only among the archived sessions, an
   // It is opened from the archived sessions, with its conversation, and restored there.
   await nav.getByRole('link', { name: /Archived sessions/ }).click();
   await expect(page).toHaveURL(url('?tab=sessions&show=archived'));
-  await page.locator('.anchor-archived').getByRole('link', { name: /parent-s/ }).click();
+  await page.locator('.anchor-archived').getByRole('link').first().click();
   await expect(page).toHaveURL(url('?tab=sessions&session=claude%3Aparent-session'));
-  await expect(page.getByText('conversation 0', { exact: true })).toBeVisible();
+  await expect(page.getByRole('region', { name: 'Conversation' }).getByText('conversation 0', { exact: true })).toBeVisible();
   await page.getByRole('button', { name: 'Restore session' }).click();
   await page.getByRole('group', { name: 'Restore session' }).getByRole('button', { name: 'Restore session' }).click();
   await expect(page.locator('.anchor-archived-note')).toHaveCount(0);
@@ -755,7 +797,7 @@ test('two commits are compared: a base is set, and another commit shows what lie
   await page.locator(`[data-commit="${sha('d')}"]`).click();
   await expect(compare).toContainText('1 commit');
   await page.reload();
-  await expect(compare.locator('.anchor-refs li')).toHaveText([/Quiet change.*No context/]);
+  await expect(compare.locator('.anchor-refs li')).toHaveText([/Quiet change.*No session/]);
   await detail.getByRole('link', { name: 'Clear compare base' }).click();
   await expect(page).toHaveURL(url(`?tab=sessions&commit=${sha('d')}`));
   await expect(compare).toHaveCount(0);
@@ -838,7 +880,7 @@ test('a commit without a session says where it was pushed from, and the owner of
   });
   await page.goto('/alice/app?tab=sessions&show=all');
   const row = (letter: string) => page.locator(`[data-commit="${sha(letter)}"]`);
-  await expect(row('1')).toContainText('No context');
+  await expect(row('1')).toContainText('No session');
   await expect(row('1').locator('[data-origin]')).toHaveText('cxt failed');
   await expect(row('2').locator('[data-origin]')).toHaveText('pushed without cxt');
   // Two commits that came with one push say the same.
@@ -846,7 +888,7 @@ test('a commit without a session says where it was pushed from, and the owner of
   await expect(row('4').locator('[data-origin]')).toHaveText('origin not known yet');
   await expect(row('6').locator('[data-origin]')).toHaveText('no agent session');
   // A commit that came with no push the server saw says nothing more.
-  await expect(row('5')).toContainText('No context');
+  await expect(row('5')).toContainText('No session');
   await expect(row('5').locator('[data-origin]')).toHaveCount(0);
 
   // The member whose cxt failed is told so, with what went wrong.
@@ -888,9 +930,15 @@ test('a member is told that the repository is not connected to GitHub and where 
   });
   await page.goto('/alice/app?tab=sessions&show=all');
   const notice = page.locator('[data-github-connection]');
-  await expect(notice).toContainText('CXTHub is not connected to this repository on GitHub.');
+  await expect(notice).toContainText('CXTHub is not connected to this repository on GitHub');
   await expect(notice).toHaveAttribute('data-github-connection', 'not_connected');
+  // A member cannot connect it, and is told whom to ask; a maintainer is given the way there.
+  await expect(notice).toContainText('Ask a maintainer of the repository to connect it.');
+  await expect(notice.getByRole('link', { name: 'Connect GitHub' })).toHaveCount(0);
+  state.role = 'maintainer';
+  await page.reload();
   await expect(notice.getByRole('link', { name: 'Connect GitHub' })).toHaveAttribute('href', connectAt);
+  state.role = 'member';
 
   // The answer is read again with everything else the tab shows: once the
   // repository is connected, the notice goes. A server without a GitHub App

@@ -1,7 +1,8 @@
 import type { Repo, Repository } from '../types';
 import { atLeast, canWriteAsset, type Role } from '../roles';
-import { useUiStore } from '../store';
+import { NARROW_REPOSITORY, useUiStore } from '../store';
 import { useT } from '../i18n';
+import { useMembers } from '../hooks';
 import { About, SecretsPanel, TeamSettings } from './About';
 
 export function RepositorySidebarToggle() {
@@ -9,7 +10,11 @@ export function RepositorySidebarToggle() {
   const open = useUiStore((state) => state.repositoryDetailsOpen);
   const setOpen = useUiStore((state) => state.setRepositoryDetailsOpen);
   const label = t(open ? 'repositorySidebar.hide' : 'repositorySidebar.show');
-  return <button type="button" id="repository-details-toggle" className="ghost repository-side-toggle" aria-label={label} title={label} aria-expanded={open} aria-controls="repository-details" onClick={() => setOpen(!open)}>
+  return <button type="button" id="repository-details-toggle" className="ghost repository-side-toggle" aria-label={label} title={label} aria-expanded={open} aria-controls="repository-details" onClick={() => {
+    setOpen(!open);
+    // On a narrow screen the panel opens below the content: bring it into view.
+    if (!open && window.matchMedia?.(NARROW_REPOSITORY).matches) requestAnimationFrame(() => document.getElementById('repository-details')?.scrollIntoView({ block: 'start' }));
+  }}>
     <svg width="18" height="18" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.5" aria-hidden="true">
       <rect x="2" y="3" width="16" height="14" rx="2" />
       <path d="M12 3v14" />
@@ -21,12 +26,18 @@ export function RepositorySidebarToggle() {
 
 export function RepositorySidebar({ repo, repositoryMetadata, role }: {
   repo: Repo;
-  repositoryMetadata: Pick<Repository, 'visibility'> & Partial<Pick<Repository, 'settings_policy' | 'secrets_policy'>>;
+  repositoryMetadata: Pick<Repository, 'visibility'> & Partial<Pick<Repository, 'id' | 'settings_policy' | 'secrets_policy'>>;
   role: Role | null;
 }) {
   const t = useT();
   const open = useUiStore((state) => state.repositoryDetailsOpen);
   const setOpen = useUiStore((state) => state.setRepositoryDetailsOpen);
+  // Who uploaded the team defaults and secrets is named as the member list names them; only a member reads that list.
+  const members = useMembers(open && atLeast(role, 'puller') ? repositoryMetadata.id ?? null : null).data ?? [];
+  const nameOf = (account: string) => {
+    const member = members.find((entry) => entry.user_id === account);
+    return member?.user?.nickname || member?.user?.name || t('anchored.aMember');
+  };
   function close() {
     setOpen(false);
     document.getElementById('repository-details-toggle')?.focus();
@@ -44,8 +55,8 @@ export function RepositorySidebar({ repo, repositoryMetadata, role }: {
     </div>
     <About repo={repo} canEdit={canWriteAsset(role, undefined)} />
     {atLeast(role, 'puller') && <>
-      <TeamSettings repoId={repo.id} canWrite={canWriteAsset(role, repositoryMetadata.settings_policy)} showLockedControl={repositoryMetadata.visibility === 'public'} />
-      <SecretsPanel key={repo.id} repoId={repo.id} canWrite={canWriteAsset(role, repositoryMetadata.secrets_policy)} showLockedControl={repositoryMetadata.visibility === 'public'} />
+      <TeamSettings repoId={repo.id} canWrite={canWriteAsset(role, repositoryMetadata.settings_policy)} showLockedControl={repositoryMetadata.visibility === 'public'} nameOf={nameOf} />
+      <SecretsPanel key={repo.id} repoId={repo.id} canWrite={canWriteAsset(role, repositoryMetadata.secrets_policy)} showLockedControl={repositoryMetadata.visibility === 'public'} nameOf={nameOf} />
     </>}
   </aside>;
 }

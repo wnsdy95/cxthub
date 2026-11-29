@@ -22,10 +22,14 @@ export const DEFAULT_CONVERSATION_MODE: ConversationMode = 'chat';
  * What an event is in the conversation. `prompt`: what the person wrote. `answer`: what the agent said, or a summary of
  * an earlier context. `exchange`: what the agent and another agent sent each other. `large`: a user message too large
  * to arrive with its page, so that nothing about it is known before it is read; it starts no turn. `attachment`: a
- * message of the person's that holds no text, as an image they sent becomes; it starts no turn either. `work`:
- * everything else, the coding tool's notices among it.
+ * message of the person's that holds no text, as an image they sent becomes; it starts no turn either. `interrupt`: the
+ * coding tool's note that the person stopped the agent, shown where it happened. `work`: everything else, the coding
+ * tool's other notices among it.
  */
-export type ConversationRole = 'prompt' | 'answer' | 'exchange' | 'large' | 'attachment' | 'work';
+export type ConversationRole = 'prompt' | 'answer' | 'exchange' | 'large' | 'attachment' | 'interrupt' | 'work';
+
+// How the coding tool notes that the person stopped the agent.
+const INTERRUPT_PREFIX = '[Request interrupted by user';
 /**
  * `merged`: the event draws no row of its own, because the row of the one before it stands for it: a message without
  * text right after another from the same moment. One message of the person's that held an image and an empty text, or
@@ -40,6 +44,7 @@ export function conversationItemOf(event: ShownEvent, context: ConversationConte
   if (event.kind === 'message' && event.role === 'user' && !event.agent_message && messageText(event).trim() === '') return { role: 'attachment' };
   const exchange = agentExchangeOf(event, context);
   if (exchange) return { role: 'exchange', exchange };
+  if (event.kind === 'message' && noticeEvent(event) && messageText(event).trimStart().startsWith(INTERRUPT_PREFIX)) return { role: 'interrupt' };
   if (event.kind !== 'message' || noticeEvent(event)) return { role: 'work' };
   return { role: event.role === 'user' ? 'prompt' : 'answer' };
 }
@@ -124,7 +129,7 @@ function sameMoment(first: ShownEvent, second: ShownEvent): boolean {
 
 /**
  * An answer and the work that came before it since the last answer. An exchange with another agent, a message too
- * large to arrive with its page, and a message without text close the work as an answer does. The work at the end of
+ * large to arrive with its page, a message without text and an interrupt close the work as an answer does. The work at the end of
  * what was read has no answer yet: the agent was still working, or the rest is read later.
  */
 export interface ConversationAnswer<Event> { work: Event[]; answer: Event | null }
@@ -134,7 +139,7 @@ export function conversationAnswers<Event extends ShownEvent>(rest: readonly Eve
   let work: Event[] = [];
   for (const event of rest) {
     const role = itemOf(items, event).role;
-    if (role === 'answer' || role === 'exchange' || role === 'large' || role === 'attachment' || role === 'prompt') {
+    if (role === 'answer' || role === 'exchange' || role === 'large' || role === 'attachment' || role === 'interrupt' || role === 'prompt') {
       answers.push({ work, answer: event });
       work = [];
     } else work.push(event);

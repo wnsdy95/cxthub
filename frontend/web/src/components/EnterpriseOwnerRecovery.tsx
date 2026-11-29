@@ -3,9 +3,10 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '../api';
 import { useT } from '../i18n';
 import type { PreparedOwnerRecovery } from '../federation';
+import { useDateFormat } from './SpaceParts';
 
 export function EnterpriseOwnerRecovery({ id }: { id: string }) {
- const t = useT(); const qc = useQueryClient();
+ const t = useT(); const qc = useQueryClient(); const { dateTime } = useDateFormat();
  const key = ['ownerRecovery', id];
  const query = useQuery({ queryKey: key, queryFn: () => api.ownerRecovery(id) });
  const assessment = useQuery({ queryKey: ['credentialAssessment', id], queryFn: () => api.credentialAssessment(id) });
@@ -38,7 +39,7 @@ export function EnterpriseOwnerRecovery({ id }: { id: string }) {
   {data && !data.available && <p>{t('enterpriseIdentity.unavailable')}</p>}
   {data?.available && <>
    <p role="status">{t(`ownerRecovery.${data.state}`)}</p>
-   {data.repair_until && new Date(data.repair_until).getTime() > Date.now() && <p>{t('ownerRecovery.repairUntil')} <time>{new Date(data.repair_until).toLocaleString()}</time></p>}
+   {data.repair_until && new Date(data.repair_until).getTime() > Date.now() && <p>{t('ownerRecovery.repairUntil')} <time>{dateTime(data.repair_until)}</time></p>}
    {!fresh && <p className="hint">{t('ownerRecovery.verifyFirst')}</p>}
    <button className="ghost" disabled={query.isFetching} onClick={() => { void refresh(); }}>{t('ownerRecovery.refresh')}</button>
    <button disabled={!fresh || busy} onClick={() => prepare.mutate()}>{t(data.ready ? 'ownerRecovery.replace' : 'ownerRecovery.prepare')}</button>

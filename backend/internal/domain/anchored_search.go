@@ -1,6 +1,7 @@
 package domain
 
 import (
+	"encoding/json"
 	"fmt"
 	"strings"
 	"time"
@@ -124,4 +125,33 @@ func (b AnchoredSessionBody) EventPart(event int) (segmentNo int, rest bool, ok 
 		return 0, true, true
 	}
 	return 0, false, false
+}
+
+// PartEndedAt is when the part of the body that EventPart names ended: a
+// segment's end, or the end of the part after the last commit. A part whose
+// end is not known gives the session's end.
+func (b AnchoredSessionBody) PartEndedAt(segmentNo int, rest bool) *time.Time {
+	if segmentNo > 0 && segmentNo <= len(b.Segments) && b.Segments[segmentNo-1].EndedAt != nil {
+		return b.Segments[segmentNo-1].EndedAt
+	}
+	if rest && b.Uncommitted != nil && b.Uncommitted.EndedAt != nil {
+		return b.Uncommitted.EndedAt
+	}
+	return b.EndedAt
+}
+
+// CIREventTime is the time a canonical event says it was recorded at, read
+// from the start of its JSON when that start holds the whole event, or nil.
+func CIREventTime(raw []byte) *time.Time {
+	var event struct {
+		TS string `json:"ts"`
+	}
+	if json.Unmarshal(raw, &event) != nil || event.TS == "" {
+		return nil
+	}
+	at, err := time.Parse(time.RFC3339Nano, event.TS)
+	if err != nil {
+		return nil
+	}
+	return &at
 }

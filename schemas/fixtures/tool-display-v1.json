@@ -28,19 +28,19 @@
     {
       "name": "short path preserves empty slash segments",
       "source": "{\"call_id\":\"c\",\"input\":{\"file_path\":\"/a/b/c/\"},\"kind\":\"tool_call\",\"seq\":0,\"tool_name\":\"Read\"}",
-      "text": "Read(…/b/c/)\n{\n  \"file_path\": \"/a/b/c/\"\n}"
+      "text": "Read(…/b/c/)"
     },
     {
-      "name": "Bash header is adjacent and body is PRE not Markdown",
+      "name": "Bash command shows once and its body is PRE not Markdown",
       "source": "{\"call_id\":\"c\",\"input\":{\"command\":\"printf '**x**'\\r\\necho ok\",\"pattern\":\"not the header\"},\"kind\":\"tool_call\",\"seq\":0,\"tool_name\":\"Bash\"}",
-      "text": "Bash(printf '**x**'\r\necho ok)\n$ printf '**x**'\r\necho ok",
+      "text": "Bash\n$ printf '**x**'\r\necho ok",
       "ranges": [{ "text": "$ ", "source": "\"" }, { "text": "**x**", "source": "**x**" }]
     },
     {
-      "name": "Codex generic input is expanded pretty JSON",
+      "name": "Codex command input is shown as its command",
       "source": "{\"call_id\":\"c\",\"input\":{\"cmd\":\"echo **literal**\",\"workdir\":\"/tmp\",\"yield_time_ms\":1000},\"kind\":\"tool_call\",\"provider_tool_name\":\"functions.exec_command\",\"seq\":2,\"tool_name\":\"shell\"}",
-      "text": "functions.exec_command\n{\n  \"cmd\": \"echo **literal**\",\n  \"workdir\": \"/tmp\",\n  \"yield_time_ms\": 1000\n}",
-      "ranges": [{ "text": "\"cmd\": \"echo **literal**\"", "source": "\"cmd\":\"echo **literal**\"" }]
+      "text": "functions.exec_command\n$ echo **literal**",
+      "ranges": [{ "text": "echo **literal**", "source": "echo **literal**" }]
     },
     {
       "name": "generic header falls through nonstrings and empty command",
@@ -48,9 +48,9 @@
       "text": "Grep(a.*b)\n{\n  \"command\": \"\",\n  \"file_path\": false,\n  \"pattern\": \"a.*b\",\n  \"url\": \"https://unused.test\"\n}"
     },
     {
-      "name": "URL header fallback",
+      "name": "URL header fallback and no input for the one field the header shows",
       "source": "{\"call_id\":\"c\",\"input\":{\"url\":\"https://example.test/a?x=1\"},\"kind\":\"tool_call\",\"seq\":0,\"tool_name\":\"Fetch\"}",
-      "text": "Fetch(https://example.test/a?x=1)\n{\n  \"url\": \"https://example.test/a?x=1\"\n}"
+      "text": "Fetch(https://example.test/a?x=1)"
     },
     {
       "name": "nested integer index keys reorder but retain original source spans",
@@ -86,7 +86,7 @@
     {
       "name": "raw Unicode shortened path anchors remain valid UTF8",
       "source": "{\"call_id\":\"c\",\"input\":{\"file_path\":\"\ud55c/one/two/three/four\"},\"kind\":\"tool_call\",\"seq\":0,\"tool_name\":\"Read\"}",
-      "text": "Read(…/two/three/four)\n{\n  \"file_path\": \"\ud55c/one/two/three/four\"\n}"
+      "text": "Read(…/two/three/four)"
     },
     {
       "name": "tool result is full literal PRE content including leading and trailing whitespace",

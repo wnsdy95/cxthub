@@ -630,6 +630,10 @@ type DocViewEvent struct {
 	// summary draws nothing, and a cxt seed summary is labelled as one.
 	EmptyReasoning bool
 	SeedSummary    bool
+	// Head is what a deferred tool call or result says of itself
+	// (ToolEventHead), when the page read it to say so. With it, the
+	// deferred event also carries its provider tool name and is_error.
+	Head string
 }
 
 func (event DocViewEvent) MarshalJSON() ([]byte, error) {
@@ -645,8 +649,11 @@ func (event DocViewEvent) MarshalJSON() ([]byte, error) {
 			Deferred       bool      `json:"deferred"`
 			EmptyReasoning bool      `json:"empty_reasoning,omitempty"`
 			SeedSummary    bool      `json:"seed_summary,omitempty"`
+			ProviderTool   string    `json:"provider_tool_name,omitempty"`
+			Head           string    `json:"head,omitempty"`
+			IsError        bool      `json:"is_error,omitempty"`
 		}{event.Event.Kind, event.Event.Seq, event.Event.Role, event.Event.ToolName, event.Event.CompactSummary, event.Index, event.Bytes, true,
-			event.EmptyReasoning, event.SeedSummary})
+			event.EmptyReasoning, event.SeedSummary, event.Event.ProviderToolName, event.Head, event.Event.IsError != nil && *event.Event.IsError})
 	}
 	raw, err := json.Marshal(event.Event)
 	if err != nil {

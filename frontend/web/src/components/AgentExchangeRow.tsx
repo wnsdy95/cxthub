@@ -19,7 +19,8 @@ import { AppLink } from './AppLink';
  * What an exchange row links to, and what it is read with. `sessionHref` gives the page of a session the reader may
  * open, by its id. `childrenByCall` holds the sub-sessions by the parent's call that spawned them. `delegates` names
  * what each sub-session was asked to do, by its id. `resultCandidates` gives, for a delegate call by its event index,
- * the tool results that may be its own. `notified` holds the calls a task notification read so far is about.
+ * the tool results that may be its own. `notified` holds the calls a task notification read so far is about, and
+ * `workflowNames` the name each one's notification gives the workflow a call started.
  */
 export interface AgentExchangeLinks {
   context: ConversationContext;
@@ -29,6 +30,7 @@ export interface AgentExchangeLinks {
   delegates?: ReadonlyMap<string, string>;
   resultCandidates?: (index: number) => DocViewEvent[];
   notified?: ReadonlySet<string>;
+  workflowNames?: ReadonlyMap<string, string>;
 }
 
 export const AgentExchangeContext = createContext<AgentExchangeLinks>({ context: {}, sessionHref: () => undefined, childrenByCall: new Map() });
@@ -150,7 +152,11 @@ function ExchangeView({ event, exchange, repoId, hash, status }: RowProps & { st
   const t = useT();
   const links = useContext(AgentExchangeContext);
   const spawned = exchange.callId ? links.childrenByCall.get(exchange.callId) ?? [] : [];
-  const title = exchange.title ?? (exchange.label === 'reportIn' && exchange.peer ? links.delegates?.get(exchange.peer) : undefined) ?? exchange.name;
+  // What the exchange is about: its own title, what its sub-agent was asked, the name the workflow's report gives it, what
+  // the call says of itself, and at least which sub-agent it is.
+  const title = exchange.title ?? (exchange.label === 'reportIn' && exchange.peer ? links.delegates?.get(exchange.peer) : undefined)
+    ?? (exchange.label === 'workflow' && exchange.callId ? links.workflowNames?.get(exchange.callId) : undefined) ?? exchange.name
+    ?? (exchange.label === 'reportIn' && exchange.peer ? t('anchored.subAgentNamed', { id: anchoredShortId(exchange.peer) }) : undefined);
   // A sub-agent a task notification reports on ran in the background: its call's result only says it was launched, so
   // it is not read once the call already links its sub-session.
   const known = exchange.callId !== undefined && spawned.length > 0 && links.notified?.has(exchange.callId);
@@ -164,10 +170,18 @@ function ExchangeView({ event, exchange, repoId, hash, status }: RowProps & { st
           <span className="agent-label">{t(LABELS[exchange.label])}</span>
           {title && <strong>{title}</strong>}
           {exchange.badge && <StatusBadge status={exchange.badge} />}
+          {exchange.agentType && <span className="agent-kind">{t('anchored.agentKind', { type: exchange.agentType })}</span>}
           <ExchangeLinks exchange={exchange} spawned={spawned} />
           {status && <span role="status">{status}</span>}
         </p>
         {exchange.text && <AgentText text={exchange.text} json={exchange.json} />}
+        {exchange.cut && <p className="agent-note">{t('anchored.workflowReportCut')}</p>}
+        {exchange.frame && (
+          <details className="tool-more agent-frame">
+            <summary>{t('anchored.showFrame')}</summary>
+            <pre>{exchange.frame}</pre>
+          </details>
+        )}
         {exchange.script && (
           <details className="tool-more agent-script">
             <summary>{t('anchored.viewScript')}</summary>
@@ -214,7 +228,7 @@ function ExchangeLinks({ exchange, spawned }: { exchange: AgentExchange; spawned
 /** The sub-sessions a call spawned: one is opened by name; several, a workflow's, are counted and listed by their ids. */
 function ChildLinks({ spawned, many }: { spawned: AnchoredSessionSummary[]; many: boolean }) {
   const t = useT();
-  const { sessionHref } = useContext(AgentExchangeContext);
+  const { sessionHref, delegates } = useContext(AgentExchangeContext);
   if (!spawned.length) return null;
   if (!many && spawned.length === 1) {
     const href = sessionHref(spawned[0].session_id);
@@ -225,8 +239,11 @@ function ChildLinks({ spawned, many }: { spawned: AnchoredSessionSummary[]; many
       {t('anchored.workflowAgents', { count: spawned.length })}{' '}
       {spawned.map(child => {
         const href = sessionHref(child.session_id);
-        return href ? <AppLink key={child.session_id} href={href} title={child.session_id}><code>{anchoredShortId(child.session_id)}</code></AppLink>
-          : <code key={child.session_id}>{anchoredShortId(child.session_id)}</code>;
+        // A sub-agent is named by what it was asked, when its call is read; otherwise by its id.
+        const asked = delegates?.get(child.session_id);
+        const name = asked ? <span>{asked}</span> : <code>{anchoredShortId(child.session_id)}</code>;
+        return href ? <AppLink key={child.session_id} href={href} title={child.session_id}>{name}</AppLink>
+          : <span key={child.session_id} title={child.session_id}>{name}</span>;
       })}
     </span>
   );
@@ -248,12 +265,17 @@ function PeerLinks({ peers }: { peers: string[] }) {
 
 /** What was said, as Markdown, or JSON as it is. A long one is shown in part until asked for in full. */
 export function AgentText({ text, json = false }: { text: string; json?: boolean }) {
+  return <Clamp text={text}>{json ? <pre>{text}</pre> : <Markdown text={text} />}</Clamp>;
+}
+
+/** What draws `text`, shown in part when the text is long, with a button that shows all of it. */
+export function Clamp({ text, children }: { text: string; children: ReactNode }) {
   const t = useT();
   const [open, setOpen] = useState(false);
   const long = text.length > 800 || text.split('\n').length > 10;
   return (
     <>
-      <div className={long && !open ? 'agent-text clamped' : 'agent-text'}>{json ? <pre>{text}</pre> : <Markdown text={text} />}</div>
+      <div className={long && !open ? 'agent-text clamped' : 'agent-text'}>{children}</div>
       {long && (
         <button type="button" className="agent-more" aria-expanded={open} onClick={() => setOpen(value => !value)}>
           {t(open ? 'anchored.showLess' : 'anchored.showAll')}

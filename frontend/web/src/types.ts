@@ -174,6 +174,11 @@ export interface DocViewEvent extends CIREvent {
   deferred?: boolean;
   event_index?: number;
   event_bytes?: number;
+  /**
+   * Of a deferred tool call or result, when the server read it: the call's argument (a command's first line, a path or
+   * a pattern) or the result's first line, cut short. With it come provider_tool_name and is_error.
+   */
+  head?: string;
 }
 
 export interface DocFragmentPage {

@@ -431,6 +431,36 @@ func TestViewEventsSayWhetherADescribedEventDrawsAnything(test *testing.T) {
 	}
 }
 
+// A tool row the page describes says what it did, when it is small enough to
+// read for that: its tool, its argument or first line, and whether it failed.
+// A large one is described by its size alone.
+func TestViewEventsDescribeAToolRowByWhatItDid(test *testing.T) {
+	large := strings.Repeat("x", 20<<10)
+	fixture := eventPrefixWithJSON(test, []string{
+		viewMessage("user", 10, 5),
+		`{"call_id":"c1","input":{"command":"go test ./...","description":"Run the tests"},"kind":"tool_call","provider_tool_name":"Bash","seq":20,"tool_name":"shell"}`,
+		`{"call_id":"c1","is_error":true,"kind":"tool_result","output":"FAIL: TestParser\nexit status 1","seq":30}`,
+		`{"call_id":"c2","kind":"tool_result","output":"` + large + `","seq":40}`,
+		viewMessage("assistant", 50, 5),
+	})
+	page, err := fixture.viewQueries(&viewResources{}).ReadDocViewEvents(context.Background(), fixture.repo, fixture.document.document.Hash, 0, 20, "chat")
+	if err != nil {
+		test.Fatal(err)
+	}
+	got := make([]string, 0, len(page.Events))
+	for _, event := range page.Events {
+		failed := event.Event.IsError != nil && *event.Event.IsError
+		got = append(got, fmt.Sprintf("%d:%v:%s:%q:%v", event.Index, event.Deferred, event.Event.ProviderToolName, event.Head, failed))
+	}
+	want := []string{`0:false::"":false`, `1:true:Bash:"go test ./...":false`, `2:true::"FAIL: TestParser":true`, `3:true::"":false`, `4:false::"":false`}
+	if !reflect.DeepEqual(got, want) {
+		test.Fatalf("index:deferred:provider tool:head:failed\n got: %v\nwant: %v", got, want)
+	}
+	if page.Events[1].Event.Input != nil || page.Events[2].Event.Output != nil {
+		test.Fatal("a described row carries none of its content")
+	}
+}
+
 // A call between agents is sent in full wherever tool calls are listed, as a
 // message is; other tool traffic, a result and an agent's own work stay
 // described. A call too large for a page is described in every view.

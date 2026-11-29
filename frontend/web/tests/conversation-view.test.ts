@@ -76,14 +76,28 @@ test('a notice the coding tool wrote is work: neither a prompt nor an answer', (
   const codexNotice = said('system', 'Codex compacted the conversation here.');
   const developer = said('developer', 'Instructions');
   const marked = said('user', 'Base directory for this skill: /work/skills', { agent_message: true, agent_author: 'harness:claude-code' });
-  const interrupt = said('user', '[Request interrupted by user]');
-  for (const notice of [codexNotice, developer, marked, interrupt]) {
+  const reminder = said('user', '<system-reminder>\nThe date has changed.\n</system-reminder>');
+  for (const notice of [codexNotice, developer, marked, reminder]) {
     assert.equal(conversationItemOf(notice, claude).role, 'work');
     assert.equal(conversationEventIsPrompt(notice, claude), false);
   }
   const answer = said('assistant', 'Done.');
-  const events = [codexNotice, interrupt, answer];
-  assert.deepEqual(split(conversationAnswers(events, conversationItems(events))), [{ work: [codexNotice.event_index, interrupt.event_index], answer: answer.event_index }]);
+  const events = [codexNotice, reminder, answer];
+  assert.deepEqual(split(conversationAnswers(events, conversationItems(events))), [{ work: [codexNotice.event_index, reminder.event_index], answer: answer.event_index }]);
+});
+
+test('where the person stopped the agent shows in the conversation, and the work before it folds before it', () => {
+  const work = { kind: 'tool_call', tool_name: 'Read', event_index: 90 } as Event;
+  for (const text of ['[Request interrupted by user]', '[Request interrupted by user for tool use]']) {
+    const interrupt = said('user', text);
+    assert.equal(conversationItemOf(interrupt, claude).role, 'interrupt');
+    assert.equal(conversationEventIsPrompt(interrupt, claude), false);
+    const answer = said('assistant', 'Stopped.');
+    const events = [work, interrupt, answer];
+    assert.deepEqual(split(conversationAnswers(events, conversationItems(events))), [
+      { work: [work.event_index], answer: interrupt.event_index }, { work: [], answer: answer.event_index },
+    ]);
+  }
 });
 
 test('a task notification starts no turn; one about a sub-agent is its report and shows', () => {

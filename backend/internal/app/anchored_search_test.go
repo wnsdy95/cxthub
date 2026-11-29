@@ -8,6 +8,7 @@ import (
 	"sort"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/wnsdy95/cxthub/backend/internal/domain"
 )
@@ -304,5 +305,59 @@ func TestSearchHitInASubSessionTakesItsUserSideForTheParent(t *testing.T) {
 	want := map[string]string{"child-claude/0": "agent", "child-claude/1": "notice", "child-claude/2": "assistant", "child-claude/3": "summary", "child-claude/4": "summary", "child-codex/0": "user"}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("hit titles:\n got %v\nwant %v", got, want)
+	}
+}
+
+// A conversation hit is dated by when its message was recorded, not by the
+// end of the whole session; a message that says no time is dated by the end
+// of the part it is in.
+func TestSearchHitIsDatedByItsMessage(t *testing.T) {
+	fixture := anchoredPublicationFixture(t)
+	service, repo := fixture.service, fixture.repo
+	alice := anchoredActor("member-a")
+	events := []domain.CIREvent{
+		{Kind: domain.EventMessage, Role: domain.RoleUser, TS: "2031-01-02T03:04:05Z", Blocks: []domain.ContentBlock{{Type: "text", Text: "Fix the gadget parser."}}},
+		{Kind: domain.EventMessage, Role: domain.RoleAssistant, Blocks: []domain.ContentBlock{{Type: "text", Text: "The gadget lexer is split."}}},
+	}
+	doc := domain.SessionDoc{CIR: domain.CIRDocument{}}
+	doc.CIR.Envelope.CIRVersion, doc.CIR.Envelope.SourceProvider = domain.CIRVersionV2, "claude"
+	for index := range events {
+		events[index].Seq = index
+	}
+	doc.CIR.Events = events
+	raw, err := domain.CanonicalBytes(doc.CIR)
+	if err != nil {
+		t.Fatal(err)
+	}
+	doc.Hash = domain.HashContent(raw)
+	if _, err := fixture.storage.PutDoc(systemTestContext(), repo, doc); err != nil {
+		t.Fatal(err)
+	}
+	partEnd := time.Date(2031, 1, 3, 0, 0, 0, 0, time.UTC)
+	sessionEnd := time.Date(2031, 2, 1, 0, 0, 0, 0, time.UTC)
+	body := domain.AnchoredSessionBody{RuleVersion: domain.AnchoredSessionRuleVersion, Scope: domain.AnchoredScopeFolder, Records: len(events), EndedAt: &sessionEnd,
+		Content: &domain.AnchoredContent{Events: len(events), Parts: []domain.AnchoredContentPart{{Doc: doc.Hash, Events: len(events)}}},
+		Uncommitted: &domain.AnchoredUncommitted{AnchoredRange: domain.AnchoredRange{First: "m0", Last: "m1", FirstOrdinal: 0, LastOrdinal: 1, FirstEvent: 0, Events: len(events), EndedAt: &partEnd},
+			Places: []domain.AnchoredPlace{{Worktree: "app", Branch: "topic", Rule: domain.AnchoredPlaceRecorded}}}}
+	if _, err := service.PutAnchoredSession(alice, repo, domain.ProviderClaude, "session-t", body); err != nil {
+		t.Fatal(err)
+	}
+	for query, want := range map[string]time.Time{"gadget parser": time.Date(2031, 1, 2, 3, 4, 5, 0, time.UTC), "gadget lexer": partEnd} {
+		found, err := service.SearchAnchored(alice, repo, query)
+		if err != nil {
+			t.Fatal(err)
+		}
+		dated := false
+		for _, hit := range found.Hits {
+			if hit.Kind == domain.AnchoredHitSegment {
+				if hit.At == nil || !hit.At.Equal(want) {
+					t.Fatalf("%s: dated %v, want %v", query, hit.At, want)
+				}
+				dated = true
+			}
+		}
+		if !dated {
+			t.Fatalf("%s: no conversation hit", query)
+		}
 	}
 }
