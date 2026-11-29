@@ -231,9 +231,10 @@ func rootConversionStates(t *testing.T, conversion RootConversion, err error, wa
 // changes nothing; converting again does nothing.
 func TestPGRootDocumentIsConvertedToTheFormatTheServerReads(t *testing.T) {
 	f := rootConversionPG(t)
-	long := strings.Repeat("긴 메시지 long message ", 40000)
+	// Korean text, written as escapes: the source tree is English only.
+	long := strings.Repeat("\uae34 \uba54\uc2dc\uc9c0 long message ", 40000)
 	suffix := domain.NewID("")[:8]
-	cir := rootConversionCIR(t, "origin-"+suffix, "Plan the parser 한국어 "+suffix, "The parser is planned.", long, "before\x00after 한국어 "+suffix, "Done.")
+	cir := rootConversionCIR(t, "origin-"+suffix, "Plan the parser \ud55c\uad6d\uc5b4 "+suffix, "The parser is planned.", long, "before\x00after \ud55c\uad6d\uc5b4 "+suffix, "Done.")
 	root, manifest := f.publishRoot(t, cir)
 	if len(manifest.Chunks) < 2 {
 		t.Fatalf("the conversation is in %d chunks; the long message must cross one", len(manifest.Chunks))
@@ -348,11 +349,11 @@ func TestPGRootDocumentIsConvertedToTheFormatTheServerReads(t *testing.T) {
 		}
 	}
 	// Search finds it, and the text it keeps has no NUL.
-	found, err := f.service.SearchAnchored(f.member, f.repo, "한국어 "+suffix)
+	found, err := f.service.SearchAnchored(f.member, f.repo, "\ud55c\uad6d\uc5b4 "+suffix)
 	if err != nil || len(found.Hits) == 0 {
 		t.Fatalf("search: %+v %v", found, err)
 	}
-	hits, err := f.storage.SearchDocEvents(f.system, f.repo, legacy, "beforeafter 한국어 "+suffix, -1, 5)
+	hits, err := f.storage.SearchDocEvents(f.system, f.repo, legacy, "beforeafter \ud55c\uad6d\uc5b4 "+suffix, -1, 5)
 	if err != nil || len(hits) != 1 {
 		t.Fatalf("search without the NUL: %d %v", len(hits), err)
 	}
