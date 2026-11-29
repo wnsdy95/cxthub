@@ -12,6 +12,24 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - The graph of the Sessions tab joins a pull request merged by squash or
   rebase to the newest commit of its branch with a dotted line, so it shows
   when a branch went into main. A merge commit keeps its solid line.
+- A session's conversation shows what its agents said to each other apart from
+  the tool work. Asking a sub-agent, starting a workflow, messages between
+  agents, waits and reports are rows of their own, with what was asked and what
+  came back, and a link to the sub-session. A report that arrived only as a task
+  notification is shown as the report, with its status. On a sub-session page
+  the parent's request, a workflow's relayed request of the person, and the
+  report or result sent back are labelled as such. A started workflow is named
+  by its script's name and description.
+- cxt uploads the messages Claude Code queued while the agent was working: what
+  the person typed mid-turn, sub-agents' reports and background notifications.
+  They join the record that follows them, so no part, segment or published range
+  moves. The words of another Claude session are never uploaded: such a message
+  is kept as one line that names the session.
+- A sub-session names the parent's tool call that started it (`spawn.call_id`),
+  also for the sub-agents of a workflow, and the web links that call to it. A
+  session whose records sit in two project folders is read as one session.
+- Search hits say whether an agent, the coding tool or a compaction summary said
+  the text (`agent`, `notice`, `summary`).
 
 ### Changed
 
@@ -19,6 +37,30 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   and the agent's answers. The work before an answer (tool calls, their
   results, reasoning) opens from the button above it. The view can also show
   only the prompts, each opening its turn, or every event.
+- Text the coding tool wrote into the conversation (task notifications, hook
+  feedback, reminders, interrupts, worker restarts, skill bodies) is no longer
+  taken for the person's words. cxt reads Claude Code's own marks on each
+  record and stores such text as a notice; the web folds it, labelled by its
+  summary, and it starts no turn. Older documents are read with the same rules
+  from their text. A message of the person's that holds only an attachment is
+  one quiet row in its turn, not an empty prompt.
+- The branch summary given to a new session is another session's record of
+  work, not its plans. Its opening and closing directives, reminder blocks, the
+  other session's request, user messages, current work, next step, tasks and
+  recent requests, the tool's notices and home folder paths are left out; key
+  facts its text already says are not repeated; over the budget, whole sections
+  are dropped rather than the text cut. The server gives the same text to every
+  CLI and to the MCP summary tools. The header says which history was walked and,
+  for a commit of a squash-merged pull request, which pull request.
+- A folder on a branch GitHub does not hold is given the newest summary in the
+  history its own commits come from, not the default branch's newest one; the
+  walk starts from the newest of the folder's commits the server holds, also for
+  a branch GitHub does hold. Summaries carry `at`, `pull` and `base`.
+- Calls between agents (Agent, Task, SendMessage, SubagentHandback,
+  StructuredOutput, Workflow and Codex collab calls) come in full on a session's
+  events page, so their prompt and report show without one read each.
+- A session list leaves out, and logs, a stored report the server cannot
+  accept, instead of failing the whole repository.
 
 ### Removed
 
@@ -65,6 +107,18 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   settings and secrets.
 
 ### Upgrade notes
+
+- Deploy the API and MCP service, then the web, then release the CLI. After a
+  CLI that sends `spawn.call_id` has uploaded, do not roll the API back, or
+  downgrade a self-hosted server, below this release: an earlier build re-hashes
+  such a report without the field and fails the whole session list. See
+  "Rolling back below the release that accepts spawn.call_id" in
+  `deploy/RENDER.md`.
+- After the CLI upgrade, the first automatic run rebuilds and re-uploads the
+  conversation of every session it uploads, once. The documents it replaces are
+  deleted, but their chunks still count toward the workspace's storage use: on
+  the file store run `cxtd repack` afterwards; the PostgreSQL store has no such
+  step yet.
 
 - Migration 0171 drops the 34 tables of the capture approach that 0169 had to
   leave (captures, their refs, history and settings objects, the Git evidence
