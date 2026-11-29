@@ -352,6 +352,8 @@ h4.session-divider { margin: 10px 0; font-size: 0.72rem; font-weight: 500; color
   .tool-more summary, .tool-more summary code { overflow-wrap: anywhere; }
   .turn-lead { width: 100%; margin-left: 0; padding-left: 14px; }
   .turn-lead, .view-mode, .agent-more { min-height: 40px; }
+  /* On a phone a table cell keeps room for a few words, and a long path in one breaks rather than leaving the other columns one word wide. */
+  .md td, .md th { min-width: 7em; overflow-wrap: anywhere; }
 }
 
 /* Right rail graph: the 44px sticky lane header and 300px row viewport share
