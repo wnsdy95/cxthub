@@ -31,8 +31,13 @@ case $dsn in
     dsn=$base${query:+?$query}
     ;;
 esac
-# Every measurement runs, one after another, each in its own session.
-for file in /measure/*.sql; do
+# Every measurement runs, one after another, each in its own session; with
+# MEASURE_FILES set (names separated by spaces), only those, in that order.
+files=/measure/*.sql
+if [ -n "${MEASURE_FILES:-}" ]; then
+  files=$(for name in $MEASURE_FILES; do printf '/measure/%s ' "$name"; done)
+fi
+for file in $files; do
   echo "=== $(basename "$file")"
   psql "$dsn" -X -P pager=off -f "$file" || echo "=== $(basename "$file") ended with status $?"
 done

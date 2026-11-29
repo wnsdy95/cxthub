@@ -12,7 +12,12 @@ SET default_transaction_read_only = on;
 SET statement_timeout = '15min';
 SET lock_timeout = '2s';
 SET idle_in_transaction_session_timeout = '15min';
-SET work_mem = '64MB';
+-- The database has 256 MB of memory: a query that builds large hash tables in
+-- memory can be killed, which makes the database restart. Small work memory and
+-- no parallel workers make large steps spill to disk instead.
+SET work_mem = '4MB';
+SET hash_mem_multiplier = 1;
+SET max_parallel_workers_per_gather = 0;
 SET application_name = 'cxthub-derived-attribution';
 
 \echo == A0 who runs this, and which rights the next statements and the delete triggers need (catalog only)
@@ -138,36 +143,6 @@ SELECT class, count(*) AS docs, sum(event_count) AS events, sum(location_rows) A
              / NULLIF(sum(sum(location_rows)) OVER (), 0))::bigint AS share_of_locations_bytes
 FROM per GROUP BY 1 ORDER BY 1;
 
-\echo == A6 blocks and block events by the best class of the documents that locate them (block events weighted by event_count)
-WITH named AS MATERIALIZED (
-  SELECT DISTINCT s.repo_id, p.part->>'doc' AS hash FROM anchored_sessions s
-  CROSS JOIN LATERAL jsonb_array_elements(CASE WHEN jsonb_typeof(s.body #> '{content,parts}') = 'array'
-                                               THEN s.body #> '{content,parts}' ELSE '[]'::jsonb END) AS p(part)
-  WHERE p.part->>'doc' IS NOT NULL),
-grants AS MATERIALIZED (
-  SELECT rb.hash, bool_or(rb.kind = 'doc' AND n.hash IS NOT NULL) AS named, bool_or(rb.kind = 'doc') AS doc
-  FROM repo_blobs rb LEFT JOIN named n ON rb.kind = 'doc' AND n.repo_id = rb.repo_id AND n.hash = rb.hash
-  GROUP BY rb.hash),
-docclass AS MATERIALIZED (
-  SELECT i.hash, CASE WHEN g.named THEN 1 WHEN g.doc THEN 2 WHEN g.hash IS NOT NULL THEN 3 ELSE 4 END AS rank
-  FROM doc_read_indexes_v3 i LEFT JOIN grants g ON g.hash = i.hash),
-blockclass AS MATERIALIZED (
-  SELECT l.block_hash, min(d.rank) AS rank FROM doc_read_block_locations_v3 l JOIN docclass d ON d.hash = l.doc_hash
-  GROUP BY l.block_hash),
-pinned AS MATERIALIZED (SELECT DISTINCT block_hash FROM doc_read_block_preparations_v3),
-per AS (
-  SELECT CASE bc.rank WHEN 1 THEN '1 used by a named document' WHEN 2 THEN '2 used only by unnamed documents'
-                      WHEN 3 THEN '3 used only by documents held as another kind' WHEN 4 THEN '4 used only by documents held by no repository'
-                      ELSE CASE WHEN p.block_hash IS NOT NULL THEN '5 pinned by a job only' ELSE '6 no location, no pin' END END AS class,
-         b.event_count
-  FROM doc_read_blocks_v3 b LEFT JOIN blockclass bc ON bc.block_hash = b.hash LEFT JOIN pinned p ON p.block_hash = b.hash)
-SELECT class, count(*) AS blocks, sum(event_count) AS block_event_rows,
-       round(pg_total_relation_size('public.doc_read_blocks_v3'::regclass) * count(*)
-             / NULLIF(sum(count(*)) OVER (), 0))::bigint AS share_of_blocks_bytes,
-       round(pg_total_relation_size('public.doc_read_block_events_v3'::regclass) * sum(event_count)
-             / NULLIF(sum(sum(event_count)) OVER (), 0))::bigint AS share_of_block_events_bytes
-FROM per GROUP BY 1 ORDER BY 1;
-
 \echo == A7 documents readable only through the v2 part of the views (runtime can run this; v2-only means no v3 row)
 WITH named AS MATERIALIZED (
   SELECT DISTINCT s.repo_id, p.part->>'doc' AS hash FROM anchored_sessions s
@@ -223,36 +198,6 @@ SELECT CASE WHEN EXISTS (SELECT 1 FROM doc_read_block_events_v3 e WHERE e.event_
              / NULLIF(sum(sum(pg_column_size(t.search_text) + pg_column_size(t.search_lower))) OVER (), 0))::bigint AS share_of_search_bytes
 FROM doc_search_events_v2 t
 GROUP BY 1 ORDER BY 1;
-
-\echo == A10 [maybe owner] the five range tables by document class and layout (stored value sizes; no TOAST value is fetched)
-WITH named AS MATERIALIZED (
-  SELECT DISTINCT s.repo_id, p.part->>'doc' AS hash FROM anchored_sessions s
-  CROSS JOIN LATERAL jsonb_array_elements(CASE WHEN jsonb_typeof(s.body #> '{content,parts}') = 'array'
-                                               THEN s.body #> '{content,parts}' ELSE '[]'::jsonb END) AS p(part)
-  WHERE p.part->>'doc' IS NOT NULL),
-grants AS MATERIALIZED (
-  SELECT rb.hash, bool_or(rb.kind = 'doc' AND n.hash IS NOT NULL) AS named, bool_or(rb.kind = 'doc') AS doc
-  FROM repo_blobs rb LEFT JOIN named n ON rb.kind = 'doc' AND n.repo_id = rb.repo_id AND n.hash = rb.hash
-  GROUP BY rb.hash),
-rows AS (
-  SELECT 'doc_range_indexes_v1' AS rel, hash, pg_column_size(header) AS w FROM doc_range_indexes_v1
-  UNION ALL SELECT 'doc_range_pages_v1', doc_hash, pg_column_size(bytes) FROM doc_range_pages_v1
-  UNION ALL SELECT 'doc_range_generations_v2', doc_hash, pg_column_size(descriptor) FROM doc_range_generations_v2
-  UNION ALL SELECT 'doc_range_objects_v2', doc_hash, pg_column_size(bytes) FROM doc_range_objects_v2
-  UNION ALL SELECT 'doc_visible_generations_v1', doc_hash, pg_column_size(descriptor) FROM doc_visible_generations_v1),
-layout AS MATERIALIZED (SELECT doc_hash, max(range_layout_version) AS v FROM doc_range_generations_v2 GROUP BY doc_hash),
-per AS (
-  SELECT r.rel,
-         CASE WHEN g.named THEN '1 named' WHEN g.doc THEN '2 unnamed' WHEN g.hash IS NOT NULL THEN '3 held only as another kind'
-              ELSE '4 held by no repository' END AS class,
-         CASE WHEN l.v = 2 THEN 'root' WHEN l.v BETWEEN 3 AND 6 THEN 'legacy' WHEN l.doc_hash IS NULL THEN 'no generation'
-              ELSE 'layout ' || l.v END AS layout,
-         r.hash, r.w
-  FROM rows r LEFT JOIN grants g ON g.hash = r.hash LEFT JOIN layout l ON l.doc_hash = r.hash)
-SELECT rel, class, layout, count(DISTINCT hash) AS docs, count(*) AS rows, sum(w) AS value_bytes,
-       round(pg_total_relation_size(('public.' || rel)::regclass) * sum(w)
-             / NULLIF(sum(sum(w)) OVER (PARTITION BY rel), 0))::bigint AS share_of_table_bytes
-FROM per GROUP BY 1, 2, 3 ORDER BY 1, 2, 3;
 
 \echo == A11 named documents: how each would be read today (the cost of losing an index)
 WITH named AS MATERIALIZED (

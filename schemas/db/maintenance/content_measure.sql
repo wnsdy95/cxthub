@@ -18,7 +18,9 @@ SET default_transaction_read_only = on;
 SET statement_timeout = '10min';
 SET lock_timeout = '2s';
 SET idle_in_transaction_session_timeout = '15min';
-SET work_mem = '16MB';
+SET work_mem = '4MB';
+SET hash_mem_multiplier = 1;
+SET max_parallel_workers_per_gather = 0;
 SET application_name = 'cxthub-content-measure';
 
 \echo == M0 when and as whom
