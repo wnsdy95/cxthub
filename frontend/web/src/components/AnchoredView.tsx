@@ -15,7 +15,7 @@ import {
   useGitHubConnection, useMe, usePushOrigins, useRemoteGit, useReportedWorktrees, useSaveAnchoredNote,
 } from '../hooks';
 import {
-  ANCHORED_PROVIDERS, anchoredBranchCommits, anchoredCompare, anchoredKey, anchoredNotesFor, anchoredSegmentCommits, anchoredSessionTitle, anchoredShortId, anchoredSnippet, anchoredShortSha, buildAnchoredIndex,
+  ANCHORED_PROVIDERS, anchoredBranchCommits, anchoredCompare, anchoredKey, anchoredNotesFor, anchoredSegmentCommits, anchoredSessionName, anchoredShortId, anchoredSnippet, anchoredShortSha, buildAnchoredIndex,
   type AnchoredBranchUse, type AnchoredCommitRow, type AnchoredIndex, type AnchoredRemote,
 } from '../anchoredSessions';
 import { layoutGitGraph, type GitRow } from '../anchoredGraph';
@@ -75,15 +75,20 @@ export function AnchoredView({ repo, member = true, manage = false, selection, h
   const [navOpen, setNavOpen] = useState(false);
   const navId = useId();
   const body = useRef<HTMLDivElement>(null);
-  const selectionKey = JSON.stringify(selection ?? null);
+  // A message to open at (event) and how the conversation is shown (view) belong to the conversation, not to the
+  // pick: changing them inside the open session is not a new pick. A link to a message is brought into view by the
+  // conversation itself, which this must not undo by scrolling to the top of the content after it.
+  const picked = selection?.kind === 'session' ? { ...selection, event: undefined, view: undefined } : selection;
+  const selectionKey = JSON.stringify(picked ?? null);
+  const aimed = selection?.kind === 'session' && selection.event !== undefined;
   const shownFor = useRef(selection ? '' : selectionKey);
   useEffect(() => {
     if (sessionsQ.isLoading || shownFor.current === selectionKey) return;
     shownFor.current = selectionKey;
-    if (!window.matchMedia?.(NARROW_REPOSITORY).matches) return;
+    if (aimed || !window.matchMedia?.(NARROW_REPOSITORY).matches) return;
     const target = selection?.kind === 'session' ? body.current : body.current?.querySelector('.anchor-detail') ?? body.current;
     target?.scrollIntoView({ block: 'start' });
-  }, [selectionKey, sessionsQ.isLoading, selection?.kind]);
+  }, [selectionKey, sessionsQ.isLoading, selection?.kind, aimed]);
 
   if (sessionsQ.isLoading) return <div className="skel" role="status" aria-label={t('anchored.loading')} style={{ height: 120 }} />;
   // The list of work before a push is a member's own; anyone else is shown every session instead.
@@ -416,9 +421,7 @@ function AnchoredCommits({ index, origins, selected, base, highlighted, marked, 
 
 /** A session's name in a list: what it is about, as its report says, when it says anything. */
 function sessionTitle(summary: AnchoredSessionSummary | undefined, t: ReturnType<typeof useT>): string | undefined {
-  const title = summary && anchoredSessionTitle(summary);
-  if (!title) return undefined;
-  return 'subject' in title ? title.subject : t('anchored.notCommittedYet', { place: title.place });
+  return anchoredSessionName(summary, place => t('anchored.notCommittedYet', { place }));
 }
 
 /** A link to a session named by what it is about, with its short identifier beside it; the identifier alone when nothing names it. */

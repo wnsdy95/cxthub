@@ -296,8 +296,8 @@ button.copy.done { color: var(--ok); border-color: var(--ok); }
   .app-side { position: static; top: auto; height: auto; align-self: stretch; border-right: 0; border-bottom: 1px solid var(--line);
     padding: 20px; overflow: visible; }
   .main { max-width: 100%; padding: 28px 20px 48px; overflow-y: visible; }
-  .tabs { width: 100%; min-width: 0; overflow-x: auto; overscroll-behavior-inline: contain; scrollbar-width: none; }
-  .tabs::-webkit-scrollbar { display: none; }
+  /* Tab bars wrap rather than scroll out of sight: a hidden scroll gave no sign that a last tab (Settings) exists. */
+  .tabs { width: 100%; min-width: 0; flex-wrap: wrap; row-gap: 2px; }
   .tab { flex: 0 0 auto; }
   .members em { display: none; }
   .members .member-id em { display: block; }

@@ -41,6 +41,17 @@ export function anchoredSessionTitle(summary: Pick<AnchoredSessionSummary, 'comm
 }
 
 /**
+ * The name a session goes by everywhere it is listed or opened: its newest commit's subject, or, before its first
+ * commit, the place it is on (worded by notCommitted). Undefined when nothing names it.
+ */
+export function anchoredSessionName(summary: Pick<AnchoredSessionSummary, 'commits' | 'uncommitted'> | undefined,
+  notCommitted: (place: string) => string): string | undefined {
+  const title = summary && anchoredSessionTitle(summary);
+  if (!title) return undefined;
+  return 'subject' in title ? title.subject : notCommitted(title.place);
+}
+
+/**
  * A search snippet as text: the Markdown marks a message was written with (fences, emphasis, inline code, headings)
  * left out, and split around each place the query was found, so the view can mark them.
  */

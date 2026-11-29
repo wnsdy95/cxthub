@@ -7,7 +7,7 @@ import type { AnchoredProvider, AnchoredSessionSummary, Repo } from '../types';
 import { api, ApiError } from '../api';
 import { useAnchoredEvents, useAnchoredSession, useAnchoredSessionCalls, useSetAnchoredSessionArchived } from '../hooks';
 import {
-  ANCHORED_PROVIDERS, anchoredKey, anchoredOpenStarts, anchoredPartIndex, anchoredPartners, anchoredParts, anchoredShortId, anchoredShortSha,
+  ANCHORED_PROVIDERS, anchoredKey, anchoredOpenStarts, anchoredSessionName, anchoredPartIndex, anchoredPartners, anchoredParts, anchoredShortId, anchoredShortSha,
   anchoredStart, anchoredStream, type AnchoredIndex, type AnchoredPart, type AnchoredPartner,
 } from '../anchoredSessions';
 import { DocumentReadScope } from '../documentReadScope';
@@ -67,6 +67,8 @@ export function AnchoredSessionView({ repo, provider, sessionId, segment, rest, 
   }
   const key = anchoredKey(provider, sessionId);
   const summary = listed;
+  // The page is headed by the name the lists give the session; its first prompt, when read, says what it began with.
+  const name = anchoredSessionName(summary, place => t('anchored.notCommittedYet', { place })) ?? lead;
   const archivedAt = sessionQ.data?.archived_at ?? listed?.archived_at;
   // Its uploader archives and restores a session, and so does whoever manages the repository.
   const mayArchive = Boolean(listed) && (!shared || manage);
@@ -98,9 +100,10 @@ export function AnchoredSessionView({ repo, provider, sessionId, segment, rest, 
         <p className="anchor-crumb">
           <AppLink href={href({ kind: 'all' })}>{t('anchored.allSessions')}</AppLink> /{' '}
           <span className="anchor-provider" style={{ color: ANCHORED_PROVIDERS[provider]?.ink }}>{ANCHORED_PROVIDERS[provider]?.name ?? provider}</span>{' '}
-          <code title={sessionId}>{lead ? anchoredShortId(sessionId) : sessionId}</code>
+          <code title={sessionId}>{name ? anchoredShortId(sessionId) : sessionId}</code>
         </p>
-        {lead && <h4 className="anchor-title">{lead}</h4>}
+        {name && <h4 className="anchor-title">{name}</h4>}
+        {lead && lead !== name && <p className="anchor-card-meta anchor-session-lead">{t('anchored.firstPrompt', { text: lead })}</p>}
         {shared && (
           <p className="anchor-card-meta anchor-shared">{t('anchored.sharedBy', { name: listed?.uploader_name || t('anchored.aMember') })}</p>
         )}

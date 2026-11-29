@@ -1005,6 +1005,7 @@ export const en: Messages = {
     showMore: 'Show {count} more',
     subSession: 'sub-session',
     notCommittedYet: 'Not committed yet, on {place}',
+    firstPrompt: 'First prompt: {text}',
     unplaced: 'location unknown',
     sharedBy: 'Session of {name}. You see the parts that are pushed.',
     notOpen: 'not pushed yet',

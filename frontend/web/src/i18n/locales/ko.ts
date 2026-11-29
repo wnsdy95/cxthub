@@ -1008,6 +1008,7 @@ export const ko = {
     showMore: '{count}개 더 보기',
     subSession: '하위 세션',
     notCommittedYet: '아직 커밋 전 · {place}',
+    firstPrompt: '첫 프롬프트: {text}',
     unplaced: '위치를 알 수 없음',
     sharedBy: '{name}의 세션입니다. 푸시된 부분만 보입니다.',
     notOpen: '아직 푸시 안 됨',

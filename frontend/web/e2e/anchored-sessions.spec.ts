@@ -344,6 +344,32 @@ const leadReads = {
 } as Record<number, unknown>;
 const largeHead = `{"blocks":[{"text":${JSON.stringify(pastedLog).slice(0, 200)}`;
 
+test('on a phone, a link to a message lands on it, the tab bar shows every tab, and the page has the name the lists give', async ({ page }) => {
+  const errors = capturePageErrors(page);
+  const reads: string[] = [];
+  const unexpected = await installApiFixture(page, fixture('member', reads));
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto('/alice/app?tab=sessions&session=claude%3Aparent-session&segment=2&event=21');
+  await expect(page.locator('[data-event-index="21"].target')).toBeInViewport();
+  // The page is headed by the session's name in the lists: its newest commit.
+  await expect(page.locator('.anchor-session-head .anchor-title')).toHaveText('Fix the parser tests');
+  // The next hit in the part already open is brought into view, not the top of the content.
+  await expect(page.locator('[data-event-index="39"]')).not.toBeInViewport();
+  await page.evaluate(() => {
+    history.pushState(null, '', `${location.pathname}?tab=sessions&session=claude%3Aparent-session&segment=2&event=39`);
+    dispatchEvent(new PopStateEvent('popstate'));
+  });
+  await expect(page.locator('[data-event-index="39"].target')).toBeInViewport();
+  // Tabs wrap instead of scrolling out of sight.
+  const tabs = page.locator('nav.tabs .tab');
+  for (let i = 0; i < await tabs.count(); i++) {
+    const box = await tabs.nth(i).boundingBox();
+    expect(box && box.x + box.width <= 390).toBe(true);
+  }
+  expect(errors).toEqual([]);
+  expect(unexpected).toEqual([]);
+});
+
 test('an older document still tells each exchange between agents from the person\'s words, reading each once', async ({ page }) => {
   const errors = capturePageErrors(page);
   const base = fixture('member', []);
