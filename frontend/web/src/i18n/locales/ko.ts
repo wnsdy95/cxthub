@@ -504,7 +504,7 @@ export const ko = {
     settings: '설정',
     repositorySettings: '레포지토리 설정',
     repositoryAccessDenied: '레포지토리 설정은 owner만 열 수 있습니다.',
-    askOwner: '이 저장소에서 내 역할은 {role}입니다. 설정을 바꾸려면 owner에게 부탁하세요.',
+    askOwner: '이 레포지토리에서 내 역할은 {role}입니다. 설정을 바꾸려면 owner에게 부탁하세요.',
     signInAsOwner: '설정을 바꾸려면 owner 계정으로 로그인하세요.',
     roleChangeAria: '역할 변경',
     ownerCreator: 'owner ·생성자',
