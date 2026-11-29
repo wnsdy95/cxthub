@@ -338,6 +338,7 @@ button.copy.done { color: var(--ok); border-color: var(--ok); }
 /* Messages and errors inside the conversation panel keep its inner margin. */
 .anchor-conversation > .err, .anchor-conversation > [role=status], .anchor-conversation > .empty-box { padding: 0 14px; }
 .anchor-conversation > button.ghost { margin: 4px 10px; }
+.anchor-session-missing a { color: var(--ink); }
 .anchor-lead { margin: 0 0 6px; color: var(--text-muted); font-size: 0.78rem; }
 .anchor-parts-more { margin: 4px 0 0 8px; }
 .anchor-part-spawned summary { cursor: pointer; }

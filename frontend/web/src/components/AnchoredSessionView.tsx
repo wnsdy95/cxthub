@@ -56,7 +56,7 @@ export function AnchoredSessionView({ repo, provider, sessionId, segment, rest, 
     // A session the server does not have cannot come back by reading it again; a failed read can.
     const missing = !sessionQ.error || (sessionQ.error instanceof ApiError && sessionQ.error.status === 404);
     return missing ? (
-      <p role="alert" className="err" title={sessionQ.error?.message}>
+      <p role="alert" className="err anchor-session-missing" title={sessionQ.error?.message}>
         {t('anchored.sessionMissing')} <AppLink href={href({ kind: 'all' })}>{t('anchored.allSessions')}</AppLink>
       </p>
     ) : (
