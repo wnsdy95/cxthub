@@ -965,8 +965,9 @@ function BranchDetail({ repo, index, notes, name, href }: { repo: Repo; index: A
   const branch = index.branches.find(row => row.name === name);
   const commits = anchoredBranchCommits(index, name);
   const explained = commits.shas.some(sha => (index.commitBySha.get(sha)?.links.length ?? 0) > 0);
-  // A name that is not on GitHub now and holds nothing of its own (a branch merged and deleted) shows only its earlier uses.
-  const current = branch && (branch.current.lifetime || branch.head || branch.current.sessions.length > 0
+  // The name as it is now is left out when it holds nothing of its own: a branch merged and deleted, or one on GitHub
+  // whose commits above already say what explains them. Its earlier uses still show.
+  const current = branch && (branch.current.lifetime || (branch.head && !explained) || branch.current.sessions.length > 0
     || anchoredNotesFor(notes, { kind: 'branch', branch: name }).length > 0 || branch.earlier.length === 0);
   return (
     <>
