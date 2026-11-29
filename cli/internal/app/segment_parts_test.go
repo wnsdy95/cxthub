@@ -273,3 +273,63 @@ func TestCollectorBuildsASessionFromItsStartAfterItsCopyWasNotKept(t *testing.T)
 		t.Fatalf("the copy after it: %+v remembered %d parts", copied, len(f.state.state.Sessions[key].Parts))
 	}
 }
+
+// segmentUploadCoded is a refusal with the server's code for it.
+type segmentUploadCoded struct {
+	status int
+	code   string
+}
+
+func (s segmentUploadCoded) Error() string     { return s.code }
+func (s segmentUploadCoded) StatusCode() int   { return s.status }
+func (s segmentUploadCoded) ErrorCode() string { return s.code }
+
+// A report that names a sealed part the server no longer holds is refused
+// (content_not_held). The collector then forgets the parts it sealed: the
+// next run reads the conversation from its start and uploads every part, so
+// the session does not stay refused run after run.
+func TestCollectorUploadsEveryPartAgainWhenTheServerNoLongerHoldsOne(t *testing.T) {
+	f := newCollectorFixture(t)
+	f.began(time.Date(2031, 1, 1, 0, 0, 0, 0, time.UTC))
+	f.source.sealedAt = 2
+	key := domain.CollectorSessionKey(domain.ProviderClaude, "without-commit")
+	f.collectorGrow("w2", "w3", "w4", "w5")
+	if result := f.run(t); result.Stored != 2 || len(f.state.state.Sessions[key].Parts) != 2 {
+		t.Fatalf("first run: %+v", result)
+	}
+	f.remote.answer = func(upload domain.AnchoredSessionUpload) (domain.AnchoredSessionReceipt, error) {
+		if upload.SessionID == "without-commit" {
+			return domain.AnchoredSessionReceipt{}, segmentUploadCoded{422, "content_not_held"}
+		}
+		return domain.AnchoredSessionReceipt{Revision: 1, Changed: true}, nil
+	}
+	f.collectorGrow("w6")
+	result := f.run(t)
+	if asked, _ := f.collectorRead("without-commit"); !reflect.DeepEqual(asked, [][]string{{"w5", "w6"}}) {
+		t.Fatalf("the refused run reads %v", asked)
+	}
+	if state := f.state.state.Sessions[key]; result.Refused != 1 || len(state.Parts) != 0 || state.ContentKey != "" || state.Content != nil || state.Sent != "" {
+		t.Fatalf("the refused run: %+v remembered %+v", result, state)
+	}
+	// The server takes reports again: the whole conversation is read and sent.
+	f.remote.answer = nil
+	result = f.run(t)
+	asked, from := f.collectorRead("without-commit")
+	if !reflect.DeepEqual(asked, [][]string{{"w1", "w2", "w3", "w4", "w5", "w6"}}) || !reflect.DeepEqual(from, []domain.SessionPartResume{{}}) {
+		t.Fatalf("the run after the refusal reads %v from %+v", asked, from)
+	}
+	if result.Stored != 1 || len(f.collectorUpload(t, "without-commit").Content.Parts) != 3 {
+		t.Fatalf("the run after the refusal: %+v %+v", result, f.collectorUpload(t, "without-commit").Content)
+	}
+	// Another refusal of one report leaves what was sealed as it is.
+	f.remote.answer = func(upload domain.AnchoredSessionUpload) (domain.AnchoredSessionReceipt, error) {
+		if upload.SessionID == "without-commit" {
+			return domain.AnchoredSessionReceipt{}, segmentUploadCoded{409, "conflict"}
+		}
+		return domain.AnchoredSessionReceipt{Revision: 1, Changed: true}, nil
+	}
+	f.collectorGrow("w7")
+	if result := f.run(t); result.Refused != 1 || len(f.state.state.Sessions[key].Parts) == 0 {
+		t.Fatalf("another refusal: %+v remembered %+v", result, f.state.state.Sessions[key])
+	}
+}

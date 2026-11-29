@@ -248,6 +248,9 @@ func (e *HTTPError) Error() string {
 // depending on this HTTP adapter's concrete error type.
 func (e *HTTPError) StatusCode() int { return e.Status }
 
+// ErrorCode is the server's code for the error, such as "content_not_held".
+func (e *HTTPError) ErrorCode() string { return e.Code }
+
 func newHTTPError(status int, method, path string, body []byte) *HTTPError {
 	he := &HTTPError{Status: status, raw: responseBodySummary(body)}
 	he.Operation = method

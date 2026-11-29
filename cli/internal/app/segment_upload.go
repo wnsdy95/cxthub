@@ -304,6 +304,13 @@ func refusedSessionReport(err error) bool {
 	return code == 409 || code == 413 || code == 422
 }
 
+// contentNotHeld reports the server's answer that a report names a
+// conversation document the repository does not hold.
+func contentNotHeld(err error) bool {
+	var coded interface{ ErrorCode() string }
+	return errors.As(err, &coded) && coded.ErrorCode() == "content_not_held"
+}
+
 // PushSegments uploads every session of the repository holding cwd. It is
 // the run a person asks for: it reads everything, sends every report and lets
 // the server say what changed.
@@ -604,6 +611,14 @@ func (s *SegmentUploadService) push(ctx context.Context, cwd string, auto *colle
 		case refusedSessionReport(err):
 			session.State, session.Reason = domain.SegmentPushRefused, err.Error()
 			result.Refused++
+			if contentNotHeld(err) {
+				// The report named a part sealed in an earlier run, which
+				// this run did not upload again, and the server no longer
+				// holds it. The next run reads the whole conversation and
+				// uploads every part.
+				remembered.ContentKey, remembered.Content, remembered.FirstEvent, remembered.Events = "", nil, nil, nil
+				remembered.PartsEpoch, remembered.Parts = "", nil
+			}
 		default:
 			// Not signed in, not a member, or the server cannot be reached:
 			// the remaining sessions would fail the same way.
