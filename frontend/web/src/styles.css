@@ -745,6 +745,7 @@ button.copy.done { color: var(--ok); border-color: var(--ok); }
   /* The links stay reachable: a row under the header that scrolls sideways. */
   .landing-header { flex-wrap: wrap; height: auto; min-height: 64px; }
   .landing-nav { order: 3; flex-basis: 100%; margin: 0; padding: 0 0 10px; gap: 18px; overflow-x: auto; white-space: nowrap; }
+  .landing-header > .linkish-logo, .landing-header > .who { min-height: 64px; align-items: center; }
   .landing-hero { padding-top: 84px; }
   .landing-feat, .landing-feat.reverse { grid-template-columns: 1fr; gap: 34px; max-width: 760px; }
   .landing-feat.reverse .feat-text { order: 0; }
@@ -757,6 +758,7 @@ button.copy.done { color: var(--ok); border-color: var(--ok); }
 
 @media (max-width: 680px) {
   .landing-header { min-height: 58px; padding: 0 14px; }
+  .landing-header > .linkish-logo, .landing-header > .who { min-height: 58px; }
   .landing-header .brand.sm .brand-logo { height: 34px; }
   .landing-header .who { gap: 2px; }
   .landing-header .who > span:not(.avatar) { display: none; }
