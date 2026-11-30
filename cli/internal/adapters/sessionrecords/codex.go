@@ -11,11 +11,11 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"reflect"
 	"regexp"
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/wnsdy95/cxthub-cli/internal/domain"
 )
@@ -40,6 +40,9 @@ type CodexRecords struct {
 	normalize func(string) string
 	// cache is the directory of the read cache; empty reads the databases anew.
 	cache string
+	// now is the clock the cache tells the age of its entry by; nil is the
+	// computer's.
+	now func() time.Time
 }
 
 // NewCodexRecords reads the databases under the Codex home directory with the
@@ -47,13 +50,13 @@ type CodexRecords struct {
 // built in. normalize turns a remote address into the form the scope's origin
 // is in.
 func NewCodexRecords(home string, normalize func(string) string) *CodexRecords {
-	return &CodexRecords{home: home, rows: sqliteProgramRows, normalize: normalize}
+	return &CodexRecords{home: home, rows: sqliteProgramRows, normalize: normalize, now: time.Now}
 }
 
 // WithCache keeps what the databases gave for a repository under dir and
 // reads them again only when one of the database files, or its write-ahead
-// log, changed in size or modification time. Without it nothing is written
-// anywhere.
+// log, changed in size or modification time, and whole again once a day
+// while they change. Without it nothing is written anywhere.
 func (r *CodexRecords) WithCache(dir string) *CodexRecords {
 	r.cache = dir
 	return r
@@ -82,16 +85,28 @@ func databaseStamps(paths ...string) []sourceStamp {
 // opens one that has none, even read-only. A database with nothing in its log
 // is therefore opened as immutable, which reads the same content and creates no
 // file. A log with content means a writer already keeps those files.
+//
+// A writer that closes its last connection, or recovers the log after it was
+// killed, locks the database for a moment. The program waits for that lock,
+// up to sqliteBusyWait, instead of failing at once.
+//
+// The statement is given to the program on its standard input, not as an
+// argument: an argument is limited in length (128 KiB on Linux), and a
+// statement that names many threads is longer.
 func sqliteProgramRows(ctx context.Context, database, query string, row func(json.RawMessage) error) error {
 	program, err := exec.LookPath("sqlite3")
 	if err != nil {
 		return errSQLiteMissing
 	}
 	target := database
-	if info, err := os.Stat(database + "-wal"); err != nil || info.Size() == 0 {
+	if sqliteOpensImmutable(database) {
 		target = (&url.URL{Scheme: "file", Path: database}).String() + "?immutable=1"
+		if opened, ok := ctx.Value(sqliteImmutableKey{}).(func()); ok {
+			opened()
+		}
 	}
-	cmd := exec.CommandContext(ctx, program, "-readonly", "-json", target, query)
+	cmd := exec.CommandContext(ctx, program, "-readonly", "-json", "-cmd", ".timeout "+strconv.Itoa(sqliteBusyWait), target)
+	cmd.Stdin = strings.NewReader(query)
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
 	stdout, err := cmd.StdoutPipe()
@@ -116,6 +131,38 @@ func sqliteProgramRows(ctx context.Context, database, query string, row func(jso
 		return fmt.Errorf("sqlite3: %s", message)
 	}
 	return decodeErr
+}
+
+// sqliteBusyWait is how many milliseconds a statement waits for a database
+// another program has locked.
+const sqliteBusyWait = 3000
+
+// sqliteOpensImmutable reports whether sqliteProgramRows opens the database as
+// immutable now: when its write-ahead log is empty or there is none. Such a
+// read takes no lock, so a writer that starts during it can give it a torn
+// view.
+func sqliteOpensImmutable(database string) bool {
+	info, err := os.Stat(database + "-wal")
+	return err != nil || info.Size() == 0
+}
+
+// sqliteImmutableKey is the context key of a function that sqliteProgramRows
+// calls when it opens the database as immutable, so that the caller knows how
+// the statement read the file from the one decision that opened it.
+type sqliteImmutableKey struct{}
+
+// reportImmutable returns a context in which sqliteProgramRows calls opened
+// whenever it opens a database as immutable.
+func reportImmutable(ctx context.Context, opened func()) context.Context {
+	return context.WithValue(ctx, sqliteImmutableKey{}, opened)
+}
+
+// sqliteBusy reports whether err is a database another program kept locked
+// for longer than a statement waits.
+func sqliteBusy(err error) bool {
+	message := err.Error()
+	return strings.Contains(message, "database is locked") || strings.Contains(message, "database is busy") ||
+		strings.Contains(message, "database table is locked") || strings.Contains(message, "locking protocol")
 }
 
 // decodeJSONRows reads a JSON array of objects one row at a time. A query with
@@ -184,34 +231,12 @@ const codexItemBatch = 100
 // commands is inside a worktree. The one fallback is the remote address the
 // tool recorded for the thread, for a thread whose folder is no longer one.
 func (r *CodexRecords) ReadSessionRecords(ctx context.Context, scope domain.SessionRecordScope) (domain.SessionRecordBatch, error) {
-	if r.cache == "" {
-		return r.readSessionRecords(ctx, scope)
-	}
 	state := latestVersionedFile(r.home, "state_", ".sqlite")
-	history := latestVersionedFile(r.home, "thread_history_", ".sqlite")
-	if state == "" {
-		return r.readSessionRecords(ctx, scope)
-	}
-	before := databaseStamps(state, history)
-	entry := cacheFile(r.cache, "codex", codexCacheKey(r.home, scope))
-	var cached codexBatchCache
-	if loadCache(entry, &cached) && cached.Version == recordCacheVersion && reflect.DeepEqual(cached.Stamps, before) && reflect.DeepEqual(cached.Scope, scope) {
-		return cached.Batch, nil
-	}
-	batch, retry, err := r.read(ctx, scope)
-	if err != nil {
+	if r.cache == "" || state == "" {
+		batch, _, err := r.read(ctx, scope)
 		return batch, err
 	}
-	// A read that failed is read again next time, and so is a database that
-	// changed while it was read. What the databases hold that this cxt does
-	// not read (a thread kept in an older rollout file, an item it cannot
-	// decode, an identifier it cannot query) is the same at every read of the
-	// same files: it is remembered with the rest and reported from the cache,
-	// so that one such thread does not make every run read every thread again.
-	if !retry && reflect.DeepEqual(databaseStamps(state, history), before) {
-		storeCache(entry, codexBatchCache{Version: recordCacheVersion, Stamps: before, Scope: scope, Batch: batch})
-	}
-	return batch, nil
+	return r.readWithCache(ctx, scope, state, latestVersionedFile(r.home, "thread_history_", ".sqlite"))
 }
 
 // codexCacheKey names the one cache entry of a repository's clone on this
@@ -219,8 +244,8 @@ func (r *CodexRecords) ReadSessionRecords(ctx context.Context, scope domain.Sess
 // and its origin. It leaves out the other worktrees on purpose. They come and
 // go, often once per agent session, and an entry named after all of them
 // would leave a new file of the whole history behind at every change. The
-// entry holds the scope it was read for, so a scope that changed is read
-// again and the same entry is replaced.
+// entry holds every thread with the folders its commands ran in, so a scope
+// that changed is answered from the same entry.
 func codexCacheKey(home string, scope domain.SessionRecordScope) string {
 	clone := ""
 	if len(scope.Folders) > 0 {
@@ -229,13 +254,107 @@ func codexCacheKey(home string, scope domain.SessionRecordScope) string {
 	return home + "\x00" + clone + "\x00" + scope.Origin
 }
 
-func (r *CodexRecords) readSessionRecords(ctx context.Context, scope domain.SessionRecordScope) (domain.SessionRecordBatch, error) {
-	batch, _, err := r.read(ctx, scope)
-	return batch, err
+// What the readers say of what they could not read.
+const (
+	codexUnsafeIDReason = "a thread identifier cannot be used in a query, so its items were not read"
+	codexMissingSQLite  = "the sqlite3 program is not installed, so the thread database was not read"
+	codexLockedReason   = "another program kept the thread database locked for longer than cxt waits, so it was not read: "
+)
+
+func codexUndecodedReason(count int) string {
+	return strconv.Itoa(count) + " thread item(s) could not be decoded"
 }
 
-// read reads the threads of the scope. retry is true when a read failed, so
-// that the answer depends on more than what the database files hold.
+func codexLegacyReason(id string) string {
+	return "thread " + id + " keeps its history in an older rollout file, which this command does not read"
+}
+
+// The queries of the thread list. Both readers use them as they are.
+const (
+	codexThreadsQuery = "SELECT id, cwd, git_origin_url, created_at_ms, history_mode FROM threads ORDER BY id"
+	codexEdgesQuery   = "SELECT parent_thread_id, child_thread_id FROM thread_spawn_edges ORDER BY child_thread_id"
+	// codexWithRowsQuery lists the threads that have rows, from an index.
+	codexWithRowsQuery = "SELECT DISTINCT thread_id FROM thread_items"
+)
+
+// codexUnlisted are the threads of withRows that are not in the thread list:
+// their items were written before their thread, or their thread was removed
+// and its rows were not. Neither reader reads their rows, which belong to no
+// session, so a row of theirs that cannot be read does not fail a read.
+func codexUnlisted(threads []codexThread, withRows []string) []string {
+	listed := make(map[string]bool, len(threads))
+	for _, thread := range threads {
+		listed[thread.ID] = true
+	}
+	var unlisted []string
+	for _, id := range withRows {
+		if !listed[id] {
+			unlisted = append(unlisted, id)
+		}
+	}
+	sort.Strings(unlisted)
+	return unlisted
+}
+
+// codexLeavingOut is the clause that leaves out the rows of the threads
+// named, joined to a statement by join, or nothing when none is named.
+func codexLeavingOut(join, column string, ids []string) string {
+	if len(ids) == 0 {
+		return ""
+	}
+	values := make([]string, len(ids))
+	for index, id := range ids {
+		values[index] = codexSQLText(id)
+	}
+	return " " + join + " " + column + " NOT IN (" + strings.Join(values, ", ") + ")"
+}
+
+// codexFailure is what both readers say of a statement that failed against
+// source.
+func codexFailure(ctx context.Context, home string, rows SQLiteRows, source string, err error) domain.UnreadSessionRecord {
+	reason := codexMissingSQLite
+	if !errors.Is(err, errSQLiteMissing) {
+		reason = codexReadFailure(ctx, home, rows, err)
+	}
+	return domain.UnreadSessionRecord{Provider: domain.ProviderCodex, Source: source, Reason: reason}
+}
+
+// readThreads reads the thread list and which thread spawned which.
+func readThreads(ctx context.Context, rows SQLiteRows, state string) ([]codexThread, map[string]string, error) {
+	var threads []codexThread
+	err := rows(ctx, state, codexThreadsQuery, func(raw json.RawMessage) error {
+		var thread codexThread
+		if err := json.Unmarshal(raw, &thread); err != nil {
+			return err
+		}
+		threads = append(threads, thread)
+		return nil
+	})
+	if err != nil {
+		return nil, nil, err
+	}
+	parents := map[string]string{}
+	err = rows(ctx, state, codexEdgesQuery, func(raw json.RawMessage) error {
+		var edge struct {
+			Parent string `json:"parent_thread_id"`
+			Child  string `json:"child_thread_id"`
+		}
+		if err := json.Unmarshal(raw, &edge); err != nil {
+			return err
+		}
+		parents[edge.Child] = edge.Parent
+		return nil
+	})
+	if err != nil {
+		return nil, nil, err
+	}
+	return threads, parents, nil
+}
+
+// read reads every thread of the scope from the databases. It is what a
+// reader without a cache does, and what the cache gives way to whenever it
+// cannot be sure of its answer. retry is whether a statement failed, so that
+// the answer depends on more than what the database files hold.
 func (r *CodexRecords) read(ctx context.Context, scope domain.SessionRecordScope) (batch domain.SessionRecordBatch, retry bool, err error) {
 	unread := func(source, reason string) {
 		batch.Unread = append(batch.Unread, domain.UnreadSessionRecord{Provider: domain.ProviderCodex, Source: source, Reason: reason})
@@ -244,11 +363,7 @@ func (r *CodexRecords) read(ctx context.Context, scope domain.SessionRecordScope
 		if ctx.Err() != nil {
 			return domain.SessionRecordBatch{}, true, ctx.Err()
 		}
-		if errors.Is(err, errSQLiteMissing) {
-			unread(source, "the sqlite3 program is not installed, so the thread database was not read")
-		} else {
-			unread(source, codexReadFailure(ctx, r.home, r.rows, err))
-		}
+		batch.Unread = append(batch.Unread, codexFailure(ctx, r.home, r.rows, source, err))
 		return batch, true, nil
 	}
 
@@ -263,30 +378,7 @@ func (r *CodexRecords) read(ctx context.Context, scope domain.SessionRecordScope
 		return batch, false, nil
 	}
 
-	var threads []codexThread
-	err = r.rows(ctx, state, "SELECT id, cwd, git_origin_url, created_at_ms, history_mode FROM threads ORDER BY id", func(raw json.RawMessage) error {
-		var thread codexThread
-		if err := json.Unmarshal(raw, &thread); err != nil {
-			return err
-		}
-		threads = append(threads, thread)
-		return nil
-	})
-	if err != nil {
-		return failed(state, err)
-	}
-	parents := map[string]string{}
-	err = r.rows(ctx, state, "SELECT parent_thread_id, child_thread_id FROM thread_spawn_edges ORDER BY child_thread_id", func(raw json.RawMessage) error {
-		var edge struct {
-			Parent string `json:"parent_thread_id"`
-			Child  string `json:"child_thread_id"`
-		}
-		if err := json.Unmarshal(raw, &edge); err != nil {
-			return err
-		}
-		parents[edge.Child] = edge.Parent
-		return nil
-	})
+	threads, parents, err := readThreads(ctx, r.rows, state)
 	if err != nil {
 		return failed(state, err)
 	}
@@ -294,7 +386,22 @@ func (r *CodexRecords) read(ctx context.Context, scope domain.SessionRecordScope
 	inScope := newScopeMemo(scope)
 	byFolder := map[string]bool{}
 	if history != "" {
-		err = r.rows(ctx, history, "SELECT DISTINCT thread_id, json_extract(item_json,'$.cwd') AS cwd FROM thread_items WHERE item_type='commandExecution'", func(raw json.RawMessage) error {
+		var withRows []string
+		err = r.rows(ctx, history, codexWithRowsQuery, func(raw json.RawMessage) error {
+			var thread struct {
+				ID string `json:"thread_id"`
+			}
+			if err := json.Unmarshal(raw, &thread); err != nil {
+				return err
+			}
+			withRows = append(withRows, thread.ID)
+			return nil
+		})
+		if err != nil {
+			return failed(history, err)
+		}
+		query := "SELECT DISTINCT thread_id, json_extract(item_json,'$.cwd') AS cwd FROM thread_items WHERE item_type='commandExecution'" + codexLeavingOut("AND", "thread_id", codexUnlisted(threads, withRows))
+		err = r.rows(ctx, history, query, func(raw json.RawMessage) error {
 			var used struct {
 				ThreadID string  `json:"thread_id"`
 				Cwd      *string `json:"cwd"`
@@ -326,7 +433,7 @@ func (r *CodexRecords) read(ctx context.Context, scope domain.SessionRecordScope
 			continue
 		}
 		if !codexThreadID.MatchString(thread.ID) {
-			unread(state, "a thread identifier cannot be used in a query, so its items were not read")
+			unread(state, codexUnsafeIDReason)
 			continue
 		}
 		session := &domain.RecordedSession{Provider: domain.ProviderCodex, ID: thread.ID, StartFolder: thread.Cwd, Scope: rule}
@@ -374,12 +481,12 @@ func (r *CodexRecords) read(ctx context.Context, scope domain.SessionRecordScope
 		}
 	}
 	if undecoded > 0 {
-		unread(history, strconv.Itoa(undecoded)+" thread item(s) could not be decoded")
+		unread(history, codexUndecodedReason(undecoded))
 	}
 	for _, id := range ids {
 		session := sessions[id]
 		if len(session.Items) == 0 && legacy[id] {
-			unread(state, "thread "+id+" keeps its history in an older rollout file, which this command does not read")
+			unread(state, codexLegacyReason(id))
 		}
 		batch.Sessions = append(batch.Sessions, *session)
 	}

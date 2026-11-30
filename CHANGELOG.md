@@ -7,6 +7,53 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Fixed
+
+- The automatic upload reads from the Codex databases only what changed since
+  its last run: new threads, threads with new or updated items, and threads
+  that newly belong to the repository. A worktree added or removed, as Claude
+  desktop does for each session, reads no item again, and a run during which
+  Codex wrote is remembered too: before, it was not, so while Codex was in use
+  nearly every run read the whole history again. A thread is read again
+  whole while no other thread has a row above its first one, as the thread
+  Codex writes to has none until another thread writes, because Codex can
+  write a thread back under the same row numbers with other content. A run
+  writes to the cache only what changed, a few kilobytes, a new thread
+  included, instead of the whole history; the whole history is written again
+  once what was appended adds up to a quarter of its size, or once loading
+  it would go through more rows than the history holds. On a synthetic
+  history the size of the one measured (1,584 threads, 174,621 items,
+  2.1 GB), a run after one new or updated item reads that one row, with the
+  signals of its thread and of one other, and takes a quarter of a second,
+  against about 40 seconds for a whole read there and two minutes on the
+  computer it was measured on. The first run after this version, and the
+  first after Codex migrates its database, read everything once. As a safety
+  net, a whole read still happens once a day while Codex writes: the first
+  run a day or more after the cache was last made of a whole read (its first
+  read, or the one after a migration) reads everything again and makes the
+  cache anew of it, unless no database file changed since, so that whatever
+  reading only what changed may have missed is put right within a day. A
+  read by a command that keeps no cache, such as `cxt segments push`, does
+  not put it off. That run brings every row of the history into the cache:
+  on the synthetic history it took 57 seconds and 500 MB of memory, against
+  41 to 50 seconds and 180 MB for a read without the cache, and it also
+  pushes the next automatic run back by up to ten minutes. One that fails is
+  tried again an hour later at the earliest, and the runs in between read
+  what changed. Whenever the cache cannot vouch for what it read, that run
+  reads everything without it, as before, and what it read is used again
+  until a database file or the repository's worktrees change: a history
+  whose layout the cache cannot read, or that holds a thread identifier the
+  sqlite3 program does not print as it is stored, is read whole only when it
+  changed, as before this version.
+- A Codex database that Codex keeps locked for a moment, as when it closes its
+  last connection, is waited for instead of failing the read at once. A read
+  that still finds it locked says that another program kept it locked,
+  instead of asking for a newer cxt, and a run of the automatic upload reads
+  the rest at the next run, instead of reading the whole history again.
+- Neither Codex reader fails on a row of a thread that is not in Codex's
+  thread list, such as items written before their thread: those rows belong
+  to no session and are not read.
+
 ## [0.3.2] - 2026-11-30
 
 ### Added

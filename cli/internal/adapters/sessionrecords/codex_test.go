@@ -59,6 +59,14 @@ func (f *codexFixture) rows(_ context.Context, database, query string, row func(
 		rows = f.threads
 	case strings.Contains(query, "FROM thread_spawn_edges"):
 		rows = f.edges
+	case query == codexWithRowsQuery:
+		seen := map[string]bool{}
+		for _, item := range f.items {
+			if id := fmt.Sprint(item["thread_id"]); !seen[id] {
+				seen[id] = true
+				rows = append(rows, map[string]any{"thread_id": id})
+			}
+		}
 	case strings.Contains(query, "SELECT DISTINCT"):
 		seen := map[string]bool{}
 		for _, item := range f.items {
@@ -281,8 +289,10 @@ func TestCodexRecordsReportsWhatItCouldNotRead(t *testing.T) {
 			"state_5.sqlite", "Codex keeps its threads another way than this cxt reads them (state_5.sqlite: table threads has no column git_origin_url, history_mode). A newer cxt is needed; the threads stay on this computer and are uploaded once it reads them"},
 		{"the item table is gone", both, &codexFixture{threads: inRepo, fail: map[string]error{"SELECT DISTINCT": errors.New("sqlite3: no such table: thread_items")}, layout: map[string][]string{"thread_items": nil}},
 			"thread_history_1.sqlite", "Codex keeps its threads another way than this cxt reads them (thread_history_1.sqlite has no table thread_items). A newer cxt is needed; the threads stay on this computer and are uploaded once it reads them"},
-		{"a read fails in the layout cxt knows", both, &codexFixture{fail: map[string]error{"FROM threads": errors.New("sqlite3: database is locked")}},
-			"state_5.sqlite", "thread database could not be read: sqlite3: database is locked"},
+		{"a read fails in the layout cxt knows", both, &codexFixture{fail: map[string]error{"FROM threads": errors.New("sqlite3: disk I/O error")}},
+			"state_5.sqlite", "thread database could not be read: sqlite3: disk I/O error"},
+		{"another program keeps a database locked", both, &codexFixture{fail: map[string]error{"FROM threads": errors.New("sqlite3: database is locked")}},
+			"state_5.sqlite", "another program kept the thread database locked for longer than cxt waits, so it was not read: sqlite3: database is locked"},
 		{"a thread keeps its history in a rollout file", both, &codexFixture{threads: []map[string]any{codexThreadRow("old-thread", "/work/app", nil, "legacy")}},
 			"state_5.sqlite", "thread old-thread keeps its history in an older rollout file, which this command does not read"},
 		{"a thread identifier is not safe to query", both, &codexFixture{threads: []map[string]any{codexThreadRow("x'; DROP TABLE threads; --", "/work/app", nil, "paginated")}},
