@@ -75,3 +75,14 @@ SELECT x.provider, x.session_id, count(*) AS events_read,
          WHERE c.repo_id = x.repo_id AND c.authored_at BETWEEN x.started AND x.ended
            AND EXISTS (SELECT 1 FROM texts y WHERE y.session_id = x.session_id AND y.provider = x.provider AND y.search_lower LIKE '%' || left(c.sha, 7) || '%')) AS commits_its_messages_name
 FROM texts x GROUP BY x.repo_id, x.provider, x.session_id, x.started, x.ended ORDER BY x.started DESC LIMIT 200;
+
+\echo == C7 the commits authored while a report naming no commit ran, and the reports that do name them (newest 300)
+WITH bare AS MATERIALIZED (
+  SELECT s.repo_id, s.provider, s.session_id, (s.body->>'started_at')::timestamptz AS started, (s.body->>'ended_at')::timestamptz AS ended
+  FROM anchored_sessions s WHERE jsonb_array_length(COALESCE(s.body->'segments', '[]'::jsonb)) = 0)
+SELECT b.provider, b.session_id, left(c.sha, 7) AS commit, c.authored_at,
+       COALESCE((SELECT string_agg(DISTINCT l.provider || ':' || l.session_id || CASE WHEN (o.body->>'sub')::boolean THEN ' (sub)' ELSE '' END, ' ')
+                 FROM anchored_session_commits l JOIN anchored_sessions o ON o.repo_id = l.repo_id AND o.provider = l.provider AND o.session_id = l.session_id
+                 WHERE l.repo_id = c.repo_id AND l.commit_sha = c.sha), '(no report names it)') AS named_by
+FROM bare b JOIN remote_git_commits c ON c.repo_id = b.repo_id AND c.authored_at BETWEEN b.started AND b.ended
+ORDER BY c.authored_at DESC LIMIT 300;
