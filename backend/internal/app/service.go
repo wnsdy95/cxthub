@@ -25,6 +25,12 @@ type Service struct {
 	// documentJobStored wakes this process's document worker when a job it
 	// stored is committed; nil where no worker runs. Configured before serving.
 	documentJobStored func()
+	// tokenActivityCache keeps what readers who are not signed in were
+	// answered about a person's token activity, for a minute.
+	tokenActivityCache tokenActivityCache
+	// tokenActivityClock replaces the time a token activity read is made at;
+	// nil is the clock.
+	tokenActivityClock func() time.Time
 }
 
 // NewService creates a Service with an outbound port injected.

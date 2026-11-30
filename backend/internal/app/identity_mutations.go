@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"fmt"
 	"strings"
 	"sync"
 	"time"
@@ -51,7 +52,12 @@ func repositoryRoleFor(ctx context.Context, repositories outbound.RepositoryStor
 }
 
 func (service *IdentityService) UpdateProfile(ctx context.Context, user domain.User, username, nickname, avatar, locale *string) (domain.User, error) {
-	patch := domain.UserPreferencesPatch{Nickname: nickname, Avatar: avatar, Locale: locale}
+	return service.UpdateAccount(ctx, user, username, domain.UserPreferencesPatch{Nickname: nickname, Avatar: avatar, Locale: locale})
+}
+
+// UpdateAccount updates account settings: the handle when username is set,
+// and the preferences the patch sets. Nil fields are not changed.
+func (service *IdentityService) UpdateAccount(ctx context.Context, user domain.User, username *string, patch domain.UserPreferencesPatch) (domain.User, error) {
 	if username == nil && service.userPreferences != nil && service.transactionalPreferences {
 		return service.userPreferences.UpdateUserPreferences(ctx, user.ID, patch)
 	}
@@ -59,7 +65,16 @@ func (service *IdentityService) UpdateProfile(ctx context.Context, user domain.U
 		if username == nil && service.userPreferences != nil {
 			return service.userPreferences.UpdateUserPreferences(ctx, user.ID, patch)
 		}
-		return service.mutateUpdateProfile(ctx, user, username, nickname, avatar, locale)
+		updated, err := service.mutateUpdateProfile(ctx, user, username, patch)
+		if err != nil || patch.ShowTokenActivity == nil {
+			return updated, err
+		}
+		// Storing the user leaves the token activity setting as it was; it
+		// changes only as a preference, here in the same transaction.
+		if service.userPreferences == nil {
+			return domain.User{}, fmt.Errorf("%w: account preferences unavailable", domain.ErrConflict)
+		}
+		return service.userPreferences.UpdateUserPreferences(ctx, user.ID, domain.UserPreferencesPatch{ShowTokenActivity: patch.ShowTokenActivity})
 	})
 }
 

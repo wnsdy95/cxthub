@@ -42,7 +42,8 @@ Before starting API, MCP, or worker processes, follow the
 [explicit migration procedure](../docs/DATABASE_MIGRATIONS.md): drain the old
 release, review the backup and compatible image/schema pair, apply with the
 operator image using `--apply`, give the runtime accounts their rights on the
-tables of this release (`schemas/db/runtime_rights/0161_0170.sql`), verify,
+tables of this release (`schemas/db/runtime_rights/0161_0170.sql` and
+`schemas/db/runtime_rights/0172.sql`), verify,
 then start runtime services with their separate DML credentials. On Render,
 [`render-runtime-rights.yaml`](render-runtime-rights.yaml) gives those rights
 from inside the database's private network, with the IP allow list closed:
@@ -51,7 +52,7 @@ lines, then delete the job. An unprepared or mismatched schema refuses startup.
 This is a release requirement, not an automatically provisioned Render service
 or pre-deploy hook. No new resources or credential grants are activated here.
 
-Use the complete **171-migration** bundle and digest in the
+Use the complete **172-migration** bundle and digest in the
 [current release catalog](../docs/DATABASE_MIGRATIONS.md#current-release-catalog).
 Bounded API, MCP, and worker roles use process admission **protocol 7**. The
 historical schema-152 and protocol-v2/v3 qualifications are not current release
@@ -110,6 +111,33 @@ the `ACL` entries of `before-0171-schema.dump` (list them with
 `pg_restore --use-list`). Then run `SELECT cxt_reset_catalog(id) FROM repos
 ORDER BY id;` on it in one transaction as the operator, and deploy the previous
 release against it. What was written after the backup is lost.
+
+### Upgrading a 0171 database to 0172
+
+Migration 0172 adds the token usage of sessions and the profile setting that
+hides it (see the [current release catalog](../docs/DATABASE_MIGRATIONS.md#current-release-catalog)).
+It destroys nothing, but the deployed release does not start on a database
+with 0172 and this release does not start without it, so the window is the
+same as for 0171, with one step more, the rights:
+
+1. Before the window, build the operator image of this release, and check
+   that automatic deploys of `cxthub-api` and `cxthub-mcp` are off.
+2. Suspend `cxthub-api` and `cxthub-mcp`.
+3. Take a backup, as for 0171.
+4. Run the operator image of this release with `--apply`; it prints
+   `{"mode":"apply","applied":1,"verified":true}`.
+5. Give the runtime account its rights on the new table: from the operator's
+   machine, `psql "$CXT_POSTGRES_DSN" -v ON_ERROR_STOP=1 -f
+   schemas/db/runtime_rights/0172.sql`, or run the job of
+   [`render-runtime-rights.yaml`](render-runtime-rights.yaml) from a Blueprint
+   of this release's commit, which runs `0161_0170.sql` (changing nothing) and
+   then `0172.sql`. Read the `NOTICE` lines.
+6. Run the operator image without arguments; it prints `"verified":true`.
+   Restore `ipAllowList: []` if it was opened.
+7. Deploy this release to both services and resume them; check the commit
+   each is live on, as for 0171. Each log shows `schema: verified`.
+8. Open a profile: `/api/v1/public/users/<handle>/token-activity` answers
+   200. Leave automatic deploys off.
 
 ## Provision
 

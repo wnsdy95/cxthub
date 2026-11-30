@@ -1018,6 +1018,71 @@ components:
         revision: { type: integer, minimum: 1 }
         body_hash: { $ref: '#/components/schemas/ContentHash' }
         changed: { type: boolean, description: False when the stored report already had the same content. }
+    AnchoredUsageSlot:
+      type: object
+      additionalProperties: false
+      required: [at, first_ordinal, last_ordinal, output, input, cache_write, cache_read, messages]
+      description: >-
+        The usage of the messages of one 15-minute slot of UTC time that lie between two records of the session.
+        first_ordinal and last_ordinal are the positions, among the session's own records, of the first and last
+        message counted, as the ranges of the report number them (0-based). The CLI splits a slot again at every
+        point the session can be opened at, so a slot lies inside one range publication can open.
+      properties:
+        at: { type: string, format: date-time, description: Start of the slot; a multiple of 900 seconds of UTC time. }
+        first_ordinal: { type: integer, minimum: 0 }
+        last_ordinal: { type: integer, minimum: 0, description: At or after first_ordinal, and a record of the stored report. }
+        output: { type: integer, format: int64, minimum: 0, maximum: 1000000000000, description: Output tokens, what the model wrote. }
+        input: { type: integer, format: int64, minimum: 0, maximum: 1000000000000 }
+        cache_write: { type: integer, format: int64, minimum: 0, maximum: 1000000000000 }
+        cache_read: { type: integer, format: int64, minimum: 0, maximum: 1000000000000 }
+        messages: { type: integer, minimum: 0, maximum: 1000000 }
+    AnchoredSessionUsage:
+      type: object
+      additionalProperties: false
+      required: [rule_version, body_hash, slots]
+      description: >-
+        A session's token usage as its uploader's CLI counted it, once per message. It replaces the session's
+        earlier usage as a whole. body_hash names the stored report the usage was counted against.
+      properties:
+        rule_version: { type: integer, enum: [1] }
+        body_hash: { $ref: '#/components/schemas/ContentHash' }
+        slots:
+          type: array
+          maxItems: 20000
+          description: >-
+            In order of at, then of first_ordinal; within one slot the ranges do not overlap. An empty list says
+            the session used no tokens.
+          items: { $ref: '#/components/schemas/AnchoredUsageSlot' }
+    AnchoredUsageReceipt:
+      type: object
+      required: [stored]
+      properties:
+        stored: { type: integer, minimum: 0, description: How many slots are stored. A slot outside the report's own time span is not stored. }
+    TokenActivityDay:
+      type: object
+      required: [date, tokens]
+      properties:
+        date: { type: string, format: date, description: A day of the viewer's zone, YYYY-MM-DD. }
+        tokens: { type: integer, format: int64, minimum: 1 }
+    TokenActivity:
+      type: object
+      required: [measure, view, tz, from, to, days, total, hidden]
+      properties:
+        measure: { type: string, enum: [output_tokens] }
+        view:
+          type: string
+          enum: [uploader, open]
+          description: uploader when the viewer is the profile user (whole sessions), open for everyone else (the open parts).
+        tz: { type: string, description: The zone the days are counted in; UTC when the one asked for is unknown. }
+        from: { type: string, format: date }
+        to: { type: string, format: date }
+        days:
+          type: array
+          maxItems: 371
+          description: Only the days with tokens, in order of date; never null.
+          items: { $ref: '#/components/schemas/TokenActivityDay' }
+        total: { type: integer, format: int64, minimum: 0 }
+        hidden: { type: boolean, description: The profile user hides their token activity from the viewer; days is empty and total 0. }
     AnchoredCommitSegment:
       type: object
       required: [provider, session_id, segment_no, rule, segment]
@@ -1297,6 +1362,7 @@ components:
           description: "UI display language personal setting (web switch). Empty value = unset (client detects browser)."
           enum: ["", ko, en]
         created_at: { type: string, format: date-time }
+        show_token_activity: { type: boolean, description: "Whether other viewers see the user's token activity (default true). Always present in the user's own account (/me)." }
 
     Repository:
       type: object
@@ -2526,6 +2592,50 @@ paths:
         '413': { description: The body exceeds the transport limit }
         '415': { description: Content-Type is not application/json }
         '422': { description: Invalid identity }
+        '503': { description: Anchored session service unavailable }
+  /repos/{repoID}/anchored-sessions/{provider}/{sessionID}/usage:
+    parameters:
+      - $ref: '#/components/parameters/repoID'
+      - $ref: '#/components/parameters/DocIdentities'
+      - name: provider
+        in: path
+        required: true
+        schema: { type: string, enum: [claude, codex] }
+      - name: sessionID
+        in: path
+        required: true
+        schema: { type: string, pattern: '^[A-Za-z0-9._-]{1,128}$' }
+    put:
+      operationId: putAnchoredSessionUsage
+      summary: Store a session's token usage
+      description: >-
+        Member required, rechecked inside the repository transaction. Only the account the session belongs to
+        stores its usage, and only against the stored report: body_hash must be the stored report's (the
+        report's upload receipt answers it). The usage replaces the session's earlier usage and goes with the
+        session. It moves no repository revision; it writes one audit entry, anchored_session.usage_reported, for
+        a repository of an organization. A slot outside the report's own time span (from 15 minutes before it
+        started to 15 minutes after the last time it gives) is not stored, so that one record with a wrong clock
+        does not refuse the rest.
+      tags: [anchored-sessions]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/AnchoredSessionUsage' }
+      responses:
+        '200':
+          description: Stored
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AnchoredUsageReceipt' }
+        '400': { description: Malformed JSON, an unknown field or more than one object }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { description: No such session on the server (or no such repository) }
+        '409': { description: The session belongs to another account, or body_hash is not the stored report's }
+        '413': { description: The body exceeds the transport limit }
+        '415': { description: Content-Type is not application/json }
+        '422': { description: Invalid identity, rule version, alignment, order, overlap, bound, or a record the report does not have }
         '503': { description: Anchored session service unavailable }
   /repos/{repoID}/anchored-sessions/{provider}/{sessionID}/calls:
     parameters:
@@ -3786,7 +3896,7 @@ paths:
         "401": { $ref: "#/components/responses/Unauthorized" }
     patch:
       operationId: updateMe
-      summary: Account Settings — nickname (free) / username (heavy, URL change) / avatar / locale
+      summary: Account Settings — nickname (free) / username (heavy, URL change) / avatar / locale / token activity
       description: "username is validated as slug (422) · globally unique (409). On update, owner_username in associated repository is synchronized. Older clients may also send load_mode, the removed load preference; it is ignored."
       tags: [identity]
       requestBody:
@@ -3800,6 +3910,7 @@ paths:
                 nickname: { type: string }
                 avatar: { type: string, description: "Profile picture data URL (empty value = remove)" }
                 locale: { type: string, enum: ["", ko, en], description: "UI display language (empty value = unset)" }
+                show_token_activity: { type: boolean, description: "Whether other viewers see the account's token activity" }
       responses:
         "200":
           description: OK
@@ -3922,6 +4033,50 @@ paths:
                     type: array
                     items: { $ref: "#/components/schemas/Repository" }
         "404": { $ref: "#/components/responses/NotFound" }
+
+  /public/users/{username}/token-activity:
+    parameters:
+      - name: username
+        in: path
+        required: true
+        schema: { type: string }
+      - name: tz
+        in: query
+        description: The viewer's IANA zone. Unknown or absent, the days are counted in UTC, and tz says so.
+        schema: { type: string, maxLength: 64 }
+      - name: to
+        in: query
+        description: The last day, YYYY-MM-DD in tz; at most a day after today there and no earlier than 2020-01-01. Default today.
+        schema: { type: string, format: date }
+      - name: days
+        in: query
+        description: How many days, ending at to.
+        schema: { type: integer, minimum: 1, maximum: 371, default: 371 }
+    get:
+      operationId: userTokenActivity
+      summary: A person's output tokens per day, as the viewer may see them
+      description: >-
+        Authentication optional, as for the profile. Only repositories the viewer may open count (public ones, and
+        those the viewer holds a role in; never break-glass), and only work the viewer can already open: the
+        profile user counts whole sessions, everyone else the parts open to them. A session that is archived, or
+        whose parent is, is not counted, also when a manager of the repository archived it. One tool session
+        uploaded to several repositories counts once, at the largest of its repositories' sums for each slot.
+        When the profile user hides their token activity, everyone else is answered with hidden true and no days.
+        Answers to readers who are not signed in are kept for a minute; signed-in viewers are limited per minute.
+      security:
+        - {}
+        - SessionCookie: []
+        - BearerToken: []
+      tags: [identity]
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/TokenActivity" }
+        "400": { description: "An invalid to or days" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "429": { description: "A signed-in viewer read too often" }
 
   /me/cli-tokens/{suffix}:
     parameters:

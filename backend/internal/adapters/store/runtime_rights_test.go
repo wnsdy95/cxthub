@@ -10,7 +10,10 @@ import (
 	"testing"
 )
 
-const runtimeRights0161 = "../../../../schemas/db/runtime_rights/0161_0170.sql"
+const (
+	runtimeRights0161 = "../../../../schemas/db/runtime_rights/0161_0170.sql"
+	runtimeRights0172 = "../../../../schemas/db/runtime_rights/0172.sql"
+)
 
 var (
 	runtimeRightsList    = regexp.MustCompile(`(?s)new_tables text\[\] := ARRAY\[(.*?)\];`)
@@ -49,12 +52,12 @@ func runtimeRightsNames(t *testing.T, path string, pattern *regexp.Regexp) []str
 	return names
 }
 
-// The rights script of migrations 0161 to 0170 names every table those
-// migrations create and leave, and no other, so that no table of the release
-// is left without the rights the server's accounts need.
-func TestRuntimeRightsNameEveryTableTheirMigrationsCreate(t *testing.T) {
+// migrationTables lists the tables migrations first to last create and
+// leave, in order.
+func migrationTables(t *testing.T, first, last int) []string {
+	t.Helper()
 	created := map[string]bool{}
-	for number := 161; number <= 170; number++ {
+	for number := first; number <= last; number++ {
 		paths, err := filepath.Glob(fmt.Sprintf("../../../../schemas/db/migrations/%04d_*.sql", number))
 		if err != nil || len(paths) != 1 {
 			t.Fatalf("migration %04d: %v %v", number, paths, err)
@@ -72,11 +75,19 @@ func TestRuntimeRightsNameEveryTableTheirMigrationsCreate(t *testing.T) {
 			}
 		}
 	}
-	var want []string
+	var tables []string
 	for name := range created {
-		want = append(want, name)
+		tables = append(tables, name)
 	}
-	slices.Sort(want)
+	slices.Sort(tables)
+	return tables
+}
+
+// The rights script of migrations 0161 to 0170 names every table those
+// migrations create and leave, and no other, so that no table of the release
+// is left without the rights the server's accounts need.
+func TestRuntimeRightsNameEveryTableTheirMigrationsCreate(t *testing.T) {
+	want := migrationTables(t, 161, 170)
 	got := runtimeRightsTables(t, runtimeRights0161)
 	slices.Sort(got)
 	if len(want) != 17 || !slices.Equal(got, want) {
@@ -84,11 +95,67 @@ func TestRuntimeRightsNameEveryTableTheirMigrationsCreate(t *testing.T) {
 	}
 }
 
+// The rights script of migration 0172 names the table 0172 creates, and no
+// other. 0171 creates none.
+func TestRuntimeRights0172NameTheTableTheMigrationCreates(t *testing.T) {
+	if created := migrationTables(t, 171, 171); len(created) != 0 {
+		t.Fatalf("0171 creates %v, which no rights script names", created)
+	}
+	want := migrationTables(t, 172, 172)
+	got := runtimeRightsTables(t, runtimeRights0172)
+	slices.Sort(got)
+	if !slices.Equal(want, []string{"anchored_session_usage"}) || !slices.Equal(got, want) {
+		t.Fatalf("the script gives rights on\n%v\nthe migration creates\n%v", got, want)
+	}
+}
+
 // The rights script lets writers delete from exactly the new tables the
 // server's PostgreSQL store deletes rows from, so that no delete is refused
 // and no table that is never deleted from can be emptied.
 func TestRuntimeRightsDeleteWhereTheServerDeletes(t *testing.T) {
-	tables := runtimeRightsTables(t, runtimeRights0161)
+	checkRuntimeRightsDeletes(t, runtimeRights0161)
+}
+
+func TestRuntimeRights0172DeleteWhereTheServerDeletes(t *testing.T) {
+	checkRuntimeRightsDeletes(t, runtimeRights0172)
+}
+
+// Every rights script is in the image of the one-off rights job, and the job
+// runs every one of them, in order.
+func TestRuntimeRightsJobRunsEveryScript(t *testing.T) {
+	scripts, err := filepath.Glob("../../../../schemas/db/runtime_rights/*.sql")
+	if err != nil || len(scripts) < 2 {
+		t.Fatalf("rights scripts: %v %v", scripts, err)
+	}
+	image, err := os.ReadFile("../../../../deploy/runtime-rights.Dockerfile")
+	if err != nil {
+		t.Fatal(err)
+	}
+	job, err := os.ReadFile("../../../../deploy/runtime-rights.sh")
+	if err != nil {
+		t.Fatal(err)
+	}
+	runs := regexp.MustCompile(`/runtime_rights/([0-9_]+\.sql)`).FindAllSubmatch(job, -1)
+	var ran []string
+	for _, name := range runs {
+		ran = append(ran, string(name[1]))
+	}
+	var want []string
+	for _, script := range scripts {
+		name := filepath.Base(script)
+		want = append(want, name)
+		if !strings.Contains(string(image), "COPY schemas/db/runtime_rights/"+name+" /runtime_rights/"+name) {
+			t.Errorf("the rights job's image does not hold %s", name)
+		}
+	}
+	if !slices.Equal(ran, want) {
+		t.Fatalf("the rights job runs %v; the scripts are %v", ran, want)
+	}
+}
+
+func checkRuntimeRightsDeletes(t *testing.T, script string) {
+	t.Helper()
+	tables := runtimeRightsTables(t, script)
 	new := map[string]bool{}
 	for _, table := range tables {
 		new[table] = true
@@ -118,14 +185,14 @@ func TestRuntimeRightsDeleteWhereTheServerDeletes(t *testing.T) {
 		want = append(want, name)
 	}
 	slices.Sort(want)
-	got := runtimeRightsDeleted(t, runtimeRights0161)
+	got := runtimeRightsDeleted(t, script)
 	slices.Sort(got)
 	if len(want) == 0 || !slices.Equal(got, want) {
 		t.Fatalf("the script lets writers delete from\n%v\nthe server deletes from\n%v", got, want)
 	}
 	for _, name := range got {
 		if !new[name] {
-			t.Fatalf("%s is not a table of 0161 to 0170", name)
+			t.Fatalf("%s is not a table the script gives rights on", name)
 		}
 	}
 }

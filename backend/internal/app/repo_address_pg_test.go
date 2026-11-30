@@ -148,8 +148,14 @@ func TestPGRepositoryMovesToTheAddressItsWorkspaceHas(t *testing.T) {
 		Segments: []domain.AnchoredSegment{{AnchoredRange: domain.AnchoredRange{First: "m1", Last: "m1", Events: 1},
 			Commits: []domain.AnchoredCommit{{SHA: commit, Rule: domain.AnchoredLinkPrintedNumber}}}},
 	}
-	if _, err := service.PutAnchoredSession(actor, oldID, domain.ProviderClaude, "session-1", report); err != nil {
+	reported, err := service.PutAnchoredSession(actor, oldID, domain.ProviderClaude, "session-1", report)
+	if err != nil {
 		t.Fatal(err)
+	}
+	usage := domain.AnchoredSessionUsage{RuleVersion: domain.AnchoredUsageRuleVersion, BodyHash: reported.BodyHash,
+		Slots: []domain.AnchoredUsageSlot{{At: now.Truncate(15 * time.Minute), Output: 7, Messages: 1}}}
+	if stored, err := service.PutAnchoredSessionUsage(actor, oldID, domain.ProviderClaude, "session-1", usage); err != nil || stored.Stored != 1 {
+		t.Fatalf("usage: %+v %v", stored, err)
 	}
 	if _, err := service.PutAnchoredSummary(actor, oldID, domain.ProviderClaude, "session-1", commit, domain.AnchoredSummaryBody{Summary: "Moved the parser."}); err != nil {
 		t.Fatal(err)
@@ -323,7 +329,7 @@ func TestPGRepositoryMovesToTheAddressItsWorkspaceHas(t *testing.T) {
 	for _, column := range preview.Changed {
 		changed[column.Table+"."+column.Column] = column.Rows > 0
 	}
-	for _, column := range []string{"anchored_sessions.repo_id", "anchored_session_summaries.repo_id", "anchored_notes.repo_id", "branch_lifetimes.repo_id", "repo_blobs.repo_id",
+	for _, column := range []string{"anchored_sessions.repo_id", "anchored_session_usage.repo_id", "anchored_session_summaries.repo_id", "anchored_notes.repo_id", "branch_lifetimes.repo_id", "repo_blobs.repo_id",
 		"repo_settings.repo_id", "repo_secrets.repo_id", "remote_git_state.repo_id", "github_connections.body",
 		"repository_path_aliases.context_repo_id", "reported_collectors.repo_id", "reported_worktrees.repo_id"} {
 		if !changed[column] {
