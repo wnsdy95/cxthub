@@ -325,3 +325,44 @@ func TestCrashLogIsPrunedNotFilled(t *testing.T) {
 		t.Fatalf("the newest line is not read: %d lines", len(crashes))
 	}
 }
+
+// WriteCheck writes a small file in ~/.cxt and removes it; it fails where
+// SetConsent and Update would, and leaves nothing behind.
+func TestWriteCheck(t *testing.T) {
+	store, home := testStore(t, nil)
+	if err := store.WriteCheck(); err != nil {
+		t.Fatal(err)
+	}
+	if entries, err := os.ReadDir(home); err != nil || len(entries) != 0 {
+		t.Fatalf("without ~/.cxt, left behind: %v %v", entries, err)
+	}
+	if err := os.Mkdir(filepath.Join(home, ".cxt"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.WriteCheck(); err != nil {
+		t.Fatal(err)
+	}
+	entries, err := os.ReadDir(filepath.Join(home, ".cxt"))
+	if err != nil || len(entries) != 0 {
+		t.Fatalf("left behind: %v %v", entries, err)
+	}
+	// ~/.cxt is a file: nothing can be written under it.
+	blocked, blockedHome := testStore(t, nil)
+	if err := os.WriteFile(filepath.Join(blockedHome, ".cxt"), []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := blocked.WriteCheck(); err == nil {
+		t.Fatal("no error with a ~/.cxt that is a file")
+	}
+	// As root with the HOME of another user it writes nothing at all.
+	other := t.TempDir()
+	root := NewStore(StoreOptions{Home: other, SystemFile: filepath.Join(other, "none"), Root: boolPtr(true), EUID: intPtr(0)})
+	if os.Geteuid() != 0 {
+		if err := root.WriteCheck(); err == nil {
+			t.Fatal("wrote as root under another user's HOME")
+		}
+		if _, err := os.Stat(filepath.Join(other, ".cxt")); !os.IsNotExist(err) {
+			t.Fatalf("~/.cxt was created: %v", err)
+		}
+	}
+}

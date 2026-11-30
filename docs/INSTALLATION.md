@@ -284,6 +284,18 @@ a published version. The installer replaces only the `cxt` executable at the
 selected destination. It does not delete repository data, authentication
 files, or provider configuration.
 
+With automatic updates on, a downgrade does not stay: the next daily check
+finds the newer release and installs it again. To go back to the version cxt
+replaced when it last updated itself, run `cxt update --undo` instead, which
+also makes automatic updates skip the version it replaced until a newer one
+is out. To downgrade with the installer, turn automatic updates off first, and
+on again once a fixed release is out:
+
+```bash
+cxt update auto off
+curl -fsSL https://raw.githubusercontent.com/wnsdy95/cxthub/main/distrib/install | CXT_VERSION=vX.Y.Z sh
+```
+
 After an update:
 
 ```bash

@@ -277,11 +277,21 @@ func TestUpdateNoticeTexts(t *testing.T) {
 	if !strings.Contains(cannot, "| CXT_VERSION=v0.3.3 CXT_SHA256="+program+" sh") || strings.Contains(cannot, InstallScriptLine) {
 		t.Errorf("cannot install here is not pinned to the verified release: %s", cannot)
 	}
-	if line := PinnedInstallLine("0.3.3", ""); strings.Contains(line, "CXT_SHA256") || !strings.Contains(line, "by hand") || !strings.Contains(line, "CXT_VERSION=v0.3.3") {
+	// Without a verified sha256 there is no install command at all.
+	if line := PinnedInstallLine("0.3.3", ""); line != "" {
 		t.Errorf("without the program's sha256: %s", line)
 	}
-	if line := PinnedInstallLine("0.3.3", "ABC"); strings.Contains(line, "CXT_SHA256") {
-		t.Errorf("a malformed sha256 is pinned: %s", line)
+	if line := PinnedInstallLine("0.3.3", "ABC"); line != "" {
+		t.Errorf("a malformed sha256: %s", line)
+	}
+	if text := FailureNotice(OutcomeCannotInstallHere, "0.3.3", "0.3.2", "/usr/local/bin/cxt", "it is root's", ""); strings.Contains(text, "curl") || strings.Contains(text, "CXT_VERSION") {
+		t.Errorf("cannot install here without a verified program names a command: %s", text)
+	}
+	if text := NotReachedNotice("2026-12-01", "downloading cxt-release.txt: GitHub answered 403 Forbidden", "9.9.9"); !strings.Contains(text, "since 2026-12-01") || !strings.Contains(text, "names 9.9.9 as the newest release") || strings.Contains(text, "curl") {
+		t.Errorf("not reached: %s", text)
+	}
+	if text := CrashedNotice("0.3.3", "0.3.2"); !strings.Contains(text, "did not put 0.3.2 back") || !strings.Contains(text, "cxt update --undo") || strings.Contains(text, "installs a fixed release") {
+		t.Errorf("crashed while off: %s", text)
 	}
 	if text := RollbackFailedNotice("0.3.3", "0.3.2", "the previous program is not kept any more"); !strings.Contains(text, "could not put 0.3.2 back") || !strings.Contains(text, IssuesURL) {
 		t.Errorf("rollback failed notice: %s", text)
@@ -343,5 +353,57 @@ func TestRollbackRetryDue(t *testing.T) {
 		if got := RollbackRetryDue(c.state, "0.3.3", now); got != c.want {
 			t.Errorf("%s: %v", name, got)
 		}
+	}
+}
+
+// A temporary failure is tried again an hour later, and six hours later once
+// the failures have lasted a day.
+func TestTemporaryRetry(t *testing.T) {
+	now := time.Date(2026, 12, 5, 9, 0, 0, 0, time.UTC)
+	at := func(d time.Duration) string { return now.Add(d).Format(time.RFC3339) }
+	for since, want := range map[string]time.Duration{"": time.Hour, at(-2 * time.Hour): time.Hour, at(-25 * time.Hour): 6 * time.Hour, at(time.Hour): time.Hour, "garbage": time.Hour} {
+		if got := TemporaryRetry(since, now); !got.Equal(now.Add(want)) {
+			t.Errorf("failing since %q: next %s, want +%s", since, got, want)
+		}
+	}
+	for name, c := range map[string]struct {
+		state UpdateState
+		want  bool
+	}{
+		"never checked":     {UpdateState{}, true},
+		"checked a day ago": {UpdateState{LastCheck: at(-25 * time.Hour), NextCheck: at(-time.Hour)}, false},
+		"two days ago":      {UpdateState{LastCheck: at(-49 * time.Hour), NextCheck: at(-25 * time.Hour)}, true},
+		"not due":           {UpdateState{LastCheck: at(-49 * time.Hour), NextCheck: at(time.Hour)}, false},
+	} {
+		if got := UpdateOverdue(c.state, now); got != c.want {
+			t.Errorf("overdue, %s: %v", name, got)
+		}
+	}
+}
+
+// Each kind of build reads only what its own checks found, and what doctor
+// says without a verified statement names no install command.
+func TestUpdateFindingsByKind(t *testing.T) {
+	release := UpdateFacts{Running: "0.3.2", Kind: BuildRelease, Path: "/usr/local/bin/cxt", Mode: UpdateInstall,
+		CannotInstall: "/usr/local/bin/cxt belongs to another user", State: UpdateState{ModuleNewest: "9.9.9"}}
+	if got := UpdateFindings(release); len(got) != 0 {
+		t.Errorf("a release build reads the module check: %+v", got)
+	}
+	goBuild := release
+	goBuild.Kind = BuildGoInstall
+	if got := UpdateFindings(goBuild); len(got) != 1 || got[0].Code != "cxt-update-available" || got[0].Fix != GoInstallLine {
+		t.Errorf("go install build: %+v", got)
+	}
+	release.State = UpdateState{Newest: "0.3.3"}
+	if got := UpdateFindings(release); len(got) != 1 || got[0].Fix != "cxt update --check" {
+		t.Errorf("cannot install without a verified program: %+v", got)
+	}
+	full := UpdateFacts{Running: "0.3.2", Kind: BuildRelease, WriteProblem: "cxt cannot write /home/u/.cxt: no space left on device"}
+	if got := UpdateFindings(full); len(got) != 1 || got[0].Code != "cxt-update-failing" || !strings.Contains(got[0].What, "no space left") {
+		t.Errorf("write problem: %+v", got)
+	}
+	crashed := UpdateFacts{Running: "0.3.3", Kind: BuildRelease, Mode: UpdateCheckOnly, Crashed: true, State: UpdateState{Previous: &UpdatePrevious{Version: "0.3.2"}}}
+	if got := UpdateFindings(crashed); len(got) != 1 || got[0].Fix != "cxt update --undo" || !strings.Contains(got[0].Why, "did not put 0.3.2 back") {
+		t.Errorf("crashed while off: %+v", got)
 	}
 }

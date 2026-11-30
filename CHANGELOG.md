@@ -17,7 +17,12 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   cxt session uploads can stop when the server changes, and warns again at
   most once a day while a newer release exists.
 - With automatic updates on, the background collector checks GitHub Releases
-  of `wnsdy95/cxthub` once a day, as the last step of a run. It installs the
+  of `wnsdy95/cxthub` once a day, as the last step of a run. Where no
+  collector runs (the automatic upload is off, no server is configured or no
+  repository is set up), a command you run starts the check in the background
+  once none has run for two days. A check that cannot be completed is tried
+  again hourly, every six hours after a day, and a notice says so after a
+  week. It installs the
   newest stable release only when the owner's signature of its release
   statement (`cxt-release.txt`) verifies with a key built into cxt, the
   statement names that version, its auto-after time has passed (a release
@@ -46,15 +51,20 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - When a version cxt installed panics twice within a week, in the background
   collector or in an agent hook, cxt puts the previous program back, skips
   that version and says so once. When that cannot be done, it says so and
-  still installs a fixed release.
+  still installs a fixed release. With automatic updates off it changes
+  nothing by itself and says once that `cxt update --undo` puts the previous
+  program back.
 - After a command you run, cxt prints at most one line about updating on
   standard error: that it updated itself, that it put the previous program
   back, or, at most once a day while a newer release exists, why it did not
   install it. Hooks, `cxt version`, help, `cxt update` and `--json` never
   print one.
-- `cxt doctor` reports `cxt-update-available`, `cxt-update-failing`,
-  `cxt-several-binaries` (the running cxt, the collector's last run and the
-  Git hook scripts use different cxt files) and `cxt-rosetta`.
+- `cxt doctor` reports `cxt-update-available`, `cxt-update-failing` (also
+  when cxt cannot write `~/.cxt`, as on a full disk, where it neither asks
+  nor checks), `cxt-update-switch` (`/etc/cxt/update.json` is ignored or
+  counts as off without saying `{"auto":"off"}`), `cxt-several-binaries` (the
+  running cxt, the collector's last run and the Git hook scripts use
+  different cxt files) and `cxt-rosetta`.
 - An Intel cxt running under Rosetta installs the Apple silicon build at its
   next update.
 - A build made with `go install ...@vX.Y.Z` is never replaced; `cxt update`

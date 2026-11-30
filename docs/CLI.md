@@ -696,7 +696,7 @@ said. `checked` lists what was looked at, so that no finding means something.
 | `only-in-copy` | a session is neither on the server nor among the tool's records | `cxt segments resend <tool> <session>` |
 | `server-not-read` | the server could not be read, with the error | `cxt login` for a missing login |
 | `cxt-update-available` | a newer cxt release is out than this computer runs, and why it is not installed yet | `cxt update` |
-| `cxt-update-failing` | a newer release is out and this cxt cannot install it: it cannot replace its file, the release did not verify, it put the previous program back after crashes, or it could not | the install command pinned to the verified release, or `cxt update --check` |
+| `cxt-update-failing` | a newer release is out and this cxt cannot install it: it cannot replace its file, or the release did not verify; it put the previous program back after crashes, or it could not; the version it installed crashed while automatic updates are off; or it cannot write `~/.cxt` (a full disk, a read-only home folder) | the install command pinned to the verified release, `cxt update --check`, `cxt update --undo` or `cxt update` |
 | `cxt-update-switch` | `/etc/cxt/update.json` is ignored (root does not own it, or it is no regular file) or counts as off without saying `{"auto":"off"}` | make it a root-owned file that says `{"auto":"off"}` or `{"auto":"on"}` |
 | `cxt-several-binaries` | the running cxt, the collector's last run and the Git hook scripts name different cxt files | remove the cxt you do not use, then `cxt hooks install` |
 | `cxt-rosetta` | this is the Intel build running under Rosetta; its next update installs the Apple silicon build | `cxt update` |
@@ -1226,12 +1226,24 @@ Without the latest cxt, your cxthub repository can run into problems: session up
 
 When it checks. The collector the hooks wake checks once a day, as the last
 step of a run: after its uploads, also after they failed or timed out, and
-outside the repository's lock. A check that could not reach GitHub is tried
-again an hour later; a server that answers that it needs a newer cxt makes the
-next check come early. With automatic updates off or not yet answered, the
-check only looks whether a newer release exists, so that cxt can say so. Agent
-hooks, the Git hooks' wakes and the commands you run never check; they only
-read what the last check found.
+outside the repository's lock. Where no collector runs, because the automatic
+upload is off (`cxt config segments.auto off`), no server is configured or no
+repository is set up, a command you run starts the check in the background,
+without waiting for it, once no check has run for two days; it does the same
+when the collector has not checked for two days for any other reason. Agent
+hooks and the Git hooks' wakes never check, and a command you run never
+checks itself. A check that could not be completed (GitHub or its release
+assets could not be reached or read) is tried again an hour later, and every
+six hours once that has lasted a day; when no check has completed for a week,
+a notice says since when, and names a newer version GitHub named meanwhile.
+A server that answers that it needs a newer cxt makes the next check come
+early. With automatic updates off or not yet answered, the check only looks
+whether a newer release exists, so that cxt can say so.
+
+When cxt cannot write `~/.cxt` (a full disk, a read-only home folder), it
+neither asks its question, whose answer it could not keep, nor checks, since
+it could not keep when it last checked; `cxt update --check` and `cxt doctor`
+say so.
 
 What it installs. Only the newest stable release of
 `github.com/wnsdy95/cxthub`, never a release candidate and never an older
@@ -1267,9 +1279,12 @@ install -m 0755 ~/.cxt/update/previous/cxt "$(command -v cxt)"
 
 When a version cxt installed panics twice within seven days, in the background
 collector or in an agent hook, cxt puts the previous program back, skips that
-version and says so once. When the previous program cannot be put back (it is
-gone, changed, or does not start), cxt says so once, tries again a day later,
-and keeps checking for a fixed release, which it installs as usual. The crash
+version and says so once. It does so only while automatic updates are on: with
+them off, cxt changes its program only when you ask, so it says once that the
+version crashed and that `cxt update --undo` puts the previous program back.
+When the previous program cannot be put back (it is gone, changed, or does
+not start), cxt says so once, tries again a day later, and keeps checking for
+a fixed release, which it installs as usual. The crash
 log keeps only what this needs: the last seven days, at most 64 lines for
 each place.
 
@@ -1282,6 +1297,9 @@ in place of a release asset counts as a temporary failure, not as a failed
 check. When cxt cannot replace its file, the install command it prints is
 pinned to the release it verified: `CXT_VERSION` names its tag and
 `CXT_SHA256` the sha256 of its program, which the install script checks.
+Without a statement it verified, it prints no install command. A release
+build never acts on what a `go install` build of the same user found: the Go
+module proxy's version is verified by nothing.
 
 Anyone can check a release by hand:
 

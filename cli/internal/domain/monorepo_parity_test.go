@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -73,5 +74,61 @@ func TestReleaseSignersMatchAllowedSigners(t *testing.T) {
 	allowed := releaseKeys(t, filepath.Join(root, "distrib", "allowed_signers"))
 	if !slices.Equal(program, allowed) {
 		t.Fatalf("release_signers.pub trusts %v, distrib/allowed_signers %v", program, allowed)
+	}
+}
+
+// Every doctor finding about updating cxt is in the changelog's entry and in
+// the doctor table of docs/CLI.md, so an administrator who reads either
+// learns what doctor reports.
+func TestUpdateDoctorCodesAreDocumented(t *testing.T) {
+	dir, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	root := filepath.Clean(filepath.Join(dir, "..", "..", ".."))
+	source, err := os.ReadFile(filepath.Join(root, "cli", "internal", "domain", "self_update.go"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	codes := map[string]bool{}
+	for _, match := range regexp.MustCompile(`Code: "(cxt-[a-z-]+)"`).FindAllStringSubmatch(string(source), -1) {
+		codes[match[1]] = true
+	}
+	if len(codes) < 5 {
+		t.Fatalf("found only %v in self_update.go", codes)
+	}
+	for _, doc := range []string{"CHANGELOG.md", filepath.Join("docs", "CLI.md")} {
+		raw, err := os.ReadFile(filepath.Join(root, doc))
+		if err != nil {
+			t.Fatal(err)
+		}
+		for code := range codes {
+			if !strings.Contains(string(raw), "`"+code+"`") {
+				t.Errorf("%s does not name the doctor finding %s", doc, code)
+			}
+		}
+	}
+}
+
+// The page that offers a downgrade with the installer says that automatic
+// updates install the newer release again, and how to keep the downgrade.
+func TestDowngradeSaysWhatAutomaticUpdatesDo(t *testing.T) {
+	dir, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, err := os.ReadFile(filepath.Join(dir, "..", "..", "..", "docs", "INSTALLATION.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, section, found := strings.Cut(string(raw), "## Update or downgrade")
+	section, _, _ = strings.Cut(section, "\n## ")
+	if !found || !strings.Contains(section, "downgrade") {
+		t.Fatal("docs/INSTALLATION.md has no section on downgrading")
+	}
+	for _, want := range []string{"automatic updates", "cxt update auto off", "cxt update --undo"} {
+		if !strings.Contains(section, want) {
+			t.Errorf("the downgrade section does not say %q", want)
+		}
 	}
 }

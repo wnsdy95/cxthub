@@ -7,9 +7,11 @@
 # The Release workflow leaves vX.Y.Z as a DRAFT release, which no computer
 # installs. This script:
 #
-#   1. checks the tag: `git verify-tag`, and the same tag object on GitHub;
-#   2. checks the draft: still a draft, the four archives and checksums.txt,
-#      no release statement yet;
+#   1. checks the tag: a tag object made for vX.Y.Z (its tag header), `git
+#      verify-tag`, and the same tag object on GitHub;
+#   2. checks the draft: above the latest release, on a commit that contains
+#      the latest release's, still a draft, the four archives and
+#      checksums.txt, no release statement yet;
 #   3. rebuilds the four binaries in a clean git worktree of the tag, with the
 #      Go toolchain that the tag's cli/go.mod pins, CGO_ENABLED=0, -trimpath,
 #      -buildvcs=false and the release ldflags, exactly as .goreleaser.yaml
@@ -350,6 +352,19 @@ binary $digest  cxt_$platform"
   printf '%s\n' "$lines" >"$out"
 }
 
+# pinned_install_lines TAG STATEMENT prints, for each platform, the install
+# command pinned to TAG and to the sha256 the signed STATEMENT gives for that
+# platform's program; the install script refuses any other program.
+pinned_install_lines() {
+  local tag="$1" statement="$2" platform digest
+  for platform in "${PLATFORMS[@]}"; do
+    digest="$(awk -v name="cxt_$platform" '$1 == "binary" && $3 == name { print $2 }' "$statement")"
+    [[ "$digest" =~ ^[0-9a-f]{64}$ ]] || die "the statement has no binary line for $platform"
+    printf '  %s: curl -fsSL https://raw.githubusercontent.com/%s/main/distrib/install | CXT_VERSION=%s CXT_SHA256=%s sh\n' \
+      "$platform" "$REPO" "$tag" "$digest"
+  done
+}
+
 # public_key PATH prints the .pub file of a --key or --bridge-key argument.
 public_key() {
   local key="$1" pub
@@ -527,20 +542,44 @@ bridge_releases() {
   done
 }
 
+# tag_object_of TAG prints the object id of the annotated tag refs/tags/TAG.
+# It refuses a ref that is missing, a lightweight tag, and a tag object made
+# for another tag: Git checks the signature of a tag object, not the name of
+# the ref it is under, so a ref moved to the signed tag object of an older
+# release, by anyone who can push refs to GitHub, would otherwise pass
+# `git verify-tag` as this release.
+tag_object_of() {
+  local object name
+  object="$(git -C "$ROOT" rev-parse -q --verify "refs/tags/$1")" || die "there is no tag $1 here; run git fetch origin tag $1"
+  [ "$(git -C "$ROOT" cat-file -t "$object")" = tag ] || die "$1 is a lightweight tag; releases are signed annotated tags"
+  # The header ends at the first empty line; the message may say anything.
+  name="$(git -C "$ROOT" cat-file tag "$object" | sed -n '/^$/q;s/^tag //p')"
+  [ "$name" = "$1" ] ||
+    die "refs/tags/$1 is the tag object of ${name:-no tag} ($object), not of $1: someone moved the ref. Do not sign it; delete your local tag (git tag -d $1) and find out who pushed it (docs/RELEASING.md)"
+  printf '%s\n' "$object"
+}
+
 # previous_signers TAG FILE writes distrib/allowed_signers of the published
 # release TAG to FILE: the keys that computers running TAG trust. It is empty
-# for a release from before signed releases.
+# for a release from before signed releases. The tag must be the tag object
+# of TAG, and a tag whose tree lists keys must verify, so that a moved ref
+# cannot name the keys of another commit.
 previous_signers() {
-  git -C "$ROOT" rev-parse -q --verify "refs/tags/$1" >/dev/null || die "there is no tag $1 here; run git fetch origin tag $1"
-  if git -C "$ROOT" cat-file -e "refs/tags/$1:distrib/allowed_signers" 2>/dev/null; then
-    git -C "$ROOT" show "refs/tags/$1:distrib/allowed_signers" >"$2"
+  local object
+  object="$(tag_object_of "$1")" || exit 1
+  if git -C "$ROOT" cat-file -e "$object:distrib/allowed_signers" 2>/dev/null; then
+    git -C "$ROOT" show "$object:distrib/allowed_signers" >"$2"
   else
     : >"$2"
+  fi
+  if [ -n "$(listed_keys "$2")" ]; then
+    git -C "$ROOT" verify-tag "$object" >/dev/null 2>&1 ||
+      die "git verify-tag $1 failed, so the release keys of $1 cannot be read from it (docs/RELEASING.md: keep earlier tag-signing keys in gpg.ssh.allowedSignersFile)"
   fi
 }
 
 sign_release() {
-  local tag="$TAG" version="$VERSION" pub bridge_pub="" primary_key bridge_key="" tag_object remote_object commit name
+  local tag="$TAG" version="$VERSION" pub bridge_pub="" primary_key bridge_key="" tag_object latest_object remote_object commit name
   local latest latest_version draft_info auto_after now statement out allowed bridged release releases list listed_anywhere
   local sign_key="$KEY" sign_bridge_key="$BRIDGE_KEY" verify_allowed
   # trusted is the tags, separated by spaces, of the bridge releases that list
@@ -564,21 +603,26 @@ sign_release() {
   done
 
   step "Checking the tag $tag"
-  tag_object="$(git -C "$ROOT" rev-parse -q --verify "refs/tags/$tag")" || die "there is no tag $tag here; run git fetch origin tag $tag"
-  [ "$(git -C "$ROOT" cat-file -t "$tag_object")" = tag ] || die "$tag is a lightweight tag; releases are signed annotated tags"
-  git -C "$ROOT" verify-tag "$tag" >&2 ||
+  tag_object="$(tag_object_of "$tag")" || exit 1
+  git -C "$ROOT" verify-tag "$tag_object" >&2 ||
     die "git verify-tag $tag failed. Releases are tagged with git tag -s. For an SSH-signed tag, git needs gpg.ssh.allowedSignersFile with your tag-signing key (docs/RELEASING.md)"
   remote_object="$(gh api "repos/$REPO/git/ref/tags/$tag" --jq .object.sha)" || die "GitHub has no tag $tag; push it first"
   [ "$remote_object" = "$tag_object" ] || die "the tag $tag on GitHub ($remote_object) is not your local tag ($tag_object)"
-  commit="$(git -C "$ROOT" rev-parse "$tag^{commit}")"
+  commit="$(git -C "$ROOT" rev-parse "$tag_object^{commit}")"
   say "$tag is tag object $tag_object at commit $commit, verified, and the same on GitHub"
+  say "commit $(git -C "$ROOT" log -1 --format='%h %cs %s' "$commit")"
 
   step "Checking the draft release"
   latest="$(latest_release)"
   if [ -n "$latest" ]; then
     latest_version="$(tag_version "$latest")" || die "the latest release, $latest, is not a release tag"
     version_above "$version" "$latest_version" || die "$tag is not above the latest release, $latest"
-    say "the latest published release is $latest"
+    latest_object="$(tag_object_of "$latest")" || exit 1
+    # A newer version is newer code: a tag on a commit that does not contain
+    # the latest release would ship older code under a higher version.
+    git -C "$ROOT" merge-base --is-ancestor "$latest_object^{commit}" "$commit" ||
+      die "the commit of $tag ($commit) does not contain the commit of the latest release, $latest; a release is tagged on main after the one before it"
+    say "the latest published release is $latest, and $tag contains it"
   else
     say "there is no published release yet"
   fi
@@ -744,8 +788,11 @@ sign_release() {
   fi
   if [ -z "$trusted" ]; then
     # The first signed release: no computer runs a cxt that can verify it.
+    # Each install is pinned to the program this statement signed, so an
+    # asset swapped on the release after publishing is refused.
     say "No computer installs $tag by itself: every release computers run now trusts no release key."
-    say "Install $tag by hand on every computer: curl -fsSL https://raw.githubusercontent.com/$REPO/main/distrib/install | CXT_VERSION=$tag sh"
+    say "Install $tag by hand on every computer, with the line for its platform (uname -sm):"
+    pinned_install_lines "$tag" "$statement" >&2
     say "and answer its question about automatic updates; from then on, those computers update by themselves."
   else
     say "Canary: on one computer, run cxt update now and check cxt version and an agent turn."

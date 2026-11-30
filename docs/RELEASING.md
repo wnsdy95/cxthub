@@ -198,12 +198,15 @@ After automation finishes:
    For the first signed release (v0.3.2), there is no canary step: every
    computer runs v0.3.1 or earlier, which has no `cxt update` and no updater,
    and no computer installs it by itself. Install it by hand on every
-   computer, pinned to the tag, and answer its question about automatic
-   updates; the script prints the same when the latest release trusts no
-   release key:
+   computer and answer its question about automatic updates. When the latest
+   release trusts no release key, the script prints one install line per
+   platform, pinned to the tag and to the sha256 the statement you just
+   signed gives for that platform's program; the install script refuses any
+   other program, also one swapped on the published release later. Use the
+   line of the computer's platform (`uname -sm`):
 
    ```bash
-   curl -fsSL https://raw.githubusercontent.com/wnsdy95/cxthub/main/distrib/install | CXT_VERSION=v0.3.2 sh
+   curl -fsSL https://raw.githubusercontent.com/wnsdy95/cxthub/main/distrib/install | CXT_VERSION=v0.3.2 CXT_SHA256=<the sha256 the script printed for this platform> sh
    ```
 
    Then check `cxt update --check` on each: "this cxt can replace it" and
@@ -235,16 +238,25 @@ tag-signing key (`git config --global gpg.ssh.allowedSignersFile
 
 It refuses, and changes nothing, unless every step holds:
 
-1. `git verify-tag vX.Y.Z` succeeds, and the tag on GitHub is the same tag
-   object as yours.
-2. The release is above the latest published release, is still a draft, has
-   the four archives and `checksums.txt`, and has no release statement yet.
+1. `refs/tags/vX.Y.Z` is an annotated tag object made for vX.Y.Z (its `tag`
+   header names it), `git verify-tag` succeeds, and the tag on GitHub is the
+   same tag object as yours. Git checks the signature of a tag object, not
+   the name of the ref it is under, so a ref someone moved to the signed tag
+   object of an older release would otherwise pass as this one. The script
+   prints the tagged commit's date and subject.
+2. The release is above the latest published release, its commit contains
+   the commit of the latest release (a newer version is never older code),
+   it is still a draft, has the four archives and `checksums.txt`, and has
+   no release statement yet.
 3. The tag's `.goreleaser.yaml` has exactly the build section the script
    repeats, and the tag's `distrib/allowed_signers` lists your release key.
    For the latest release and for every stable release published in the last
    12 months (`gh release list`) that lists release keys, one of the
    signatures must be by one of its keys, so computers that run any of them
-   accept the new release, also one that was offline for a while.
+   accept the new release, also one that was offline for a while. Each of
+   those keys lists is read from that release's own tag object, which must
+   verify with `git verify-tag`: keep earlier tag-signing keys in
+   `gpg.ssh.allowedSignersFile` when you change yours.
 4. `checksums.txt` matches the four downloaded archives, and each archive
    holds exactly `cxt`, `LICENSE`, `NOTICE` and `THIRD_PARTY_NOTICES.md`,
    extracted into an empty directory and **never run**.

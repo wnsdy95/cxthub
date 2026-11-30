@@ -120,6 +120,10 @@ func run(args []string) error {
 		// Updating cxt itself needs no repository and no other adapter.
 		return runUpdate(args)
 	}
+	if len(args) == 3 && args[1] == "git-hook" && args[2] == delivcli.UpdateCheckHook {
+		// The update check a command started in the background, likewise.
+		return runUpdateCheck()
+	}
 	if args[1] == "segments" {
 		// Reading session records needs no store or provider adapter, so this
 		// path builds neither. The report itself cannot write on this

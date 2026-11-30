@@ -19,11 +19,17 @@ type memUpdateStore struct {
 	crashes []domain.UpdateCrash
 	busy    bool
 	saves   int
+	// full makes every write fail, as on a full disk.
+	full error
 }
 
 func (m *memUpdateStore) Switches() domain.UpdateSwitches { return m.sw }
 func (m *memUpdateStore) HomeProblem() string             { return "" }
+func (m *memUpdateStore) WriteCheck() error               { return m.full }
 func (m *memUpdateStore) SetConsent(c domain.UpdateConsent) error {
+	if m.full != nil {
+		return m.full
+	}
 	m.sw.Consent, m.sw.ConsentDamaged = c, false
 	return nil
 }
@@ -35,6 +41,9 @@ func (m *memUpdateStore) Update(_ context.Context, _ bool, change func(*domain.U
 	s := copyState(m.state)
 	if err := change(&s); err != nil {
 		return err
+	}
+	if m.full != nil {
+		return m.full
 	}
 	m.state = s
 	m.saves++
@@ -95,10 +104,17 @@ type fakeInstaller struct {
 	err                error
 	// restoreErr, when set, fails only Restore.
 	restoreErr error
+	// path and problem, when set, are the program's file and why it cannot
+	// be replaced.
+	path, problem string
 }
 
 func (f *fakeInstaller) Inspect(context.Context, bool) domain.ProgramTarget {
-	return domain.ProgramTarget{Path: "/home/u/.local/bin/cxt", Platform: "linux_amd64"}
+	path := f.path
+	if path == "" {
+		path = "/home/u/.local/bin/cxt"
+	}
+	return domain.ProgramTarget{Path: path, Platform: "linux_amd64", Problem: f.problem}
 }
 func (f *fakeInstaller) Install(_ context.Context, _ domain.ProgramTarget, plan domain.InstallPlan) (domain.InstallReceipt, error) {
 	f.installs++
@@ -407,7 +423,7 @@ func TestUpdateNotices(t *testing.T) {
 	}
 	// No answer from GitHub for a week.
 	w := newUpdateHarness(domain.BuildRelease, "0.3.2")
-	w.store.state = domain.UpdateState{Version: 1, LastReachedAt: w.now.Add(-8 * 24 * time.Hour).Format(time.RFC3339), LastReason: "dial tcp: timeout"}
+	w.store.state = domain.UpdateState{Version: 1, FailingSince: w.now.Add(-8 * 24 * time.Hour).Format(time.RFC3339), LastReason: "dial tcp: timeout"}
 	if got := w.svc.Notice(ctx); !strings.Contains(got, "has not been able to check for updates since") {
 		t.Fatalf("%q", got)
 	}
@@ -505,5 +521,217 @@ func TestShouldAsk(t *testing.T) {
 		if other.svc.ShouldAsk() {
 			t.Errorf("%s: asked", kind)
 		}
+	}
+}
+
+// A go install build and a release build of one user share
+// ~/.cxt/update/update.json. What the go install build's module check found,
+// which nothing verified, never reaches the release build's notices or
+// doctor: no install command for a version no statement verified.
+func TestAGoInstallBuildsCheckIsNotTheReleaseBuilds(t *testing.T) {
+	ctx := context.Background()
+	shared := &memUpdateStore{sw: domain.UpdateSwitches{Consent: domain.ConsentOn}}
+	now := time.Date(2026, 12, 5, 9, 0, 0, 0, time.UTC)
+	running, _ := domain.ParseReleaseVersion("0.3.2")
+	goReleases := &fakeReleases{moduleLatest: "v9.9.9"}
+	goBuild := NewSelfUpdateService(domain.BuildGoInstall, running, goReleases, okVerifier{}, &fakeInstaller{path: "/home/u/go/bin/cxt"}, shared,
+		func() time.Time { return now }, func() time.Duration { return 0 })
+	if report, err := goBuild.Check(ctx); err != nil || report.Outcome != domain.OutcomeGoInstallNewer {
+		t.Fatalf("%+v %v", report, err)
+	}
+	if shared.state.Newest != "" || shared.state.ModuleNewest != "9.9.9" {
+		t.Fatalf("the module check wrote the verified fields: %+v", shared.state)
+	}
+	rootOwned := &fakeInstaller{path: "/usr/local/bin/cxt", problem: "/usr/local/bin/cxt belongs to another user"}
+	release := NewSelfUpdateService(domain.BuildRelease, running, &fakeReleases{newest: "0.3.2"}, okVerifier{}, rootOwned, shared,
+		func() time.Time { return now }, func() time.Duration { return 0 })
+	for _, finding := range domain.UpdateFindings(release.Facts(ctx)) {
+		if strings.Contains(finding.What, "9.9.9") || strings.Contains(finding.Fix, "curl") {
+			t.Errorf("the release build's doctor acts on the module check: %+v", finding)
+		}
+	}
+	if got := release.Notice(ctx); got != "" {
+		t.Errorf("the release build's notice acts on the module check: %q", got)
+	}
+	// A release build that verified 0.3.3 itself names 0.3.3, and is not
+	// told to use go install because the other build's check ended so.
+	shared.state.Newest, shared.state.NewestSHA256 = "0.3.3", strings.Repeat("b", 64)
+	if got := release.Notice(ctx); strings.Contains(got, "go install") || strings.Contains(got, "9.9.9") {
+		t.Errorf("%q", got)
+	}
+	// The go install build still hears of its own newer version.
+	if got := goBuild.Notice(ctx); !strings.Contains(got, "cxt v9.9.9 is out") || !strings.Contains(got, domain.GoInstallLine) {
+		t.Errorf("go install build: %q", got)
+	}
+}
+
+// GitHub answers releases/latest but the release assets cannot be read, or
+// GitHub is never reached: no check completes. After a week a notice says
+// so, naming a newer version GitHub named; after a day the retries come
+// every six hours instead of every hour.
+func TestChecksThatNeverCompleteAreSaid(t *testing.T) {
+	ctx := context.Background()
+	for name, c := range map[string]struct {
+		releases *fakeReleases
+		seen     bool
+	}{
+		"the assets cannot be read": {&fakeReleases{newest: "9.9.9", statement: []byte("<html>blocked</html>")}, true},
+		"GitHub is never reached":   {&fakeReleases{err: domain.UpdateFailed(domain.OutcomeTemporary, "looking for the newest release", "GitHub answered 403 Forbidden")}, false},
+	} {
+		h := newUpdateHarness(domain.BuildRelease, "0.3.2")
+		h.releases = c.releases
+		v, _ := domain.ParseReleaseVersion("0.3.2")
+		h.svc = NewSelfUpdateService(domain.BuildRelease, v, h.releases, okVerifier{}, h.installer, h.store, func() time.Time { return h.now }, func() time.Duration { return 0 })
+		start := h.now
+		var first time.Time
+		var text string
+		checks := 0
+		for day := 0; day < 30; day++ {
+			for hour := 0; hour < 24; hour += 2 {
+				before := h.releases.calls
+				h.svc.Automatic(ctx)
+				if h.releases.calls != before {
+					checks++
+				}
+				h.now = h.now.Add(2 * time.Hour)
+			}
+			if got := h.svc.Notice(ctx); strings.Contains(got, "has not been able to check for updates since") && first.IsZero() {
+				first, text = h.now, got
+			}
+		}
+		if first.IsZero() || first.Sub(start) < 7*24*time.Hour || first.Sub(start) > 9*24*time.Hour {
+			t.Errorf("%s: the notice came at %s after the first failure: %q", name, first.Sub(start), text)
+		}
+		if strings.Contains(text, "names 9.9.9") != c.seen || strings.Contains(text, "curl") {
+			t.Errorf("%s: %q", name, text)
+		}
+		if checks > 12+29*4+4 {
+			t.Errorf("%s: %d checks in 30 days", name, checks)
+		}
+		if h.store.state.Newest != "" || h.installer.installs != 0 {
+			t.Errorf("%s: %+v", name, h.store.state)
+		}
+	}
+	// A check that completes ends the run of failures.
+	h := newUpdateHarness(domain.BuildRelease, "0.3.2")
+	h.store.state = domain.UpdateState{Version: 1, FailingSince: h.now.Add(-8 * 24 * time.Hour).Format(time.RFC3339), LastOutcome: domain.OutcomeTemporary}
+	if _, err := h.svc.Check(ctx); err != nil || h.store.state.FailingSince != "" {
+		t.Fatalf("%v %+v", err, h.store.state)
+	}
+}
+
+// When the state cannot be saved, as on a full disk, a due check is not made
+// at all, instead of the whole check on every collector run; and the
+// question, whose answer could not be stored, is not asked.
+func TestAStateThatCannotBeSavedChecksNothing(t *testing.T) {
+	ctx := context.Background()
+	h := newUpdateHarness(domain.BuildRelease, "0.3.2")
+	h.store.full = errors.New("write /home/u/.cxt/update/.cxt-write-1: no space left on device")
+	for run := 0; run < 5; run++ {
+		h.svc.Automatic(ctx)
+		h.now = h.now.Add(2 * time.Minute)
+	}
+	if h.releases.calls != 0 || h.installer.installs != 0 {
+		t.Fatalf("%d requests and %d installs with a state that cannot be saved", h.releases.calls, h.installer.installs)
+	}
+	// Once it can be saved, the check runs.
+	h.store.full = nil
+	if !h.svc.Automatic(ctx) || h.releases.calls != 1 {
+		t.Fatalf("no check once the state can be saved: %d requests", h.releases.calls)
+	}
+	ask := newUpdateHarness(domain.BuildRelease, "0.3.2")
+	ask.store.sw.Consent = domain.ConsentUnanswered
+	if !ask.svc.ShouldAsk() {
+		t.Fatal("not asked with a writable home")
+	}
+	ask.store.full = errors.New("no space left on device")
+	if ask.svc.ShouldAsk() {
+		t.Fatal("asked although the answer cannot be stored")
+	}
+	if facts := ask.svc.Facts(ctx); !strings.Contains(facts.WriteProblem, "no space left") {
+		t.Fatalf("doctor and --check are not told: %+v", facts)
+	}
+}
+
+// With automatic updates off, cxt never replaces its program by itself, also
+// not to put the previous one back after crashes: it says once that the
+// version crashed, and that `cxt update --undo` puts the previous one back.
+func TestNoRollbackWhileAutomaticUpdatesAreOff(t *testing.T) {
+	ctx := context.Background()
+	h := newUpdateHarness(domain.BuildRelease, "9.9.9")
+	h.store.sw.Consent = domain.ConsentOff
+	h.releases.newest = "9.9.9"
+	h.store.state = domain.UpdateState{Version: 1, Installed: &domain.UpdateInstalled{From: "1.0.0", To: "9.9.9", At: h.now.Add(-time.Hour).Format(time.RFC3339)},
+		Previous: &domain.UpdatePrevious{Version: "1.0.0"}, LastCheck: h.now.Format(time.RFC3339), NextCheck: h.now.Add(20 * time.Hour).Format(time.RFC3339)}
+	h.svc.NoteCrash("collector")
+	h.svc.NoteCrash("hook")
+	if h.svc.Automatic(ctx) || h.installer.restores != 0 {
+		t.Fatalf("rolled back with automatic updates off: %d restores", h.installer.restores)
+	}
+	notice := h.svc.Notice(ctx)
+	if !strings.Contains(notice, "did not put 1.0.0 back") || !strings.Contains(notice, "cxt update --undo") || strings.Contains(notice, "installs a fixed release") {
+		t.Fatalf("notice: %q", notice)
+	}
+	h.now = h.now.Add(time.Hour)
+	h.svc.Automatic(ctx)
+	if got := h.svc.Notice(ctx); got != "" || h.installer.restores != 0 {
+		t.Fatalf("said again (%q) or rolled back", got)
+	}
+	var undo domain.SegmentFinding
+	for _, f := range domain.UpdateFindings(h.svc.Facts(ctx)) {
+		if f.Fix == "cxt update --undo" {
+			undo = f
+		}
+	}
+	if !strings.Contains(undo.What, "9.9.9 crashed twice") || !strings.Contains(undo.Why, "did not put 1.0.0 back") {
+		t.Fatalf("doctor: %+v", undo)
+	}
+	// A rollback that failed while they were on, and automatic updates
+	// turned off since: doctor no longer promises an automatic install.
+	h.store.state.RollbackFailed = &domain.UpdateRollbackFailure{Version: "9.9.9", Previous: "1.0.0", Reason: "the previous program is gone", At: h.now.Format(time.RFC3339)}
+	for _, f := range domain.UpdateFindings(h.svc.Facts(ctx)) {
+		if strings.Contains(f.What, "could not put 1.0.0 back") && (strings.Contains(f.Why, "installs it") || !strings.Contains(f.Why, "run cxt update")) {
+			t.Errorf("doctor with automatic updates off: %+v", f)
+		}
+	}
+}
+
+// A command a person runs starts the check in the background when none has
+// run for two days, as where no collector runs.
+func TestCheckOverdue(t *testing.T) {
+	h := newUpdateHarness(domain.BuildRelease, "0.3.2")
+	if !h.svc.CheckOverdue() {
+		t.Error("never checked: not overdue")
+	}
+	h.store.state = domain.UpdateState{Version: 1, LastCheck: h.now.Add(-time.Hour).Format(time.RFC3339), NextCheck: h.now.Add(23 * time.Hour).Format(time.RFC3339)}
+	if h.svc.CheckOverdue() {
+		t.Error("checked an hour ago: overdue")
+	}
+	// The collector's own schedule: due, but a day old only.
+	h.store.state = domain.UpdateState{Version: 1, LastCheck: h.now.Add(-25 * time.Hour).Format(time.RFC3339), NextCheck: h.now.Add(-time.Hour).Format(time.RFC3339)}
+	if h.svc.CheckOverdue() {
+		t.Error("a day old: overdue")
+	}
+	h.store.state = domain.UpdateState{Version: 1, LastCheck: h.now.Add(-49 * time.Hour).Format(time.RFC3339), NextCheck: h.now.Add(-25 * time.Hour).Format(time.RFC3339)}
+	if !h.svc.CheckOverdue() {
+		t.Error("two days old: not overdue")
+	}
+	// With automatic updates off it still looks, as the collector would.
+	h.store.sw.Consent = domain.ConsentOff
+	if !h.svc.CheckOverdue() {
+		t.Error("off: not overdue")
+	}
+	h.store.sw = domain.UpdateSwitches{Consent: domain.ConsentOn, CI: "true"}
+	if h.svc.CheckOverdue() {
+		t.Error("in CI: overdue")
+	}
+	if newUpdateHarness(domain.BuildDev, "").svc.CheckOverdue() {
+		t.Error("a development build: overdue")
+	}
+	// On a full disk the check could keep nothing: no process is started.
+	full := newUpdateHarness(domain.BuildRelease, "0.3.2")
+	full.store.full = errors.New("no space left on device")
+	if full.svc.CheckOverdue() {
+		t.Error("overdue on a full disk")
 	}
 }

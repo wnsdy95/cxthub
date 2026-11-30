@@ -34,6 +34,9 @@ type SelfUpdater interface {
 	// Automatic is the collector's update step. It reports whether the
 	// program at the path changed.
 	Automatic(ctx context.Context) bool
+	// CheckOverdue reports whether a command a person ran should start
+	// Automatic in the background: no check has run for two days.
+	CheckOverdue() bool
 	// Notice is the line an interactive command prints after itself, at most
 	// one, and marks it shown; empty when there is none.
 	Notice(ctx context.Context) string

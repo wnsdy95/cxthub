@@ -166,7 +166,8 @@ export PATH="$T/bin:$PATH"
 
 # --- a scratch release repository -----------------------------------------
 # main: A (v0.3.1, before signed releases: no allowed_signers)
-#       B (keys 1 and 2: v0.3.2, v0.3.3-rc.1, v0.3.3; unsigned tag v0.4.0)
+#       B (keys 1 and 2: v0.3.2, v0.3.3-rc.1, v0.3.3, and v0.3.8, a signed
+#          tag of older code than v0.3.4; unsigned tag v0.4.0)
 #       C (keys 3 and 2, key 1 retired: v0.3.4)
 #       D (an empty key list, as the production list starts: v0.3.5)
 #       E (a changed build section: v0.3.6)
@@ -184,7 +185,7 @@ git init -q "$REPO_DIR"
   git add -A && git commit -qm A && git tag -s -m "CXTHub v0.3.1" v0.3.1
   { echo "# test keys"; signer_line release1; signer_line release2; } >distrib/allowed_signers
   git add -A && git commit -qm B
-  for tag in v0.3.2 v0.3.3-rc.1 v0.3.3; do git tag -s -m "CXTHub $tag" "$tag"; done
+  for tag in v0.3.2 v0.3.3-rc.1 v0.3.3 v0.3.8; do git tag -s -m "CXTHub $tag" "$tag"; done
   git -c tag.gpgSign=false tag -a -m "CXTHub v0.4.0" v0.4.0
   { echo "# test keys"; signer_line release3; signer_line release2; } >distrib/allowed_signers
   git add -A && git commit -qm C && git tag -s -m "CXTHub v0.3.4" v0.3.4
@@ -285,7 +286,15 @@ check "stable release: the draft is published" "$log" test "$(cat "$GH_STATE/rel
 check "stable release: notes that v0.3.1 trusts no release key" "$log" contains "$log" "v0.3.1 trusts no release key"
 # The first signed release: no computer runs a cxt that can verify it, so the
 # script says to install it by hand, not to run `cxt update` as a canary.
-check "first signed release: says to install it by hand on every computer" "$log" contains "$log" "Install v0.3.2 by hand on every computer: curl -fsSL https://raw.githubusercontent.com/wnsdy95/cxthub/main/distrib/install | CXT_VERSION=v0.3.2 sh"
+check "first signed release: says to install it by hand on every computer" "$log" contains "$log" "Install v0.3.2 by hand on every computer, with the line for its platform"
+# Each line is pinned to the program the statement signed, so an archive
+# swapped on the published release is refused by the install script.
+for platform in $PLATFORMS; do
+  rm -rf "$T/x" && mkdir -p "$T/x" && tar -xzf "$ASSETS/cxt_$platform.tar.gz" -C "$T/x" cxt
+  check "first signed release: the $platform line is pinned to its program" "$log" contains "$log" \
+    "  $platform: curl -fsSL https://raw.githubusercontent.com/wnsdy95/cxthub/main/distrib/install | CXT_VERSION=v0.3.2 CXT_SHA256=$(sha256 "$T/x/cxt") sh"
+done
+check "first signed release: no install line without CXT_SHA256" "$log" lacks "$log" "CXT_VERSION=v0.3.2 sh"
 check "first signed release: no canary with cxt update" "$log" lacks "$log" "Canary"
 want_builds=""
 for platform in $PLATFORMS; do
@@ -381,6 +390,28 @@ printf '%s\n' "$moved" >"$GH_STATE/tags/v0.3.2"
 if run_sign "$log" v0.3.2 --key "$T/keys/release1"; then fail "moved tag: refused" "$log"; else pass "moved tag: refused"; fi
 check "moved tag: says so" "$log" contains "$log" "on GitHub ($moved) is not your local tag"
 
+# --- 11b. a ref moved to the signed tag object of an older release -------
+# Git verifies the signature of a tag object, not the ref name it is under:
+# refs/tags/v0.3.9 on the owner's real, signed tag object of v0.3.3 passes
+# `git verify-tag`, and a draft rebuilt from that old commit matches.
+git -C "$REPO_DIR" update-ref refs/tags/v0.3.9 "$(git -C "$REPO_DIR" rev-parse refs/tags/v0.3.3)"
+new_state v0.3.9 0.3.9 v0.3.4
+log="$GH_STATE/out"
+if run_sign "$log" v0.3.9 --key "$T/keys/release2"; then fail "moved ref: refused" "$log"; else pass "moved ref: refused"; fi
+check "moved ref: names the tag the object was made for" "$log" contains "$log" "refs/tags/v0.3.9 is the tag object of v0.3.3"
+check "moved ref: nothing built" "$log" nothing_built
+check "moved ref: not published" "$log" not_published v0.3.9
+git -C "$REPO_DIR" update-ref -d refs/tags/v0.3.9
+
+# --- 11c. a signed tag of older code than the latest release ---------------
+# v0.3.8 is a real, signed tag, but on commit B, older than v0.3.4 (commit C):
+# computers would take older code for a newer version.
+new_state v0.3.8 0.3.8 v0.3.4
+log="$GH_STATE/out"
+if run_sign "$log" v0.3.8 --key "$T/keys/release2"; then fail "older code: refused" "$log"; else pass "older code: refused"; fi
+check "older code: says the commit does not contain the latest release" "$log" contains "$log" "does not contain the commit of the latest release, v0.3.4"
+check "older code: nothing built" "$log" nothing_built
+
 # --- 12. a version that is not above the latest release -------------------
 new_state v0.3.2 0.3.2 v0.3.3
 log="$GH_STATE/out"
@@ -459,6 +490,23 @@ printf 'v0.3.4 %s\nv0.3.3 %s\n' "$(utc $((NOW - 10 * 86400)))" "$(utc $((NOW - 4
 log="$GH_STATE/out"
 if run_sign "$log" v0.3.7 --key "$T/keys/release3"; then pass "bridge rule: a release older than 12 months does not count"; else fail "bridge rule: a release older than 12 months does not count" "$log"; fi
 check "bridge rule: only the latest is checked then" "$log" lacks "$log" "computers that run v0.3.3"
+# A bridge release's ref moved to another release's tag object would make
+# the script read the keys of the wrong commit.
+real_v033="$(git -C "$REPO_DIR" rev-parse refs/tags/v0.3.3)"
+git -C "$REPO_DIR" update-ref refs/tags/v0.3.3 "$(git -C "$REPO_DIR" rev-parse refs/tags/v0.3.2)"
+new_state v0.3.7 0.3.7 v0.3.4
+printf 'v0.3.4 %s\nv0.3.3 %s\n' "$(utc $((NOW - 10 * 86400)))" "$(utc $((NOW - 90 * 86400)))" >"$GH_STATE/published"
+log="$GH_STATE/out"
+if run_sign "$log" v0.3.7 --key "$T/keys/release3" --bridge-key "$T/keys/release2"; then fail "bridge rule: a moved bridge ref is refused" "$log"; else pass "bridge rule: a moved bridge ref is refused"; fi
+check "bridge rule: names the moved ref" "$log" contains "$log" "refs/tags/v0.3.3 is the tag object of v0.3.2"
+check "bridge rule: a moved bridge ref is refused before the rebuild" "$log" nothing_built
+git -C "$REPO_DIR" update-ref refs/tags/v0.3.3 "$real_v033"
+# A bridge release whose tree lists keys is read only from a tag that verifies.
+new_state v0.3.7 0.3.7 v0.3.4
+printf 'v0.3.4 %s\nv0.4.0 %s\n' "$(utc $((NOW - 10 * 86400)))" "$(utc $((NOW - 20 * 86400)))" >"$GH_STATE/published"
+log="$GH_STATE/out"
+if run_sign "$log" v0.3.7 --key "$T/keys/release3" --bridge-key "$T/keys/release2"; then fail "bridge rule: an unsigned bridge tag is refused" "$log"; else pass "bridge rule: an unsigned bridge tag is refused"; fi
+check "bridge rule: says the bridge tag does not verify" "$log" contains "$log" "git verify-tag v0.4.0 failed, so the release keys of v0.4.0 cannot be read"
 
 # --- 17. --check-reproducible ----------------------------------------------
 export GO_LOG="$T/check-go.log" CXT_TEST_RUN_LOG="$T/check-run.log"

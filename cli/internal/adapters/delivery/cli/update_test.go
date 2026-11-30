@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/wnsdy95/cxthub-cli/internal/adapters/remotecfg"
 	"github.com/wnsdy95/cxthub-cli/internal/domain"
 )
 
@@ -139,6 +140,8 @@ type fakeUpdater struct {
 	facts      domain.UpdateFacts
 	// root stands for every reason the question is not worth asking.
 	root bool
+	// overdue is what CheckOverdue says.
+	overdue bool
 }
 
 func (f *fakeUpdater) Kind() domain.BuildKind                             { return f.kind }
@@ -159,6 +162,7 @@ func (f *fakeUpdater) ShouldAsk() bool {
 	return f.kind == domain.BuildRelease && f.consent == domain.ConsentUnanswered && !f.damaged && !f.root
 }
 func (f *fakeUpdater) Automatic(context.Context) bool { return false }
+func (f *fakeUpdater) CheckOverdue() bool             { return f.overdue }
 func (f *fakeUpdater) Notice(context.Context) string {
 	f.notices++
 	return f.notice
@@ -381,5 +385,57 @@ func TestUpdateArguments(t *testing.T) {
 	}
 	if err := RunUpdate(context.Background(), nil, nil, UpdateIO{}); err == nil || errors.Is(err, context.Canceled) {
 		t.Error("no updater")
+	}
+}
+
+// Where no collector runs, as with the automatic upload off, the update
+// check still happens: a command a person runs starts it in the background
+// when none has run for two days, after its question or notice, and never
+// waits for it. Hooks and the commands that print nothing about updates
+// never start it.
+func TestACommandStartsAnOverdueCheckWhereNoCollectorRuns(t *testing.T) {
+	ctx := context.Background()
+	cwd := setUpCollectorRepo(t)
+	if err := remotecfg.SetSegmentsAuto(ctx, cwd, "off"); err != nil {
+		t.Fatal(err)
+	}
+	// With the automatic upload off, no collector runs, and so no update step.
+	updates := 0
+	c := &Container{
+		SegmentCollector: segmentCollectorFunc(func(context.Context, string) (domain.SegmentPushResult, error) {
+			return domain.SegmentPushResult{}, nil
+		}),
+		WithSegmentCollectorLock: func(_ context.Context, _ string, use func(func() bool) error) (bool, error) {
+			return true, use(func() bool { return false })
+		},
+		AutoUpdate: func(context.Context) bool { updates++; return false },
+	}
+	if segmentCollectorWanted(cwd) || runSegmentCollector(ctx, c, cwd) != nil || updates != 0 {
+		t.Fatalf("segments.auto off: wanted=%v, update steps %d", segmentCollectorWanted(cwd), updates)
+	}
+	started := 0
+	saved := startUpdateCheck
+	startUpdateCheck = func() { started++ }
+	t.Cleanup(func() { startUpdateCheck = saved })
+	var out bytes.Buffer
+	u := &fakeUpdater{kind: domain.BuildRelease, consent: domain.ConsentOn, overdue: true}
+	AfterCommand(ctx, []string{"cxt", "push"}, u, strings.NewReader(""), &out, true, nil)
+	if started != 1 {
+		t.Fatalf("an overdue check was not started: %d", started)
+	}
+	// Right after a yes too.
+	asked := &fakeUpdater{kind: domain.BuildRelease, overdue: true}
+	AfterCommand(ctx, []string{"cxt", "push"}, asked, strings.NewReader("y\n"), &out, true, nil)
+	if started != 2 || asked.consent != domain.ConsentOn {
+		t.Fatalf("not started after the answer: %d", started)
+	}
+	// Not when a check ran lately, and never after a hook, `cxt update` or
+	// --json.
+	AfterCommand(ctx, []string{"cxt", "push"}, &fakeUpdater{kind: domain.BuildRelease, consent: domain.ConsentOn}, strings.NewReader(""), &out, true, nil)
+	for _, args := range [][]string{{"cxt", "hook", "--provider", "claude", "--event", "Stop"}, {"cxt", "git-hook", "wake"}, {"cxt", "update"}, {"cxt", "push", "--json"}} {
+		AfterCommand(ctx, args, u, strings.NewReader(""), &out, true, nil)
+	}
+	if started != 2 {
+		t.Fatalf("started %d times", started)
 	}
 }

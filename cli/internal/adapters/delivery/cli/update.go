@@ -221,14 +221,32 @@ func InteractiveCommand(args []string) bool {
 	return true
 }
 
+// UpdateCheckHook is the entry point of the update check a command starts in
+// the background: `cxt git-hook update-check`.
+const UpdateCheckHook = "update-check"
+
+// startUpdateCheck starts `cxt git-hook update-check` detached, in a session
+// of its own, and does not wait for it; a test replaces it.
+var startUpdateCheck = func() { spawnDetached(os.TempDir(), "git-hook", UpdateCheckHook) }
+
 // AfterCommand runs after an interactive command: the first one in a
 // terminal asks whether cxt may update itself; otherwise at most one update
 // notice is printed. serverCodes are the error codes the server answered
 // with during the command.
+//
+// The command never checks for updates itself. When no check has run for two
+// days, as where no collector runs (the automatic upload is off, or no server
+// is configured), it starts the check in the background and does not wait.
 func AfterCommand(ctx context.Context, args []string, u inbound.SelfUpdater, in io.Reader, w io.Writer, terminal bool, serverCodes []string) {
 	if u == nil || !InteractiveCommand(args) {
 		return
 	}
+	// After the question too: a yes is answered by a check right away.
+	defer func() {
+		if u.CheckOverdue() {
+			startUpdateCheck()
+		}
+	}()
 	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
 	defer cancel()
 	for _, code := range serverCodes {
@@ -315,6 +333,12 @@ func writeUpdateStatus(w io.Writer, facts domain.UpdateFacts, report domain.Upda
 	}
 	if failed := facts.State.RollbackFailed; failed != nil && failed.Version == facts.Running {
 		fmt.Fprintf(w, "warning: %s crashed twice, and cxt could not put %s back: %s\n", failed.Version, failed.Previous, failed.Reason)
+	}
+	if facts.Crashed && facts.State.Previous != nil {
+		fmt.Fprintf(w, "warning: %s crashed twice; automatic updates are off, so cxt did not put %s back (cxt update --undo does)\n", facts.Running, facts.State.Previous.Version)
+	}
+	if facts.WriteProblem != "" && facts.Kind != domain.BuildDev {
+		fmt.Fprintf(w, "warning: %s; until it can, cxt does not ask whether it may update itself and does not check automatically\n", facts.WriteProblem)
 	}
 }
 

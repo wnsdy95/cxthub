@@ -13,7 +13,9 @@ import (
 )
 
 // SelfUpdateService updates the cxt program itself. A release build checks
-// once a day from the collector and installs a newer release only when the
+// once a day from the collector, or from `cxt git-hook update-check`, which a
+// command a person ran starts when no check has run for two days, and
+// installs a newer release only when the
 // owner's signature of its statement verifies, its auto-after has passed,
 // both checksums match and the new program starts; `cxt update` does the same
 // at once. A build from go install is only told about newer versions, and a
@@ -87,7 +89,8 @@ func (s *SelfUpdateService) SetConsent(ctx context.Context, consent domain.Updat
 }
 
 // ShouldAsk reports whether the question whether cxt may install updates
-// by itself is worth asking now.
+// by itself is worth asking now. It is not asked while its answer cannot be
+// stored, such as on a full disk: it would come back after every command.
 func (s *SelfUpdateService) ShouldAsk() bool {
 	sw := s.switches()
 	if s.kind != domain.BuildRelease || sw.Consent != domain.ConsentUnanswered || sw.ConsentDamaged || s.store.HomeProblem() != "" {
@@ -95,7 +98,7 @@ func (s *SelfUpdateService) ShouldAsk() bool {
 	}
 	sw.Consent = domain.ConsentOn
 	mode, _ := domain.AutomaticUpdateMode(sw)
-	return mode == domain.UpdateInstall
+	return mode == domain.UpdateInstall && s.store.WriteCheck() == nil
 }
 
 // Facts reads what doctor and `cxt update --check` show, without the network.
@@ -103,8 +106,36 @@ func (s *SelfUpdateService) Facts(ctx context.Context) domain.UpdateFacts {
 	sw := s.switches()
 	mode, off := domain.AutomaticUpdateMode(sw)
 	target := s.installer.Inspect(ctx, true)
-	return domain.UpdateFacts{Running: s.Running(), Kind: s.kind, Path: target.Path, Mode: mode, Off: off,
-		CannotInstall: target.Problem, State: s.store.Load(), Rosetta: target.Rosetta, SystemNote: sw.SystemNote}
+	state := s.store.Load()
+	facts := domain.UpdateFacts{Running: s.Running(), Kind: s.kind, Path: target.Path, Mode: mode, Off: off,
+		CannotInstall: target.Problem, State: state, Rosetta: target.Rosetta, SystemNote: sw.SystemNote}
+	if s.kind != domain.BuildDev && s.store.HomeProblem() == "" {
+		if err := s.store.WriteCheck(); err != nil {
+			facts.WriteProblem = err.Error()
+		}
+	}
+	facts.Crashed = mode != domain.UpdateInstall && s.crashed(state, s.now())
+	return facts
+}
+
+// crashed reports whether the version cxt installed crashed twice since.
+func (s *SelfUpdateService) crashed(state domain.UpdateState, now time.Time) bool {
+	return s.kind == domain.BuildRelease && state.Installed != nil && state.Installed.To == s.Running() &&
+		domain.RollBackAfterCrashes(state, s.Running(), s.store.Crashes(), now)
+}
+
+// CheckOverdue reports whether a command a person ran should start the
+// update check in the background: automatic updates may at least look, no
+// check has run for two days, as where no collector runs, and the check could
+// keep what it finds (not on a full disk, where it would only start again).
+func (s *SelfUpdateService) CheckOverdue() bool {
+	if s.kind == domain.BuildDev {
+		return false
+	}
+	if mode, _ := domain.AutomaticUpdateMode(s.switches()); mode == domain.UpdateNever {
+		return false
+	}
+	return domain.UpdateOverdue(s.store.Load(), s.now()) && s.store.WriteCheck() == nil
 }
 
 // attemptKind is what an attempt may do.
@@ -134,10 +165,22 @@ func (s *SelfUpdateService) Install(ctx context.Context) (domain.UpdateReport, e
 	return s.attempt(ctx, attemptManual)
 }
 
+// errNothingDue ends the step when another cxt did what was due first.
+var errNothingDue = errors.New("nothing is due")
+
 // Automatic is the collector's update step: the rollback after crashes, then
 // the daily check when it is due. It never fails; how it ended is kept. A
 // rollback that cannot be done is kept too, tried again a day later, and
 // never stops the check: a fixed release must still arrive.
+//
+// cxt replaces its program by itself, also to put the previous one back
+// after crashes, only while automatic updates are on. When they are off, a
+// version that crashed twice is only said once, with `cxt update --undo`.
+//
+// What is due is kept before it is done: the next check is set an hour ahead
+// first. When that cannot be saved (a full disk, a ~/.cxt/update that cannot
+// be written), nothing is done, rather than the whole check, GitHub and the
+// download included, on every collector run.
 func (s *SelfUpdateService) Automatic(ctx context.Context) bool {
 	if s.kind == domain.BuildDev {
 		return false
@@ -146,16 +189,46 @@ func (s *SelfUpdateService) Automatic(ctx context.Context) bool {
 	if mode == domain.UpdateNever {
 		return false
 	}
-	state := s.store.Load()
 	now := s.now()
-	if s.kind == domain.BuildRelease && state.Installed != nil && state.Installed.To == s.Running() &&
-		domain.RollBackAfterCrashes(state, s.Running(), s.store.Crashes(), now) && domain.RollbackRetryDue(state, s.Running(), now) {
-		if s.rollBack(ctx) {
-			return true
-		}
-		state = s.store.Load()
+	running := s.Running()
+	rollbackDue := func(state domain.UpdateState) bool {
+		return mode == domain.UpdateInstall && s.crashed(state, now) && domain.RollbackRetryDue(state, running, now)
 	}
-	if !domain.UpdateDue(state, now) {
+	crashNoticeDue := func(state domain.UpdateState) bool {
+		_, said := state.Noticed["crashed-"+running]
+		return mode != domain.UpdateInstall && state.Previous != nil && !said && s.crashed(state, now)
+	}
+	if state := s.store.Load(); !rollbackDue(state) && !crashNoticeDue(state) && !domain.UpdateDue(state, now) {
+		return false
+	}
+	var rollback, check bool
+	err := s.store.Update(ctx, false, func(state *domain.UpdateState) error {
+		rollback, check = rollbackDue(*state), domain.UpdateDue(*state, now)
+		crashNotice := crashNoticeDue(*state)
+		if !rollback && !check && !crashNotice {
+			return errNothingDue
+		}
+		state.Version = domain.UpdateStateVersion
+		if crashNotice {
+			if state.Noticed == nil {
+				state.Noticed = map[string]string{}
+			}
+			state.Noticed["crashed-"+running] = now.UTC().Format(time.RFC3339)
+			state.Notice = &domain.UpdateNotice{Kind: "crashed", Text: domain.CrashedNotice(running, state.Previous.Version)}
+		}
+		if check {
+			state.LastCheck = now.UTC().Format(time.RFC3339)
+			state.NextCheck = now.Add(time.Hour).UTC().Format(time.RFC3339)
+		}
+		return nil
+	})
+	if err != nil {
+		return false
+	}
+	if rollback && s.rollBack(ctx) {
+		return true
+	}
+	if !check {
 		return false
 	}
 	kind := attemptAutomaticLook
@@ -203,7 +276,6 @@ func (s *SelfUpdateService) attemptLocked(ctx context.Context, kind attemptKind,
 	if err != nil {
 		return report, asFailure(err, domain.OutcomeTemporary, "looking for the newest release")
 	}
-	state.LastReachedAt = now.UTC().Format(time.RFC3339)
 	if !found || newest.Compare(s.running) <= 0 {
 		report.Outcome = domain.OutcomeUpToDate
 		report.Newest = s.Running()
@@ -304,7 +376,16 @@ func (s *SelfUpdateService) record(state *domain.UpdateState, report *domain.Upd
 	if report.Outcome == domain.OutcomeDoesNotStart && report.Newest != "" {
 		state.DoesNotStart = report.Newest
 	}
-	state.NextCheck = domain.NextUpdateCheck(report.Outcome, now, s.jitter(), report.AutoAfter).UTC().Format(time.RFC3339)
+	next := domain.NextUpdateCheck(report.Outcome, now, s.jitter(), report.AutoAfter)
+	if report.Outcome == domain.OutcomeTemporary {
+		if _, ok := parseUpdateTime(state.FailingSince); !ok {
+			state.FailingSince = now.UTC().Format(time.RFC3339)
+		}
+		next = domain.TemporaryRetry(state.FailingSince, now)
+	} else {
+		state.FailingSince = ""
+	}
+	state.NextCheck = next.UTC().Format(time.RFC3339)
 }
 
 // moduleCheck is the check of a go install build: the module proxy's newest
@@ -318,10 +399,11 @@ func (s *SelfUpdateService) moduleCheck(ctx context.Context, kind attemptKind, r
 		case err != nil:
 			failure = asFailure(err, domain.OutcomeTemporary, "asking the Go module proxy")
 		default:
-			state.LastReachedAt = now.UTC().Format(time.RFC3339)
 			report.Outcome, report.Newest = domain.OutcomeUpToDate, s.Running()
 			if v, ok := domain.StableReleaseTag(latest); ok {
-				state.Newest = v.String()
+				// Nothing verified it: a release build sharing this file
+				// never reads it.
+				state.ModuleNewest = v.String()
 				if v.Compare(s.running) > 0 {
 					report.Outcome, report.Newest = domain.OutcomeGoInstallNewer, v.String()
 				}
@@ -380,7 +462,7 @@ func (s *SelfUpdateService) rollBack(ctx context.Context) bool {
 	done := false
 	_ = s.store.Update(ctx, false, func(state *domain.UpdateState) error {
 		if state.Installed == nil || state.Previous == nil || state.Installed.To != s.Running() {
-			return errors.New("nothing to roll back")
+			return errNothingDue
 		}
 		installed, previous := *state.Installed, *state.Previous
 		now := s.now()
@@ -452,17 +534,24 @@ func (s *SelfUpdateService) noticeFor(state domain.UpdateState, now time.Time) (
 		at, ok := parseUpdateTime(state.Noticed[kind])
 		return ok && now.Sub(at) < noticeEvery && !at.After(now)
 	}
+	// Each kind of build reads only what its own checks found: a release
+	// build never what a go install build's module check named.
+	facts := domain.UpdateFacts{Running: s.Running(), Kind: s.kind, State: state}
 	if asked, ok := parseUpdateTime(state.ServerAskedAt); ok && now.Sub(asked) < noticeEvery && !shownToday("server-asked") {
 		// Until a check found the newest release, `cxt update` is the answer.
-		_, newer := domain.UpdateFacts{Running: s.Running(), State: state}.NewerRelease()
-		return "server-asked", domain.ServerAskedNotice(s.Running(), newer || state.Newest == ""), false
+		_, newer := facts.NewerRelease()
+		return "server-asked", domain.ServerAskedNotice(s.Running(), newer || facts.NewestFound() == ""), false
 	}
-	newest, newer := domain.UpdateFacts{Running: s.Running(), State: state}.NewerRelease()
+	newest, newer := facts.NewerRelease()
 	mode, _ := domain.AutomaticUpdateMode(s.switches())
 	if newer {
 		outcome := state.LastOutcome
-		if s.kind == domain.BuildGoInstall {
+		switch {
+		case s.kind == domain.BuildGoInstall:
 			outcome = domain.OutcomeGoInstallNewer
+		case outcome == domain.OutcomeGoInstallNewer:
+			// A go install build's check, which says nothing to this one.
+			outcome = ""
 		}
 		switch outcome {
 		case domain.OutcomeDoesNotStart:
@@ -488,9 +577,16 @@ func (s *SelfUpdateService) noticeFor(state domain.UpdateState, now time.Time) (
 			}
 		}
 	}
+	// No check has completed for a week: GitHub was never reached, or it
+	// answered and its release assets could not be read. A newer version it
+	// named is said, since nothing else says it.
 	if mode != domain.UpdateNever {
-		if reached, ok := parseUpdateTime(state.LastReachedAt); ok && now.Sub(reached) > 7*24*time.Hour && !shownToday("not-reached") {
-			return "not-reached", domain.NotReachedNotice(reached.UTC().Format("2006-01-02"), state.LastReason), false
+		if since, ok := parseUpdateTime(state.FailingSince); ok && now.Sub(since) > 7*24*time.Hour && !shownToday("not-reached") {
+			seen := ""
+			if v, err := domain.ParseReleaseVersion(state.LastNewest); err == nil && v.Compare(s.running) > 0 {
+				seen = v.String()
+			}
+			return "not-reached", domain.NotReachedNotice(since.UTC().Format("2006-01-02"), state.LastReason, seen), false
 		}
 	}
 	return "", "", false

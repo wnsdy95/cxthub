@@ -206,15 +206,22 @@ type UpdateState struct {
 	// LastNewest is the newest release the last check looked at, verified or
 	// not: the one a failure names.
 	LastNewest string `json:"last_newest,omitempty"`
-	// LastReachedAt is when a check last got an answer from GitHub.
-	LastReachedAt string `json:"last_reached_at,omitempty"`
-	// Newest is the newest release the last check found and verified,
-	// NewestAutoAfter when it may be installed automatically, and
+	// FailingSince is when the checks began to end in temporary failures:
+	// the first one since the last check that completed, whatever it found.
+	// It is empty while the checks complete. A check that reached GitHub but
+	// could not read the release assets has not completed.
+	FailingSince string `json:"failing_since,omitempty"`
+	// Newest is the newest release a release build's check found and
+	// verified, NewestAutoAfter when it may be installed automatically, and
 	// NewestSHA256 the sha256 its signed statement gives for this
 	// computer's program.
 	Newest          string `json:"newest,omitempty"`
 	NewestAutoAfter string `json:"newest_auto_after,omitempty"`
 	NewestSHA256    string `json:"newest_sha256,omitempty"`
+	// ModuleNewest is the newest version the Go module proxy named to a
+	// go install build. Nothing verified it, so a release build never reads
+	// it: both kinds of cxt can share this file.
+	ModuleNewest string `json:"module_newest,omitempty"`
 	// ServerAskedAt is when the server last said it needs a newer cxt.
 	ServerAskedAt string `json:"server_asked_at,omitempty"`
 	// DoesNotStart is a version that did not start on this computer; it is
@@ -307,6 +314,34 @@ func UpdateDue(st UpdateState, now time.Time) bool {
 		return true
 	}
 	return false
+}
+
+// TemporaryRetry is when the check after a temporary failure is due: an hour
+// later, and six hours later once the failures have lasted a day, so that a
+// network that never lets cxt reach the releases is not asked every hour for
+// ever. failingSince is UpdateState.FailingSince.
+func TemporaryRetry(failingSince string, now time.Time) time.Time {
+	if since, ok := parseTime(failingSince); ok && !since.After(now) && now.Sub(since) >= 24*time.Hour {
+		return now.Add(6 * time.Hour)
+	}
+	return now.Add(time.Hour)
+}
+
+// updateOverdueAfter is how old the last check must be before a command a
+// person runs starts one: the collector checks once a day where it runs.
+const updateOverdueAfter = 48 * time.Hour
+
+// UpdateOverdue reports whether a command a person runs should start the
+// check in the background: it is due, and no check has run for two days or
+// none ever has. That is what keeps the daily check going where no collector
+// runs: the automatic upload is off (segments.auto), no server is
+// configured, or no repository is set up.
+func UpdateOverdue(st UpdateState, now time.Time) bool {
+	if !UpdateDue(st, now) {
+		return false
+	}
+	last, ok := parseTime(st.LastCheck)
+	return !ok || now.Sub(last) >= updateOverdueAfter
 }
 
 // NextUpdateCheck is when the check after one that ended with outcome is
@@ -445,6 +480,12 @@ type UpdateFacts struct {
 	Rosetta bool
 	// SystemNote is UpdateSwitches.SystemNote.
 	SystemNote string
+	// WriteProblem says why cxt cannot write under ~/.cxt now, such as a full
+	// disk or a read-only home folder; empty when it can.
+	WriteProblem string
+	// Crashed is true when the version cxt installed crashed twice and
+	// automatic updates are off, so cxt did not put the previous one back.
+	Crashed bool
 }
 
 // failedVersion is the release the last failed check was about.
@@ -455,10 +496,21 @@ func (f UpdateFacts) failedVersion(newest string) string {
 	return newest
 }
 
-// NewerRelease reports whether the newest release the last check found is
-// newer than the running version.
+// NewestFound is the newest version the checks of this kind of build found:
+// a verified release for a release build, the module proxy's version for a
+// go install build. A release build never reads what a go install build
+// found, which nothing verified.
+func (f UpdateFacts) NewestFound() string {
+	if f.Kind == BuildGoInstall {
+		return f.State.ModuleNewest
+	}
+	return f.State.Newest
+}
+
+// NewerRelease reports whether the newest version the checks of this kind of
+// build found is newer than the running version.
 func (f UpdateFacts) NewerRelease() (string, bool) {
-	newest, err := ParseReleaseVersion(f.State.Newest)
+	newest, err := ParseReleaseVersion(f.NewestFound())
 	if err != nil {
 		return "", false
 	}
@@ -483,8 +535,12 @@ func UpdateFindings(f UpdateFacts) []SegmentFinding {
 		if reason == "" {
 			reason = f.State.LastReason
 		}
+		fix := PinnedInstallLine(newest, f.State.NewestSHA256)
+		if fix == "" {
+			fix = "cxt update --check"
+		}
 		out = append(out, SegmentFinding{Code: "cxt-update-failing", Problem: true, What: fmt.Sprintf("cxt %s is out, and this cxt cannot replace %s: %s", newest, f.Path, reason),
-			Why: "without the latest cxt, uploads can stop when the server changes", Fix: PinnedInstallLine(newest, f.State.NewestSHA256)})
+			Why: "without the latest cxt, uploads can stop when the server changes", Fix: fix})
 	case f.State.LastOutcome == OutcomeVerification || f.State.LastOutcome == OutcomeUnknownSigner:
 		out = append(out, SegmentFinding{Code: "cxt-update-failing", Problem: true, What: fmt.Sprintf("cxt did not install %s: %s", f.failedVersion(newest), f.State.LastReason),
 			Why: "nothing was changed; the release could not be verified. Do not install it by hand; compare the key with SECURITY.md and report it", Fix: "cxt update --check"})
@@ -504,9 +560,23 @@ func UpdateFindings(f UpdateFacts) []SegmentFinding {
 			Why: "the version it installed crashed in the background collector or an agent hook", Fix: "cxt update --check"})
 	}
 	if failed := f.State.RollbackFailed; failed != nil && failed.Version == f.Running {
+		why := "cxt keeps checking for a fixed release and installs it"
+		if f.Mode != UpdateInstall {
+			why = "automatic updates are off, so nothing installs a fixed release by itself; run cxt update once one is out"
+		}
 		out = append(out, SegmentFinding{Code: "cxt-update-failing", Problem: true,
 			What: fmt.Sprintf("cxt %s crashed twice, and cxt could not put %s back: %s", failed.Version, failed.Previous, failed.Reason),
-			Why:  "cxt keeps checking for a fixed release and installs it", Fix: "cxt update"})
+			Why:  why, Fix: "cxt update"})
+	}
+	if f.Crashed && f.State.Previous != nil {
+		out = append(out, SegmentFinding{Code: "cxt-update-failing", Problem: true,
+			What: fmt.Sprintf("cxt %s crashed twice on this computer (in the background collector or an agent hook)", f.Running),
+			Why:  fmt.Sprintf("automatic updates are off, so cxt did not put %s back by itself", f.State.Previous.Version), Fix: "cxt update --undo"})
+	}
+	if f.WriteProblem != "" && f.Kind != BuildDev {
+		out = append(out, SegmentFinding{Code: "cxt-update-failing", Problem: true, What: f.WriteProblem,
+			Why: "cxt can keep neither the answer to its question nor when it last checked, so it does not ask and does not check for updates until it can",
+			Fix: "free disk space, or make ~/.cxt writable"})
 	}
 	if f.SystemNote != "" {
 		out = append(out, SegmentFinding{Code: "cxt-update-switch", Problem: true, What: SystemSwitchPath + ": " + f.SystemNote,
@@ -623,18 +693,26 @@ func RolledBackNotice(bad, previous string) string {
 }
 
 // RollbackFailedNotice is shown once when crashes made a rollback due that
-// could not be done.
+// could not be done. A rollback is made only while automatic updates are on,
+// which also install the fixed release.
 func RollbackFailedNotice(bad, previous, reason string) string {
 	return fmt.Sprintf("cxt %s crashed twice on this computer, but cxt could not put %s back (%s). It installs a fixed release as soon as one is out. Please report it: %s.", bad, previous, reason, IssuesURL)
+}
+
+// CrashedNotice is shown once when the version cxt installed crashed twice
+// while automatic updates are off: cxt then changes nothing by itself.
+func CrashedNotice(bad, previous string) string {
+	return fmt.Sprintf("cxt %s crashed twice on this computer (in the background collector or an agent hook). Automatic updates are off, so cxt did not put %s back by itself; `cxt update --undo` does. Please report it: %s.",
+		bad, previous, IssuesURL)
 }
 
 // PinnedInstallLine is the install script command for one release whose
 // statement cxt verified: it installs exactly that tag, and the script
 // refuses a program whose sha256 is not the one the signed statement gives.
-// Without that sha256 the release is checked by hand first.
+// Without a verified sha256 there is no command: empty.
 func PinnedInstallLine(version, programSHA256 string) string {
 	if !lowerHexSHA256(programSHA256) {
-		return fmt.Sprintf("check v%s by hand as SECURITY.md describes (%s), then: curl -fsSL %s | CXT_VERSION=v%s sh", version, ReleaseKeysURL, InstallScriptURL, version)
+		return ""
 	}
 	return fmt.Sprintf("curl -fsSL %s | CXT_VERSION=v%s CXT_SHA256=%s sh", InstallScriptURL, version, programSHA256)
 }
@@ -652,7 +730,11 @@ func FailureNotice(outcome UpdateOutcome, newest, running, path, reason, program
 	case OutcomeVerification:
 		return fmt.Sprintf("cxt did not install %s: %s. Nothing was changed. Please report this privately as SECURITY.md describes.", newest, reason)
 	case OutcomeCannotInstallHere:
-		return fmt.Sprintf("cxt %s is out, but this cxt cannot replace %s: %s. Install that release with: %s", newest, path, reason, PinnedInstallLine(newest, programSHA256))
+		line := PinnedInstallLine(newest, programSHA256)
+		if line == "" {
+			return fmt.Sprintf("cxt %s is out, but this cxt cannot replace %s: %s. Nothing was changed.", newest, path, reason)
+		}
+		return fmt.Sprintf("cxt %s is out, but this cxt cannot replace %s: %s. Install that release with: %s", newest, path, reason, line)
 	case OutcomeDoesNotStart:
 		return fmt.Sprintf("cxt %s does not start on this computer (%s). Nothing was changed; cxt tries again at the next release.", newest, reason)
 	case OutcomeGoInstallNewer:
@@ -674,7 +756,13 @@ func TwoWayNotice(running string) string {
 	return fmt.Sprintf("The server does not read the format this cxt (%s) sent. If `cxt update` finds nothing newer, the server may be older than this cxt; ask its operator to update it.", running)
 }
 
-// NotReachedNotice is the line for a cxt that has not reached GitHub for a week.
-func NotReachedNotice(since, reason string) string {
-	return fmt.Sprintf("cxt has not been able to check for updates since %s: %s. Check now: cxt update --check", since, reason)
+// NotReachedNotice is the line for a cxt whose checks have not completed for
+// a week. seen is a newer version GitHub named meanwhile, which nothing
+// verified; empty when there is none.
+func NotReachedNotice(since, reason, seen string) string {
+	text := fmt.Sprintf("cxt has not been able to check for updates since %s: %s.", since, reason)
+	if seen != "" {
+		text += fmt.Sprintf(" GitHub names %s as the newest release.", seen)
+	}
+	return text + " Check now: cxt update --check"
 }

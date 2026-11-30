@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"fmt"
 	"math/rand/v2"
 	"os"
 	"path/filepath"
@@ -134,6 +135,25 @@ func runUpdate(args []string) error {
 		uio.HookScript = hookScriptProgram(cwd)
 	}
 	return delivcli.RunUpdate(context.Background(), lazyUpdater(), args[2:], uio)
+}
+
+// updateCheckLimit bounds the update check a command started.
+const updateCheckLimit = 5 * time.Minute
+
+// runUpdateCheck is `cxt git-hook update-check`, which a command a person ran
+// starts in the background when no check has run for two days: the
+// collector's update step on its own, for computers where no collector runs.
+// It never fails, and a panic ends only it.
+func runUpdateCheck() error {
+	defer func() {
+		if r := recover(); r != nil {
+			fmt.Fprintf(os.Stderr, "cxt update check: recovered from a panic: %v\n", r)
+		}
+	}()
+	ctx, cancel := context.WithTimeout(context.Background(), updateCheckLimit)
+	defer cancel()
+	lazyUpdater().Automatic(ctx)
+	return nil
 }
 
 // updateFacts is what doctor shows about updating cxt in the repository at

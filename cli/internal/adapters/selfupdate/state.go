@@ -198,6 +198,34 @@ func (s *Store) HomeProblem() string {
 	return s.stateProblem()
 }
 
+// WriteCheck writes the size of an answer to a new file in ~/.cxt, or in the
+// home folder while there is no ~/.cxt yet, and removes it again; it leaves
+// nothing behind. An empty file needs no free space, so something is
+// written: a full disk fails here as it fails SetConsent and Update.
+func (s *Store) WriteCheck() error {
+	if problem := s.HomeProblem(); problem != "" {
+		return errors.New(problem)
+	}
+	dir := s.cxtDir
+	if _, err := os.Lstat(dir); os.IsNotExist(err) {
+		dir = s.home
+	}
+	f, err := os.CreateTemp(dir, ".cxt-write-check-*")
+	if err != nil {
+		return fmt.Errorf("cxt cannot write %s: %w", s.cxtDir, err)
+	}
+	name := f.Name()
+	defer os.Remove(name)
+	_, err = f.Write([]byte("off\n"))
+	if cerr := f.Close(); err == nil {
+		err = cerr
+	}
+	if err != nil {
+		return fmt.Errorf("cxt cannot write %s: %w", s.cxtDir, err)
+	}
+	return nil
+}
+
 // SetConsent writes the person's answer.
 func (s *Store) SetConsent(consent domain.UpdateConsent) error {
 	if problem := s.HomeProblem(); problem != "" {
