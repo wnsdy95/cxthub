@@ -178,6 +178,7 @@ export function AccountSettings({ user }: { user: User }) {
             <div><span className="account-field-label">{t('common.language')}</span><p className="hint">{t('accountUI.languageHint')}</p></div>
             <LocaleSwitcher className="in-form" />
           </div>
+          <TokenActivityPreference user={user} />
           </section>
 
           <div className="account-savebar">
@@ -212,6 +213,35 @@ export function AccountSettings({ user }: { user: User }) {
       <WebSessionSection />
       </section>
       <PersonalStorageUsage />
+    </div>
+  );
+}
+
+// Whether others see the token activity on this person's profile. It applies at once,
+// like the language, and stays hidden on a server that has no such setting.
+function TokenActivityPreference({ user }: { user: User }) {
+  const t = useT();
+  const update = useUpdateMe();
+  if (typeof user.show_token_activity !== 'boolean') return null;
+  const shown = update.isPending ? update.variables?.show_token_activity !== false : user.show_token_activity;
+  return (
+    <div className="account-preference-row">
+      <div>
+        <label className="account-field-label" htmlFor="account-token-activity">{t('accountUI.tokenActivityLabel')}</label>
+        <p className="hint" id="account-token-activity-hint">{t('accountUI.tokenActivityHint')}</p>
+        {update.isError && <p className="err" role="alert">{t('accountUI.tokenActivityError')}</p>}
+      </div>
+      <input
+        id="account-token-activity"
+        type="checkbox"
+        role="switch"
+        className="account-switch"
+        checked={shown}
+        aria-describedby="account-token-activity-hint"
+        onChange={(event) => {
+          if (!update.isPending) update.mutate({ show_token_activity: event.target.checked });
+        }}
+      />
     </div>
   );
 }

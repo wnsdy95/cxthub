@@ -1,5 +1,6 @@
 import { GitHubConnectionsPage } from './components/GitHubConnections';
 import './account.css';
+import './activity-heatmap.css';
 import './repository.css';
 import { useEffect, useRef, useState } from 'react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';

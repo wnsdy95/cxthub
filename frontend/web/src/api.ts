@@ -5,7 +5,7 @@
 // Exception: exchangeSession only sends the IDP token in the Authorization header once,
 // and the server sets the session cookie in the Set-Cookie response.
 import type { StorageUsageReport, User, PublicUser, Repository, PublicRepository, RepositoryPatch, Membership, Invite, Repo, SettingsUpload, Organization, PublicOrganization, OrganizationMembership, OrganizationPolicy, OrganizationAuditEvent, OrganizationRole } from './types';
-import type { DocFragmentPage, GitHubRepositoryConnection, PushOriginView } from './types';
+import type { DocFragmentPage, GitHubRepositoryConnection, PushOriginView, TokenActivity } from './types';
 import { DOCUMENT_DETAIL_BYTES, DOCUMENT_FRAGMENT_BYTES, DOCUMENT_FRAGMENT_RESPONSE_BYTES, DOCUMENT_PAGE_BYTES, readDocumentResponse, scheduleDocumentRead } from './documentReads';
 import { DOCUMENT_VISIBLE_MESSAGES, validateAnchoredEventPage, validateDocFragment, type AnchoredEventPage } from './documentPaging';
 
@@ -80,6 +80,28 @@ async function call<T>(method: string, path: string, body?: unknown, idpToken?: 
   }
   const text = maxBytes === undefined ? await readTransport(() => res.text()) : await readDocumentResponse(res, maxBytes);
   return (text ? JSON.parse(text) : null) as T;
+}
+
+/** The fields of PATCH /me; each one present is changed. */
+export type UserPatch = { username?: string; nickname?: string; avatar?: string; locale?: string; show_token_activity?: boolean };
+
+const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/;
+
+/** Checks the shape of a token activity answer, so a malformed one shows as an error instead of breaking the page. */
+export function validateTokenActivity(value: unknown): TokenActivity {
+  const invalid = () => new Error('Invalid token activity response');
+  if (!value || typeof value !== 'object') throw invalid();
+  const body = value as Partial<Record<keyof TokenActivity, unknown>>;
+  const isDate = (text: unknown): text is string => typeof text === 'string' && ISO_DATE.test(text);
+  const rawDays = body.days ?? [];
+  if ((body.view !== 'uploader' && body.view !== 'open') || !isDate(body.from) || !isDate(body.to) || !Array.isArray(rawDays)) throw invalid();
+  const days: TokenActivity['days'] = rawDays.map((entry: unknown) => {
+    const day = entry as Partial<Record<'date' | 'tokens' | 'estimated', unknown>> | null;
+    if (!day || !isDate(day.date) || typeof day.tokens !== 'number' || !Number.isFinite(day.tokens) || day.tokens < 0) throw invalid();
+    return { date: day.date, tokens: day.tokens, ...(day.estimated === true ? { estimated: true } : {}) };
+  });
+  const total = typeof body.total === 'number' && Number.isFinite(body.total) ? body.total : days.reduce((sum, day) => sum + day.tokens, 0);
+  return { measure: 'output_tokens', view: body.view, tz: typeof body.tz === 'string' ? body.tz : 'UTC', from: body.from, to: body.to, days, total, hidden: body.hidden === true };
 }
 
 function anchoredSessionPath(repoId: string, provider: string, sessionId: string) {
@@ -221,7 +243,7 @@ export const api = {
   listEnterpriseAudit: (id: string) => call<import('./types').EnterpriseAuditEvent[]>('GET', `/enterprises/${encodeURIComponent(id)}/audit`),
   // Repository · Member · Invite
   listRepositories: () => call<Repository[]>('GET', '/repositories'),
-  updateMe: (patch: { username?: string; nickname?: string; avatar?: string; locale?: string }) =>
+  updateMe: (patch: UserPatch) =>
     call<User>('PATCH', '/me', patch),
   createCliToken: () => call<{ token: string; expires_at: string }>('POST', '/me/cli-tokens'),
   listSessions: () =>
@@ -231,6 +253,12 @@ export const api = {
     call<PublicRepository>('GET', `/public/repositories/${encodeURIComponent(username)}/${encodeURIComponent(slug)}`),
   publicUser: (username: string) =>
     call<{ user: PublicUser; repositories: PublicRepository[] }>('GET', `/public/users/${encodeURIComponent(username)}`),
+  /** A person's output tokens per local day of `tz`, counted from what the caller may open. */
+  userTokenActivity: async (username: string, query: { tz: string; days: number; to?: string }, signal?: AbortSignal) => {
+    const params = new URLSearchParams({ tz: query.tz, days: String(query.days) });
+    if (query.to) params.set('to', query.to);
+    return validateTokenActivity(await call<unknown>('GET', `/public/users/${encodeURIComponent(username)}/token-activity?${params}`, undefined, undefined, signal));
+  },
   listCliTokens: () =>
     call<{ suffix: string; label?: string; created_at: string; expires_at: string }[] | null>('GET', '/me/cli-tokens'),
   revokeCliToken: (suffix: string) => call<{ status: string }>('DELETE', `/me/cli-tokens/${encodeURIComponent(suffix)}`),

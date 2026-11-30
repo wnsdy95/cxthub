@@ -12,6 +12,8 @@ export interface User {
   avatar?: string;
 /** UI display language personal setting (ko|en). Fallback to client browser detection if none */
   locale?: string;
+/** Whether others see this person's token activity on their profile. Missing on a server that has no such setting. */
+  show_token_activity?: boolean;
 }
 
 /** Allowlist user field for anonymous/profile public endpoint. No account ID, email, or personal settings. */
@@ -21,6 +23,31 @@ export interface PublicUser {
   nickname?: string;
   avatar?: string;
   created_at: string;
+}
+
+/** Output tokens on one local day of the viewer; only days above zero are sent. */
+export interface TokenActivityDay {
+  date: string;
+  tokens: number;
+  estimated?: boolean;
+}
+
+/**
+ * A person's output tokens per day, from GET /public/users/{username}/token-activity.
+ * `view` is "uploader" when the viewer is that person (whole sessions) and "open"
+ * for everyone else (only the pushed parts of repositories the viewer can open).
+ * `hidden` is true when the person shows their token activity to nobody else.
+ */
+export interface TokenActivity {
+  measure: 'output_tokens';
+  view: 'uploader' | 'open';
+  /** The zone the days are counted in: UTC when the one asked for is unknown. */
+  tz: string;
+  from: string;
+  to: string;
+  days: TokenActivityDay[];
+  total: number;
+  hidden: boolean;
 }
 
 export interface Repository {

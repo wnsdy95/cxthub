@@ -4,7 +4,7 @@
 // Tokens are stored in HttpOnly cookies, which JS cannot read, so cookie validity is determined by the single judge, the `me` query on the server.
 import { useEffect, useRef } from 'react';
 import { useQuery, useInfiniteQuery, useMutation, useQueryClient, keepPreviousData } from '@tanstack/react-query';
-import { api } from './api';
+import { api, type UserPatch } from './api';
 import { documentReadRetry } from './readRetry';
 import type { User } from './types';
 import { firebaseEnabled, devIdpToken, firebaseEmailIdToken, firebaseEmailSignUp, firebaseSocialIdToken, firebaseVerification, firebaseSignOut } from './auth';
@@ -128,8 +128,7 @@ export function useCreateOrganizationRepository() {
 export function useUpdateMe() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: (patch: { username?: string; nickname?: string; avatar?: string; locale?: string }) =>
-      api.updateMe(patch),
+    mutationFn: (patch: UserPatch) => api.updateMe(patch),
     onSuccess: (u) => {
       qc.setQueryData(['me'], u);
       void qc.invalidateQueries({ queryKey: ['publicUser'] });
