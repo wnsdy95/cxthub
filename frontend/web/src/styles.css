@@ -454,7 +454,13 @@ h4.session-divider { margin: 10px 0; font-size: 0.72rem; font-weight: 500; color
   font-size: 0.82rem; padding: 7px 0; border-top: 1px solid var(--line); }
 .policy-row:first-of-type { border-top: 0; }
 .policy-row select { font-family: var(--mono); font-size: 0.76rem; border: 1px solid var(--line);
-  border-radius: 6px; padding: 5px 8px; background: transparent; color: var(--text); }
+  border-radius: 6px; padding: 5px 8px; background: transparent; color: var(--text); max-width: 100%; }
+/* On a phone the choice goes under its name when both do not fit: a select is as wide as its longest
+   option in whichever monospace font the device has, so it must never push the page sideways. */
+@media (max-width: 720px) {
+  .policy-row { flex-wrap: wrap; }
+  .policy-row > span { min-width: 0; }
+}
 .role-capabilities { margin-top: 4px; padding: 15px 16px 13px; border: 1px solid var(--line); border-radius: 10px;
   background: color-mix(in srgb, var(--hover) 38%, var(--bg)); min-width: 0; }
 .repository-head + .role-capabilities, .invite-panel + .role-capabilities { margin-top: 24px; }
