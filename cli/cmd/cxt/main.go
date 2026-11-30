@@ -222,11 +222,10 @@ func buildContainer(cfg config) container {
 			return connected || os.Getenv("CXT_REMOTE") != ""
 		}))
 	clictr := &delivcli.Container{
-		DeviceLoginClient:  deviceLoginClient,
-		OpenLoginBrowser:   openDeviceLoginBrowser,
-		SetCaptureIdentity: setCaptureIdentity(cfg),
-		SetRemoteEndpoint:  setRemoteEndpoint(cfg),
-		ResolveRepo:        gitCtx.CurrentRepo,
+		DeviceLoginClient: deviceLoginClient,
+		OpenLoginBrowser:  openDeviceLoginBrowser,
+		SetRemoteEndpoint: setRemoteEndpoint(cfg),
+		ResolveRepo:       gitCtx.CurrentRepo,
 		WithSecretsLock: func(ctx context.Context, cwd string, work func() error) error {
 			return storage.NewFileStore(cwd).WithSecretsLock(ctx, work)
 		},

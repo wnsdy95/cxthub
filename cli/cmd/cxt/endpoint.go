@@ -83,18 +83,7 @@ func setRemoteEndpoint(cfg config) func(context.Context, remotecfg.Observation, 
 		if err != nil {
 			return err
 		}
-		identity, err := observed.CaptureIdentity()
-		if err != nil {
-			return err
-		}
-		rootConfirmed := false
-		if remotes["origin"] == binding.RemoteURL && identity == domain.DocumentIdentityRootV1 {
-			if err := client.ConfirmRootCapture(ctx, binding.RepoID); err != nil {
-				return fmt.Errorf("destination root capture capability not confirmed; config unchanged")
-			}
-			rootConfirmed = true
-		}
-		return remotecfg.SetEndpoint(ctx, observed, name, binding, rootConfirmed)
+		return remotecfg.SetEndpoint(ctx, observed, name, binding)
 	}
 }
 

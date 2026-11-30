@@ -7,6 +7,20 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Changed
+
+- cxt sends every conversation as one whole document, the one format the server
+  reads, also in a clone where
+  `cxt config capture.identity cxt-manifest-sha256-v1` was set. In such a clone
+  the first automatic upload after the upgrade reads each conversation again;
+  the server already holds what it converted, so nothing new is sent and every
+  report is unchanged. A clone without that setting reads nothing again.
+- `cxt config capture.identity cxt-manifest-sha256-v1` is refused. The setting
+  only clears an earlier preference: `cxt config capture.identity legacy`, which
+  works offline. Reading it says when such a preference is still stored and that
+  cxt ignores it. `cxt remote set-endpoint` and `cxt setup` moving a clone's
+  origin clear the preference instead of asking the server to confirm it.
+
 ## [0.3.0] - 2026-11-29
 
 ### Added

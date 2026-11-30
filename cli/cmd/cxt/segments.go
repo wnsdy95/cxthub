@@ -54,15 +54,13 @@ func newSegmentUploader(cfg config, cache string) (*app.SegmentUploadService, er
 	// The label tells the uploader's own computers apart, like a device login's.
 	machine, _ := os.Hostname()
 	service := app.NewSegmentUploadService(reports, remote, remotecfg.Wrap(cfg.RepoRoot, gitctx.NewGitContextAdapter()).CurrentRepo, machine)
-	// Content is masked with the repository's policy and sent in the document
-	// identity the repository captures with, both exactly as capture does.
+	// Content is masked with the repository's policy, exactly as capture
+	// does, and always sent as the whole document: the one format the server
+	// reads. A preference for root documents that an earlier version kept in
+	// .cxt/config is not read.
 	injectScrubOptions()
-	content := backendclient.NewSessionContentUploader(remote, func(ctx context.Context) (domain.DocumentIdentity, error) {
-		observed, err := remotecfg.Observe(ctx, cfg.RepoRoot)
-		if err != nil {
-			return "", err
-		}
-		return observed.CaptureIdentity()
+	content := backendclient.NewSessionContentUploader(remote, func(context.Context) (domain.DocumentIdentity, error) {
+		return domain.DocumentIdentityLegacy, nil
 	})
 	// A Codex thread's conversation is read from the same directory its
 	// records were listed from.
@@ -114,16 +112,14 @@ func newSegmentCollector(cfg config) (inbound.SegmentCollector, *gitctx.Collecto
 	}
 	files := gitctx.NewCollectorFiles()
 	// Content is rebuilt when the masking policy, the document identity or
-	// what the readers make of the same records changes.
-	epoch := func(ctx context.Context, _ string) string {
+	// what the readers make of the same records changes. The identity is
+	// always the whole document's, as it always was for a clone without a
+	// root preference, so such a clone reads nothing again. A clone that sent
+	// root documents before gets another epoch: none of the parts it
+	// remembers from then is sent again.
+	epoch := func(context.Context, string) string {
 		policy, _ := capture.ScrubPolicyFingerprint(cfg.RepoRoot)
-		identity := ""
-		if observed, err := remotecfg.Observe(ctx, cfg.RepoRoot); err == nil {
-			if captured, err := observed.CaptureIdentity(); err == nil {
-				identity = string(captured)
-			}
-		}
-		return segmentContentEpoch(policy, identity)
+		return segmentContentEpoch(policy, string(domain.DocumentIdentityLegacy))
 	}
 	return service.WithCollectorState(files, time.Now, epoch), files, nil
 }
