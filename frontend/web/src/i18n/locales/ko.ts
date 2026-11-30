@@ -821,7 +821,7 @@ export const ko = {
     installNext2:
       'Git 훅과 에이전트 훅을 설치하고, 로그인하고, GitHub 연결을 확인합니다. 그다음부터는 커밋마다 그 뒤의 세션이 저절로 올라가고, 커밋을 push하면 팀원이 읽습니다.',
     step5: '평소처럼 Claude Code나 Codex로 작업하고 커밋한 뒤 push하세요. 커밋마다 그 커밋을 만든 세션 부분으로 이어집니다.',
-    sourceLink: '오픈소스 코드 보기',
+    sourceLink: '소스 코드 보기',
     proofCapture: '도구가 남긴 기록에서 세션을 읽음',
     proofHistory: '세션을 그 세션이 만든 커밋에서 나눔',
     proofSecurity: '올리기 전에 시크릿을 가림 · .cxtsecrets는 종단간 암호화',

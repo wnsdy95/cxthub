@@ -181,6 +181,7 @@ git init -q "$REPO_DIR"
   printf 'package main\n\nfunc main() {}\n' >cli/cmd/cxt/main.go
   cp "$ROOT/.goreleaser.yaml" .goreleaser.yaml
   cp "$ROOT/LICENSE" "$ROOT/NOTICE" "$ROOT/THIRD_PARTY_NOTICES.md" .
+  cp "$ROOT/cli/LICENSE" cli/LICENSE
   cp "$ROOT/scripts/sign-release.sh" scripts/sign-release.sh
   git add -A && git commit -qm A && git tag -s -m "CXTHub v0.3.1" v0.3.1
   { echo "# test keys"; signer_line release1; signer_line release2; } >distrib/allowed_signers
@@ -202,17 +203,21 @@ git init -q "$REPO_DIR"
 )
 PLATFORMS="darwin_amd64 darwin_arm64 linux_amd64 linux_arm64"
 
-# make_assets VERSION DIR [PLATFORM]: the goreleaser assets of VERSION, built
-# by the go stub as the script builds them; PLATFORM gets a different program.
+# make_assets VERSION DIR [PLATFORM [LICENSE]]: the goreleaser assets of
+# VERSION, built by the go stub as the script builds them; PLATFORM gets a
+# different program, and LICENSE, when given, is packaged as the archives'
+# LICENSE instead of cli/LICENSE.
 make_assets() {
-  local version="$1" dir="$2" odd="${3:-}" platform work
+  local version="$1" dir="$2" odd="${3:-}" license="${4:-$REPO_DIR/cli/LICENSE}" platform work
   mkdir -p "$dir"
   for platform in $PLATFORMS; do
     work="$T/stage/$version/$platform"
     rm -rf "$work" && mkdir -p "$work"
     (cd "$T" && GO_LOG=/dev/null GOOS="${platform%_*}" GOARCH="${platform#*_}" go build "-ldflags=-s -w -X main.version=$version" -o "$work/cxt" ./cmd/cxt)
     if [ "$platform" = "$odd" ]; then printf '# not the same program\n' >>"$work/cxt"; fi
-    cp "$REPO_DIR/LICENSE" "$REPO_DIR/NOTICE" "$REPO_DIR/THIRD_PARTY_NOTICES.md" "$work/"
+    # As .goreleaser.yaml packages them: the CLI's own license as LICENSE.
+    cp "$license" "$work/LICENSE"
+    cp "$REPO_DIR/NOTICE" "$REPO_DIR/THIRD_PARTY_NOTICES.md" "$work/"
     tar -czf "$dir/cxt_$platform.tar.gz" -C "$work" cxt LICENSE NOTICE THIRD_PARTY_NOTICES.md
   done
   (cd "$dir" && for platform in $PLATFORMS; do printf '%s  %s\n' "$(sha256 "cxt_$platform.tar.gz")" "cxt_$platform.tar.gz"; done) >"$dir/checksums.txt"
@@ -528,6 +533,14 @@ else
 fi
 check "--check-reproducible: names the platform" "$log" contains "$log" "darwin_arm64: DIFFERENT"
 check "--check-reproducible: runs nothing" "$CXT_TEST_RUN_LOG" test ! -s "$CXT_TEST_RUN_LOG"
+make_assets 0.3.4-SNAPSHOT-abc1234 "$T/dist-rootlicense" "" "$REPO_DIR/LICENSE"
+log="$T/check-rootlicense.out"
+if (cd "$REPO_DIR" && bash scripts/sign-release.sh --check-reproducible "$T/dist-rootlicense" 0.3.4-SNAPSHOT-abc1234) >"$log" 2>&1; then
+  fail "--check-reproducible: refuses archives that package the root LICENSE map" "$log"
+else
+  pass "--check-reproducible: refuses archives that package the root LICENSE map"
+fi
+check "--check-reproducible: names cli/LICENSE" "$log" contains "$log" "LICENSE in the archive differs from the tag's cli/LICENSE"
 printf 'change\n' >>"$REPO_DIR/NOTICE"
 log="$T/check-dirty.out"
 if (cd "$REPO_DIR" && bash scripts/sign-release.sh --check-reproducible "$T/dist-same" 0.3.4-SNAPSHOT-abc1234) >"$log" 2>&1; then

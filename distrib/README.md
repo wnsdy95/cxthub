@@ -31,12 +31,12 @@ builds, upgrades, removal, and `cxtd`.
 
 ## Getting started
 
-**Once per team:** create a repository on the web (e.g. `https://cxthub.com/alice/myteam`).
+**Once per team:** create a repository on the web (e.g. `https://cxthub.io/alice/myteam`).
 The repository URL is itself the repo — it registers automatically on first connect (no separate repo to name).
 
 ```bash
 cd <your code repo>
-cxt setup https://cxthub.com/<owner>/<repository>
+cxt setup https://cxthub.io/<owner>/<repository>
 #         └── your repository URL (this URL is the repo identity)
 # ✓ .cxt → login (browser approval) → repository connection → git hooks → agent hooks → team settings
 # From here on, just use git. Check with: cxt doctor
@@ -50,4 +50,4 @@ Source and verified cxt CLI release assets are published from the same cxthub re
 
 ## License
 
-[Apache-2.0](../LICENSE)
+[Apache-2.0](LICENSE)
