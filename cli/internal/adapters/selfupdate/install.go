@@ -162,40 +162,51 @@ func (in *Installer) Inspect(_ context.Context, automatic bool) domain.ProgramTa
 		return target
 	}
 	target.Path = real
-	target.Problem = in.problem(real, automatic)
+	target.Problem, target.Refused = in.problem(real, automatic)
 	return target
 }
 
-func (in *Installer) problem(real string, automatic bool) string {
+// problem says why this process cannot replace real; refused is true when
+// that is because the system refuses this process a write to its folder
+// that the folder's permissions allow, as a read-only mount or a coding
+// agent's sandbox refuses it, and not because of the permissions.
+func (in *Installer) problem(real string, automatic bool) (problem string, refused bool) {
 	if automatic && in.root {
-		return "cxt never replaces itself automatically as root"
+		return "cxt never replaces itself automatically as root", false
 	}
 	info, err := os.Lstat(real)
 	if err != nil {
-		return err.Error()
+		return err.Error(), false
 	}
 	if !info.Mode().IsRegular() {
-		return real + " is not a regular file"
+		return real + " is not a regular file", false
 	}
 	if info.Mode()&(os.ModeSetuid|os.ModeSetgid) != 0 {
-		return real + " has the setuid or setgid bit"
+		return real + " has the setuid or setgid bit", false
 	}
 	if uid, ok := ownerOf(info); !ok || uid != in.euid {
-		return real + " belongs to another user"
+		return real + " belongs to another user", false
 	}
 	if why := managedBy(real, in.opt.Version); why != "" {
-		return why
+		return why, false
 	}
-	if err := syscall.Access(filepath.Dir(real), 2 /* W_OK */); err != nil {
-		return "the folder " + filepath.Dir(real) + " is not writable by this user"
+	dir := filepath.Dir(real)
+	if err := access(dir, 2 /* W_OK */); err != nil {
+		if refusedWrite(err) && permitsWrite(dir, in.euid) {
+			return fmt.Sprintf("the system refuses writes to the folder %s (%v) that its permissions allow: a read-only mount, or a sandbox?", dir, err), true
+		}
+		return "the folder " + dir + " is not writable by this user", false
 	}
 	if info, err := os.Lstat(in.opt.StateDir); err == nil {
 		if uid, ok := ownerOf(info); !ok || uid != in.euid || !info.IsDir() {
-			return in.opt.StateDir + " belongs to another user"
+			return in.opt.StateDir + " belongs to another user", false
 		}
 	}
-	return ""
+	return "", false
 }
+
+// access is syscall.Access; a test makes it fail as a sandbox does.
+var access = syscall.Access
 
 // writeFailure classifies an error of writing a file. A write the
 // permissions allow but the system refused (a sandbox, a read-only mount)

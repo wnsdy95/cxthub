@@ -267,7 +267,8 @@ func TestUpdateNoticeTexts(t *testing.T) {
 			t.Errorf("the unknown-signer notice says %q: %s", bad, unknown)
 		}
 	}
-	for _, want := range []string{"did not install 0.4.0", "SHA256:abc", "Nothing was changed", "Do not install it by hand", ReleaseKeysURL, "report it privately"} {
+	for _, want := range []string{"did not install 0.4.0", "not signed by a cxt release key", "SHA256:abc", "Nothing was changed", "Do not run the install script for it",
+		ReleaseKeysURL, "report it privately to the cxthub owner"} {
 		if !strings.Contains(unknown, want) {
 			t.Errorf("the unknown-signer notice lacks %q: %s", want, unknown)
 		}
@@ -502,5 +503,142 @@ func TestWhyNoCheckHasCompleted(t *testing.T) {
 		if !ok || !since.Equal(now.Add(-week)) || reason != c.want {
 			t.Errorf("%s: %v %s %q, want %q", name, ok, since, reason, c.want)
 		}
+	}
+}
+
+// A release that the last check refused, unknown signer, no signed
+// statement at all or failed verification, is a doctor problem while it is
+// newer than the running cxt, also when no newer release ever verified and
+// automatic updates only look; it names no install command. A go install
+// build never reads it.
+func TestARefusedReleaseIsADoctorProblemWithoutAVerifiedOne(t *testing.T) {
+	for _, outcome := range []UpdateOutcome{OutcomeUnknownSigner, OutcomeUnsigned, OutcomeVerification} {
+		f := UpdateFacts{Running: "0.3.2", Kind: BuildRelease, Mode: UpdateCheckOnly, Off: "automatic updates are turned off (cxt update auto on)",
+			State: UpdateState{LastNewest: "0.3.3", LastOutcome: outcome, LastReason: "statement signature: signed by SHA256:x, a key this cxt does not trust"}}
+		got := UpdateFindings(f)
+		if len(got) != 1 || got[0].Code != "cxt-update-failing" || !got[0].Problem || !strings.Contains(got[0].What, "cxt did not install 0.3.3") ||
+			got[0].Fix != "cxt update --check" || strings.Contains(got[0].Why, "curl") || !strings.Contains(got[0].Why, "SECURITY.md") {
+			t.Errorf("%s: %+v", outcome, got)
+			continue
+		}
+		// The key's fingerprint, or the check that failed; a release with no
+		// signature has neither.
+		if outcome != OutcomeUnsigned && !strings.Contains(got[0].What, "SHA256:x") {
+			t.Errorf("%s does not say why: %+v", outcome, got)
+		}
+		if outcome == OutcomeUnsigned && !strings.Contains(got[0].What, "the release on GitHub is not signed by a cxt release key (it has no signed release statement)") {
+			t.Errorf("%s: %+v", outcome, got)
+		}
+		for name, other := range map[string]UpdateFacts{
+			"running it":    {Running: "0.3.3", Kind: BuildRelease, State: f.State},
+			"running newer": {Running: "0.3.4", Kind: BuildRelease, State: f.State},
+			"go install":    {Running: "0.3.2", Kind: BuildGoInstall, State: f.State},
+		} {
+			if got := UpdateFindings(other); len(got) != 0 {
+				t.Errorf("%s, %s: %+v", outcome, name, got)
+			}
+		}
+	}
+}
+
+// The release a refused check was about, what doctor and the notice say of
+// it, and that they say it before an older release that verified: the
+// automatic check and `cxt update` take the newest, which is the refused one.
+func TestRefusedRelease(t *testing.T) {
+	f := UpdateFacts{Running: "0.3.2", Kind: BuildRelease, State: UpdateState{Newest: "0.3.3", NewestSHA256: strings.Repeat("ab", 32), LastNewest: "0.3.4",
+		LastOutcome: OutcomeVerification, LastReason: "archive checksum: the archive's sha256 x is not the release statement's y"}}
+	if version, outcome, ok := f.RefusedRelease(); !ok || version != "0.3.4" || outcome != OutcomeVerification {
+		t.Fatalf("%s %s %v", version, outcome, ok)
+	}
+	got := UpdateFindings(f)
+	if len(got) != 1 || !strings.Contains(got[0].What, "cxt did not install 0.3.4: the release on GitHub did not pass cxt's checks (archive checksum") ||
+		strings.Contains(got[0].Fix, "curl") {
+		t.Errorf("%+v", got)
+	}
+	// An older state with no LastNewest names the verified newest.
+	f.State.LastNewest = ""
+	if version, _, ok := f.RefusedRelease(); !ok || version != "0.3.3" {
+		t.Errorf("without LastNewest: %s %v", version, ok)
+	}
+	for _, outcome := range []UpdateOutcome{OutcomeUpToDate, OutcomeNewerAvailable, OutcomeTemporary, OutcomeCannotInstallHere} {
+		f.State.LastOutcome = outcome
+		if _, _, ok := f.RefusedRelease(); ok {
+			t.Errorf("%s counts as refused", outcome)
+		}
+	}
+	// Every release from v0.3.2 on is signed before it is published: a newer
+	// one without a signed statement is refused, and said, as one signed by
+	// another key is.
+	f.State.LastOutcome, f.State.LastNewest = OutcomeUnsigned, "0.3.4"
+	if version, outcome, ok := f.RefusedRelease(); !ok || version != "0.3.4" || outcome != OutcomeUnsigned {
+		t.Errorf("unsigned: %s %s %v", version, outcome, ok)
+	}
+	unsigned := FailureNotice(OutcomeUnsigned, "0.3.4", "0.3.2", "", "release statement: release v0.3.4 has no signed release statement", "")
+	for _, want := range []string{"cxt did not install 0.3.4: the release on GitHub is not signed by a cxt release key (it has no signed release statement)",
+		"Nothing was changed", "Do not run the install script for it", "report it privately to the cxthub owner", CheckFailsURL} {
+		if !strings.Contains(unsigned, want) {
+			t.Errorf("the unsigned notice lacks %q: %s", want, unsigned)
+		}
+	}
+	if strings.Contains(unsigned, "curl") || strings.Contains(unsigned, "CXT_SHA256") {
+		t.Errorf("the unsigned notice names an install command: %s", unsigned)
+	}
+	verification := FailureNotice(OutcomeVerification, "0.3.4", "0.3.2", "", "statement signature: the signature does not verify", strings.Repeat("ab", 32))
+	for _, want := range []string{"cxt did not install 0.3.4", "did not pass cxt's checks (statement signature: the signature does not verify)", "Nothing was changed",
+		"Do not install it", "report it privately to the cxthub owner", CheckFailsURL} {
+		if !strings.Contains(verification, want) {
+			t.Errorf("the verification notice lacks %q: %s", want, verification)
+		}
+	}
+	if strings.Contains(verification, "curl") || strings.Contains(verification, "CXT_SHA256") {
+		t.Errorf("the verification notice names an install command: %s", verification)
+	}
+}
+
+// A yes counts as a reason for a check right away when it was given after
+// the last check began, to the second; one dated in the future, a damaged
+// answer, or a no does not.
+func TestYesSinceLastCheck(t *testing.T) {
+	now := time.Date(2026, 12, 5, 9, 0, 0, 0, time.UTC)
+	last := UpdateState{LastCheck: now.Add(-time.Hour).Format(time.RFC3339)}
+	yes := func(at time.Time) UpdateSwitches { return UpdateSwitches{Consent: ConsentOn, ConsentAt: at} }
+	for name, c := range map[string]struct {
+		sw    UpdateSwitches
+		state UpdateState
+		want  bool
+	}{
+		"a yes after the last check":            {yes(now.Add(-time.Minute)), last, true},
+		"a yes before it":                       {yes(now.Add(-2 * time.Hour)), last, false},
+		"a yes in the second the check began":   {yes(now.Add(-time.Hour + 500*time.Millisecond)), last, false},
+		"a yes and no check yet":                {yes(now.Add(-time.Minute)), UpdateState{}, true},
+		"a yes dated in the future":             {yes(now.Add(time.Hour)), last, false},
+		"no time known":                         {yes(time.Time{}), last, false},
+		"a no after the last check":             {UpdateSwitches{Consent: ConsentOff, ConsentAt: now.Add(-time.Minute)}, last, false},
+		"a damaged answer after the last check": {UpdateSwitches{Consent: ConsentOn, ConsentDamaged: true, ConsentAt: now.Add(-time.Minute)}, last, false},
+	} {
+		if got := YesSinceLastCheck(c.sw, c.state, now); got != c.want {
+			t.Errorf("%s: %v, want %v", name, got, c.want)
+		}
+	}
+}
+
+// What doctor says when cxt cannot lock files in ~/.cxt, and when only this
+// process cannot write there.
+func TestUpdateFindingsForLocksAndASandbox(t *testing.T) {
+	locks := UpdateFacts{Running: "0.3.2", Kind: BuildRelease, WriteNoLocks: true,
+		WriteProblem: "cxt cannot lock files in /home/u/.cxt: no locks available (a network file system?)"}
+	if got := UpdateFindings(locks); len(got) != 1 || got[0].Code != "cxt-update-failing" || !got[0].Problem || !strings.Contains(got[0].Fix, "file locks") {
+		t.Errorf("no locks: %+v", got)
+	}
+	sandbox := UpdateFacts{Running: "0.3.2", Kind: BuildRelease, WriteRefused: "cxt cannot write /home/u/.cxt: open /home/u/.cxt/x: read-only file system",
+		LastSaved: "2026-12-05T09:00:00Z"}
+	got := UpdateFindings(sandbox)
+	if len(got) != 1 || got[0].Code != "cxt-update-sandboxed" || got[0].Problem || got[0].Fix != "" ||
+		!strings.Contains(got[0].What, "this process cannot write ~/.cxt (a sandbox?)") || !strings.Contains(got[0].What, "2026-12-05T09:00:00Z") {
+		t.Errorf("sandbox: %+v", got)
+	}
+	sandbox.Kind = BuildDev
+	if got := UpdateFindings(sandbox); len(got) != 0 {
+		t.Errorf("a development build: %+v", got)
 	}
 }

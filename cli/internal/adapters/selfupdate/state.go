@@ -170,7 +170,8 @@ func (s *Store) stateProblem() string {
 func (s *Store) Switches() domain.UpdateSwitches {
 	sw := domain.UpdateSwitches{Env: s.getenv("CXT_AUTO_UPDATE"), CI: s.getenv("CI"), Root: s.root, StateProblem: s.stateProblem()}
 	sw.SystemOff, sw.SystemNote = s.systemSwitch()
-	raw, err := providerfs.ReadRegularFile(filepath.Join(s.cxtDir, consentFile))
+	name := filepath.Join(s.cxtDir, consentFile)
+	raw, err := providerfs.ReadRegularFile(name)
 	switch {
 	case os.IsNotExist(err):
 		sw.Consent = domain.ConsentUnanswered
@@ -178,6 +179,9 @@ func (s *Store) Switches() domain.UpdateSwitches {
 		sw.Consent, sw.ConsentDamaged = domain.ConsentOff, true
 	default:
 		sw.Consent, sw.ConsentDamaged = domain.ParseUpdateConsent(raw)
+		if info, err := os.Lstat(name); err == nil && info.Mode().IsRegular() && !sw.ConsentDamaged {
+			sw.ConsentAt = info.ModTime()
+		}
 	}
 	return sw
 }
@@ -201,11 +205,15 @@ func (s *Store) HomeProblem() string {
 // WriteCheck fails where SetConsent or Update would, and leaves nothing
 // behind. It writes the size of an answer to a new file in ~/.cxt, where
 // SetConsent keeps the answer and Update makes ~/.cxt/update (in the home
-// folder while there is no ~/.cxt), and removes it again; once
-// ~/.cxt/update exists, it does the same there, opens its update.lock as
-// Update does, and finds update.json missing or a regular file, the only
-// kind Update replaces. An empty file needs no free space, so something is
-// written: a full disk fails here as it fails them.
+// folder while there is no ~/.cxt), locks that file as Update locks
+// update.lock, and removes it again; once ~/.cxt/update exists, it does the
+// same there, opens its update.lock as Update does, and finds update.json
+// missing or a regular file, the only kind Update replaces. An empty file
+// needs no free space, so something is written: a full disk fails here as it
+// fails them, and so does a file system that does not lock files. A write
+// that the permissions of the folder or file allow but the system refused
+// (a read-only file system, or a sandbox that keeps this process from
+// writing there) wraps outbound.ErrUpdateWriteRefused.
 func (s *Store) WriteCheck() error {
 	if problem := s.HomeProblem(); problem != "" {
 		return errors.New(problem)
@@ -215,19 +223,19 @@ func (s *Store) WriteCheck() error {
 		dir = s.home
 	}
 	if err := writeAndRemove(dir); err != nil {
-		return fmt.Errorf("cxt cannot write %s: %w", s.cxtDir, err)
+		return s.writeCheckFailure(s.cxtDir, dir, err)
 	}
 	if _, err := os.Lstat(s.dir); os.IsNotExist(err) {
 		// Update makes it in the folder just written.
 		return nil
 	}
 	if err := writeAndRemove(s.dir); err != nil {
-		return fmt.Errorf("cxt cannot write %s: %w", s.dir, err)
+		return s.writeCheckFailure(s.dir, s.dir, err)
 	}
 	// A missing lock is made by Update in the folder just written.
 	lock, err := s.openLock(false)
 	if err != nil && !os.IsNotExist(err) {
-		return fmt.Errorf("cxt cannot write %s: %w", filepath.Join(s.dir, lockFile), err)
+		return s.writeCheckFailure(filepath.Join(s.dir, lockFile), filepath.Join(s.dir, lockFile), err)
 	}
 	if lock != nil {
 		_ = lock.Close()
@@ -241,29 +249,134 @@ func (s *Store) WriteCheck() error {
 	return nil
 }
 
-// writeAndRemove writes a few bytes to a new file in dir and removes it.
+// writeCheckFailure is the error of WriteCheck for what failed at name,
+// written in or as at: a lock that does not work as it is, any other error
+// as one of writing.
+func (s *Store) writeCheckFailure(name, at string, err error) error {
+	var failure *lockFailure
+	if errors.As(err, &failure) {
+		return failure
+	}
+	err = fmt.Errorf("cxt cannot write %s: %w", name, err)
+	if refusedWrite(err) && permitsWrite(at, s.euid) {
+		return &writeRefused{err}
+	}
+	return err
+}
+
+// refusedWrite reports whether err is a write the system refused, not a
+// full disk or a broken disk.
+func refusedWrite(err error) bool {
+	return errors.Is(err, syscall.EROFS) || errors.Is(err, syscall.EPERM) || errors.Is(err, syscall.EACCES)
+}
+
+// permitsWrite reports whether the permissions of name, a folder or file of
+// the user euid, let that user write it: a write refused all the same was
+// refused by the system, as a sandbox or a read-only mount refuses it, and
+// not by permissions that only the person can change.
+func permitsWrite(name string, euid int) bool {
+	info, err := os.Stat(name)
+	if err != nil {
+		return false
+	}
+	uid, ok := ownerOf(info)
+	return ok && uid == euid && info.Mode().Perm()&0o200 != 0
+}
+
+// writeRefused is a write that the permissions allow and the system
+// refused.
+type writeRefused struct{ err error }
+
+func (e *writeRefused) Error() string   { return e.err.Error() }
+func (e *writeRefused) Unwrap() []error { return []error{e.err, outbound.ErrUpdateWriteRefused} }
+
+// writeAndRemove writes a few bytes to a new file in dir, takes a lock of it
+// as Update takes one of update.lock, and removes it.
 func writeAndRemove(dir string) error {
-	f, err := os.CreateTemp(dir, ".cxt-write-check-*")
+	f, err := createTemp(dir, ".cxt-write-check-*")
 	if err != nil {
 		return err
 	}
 	defer os.Remove(f.Name())
 	_, err = f.Write([]byte("off\n"))
+	if err == nil {
+		err = probeLock(f, dir)
+	}
 	if cerr := f.Close(); err == nil {
 		err = cerr
 	}
 	return err
 }
 
-// SetConsent writes the person's answer.
-func (s *Store) SetConsent(consent domain.UpdateConsent) error {
+// probeLock takes and releases a shared lock of f, a file of its own in dir,
+// without waiting.
+func probeLock(f *os.File, dir string) error {
+	for {
+		err := flock(int(f.Fd()), syscall.LOCK_SH|syscall.LOCK_NB)
+		switch {
+		case err == nil:
+			_ = flock(int(f.Fd()), syscall.LOCK_UN)
+			return nil
+		case errors.Is(err, syscall.EINTR):
+			continue
+		case lockBusy(err):
+			// Held by another process: locks work.
+			return nil
+		}
+		return &lockFailure{what: "files in " + dir, err: err}
+	}
+}
+
+// flock is syscall.Flock; a test makes it fail as a file system that does
+// not lock files does. createTemp is os.CreateTemp; a test makes it fail as
+// a sandbox refuses a write.
+var (
+	flock      = syscall.Flock
+	createTemp = os.CreateTemp
+)
+
+// lockBusy reports whether an error of flock means that another process
+// holds the lock.
+func lockBusy(err error) bool {
+	return errors.Is(err, syscall.EWOULDBLOCK) || errors.Is(err, syscall.EAGAIN)
+}
+
+// lockFailure is a lock that failed for another reason than a holder: the
+// file system does not lock files, as an NFS home folder without its lock
+// manager, where every lock fails the same way.
+type lockFailure struct {
+	what string
+	err  error
+}
+
+func (e *lockFailure) Error() string {
+	text := "cxt cannot lock " + e.what + ": " + e.err.Error()
+	if errors.Is(e.err, syscall.ENOLCK) || errors.Is(e.err, syscall.ENOTSUP) || errors.Is(e.err, syscall.EOPNOTSUPP) {
+		text += " (a network file system?)"
+	}
+	return text
+}
+
+func (e *lockFailure) Unwrap() []error { return []error{e.err, outbound.ErrUpdateNoLocks} }
+
+// SetConsent writes the person's answer, and dates the file at, which
+// Switches reads back as when the answer was given.
+func (s *Store) SetConsent(consent domain.UpdateConsent, at time.Time) error {
 	if problem := s.HomeProblem(); problem != "" {
 		return errors.New(problem)
 	}
 	if err := os.MkdirAll(s.cxtDir, 0o700); err != nil {
 		return err
 	}
-	return providerfs.WriteRegularFileAtomic(filepath.Join(s.cxtDir, consentFile), []byte(string(consent)+"\n"), 0o600)
+	name := filepath.Join(s.cxtDir, consentFile)
+	if err := providerfs.WriteRegularFileAtomic(name, []byte(string(consent)+"\n"), 0o600); err != nil {
+		return err
+	}
+	if !at.IsZero() {
+		// Without it, the file keeps the time of the write.
+		_ = os.Chtimes(name, at, at)
+	}
+	return nil
 }
 
 // Load reads the state; a missing, damaged or foreign file is an empty state.
@@ -281,6 +394,15 @@ func (s *Store) Load() domain.UpdateState {
 	return state
 }
 
+// SavedAt is the modification time of update.json; zero when there is none.
+func (s *Store) SavedAt() time.Time {
+	info, err := os.Lstat(filepath.Join(s.dir, stateFile))
+	if err != nil || !info.Mode().IsRegular() {
+		return time.Time{}
+	}
+	return info.ModTime()
+}
+
 // ensureDir makes ~/.cxt/update, owned by this user and closed to others.
 // It is the one way into writing anything under ~/.cxt/update, so it refuses
 // what HomeProblem refuses: as root with the HOME of another user, every file
@@ -293,7 +415,9 @@ func (s *Store) ensureDir() error {
 }
 
 // lock takes ~/.cxt/update/update.lock. The lock is never deleted; a holder
-// that dies releases it.
+// that dies releases it. Only a lock another process holds is busy: a lock
+// that fails for another reason, as on a file system that does not lock
+// files, is an error that names update.lock.
 func (s *Store) lock(ctx context.Context, wait bool) (unlock func(), err error) {
 	if err := s.ensureDir(); err != nil {
 		return nil, err
@@ -304,9 +428,16 @@ func (s *Store) lock(ctx context.Context, wait bool) (unlock func(), err error) 
 	}
 	deadline := time.Now().Add(lockWait)
 	for {
-		err := syscall.Flock(int(lock.Fd()), syscall.LOCK_EX|syscall.LOCK_NB)
+		err := flock(int(lock.Fd()), syscall.LOCK_EX|syscall.LOCK_NB)
 		if err == nil {
 			break
+		}
+		if errors.Is(err, syscall.EINTR) {
+			continue
+		}
+		if !lockBusy(err) {
+			_ = lock.Close()
+			return nil, &lockFailure{what: filepath.Join(s.dir, lockFile), err: err}
 		}
 		if !wait || time.Now().After(deadline) {
 			_ = lock.Close()
@@ -320,7 +451,7 @@ func (s *Store) lock(ctx context.Context, wait bool) (unlock func(), err error) 
 		}
 	}
 	return func() {
-		_ = syscall.Flock(int(lock.Fd()), syscall.LOCK_UN)
+		_ = flock(int(lock.Fd()), syscall.LOCK_UN)
 		_ = lock.Close()
 	}, nil
 }

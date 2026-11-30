@@ -15,7 +15,8 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   The answer is kept in `~/.cxt/update-auto`. Until you answer, nothing is
   installed automatically. If you answer no, cxt warns that without the latest
   cxt session uploads can stop when the server changes, and warns again at
-  most once a day while a newer release exists.
+  most once a day while a newer release exists, also when another cxt held
+  the update lock as you answered.
 - With automatic updates on, the background collector checks GitHub Releases
   of `wnsdy95/cxthub` once a day, as the last step of a run. Where no
   collector runs (the automatic upload is off, no server is configured or no
@@ -23,7 +24,9 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   background, as it ends, once a check is due early: a yes to the question
   starts it at the end of the command where you gave it (after
   `cxt update auto on`, or a yes to the install script's question, at the
-  end of the next command you run), and so do a server that answered that it
+  end of the next command you run; when another cxt's check held the update
+  lock as you answered, at the end of the next command after that check),
+  and so do a server that answered that it
   needs a newer cxt (once the last check is an hour old), a check that could
   not be completed and is due again, and the rollback after crashes when it
   is due. The ordinary daily check is started by a command once none has run
@@ -44,9 +47,16 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   override that), when a root-owned `/etc/cxt/update.json` does not say
   `{"auto":"on"}`, or a file that root, a package manager or a version manager
   owns; a notice says so and gives the install command pinned to the release
-  it verified. A release signed by a key cxt does not trust is never installed
-  and never pointed at the install script. The cxthub server is never asked
-  about versions or downloads. See "Automatic updates" in `docs/CLI.md`.
+  it verified. A newest release that is not signed by a cxt release key
+  (signed by another key, or with no signed statement at all), or that does
+  not pass cxt's checks, is never installed and never pointed at the install
+  script: after a command you run, at most once a day, and in `cxt doctor`
+  (`cxt-update-failing`), cxt says that it did not install it, with the
+  fingerprint of the key that signed it or the check that failed, and to
+  report it privately as SECURITY.md describes, also while automatic
+  updates are off or nobody has answered yet. The cxthub server is never
+  asked about versions or downloads. See "Automatic updates" in
+  `docs/CLI.md`.
 - The install script takes `CXT_SHA256`, the sha256 of the `cxt` program, and
   installs nothing else; cxt prints it with `CXT_VERSION` when it cannot
   replace its own file.
@@ -70,8 +80,13 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   print one.
 - `cxt doctor` reports `cxt-update-available`, `cxt-update-failing` (also
   when no check has completed for a week, and when cxt cannot write `~/.cxt`
-  or `~/.cxt/update`, as on a full disk, where it does not ask and commands
-  start no check),
+  or `~/.cxt/update`, as on a full disk, or cannot lock files there, as on
+  an NFS home folder without its lock manager, where it does not ask and
+  commands start no check, and `cxt update` names `update.lock` and why it
+  cannot be locked rather than saying that another cxt is updating),
+  `cxt-update-sandboxed` (something to know: only this process cannot write
+  `~/.cxt`, as in a coding agent's sandbox, while cxt saved its update state
+  in the last two days),
   `cxt-update-switch` (`/etc/cxt/update.json` is ignored or
   counts as off without saying `{"auto":"off"}`), `cxt-several-binaries` (the
   running cxt, the collector's last run and the Git hook scripts use

@@ -153,7 +153,7 @@ func TestAutomaticInstall(t *testing.T) {
 	if state := f.store.Load(); state.Newest != "9.9.9" || state.LastOutcome != domain.OutcomeNewerAvailable {
 		t.Fatalf("the look found nothing: %+v", state)
 	}
-	if err := f.store.SetConsent(domain.ConsentOn); err != nil {
+	if err := f.store.SetConsent(domain.ConsentOn, f.now); err != nil {
 		t.Fatal(err)
 	}
 	// Not due again until tomorrow.
@@ -172,7 +172,7 @@ func TestAutomaticInstall(t *testing.T) {
 
 func TestAutomaticInstallWaitsForAutoAfter(t *testing.T) {
 	f := newFixture(t, func(f *fixture) { f.autoAfterFromNowDiff = 5 * time.Hour })
-	if err := f.store.SetConsent(domain.ConsentOn); err != nil {
+	if err := f.store.SetConsent(domain.ConsentOn, f.now); err != nil {
 		t.Fatal(err)
 	}
 	if f.svc.Automatic(context.Background()) {
@@ -460,7 +460,7 @@ func TestNoDowngradeAndSkip(t *testing.T) {
 	f.assertUnchanged()
 
 	g := newFixture(t, nil)
-	if err := g.store.SetConsent(domain.ConsentOn); err != nil {
+	if err := g.store.SetConsent(domain.ConsentOn, g.now); err != nil {
 		t.Fatal(err)
 	}
 	if err := g.store.Update(context.Background(), false, func(s *domain.UpdateState) error { s.Skip = "9.9.9"; return nil }); err != nil {

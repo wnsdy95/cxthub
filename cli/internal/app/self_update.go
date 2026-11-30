@@ -61,19 +61,29 @@ func (s *SelfUpdateService) Consent() (domain.UpdateConsent, bool) {
 	return sw.Consent, sw.ConsentDamaged
 }
 
+// consentLockWait is how long SetConsent waits for a lock another cxt holds.
+const consentLockWait = time.Second
+
 // SetConsent stores the person's answer. A yes makes the collector's next
 // run check, rather than a day after it last only looked. A no is answered
 // with the decline warning right away (by the question or by
-// `cxt update auto off`), so it counts as shown today.
+// `cxt update auto off`), so it counts as shown today. Both are kept in the
+// state when the update lock is free within a second, and both are also
+// read from when the answer was given (see domain.YesSinceLastCheck and
+// noticeFor), so that a lock another cxt holds longer, as a check that is
+// running, loses neither.
 func (s *SelfUpdateService) SetConsent(ctx context.Context, consent domain.UpdateConsent) error {
 	if problem := s.store.HomeProblem(); problem != "" {
 		return errors.New(problem)
 	}
-	if err := s.store.SetConsent(consent); err != nil {
+	now := s.now()
+	if err := s.store.SetConsent(consent, now); err != nil {
 		return err
 	}
-	now := s.now()
-	_ = s.store.Update(ctx, false, func(state *domain.UpdateState) error {
+	// The question's context can be over by the time a person answered.
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), consentLockWait)
+	defer cancel()
+	_ = s.store.Update(ctx, true, func(state *domain.UpdateState) error {
 		switch consent {
 		case domain.ConsentOn:
 			state.NextCheck = ""
@@ -112,17 +122,46 @@ func (s *SelfUpdateService) Facts(ctx context.Context) domain.UpdateFacts {
 	state := s.store.Load()
 	facts := domain.UpdateFacts{Running: s.Running(), Kind: s.kind, Path: target.Path, Mode: mode, Off: off,
 		CannotInstall: target.Problem, State: state, Rosetta: target.Rosetta, SystemNote: sw.SystemNote}
+	now := s.now()
 	if s.kind != domain.BuildDev && s.store.HomeProblem() == "" {
 		if err := s.store.WriteCheck(); err != nil {
-			facts.WriteProblem = err.Error()
+			if saved, ok := s.savedRecently(state, now); ok && errors.Is(err, outbound.ErrUpdateWriteRefused) {
+				facts.WriteRefused, facts.LastSaved = err.Error(), saved.UTC().Format(time.RFC3339)
+				if target.Refused {
+					// The same sandbox keeps this process from replacing
+					// the program; the person's commands may.
+					facts.InstallRefused, facts.CannotInstall = target.Problem, ""
+				}
+			} else {
+				facts.WriteProblem, facts.WriteNoLocks = err.Error(), errors.Is(err, outbound.ErrUpdateNoLocks)
+			}
 		}
 	}
-	now := s.now()
 	facts.Crashed = s.crashedWhileOff(mode, state, now)
 	if since, reason, ok := domain.ChecksNotCompleted(state, now); ok && mode != domain.UpdateNever {
 		facts.NotCompletedSince, facts.NotCompletedReason = since.UTC().Format("2006-01-02"), reason
 	}
 	return facts
+}
+
+// savedRecentlyWithin is how recently cxt must have saved its state for a
+// write this process cannot make to count as this process's alone.
+const savedRecentlyWithin = 48 * time.Hour
+
+// savedRecently is when cxt last saved its state (the last check, or the
+// file's modification time), when that was in the last two days: a process
+// whose writes the system refuses, as in a coding agent's sandbox, while
+// cxt saved its state that recently, is kept from writing on its own, and
+// the person's commands keep the answer and the checks.
+func (s *SelfUpdateService) savedRecently(state domain.UpdateState, now time.Time) (time.Time, bool) {
+	saved := s.store.SavedAt()
+	if last, ok := parseUpdateTime(state.LastCheck); ok && last.After(saved) {
+		saved = last
+	}
+	if saved.IsZero() || saved.After(now.Add(time.Minute)) || now.Sub(saved) > savedRecentlyWithin {
+		return time.Time{}, false
+	}
+	return saved, true
 }
 
 // crashed reports whether the version cxt installed crashed twice since.
@@ -159,15 +198,22 @@ func (s *SelfUpdateService) CheckOverdue() bool {
 	if s.kind == domain.BuildDev {
 		return false
 	}
-	mode, _ := domain.AutomaticUpdateMode(s.switches())
+	sw := s.switches()
+	mode, _ := domain.AutomaticUpdateMode(sw)
 	if mode == domain.UpdateNever {
 		return false
 	}
 	state, now := s.store.Load(), s.now()
-	if !domain.UpdateOverdue(state, now) && !s.rollbackDue(mode, state, now) {
+	if !domain.UpdateOverdue(state, now) && !domain.YesSinceLastCheck(sw, state, now) && !s.rollbackDue(mode, state, now) {
 		return false
 	}
 	return s.store.WriteCheck() == nil
+}
+
+// checkDue reports whether the daily check is due: domain.UpdateDue, or a yes
+// given since the last check began, which that check could not act on.
+func checkDue(sw domain.UpdateSwitches, state domain.UpdateState, now time.Time) bool {
+	return domain.UpdateDue(state, now) || domain.YesSinceLastCheck(sw, state, now)
 }
 
 // attemptKind is what an attempt may do.
@@ -220,18 +266,19 @@ func (s *SelfUpdateService) Automatic(ctx context.Context) bool {
 	if s.kind == domain.BuildDev {
 		return false
 	}
-	mode, _ := domain.AutomaticUpdateMode(s.switches())
+	sw := s.switches()
+	mode, _ := domain.AutomaticUpdateMode(sw)
 	if mode == domain.UpdateNever {
 		return false
 	}
 	now := s.now()
-	if state := s.store.Load(); !s.rollbackDue(mode, state, now) && !domain.UpdateDue(state, now) {
+	if state := s.store.Load(); !s.rollbackDue(mode, state, now) && !checkDue(sw, state, now) {
 		return false
 	}
 	var rollback, check bool
 	var before *domain.UpdateState
 	err := s.store.Update(ctx, false, func(state *domain.UpdateState) error {
-		rollback, check = s.rollbackDue(mode, *state, now), domain.UpdateDue(*state, now)
+		rollback, check = s.rollbackDue(mode, *state, now), checkDue(sw, *state, now)
 		if !rollback && !check {
 			return errNothingDue
 		}
@@ -273,6 +320,14 @@ func (s *SelfUpdateService) attempt(ctx context.Context, kind attemptKind) (doma
 	}
 	target := s.installer.Inspect(ctx, kind.automatic())
 	report.Path = target.Path
+	// A check that only looks, because automatic installs were not on when
+	// it began, must not keep the next check a day away from a yes given
+	// while it ran: the next check is then due at once.
+	looked := kind == attemptAutomaticLook
+	if kind == attemptCheck {
+		mode, _ := domain.AutomaticUpdateMode(s.switches())
+		looked = mode != domain.UpdateInstall
+	}
 	var failure error
 	err := s.store.Update(ctx, !kind.automatic(), func(state *domain.UpdateState) error {
 		now := s.now()
@@ -281,6 +336,11 @@ func (s *SelfUpdateService) attempt(ctx context.Context, kind attemptKind) (doma
 		}
 		report, failure = s.attemptLocked(ctx, kind, target, state, report, now)
 		s.record(state, &report, failure, now)
+		if looked {
+			if mode, _ := domain.AutomaticUpdateMode(s.switches()); mode == domain.UpdateInstall {
+				state.NextCheck = ""
+			}
+		}
 		return nil
 	})
 	if err != nil {
@@ -586,16 +646,18 @@ func (s *SelfUpdateService) Notice(ctx context.Context) string {
 
 // noticeFor picks the notice for state: a pending once-only notice first,
 // then the crash of a version cxt installed while automatic updates are off,
-// once for each version, then what keeps failing while a newer release
-// exists, then the warning of automatic updates being off. The crash is
-// said here, after a command, and not by the update step, which does not run
-// at all when automatic updates are off for the computer or by
-// CXT_AUTO_UPDATE.
+// once for each version, then a newer release cxt refused because it is not
+// signed by a cxt release key or did not pass its checks, however automatic
+// updates are set, then what keeps failing while a newer release exists,
+// then the warning of automatic updates being off. The crash is said here,
+// after a command, and not by the update step, which does not run at all
+// when automatic updates are off for the computer or by CXT_AUTO_UPDATE.
 func (s *SelfUpdateService) noticeFor(state domain.UpdateState, now time.Time) (kind, text string, once bool) {
 	if state.Notice != nil && state.Notice.Text != "" {
 		return "pending", state.Notice.Text, true
 	}
-	mode, _ := domain.AutomaticUpdateMode(s.switches())
+	sw := s.switches()
+	mode, _ := domain.AutomaticUpdateMode(sw)
 	if crashedKind := "crashed-" + s.Running(); state.Noticed[crashedKind] == "" && s.crashedWhileOff(mode, state, now) {
 		return crashedKind, domain.CrashedNotice(s.Running(), state.Previous.Version), false
 	}
@@ -606,6 +668,10 @@ func (s *SelfUpdateService) noticeFor(state domain.UpdateState, now time.Time) (
 	// Each kind of build reads only what its own checks found: a release
 	// build never what a go install build's module check named.
 	facts := domain.UpdateFacts{Running: s.Running(), Kind: s.kind, State: state}
+	if refused, outcome, ok := facts.RefusedRelease(); ok && !shownToday(string(outcome)) {
+		// Never an install command: nothing verified this release.
+		return string(outcome), domain.FailureNotice(outcome, refused, s.Running(), "", state.LastReason, ""), false
+	}
 	if asked, ok := domain.ServerAsked(state, now); ok && now.Sub(asked) < noticeEvery && !shownToday("server-asked") {
 		// Until a check found the newest release, `cxt update` is the answer.
 		_, newer := facts.NewerRelease()
@@ -627,7 +693,7 @@ func (s *SelfUpdateService) noticeFor(state domain.UpdateState, now time.Time) (
 			if _, shown := state.Noticed[kind]; !shown {
 				return kind, domain.FailureNotice(outcome, newest, s.Running(), "", state.LastReason, ""), false
 			}
-		case domain.OutcomeUnknownSigner, domain.OutcomeVerification, domain.OutcomeCannotInstallHere, domain.OutcomeGoInstallNewer:
+		case domain.OutcomeCannotInstallHere, domain.OutcomeGoInstallNewer:
 			if !shownToday(string(outcome)) {
 				// A failure names the release it was about, which may be one
 				// that did not verify, not the newest verified one.
@@ -639,10 +705,9 @@ func (s *SelfUpdateService) noticeFor(state domain.UpdateState, now time.Time) (
 				return string(outcome), domain.FailureNotice(outcome, version, s.Running(), target.Path, state.LastReason, state.NewestSHA256), false
 			}
 		}
-		if mode == domain.UpdateCheckOnly && s.kind == domain.BuildRelease {
-			if consent, damaged := s.Consent(); (consent == domain.ConsentOff || damaged) && !shownToday("decline") {
-				return "decline", domain.DeclineWarning, false
-			}
+		if mode == domain.UpdateCheckOnly && s.kind == domain.BuildRelease && (sw.Consent == domain.ConsentOff || sw.ConsentDamaged) &&
+			!shownToday("decline") && !answeredNoToday(sw, now) {
+			return "decline", domain.DeclineWarning, false
 		}
 	}
 	// No check has completed for a week: GitHub was never reached, it
@@ -659,6 +724,15 @@ func (s *SelfUpdateService) noticeFor(state domain.UpdateState, now time.Time) (
 		}
 	}
 	return "", "", false
+}
+
+// answeredNoToday reports whether the answer no, or `cxt update auto off`,
+// was given less than a day ago. Both print the decline warning themselves,
+// so it counts as shown, also when another cxt held the update lock then
+// and nothing marked it.
+func answeredNoToday(sw domain.UpdateSwitches, now time.Time) bool {
+	at := sw.ConsentAt
+	return sw.Consent == domain.ConsentOff && !sw.ConsentDamaged && !at.IsZero() && now.Sub(at) < noticeEvery && !at.After(now.Add(time.Minute))
 }
 
 func parseUpdateTime(s string) (time.Time, bool) {

@@ -28,7 +28,7 @@ func TestConsentStates(t *testing.T) {
 		t.Fatalf("no answer yet: %+v", sw)
 	}
 	for _, c := range []domain.UpdateConsent{domain.ConsentOn, domain.ConsentOff} {
-		if err := store.SetConsent(c); err != nil {
+		if err := store.SetConsent(c, time.Now()); err != nil {
 			t.Fatal(err)
 		}
 		if sw := store.Switches(); sw.Consent != c || sw.ConsentDamaged {
@@ -185,7 +185,7 @@ func TestRootWithAnotherUsersHomeWritesNothing(t *testing.T) {
 		t.Fatalf("update: %v", err)
 	}
 	store.NoteCrash("collector", "9.9.9", time.Now())
-	if err := store.SetConsent(domain.ConsentOn); err == nil {
+	if err := store.SetConsent(domain.ConsentOn, time.Now()); err == nil {
 		t.Fatal("the answer was written")
 	}
 	// The service's own paths, including `sudo cxt update --check`.
@@ -492,7 +492,7 @@ func TestWriteCheckFailsWhereSetConsentFails(t *testing.T) {
 	if err := update(); err != nil {
 		t.Fatalf("the case stops Update: %v", err)
 	}
-	if err := store.SetConsent(domain.ConsentOn); err == nil {
+	if err := store.SetConsent(domain.ConsentOn, time.Now()); err == nil {
 		t.Fatal("the case does not stop SetConsent")
 	}
 	if err := store.WriteCheck(); err == nil || !strings.Contains(err.Error(), "cxt cannot write "+cxt+":") {
@@ -508,5 +508,68 @@ func TestWriteCheckFailsWhereSetConsentFails(t *testing.T) {
 	}
 	if problem := svc.Facts(ctx).WriteProblem; !strings.Contains(problem, cxt) {
 		t.Errorf("doctor does not say why: %q", problem)
+	}
+}
+
+// The answer is dated when it was given, which Switches reads back: it is
+// how a yes or a no keeps its effect when the update lock was busy. A
+// damaged answer has no date.
+func TestTheAnswerIsDated(t *testing.T) {
+	store, home := testStore(t, nil)
+	at := time.Date(2026, 12, 5, 9, 0, 0, 0, time.UTC)
+	if err := store.SetConsent(domain.ConsentOff, at); err != nil {
+		t.Fatal(err)
+	}
+	if sw := store.Switches(); sw.Consent != domain.ConsentOff || !sw.ConsentAt.Equal(at) {
+		t.Fatalf("%+v", sw)
+	}
+	if err := os.WriteFile(filepath.Join(home, ".cxt", consentFile), []byte("maybe\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if sw := store.Switches(); !sw.ConsentDamaged || !sw.ConsentAt.IsZero() {
+		t.Fatalf("damaged: %+v", sw)
+	}
+	if saved := store.SavedAt(); !saved.IsZero() {
+		t.Fatalf("no state yet, saved at %s", saved)
+	}
+	if err := store.Update(context.Background(), false, func(*domain.UpdateState) error { return nil }); err != nil {
+		t.Fatal(err)
+	}
+	if saved := store.SavedAt(); time.Since(saved) > time.Minute {
+		t.Fatalf("saved at %s", saved)
+	}
+}
+
+// A write that the permissions allow but the system refused (a read-only
+// file system, a sandbox) is told apart from a full disk, a lock that does
+// not work, and permissions that do not allow it, which are problems
+// wherever cxt runs.
+func TestWriteCheckTellsARefusalApart(t *testing.T) {
+	store, home := testStore(t, nil)
+	cxt := filepath.Join(home, ".cxt")
+	if err := os.Mkdir(cxt, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	failure := func(errno syscall.Errno) error {
+		return store.writeCheckFailure(cxt, cxt, &os.PathError{Op: "open", Path: filepath.Join(cxt, ".cxt-write-check-1"), Err: errno})
+	}
+	for errno, want := range map[syscall.Errno]bool{syscall.EROFS: true, syscall.EPERM: true, syscall.EACCES: true, syscall.ENOSPC: false, syscall.EIO: false} {
+		err := failure(errno)
+		if got := errors.Is(err, outbound.ErrUpdateWriteRefused); got != want || !errors.Is(err, errno) || !strings.HasPrefix(err.Error(), "cxt cannot write "+cxt+": ") {
+			t.Errorf("%v: refused %v, %v", errno, got, err)
+		}
+	}
+	// Permissions that do not let this user write: the person's to change.
+	if err := os.Chmod(cxt, 0o500); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(cxt, 0o700) })
+	if err := failure(syscall.EACCES); errors.Is(err, outbound.ErrUpdateWriteRefused) {
+		t.Errorf("a folder of mode 0500: %v", err)
+	}
+	locks := store.writeCheckFailure(cxt, cxt, &lockFailure{what: "files in /home/u/.cxt", err: syscall.ENOLCK})
+	if !errors.Is(locks, outbound.ErrUpdateNoLocks) || errors.Is(locks, outbound.ErrUpdateWriteRefused) ||
+		locks.Error() != "cxt cannot lock files in /home/u/.cxt: no locks available (a network file system?)" {
+		t.Errorf("locks: %v", locks)
 	}
 }
