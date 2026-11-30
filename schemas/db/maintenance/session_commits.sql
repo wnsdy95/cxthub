@@ -76,13 +76,16 @@ SELECT x.provider, x.session_id, count(*) AS events_read,
            AND EXISTS (SELECT 1 FROM texts y WHERE y.session_id = x.session_id AND y.provider = x.provider AND y.search_lower LIKE '%' || left(c.sha, 7) || '%')) AS commits_its_messages_name
 FROM texts x GROUP BY x.repo_id, x.provider, x.session_id, x.started, x.ended ORDER BY x.started DESC LIMIT 200;
 
-\echo == C7 the commits authored while a report naming no commit ran, and the reports that do name them (newest 300)
+\echo == C7 each commit authored while a report naming no commit ran: those reports, and the reports that do name the commit
 WITH bare AS MATERIALIZED (
   SELECT s.repo_id, s.provider, s.session_id, (s.body->>'started_at')::timestamptz AS started, (s.body->>'ended_at')::timestamptz AS ended
-  FROM anchored_sessions s WHERE jsonb_array_length(COALESCE(s.body->'segments', '[]'::jsonb)) = 0)
-SELECT b.provider, b.session_id, left(c.sha, 7) AS commit, c.authored_at,
+  FROM anchored_sessions s WHERE jsonb_array_length(COALESCE(s.body->'segments', '[]'::jsonb)) = 0),
+during AS MATERIALIZED (
+  SELECT c.repo_id, c.sha, c.authored_at, string_agg(DISTINCT b.provider || ':' || b.session_id, ' ') AS running
+  FROM bare b JOIN remote_git_commits c ON c.repo_id = b.repo_id AND c.authored_at BETWEEN b.started AND b.ended
+  GROUP BY c.repo_id, c.sha, c.authored_at)
+SELECT left(d.sha, 7) AS commit, d.authored_at, d.running AS running_without_naming_a_commit,
        COALESCE((SELECT string_agg(DISTINCT l.provider || ':' || l.session_id || CASE WHEN (o.body->>'sub')::boolean THEN ' (sub)' ELSE '' END, ' ')
                  FROM anchored_session_commits l JOIN anchored_sessions o ON o.repo_id = l.repo_id AND o.provider = l.provider AND o.session_id = l.session_id
-                 WHERE l.repo_id = c.repo_id AND l.commit_sha = c.sha), '(no report names it)') AS named_by
-FROM bare b JOIN remote_git_commits c ON c.repo_id = b.repo_id AND c.authored_at BETWEEN b.started AND b.ended
-ORDER BY c.authored_at DESC LIMIT 300;
+                 WHERE l.repo_id = d.repo_id AND l.commit_sha = d.sha), '(no report names it)') AS named_by
+FROM during d ORDER BY d.authored_at DESC LIMIT 2000;
