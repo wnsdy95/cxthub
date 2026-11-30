@@ -140,6 +140,26 @@ usage without gaining private repository access; only Owners can request a
 recount. Personal usage appears in account settings. Filesystem development
 servers report usage as unavailable; authoritative billing requires PostgreSQL.
 
+A second bounded worker removes conversation chunks that no stored document or
+pending upload names any more, such as the tail chunk of a capture that was
+replaced by a longer one. It waits an hour before deleting a chunk and lowers
+the namespace's usage through the same ledger. `CXT_CHUNK_CLEANUP` decides
+what it may do, on every process that runs it (`cxtd serve` with its own
+workers, `cxt-worker` in the bounded workers profile):
+
+| `CXT_CHUNK_CLEANUP` | Effect |
+|---|---|
+| `report` (default when unset or empty) | Finds and checks orphans exactly as a deletion would, rolls back, and logs per repository what it would remove. Deletes nothing and leaves storage usage unchanged. |
+| `delete` | Deletes the orphans, and says so once in the log at start. |
+| `off` | The worker does not start and says so once in the log. |
+
+Any other value fails startup. Roll out with the default: deploy, read the
+`chunk cleanup report:` lines for at least two hours, then set `delete` and
+restart. To stop deleting later, set `off` (or `report`) and restart; that is
+an environment change, not a code deploy. See
+[orphan chunk cleanup](../docs/CONVERSATION_MEMORY_STORAGE.md#orphan-chunk-cleanup-on-postgresql)
+for its limits and log lines.
+
 
 ### Background workers
 

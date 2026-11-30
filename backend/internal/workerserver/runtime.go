@@ -38,6 +38,11 @@ type applicationWorkerEnvironment struct {
 
 func applicationWorkerEnvironmentFromEnvironment() (applicationWorkerEnvironment, error) {
 	var environment applicationWorkerEnvironment
+	cleanup, err := serverruntime.ChunkCleanupFromEnvironment()
+	if err != nil {
+		return applicationWorkerEnvironment{}, err
+	}
+	environment.configuration.ChunkCleanup = cleanup
 	environment.configuration.NotificationSender = webhookdelivery.New()
 	if key := strings.TrimSpace(os.Getenv("RESEND_API_KEY")); key != "" {
 		environment.configuration.InvitationSender = resend.New(key)

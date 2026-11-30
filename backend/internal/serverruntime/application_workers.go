@@ -16,6 +16,9 @@ type ApplicationWorkerConfig struct {
 	GitHubWorker       *app.GitHubWorker
 	InvitationSender   outbound.InvitationMailer
 	NotificationSender outbound.NotificationSender
+	// ChunkCleanup is what the orphan chunk cleanup may do
+	// (CXT_CHUNK_CLEANUP); the zero value is the default, report.
+	ChunkCleanup domain.DocChunkCleanup
 }
 
 func newApplicationWorkers(storage store.Store, config ApplicationWorkerConfig) ([]workerBinding, error) {
@@ -52,7 +55,7 @@ func newApplicationWorkers(storage store.Store, config ApplicationWorkerConfig) 
 		return nil, fmt.Errorf("configure invitation email worker: %w", err)
 	}
 	maintenanceWorkers, err := app.NewMaintenanceWorkers(app.MaintenanceWorkersConfig{
-		Profile: systemmaintenance.Complete, Repositories: storage,
+		Profile: systemmaintenance.Complete, Repositories: storage, ChunkCleanup: config.ChunkCleanup,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("configure maintenance workers: %w", err)
@@ -67,5 +70,6 @@ func newApplicationWorkers(storage store.Store, config ApplicationWorkerConfig) 
 		{name: "invitation-email", run: invitationEmailWorker.Run},
 		{name: "runtime-maintenance", run: maintenanceWorkers.Runtime.Run},
 		{name: "storage-maintenance", run: maintenanceWorkers.Storage.Run},
+		{name: "chunk-maintenance", run: maintenanceWorkers.Chunks.Run},
 	}...), nil
 }

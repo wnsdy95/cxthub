@@ -79,3 +79,16 @@ func TestWave48DeliveryWorkerDoesNotReinterpretStoredEmailSettings(test *testing
 		test.Fatal("delivery worker fell back to local storage", err)
 	}
 }
+
+func TestWorkerRootRejectsAnUnknownChunkCleanupBeforeStorage(test *testing.T) {
+	data := wave48ProviderRootEnvironment(test)
+	test.Setenv("CXT_POSTGRES_DSN", "postgres://user:chunk-secret@localhost/untouched")
+	test.Setenv("CXT_CHUNK_CLEANUP", "yes")
+	worker, err := OpenWorker(context.Background())
+	if worker != nil || !errors.Is(err, domain.ErrValidation) || !strings.Contains(err.Error(), "CXT_CHUNK_CLEANUP must be off, report or delete") || strings.Contains(err.Error(), "chunk-secret") {
+		test.Fatal("worker started with an unknown chunk cleanup setting", err)
+	}
+	if _, err := os.Stat(data); !errors.Is(err, os.ErrNotExist) {
+		test.Fatal("unknown chunk cleanup setting touched local storage", err)
+	}
+}

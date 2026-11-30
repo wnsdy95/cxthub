@@ -318,7 +318,9 @@ func (fixture *serverLifecyclePGFixture) assertChildConnectionsReleased(test *te
 	child.assertRunning(test)
 }
 
-func startServerLifecycleProcess(test *testing.T, fixture *serverLifecyclePGFixture, address, mode string) *serverLifecycleProcess {
+// startServerLifecycleProcess runs serve in a child process with only the
+// fixture's environment; environment adds NAME=value entries to it.
+func startServerLifecycleProcess(test *testing.T, fixture *serverLifecyclePGFixture, address, mode string, environment ...string) *serverLifecycleProcess {
 	test.Helper()
 	executable, err := os.Executable()
 	if err != nil {
@@ -346,6 +348,7 @@ func startServerLifecycleProcess(test *testing.T, fixture *serverLifecyclePGFixt
 		"CXT_POSTGRES_DSN="+fixture.dsn,
 		"CXT_MIGRATIONS_DIR="+fixture.migrations,
 	)
+	command.Env = append(command.Env, environment...)
 	logPath := filepath.Join(directory, "process.log")
 	output, err := os.Create(logPath)
 	if err != nil {

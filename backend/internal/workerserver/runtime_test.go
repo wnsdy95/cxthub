@@ -1,8 +1,11 @@
 package workerserver
 
 import (
+	"errors"
+	"strings"
 	"testing"
 
+	"github.com/wnsdy95/cxthub/backend/internal/domain"
 	"github.com/wnsdy95/cxthub/backend/internal/serverruntime"
 )
 
@@ -11,6 +14,7 @@ func wave48ClearWorkerSources(test *testing.T) {
 	for _, variable := range []string{
 		"CXT_PENDING_PROJECTION_REPOS", "CXT_GRAPH_PROJECTION_REPOS", "CXT_GRAPH_SHADOW_REPOS", "CXT_MEMORY_PREPARATION_REPOS",
 		"CXT_GITHUB_APP_ID", "CXT_GITHUB_APP_CLIENT_ID", "CXT_GITHUB_APP_CLIENT_SECRET", "CXT_GITHUB_APP_PRIVATE_KEY", "CXT_GITHUB_APP_SLUG", "CXT_GITHUB_APP_WEBHOOK_SECRET", "RESEND_API_KEY",
+		"CXT_CHUNK_CLEANUP",
 	} {
 		test.Setenv(variable, "")
 	}
@@ -51,5 +55,30 @@ func TestWave48WorkerGitHubOriginUsesSameAPIPolicy(test *testing.T) {
 	test.Setenv("CXT_PUBLIC_URL", "http://localhost:5173")
 	if _, err := applicationWorkerEnvironmentFromEnvironment(); err == nil || err.Error() != "invalid worker GitHub App configuration" {
 		test.Fatal("worker rejected the loopback origin before validating its provider key", err)
+	}
+}
+
+// The worker hands its chunk cleanup the operator's setting, reports when none
+// is set, and refuses an unknown one before any provider or storage.
+func TestWorkerEnvironmentCarriesTheChunkCleanupSetting(test *testing.T) {
+	for configured, want := range map[string]domain.DocChunkCleanup{
+		"": domain.DocChunkCleanupReport, "off": domain.DocChunkCleanupOff,
+		"report": domain.DocChunkCleanupReport, "delete": domain.DocChunkCleanupDelete,
+	} {
+		wave48ClearWorkerSources(test)
+		test.Setenv("CXT_CHUNK_CLEANUP", configured)
+		environment, err := applicationWorkerEnvironmentFromEnvironment()
+		if err != nil || environment.configuration.ChunkCleanup != want {
+			test.Fatalf("CXT_CHUNK_CLEANUP=%q gave %q, want %q (%v)", configured, environment.configuration.ChunkCleanup, want, err)
+		}
+		configuration, err := environment.sources(nil)
+		if err != nil || configuration.ChunkCleanup != want {
+			test.Fatal("worker sources dropped the chunk cleanup setting", configured, configuration.ChunkCleanup, err)
+		}
+	}
+	wave48ClearWorkerSources(test)
+	test.Setenv("CXT_CHUNK_CLEANUP", "purge")
+	if _, err := applicationWorkerEnvironmentFromEnvironment(); !errors.Is(err, domain.ErrValidation) || !strings.Contains(err.Error(), "CXT_CHUNK_CLEANUP must be off, report or delete") {
+		test.Fatal("unknown chunk cleanup setting accepted", err)
 	}
 }
