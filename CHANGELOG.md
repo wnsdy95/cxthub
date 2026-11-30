@@ -7,13 +7,31 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.3.1] - 2026-11-30
+
 ### Added
 
-- The CLI repository gets a `vX.Y.Z` tag for each release tag the owner pushes
-  here, once its "Mirror release tag" workflow is turned on, so
+- `cxt-admin convert-root-docs` converts the conversation documents an earlier
+  CLI stored in the manifest-root format, which the server no longer reads,
+  into the format it reads, from the chunks the server already holds, and
+  points every session report that named one at the new document. It only
+  reports what it would do unless given `--apply`. See "Converting the earlier
+  conversation documents" in `deploy/RENDER.md`.
+- This repository's "Mirror release tag" workflow
+  (`.github/workflows/release-tag.yml`) gives the CLI repository the same
+  `vX.Y.Z` tag after the Release workflow of a release tag succeeds, so
   `go install github.com/wnsdy95/cxthub-cli/cmd/cxt@latest` installs the
-  release and pkg.go.dev shows it. Each export is also announced to the Go
-  module proxy.
+  release and pkg.go.dev shows it. It runs only while the repository variables
+  `REPOSITORY_SYNC_ENABLED` and `CLI_RELEASE_TAGS_ENABLED` are `true`, and it
+  mirrors only a signed annotated tag of the owner, for the next version, on
+  the `main` commit the CLI repository exports. Push each such tag on its own,
+  never with `git push --tags`, as `docs/RELEASING.md` says. v0.2.0 and
+  v0.3.0, made before signing was required, can be back-filled by a manual
+  run. Before setting `CLI_RELEASE_TAGS_ENABLED`, do the owner steps under
+  "CLI version tags" in `docs/REPOSITORY_DISTRIBUTION.md`, among them moving
+  `REPOSITORY_SYNC_APP_PRIVATE_KEY` into the `repository-sync` environment,
+  limited to `main`, and deleting the repository secret of that name. Each
+  export is also announced to the Go module proxy.
 - `cxt version` prints the module version of a binary built with `go install`.
 
 ### Changed
@@ -22,21 +40,108 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   command list of the CLI repository's README are generated from the table
   `cxt help` prints, and tests fail when either is out of date. Package
   comments say what each package does today. `cxt help <command>` and
-  `cxt <command> -h` show the command's lines of the help and the section of
-  the CLI reference; for a session command such as `cxt push -h` that is the
-  command's own lines, not the whole group.
-
-- cxt sends every conversation as one whole document, the one format the server
-  reads, also in a clone where
-  `cxt config capture.identity cxt-manifest-sha256-v1` was set. In such a clone
-  the first automatic upload after the upgrade reads each conversation again;
-  the server already holds what it converted, so nothing new is sent and every
-  report is unchanged. A clone without that setting reads nothing again.
+  `cxt <command> -h` print the command's usage, its lines of that table and
+  the name of the section of the CLI reference (`docs/CLI.md`) that describes
+  it. For a session command such as `cxt push -h`, the table lines are the
+  command's own, not the whole group's, under the usage line of all the
+  session commands.
+- cxt sends every conversation in the one format the server reads, each of its
+  parts as a whole document and never as a manifest-root document, also in a
+  clone where `cxt config capture.identity cxt-manifest-sha256-v1` was set. In
+  such a clone the first automatic upload after the upgrade reads each
+  conversation again; the server already holds what it converted, so nothing
+  new is sent and every report is unchanged. A clone without that setting
+  reads nothing again.
 - `cxt config capture.identity cxt-manifest-sha256-v1` is refused. The setting
   only clears an earlier preference: `cxt config capture.identity legacy`, which
   works offline. Reading it says when such a preference is still stored and that
   cxt ignores it. `cxt remote set-endpoint` and `cxt setup` moving a clone's
   origin clear the preference instead of asking the server to confirm it.
+- The server refuses a new or changed session report that names a
+  manifest-root conversation document (409 `unsupported_document_identity`),
+  unless it publishes that format.
+- A report naming a conversation document the repository does not hold is
+  refused (422 `content_not_held`); cxt then forgets the parts it had sealed
+  for that session and uploads its whole conversation again on the next run.
+- `cxt push --json` gives a session the server kept (see Fixed) the state
+  `kept`, and counts such sessions in `kept` (when not zero).
+  `content_not_uploaded` now counts only the reports that went up without
+  their conversation, not the refused or kept ones. `cxt log` says of such an
+  upload "report not replaced".
+- Search keeps at most the first 256 KiB of an event's text and leaves out NUL
+  characters, so one very large message cannot exhaust a small database's
+  memory.
+- The web fixes what a review of every screen found (122 of 138 problems
+  fixed, 14 in part). For the conversation page,
+  `GET /api/v1/repos/{repoID}/anchored-sessions/{provider}/{sessionID}/events`
+  gives a deferred tool call or result that is small enough for the server to
+  read the optional field `head` (its argument or first line), and with it
+  `provider_tool_name` on a call and `is_error` on a result. A conversation hit
+  of the session search, also through MCP `session_search`, is dated by when
+  its message was recorded, or else by the end of its segment, instead of by
+  the end of the session.
+
+### Fixed
+
+- A report that comes without the conversation no longer replaces a stored
+  report that has one, which emptied that session's conversation on the
+  server: the server answers 409 `conversation_kept`, and cxt shows the session
+  as kept and reads it again on its next run.
+- A manifest-root document job refused because the server does not publish
+  that format is rejected at once instead of being retried.
+- The install script's closing hint names
+  `cxt setup https://cxthub.io/<owner>/<repository>` instead of cxthub.com.
+
+### Upgrade notes
+
+- Deploy the API and MCP service first, then the web. If the database holds
+  manifest-root conversation documents, run `cxt-admin convert-root-docs`
+  (below), first without `--apply`, then with it; until then those
+  conversations cannot be opened, searched or read through MCP. Then release
+  the CLI.
+- This release has no migration and needs no new runtime rights. The database
+  stays at 0171, with the 171-migration catalog and process admission
+  protocol 7 of 0.3.0, so `migrate --apply` has nothing to apply and the
+  rights job need not run again. As for every release, "Bounded process
+  control compatibility" in `docs/DATABASE_MIGRATIONS.md` asks that the old
+  release's API, MCP and worker be stopped before the new ones start.
+- Automatic deploys of `cxthub-api` and `cxthub-mcp` stay off:
+  `deploy/render-repositories.yaml` sets `autoDeployTrigger: "off"`, and each
+  release is deployed by hand. Step 7 of "Upgrading a 0170 database to 0171"
+  in 0.3.0's `deploy/RENDER.md` said to turn them back on. If you did, turn
+  them off again, so that this release is deployed in the order above, after
+  the old release is stopped.
+- `cxt-admin convert-root-docs` is for the PostgreSQL store only. It runs as
+  the account the API uses (its `CXT_POSTGRES_DSN`), not the operator's
+  migration account, while the services keep running. On Render use
+  `deploy/render-convert-root-docs.yaml`; elsewhere use the image of
+  `deploy/convert-root-docs.Dockerfile`, because the migration image's
+  entrypoint is `cxt-admin migrate`. Follow "Converting the earlier
+  conversation documents" in `deploy/RENDER.md`. After the report-only run,
+  convert one document (`CONVERT_ONLY`), then three (`CONVERT_LIMIT=3`), and
+  open their sessions on the web before converting the rest. Apply only with
+  2 GB or more of free disk; the job stops once the database reaches
+  `CONVERT_MAX_DB_BYTES`, 18 GB by default. Set `CONVERT_APPLY=false` again
+  after every apply run, as the job keeps a yearly schedule; at the end,
+  remove its `CXT_POSTGRES_DSN` and delete the job.
+- A cxt of v0.3.0 or earlier, in a clone where
+  `cxt config capture.identity cxt-manifest-sha256-v1` was set, cannot upload
+  new or grown sessions to a server that does not publish that format (the
+  default) until it is upgraded or `cxt config capture.identity legacy` is
+  run in that clone. That command works offline, and the server's 409 refusal
+  names it. Such a cxt stops its run at the first conversation it would
+  upload, with "unsupported document identity". A changed report that names
+  one of its earlier root documents is refused: with 422 `content_not_held`
+  once the document was converted, or with 409 `unsupported_document_identity`
+  before that. After either fix, the first automatic run reads each
+  conversation again; the server already holds what it converted, so nothing
+  new is sent and every report is unchanged.
+- Until a computer runs this cxt, a cxt of v0.3.0 or earlier lists a session
+  the server kept (409 `conversation_kept`) among the refused sessions, which
+  it says "are not on the server", and `cxt push` exits with "N of M session
+  reports were refused". Nothing is lost: the server keeps the earlier report
+  and its conversation, and the next run that can upload the conversation
+  sends both. This cxt lists such a session as kept and does not fail.
 
 ## [0.3.0] - 2026-11-29
 
@@ -298,7 +403,8 @@ the upgrade notes before deploying.
 - Workspace access control, pending-session review, shared settings, and
   end-to-end encrypted secret-mask distribution.
 
-[Unreleased]: https://github.com/wnsdy95/cxthub/compare/v0.3.0...HEAD
+[Unreleased]: https://github.com/wnsdy95/cxthub/compare/v0.3.1...HEAD
+[0.3.1]: https://github.com/wnsdy95/cxthub/compare/v0.3.0...v0.3.1
 [0.3.0]: https://github.com/wnsdy95/cxthub/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/wnsdy95/cxthub/compare/v0.1.1...v0.2.0
 [0.1.1]: https://github.com/wnsdy95/cxthub/compare/v0.1.0...v0.1.1
