@@ -72,6 +72,7 @@ var commandArgSpecs = map[string]commandArgSpec{
 	"settings":  {usage: "cxt settings pull|list|restore [n]", minArgs: 1, maxArgs: 2},
 	"hooks":     {usage: "cxt hooks install|uninstall", minArgs: 1, maxArgs: 1},
 	"hook":      {usage: "cxt hook --provider claude|codex --event <event>", flags: commandFlags([]string{"--provider", "--event"}, nil)},
+	"update":    {usage: "cxt update [--check | --undo] | cxt update auto [on|off|ask]", maxArgs: 2, flags: commandFlags(nil, []string{"--check", "--undo"})},
 	"version":   {usage: "cxt version"},
 	"--version": {usage: "cxt --version"},
 }
@@ -106,6 +107,11 @@ func PreflightArgs(args []string) (handled bool, err error) {
 		if len(args) != 3 {
 			return false, fmt.Errorf("usage: cxt help [command]")
 		}
+		// `cxt help -h` is `cxt help help`, as -h is for every other command.
+		if args[2] == "-h" || args[2] == "--help" {
+			printUsage()
+			return true, nil
+		}
 		return printSubcommandUsage(args[2])
 	}
 	if cmd == "git-hook" {
@@ -116,6 +122,11 @@ func PreflightArgs(args []string) (handled bool, err error) {
 		return false, err
 	}
 	if help {
+		// `cxt push -h` is `cxt segments push -h`: it prints the help of push,
+		// as `cxt help push` does, not that of the whole group.
+		if cmd == "segments" && len(args) > 2 && segmentVerbs[args[2]] {
+			return printSubcommandUsage(args[2])
+		}
 		return printSubcommandUsage(cmd)
 	}
 	return false, nil
@@ -126,6 +137,7 @@ func printSubcommandUsage(cmd string) (bool, error) {
 		printUsage()
 		return true, nil
 	}
+	name := cmd
 	if segmentVerbs[cmd] {
 		cmd = "segments"
 	}
@@ -133,7 +145,7 @@ func printSubcommandUsage(cmd string) (bool, error) {
 	if !ok {
 		return false, unknownCommandError(cmd)
 	}
-	fmt.Printf("usage: %s\n", spec.usage)
+	fmt.Println(renderCommandHelp(name, spec.usage))
 	return true, nil
 }
 
@@ -296,6 +308,17 @@ func validateCommand(cmd string, p *parsedCommand, spec commandArgSpec) error {
 			valid = len(pos) == 3 && only()
 		case "remove", "rm":
 			valid = len(pos) == 2 && only()
+		default:
+			valid = false
+		}
+	case "update":
+		_, check := flags["--check"]
+		_, undo := flags["--undo"]
+		switch {
+		case len(pos) == 0:
+			valid = !(check && undo)
+		case sub == "auto":
+			valid = len(flags) == 0 && (len(pos) == 1 || pos[1] == "on" || pos[1] == "off" || pos[1] == "ask")
 		default:
 			valid = false
 		}

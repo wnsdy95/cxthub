@@ -1,0 +1,857 @@
+#!/usr/bin/env bash
+# Sign and publish a cxt release. The OWNER runs this on the owner's own
+# computer (macOS or Linux), never CI and never an agent:
+#
+#   scripts/sign-release.sh vX.Y.Z [--urgent] [--key PATH] [--bridge-key PATH] [--dry-run]
+#
+# The Release workflow leaves vX.Y.Z as a DRAFT release, which no computer
+# installs. This script:
+#
+#   1. checks the tag: a tag object made for vX.Y.Z (its tag header), `git
+#      verify-tag`, and the same tag object on GitHub;
+#   2. checks the draft: above the latest release, on a commit that contains
+#      the latest release's, still a draft, the four archives and
+#      checksums.txt, no release statement yet;
+#   3. rebuilds the four binaries in a clean git worktree of the tag, with the
+#      Go toolchain that the tag's cli/go.mod pins, CGO_ENABLED=0, -trimpath,
+#      -buildvcs=false and the release ldflags, exactly as .goreleaser.yaml
+#      builds them;
+#   4. downloads the draft's assets into an empty directory, checks
+#      checksums.txt, and extracts each archive's files WITHOUT RUNNING ANY OF
+#      THEM;
+#   5. refuses unless every program is byte-identical to the rebuild (it
+#      prints `go version -m` of both on a mismatch) and the other archive
+#      files equal the tag's;
+#   6. only then runs the rebuild's `cxt version`;
+#   7. writes the release statement cxt-release.txt, shows it and asks y/N;
+#   8. signs it with `ssh-keygen -Y sign -n cxt-release` (a FIDO sk-ssh-ed25519
+#      key needs a touch, a passphrase-protected ssh-ed25519 key its
+#      passphrase), and verifies each signature against the tag's
+#      distrib/allowed_signers, and against that of the latest release and of
+#      every stable release published in the last 12 months, so that
+#      computers that run any of them accept this one (the bridge rule);
+#   9. uploads the statement and signature(s) to the draft, reads them back,
+#      and publishes the release (--latest for vX.Y.Z, --prerelease for an rc).
+#
+# Computers install a published release by themselves only after its
+# statement's auto-after time: the publish time + 24 hours, or the publish
+# time with --urgent. `cxt update` does not wait.
+#
+#   --key PATH         the release key (default ~/.ssh/cxt_release_1); PATH.pub
+#                      must exist. A .pub path signs with the ssh-agent's key.
+#   --bridge-key PATH  a second signature, cxt-release.txt.bridge.sig, by
+#                      another trusted key, such as the offline backup key
+#                      while a key is being changed (docs/RELEASING.md).
+#   --urgent           computers may install the release at once.
+#   --dry-run          everything but the upload and the publish, and it signs
+#                      with a throwaway key, never yours: a statement your key
+#                      signed is a release statement for good. The files are
+#                      kept in a directory this prints.
+#
+# Needs bash, git, go, gh (logged in), ssh-keygen (OpenSSH 8.2 or later; for a
+# FIDO key, one built with FIDO support: on macOS, Homebrew's openssh first on
+# PATH), tar, and sha256sum or shasum. Go downloads the pinned toolchain
+# itself.
+#
+# The same rebuild-and-compare runs without a tag, key or gh, for a goreleaser
+# snapshot of the current commit (ci.yml and release.yml use it):
+#
+#   scripts/sign-release.sh --check-reproducible DIST_DIR VERSION
+#
+# It never prints key material: only public key fingerprints.
+set -euo pipefail
+
+REPO=wnsdy95/cxthub
+NAMESPACE=cxt-release
+PRINCIPAL=cxt-release
+PLATFORMS=(darwin_amd64 darwin_arm64 linux_amd64 linux_arm64)
+# The files every archive holds besides cxt, from the tag's tree.
+ARCHIVE_EXTRA_FILES=(LICENSE NOTICE THIRD_PARTY_NOTICES.md)
+STAGING_SECONDS=86400
+# The bridge rule: computers that run any stable release published in the
+# last 12 months must accept the next one.
+BRIDGE_SECONDS=$((365 * 86400))
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+
+# The builds section of .goreleaser.yaml that build_release_binaries repeats,
+# without comments and blank lines. A tag whose section differs is refused,
+# because the rebuild would not be the build that made the draft.
+EXPECTED_BUILD_SECTION='  - id: cxt
+    dir: cli
+    main: ./cmd/cxt
+    binary: cxt
+    env: [CGO_ENABLED=0]
+    goos: [darwin, linux]
+    goarch: [amd64, arm64]
+    flags: [-trimpath, -buildvcs=false]
+    ldflags: ["-s -w -X main.version={{.Version}}"]
+    mod_timestamp: "{{ .CommitTimestamp }}"'
+
+say() { printf '%s\n' "$*" >&2; }
+step() { printf '\n==> %s\n' "$*" >&2; }
+die() {
+  printf 'sign-release: %s\n' "$*" >&2
+  exit 1
+}
+usage() {
+  sed -n '2,/^set -euo pipefail$/{/^set -euo/d;s/^# \{0,1\}//;p;}' "${BASH_SOURCE[0]}" >&2
+}
+usage_error() {
+  printf 'sign-release: %s\n' "$*" >&2
+  printf 'usage: scripts/sign-release.sh vX.Y.Z [--urgent] [--key PATH] [--bridge-key PATH] [--dry-run]\n' >&2
+  printf '       scripts/sign-release.sh --check-reproducible DIST_DIR VERSION\n' >&2
+  exit 2
+}
+
+# Helpers that tests replace.
+now_epoch() { date -u +%s; }
+require_terminal() {
+  [ -t 0 ] && [ -t 2 ] || die "run this in a terminal: it shows the release statement and asks before it signs"
+}
+confirm() {
+  local answer=""
+  printf '%s [y/N] ' "$1" >/dev/tty
+  IFS= read -r answer </dev/tty || answer=""
+  case "$answer" in
+    y | Y | yes | Yes | YES) return 0 ;;
+    *) return 1 ;;
+  esac
+}
+
+# tag_version vX.Y.Z prints X.Y.Z; only vX.Y.Z and vX.Y.Z-rc.N are releases.
+tag_version() {
+  local pattern='^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-rc\.(0|[1-9][0-9]*))?$'
+  [[ "$1" =~ $pattern ]] || return 1
+  printf '%s\n' "${1#v}"
+}
+
+is_rc() { case "$1" in *-rc.*) return 0 ;; *) return 1 ;; esac; }
+
+# version_key X.Y.Z[-rc.N] prints a key that sorts like the versions do:
+# 0.3.2-rc.1 < 0.3.2 < 0.3.3-rc.1.
+version_key() {
+  local core="${1%%-rc.*}" rc=999999 major minor patch
+  if is_rc "$1"; then rc="${1##*-rc.}"; fi
+  IFS=. read -r major minor patch <<EOF
+$core
+EOF
+  printf '%06d%06d%06d%06d\n' "$major" "$minor" "$patch" "$rc"
+}
+
+# version_above A B succeeds when version A is above version B.
+version_above() { [[ "$(version_key "$1")" > "$(version_key "$2")" ]]; }
+
+sha256_of() {
+  local line
+  if command -v sha256sum >/dev/null 2>&1; then
+    line="$(sha256sum <"$1")" || return 1
+  else
+    line="$(shasum -a 256 <"$1")" || return 1
+  fi
+  line="${line%% *}"
+  [[ "$line" =~ ^[0-9a-f]{64}$ ]] || return 1
+  printf '%s\n' "$line"
+}
+
+utc_time() {
+  date -u -d "@$1" +%Y-%m-%dT%H:%M:%SZ 2>/dev/null || date -u -r "$1" +%Y-%m-%dT%H:%M:%SZ
+}
+
+# pinned_toolchain cli/go.mod prints goX.Y.Z: the toolchain line, else the go
+# line, as actions/setup-go reads go-version-file for the Release workflow.
+pinned_toolchain() {
+  local value
+  value="$(sed -n 's/^toolchain[[:space:]][[:space:]]*\(go[^[:space:]]*\)[[:space:]]*$/\1/p' "$1")"
+  if [ -z "$value" ]; then
+    value="$(sed -n 's/^go[[:space:]][[:space:]]*\([^[:space:]]*\)[[:space:]]*$/go\1/p' "$1")"
+  fi
+  [[ "$value" =~ ^go[0-9]+\.[0-9]+\.[0-9]+$ ]] || return 1
+  printf '%s\n' "$value"
+}
+
+# build_section .goreleaser.yaml prints its builds section without comments
+# and blank lines.
+build_section() {
+  awk '
+    /^builds:[[:space:]]*$/ { inside = 1; next }
+    inside && /^[^[:space:]#]/ { inside = 0 }
+    inside && !/^[[:space:]]*(#.*)?$/ { print }
+  ' "$1"
+}
+
+check_build_config() {
+  local section
+  section="$(build_section "$1")"
+  if [ "$section" != "$EXPECTED_BUILD_SECTION" ]; then
+    say "The builds section of $1 is:"
+    say "$section"
+    say "This script rebuilds only this one:"
+    say "$EXPECTED_BUILD_SECTION"
+    die "the release build changed, so a rebuild by this script would not be the build that made the draft; change build_release_binaries and EXPECTED_BUILD_SECTION in scripts/sign-release.sh together with .goreleaser.yaml"
+  fi
+}
+
+# release_go DIR GOOS GOARCH ARGS... runs the pinned go in DIR with only the
+# settings the Release workflow's goreleaser build has: none of the caller's
+# GOFLAGS, GOEXPERIMENT, go env file or go.work.
+release_go() {
+  local dir="$1" goos="$2" goarch="$3"
+  shift 3
+  (
+    cd "$dir"
+    unset GOFLAGS GOEXPERIMENT GOROOT GOAMD64 GOARM64 GOARM GO386 GOMIPS GOMIPS64 GOPPC64 GORISCV64 GOWASM GODEBUG
+    export GOENV=off GOWORK=off GOFLAGS='' GOTOOLCHAIN="$TOOLCHAIN" CGO_ENABLED=0 GOCACHE="$GO_CACHE" GOOS="$goos" GOARCH="$goarch"
+    case "$goarch" in
+      amd64) export GOAMD64=v1 ;;
+      arm64) export GOARM64=v8.0 ;;
+    esac
+    exec go "$@"
+  )
+}
+
+# build_release_binaries SRC VERSION OUT builds OUT/<os>_<arch>/cxt from
+# SRC/cli as .goreleaser.yaml does.
+build_release_binaries() {
+  local src="$1" version="$2" out="$3" platform goos goarch got
+  TOOLCHAIN="$(pinned_toolchain "$src/cli/go.mod")" ||
+    die "cli/go.mod does not pin a full Go version (go X.Y.Z or toolchain goX.Y.Z), so a rebuild cannot use the Release workflow's toolchain"
+  GO_CACHE="$WORK/gocache"
+  mkdir -p "$GO_CACHE"
+  say "Go toolchain: $TOOLCHAIN (from cli/go.mod; Go downloads it if needed)"
+  got="$(release_go "$src/cli" linux amd64 env GOVERSION)" || die "cannot run Go $TOOLCHAIN"
+  [ "$got" = "$TOOLCHAIN" ] || die "Go reports $got, not $TOOLCHAIN"
+  for platform in "${PLATFORMS[@]}"; do
+    goos="${platform%_*}"
+    goarch="${platform#*_}"
+    mkdir -p "$out/$platform"
+    say "building $platform"
+    release_go "$src/cli" "$goos" "$goarch" build -trimpath -buildvcs=false \
+      "-ldflags=-s -w -X main.version=$version" -o "$out/$platform/cxt" ./cmd/cxt ||
+      die "the rebuild for $platform failed"
+  done
+}
+
+# extract_archive ARCHIVE DEST extracts the archive's files into the empty
+# directory DEST. It refuses unless the archive holds exactly cxt and
+# ARCHIVE_EXTRA_FILES, each once and each a regular file. Nothing is run.
+extract_archive() {
+  local archive="$1" dest="$2" members expected name
+  members="$(tar -tzf "$archive" | LC_ALL=C sort)" || die "$(basename "$archive") is not a readable tar.gz archive"
+  expected="$(printf '%s\n' cxt "${ARCHIVE_EXTRA_FILES[@]}" | LC_ALL=C sort)"
+  if [ "$members" != "$expected" ]; then
+    say "$(basename "$archive") holds:"
+    say "$members"
+    die "$(basename "$archive") does not hold exactly: $(printf '%s ' "$expected")"
+  fi
+  mkdir -p "$dest"
+  for name in cxt "${ARCHIVE_EXTRA_FILES[@]}"; do
+    tar -xzf "$archive" -C "$dest" "$name" || die "cannot extract $name from $(basename "$archive")"
+    [ -f "$dest/$name" ] && [ ! -L "$dest/$name" ] || die "$name in $(basename "$archive") is not a regular file"
+  done
+}
+
+# go_version_m FILE prints the build information Go recorded in FILE. It reads
+# the file and never runs it.
+go_version_m() {
+  (cd "$WORK" && GOENV=off GOTOOLCHAIN=local go version -m "$1") >&2 2>&1 || say "(go version -m cannot read $1)"
+}
+
+# archive_source SRC NAME prints the file of the tree SRC that the archive's
+# NAME is a copy of. The archive's LICENSE is the CLI's own license,
+# cli/LICENSE, since the repository root LICENSE became a map of the licenses
+# by directory; a tree from before that has no cli/LICENSE and packaged the
+# root LICENSE. .goreleaser.yaml names the same files.
+archive_source() {
+  if [ "$2" = LICENSE ] && [ -f "$1/cli/LICENSE" ]; then
+    printf '%s\n' "$1/cli/LICENSE"
+  else
+    printf '%s\n' "$1/$2"
+  fi
+}
+
+# compare_release SRC LOCAL DRAFT refuses unless each DRAFT/<platform>/cxt is
+# byte-identical to LOCAL/<platform>/cxt and each extra archive file to the
+# file of SRC it is a copy of (archive_source).
+compare_release() {
+  local src="$1" local_dir="$2" draft_dir="$3" platform name mismatched=""
+  for platform in "${PLATFORMS[@]}"; do
+    if cmp -s "$local_dir/$platform/cxt" "$draft_dir/$platform/cxt"; then
+      say "$platform: identical ($(sha256_of "$local_dir/$platform/cxt"))"
+    else
+      mismatched="$mismatched $platform"
+      say ""
+      say "$platform: DIFFERENT"
+      say "  your rebuild: sha256 $(sha256_of "$local_dir/$platform/cxt"), $(wc -c <"$local_dir/$platform/cxt" | tr -d ' ') bytes"
+      say "  the draft:    sha256 $(sha256_of "$draft_dir/$platform/cxt"), $(wc -c <"$draft_dir/$platform/cxt" | tr -d ' ') bytes"
+      say "--- go version -m of your rebuild:"
+      go_version_m "$local_dir/$platform/cxt"
+      say "--- go version -m of the draft's program (read, not run):"
+      go_version_m "$draft_dir/$platform/cxt"
+    fi
+    for name in "${ARCHIVE_EXTRA_FILES[@]}"; do
+      if ! cmp -s "$(archive_source "$src" "$name")" "$draft_dir/$platform/$name"; then
+        mismatched="$mismatched $platform/$name"
+        say "$platform: $name in the archive differs from the tag's $(archive_source "$src" "$name" | sed "s|^$src/||")"
+      fi
+    done
+  done
+  if [ -n "$mismatched" ]; then
+    die "the rebuild does not match the draft for:$mismatched. Do not sign or publish this release; docs/RELEASING.md says what to do when the rebuild does not match."
+  fi
+}
+
+# check_checksums ASSETS refuses unless ASSETS/checksums.txt lists the sha256
+# of each archive once, and it matches.
+check_checksums() {
+  local dir="$1" platform archive want got count
+  [ -f "$dir/checksums.txt" ] || die "the draft has no checksums.txt"
+  for platform in "${PLATFORMS[@]}"; do
+    archive="cxt_$platform.tar.gz"
+    [ -f "$dir/$archive" ] || die "the draft has no $archive"
+    count="$(awk -v name="$archive" '$2 == name { n++ } END { print n + 0 }' "$dir/checksums.txt")"
+    [ "$count" = 1 ] || die "checksums.txt lists $archive $count times"
+    want="$(awk -v name="$archive" '$2 == name { print $1 }' "$dir/checksums.txt")"
+    got="$(sha256_of "$dir/$archive")"
+    [ "$want" = "$got" ] || die "$archive has sha256 $got, but checksums.txt says $want"
+  done
+}
+
+# host_platform prints the <os>_<arch> of this computer.
+host_platform() {
+  local os arch
+  case "$(uname -s)" in
+    Darwin) os=darwin ;;
+    Linux) os=linux ;;
+    *) die "this computer is neither macOS nor Linux" ;;
+  esac
+  case "$(uname -m)" in
+    arm64 | aarch64) arch=arm64 ;;
+    x86_64 | amd64) arch=amd64 ;;
+    *) die "this computer is neither arm64 nor amd64" ;;
+  esac
+  printf '%s_%s\n' "$os" "$arch"
+}
+
+# run_rebuild_version LOCAL VERSION runs the rebuild's own `cxt version` (the
+# rebuild only, never a downloaded file) with a scratch HOME.
+run_rebuild_version() {
+  local program got
+  program="$1/$(host_platform)/cxt"
+  mkdir -p "$WORK/home"
+  got="$(cd "$WORK" && HOME="$WORK/home" CXT_AUTO_UPDATE=off "$program" version)" || die "the rebuild's cxt version failed"
+  [ "$got" = "cxt $2" ] || die "the rebuild's cxt version printed '$got', not 'cxt $2'"
+  say "the rebuild prints: $got"
+}
+
+# write_statement VERSION TAG AUTO_AFTER ASSETS LOCAL OUT writes the release
+# statement in its exact form: ASCII, LF line endings, in this order.
+write_statement() {
+  local version="$1" tag="$2" auto_after="$3" assets="$4" local_dir="$5" out="$6" platform digest
+  local lines
+  [[ "$auto_after" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$ ]] || die "auto-after $auto_after is not an RFC 3339 time in UTC"
+  lines="cxt-release 1
+version $version
+tag $tag
+auto-after $auto_after"
+  for platform in "${PLATFORMS[@]}"; do
+    digest="$(sha256_of "$assets/cxt_$platform.tar.gz")" || die "cannot hash cxt_$platform.tar.gz"
+    lines="$lines
+archive $digest  cxt_$platform.tar.gz"
+  done
+  for platform in "${PLATFORMS[@]}"; do
+    digest="$(sha256_of "$local_dir/$platform/cxt")" || die "cannot hash the $platform program"
+    lines="$lines
+binary $digest  cxt_$platform"
+  done
+  printf '%s\n' "$lines" >"$out"
+}
+
+# pinned_install_lines TAG STATEMENT prints, for each platform, the install
+# command pinned to TAG and to the sha256 the signed STATEMENT gives for that
+# platform's program; the install script refuses any other program.
+pinned_install_lines() {
+  local tag="$1" statement="$2" platform digest
+  for platform in "${PLATFORMS[@]}"; do
+    digest="$(awk -v name="cxt_$platform" '$1 == "binary" && $3 == name { print $2 }' "$statement")"
+    [[ "$digest" =~ ^[0-9a-f]{64}$ ]] || die "the statement has no binary line for $platform"
+    printf '  %s: curl -fsSL https://raw.githubusercontent.com/%s/main/distrib/install | CXT_VERSION=%s CXT_SHA256=%s sh\n' \
+      "$platform" "$REPO" "$tag" "$digest"
+  done
+}
+
+# public_key PATH prints the .pub file of a --key or --bridge-key argument.
+public_key() {
+  local key="$1" pub
+  case "$key" in
+    *.pub) pub="$key" ;;
+    *) pub="$key.pub" ;;
+  esac
+  [ -f "$pub" ] || die "$pub does not exist: --key names the release key file, whose .pub file must be next to it (a key recovered with ssh-keygen -K is id_ed25519_sk_rk_cxt-release in the folder it ran in)"
+  case "$key" in
+    *.pub) ;;
+    *) [ -f "$key" ] || die "$key does not exist" ;;
+  esac
+  printf '%s\n' "$pub"
+}
+
+# key_blob PUB prints the key type and base64 blob of a .pub file, and
+# refuses a type that cxt does not verify.
+key_blob() {
+  local type blob rest
+  read -r type blob rest <"$1" || true
+  case "$type" in
+    ssh-ed25519 | sk-ssh-ed25519@openssh.com) ;;
+    *) die "$1 is a $type key; cxt verifies only ssh-ed25519 and sk-ssh-ed25519@openssh.com release keys" ;;
+  esac
+  printf '%s %s\n' "$type" "$blob"
+}
+
+# listed_keys ALLOWED_SIGNERS prints "type blob" of each key the file lists.
+listed_keys() {
+  [ -f "$1" ] || return 0
+  awk '
+    /^[[:space:]]*(#|$)/ { next }
+    { for (i = 1; i < NF; i++) if ($i == "ssh-ed25519" || $i == "sk-ssh-ed25519@openssh.com") { print $i, $(i + 1); break } }
+  ' "$1"
+}
+
+is_listed() { listed_keys "$2" | grep -Fxq -- "$1"; }
+
+# verify_signature ALLOWED SIG STATEMENT checks one signature, prints
+# ssh-keygen's "Good ... signature" line when it verifies, and leaves
+# ssh-keygen's answer in VERIFY_OUTPUT either way.
+VERIFY_OUTPUT=""
+verify_signature() {
+  VERIFY_OUTPUT="$(ssh-keygen -Y verify -f "$1" -I "$PRINCIPAL" -n "$NAMESPACE" -s "$2" <"$3" 2>&1)" || return 1
+  say "$VERIFY_OUTPUT"
+}
+
+# fido_hint PUB prints why a FIDO key may not sign here, or nothing.
+fido_hint() {
+  case "$(cut -d' ' -f1 <"$1")" in
+    sk-*) ;;
+    *) return 0 ;;
+  esac
+  if [ "$(uname -s)" = Darwin ] && [ "$(command -v ssh-keygen)" = /usr/bin/ssh-keygen ] && [ -z "${SSH_SK_PROVIDER:-}" ]; then
+    printf '%s\n' "macOS's own ssh-keygen has no FIDO support; put Homebrew's OpenSSH first on PATH (brew install openssh) for FIDO keys"
+  fi
+}
+
+sign_statement() {
+  local key="$1" statement="$2" out="$3" dir hint
+  dir="$(mktemp -d "$WORK/sign.XXXXXX")"
+  cp "$statement" "$dir/cxt-release.txt"
+  say "signing with $(ssh-keygen -lf "$(public_key "$key")")"
+  if ! ssh-keygen -Y sign -f "$key" -n "$NAMESPACE" "$dir/cxt-release.txt" >&2; then
+    hint="$(fido_hint "$(public_key "$key")")"
+    die "ssh-keygen could not sign with $key${hint:+; $hint}"
+  fi
+  mv "$dir/cxt-release.txt.sig" "$out"
+}
+
+# throwaway_signer DIR NAME makes a throwaway key DIR/NAME for --dry-run and
+# adds it to DIR/allowed_signers.
+throwaway_signer() {
+  ssh-keygen -q -t ed25519 -N '' -C "cxt dry run throwaway key" -f "$1/$2" || die "cannot make a throwaway key"
+  printf '%s namespaces="%s" %s\n' "$PRINCIPAL" "$NAMESPACE" "$(cat "$1/$2.pub")" >>"$1/allowed_signers"
+}
+
+require_tools() {
+  local tool
+  for tool in "$@"; do
+    command -v "$tool" >/dev/null 2>&1 || die "$tool is required"
+  done
+  command -v sha256sum >/dev/null 2>&1 || command -v shasum >/dev/null 2>&1 || die "sha256sum or shasum is required"
+}
+
+cleanup() {
+  local status=$?
+  if [ -n "${WORKTREE:-}" ]; then
+    git -C "$ROOT" worktree remove --force "$WORKTREE" >/dev/null 2>&1 || true
+    git -C "$ROOT" worktree prune >/dev/null 2>&1 || true
+  fi
+  if [ -n "${WORK:-}" ] && [ -d "$WORK" ]; then
+    chmod -R u+w "$WORK" 2>/dev/null || true
+    rm -rf "$WORK"
+  fi
+  return "$status"
+}
+
+start_work() {
+  WORK="$(mktemp -d "${TMPDIR:-/tmp}/cxt-sign-release.XXXXXX")"
+  WORK="$(cd "$WORK" && pwd -P)"
+  trap cleanup EXIT
+  trap 'exit 130' INT TERM
+}
+
+# add_worktree COMMIT checks COMMIT out, clean, into $WORK/src without
+# running any Git hook, and refuses a build section this script does not
+# repeat.
+add_worktree() {
+  WORKTREE="$WORK/src"
+  git -C "$ROOT" -c core.hooksPath=/dev/null -c core.autocrlf=false worktree add --detach --quiet "$WORKTREE" "$1" ||
+    die "cannot check out $1 into a worktree"
+  check_build_config "$WORKTREE/.goreleaser.yaml"
+}
+
+# rebuild_and_compare VERSION ASSETS rebuilds from $WORKTREE, extracts the
+# archives in ASSETS and compares.
+rebuild_and_compare() {
+  local version="$1" assets="$2" platform
+  step "Extracting the archives (nothing in them is run)"
+  for platform in "${PLATFORMS[@]}"; do
+    extract_archive "$assets/cxt_$platform.tar.gz" "$WORK/draft/$platform"
+  done
+  step "Rebuilding the four binaries from the tag's source"
+  build_release_binaries "$WORKTREE" "$version" "$WORK/local"
+  step "Comparing the rebuild with the draft, byte for byte"
+  compare_release "$WORKTREE" "$WORK/local" "$WORK/draft"
+}
+
+check_reproducible() {
+  local dist="$1" version="$2" platform
+  require_tools git go tar cmp
+  [[ "$version" =~ ^[0-9][0-9A-Za-z.+-]*$ ]] || usage_error "$version is not a version"
+  dist="$(cd "$dist" && pwd -P)" || die "$1 is not a directory"
+  for platform in "${PLATFORMS[@]}"; do
+    [ -f "$dist/cxt_$platform.tar.gz" ] || die "$dist has no cxt_$platform.tar.gz"
+  done
+  [ -z "$(git -C "$ROOT" status --porcelain)" ] ||
+    die "the working tree has changes; goreleaser builds them, but this rebuild builds the commit only"
+  start_work
+  add_worktree HEAD
+  rebuild_and_compare "$version" "$dist"
+  say ""
+  say "The rebuild of $(git -C "$ROOT" rev-parse HEAD) is byte-identical to $dist for all four platforms."
+}
+
+# latest_release prints the tag of the latest published release, or nothing
+# when there is none.
+latest_release() {
+  local output
+  if output="$(gh release view --repo "$REPO" --json tagName --jq .tagName 2>&1)"; then
+    printf '%s\n' "$output"
+  elif printf '%s\n' "$output" | grep -qi 'release not found'; then
+    return 0
+  else
+    say "$output"
+    die "cannot read the latest release of $REPO"
+  fi
+}
+
+# bridge_releases LATEST prints the published releases whose computers must
+# accept the new one: LATEST, and every stable release published in the last
+# 12 months, since a computer that was offline may still run one of them and
+# looks only at the latest release when it comes back.
+bridge_releases() {
+  local latest="$1" since listed
+  since="$(utc_time $(($(now_epoch) - BRIDGE_SECONDS)))"
+  listed="$(gh release list --repo "$REPO" --exclude-drafts --exclude-pre-releases --limit 200 --json tagName,publishedAt \
+    --jq '.[] | .tagName + " " + .publishedAt')" || die "cannot list the releases of $REPO"
+  {
+    if [ -n "$latest" ]; then printf '%s\n' "$latest"; fi
+    printf '%s\n' "$listed" | awk -v since="$since" 'NF == 2 && $2 >= since { print $1 }'
+  } | awk 'NF && !seen[$0]++' | while IFS= read -r tag; do
+    if tag_version "$tag" >/dev/null; then printf '%s\n' "$tag"; fi
+  done
+}
+
+# tag_object_of TAG prints the object id of the annotated tag refs/tags/TAG.
+# It refuses a ref that is missing, a lightweight tag, and a tag object made
+# for another tag: Git checks the signature of a tag object, not the name of
+# the ref it is under, so a ref moved to the signed tag object of an older
+# release, by anyone who can push refs to GitHub, would otherwise pass
+# `git verify-tag` as this release.
+tag_object_of() {
+  local object name
+  object="$(git -C "$ROOT" rev-parse -q --verify "refs/tags/$1")" || die "there is no tag $1 here; run git fetch origin tag $1"
+  [ "$(git -C "$ROOT" cat-file -t "$object")" = tag ] || die "$1 is a lightweight tag; releases are signed annotated tags"
+  # The header ends at the first empty line; the message may say anything.
+  name="$(git -C "$ROOT" cat-file tag "$object" | sed -n '/^$/q;s/^tag //p')"
+  [ "$name" = "$1" ] ||
+    die "refs/tags/$1 is the tag object of ${name:-no tag} ($object), not of $1: someone moved the ref. Do not sign it; delete your local tag (git tag -d $1) and find out who pushed it (docs/RELEASING.md)"
+  printf '%s\n' "$object"
+}
+
+# previous_signers TAG FILE writes distrib/allowed_signers of the published
+# release TAG to FILE: the keys that computers running TAG trust. It is empty
+# for a release from before signed releases. The tag must be the tag object
+# of TAG, and a tag whose tree lists keys must verify, so that a moved ref
+# cannot name the keys of another commit.
+previous_signers() {
+  local object
+  object="$(tag_object_of "$1")" || exit 1
+  if git -C "$ROOT" cat-file -e "$object:distrib/allowed_signers" 2>/dev/null; then
+    git -C "$ROOT" show "$object:distrib/allowed_signers" >"$2"
+  else
+    : >"$2"
+  fi
+  if [ -n "$(listed_keys "$2")" ]; then
+    git -C "$ROOT" verify-tag "$object" >/dev/null 2>&1 ||
+      die "git verify-tag $1 failed, so the release keys of $1 cannot be read from it (docs/RELEASING.md: keep earlier tag-signing keys in gpg.ssh.allowedSignersFile)"
+  fi
+}
+
+sign_release() {
+  local tag="$TAG" version="$VERSION" pub bridge_pub="" primary_key bridge_key="" tag_object latest_object remote_object commit name
+  local latest latest_version draft_info auto_after now statement out allowed bridged release releases list listed_anywhere
+  local sign_key="$KEY" sign_bridge_key="$BRIDGE_KEY" verify_allowed
+  # trusted is the tags, separated by spaces, of the bridge releases that list
+  # release keys; their key lists are in $WORK/trusted/<tag>.
+  local trusted=""
+  require_tools git go gh ssh-keygen tar cmp
+  require_terminal
+
+  step "Checking the release keys"
+  pub="$(public_key "$KEY")"
+  primary_key="$(key_blob "$pub")"
+  say "release key: $(ssh-keygen -lf "$pub")"
+  if [ -n "$BRIDGE_KEY" ]; then
+    bridge_pub="$(public_key "$BRIDGE_KEY")"
+    bridge_key="$(key_blob "$bridge_pub")"
+    [ "$bridge_key" != "$primary_key" ] || die "--bridge-key is the same key as --key"
+    say "bridge key:  $(ssh-keygen -lf "$bridge_pub")"
+  fi
+  for name in "$pub" "$bridge_pub"; do
+    if [ -n "$name" ] && [ -n "$(fido_hint "$name")" ]; then say "warning: $(fido_hint "$name")"; fi
+  done
+
+  step "Checking the tag $tag"
+  tag_object="$(tag_object_of "$tag")" || exit 1
+  git -C "$ROOT" verify-tag "$tag_object" >&2 ||
+    die "git verify-tag $tag failed. Releases are tagged with git tag -s. For an SSH-signed tag, git needs gpg.ssh.allowedSignersFile with your tag-signing key (docs/RELEASING.md)"
+  remote_object="$(gh api "repos/$REPO/git/ref/tags/$tag" --jq .object.sha)" || die "GitHub has no tag $tag; push it first"
+  [ "$remote_object" = "$tag_object" ] || die "the tag $tag on GitHub ($remote_object) is not your local tag ($tag_object)"
+  commit="$(git -C "$ROOT" rev-parse "$tag_object^{commit}")"
+  say "$tag is tag object $tag_object at commit $commit, verified, and the same on GitHub"
+  say "commit $(git -C "$ROOT" log -1 --format='%h %cs %s' "$commit")"
+
+  step "Checking the draft release"
+  latest="$(latest_release)"
+  if [ -n "$latest" ]; then
+    latest_version="$(tag_version "$latest")" || die "the latest release, $latest, is not a release tag"
+    version_above "$version" "$latest_version" || die "$tag is not above the latest release, $latest"
+    latest_object="$(tag_object_of "$latest")" || exit 1
+    # A newer version is newer code: a tag on a commit that does not contain
+    # the latest release would ship older code under a higher version.
+    git -C "$ROOT" merge-base --is-ancestor "$latest_object^{commit}" "$commit" ||
+      die "the commit of $tag ($commit) does not contain the commit of the latest release, $latest; a release is tagged on main after the one before it"
+    say "the latest published release is $latest, and $tag contains it"
+  else
+    say "there is no published release yet"
+  fi
+  draft_info="$(gh release view "$tag" --repo "$REPO" --json isDraft,assets --jq '"draft " + (.isDraft | tostring), (.assets[] | "asset " + .name)')" ||
+    die "there is no release for $tag yet; wait until the Release workflow of $tag is green"
+  printf '%s\n' "$draft_info" | grep -Fxq 'draft true' ||
+    die "$tag is already published, not a draft; a published release is never changed (docs/RELEASING.md)"
+  for name in checksums.txt cxt_darwin_amd64.tar.gz cxt_darwin_arm64.tar.gz cxt_linux_amd64.tar.gz cxt_linux_arm64.tar.gz; do
+    printf '%s\n' "$draft_info" | grep -Fxq "asset $name" || die "the draft of $tag has no $name"
+  done
+  if printf '%s\n' "$draft_info" | grep -q '^asset cxt-release\.txt'; then
+    die "the draft of $tag already has a release statement; if an earlier run stopped before publishing, delete its cxt-release.txt assets (gh release delete-asset $tag <name> --repo $REPO) and run this again"
+  fi
+  say "$tag is a draft with the four archives and checksums.txt"
+
+  start_work
+  add_worktree "$commit"
+  allowed="$WORKTREE/distrib/allowed_signers"
+  if [ -z "$(listed_keys "$allowed")" ]; then
+    die "distrib/allowed_signers of $tag lists no release key, so no cxt would accept a signature of it; add the release keys (docs/RELEASING.md, release keys) and release a new version"
+  fi
+  is_listed "$primary_key" "$allowed" || die "$pub is not in distrib/allowed_signers of $tag; sign with a key that $tag lists"
+  # The keys of the latest release, and of every stable release of the last
+  # 12 months, are the ones computers trust now. For each of them that trusts
+  # any key, one of the signatures must be by one of its keys.
+  mkdir -p "$WORK/trusted"
+  releases="$(bridge_releases "$latest")" || die "cannot list the releases computers run"
+  for release in $releases; do
+    list="$WORK/trusted/$release"
+    previous_signers "$release" "$list"
+    if [ -z "$(listed_keys "$list")" ]; then
+      say "$release trusts no release key: computers that run it do not update by themselves and need one manual install"
+      continue
+    fi
+    trusted="$trusted $release"
+    if ! is_listed "$primary_key" "$list" && { [ -z "$bridge_key" ] || ! is_listed "$bridge_key" "$list"; }; then
+      die "computers that run $release trust neither --key nor --bridge-key; add --bridge-key with a key that distrib/allowed_signers of $release lists (docs/RELEASING.md, changing a key)"
+    fi
+  done
+  if [ -n "$bridge_key" ]; then
+    listed_anywhere=false
+    if is_listed "$bridge_key" "$allowed"; then listed_anywhere=true; fi
+    for release in $trusted; do
+      if is_listed "$bridge_key" "$WORK/trusted/$release"; then listed_anywhere=true; fi
+    done
+    [ "$listed_anywhere" = true ] || die "$bridge_pub is in neither distrib/allowed_signers of $tag nor that of a release computers run"
+  fi
+
+  step "Downloading the draft's assets"
+  mkdir -p "$WORK/assets"
+  gh release download "$tag" --repo "$REPO" --dir "$WORK/assets" --pattern 'cxt_*.tar.gz' --pattern checksums.txt ||
+    die "cannot download the draft's assets"
+  check_checksums "$WORK/assets"
+  say "checksums.txt matches the four archives"
+
+  rebuild_and_compare "$version" "$WORK/assets"
+
+  step "Running the rebuild (not the download): cxt version"
+  run_rebuild_version "$WORK/local" "$version"
+
+  step "Writing the release statement"
+  now="$(now_epoch)"
+  if [ "$URGENT" = true ]; then
+    auto_after="$(utc_time "$now")"
+  else
+    auto_after="$(utc_time $((now + STAGING_SECONDS)))"
+  fi
+  out="$WORK/out"
+  mkdir -p "$out"
+  statement="$out/cxt-release.txt"
+  write_statement "$version" "$tag" "$auto_after" "$WORK/assets" "$WORK/local" "$statement"
+  say ""
+  cat "$statement" >&2
+  say ""
+  if is_rc "$version"; then
+    say "Publishing makes $tag a prerelease. Computers never install a prerelease by themselves."
+  else
+    say "Publishing makes $tag the latest release. Computers with automatic updates on install it by themselves after $auto_after."
+  fi
+  if [ "$URGENT" = true ]; then
+    say "--urgent: that is now."
+  fi
+  if [ "$DRY_RUN" = true ]; then
+    say "--dry-run: nothing is uploaded or published, and a throwaway key signs instead of yours."
+  fi
+  confirm "Sign this statement for $tag?" || die "not signed; nothing was uploaded or published"
+
+  step "Signing"
+  verify_allowed="$allowed"
+  if [ "$DRY_RUN" = true ]; then
+    # A statement signed by the release key is a release statement for good:
+    # anyone who can publish a release could publish it. A dry run never
+    # makes one.
+    mkdir -p "$WORK/dry-run"
+    throwaway_signer "$WORK/dry-run" key
+    sign_key="$WORK/dry-run/key"
+    if [ -n "$BRIDGE_KEY" ]; then
+      throwaway_signer "$WORK/dry-run" bridge
+      sign_bridge_key="$WORK/dry-run/bridge"
+    fi
+    verify_allowed="$WORK/dry-run/allowed_signers"
+  fi
+  local files=("$out/cxt-release.txt" "$out/cxt-release.txt.sig")
+  sign_statement "$sign_key" "$statement" "$out/cxt-release.txt.sig"
+  if [ -n "$BRIDGE_KEY" ]; then
+    sign_statement "$sign_bridge_key" "$statement" "$out/cxt-release.txt.bridge.sig"
+    files+=("$out/cxt-release.txt.bridge.sig")
+  fi
+
+  step "Verifying the signatures"
+  verify_signature "$verify_allowed" "$out/cxt-release.txt.sig" "$statement" ||
+    die "the signature does not verify against distrib/allowed_signers of $tag: $VERIFY_OUTPUT"
+
+  if [ "$DRY_RUN" = true ]; then
+    local kept
+    kept="$(mktemp -d "${TMPDIR:-/tmp}/cxt-release-$tag.XXXXXX")"
+    cp "${files[@]}" "$WORK/dry-run/allowed_signers" "$kept/"
+    say ""
+    say "Dry run: the statement and its signature(s) by a throwaway key, which no cxt accepts, are in $kept. Nothing was uploaded or published."
+    return 0
+  fi
+
+  if [ -n "$BRIDGE_KEY" ]; then
+    bridged=false
+    if verify_signature "$allowed" "$out/cxt-release.txt.bridge.sig" "$statement"; then bridged=true; fi
+    for release in $trusted; do
+      if [ "$bridged" = false ] && verify_signature "$WORK/trusted/$release" "$out/cxt-release.txt.bridge.sig" "$statement"; then bridged=true; fi
+    done
+    [ "$bridged" = true ] || die "the bridge signature does not verify: $VERIFY_OUTPUT"
+  fi
+  for release in $trusted; do
+    list="$WORK/trusted/$release"
+    bridged=false
+    if verify_signature "$list" "$out/cxt-release.txt.sig" "$statement"; then
+      bridged=true
+    elif [ -n "$BRIDGE_KEY" ] && verify_signature "$list" "$out/cxt-release.txt.bridge.sig" "$statement"; then
+      bridged=true
+    fi
+    [ "$bridged" = true ] || die "computers that run $release would not accept these signatures"
+    say "computers that run $release accept this release"
+  done
+
+  step "Uploading the statement and signature(s) to the draft"
+  gh release upload "$tag" --repo "$REPO" "${files[@]}" || die "the upload failed; the release is still a draft"
+  mkdir -p "$WORK/uploaded"
+  gh release download "$tag" --repo "$REPO" --dir "$WORK/uploaded" --pattern 'cxt-release.txt*' ||
+    die "cannot read the uploaded statement back; the release is still a draft"
+  for name in "${files[@]}"; do
+    cmp -s "$name" "$WORK/uploaded/$(basename "$name")" || die "the uploaded $(basename "$name") differs from the signed one; the release is still a draft"
+  done
+  say "the draft now has the statement and signature(s), read back and identical"
+
+  step "Publishing $tag"
+  if is_rc "$version"; then
+    gh release edit "$tag" --repo "$REPO" --draft=false --prerelease --latest=false >/dev/null || die "publishing failed"
+  else
+    gh release edit "$tag" --repo "$REPO" --draft=false --latest >/dev/null || die "publishing failed"
+  fi
+  say ""
+  say "Published $tag: https://github.com/$REPO/releases/tag/$tag"
+  if is_rc "$version"; then
+    return 0
+  fi
+  if [ -z "$trusted" ]; then
+    # The first signed release: no computer runs a cxt that can verify it.
+    # Each install is pinned to the program this statement signed, so an
+    # asset swapped on the release after publishing is refused.
+    say "No computer installs $tag by itself: every release computers run now trusts no release key."
+    say "Install $tag by hand on every computer, with the line for its platform (uname -sm):"
+    pinned_install_lines "$tag" "$statement" >&2
+    say "and answer its question about automatic updates; from then on, those computers update by themselves."
+  else
+    say "Canary: on one computer, run cxt update now and check cxt version and an agent turn."
+    say "Other computers install it by themselves after $auto_after."
+  fi
+}
+
+main() {
+  umask 022
+  TAG="" VERSION="" URGENT=false DRY_RUN=false KEY="" BRIDGE_KEY="" WORK="" WORKTREE=""
+  [ $# -gt 0 ] || usage_error "name the tag to sign, for example v0.3.2"
+  if [ "$1" = --check-reproducible ]; then
+    [ $# -eq 3 ] || usage_error "--check-reproducible takes DIST_DIR and VERSION"
+    check_reproducible "$2" "$3"
+    return
+  fi
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --urgent) URGENT=true ;;
+      --dry-run) DRY_RUN=true ;;
+      --key | --bridge-key)
+        [ $# -ge 2 ] && [ -n "$2" ] || usage_error "$1 takes a path"
+        if [ "$1" = --key ]; then KEY="$2"; else BRIDGE_KEY="$2"; fi
+        shift
+        ;;
+      --key=*) KEY="${1#--key=}" ;;
+      --bridge-key=*) BRIDGE_KEY="${1#--bridge-key=}" ;;
+      -h | --help)
+        usage
+        return 0
+        ;;
+      -*) usage_error "unknown option $1" ;;
+      *)
+        [ -z "$TAG" ] || usage_error "name one tag"
+        TAG="$1"
+        ;;
+    esac
+    shift
+  done
+  [ -n "$TAG" ] || usage_error "name the tag to sign, for example v0.3.2"
+  VERSION="$(tag_version "$TAG")" || usage_error "$TAG is not vX.Y.Z or vX.Y.Z-rc.N"
+  KEY="${KEY:-$HOME/.ssh/cxt_release_1}"
+  sign_release
+}
+
+if [ "${BASH_SOURCE[0]}" = "$0" ]; then
+  main "$@"
+fi

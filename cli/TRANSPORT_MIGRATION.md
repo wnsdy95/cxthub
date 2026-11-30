@@ -36,10 +36,9 @@ it creates no repository on the server.
   by the immutable URL.
 - A concurrent change of the configuration rejects the update. Run the command
   again to get a fresh verification.
-- An active `capture.identity` root preference requires a fresh confirmation of
-  the root-publication capability on the destination before the endpoint and
-  the preference are updated together. Failure preserves the old preference
-  and endpoint.
+- A `capture.identity` preference for root documents that an earlier version
+  stored for origin is cleared when origin's endpoint is saved. cxt no longer
+  sends root documents, so the destination is not asked about them.
 
 ## What uses the endpoint
 
@@ -70,8 +69,8 @@ the workspace the server now names under it. Before the server's move it says
 that the server keeps the repository under the old URL, and changes nothing. A clone without an endpoint binding proves no workspace and
 is not moved: run `cxt remote remove origin`, then the same `cxt setup`. The
 endpoint binding of the old URL stays in `.cxt/config` and is no longer used.
-An active `capture.identity` root preference is confirmed again for the new
-origin, as `set-endpoint` does. The collector reads each session again once
+A `capture.identity` preference for root documents that an earlier version
+stored is cleared, and setup says so. The collector reads each session again once
 after the move; the server finds what it already holds unchanged.
 
 ## Device login across API and frontend hosts

@@ -5,6 +5,7 @@ package store
 import (
 	"errors"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -12,14 +13,14 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 )
 
-const contentMeasureSQL = "../../../../schemas/db/maintenance/content_measure.sql"
+const contentMeasureDir = "../../../../schemas/db/maintenance"
 
 // contentMeasureStatements reads the measurement script as the statements psql
 // sends: its psql commands and comments left out, one statement per semicolon
 // that ends a line.
-func contentMeasureStatements(t *testing.T) []string {
+func contentMeasureStatements(t *testing.T, path string) []string {
 	t.Helper()
-	raw, err := os.ReadFile(contentMeasureSQL)
+	raw, err := os.ReadFile(path)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -40,7 +41,7 @@ func contentMeasureStatements(t *testing.T) []string {
 	return statements
 }
 
-// Every statement of the measurement the Render job runs
+// Every statement of the measurements the Render job runs
 // (deploy/render-content-measure.yaml) runs on the schema of this release, in
 // a read-only transaction: a column a migration renames or a table it drops
 // fails here, not in the one-off job on the real database, and nothing in the
@@ -48,9 +49,17 @@ func contentMeasureStatements(t *testing.T) []string {
 // to an account without pg_monitor, as psql then prints and goes on.
 func TestPGContentMeasureRunsReadOnlyOnThisSchema(t *testing.T) {
 	st, ctx := chunkReusePG(t)
-	statements := contentMeasureStatements(t)
-	if len(statements) < 20 {
-		t.Fatalf("read %d statements from %s", len(statements), contentMeasureSQL)
+	files, err := filepath.Glob(filepath.Join(contentMeasureDir, "*.sql"))
+	if err != nil || len(files) < 2 {
+		t.Fatalf("measurements in %s: %v %v", contentMeasureDir, files, err)
+	}
+	var statements []string
+	for _, file := range files {
+		read := contentMeasureStatements(t, file)
+		if len(read) < 10 {
+			t.Fatalf("read %d statements from %s", len(read), file)
+		}
+		statements = append(statements, read...)
 	}
 	for _, statement := range statements {
 		tx, err := st.pool.BeginTx(ctx, pgx.TxOptions{AccessMode: pgx.ReadOnly})

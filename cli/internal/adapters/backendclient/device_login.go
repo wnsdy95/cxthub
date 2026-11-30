@@ -42,6 +42,7 @@ func (client *DeviceLoginClient) VerifyToken(ctx context.Context, token string) 
 		return "", err
 	}
 	request.Header.Set("Authorization", "Bearer "+token)
+	setClientHeaders(request)
 	response, err := client.http.Do(request)
 	if err != nil {
 		return "", err
@@ -67,6 +68,7 @@ func (client *DeviceLoginClient) post(ctx context.Context, path string, body, ou
 		return err
 	}
 	request.Header.Set("Content-Type", "application/json")
+	setClientHeaders(request)
 	response, err := client.http.Do(request)
 	if err != nil {
 		return err

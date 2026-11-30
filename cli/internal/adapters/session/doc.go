@@ -1,6 +1,7 @@
-// Package session materializes encoded CIR output as native target-provider session files (compatibility rules).
+// Package session writes a conversation as a new Claude Code or Codex session
+// file, so that `cxt fork` can continue it in that tool.
 //
-// Full-context recovery supports native resume:
-//   - claude: ~/.claude/projects/<cwd-encoded>/<newid>.jsonl synthesis + resumeCmd="claude --resume <id>".
-//   - codex : ~/.codex/sessions/YYYY/MM/DD/rollout-*.jsonl synthesis + resumeCmd="codex resume <id>".
+// A Claude Code session goes under ~/.claude/projects and is resumed with
+// "claude --resume <id>"; a Codex session goes under ~/.codex/sessions and is
+// resumed with "codex resume <id>".
 package session

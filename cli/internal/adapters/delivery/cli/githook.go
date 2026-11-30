@@ -11,6 +11,7 @@
 //
 // All handlers are fail-open: a failure is a warning on stderr and nil is
 // returned, so a Git command is never blocked.
+
 package cli
 
 import (

@@ -7,6 +7,323 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.3.2] - 2026-11-30
+
+### Added
+
+- cxt updates itself. The first time you run a cxt command in a terminal, and
+  in `cxt setup` and the install script, it asks once: "Install cxt updates
+  automatically? cxt checks once a day and installs signed releases. [Y/n]".
+  The answer is kept in `~/.cxt/update-auto`. Until you answer, nothing is
+  installed automatically. If you answer no, cxt warns that without the latest
+  cxt session uploads can stop when the server changes, and warns again at
+  most once a day while a newer release exists, also when another cxt held
+  the update lock as you answered.
+- With automatic updates on, the background collector checks GitHub Releases
+  of `wnsdy95/cxthub` once a day, as the last step of a run. Where no
+  collector runs (the automatic upload is off, no server is configured or no
+  repository is set up), a command you run starts the check in the
+  background, as it ends, once a check is due early: a yes to the question
+  starts it at the end of the command where you gave it (after
+  `cxt update auto on`, or a yes to the install script's question, at the
+  end of the next command you run; when another cxt's check held the update
+  lock as you answered, at the end of the next command after that check),
+  and so do a server that answered that it
+  needs a newer cxt (once the last check is an hour old), a check that could
+  not be completed and is due again, and the rollback after crashes when it
+  is due. The ordinary daily check is started by a command once none has run
+  for two days. A check that cannot be completed is tried again hourly, every
+  six hours after a day; when no check has completed for a week, also
+  because the check crashed or was stopped, a notice and `cxt doctor` say
+  since when. It installs the newest stable release only when the owner's
+  signature of its release statement (`cxt-release.txt`) verifies with a key
+  built into cxt, the
+  statement names that version, its auto-after time has passed (a release
+  waits a day after it is published unless the owner marks it urgent), the
+  archive's and the program's sha256 match the statement, and the new program
+  starts and runs its hooks in a scratch home folder. It replaces its own file
+  with one rename, only while that file is still the program doing the update,
+  runs it once more, and puts the previous file back if that fails. It never
+  updates as root, in CI (unless `CXT_AUTO_UPDATE=on`), with
+  `CXT_AUTO_UPDATE=off`, after you answered no (`CXT_AUTO_UPDATE=on` does not
+  override that), when a root-owned `/etc/cxt/update.json` does not say
+  `{"auto":"on"}`, or a file that root, a package manager or a version manager
+  owns; a notice says so and gives the install command pinned to the release
+  it verified. A newest release that is not signed by a cxt release key
+  (signed by another key, or with no signed statement at all), or that does
+  not pass cxt's checks, is never installed and never pointed at the install
+  script: after a command you run, at most once a day, and in `cxt doctor`
+  (`cxt-update-failing`), cxt says that it did not install it, with the
+  fingerprint of the key that signed it or the check that failed, and to
+  report it privately as SECURITY.md describes, also while automatic
+  updates are off or nobody has answered yet. The cxthub server is never
+  asked about versions or downloads. See "Automatic updates" in
+  `docs/CLI.md`.
+- The install script takes `CXT_SHA256`, the sha256 of the `cxt` program, and
+  installs nothing else; cxt prints it with `CXT_VERSION` when it cannot
+  replace its own file.
+- `cxt update` installs the newest signed release now, without waiting for
+  its auto-after time. `cxt update --check` shows what automatic updates
+  found and changes nothing. `cxt update --undo` puts back the program the
+  last install replaced, from `~/.cxt/update/previous/cxt`, and skips the
+  version it replaced. `cxt update auto on|off` turns automatic updates on or
+  off, and `cxt update auto ask` asks the question once in a terminal.
+- When a version cxt installed panics twice within a week, in the background
+  collector or in an agent hook, cxt puts the previous program back, skips
+  that version and says so once. When that cannot be done, it says so and
+  still installs a fixed release. With automatic updates off, however they
+  are off (your answer, `CXT_AUTO_UPDATE=off`, CI or `/etc/cxt/update.json`),
+  it changes nothing by itself and says once that `cxt update --undo` puts
+  the previous program back.
+- After a command you run, cxt prints at most one line about updating on
+  standard error: that it updated itself, that it put the previous program
+  back, or, at most once a day while a newer release exists, why it did not
+  install it. Hooks, `cxt version`, help, `cxt update` and `--json` never
+  print one.
+- `cxt doctor` reports `cxt-update-available`, `cxt-update-failing` (also
+  when no check has completed for a week, and when cxt cannot write `~/.cxt`
+  or `~/.cxt/update`, as on a full disk, or cannot lock files there, as on
+  an NFS home folder without its lock manager, where it does not ask and
+  commands start no check, and `cxt update` names `update.lock` and why it
+  cannot be locked rather than saying that another cxt is updating),
+  `cxt-update-sandboxed` (something to know: only this process cannot write
+  `~/.cxt`, as in a coding agent's sandbox, while cxt saved its update state
+  in the last two days),
+  `cxt-update-switch` (`/etc/cxt/update.json` is ignored or
+  counts as off without saying `{"auto":"off"}`), `cxt-several-binaries` (the
+  running cxt, the collector's last run and the Git hook scripts use
+  different cxt files) and `cxt-rosetta`.
+- An Intel cxt running under Rosetta installs the Apple silicon build at its
+  next update.
+- A build made with `go install ...@vX.Y.Z` is never replaced; `cxt update`
+  and a daily notice say when the Go module proxy has a newer version.
+
+### Changed
+
+- `cxt hook` always exits 0, also for arguments it does not know and for a
+  panic, and prints one line on standard error. Claude Code reads exit status
+  2 from a prompt hook as "block this prompt" and from a Stop hook as "do not
+  stop", which a failure of cxt must never cause. A panic is noted in
+  `~/.cxt/update/crashes`.
+- The background collector recovers from a panic in a run, notes it, and
+  still runs its update step, so that a fixed release can replace a version
+  that crashes.
+- Requests to the server carry `User-Agent: cxt/<version> (<os>; <arch>)` and
+  `X-Cxt-Version`. The server ignores both for now.
+- The version a `go install` build reports to the server with its collector
+  runs is its module version, as `cxt version` prints it, instead of `dev`.
+- Each collector run records the version and the file of the cxt that made it.
+  The first run of a newer release after a failed run of an older one does not
+  wait out the ten-minute pause after a failure.
+- Releases stay drafts until the owner has rebuilt them from the tag on the
+  owner's own computer, found the binaries byte-identical, and signed the
+  release statement; release builds are reproducible.
+- `cxt segments doctor` names in one finding, `converted-on-server`, the
+  sessions whose reports the server changed only by converting their
+  manifest-root conversation documents (`cxt-admin convert-root-docs`), where
+  it gave a `server-differs` problem with its own command for each. It is
+  something to know, not a problem: the conversations are the same, and only
+  the copies under `.cxt/sessions` and their logs are out of date. Its command
+  is one `cxt segments push`. A session counts as converted when its copy
+  names k manifest-root documents and the server's revision is the one last
+  answered to this computer plus k; one uploaded again since stays
+  `server-differs`.
+- `cxt segments doctor` counts more than ten `server-differs` sessions in one
+  finding with the command `cxt segments push`, as it does for
+  `not-on-server`. In `--json`, a finding that counts sessions names each of
+  them in `sessions`.
+- `cxt segments log --json` gives `root_parts`, the number of documents a
+  report copy names in the manifest-root format, when there are any.
+
+### Fixed
+
+- The programs cxt starts in the background (the collector a hook wakes, the
+  wait for a push to end, and the update check) no longer keep open a
+  descriptor that the program which started cxt handed it without
+  close-on-exec, such as a shell's `3>&1` or a tool runner's extra pipe, so
+  whoever waits for that pipe's end no longer waits for them.
+- `cxt segments resend` sends a copy whose report names manifest-root
+  documents, which it refused with "is not the document its report names". A
+  document of such a copy whose manifest hash is exactly the one its report
+  names is sent in the format the server reads, the report names the
+  document that was sent, as the server's conversion did, and the copy and its
+  log are kept as an upload keeps them. A copy that is another document is
+  still refused, before the report is sent. When the rewritten copy cannot be
+  written, the command says why and fails, and the copy stays the one it was,
+  which `cxt segments resend` sends again the same way; a run cancelled while
+  the summaries are written still keeps the copy and the log of the report
+  the server took.
+- A copy under `.cxt/sessions` that cannot be written whole, as on a full
+  disk, is no longer left with a report that names documents it does not
+  hold, beside documents nothing names, and no log line. Every upload writes
+  the documents before the report that names them and removes the files of
+  documents the report no longer names only after it, so such a copy stays
+  the one kept before. The run is logged all the same, with what the server
+  answered and, in the new `copy_reason`, why the copy is not what was sent;
+  `cxt segments log` shows it.
+- The automatic upload no longer reads every Codex thread again at each run
+  when one thread keeps its history in an older rollout file, or holds an
+  item or an identifier cxt cannot read. What the databases hold is
+  remembered until a database changes, and what cannot be read is still
+  reported. On a computer with a large Codex history a run took about two
+  minutes, which also pushed the next automatic run back by ten.
+- The Codex read cache keeps one entry per clone. Adding or removing a
+  worktree reads the history again into the same entry, instead of leaving a
+  new copy of it (about 35 MB on a large history) behind each time.
+
+### Upgrade notes
+
+- Install this release by hand once on every computer with the install
+  script; from then on cxt updates itself. A build made with `go install` is
+  never replaced: it only says when a newer version is out, and
+  `go install github.com/wnsdy95/cxthub-cli/cmd/cxt@latest` updates it. cxt
+  trusts the two release keys whose fingerprints SECURITY.md lists ("Release
+  keys").
+
+## [0.3.1] - 2026-11-30
+
+### Added
+
+- `cxt-admin convert-root-docs` converts the conversation documents an earlier
+  CLI stored in the manifest-root format, which the server no longer reads,
+  into the format it reads, from the chunks the server already holds, and
+  points every session report that named one at the new document. It only
+  reports what it would do unless given `--apply`. See "Converting the earlier
+  conversation documents" in `deploy/RENDER.md`.
+- This repository's "Mirror release tag" workflow
+  (`.github/workflows/release-tag.yml`) gives the CLI repository the same
+  `vX.Y.Z` tag after the Release workflow of a release tag succeeds, so
+  `go install github.com/wnsdy95/cxthub-cli/cmd/cxt@latest` installs the
+  release and pkg.go.dev shows it. It runs only while the repository variables
+  `REPOSITORY_SYNC_ENABLED` and `CLI_RELEASE_TAGS_ENABLED` are `true`, and it
+  mirrors only a signed annotated tag of the owner, for the next version, on
+  the `main` commit the CLI repository exports. Push each such tag on its own,
+  never with `git push --tags`, as `docs/RELEASING.md` says. v0.2.0 and
+  v0.3.0, made before signing was required, can be back-filled by a manual
+  run. Before setting `CLI_RELEASE_TAGS_ENABLED`, do the owner steps under
+  "CLI version tags" in `docs/REPOSITORY_DISTRIBUTION.md`, among them moving
+  `REPOSITORY_SYNC_APP_PRIVATE_KEY` into the `repository-sync` environment,
+  limited to `main`, and deleting the repository secret of that name. Each
+  export is also announced to the Go module proxy.
+- `cxt version` prints the module version of a binary built with `go install`.
+
+### Changed
+
+- The package comment of the cxt command, which pkg.go.dev shows, and the
+  command list of the CLI repository's README are generated from the table
+  `cxt help` prints, and tests fail when either is out of date. Package
+  comments say what each package does today. `cxt help <command>` and
+  `cxt <command> -h` print the command's usage, its lines of that table and
+  the name of the section of the CLI reference (`docs/CLI.md`) that describes
+  it. For a session command such as `cxt push -h`, the table lines are the
+  command's own, not the whole group's, under the usage line of all the
+  session commands.
+- cxt sends every conversation in the one format the server reads, each of its
+  parts as a whole document and never as a manifest-root document, also in a
+  clone where `cxt config capture.identity cxt-manifest-sha256-v1` was set. In
+  such a clone the first automatic upload after the upgrade reads again the
+  conversation of each session it uploads by itself, those recorded since
+  automatic reading began in the clone; the server already holds what it
+  converted, so nothing new is sent and those reports are unchanged. It does
+  not read the sessions recorded before then, which were uploaded on request:
+  their copies under `.cxt/sessions` keep naming the root documents, and
+  `cxt segments doctor` reports each as `server-differs` (later versions name
+  them all in one `converted-on-server` finding). One `cxt segments push`, not
+  one per session, brings them in line. A clone without that setting reads nothing
+  again.
+- `cxt config capture.identity cxt-manifest-sha256-v1` is refused. The setting
+  only clears an earlier preference: `cxt config capture.identity legacy`, which
+  works offline. Reading it says when such a preference is still stored and that
+  cxt ignores it. `cxt remote set-endpoint` and `cxt setup` moving a clone's
+  origin clear the preference instead of asking the server to confirm it.
+- The server refuses a new or changed session report that names a
+  manifest-root conversation document (409 `unsupported_document_identity`),
+  unless it publishes that format.
+- A report naming a conversation document the repository does not hold is
+  refused (422 `content_not_held`); cxt then forgets the parts it had sealed
+  for that session and uploads its whole conversation again on the next run.
+- `cxt push --json` gives a session the server kept (see Fixed) the state
+  `kept`, and counts such sessions in `kept` (when not zero).
+  `content_not_uploaded` now counts only the reports that went up without
+  their conversation, not the refused or kept ones. `cxt log` says of such an
+  upload "report not replaced".
+- Search keeps at most the first 256 KiB of an event's text and leaves out NUL
+  characters, so one very large message cannot exhaust a small database's
+  memory.
+- The web fixes what a review of every screen found (122 of 138 problems
+  fixed, 14 in part). For the conversation page,
+  `GET /api/v1/repos/{repoID}/anchored-sessions/{provider}/{sessionID}/events`
+  gives a deferred tool call or result that is small enough for the server to
+  read the optional field `head` (its argument or first line), and with it
+  `provider_tool_name` on a call and `is_error` on a result. A conversation hit
+  of the session search, also through MCP `session_search`, is dated by when
+  its message was recorded, or else by the end of its segment, instead of by
+  the end of the session.
+
+### Fixed
+
+- A report that comes without the conversation no longer replaces a stored
+  report that has one, which emptied that session's conversation on the
+  server: the server answers 409 `conversation_kept`, and cxt shows the session
+  as kept and reads it again on its next run.
+- A manifest-root document job refused because the server does not publish
+  that format is rejected at once instead of being retried.
+- The install script's closing hint names
+  `cxt setup https://cxthub.io/<owner>/<repository>` instead of cxthub.com.
+
+### Upgrade notes
+
+- Deploy the API and MCP service first, then the web. If the database holds
+  manifest-root conversation documents, run `cxt-admin convert-root-docs`
+  (below), first without `--apply`, then with it; until then those
+  conversations cannot be opened, searched or read through MCP. Then release
+  the CLI.
+- This release has no migration and needs no new runtime rights. The database
+  stays at 0171, with the 171-migration catalog and process admission
+  protocol 7 of 0.3.0, so `migrate --apply` has nothing to apply and the
+  rights job need not run again. As for every release, "Bounded process
+  control compatibility" in `docs/DATABASE_MIGRATIONS.md` asks that the old
+  release's API, MCP and worker be stopped before the new ones start.
+- Automatic deploys of `cxthub-api` and `cxthub-mcp` stay off:
+  `deploy/render-repositories.yaml` sets `autoDeployTrigger: "off"`, and each
+  release is deployed by hand. Step 7 of "Upgrading a 0170 database to 0171"
+  in 0.3.0's `deploy/RENDER.md` said to turn them back on. If you did, turn
+  them off again, so that this release is deployed in the order above, after
+  the old release is stopped.
+- `cxt-admin convert-root-docs` is for the PostgreSQL store only. It runs as
+  the account the API uses (its `CXT_POSTGRES_DSN`), not the operator's
+  migration account, while the services keep running. On Render use
+  `deploy/render-convert-root-docs.yaml`; elsewhere use the image of
+  `deploy/convert-root-docs.Dockerfile`, because the migration image's
+  entrypoint is `cxt-admin migrate`. Follow "Converting the earlier
+  conversation documents" in `deploy/RENDER.md`. After the report-only run,
+  convert one document (`CONVERT_ONLY`), then three (`CONVERT_LIMIT=3`), and
+  open their sessions on the web before converting the rest. Apply only with
+  2 GB or more of free disk; the job stops once the database reaches
+  `CONVERT_MAX_DB_BYTES`, 18 GB by default. Set `CONVERT_APPLY=false` again
+  after every apply run, as the job keeps a yearly schedule; at the end,
+  remove its `CXT_POSTGRES_DSN` and delete the job.
+- A cxt of v0.3.0 or earlier, in a clone where
+  `cxt config capture.identity cxt-manifest-sha256-v1` was set, cannot upload
+  new or grown sessions to a server that does not publish that format (the
+  default) until it is upgraded or `cxt config capture.identity legacy` is
+  run in that clone. That command works offline, and the server's 409 refusal
+  names it. Such a cxt stops its run at the first conversation it would
+  upload, with "unsupported document identity". A changed report that names
+  one of its earlier root documents is refused: with 422 `content_not_held`
+  once the document was converted, or with 409 `unsupported_document_identity`
+  before that. After either fix, the first automatic run reads again the
+  conversation of each session it uploads by itself; the server already holds
+  what it converted, so nothing new is sent and those reports are unchanged.
+  Sessions recorded before automatic reading began in the clone are not read
+  again by it; one `cxt segments push` brings their copies in line.
+- Until a computer runs this cxt, a cxt of v0.3.0 or earlier lists a session
+  the server kept (409 `conversation_kept`) among the refused sessions, which
+  it says "are not on the server", and `cxt push` exits with "N of M session
+  reports were refused". Nothing is lost: the server keeps the earlier report
+  and its conversation, and the next run that can upload the conversation
+  sends both. This cxt lists such a session as kept and does not fail.
+
 ## [0.3.0] - 2026-11-29
 
 ### Added
@@ -274,7 +591,9 @@ the upgrade notes before deploying.
 - Workspace access control, pending-session review, shared settings, and
   end-to-end encrypted secret-mask distribution.
 
-[Unreleased]: https://github.com/wnsdy95/cxthub/compare/v0.3.0...HEAD
+[Unreleased]: https://github.com/wnsdy95/cxthub/compare/v0.3.2...HEAD
+[0.3.2]: https://github.com/wnsdy95/cxthub/compare/v0.3.1...v0.3.2
+[0.3.1]: https://github.com/wnsdy95/cxthub/compare/v0.3.0...v0.3.1
 [0.3.0]: https://github.com/wnsdy95/cxthub/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/wnsdy95/cxthub/compare/v0.1.1...v0.2.0
 [0.1.1]: https://github.com/wnsdy95/cxthub/compare/v0.1.0...v0.1.1

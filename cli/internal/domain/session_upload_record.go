@@ -33,13 +33,18 @@ type SessionUploadLogEntry struct {
 	// Action names something other than an upload that was done to the
 	// session on the server, such as removed, archived or restored.
 	Action string `json:"action,omitempty"`
+	// CopyReason says why the copy under .cxt/sessions is not what this run
+	// sent: it could not be written, and stays the copy kept before, or it
+	// lacks a document its report names. The rest of the line still says
+	// what the server answered.
+	CopyReason string `json:"copy_reason,omitempty"`
 }
 
 // Eventful reports whether the entry says that something was sent, done or
 // failed. An entry that is not eventful is not logged.
 func (e SessionUploadLogEntry) Eventful() bool {
 	return e.Report == SegmentPushStored || e.Report == SegmentPushRefused || e.Report == SegmentPushKept || e.Summaries > 0 || e.Action != "" ||
-		e.Reason != "" || e.ContentReason != "" || e.SummaryReason != ""
+		e.Reason != "" || e.ContentReason != "" || e.SummaryReason != "" || e.CopyReason != ""
 }
 
 // SameOutcome reports whether two entries say the same thing at different
@@ -80,6 +85,10 @@ type SessionUploadListing struct {
 	Doc      ContentHash `json:"doc,omitempty"`
 	Parts    int         `json:"parts,omitempty"`
 	Events   int         `json:"events,omitempty"`
+	// RootParts counts the documents the report copy names in the earlier
+	// manifest-root format (cxt-manifest-sha256-v1), each document once:
+	// the server converts each such document once, into the format it reads.
+	RootParts int `json:"root_parts,omitempty"`
 	// ReportHash is the fingerprint of the report copy, to compare with the
 	// log and with the server.
 	ReportHash string `json:"report_hash,omitempty"`
@@ -104,6 +113,13 @@ func SessionUploadListingOf(record SessionUploadRecord, lastOnly bool) SessionUp
 		out.Segments, out.Records, out.ReportHash = len(report.Segments), report.Records, Fingerprint(*report)
 		if report.Content != nil {
 			out.Doc, out.Parts, out.Events = report.Content.Last(), len(report.Content.Parts), report.Content.Events
+			roots := map[ContentHash]struct{}{}
+			for _, part := range report.Content.Parts {
+				if part.Identity == DocumentIdentityRootV1 {
+					roots[part.Doc] = struct{}{}
+				}
+			}
+			out.RootParts = len(roots)
 		}
 	}
 	return out
