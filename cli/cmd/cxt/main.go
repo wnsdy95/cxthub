@@ -12,6 +12,7 @@ import (
 	"os/signal"
 	"runtime/debug"
 	"slices"
+	"strings"
 
 	"github.com/wnsdy95/cxthub-cli/internal/adapters/backendclient"
 	"github.com/wnsdy95/cxthub-cli/internal/adapters/capture"
@@ -19,6 +20,7 @@ import (
 	delivhook "github.com/wnsdy95/cxthub-cli/internal/adapters/delivery/hook"
 	"github.com/wnsdy95/cxthub-cli/internal/adapters/gitctx"
 	"github.com/wnsdy95/cxthub-cli/internal/adapters/remotecfg"
+	"github.com/wnsdy95/cxthub-cli/internal/adapters/selfupdate"
 	"github.com/wnsdy95/cxthub-cli/internal/adapters/storage"
 	"github.com/wnsdy95/cxthub-cli/internal/app"
 	"github.com/wnsdy95/cxthub-cli/internal/domain"
@@ -43,9 +45,62 @@ func versionOf(ldflag string, info *debug.BuildInfo, ok bool) string {
 }
 
 func main() {
-	if err := run(os.Args); err != nil {
-		os.Exit(delivcli.WriteCommandFailure(os.Stderr, os.Args, err))
+	selfID = selfupdate.SelfIdentity()
+	printed, _, _ := buildVersions()
+	backendclient.SetClientVersion(printed)
+	if len(os.Args) > 1 && os.Args[1] == "hook" {
+		os.Exit(runHookEntry(os.Args))
 	}
+	// The Git hooks only wake the collector and ask the server nothing; the
+	// collector and every command a person runs hear the server's refusals.
+	if len(os.Args) < 3 || os.Args[1] != "git-hook" || os.Args[2] == "segment-collect" {
+		listenForServerCodes()
+	}
+	code := 0
+	if err := run(os.Args); err != nil {
+		code = delivcli.WriteCommandFailure(os.Stderr, os.Args, err)
+	}
+	afterCommand(os.Args, code)
+	os.Exit(code)
+}
+
+// hookEntry is what `cxt hook` runs; a test replaces it.
+var hookEntry = runHook
+
+// runHookEntry is the agent hook's entry point, and it always exits 0:
+// Claude Code reads exit 2 from a prompt hook as "block this prompt" and from
+// a Stop hook as "do not stop". A usage error, a failure and a panic are one
+// line on standard error; standard output carries only what the hook gives
+// the session. A panic is also noted in ~/.cxt/update/crashes.
+func runHookEntry(args []string) (code int) {
+	defer func() {
+		if r := recover(); r != nil {
+			fmt.Fprintf(os.Stderr, "cxt hook: recovered from a panic: %s\n", oneLine(fmt.Sprint(r)))
+			lazyUpdater().NoteCrash("hook")
+		}
+		code = 0
+	}()
+	if err := hookEntry(args); err != nil {
+		fmt.Fprintf(os.Stderr, "cxt hook: %s\n", oneLine(err.Error()))
+	}
+	return 0
+}
+
+// runHook handles `cxt hook --provider P --event E`. It builds no updater
+// and opens no update file.
+func runHook(args []string) error {
+	if handled, err := delivcli.PreflightArgs(args); handled || err != nil {
+		return err
+	}
+	ctr := buildContainer(loadConfig())
+	provider, event := parseHookFlags(args[2:])
+	return ctr.hookHandler.Run(provider, event)
+}
+
+// oneLine is the first line of a message.
+func oneLine(s string) string {
+	line, _, _ := strings.Cut(s, "\n")
+	return line
 }
 
 // run parses arguments and branches to the appropriate entry point.
@@ -60,6 +115,14 @@ func run(args []string) error {
 		info, ok := debug.ReadBuildInfo()
 		fmt.Println("cxt", versionOf(version, info, ok))
 		return nil
+	}
+	if args[1] == "update" {
+		// Updating cxt itself needs no repository and no other adapter.
+		return runUpdate(args)
+	}
+	if len(args) == 3 && args[1] == "git-hook" && args[2] == delivcli.UpdateCheckHook {
+		// The update check a command started in the background, likewise.
+		return runUpdateCheck()
 	}
 	if args[1] == "segments" {
 		// Reading session records needs no store or provider adapter, so this
@@ -228,7 +291,9 @@ func buildContainer(cfg config) container {
 			_, connected := remotecfg.Origin(root)
 			return connected || os.Getenv("CXT_REMOTE") != ""
 		}))
+	printed, _, _ := buildVersions()
 	clictr := &delivcli.Container{
+		Version:           printed,
 		DeviceLoginClient: deviceLoginClient,
 		OpenLoginBrowser:  openDeviceLoginBrowser,
 		SetRemoteEndpoint: setRemoteEndpoint(cfg),
@@ -272,7 +337,11 @@ func buildContainer(cfg config) container {
 		clictr.WakeSegmentCollectorAfterPush = delivcli.SpawnWakeAfterPush
 		clictr.NoteSegmentCollectorPush = files.MarkPush
 		clictr.TakeSegmentCollectorPush = files.TakePush
+		// The collector's last step updates cxt itself, once a day.
+		clictr.AutoUpdate = func(ctx context.Context) bool { return lazyUpdater().Automatic(ctx) }
+		clictr.NoteCrash = func(any) { lazyUpdater().NoteCrash("collector") }
 	}
+	clictr.AskUpdateConsent = askUpdateConsent
 
 	return container{
 		hookHandler: hookHdl,

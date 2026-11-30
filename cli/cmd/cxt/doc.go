@@ -64,6 +64,8 @@
 //	                          share .cxtsecrets with end-to-end encryption
 //	hooks install|uninstall   manage Git hooks manually
 //	config <key> [value]      inspect or set segments.auto, capture.identity, secrets.scrub, secrets.redact, secrets.minlen
+//	update [--check|--undo]   install the newest signed release now; --check shows what automatic updates found, --undo puts the previous program back
+//	update auto on|off|ask    turn automatic updates on or off; ask asks once, in a terminal
 //	hook --provider P --event E
 //	                          what the agent hooks run (integration use)
 //	version | --version       print the cxt version

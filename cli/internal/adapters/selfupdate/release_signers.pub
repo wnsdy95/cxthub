@@ -1,0 +1,12 @@
+# Public keys that may sign cxt releases (cxt-release.txt.sig and
+# cxt-release.txt.bridge.sig), one per line, as ssh-keygen writes a .pub file:
+#
+#   sk-ssh-ed25519@openssh.com AAAA... cxt release key 1
+#   ssh-ed25519 AAAA... cxt release key 2
+#
+# Key 1 signs releases; key 2 is the owner's offline backup that bridges a
+# change of key. distrib/allowed_signers holds the same keys, and SECURITY.md
+# lists their fingerprints. Change them only as docs/RELEASING.md says
+# ("Changing a key"). At most four keys.
+ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIBl+qhNkasnevBJgn4z0UNNZ5on9AwIFd/vqBS6fUYzi cxt release key 1
+ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIFQHd2jovP3VE6XOdTHMTUEgDBBu/S+2AC7DC7lHnCQc cxt release key 2

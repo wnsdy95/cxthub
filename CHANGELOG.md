@@ -7,8 +7,100 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- cxt updates itself. The first time you run a cxt command in a terminal, and
+  in `cxt setup` and the install script, it asks once: "Install cxt updates
+  automatically? cxt checks once a day and installs signed releases. [Y/n]".
+  The answer is kept in `~/.cxt/update-auto`. Until you answer, nothing is
+  installed automatically. If you answer no, cxt warns that without the latest
+  cxt session uploads can stop when the server changes, and warns again at
+  most once a day while a newer release exists.
+- With automatic updates on, the background collector checks GitHub Releases
+  of `wnsdy95/cxthub` once a day, as the last step of a run. Where no
+  collector runs (the automatic upload is off, no server is configured or no
+  repository is set up), a command you run starts the check in the
+  background, as it ends, once a check is due early: a yes to the question
+  starts it at the end of the command where you gave it (after
+  `cxt update auto on`, or a yes to the install script's question, at the
+  end of the next command you run), and so do a server that answered that it
+  needs a newer cxt (once the last check is an hour old), a check that could
+  not be completed and is due again, and the rollback after crashes when it
+  is due. The ordinary daily check is started by a command once none has run
+  for two days. A check that cannot be completed is tried again hourly, every
+  six hours after a day; when no check has completed for a week, also
+  because the check crashed or was stopped, a notice and `cxt doctor` say
+  since when. It installs the newest stable release only when the owner's
+  signature of its release statement (`cxt-release.txt`) verifies with a key
+  built into cxt, the
+  statement names that version, its auto-after time has passed (a release
+  waits a day after it is published unless the owner marks it urgent), the
+  archive's and the program's sha256 match the statement, and the new program
+  starts and runs its hooks in a scratch home folder. It replaces its own file
+  with one rename, only while that file is still the program doing the update,
+  runs it once more, and puts the previous file back if that fails. It never
+  updates as root, in CI (unless `CXT_AUTO_UPDATE=on`), with
+  `CXT_AUTO_UPDATE=off`, after you answered no (`CXT_AUTO_UPDATE=on` does not
+  override that), when a root-owned `/etc/cxt/update.json` does not say
+  `{"auto":"on"}`, or a file that root, a package manager or a version manager
+  owns; a notice says so and gives the install command pinned to the release
+  it verified. A release signed by a key cxt does not trust is never installed
+  and never pointed at the install script. The cxthub server is never asked
+  about versions or downloads. See "Automatic updates" in `docs/CLI.md`.
+- The install script takes `CXT_SHA256`, the sha256 of the `cxt` program, and
+  installs nothing else; cxt prints it with `CXT_VERSION` when it cannot
+  replace its own file.
+- `cxt update` installs the newest signed release now, without waiting for
+  its auto-after time. `cxt update --check` shows what automatic updates
+  found and changes nothing. `cxt update --undo` puts back the program the
+  last install replaced, from `~/.cxt/update/previous/cxt`, and skips the
+  version it replaced. `cxt update auto on|off` turns automatic updates on or
+  off, and `cxt update auto ask` asks the question once in a terminal.
+- When a version cxt installed panics twice within a week, in the background
+  collector or in an agent hook, cxt puts the previous program back, skips
+  that version and says so once. When that cannot be done, it says so and
+  still installs a fixed release. With automatic updates off, however they
+  are off (your answer, `CXT_AUTO_UPDATE=off`, CI or `/etc/cxt/update.json`),
+  it changes nothing by itself and says once that `cxt update --undo` puts
+  the previous program back.
+- After a command you run, cxt prints at most one line about updating on
+  standard error: that it updated itself, that it put the previous program
+  back, or, at most once a day while a newer release exists, why it did not
+  install it. Hooks, `cxt version`, help, `cxt update` and `--json` never
+  print one.
+- `cxt doctor` reports `cxt-update-available`, `cxt-update-failing` (also
+  when no check has completed for a week, and when cxt cannot write `~/.cxt`
+  or `~/.cxt/update`, as on a full disk, where it does not ask and commands
+  start no check),
+  `cxt-update-switch` (`/etc/cxt/update.json` is ignored or
+  counts as off without saying `{"auto":"off"}`), `cxt-several-binaries` (the
+  running cxt, the collector's last run and the Git hook scripts use
+  different cxt files) and `cxt-rosetta`.
+- An Intel cxt running under Rosetta installs the Apple silicon build at its
+  next update.
+- A build made with `go install ...@vX.Y.Z` is never replaced; `cxt update`
+  and a daily notice say when the Go module proxy has a newer version.
+
 ### Changed
 
+- `cxt hook` always exits 0, also for arguments it does not know and for a
+  panic, and prints one line on standard error. Claude Code reads exit status
+  2 from a prompt hook as "block this prompt" and from a Stop hook as "do not
+  stop", which a failure of cxt must never cause. A panic is noted in
+  `~/.cxt/update/crashes`.
+- The background collector recovers from a panic in a run, notes it, and
+  still runs its update step, so that a fixed release can replace a version
+  that crashes.
+- Requests to the server carry `User-Agent: cxt/<version> (<os>; <arch>)` and
+  `X-Cxt-Version`. The server ignores both for now.
+- The version a `go install` build reports to the server with its collector
+  runs is its module version, as `cxt version` prints it, instead of `dev`.
+- Each collector run records the version and the file of the cxt that made it.
+  The first run of a newer release after a failed run of an older one does not
+  wait out the ten-minute pause after a failure.
+- Releases stay drafts until the owner has rebuilt them from the tag on the
+  owner's own computer, found the binaries byte-identical, and signed the
+  release statement; release builds are reproducible.
 - `cxt segments doctor` names in one finding, `converted-on-server`, the
   sessions whose reports the server changed only by converting their
   manifest-root conversation documents (`cxt-admin convert-root-docs`), where
@@ -28,6 +120,11 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- The programs cxt starts in the background (the collector a hook wakes, the
+  wait for a push to end, and the update check) no longer keep open a
+  descriptor that the program which started cxt handed it without
+  close-on-exec, such as a shell's `3>&1` or a tool runner's extra pipe, so
+  whoever waits for that pipe's end no longer waits for them.
 - `cxt segments resend` sends a copy whose report names manifest-root
   documents, which it refused with "is not the document its report names". A
   document of such a copy whose manifest hash is exactly the one its report
@@ -56,6 +153,15 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - The Codex read cache keeps one entry per clone. Adding or removing a
   worktree reads the history again into the same entry, instead of leaving a
   new copy of it (about 35 MB on a large history) behind each time.
+
+### Upgrade notes
+
+- Install this release by hand once on every computer with the install
+  script; from then on cxt updates itself. A build made with `go install` is
+  never replaced: it only says when a newer version is out, and
+  `go install github.com/wnsdy95/cxthub-cli/cmd/cxt@latest` updates it. cxt
+  trusts the two release keys whose fingerprints SECURITY.md lists ("Release
+  keys").
 
 ## [0.3.1] - 2026-11-30
 

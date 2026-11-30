@@ -355,9 +355,13 @@ deployment check on Vercel.
 
 ### CLI compatibility
 
-The existing `distrib/install`, its monorepo URLs, the source `.goreleaser.yaml`
-and the source release workflow are unchanged. Do not redirect old install
-paths. The CLI repository's README starts with `go install` and a source build.
+The existing `distrib/install`, its monorepo URLs and the source release
+workflow still publish the CLI's binary releases from this repository. Since
+signed releases, the source `.goreleaser.yaml` makes a draft release that the
+owner publishes with `scripts/sign-release.sh` ([RELEASING](RELEASING.md#signing-and-publishing)).
+Do not redirect old install paths: cxt's automatic updates read
+`wnsdy95/cxthub` releases too. The CLI repository's README starts with
+`go install` and a source build.
 
 The generated root `goreleaser.yaml` builds `./cmd/cxt` as `cxt`. Its release
 workflow is manual, uses only that repository's `GITHUB_TOKEN`, validates a
@@ -383,7 +387,8 @@ only main's reviewed workflows can use (owner steps 2 and 3 below).
 
 1. The owner pushes a signed `vX.Y.Z` tag on the exported `main` commit, one
    tag per push, as [RELEASING](RELEASING.md#stable-release) describes.
-2. The Release workflow of that tag builds the archives.
+2. The Release workflow of that tag builds the archives into a draft release,
+   which the owner publishes later with `scripts/sign-release.sh`.
 3. When the Release run succeeds, "Mirror release tag" starts from its
    `workflow_run` event. GitHub runs that workflow file as it is on the default
    branch, so a tag on any commit runs main's reviewed copy. It reads the tag
@@ -432,6 +437,12 @@ only main's reviewed workflows can use (owner steps 2 and 3 below).
 Monorepo CI is the evidence for the tagged code. A mirror commit exists only
 after source CI passed on that exact source commit, and that CI built, vetted
 and tested the same exported bytes. The mirror's own CI is not waited for.
+
+The mirror reads only the tag, never the GitHub Release, so it does not wait
+for the owner to publish the draft, and `go install ...@vX.Y.Z` can work before
+the binary release is published. A draft that is never published (for example
+because its rebuild did not match) leaves the CLI repository with that tag;
+the next version follows it as usual.
 
 ### When the workflow fails
 
@@ -543,8 +554,8 @@ before step 6, which turns the mirror on.
    *Signing Key* on GitHub. Do not rely on a global `tag.gpgSign` with an
    unlocked agent key. Confirm it by pushing a signed release candidate and
    checking that `gh api repos/wnsdy95/cxthub/git/tags/<tag object> --jq
-   .verification` shows `"verified": true`; its Release run publishes a
-   prerelease.
+   .verification` shows `"verified": true`; its Release run makes a draft
+   prerelease, which `scripts/sign-release.sh` publishes.
 5. Turn on GitHub's notifications for failed Actions runs.
 6. Set the variable:
    `gh variable set CLI_RELEASE_TAGS_ENABLED --body true --repo wnsdy95/cxthub`.

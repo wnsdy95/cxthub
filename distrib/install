@@ -4,7 +4,14 @@
 #   curl -fsSL https://raw.githubusercontent.com/wnsdy95/cxthub/main/distrib/install | sh
 #
 # Detects OS/architecture to download the latest release binary, verify it, and install it to PATH.
-# Environment variables: CXT_VERSION=vX.Y.Z, CXT_INSTALL_DIR=<dir>, CXT_REPO=<owner/repo>
+# Environment variables: CXT_VERSION=vX.Y.Z, CXT_SHA256=<sha256 of the cxt program>,
+# CXT_INSTALL_DIR=<dir>, CXT_REPO=<owner/repo>
+#
+# checksums.txt comes from the same release as the archive, so on its own it
+# only shows that the download is complete. CXT_SHA256 pins the program
+# itself: cxt prints it, from the release statement whose signature it
+# verified, when it cannot replace its own file, and the script then installs
+# nothing else.
 set -eu
 
 REPO="${CXT_REPO:-wnsdy95/cxthub}"
@@ -24,6 +31,17 @@ case "$arch" in
 esac
 
 asset="cxt_${os}_${arch}.tar.gz"
+want_sha="${CXT_SHA256:-}"
+if [ -n "$want_sha" ]; then
+  case "$want_sha" in
+    *[!0-9a-f]*) want_sha=bad ;;
+  esac
+  if [ "${#want_sha}" -ne 64 ]; then
+    echo "CXT_SHA256 must be the 64 lower-case hex digits of the program's sha256" >&2
+    exit 1
+  fi
+fi
+
 if [ "${CXT_VERSION:-}" != "" ]; then
   base="https://github.com/${REPO}/releases/download/${CXT_VERSION}"
 else
@@ -47,6 +65,20 @@ fi
 
 tar -xzf "$asset"
 
+if [ -n "$want_sha" ]; then
+  if command -v sha256sum >/dev/null 2>&1; then
+    got_sha=$(sha256sum cxt)
+  else
+    got_sha=$(shasum -a 256 cxt)
+  fi
+  got_sha=${got_sha%% *}
+  if [ "$got_sha" != "$want_sha" ]; then
+    echo "The cxt program in $asset has sha256 $got_sha, not CXT_SHA256 $want_sha. Nothing was installed." >&2
+    exit 1
+  fi
+  echo "→ The program's sha256 is CXT_SHA256"
+fi
+
 # Installation location: CXT_INSTALL_DIR > /usr/local/bin (writable) > ~/.local/bin
 dir="${CXT_INSTALL_DIR:-}"
 if [ -z "$dir" ]; then
@@ -59,7 +91,8 @@ if [ -z "$dir" ]; then
 fi
 install -m 0755 cxt "$dir/cxt"
 
-echo "✓ Installed: $dir/cxt ($("$dir/cxt" --version))"
+installed=$("$dir/cxt" --version)
+echo "✓ Installed: $dir/cxt ($installed)"
 
 # Register PATH when needed. The marker keeps repeated installer runs idempotent.
 case ":$PATH:" in
@@ -83,4 +116,48 @@ case ":$PATH:" in
     fi
     ;;
 esac
+# Warn when another cxt comes first on PATH: `cxt` would run that file instead.
+# A new terminal puts $dir first when it was not on PATH yet (above).
+case ":$PATH:" in
+  *":$dir:"*) search=$PATH ;;
+  *) search="$dir:$PATH" ;;
+esac
+first=""
+set -f
+saved_ifs=$IFS
+IFS=:
+for entry in $search; do
+  [ -n "$entry" ] || entry=.
+  if [ -f "$entry/cxt" ] && [ -x "$entry/cxt" ]; then
+    first="$entry/cxt"
+    break
+  fi
+done
+IFS=$saved_ifs
+set +f
+if [ -n "$first" ] && ! [ "$first" -ef "$dir/cxt" ]; then
+  echo "warning: $first comes before $dir on PATH, so \`cxt\` runs that file, not the one just installed." >&2
+  echo "  Remove it (with sudo if root owns it): rm $first" >&2
+  echo "  or put $dir first on PATH. Then run \`cxt hooks install\` in each repository, so its Git hooks run $dir/cxt." >&2
+fi
+
+# Ask once whether cxt may install updates by itself (cxt 0.3.2 and later),
+# only with a terminal to answer on and never as root.
+supports_update_auto() {
+  v=${1#cxt }
+  v=${v#v}
+  v=${v%%-*}
+  major=${v%%.*}
+  rest=${v#*.}
+  minor=${rest%%.*}
+  patch=${rest#*.}
+  case "$major.$minor.$patch" in
+    *[!0-9.]* | .* | *..* | *.) return 1 ;;
+  esac
+  [ "$major" -gt 0 ] || [ "$minor" -gt 3 ] || { [ "$minor" -eq 3 ] && [ "$patch" -ge 2 ]; }
+}
+if [ "$(id -u)" -ne 0 ] && supports_update_auto "$installed" && [ -t 2 ] && (: </dev/tty) 2>/dev/null; then
+  "$dir/cxt" update auto ask </dev/tty || :
+fi
+
 echo "Next step: from a code repository, run cxt setup https://cxthub.io/<owner>/<repository>"

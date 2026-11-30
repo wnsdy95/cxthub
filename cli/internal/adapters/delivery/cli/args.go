@@ -72,6 +72,7 @@ var commandArgSpecs = map[string]commandArgSpec{
 	"settings":  {usage: "cxt settings pull|list|restore [n]", minArgs: 1, maxArgs: 2},
 	"hooks":     {usage: "cxt hooks install|uninstall", minArgs: 1, maxArgs: 1},
 	"hook":      {usage: "cxt hook --provider claude|codex --event <event>", flags: commandFlags([]string{"--provider", "--event"}, nil)},
+	"update":    {usage: "cxt update [--check | --undo] | cxt update auto [on|off|ask]", maxArgs: 2, flags: commandFlags(nil, []string{"--check", "--undo"})},
 	"version":   {usage: "cxt version"},
 	"--version": {usage: "cxt --version"},
 }
@@ -307,6 +308,17 @@ func validateCommand(cmd string, p *parsedCommand, spec commandArgSpec) error {
 			valid = len(pos) == 3 && only()
 		case "remove", "rm":
 			valid = len(pos) == 2 && only()
+		default:
+			valid = false
+		}
+	case "update":
+		_, check := flags["--check"]
+		_, undo := flags["--undo"]
+		switch {
+		case len(pos) == 0:
+			valid = !(check && undo)
+		case sub == "auto":
+			valid = len(flags) == 0 && (len(pos) == 1 || pos[1] == "on" || pos[1] == "off" || pos[1] == "ask")
 		default:
 			valid = false
 		}

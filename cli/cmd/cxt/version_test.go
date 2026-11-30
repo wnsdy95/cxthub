@@ -3,6 +3,8 @@ package main
 import (
 	"runtime/debug"
 	"testing"
+
+	"github.com/wnsdy95/cxthub-cli/internal/domain"
 )
 
 // A release build prints the version goreleaser set; a binary from go install
@@ -29,5 +31,18 @@ func TestVersionOf(t *testing.T) {
 		if got := versionOf(c.ldflag, c.info, c.ok); got != c.want {
 			t.Errorf("%s: versionOf = %q, want %q", c.name, got, c.want)
 		}
+	}
+}
+
+// The collector tells the server the version `cxt version` prints, also for
+// a go install build, and the test binary is a development build.
+func TestCollectorReportsModuleVersion(t *testing.T) {
+	info, ok := debug.ReadBuildInfo()
+	printed, kind, _ := buildVersions()
+	if printed != versionOf(version, info, ok) {
+		t.Fatalf("buildVersions prints %q, cxt version %q", printed, versionOf(version, info, ok))
+	}
+	if kind != domain.BuildDev {
+		t.Fatalf("the test binary is a %s build", kind)
 	}
 }

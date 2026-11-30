@@ -1,0 +1,503 @@
+package selfupdate
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"syscall"
+	"time"
+
+	"github.com/wnsdy95/cxthub-cli/internal/domain"
+)
+
+// Identity is a file's device and inode: what tells the running program's
+// file apart from another file put at the same path.
+type Identity struct {
+	Dev, Ino uint64
+	Known    bool
+}
+
+func identityOf(info os.FileInfo) Identity {
+	st, ok := info.Sys().(*syscall.Stat_t)
+	if !ok {
+		return Identity{}
+	}
+	return Identity{Dev: uint64(st.Dev), Ino: uint64(st.Ino), Known: true}
+}
+
+func ownerOf(info os.FileInfo) (int, bool) {
+	st, ok := info.Sys().(*syscall.Stat_t)
+	if !ok {
+		return 0, false
+	}
+	return int(st.Uid), true
+}
+
+// SelfIdentity is the identity of the running program's file, read at the
+// start of main: /proc/self/exe on Linux still names the running file after
+// a rename, and on macOS the path is read before anything can replace it.
+func SelfIdentity() Identity {
+	name := "/proc/self/exe"
+	if runtime.GOOS != "linux" {
+		exe, err := os.Executable()
+		if err != nil {
+			return Identity{}
+		}
+		name = exe
+	}
+	info, err := os.Stat(name)
+	if err != nil {
+		return Identity{}
+	}
+	return identityOf(info)
+}
+
+// InstallerOptions configure an Installer; tests set every field.
+type InstallerOptions struct {
+	// Self is the running program's identity, from SelfIdentity.
+	Self Identity
+	// Version is the running version.
+	Version string
+	// StateDir is ~/.cxt/update.
+	StateDir string
+	// Executable returns the running program's path; os.Executable when nil.
+	Executable func() (string, error)
+	// GOOS and GOARCH default to the running ones; Translated reports an
+	// amd64 program under Rosetta.
+	GOOS, GOARCH string
+	Translated   func() bool
+	// Smoke tries a candidate; runSmoke when nil.
+	Smoke func(ctx context.Context, program, version string, post bool) error
+	// EUID defaults to os.Geteuid(); Root, to whether it is 0.
+	EUID *int
+	Root *bool
+}
+
+// Installer replaces the running cxt's file.
+type Installer struct {
+	opt  InstallerOptions
+	euid int
+	root bool
+}
+
+// NewInstaller creates the installer.
+func NewInstaller(opt InstallerOptions) *Installer {
+	if opt.Executable == nil {
+		opt.Executable = os.Executable
+	}
+	if opt.GOOS == "" {
+		opt.GOOS, opt.GOARCH = runtime.GOOS, runtime.GOARCH
+	}
+	if opt.Translated == nil {
+		opt.Translated = runningTranslated
+	}
+	in := &Installer{opt: opt, euid: os.Geteuid()}
+	if opt.EUID != nil {
+		in.euid = *opt.EUID
+	}
+	in.root = in.euid == 0
+	if opt.Root != nil {
+		in.root = *opt.Root
+	}
+	if in.opt.Smoke == nil {
+		in.opt.Smoke = func(ctx context.Context, program, version string, post bool) error {
+			return runSmoke(ctx, program, version, in.opt.StateDir, post)
+		}
+	}
+	return in
+}
+
+// ChoosePlatform is the release platform to install: the running one, except
+// that an amd64 program under Rosetta gets the Apple silicon build, so that it
+// is not left behind when Rosetta goes.
+func ChoosePlatform(goos, goarch string, translated bool) (string, bool) {
+	if goos == "darwin" && goarch == "amd64" && translated {
+		return "darwin_arm64", true
+	}
+	return goos + "_" + goarch, false
+}
+
+// versionManagerDirs are path components of folders that a package or
+// version manager owns.
+var versionManagerDirs = map[string]bool{".asdf": true, "asdf": true, "mise": true, ".mise": true, "aqua": true, ".aqua": true, "proto": true, ".proto": true, "Cellar": true}
+
+// managedBy says why path belongs to a package or version manager; empty when
+// it does not.
+func managedBy(path, version string) string {
+	clean := filepath.Clean(path)
+	for _, prefix := range []string{"/nix/store/", "/snap/", "/opt/homebrew/Cellar/", "/usr/local/Cellar/"} {
+		if strings.HasPrefix(clean, prefix) {
+			return "it is managed by a package manager (" + strings.TrimSuffix(prefix, "/") + ")"
+		}
+	}
+	for _, part := range strings.Split(filepath.Dir(clean), string(filepath.Separator)) {
+		switch {
+		case versionManagerDirs[part]:
+			return "it is managed by a version manager (" + part + ")"
+		case version != "" && (part == version || part == "v"+version):
+			return "it is in a folder named after its version, as a version manager keeps it"
+		}
+	}
+	return ""
+}
+
+// Inspect says which file the running cxt is and whether this process may
+// replace it.
+func (in *Installer) Inspect(_ context.Context, automatic bool) domain.ProgramTarget {
+	platform, rosetta := ChoosePlatform(in.opt.GOOS, in.opt.GOARCH, in.opt.Translated())
+	target := domain.ProgramTarget{Platform: platform, Rosetta: rosetta}
+	exe, err := in.opt.Executable()
+	if err != nil {
+		target.Problem = "the running program's path is unknown: " + err.Error()
+		return target
+	}
+	real, err := filepath.EvalSymlinks(exe)
+	if err != nil {
+		target.Path, target.Problem = exe, "its path cannot be resolved: "+err.Error()
+		return target
+	}
+	target.Path = real
+	target.Problem = in.problem(real, automatic)
+	return target
+}
+
+func (in *Installer) problem(real string, automatic bool) string {
+	if automatic && in.root {
+		return "cxt never replaces itself automatically as root"
+	}
+	info, err := os.Lstat(real)
+	if err != nil {
+		return err.Error()
+	}
+	if !info.Mode().IsRegular() {
+		return real + " is not a regular file"
+	}
+	if info.Mode()&(os.ModeSetuid|os.ModeSetgid) != 0 {
+		return real + " has the setuid or setgid bit"
+	}
+	if uid, ok := ownerOf(info); !ok || uid != in.euid {
+		return real + " belongs to another user"
+	}
+	if why := managedBy(real, in.opt.Version); why != "" {
+		return why
+	}
+	if err := syscall.Access(filepath.Dir(real), 2 /* W_OK */); err != nil {
+		return "the folder " + filepath.Dir(real) + " is not writable by this user"
+	}
+	if info, err := os.Lstat(in.opt.StateDir); err == nil {
+		if uid, ok := ownerOf(info); !ok || uid != in.euid || !info.IsDir() {
+			return in.opt.StateDir + " belongs to another user"
+		}
+	}
+	return ""
+}
+
+// writeFailure classifies an error of writing a file. A write the
+// permissions allow but the system refused (a sandbox, a read-only mount)
+// and a full disk are temporary: a later run may succeed.
+func writeFailure(err error) error {
+	var failure *domain.UpdateFailure
+	if errors.As(err, &failure) {
+		return failure
+	}
+	switch {
+	case errors.Is(err, syscall.ENOSPC):
+		return domain.UpdateFailed(domain.OutcomeTemporary, "writing the new program", "the disk is full")
+	case errors.Is(err, syscall.EACCES), errors.Is(err, syscall.EPERM), errors.Is(err, syscall.EROFS):
+		return domain.UpdateFailed(domain.OutcomeTemporary, "writing the new program", "the system refused the write (%v); cxt tries again later", err)
+	}
+	return domain.UpdateFailed(domain.OutcomeTemporary, "writing the new program", "%v", err)
+}
+
+func openRegular(name string) (*os.File, error) {
+	f, err := os.OpenFile(name, os.O_RDONLY|syscall.O_NOFOLLOW, 0)
+	if err != nil {
+		return nil, err
+	}
+	info, err := f.Stat()
+	if err != nil || !info.Mode().IsRegular() {
+		_ = f.Close()
+		return nil, fmt.Errorf("%s is not a regular file", name)
+	}
+	return f, nil
+}
+
+// fileMark is what must not change between looking at the target and
+// replacing it.
+type fileMark struct {
+	id    Identity
+	size  int64
+	mtime time.Time
+}
+
+func (m fileMark) same(o fileMark) bool {
+	return m.id == o.id && m.size == o.size && m.mtime.Equal(o.mtime)
+}
+
+func markOf(name string) (fileMark, error) {
+	info, err := os.Lstat(name)
+	if err != nil {
+		return fileMark{}, err
+	}
+	return fileMark{id: identityOf(info), size: info.Size(), mtime: info.ModTime()}, nil
+}
+
+func syncDir(dir string) {
+	if d, err := os.Open(dir); err == nil {
+		_ = d.Sync()
+		_ = d.Close()
+	}
+}
+
+// removeLeftovers removes what an earlier attempt that was killed may have
+// left, when it is older than an hour and this user's.
+func (in *Installer) removeLeftovers(targetDir string) {
+	cutoff := time.Now().Add(-time.Hour)
+	for _, pattern := range []string{filepath.Join(targetDir, ".cxt-update-*"), filepath.Join(in.opt.StateDir, "download-*"),
+		filepath.Join(in.opt.StateDir, "smoke-*"), filepath.Join(in.opt.StateDir, "previous", "cxt.new"), filepath.Join(in.opt.StateDir, "previous", ".cxt-previous-*")} {
+		matches, _ := filepath.Glob(pattern)
+		for _, name := range matches {
+			info, err := os.Lstat(name)
+			if err != nil || info.ModTime().After(cutoff) {
+				continue
+			}
+			if uid, ok := ownerOf(info); ok && uid == in.euid {
+				_ = os.RemoveAll(name)
+			}
+		}
+	}
+}
+
+// copyInto writes src's content into a new temporary file in dir, made
+// executable and synced, and returns its name and sha256.
+func copyInto(dir, pattern string, src io.Reader) (string, string, error) {
+	tmp, err := os.CreateTemp(dir, pattern)
+	if err != nil {
+		return "", "", writeFailure(err)
+	}
+	name := tmp.Name()
+	w := newHashingWriter(tmp)
+	_, err = io.Copy(w, src)
+	if err == nil {
+		err = tmp.Chmod(0o755)
+	}
+	if err == nil {
+		err = tmp.Sync()
+	}
+	if cerr := tmp.Close(); err == nil {
+		err = cerr
+	}
+	if err != nil {
+		_ = os.Remove(name)
+		return "", "", writeFailure(err)
+	}
+	return name, w.sum(), nil
+}
+
+// Install puts the release of plan in place of the target file. Every step
+// before the rename leaves the file as it is; after the rename the new
+// program is run once more, and the previous file is put back if it fails.
+func (in *Installer) Install(ctx context.Context, target domain.ProgramTarget, plan domain.InstallPlan) (domain.InstallReceipt, error) {
+	if target.Problem != "" {
+		return domain.InstallReceipt{}, domain.UpdateFailed(domain.OutcomeCannotInstallHere, "", "%s", target.Problem)
+	}
+	real := target.Path
+	dir := filepath.Dir(real)
+	before, err := markOf(real)
+	if err != nil {
+		return domain.InstallReceipt{}, domain.UpdateFailed(domain.OutcomeCannotInstallHere, "", "%v", err)
+	}
+	if !in.opt.Self.Known || before.id != in.opt.Self {
+		return domain.InstallReceipt{}, domain.UpdateFailed(domain.OutcomeNotThisProgram, "", "the file at %s is no longer this program; nothing was done", real)
+	}
+	if err := os.MkdirAll(in.opt.StateDir, 0o700); err != nil {
+		return domain.InstallReceipt{}, writeFailure(err)
+	}
+	in.removeLeftovers(dir)
+
+	// The archive, hashed while it is written.
+	download, err := os.CreateTemp(in.opt.StateDir, "download-*")
+	if err != nil {
+		return domain.InstallReceipt{}, writeFailure(err)
+	}
+	defer os.Remove(download.Name())
+	defer download.Close()
+	archiveHash := newHashingWriter(download)
+	if err := plan.Archive(ctx, archiveHash); err != nil {
+		return domain.InstallReceipt{}, err
+	}
+	if got := archiveHash.sum(); got != plan.ArchiveSHA256 {
+		return domain.InstallReceipt{}, checksumRefused("archive checksum", "the archive's sha256 %s is not the release statement's %s", got, plan.ArchiveSHA256)
+	}
+	if _, err := download.Seek(0, io.SeekStart); err != nil {
+		return domain.InstallReceipt{}, writeFailure(err)
+	}
+
+	// The program, extracted next to the target so that the rename stays
+	// on one file system.
+	tmp, err := os.CreateTemp(dir, ".cxt-update-*")
+	if err != nil {
+		return domain.InstallReceipt{}, writeFailure(err)
+	}
+	tmpName := tmp.Name()
+	keep := false
+	defer func() {
+		if !keep {
+			_ = os.Remove(tmpName)
+		}
+	}()
+	binary, err := extractProgram(download, tmp)
+	if err == nil {
+		err = tmp.Chmod(0o755)
+	}
+	if err == nil {
+		err = tmp.Sync()
+	}
+	if cerr := tmp.Close(); err == nil && cerr != nil {
+		err = writeFailure(cerr)
+	}
+	if err != nil {
+		return domain.InstallReceipt{}, err
+	}
+	if binary != plan.BinarySHA256 {
+		return domain.InstallReceipt{}, checksumRefused("program checksum", "the program's sha256 %s is not the release statement's %s", binary, plan.BinarySHA256)
+	}
+
+	// Nothing downloaded ran before this point.
+	if err := in.opt.Smoke(ctx, tmpName, plan.To, false); err != nil {
+		return domain.InstallReceipt{}, err
+	}
+
+	// The previous program is kept as previous/cxt.new; it becomes
+	// previous/cxt only once the new program passed its check at the real
+	// path, so that a failed install leaves previous/cxt as the state names it.
+	previousDir := filepath.Join(in.opt.StateDir, "previous")
+	if err := os.MkdirAll(previousDir, 0o700); err != nil {
+		return domain.InstallReceipt{}, writeFailure(err)
+	}
+	current, err := openRegular(real)
+	if err != nil {
+		return domain.InstallReceipt{}, writeFailure(err)
+	}
+	kept, previousSHA, err := copyInto(previousDir, ".cxt-previous-*", current)
+	_ = current.Close()
+	if err != nil {
+		return domain.InstallReceipt{}, err
+	}
+	staged := filepath.Join(previousDir, "cxt.new")
+	if err := os.Rename(kept, staged); err != nil {
+		_ = os.Remove(kept)
+		return domain.InstallReceipt{}, writeFailure(err)
+	}
+
+	after, err := markOf(real)
+	if err != nil || !after.same(before) {
+		_ = os.Remove(staged)
+		return domain.InstallReceipt{}, domain.UpdateFailed(domain.OutcomeNotThisProgram, "", "%s changed meanwhile; nothing was done", real)
+	}
+	if err := os.Rename(tmpName, real); err != nil {
+		_ = os.Remove(staged)
+		return domain.InstallReceipt{}, writeFailure(err)
+	}
+	keep = true
+	syncDir(dir)
+
+	// The file at the path is the new program now: it must start once more.
+	if err := in.opt.Smoke(ctx, real, plan.To, true); err != nil {
+		if rerr := in.putBack(staged, real, previousSHA); rerr != nil {
+			// The previous program is then needed by hand, where the
+			// documentation says it is.
+			kept := filepath.Join(previousDir, "cxt")
+			_ = os.Rename(staged, kept)
+			return domain.InstallReceipt{}, domain.UpdateFailed(domain.OutcomeDoesNotStart, "", "%v, and putting the previous program back failed: %v (it is kept as %s)", err, rerr, kept)
+		}
+		_ = os.Remove(staged)
+		var failure *domain.UpdateFailure
+		if errors.As(err, &failure) && failure.Outcome == domain.OutcomeTemporary {
+			// The check could not finish, which says nothing about the
+			// program; the next attempt tries again.
+			return domain.InstallReceipt{}, domain.UpdateFailed(domain.OutcomeTemporary, failure.Step, "%s; the previous program was put back", failure.Reason)
+		}
+		if failure != nil {
+			return domain.InstallReceipt{}, domain.UpdateFailed(domain.OutcomeDoesNotStart, "", "%s; the previous program was put back", failure.Error())
+		}
+		return domain.InstallReceipt{}, domain.UpdateFailed(domain.OutcomeDoesNotStart, "", "%v; the previous program was put back", err)
+	}
+	if err := os.Rename(staged, filepath.Join(previousDir, "cxt")); err != nil {
+		_ = os.Remove(staged)
+	}
+	syncDir(previousDir)
+	return domain.InstallReceipt{SHA256: binary, Previous: domain.UpdatePrevious{Version: plan.From, SHA256: previousSHA, Path: real}}, nil
+}
+
+// putBack copies the kept program into place by a temporary file and a rename.
+func (in *Installer) putBack(kept, real, wantSHA string) error {
+	src, err := openRegular(kept)
+	if err != nil {
+		return err
+	}
+	defer src.Close()
+	tmp, sum, err := copyInto(filepath.Dir(real), ".cxt-update-*", src)
+	if err != nil {
+		return err
+	}
+	if sum != wantSHA {
+		_ = os.Remove(tmp)
+		return fmt.Errorf("the kept previous program was changed")
+	}
+	if err := os.Rename(tmp, real); err != nil {
+		_ = os.Remove(tmp)
+		return err
+	}
+	syncDir(filepath.Dir(real))
+	return nil
+}
+
+// Restore puts the kept previous program back at the installed path, while
+// that file is still the one cxt installed. The kept program is checked
+// against its sha256 and tried first, like a release.
+func (in *Installer) Restore(ctx context.Context, _ domain.ProgramTarget, installed domain.UpdateInstalled, previous domain.UpdatePrevious) error {
+	real := installed.Path
+	sum, err := fileSHA256(real)
+	if err != nil || sum != installed.SHA256 {
+		return fmt.Errorf("this file was changed since cxt installed %s; nothing was done", installed.To)
+	}
+	info, err := os.Lstat(real)
+	if err != nil {
+		return err
+	}
+	if uid, ok := ownerOf(info); !ok || uid != in.euid {
+		return fmt.Errorf("%s belongs to another user; nothing was done", real)
+	}
+	before, _ := markOf(real)
+	kept := filepath.Join(in.opt.StateDir, "previous", "cxt")
+	src, err := openRegular(kept)
+	if err != nil {
+		return fmt.Errorf("the previous program is not kept any more (%v); nothing was done", err)
+	}
+	tmp, keptSHA, err := copyInto(filepath.Dir(real), ".cxt-update-*", src)
+	_ = src.Close()
+	if err != nil {
+		return err
+	}
+	defer os.Remove(tmp)
+	if keptSHA != previous.SHA256 {
+		return fmt.Errorf("the kept previous program was changed; nothing was done")
+	}
+	if err := in.opt.Smoke(ctx, tmp, previous.Version, false); err != nil {
+		return fmt.Errorf("the previous program does not start (%v); nothing was done", err)
+	}
+	if after, err := markOf(real); err != nil || !after.same(before) {
+		return fmt.Errorf("%s changed meanwhile; nothing was done", real)
+	}
+	if err := os.Rename(tmp, real); err != nil {
+		return err
+	}
+	syncDir(filepath.Dir(real))
+	return nil
+}

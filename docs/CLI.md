@@ -695,6 +695,11 @@ said. `checked` lists what was looked at, so that no finding means something.
 | `records-gone` | the tool no longer holds the records of sessions uploaded from here | none: the copies are what is left |
 | `only-in-copy` | a session is neither on the server nor among the tool's records | `cxt segments resend <tool> <session>` |
 | `server-not-read` | the server could not be read, with the error | `cxt login` for a missing login |
+| `cxt-update-available` | a newer cxt release is out than this computer runs, and why it is not installed yet | `cxt update` |
+| `cxt-update-failing` | a newer release is out and this cxt cannot install it: it cannot replace its file, or the release did not verify; it put the previous program back after crashes, or it could not; the version it installed crashed while automatic updates are off; no update check has completed for a week; or it cannot write `~/.cxt` or `~/.cxt/update` (a full disk, a read-only home folder) | the install command pinned to the verified release, `cxt update --check`, `cxt update --undo` or `cxt update` |
+| `cxt-update-switch` | `/etc/cxt/update.json` is ignored (root does not own it, or it is no regular file) or counts as off without saying `{"auto":"off"}` | make it a root-owned file that says `{"auto":"off"}` or `{"auto":"on"}` |
+| `cxt-several-binaries` | the running cxt, the collector's last run and the Git hook scripts name different cxt files | remove the cxt you do not use, then `cxt hooks install` |
+| `cxt-rosetta` | this is the Intel build running under Rosetta; its next update installs the Apple silicon build | `cxt update` |
 
 More than ten sessions that are not on the server, or more than ten whose
 report on the server is not the one this computer last sent, are counted in
@@ -949,7 +954,11 @@ cxt hook --provider <claude|codex> --event <event>
 
 What the agent tools run. `cxt setup` writes these invocations into the tools'
 hook settings; users normally do not call it directly. A failure is reported
-without blocking the tool.
+without blocking the tool: `cxt hook` always exits 0, also for arguments it
+does not know and for a panic, and prints one line on standard error. Claude
+Code reads exit status 2 from a prompt hook as "block this prompt" and from a
+Stop hook as "do not stop", so no failure of cxt may turn into that. Standard
+output carries only the summary a start or prompt hook gives the session.
 
 The events are `SessionStart`, `UserPromptSubmit`, `Stop` and `SessionEnd`.
 `Stop` and `SessionEnd`, the end of a turn and of a session, wake the collector
@@ -1147,6 +1156,219 @@ until then `cxt segments doctor` names them in one `converted-on-server`
 finding. See
 [conversation storage](https://github.com/wnsdy95/cxthub/blob/main/docs/CONVERSATION_MEMORY_STORAGE.md#explicit-conversation-roots).
 
+## Updating cxt
+
+### `cxt update`
+
+```text
+cxt update
+cxt update --check
+cxt update --undo
+cxt update auto
+cxt update auto on|off|ask
+```
+
+`cxt update` installs the newest signed release now, with the checks
+described under [Automatic updates](#automatic-updates), and does not wait
+for the release's auto-after time. It also installs a version that automatic
+updates skip. On success it names the release, the file it replaced, the key
+that signed the release and the page that says what changed, and keeps the
+previous program. When there is nothing newer it says so. When a step fails,
+it names the step, says that nothing was changed, and exits with a nonzero
+status.
+
+`cxt update --check` changes nothing. It looks for the newest release,
+verifies its signed statement, and prints the running cxt and its file,
+whether this cxt can replace that file, the newest release and when it may be
+installed automatically, whether automatic updates are on, when the last check
+was and how it ended, whether the server asked for a newer cxt, and a warning
+when this repository's Git hooks run another cxt file or no check has
+completed for a week.
+
+`cxt update --undo` puts back the program the last install replaced, and
+automatic updates then skip the version it replaced until a newer one comes
+out. It works only while the file at the installed path is still the one cxt
+installed; otherwise it says so and does nothing. It needs no network.
+
+`cxt update auto on` and `cxt update auto off` turn automatic updates on and
+off for this user; `cxt update auto` says which. `cxt update auto ask` asks
+the question below once, in a terminal, and stores the answer; without a
+terminal, or when the question was answered before, it asks nothing and
+exits 0. The install script runs it.
+
+`sudo cxt update` refuses to run with the HOME of another user, because the
+files it keeps there would then belong to root. To update a cxt that root
+owns, run the install script with `sudo`, or move cxt into a folder you own.
+
+A development build (`go build`, `make build`, a snapshot) is never updated;
+`cxt update` says how to install a release. A build made with
+`go install ...@vX.Y.Z` is never replaced: `cxt update` and a daily notice say
+when the Go module proxy has a newer version, and
+`go install github.com/wnsdy95/cxthub-cli/cmd/cxt@latest` updates it.
+
+### Automatic updates
+
+The first time you run a cxt command in a terminal, `cxt setup` and the
+install script ask once:
+
+```text
+Install cxt updates automatically? cxt checks once a day and installs signed releases. [Y/n]
+```
+
+The answer, yes by default, is kept in `~/.cxt/update-auto`; only your answer
+and `cxt update auto on|off` write it. Until you answer, nothing is installed
+automatically, and hooks and the collector never ask. When you answer no, or
+turn automatic updates off later, cxt warns, and warns again at most once a day
+after a command you run while a newer release exists:
+
+```text
+Without the latest cxt, your cxthub repository can run into problems: session uploads can stop when the server changes. Turn automatic updates on with `cxt update auto on`, or update now with `cxt update`.
+```
+
+When it checks. The collector the hooks wake checks once a day, as the last
+step of a run: after its uploads, also after they failed or timed out, and
+outside the repository's lock. A check that could not be completed (GitHub or
+its release assets could not be reached or read) is tried again an hour later,
+and every six hours once that has lasted a day. A server that answers that it
+needs a newer cxt makes the next check come early, once the last one is an
+hour old, and a yes (or `cxt update auto on`) makes the next run check.
+
+Where no collector runs, because the automatic upload is off
+(`cxt config segments.auto off`), no server is configured or no repository is
+set up, a command you run starts the check in the background as it ends,
+without waiting for it, once a check is due early. A yes to the question
+starts it at the end of the command where you gave it, also in `cxt setup`;
+after `cxt update auto on`, or a yes to the install script's question, the
+next command you run starts it. So do a server that answered that it needs a
+newer cxt (once the last check is an hour old), during that command or
+before, a check that could not be completed and is due again, and the
+rollback after crashes when it is due. The ordinary daily check is started
+by a command once no check has run for two days; that happens too when the
+collector has not checked for two days for any other reason. The check runs in
+`/` and keeps open none of the command's descriptors, so a missing `TMPDIR`
+cannot stop it, and a pipe the command was handed reaches its end when the
+command ends. Agent hooks and the Git hooks' wakes never check, and a command
+you run never checks itself.
+
+When no check has completed for a week, also because the check crashed or was
+stopped every time, a notice says since when, and names a newer version
+GitHub named meanwhile; `cxt doctor` (`cxt-update-failing`) and
+`cxt update --check` say so too. With automatic updates off or not yet
+answered, the check only looks whether a newer release exists, so that cxt can
+say so.
+
+When cxt cannot write `~/.cxt` or `~/.cxt/update` (a full disk, a read-only
+home folder or state folder, or an `update.json` there that is a folder or a
+symbolic link), it does not ask its question, and the commands you run start
+no check, since it could not keep its answer or when it last checked;
+`cxt update --check` and `cxt doctor` say so.
+
+What it installs. Only the newest stable release of
+`github.com/wnsdy95/cxthub`, never a release candidate and never an older
+version, and only when all of these hold:
+
+- the release statement `cxt-release.txt` is signed (OpenSSH signature,
+  namespace `cxt-release`) by a key built into cxt, either in
+  `cxt-release.txt.sig` or in the bridge signature
+  `cxt-release.txt.bridge.sig`;
+- the statement names that version and tag;
+- its `auto-after` time has passed: a release is published at least a day
+  before computers install it by themselves, unless the owner marked it urgent;
+- the archive's sha256 and the sha256 of the `cxt` program inside it are the
+  statement's;
+- the new program starts in a scratch home folder, prints its version, and
+  runs `cxt hook --provider claude --event Stop`, `... --event UserPromptSubmit`
+  and the two entry points the Git hooks run (the wake and the collector) with
+  exit status 0 and nothing on standard output. Since a hook always exits 0, a
+  hook that reports a failure or a recovered panic on standard error, or that
+  notes a crash in the scratch home folder, fails the check as well. When the update runs out of time while the new program runs, the
+  attempt is tried again later; the release is not marked as one that does
+  not start here.
+
+It then replaces the file with one rename in the same folder, only while that
+file is still the program doing the update, runs the new file once more, and
+puts the previous file back at once if that fails. Running programs keep the
+file they started with. The previous program is kept as
+`~/.cxt/update/previous/cxt`. If no cxt starts any more:
+
+```bash
+install -m 0755 ~/.cxt/update/previous/cxt "$(command -v cxt)"
+```
+
+When a version cxt installed panics twice within seven days, in the background
+collector or in an agent hook, cxt puts the previous program back, skips that
+version and says so once. It does so only while automatic updates are on: with
+them off, however they are off (your answer, `CXT_AUTO_UPDATE=off`, CI or
+`/etc/cxt/update.json`), cxt changes its program only when you ask, so it says
+once, after a command you run, that the version crashed and that
+`cxt update --undo` puts the previous program back. When the previous program
+cannot be put back (it is gone, changed, or does not start), cxt says so once,
+tries again a day later, and keeps checking for a fixed release, which it
+installs as usual; turning automatic updates off afterwards leaves that
+failure as what doctor reports. The crash
+log keeps only what this needs: the last seven days, at most 64 lines for
+each place.
+
+A release whose statement is signed by a key cxt does not trust is never
+installed, and cxt never points it at the install script: the notice names the
+key's fingerprint, says to compare it with the release keys in
+[SECURITY.md](https://github.com/wnsdy95/cxthub/blob/main/SECURITY.md#release-keys)
+and to report it there if it is not listed. A proxy's or captive portal's page
+in place of a release asset counts as a temporary failure, not as a failed
+check. When cxt cannot replace its file, the install command it prints is
+pinned to the release it verified: `CXT_VERSION` names its tag and
+`CXT_SHA256` the sha256 of its program, which the install script checks.
+Without a statement it verified, it prints no install command. A release
+build never acts on what a `go install` build of the same user found: the Go
+module proxy's version is verified by nothing.
+
+Anyone can check a release by hand:
+
+```bash
+ssh-keygen -Y verify -f distrib/allowed_signers -I cxt-release -n cxt-release -s cxt-release.txt.sig < cxt-release.txt
+sha256sum cxt_linux_amd64.tar.gz
+```
+
+When it never updates by itself: as root; in CI (`CI` set) unless
+`CXT_AUTO_UPDATE=on`; with `CXT_AUTO_UPDATE=off`; when you answered no or ran
+`cxt update auto off` (`CXT_AUTO_UPDATE=on` does not override your answer: it
+stands in only for a question nobody has answered yet); when
+`/etc/cxt/update.json` turns it off for every user of the computer; when
+`~/.cxt` or `~/.cxt/update` belongs to another user; and when its file is root-owned,
+setuid, in a folder it cannot write, or managed by a package or version manager
+(Homebrew's Cellar, Nix, Snap, asdf, mise, aqua, proto). In those cases a
+notice names the file and how to install the release instead. An amd64 cxt
+running under Rosetta installs the Apple silicon build at its next update.
+
+`/etc/cxt/update.json` counts when root owns it, also through a symbolic link,
+as NixOS, Ansible or stow install files under `/etc`. It can only turn
+automatic updates off, so a root-owned file counts as off unless it says
+`{"auto":"on"}`: one that does not read exactly, or cannot be read, counts as
+off too. A file root does not own is ignored. `cxt update --check` and
+`cxt doctor` (`cxt-update-switch`) say when the file is ignored or counts as
+off without saying `{"auto":"off"}`.
+
+`sudo cxt update`, `sudo cxt update --check` and every other command run as
+root with the HOME of another user write nothing under that HOME, so they never
+leave root-owned files in that user's `~/.cxt`.
+
+What it remembers is in `~/.cxt/update`: `update.json` (the last check, the
+newest release found, the last install and the kept program), `update.lock`,
+`crashes` and `previous/cxt`. A damaged `update.json` counts as empty; a
+`~/.cxt/update-auto` that cannot be read counts as off.
+
+Hosts it contacts: `github.com` and the host GitHub serves release assets
+from, with no credential and no cookie, through the proxy the environment
+names; for a `go install` build, the first `https` proxy of `GOPROXY`
+(`proxy.golang.org` by default; none when `GOPROXY` is `off` or `direct`).
+The cxthub server is never asked about versions or downloads.
+
+After an interactive command, cxt prints at most one line on standard error
+about updating: that it updated itself, that it put the previous program back,
+or, at most once a day while a newer release exists, why it did not install
+it. Hooks, `cxt version`, help, `cxt update` itself and `--json` never print
+one.
+
 ## Global information
 
 ```text
@@ -1174,6 +1396,7 @@ section of this reference that describes it.
 | `CXT_NO_BROWSER=1` | Prevent automatic browser launch during login |
 | `CXT_SECRETS_PASSPHRASE` | Passphrase fallback for encrypted secret-mask sharing |
 | `CXT_CODEX_BIN` | Path of a Codex program for the opt-in test that checks what cxt reads against what Codex writes |
+| `CXT_AUTO_UPDATE` | `off`, `0` or `false` stops automatic update checks; `on`, `1` or `true` turns automatic installs on while nobody has answered the question, also in CI, but never over an answered no or `cxt update auto off`. It does not affect `cxt update` |
 
 Do not expose tokens, passphrases, or private session content in command output,
 shell history, issue reports, or CI logs.

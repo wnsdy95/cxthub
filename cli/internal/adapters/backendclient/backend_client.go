@@ -150,6 +150,7 @@ func (c *BackendClient) doLimited(ctx context.Context, method, path string, body
 	// A protocol declaration only; the server still checks repository policy,
 	// current authorization and every referenced document's actual bytes.
 	req.Header.Set("X-Cxt-Doc-Identities", string(domain.DocumentIdentityRootV1))
+	setClientHeaders(req)
 	if token != "" {
 		req.Header.Set("Authorization", "Bearer "+token)
 	}
@@ -161,6 +162,7 @@ func (c *BackendClient) doLimited(ctx context.Context, method, path string, body
 	if resp.StatusCode >= 300 {
 		b, readErr := io.ReadAll(io.LimitReader(resp.Body, 4096))
 		rejection := newHTTPError(resp.StatusCode, method, path, b)
+		noteRefusal(rejection.Code)
 		// Only the bounded uploadBatch retry reads the hint, and only for
 		// application backpressure.
 		if readErr == nil && rejection.Status == http.StatusServiceUnavailable && rejection.Code == "resource_overloaded" {

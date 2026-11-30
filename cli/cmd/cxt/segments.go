@@ -93,7 +93,8 @@ func newSegmentUploader(cfg config, cache string) (*app.SegmentUploadService, er
 	// An automatic run also tells the server which pushes this clone made
 	// and whether the run ended well, so that a push without a session can be
 	// told from one made on a computer where cxt does not run.
-	service.WithCollectorReports(remote, gitctx.OriginPushes, version)
+	printed, _, _ := buildVersions()
+	service.WithCollectorReports(remote, gitctx.OriginPushes, printed)
 	return service.WithBranchIDs(gitctx.NewBranchIDs(), remote, gitctx.NewBranchID).WithWorktreeList(remote), nil
 }
 
@@ -110,6 +111,8 @@ func newSegmentCollector(cfg config) (inbound.SegmentCollector, *gitctx.Collecto
 	if err != nil {
 		return nil, nil, err
 	}
+	// Each run records which program made it, for doctor.
+	service.WithProgram(programPath())
 	files := gitctx.NewCollectorFiles()
 	// Content is rebuilt when the masking policy, the document identity or
 	// what the readers make of the same records changes. The identity is
@@ -167,6 +170,8 @@ func segmentLocalFacts(ctx context.Context, cwd string) app.SegmentLocalFacts {
 	if state, err := gitctx.NewCollectorFiles().LoadCollectorState(ctx, cwd); err == nil && state.Version == domain.CollectorStateVersion && state.EnabledAt != "" {
 		facts.Collector = &state
 	}
+	// What this computer says about updating cxt itself, without the network.
+	facts.Update = updateFacts(ctx, root, facts.Collector)
 	return facts
 }
 

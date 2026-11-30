@@ -20,13 +20,26 @@ copies the owner's tag to the CLI repository, uses a short-lived token of the
 repository sync App limited to `wnsdy95/cxthub-cli`. No personal access token
 is required.
 
+The Release workflow only makes a **draft** release. The owner publishes it
+from the owner's own computer with `scripts/sign-release.sh`, which rebuilds
+the tag, checks that the rebuilt programs are byte-identical to the draft's,
+and signs a release statement with the owner's release key. No signing key is
+ever in CI, and no agent signs or publishes a release. cxt installs a
+published release by itself only when that signature verifies with a key it
+trusts (see [Automatic updates](#automatic-updates-and-the-release-statement)).
+
 Service deployment and open-source releases are separate operations. Creating a
 tag does not deploy a hosted CXTHub service.
 
 ## Before tagging
 
 1. Confirm the release commit is on `main` and the working tree is clean.
-2. Confirm all required GitHub checks pass for that commit.
+2. Confirm all required GitHub checks pass for that commit, including both
+   `release-reproducibility` runs, which show that the release build still
+   rebuilds byte for byte on each host, and
+   `release-reproducibility-across-hosts`, which rebuilds the Linux
+   goreleaser snapshot on macOS: the pairing you sign, a draft built on Linux
+   and your rebuild on a Mac.
 3. Review user-visible changes and update `CHANGELOG.md`.
 4. Run the local release gate:
 
@@ -38,6 +51,8 @@ tag does not deploy a hosted CXTHub service.
    make e2e
    CXT_E2E_DSN="${DISPOSABLE_POSTGRES_DSN:?set a disposable PostgreSQL 16 DSN}" make e2e-sync
    make public-check-full
+   bash scripts/test-sign-release.sh
+   bash scripts/test-install.sh
    ```
 
 5. For persistence changes, run PostgreSQL tests and migration checks.
@@ -65,6 +80,11 @@ tag does not deploy a hosted CXTHub service.
    curl -fsS https://raw.githubusercontent.com/wnsdy95/cxthub-cli/main/.cxthub-source.json | jq -er .source_commit
    ```
 
+9. Confirm that `distrib/allowed_signers` and
+   `cli/internal/adapters/selfupdate/release_signers.pub` of that commit list
+   the release keys ([Release keys](#release-keys)). With no key listed,
+   `scripts/sign-release.sh` refuses to sign, and the release stays a draft.
+
 `make e2e-sync` runs the chain a Git hook starts with the real binaries. With
 `CXT_E2E_DSN` it runs against PostgreSQL; without it, against the file store.
 Use only a disposable database for the release gate, never production data.
@@ -80,6 +100,17 @@ CXT_CODEX_BIN="$(command -v codex)" go test ./internal/adapters/sessionrecords/ 
 ```
 
 Run it from `cli/`. Without `CXT_CODEX_BIN` the test does not run.
+
+To check the release build on your own computer before tagging, with
+goreleaser installed, from a clean checkout of the commit. goreleaser builds
+with your own `go`, and Go switches to the version `cli/go.mod` pins only when
+yours is older, so pin it, as the Release workflow's `setup-go` does;
+otherwise a newer local Go gives a false mismatch on every platform:
+
+```bash
+GOTOOLCHAIN="go$(sed -n 's/^go //p' cli/go.mod)" goreleaser release --snapshot --clean
+bash scripts/sign-release.sh --check-reproducible dist "$(jq -er .version dist/metadata.json)"
+```
 
 Use a release candidate for changes that need broader installation or
 compatibility testing:
@@ -101,7 +132,8 @@ git push origin vX.Y.Z
 
 - Sign every release tag. The "Mirror release tag" workflow mirrors only a tag
   whose signature GitHub verified and whose tagger is the owner's GitHub
-  identity. Use a signing key that needs you present for each signature, such
+  identity, and `scripts/sign-release.sh` runs `git verify-tag` before it
+  signs. Use a signing key that needs you present for each signature, such
   as a FIDO security key (`sk-ssh-ed25519`) or an agent key added with
   `ssh-add -c`; do not set `tag.gpgSign` globally with a key an agent can use
   unattended. Check a new key with
@@ -117,20 +149,29 @@ git push origin vX.Y.Z
   version.
 
 The release workflow runs GoReleaser, builds macOS and Linux archives for
-amd64 and arm64, produces checksums, and publishes a GitHub Release. When it
-succeeds, the "Mirror release tag" workflow runs main's copy of the exporter:
-it waits up to 40 minutes for the export of the tagged commit, checks the tag
-and creates the same tag on the CLI repository, then asks the Go module proxy
-for it. See [CLI version tags](REPOSITORY_DISTRIBUTION.md#cli-version-tags) for
-what it checks and what to do when it fails.
+amd64 and arm64, produces checksums, and uploads them to a **draft** GitHub
+Release (a prerelease for `-rc.N`). A draft reaches no computer: the
+installer, `releases/latest` and cxt's automatic updates see only published
+releases, so until the owner publishes it they keep serving the previous
+release. The run then rebuilds the four programs as `scripts/sign-release.sh`
+does and reports in its summary whether they match the draft byte for byte;
+that check is an early warning only and never fails the run.
+
+When the Release run succeeds, the "Mirror release tag" workflow runs main's
+copy of the exporter: it waits up to 40 minutes for the export of the tagged
+commit, checks the tag and creates the same tag on the CLI repository, then
+asks the Go module proxy for it. It reads only the tag, never the GitHub
+Release, so it works while the release is still a draft, and `go install
+...@vX.Y.Z` can work before the binary release is published. See
+[CLI version tags](REPOSITORY_DISTRIBUTION.md#cli-version-tags) for what it
+checks and what to do when it fails.
 
 After automation finishes:
 
-1. Verify the workflow and GitHub Release succeeded.
-2. Verify checksums and expected platform archives are attached.
-3. Install one published archive in a clean temporary directory.
-4. Run `cxt version` and `cxt --help`.
-5. Wait until the "Mirror release tag" run is green: its plan and go-proxy
+1. Verify the Release run succeeded and its summary says the rebuild matched
+   the draft. Verify that the draft has the four archives and
+   `checksums.txt`.
+2. Wait until the "Mirror release tag" run is green: its plan and go-proxy
    jobs succeed, and its tag job succeeds or, when the CLI repository already
    had the tag, is skipped. Then check the Go module. An earlier request for a
    version that does not exist yet is cached as missing for up to 30 minutes.
@@ -142,22 +183,290 @@ After automation finishes:
    The installed `cxt version` prints `vX.Y.Z`, and the default page of
    <https://pkg.go.dev/github.com/wnsdy95/cxthub-cli/cmd/cxt> shows it within
    about an hour.
-6. Mark release candidates as prereleases; keep stable releases non-prerelease.
-7. Announce material compatibility or migration requirements.
+3. Sign and publish the release from a terminal on your own computer
+   ([Signing and publishing](#signing-and-publishing)):
+
+   ```bash
+   scripts/sign-release.sh vX.Y.Z
+   ```
+
+4. Canary: on one of your own computers, run `cxt update` right away. It
+   installs the new release without waiting for auto-after. Check
+   `cxt version`, `cxt update --check` and one agent turn. Leave your other
+   computers alone; they update by themselves after auto-after.
+
+   For the first signed release (v0.3.2), there is no canary step: every
+   computer runs v0.3.1 or earlier, which has no `cxt update` and no updater,
+   and no computer installs it by itself. Install it by hand on every
+   computer and answer its question about automatic updates. When the latest
+   release trusts no release key, the script prints one install line per
+   platform, pinned to the tag and to the sha256 the statement you just
+   signed gives for that platform's program; the install script refuses any
+   other program, also one swapped on the published release later. Use the
+   line of the computer's platform (`uname -sm`):
+
+   ```bash
+   curl -fsSL https://raw.githubusercontent.com/wnsdy95/cxthub/main/distrib/install | CXT_VERSION=v0.3.2 CXT_SHA256=<the sha256 the script printed for this platform> sh
+   ```
+
+   Then check `cxt update --check` on each: "this cxt can replace it" and
+   "automatic updates: on". From the next release on, the canary step above
+   applies.
+5. Install one published archive in a clean temporary directory, and run
+   `cxt version` and `cxt --help`.
+6. Announce material compatibility or migration requirements.
+
+A tag on a commit from before signed releases (v0.3.1 and earlier) is built
+with that commit's own `.goreleaser.yaml`, which publishes the release
+directly, without a draft or a statement; such releases have no updater and
+are installed by hand.
+
+## Signing and publishing
+
+`scripts/sign-release.sh vX.Y.Z` runs on the owner's own computer, macOS or
+Linux, in a terminal, from an up-to-date clone of this repository. It needs
+bash, Git, Go (it fetches the toolchain the tag's `cli/go.mod` pins), `gh`
+logged in as the owner (a version with `gh release list --json`), `ssh-keygen`
+(OpenSSH 8.2 or later; for a FIDO key, one built with FIDO support, see
+[Release keys](#release-keys)), tar, and `sha256sum` or `shasum`. It reads the
+tags of the releases it checks the keys of (below), so fetch them first:
+`git fetch origin --tags`. Git must be able to verify your tag: for an
+SSH-signed tag, set `gpg.ssh.allowedSignersFile` to a file that lists your
+tag-signing key (`git config --global gpg.ssh.allowedSignersFile
+~/.ssh/allowed_signers`, with a line `<your tagger email> namespaces="git"
+<the key's .pub line>`).
+
+It refuses, and changes nothing, unless every step holds:
+
+1. `refs/tags/vX.Y.Z` is an annotated tag object made for vX.Y.Z (its `tag`
+   header names it), `git verify-tag` succeeds, and the tag on GitHub is the
+   same tag object as yours. Git checks the signature of a tag object, not
+   the name of the ref it is under, so a ref someone moved to the signed tag
+   object of an older release would otherwise pass as this one. The script
+   prints the tagged commit's date and subject.
+2. The release is above the latest published release, its commit contains
+   the commit of the latest release (a newer version is never older code),
+   it is still a draft, has the four archives and `checksums.txt`, and has
+   no release statement yet.
+3. The tag's `.goreleaser.yaml` has exactly the build section the script
+   repeats, and the tag's `distrib/allowed_signers` lists your release key.
+   For the latest release and for every stable release published in the last
+   12 months (`gh release list`) that lists release keys, one of the
+   signatures must be by one of its keys, so computers that run any of them
+   accept the new release, also one that was offline for a while. Each of
+   those keys lists is read from that release's own tag object, which must
+   verify with `git verify-tag`: keep earlier tag-signing keys in
+   `gpg.ssh.allowedSignersFile` when you change yours.
+4. `checksums.txt` matches the four downloaded archives, and each archive
+   holds exactly `cxt`, `LICENSE`, `NOTICE` and `THIRD_PARTY_NOTICES.md`,
+   extracted into an empty directory and **never run**.
+5. Its own rebuild, in a clean git worktree of the tag, with the pinned
+   toolchain, `CGO_ENABLED=0`, `-trimpath`, `-buildvcs=false` and the release
+   ldflags, gives four programs byte-identical to the draft's, and the other
+   archive files equal the tag's. On a mismatch it prints `go version -m` of
+   both programs.
+6. Only then does it run its own rebuild's `cxt version`, which must print
+   `cxt X.Y.Z`.
+
+It then writes `cxt-release.txt`, shows it and asks `y/N`. On `y` it signs with
+`ssh-keygen -Y sign -n cxt-release` (a FIDO key asks for a touch, a key file
+for its passphrase), verifies the signature with `ssh-keygen -Y verify`,
+uploads `cxt-release.txt` and `cxt-release.txt.sig` to the draft, reads them
+back, and publishes: `--latest` for vX.Y.Z, `--prerelease` (never latest) for
+an rc.
+
+| Option | Use |
+|---|---|
+| `--key PATH` | The release key; default `~/.ssh/cxt_release_1`. `PATH.pub` must exist. A `.pub` path signs with the key in your ssh-agent. |
+| `--bridge-key PATH` | Adds `cxt-release.txt.bridge.sig`, a second signature by another trusted key, such as the offline backup key ([Changing a key](#changing-a-key)). |
+| `--urgent` | Sets auto-after to the publish time, so computers install at their next daily check. Only for a fix the server needs now. |
+| `--dry-run` | Everything except the upload and the publish, and it signs with a throwaway key, never yours: a statement your release key signed is a release statement for good, which anyone who can publish a release could publish. The statement and the throwaway signatures are kept in a directory it prints. |
+
+To try your release key itself, sign anything in another namespace, which no
+cxt accepts: `echo test | ssh-keygen -Y sign -f ~/.ssh/cxt_release_1 -n cxt-release-test`.
+
+### Staging: auto-after
+
+The statement's `auto-after` is the publish time plus 24 hours. Computers with
+automatic updates on check about once a day and install a newer signed release
+only after that time, so a bad release has a day in which only the canary
+runs it. `cxt update` ignores auto-after. `--urgent` sets auto-after to the
+publish time, for a release the server cannot wait for.
+
+### When the rebuild does not match
+
+Do not sign, and do not publish the draft by hand. A draft reaches no
+computer, so nothing is lost by waiting.
+
+1. Compare the two `go version -m` outputs the script printed, the Go version
+   first: a different Go version explains every mismatch. Then `-trimpath`,
+   `-ldflags` and the `GOAMD64` or `GOARM64` line. Read the Release run's log
+   for the GoReleaser version and its build lines.
+2. Run the same comparison on a snapshot of the tagged commit, as in
+   [Before tagging](#before-tagging), with `GOTOOLCHAIN` pinned as shown
+   there; without it, a newer local Go differs on every platform. If that
+   also differs, the build itself stopped being reproducible, which the
+   `release-reproducibility` jobs should have caught; fix it on `main`.
+3. Delete the draft (`gh release delete vX.Y.Z --repo wnsdy95/cxthub`; a draft
+   was never published), keep the tag, and release the next patch version.
+4. If no innocent cause shows, treat it as a possible compromise of the build
+   and follow [SECURITY.md](../SECURITY.md) privately before anything else.
+
+If an earlier run uploaded the statement but stopped before publishing, delete
+the draft's `cxt-release.txt*` assets with `gh release delete-asset` and run the
+script again.
+
+## Automatic updates and the release statement
+
+From v0.3.2, cxt installs updates by itself once a person agreed to it. It
+installs only the latest published stable release, and only when all of these
+hold: `cxt-release.txt.sig` or `cxt-release.txt.bridge.sig` verifies with a
+key in `cli/internal/adapters/selfupdate/release_signers.pub` of the running
+cxt, the statement names that version and tag, its auto-after has passed, and
+the archive's and the program's sha256 match the statement. docs/CLI.md
+describes what users see.
+
+`cxt-release.txt` is ASCII with LF line endings, exactly in this order:
+
+```text
+cxt-release 1
+version 0.3.3
+tag v0.3.3
+auto-after 2026-12-03T09:00:00Z
+archive <sha256>  cxt_darwin_amd64.tar.gz
+archive <sha256>  cxt_darwin_arm64.tar.gz
+archive <sha256>  cxt_linux_amd64.tar.gz
+archive <sha256>  cxt_linux_arm64.tar.gz
+binary <sha256>  cxt_darwin_amd64
+binary <sha256>  cxt_darwin_arm64
+binary <sha256>  cxt_linux_amd64
+binary <sha256>  cxt_linux_arm64
+```
+
+`binary` is the sha256 of the `cxt` program inside the archive, which is the
+owner's own rebuild. The signatures are OpenSSH signatures (`ssh-keygen -Y
+sign`) in the namespace `cxt-release`. Releases before v0.3.2 carry no
+statement.
+
+## Release keys
+
+The release keys are SSH keys that only the owner holds: a FIDO security key
+(`sk-ssh-ed25519`, a touch for each signature) if you have one, otherwise an
+`ssh-ed25519` key file protected by a passphrase. cxt accepts both types; a
+FIDO key needs a touch but no PIN. Keep two: key 1 for releases, and key 2 as
+an offline backup that bridges a change of key.
+
+Make them on your own computer; an agent cannot. On macOS, a FIDO key needs
+an `ssh-keygen` with FIDO support, which the one macOS ships lacks: install
+Homebrew's OpenSSH (`brew install openssh`) and put it first on `PATH`
+(`export PATH="$(brew --prefix openssh)/bin:$PATH"`) for making the key,
+signing tags with it and running `scripts/sign-release.sh`; the script warns
+when it would use macOS's own. With a FIDO security key:
+
+```bash
+ssh-keygen -t ed25519-sk -O resident -O application=ssh:cxt-release -C "cxt release key 1" -f ~/.ssh/cxt_release_1
+```
+
+`-O resident` keeps the key on the device, so `ssh-keygen -K` recovers it on
+another computer; check that it does. `ssh-keygen -K` writes the key files
+into the folder it runs in, named `id_ed25519_sk_rk_cxt-release` and
+`id_ed25519_sk_rk_cxt-release.pub` for both keys, so run it with one device
+plugged in, in an empty folder, and then either pass
+`--key <folder>/id_ed25519_sk_rk_cxt-release` to the script or rename the two
+files to `~/.ssh/cxt_release_1` and `~/.ssh/cxt_release_1.pub`. Some devices
+store a resident key only with a PIN; without one, leave out `-O resident` and
+keep a copy of `~/.ssh/cxt_release_1`, which is useless without the device.
+Without a FIDO key:
+
+```bash
+ssh-keygen -t ed25519 -C "cxt release key 1" -f ~/.ssh/cxt_release_1
+```
+
+and give it a strong passphrase when asked. Make key 2 the same way, on a
+second device or onto offline storage, with its own comment and file, and keep
+it offline:
+
+```bash
+ssh-keygen -t ed25519-sk -O resident -O application=ssh:cxt-release -C "cxt release key 2" -f ~/.ssh/cxt_release_2
+```
+
+(or `ssh-keygen -t ed25519 -C "cxt release key 2" -f ~/.ssh/cxt_release_2`).
+Keep these exact comments: the default `user@host` comment would put your
+account and computer names into the public tree.
+
+Then, in one reviewed change:
+
+1. Add each `.pub` line as it is to
+   `cli/internal/adapters/selfupdate/release_signers.pub`.
+2. Add the same lines to `distrib/allowed_signers` with
+   `cxt-release namespaces="cxt-release" ` in front.
+3. Add the fingerprints, `ssh-keygen -lf ~/.ssh/cxt_release_1.pub`, to the
+   table in [SECURITY.md](../SECURITY.md#release-keys).
+
+The monorepo test `TestReleaseSignersMatchAllowedSigners` keeps the two lists
+equal, and `scripts/test-sign-release.sh` checks the form of
+`distrib/allowed_signers` and works the same with or without keys in it. The lists are public keys, never secret. Tag the
+release only after this change is on `main`.
+
+### Changing a key
+
+A cxt trusts only the keys it was built with, and it looks only at the latest
+release. Every release must therefore carry a signature by a key that every
+release of the last 12 months trusts, and `scripts/sign-release.sh` refuses a
+release that computers on the latest release, or on any stable release
+published in the last 12 months, would not accept.
+
+- To replace key 1 with key 3: release a version that adds key 3 to both
+  lists and is still signed by key 1. Keep key 1 in the lists for 12 months;
+  while a release of the last 12 months does not list key 3, sign with
+  `--key` key 3 and `--bridge-key` key 2 (the offline backup). The script
+  names the release whose computers would not accept a signature.
+- If a key is lost: sign with key 2, add a new key the same way, and remove
+  the lost key from both lists.
+- If a key is compromised: publish a release signed by the other key that
+  removes it, and publish a security advisory.
+- If every trusted key is lost, no computer can verify a new release: each
+  needs one manual install with the install script.
+
+## Server changes and collector state
+
+- Before deploying a server change that refuses something a released cxt
+  sends, publish and sign the cxt release that stops sending it, with
+  `--urgent` when needed, and deploy only when `reported_collectors` (heard
+  in the last 30 days) shows every recently heard computer on it.
+- Never bump `domain.CollectorStateVersion` without migrating the old state:
+  a rolled-back or older cxt must still read it.
 
 ## Immutability and rollback
 
 Published tags and release assets are immutable. Do not force-update a tag,
-delete it to hide a defect, or replace an asset under the same version. The Go
-module proxy and the checksum database keep every version of the CLI module
-forever, so a mirror tag cannot be taken back either.
+delete it to hide a defect, or replace an asset under the same version. A
+draft is editable until it is published, which is when the statement is
+uploaded. Re-running the Release workflow of a draft replaces the draft, and
+any statement uploaded to it, with a new draft; never re-run it for a
+published release. The Go module proxy and the checksum database keep every version of
+the CLI module forever, so a mirror tag cannot be taken back either.
+
+A signed release cannot be withdrawn. Its statement has no expiry, and cxt
+reads no list of withdrawn releases: deleting a published release, or turning
+it back into a draft before its auto-after, does not stop it, because anyone
+who can publish releases of this repository (a stolen `GITHUB_TOKEN` is
+enough) can publish it again from its public assets, or keep `latest` on it,
+and computers then install it once its auto-after has passed. The only answer
+is a higher release. This is also why `--dry-run` never signs with a release
+key.
 
 If a release is defective:
 
 1. Document the impact.
 2. Fix the issue on a short-lived branch.
 3. Merge the fix into `main`.
-4. Publish the next patch version.
+4. Publish the next patch version. Computers that have not installed the
+   defective one go straight to the newest, because only the latest release
+   is ever considered; computers that did install it move forward at their
+   next daily check after its auto-after. Within the first 24 hours, use
+   `--urgent` only when the fix cannot wait. Do not delete the defective
+   release to stop it; that stops nothing (above).
 5. Mark the affected GitHub Release as deprecated when appropriate.
 6. If Go users must not install the defective version, add
    `retract vX.Y.Z // reason` to `cli/go.mod` in that next version. A

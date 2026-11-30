@@ -756,6 +756,8 @@ func segmentCollectorWanted(cwd string) bool {
 
 // spawnDetached starts this program again with args, in a session of its
 // own, and does not wait for it: what a hook starts must outlive the hook.
+// It inherits no descriptor but standard input, output and error, which are
+// /dev/null.
 func spawnDetached(cwd string, args ...string) {
 	exe, err := os.Executable()
 	if err != nil {
@@ -764,8 +766,34 @@ func spawnDetached(cwd string, args ...string) {
 	cmd := exec.Command(exe, args...)
 	cmd.Dir = cwd
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
+	closeInheritedOnExec()
 	if cmd.Start() == nil {
 		_ = cmd.Process.Release()
+	}
+}
+
+// closeInheritedOnExec marks every descriptor above standard error
+// close-on-exec, as /dev/fd lists them (Linux and macOS). What Go opens is
+// close-on-exec already; a descriptor this process was handed without it,
+// such as a pipe of the shell, the agent or the tool runner that started
+// cxt, would otherwise stay open in a detached program for as long as it
+// runs, and whoever waits for that pipe's end would wait for it too. This
+// process keeps every descriptor it has; only the programs it starts from
+// now on do not get them.
+func closeInheritedOnExec() {
+	dir, err := os.Open("/dev/fd")
+	if err != nil {
+		return
+	}
+	defer dir.Close()
+	self := int(dir.Fd())
+	names, _ := dir.Readdirnames(-1)
+	for _, name := range names {
+		fd, err := strconv.Atoi(name)
+		if err != nil || fd <= 2 || fd == self {
+			continue
+		}
+		syscall.CloseOnExec(fd)
 	}
 }
 
@@ -842,9 +870,14 @@ func segmentCollectorPause(ctx context.Context, wait time.Duration, pushed func(
 }
 
 // segmentCollectorWait is how long a collector waits before it may start a
-// run, given how the last one ended.
-func segmentCollectorWait(state domain.CollectorState, now time.Time) time.Duration {
+// run, given how the last one ended. The first run of a newer release after
+// a failed run of an older one does not wait out the failure's pause: the
+// new version may be what fixes it.
+func segmentCollectorWait(state domain.CollectorState, now time.Time, running string) time.Duration {
 	if state.LastRun == nil {
+		return 0
+	}
+	if state.LastRun.Error != "" && newerThanLastRun(running, state.LastRun.Version) {
 		return 0
 	}
 	last, err := time.Parse(time.RFC3339Nano, state.LastRun.At)
@@ -862,6 +895,47 @@ func segmentCollectorWait(state domain.CollectorState, now time.Time) time.Durat
 		return wait
 	}
 	return 0
+}
+
+// collectorUpdateLimit bounds the collector's update step.
+const collectorUpdateLimit = 5 * time.Minute
+
+// runCollectorUpdate is the collector's update step. It never changes what
+// the collector did, and a panic in it ends only the step; the check it
+// started then counts as one that has not completed, which is said after a
+// week. Such a panic is not noted as a crash of the collector: it can come
+// from what GitHub answered, which nobody signed, and two would put the
+// previous program back. After an install it wakes the collector of the new
+// program at the same path.
+func runCollectorUpdate(c *Container, cwd string) {
+	if c.AutoUpdate == nil {
+		return
+	}
+	defer func() {
+		if r := recover(); r != nil {
+			fmt.Fprintf(os.Stderr, "cxt collector: the update step recovered from a panic: %v\n", r)
+		}
+	}()
+	ctx, cancel := context.WithTimeout(context.Background(), collectorUpdateLimit)
+	defer cancel()
+	if c.AutoUpdate(ctx) && c.WakeSegmentCollector != nil {
+		c.WakeSegmentCollector(cwd)
+	}
+}
+
+// newerThanLastRun reports whether running is a release newer than the
+// version that made the last run; a run that names no version was made by a
+// release before versions were recorded.
+func newerThanLastRun(running, last string) bool {
+	now, err := domain.ParseReleaseVersion(running)
+	if err != nil {
+		return false
+	}
+	if last == "" {
+		return true
+	}
+	then, err := domain.ParseReleaseVersion(last)
+	return err == nil && now.Compare(then) > 0
 }
 
 // runSegmentCollector is the detached collector. One runs per repository; a
@@ -885,13 +959,31 @@ func runSegmentCollector(ctx context.Context, c *Container, cwd string) error {
 	}
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Minute)
 	defer cancel()
+	// The update step runs last, after the loop, after its timeout and
+	// after a panic in it: a version whose collector crashes can still be
+	// replaced by a fixed one. The repository's lock is released by then.
+	// Only a process that ran the loop updates; a wake that only left a
+	// request for the running collector does not.
+	entered := false
+	defer func() {
+		if r := recover(); r != nil {
+			fmt.Fprintf(os.Stderr, "cxt collector: recovered from a panic: %v\n", r)
+			if c.NoteCrash != nil {
+				c.NoteCrash(r)
+			}
+		}
+		if entered {
+			runCollectorUpdate(c, cwd)
+		}
+	}()
 	pushed := func() bool { return c.TakeSegmentCollectorPush != nil && c.TakeSegmentCollectorPush(ctx, cwd) }
 	_, _ = c.WithSegmentCollectorLock(ctx, cwd, func(another func() bool) error {
+		entered = true
 		for {
 			wait := time.Duration(0)
 			if c.SegmentCollectorState != nil {
 				if state, err := c.SegmentCollectorState(ctx, cwd); err == nil {
-					wait = segmentCollectorWait(state, time.Now())
+					wait = segmentCollectorWait(state, time.Now(), c.Version)
 				}
 			}
 			if err := segmentCollectorPause(ctx, wait, pushed); err != nil {
