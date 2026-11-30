@@ -87,7 +87,7 @@ these licenses.
 
 ## Earlier versions
 
-The whole repository as published up to and including release v0.2.0 was
+The whole repository as published up to and including release v0.3.2 was
 licensed under the Apache License 2.0. Those versions remain available under
 that license. The terms on this page apply to later versions.
 
