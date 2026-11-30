@@ -7,6 +7,8 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.3.3] - 2026-11-30
+
 ### Fixed
 
 - The automatic upload reads from the Codex databases only what changed since
@@ -65,6 +67,16 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   processes at startup. Each logs its mode when the worker starts. Deploy with
   the default, read the `chunk cleanup report:` lines, then set `delete`;
   `off` stops it again with a restart, not a deploy.
+
+### Changed
+
+- The server, the web application and the deployment files (`backend/`,
+  `frontend/`, `deploy/`) are now source-available instead of Apache-2.0:
+  free for noncommercial use and for small businesses under the PolyForm
+  Small Business or PolyForm Noncommercial license, with a commercial license
+  for larger companies through sponsorship. The `cxt` CLI, integrations,
+  schemas and documentation stay Apache-2.0. Releases up to and including
+  0.3.2 remain Apache-2.0 as a whole. See [LICENSING.md](LICENSING.md).
 
 ## [0.3.2] - 2026-11-30
 
@@ -411,13 +423,6 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
-- The server, the web application and the deployment files (`backend/`,
-  `frontend/`, `deploy/`) are now source-available instead of Apache-2.0:
-  free for noncommercial use and for small businesses under the PolyForm
-  Small Business or PolyForm Noncommercial license, with a commercial license
-  for larger companies through sponsorship. The `cxt` CLI, integrations,
-  schemas and documentation stay Apache-2.0. Releases up to and including
-  0.2.0 remain Apache-2.0 as a whole. See [LICENSING.md](LICENSING.md).
 - A session's conversation opens with only what was said: the user's prompts
   and the agent's answers. The work before an answer (tool calls, their
   results, reasoning) opens from the button above it. The view can also show
@@ -650,7 +655,8 @@ the upgrade notes before deploying.
 - Workspace access control, pending-session review, shared settings, and
   end-to-end encrypted secret-mask distribution.
 
-[Unreleased]: https://github.com/wnsdy95/cxthub/compare/v0.3.2...HEAD
+[Unreleased]: https://github.com/wnsdy95/cxthub/compare/v0.3.3...HEAD
+[0.3.3]: https://github.com/wnsdy95/cxthub/compare/v0.3.2...v0.3.3
 [0.3.2]: https://github.com/wnsdy95/cxthub/compare/v0.3.1...v0.3.2
 [0.3.1]: https://github.com/wnsdy95/cxthub/compare/v0.3.0...v0.3.1
 [0.3.0]: https://github.com/wnsdy95/cxthub/compare/v0.2.0...v0.3.0
