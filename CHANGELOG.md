@@ -7,8 +7,16 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.3.1] - 2026-11-30
+
 ### Added
 
+- `cxt-admin convert-root-docs` converts the conversation documents an earlier
+  CLI stored in the manifest-root format, which the server no longer reads,
+  into the format it reads, from the chunks the server already holds, and
+  points every session report that named one at the new document. It only
+  reports what it would do unless given `--apply`. See "Converting the earlier
+  conversation documents" in `deploy/RENDER.md`.
 - The CLI repository gets a `vX.Y.Z` tag for each release tag the owner pushes
   here, once its "Mirror release tag" workflow is turned on, so
   `go install github.com/wnsdy95/cxthub-cli/cmd/cxt@latest` installs the
@@ -37,6 +45,41 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   works offline. Reading it says when such a preference is still stored and that
   cxt ignores it. `cxt remote set-endpoint` and `cxt setup` moving a clone's
   origin clear the preference instead of asking the server to confirm it.
+- The server refuses a new or changed session report that names a
+  manifest-root conversation document (409 `unsupported_document_identity`),
+  unless it publishes that format.
+- A report naming a conversation document the repository does not hold is
+  refused (422 `content_not_held`); cxt then forgets the parts it had sealed
+  for that session and uploads its whole conversation again on the next run.
+- Search keeps at most the first 256 KiB of an event's text and leaves out NUL
+  characters, so one very large message cannot exhaust a small database's
+  memory.
+- The web fixes what a review of every screen found (122 of 138 problems
+  fixed, 14 in part). On the conversation page, deferred tool rows carry
+  `head`, `provider_tool_name` and `is_error`, and a search hit is dated by its
+  message.
+
+### Fixed
+
+- A report that comes without the conversation no longer replaces a stored
+  report that has one, which emptied that session's conversation on the
+  server: the server answers 409 `conversation_kept`, and cxt shows the session
+  as kept and reads it again on its next run.
+- A manifest-root document job refused because the server does not publish
+  that format is rejected at once instead of being retried.
+
+### Upgrade notes
+
+- Deploy the API and MCP service first. If the database holds manifest-root
+  conversation documents, run `cxt-admin convert-root-docs`, first without
+  `--apply`, then with it; until then those conversations cannot be opened,
+  searched or read through MCP. Then release the CLI.
+- A cxt of v0.3.0 or earlier, in a clone that captured manifest-root documents,
+  cannot upload new sessions to this server (409
+  `unsupported_document_identity`) until it is upgraded. After the upgrade,
+  its first automatic run reads each conversation again; the server already
+  holds what it converted, so nothing new is sent and every report is
+  unchanged.
 
 ## [0.3.0] - 2026-11-29
 
@@ -298,7 +341,8 @@ the upgrade notes before deploying.
 - Workspace access control, pending-session review, shared settings, and
   end-to-end encrypted secret-mask distribution.
 
-[Unreleased]: https://github.com/wnsdy95/cxthub/compare/v0.3.0...HEAD
+[Unreleased]: https://github.com/wnsdy95/cxthub/compare/v0.3.1...HEAD
+[0.3.1]: https://github.com/wnsdy95/cxthub/compare/v0.3.0...v0.3.1
 [0.3.0]: https://github.com/wnsdy95/cxthub/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/wnsdy95/cxthub/compare/v0.1.1...v0.2.0
 [0.1.1]: https://github.com/wnsdy95/cxthub/compare/v0.1.0...v0.1.1
