@@ -1,19 +1,8 @@
-// Package backendclient implements the REST client for the RemoteSync outbound port.
+// Package backendclient is the HTTP client cxt uses to call a CXTHub server's
+// REST API.
 //
-// When cxt operates as a client, synchronization with the central backend server is
-// entirely handled by this package using only net/http (stdlib). The server-side role (receiving/storing/validating) is
-// the responsibility of the backend module, and this package acts as a negotiator for calling the REST surface (sync protocol).
-//
-// No external dependencies: uses only net/http + encoding/json (stdlib). No imports of CDN or external modules.
-//
-// Implementations:
-//   - BackendClient: REST client for the central server implementing RemoteSync.
-//
-// Authentication (sync protocol):
-//
-//	Authorization: Bearer cxt_team_<opaque>
-//
-// Dependency rules (domain model):
-//   - Only imports domain + ports.outbound.
-//   - Does not import any adapters/* packages.
+// It sends the session reports, conversation documents and summaries that cxt
+// uploads, asks for the summaries along a branch and for removals, and runs the
+// device login. Each request carries the login token as a bearer token. It uses
+// only the Go standard library.
 package backendclient

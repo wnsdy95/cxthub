@@ -1,17 +1,8 @@
-// Package main is the entry point for the cxt client binary.
-//
-// It acts as a composition root, branching to the hook and CLI entry points based on arguments.
-// It is the sole point for creating and wiring adapters and injecting use-case services (DI).
-// (domain model Rule 5: cmd/cxt can import everything. DI is only here.)
-//
-// cxt is client-specific: the central server (serve) has its own backend module,
-// and this binary talks to that server over REST (adapters/backendclient).
-//
-// Entry points:
-//
-//	cxt hook --provider X --event Y → what an agent tool runs at the events of a session
-//	cxt git-hook <name>             → what a Git hook runs; it only wakes the collector
-//	cxt <command>                   → user commands (see cxt help)
+// main.go builds the adapters and services of cxt and hands the arguments to
+// the agent hook handler or to the command driver; it is the only place that
+// wires them together. The command documentation is in doc.go, which is
+// generated from the command catalog of internal/adapters/delivery/cli.
+
 package main
 
 import (
@@ -19,6 +10,7 @@ import (
 	"fmt"
 	"os"
 	"os/signal"
+	"runtime/debug"
 	"slices"
 
 	"github.com/wnsdy95/cxthub-cli/internal/adapters/backendclient"
@@ -33,8 +25,22 @@ import (
 	"github.com/wnsdy95/cxthub-cli/internal/ports/outbound"
 )
 
-// version is injected by goreleaser as an ldflag during release builds (-X main.version=vX.Y.Z).
+// doc.go and the Commands section of the CLI repository's README are rendered
+// from the command catalog; this rewrites both.
+//go:generate go test . -run TestDocsUpToDate -fixdocs
+
+// version is injected by goreleaser as an ldflag during release builds (-X main.version=X.Y.Z).
 var version = "dev"
+
+// versionOf is the version cxt prints: the one a release build set, else the
+// module version that go install or go build recorded (a tag or a
+// pseudo-version), else "dev".
+func versionOf(ldflag string, info *debug.BuildInfo, ok bool) string {
+	if ldflag != "dev" || !ok || info == nil || info.Main.Version == "" || info.Main.Version == "(devel)" {
+		return ldflag
+	}
+	return info.Main.Version
+}
 
 func main() {
 	if err := run(os.Args); err != nil {
@@ -51,7 +57,8 @@ func run(args []string) error {
 		return err
 	}
 	if args[1] == "version" || args[1] == "--version" {
-		fmt.Println("cxt", version)
+		info, ok := debug.ReadBuildInfo()
+		fmt.Println("cxt", versionOf(version, info, ok))
 		return nil
 	}
 	if args[1] == "segments" {
@@ -121,7 +128,7 @@ func run(args []string) error {
 	// adapters in buildContainer.
 	cfg := loadConfig()
 
-	// composition root: creates and wires all adapters and services.
+	// Every adapter and service is created and wired here.
 	ctr := buildContainer(cfg)
 	if args[1] == "hook" {
 		// Hook safety contract: a failure must not block an agent session —
@@ -168,7 +175,7 @@ func loadConfig() config {
 	}
 }
 
-// container is the bundle of all services/handlers created in the composition root.
+// container is the bundle of all services and handlers that buildContainer creates.
 type container struct {
 	hookHandler *delivhook.Handler
 	cliHandler  struct {
@@ -222,11 +229,10 @@ func buildContainer(cfg config) container {
 			return connected || os.Getenv("CXT_REMOTE") != ""
 		}))
 	clictr := &delivcli.Container{
-		DeviceLoginClient:  deviceLoginClient,
-		OpenLoginBrowser:   openDeviceLoginBrowser,
-		SetCaptureIdentity: setCaptureIdentity(cfg),
-		SetRemoteEndpoint:  setRemoteEndpoint(cfg),
-		ResolveRepo:        gitCtx.CurrentRepo,
+		DeviceLoginClient: deviceLoginClient,
+		OpenLoginBrowser:  openDeviceLoginBrowser,
+		SetRemoteEndpoint: setRemoteEndpoint(cfg),
+		ResolveRepo:       gitCtx.CurrentRepo,
 		WithSecretsLock: func(ctx context.Context, cwd string, work func() error) error {
 			return storage.NewFileStore(cwd).WithSecretsLock(ctx, work)
 		},

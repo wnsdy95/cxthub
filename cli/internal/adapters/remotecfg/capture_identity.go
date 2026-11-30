@@ -8,8 +8,11 @@ import (
 	"github.com/wnsdy95/cxthub-cli/internal/domain"
 )
 
-// This is a local preference bound to the destination confirmed by an explicit
-// command. It is not a publication receipt or a current authorization cache.
+// This is the local preference an earlier version stored, with cxt config
+// capture.identity cxt-manifest-sha256-v1, for sending conversations as root
+// documents, bound to the destination it confirmed then. cxt no longer stores
+// one or sends root documents: it reads a stored preference only to say that
+// it is ignored, and clears it.
 type captureDocumentBinding struct {
 	Version   int                     `json:"version"`
 	Identity  domain.DocumentIdentity `json:"identity"`
@@ -30,33 +33,16 @@ func captureBinding(origin string) (captureDocumentBinding, error) {
 	return captureDocumentBinding{Version: 1, Identity: domain.DocumentIdentityRootV1, RepoID: RepoIDFor(canonical), RemoteURL: canonical, Endpoint: endpoint}, nil
 }
 
-// SetCaptureDocumentIdentity must be called only after fresh capability
-// confirmation of expected's origin. Confirmation is deliberately outside this
-// CAS/capture lock. Clearing a preference is always local and preserves objects.
-func SetCaptureDocumentIdentity(ctx context.Context, expected Observation, identity domain.DocumentIdentity) error {
-	if err := identity.Validate(); err != nil {
+// ClearCaptureIdentity removes a stored preference for root documents and
+// keeps every other setting. It is local and works offline.
+func ClearCaptureIdentity(ctx context.Context, root string) error {
+	root, err := mutationRoot(ctx, root)
+	if err != nil {
 		return err
 	}
-	return mutate(ctx, expected.root, &expected, func(fields map[string]json.RawMessage, _ Observation) error {
-		if identity == domain.DocumentIdentityLegacy {
-			delete(fields, "capture_document")
-			return nil
-		}
-		remotes, err := decodeRemotes(fields)
-		if err != nil {
-			return err
-		}
-		binding, err := captureBinding(remotes["origin"])
-		if err != nil {
-			return fmt.Errorf("capture.identity requires a configured origin: %w", err)
-		}
-		transport, err := expected.ResolveEndpoint(binding.RemoteURL)
-		if err != nil {
-			return err
-		}
-		binding.Endpoint = transport.Endpoint
-		fields["capture_document"], err = json.Marshal(binding)
-		return err
+	return mutate(ctx, root, nil, func(fields map[string]json.RawMessage, _ Observation) error {
+		delete(fields, "capture_document")
+		return nil
 	})
 }
 
@@ -97,7 +83,10 @@ func captureIdentityFromObservation(observation Observation, selected *domain.Re
 	return binding.Identity, nil
 }
 
-// CaptureIdentity is the passive display of the preference for current origin.
+// CaptureIdentity is the passive display of the preference for current origin:
+// the root identity while a preference an earlier version stored still names
+// this origin, legacy otherwise. Nothing sends conversations in the identity
+// it names any more.
 func CaptureIdentity(ctx context.Context, root string) (domain.DocumentIdentity, error) {
 	observation, err := Observe(ctx, root)
 	if err != nil {

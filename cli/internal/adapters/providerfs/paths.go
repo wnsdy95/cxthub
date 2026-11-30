@@ -1,7 +1,6 @@
-// Package providerfs provides filesystem path helpers for provider (claude/codex) paths.
-//
-// Package providerfs provides side-effect-free path utilities for provider
-// session and memory files.
+// Package providerfs finds the session and memory files of Claude Code and
+// Codex, and reads and writes files under a repository's .cxt directory
+// safely.
 package providerfs
 
 import (

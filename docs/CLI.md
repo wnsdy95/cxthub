@@ -15,7 +15,7 @@ cxt --help
 ```
 
 For installation and first-run setup, see
-[Installing CXTHub](INSTALLATION.md).
+[Installing CXTHub](https://github.com/wnsdy95/cxthub/blob/main/docs/INSTALLATION.md).
 
 ## Conventions
 
@@ -71,22 +71,21 @@ an existing remote that points somewhere else. An explicitly requested
 different repository is rejected while the existing connection is preserved.
 
 The one exception is a repository the server moved. A clone that reaches its
-server through a [transport endpoint](../cli/TRANSPORT_MIGRATION.md) keeps the
+server through a [transport endpoint](https://github.com/wnsdy95/cxthub/blob/main/cli/TRANSPORT_MIGRATION.md) keeps the
 workspace the endpoint was verified for. When the server keeps that workspace's
 repository under the requested address, because an operator moved it there
 with `cxt-admin repo-address`, setup replaces `origin` with the requested
-address. An active `capture.identity` root preference is confirmed again for the
-new origin; when the server does not confirm it, setup says so and conversation
-documents are sent in the legacy identity. Before the move, setup with the new
-address says that the server keeps the repository under the clone's address,
-and changes nothing.
+address. A `capture.identity` preference for root documents that an earlier
+version stored in the clone is cleared, and setup says so in one line. Before
+the move, setup with the new address says that the server keeps the repository
+under the clone's address, and changes nothing.
 
 Where the server has a GitHub App and says the repository is not connected to
 it, setup prints the page where a maintainer of the repository connects it and ends
 as not complete, with exit status 1, after everything on the computer was set
 up: the server sees what is pushed through that connection. Run setup again once
 it is connected. A server without a GitHub App is not asked for more; see
-[GitHub connections](GITHUB_CONNECTIONS.md#what-readers-of-a-repository-are-told).
+[GitHub connections](https://github.com/wnsdy95/cxthub/blob/main/docs/GITHUB_CONNECTIONS.md#what-readers-of-a-repository-are-told).
 
 Nothing is uploaded by setup itself. From then on the hooks wake the collector
 described under [Automatic upload](#automatic-upload); `cxt doctor` says whether
@@ -1079,7 +1078,7 @@ Reading a key prints its effective local value. Supported keys are:
 | `secrets.scrub` | `off`, `standard`, `strict`, `default` | `standard` | Pattern-based scrub tier for uploaded conversations |
 | `secrets.redact` | replacement text, `default` | built-in redaction token | Exact-secret replacement text |
 | `secrets.minlen` | `0` through `64` | `4` | Minimum exact-secret length; `0` restores the default |
-| `capture.identity` | `cxt-manifest-sha256-v1`, `legacy`, `default` | `legacy` | The identity conversation documents are sent in; the root identity requires a successful capability confirmation for the configured origin. |
+| `capture.identity` | `legacy`, `default` | `legacy` | Always `legacy`: cxt sends every conversation in the one format the server reads. Setting a value only clears a preference an earlier version stored. |
 
 Examples:
 
@@ -1090,13 +1089,16 @@ cxt config secrets.scrub strict
 
 Configuration is repository-local.
 
-`cxt config capture.identity cxt-manifest-sha256-v1` checks the selected
-origin's current repository and upload capabilities before storing a preference
-bound to that exact destination. It does not enable server policy. A concurrent
-configuration change rejects the update. Changing the identity makes the
-collector build every conversation again. See
-[conversation storage](CONVERSATION_MEMORY_STORAGE.md#explicit-conversation-roots)
-for rollout and verification limits.
+cxt sends every conversation as one whole document, the one format the server
+reads. Earlier versions could be told to send root documents instead with
+`cxt config capture.identity cxt-manifest-sha256-v1`. cxt now refuses that
+value and ignores a preference an earlier version stored: reading the key
+prints `legacy`, and says so when such a preference is still in the clone.
+`cxt config capture.identity legacy` (or `default`) removes it; this works
+offline. In a clone that sent root documents, the first automatic upload after
+the upgrade reads each conversation again; the server already holds what it
+has converted, so nothing new is sent for those. See
+[conversation storage](https://github.com/wnsdy95/cxthub/blob/main/docs/CONVERSATION_MEMORY_STORAGE.md#explicit-conversation-roots).
 
 ## Global information
 
@@ -1109,8 +1111,12 @@ cxt -h
 cxt --help
 ```
 
-`version` prints the release version. All help aliases print the public command
-catalog and return success.
+`version` prints the release version; a binary built with `go install` prints
+the module version Go recorded, a tag such as `v0.4.0` or a pseudo-version of
+a commit (v0.3.0 and earlier print `dev` instead). All help aliases print the
+public command catalog and return success. `cxt help <command>` and
+`cxt <command> -h` print the command's usage, its lines of the catalog and the
+section of this reference that describes it.
 
 ## Environment variables
 

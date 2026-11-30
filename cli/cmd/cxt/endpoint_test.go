@@ -154,3 +154,29 @@ func TestEndpointMigrationInsecureInputAndPassiveResolution(t *testing.T) {
 		t.Fatal("passive resolution had side effects", err)
 	}
 }
+
+// A preference for root documents that an earlier version stored for origin
+// no longer needs the destination to take root documents: the endpoint is
+// saved after the same three checks as for any clone, and the preference is
+// cleared.
+func TestEndpointMigrationClearsAnEarlierRootPreference(t *testing.T) {
+	fixture := newEndpointFixture(t)
+	fixture.mode = "no-root"
+	storeEarlierRootPreference(t, fixture.cfg.RepoRoot, endpointTestIdentity)
+	if err := fixture.migrate(t); err != nil {
+		t.Fatal(err)
+	}
+	if fixture.requests != 3 {
+		t.Fatalf("the migration made %d requests, not the login, connection and repository checks", fixture.requests)
+	}
+	endpoint, _, err := configuredTransport(fixture.cfg)
+	if err != nil || endpoint != endpointTestDestination {
+		t.Fatal("the endpoint was not saved", endpoint, err)
+	}
+	if identity, err := remotecfg.CaptureIdentity(context.Background(), fixture.cfg.RepoRoot); err != nil || identity != domain.DocumentIdentityLegacy {
+		t.Fatal("the earlier preference survived the migration", identity, err)
+	}
+	if raw, err := os.ReadFile(filepath.Join(fixture.cfg.RepoRoot, ".cxt/config")); err != nil || strings.Contains(string(raw), "capture_document") {
+		t.Fatal("the earlier preference is still stored", err)
+	}
+}

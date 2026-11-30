@@ -98,11 +98,16 @@ create new roots are separate capabilities. `CXT_CONVERSATION_ROOT_PUBLICATION`
 on the server admits new root documents; turning it off stops new root
 admission, while compatible binaries keep reading existing roots.
 
-On the CLI, `cxt config capture.identity cxt-manifest-sha256-v1` checks the
-configured origin's repository and upload capabilities and then saves the
-preference for that destination. It does not enable the server policy. The
-default is the whole-document identity (`legacy`). Changing the identity makes
-the collector build every conversation again.
+The CLI sends every conversation as one whole document (the `legacy`
+identity), whatever the clone's configuration says, and never sends a root
+document. Earlier versions stored a preference for root documents with
+`cxt config capture.identity cxt-manifest-sha256-v1`; cxt now refuses that
+value, ignores a stored preference, and clears it with
+`cxt config capture.identity legacy`, which works offline. In a clone that sent
+root documents, the first automatic upload after the upgrade reads each
+conversation again as a whole document. Where the server has converted the
+clone's root documents, it already holds those whole documents and the reports
+that name them, so nothing new is sent.
 
 Before a repository is opted in, replace all API and MCP instances, workers and
 maintenance binaries with compatible versions and drain older instances.

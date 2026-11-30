@@ -1,7 +1,11 @@
-// Package authcfg stores CLI login tokens — compatible with git credential store.
+// Package authcfg keeps the login token of each CXTHub server in
+// ~/.cxt/auth.json, readable only by its owner.
 //
-// ~/.cxt/auth.json (0600): {"<host>": "sess_cli_..."}. Stores tokens by host for
-// concurrent use of multiple cxthub servers (company/personal). Issued from Web account settings ⚙, registered with `cxt login <token>`. CXT_TOKEN env always takes precedence (for CI).
+// `cxt login` saves a token for the server's host and `cxt logout` removes it,
+// so one computer can be logged in to several servers at once. A token in
+// CXT_TOKEN is used instead for the server of the configured origin or, when
+// no origin is configured, for the server that CXT_REMOTE names; that is how
+// CI logs in.
 package authcfg
 
 import (

@@ -1,11 +1,12 @@
-// Package secretscrypto — .cxtsecrets end-to-end encryption (WebCrypto and byte-compatible).
+// Package secretscrypto encrypts .cxtsecrets with a team passphrase, so that
+// the server stores only ciphertext, and the web app can decrypt it with the
+// same passphrase.
 //
-// Design (security review points):
-//   - Server stores only ciphertext (E2E). Passwords are shared externally by the team (server not involved).
-//   - KDF: PBKDF2-HMAC-SHA256, 600,000 iterations (OWASP 2023 recommendation), 16B random salt.
-//   - AEAD: AES-256-GCM, 12B random nonce, AAD = "cxtsecrets:v1:<repoID>" —
-//     Prevents key reuse across different repos (context binding).
-//   - Quantum resistance: No asymmetric exchange, no Shor surface, AES-256 considered with Grover, 128-bit effective security (NIST current quantum resistance standard). Pure stdlib implementation.
+// The key is derived with PBKDF2-HMAC-SHA256 (600,000 iterations, a random
+// 16-byte salt) and the file is sealed with AES-256-GCM (a random 12-byte
+// nonce), bound to the repository's identity, so a ciphertext of one
+// repository cannot be used for another. The team shares the passphrase
+// outside CXTHub. Only the Go standard library is used.
 package secretscrypto
 
 import (

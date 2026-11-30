@@ -1,11 +1,3 @@
-// Package cli contains the cxt CLI driver.
-//
-// Registers user subcommands under the single entry point Run. Each command maps flags → DTO
-// and calls the corresponding inbound port, rendering the result to stdout.
-//
-// Commands: setup / init(=repo) / remote / login / logout / config / secrets / settings / hooks /
-// segments and its verbs (push, log, remove, allow, doctor, refresh, archive, unarchive, resend,
-// fork), each of which is also a top-level command / git-hook (internal).
 package cli
 
 import (
@@ -34,9 +26,7 @@ type Container struct {
 	OpenLoginBrowser        func(string)
 	ResolveConnection       func(context.Context, string) (domain.RepositoryConnection, error)
 	PrepareRemoteConnection func(context.Context, string, string, string) (PreparedRemoteConnection, error)
-	// SetCaptureIdentity saves the identity that conversation documents are sent in, once the server confirmed it.
-	SetCaptureIdentity func(context.Context, string, domain.DocumentIdentity) error
-	SetRemoteEndpoint  func(context.Context, remotecfg.Observation, string, string) error
+	SetRemoteEndpoint       func(context.Context, remotecfg.Observation, string, string) error
 	// ResolveRepo identifies the repository of a folder without registering or changing it.
 	ResolveRepo     func(context.Context, string) (domain.Repo, error)
 	WithSecretsLock func(context.Context, string, func() error) error
@@ -206,36 +196,35 @@ func Run(c *Container, args []string) error {
 		return runRemote(ctx, c, cwd, rest)
 
 	case "config":
-		// cxt config <key> [value] — local preferences; the root document identity requires fresh confirmation.
+		// cxt config <key> [value] — local preferences.
 		key := parsed.first()
 		val := parsed.last()
 		hasVal := len(parsed.positionals) == 2
 		switch key {
 		case "capture.identity":
+			// Every conversation is sent in the one format the server reads.
+			// The key only clears a preference for root documents that an
+			// earlier version stored, and says whether one is still there.
 			if hasVal {
-				if val == "default" || val == "legacy" {
-					val = ""
-				}
-				identity := domain.DocumentIdentity(val)
-				if err := identity.Validate(); err != nil {
-					return err
-				}
-				if c.SetCaptureIdentity == nil {
-					return fmt.Errorf("capture identity configuration unavailable")
-				}
-				if err := c.SetCaptureIdentity(ctx, cwd, identity); err != nil {
-					return err
+				switch val {
+				case "", "default", "legacy":
+					if err := remotecfg.ClearCaptureIdentity(ctx, cwd); err != nil {
+						return err
+					}
+				case string(domain.DocumentIdentityRootV1):
+					return fmt.Errorf("capture.identity is not set to %s: cxt sends every conversation in the one format the server reads, and this setting only clears an earlier preference (cxt config capture.identity legacy)", val)
+				default:
+					return fmt.Errorf("capture.identity takes legacy or default: %w", domain.DocumentIdentity(val).Validate())
 				}
 			}
 			identity, err := remotecfg.CaptureIdentity(ctx, cwd)
 			if err != nil {
 				return err
 			}
-			display := string(identity)
-			if identity == domain.DocumentIdentityLegacy {
-				display = "legacy"
+			fmt.Println("capture.identity = legacy")
+			if identity != domain.DocumentIdentityLegacy {
+				fmt.Printf("an earlier preference for %s is still stored in this clone and is ignored: cxt sends every conversation in the one format the server reads (to clear it: cxt config capture.identity legacy)\n", identity)
 			}
-			fmt.Printf("capture.identity = %s\n", display)
 			return nil
 		case "segments.auto":
 			// Whether hooks wake the session report collector (on|off). "default" returns to on.
@@ -743,55 +732,8 @@ func firstPositional(args []string) string {
 
 var publicCommandNames = publicCommands()
 
-const usageText = `cxt — your coding-agent sessions, kept with the Git commits they produced
-usage: cxt <command> [flags]
-
-  Getting started:
-  setup [remote-url]        set everything up in this folder: .cxt → login → repository connection → Git hooks → agent hooks → team settings
-                            (safe to rerun; use --no-login to skip login, --git-remote <name> when the Git remote to follow is not origin)
-  init [--no-hooks] [--remote <url>]
-                            set up .cxt in this folder and install the Git hooks
-  repo create <url>         set up .cxt and connect a server repository
-  login [token] [--server url] authenticate before connecting, or with origin
-  logout                    remove the saved origin credential
-  remote add origin <url>   connect the server repository URL
-  remote set-endpoint <name> <api-url>  verify and save another transport endpoint
-  remote [-v]               list configured remotes
-  remote remove <name>      remove a configured remote
-
-  Sessions (cxt reads what Claude Code and Codex recorded, and Git; hooks only wake that reading):
-  segments [--json]         show the sessions of this folder cut at their commits, without writes
-  doctor [--json]           read this computer and the server and say what does not fit, each with the command that puts it right; changes nothing
-  push [claude|codex <session>] [--json]
-                            upload the sessions to the server now, or the one session named; a copy of what was sent is kept under .cxt/sessions
-  log [claude|codex <session>] [--json]
-                            show what .cxt/sessions keeps about the uploads: every session with its last upload, or one session's whole log
-  remove claude|codex <session> --yes [--json]
-                            remove a session from the server for every reader, with the sessions it spawned; it is not uploaded again until it is allowed again
-  allow claude|codex <session> [--json]
-                            take back the removal of a session and upload it again
-  resend claude|codex <session> [--json]
-                            send the copy kept under .cxt/sessions again, for a session the tool no longer holds
-  archive|unarchive claude|codex <session>
-                            hide a session from lists, the search and the summaries on the server, or bring it back
-  refresh                   ask the server to read the repository from GitHub again, so that a push it has not seen opens what it explains
-  fork --at <commit> --branch <name>
-                            make a Git branch at a commit; a session started on it is given the summaries along it
-  fork claude|codex <session> [--at <commit>] [--to claude|codex] [--branch <name>] [--json]
-                            continue a session's conversation, up to the commit, as a new session of a tool in this folder
-                            (every command of this group is also cxt segments <command>)
-
-  Configuration:
-  settings pull|list|restore [n]
-                            apply team defaults, list backups, or restore a backup
-  secrets push|pull [-p <pw>] [--remember] [--rotate] [--force (pull only)]
-                            share .cxtsecrets with end-to-end encryption
-  hooks install|uninstall   manage Git hooks manually
-  config <key> [value]      inspect or set segments.auto, capture.identity, secrets.scrub, secrets.redact, secrets.minlen
-  hook --provider P --event E
-                            what the agent hooks run (integration use)
-  version | --version       print the cxt version
-  help | -h | --help        show this help`
+// usageText is `cxt help`, rendered from commandCatalog.
+var usageText = renderUsage()
 
 func printUsage() {
 	fmt.Println(usageText)

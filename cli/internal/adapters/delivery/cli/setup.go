@@ -1,10 +1,12 @@
-// setup.go — cxt setup: single command for new team member onboarding (idempotent — re-run = status check).
+// setup.go is `cxt setup`, the command a new team member runs after cloning:
 //
 //	cxt setup [remote-url] [--no-login] [--git-remote <name>]
 //
-// Completes in one go after cloning: .cxt → login (device flow) → verified remote registration → git hooks
-// → agent hooks (Claude repo setup, Codex global merge) → team basic settings pull.
-// Each step reports with a checklist (✓/✗/⚠), and completed steps are not modified.
+// It sets up .cxt, logs in, connects the repository on the server, installs
+// the Git hooks and the agent hooks, and pulls the team settings. Each step is
+// reported as done, failed or a warning, and a step that is already done is
+// left as it is, so running it again is a status check.
+
 package cli
 
 import (
@@ -406,10 +408,10 @@ func setupOriginMoved(ctx context.Context, c *Container, cwd, current, requested
 }
 
 // setupMoveOrigin points this clone at the address the server keeps its
-// repository under now. The identity the clone's conversation documents are
-// sent in is bound to the origin, so it is confirmed again for the new one,
-// as cxt remote set-endpoint does; without that confirmation the documents
-// are sent in the legacy identity.
+// repository under now. A preference for root documents that an earlier
+// version stored was bound to the old origin. cxt no longer sends root
+// documents, so the preference is cleared, as cxt remote set-endpoint clears
+// it, rather than confirmed again for the new origin.
 func setupMoveOrigin(ctx context.Context, c *Container, cwd, current, requested string) error {
 	observed, err := remotecfg.Observe(ctx, cwd)
 	if err != nil {
@@ -429,15 +431,11 @@ func setupMoveOrigin(ctx context.Context, c *Container, cwd, current, requested 
 	if identity == domain.DocumentIdentityLegacy {
 		return nil
 	}
-	err = errors.New("capture identity configuration unavailable")
-	if c.SetCaptureIdentity != nil {
-		err = c.SetCaptureIdentity(ctx, cwd, identity)
-	}
-	if err != nil {
-		fmt.Printf("  ⚠ capture.identity %s was not confirmed for the moved origin (%v); conversation documents are sent in the legacy identity until this succeeds: cxt config capture.identity %s\n", identity, err, identity)
+	if err := remotecfg.ClearCaptureIdentity(ctx, cwd); err != nil {
+		fmt.Printf("  ⚠ the earlier capture.identity preference for %s could not be cleared (%v); it is ignored, and cxt config capture.identity legacy clears it\n", identity, err)
 		return nil
 	}
-	fmt.Printf("  ✓ capture.identity %s confirmed for the moved origin\n", identity)
+	fmt.Printf("  ✓ the earlier capture.identity preference for %s was cleared: cxt sends every conversation in the one format the server reads\n", identity)
 	return nil
 }
 

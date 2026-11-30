@@ -19,7 +19,7 @@ func setTestEndpoint(t *testing.T, root, origin, endpoint string) {
 		t.Fatal(err)
 	}
 	binding := remotecfg.EndpointBinding{Version: 1, RemoteURL: origin, RepoID: remotecfg.RepoIDFor(origin), RepositoryID: "repository-fixture", Endpoint: endpoint}
-	if err := remotecfg.SetEndpoint(ctx, observed, "origin", binding, false); err != nil {
+	if err := remotecfg.SetEndpoint(ctx, observed, "origin", binding); err != nil {
 		t.Fatal(err)
 	}
 }

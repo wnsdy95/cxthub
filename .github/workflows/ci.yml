@@ -43,6 +43,7 @@ jobs:
             while IFS= read -r file; do
               case "$file" in
                 "") ;;
+                docs/CLI.md) go=true ;;       # the CLI tests read the CLI reference
                 docs/*) ;;                    # documentation only
                 */*) case "$file" in
                        frontend/web/*) web=true ;;

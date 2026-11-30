@@ -32,9 +32,6 @@ func TestGlobalHelpAliasesReturnSuccessWithoutContainer(t *testing.T) {
 
 func TestEveryPublicSubcommandHelpReturnsBeforeContainer(t *testing.T) {
 	for _, command := range publicCommandNames {
-		if command == "help" {
-			continue
-		}
 		for _, help := range []string{"-h", "--help"} {
 			t.Run(command+"/"+help, func(t *testing.T) {
 				// A nil container is deliberate: any command dispatch would panic.

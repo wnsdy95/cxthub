@@ -2,10 +2,14 @@ package cli
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
+	"github.com/wnsdy95/cxthub-cli/internal/adapters/providerfs"
 	"github.com/wnsdy95/cxthub-cli/internal/adapters/remotecfg"
 	"github.com/wnsdy95/cxthub-cli/internal/domain"
 	"github.com/wnsdy95/cxthub-cli/internal/ports/inbound"
@@ -108,30 +112,24 @@ func TestSetupSaysWhereTheServerKeepsARepositoryItDidNotMove(t *testing.T) {
 }
 
 // The origin of the clone becomes the address the server keeps its repository
-// under. The identity its conversation documents are sent in is bound to the
-// origin: it is confirmed for the new origin, and without that confirmation
-// the documents are sent in the legacy identity.
-func TestSetupMovesTheOriginWithTheIdentityOfItsDocuments(t *testing.T) {
+// under. A preference for root documents that an earlier version stored was
+// bound to the old origin: setup clears it, asks the server nothing about it,
+// and says so in one line. A clone without one is told nothing about it.
+func TestSetupMovesTheOriginAndClearsAnEarlierRootPreference(t *testing.T) {
 	ctx := context.Background()
 	const old, moved = "http://localhost:5173/acme/project", "https://cxthub.example/acme/project"
-	clone := func(identity domain.DocumentIdentity) string {
+	clone := func(root bool) string {
 		t.Helper()
-		root := t.TempDir()
-		writeCapturePushOrigin(t, root, old)
-		setTestEndpoint(t, root, old, "https://cxthub.example/api/v1")
-		if identity != domain.DocumentIdentityLegacy {
-			observed, err := remotecfg.Observe(ctx, root)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if err := remotecfg.SetCaptureDocumentIdentity(ctx, observed, identity); err != nil {
-				t.Fatal(err)
-			}
+		dir := t.TempDir()
+		writeCapturePushOrigin(t, dir, old)
+		setTestEndpoint(t, dir, old, "https://cxthub.example/api/v1")
+		if root {
+			storeEarlierRootPreference(t, dir, old, "https://cxthub.example/api/v1")
 		}
-		return root
+		return dir
 	}
-	var registered, confirmed []string
-	var unregistered, unconfirmed error
+	var registered []string
+	var unregistered error
 	c := &Container{
 		PrepareRemoteConnection: func(_ context.Context, _, raw, _ string) (PreparedRemoteConnection, error) {
 			registered = append(registered, raw)
@@ -139,59 +137,74 @@ func TestSetupMovesTheOriginWithTheIdentityOfItsDocuments(t *testing.T) {
 				Connect:       func(context.Context) (inbound.ConnectOutput, error) { return inbound.ConnectOutput{}, nil },
 				ValidateLocal: func(context.Context) error { return nil }}, unregistered
 		},
-		SetCaptureIdentity: func(ctx context.Context, cwd string, identity domain.DocumentIdentity) error {
-			confirmed = append(confirmed, string(identity))
-			if unconfirmed != nil {
-				return unconfirmed
-			}
-			observed, err := remotecfg.Observe(ctx, cwd)
-			if err != nil {
-				return err
-			}
-			return remotecfg.SetCaptureDocumentIdentity(ctx, observed, identity)
-		},
 	}
-	after := func(root string) (string, domain.DocumentIdentity) {
+	after := func(root string) (string, bool) {
 		t.Helper()
 		origin, _ := remotecfg.Origin(root)
-		identity, err := remotecfg.CaptureIdentity(ctx, root)
+		raw, err := os.ReadFile(filepath.Join(root, ".cxt", "config"))
 		if err != nil {
 			t.Fatal(err)
 		}
-		return origin, identity
+		var fields map[string]json.RawMessage
+		if err := json.Unmarshal(raw, &fields); err != nil {
+			t.Fatal(err)
+		}
+		_, stored := fields["capture_document"]
+		return origin, stored
 	}
-	root := clone(domain.DocumentIdentityRootV1)
-	if err := setupMoveOrigin(ctx, c, root, old, moved); err != nil {
+	const cleared = "the earlier capture.identity preference for " + string(domain.DocumentIdentityRootV1) + " was cleared: cxt sends every conversation in the one format the server reads"
+
+	root := clone(true)
+	out, err := captureContractStdout(t, func() error { return setupMoveOrigin(ctx, c, root, old, moved) })
+	if err != nil {
 		t.Fatal(err)
 	}
-	if origin, identity := after(root); origin != moved || identity != domain.DocumentIdentityRootV1 || len(registered) != 1 || registered[0] != moved || len(confirmed) != 1 {
-		t.Fatalf("a clone sending root documents: %s %s registered %v confirmed %v", origin, identity, registered, confirmed)
+	if origin, stored := after(root); origin != moved || stored || len(registered) != 1 || registered[0] != moved || strings.Count(out, "capture.identity") != 1 || !strings.Contains(out, cleared) {
+		t.Fatalf("a clone with a root preference: origin %s, preference kept %v, registered %v, printed:\n%s", origin, stored, registered, out)
 	}
 
-	registered, confirmed, unconfirmed = nil, nil, errors.New("synthetic refusal")
-	root = clone(domain.DocumentIdentityRootV1)
-	if err := setupMoveOrigin(ctx, c, root, old, moved); err != nil {
+	registered = nil
+	root = clone(false)
+	out, err = captureContractStdout(t, func() error { return setupMoveOrigin(ctx, c, root, old, moved) })
+	if err != nil {
 		t.Fatal(err)
 	}
-	if origin, identity := after(root); origin != moved || identity != domain.DocumentIdentityLegacy || len(confirmed) != 1 {
-		t.Fatalf("a root identity the server does not confirm: %s %s confirmed %v", origin, identity, confirmed)
-	}
-
-	registered, confirmed, unconfirmed = nil, nil, nil
-	root = clone(domain.DocumentIdentityLegacy)
-	if err := setupMoveOrigin(ctx, c, root, old, moved); err != nil {
-		t.Fatal(err)
-	}
-	if origin, identity := after(root); origin != moved || identity != domain.DocumentIdentityLegacy || len(confirmed) != 0 {
-		t.Fatalf("a clone sending legacy documents: %s %s confirmed %v", origin, identity, confirmed)
+	if origin, stored := after(root); origin != moved || stored || strings.Contains(out, "capture.identity") {
+		t.Fatalf("a clone without one: origin %s, preference %v, printed:\n%s", origin, stored, out)
 	}
 
 	unregistered = errors.New("synthetic outage")
-	root = clone(domain.DocumentIdentityLegacy)
+	root = clone(false)
 	if err := setupMoveOrigin(ctx, c, root, old, moved); err == nil || !strings.Contains(err.Error(), "run cxt setup "+moved+" again") {
 		t.Fatalf("a registration that fails: %v", err)
 	}
 	if origin, has := remotecfg.Origin(root); has {
 		t.Fatalf("a registration that fails left the origin %s", origin)
+	}
+}
+
+// storeEarlierRootPreference stores the preference for root documents the way
+// an earlier version's cxt config capture.identity cxt-manifest-sha256-v1 did,
+// bound to origin and the endpoint the clone reaches it at. cxt itself no
+// longer stores one.
+func storeEarlierRootPreference(t *testing.T, root, origin, endpoint string) {
+	t.Helper()
+	path := filepath.Join(root, ".cxt", "config")
+	fields := map[string]any{}
+	if raw, err := os.ReadFile(path); err == nil {
+		if err := json.Unmarshal(raw, &fields); err != nil {
+			t.Fatal(err)
+		}
+	}
+	fields["capture_document"] = map[string]any{"version": 1, "identity": domain.DocumentIdentityRootV1, "repo_id": remotecfg.RepoIDFor(origin), "remote_url": origin, "endpoint": endpoint}
+	raw, err := json.Marshal(fields)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := providerfs.WriteRepoFileDurable(root, ".cxt/config", raw, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if identity, err := remotecfg.CaptureIdentity(context.Background(), root); err != nil || identity != domain.DocumentIdentityRootV1 {
+		t.Fatalf("the earlier preference does not read as one: %v %v", identity, err)
 	}
 }

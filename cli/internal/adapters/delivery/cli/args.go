@@ -106,6 +106,11 @@ func PreflightArgs(args []string) (handled bool, err error) {
 		if len(args) != 3 {
 			return false, fmt.Errorf("usage: cxt help [command]")
 		}
+		// `cxt help -h` is `cxt help help`, as -h is for every other command.
+		if args[2] == "-h" || args[2] == "--help" {
+			printUsage()
+			return true, nil
+		}
 		return printSubcommandUsage(args[2])
 	}
 	if cmd == "git-hook" {
@@ -116,6 +121,11 @@ func PreflightArgs(args []string) (handled bool, err error) {
 		return false, err
 	}
 	if help {
+		// `cxt push -h` is `cxt segments push -h`: it prints the help of push,
+		// as `cxt help push` does, not that of the whole group.
+		if cmd == "segments" && len(args) > 2 && segmentVerbs[args[2]] {
+			return printSubcommandUsage(args[2])
+		}
 		return printSubcommandUsage(cmd)
 	}
 	return false, nil
@@ -126,6 +136,7 @@ func printSubcommandUsage(cmd string) (bool, error) {
 		printUsage()
 		return true, nil
 	}
+	name := cmd
 	if segmentVerbs[cmd] {
 		cmd = "segments"
 	}
@@ -133,7 +144,7 @@ func printSubcommandUsage(cmd string) (bool, error) {
 	if !ok {
 		return false, unknownCommandError(cmd)
 	}
-	fmt.Printf("usage: %s\n", spec.usage)
+	fmt.Println(renderCommandHelp(name, spec.usage))
 	return true, nil
 }
 

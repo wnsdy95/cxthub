@@ -1,6 +1,7 @@
 # GoReleaser configuration for publishing the cxt CLI from the public cxthub repository.
 #
-# Trigger: git tag vX.Y.Z && git push --tags → .github/workflows/release.yml
+# Trigger: git tag -s vX.Y.Z -m "CXTHub vX.Y.Z" <commit> && git push origin vX.Y.Z → .github/workflows/release.yml
+# (one tag per push: GitHub starts no workflow for a push of more than three tags)
 # Destination: the current github.com/wnsdy95/cxthub repository (GITHUB_TOKEN only)
 # Local validation: goreleaser check / goreleaser release --snapshot --clean
 version: 2
