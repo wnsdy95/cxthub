@@ -1,14 +1,7 @@
-// Package gitctx contains the concrete implementation of the GitContext outbound port.
+// Package gitctx reads Git for cxt by running the git command: repository
+// roots, branches, commits, the remote cxt follows and what was pushed to it.
 //
-// It traverses up from cwd to find the current code repo/branch by searching for the .git directory.
-// Codex records do not contain a direct gitBranch field, making this port the
-// authoritative branch source for Codex sessions.
-//
-// Implementation approach (pending, backend architecture Open Questions):
-//
-// os/exec git call vs pure go-git. The scaffold only provides interfaces.
-//
-// Dependency rules (domain model):
-//   - Only import domain + ports.outbound.
-//   - Do not import other adapters/* packages.
+// It also keeps the few things cxt records in Git itself, such as the branch
+// IDs in a branch's configuration, and the collector's state under the
+// repository's Git directory.
 package gitctx

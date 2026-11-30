@@ -41,13 +41,18 @@ jobs:
           module.check_source_eligibility(module.revision(Path.cwd(), 'HEAD'))
           PY
 
+  # The sync App's key is a secret of the repository-sync environment, which
+  # deploys from main only, so a workflow on another branch never gets it.
   synchronize:
     needs: eligible
     runs-on: ubuntu-latest
     timeout-minutes: 20
+    environment: repository-sync
     concurrency:
       group: repository-distribution
       cancel-in-progress: false
+    outputs:
+      cli_commit: ${{ steps.release-set.outputs.cli_commit }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -93,3 +98,53 @@ jobs:
           name: repository-release-set
           path: ${{ runner.temp }}/repository-release-set.json
           retention-days: 90
+      # Read after the upload, so that the record is kept whatever happens here.
+      - name: Read the exported CLI commit from the release set
+        id: release-set
+        run: |
+          set -euo pipefail
+          release_set="$RUNNER_TEMP/repository-release-set.json"
+          jq -e --arg head "$(git rev-parse HEAD)" '.status == "published" and .source_commit == $head' "$release_set" > /dev/null
+          cli_commit="$(jq -er '.components.cli.commit' "$release_set")"
+          [[ "$cli_commit" =~ ^[0-9a-f]{40}$ ]]
+          printf 'cli_commit=%s\n' "$cli_commit" >> "$GITHUB_OUTPUT"
+
+  # Asks the Go module proxy for the exported CLI commit, so that pkg.go.dev
+  # lists it and .../cmd/cxt@main shows it within minutes. The proxy and
+  # pkg.go.dev are outside this repository, so a failure here only warns.
+  go-proxy:
+    needs: synchronize
+    if: needs.synchronize.outputs.cli_commit != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions: {}
+    env:
+      MODULE: github.com/wnsdy95/cxthub-cli
+      CLI_COMMIT: ${{ needs.synchronize.outputs.cli_commit }}
+    steps:
+      - name: Ask the Go module proxy for the exported commit (warning only)
+        run: |
+          set -uo pipefail
+          if ! [[ "$CLI_COMMIT" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::warning title=Go module proxy::the exported CLI commit '$CLI_COMMIT' is not a commit SHA"
+            exit 0
+          fi
+          info=""
+          for _ in $(seq 6); do
+            if info="$(curl -fsS --max-time 120 "https://proxy.golang.org/$MODULE/@v/$CLI_COMMIT.info")"; then
+              break
+            fi
+            info=""
+            sleep 20
+          done
+          # A tagged commit resolves to its tag and any other commit to a
+          # pseudo-version; either way the proxy names the commit it read.
+          if [ -n "$info" ] && jq -e --arg commit "$CLI_COMMIT" '.Origin.Hash == $commit' <<< "$info" > /dev/null; then
+            version="$(jq -r '.Version' <<< "$info")"
+            {
+              echo "proxy.golang.org serves \`$MODULE@$version\` for \`$CLI_COMMIT\`."
+              echo "- Newest export: https://pkg.go.dev/$MODULE/cmd/cxt@main"
+            } >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "::warning title=Go module proxy::proxy.golang.org did not serve $MODULE at $CLI_COMMIT; pkg.go.dev lists the commit after the next request for it"
+          fi

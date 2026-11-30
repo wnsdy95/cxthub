@@ -7,7 +7,24 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- The CLI repository gets a `vX.Y.Z` tag for each release tag the owner pushes
+  here, once its "Mirror release tag" workflow is turned on, so
+  `go install github.com/wnsdy95/cxthub-cli/cmd/cxt@latest` installs the
+  release and pkg.go.dev shows it. Each export is also announced to the Go
+  module proxy.
+- `cxt version` prints the module version of a binary built with `go install`.
+
 ### Changed
+
+- The package comment of the cxt command, which pkg.go.dev shows, and the
+  command list of the CLI repository's README are generated from the table
+  `cxt help` prints, and tests fail when either is out of date. Package
+  comments say what each package does today. `cxt help <command>` and
+  `cxt <command> -h` show the command's lines of the help and the section of
+  the CLI reference; for a session command such as `cxt push -h` that is the
+  command's own lines, not the whole group.
 
 - cxt sends every conversation as one whole document, the one format the server
   reads, also in a clone where

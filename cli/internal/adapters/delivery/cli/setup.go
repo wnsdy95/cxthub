@@ -1,10 +1,12 @@
-// setup.go — cxt setup: single command for new team member onboarding (idempotent — re-run = status check).
+// setup.go is `cxt setup`, the command a new team member runs after cloning:
 //
 //	cxt setup [remote-url] [--no-login] [--git-remote <name>]
 //
-// Completes in one go after cloning: .cxt → login (device flow) → verified remote registration → git hooks
-// → agent hooks (Claude repo setup, Codex global merge) → team basic settings pull.
-// Each step reports with a checklist (✓/✗/⚠), and completed steps are not modified.
+// It sets up .cxt, logs in, connects the repository on the server, installs
+// the Git hooks and the agent hooks, and pulls the team settings. Each step is
+// reported as done, failed or a warning, and a step that is already done is
+// left as it is, so running it again is a status check.
+
 package cli
 
 import (

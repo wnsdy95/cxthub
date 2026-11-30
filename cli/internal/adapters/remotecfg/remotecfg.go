@@ -1,11 +1,12 @@
-// Package remotecfg implements git's remote concept.
+// Package remotecfg keeps a repository's cxt remotes, like git remote, and its
+// cxt config settings in .cxt/config.
 //
-// Registers a session repo URL (e.g., http://host:8907/acme/my-app) in the local `.cxt/config` under a name (e.g., origin); sessions are uploaded to and read from that single URL:
-//
-//	RepoID  = sha256(normalize(url))      — Automatically assigns the same repo to team members with the same URL
-//	API base = scheme://host/api/v1      — Server address (like git's remote URL, which is the destination)
-//
-// Once origin is registered, the GitContext decorator reanchors the repo identity based on the URL, so every upload and read uses the same RepoID. If not registered, it delegates to the existing behavior (code repo git origin → cwd fallback).
+// A remote is the URL of a repository on a CXTHub server, such as
+// https://cxthub.example/acme/app. The repository's identity is the hash of
+// that URL, normalized, so everyone who connects with the same URL works in the
+// same repository on the server. The server's API is at the URL's host, under
+// /api/v1, unless `cxt remote set-endpoint` verified and saved another
+// endpoint for that remote, which is also kept in .cxt/config.
 package remotecfg
 
 import (

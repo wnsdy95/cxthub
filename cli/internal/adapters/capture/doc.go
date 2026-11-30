@@ -1,14 +1,6 @@
-// Package capture reads and masks what cxt takes from the agent tools' files.
+// Package capture masks secrets in session content before cxt uploads it.
 //
-// Session content is masked here before it is uploaded: the .cxtsecrets
-// values, pattern scrubbing and the repository's masking policy. The package
-// also finds Codex rollout files for the memory readers and snapshots the
-// settings folders (.claude, .agents, .codex).
-//
-// Implementations:
-//   - CodexCaptureSource: finds rollout-*.jsonl files in ~/.codex/sessions/YYYY/MM/DD/
-//     and checks that a file is the current generation of its session.
-//
-// Dependency rules (domain model):
-//   - Imports domain and the providerfs and gitctx adapters.
+// It applies the .cxtsecrets values, pattern scrubbing and the repository's
+// masking settings. It also finds Codex rollout files for the memory readers
+// and reads and writes the team's settings folders (.claude, .agents, .codex).
 package capture

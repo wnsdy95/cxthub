@@ -1,6 +1,6 @@
-// Package storage keeps the files cxt writes in the repository's local .cxt/
-// directory (repoRoot = repo working tree root). It is client-specific and uses
-// no SQL. Talking to the server is handled by adapters/backendclient.
+// Package storage keeps the files cxt writes in the repository's .cxt
+// directory, at the root of the working tree. It uses no database; talking to
+// the server is the job of package backendclient.
 //
 // Implementations:
 //   - FileStore: content-addressed settings bundles and the secrets editing lock.
