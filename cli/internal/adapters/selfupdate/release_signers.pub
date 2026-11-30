@@ -4,7 +4,9 @@
 #   sk-ssh-ed25519@openssh.com AAAA... cxt release key 1
 #   ssh-ed25519 AAAA... cxt release key 2
 #
-# This list is empty on purpose: with no trusted key, every release counts as
-# signed by an unknown key and nothing is installed automatically. The owner
-# adds the public key lines (public, never secret) before tagging v0.3.2, and
-# keeps distrib/allowed_signers holding the same keys. At most four keys.
+# Key 1 signs releases; key 2 is the owner's offline backup that bridges a
+# change of key. distrib/allowed_signers holds the same keys, and SECURITY.md
+# lists their fingerprints. Change them only as docs/RELEASING.md says
+# ("Changing a key"). At most four keys.
+ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIBl+qhNkasnevBJgn4z0UNNZ5on9AwIFd/vqBS6fUYzi cxt release key 1
+ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIFQHd2jovP3VE6XOdTHMTUEgDBBu/S+2AC7DC7lHnCQc cxt release key 2

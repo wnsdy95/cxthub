@@ -159,10 +159,9 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Install this release by hand once on every computer with the install
   script; from then on cxt updates itself. A build made with `go install` is
   never replaced: it only says when a newer version is out, and
-  `go install github.com/wnsdy95/cxthub-cli/cmd/cxt@latest` updates it. The
-  list of release keys built into cxt is empty until the owner adds the keys
-  before tagging v0.3.2: until then every release counts as signed by an
-  unknown key and nothing is installed automatically.
+  `go install github.com/wnsdy95/cxthub-cli/cmd/cxt@latest` updates it. cxt
+  trusts the two release keys whose fingerprints SECURITY.md lists ("Release
+  keys").
 
 ## [0.3.1] - 2026-11-30
 

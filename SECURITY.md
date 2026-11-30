@@ -48,10 +48,11 @@ The release keys are listed in
 
 | Key | Type | Fingerprint |
 |---|---|---|
-| (none yet) | | The owner adds the release keys before v0.3.2. Releases before v0.3.2 are not signed. |
+| cxt release key 1 | ssh-ed25519 (a key file) | `SHA256:PX8UFqNoCcuDHCDMClJi/WFSMvEvUBeE63znHCtd3jA` |
+| cxt release key 2 (offline backup) | ssh-ed25519 (a key file) | `SHA256:OJJFwGQGByquz9ZO15s/8I1/W1tuB+aamdeIat1S/Q0` |
 
-A key that is not in this table is not a release key, whatever a release or
-a message says.
+Releases before v0.3.2 are not signed. A key that is not in this table is
+not a release key, whatever a release or a message says.
 
 ### Checking a release by hand
 
