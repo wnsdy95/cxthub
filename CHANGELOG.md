@@ -19,12 +19,20 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - With automatic updates on, the background collector checks GitHub Releases
   of `wnsdy95/cxthub` once a day, as the last step of a run. Where no
   collector runs (the automatic upload is off, no server is configured or no
-  repository is set up), a command you run starts the check in the background
-  once none has run for two days. A check that cannot be completed is tried
-  again hourly, every six hours after a day, and a notice says so after a
-  week. It installs the
-  newest stable release only when the owner's signature of its release
-  statement (`cxt-release.txt`) verifies with a key built into cxt, the
+  repository is set up), a command you run starts the check in the
+  background, as it ends, once a check is due early: a yes to the question
+  starts it at the end of the command where you gave it (after
+  `cxt update auto on`, or a yes to the install script's question, at the
+  end of the next command you run), and so do a server that answered that it
+  needs a newer cxt (once the last check is an hour old), a check that could
+  not be completed and is due again, and the rollback after crashes when it
+  is due. The ordinary daily check is started by a command once none has run
+  for two days. A check that cannot be completed is tried again hourly, every
+  six hours after a day; when no check has completed for a week, also
+  because the check crashed or was stopped, a notice and `cxt doctor` say
+  since when. It installs the newest stable release only when the owner's
+  signature of its release statement (`cxt-release.txt`) verifies with a key
+  built into cxt, the
   statement names that version, its auto-after time has passed (a release
   waits a day after it is published unless the owner marks it urgent), the
   archive's and the program's sha256 match the statement, and the new program
@@ -51,17 +59,20 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - When a version cxt installed panics twice within a week, in the background
   collector or in an agent hook, cxt puts the previous program back, skips
   that version and says so once. When that cannot be done, it says so and
-  still installs a fixed release. With automatic updates off it changes
-  nothing by itself and says once that `cxt update --undo` puts the previous
-  program back.
+  still installs a fixed release. With automatic updates off, however they
+  are off (your answer, `CXT_AUTO_UPDATE=off`, CI or `/etc/cxt/update.json`),
+  it changes nothing by itself and says once that `cxt update --undo` puts
+  the previous program back.
 - After a command you run, cxt prints at most one line about updating on
   standard error: that it updated itself, that it put the previous program
   back, or, at most once a day while a newer release exists, why it did not
   install it. Hooks, `cxt version`, help, `cxt update` and `--json` never
   print one.
 - `cxt doctor` reports `cxt-update-available`, `cxt-update-failing` (also
-  when cxt cannot write `~/.cxt`, as on a full disk, where it neither asks
-  nor checks), `cxt-update-switch` (`/etc/cxt/update.json` is ignored or
+  when no check has completed for a week, and when cxt cannot write `~/.cxt`
+  or `~/.cxt/update`, as on a full disk, where it does not ask and commands
+  start no check),
+  `cxt-update-switch` (`/etc/cxt/update.json` is ignored or
   counts as off without saying `{"auto":"off"}`), `cxt-several-binaries` (the
   running cxt, the collector's last run and the Git hook scripts use
   different cxt files) and `cxt-rosetta`.
@@ -109,6 +120,11 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- The programs cxt starts in the background (the collector a hook wakes, the
+  wait for a push to end, and the update check) no longer keep open a
+  descriptor that the program which started cxt handed it without
+  close-on-exec, such as a shell's `3>&1` or a tool runner's extra pipe, so
+  whoever waits for that pipe's end no longer waits for them.
 - `cxt segments resend` sends a copy whose report names manifest-root
   documents, which it refused with "is not the document its report names". A
   document of such a copy whose manifest hash is exactly the one its report

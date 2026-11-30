@@ -756,6 +756,8 @@ func segmentCollectorWanted(cwd string) bool {
 
 // spawnDetached starts this program again with args, in a session of its
 // own, and does not wait for it: what a hook starts must outlive the hook.
+// It inherits no descriptor but standard input, output and error, which are
+// /dev/null.
 func spawnDetached(cwd string, args ...string) {
 	exe, err := os.Executable()
 	if err != nil {
@@ -764,8 +766,34 @@ func spawnDetached(cwd string, args ...string) {
 	cmd := exec.Command(exe, args...)
 	cmd.Dir = cwd
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
+	closeInheritedOnExec()
 	if cmd.Start() == nil {
 		_ = cmd.Process.Release()
+	}
+}
+
+// closeInheritedOnExec marks every descriptor above standard error
+// close-on-exec, as /dev/fd lists them (Linux and macOS). What Go opens is
+// close-on-exec already; a descriptor this process was handed without it,
+// such as a pipe of the shell, the agent or the tool runner that started
+// cxt, would otherwise stay open in a detached program for as long as it
+// runs, and whoever waits for that pipe's end would wait for it too. This
+// process keeps every descriptor it has; only the programs it starts from
+// now on do not get them.
+func closeInheritedOnExec() {
+	dir, err := os.Open("/dev/fd")
+	if err != nil {
+		return
+	}
+	defer dir.Close()
+	self := int(dir.Fd())
+	names, _ := dir.Readdirnames(-1)
+	for _, name := range names {
+		fd, err := strconv.Atoi(name)
+		if err != nil || fd <= 2 || fd == self {
+			continue
+		}
+		syscall.CloseOnExec(fd)
 	}
 }
 
@@ -873,8 +901,12 @@ func segmentCollectorWait(state domain.CollectorState, now time.Time, running st
 const collectorUpdateLimit = 5 * time.Minute
 
 // runCollectorUpdate is the collector's update step. It never changes what
-// the collector did, and a panic in it ends only the step. After an install
-// it wakes the collector of the new program at the same path.
+// the collector did, and a panic in it ends only the step; the check it
+// started then counts as one that has not completed, which is said after a
+// week. Such a panic is not noted as a crash of the collector: it can come
+// from what GitHub answered, which nobody signed, and two would put the
+// previous program back. After an install it wakes the collector of the new
+// program at the same path.
 func runCollectorUpdate(c *Container, cwd string) {
 	if c.AutoUpdate == nil {
 		return

@@ -59,9 +59,11 @@ type UpdateStateStore interface {
 	// HomeProblem says why cxt must not write under this HOME, such as a
 	// HOME of another user under sudo; empty when it may.
 	HomeProblem() string
-	// WriteCheck writes and removes a small file in ~/.cxt, and says why
-	// that failed, such as a full disk or a read-only home folder. Callers
-	// check HomeProblem first.
+	// WriteCheck writes and removes a small file where SetConsent and
+	// Update write (~/.cxt, or the home folder while it does not exist yet,
+	// and ~/.cxt/update once it exists), and says why that failed, such as
+	// a full disk or a read-only folder, so that it fails where either of
+	// them would. Callers check HomeProblem first.
 	WriteCheck() error
 	// SetConsent stores the person's answer.
 	SetConsent(consent domain.UpdateConsent) error

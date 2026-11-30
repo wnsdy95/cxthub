@@ -225,18 +225,25 @@ func InteractiveCommand(args []string) bool {
 // the background: `cxt git-hook update-check`.
 const UpdateCheckHook = "update-check"
 
+// updateCheckDir is where the update check a command starts runs: the root
+// folder, which always exists and holds no mount open. The check needs no
+// folder of its own; it keeps what it downloads under ~/.cxt/update.
+const updateCheckDir = "/"
+
 // startUpdateCheck starts `cxt git-hook update-check` detached, in a session
 // of its own, and does not wait for it; a test replaces it.
-var startUpdateCheck = func() { spawnDetached(os.TempDir(), "git-hook", UpdateCheckHook) }
+var startUpdateCheck = func() { spawnDetached(updateCheckDir, "git-hook", UpdateCheckHook) }
 
 // AfterCommand runs after an interactive command: the first one in a
 // terminal asks whether cxt may update itself; otherwise at most one update
 // notice is printed. serverCodes are the error codes the server answered
 // with during the command.
 //
-// The command never checks for updates itself. When no check has run for two
-// days, as where no collector runs (the automatic upload is off, or no server
-// is configured), it starts the check in the background and does not wait.
+// The command never checks for updates itself. When a check is due early (a
+// yes, the server asked for a newer cxt, the retry of a check that could not
+// be completed, a rollback after crashes) or none has run for two days, as
+// where no collector runs (the automatic upload is off, or no server is
+// configured), it starts the check in the background and does not wait.
 func AfterCommand(ctx context.Context, args []string, u inbound.SelfUpdater, in io.Reader, w io.Writer, terminal bool, serverCodes []string) {
 	if u == nil || !InteractiveCommand(args) {
 		return
@@ -337,8 +344,11 @@ func writeUpdateStatus(w io.Writer, facts domain.UpdateFacts, report domain.Upda
 	if facts.Crashed && facts.State.Previous != nil {
 		fmt.Fprintf(w, "warning: %s crashed twice; automatic updates are off, so cxt did not put %s back (cxt update --undo does)\n", facts.Running, facts.State.Previous.Version)
 	}
+	if facts.NotCompletedSince != "" && facts.Kind != domain.BuildDev {
+		fmt.Fprintf(w, "warning: no update check has completed since %s: %s\n", facts.NotCompletedSince, facts.NotCompletedReason)
+	}
 	if facts.WriteProblem != "" && facts.Kind != domain.BuildDev {
-		fmt.Fprintf(w, "warning: %s; until it can, cxt does not ask whether it may update itself and does not check automatically\n", facts.WriteProblem)
+		fmt.Fprintf(w, "warning: %s; until it can, cxt does not ask whether it may update itself, and commands start no update check\n", facts.WriteProblem)
 	}
 }
 

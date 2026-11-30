@@ -35,7 +35,10 @@ type SelfUpdater interface {
 	// program at the path changed.
 	Automatic(ctx context.Context) bool
 	// CheckOverdue reports whether a command a person ran should start
-	// Automatic in the background: no check has run for two days.
+	// Automatic in the background: a check is due early (a yes, the server
+	// asked for a newer cxt, the retry of a check that could not be
+	// completed), the rollback after crashes is due, or no check has run for
+	// two days.
 	CheckOverdue() bool
 	// Notice is the line an interactive command prints after itself, at most
 	// one, and marks it shown; empty when there is none.

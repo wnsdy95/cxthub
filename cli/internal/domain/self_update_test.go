@@ -407,3 +407,100 @@ func TestUpdateFindingsByKind(t *testing.T) {
 		t.Errorf("crashed while off: %+v", got)
 	}
 }
+
+// A command a person runs starts the check at once when it is due early: a
+// yes cleared the next check, the server asked for a newer cxt, a check that
+// could not be completed is due again, or the clock moved, also when the
+// last check is dated in the future. The ordinary daily check waits until
+// none has run for two days, since a collector makes it where one runs.
+func TestUpdateOverdueForEarlyReasons(t *testing.T) {
+	now := time.Date(2026, 12, 5, 9, 0, 0, 0, time.UTC)
+	at := func(d time.Duration) string { return now.Add(d).Format(time.RFC3339) }
+	day := 24 * time.Hour
+	for name, c := range map[string]struct {
+		state UpdateState
+		want  bool
+	}{
+		"a yes after a look an hour ago":                {UpdateState{LastCheck: at(-time.Hour), LastOutcome: OutcomeNewerAvailable}, true},
+		"the server asked after a check two hours old":  {UpdateState{LastCheck: at(-2 * time.Hour), NextCheck: at(22 * time.Hour), LastOutcome: OutcomeUpToDate, ServerAskedAt: at(-time.Minute)}, true},
+		"the server asked after a check of ten minutes": {UpdateState{LastCheck: at(-10 * time.Minute), NextCheck: at(23 * time.Hour), ServerAskedAt: at(-time.Minute)}, false},
+		"the retry of a check that was not completed":   {UpdateState{LastCheck: at(-time.Hour), NextCheck: at(-time.Minute), LastOutcome: OutcomeTemporary}, true},
+		"a retry that is not due yet":                   {UpdateState{LastCheck: at(-30 * time.Minute), NextCheck: at(30 * time.Minute), LastOutcome: OutcomeTemporary}, false},
+		"the daily check, a day after the last":         {UpdateState{LastCheck: at(-25 * time.Hour), NextCheck: at(-time.Hour), LastOutcome: OutcomeUpToDate}, false},
+		"the daily check, two days after the last":      {UpdateState{LastCheck: at(-49 * time.Hour), NextCheck: at(-25 * time.Hour), LastOutcome: OutcomeUpToDate}, true},
+		"a release waiting, a day after the last":       {UpdateState{LastCheck: at(-25 * time.Hour), NextCheck: at(-time.Hour), LastOutcome: OutcomeWaiting}, false},
+		"a last check thirty days ahead":                {UpdateState{LastCheck: at(30 * day), NextCheck: at(30*day + time.Hour), LastOutcome: OutcomeUpToDate}, true},
+		"a failed last check thirty days ahead":         {UpdateState{LastCheck: at(30 * day), NextCheck: at(30*day + time.Hour), LastOutcome: OutcomeTemporary, FailingSince: at(30 * day)}, true},
+		"a last check thirty seconds ahead":             {UpdateState{LastCheck: at(30 * time.Second), NextCheck: at(24 * time.Hour), LastOutcome: OutcomeUpToDate}, false},
+		"a next check four days ahead":                  {UpdateState{LastCheck: at(-time.Hour), NextCheck: at(4 * day), LastOutcome: OutcomeUpToDate}, true},
+		"the server asked thirty days ahead":            {UpdateState{LastCheck: at(-time.Hour), NextCheck: at(23 * time.Hour), LastOutcome: OutcomeUpToDate, ServerAskedAt: at(30 * day)}, false},
+		"the server asked thirty seconds ahead":         {UpdateState{LastCheck: at(-time.Hour), NextCheck: at(23 * time.Hour), LastOutcome: OutcomeUpToDate, ServerAskedAt: at(30 * time.Second)}, true},
+	} {
+		if got := UpdateOverdue(c.state, now); got != c.want {
+			t.Errorf("%s: overdue %v, want %v", name, got, c.want)
+		}
+		if c.want && !UpdateDue(c.state, now) {
+			t.Errorf("%s: overdue but not due", name)
+		}
+	}
+}
+
+// Doctor says when no check has completed for a week, also when the last
+// check that started never recorded how it ended.
+func TestUpdateFindingsWhenNoCheckCompletes(t *testing.T) {
+	now := time.Date(2026, 12, 12, 9, 0, 0, 0, time.UTC)
+	for since, want := range map[string]bool{"": false, now.Add(-6 * 24 * time.Hour).Format(time.RFC3339): false,
+		now.Add(-8 * 24 * time.Hour).Format(time.RFC3339): true, "garbage": false} {
+		if _, _, ok := ChecksNotCompleted(UpdateState{FailingSince: since}, now); ok != want {
+			t.Errorf("failing since %q: %v", since, ok)
+		}
+	}
+	died := UpdateFacts{Running: "0.3.2", Kind: BuildRelease, Mode: UpdateInstall, NotCompletedSince: "2026-12-04",
+		NotCompletedReason: "the check stopped before it ended (it crashed or was stopped)", State: UpdateState{LastOutcome: OutcomeUpToDate}}
+	got := UpdateFindings(died)
+	if len(got) != 1 || got[0].Code != "cxt-update-failing" || !got[0].Problem || got[0].Fix != "cxt update --check" ||
+		!strings.Contains(got[0].What, "since 2026-12-04") || !strings.Contains(got[0].What, "stopped before it ended") {
+		t.Errorf("a check that dies: %+v", got)
+	}
+	failing := died
+	failing.NotCompletedReason = "looking for the newest release: GitHub answered 403 Forbidden"
+	if got := UpdateFindings(failing); len(got) != 1 || !strings.Contains(got[0].What, "403 Forbidden") {
+		t.Errorf("a check that fails: %+v", got)
+	}
+	if got := UpdateFindings(UpdateFacts{Running: "0.3.2", Kind: BuildRelease, Mode: UpdateInstall}); len(got) != 0 {
+		t.Errorf("checks complete: %+v", got)
+	}
+}
+
+// No check has completed because they stopped before they ended when a
+// check saved as started has not said how it ended for longer than any
+// check runs, also when the run began with a check that failed for a
+// reason of its own; a check that is running now is not taken for one that
+// stopped, and the reason of the last failure is given.
+func TestWhyNoCheckHasCompleted(t *testing.T) {
+	now := time.Date(2026, 12, 12, 9, 0, 0, 0, time.UTC)
+	at := func(d time.Duration) string { return now.Add(d).Format(time.RFC3339) }
+	week := 8 * 24 * time.Hour
+	blip := "looking for the newest release: connection refused"
+	stopped := "the check stopped before it ended (it crashed or was stopped)"
+	failed := func(unfinished string) UpdateState {
+		return UpdateState{FailingSince: at(-week), UnfinishedSince: unfinished, LastOutcome: OutcomeTemporary, LastReason: blip}
+	}
+	for name, c := range map[string]struct {
+		state UpdateState
+		want  string
+	}{
+		"the checks fail":                         {failed(""), blip},
+		"they died after one that failed":         {failed(at(-week + time.Hour)), stopped},
+		"one died an hour ago, after failures":    {failed(at(-time.Hour)), stopped},
+		"one is running now, after failures":      {failed(at(-time.Minute)), blip},
+		"one started by a clock that was ahead":   {failed(at(30 * 24 * time.Hour)), stopped},
+		"they died after one that completed":      {UpdateState{FailingSince: at(-week), UnfinishedSince: at(-week), LastOutcome: OutcomeUpToDate}, stopped},
+		"no start kept, after one that completed": {UpdateState{FailingSince: at(-week), LastOutcome: OutcomeUpToDate}, stopped},
+	} {
+		since, reason, ok := ChecksNotCompleted(c.state, now)
+		if !ok || !since.Equal(now.Add(-week)) || reason != c.want {
+			t.Errorf("%s: %v %s %q, want %q", name, ok, since, reason, c.want)
+		}
+	}
+}

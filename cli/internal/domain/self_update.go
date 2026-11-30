@@ -206,11 +206,17 @@ type UpdateState struct {
 	// LastNewest is the newest release the last check looked at, verified or
 	// not: the one a failure names.
 	LastNewest string `json:"last_newest,omitempty"`
-	// FailingSince is when the checks began to end in temporary failures:
-	// the first one since the last check that completed, whatever it found.
-	// It is empty while the checks complete. A check that reached GitHub but
-	// could not read the release assets has not completed.
+	// FailingSince is when the checks began not to complete: the first one
+	// since the last check that completed, whatever it found, that ended in
+	// a temporary failure or never said how it ended. It is empty while the
+	// checks complete. A check that reached GitHub but could not read the
+	// release assets has not completed.
 	FailingSince string `json:"failing_since,omitempty"`
+	// UnfinishedSince is when the update step saved as started the first of
+	// the checks since that have not said how they ended; a check that says
+	// so clears it. One older than any check runs is a check that crashed
+	// or was stopped.
+	UnfinishedSince string `json:"unfinished_since,omitempty"`
 	// Newest is the newest release a release build's check found and
 	// verified, NewestAutoAfter when it may be installed automatically, and
 	// NewestSHA256 the sha256 its signed statement gives for this
@@ -222,7 +228,8 @@ type UpdateState struct {
 	// go install build. Nothing verified it, so a release build never reads
 	// it: both kinds of cxt can share this file.
 	ModuleNewest string `json:"module_newest,omitempty"`
-	// ServerAskedAt is when the server last said it needs a newer cxt.
+	// ServerAskedAt is when the server last said it needs a newer cxt. A
+	// check forgets one dated in the future (see ServerAsked).
 	ServerAskedAt string `json:"server_asked_at,omitempty"`
 	// DoesNotStart is a version that did not start on this computer; it is
 	// tried again at the next release or by `cxt update`.
@@ -299,21 +306,46 @@ func parseTime(s string) (time.Time, bool) {
 // moved: a last check in the future, or a next check more than three days
 // ahead.
 func UpdateDue(st UpdateState, now time.Time) bool {
+	due, _ := updateDue(st, now)
+	return due
+}
+
+// updateDue is UpdateDue, and whether the check is due early: for a reason
+// other than the time of the ordinary daily check having come. It is early
+// when no check ever ran, when nothing says when the next one is (a yes
+// clears it), when the clock moved, when the server asked for a newer cxt
+// after the last check, and when the check due is the retry of one that
+// could not be completed.
+func updateDue(st UpdateState, now time.Time) (due, early bool) {
 	last, hasLast := parseTime(st.LastCheck)
 	next, hasNext := parseTime(st.NextCheck)
-	if !hasLast || !hasNext {
-		return true
+	switch {
+	case !hasLast || !hasNext:
+		return true, true
+	case last.After(now.Add(time.Minute)) || next.After(now.Add(72*time.Hour)):
+		return true, true
+	case serverAskedSince(st, last, now):
+		return true, true
+	case !now.Before(next):
+		return true, st.LastOutcome == OutcomeTemporary
 	}
-	if last.After(now.Add(time.Minute)) || next.After(now.Add(72*time.Hour)) {
-		return true
-	}
-	if !now.Before(next) {
-		return true
-	}
-	if asked, ok := parseTime(st.ServerAskedAt); ok && asked.After(last) && now.Sub(last) >= time.Hour {
-		return true
-	}
-	return false
+	return false, false
+}
+
+// serverAskedSince reports whether the server asked for a newer cxt after
+// the last check, and that check is at least an hour old.
+func serverAskedSince(st UpdateState, last, now time.Time) bool {
+	asked, ok := ServerAsked(st, now)
+	return ok && asked.After(last) && now.Sub(last) >= time.Hour
+}
+
+// ServerAsked is when the server last asked for a newer cxt. A time more
+// than a minute after now does not count: a clock that was ahead kept it,
+// and it would make every check come early, and repeat the server's notice,
+// until the clock reached it.
+func ServerAsked(st UpdateState, now time.Time) (time.Time, bool) {
+	asked, ok := parseTime(st.ServerAskedAt)
+	return asked, ok && !asked.After(now.Add(time.Minute))
 }
 
 // TemporaryRetry is when the check after a temporary failure is due: an hour
@@ -328,20 +360,54 @@ func TemporaryRetry(failingSince string, now time.Time) time.Time {
 }
 
 // updateOverdueAfter is how old the last check must be before a command a
-// person runs starts one: the collector checks once a day where it runs.
+// person runs starts the ordinary daily one: the collector checks once a day
+// where it runs.
 const updateOverdueAfter = 48 * time.Hour
 
 // UpdateOverdue reports whether a command a person runs should start the
-// check in the background: it is due, and no check has run for two days or
-// none ever has. That is what keeps the daily check going where no collector
+// check in the background: it is due early (none ever ran, a yes, the server
+// asked for a newer cxt, the retry of a check that could not be completed,
+// or the clock moved), or the ordinary daily check is due and no check has
+// run for two days. That is what keeps the checks going where no collector
 // runs: the automatic upload is off (segments.auto), no server is
-// configured, or no repository is set up.
+// configured, or no repository is set up. Where a collector runs, it makes
+// the ordinary daily check itself; the update lock keeps two checks from
+// running at once.
 func UpdateOverdue(st UpdateState, now time.Time) bool {
-	if !UpdateDue(st, now) {
-		return false
+	due, early := updateDue(st, now)
+	if !due || early {
+		return due
 	}
-	last, ok := parseTime(st.LastCheck)
-	return !ok || now.Sub(last) >= updateOverdueAfter
+	last, _ := parseTime(st.LastCheck)
+	return now.Sub(last) >= updateOverdueAfter
+}
+
+// UpdateNotCompletedFor is how long no check has completed before cxt says
+// so, in a notice and in doctor.
+const UpdateNotCompletedFor = 7 * 24 * time.Hour
+
+// updateCheckRunsAtMost is longer than any update check runs: the
+// collector and `cxt git-hook update-check` stop theirs after five minutes.
+const updateCheckRunsAtMost = 15 * time.Minute
+
+// ChecksNotCompleted is since when no update check has completed, and why,
+// once that has lasted UpdateNotCompletedFor at now; ok is false otherwise.
+// The reason is that the checks stopped before they ended (they crashed or
+// were stopped) when one started longer ago than any check runs and none
+// has said how it ended since; otherwise it is the reason of the last
+// check, which failed. A check that is running is not taken for one that
+// stopped.
+func ChecksNotCompleted(st UpdateState, now time.Time) (since time.Time, reason string, ok bool) {
+	since, ok = parseTime(st.FailingSince)
+	if !ok || now.Sub(since) <= UpdateNotCompletedFor {
+		return time.Time{}, "", false
+	}
+	started, unfinished := parseTime(st.UnfinishedSince)
+	stopped := unfinished && (now.Sub(started) >= updateCheckRunsAtMost || started.After(now.Add(time.Minute)))
+	if !stopped && st.LastOutcome == OutcomeTemporary && st.LastReason != "" {
+		return since, st.LastReason, true
+	}
+	return since, "the check stopped before it ended (it crashed or was stopped)", true
 }
 
 // NextUpdateCheck is when the check after one that ended with outcome is
@@ -484,8 +550,13 @@ type UpdateFacts struct {
 	// disk or a read-only home folder; empty when it can.
 	WriteProblem string
 	// Crashed is true when the version cxt installed crashed twice and
-	// automatic updates are off, so cxt did not put the previous one back.
+	// automatic updates are off, so cxt did not put the previous one back;
+	// false when cxt tried and could not (RollbackFailed says that).
 	Crashed bool
+	// NotCompletedSince is the day (YYYY-MM-DD) since which no update check
+	// has completed, once that has lasted a week, and NotCompletedReason
+	// why; both are empty otherwise.
+	NotCompletedSince, NotCompletedReason string
 }
 
 // failedVersion is the release the last failed check was about.
@@ -573,10 +644,15 @@ func UpdateFindings(f UpdateFacts) []SegmentFinding {
 			What: fmt.Sprintf("cxt %s crashed twice on this computer (in the background collector or an agent hook)", f.Running),
 			Why:  fmt.Sprintf("automatic updates are off, so cxt did not put %s back by itself", f.State.Previous.Version), Fix: "cxt update --undo"})
 	}
+	if f.NotCompletedSince != "" && f.Kind != BuildDev {
+		out = append(out, SegmentFinding{Code: "cxt-update-failing", Problem: true,
+			What: fmt.Sprintf("no update check has completed since %s: %s", f.NotCompletedSince, f.NotCompletedReason),
+			Why:  "cxt can neither install a fixed release nor say that a newer one is out", Fix: "cxt update --check"})
+	}
 	if f.WriteProblem != "" && f.Kind != BuildDev {
 		out = append(out, SegmentFinding{Code: "cxt-update-failing", Problem: true, What: f.WriteProblem,
-			Why: "cxt can keep neither the answer to its question nor when it last checked, so it does not ask and does not check for updates until it can",
-			Fix: "free disk space, or make ~/.cxt writable"})
+			Why: "until cxt can keep its answer to whether it may update itself and when it last checked, it does not ask, and commands start no update check",
+			Fix: "free disk space, or make ~/.cxt and ~/.cxt/update writable"})
 	}
 	if f.SystemNote != "" {
 		out = append(out, SegmentFinding{Code: "cxt-update-switch", Problem: true, What: SystemSwitchPath + ": " + f.SystemNote,

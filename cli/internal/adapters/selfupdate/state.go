@@ -198,10 +198,14 @@ func (s *Store) HomeProblem() string {
 	return s.stateProblem()
 }
 
-// WriteCheck writes the size of an answer to a new file in ~/.cxt, or in the
-// home folder while there is no ~/.cxt yet, and removes it again; it leaves
-// nothing behind. An empty file needs no free space, so something is
-// written: a full disk fails here as it fails SetConsent and Update.
+// WriteCheck fails where SetConsent or Update would, and leaves nothing
+// behind. It writes the size of an answer to a new file in ~/.cxt, where
+// SetConsent keeps the answer and Update makes ~/.cxt/update (in the home
+// folder while there is no ~/.cxt), and removes it again; once
+// ~/.cxt/update exists, it does the same there, opens its update.lock as
+// Update does, and finds update.json missing or a regular file, the only
+// kind Update replaces. An empty file needs no free space, so something is
+// written: a full disk fails here as it fails them.
 func (s *Store) WriteCheck() error {
 	if problem := s.HomeProblem(); problem != "" {
 		return errors.New(problem)
@@ -210,20 +214,45 @@ func (s *Store) WriteCheck() error {
 	if _, err := os.Lstat(dir); os.IsNotExist(err) {
 		dir = s.home
 	}
-	f, err := os.CreateTemp(dir, ".cxt-write-check-*")
-	if err != nil {
+	if err := writeAndRemove(dir); err != nil {
 		return fmt.Errorf("cxt cannot write %s: %w", s.cxtDir, err)
 	}
-	name := f.Name()
-	defer os.Remove(name)
+	if _, err := os.Lstat(s.dir); os.IsNotExist(err) {
+		// Update makes it in the folder just written.
+		return nil
+	}
+	if err := writeAndRemove(s.dir); err != nil {
+		return fmt.Errorf("cxt cannot write %s: %w", s.dir, err)
+	}
+	// A missing lock is made by Update in the folder just written.
+	lock, err := s.openLock(false)
+	if err != nil && !os.IsNotExist(err) {
+		return fmt.Errorf("cxt cannot write %s: %w", filepath.Join(s.dir, lockFile), err)
+	}
+	if lock != nil {
+		_ = lock.Close()
+	}
+	name := filepath.Join(s.dir, stateFile)
+	if info, err := os.Lstat(name); err == nil && !info.Mode().IsRegular() {
+		return fmt.Errorf("cxt cannot write %s: it is not a regular file (a folder or a symbolic link), and cxt replaces only a regular file; remove it", name)
+	} else if err != nil && !os.IsNotExist(err) {
+		return fmt.Errorf("cxt cannot write %s: %w", name, err)
+	}
+	return nil
+}
+
+// writeAndRemove writes a few bytes to a new file in dir and removes it.
+func writeAndRemove(dir string) error {
+	f, err := os.CreateTemp(dir, ".cxt-write-check-*")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(f.Name())
 	_, err = f.Write([]byte("off\n"))
 	if cerr := f.Close(); err == nil {
 		err = cerr
 	}
-	if err != nil {
-		return fmt.Errorf("cxt cannot write %s: %w", s.cxtDir, err)
-	}
-	return nil
+	return err
 }
 
 // SetConsent writes the person's answer.
@@ -269,16 +298,9 @@ func (s *Store) lock(ctx context.Context, wait bool) (unlock func(), err error) 
 	if err := s.ensureDir(); err != nil {
 		return nil, err
 	}
-	lock, err := os.OpenFile(filepath.Join(s.dir, lockFile), os.O_CREATE|os.O_RDWR|syscall.O_NOFOLLOW, 0o600)
+	lock, err := s.openLock(true)
 	if err != nil {
 		return nil, err
-	}
-	if info, err := lock.Stat(); err != nil || !info.Mode().IsRegular() {
-		_ = lock.Close()
-		return nil, os.ErrPermission
-	} else if uid, ok := ownerOf(info); !ok || uid != s.euid {
-		_ = lock.Close()
-		return nil, os.ErrPermission
 	}
 	deadline := time.Now().Add(lockWait)
 	for {
@@ -301,6 +323,27 @@ func (s *Store) lock(ctx context.Context, wait bool) (unlock func(), err error) 
 		_ = syscall.Flock(int(lock.Fd()), syscall.LOCK_UN)
 		_ = lock.Close()
 	}, nil
+}
+
+// openLock opens ~/.cxt/update/update.lock for writing, and only as a
+// regular file of this user; create makes it when it is missing.
+func (s *Store) openLock(create bool) (*os.File, error) {
+	flags := os.O_RDWR | syscall.O_NOFOLLOW
+	if create {
+		flags |= os.O_CREATE
+	}
+	lock, err := os.OpenFile(filepath.Join(s.dir, lockFile), flags, 0o600)
+	if err != nil {
+		return nil, err
+	}
+	if info, err := lock.Stat(); err != nil || !info.Mode().IsRegular() {
+		_ = lock.Close()
+		return nil, os.ErrPermission
+	} else if uid, ok := ownerOf(info); !ok || uid != s.euid {
+		_ = lock.Close()
+		return nil, os.ErrPermission
+	}
+	return lock, nil
 }
 
 // Update runs change under ~/.cxt/update/update.lock and saves the state

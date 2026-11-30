@@ -262,6 +262,15 @@ func TestUpdateCommandOutputs(t *testing.T) {
 			t.Errorf("--check lacks %q:\n%s", want, buf.String())
 		}
 	}
+	// And when no check has completed for a week.
+	check.facts.NotCompletedSince, check.facts.NotCompletedReason = "2026-12-04", "the check stopped before it ended (it crashed or was stopped)"
+	buf.Reset()
+	if err := RunUpdate(context.Background(), check, []string{"--check"}, UpdateIO{Out: &buf}); err != nil {
+		t.Fatal(err)
+	}
+	if want := "warning: no update check has completed since 2026-12-04: the check stopped before it ended"; !strings.Contains(buf.String(), want) {
+		t.Errorf("--check lacks %q:\n%s", want, buf.String())
+	}
 }
 
 func TestUpdateAuto(t *testing.T) {

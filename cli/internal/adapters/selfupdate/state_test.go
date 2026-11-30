@@ -366,3 +366,147 @@ func TestWriteCheck(t *testing.T) {
 		}
 	}
 }
+
+// WriteCheck fails where Update fails: it writes in ~/.cxt/update once that
+// exists, opens its update.lock as Update does, and finds its update.json
+// missing or a regular file, so that a ~/.cxt/update that cannot be written
+// is said, and starts no background check that could keep nothing.
+func TestWriteCheckFailsWhereUpdateFails(t *testing.T) {
+	ctx := context.Background()
+	update := func(store *Store) error {
+		return store.Update(ctx, false, func(*domain.UpdateState) error { return nil })
+	}
+	cases := map[string]func(t *testing.T, dir string){
+		"update.lock is a folder": func(t *testing.T, dir string) {
+			if err := os.Mkdir(filepath.Join(dir, lockFile), 0o700); err != nil {
+				t.Fatal(err)
+			}
+		},
+		"update.lock is a symbolic link": func(t *testing.T, dir string) {
+			if err := os.Symlink(filepath.Join(dir, "elsewhere"), filepath.Join(dir, lockFile)); err != nil {
+				t.Fatal(err)
+			}
+		},
+		"update.json is a folder": func(t *testing.T, dir string) {
+			name := filepath.Join(dir, stateFile)
+			if err := os.Remove(name); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Mkdir(name, 0o700); err != nil {
+				t.Fatal(err)
+			}
+		},
+		// As a dotfiles manager links files.
+		"update.json is a symbolic link": func(t *testing.T, dir string) {
+			name := filepath.Join(dir, stateFile)
+			other := filepath.Join(filepath.Dir(filepath.Dir(dir)), "update.json")
+			if err := os.Rename(name, other); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Symlink(other, name); err != nil {
+				t.Fatal(err)
+			}
+		},
+	}
+	if os.Geteuid() == 0 {
+		cases["update.lock belongs to another user"] = func(t *testing.T, dir string) {
+			name := filepath.Join(dir, lockFile)
+			if err := os.WriteFile(name, nil, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Chown(name, 4242, 4242); err != nil {
+				t.Fatal(err)
+			}
+		}
+	} else {
+		cases["~/.cxt/update cannot be written"] = func(t *testing.T, dir string) {
+			if err := os.Chmod(dir, 0o500); err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = os.Chmod(dir, 0o700) })
+		}
+	}
+	for name, block := range cases {
+		t.Run(name, func(t *testing.T) {
+			store, _ := testStore(t, nil)
+			if err := update(store); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Remove(filepath.Join(store.Dir(), lockFile)); err != nil {
+				t.Fatal(err)
+			}
+			block(t, store.Dir())
+			if err := update(store); err == nil {
+				t.Fatal("the case does not stop Update")
+			}
+			if err := store.WriteCheck(); err == nil || !strings.Contains(err.Error(), store.Dir()) {
+				t.Fatalf("WriteCheck: %v, where Update fails", err)
+			}
+		})
+	}
+	// Where Update works, WriteCheck does, and leaves ~/.cxt/update as it was.
+	store, _ := testStore(t, nil)
+	if err := update(store); err != nil {
+		t.Fatal(err)
+	}
+	before, _ := os.ReadDir(store.Dir())
+	if err := store.WriteCheck(); err != nil {
+		t.Fatal(err)
+	}
+	if after, _ := os.ReadDir(store.Dir()); len(after) != len(before) {
+		t.Fatalf("left behind in ~/.cxt/update: %v, was %v", after, before)
+	}
+	// With ~/.cxt and no ~/.cxt/update yet, it writes in ~/.cxt, where
+	// Update makes the folder.
+	fresh, home := testStore(t, nil)
+	if err := os.Mkdir(filepath.Join(home, ".cxt"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := fresh.WriteCheck(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Lstat(fresh.Dir()); !os.IsNotExist(err) {
+		t.Fatalf("WriteCheck made ~/.cxt/update: %v", err)
+	}
+}
+
+// WriteCheck fails where SetConsent fails too, as with a ~/.cxt that cannot
+// be written while ~/.cxt/update can: SetConsent keeps the answer in ~/.cxt,
+// so the question is not asked after every command only for its answer to
+// be lost, and doctor says why.
+func TestWriteCheckFailsWhereSetConsentFails(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root writes in a folder of mode 0500")
+	}
+	ctx := context.Background()
+	store, home := testStore(t, nil)
+	update := func() error { return store.Update(ctx, false, func(*domain.UpdateState) error { return nil }) }
+	if err := update(); err != nil {
+		t.Fatal(err)
+	}
+	cxt := filepath.Join(home, ".cxt")
+	if err := os.Chmod(cxt, 0o500); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(cxt, 0o700) })
+	if err := update(); err != nil {
+		t.Fatalf("the case stops Update: %v", err)
+	}
+	if err := store.SetConsent(domain.ConsentOn); err == nil {
+		t.Fatal("the case does not stop SetConsent")
+	}
+	if err := store.WriteCheck(); err == nil || !strings.Contains(err.Error(), "cxt cannot write "+cxt+":") {
+		t.Fatalf("WriteCheck: %v, where SetConsent fails", err)
+	}
+	running, _ := domain.ParseReleaseVersion("1.0.0")
+	installer := NewInstaller(InstallerOptions{Version: "1.0.0", StateDir: store.Dir(), Executable: func() (string, error) { return filepath.Join(home, "cxt"), nil },
+		GOOS: "linux", GOARCH: "amd64", Translated: func() bool { return false }, Root: boolPtr(false)})
+	svc := app.NewSelfUpdateService(domain.BuildRelease, running, NewReleaseSource(SourceOptions{Base: "https://127.0.0.1:1"}), &Verifier{}, installer, store,
+		time.Now, func() time.Duration { return 0 })
+	if svc.ShouldAsk() {
+		t.Error("the question is asked, and its answer cannot be kept")
+	}
+	if problem := svc.Facts(ctx).WriteProblem; !strings.Contains(problem, cxt) {
+		t.Errorf("doctor does not say why: %q", problem)
+	}
+}

@@ -696,7 +696,7 @@ said. `checked` lists what was looked at, so that no finding means something.
 | `only-in-copy` | a session is neither on the server nor among the tool's records | `cxt segments resend <tool> <session>` |
 | `server-not-read` | the server could not be read, with the error | `cxt login` for a missing login |
 | `cxt-update-available` | a newer cxt release is out than this computer runs, and why it is not installed yet | `cxt update` |
-| `cxt-update-failing` | a newer release is out and this cxt cannot install it: it cannot replace its file, or the release did not verify; it put the previous program back after crashes, or it could not; the version it installed crashed while automatic updates are off; or it cannot write `~/.cxt` (a full disk, a read-only home folder) | the install command pinned to the verified release, `cxt update --check`, `cxt update --undo` or `cxt update` |
+| `cxt-update-failing` | a newer release is out and this cxt cannot install it: it cannot replace its file, or the release did not verify; it put the previous program back after crashes, or it could not; the version it installed crashed while automatic updates are off; no update check has completed for a week; or it cannot write `~/.cxt` or `~/.cxt/update` (a full disk, a read-only home folder) | the install command pinned to the verified release, `cxt update --check`, `cxt update --undo` or `cxt update` |
 | `cxt-update-switch` | `/etc/cxt/update.json` is ignored (root does not own it, or it is no regular file) or counts as off without saying `{"auto":"off"}` | make it a root-owned file that says `{"auto":"off"}` or `{"auto":"on"}` |
 | `cxt-several-binaries` | the running cxt, the collector's last run and the Git hook scripts name different cxt files | remove the cxt you do not use, then `cxt hooks install` |
 | `cxt-rosetta` | this is the Intel build running under Rosetta; its next update installs the Apple silicon build | `cxt update` |
@@ -1182,7 +1182,8 @@ verifies its signed statement, and prints the running cxt and its file,
 whether this cxt can replace that file, the newest release and when it may be
 installed automatically, whether automatic updates are on, when the last check
 was and how it ended, whether the server asked for a newer cxt, and a warning
-when this repository's Git hooks run another cxt file.
+when this repository's Git hooks run another cxt file or no check has
+completed for a week.
 
 `cxt update --undo` puts back the program the last install replaced, and
 automatic updates then skip the version it replaced until a newer one comes
@@ -1226,24 +1227,41 @@ Without the latest cxt, your cxthub repository can run into problems: session up
 
 When it checks. The collector the hooks wake checks once a day, as the last
 step of a run: after its uploads, also after they failed or timed out, and
-outside the repository's lock. Where no collector runs, because the automatic
-upload is off (`cxt config segments.auto off`), no server is configured or no
-repository is set up, a command you run starts the check in the background,
-without waiting for it, once no check has run for two days; it does the same
-when the collector has not checked for two days for any other reason. Agent
-hooks and the Git hooks' wakes never check, and a command you run never
-checks itself. A check that could not be completed (GitHub or its release
-assets could not be reached or read) is tried again an hour later, and every
-six hours once that has lasted a day; when no check has completed for a week,
-a notice says since when, and names a newer version GitHub named meanwhile.
-A server that answers that it needs a newer cxt makes the next check come
-early. With automatic updates off or not yet answered, the check only looks
-whether a newer release exists, so that cxt can say so.
+outside the repository's lock. A check that could not be completed (GitHub or
+its release assets could not be reached or read) is tried again an hour later,
+and every six hours once that has lasted a day. A server that answers that it
+needs a newer cxt makes the next check come early, once the last one is an
+hour old, and a yes (or `cxt update auto on`) makes the next run check.
 
-When cxt cannot write `~/.cxt` (a full disk, a read-only home folder), it
-neither asks its question, whose answer it could not keep, nor checks, since
-it could not keep when it last checked; `cxt update --check` and `cxt doctor`
+Where no collector runs, because the automatic upload is off
+(`cxt config segments.auto off`), no server is configured or no repository is
+set up, a command you run starts the check in the background as it ends,
+without waiting for it, once a check is due early. A yes to the question
+starts it at the end of the command where you gave it, also in `cxt setup`;
+after `cxt update auto on`, or a yes to the install script's question, the
+next command you run starts it. So do a server that answered that it needs a
+newer cxt (once the last check is an hour old), during that command or
+before, a check that could not be completed and is due again, and the
+rollback after crashes when it is due. The ordinary daily check is started
+by a command once no check has run for two days; that happens too when the
+collector has not checked for two days for any other reason. The check runs in
+`/` and keeps open none of the command's descriptors, so a missing `TMPDIR`
+cannot stop it, and a pipe the command was handed reaches its end when the
+command ends. Agent hooks and the Git hooks' wakes never check, and a command
+you run never checks itself.
+
+When no check has completed for a week, also because the check crashed or was
+stopped every time, a notice says since when, and names a newer version
+GitHub named meanwhile; `cxt doctor` (`cxt-update-failing`) and
+`cxt update --check` say so too. With automatic updates off or not yet
+answered, the check only looks whether a newer release exists, so that cxt can
 say so.
+
+When cxt cannot write `~/.cxt` or `~/.cxt/update` (a full disk, a read-only
+home folder or state folder, or an `update.json` there that is a folder or a
+symbolic link), it does not ask its question, and the commands you run start
+no check, since it could not keep its answer or when it last checked;
+`cxt update --check` and `cxt doctor` say so.
 
 What it installs. Only the newest stable release of
 `github.com/wnsdy95/cxthub`, never a release candidate and never an older
@@ -1280,11 +1298,14 @@ install -m 0755 ~/.cxt/update/previous/cxt "$(command -v cxt)"
 When a version cxt installed panics twice within seven days, in the background
 collector or in an agent hook, cxt puts the previous program back, skips that
 version and says so once. It does so only while automatic updates are on: with
-them off, cxt changes its program only when you ask, so it says once that the
-version crashed and that `cxt update --undo` puts the previous program back.
-When the previous program cannot be put back (it is gone, changed, or does
-not start), cxt says so once, tries again a day later, and keeps checking for
-a fixed release, which it installs as usual. The crash
+them off, however they are off (your answer, `CXT_AUTO_UPDATE=off`, CI or
+`/etc/cxt/update.json`), cxt changes its program only when you ask, so it says
+once, after a command you run, that the version crashed and that
+`cxt update --undo` puts the previous program back. When the previous program
+cannot be put back (it is gone, changed, or does not start), cxt says so once,
+tries again a day later, and keeps checking for a fixed release, which it
+installs as usual; turning automatic updates off afterwards leaves that
+failure as what doctor reports. The crash
 log keeps only what this needs: the last seven days, at most 64 lines for
 each place.
 

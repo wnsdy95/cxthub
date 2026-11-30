@@ -735,3 +735,342 @@ func TestCheckOverdue(t *testing.T) {
 		t.Error("overdue on a full disk")
 	}
 }
+
+// dyingReleases panics while it looks for the newest release, as a bug in
+// reading GitHub's answer would; the update step recovers the panic, so the
+// check never records how it ended. failFirst, when set, is how the first
+// check fails instead.
+type dyingReleases struct {
+	fakeReleases
+	failFirst error
+}
+
+func (d *dyingReleases) Newest(context.Context) (domain.ReleaseVersion, bool, error) {
+	d.calls++
+	if d.calls == 1 && d.failFirst != nil {
+		return domain.ReleaseVersion{}, false, d.failFirst
+	}
+	panic("synthetic panic while checking")
+}
+
+// A check that dies every time, by a panic or by being stopped, is said
+// after a week like a check that fails, by a notice and by doctor, whether
+// the collector runs it hourly or commands start it where no collector
+// runs, and also when the first check of the run failed temporarily: the
+// reason given is that the checks stopped, not that first failure. A check
+// that completes leaves nothing behind that says otherwise.
+func TestACheckThatDiesIsSaidAfterAWeek(t *testing.T) {
+	ctx := context.Background()
+	for _, run := range []struct{ driver, first string }{{"the collector", "dies"}, {"commands where no collector runs", "dies"},
+		{"the collector", "fails temporarily"}, {"commands where no collector runs", "fails temporarily"}} {
+		driver := run.driver + ", the first check " + run.first
+		h := newUpdateHarness(domain.BuildRelease, "0.3.2")
+		dying := &dyingReleases{}
+		if run.first == "fails temporarily" {
+			dying.failFirst = domain.UpdateFailed(domain.OutcomeTemporary, "looking for the newest release", "connection refused")
+		}
+		v, _ := domain.ParseReleaseVersion("0.3.2")
+		h.svc = NewSelfUpdateService(domain.BuildRelease, v, dying, okVerifier{}, h.installer, h.store, func() time.Time { return h.now }, func() time.Duration { return 0 })
+		h.store.state = domain.UpdateState{Version: 1, LastCheck: h.now.Add(-48 * time.Hour).Format(time.RFC3339), NextCheck: h.now.Add(-time.Hour).Format(time.RFC3339),
+			LastOutcome: domain.OutcomeUpToDate}
+		start := h.now
+		var first time.Time
+		var text string
+		for hour := 0; hour < 30*24; hour++ {
+			if run.driver == "the collector" || h.svc.CheckOverdue() {
+				func() {
+					defer func() { _ = recover() }()
+					h.svc.Automatic(ctx)
+				}()
+			}
+			if got := h.svc.Notice(ctx); strings.Contains(got, "has not been able to check for updates since") && first.IsZero() {
+				first, text = h.now, got
+			}
+			h.now = h.now.Add(time.Hour)
+		}
+		if dying.calls < 10 {
+			t.Errorf("%s: only %d checks started", driver, dying.calls)
+		}
+		if first.IsZero() {
+			t.Errorf("%s: no notice in 30 days (state %+v)", driver, h.store.state)
+		} else if first.Sub(start) < 7*24*time.Hour || first.Sub(start) > 8*24*time.Hour {
+			t.Errorf("%s: the notice came %s after the first check died: %q", driver, first.Sub(start), text)
+		}
+		if !strings.Contains(text, "stopped before it ended") || strings.Contains(text, "connection refused") {
+			t.Errorf("%s: %q", driver, text)
+		}
+		said := false
+		for _, f := range domain.UpdateFindings(h.svc.Facts(ctx)) {
+			said = said || (f.Code == "cxt-update-failing" && strings.Contains(f.What, "no update check has completed since "+start.Format("2006-01-02")) &&
+				strings.Contains(f.What, "stopped before it ended"))
+		}
+		if !said {
+			t.Errorf("%s: doctor does not say it: %+v", driver, domain.UpdateFindings(h.svc.Facts(ctx)))
+		}
+	}
+	// A check that completes, and one that installs, end with nothing
+	// counted as not completed; one that fails, with only the failure.
+	for _, newest := range []string{"0.3.2", "0.3.3"} {
+		h := newUpdateHarness(domain.BuildRelease, "0.3.2")
+		h.releases.newest = newest
+		h.svc.Automatic(ctx)
+		if h.store.state.FailingSince != "" || h.store.state.UnfinishedSince != "" || h.store.state.LastOutcome == "" {
+			t.Errorf("newest %s: %+v", newest, h.store.state)
+		}
+	}
+	fails := newUpdateHarness(domain.BuildRelease, "0.3.2")
+	fails.releases.err = domain.UpdateFailed(domain.OutcomeTemporary, "looking for the newest release", "connection refused")
+	fails.svc.Automatic(ctx)
+	if fails.store.state.FailingSince == "" || fails.store.state.UnfinishedSince != "" {
+		t.Errorf("a check that failed: %+v", fails.store.state)
+	}
+	// A check that is running is not taken for one that stopped: the
+	// reason is the last failure's until it has run longer than any check.
+	fails.now = fails.now.Add(8 * 24 * time.Hour)
+	running := fails.store.state
+	running.UnfinishedSince = fails.now.Add(-time.Minute).Format(time.RFC3339)
+	fails.store.state = running
+	if got := fails.svc.Facts(ctx).NotCompletedReason; !strings.Contains(got, "connection refused") {
+		t.Errorf("while a check runs: %q", got)
+	}
+	fails.now = fails.now.Add(time.Hour)
+	if got := fails.svc.Facts(ctx).NotCompletedReason; !strings.Contains(got, "stopped before it ended") {
+		t.Errorf("an hour after a check started that never ended: %q", got)
+	}
+	// A rollback that stands for the check due leaves it as it was.
+	rb := newUpdateHarness(domain.BuildRelease, "0.3.3")
+	rb.store.state = domain.UpdateState{Version: 1, Installed: &domain.UpdateInstalled{From: "0.3.2", To: "0.3.3", At: rb.now.Add(-time.Hour).Format(time.RFC3339), Automatic: true},
+		Previous: &domain.UpdatePrevious{Version: "0.3.2"}}
+	rb.svc.NoteCrash("collector")
+	rb.svc.NoteCrash("collector")
+	if !rb.svc.Automatic(ctx) || rb.store.state.FailingSince != "" || rb.store.state.UnfinishedSince != "" {
+		t.Errorf("after the rollback: %+v", rb.store.state)
+	}
+}
+
+// A rollback that failed while automatic updates were on is said by its own
+// notice and finding; once they are turned off, cxt does not also say that
+// it did not try.
+func TestAFailedRollbackIsNotSaidAsNotTried(t *testing.T) {
+	ctx := context.Background()
+	h := newUpdateHarness(domain.BuildRelease, "9.9.9")
+	h.releases.newest = "9.9.9"
+	h.installer.restoreErr = errors.New("the previous program is gone")
+	h.store.state = domain.UpdateState{Version: 1, Installed: &domain.UpdateInstalled{From: "1.0.0", To: "9.9.9", At: h.now.Add(-time.Hour).Format(time.RFC3339)},
+		Previous: &domain.UpdatePrevious{Version: "1.0.0"}, LastCheck: h.now.Format(time.RFC3339), NextCheck: h.now.Add(20 * time.Hour).Format(time.RFC3339)}
+	h.svc.NoteCrash("collector")
+	h.svc.NoteCrash("hook")
+	h.svc.Automatic(ctx)
+	if h.installer.restores != 1 || h.store.state.RollbackFailed == nil {
+		t.Fatalf("the rollback was not tried: %+v", h.store.state)
+	}
+	if got := h.svc.Notice(ctx); !strings.Contains(got, "could not put 1.0.0 back") {
+		t.Fatalf("notice while on: %q", got)
+	}
+	if err := h.svc.SetConsent(ctx, domain.ConsentOff); err != nil {
+		t.Fatal(err)
+	}
+	for _, sw := range []domain.UpdateSwitches{{Consent: domain.ConsentOff}, {Consent: domain.ConsentOff, Env: "off"}} {
+		h.store.sw = sw
+		h.now = h.now.Add(time.Hour)
+		h.svc.Automatic(ctx)
+		if got := h.svc.Notice(ctx); strings.Contains(got, "did not put 1.0.0 back by itself") {
+			t.Errorf("%+v: the crash notice says cxt did not try: %q", sw, got)
+		}
+		facts := h.svc.Facts(ctx)
+		var about []domain.SegmentFinding
+		for _, f := range domain.UpdateFindings(facts) {
+			if strings.Contains(f.What, "crashed twice") {
+				about = append(about, f)
+			}
+		}
+		if facts.Crashed || len(about) != 1 || !strings.Contains(about[0].What, "could not put 1.0.0 back") || about[0].Fix != "cxt update" {
+			t.Errorf("%+v: doctor: crashed %v, %+v", sw, facts.Crashed, about)
+		}
+	}
+	if h.installer.restores != 1 {
+		t.Errorf("%d restores with automatic updates off", h.installer.restores)
+	}
+}
+
+// A clock that was ahead when a check ran is corrected for: a last check
+// dated in the future starts the check at the next command, and a run of
+// failures dated in the future counts from now, so that the retries back off
+// and the notice comes after a week.
+func TestAClockThatWasAheadIsCorrectedFor(t *testing.T) {
+	ctx := context.Background()
+	ahead := newUpdateHarness(domain.BuildRelease, "0.3.2")
+	later := ahead.now.Add(30 * 24 * time.Hour)
+	ahead.store.state = domain.UpdateState{Version: 1, LastCheck: later.Format(time.RFC3339), NextCheck: later.Add(24 * time.Hour).Format(time.RFC3339), LastOutcome: domain.OutcomeUpToDate}
+	if !ahead.svc.CheckOverdue() {
+		t.Error("a last check 30 days ahead: no check is started")
+	}
+	h := newUpdateHarness(domain.BuildRelease, "0.3.2")
+	h.releases.err = domain.UpdateFailed(domain.OutcomeTemporary, "looking for the newest release", "GitHub answered 403 Forbidden")
+	year := h.now.Add(365 * 24 * time.Hour).Format(time.RFC3339)
+	h.store.state = domain.UpdateState{Version: 1, LastCheck: h.now.Add(-2 * time.Hour).Format(time.RFC3339), NextCheck: h.now.Add(-time.Minute).Format(time.RFC3339),
+		LastOutcome: domain.OutcomeTemporary, FailingSince: year}
+	start := h.now
+	var first time.Time
+	for hour := 0; hour < 30*24; hour++ {
+		h.svc.Automatic(ctx)
+		if got := h.svc.Notice(ctx); strings.Contains(got, "has not been able to check for updates since") && first.IsZero() {
+			first = h.now
+		}
+		h.now = h.now.Add(time.Hour)
+	}
+	if h.store.state.FailingSince != start.Format(time.RFC3339) {
+		t.Errorf("failing since %s, want %s", h.store.state.FailingSince, start.Format(time.RFC3339))
+	}
+	if h.releases.calls > 24+29*4+4 {
+		t.Errorf("%d checks in 30 days: no back-off", h.releases.calls)
+	}
+	if first.IsZero() {
+		t.Error("no notice in 30 days of failures")
+	} else if first.Sub(start) > 8*24*time.Hour {
+		t.Errorf("the notice came %s after the failures began", first.Sub(start))
+	}
+}
+
+// Where no collector runs, a command starts the check at once when it is due
+// early: after a yes, after the server asked for a newer cxt, for the retry
+// of a check that could not be completed, and for the rollback after
+// crashes. The ordinary daily check waits for two days without one.
+func TestEarlyChecksStartWhereNoCollectorRuns(t *testing.T) {
+	ctx := context.Background()
+	// A look found 0.3.3 while nobody had answered; a yes two hours later.
+	yes := newUpdateHarness(domain.BuildRelease, "0.3.2")
+	yes.store.sw.Consent = domain.ConsentUnanswered
+	yes.svc.Automatic(ctx)
+	yes.now = yes.now.Add(2 * time.Hour)
+	if yes.svc.CheckOverdue() {
+		t.Error("overdue two hours after a look, before any answer")
+	}
+	if err := yes.svc.SetConsent(ctx, domain.ConsentOn); err != nil {
+		t.Fatal(err)
+	}
+	if !yes.svc.CheckOverdue() || !yes.svc.Automatic(ctx) || yes.installer.installs != 1 {
+		t.Errorf("a yes: no check at the next command (installs %d)", yes.installer.installs)
+	}
+	// The server asked, ten hours after a check that found nothing newer.
+	asked := newUpdateHarness(domain.BuildRelease, "0.3.2")
+	asked.store.state = domain.UpdateState{Version: 1, LastCheck: asked.now.Add(-10 * time.Hour).Format(time.RFC3339), NextCheck: asked.now.Add(14 * time.Hour).Format(time.RFC3339),
+		LastOutcome: domain.OutcomeUpToDate, Newest: "0.3.2"}
+	if asked.svc.CheckOverdue() {
+		t.Error("overdue ten hours after a check")
+	}
+	asked.svc.NoteServerCode("cxt_upgrade_required")
+	if !asked.svc.CheckOverdue() || !asked.svc.Automatic(ctx) || asked.installer.installs != 1 {
+		t.Errorf("the server asked: no check at the next command (installs %d)", asked.installer.installs)
+	}
+	// A check that could not be completed is tried again an hour later.
+	retry := newUpdateHarness(domain.BuildRelease, "0.3.2")
+	retry.releases.err = domain.UpdateFailed(domain.OutcomeTemporary, "looking for the newest release", "connection refused")
+	retry.svc.Automatic(ctx)
+	retry.now = retry.now.Add(30 * time.Minute)
+	if retry.svc.CheckOverdue() {
+		t.Error("the retry is overdue before it is due")
+	}
+	retry.now = retry.now.Add(31 * time.Minute)
+	if !retry.svc.CheckOverdue() {
+		t.Error("the retry of a check that could not be completed is not started")
+	}
+	// The version cxt installed crashed twice: the rollback is due.
+	crashed := newUpdateHarness(domain.BuildRelease, "0.3.3")
+	crashed.store.state = domain.UpdateState{Version: 1, Installed: &domain.UpdateInstalled{From: "0.3.2", To: "0.3.3", At: crashed.now.Add(-time.Hour).Format(time.RFC3339), Automatic: true},
+		Previous: &domain.UpdatePrevious{Version: "0.3.2"}, LastCheck: crashed.now.Add(-time.Hour).Format(time.RFC3339), NextCheck: crashed.now.Add(23 * time.Hour).Format(time.RFC3339),
+		LastOutcome: domain.OutcomeInstalled}
+	crashed.svc.NoteCrash("hook")
+	if crashed.svc.CheckOverdue() {
+		t.Error("overdue after one crash")
+	}
+	crashed.svc.NoteCrash("hook")
+	if !crashed.svc.CheckOverdue() || !crashed.svc.Automatic(ctx) || crashed.installer.restores != 1 {
+		t.Errorf("the rollback: no check at the next command (restores %d)", crashed.installer.restores)
+	}
+	// The ordinary daily check is the collector's for two days.
+	daily := newUpdateHarness(domain.BuildRelease, "0.3.2")
+	daily.store.state = domain.UpdateState{Version: 1, LastCheck: daily.now.Add(-25 * time.Hour).Format(time.RFC3339), NextCheck: daily.now.Add(-time.Hour).Format(time.RFC3339),
+		LastOutcome: domain.OutcomeUpToDate}
+	if daily.svc.CheckOverdue() {
+		t.Error("the daily check a day after the last: overdue")
+	}
+}
+
+// A version cxt installed that crashed twice while automatic updates are off
+// is said once after a command, however they are off: also by
+// CXT_AUTO_UPDATE=off, in CI or by /etc/cxt/update.json, where the update
+// step does not run at all.
+func TestTheCrashIsSaidHoweverAutomaticUpdatesAreOff(t *testing.T) {
+	ctx := context.Background()
+	for name, sw := range map[string]domain.UpdateSwitches{
+		"answered no":         {Consent: domain.ConsentOff},
+		"CXT_AUTO_UPDATE=off": {Consent: domain.ConsentOn, Env: "off"},
+		"CI":                  {Consent: domain.ConsentOn, CI: "true"},
+		"/etc off":            {Consent: domain.ConsentOn, SystemOff: true},
+	} {
+		h := newUpdateHarness(domain.BuildRelease, "9.9.9")
+		h.store.sw = sw
+		h.releases.newest = "9.9.9"
+		h.store.state = domain.UpdateState{Version: 1, Installed: &domain.UpdateInstalled{From: "1.0.0", To: "9.9.9", At: h.now.Add(-time.Hour).Format(time.RFC3339)},
+			Previous: &domain.UpdatePrevious{Version: "1.0.0"}, LastCheck: h.now.Format(time.RFC3339), NextCheck: h.now.Add(20 * time.Hour).Format(time.RFC3339)}
+		h.svc.NoteCrash("collector")
+		h.svc.NoteCrash("hook")
+		h.svc.Automatic(ctx)
+		if got := h.svc.Notice(ctx); !strings.Contains(got, "9.9.9 crashed twice") || !strings.Contains(got, "cxt update --undo") {
+			t.Errorf("%s: notice %q", name, got)
+		}
+		h.now = h.now.Add(25 * time.Hour)
+		if got := h.svc.Notice(ctx); strings.Contains(got, "crashed twice") {
+			t.Errorf("%s: said again: %q", name, got)
+		}
+		if h.installer.restores != 0 || !h.svc.Facts(ctx).Crashed {
+			t.Errorf("%s: restores %d, facts %+v", name, h.installer.restores, h.svc.Facts(ctx))
+		}
+	}
+}
+
+// A time the server asked at that lies in the future, which a clock that
+// was ahead kept, does not count: it makes no check come early and repeats
+// no notice, so that where no collector runs, hourly commands start the
+// check once in two days, and the collector checks once a day, as without
+// it. The check forgets it, so that it does not count once the clock
+// reaches it either.
+func TestAServerAskDatedInTheFutureDoesNotCount(t *testing.T) {
+	ctx := context.Background()
+	for _, driver := range []string{"commands where no collector runs", "the collector"} {
+		h := newUpdateHarness(domain.BuildRelease, "0.3.2")
+		h.releases.newest = "0.3.2"
+		h.store.state = domain.UpdateState{Version: 1, LastCheck: h.now.Add(-time.Hour).Format(time.RFC3339), NextCheck: h.now.Add(23 * time.Hour).Format(time.RFC3339),
+			LastOutcome: domain.OutcomeUpToDate, Newest: "0.3.2", ServerAskedAt: h.now.Add(30 * 24 * time.Hour).Format(time.RFC3339)}
+		notices := 0
+		for hour := 0; hour < 48; hour++ {
+			if driver == "the collector" || h.svc.CheckOverdue() {
+				h.svc.Automatic(ctx)
+			}
+			if got := h.svc.Notice(ctx); strings.Contains(got, "the server may need") || strings.Contains(got, "The server needs") {
+				notices++
+			}
+			h.now = h.now.Add(time.Hour)
+		}
+		want := 1
+		if driver == "the collector" {
+			want = 2
+		}
+		if h.releases.calls != want || notices != 0 {
+			t.Errorf("%s: %d checks in 48 hours, want %d; %d server notices", driver, h.releases.calls, want, notices)
+		}
+		if h.store.state.ServerAskedAt != "" {
+			t.Errorf("%s: the check kept the time in the future: %q", driver, h.store.state.ServerAskedAt)
+		}
+	}
+	// A server that asks now is still heard.
+	h := newUpdateHarness(domain.BuildRelease, "0.3.2")
+	h.releases.newest = "0.3.2"
+	h.store.state = domain.UpdateState{Version: 1, LastCheck: h.now.Add(-2 * time.Hour).Format(time.RFC3339), NextCheck: h.now.Add(22 * time.Hour).Format(time.RFC3339),
+		LastOutcome: domain.OutcomeUpToDate, Newest: "0.3.2", ServerAskedAt: h.now.Add(48 * time.Hour).Format(time.RFC3339)}
+	h.svc.NoteServerCode("cxt_upgrade_required")
+	if !h.svc.CheckOverdue() || !strings.Contains(h.svc.Notice(ctx), "the server may need") {
+		t.Errorf("a server that asks now is not heard: %+v", h.store.state)
+	}
+}

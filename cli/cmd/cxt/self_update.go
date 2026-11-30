@@ -141,9 +141,12 @@ func runUpdate(args []string) error {
 const updateCheckLimit = 5 * time.Minute
 
 // runUpdateCheck is `cxt git-hook update-check`, which a command a person ran
-// starts in the background when no check has run for two days: the
-// collector's update step on its own, for computers where no collector runs.
-// It never fails, and a panic ends only it.
+// starts in the background when a check is due early or none has run for two
+// days: the collector's update step on its own, for computers where no
+// collector runs. It never fails, and a panic ends only it; the check it
+// started then counts as one that has not completed, which is said after a
+// week. A panic is not noted as a crash: it can come from what GitHub
+// answered, which nobody signed, and two would put the previous program back.
 func runUpdateCheck() error {
 	defer func() {
 		if r := recover(); r != nil {
