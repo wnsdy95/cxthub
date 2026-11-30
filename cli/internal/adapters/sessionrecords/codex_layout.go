@@ -18,13 +18,16 @@ type codexTable struct {
 }
 
 // codexLayout is everything cxt assumes about where Codex keeps its threads.
-// It was read from the databases Codex 0.171 creates. Every table and column
-// a query in this package names is listed here, and nothing else is assumed:
-// Codex may add tables and columns freely.
+// It was read from the databases Codex 0.171 creates, and checked against
+// those of 0.172. Every table and column a query in this package names is
+// listed here, and nothing else is assumed: Codex may add tables and columns
+// freely. The read cache also reads the row numbers SQLite gives the rows of
+// thread_items and the migrations Codex records; without them it gives way to
+// the reader without a cache.
 var codexLayout = []codexTable{
 	{File: "state_", Table: "threads", Columns: []string{"id", "cwd", "git_origin_url", "created_at_ms", "history_mode"}},
 	{File: "state_", Table: "thread_spawn_edges", Columns: []string{"parent_thread_id", "child_thread_id"}},
-	{File: "thread_history_", Table: "thread_items", Columns: []string{"thread_id", "turn_id", "item_id", "item_type", "item_json", "rollout_ordinal", "created_at_ms", "started_at_ms", "completed_at_ms"}},
+	{File: "thread_history_", Table: "thread_items", Columns: []string{"thread_id", "turn_id", "item_id", "item_type", "item_json", "rollout_ordinal", "updated_at_ordinal", "created_at_ms", "started_at_ms", "completed_at_ms"}},
 }
 
 // CodexLayoutDifferences compares the newest databases under the Codex home
@@ -58,6 +61,9 @@ func CodexLayoutDifferences(ctx context.Context, home string, rows SQLiteRows) [
 		})
 		name := filepath.Base(database)
 		switch {
+		case err != nil && sqliteBusy(err):
+			// A database another program keeps locked is not laid out
+			// another way: nothing is known of its layout.
 		case err != nil:
 			differences = append(differences, name+" could not be described: "+err.Error())
 		case len(present) == 0:
@@ -78,10 +84,16 @@ func CodexLayoutDifferences(ctx context.Context, home string, rows SQLiteRows) [
 	return differences
 }
 
-// codexReadFailure says why a read of the Codex databases failed. When the
-// databases are laid out another way than cxt reads them, that is the reason,
-// with every difference named; otherwise it is the error itself.
+// codexReadFailure says why a read of the Codex databases failed. A database
+// another program kept locked for longer than a statement waits is said to
+// be locked, without describing the databases, which would wait for the same
+// lock again. When the databases are laid out another way than cxt reads
+// them, that is the reason, with every difference named; otherwise it is the
+// error itself.
 func codexReadFailure(ctx context.Context, home string, rows SQLiteRows, err error) string {
+	if sqliteBusy(err) {
+		return codexLockedReason + err.Error()
+	}
 	if differences := CodexLayoutDifferences(ctx, home, rows); len(differences) > 0 {
 		return "Codex keeps its threads another way than this cxt reads them (" + strings.Join(differences, "; ") + "). A newer cxt is needed; the threads stay on this computer and are uploaded once it reads them"
 	}

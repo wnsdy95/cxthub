@@ -932,8 +932,22 @@ What it keeps on this computer:
   again from now and send more.
 - in your user cache directory (`cxthub/session-records-v1`): what the readers
   made of session files and thread databases that have not changed since, so
-  that a run reads again only what changed. It holds identifiers, times,
-  folders, branch names and commit-number candidates, and no conversation text.
+  that a run reads again only what changed: of the Codex databases, only the
+  threads with new or updated items, those that newly belong to the
+  repository, and the thread Codex writes to, until another thread writes.
+  As a safety net, the Codex part of the cache is made anew of a whole read
+  at the first run a day or more after it was last made of one (its first
+  read, or the read after Codex migrated its database), unless no database
+  file changed since. A read by a command that keeps no cache, such as
+  `cxt segments push`, does not count as one. That run brings every row of
+  the history into the cache, so it takes somewhat longer than a read
+  without the cache, which keeps only the repository's threads, and two to
+  three times the memory; one that fails is tried again an hour later at the
+  earliest. When the cache cannot read the databases, a run reads them
+  without it, and what it read is used again until a database file or the
+  repository's worktrees change. The cache holds identifiers, times,
+  folders, remote addresses, branch names, commit-number candidates and
+  where each record was in its source, and no conversation text.
 - in the repository's `.cxt` folder (`.cxt/sessions`): the same copies
   `cxt segments push` keeps, each log line marked as automatic. A run that
   did not read a session's conversation back, because nothing of it changed,

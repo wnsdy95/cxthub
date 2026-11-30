@@ -123,6 +123,33 @@ func TestWhatTheCodexProgramWritesIsWhatCxtReads(t *testing.T) {
 	if len(batch.Unread) != 0 || len(batch.Sessions) != 1 || batch.Sessions[0].ID != started.Thread.ID || batch.Sessions[0].StartFolder != work {
 		t.Errorf("the thread %s was not read as a session of %s: %+v", started.Thread.ID, work, batch)
 	}
+	// The read cache gives the same, from its own statements, and reads
+	// nothing again when nothing changed. Its statements find the rows that
+	// changed by the indexes this Codex creates, and every one of them runs
+	// against its databases: one that did not would make the cache give way
+	// to a whole read at every run.
+	cache := t.TempDir()
+	counted := &codexCounter{}
+	counted.reset()
+	cached := NewCodexRecords(home, identity).WithCache(cache)
+	cached.rows = counted.wrap(sqliteProgramRows)
+	for round := 0; round < 2; round++ {
+		got, err := cached.ReadSessionRecords(ctx, scope)
+		if err != nil {
+			t.Fatal(err)
+		}
+		sameCodexBatch(t, "the cached read of this Codex's databases", got, batch)
+	}
+	if counted.statements["everything"] != 1 || counted.statements["full items"] != 0 {
+		t.Errorf("the cache did not answer by itself: %s", counted)
+	}
+	history := latestVersionedFile(home, "thread_history_", ".sqlite")
+	plan, err := exec.CommandContext(ctx, "sqlite3", "-readonly", history, "EXPLAIN QUERY PLAN "+
+		codexWantsQuery([]codexWant{{id: started.Thread.ID, after: codexSignal{MaxRollout: 1, MaxUpdate: 1}}}, true)).CombinedOutput()
+	if err != nil || !strings.Contains(string(plan), "idx_thread_items_page (thread_id=? AND rollout_ordinal>?)") ||
+		!strings.Contains(string(plan), "idx_thread_items_updated_page (thread_id=? AND updated_at_ordinal>?)") {
+		t.Errorf("this Codex does not index what the cache reads changed rows by: %v\n%s", err, plan)
+	}
 	// 3. Every kind of item this Codex publishes is one cxt reads by its
 	// fields. A kind that is not is still uploaded, carried whole; listing it
 	// here is how a maintainer learns that a rule could be written for it.
