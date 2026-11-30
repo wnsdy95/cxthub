@@ -7,6 +7,15 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Fixed
+
+- The automatic upload no longer reads every Codex thread again at each run
+  when one thread keeps its history in an older rollout file, or holds an
+  item or an identifier cxt cannot read. What the databases hold is
+  remembered until a database changes, and what cannot be read is still
+  reported. On a computer with a large Codex history a run took about two
+  minutes, which also pushed the next automatic run back by ten.
+
 ## [0.3.1] - 2026-11-30
 
 ### Added

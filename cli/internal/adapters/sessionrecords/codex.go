@@ -198,33 +198,43 @@ func (r *CodexRecords) ReadSessionRecords(ctx context.Context, scope domain.Sess
 	if loadCache(entry, &cached) && cached.Version == recordCacheVersion && reflect.DeepEqual(cached.Stamps, before) && reflect.DeepEqual(cached.Scope, scope) {
 		return cached.Batch, nil
 	}
-	batch, err := r.readSessionRecords(ctx, scope)
+	batch, retry, err := r.read(ctx, scope)
 	if err != nil {
 		return batch, err
 	}
-	// What could not be read is read again next time, and so is a database
-	// that changed while it was read.
-	if len(batch.Unread) == 0 && reflect.DeepEqual(databaseStamps(state, history), before) {
+	// A read that failed is read again next time, and so is a database that
+	// changed while it was read. What the databases hold that this cxt does
+	// not read (a thread kept in an older rollout file, an item it cannot
+	// decode, an identifier it cannot query) is the same at every read of the
+	// same files: it is remembered with the rest and reported from the cache,
+	// so that one such thread does not make every run read every thread again.
+	if !retry && reflect.DeepEqual(databaseStamps(state, history), before) {
 		storeCache(entry, codexBatchCache{Version: recordCacheVersion, Stamps: before, Scope: scope, Batch: batch})
 	}
 	return batch, nil
 }
 
 func (r *CodexRecords) readSessionRecords(ctx context.Context, scope domain.SessionRecordScope) (domain.SessionRecordBatch, error) {
-	var batch domain.SessionRecordBatch
+	batch, _, err := r.read(ctx, scope)
+	return batch, err
+}
+
+// read reads the threads of the scope. retry is true when a read failed, so
+// that the answer depends on more than what the database files hold.
+func (r *CodexRecords) read(ctx context.Context, scope domain.SessionRecordScope) (batch domain.SessionRecordBatch, retry bool, err error) {
 	unread := func(source, reason string) {
 		batch.Unread = append(batch.Unread, domain.UnreadSessionRecord{Provider: domain.ProviderCodex, Source: source, Reason: reason})
 	}
-	failed := func(source string, err error) (domain.SessionRecordBatch, error) {
+	failed := func(source string, err error) (domain.SessionRecordBatch, bool, error) {
 		if ctx.Err() != nil {
-			return domain.SessionRecordBatch{}, ctx.Err()
+			return domain.SessionRecordBatch{}, true, ctx.Err()
 		}
 		if errors.Is(err, errSQLiteMissing) {
 			unread(source, "the sqlite3 program is not installed, so the thread database was not read")
 		} else {
 			unread(source, codexReadFailure(ctx, r.home, r.rows, err))
 		}
-		return batch, nil
+		return batch, true, nil
 	}
 
 	state := latestVersionedFile(r.home, "state_", ".sqlite")
@@ -235,11 +245,11 @@ func (r *CodexRecords) readSessionRecords(ctx context.Context, scope domain.Sess
 		if rollouts := filepath.Join(r.home, "sessions"); hasEntries(rollouts) {
 			unread(rollouts, "Codex rollout files are not read by this command")
 		}
-		return batch, nil
+		return batch, false, nil
 	}
 
 	var threads []codexThread
-	err := r.rows(ctx, state, "SELECT id, cwd, git_origin_url, created_at_ms, history_mode FROM threads ORDER BY id", func(raw json.RawMessage) error {
+	err = r.rows(ctx, state, "SELECT id, cwd, git_origin_url, created_at_ms, history_mode FROM threads ORDER BY id", func(raw json.RawMessage) error {
 		var thread codexThread
 		if err := json.Unmarshal(raw, &thread); err != nil {
 			return err
@@ -358,7 +368,7 @@ func (r *CodexRecords) readSessionRecords(ctx context.Context, scope domain.Sess
 		}
 		batch.Sessions = append(batch.Sessions, *session)
 	}
-	return batch, nil
+	return batch, false, nil
 }
 
 // codexItem turns one thread item into a record. Its identifier joins the turn
