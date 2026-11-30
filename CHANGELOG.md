@@ -15,6 +15,9 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   remembered until a database changes, and what cannot be read is still
   reported. On a computer with a large Codex history a run took about two
   minutes, which also pushed the next automatic run back by ten.
+- The Codex read cache keeps one entry per clone. Adding or removing a
+  worktree reads the history again into the same entry, instead of leaving a
+  new copy of it (about 35 MB on a large history) behind each time.
 
 ## [0.3.1] - 2026-11-30
 

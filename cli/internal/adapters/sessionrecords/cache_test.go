@@ -258,3 +258,70 @@ func TestCodexRecordsWithCacheRememberWhatTheDatabasesHoldButCannotBeRead(t *tes
 		})
 	}
 }
+
+// A clone keeps one Codex cache entry however its worktrees change: a new or
+// removed worktree is read again and replaces that entry, so the cache does
+// not grow by a copy of the whole history at every change. Another clone has
+// an entry of its own.
+func TestCodexRecordsWithCacheKeepOneEntryPerClone(t *testing.T) {
+	home, cache := codexHome(t, "state_5.sqlite", "thread_history_1.sqlite"), filepath.Join(t.TempDir(), "cache")
+	fixture := &codexFixture{
+		threads: []map[string]any{codexThreadRow("thread-1", "/work/app", nil, "paginated"), codexThreadRow("thread-2", "/work/app-feature", nil, "paginated")},
+		items:   []map[string]any{codexCommand("thread-1", "t1", "i1", 2000, nil, nil, "/work/app", nil, nil)},
+	}
+	reader := NewCodexRecords(home, func(raw string) string { return raw }).WithCache(cache)
+	reader.rows = fixture.rows
+	read := func(scope domain.SessionRecordScope) domain.SessionRecordBatch {
+		t.Helper()
+		batch, err := reader.ReadSessionRecords(context.Background(), scope)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return batch
+	}
+	entries := func() []string {
+		t.Helper()
+		found, err := filepath.Glob(filepath.Join(cache, "codex-*.gob"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return found
+	}
+	main := domain.SessionRecordScope{Folders: []string{"/work/app"}, Origin: "github.com/team/app"}
+	withWorktree := domain.SessionRecordScope{Folders: []string{"/work/app", "/work/app-feature"}, Origin: "github.com/team/app"}
+	if got := read(main); len(got.Sessions) != 1 || len(entries()) != 1 {
+		t.Fatalf("first read: %+v entries=%v", got.Sessions, entries())
+	}
+	first := entries()[0]
+	// A worktree is added: read again, with the new worktree's thread, into
+	// the same entry.
+	queries := len(fixture.queries)
+	if got := read(withWorktree); len(got.Sessions) != 2 || len(fixture.queries) == queries {
+		t.Fatalf("after a worktree was added: %+v", got.Sessions)
+	}
+	if found := entries(); len(found) != 1 || found[0] != first {
+		t.Fatalf("a changed worktree list left another entry: %v", found)
+	}
+	// The same scope again comes from the replaced entry.
+	queries = len(fixture.queries)
+	if got := read(withWorktree); len(got.Sessions) != 2 || len(fixture.queries) != queries {
+		t.Fatalf("the replaced entry was not used: queries=%d", len(fixture.queries)-queries)
+	}
+	// The worktree is removed again: read again, still one entry.
+	if got := read(main); len(got.Sessions) != 1 || len(entries()) != 1 {
+		t.Fatalf("after the worktree was removed: %+v entries=%v", got.Sessions, entries())
+	}
+	// Another clone of the same repository on this computer has its own entry,
+	// so two clones do not take turns reading everything again.
+	other := domain.SessionRecordScope{Folders: []string{"/work/app-copy"}, Origin: "github.com/team/app"}
+	read(other)
+	if found := entries(); len(found) != 2 {
+		t.Fatalf("another clone: %v", found)
+	}
+	queries = len(fixture.queries)
+	read(main)
+	read(other)
+	if len(fixture.queries) != queries {
+		t.Fatalf("two clones read each other's entry away: queries=%d", len(fixture.queries)-queries)
+	}
+}

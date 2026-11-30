@@ -372,6 +372,22 @@ INSERT INTO thread_items VALUES ('lead','t1','a',1,1900,json_object('type','user
 INSERT INTO thread_items VALUES ('worker','t2','a',1,3000,json_object('type','commandExecution','cwd','/elsewhere','durationMs',400,'aggregatedOutput','[detached abc1234] change' || char(10) || 'def5678 next line'),'commandExecution',0,3100,3500);
 INSERT INTO thread_items VALUES ('unrelated','t3','a',1,3000,json_object('type','commandExecution','cwd','/elsewhere','aggregatedOutput','0000000'),'commandExecution',0,NULL,NULL);`)
 
+	// Closed, the databases have nothing beside them. Some builds of sqlite3,
+	// such as the one macOS ships, keep the write-ahead log and the
+	// shared-memory file of a database after closing it: emptied, they are
+	// removed here so that the test starts from the same files everywhere.
+	for _, database := range []string{state, history} {
+		sqlite(database, "PRAGMA wal_checkpoint(TRUNCATE);")
+		if info, err := os.Stat(database + "-wal"); err == nil && info.Size() != 0 {
+			t.Fatalf("%s-wal still holds %d bytes after a checkpoint", filepath.Base(database), info.Size())
+		}
+		for _, leftover := range []string{database + "-wal", database + "-shm"} {
+			if err := os.Remove(leftover); err != nil && !os.IsNotExist(err) {
+				t.Fatal(err)
+			}
+		}
+	}
+
 	// files lists the directory with each file's content, so that a changed
 	// database and a lock file left behind both show.
 	files := func() map[string]string {
