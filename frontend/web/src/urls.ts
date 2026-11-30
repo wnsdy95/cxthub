@@ -54,3 +54,16 @@ export function gitWebUrl(raw?: string): string | null {
     return null;
   }
 }
+
+/**
+ * The remote MCP server an agent adds. The hosted service serves it from its own host
+ * (README: https://mcp.cxthub.io/mcp); a self-hosted server serves it beside the web app.
+ */
+export function mcpServerUrl(origin: string): string {
+  try {
+    if (new URL(origin).hostname === 'cxthub.io') return 'https://mcp.cxthub.io/mcp';
+  } catch {
+    /* Not a URL: name the path beside it. */
+  }
+  return `${origin.replace(/\/+$/, '')}/mcp`;
+}

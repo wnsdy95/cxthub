@@ -20,6 +20,7 @@ import { InvitationPage } from './components/CollaborationInvitations';
 import { MCPConsent } from './components/MCPConsent';
 import { NotFound } from './components/NotFound';
 import { loginReason, markSignIn, signInEntry, type SignInMode } from './signIn';
+import { repositoryRoleLabel } from './accountText';
 
 const queryClient = new QueryClient({
   defaultOptions: { queries: { staleTime: 30_000, refetchOnWindowFocus: false } },
@@ -104,7 +105,7 @@ function Root() {
     accept.mutate(r.token, {
       onSuccess: (w) => {
         setNotice(w.effective_role
-          ? t('app.joinedRepositoryAs', { name: w.name, role: w.effective_role })
+          ? t('app.joinedRepositoryAs', { name: w.name, role: repositoryRoleLabel(t, w.effective_role) })
           : t('app.joinedRepository', { name: w.name }));
         replacePath(repositoryPath(w)); // Redirect to the joined repository path (/<owner>/<slug>)
       },

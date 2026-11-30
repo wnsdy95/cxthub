@@ -4,7 +4,7 @@ import { GitHubAccount } from './GitHubAccount';
 import { TransferNamespace } from './NamespaceAdministration';
 import { NotificationHistory } from './NotificationHistory';
 import { PersonalStorageUsage } from './StorageUsage';
-import { useEffect, useState, type ChangeEvent, type FormEvent } from 'react';
+import { useEffect, useId, useState, type ChangeEvent, type FormEvent } from 'react';
 import type { User, Repository, RepositoryPatch } from '../types';
 import { LocaleSwitcher } from './LocaleSwitcher';
 import {
@@ -22,9 +22,10 @@ import {
   useSecretsEnvelope,
 } from '../hooks';
 import { useT, Rich } from '../i18n';
-import { safeAvatarUrl } from '../urls';
+import { safeAvatarUrl, sanitizeRemoteUrl } from '../urls';
 import { avatarColor } from './Avatar';
 import { ErrorText, useDateFormat } from './SpaceParts';
+import { CopyCommand } from './CopyCommand';
 
 // resizeToDataURL reduces uploaded images to a 256px square JPEG data URL (center crop).
 // Stores the record as is, keeping it small (server limit ~700KB).
@@ -221,8 +222,8 @@ function ArchiveSection({ repositoryMetadata }: { repositoryMetadata: Repository
   const save = useUpdateRepository();
   const archived = repositoryMetadata.archived ?? false;
   return (
-    <div className={archived ? 'danger-zone' : 'settings-upload archive-divider'}>
-      <span className={archived ? 'warn-red-label' : 'label'}>{t('settings.archive')}</span>
+    <div className="danger-zone">
+      <span className="warn-red-label">{t('settings.archive')}</span>
       <p className={archived ? 'warn-red' : 'hint'}>
         <Rich>{archived ? t('settings.archivedDesc') : t('settings.archiveDesc')}</Rich>
       </p>
@@ -281,6 +282,7 @@ function TransferSection({
   onDone: () => void;
 }) {
   const t = useT();
+  const confirmId = useId();
   const [target, setTarget] = useState('');
   const [confirm, setConfirm] = useState('');
   const transfer = useTransferRepository();
@@ -303,11 +305,14 @@ function TransferSection({
           ))}
         </select>
       </div>
+      {/* What to type is a label above the field, not a placeholder: a phone would cut it, and it would go once typing starts. */}
+      <label className="danger-confirm-label" htmlFor={confirmId}>{t('settings.transferConfirm', { name: repositoryMetadata.name })}</label>
       <div className="settings-row">
         <input
+          id={confirmId}
           value={confirm}
           onChange={(e) => setConfirm(e.target.value)}
-          placeholder={t('settings.transferConfirm', { name: repositoryMetadata.name })}
+          autoComplete="off"
           spellCheck={false}
         />
         <button
@@ -382,16 +387,8 @@ function CliTokenSection() {
   const create = useCreateCliToken();
   const revoke = useRevokeCliToken();
   const tokens = useCliTokens(true).data ?? [];
-  const [copied, setCopied] = useState(false);
   const { date } = useDateFormat();
   const tok = create.data?.token;
-
-  function copy() {
-    if (!tok) return;
-    navigator.clipboard?.writeText(`cxt login ${tok}`);
-    setCopied(true);
-    setTimeout(() => setCopied(false), 1600);
-  }
 
   return (
     <section className="account-card" aria-labelledby="account-cli-title">
@@ -417,12 +414,7 @@ function CliTokenSection() {
         </div>
       ))}
       {tok && (
-        <div className="invite-row">
-          <code>cxt login {tok}</code>
-          <button type="button" className={`copy${copied ? ' done' : ''}`} onClick={copy}>
-            {copied ? tr('common.copied') : tr('common.copy')}
-          </button>
-        </div>
+        <CopyCommand text={`cxt login ${tok}`} />
       )}
       {tok && <p className="warn-red">{tr('settings.tokenOnce')}</p>}
       <ErrorText error={create.error ?? revoke.error} />
@@ -437,7 +429,7 @@ const asPolicy = (v?: string): Policy => (v === 'owner' ? 'owner' : 'members');
 // (Not a modal — centered content area). Owner-only calls are gated by the caller (Dashboard).
 // TeamPassphraseStatus — Displays team passphrase status only in the repository settings tab (read-only).
 // Fingerprint (id) is stored in an envelope and can be read instantly without calculation — the passphrase text is not exposed.
-function TeamPassphraseStatus({ repoId, label }: { repoId: string; label: string | null }) {
+function TeamPassphraseStatus({ repoId, label, nameOf }: { repoId: string; label: string | null; nameOf: (account: string) => string }) {
   const t = useT();
   const env = useSecretsEnvelope(repoId).data;
   return (
@@ -446,8 +438,8 @@ function TeamPassphraseStatus({ repoId, label }: { repoId: string; label: string
       {env ? (
         <span className="ok-msg">
           {t('secrets.tpConfigured')}
-          {env.fingerprint ? ` · id ${env.fingerprint}` : ''}
-          {env.updated_by ? ` · ${t('secrets.tpBy', { by: env.updated_by })}` : ''}
+          {env.fingerprint ? ` · ${t('about.fingerprint', { id: env.fingerprint })}` : ''}
+          {env.updated_by ? ` · ${t('secrets.tpBy', { by: nameOf(env.updated_by) })}` : ''}
         </span>
       ) : (
         <em className="hint">{t('common.unset')}</em>
@@ -468,6 +460,17 @@ export function RepositorySettings({ repositoryMetadata }: { repositoryMetadata:
   const syncNow = useSyncVisibility();
   const members = useMembers(repositoryMetadata.id).data ?? [];
   const repos = useRepos(repositoryMetadata.id).data ?? [];
+  const { dateTime } = useDateFormat();
+  const visibilityLabel = useId();
+  const savedPublic = repositoryMetadata.visibility === 'public';
+  // With GitHub sync on, the server sets the visibility; the form shows what is saved.
+  const shownPublic = ghSync ? savedPublic : pub;
+  const visibilityChanged = !ghSync && pub !== savedPublic;
+  const visibilityWord = (visibility?: string) => (visibility === 'public' ? t('common.public') : t('common.private'));
+  const nameOf = (account: string) => {
+    const member = members.find((entry) => entry.user_id === account);
+    return member?.user?.nickname || member?.user?.name || t('anchored.aMember');
+  };
 
   // Reinitialize form state with the values of the new repository when switching repositories.
   useEffect(() => {
@@ -506,64 +509,59 @@ export function RepositorySettings({ repositoryMetadata }: { repositoryMetadata:
 
   return (
     <form onSubmit={submit} className="form repository-settings-form">
-              <div className="vis-row">
-                <span className={!ghSync && pub !== (repositoryMetadata.visibility === 'public') ? 'warn-red-label' : 'label'}>{t('settings.visibility')}</span>
-                <button
-                  type="button"
-                  role="switch"
-                  aria-checked={pub}
-                  className={`toggle${pub ? ' on' : ''}`}
-                  onClick={() => !ghSync && setPub(!pub)}
-                  disabled={ghSync}
-                  title={ghSync ? t('settings.ghLockTitle') : undefined}
-                >
-                  <span className="knob" />
-                </button>
-                <code>{(ghSync ? repositoryMetadata.visibility === 'public' : pub) ? 'public' : 'private'}</code>
+              <div className="settings-upload visibility-settings">
+                <span id={visibilityLabel} className={visibilityChanged ? 'warn-red-label' : 'label'}>{t('settings.visibility')}</span>
+                <p className="hint">{t('settings.visibilityHint')}</p>
+                <div className="visibility-options" role="radiogroup" aria-labelledby={visibilityLabel}>
+                  {([false, true] as const).map((isPublic) => (
+                    <label key={String(isPublic)} className={`visibility-option${shownPublic === isPublic ? ' on' : ''}${ghSync ? ' locked' : ''}`}
+                      title={ghSync ? t('settings.ghLockTitle') : undefined}>
+                      <input type="radio" name={`${visibilityLabel}-choice`} checked={shownPublic === isPublic} disabled={ghSync}
+                        onChange={() => setPub(isPublic)} />
+                      <span>
+                        <strong>{isPublic ? t('common.public') : t('common.private')}</strong>
+                        <small>{isPublic ? t('settings.publicHint') : t('settings.privateHint')}</small>
+                      </span>
+                    </label>
+                  ))}
+                </div>
+                {visibilityChanged && pub && <p className="warn-red">{t('settings.publicWarn')}</p>}
+                <label className="vis-sync">
+                  <input type="checkbox" checked={ghSync} onChange={(e) => setGhSync(e.target.checked)} />
+                  {t('settings.ghSync')}
+                </label>
+                {ghSync && (
+                  <div className="sync-row">
+                    <p className="hint">
+                      {t('settings.ghManages')} <Rich>{t('settings.ghSyncHint')}</Rich>
+                      {repositoryMetadata.gh_synced_at && ` ${t('settings.lastSync', { when: dateTime(repositoryMetadata.gh_synced_at) })}`}
+                    </p>
+                    {(repositoryMetadata.gh_visibility_sync ?? false) && (
+                      <button
+                        type="button"
+                        className="ghost mini"
+                        onClick={() => syncNow.mutate(repositoryMetadata.id)}
+                        disabled={syncNow.isPending}
+                      >
+                        {syncNow.isPending ? t('settings.syncing') : t('settings.syncNow')}
+                      </button>
+                    )}
+                    {syncNow.data && <p className="hint ok-msg">{t('settings.synced', { vis: visibilityWord(syncNow.data.visibility) })}</p>}
+                    {syncNow.error && <p className="err">{syncNow.error.message}</p>}
+                  </div>
+                )}
               </div>
-              {ghSync ? (
-                <p className="hint">{t('settings.ghManages')}</p>
-              ) : pub ? (
-                <p className="warn-red">{t('settings.publicWarn')}</p>
-              ) : (
-                <p className="hint">{t('settings.privateHint')}</p>
-              )}
 
-              {(ghSync ? repositoryMetadata.visibility === 'public' : pub) && (
+              {shownPublic && (
                 <div className="settings-upload">
                   <span className="label">{t('settings.nonMemberRole')}</span>
                   <p className="hint">
                     <Rich>{t('settings.nonMemberHint')}</Rich>
                   </p>
-                  <select className="settings-select" value={publicRole} onChange={(e) => setPublicRole(e.target.value as 'viewer' | 'puller')}>
+                  <select className="settings-select" aria-label={t('settings.nonMemberRole')} value={publicRole} onChange={(e) => setPublicRole(e.target.value as 'viewer' | 'puller')}>
                     <option value="viewer">{t('settings.roleViewerWeb')}</option>
                     <option value="puller">{t('settings.rolePullerWeb')}</option>
                   </select>
-                </div>
-              )}
-
-              <label className="vis-sync">
-                <input type="checkbox" checked={ghSync} onChange={(e) => setGhSync(e.target.checked)} />
-                {t('settings.ghSync')}
-              </label>
-              {ghSync && (
-                <div className="sync-row">
-                  <p className="hint">
-                    <Rich>{t('settings.ghSyncHint')}</Rich>
-                    {repositoryMetadata.gh_synced_at && ` ${t('settings.lastSync', { when: repositoryMetadata.gh_synced_at.slice(0, 16).replace('T', ' ') })}`}
-                  </p>
-                  {(repositoryMetadata.gh_visibility_sync ?? false) && (
-                    <button
-                      type="button"
-                      className="ghost mini"
-                      onClick={() => syncNow.mutate(repositoryMetadata.id)}
-                      disabled={syncNow.isPending}
-                    >
-                      {syncNow.isPending ? t('settings.syncing') : t('settings.syncNow')}
-                    </button>
-                  )}
-                  {syncNow.data && <p className="hint ok-msg">{t('settings.synced', { vis: syncNow.data.visibility ?? 'private' })}</p>}
-                  {syncNow.error && <p className="err">{syncNow.error.message}</p>}
                 </div>
               )}
 
@@ -582,7 +580,8 @@ export function RepositorySettings({ repositoryMetadata }: { repositoryMetadata:
                 {repos.length === 0 ? (
                   <em className="hint">{t('secrets.tpNoRepo')}</em>
                 ) : (
-                  repos.map((r) => <TeamPassphraseStatus key={r.id} repoId={r.id} label={repos.length > 1 ? r.id.slice(0, 10) : null} />)
+                  repos.map((r) => <TeamPassphraseStatus key={r.id} repoId={r.id} nameOf={nameOf}
+                    label={repos.length > 1 ? sanitizeRemoteUrl(r.git_remote_url) || sanitizeRemoteUrl(r.remote_url) || r.id : null} />)
                 )}
               </div>
 
@@ -611,10 +610,14 @@ export function RepositorySettings({ repositoryMetadata }: { repositoryMetadata:
               {save.error && <p className="err">{save.error.message}</p>}
 
               <NotificationHistory repository={repositoryMetadata.id} />
-              <ArchiveSection repositoryMetadata={repositoryMetadata} />
-              <SlugSection repositoryMetadata={repositoryMetadata} />
-              <TransferNamespace key={repositoryMetadata.owner_namespace_id} repository={repositoryMetadata} />
-              {repositoryMetadata.can_transfer_ownership && <TransferSection repositoryMetadata={repositoryMetadata} members={members} onDone={() => {}} />}
+              <section className="settings-danger" aria-labelledby={`${visibilityLabel}-danger`}>
+                <h3 id={`${visibilityLabel}-danger`} className="settings-danger-title">{t('settings.dangerZone')}</h3>
+                <p className="hint">{t('settings.dangerZoneHint')}</p>
+                <ArchiveSection repositoryMetadata={repositoryMetadata} />
+                <SlugSection repositoryMetadata={repositoryMetadata} />
+                <TransferNamespace key={repositoryMetadata.owner_namespace_id} repository={repositoryMetadata} />
+                {repositoryMetadata.can_transfer_ownership && <TransferSection repositoryMetadata={repositoryMetadata} members={members} onDone={() => {}} />}
+              </section>
     </form>
   );
 }

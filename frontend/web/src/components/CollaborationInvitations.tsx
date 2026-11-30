@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { api } from '../api';
+import { api, ApiError } from '../api';
 import { useMe } from '../hooks';
 import { useT } from '../i18n';
 import { invitePath, navigate } from '../route';
@@ -14,7 +14,13 @@ function useInvitationAction() {
  const qc = useQueryClient();
  return useMutation({ mutationFn: ({ id, action }: { id: string; action: 'accept' | 'decline' | 'revoke' | 'resend' }) => api.actOnCollaborationInvitation(id, action),
   onSuccess: async () => { await Promise.all(['invitations', 'invitation', 'organizations', 'enterprises', 'repositories', 'organization-members', 'enterpriseMembers', 'organization-audit', 'enterpriseAudit'].map(key => qc.invalidateQueries({queryKey:[key]}))); },
+  // A 409: the invitation was answered, cancelled or expired meanwhile. Read it again, so what is shown is what it is now.
+  onError: async (error) => { if (isClosed(error)) await Promise.all(['invitations', 'invitation'].map(key => qc.invalidateQueries({queryKey:[key]}))); },
  });
+}
+/** The server's answer when an invitation is no longer open to the action asked. */
+function isClosed(error: unknown): boolean {
+ return error instanceof ApiError && error.status === 409;
 }
 
 export function InvitationManager({ kind, spaceId, owner }: { kind: 'organization' | 'enterprise'; spaceId: string; owner: boolean }) {
@@ -58,7 +64,11 @@ function InvitationDescription({invite, audience}:{invite:CollaborationInvitatio
  const t=useT(); const { dateTime } = useDateFormat();
  const role = spaceRoleLabel(t, invite.role);
  const status = <>{t(`invitations.${invite.status}`)}{invite.status === 'pending' && <> · {t('invitations.expires',{date:dateTime(invite.expires_at)})}</>}</>;
- if (audience === 'recipient') return <span><strong>{t('invitations.inviteLine',{kind:t(`invitations.kind_${invite.kind}`),space:invite.space_name,role})}</strong><small>{status}</small></span>;
+ if (audience === 'recipient') {
+  // Once answered, the invitation is no longer an invitation: say what it became.
+  const line = invite.status === 'pending' ? 'invitations.inviteLine' : invite.status === 'accepted' ? 'invitations.joinedLine' : 'invitations.closedLine';
+  return <span><strong>{t(line,{kind:t(`invitations.kind_${invite.kind}`),space:invite.space_name,role})}</strong>{invite.status !== 'accepted' && <small>{status}</small>}</span>;
+ }
  return <span><strong>{invite.email}</strong> · {role}<small>{status}</small>{invite.email_status && <small className="invitation-email-status" title={invite.email_status === 'attention' ? invite.email_reason : undefined}>{emailStatus(t, invite)}</small>}</span>;
 }
 function CopyInvitation({invite}:{invite:CollaborationInvitation}) {
@@ -77,17 +87,23 @@ export function InvitationInbox() {
 }
 export function InvitationPage({id}:{id:string}) {
  const t=useT(); const me=useMe().data; const query=useQuery({queryKey:['invitation',id],queryFn:()=>api.getCollaborationInvitation(id)});
- const action=useInvitationAction(); const invite=query.data; const error=query.error??action.error;
+ const action=useInvitationAction(); const invite=query.data;
+ // After a 409 the invitation is read again (see useInvitationAction): Accept and Decline go, and the page says it
+ // is closed unless it now reads as accepted, which says so itself.
+ const closed = isClosed(action.error);
+ const open = invite?.status === 'pending' && !closed;
+ const error=query.error??(closed ? null : action.error);
  const decline = () => { if (invite && confirm(t('invitations.declineConfirm',{space:invite.space_name}))) action.mutate({id,action:'decline'}); };
  return <main className="invitation-page"><h1>{t('invitations.title')}</h1>
   {query.error && isGone(query.error) ? <p className="err" role="alert">{entryErrorMessage(query.error, 'invitation', t)}</p> : <ErrorText error={error} />}
+  {closed && invite?.status !== 'accepted' && <p className="err" role="alert">{t('invitations.notOpen')} {t('invitations.askAgain')}</p>}
   {query.error && <p className="invitation-next"><span className="hint">{t('invitations.askAgain')}</span> <AppLink className="account-secondary-button" href={me ? `/${encodeURIComponent(me.username)}` : '/'}>{t('common.home')}</AppLink></p>}
   {query.isLoading && <LoadingNote />}
   {invite && <><InvitationDescription invite={invite} audience="recipient"/>
-   {invite.status==='pending' && <p>{t(`invitations.pendingIntro_${invite.kind}`,{space:invite.space_name})}</p>}
-   {invite.status==='pending' && me && invitedSomeoneElse(invite, me) && <p className="warn-red">{t('invitations.otherAccount',{me:me.email || `@${me.username}`,email:invite.email})}</p>}
-   {invite.status==='pending' && <div className="management-form"><button className="primary" disabled={action.isPending} onClick={()=>action.mutate({id,action:'accept'})}>{t('invitations.accept')}</button><button className="ghost" disabled={action.isPending} onClick={decline}>{t('invitations.decline')}</button></div>}
-   {invite.status==='accepted' && <p role="status">{t('invitations.joined')} <button onClick={()=>navigate(invite.space_path)}>{t('invitations.open')}</button></p>}
+   {open && <p>{t(`invitations.pendingIntro_${invite.kind}`,{space:invite.space_name})}</p>}
+   {open && me && invitedSomeoneElse(invite, me) && <p className="warn-red">{t('invitations.otherAccount',{me:me.email || `@${me.username}`,email:invite.email})}</p>}
+   {open && <div className="management-form"><button className="primary" disabled={action.isPending} onClick={()=>action.mutate({id,action:'accept'})}>{t('invitations.accept')}</button><button className="ghost" disabled={action.isPending} onClick={decline}>{t('invitations.decline')}</button></div>}
+   {invite.status==='accepted' && <p className="invitation-next" role="status"><span className="hint">{t('invitations.joined')}</span> <button onClick={()=>navigate(invite.space_path)}>{t('invitations.open')}</button></p>}
   </>}
  </main>;
 }

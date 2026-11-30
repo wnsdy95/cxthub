@@ -68,6 +68,8 @@ button.crumb-trigger:hover, button.crumb-trigger[aria-expanded="true"] { backgro
 .label { font-family: var(--mono); font-size: 0.68rem; letter-spacing: 0.14em; text-transform: uppercase; color: var(--muted); }
 /* Hangul has no capitals: the spaced monospace label only opens gaps inside words. */
 .app[lang="ko"] .label, .app[lang="ko"] .panel-head h4 { font-family: var(--sans); font-weight: 600; letter-spacing: 0.02em; text-transform: none; }
+/* A badge that holds Korean words, not a branch name: the monospace font has no Hangul, and the fallback spaces it out. */
+.app[lang="ko"] .ref-badge:not(.branch) { font-family: var(--sans); }
 .loading { min-height: 100vh; display: grid; place-items: center; color: var(--muted); font-family: var(--mono); }
 
 :focus-visible { outline: 1.5px solid var(--ink); outline-offset: 2px; border-radius: 2px; }
@@ -262,14 +264,24 @@ button.copy { background: transparent; color: var(--text); border: 1px solid var
   padding: 0 14px; font-size: 0.78rem; flex: none; }
 button.copy:hover { border-color: var(--ink); opacity: 1; }
 button.copy.done { color: var(--ok); border-color: var(--ok); }
-/* A command to paste into a terminal, with its copy button. */
-.copy-command { display: inline-flex; align-items: center; gap: 8px; max-width: 100%; vertical-align: middle; }
-.copy-command code { min-width: 0; overflow-wrap: anywhere; }
+/* A command to paste into a terminal, in its own box with its copy button. It wraps after the slashes of a
+   long address on a narrow screen (CopyCommand marks them), and the button stays at its right. */
+.copy-command { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; max-width: 100%; box-sizing: border-box;
+  vertical-align: middle; padding: 5px 6px 5px 10px; border: 1px solid var(--line); border-radius: 6px; background: var(--hover); }
+.copy-command code { flex: 1 1 12em; min-width: 0; padding: 0; background: none; color: var(--ink); font-size: 0.78rem;
+  line-height: 1.5; white-space: normal; overflow-wrap: anywhere; word-break: normal; text-wrap: pretty; }
+.copy-command .copy-manual { flex-basis: 100%; }
+.copy-manual { color: var(--muted); font-size: 0.74rem; }
+.copy-command button.copy { background: var(--bg); }
+.sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
 .copy-command button.copy, .setup-address button.copy, .repos button.copy { flex: none; padding: 2px 8px; font-size: 0.72rem; }
-.setup-address { display: inline-flex; align-items: center; gap: 8px; min-width: 0; color: var(--muted); font-size: 0.76rem; }
+.setup-address { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; min-width: 0; max-width: 100%; color: var(--muted); font-size: 0.76rem; }
 .setup-address > span { white-space: nowrap; }
 .panel-head:has(.setup-address) { flex-wrap: wrap; gap: 6px 12px; }
-.setup-address code { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* On a narrow screen the address is cut short rather than wrapped: its zero basis keeps the label, the address and
+   Copy on one line. Only the copy hint (when the browser refuses the clipboard) takes a line of its own under them. */
+.setup-address code { flex: 1 1 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.setup-address .copy-manual { flex-basis: 100%; white-space: normal; }
 .connected-hint { margin: -6px 0 12px; }
 .repos .repo-label { flex: none; color: var(--muted); font-size: 0.74rem; }
 .invite .hint { margin-top: 10px; }
@@ -428,20 +440,27 @@ h4.session-divider { margin: 10px 0; font-size: 0.72rem; font-weight: 500; color
   border: 1px solid rgba(180, 69, 44, 0.35); border-radius: 6px; padding: 9px 11px; }
 .warn-red code { color: inherit; }
 .warn-red-label { color: #b4452c; font-size: 0.8rem; font-weight: 600; }
-.vis-row { display: flex; align-items: center; gap: 12px; }
-.vis-row code { font-size: 0.78rem; color: var(--muted); }
-.toggle { position: relative; width: 36px; height: 20px; border-radius: 99px; border: 1px solid var(--line);
-  background: var(--hover); padding: 0; cursor: pointer; transition: background 0.15s, border-color 0.15s; }
-.toggle .knob { position: absolute; top: 2px; left: 2px; width: 14px; height: 14px; border-radius: 50%;
-  background: var(--bg); border: 1px solid var(--line); transition: left 0.15s; }
-.toggle.on { background: #b4452c; border-color: #b4452c; }
-.toggle.on .knob { left: 18px; border-color: #b4452c; }
-.vis-sync { display: flex; align-items: center; gap: 8px; font-size: 0.8rem; color: var(--faint); }
+.visibility-options { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr)); gap: 8px; margin: 0 0 10px; }
+.visibility-option { display: flex; align-items: flex-start; gap: 10px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 8px;
+  cursor: pointer; color: var(--text); font-size: 0.82rem; }
+.visibility-option input { margin: 3px 0 0; flex: none; }
+.visibility-option strong { display: block; color: var(--ink); font-weight: 600; }
+.visibility-option small { display: block; margin-top: 2px; color: var(--muted); font-size: 0.76rem; line-height: 1.45; }
+.visibility-option.on { border-color: var(--ink); background: color-mix(in srgb, var(--hover) 50%, var(--bg)); }
+.visibility-option.locked { cursor: not-allowed; opacity: 0.75; }
+.visibility-settings > .warn-red { margin-bottom: 10px; }
+.vis-sync { display: flex; align-items: center; gap: 8px; font-size: 0.8rem; color: var(--text); }
 .policy-row { display: flex; align-items: center; justify-content: space-between; gap: 10px;
   font-size: 0.82rem; padding: 7px 0; border-top: 1px solid var(--line); }
 .policy-row:first-of-type { border-top: 0; }
 .policy-row select { font-family: var(--mono); font-size: 0.76rem; border: 1px solid var(--line);
-  border-radius: 6px; padding: 5px 8px; background: transparent; color: var(--text); }
+  border-radius: 6px; padding: 5px 8px; background: transparent; color: var(--text); max-width: 100%; }
+/* On a phone the choice goes under its name when both do not fit: a select is as wide as its longest
+   option in whichever monospace font the device has, so it must never push the page sideways. */
+@media (max-width: 720px) {
+  .policy-row { flex-wrap: wrap; }
+  .policy-row > span { min-width: 0; }
+}
 .role-capabilities { margin-top: 4px; padding: 15px 16px 13px; border: 1px solid var(--line); border-radius: 10px;
   background: color-mix(in srgb, var(--hover) 38%, var(--bg)); min-width: 0; }
 .repository-head + .role-capabilities, .invite-panel + .role-capabilities { margin-top: 24px; }
@@ -473,6 +492,26 @@ h4.session-divider { margin: 10px 0; font-size: 0.72rem; font-weight: 500; color
   border-radius: 6px; padding: 6px 8px; background: transparent; color: var(--text); }
 .danger-zone { border: 1px solid rgba(180, 69, 44, 0.45); border-radius: 8px; padding: 12px 14px;
   display: grid; gap: 8px; }
+/* Inside a red box, a warning is red text, not a second box. */
+.danger-zone > .warn-red { border: 0; padding: 0; }
+/* The repository's irreversible actions, under one heading, after the form that Save applies to. */
+.settings-danger { display: grid; gap: 12px; margin-top: 8px; padding-top: 18px; border-top: 1px solid var(--line); }
+.settings-danger-title { margin: 0; color: #b4452c; font-size: 0.95rem; }
+.settings-danger > .hint { margin: -6px 0 0; }
+.danger-zone > button { justify-self: start; }
+/* The move form comes from the organization pages: here its labels match the other boxes of the zone. */
+.settings-danger .management-form { margin: 0; font-size: 0.8rem; color: var(--text); }
+.settings-danger .management-form label { color: var(--muted); }
+.settings-danger .management-form label.check-row { color: var(--text); }
+.repository-settings-form > .visibility-settings { border-top: 0; padding-top: 0; }
+.settings-danger .management-form button { padding: 7px 14px; font-size: 0.8rem; }
+/* What to type in the field under it, to confirm an action that cannot be undone. */
+.danger-confirm-label { margin: 4px 0 -4px; color: var(--text); font-size: 0.8rem; line-height: 1.45; }
+@media (max-width: 720px) {
+  /* A field and its button: the field takes the line, so what is typed has room, and the button goes under it. */
+  .settings-danger .danger-zone .settings-row { flex-wrap: wrap; }
+  .settings-danger .danger-zone .settings-row input { flex-basis: 100%; }
+}
 .danger-zone .settings-row select, .danger-zone .settings-row input { flex: 1; min-width: 0;
   font-size: 0.8rem; border: 1px solid var(--line); border-radius: 6px; padding: 7px 10px;
   background: transparent; color: var(--text); }
@@ -597,16 +636,25 @@ h4.session-divider { margin: 10px 0; font-size: 0.72rem; font-weight: 500; color
 
 /* Edit Modal */
 .modal-back { position: fixed; inset: 0; background: rgba(22, 24, 29, 0.45); z-index: 100;
-  display: grid; place-items: center; padding: 20px; }
-.modal { background: var(--bg); border-radius: 10px; padding: 24px; width: 440px; max-width: 100%;
-  max-height: 90vh; overflow-y: auto; box-shadow: 0 20px 60px rgba(0,0,0,0.3); }
+  display: grid; grid-template-columns: minmax(0, 440px); place-content: center; place-items: center; padding: 20px; }
+/* A grid item's min-width is its content's by default: a long command or a row of buttons would make the
+   dialog wider than the screen. min-width: 0 keeps it in its column, and the content wraps instead. */
+.modal { background: var(--bg); border-radius: 10px; padding: 24px; width: 100%; min-width: 0; box-sizing: border-box;
+  max-height: 90vh; overflow-y: auto; overflow-x: hidden; box-shadow: 0 20px 60px rgba(0,0,0,0.3); overflow-wrap: break-word; }
+.modal .settings-slot-info { flex-wrap: wrap; }
+.modal .settings-slot-info code { flex: none; }
+.modal .settings-row { flex-wrap: wrap; }
+.modal .settings-row input[type="password"], .modal .settings-row input[type="text"] { flex-basis: 12em; }
+@media (max-width: 720px) {
+  .modal-back { grid-template-columns: minmax(0, 1fr); place-content: start stretch; padding: 16px; overflow-y: auto; }
+  .modal { padding: 18px 16px; max-height: calc(100dvh - 32px); }
+  .modal-actions { justify-content: flex-start; }
+}
 .modal h3 { margin: 0 0 16px; font-size: 1rem; color: var(--ink); }
 .modal label { display: block; font-size: 0.78rem; color: var(--muted); }
 .modal label input { display: block; width: 100%; margin-top: 4px; }
 .modal .form { gap: 14px; }
 .settings-upload { border-top: 1px solid var(--line); padding-top: 14px; }
-/* Separator below storage section — Ensure URL changes and ownership transfers do not appear as part of the storage */
-.archive-divider { border-bottom: 1px solid var(--line); padding-bottom: 16px; }
 .settings-upload .hint { margin: 6px 0 10px; }
 .settings-row { display: flex; gap: 8px; align-items: center; }
 .settings-row select { font-family: var(--mono); font-size: 0.78rem; border: 1px solid var(--line);
@@ -718,7 +766,9 @@ h4.session-divider { margin: 10px 0; font-size: 0.72rem; font-weight: 500; color
 .get-started { max-width: 640px; margin: 26px auto 0; padding-left: 1.4em; text-align: left; color: var(--text); font-size: 0.9rem; line-height: 1.65; }
 .get-started li + li { margin-top: 8px; }
 .get-started li::marker { color: var(--muted); font-family: var(--mono); font-size: 0.8rem; }
-.get-started code { color: var(--ink); font-size: 0.84rem; background: var(--hover); padding: 1px 5px; border-radius: 4px; overflow-wrap: anywhere; }
+/* The setup command has a line of its own, so a phone breaks it at its space, not inside the address. */
+.get-started code { display: block; width: fit-content; max-width: 100%; box-sizing: border-box; margin: 4px 0;
+  color: var(--ink); font-size: 0.84rem; background: var(--hover); padding: 3px 8px; border-radius: 4px; overflow-wrap: anywhere; }
 .get-started-more { color: var(--muted); }
 .landing-actions { display: flex; justify-content: center; flex-wrap: wrap; gap: 10px; margin-top: 26px; }
 .landing-secondary { background: transparent; color: var(--ink); border: 1px solid var(--line); border-radius: 6px; padding: 8px 16px; font-size: 0.85rem; font-weight: 500; }
@@ -841,6 +891,7 @@ h4.session-divider { margin: 10px 0; font-size: 0.72rem; font-weight: 500; color
   .install-box { padding: 14px; }
   .install-box .install-label { width: 100%; }
   .install-box code { flex-basis: 100%; font-size: 0.72rem; line-height: 1.55; white-space: normal; overflow: visible; overflow-wrap: anywhere; }
+  .get-started code { font-size: 0.74rem; padding: 3px 6px; }
   .install-box .btn-primary { margin-left: auto; }
   .hero-proof { grid-template-columns: 1fr; margin-top: 52px; }
   .hero-proof span + span { border-left: 0; border-top: 1px solid var(--line); }
@@ -949,6 +1000,8 @@ details.memory-box > summary { cursor: pointer; color: #8957e5; list-style: reve
 .collaboration-invitations .management-rows > li > span:first-child { flex: 1 1 16rem; min-width: 0; overflow-wrap: anywhere; }
 .invitation-page { max-width: 48rem; margin: 4rem auto; padding: 1.5rem; }
 .invitation-page small { display: block; color: var(--muted); }
+/* Why the invitation can no longer be answered, set apart from the line that says what it is. */
+.invitation-page > [role="alert"] { margin: 0 0 1rem; }
 .invitation-page .management-form { margin-top: 1.5rem; }
 
 .management-rows small { display: block; margin-top: 4px; color: var(--muted); font-size: .76rem; }

@@ -331,7 +331,7 @@ export function Dashboard() {
                               <span className="repo-label">{t('dashboard.setupAddress')}</span>
                               <span className="remote">{address}</span>
                             </button>
-                            <CopyButton text={address} label={t('dashboard.setupAddress')} />
+                            <CopyButton text={address} label={t('dashboard.setupAddress')} target={(button) => button.closest('li')?.querySelector('.remote') ?? null} />
                             {gh && (
                               <a
                                 className="gh-link"

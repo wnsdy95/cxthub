@@ -16,7 +16,7 @@ function base({ method, pathname }: ApiRequest): ApiResponse | undefined {
   if (pathname === '/api/v1/repositories') return { body: [repository] };
   if (pathname.endsWith('/members')) return { body: [{ repository_id: repository.id, user_id: 'owner', role: 'owner' }] };
   if (pathname.endsWith('/invites')) return { body: [] };
-  if (pathname === '/api/v1/repos') return { body: [{ id: repo, remote_url: 'https://cxthub.com/alice/cxthub', default_branch: 'main' }] };
+  if (pathname === '/api/v1/repos') return { body: [{ id: repo, remote_url: 'https://cxthub.io/alice/cxthub', default_branch: 'main' }] };
   if (pathname.includes('/settings/')) return { body: null };
   return undefined;
 }
