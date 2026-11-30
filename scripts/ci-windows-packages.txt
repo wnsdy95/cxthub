@@ -1,0 +1,25 @@
+# CLI tests that pass on Windows: the cli-windows job of .github/workflows/ci.yml
+# runs them on windows-latest, from cli/. Every other package's tests still
+# assume Unix (shell scripts as stand-in programs, HOME, symbolic links,
+# permission bits), so only these run there until the whole suite is portable
+# and this file is removed.
+#
+# Format: <package> [<TestName>]. A package alone runs all of its tests; with a
+# test name, only that test, and the job fails when the package has no test of
+# that name, so this list cannot go stale silently. # starts a comment.
+
+# What cxt does differently on each system, tested on both.
+./internal/adapters/platform
+
+# Packages that touch no file outside their testdata and start no program.
+./internal/domain
+./internal/adapters/backendclient
+./internal/adapters/chunkcas
+./internal/adapters/codec
+./internal/adapters/secretscrypto
+./internal/adapters/session
+./internal/testutil
+
+# The Windows build's guard, and self-update failing closed on Windows.
+./cmd/cxt TestWindowsPreviewGuard
+./internal/adapters/selfupdate TestWindowsFailsClosed

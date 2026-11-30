@@ -9,9 +9,9 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"syscall"
 
 	"github.com/wnsdy95/cxthub-cli/internal/adapters/gitctx"
+	"github.com/wnsdy95/cxthub-cli/internal/adapters/platform"
 	"github.com/wnsdy95/cxthub-cli/internal/adapters/providerfs"
 	"github.com/wnsdy95/cxthub-cli/internal/domain"
 )
@@ -144,7 +144,7 @@ func mutate(ctx context.Context, root string, expected *Observation, edit func(m
 	if root == "" {
 		return ErrChanged
 	}
-	_, err := providerfs.WithCxtLock(ctx, root, "first-tracking", "repo", syscall.LOCK_EX, true, func() error {
+	_, err := providerfs.WithCxtLock(ctx, root, "first-tracking", "repo", platform.Exclusive, true, func() error {
 		current, err := observeAtRoot(root)
 		if err != nil {
 			return err

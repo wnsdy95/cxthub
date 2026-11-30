@@ -3,17 +3,15 @@ package cli
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
 	"os"
-	"os/exec"
 	"strconv"
 	"strings"
-	"syscall"
 	"time"
 
 	"github.com/wnsdy95/cxthub-cli/internal/adapters/gitctx"
+	"github.com/wnsdy95/cxthub-cli/internal/adapters/platform"
 	"github.com/wnsdy95/cxthub-cli/internal/adapters/remotecfg"
 
 	"github.com/wnsdy95/cxthub-cli/internal/domain"
@@ -845,47 +843,17 @@ func segmentCollectorWanted(cwd string) bool {
 	return ok || os.Getenv("CXT_REMOTE") != ""
 }
 
-// spawnDetached starts this program again with args, in a session of its
-// own, and does not wait for it: what a hook starts must outlive the hook.
-// It inherits no descriptor but standard input, output and error, which are
-// /dev/null.
+// spawnDetached starts this program again with args, detached from what
+// runs this one (a session of its own on Unix), and does not wait for it:
+// what a hook starts must outlive the hook. It inherits no descriptor but
+// standard input, output and error, which are the null device; see
+// platform.SpawnDetached.
 func spawnDetached(cwd string, args ...string) {
 	exe, err := os.Executable()
 	if err != nil {
 		return
 	}
-	cmd := exec.Command(exe, args...)
-	cmd.Dir = cwd
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
-	closeInheritedOnExec()
-	if cmd.Start() == nil {
-		_ = cmd.Process.Release()
-	}
-}
-
-// closeInheritedOnExec marks every descriptor above standard error
-// close-on-exec, as /dev/fd lists them (Linux and macOS). What Go opens is
-// close-on-exec already; a descriptor this process was handed without it,
-// such as a pipe of the shell, the agent or the tool runner that started
-// cxt, would otherwise stay open in a detached program for as long as it
-// runs, and whoever waits for that pipe's end would wait for it too. This
-// process keeps every descriptor it has; only the programs it starts from
-// now on do not get them.
-func closeInheritedOnExec() {
-	dir, err := os.Open("/dev/fd")
-	if err != nil {
-		return
-	}
-	defer dir.Close()
-	self := int(dir.Fd())
-	names, _ := dir.Readdirnames(-1)
-	for _, name := range names {
-		fd, err := strconv.Atoi(name)
-		if err != nil || fd <= 2 || fd == self {
-			continue
-		}
-		syscall.CloseOnExec(fd)
-	}
+	_ = platform.SpawnDetached(cwd, exe, args...)
 }
 
 // wakeAfterPush is the command of the wait for a push to end.
@@ -912,10 +880,7 @@ func SpawnWakeAfterPush(cwd string, pushing int) {
 
 // processRuns reports whether a process with this number exists. A process
 // of another user exists too: asking about it is refused, not unanswered.
-func processRuns(process int) bool {
-	err := syscall.Kill(process, 0)
-	return err == nil || errors.Is(err, syscall.EPERM)
-}
+func processRuns(process int) bool { return platform.StateOf(process) == platform.ProcessRunning }
 
 // runWakeAfterPush is the detached wait. It waits until the process that
 // pushes has ended and then wakes the collector like any hook: it reads

@@ -3,30 +3,31 @@ package selfupdate
 import (
 	"context"
 	"errors"
+	"os"
 	"path/filepath"
 	"strings"
 	"syscall"
 	"testing"
 	"time"
 
+	"github.com/wnsdy95/cxthub-cli/internal/adapters/platform"
 	"github.com/wnsdy95/cxthub-cli/internal/domain"
 	"github.com/wnsdy95/cxthub-cli/internal/ports/outbound"
 )
 
-// withFlock makes every lock that is not a release fail with errno, as on a
-// file system that does not lock files.
-func withFlock(t *testing.T, fail func(how int) error) {
+// withFlock makes every attempt at a lock fail with what fail returns for
+// its mode, as on a file system that does not lock files; a release is not
+// an attempt.
+func withFlock(t *testing.T, fail func(mode platform.LockMode) error) {
 	t.Helper()
-	real := flock
-	flock = func(fd int, how int) error {
-		if how != syscall.LOCK_UN {
-			if err := fail(how); err != nil {
-				return err
-			}
+	real := tryLock
+	tryLock = func(f *os.File, mode platform.LockMode) (bool, error) {
+		if err := fail(mode); err != nil {
+			return false, err
 		}
-		return real(fd, how)
+		return real(f, mode)
 	}
-	t.Cleanup(func() { flock = real })
+	t.Cleanup(func() { tryLock = real })
 }
 
 // A home folder on a file system that does not lock files, as an NFS home
@@ -39,7 +40,7 @@ func withFlock(t *testing.T, fail func(how int) error) {
 func TestAHomeWithoutFileLocks(t *testing.T) {
 	for _, errno := range []syscall.Errno{syscall.ENOLCK, syscall.ENOTSUP} {
 		t.Run(errno.Error(), func(t *testing.T) {
-			withFlock(t, func(int) error { return errno })
+			withFlock(t, func(platform.LockMode) error { return errno })
 			ctx := context.Background()
 			f := newFixture(t, nil)
 
@@ -115,7 +116,7 @@ func TestAHomeWithoutFileLocks(t *testing.T) {
 // cxt holds.
 func TestAnInterruptedLockIsTakenAgain(t *testing.T) {
 	interrupted := false
-	withFlock(t, func(int) error {
+	withFlock(t, func(platform.LockMode) error {
 		if !interrupted {
 			interrupted = true
 			return syscall.EINTR
@@ -136,8 +137,8 @@ func TestAnInterruptedLockIsTakenAgain(t *testing.T) {
 // and once ~/.cxt/update exists.
 func TestAnInterruptedProbeLockIsTakenAgain(t *testing.T) {
 	tries, interrupted := 0, 0
-	withFlock(t, func(how int) error {
-		if how&syscall.LOCK_SH == 0 {
+	withFlock(t, func(mode platform.LockMode) error {
+		if mode != platform.Shared {
 			return nil
 		}
 		// The first try of each probe is interrupted.

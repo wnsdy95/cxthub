@@ -1527,6 +1527,7 @@ section of this reference that describes it.
 | `CXT_SECRETS_PASSPHRASE` | Passphrase fallback for encrypted secret-mask sharing |
 | `CXT_CODEX_BIN` | Path of a Codex program for the opt-in test that checks what cxt reads against what Codex writes |
 | `CXT_AUTO_UPDATE` | `off`, `0` or `false` stops automatic update checks; `on`, `1` or `true` turns automatic installs on while nobody has answered the question, also in CI, but never over an answered no or `cxt update auto off`. It does not affect `cxt update` |
+| `CXT_WINDOWS_PREVIEW=1` | Lets a Windows build of `cxt` run every command, unsupported. Until `cxt` is released for Windows, a Windows build (from source or `go install`) runs only `version`, `help` and `doctor`; the agent hooks (`cxt hook`) and the Git hooks that `cxt hooks install` adds end at once without doing anything |
 
 Do not expose tokens, passphrases, or private session content in command output,
 shell history, issue reports, or CI logs.
