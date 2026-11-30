@@ -116,6 +116,7 @@ assert.match(commit, /class="anchor-commit on"[^>]*aria-current="true" data-comm
 assert.match(commit, /data-segment="claude:parent-session#2"/);
 assert.match(commit, /<span title="linked by the same folder and time">Segment 2 of 2<\/span> · 1 command/, 'the rule that linked the segment is told on demand');
 assert.match(overview, /6 records · 3 commands · 2 segments · 1 sub-session/);
+assert.match(overview, /<p class="anchor-card-meta" title="Commands are the shell commands the agent ran\. The coding tool&#x27;s log of this session has 6 lines\.">6 records/, 'a card says on hover what its counts are');
 assert.match(overview, /2 records · 0 commands · 0 segments/);
 assert.match(render(undefined, false, [{ ...summaries[0], records: 1, commands: 1, segments: 1 }]), /1 record · 1 command · 1 segment</, 'one of each is said in the singular');
 assert.match(overview, /All sessions <span class="count-badge">1<\/span>/, 'the count is of the sessions listed: a sub-session sits under its parent');
@@ -263,7 +264,7 @@ function renderShared(selection?: AnchoredSelection, reader: { member?: boolean;
     createElement(AnchoredView, { repo, member: reader.member, manage: reader.manage, selection, href: (target?: AnchoredSelection) => anchoredPath(repository, target) }))));
 }
 const sharedList = renderShared();
-assert.match(sharedList, /title="Add the parser"[^>]*>Add the parser<\/a><code class="anchor-session-id" title="their-session">their-se<\/code><span class="ref-badge joined">bob<\/span>/,
+assert.match(sharedList, /title="Add the parser"[^>]*>Add the parser<\/a> <code class="anchor-session-id" title="their-session">their-se<\/code><span class="ref-badge joined">bob<\/span>/,
   'a teammate\'s session is named by the commit it made, with its uploader');
 assert.doesNotMatch(sharedList, /worktree=&amp;|<span class="anchor-nav-name"><\/span>/, 'a teammate\'s places make no worktree');
 const sharedOpened = renderShared({ kind: 'session', provider: 'claude', id: 'their-session' });
@@ -345,9 +346,9 @@ assert.match(searched, /href="\/alice\/app\?tab=sessions&amp;pull=7"><code>#7<\/
 assert.match(searched, /href="\/alice\/app\?tab=sessions&amp;branch=parser-notes"><code>parser-notes<\/code>/);
 assert.match(searched, /href="\/alice\/app\?tab=sessions&amp;commit=a{40}"><code>a{10}<\/code><\/a> <span>Add the parser<\/span>/);
 // A conversation hit leads to its message, not only to the top of its segment.
-assert.match(searched, /title="parent-session" href="\/alice\/app\?tab=sessions&amp;session=claude%3Aparent-session&amp;segment=2&amp;event=1"><span class="anchor-hit-name">Fix the parser tests · Segment 2<\/span><\/a> <span>agent<\/span>.*?<span>Committed the <\/span><mark>parser<\/mark><span>\.<\/span>/s,
-  'a part of a session is named by its session and part, by who said it, with the query marked');
-assert.match(searched, /session=claude%3Aparent-session&amp;segment=rest&amp;event=3"><span class="anchor-hit-name">Fix the parser tests · After the last commit<\/span><\/a> <span>person<\/span>/);
+assert.match(searched, /title="parent-session" href="\/alice\/app\?tab=sessions&amp;session=claude%3Aparent-session&amp;segment=2&amp;event=1"><span class="anchor-hit-name">Fix the parser tests · Segment 2<\/span><\/a> <span>Claude<\/span>.*?<span>Committed the <\/span><mark>parser<\/mark><span>\.<\/span>/s,
+  'a part of a session is named by its session and part, by who said it as its rows say it (the agent by its tool), with the query marked');
+assert.match(searched, /session=claude%3Aparent-session&amp;segment=rest&amp;event=3"><span class="anchor-hit-name">Fix the parser tests · After the last commit<\/span><\/a> <span>user<\/span>/, 'the person is the user, as the row says');
 assert.match(searched, /<code>a{10}<\/code><\/a> <span>Add the parser<\/span><span class="anchor-hit-time"> · <time/, 'the time is set apart from the title');
 assert.match(searched, /commit=d{40}"><code>d{10}<\/code><\/a> <span>bob<\/span>.*?applied by hand/s, 'a note leads to what it was written about');
 assert.match(searched, /worktree=app&amp;machine=laptop"><code>app<\/code>/);
@@ -404,7 +405,7 @@ assert.doesNotMatch(afterArchive, /session=claude%3Aparent-session/);
 const archivedList = render({ kind: 'archived' }, false, withArchived);
 assert.match(archivedList, /class="anchor-nav-item on" aria-current="page" href="\/alice\/app\?tab=sessions&amp;show=archived">/);
 assert.match(archivedList, /It is opened from here; nothing of it is removed\./);
-assert.match(archivedList, /<ul class="anchor-archived"><li><span class="anchor-provider"[^>]*>Claude<\/span> <a class="anchor-session-link" title="Fix the parser tests" href="\/alice\/app\?tab=sessions&amp;session=claude%3Aparent-session">Fix the parser tests<\/a><code class="anchor-session-id" title="parent-session">parent-s<\/code>.*?archived <time/s);
+assert.match(archivedList, /<ul class="anchor-archived"><li><span class="anchor-provider"[^>]*>Claude<\/span> <a class="anchor-session-link" title="Fix the parser tests" href="\/alice\/app\?tab=sessions&amp;session=claude%3Aparent-session">Fix the parser tests<\/a> <code class="anchor-session-id" title="parent-session">parent-s<\/code>.*?archived <time/s);
 assert.doesNotMatch(archivedList, /class="anchor-commits"/, 'the list stands in place of the commit graph');
 assert.match(render({ kind: 'archived' }), /No archived sessions\./);
 const openedArchived = render({ kind: 'session', provider: 'claude', id: 'parent-session' }, false, withArchived);
@@ -415,7 +416,7 @@ assert.doesNotMatch(renderShared({ kind: 'session', provider: 'claude', id: 'the
 assert.match(renderShared({ kind: 'session', provider: 'claude', id: 'their-session' }, { manage: true }), /<button type="button" class="ghost">Archive session<\/button>/,
   'a reader who manages the repository archives any session');
 assert.match(renderShared({ kind: 'archived' }, { member: false, signedIn: false, listed: { ...theirs, archived_at: at(56) } }),
-  /session=claude%3Atheir-session"[^>]*>Add the parser<\/a><code class="anchor-session-id" title="their-session">their-se<\/code>.*? · bob.*?archived <time/s, 'a visitor opens what is pushed of an archived session');
+  /session=claude%3Atheir-session"[^>]*>Add the parser<\/a> <code class="anchor-session-id" title="their-session">their-se<\/code>.*? · bob.*?archived <time/s, 'a visitor opens what is pushed of an archived session');
 assert.match(translate('ko', 'anchored.archivedSessions'), /\uBCF4\uAD00\uD55C \uC138\uC158/);
 
 assert.match(translate('ko', 'anchored.noContext'), /\uC138\uC158 \uC5C6\uC74C/);
@@ -615,14 +616,15 @@ assert.match(renderRows([message(0, 'user', 'Paste it.'), large], { provider: 'c
   /data-large-message="exchange"><span class="msg-role">agent<\/span>.*?Report from a sub-agent.*?A long rep/s, 'its first fragment says it is a report');
 
 // A hit in a conversation is titled by who said it: another agent's message, a notice and a summary of an earlier context
-// (a compaction summary, or a summary cxt seeded) are not the person's.
+// (a compaction summary, or a summary cxt seeded) are not the person's. A Codex answer is Codex's.
 const agentHits = renderSearch('lexer', { truncated: false, hits: [
   { kind: 'segment', title: 'agent', snippet: 'The lexer misses tabs.', provider: 'claude', session_id: 'parent-session', segment_no: 1, event: 3 },
   { kind: 'segment', title: 'notice', snippet: 'lexer task finished', provider: 'claude', session_id: 'parent-session', segment_no: 1, event: 4 },
   { kind: 'segment', title: 'system', snippet: 'lexer hook', provider: 'codex', session_id: 'parent-session', segment_no: 1, event: 5 },
   { kind: 'segment', title: 'summary', snippet: 'The lexer was split.', provider: 'claude', session_id: 'parent-session', segment_no: 1, event: 6 },
+  { kind: 'segment', title: 'assistant', snippet: 'The lexer reads tabs now.', provider: 'codex', session_id: 'parent-session', segment_no: 1, event: 7 },
 ] });
-assert.deepEqual([...agentHits.matchAll(/<\/(?:code|span)><\/a> <span>([^<]+)<\/span>/g)].map(match => match[1]), ['agent', 'notice', 'notice', 'context summary']);
+assert.deepEqual([...agentHits.matchAll(/<\/(?:code|span)><\/a> <span>([^<]+)<\/span>/g)].map(match => match[1]), ['agent', 'notice', 'notice', 'context summary', 'Codex']);
 assert.equal(translate('ko', 'anchored.agentRole'), '\uC5D0\uC774\uC804\uD2B8');
 assert.equal(translate('ko', 'anchored.summaryRole'), '\uCEE8\uD14D\uC2A4\uD2B8 \uC694\uC57D');
 assert.equal(translate('ko', 'anchored.agentRelayedRequest'), '\uC6CC\uD06C\uD50C\uB85C\uAC00 \uC804\uB2EC\uD55C \uC0AC\uC6A9\uC790 \uC694\uCCAD');
@@ -645,6 +647,8 @@ console.log('sessions tab: lists by worktree, branch and commit; a session opens
   assert.match(failed, /data-commit="e{40}"/, 'the commits read from GitHub stay');
   assert.doesNotMatch(failed, /No session/, 'while the sessions are not known, no commit is said to have none');
   assert.doesNotMatch(failed, /(All sessions|On Hold) <span class="count-badge">/, 'nor is any list said to hold none');
+  assert.doesNotMatch(failed, /<h5 class="anchor-detail-title">All sessions<\/h5>|Sessions that no other session spawned/,
+    'no list heading stands over a list that could not be read');
 }
 
 // A repository nothing was uploaded to: a member is told how to install cxt and connect a clone with this repository's
@@ -655,7 +659,11 @@ console.log('sessions tab: lists by worktree, branch and commit; a session opens
   client.setQueryData(['branch-lifetimes', repo.id], []);
   const view = (member: boolean) => renderToStaticMarkup(createElement(I18nProvider, null, createElement(QueryClientProvider, { client },
     createElement(AnchoredView, { repo, member, setupAddress: 'https://hub.example.test/alice/app', href: (target?: AnchoredSelection) => anchoredPath(repository, target) }))));
-  const empty = view(true);
+  const shown = view(true);
+  // A long command may wrap after the slashes of its address, never inside "https://", and after the dots of a host
+  // too long for a phone's line.
+  assert.match(shown, /<code>curl -fsSL https:\/\/raw\.<wbr\/>githubusercontent\.<wbr\/>com\/<wbr\/>wnsdy95\/<wbr\/>/);
+  const empty = shown.replace(/<wbr\/>/g, '');
   assert.match(empty, /If cxt is not on your computer yet, install it: <span class="copy-command"><code>curl -fsSL https:\/\/raw\.githubusercontent\.com\/[^<]+\/distrib\/install \| sh<\/code>/);
   assert.match(empty, /<code>cxt setup https:\/\/hub\.example\.test\/alice\/app<\/code><button type="button" class="copy mini"/);
   assert.match(empty, /<code>cxt push<\/code><span> uploads the ones recorded before setup\.<\/span>/);

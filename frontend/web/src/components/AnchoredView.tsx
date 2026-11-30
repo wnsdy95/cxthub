@@ -260,7 +260,8 @@ export function AnchoredView({ repo, member = true, manage = false, selection, h
               {shown.kind === 'branch' && <BranchDetail key={shown.name} repo={repo} index={index} notes={notes} name={shown.name} href={href} />}
               {shown.kind === 'worktree' && <WorktreeDetail key={`${shown.machine ?? ''}\n${shown.name}`} repo={repo} index={index} notes={notes} name={shown.name} machine={shown.machine ?? ''} href={href} />}
               {shown.kind === 'pull' && <PullDetail repo={repo} index={index} number={shown.number} href={href} origins={origins} />}
-              {shown.kind === 'all' && <AllSessions index={index} href={href} />}
+              {/* While the list could not be read, the failure above says so: an empty list under its heading would not. */}
+              {shown.kind === 'all' && !sessionsQ.error && <AllSessions index={index} href={href} />}
             </section>
           </div>
         )}
@@ -431,7 +432,7 @@ function SessionName({ summary, href }: { summary: AnchoredSessionSummary; href:
   const id = anchoredShortId(summary.session_id);
   return title ? (
     <>
-      <AppLink className="anchor-session-link" href={href} title={title}>{title}</AppLink>
+      <AppLink className="anchor-session-link" href={href} title={title}>{title}</AppLink>{' '}
       <code className="anchor-session-id" title={summary.session_id}>{id}</code>
     </>
   ) : (
@@ -461,7 +462,8 @@ function SessionCard({ summary, selection, index, href, children }: {
         {summary.machine && <em>{summary.machine}</em>}
         {summary.started_at && <time dateTime={summary.started_at}>{when(summary.started_at, true)}</time>}
       </div>
-      <p className="anchor-card-meta">
+      {/* What a record and a command are is said on hover, as on the session's own page. */}
+      <p className="anchor-card-meta" title={t('anchored.sessionCountsHint', { records: summary.records })}>
         {[t('anchored.recordCount', { count: summary.records }), t('anchored.commandCount', { count: summary.commands }), t('anchored.segmentCount', { count: summary.segments })].join(' · ')}
         {spawned > 0 && <> · {t('anchored.spawnedCount', { count: spawned })}</>}
       </p>
@@ -810,18 +812,23 @@ function SearchResults({ repo, query, href, index }: { repo: Repo; query: string
           const selection = hitSelection(hit);
           // A part of a conversation is named by its session, as the session's report names it, and the part.
           const session = hit.kind === 'segment' && hit.provider && hit.session_id ? index.sessions.get(anchoredKey(hit.provider, hit.session_id)) : undefined;
-          const part = hit.segment_no ? t('anchored.segmentNo', { no: hit.segment_no }) : t('anchored.afterLastCommit');
+          // A hit past the last commit of a session that never made one is in its only part: say so, as the session page does.
+          const part = hit.segment_no ? t('anchored.segmentNo', { no: hit.segment_no })
+            : session && session.commits.length === 0 ? t('anchored.noCommitYet') : t('anchored.afterLastCommit');
           const where = hit.kind === 'pull' ? `#${hit.pull}`
             : hit.kind === 'commit' && hit.commit ? anchoredShortSha(hit.commit)
             : hit.kind === 'segment' && hit.session_id ? `${sessionTitle(session, t) ?? anchoredShortId(hit.session_id)} · ${part}`
             : hit.kind === 'note' && hit.target ? hit.target.kind === 'commit' ? anchoredShortSha(hit.target.commit) : hit.target.kind === 'branch' ? hit.target.branch : hit.target.worktree
             : '';
-          // A part of a conversation is titled by who said it: the server names another agent's message, the coding
-          // tool's notice and a summary of an earlier context (a compaction summary, or a summary cxt seeded) apart from
-          // the person's words (and an older server calls a notice by its role, and the agent's words by theirs).
-          const title = hit.kind !== 'segment' ? hit.title : ['agent', 'assistant'].includes(hit.title) ? t('anchored.agentRole')
+          // A part of a conversation is titled by who said it, in the words its rows use: the person is 'user', the
+          // agent's own answer is the coding tool's name, and another agent's message is 'agent'. The server also names
+          // the coding tool's notice and a summary of an earlier context (a compaction summary, or a summary cxt seeded),
+          // and an older server calls a notice by its role.
+          const title = hit.kind !== 'segment' ? hit.title
+            : hit.title === 'assistant' ? ANCHORED_PROVIDERS[hit.provider as keyof typeof ANCHORED_PROVIDERS]?.name ?? t('anchored.roleAssistant')
+            : hit.title === 'agent' ? t('anchored.agentRole')
             : ['notice', 'system', 'developer'].includes(hit.title) ? t('anchored.noticeRole')
-            : hit.title === 'summary' ? t('anchored.summaryRole') : hit.title === 'user' ? t('anchored.personRole') : hit.title;
+            : hit.title === 'summary' ? t('anchored.summaryRole') : hit.title === 'user' ? t('anchored.roleUser') : hit.title;
           // A part of a session is named in words; a pull request, commit, branch or worktree by its code name.
           const label = hit.kind === 'segment' && session ? <span className="anchor-hit-name">{where}</span> : <code>{where || title}</code>;
           return (
@@ -1002,7 +1009,7 @@ function WorktreeDetail({ repo, index, notes, name, machine, href }: {
   return (
     <>
       <h5 className="anchor-detail-title">
-        {t('anchored.worktreeTitle')} <code>{name}</code> {machine && <em>{machine}</em>}
+        {t('anchored.worktreeTitle')} <code>{name}</code> {machine && <em>{machine}</em>}{' '}
         {worktree?.removed && <span className="ref-badge archived">{t('anchored.removedWorktree')}</span>}
       </h5>
       {worktree?.current && (

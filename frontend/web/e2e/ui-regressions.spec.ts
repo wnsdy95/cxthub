@@ -221,7 +221,7 @@ test('joining a repository through an invite link says so, with the role', async
   });
   await page.goto('/invite/inv_e2e');
   await expect(page).toHaveURL(/\/alice\/cxthub$/);
-  await expect(page.locator('.toast')).toHaveText('Joined repository "cxthub" as member.');
+  await expect(page.locator('.toast')).toHaveText('Joined repository "cxthub" as Member.');
   expect(pageErrors).toEqual([]);
   expect(unexpected).toEqual([]);
 });

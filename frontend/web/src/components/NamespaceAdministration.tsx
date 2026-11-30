@@ -9,12 +9,14 @@ import { ErrorText } from './SpaceParts';
 
 export function RenameSpace({kind,id,slug}:{kind:'organization'|'enterprise';id:string;slug:string}) {
  const t=useT();const qc=useQueryClient();const [next,setNext]=useState(slug);const [confirmed,setConfirmed]=useState(false);
+ const target=next.trim();const changed=target!==''&&target!==slug;
  const mutation=useMutation({mutationFn:()=>api.renameSpace(kind,id,slug,next),onSuccess:async result=>{await qc.invalidateQueries();navigate(result.path);}});
  return <section className="danger-zone"><h3>{t(`namespace.rename_${kind}`)}</h3><p className="hint">{t(`namespace.renameHint_${kind}`)}</p>
   <form className="management-form" onSubmit={event=>{event.preventDefault();mutation.mutate();}}>
    <label>{t('namespace.slug')}<input value={next} onChange={event=>{setNext(event.target.value);setConfirmed(false);}} pattern="[a-z0-9][a-z0-9-]*" maxLength={64} required /></label>
-   <label className="check-row"><input type="checkbox" checked={confirmed} onChange={event=>setConfirmed(event.target.checked)} />{t('namespace.confirmRename',{slug,next:next.trim()||slug})}</label>
-   <button disabled={!confirmed||!next.trim()||next===slug||mutation.isPending}>{t(`namespace.rename_${kind}`)}</button>
+   {/* The confirmation names the new address, so it appears once there is one to name. */}
+   {changed && <label className="check-row"><input type="checkbox" checked={confirmed} onChange={event=>setConfirmed(event.target.checked)} />{t('namespace.confirmRename',{slug,next:target})}</label>}
+   <button disabled={!confirmed||!changed||mutation.isPending}>{t(`namespace.rename_${kind}`)}</button>
   </form><ErrorText error={mutation.error} />
  </section>;
 }
