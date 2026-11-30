@@ -54,3 +54,24 @@ FROM anchored_sessions s WHERE jsonb_array_length(COALESCE(s.body->'segments', '
 \echo == C5 the commits the server read from GitHub, by repository: how many and from when to when
 SELECT repo_id, count(*) AS commits, min(authored_at) AS first_authored, max(authored_at) AS last_authored
 FROM remote_git_commits GROUP BY 1 ORDER BY 2 DESC LIMIT 20;
+
+\echo == C6 among them, whose conversation (messages, readable now) names a commit authored while it ran, or "git commit"; tool output is not searched
+WITH bare AS MATERIALIZED (
+  SELECT s.repo_id, s.provider, s.session_id, (s.body->>'started_at')::timestamptz AS started, (s.body->>'ended_at')::timestamptz AS ended, s.body #> '{content,parts}' AS parts
+  FROM anchored_sessions s WHERE jsonb_array_length(COALESCE(s.body->'segments', '[]'::jsonb)) = 0
+    AND EXISTS (SELECT 1 FROM remote_git_commits c WHERE c.repo_id = s.repo_id AND c.authored_at BETWEEN (s.body->>'started_at')::timestamptz AND (s.body->>'ended_at')::timestamptz)),
+docs AS MATERIALIZED (
+  SELECT b.repo_id, b.provider, b.session_id, b.started, b.ended, p.part->>'doc' AS doc
+  FROM bare b CROSS JOIN LATERAL jsonb_array_elements(CASE WHEN jsonb_typeof(b.parts) = 'array' THEN b.parts ELSE '[]'::jsonb END) AS p(part)
+  WHERE COALESCE(p.part->>'identity', '') = '' AND EXISTS (SELECT 1 FROM doc_read_indexes_v3 i WHERE i.hash = p.part->>'doc')),
+texts AS MATERIALIZED (
+  SELECT d.repo_id, d.provider, d.session_id, d.started, d.ended, e.role, t.search_lower
+  FROM docs d JOIN doc_read_block_locations_v3 l ON l.doc_hash = d.doc
+  JOIN doc_read_block_events_v3 e ON e.block_hash = l.block_hash
+  JOIN doc_search_events_v2 t ON t.hash = e.event_hash)
+SELECT x.provider, x.session_id, count(*) AS events_read,
+       count(*) FILTER (WHERE x.search_lower LIKE '%git commit%') AS events_saying_git_commit,
+       (SELECT string_agg(DISTINCT left(c.sha, 7), ' ') FROM remote_git_commits c
+         WHERE c.repo_id = x.repo_id AND c.authored_at BETWEEN x.started AND x.ended
+           AND EXISTS (SELECT 1 FROM texts y WHERE y.session_id = x.session_id AND y.provider = x.provider AND y.search_lower LIKE '%' || left(c.sha, 7) || '%')) AS commits_its_messages_name
+FROM texts x GROUP BY x.repo_id, x.provider, x.session_id, x.started, x.ended ORDER BY x.started DESC LIMIT 200;
