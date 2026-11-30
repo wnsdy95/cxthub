@@ -166,7 +166,7 @@ func (finalizer *Finalizer) RunJob(ctx context.Context, job domain.DocFinalizati
 	if errors.Is(err, domain.ErrDocumentResourceLimit) {
 		job.Reason = "resource_limit"
 	}
-	if errors.Is(err, domain.ErrIntegrity) || errors.Is(err, domain.ErrValidation) || errors.Is(err, domain.ErrUnsupportedCIRVersion) || errors.Is(err, domain.ErrConversationManifest) || errors.Is(err, domain.ErrUnsupportedDocumentIdentity) {
+	if errors.Is(err, domain.ErrIntegrity) || errors.Is(err, domain.ErrValidation) || errors.Is(err, domain.ErrUnsupportedCIRVersion) || errors.Is(err, domain.ErrConversationManifest) || errors.Is(err, domain.ErrUnsupportedDocumentIdentity) || errors.Is(err, domain.ErrRootPublicationDisabled) {
 		job.State = "rejected"
 		job.Reason = "invalid_document"
 	}

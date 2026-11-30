@@ -1,14 +1,8 @@
-// Package app contains the implementation of use-case services.
+// Package app implements what each cxt command does, independent of how files
+// are read or the server is reached.
 //
-// This package implements inbound ports and calls outbound ports.
-// It orchestrates domain rules without knowing the specific provider/storage/transport method.
-//
-// Dependency rules (domain model):
-//   - Only import domain + ports (inbound implementation, outbound calls).
-//   - Do not import adapters/* packages.
-//
-// Codec/Capture Registry:
-//
-// ProviderCodec and CaptureSource have N implementations per provider, so they are stored in a registry of type map[domain.ProviderKind]outbound.ProviderCodec.
-// The registry is passed to the constructor in cmd/cxt (composition root) via dependency injection.
+// Its services take the interfaces of package outbound, which the adapters
+// implement, and the cxt command builds them with the real adapters. Where
+// each tool needs its own adapter, such as a codec or a session writer, a
+// service takes a map keyed by the tool.
 package app

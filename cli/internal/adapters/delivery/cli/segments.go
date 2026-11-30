@@ -229,6 +229,9 @@ func writeSegmentPushResult(w io.Writer, result domain.SegmentPushResult) {
 	if result.Removed > 0 {
 		removed = fmt.Sprintf(", %d removed from the server", result.Removed)
 	}
+	if result.Kept > 0 {
+		removed += fmt.Sprintf(", %d kept as they were", result.Kept)
+	}
 	fmt.Fprintf(w, "Session reports: %d stored, %d unchanged, %d refused%s (%d sessions)\n", result.Stored, result.Unchanged, result.Refused, removed, len(result.Sessions))
 	withContent := 0
 	for _, session := range result.Sessions {
@@ -280,6 +283,14 @@ func writeSegmentPushResult(w io.Writer, result domain.SegmentPushResult) {
 			}
 		}
 	}
+	if result.Kept > 0 {
+		fmt.Fprintf(w, "\nKept as they were (%d) — the server keeps the earlier report and conversation of these sessions, because this run could not upload the conversation; the next run tries again\n", result.Kept)
+		for _, session := range result.Sessions {
+			if session.State == domain.SegmentPushKept {
+				fmt.Fprintf(w, "  %s %s: %s\n", session.Provider, session.ID, session.ContentReason)
+			}
+		}
+	}
 	if result.Removed > 0 {
 		fmt.Fprintf(w, "\nRemoved (%d) — these sessions were removed from the server and nothing of them was sent\n", result.Removed)
 		for _, session := range result.Sessions {
@@ -291,7 +302,7 @@ func writeSegmentPushResult(w io.Writer, result domain.SegmentPushResult) {
 	if result.ContentNotUploaded > 0 {
 		fmt.Fprintf(w, "\nWithout conversation (%d) — these reports are on the server, their conversation is not\n", result.ContentNotUploaded)
 		for _, session := range result.Sessions {
-			if session.Content == domain.SegmentContentNotUploaded {
+			if session.Content == domain.SegmentContentNotUploaded && session.State != domain.SegmentPushKept && session.State != domain.SegmentPushRefused {
 				fmt.Fprintf(w, "  %s %s: %s\n", session.Provider, session.ID, session.ContentReason)
 			}
 		}
@@ -560,6 +571,11 @@ func RunSegmentsResend(ctx context.Context, uploader inbound.SegmentUploader, cw
 			return fmt.Errorf("%s %s is removed from the server", key.Provider, key.SessionID)
 		case domain.SegmentPushRefused:
 			return fmt.Errorf("the server refused the copy of %s %s: %s", key.Provider, key.SessionID, sent.Reason)
+		case domain.SegmentPushKept:
+			if !asJSON {
+				fmt.Fprintf(w, "Nothing needs to be sent again: %s\n", sent.Reason)
+			}
+			return nil
 		}
 		if !asJSON {
 			fmt.Fprintf(w, "Sent again from the copy under .cxt/sessions: report %s (revision %d)", sent.State, sent.Revision)
@@ -573,6 +589,22 @@ func RunSegmentsResend(ctx context.Context, uploader inbound.SegmentUploader, cw
 			if sent.SummaryReason != "" {
 				fmt.Fprintf(w, "A summary was not stored: %s\n", sent.SummaryReason)
 			}
+		}
+	}
+	// A copy whose report named manifest-root documents is rewritten to name
+	// the documents that were sent. For a session whose records are gone the
+	// copy is all there is on this computer, so one that was not written
+	// fails the command.
+	if records := result.LocalRecords; records != nil {
+		if records.NotKept != "" {
+			if !asJSON {
+				fmt.Fprintf(w, "The copy under .cxt/sessions was not written: %s\n", records.NotKept)
+			}
+			return fmt.Errorf("the server holds the report that was sent, and the copy of %s %s under .cxt/sessions was not written whole; cxt segments resend %s %s writes it once it can be",
+				key.Provider, key.SessionID, key.Provider, key.SessionID)
+		}
+		if !asJSON && records.Kept > 0 {
+			fmt.Fprintln(w, "The copy under .cxt/sessions and its log now name the documents that were sent, in the format the server reads.")
 		}
 	}
 	return nil
@@ -632,10 +664,17 @@ func segmentLogLine(entry domain.SessionUploadLogEntry) string {
 	if entry.Automatic {
 		run = "automatic"
 	}
+	copied := ""
+	if entry.CopyReason != "" {
+		copied = "the copy under .cxt/sessions was not kept whole: " + entry.CopyReason
+	}
 	if entry.Action != "" {
 		line := entry.Action
 		if entry.Reason != "" {
 			line += ": " + entry.Reason
+		}
+		if copied != "" {
+			line += " · " + copied
 		}
 		return line
 	}
@@ -643,6 +682,8 @@ func segmentLogLine(entry domain.SessionUploadLogEntry) string {
 	switch {
 	case entry.Report == domain.SegmentPushRefused:
 		parts = append(parts, "report refused: "+entry.Reason)
+	case entry.Report == domain.SegmentPushKept:
+		parts = append(parts, "report not replaced: the server kept the earlier report and its conversation")
 	case entry.Report != "" && entry.Revision > 0:
 		parts = append(parts, fmt.Sprintf("report %s (revision %d)", entry.Report, entry.Revision))
 	case entry.Report != "":
@@ -659,6 +700,9 @@ func segmentLogLine(entry domain.SessionUploadLogEntry) string {
 	}
 	if entry.SummaryReason != "" {
 		parts = append(parts, "a summary was not stored: "+entry.SummaryReason)
+	}
+	if copied != "" {
+		parts = append(parts, copied)
 	}
 	return run + "  " + strings.Join(parts, " · ")
 }
@@ -712,6 +756,8 @@ func segmentCollectorWanted(cwd string) bool {
 
 // spawnDetached starts this program again with args, in a session of its
 // own, and does not wait for it: what a hook starts must outlive the hook.
+// It inherits no descriptor but standard input, output and error, which are
+// /dev/null.
 func spawnDetached(cwd string, args ...string) {
 	exe, err := os.Executable()
 	if err != nil {
@@ -720,8 +766,34 @@ func spawnDetached(cwd string, args ...string) {
 	cmd := exec.Command(exe, args...)
 	cmd.Dir = cwd
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
+	closeInheritedOnExec()
 	if cmd.Start() == nil {
 		_ = cmd.Process.Release()
+	}
+}
+
+// closeInheritedOnExec marks every descriptor above standard error
+// close-on-exec, as /dev/fd lists them (Linux and macOS). What Go opens is
+// close-on-exec already; a descriptor this process was handed without it,
+// such as a pipe of the shell, the agent or the tool runner that started
+// cxt, would otherwise stay open in a detached program for as long as it
+// runs, and whoever waits for that pipe's end would wait for it too. This
+// process keeps every descriptor it has; only the programs it starts from
+// now on do not get them.
+func closeInheritedOnExec() {
+	dir, err := os.Open("/dev/fd")
+	if err != nil {
+		return
+	}
+	defer dir.Close()
+	self := int(dir.Fd())
+	names, _ := dir.Readdirnames(-1)
+	for _, name := range names {
+		fd, err := strconv.Atoi(name)
+		if err != nil || fd <= 2 || fd == self {
+			continue
+		}
+		syscall.CloseOnExec(fd)
 	}
 }
 
@@ -798,9 +870,14 @@ func segmentCollectorPause(ctx context.Context, wait time.Duration, pushed func(
 }
 
 // segmentCollectorWait is how long a collector waits before it may start a
-// run, given how the last one ended.
-func segmentCollectorWait(state domain.CollectorState, now time.Time) time.Duration {
+// run, given how the last one ended. The first run of a newer release after
+// a failed run of an older one does not wait out the failure's pause: the
+// new version may be what fixes it.
+func segmentCollectorWait(state domain.CollectorState, now time.Time, running string) time.Duration {
 	if state.LastRun == nil {
+		return 0
+	}
+	if state.LastRun.Error != "" && newerThanLastRun(running, state.LastRun.Version) {
 		return 0
 	}
 	last, err := time.Parse(time.RFC3339Nano, state.LastRun.At)
@@ -818,6 +895,47 @@ func segmentCollectorWait(state domain.CollectorState, now time.Time) time.Durat
 		return wait
 	}
 	return 0
+}
+
+// collectorUpdateLimit bounds the collector's update step.
+const collectorUpdateLimit = 5 * time.Minute
+
+// runCollectorUpdate is the collector's update step. It never changes what
+// the collector did, and a panic in it ends only the step; the check it
+// started then counts as one that has not completed, which is said after a
+// week. Such a panic is not noted as a crash of the collector: it can come
+// from what GitHub answered, which nobody signed, and two would put the
+// previous program back. After an install it wakes the collector of the new
+// program at the same path.
+func runCollectorUpdate(c *Container, cwd string) {
+	if c.AutoUpdate == nil {
+		return
+	}
+	defer func() {
+		if r := recover(); r != nil {
+			fmt.Fprintf(os.Stderr, "cxt collector: the update step recovered from a panic: %v\n", r)
+		}
+	}()
+	ctx, cancel := context.WithTimeout(context.Background(), collectorUpdateLimit)
+	defer cancel()
+	if c.AutoUpdate(ctx) && c.WakeSegmentCollector != nil {
+		c.WakeSegmentCollector(cwd)
+	}
+}
+
+// newerThanLastRun reports whether running is a release newer than the
+// version that made the last run; a run that names no version was made by a
+// release before versions were recorded.
+func newerThanLastRun(running, last string) bool {
+	now, err := domain.ParseReleaseVersion(running)
+	if err != nil {
+		return false
+	}
+	if last == "" {
+		return true
+	}
+	then, err := domain.ParseReleaseVersion(last)
+	return err == nil && now.Compare(then) > 0
 }
 
 // runSegmentCollector is the detached collector. One runs per repository; a
@@ -841,13 +959,31 @@ func runSegmentCollector(ctx context.Context, c *Container, cwd string) error {
 	}
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Minute)
 	defer cancel()
+	// The update step runs last, after the loop, after its timeout and
+	// after a panic in it: a version whose collector crashes can still be
+	// replaced by a fixed one. The repository's lock is released by then.
+	// Only a process that ran the loop updates; a wake that only left a
+	// request for the running collector does not.
+	entered := false
+	defer func() {
+		if r := recover(); r != nil {
+			fmt.Fprintf(os.Stderr, "cxt collector: recovered from a panic: %v\n", r)
+			if c.NoteCrash != nil {
+				c.NoteCrash(r)
+			}
+		}
+		if entered {
+			runCollectorUpdate(c, cwd)
+		}
+	}()
 	pushed := func() bool { return c.TakeSegmentCollectorPush != nil && c.TakeSegmentCollectorPush(ctx, cwd) }
 	_, _ = c.WithSegmentCollectorLock(ctx, cwd, func(another func() bool) error {
+		entered = true
 		for {
 			wait := time.Duration(0)
 			if c.SegmentCollectorState != nil {
 				if state, err := c.SegmentCollectorState(ctx, cwd); err == nil {
-					wait = segmentCollectorWait(state, time.Now())
+					wait = segmentCollectorWait(state, time.Now(), c.Version)
 				}
 			}
 			if err := segmentCollectorPause(ctx, wait, pushed); err != nil {

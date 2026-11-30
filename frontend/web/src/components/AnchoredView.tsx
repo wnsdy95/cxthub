@@ -7,7 +7,7 @@
 // and the notes written where no session explains it.
 // A session opens as its whole conversation with a divider where each
 // segment begins.
-import { createContext, useContext, useMemo, useState, type ReactNode } from 'react';
+import { createContext, useContext, useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
 import { navigate, type AnchoredSelection } from '../route';
 import type { AnchoredNote, AnchoredNoteTarget, AnchoredSearchHit, AnchoredSessionSummary, AnchoredSummary, PushCollector, RemotePull, Repo } from '../types';
 import {
@@ -15,14 +15,17 @@ import {
   useGitHubConnection, useMe, usePushOrigins, useRemoteGit, useReportedWorktrees, useSaveAnchoredNote,
 } from '../hooks';
 import {
-  ANCHORED_PROVIDERS, anchoredBranchCommits, anchoredCompare, anchoredKey, anchoredNotesFor, anchoredSegmentCommits, anchoredShortId, anchoredShortSha, buildAnchoredIndex,
+  ANCHORED_PROVIDERS, anchoredBranchCommits, anchoredCompare, anchoredKey, anchoredNotesFor, anchoredSegmentCommits, anchoredSessionName, anchoredShortId, anchoredSnippet, anchoredShortSha, buildAnchoredIndex,
   type AnchoredBranchUse, type AnchoredCommitRow, type AnchoredIndex, type AnchoredRemote,
 } from '../anchoredSessions';
 import { layoutGitGraph, type GitRow } from '../anchoredGraph';
 import { commitOrigin, ownFailingCollectors, pushOriginsByHead, type CommitOrigin } from '../pushOrigins';
-import { when } from '../snapshotFormat';
-import { useT } from '../i18n';
+import { gitWebUrl } from '../urls';
+import { when } from '../timeFormat';
+import { NARROW_REPOSITORY } from '../store';
+import { Rich, useT } from '../i18n';
 import { AppLink } from './AppLink';
+import { CopyCommand } from './CopyCommand';
 import { AnchoredSessionView } from './AnchoredSessionView';
 import { Markdown } from './Markdown';
 
@@ -33,9 +36,13 @@ const COMMIT_STEP = 100;
 const LANE = 14;
 const ROW = 46;
 const LANE_COLORS = ['#16181d', '#2e7d5b', '#8250df', '#b4452c', '#0969da', '#bf8700'];
+/** How cxt is installed, as the README and the landing page give it. */
+const CXT_INSTALL = 'curl -fsSL https://raw.githubusercontent.com/wnsdy95/cxthub/main/distrib/install | sh';
 
-export function AnchoredView({ repo, member = true, manage = false, selection, href }: {
+export function AnchoredView({ repo, member = true, manage = false, selection, href, setupAddress }: {
   repo: Repo; selection?: AnchoredSelection; href: AnchoredHref;
+  /** The address `cxt setup` connects a clone of the code repository with, shown to a member when nothing is uploaded yet. */
+  setupAddress?: string;
   /** False for a reader who only views the repository: a viewer, or a visitor who is not signed in. Such a reader is shown what is pushed. */
   member?: boolean;
   /** True for a reader who manages the repository: such a reader archives and restores any member's session. */
@@ -63,14 +70,27 @@ export function AnchoredView({ repo, member = true, manage = false, selection, h
   // Commits that share the segment under the pointer are marked together.
   const [highlighted, setHighlighted] = useState<string[]>([]);
 
+  // On a narrow screen the lists fold away above the content, and what was picked is brought into view: below the
+  // lists and the commit graph it would otherwise open out of sight.
+  const [navOpen, setNavOpen] = useState(false);
+  const navId = useId();
+  const body = useRef<HTMLDivElement>(null);
+  // A message to open at (event) and how the conversation is shown (view) belong to the conversation, not to the
+  // pick: changing them inside the open session is not a new pick. A link to a message is brought into view by the
+  // conversation itself, which this must not undo by scrolling to the top of the content after it.
+  const picked = selection?.kind === 'session' ? { ...selection, event: undefined, view: undefined } : selection;
+  const selectionKey = JSON.stringify(picked ?? null);
+  const aimed = selection?.kind === 'session' && selection.event !== undefined;
+  const shownFor = useRef(selection ? '' : selectionKey);
+  useEffect(() => {
+    if (sessionsQ.isLoading || shownFor.current === selectionKey) return;
+    shownFor.current = selectionKey;
+    if (aimed || !window.matchMedia?.(NARROW_REPOSITORY).matches) return;
+    const target = selection?.kind === 'session' ? body.current : body.current?.querySelector('.anchor-detail') ?? body.current;
+    target?.scrollIntoView({ block: 'start' });
+  }, [selectionKey, sessionsQ.isLoading, selection?.kind, aimed]);
+
   if (sessionsQ.isLoading) return <div className="skel" role="status" aria-label={t('anchored.loading')} style={{ height: 120 }} />;
-  if (sessionsQ.error) {
-    return (
-      <p role="alert" className="err">
-        {sessionsQ.error.message} <button onClick={() => void sessionsQ.refetch()}>{t('context.retryRead')}</button>
-      </p>
-    );
-  }
   // The list of work before a push is a member's own; anyone else is shown every session instead.
   const shown = !selection || (selection.kind === 'held' && !member) ? { kind: 'all' as const } : selection;
   const notes = notesQ.data ?? [];
@@ -81,19 +101,27 @@ export function AnchoredView({ repo, member = true, manage = false, selection, h
   const marked = shown.kind === 'branch' ? anchoredBranchCommits(index, shown.name).shas
     : shown.kind === 'pull' ? index.pulls.find(pull => pull.number === shown.number)?.commits ?? []
     : shown.kind === 'commit' && base && base !== shown.sha ? anchoredCompare(index, base, shown.sha).shas : [];
+  const machines = new Set(index.worktrees.map(worktree => worktree.machine)).size;
   const refresh = () => {
     void sessionsQ.refetch(); void lifetimesQ.refetch(); void worktreesQ.refetch(); void notesQ.refetch(); void remoteQ.refetch(); void originsQ.refetch();
   };
   return (
     <Member.Provider value={member}>
     <div className="anchor">
-      <nav className="anchor-nav" aria-label={t('anchored.navAria')}>
+      <button type="button" className="ghost anchor-nav-toggle" aria-expanded={navOpen} aria-controls={navId} onClick={() => setNavOpen(!navOpen)}>
+        <span>{t('anchored.navToggle')}</span>
+        {navCurrent(shown, t) && <em>{navCurrent(shown, t)}</em>}
+        <span className="anchor-nav-chevron" aria-hidden="true">{navOpen ? '▴' : '▾'}</span>
+      </button>
+      <nav id={navId} className={`anchor-nav${navOpen ? ' open' : ''}`} aria-label={t('anchored.navAria')}
+        onClick={event => { if ((event.target as Element).closest('a')) setNavOpen(false); }}>
         <AppLink className={`anchor-nav-item${shown.kind === 'all' ? ' on' : ''}`} href={href({ kind: 'all' })} aria-current={shown.kind === 'all' ? 'page' : undefined}>
-          {t('anchored.allSessions')} <span className="count-badge">{index.sessions.size}</span>
+          {/* While the sessions could not be read, no count is given: it would say there are none. */}
+          {t('anchored.allSessions')} {!sessionsQ.error && <span className="count-badge">{index.roots.length}</span>}
         </AppLink>
         {member && (
           <AppLink className={`anchor-nav-item${shown.kind === 'held' ? ' on' : ''}`} href={href({ kind: 'held' })} aria-current={shown.kind === 'held' ? 'page' : undefined}>
-            {t('anchored.held')} <span className="count-badge">{index.held.commits.length + index.held.uncommitted.length}</span>
+            {t('anchored.held')} {!sessionsQ.error && <span className="count-badge">{index.held.commits.length + index.held.uncommitted.length}</span>}
             <span className="ref-badge pending">{t('anchored.heldOnlyYou')}</span>
           </AppLink>
         )}
@@ -107,13 +135,19 @@ export function AnchoredView({ repo, member = true, manage = false, selection, h
         <ul>
           {index.worktrees.map(worktree => {
             const on = shown.kind === 'worktree' && shown.name === worktree.name && (shown.machine ?? '') === worktree.machine;
+            // The machine tells worktrees apart only when there is more than one.
+            const machine = machines > 1 ? worktree.machine : '';
             return (
               <li key={worktree.key}>
-                <AppLink className={`anchor-nav-item${on ? ' on' : ''}`} aria-current={on ? 'page' : undefined}
+                <AppLink className={`anchor-nav-item${on ? ' on' : ''}`} aria-current={on ? 'page' : undefined} title={[worktree.name, worktree.machine].filter(Boolean).join(' · ')}
                   href={href({ kind: 'worktree', name: worktree.name, ...(worktree.machine ? { machine: worktree.machine } : {}) })}>
                   <span className="anchor-nav-name">{worktree.name}</span>
-                  {worktree.machine && <em>{worktree.machine}</em>}
-                  {worktree.removed && <span className="ref-badge archived">{t('anchored.removedWorktree')}</span>}
+                  {(machine || worktree.removed) && (
+                    <span className="anchor-nav-sub">
+                      {machine && <em>{machine}</em>}
+                      {worktree.removed && <span className="ref-badge archived">{t('anchored.removedWorktree')}</span>}
+                    </span>
+                  )}
                 </AppLink>
               </li>
             );
@@ -126,9 +160,9 @@ export function AnchoredView({ repo, member = true, manage = false, selection, h
             const on = shown.kind === 'branch' && shown.name === branch.name;
             return (
               <li key={branch.name}>
-                <AppLink className={`anchor-nav-item${on ? ' on' : ''}`} aria-current={on ? 'page' : undefined} href={href({ kind: 'branch', name: branch.name })}>
+                <AppLink className={`anchor-nav-item${on ? ' on' : ''}`} aria-current={on ? 'page' : undefined} href={href({ kind: 'branch', name: branch.name })} title={branch.name}>
                   <span className="anchor-nav-name">{branch.name}</span>
-                  {branch.earlier.length > 0 && <span className="ref-badge archived">{t('anchored.earlierUses', { count: branch.earlier.length })}</span>}
+                  {branch.earlier.length > 0 && <span className="anchor-nav-sub"><span className="ref-badge archived">{t('anchored.earlierUses', { count: branch.earlier.length })}</span></span>}
                 </AppLink>
               </li>
             );
@@ -145,7 +179,7 @@ export function AnchoredView({ repo, member = true, manage = false, selection, h
                     <AppLink className={`anchor-nav-item${on ? ' on' : ''}`} aria-current={on ? 'page' : undefined} href={href({ kind: 'pull', number: pull.number })} title={pull.title}>
                       <code>#{pull.number}</code>
                       <span className="anchor-nav-name">{pull.title}</span>
-                      {pull.state !== 'open' && <em>{t(`anchored.pullState_${pull.state}`)}</em>}
+                      {pull.state !== 'open' && <span className="anchor-nav-sub"><em>{t(`anchored.pullState_${pull.state}`)}</em></span>}
                     </AppLink>
                   </li>
                 );
@@ -154,21 +188,29 @@ export function AnchoredView({ repo, member = true, manage = false, selection, h
           </>
         )}
       </nav>
-      <div className="anchor-body">
+      <div className="anchor-body" ref={body}>
         {githubQ.data?.state === 'not_connected' && (
-          <p role="alert" className="err" data-github-connection="not_connected">
-            {t('anchored.githubNotConnected')}{' '}
-            {githubQ.data.connect_url && <a href={githubQ.data.connect_url}>{t('anchored.githubConnect')}</a>}
-          </p>
+          <div role="alert" className="anchor-notice" data-github-connection="not_connected">
+            <p>{t('anchored.githubNotConnected')}</p>
+            {/* Only one who manages the repository can connect it; anyone else is told whom to ask. */}
+            <p>
+              {manage && githubQ.data.connect_url
+                ? <a className="button-link mini" href={githubQ.data.connect_url}>{t('anchored.githubConnect')}</a>
+                : t('anchored.githubAskMaintainer')}
+            </p>
+          </div>
         )}
         {ownFailingCollectors(originsQ.data).map(collector => (
-          <p key={collector.machine ?? ''} role="alert" className="err" data-own-collector={collector.machine ?? ''}>
-            {t('anchored.ownCollectorFailing', { machine: collector.machine || t('anchored.originThisComputer') })}{collector.run_error ? ` ${collector.run_error}` : ''}{' '}
-            {t('anchored.ownCollectorHint')}
-          </p>
+          <div key={collector.machine ?? ''} role="alert" className="anchor-notice" data-own-collector={collector.machine ?? ''}>
+            <p>{t('anchored.ownCollectorFailing', { machine: collector.machine || t('anchored.originThisComputer') })}</p>
+            {collector.run_error && <pre aria-label={t('anchored.ownCollectorSaid')}><code>{collector.run_error}</code></pre>}
+            <p><Rich>{t('anchored.ownCollectorHint')}</Rich></p>
+          </div>
         ))}
+        {sessionsQ.error && <Failure message={t('anchored.loadFailed')} error={sessionsQ.error} retry={() => void sessionsQ.refetch()} />}
         <div className="anchor-bar">
           <span>
+            {t('anchored.lead')}{' '}
             {t(member ? 'anchored.ownOnly' : 'anchored.openOnly')}{' '}
             {remoteQ.error ? t('anchored.remoteError') : synced ? <>{t('anchored.remoteReadAt')} <time dateTime={synced}>{when(synced, true)}</time></> : remoteQ.isLoading ? null : t('anchored.remoteNotRead')}
           </span>
@@ -185,37 +227,39 @@ export function AnchoredView({ repo, member = true, manage = false, selection, h
             {sessionsQ.isFetching ? t('anchored.refreshing') : t('anchored.refresh')}
           </button>
         </div>
-        {lifetimesQ.error && <p role="alert" className="err">{lifetimesQ.error.message}</p>}
-        {index.sessions.size === 0 && index.archived.size === 0 && (member ? (
-          <div className="empty-box">
-            {t('anchored.emptyLead')}
-            <br />
-            <code>cxt segments push</code>
-            <br />
-            {t('anchored.emptyTail')}
+        {lifetimesQ.error && <Failure message={t('anchored.lifetimesFailed')} error={lifetimesQ.error} retry={() => void lifetimesQ.refetch()} />}
+        {!sessionsQ.error && index.sessions.size === 0 && index.archived.size === 0 && (member ? (
+          <div className="empty-box anchor-setup">
+            <p>{t('anchored.emptySetupLead')}</p>
+            <ol>
+              <li>{t('anchored.emptySetupInstall')} <CopyCommand text={CXT_INSTALL} /></li>
+              <li>{t('anchored.emptySetupRun')} <CopyCommand text={`cxt setup ${setupAddress ?? '<address>'}`} /></li>
+            </ol>
+            <p><Rich>{t('anchored.emptyPushHint')}</Rich></p>
           </div>
         ) : (
           <div className="empty-box">{t('anchored.emptyOpen')}</div>
         ))}
         {shown.kind === 'session' ? (
           <AnchoredSessionView key={anchoredKey(shown.provider, shown.id)} repo={repo} provider={shown.provider} sessionId={shown.id}
-            segment={shown.segment} rest={shown.rest} index={index} href={href} manage={manage} />
+            segment={shown.segment} rest={shown.rest} event={shown.event} view={shown.view} index={index} href={href} manage={manage} />
         ) : shown.kind === 'held' ? (
           <HeldDetail index={index} href={href} />
         ) : shown.kind === 'archived' ? (
           <ArchivedDetail index={index} href={href} />
         ) : shown.kind === 'search' ? (
-          <SearchResults key={shown.query} repo={repo} query={shown.query} href={href} />
+          <SearchResults key={shown.query} repo={repo} query={shown.query} href={href} index={index} />
         ) : (
           <div className="anchor-split">
             <AnchoredCommits index={index} origins={origins} selected={shown.kind === 'commit' ? shown.sha : ''} base={base} highlighted={highlighted} marked={marked} href={href}
-              more={remoteQ.hasNextPage ? () => void remoteQ.fetchNextPage() : undefined} loading={remoteQ.isFetchingNextPage} />
+              more={remoteQ.hasNextPage ? () => void remoteQ.fetchNextPage() : undefined} loading={remoteQ.isFetchingNextPage} reading={remoteQ.isLoading} read={Boolean(synced)}
+              sessionsRead={!sessionsQ.error} />
             <section className="anchor-detail" aria-label={t('anchored.detailAria')}>
               {shown.kind === 'commit' && <CommitDetail key={shown.sha} repo={repo} index={index} notes={notes} sha={shown.sha} base={base} href={href} onHighlight={setHighlighted}
                 origin={commitOrigin(origins, index.commitBySha.get(shown.sha)?.pushHead)} />}
               {shown.kind === 'branch' && <BranchDetail key={shown.name} repo={repo} index={index} notes={notes} name={shown.name} href={href} />}
               {shown.kind === 'worktree' && <WorktreeDetail key={`${shown.machine ?? ''}\n${shown.name}`} repo={repo} index={index} notes={notes} name={shown.name} machine={shown.machine ?? ''} href={href} />}
-              {shown.kind === 'pull' && <PullDetail index={index} number={shown.number} href={href} />}
+              {shown.kind === 'pull' && <PullDetail repo={repo} index={index} number={shown.number} href={href} origins={origins} />}
               {shown.kind === 'all' && <AllSessions index={index} href={href} />}
             </section>
           </div>
@@ -223,6 +267,41 @@ export function AnchoredView({ repo, member = true, manage = false, selection, h
       </div>
     </div>
     </Member.Provider>
+  );
+}
+
+/** What the lists on the left have open, named on the button that unfolds them on a narrow screen. */
+function navCurrent(shown: AnchoredSelection, t: ReturnType<typeof useT>): string {
+  switch (shown.kind) {
+    case 'all': return t('anchored.allSessions');
+    case 'held': return t('anchored.held');
+    case 'archived': return t('anchored.archivedSessions');
+    case 'worktree': return `${t('anchored.worktreeTitle')} ${shown.name}`;
+    case 'branch': return `${t('anchored.branchTitle')} ${shown.name}`;
+    case 'pull': return t('anchored.pullTitle', { number: shown.number });
+    default: return '';
+  }
+}
+
+/**
+ * A read or a write that failed: what that means for the reader, in a sentence, and the server's own words folded
+ * away under it for whoever needs them.
+ */
+function Failure({ message, error, retry }: { message: string; error: Error; retry?: () => void }) {
+  const t = useT();
+  return (
+    <div role="alert" className="anchor-failure">
+      <p>
+        {message}
+        {retry && <> <button type="button" className="ghost mini" onClick={retry}>{t('context.retryRead')}</button></>}
+      </p>
+      {error.message && (
+        <details>
+          <summary>{t('anchored.failureDetails')}</summary>
+          <code>{error.message}</code>
+        </details>
+      )}
+    </div>
   );
 }
 
@@ -271,8 +350,12 @@ function Lanes({ row, width, missing }: { row: GitRow<AnchoredCommitRow>; width:
   );
 }
 
-function AnchoredCommits({ index, origins, selected, base, highlighted, marked, href, more, loading }: {
+function AnchoredCommits({ index, origins, selected, base, highlighted, marked, href, more, loading, reading = false, read = false, sessionsRead = true }: {
   index: AnchoredIndex; selected: string; highlighted: string[]; marked: string[]; href: AnchoredHref; more?: () => void; loading: boolean;
+  /** The commit list is being read from the provider for the first time, and whether it has been read at all. */
+  reading?: boolean; read?: boolean;
+  /** False when the sessions could not be read: a commit is then not said to have none. */
+  sessionsRead?: boolean;
   /** Where each push came from, by its newest commit. */
   origins: Map<string, CommitOrigin>;
   /** The commit chosen to compare with: every commit opened from the list is compared with it. */
@@ -289,7 +372,9 @@ function AnchoredCommits({ index, origins, selected, base, highlighted, marked, 
       <h5 className="label">
         {t('anchored.commits')} <span className="count-badge">{index.commits.length}</span>
       </h5>
-      {index.commits.length === 0 && <p className="empty-box">{t('anchored.noCommits')}</p>}
+      {index.commits.length === 0 && (reading
+        ? <div className="skel" role="status" aria-label={t('anchored.loading')} style={{ height: 46 }} />
+        : <p className="empty-box">{t(read ? 'anchored.noCommits' : 'anchored.commitsNotRead')}</p>)}
       <ol className="anchor-commit-list">
         {rows.map(row => {
           const commit = row.node;
@@ -297,7 +382,7 @@ function AnchoredCommits({ index, origins, selected, base, highlighted, marked, 
           // Only once the remote was read can a commit be said to be missing there.
           const missing = index.remoteRead && !commit.remote;
           // A commit without a session says where it was pushed from, when that is known.
-          const origin = commit.links.length === 0 ? commitOrigin(origins, commit.pushHead) : undefined;
+          const origin = commit.links.length === 0 && sessionsRead ? commitOrigin(origins, commit.pushHead) : undefined;
           return (
             <li key={commit.sha}>
               <AppLink className={`anchor-commit${on ? ' on' : ''}${highlighted.includes(commit.sha) ? ' hl' : ''}${marked.includes(commit.sha) ? ' in' : ''}`}
@@ -315,7 +400,7 @@ function AnchoredCommits({ index, origins, selected, base, highlighted, marked, 
                     {commit.at && <time dateTime={commit.at}>{when(commit.at, true)}</time>}
                     {commit.links.length > 0
                       ? <span className="count-badge">{t('anchored.segmentCount', { count: commit.links.length })}</span>
-                      : <span className="anchor-none">{t('anchored.noContext')}</span>}
+                      : sessionsRead && <span className="anchor-none">{t('anchored.noContext')}</span>}
                     {origin && <span className="anchor-none" data-origin={origin.push.state}>{t(`anchored.origin_${origin.push.state}`)}</span>}
                     {missing && <span className="anchor-none">{t('anchored.notPushed')}</span>}
                   </span>
@@ -334,6 +419,26 @@ function AnchoredCommits({ index, origins, selected, base, highlighted, marked, 
   );
 }
 
+/** A session's name in a list: what it is about, as its report says, when it says anything. */
+function sessionTitle(summary: AnchoredSessionSummary | undefined, t: ReturnType<typeof useT>): string | undefined {
+  return anchoredSessionName(summary, place => t('anchored.notCommittedYet', { place }));
+}
+
+/** A link to a session named by what it is about, with its short identifier beside it; the identifier alone when nothing names it. */
+function SessionName({ summary, href }: { summary: AnchoredSessionSummary; href: string }) {
+  const t = useT();
+  const title = sessionTitle(summary, t);
+  const id = anchoredShortId(summary.session_id);
+  return title ? (
+    <>
+      <AppLink className="anchor-session-link" href={href} title={title}>{title}</AppLink>
+      <code className="anchor-session-id" title={summary.session_id}>{id}</code>
+    </>
+  ) : (
+    <AppLink href={href} title={summary.session_id}><code>{id}</code></AppLink>
+  );
+}
+
 function ProviderMark({ provider }: { provider: AnchoredSessionSummary['provider'] }) {
   return <span className="anchor-provider" style={{ color: ANCHORED_PROVIDERS[provider]?.ink }}>{ANCHORED_PROVIDERS[provider]?.name ?? provider}</span>;
 }
@@ -348,9 +453,7 @@ function SessionCard({ summary, selection, index, href, children }: {
     <>
       <div className="anchor-card-head">
         <ProviderMark provider={summary.provider} />
-        <AppLink href={href(selection)} title={summary.session_id}>
-          <code>{anchoredShortId(summary.session_id)}</code>
-        </AppLink>
+        <SessionName summary={summary} href={href(selection)} />
         {summary.shared && <span className="ref-badge joined">{summary.uploader_name || t('anchored.aMember')}</span>}
         {summary.sub && <span className="ref-badge">{t('anchored.subSession')}</span>}
         {summary.uncommitted?.unplaced && <span className="ref-badge pending">{t('anchored.unplaced')}</span>}
@@ -359,7 +462,7 @@ function SessionCard({ summary, selection, index, href, children }: {
         {summary.started_at && <time dateTime={summary.started_at}>{when(summary.started_at, true)}</time>}
       </div>
       <p className="anchor-card-meta">
-        {t('anchored.sessionCounts', { records: summary.records, commands: summary.commands, segments: summary.segments })}
+        {[t('anchored.recordCount', { count: summary.records }), t('anchored.commandCount', { count: summary.commands }), t('anchored.segmentCount', { count: summary.segments })].join(' · ')}
         {spawned > 0 && <> · {t('anchored.spawnedCount', { count: spawned })}</>}
       </p>
       {children}
@@ -367,10 +470,25 @@ function SessionCard({ summary, selection, index, href, children }: {
   );
 }
 
+/** How many sub-sessions a list shows before the rest are asked for. */
+const SUB_SESSIONS_SHOWN = 10;
+
 function SessionLinks({ sessions, index, href }: { sessions: AnchoredSessionSummary[]; index: AnchoredIndex; href: AnchoredHref }) {
+  const t = useT();
+  const [all, setAll] = useState(false);
+  // A long list shows first the sub-sessions that made commits, then the largest.
+  const ordered = sessions.length <= SUB_SESSIONS_SHOWN ? sessions
+    : [...sessions].sort((a, b) => b.commits.length - a.commits.length || b.records - a.records);
+  const shown = all ? ordered : ordered.slice(0, SUB_SESSIONS_SHOWN);
   return (
     <ul className="anchor-sub">
-      {sessions.map(child => (
+      {shown.length < ordered.length && (
+        <li className="anchor-sub-more">
+          {t('anchored.subSessionsShown', { shown: shown.length, count: ordered.length })}{' '}
+          <button type="button" className="ghost mini" onClick={() => setAll(true)}>{t('anchored.showAllCount', { count: ordered.length })}</button>
+        </li>
+      )}
+      {shown.map(child => (
         <li key={anchoredKey(child.provider, child.session_id)}>
           <SessionCard summary={child} index={index} href={href} selection={{ kind: 'session', provider: child.provider, id: child.session_id }} />
         </li>
@@ -397,13 +515,16 @@ function Notes({ repo, notes, target, canAdd: nothingExplains }: { repo: Repo; n
       event.preventDefault();
       save.mutate({ repoId: repo.id, noteId, target, body: text }, { onSuccess: () => setEditing(null) });
     }}>
-      <textarea aria-label={t('anchored.noteText')} value={text} onChange={event => setText(event.target.value)} rows={4} maxLength={16000} required />
+      <label className="anchor-note-label">
+        {t('anchored.noteText')}
+        <textarea value={text} onChange={event => setText(event.target.value)} rows={4} maxLength={16000} required />
+      </label>
       <p className="anchor-card-meta">{t('anchored.noteMasked')}</p>
       <div className="anchor-note-actions">
         <button type="submit" disabled={save.isPending || !text.trim()}>{save.isPending ? t('common.saving') : t('common.save')}</button>
         <button type="button" className="ghost" disabled={save.isPending} onClick={() => setEditing(null)}>{t('common.cancel')}</button>
       </div>
-      {save.error && <p role="alert" className="err">{save.error.message}</p>}
+      {save.error && <Failure message={t('anchored.noteSaveFailed')} error={save.error} />}
     </form>
   );
   return (
@@ -429,8 +550,12 @@ function Notes({ repo, notes, target, canAdd: nothingExplains }: { repo: Repo; n
           )}
         </article>
       ))}
-      {remove.error && <p role="alert" className="err">{remove.error.message}</p>}
-      {canAdd && editing !== 'new' && <button className="ghost" onClick={() => open('new', '')}>{t('anchored.writeNote')}</button>}
+      {remove.error && <Failure message={t('anchored.noteDeleteFailed')} error={remove.error} />}
+      {canAdd && editing !== 'new' && (
+        <p className="anchor-note-hint">
+          {t('anchored.noteHint')} <button className="ghost mini" onClick={() => open('new', '')}>{t('anchored.writeNote')}</button>
+        </p>
+      )}
       {editing === 'new' && form()}
     </section>
   );
@@ -449,9 +574,10 @@ function CommitRefs({ shas, index, href }: { shas: string[]; index: AnchoredInde
             <span>{commit?.subject}</span>{' '}
             {commit?.links.length
               ? commit.links.map(link => (
-                <AppLink key={`${link.provider}:${link.session_id}#${link.segment_no}`} className="ref-badge" title={link.session_id}
+                <AppLink key={`${link.provider}:${link.session_id}#${link.segment_no}`} className="ref-badge"
+                  title={[sessionTitle(index.sessions.get(anchoredKey(link.provider, link.session_id)), t), link.session_id].filter(Boolean).join(' · ')}
                   href={href({ kind: 'session', provider: link.provider, id: link.session_id, segment: link.segment_no })}>
-                  {anchoredShortId(link.session_id)} · {t('anchored.segmentNo', { no: link.segment_no })}
+                  {ANCHORED_PROVIDERS[link.provider]?.name ?? link.provider} {anchoredShortId(link.session_id)} · {t('anchored.segmentNo', { no: link.segment_no })}
                 </AppLink>
               ))
               : <span className="anchor-none">{t('anchored.noContext')}</span>}
@@ -530,19 +656,20 @@ function CommitDetail({ repo, index, notes, sha, base, href, onHighlight, origin
           {commit.author && <><em>{commit.author}</em> · </>}
           {commit.at && <time dateTime={commit.at}>{when(commit.at)}</time>}
           {index.remoteRead && !commit.remote && <> · {t('anchored.notPushed')}</>}
+          {(commit.heads.length > 0 || commit.pulls.length > 0) && ' · '}
           {commit.heads.map(name => <AppLink key={name} className="ref-badge branch" href={href({ kind: 'branch', name })}>{name}</AppLink>)}
           {commit.pulls.map(number => index.pulls.find(pull => pull.number === number)).map(pull => pull && <PullLink key={pull.number} pull={pull} href={href} />)}
         </p>
       )}
-      <p className="anchor-compare-bar">
+      <div className="anchor-compare-bar">
         {base
-          ? <AppLink className="ghost" href={href({ kind: 'commit', sha })}>{t('anchored.compareClear')}</AppLink>
-          : <AppLink className="ghost" href={href({ kind: 'commit', sha, base: sha })}>{t('anchored.compareSet')}</AppLink>}
-      </p>
+          ? <AppLink className="ghost mini" href={href({ kind: 'commit', sha })}>{t('anchored.compareClear')}</AppLink>
+          : <AppLink className="ghost mini" href={href({ kind: 'commit', sha, base: sha })}>{t('anchored.compareSet')}</AppLink>}
+        <ForkBox sha={sha} sessions={(commit?.links ?? []).map(link => ({ provider: link.provider, id: link.session_id, at: link.copyOf ?? sha }))} />
+      </div>
       {base && <Compare index={index} base={base} sha={sha} href={href} />}
-      <ForkBox sha={sha} sessions={(commit?.links ?? []).map(link => ({ provider: link.provider, id: link.session_id, at: link.copyOf ?? sha }))} />
-      {(commit?.links.length ?? 0) === 0 && <p className="empty-box">{t('anchored.noContext')}</p>}
-      {(commit?.links.length ?? 0) === 0 && origin && <OriginNote origin={origin} />}
+      {(commit?.links.length ?? 0) === 0 && <p className="empty-box">{t(merged ? 'anchored.mergeSessionsBelow' : 'anchored.noContext')}</p>}
+      {(commit?.links.length ?? 0) === 0 && !merged && origin && <OriginNote origin={origin} />}
       <ul className="anchor-cards">
         {(commit?.links ?? []).map(link => {
           const key = anchoredKey(link.provider, link.session_id);
@@ -557,7 +684,7 @@ function CommitDetail({ repo, index, notes, sha, base, href, onHighlight, origin
               onMouseEnter={() => onHighlight(shared)} onMouseLeave={() => onHighlight([])} onFocus={() => onHighlight(shared)} onBlur={() => onHighlight([])}>
               <SessionCard summary={summary} index={index} href={href} selection={{ kind: 'session', provider: link.provider, id: link.session_id, segment: link.segment_no }}>
                 <p className="anchor-card-meta">
-                  {t('anchored.segmentOf', { no: link.segment_no, total: summary.segments })} · {t(`anchored.rule_${link.rule}`)}
+                  <span title={t(`anchored.rule_${link.rule}`)}>{t('anchored.segmentOf', { no: link.segment_no, total: summary.segments })}</span>
                   {link.copyOf && <> · {t('anchored.copyOf')} <code>{anchoredShortSha(link.copyOf)}</code></>}
                   {range && <> · {t('anchored.commandCount', { count: range.commands })}</>}
                   {range?.started_at && <> · <time dateTime={range.started_at}>{when(range.started_at, true)}</time></>}
@@ -583,14 +710,15 @@ function CommitDetail({ repo, index, notes, sha, base, href, onHighlight, origin
           );
         })}
       </ul>
-      {segmentsQ.error && <p role="alert" className="err">{segmentsQ.error.message}</p>}
+      {segmentsQ.error && <Failure message={t('anchored.segmentsFailed')} error={segmentsQ.error} retry={() => void segmentsQ.refetch()} />}
       {merged && (
         <section className="anchor-use">
           <h6>{t('anchored.mergedPull')} <PullLink pull={merged} href={href} /> <span className="anchor-card-meta">{merged.title}</span></h6>
           <CommitRefs shas={[...merged.commits].reverse()} index={index} href={href} />
         </section>
       )}
-      <Notes repo={repo} notes={notes} target={{ kind: 'commit', commit: sha }} canAdd={(commit?.links.length ?? 0) === 0} />
+      {/* A merge commit is explained by the commits it merged. */}
+      <Notes repo={repo} notes={notes} target={{ kind: 'commit', commit: sha }} canAdd={(commit?.links.length ?? 0) === 0 && !merged} />
     </>
   );
 }
@@ -612,7 +740,7 @@ function ForkBox({ sha, sessions }: { sha: string; sessions: { provider: string;
   });
   return (
     <details className="anchor-fork" data-fork={sha}>
-      <summary className="ghost">{t('anchored.fork')}</summary>
+      <summary className="ghost mini">{t('anchored.fork')}</summary>
       <p className="anchor-card-meta">{t('anchored.forkLead')}</p>
       <p className="anchor-card-meta">{t('anchored.forkBranch')}</p>
       <pre className="anchor-fork-command"><code>{`cxt segments fork --at ${sha} --branch <name>`}</code></pre>
@@ -655,7 +783,8 @@ function hitSelection(hit: AnchoredSearchHit): AnchoredSelection | undefined {
   if (hit.kind === 'branch' && hit.branch) return { kind: 'branch', name: hit.branch };
   if (hit.kind === 'commit' && hit.commit) return { kind: 'commit', sha: hit.commit };
   if (hit.kind === 'segment' && hit.provider && hit.session_id) {
-    return { kind: 'session', provider: hit.provider, id: hit.session_id, ...(hit.segment_no ? { segment: hit.segment_no } : hit.rest ? { rest: true as const } : {}) };
+    return { kind: 'session', provider: hit.provider, id: hit.session_id, ...(hit.segment_no ? { segment: hit.segment_no } : hit.rest ? { rest: true as const } : {}),
+      ...(hit.event !== undefined ? { event: hit.event } : {}) };
   }
   const target = hit.kind === 'note' ? hit.target : undefined;
   if (target?.kind === 'commit') return { kind: 'commit', sha: target.commit };
@@ -665,7 +794,7 @@ function hitSelection(hit: AnchoredSearchHit): AnchoredSelection | undefined {
 }
 
 /** What the query was found in. Every hit begins with what it is: a pull request, a branch, a commit, a segment or a note. */
-function SearchResults({ repo, query, href }: { repo: Repo; query: string; href: AnchoredHref }) {
+function SearchResults({ repo, query, href, index }: { repo: Repo; query: string; href: AnchoredHref; index: AnchoredIndex }) {
   const t = useT();
   const searchQ = useAnchoredSearch(repo.id, query);
   const hits = searchQ.data?.hits ?? [];
@@ -674,23 +803,38 @@ function SearchResults({ repo, query, href }: { repo: Repo; query: string; href:
       <h5 className="anchor-detail-title">{t('anchored.searchResults', { query })}</h5>
       {query.trim().length < 2 && <p className="empty-box">{t('anchored.searchShort')}</p>}
       {searchQ.isLoading && <div className="skel" role="status" aria-label={t('anchored.loading')} style={{ height: 60 }} />}
-      {searchQ.error && <p role="alert" className="err">{searchQ.error.message}</p>}
+      {searchQ.error && <Failure message={t('anchored.searchFailed')} error={searchQ.error} retry={() => void searchQ.refetch()} />}
       {searchQ.data && hits.length === 0 && <p className="empty-box">{t('anchored.searchNone')}</p>}
       <ul className="anchor-refs anchor-hits">
         {hits.map((hit, at) => {
           const selection = hitSelection(hit);
+          // A part of a conversation is named by its session, as the session's report names it, and the part.
+          const session = hit.kind === 'segment' && hit.provider && hit.session_id ? index.sessions.get(anchoredKey(hit.provider, hit.session_id)) : undefined;
+          const part = hit.segment_no ? t('anchored.segmentNo', { no: hit.segment_no }) : t('anchored.afterLastCommit');
           const where = hit.kind === 'pull' ? `#${hit.pull}`
             : hit.kind === 'commit' && hit.commit ? anchoredShortSha(hit.commit)
-            : hit.kind === 'segment' && hit.session_id ? `${anchoredShortId(hit.session_id)} · ${hit.segment_no ? t('anchored.segmentNo', { no: hit.segment_no }) : t('anchored.afterLastCommit')}`
+            : hit.kind === 'segment' && hit.session_id ? `${sessionTitle(session, t) ?? anchoredShortId(hit.session_id)} · ${part}`
             : hit.kind === 'note' && hit.target ? hit.target.kind === 'commit' ? anchoredShortSha(hit.target.commit) : hit.target.kind === 'branch' ? hit.target.branch : hit.target.worktree
             : '';
+          // A part of a conversation is titled by who said it: the server names another agent's message, the coding
+          // tool's notice and a summary of an earlier context (a compaction summary, or a summary cxt seeded) apart from
+          // the person's words (and an older server calls a notice by its role, and the agent's words by theirs).
+          const title = hit.kind !== 'segment' ? hit.title : ['agent', 'assistant'].includes(hit.title) ? t('anchored.agentRole')
+            : ['notice', 'system', 'developer'].includes(hit.title) ? t('anchored.noticeRole')
+            : hit.title === 'summary' ? t('anchored.summaryRole') : hit.title === 'user' ? t('anchored.personRole') : hit.title;
+          // A part of a session is named in words; a pull request, commit, branch or worktree by its code name.
+          const label = hit.kind === 'segment' && session ? <span className="anchor-hit-name">{where}</span> : <code>{where || title}</code>;
           return (
             <li key={`${hit.kind}:${at}`} data-hit={hit.kind}>
               <span className={`ref-badge hit-${hit.kind}`}>{t(`anchored.hit_${hit.kind}`)}</span>{' '}
-              {selection ? <AppLink href={href(selection)}><code>{where || hit.title}</code></AppLink> : <code>{where || hit.title}</code>}{' '}
-              {where && hit.title && <span>{hit.title}</span>}
-              {hit.at && <> <time dateTime={hit.at}>{when(hit.at, true)}</time></>}
-              {hit.snippet && <p className="anchor-card-meta">{hit.snippet}</p>}
+              {selection ? <AppLink href={href(selection)} title={hit.session_id}>{label}</AppLink> : label}{' '}
+              {where && title && <span>{title}</span>}
+              {hit.at && <span className="anchor-hit-time"> · <time dateTime={hit.at}>{when(hit.at, true)}</time></span>}
+              {hit.snippet && (
+                <p className="anchor-card-meta">
+                  {anchoredSnippet(hit.snippet, query).map((piece, at) => (piece.found ? <mark key={at}>{piece.text}</mark> : <span key={at}>{piece.text}</span>))}
+                </p>
+              )}
             </li>
           );
         })}
@@ -713,10 +857,8 @@ function ArchivedDetail({ index, href }: { index: AnchoredIndex; href: AnchoredH
         <ul className="anchor-archived">
           {sessions.map(session => (
             <li key={anchoredKey(session.provider, session.session_id)}>
-              <AppLink href={href({ kind: 'session', provider: session.provider, id: session.session_id })}>
-                <span className="anchor-provider" style={{ color: ANCHORED_PROVIDERS[session.provider]?.ink }}>{ANCHORED_PROVIDERS[session.provider]?.name ?? session.provider}</span>{' '}
-                <code>{anchoredShortId(session.session_id)}</code>
-              </AppLink>
+              <ProviderMark provider={session.provider} />{' '}
+              <SessionName summary={session} href={href({ kind: 'session', provider: session.provider, id: session.session_id })} />
               <span className="anchor-card-meta">
                 {session.shared && <> · {session.uploader_name || t('anchored.aMember')}</>}
                 {session.archived_at && <> · {t('anchored.archivedOn')} <time dateTime={session.archived_at}>{when(session.archived_at)}</time></>}
@@ -794,8 +936,10 @@ function UncommittedCards({ keys, index, href, places = false }: {
   );
 }
 
-function BranchUse({ repo, name, use, index, notes, href, earlier, explained }: {
+function BranchUse({ repo, name, use, index, notes, href, earlier, explained, onRemote = false }: {
   repo: Repo; name: string; use: AnchoredBranchUse; index: AnchoredIndex; notes: AnchoredNote[]; href: AnchoredHref; earlier: boolean; explained: boolean;
+  /** GitHub lists the branch now, though the ledger holds no lifetime of it yet. */
+  onRemote?: boolean;
 }) {
   const t = useT();
   const lifetime = use.lifetime;
@@ -809,11 +953,12 @@ function BranchUse({ repo, name, use, index, notes, href, earlier, explained }: 
             <time dateTime={lifetime.opened_at}>{when(lifetime.opened_at)}</time>
             {lifetime.closed_at && <> – <time dateTime={lifetime.closed_at}>{when(lifetime.closed_at)}</time></>}
           </span>
-        ) : (
+        ) : onRemote ? null : (
           <span className="anchor-card-meta">{t('anchored.notOnRemote')}</span>
         )}
       </h6>
       {none && <p className="empty-box">{t('anchored.noContext')}</p>}
+      {use.sessions.length > 0 && <p className="anchor-card-meta">{t('anchored.branchLead')}</p>}
       <UncommittedCards keys={use.sessions} index={index} href={href} />
       <Notes repo={repo} notes={notes} target={{ kind: 'branch', branch: name, ...(lifetime ? { ledger_id: lifetime.ledger_id } : {}) }} canAdd={none} />
     </section>
@@ -825,6 +970,10 @@ function BranchDetail({ repo, index, notes, name, href }: { repo: Repo; index: A
   const branch = index.branches.find(row => row.name === name);
   const commits = anchoredBranchCommits(index, name);
   const explained = commits.shas.some(sha => (index.commitBySha.get(sha)?.links.length ?? 0) > 0);
+  // The name as it is now is left out when it holds nothing of its own: a branch merged and deleted, or one on GitHub
+  // whose commits above already say what explains them. Its earlier uses still show.
+  const current = branch && (branch.current.lifetime || (branch.head && !explained) || branch.current.sessions.length > 0
+    || anchoredNotesFor(notes, { kind: 'branch', branch: name }).length > 0 || branch.earlier.length === 0);
   return (
     <>
       <h5 className="anchor-detail-title">
@@ -837,9 +986,8 @@ function BranchDetail({ repo, index, notes, name, href }: { repo: Repo; index: A
           {!commits.complete && <p className="anchor-card-meta">{t('anchored.commitsIncomplete')}</p>}
         </section>
       )}
-      <p className="anchor-card-meta">{t('anchored.branchLead')}</p>
-      {!branch && <p className="empty-box">{t('anchored.noContext')}</p>}
-      {branch && <BranchUse repo={repo} name={name} use={branch.current} index={index} notes={notes} href={href} earlier={false} explained={explained} />}
+      {(!branch || (!current && branch.earlier.length === 0)) && <p className="empty-box">{t('anchored.noContext')}</p>}
+      {branch && current && <BranchUse repo={repo} name={name} use={branch.current} index={index} notes={notes} href={href} earlier={false} explained={explained} onRemote={Boolean(branch.head)} />}
       {branch?.earlier.map(use => <BranchUse key={use.lifetime!.ledger_id} repo={repo} name={name} use={use} index={index} notes={notes} href={href} earlier explained={false} />)}
     </>
   );
@@ -878,10 +1026,14 @@ function WorktreeDetail({ repo, index, notes, name, machine, href }: {
   );
 }
 
-function PullDetail({ index, number, href }: { index: AnchoredIndex; number: number; href: AnchoredHref }) {
+function PullDetail({ repo, index, number, href, origins }: { repo: Repo; index: AnchoredIndex; number: number; href: AnchoredHref; origins: Map<string, CommitOrigin> }) {
   const t = useT();
   const pull = index.pulls.find(candidate => candidate.number === number);
   if (!pull) return <p className="empty-box">{t('anchored.pullUnknown', { number })}</p>;
+  const web = gitWebUrl(repo.git_remote_url);
+  // A pull request no session explains says where its newest commit was pushed from, as the graph does.
+  const explained = pull.commits.some(sha => (index.commitBySha.get(sha)?.links.length ?? 0) > 0);
+  const origin = explained ? undefined : commitOrigin(origins, index.commitBySha.get(pull.head_sha)?.pushHead);
   return (
     <>
       <h5 className="anchor-detail-title">
@@ -893,7 +1045,14 @@ function PullDetail({ index, number, href }: { index: AnchoredIndex; number: num
         {' → '}
         <AppLink className="ref-badge branch" href={href({ kind: 'branch', name: pull.base_ref })}>{pull.base_ref}</AppLink>
         {pull.merge_sha && <> · {t('anchored.mergedAs')} <AppLink href={href({ kind: 'commit', sha: pull.merge_sha })}><code>{anchoredShortSha(pull.merge_sha)}</code></AppLink></>}
+        {web && <> · <a className="anchor-external" href={`${web}/pull/${pull.number}`} target="_blank" rel="noreferrer">{t('anchored.openOnGitHub')}</a></>}
       </p>
+      {!explained && pull.commits.length > 0 && (
+        <>
+          <p className="empty-box">{t('anchored.pullNoSessions')}</p>
+          {origin && <OriginNote origin={origin} />}
+        </>
+      )}
       <section className="anchor-use">
         <h6>{t('anchored.pullCommits', { number })}</h6>
         {pull.commits.length === 0 && <p className="empty-box">{t('anchored.noCommits')}</p>}

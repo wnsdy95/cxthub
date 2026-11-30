@@ -65,11 +65,18 @@ type CollectorRun struct {
 	At string `json:"at"`
 	// Millis is how long the run took. The next run waits in proportion to
 	// it, so that reading long sessions does not keep the computer busy.
-	Millis    int64  `json:"millis,omitempty"`
-	Stored    int    `json:"stored"`
-	Unchanged int    `json:"unchanged"`
-	Refused   int    `json:"refused"`
-	Error     string `json:"error,omitempty"`
+	Millis    int64 `json:"millis,omitempty"`
+	Stored    int   `json:"stored"`
+	Unchanged int   `json:"unchanged"`
+	Refused   int   `json:"refused"`
+	// Kept counts sessions whose earlier report and conversation the
+	// server kept, because the run could not upload the conversation.
+	Kept  int    `json:"kept,omitempty"`
+	Error string `json:"error,omitempty"`
+	// Version and Path name the cxt that made the run, so that a run of
+	// another program, or of a newer version, is told apart.
+	Version string `json:"version,omitempty"`
+	Path    string `json:"path,omitempty"`
 }
 
 // CollectorSessionKey is the key of a session in CollectorState.Sessions.

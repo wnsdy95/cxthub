@@ -40,7 +40,7 @@ func newEndpointFixture(t *testing.T) *endpointFixture {
 	if err := configFixtureSave(root, remotecfg.Remotes{"origin": endpointTestIdentity, "mirror": endpointTestIdentity}); err != nil {
 		t.Fatal(err)
 	}
-	fixture := &endpointFixture{cfg: config{RepoRoot: root, GitDir: filepath.Join(root, ".git"), GitBranch: "main", RemoteEndpoint: "http://localhost:5173/api/v1", RemoteToken: "old-host-synthetic-secret"}}
+	fixture := &endpointFixture{cfg: config{RepoRoot: root, RemoteEndpoint: "http://localhost:5173/api/v1", RemoteToken: "old-host-synthetic-secret"}}
 	if err := authcfg.Save("cxthub.io", "destination-synthetic-secret"); err != nil {
 		t.Fatal(err)
 	}
@@ -101,7 +101,7 @@ func newEndpointFixture(t *testing.T) *endpointFixture {
 			return capturePushJSON(t, request, 200, map[string]any{"root_publication_enabled": true, "doc_identities_supported": []domain.DocumentIdentity{domain.DocumentIdentityRootV1}, "async_docs_supported": true, "chunks_supported": true, "bounded_chunks_supported": true, "chunk_formats_supported": []string{domain.ConversationManifestChunkFormat}}), nil
 		case request.Method == http.MethodPost && request.URL.Path == "/api/v1/repos":
 			fixture.registrations++
-			return capturePushJSON(t, request, 200, domain.Repo{ID: repoID, RemoteURL: endpointTestIdentity, RepositoryID: "repository-fixture", DefaultBranch: "main", ContextProtocol: 1}), nil
+			return capturePushJSON(t, request, 200, domain.Repo{ID: repoID, RemoteURL: endpointTestIdentity, RepositoryID: "repository-fixture", DefaultBranch: "main"}), nil
 		default:
 			if fixture.mode == "repair-denied" {
 				return capturePushJSON(t, request, 403, map[string]string{"error": "synthetic repair denial"}), nil
@@ -152,5 +152,31 @@ func TestEndpointMigrationInsecureInputAndPassiveResolution(t *testing.T) {
 	after, err := os.ReadFile(filepath.Join(fixture.cfg.RepoRoot, ".cxt/config"))
 	if err != nil || !bytes.Equal(current, after) || fixture.requests != calls {
 		t.Fatal("passive resolution had side effects", err)
+	}
+}
+
+// A preference for root documents that an earlier version stored for origin
+// no longer needs the destination to take root documents: the endpoint is
+// saved after the same three checks as for any clone, and the preference is
+// cleared.
+func TestEndpointMigrationClearsAnEarlierRootPreference(t *testing.T) {
+	fixture := newEndpointFixture(t)
+	fixture.mode = "no-root"
+	storeEarlierRootPreference(t, fixture.cfg.RepoRoot, endpointTestIdentity)
+	if err := fixture.migrate(t); err != nil {
+		t.Fatal(err)
+	}
+	if fixture.requests != 3 {
+		t.Fatalf("the migration made %d requests, not the login, connection and repository checks", fixture.requests)
+	}
+	endpoint, _, err := configuredTransport(fixture.cfg)
+	if err != nil || endpoint != endpointTestDestination {
+		t.Fatal("the endpoint was not saved", endpoint, err)
+	}
+	if identity, err := remotecfg.CaptureIdentity(context.Background(), fixture.cfg.RepoRoot); err != nil || identity != domain.DocumentIdentityLegacy {
+		t.Fatal("the earlier preference survived the migration", identity, err)
+	}
+	if raw, err := os.ReadFile(filepath.Join(fixture.cfg.RepoRoot, ".cxt/config")); err != nil || strings.Contains(string(raw), "capture_document") {
+		t.Fatal("the earlier preference is still stored", err)
 	}
 }

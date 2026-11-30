@@ -3,9 +3,10 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '../api';
 import { useT } from '../i18n';
 import type { AssurancePolicy, CredentialApprovalInput } from '../federation';
+import { useDateFormat } from './SpaceParts';
 
 export function EnterpriseCredentialAssurances({ id, owner }: { id: string; owner: boolean }) {
- const t = useT(); const qc = useQueryClient(); const key = ['credentialAssurances', id];
+ const t = useT(); const qc = useQueryClient(); const key = ['credentialAssurances', id]; const { dateTime } = useDateFormat();
  const query = useQuery({ queryKey: key, queryFn: () => api.credentialAssurances(id) });
  const refresh = () => Promise.all([
   qc.invalidateQueries({ queryKey: key }), qc.invalidateQueries({ queryKey: ['enterpriseAudit', id] }),
@@ -32,14 +33,13 @@ export function EnterpriseCredentialAssurances({ id, owner }: { id: string; owne
    <p className="hint">{data.browser_proof ? t('credentialAssurance.ready') : t('credentialAssurance.verifyFirst')}</p>
    <button className="ghost" disabled={query.isFetching} onClick={() => { void refresh(); }}>{t('credentialAssurance.refresh')}</button>
    {data.credentials.length === 0 && <p className="hint">{t('credentialAssurance.empty')}</p>}
-   <ul className="credential-assurances">{data.credentials.map(c => <li key={c.id}>
-    <div><strong>{c.kind.toUpperCase()} · {c.label || t('credentialAssurance.unnamed')}</strong> <code>{c.id}</code>
-     {c.hint && <small>…{c.hint}</small>}
-     <p>{t(`credentialAssurance.${c.state}`)}{c.verified_until && <> · {t('credentialAssurance.until')} <time>{new Date(c.verified_until).toLocaleString()}</time></>}</p>
-     <p className="hint">{t('credentialAssurance.created')} <time>{new Date(c.created_at).toLocaleString()}</time> · {t('credentialAssurance.expires')} <time>{new Date(c.expires_at).toLocaleString()}</time></p>
+   <ul className="credential-assurances">{data.credentials.map(c => <li key={c.id} title={c.id} data-credential={c.id}>
+    <div><strong>{c.kind.toUpperCase()} · {c.label || t('credentialAssurance.unnamed')}{c.hint && <> · …{c.hint}</>}</strong>
+     <p>{t(`credentialAssurance.${c.state}`)}{c.verified_until && <> · {t('credentialAssurance.until')} <time>{dateTime(c.verified_until)}</time></>}</p>
+     <p className="hint">{t('credentialAssurance.created')} <time>{dateTime(c.created_at)}</time> · {t('credentialAssurance.expires')} <time>{dateTime(c.expires_at)}</time></p>
     </div>
     <div className="credential-actions">
-     <button disabled={!data.browser_proof || approve.isPending || revoke.isPending} onClick={() => { if (data.browser_proof) approve.mutate({ target: c.id, proof: data.browser_proof }); }}>{t('credentialAssurance.approve')}</button>
+     <button disabled={!data.browser_proof || approve.isPending || revoke.isPending} onClick={() => { if (data.browser_proof) approve.mutate({ target: c.id, proof: data.browser_proof }); }}>{t(c.state === 'approved' ? 'credentialAssurance.renew' : 'credentialAssurance.approve')}</button>
      {c.state !== 'unapproved' && c.state !== 'revoked' && <button className="ghost" disabled={approve.isPending || revoke.isPending} onClick={() => revoke.mutate(c.id)}>{t('credentialAssurance.revoke')}</button>}
     </div>
    </li>)}</ul>

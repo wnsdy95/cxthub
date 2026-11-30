@@ -1,8 +1,7 @@
 // How a session's conversation reads what its pages leave out: a record too
 // large for a page is read whole when asked for, and one too large to read
 // whole is read a part at a time. Every read goes through the session, so the
-// server holds it to what the reader may see. The CI workflow runs this file by
-// name in a step of its own, with the render window switch on.
+// server holds it to what the reader may see.
 import { expect, test } from '@playwright/test';
 import { capturePageErrors, installApiFixture } from './api-fixture';
 
@@ -78,7 +77,7 @@ test('a large record of a session conversation is read whole or in parts, always
   expect(reads).toEqual(['events?offset=0&limit=20']);
   // The records are the agent's work before its answer: they show when that work is opened.
   await expect(conversation.locator('[data-deferred-event]')).toHaveCount(0);
-  await conversation.getByRole('button', { name: '2 details', exact: true }).click();
+  await conversation.getByRole('button', { name: 'Show the work before this answer (2 steps)', exact: true }).click();
   await expect(conversation.locator('[data-deferred-event]')).toHaveCount(2);
   expect(reads).toEqual(['events?offset=0&limit=20']);
 
@@ -100,14 +99,14 @@ test('a large record of a session conversation is read whole or in parts, always
   const fragment = parts.locator('.event-fragment');
   await expect(fragment).toHaveAttribute('data-fragment-offset', '0');
   await expect(fragment.locator('pre')).toContainText('part-at-0 ');
-  await expect(fragment.getByRole('button', { name: 'Previous fragment' })).toBeDisabled();
-  await fragment.getByRole('button', { name: 'Next fragment' }).click();
+  await expect(fragment.getByRole('button', { name: 'Earlier part' })).toBeDisabled();
+  await fragment.getByRole('button', { name: 'Later part' }).click();
   await expect(fragment).toHaveAttribute('data-fragment-offset', String(partBytes));
   await expect(fragment.locator('pre')).toContainText(`part-at-${partBytes} `);
-  await fragment.getByRole('button', { name: 'Next fragment' }).click();
+  await fragment.getByRole('button', { name: 'Later part' }).click();
   await expect(fragment.locator('pre')).toContainText(`part-at-${2 * partBytes} `);
-  await expect(fragment.getByRole('button', { name: 'Next fragment' })).toBeDisabled();
-  await fragment.getByRole('button', { name: 'Previous fragment' }).click();
+  await expect(fragment.getByRole('button', { name: 'Later part' })).toBeDisabled();
+  await fragment.getByRole('button', { name: 'Earlier part' }).click();
   await expect(fragment.locator('pre')).toContainText(`part-at-${partBytes} `);
   expect(reads.filter(read => read.startsWith('event-fragments?'))).toEqual(
     [0, partBytes, 2 * partBytes].map(offset => `event-fragments?index=2&offset=${offset}&budget=${partBytes}`));

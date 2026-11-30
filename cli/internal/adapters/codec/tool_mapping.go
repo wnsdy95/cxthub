@@ -1,6 +1,6 @@
-// Package codec — tool_mapping.go: Normal tool name mapping table (bidirectional).
-// provider compatibility rules This is the canonical tool_name source of truth (compatibility rules).
-// CIR tool_call.tool_name (canonical name) ↔ provider original name (provider_tool_name) mapping management.
+// tool_mapping.go maps the tool names of Claude Code and Codex to the canonical
+// tool names of CIR and back.
+
 package codec
 
 import (

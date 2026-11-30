@@ -430,3 +430,123 @@ func TestViewEventsSayWhetherADescribedEventDrawsAnything(test *testing.T) {
 		test.Fatalf("index:deferred:empty reasoning:seed summary\n got: %v\nwant: %v", got, want)
 	}
 }
+
+// A tool row the page describes says what it did, when it is small enough to
+// read for that: its tool, its argument or first line, and whether it failed.
+// A large one is described by its size alone.
+func TestViewEventsDescribeAToolRowByWhatItDid(test *testing.T) {
+	large := strings.Repeat("x", 20<<10)
+	fixture := eventPrefixWithJSON(test, []string{
+		viewMessage("user", 10, 5),
+		`{"call_id":"c1","input":{"command":"go test ./...","description":"Run the tests"},"kind":"tool_call","provider_tool_name":"Bash","seq":20,"tool_name":"shell"}`,
+		`{"call_id":"c1","is_error":true,"kind":"tool_result","output":"FAIL: TestParser\nexit status 1","seq":30}`,
+		`{"call_id":"c2","kind":"tool_result","output":"` + large + `","seq":40}`,
+		viewMessage("assistant", 50, 5),
+	})
+	page, err := fixture.viewQueries(&viewResources{}).ReadDocViewEvents(context.Background(), fixture.repo, fixture.document.document.Hash, 0, 20, "chat")
+	if err != nil {
+		test.Fatal(err)
+	}
+	got := make([]string, 0, len(page.Events))
+	for _, event := range page.Events {
+		failed := event.Event.IsError != nil && *event.Event.IsError
+		got = append(got, fmt.Sprintf("%d:%v:%s:%q:%v", event.Index, event.Deferred, event.Event.ProviderToolName, event.Head, failed))
+	}
+	want := []string{`0:false::"":false`, `1:true:Bash:"go test ./...":false`, `2:true::"FAIL: TestParser":true`, `3:true::"":false`, `4:false::"":false`}
+	if !reflect.DeepEqual(got, want) {
+		test.Fatalf("index:deferred:provider tool:head:failed\n got: %v\nwant: %v", got, want)
+	}
+	if page.Events[1].Event.Input != nil || page.Events[2].Event.Output != nil {
+		test.Fatal("a described row carries none of its content")
+	}
+}
+
+// A call between agents is sent in full wherever tool calls are listed, as a
+// message is; other tool traffic, a result and an agent's own work stay
+// described. A call too large for a page is described in every view.
+func TestViewEventsSendsCallsBetweenAgentsInFull(test *testing.T) {
+	large := strings.Repeat("p", 130<<10)
+	fixture := eventPrefixWithJSON(test, []string{
+		`{"blocks":[{"text":"Review the parser.","type":"text"}],"kind":"message","role":"user","seq":0}`,
+		`{"call_id":"toolu_1","input":{"description":"Review parser","prompt":"Read parser.go and list bugs.","subagent_type":"general-purpose"},"kind":"tool_call","provider_tool_name":"Agent","seq":1,"tool_name":"unknown:Agent"}`,
+		`{"call_id":"toolu_2","input":{"command":"go test ./..."},"kind":"tool_call","provider_tool_name":"Bash","seq":2,"tool_name":"shell"}`,
+		`{"call_id":"toolu_1","kind":"tool_result","output":"Async agent launched successfully.","seq":3}`,
+		`{"call_id":"toolu_3","input":{"message":"Fixed two bugs."},"kind":"tool_call","provider_tool_name":"SubagentHandback","seq":4,"tool_name":"unknown:SubagentHandback"}`,
+		`{"call_id":"call_4","input":{"prompt":"Check it.","receiverThreadIds":["t2"],"tool":"spawnAgent"},"kind":"tool_call","seq":5,"tool_name":"unknown:collabAgentToolCall"}`,
+		`{"call_id":"call_5","input":{"status":"running"},"kind":"tool_call","seq":6,"tool_name":"unknown:subAgentActivity"}`,
+		`{"call_id":"toolu_6","input":{"prompt":"` + large + `"},"kind":"tool_call","provider_tool_name":"Agent","seq":7,"tool_name":"unknown:Agent"}`,
+	})
+	for view, want := range map[string]string{
+		"all":     "0:message:full 1:tool_call:full 2:tool_call:later 3:tool_result:later 4:tool_call:full 5:tool_call:full 6:tool_call:later 7:tool_call:later",
+		"chat":    "0:message:full 1:tool_call:later 2:tool_call:later 3:tool_result:later 4:tool_call:later 5:tool_call:later 6:tool_call:later 7:tool_call:later",
+		"prompts": "0:message:full 1:tool_call:later 2:tool_call:later 3:tool_result:later 4:tool_call:later 5:tool_call:later 6:tool_call:later 7:tool_call:later",
+		"raw":     "0:message:full 1:tool_call:full 2:tool_call:full 3:tool_result:full 4:tool_call:full 5:tool_call:full 6:tool_call:full 7:tool_call:later",
+	} {
+		test.Run(view, func(test *testing.T) {
+			var got []string
+			for offset := 0; offset >= 0; {
+				page, err := fixture.viewQueries(&viewResources{}).ReadDocViewEvents(context.Background(), fixture.repo, fixture.document.document.Hash, offset, 20, view)
+				if err != nil {
+					test.Fatal(err)
+				}
+				got = append(got, viewShape(page))
+				if view == "all" && offset == 0 && (page.Events[1].Event.Input["prompt"] != "Read parser.go and list bugs." || page.Events[1].Event.CallID != "toolu_1" ||
+					page.Events[4].Event.Input["message"] != "Fixed two bugs.") {
+					test.Fatalf("a call between agents was not sent with its input: %+v %+v", page.Events[1].Event, page.Events[4].Event)
+				}
+				offset = page.Next
+			}
+			if shape := strings.Join(got, " "); shape != want {
+				test.Fatalf("view %s\n got: %s\nwant: %s", view, shape, want)
+			}
+		})
+	}
+}
+
+// The beginnings of several events are read with the document opened once,
+// as for one event: a search that titles its hits reads no index per hit.
+func TestEventStartsAreReadWithTheDocumentOpenedOnce(test *testing.T) {
+	fixture := eventPrefix(test)
+	fixture.legacy.chunked = true
+	queries, hash := fixture.queries(true), fixture.document.document.Hash
+	if _, err := queries.ReadDocFragments(context.Background(), fixture.repo, hash, 0, 0, 1, 16); err != nil {
+		test.Fatal(err)
+	}
+	once := fixture.scope.stages()
+	fixture.scope.calls = nil
+	starts, err := queries.ReadDocEventStarts(context.Background(), fixture.repo, hash, []int{0, 5, 2, 5, -1, len(fixture.document.events)}, 16)
+	if err != nil {
+		test.Fatal(err)
+	}
+	want := map[int][]byte{}
+	for _, index := range []int{0, 2, 5} {
+		want[index] = []byte(fixture.document.json[index][:16])
+	}
+	if !reflect.DeepEqual(starts, want) {
+		test.Fatalf("starts: %v, want %v", starts, want)
+	}
+	if got := fixture.scope.stages(); !reflect.DeepEqual(got, once) {
+		test.Fatalf("three events read with %v, one with %v", got, once)
+	}
+	// A whole event shorter than the budget is read whole.
+	if whole, err := queries.ReadDocEventStarts(context.Background(), fixture.repo, hash, []int{6}, 1024); err != nil || string(whole[6]) != fixture.document.json[6] {
+		test.Fatalf("a short event: %v %v", whole, err)
+	}
+	if none, err := queries.ReadDocEventStarts(context.Background(), fixture.repo, hash, nil, 16); err != nil || len(none) != 0 {
+		test.Fatalf("no event: %v %v", none, err)
+	}
+	for name, call := range map[string]func() error{
+		"no budget": func() error {
+			_, err := queries.ReadDocEventStarts(context.Background(), fixture.repo, hash, []int{0}, 0)
+			return err
+		},
+		"too many events": func() error {
+			_, err := queries.ReadDocEventStarts(context.Background(), fixture.repo, hash, make([]int, 201), 16)
+			return err
+		},
+	} {
+		if err := call(); !errors.Is(err, domain.ErrValidation) {
+			test.Errorf("%s: %v", name, err)
+		}
+	}
+}

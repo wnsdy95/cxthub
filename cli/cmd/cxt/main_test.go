@@ -43,7 +43,9 @@ func TestCommandsThatOnlyLookCreateNothingAndAskNothing(t *testing.T) {
 	for _, command := range [][]string{{"segments", "--json"}, {"segments"}, {"log"}, {"log", "--json"}, {"remote", "-v"}, {"remote"},
 		{"config", "segments.auto"}, {"config", "secrets.scrub"}, {"settings", "list"}, {"version"},
 		// What a hook runs in a folder that was never set up.
-		{"git-hook", "wake"}, {"git-hook", "post-commit"}, {"git-hook", "branch-transaction", "prepared", "1"}, {"git-hook", "segment-collect"}} {
+		{"git-hook", "wake"}, {"git-hook", "post-commit"}, {"git-hook", "branch-transaction", "prepared", "1"}, {"git-hook", "segment-collect"},
+		// The update check a command starts in the background; a development build checks nothing.
+		{"git-hook", "update-check"}} {
 		if err := run(append([]string{"cxt"}, command...)); err != nil {
 			t.Fatalf("%v: %v", command, err)
 		}

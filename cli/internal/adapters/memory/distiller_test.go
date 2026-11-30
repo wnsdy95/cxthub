@@ -30,6 +30,7 @@ Summary:
    - **Overlay graft**: appendDiverged never rewrites Parents; reachability = Parents ∪ GraftParents.
    - Reflog: append-only ref-move log (FS reflog.jsonl / PG reflog table 0028).
      nested detail line that must not become its own fact
+     - nested bullet that must not become its own fact
 3. Files and Code Sections:
    - backend/internal/domain/entities.go — ReachabilityParents()
 4. Errors and fixes:
@@ -400,5 +401,115 @@ func TestDistillDoesNotPromoteSeedDigestAsAgentCompaction(t *testing.T) {
 	}
 	if !strings.Contains(d2.Summary, "The user is dogfooding cxthub.") {
 		t.Fatalf("real agent summary lost priority:\n%s", d2.Summary[:200])
+	}
+}
+
+// providerClosing is what Claude Code writes under its compaction summary for
+// the session it compacted.
+const providerClosing = `
+
+If you need specific details from before compaction (like exact code snippets, error messages, or content you generated), read the full transcript at: /home/alice/.claude/projects/-home-alice-app/s1.jsonl
+Continue the conversation from where it left off without asking the user any further questions.
+
+The messages after this summary are the most recent messages from before compaction.`
+
+// The closing paragraphs are not memory: they are cut, and the conversation
+// after the summary follows under a header that says the summary is there.
+func TestDistillCutsTheProviderClosingBlockAndHeadsTheDelta(t *testing.T) {
+	cir := domain.CIRDocument{Envelope: domain.Envelope{SourceProvider: domain.ProviderClaude}, Events: []domain.Event{
+		{Kind: domain.EventMessage, Role: "user", CompactSummary: true, Blocks: []domain.ContentBlock{{Type: "text", Text: structuredSummary + providerClosing}}},
+		{Kind: domain.EventMessage, Role: "user", Blocks: []domain.ContentBlock{{Type: "text", Text: "Also handle inline tables."}}},
+		{Kind: domain.EventMessage, Role: "assistant", Blocks: []domain.ContentBlock{{Type: "text", Text: "Inline tables are parsed."}}},
+	}}
+	d, err := NewRuleDistiller().Distill(context.Background(), cir, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, gone := range []string{"If you need specific details", "read the full transcript", "Continue the conversation", "The messages after this summary", "extractive fallback; provider compaction summary unavailable"} {
+		if strings.Contains(d.Summary, gone) {
+			t.Fatalf("%q survived:\n%s", gone, d.Summary)
+		}
+	}
+	if !strings.Contains(d.Summary, "   Immediately before this summary...\n\n[cxt conversation delta v1]\nConversation after the summary above:\n") ||
+		!strings.Contains(d.Summary, "- Also handle inline tables.") || !strings.Contains(d.Summary, "- Inline tables are parsed.") {
+		t.Fatalf("summary and delta:\n%s", d.Summary)
+	}
+	if !d.TasksAuthoritative || len(d.OpenTasks) != 2 || len(d.KeyFacts) != 2 {
+		t.Fatalf("structure: facts %v, tasks %v, %v", d.KeyFacts, d.OpenTasks, d.TasksAuthoritative)
+	}
+	// Without a compaction summary the digest keeps the fallback header.
+	plain := cir
+	plain.Events = cir.Events[1:]
+	if d, err := NewRuleDistiller().Distill(context.Background(), plain, nil); err != nil || !strings.HasPrefix(d.Summary, domain.ExtractiveFallbackHeader) {
+		t.Fatalf("fallback: %v\n%s", err, d.Summary)
+	}
+}
+
+// Recent user intent is what the session was asked: the person's words, and
+// in a sub-session its parent's messages. Notices, sub-agents' reports and
+// other sessions' messages are not, whether the CLI marked them (role system,
+// a harness author, an agent message without a recipient) or they are older
+// unmarked text. Messages between agents are no assistant outcome either.
+func TestDistillKeepsNoticesAndForwardedMessagesOutOfUserIntent(t *testing.T) {
+	text := func(role, text string) domain.Event {
+		return domain.Event{Kind: domain.EventMessage, Role: role, Blocks: []domain.ContentBlock{{Type: "text", Text: text}}}
+	}
+	agent := func(role, author, recipient, body string) domain.Event {
+		ev := text(role, body)
+		ev.AgentMessage, ev.AgentAuthor, ev.AgentRecipient = true, author, recipient
+		return ev
+	}
+	cir := domain.CIRDocument{Envelope: domain.Envelope{SourceProvider: domain.ProviderClaude}, Events: []domain.Event{
+		text("user", "Add TOML support to the parser."),
+		text("system", "<system-reminder>A Codex-style system notice.</system-reminder>"),
+		agent("user", domain.ClaudeCodeHarnessAuthor, "", "Base directory for this skill: /work/skills/review"),
+		agent("user", "a1", "", "Another Claude session sent a message:\n<agent-message from=\"a1\">\n[Subagent hand-back] The report follows:\n  MARKED HAND-BACK\n</agent-message>"),
+		agent("user", "bridge:session_X", "", "[A message from another Claude session: n]"),
+		agent("user", "parent-session", "a1", "PARENT REQUEST to the sub-agent."),
+		text("user", "<task-notification>\n<task-id>b1</task-id>\n<status>completed</status>\n</task-notification>"),
+		text("user", "Another Claude session sent a message: <agent-message from=\"a2\"> [Subagent hand-back] OLD HAND-BACK </agent-message>"),
+		text("user", "The coordinator sent a message while you were working:\nOLD COORDINATOR MESSAGE."),
+		text("user", "[Request interrupted by user]"),
+		agent("assistant", "/root/reviewer", "/root", "PROVIDER-INTERNAL AGENT MESSAGE"),
+		text("assistant", "The parser reads TOML."),
+	}}
+	d, err := NewRuleDistiller().Distill(context.Background(), cir, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	users := d.Summary[strings.Index(d.Summary, "Recent user intent:"):strings.Index(d.Summary, "Recent assistant outcomes:")]
+	if got := strings.Count(users, "\n- "); got != 3 {
+		t.Fatalf("%d user intent items:\n%s", got, d.Summary)
+	}
+	for _, kept := range []string{"Add TOML support to the parser.", "PARENT REQUEST to the sub-agent.", "OLD COORDINATOR MESSAGE."} {
+		if !strings.Contains(users, kept) {
+			t.Fatalf("%q was lost:\n%s", kept, d.Summary)
+		}
+	}
+	for _, gone := range []string{"system notice", "Base directory", "MARKED HAND-BACK", "A message from another Claude session", "task-notification", "OLD HAND-BACK", "Request interrupted", "PROVIDER-INTERNAL"} {
+		if strings.Contains(d.Summary, gone) {
+			t.Fatalf("%q is in the digest:\n%s", gone, d.Summary)
+		}
+	}
+	// A conversation of notices alone falls back to the diagnostic line, which
+	// counts and quotes no notice as a request.
+	notices := domain.CIRDocument{Envelope: domain.Envelope{SourceProvider: domain.ProviderClaude}, Events: cir.Events[6:7]}
+	if d, err := NewRuleDistiller().Distill(context.Background(), notices, nil); err != nil || !strings.Contains(d.Summary, "0 user / 0 assistant messages") || strings.Contains(d.Summary, "task-notification") {
+		t.Fatalf("notices alone: %v\n%s", err, d.Summary)
+	}
+}
+
+// Only top-level bullets of a section become facts: the nested ones are
+// indented five spaces, the top-level ones three.
+func TestDistillTakesTopLevelBulletsOnly(t *testing.T) {
+	d := distillWithSummary(t, `Summary:
+2. Key Technical Concepts:
+   - Top-level fact one.
+     - Nested bullet one.
+    - Four spaces still count as top level.
+      - Nested bullet two.
+   - Top-level fact two.`)
+	if strings.Join(d.KeyFacts, "|") != "Top-level fact one.|Four spaces still count as top level.|Top-level fact two." {
+		t.Fatalf("facts: %v", d.KeyFacts)
 	}
 }

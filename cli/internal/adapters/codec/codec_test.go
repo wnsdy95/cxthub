@@ -160,3 +160,42 @@ func TestSchemaConformance(t *testing.T) {
 		t.Errorf("message must include role, got %s", b)
 	}
 }
+
+// What Claude Code wrote on the user's side reaches a Codex fork as a user
+// message, whether it is stored as role system or as a notice marked by its
+// author, exactly as an unmarked one always did.
+func TestClaudeNoticesReachACodexForkAsUserMessages(t *testing.T) {
+	notice := domain.Event{Kind: domain.EventMessage, Role: "user", AgentMessage: true, AgentAuthor: domain.ClaudeCodeHarnessAuthor,
+		Blocks: []domain.ContentBlock{{Type: "text", Text: "<task-notification>done</task-notification>"}}}
+	system := domain.Event{Kind: domain.EventMessage, Role: "system", Blocks: []domain.ContentBlock{{Type: "text", Text: "a tool's note"}}}
+	doc := domain.CIRDocument{Envelope: domain.Envelope{CIRVersion: domain.CIRVersionV2, SourceProvider: domain.ProviderClaude, SessionOriginID: "s1"},
+		Events: []domain.Event{notice, system}}
+	roles := func(doc domain.CIRDocument) []string {
+		wire, err := NewCodexCodec().Encode(context.Background(), doc, domain.ProviderCodex)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var out []string
+		for _, rawLine := range strings.Split(strings.TrimSpace(string(wire)), "\n") {
+			var line codexLine
+			if err := json.Unmarshal([]byte(rawLine), &line); err != nil {
+				t.Fatal(err)
+			}
+			var item codexResponseItem
+			if line.Type != "response_item" || json.Unmarshal(line.Payload, &item) != nil || item.Type != "message" {
+				continue
+			}
+			out = append(out, item.Role+":"+item.Content[0].Type)
+		}
+		return out
+	}
+	if got := roles(doc); strings.Join(got, ",") != "user:input_text,user:input_text" {
+		t.Fatalf("Codex messages of a Claude conversation = %v", got)
+	}
+	// A Codex conversation's own system message stays one.
+	doc.Envelope.SourceProvider = domain.ProviderCodex
+	doc.Events = []domain.Event{system}
+	if got := roles(doc); strings.Join(got, ",") != "system:input_text" {
+		t.Fatalf("Codex messages of a Codex conversation = %v", got)
+	}
+}

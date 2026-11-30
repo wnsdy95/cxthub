@@ -1,14 +1,15 @@
-// Package chunkcas is the single source of truth for session doc chunk CAS decomposition/reassembly rules.
+// Package chunkcas splits a conversation document into content-addressed
+// chunks at the same byte offsets as the server.
 //
-// Adapters/storage and adapters/backendclient must use the same rules to ensure that chunk hashes match locally ↔ server for deduplication/delta transmission to work. Rules:
-//
-//   - Canonical bytes must be exactly `{"envelope":<env>,"events":[<e1>,…]}` (key sorted and compact).
-//   - v1 keeps whole canonical events joined with '\n' for old peer compatibility.
-//   - v2 chunks the canonical events-array interior at fixed byte offsets, so one event can be arbitrarily large.
-//   - Both formats keep closed append-only prefixes stable. Chunk hash = HashContent(chunk bytes).
-//   - DocHash is always the hash of the entire canonical — unchanged regardless of chunking.
-//
-// Plan returns only the plan for reassembly==original validation (ok=false — fallback).
+// The server and cxt must cut a document at the same places, so that a chunk
+// the server already holds is never sent again. The document is its canonical
+// JSON, `{"envelope":...,"events":[...]}` with sorted keys and no spaces, and
+// its hash is the hash of those bytes however it is cut. cxt writes format v2,
+// which cuts the events at fixed 512 KiB offsets, so one event can be of any
+// size; it still accepts manifests of format v1, which kept whole events. When
+// events are appended, every full chunk of the shorter document stays the
+// same and only its last, partial chunk changes. Assemble builds the canonical
+// bytes from an envelope and its events.
 package chunkcas
 
 import (
@@ -22,7 +23,7 @@ import (
 const ChunkTarget = 512 << 10
 
 // MaxPortableChunkBytes is the raw body limit for one bounded HTTP batch. v2 chunks are always
-// below it; only PlanDocV1 falls back when one whole event exceeds it.
+// below it.
 const MaxPortableChunkBytes = 2 << 20
 
 const (

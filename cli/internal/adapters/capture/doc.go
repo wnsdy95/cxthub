@@ -1,14 +1,6 @@
-// Package capture contains the concrete implementation of the CaptureSource outbound port.
+// Package capture masks secrets in session content before cxt uploads it.
 //
-// It detects active session files relative to the current working directory and receives hook events.
-// Incremental capture, debouncing, and secret scrubbing are also internal logic of this package.
-//
-// Implementations:
-//   - ClaudeCaptureSource: Detects *.jsonl files in ~/.claude/projects/<cwd-encoded>/
-//   - CodexCaptureSource: Detects rollout-*.jsonl files in ~/.codex/sessions/YYYY/MM/DD/
-//   - CaptureCoordinator: Common adjuster for automatic/manual capture (debouncing/incremental/lock gate)
-//
-// Dependency rules (domain model):
-//   - Only imports domain + ports.outbound + ports.inbound (SaveSession consumer).
-//   - Does not import other adapters/* packages.
+// It applies the .cxtsecrets values, pattern scrubbing and the repository's
+// masking settings. It also finds Codex rollout files for the memory readers
+// and reads and writes the team's settings folders (.claude, .agents, .codex).
 package capture

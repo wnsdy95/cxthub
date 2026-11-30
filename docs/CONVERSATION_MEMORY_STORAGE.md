@@ -21,10 +21,32 @@ and who may read which part of it, is described in the
   range starts in the conversation and how many events it holds. The report
   is stored separately from the documents.
 - When a report no longer names a document the report before it named,
-  because the session went on or was masked another way, that document is
-  deleted when no other report uses it. The pieces it was stored in stay in the server's
-  storage until pieces no document uses are removed; with the file store that
-  is `cxtd repack`, and the PostgreSQL store has no such step yet.
+  because the session went on, was masked another way or was built again by
+  a release of cxt that reads the records into other events, that document is
+  deleted when no other report uses it. The chunks it was stored in stay in
+  the server's storage, and still count toward the workspace's storage use,
+  until chunks no document uses are removed; with the file store that is
+  `cxtd repack`, and the PostgreSQL store has no such step yet.
+- A report that names no document is not taken over a stored report that
+  names some: the run that sent it could not upload the conversation (its
+  records changed while they were read, a document was refused, or the
+  records could not be read), and taking it would delete the conversation.
+  The server answers `conversation_kept`; the stored report and its
+  conversation stay, and the next run sends both. A report that names a
+  document the repository does not hold is answered `content_not_held`, and
+  cxt then uploads the whole conversation again instead of the parts it
+  sealed earlier.
+- A report that names a document in the manifest-root format is refused
+  (`unsupported_document_identity`), whatever the repository requires; the
+  same report sent again unchanged is answered as stored. The server reads
+  conversations only as the hash of the canonical document. The root
+  documents it held were converted into that format from the chunks it held
+  already, and each report that named one names the converted document
+  (`cxt-admin convert-root-docs`, see [deploy/RENDER.md](../deploy/RENDER.md)).
+  The text search keeps of an event leaves out the NUL character, which a
+  database text column cannot hold, and is at most the first 256 KiB of the
+  event's text: the database takes many times a text's size in memory to
+  store and index it. The whole event is still stored and read.
 
 ## Compatibility and implementation boundaries
 
@@ -76,11 +98,21 @@ create new roots are separate capabilities. `CXT_CONVERSATION_ROOT_PUBLICATION`
 on the server admits new root documents; turning it off stops new root
 admission, while compatible binaries keep reading existing roots.
 
-On the CLI, `cxt config capture.identity cxt-manifest-sha256-v1` checks the
-configured origin's repository and upload capabilities and then saves the
-preference for that destination. It does not enable the server policy. The
-default is the whole-document identity (`legacy`). Changing the identity makes
-the collector build every conversation again.
+The CLI sends every conversation as one whole document (the `legacy`
+identity), whatever the clone's configuration says, and never sends a root
+document. Earlier versions stored a preference for root documents with
+`cxt config capture.identity cxt-manifest-sha256-v1`; cxt now refuses that
+value, ignores a stored preference, and clears it with
+`cxt config capture.identity legacy`, which works offline. In a clone that sent
+root documents, the first automatic upload after the upgrade reads again, as a
+whole document, the conversation of each session it uploads by itself: those
+recorded since automatic reading began in the clone. Where the server has
+converted the clone's root documents, it already holds those whole documents
+and the reports that name them, so nothing new is sent. Sessions recorded
+before then, which were uploaded on request, are not read again: their copies
+under `.cxt/sessions` still name the root documents until one
+`cxt segments push`, and `cxt segments doctor` names them in one
+`converted-on-server` finding.
 
 Before a repository is opted in, replace all API and MCP instances, workers and
 maintenance binaries with compatible versions and drain older instances.

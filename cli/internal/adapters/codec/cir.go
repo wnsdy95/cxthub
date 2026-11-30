@@ -1,5 +1,5 @@
-// Package codec — cir.go: CIR-related internal utilities (shared logic for two codecs).
-// Public interfaces are ClaudeCodec / CodexCodec; this file contains internal shared logic.
+// cir.go holds the CIR helpers that both codecs share.
+
 package codec
 
 import (

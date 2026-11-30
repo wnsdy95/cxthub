@@ -3,9 +3,12 @@ package app
 import (
 	"context"
 	"errors"
+	"fmt"
+	"reflect"
 	"sort"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/wnsdy95/cxthub/backend/internal/domain"
 )
@@ -179,5 +182,182 @@ func searchFindsWhatTheReaderMayRead(t *testing.T, sizes []int) {
 	}
 	if _, err := service.SearchAnchored(systemTestContext(), repo, "parser"); !errors.Is(err, domain.ErrForbidden) {
 		t.Fatalf("a search by the server itself: %v", err)
+	}
+}
+
+// A conversation hit is titled by who said the message: another agent, the
+// coding tool, or the speaker's role. The marks decide; a user message
+// without them, as a CLI converted it before it read them, is read by the
+// shared text rules.
+func TestSearchHitSaysWhetherAnAgentOrTheToolSaidIt(t *testing.T) {
+	fixture := anchoredPublicationFixture(t)
+	service, repo := fixture.service, fixture.repo
+	alice := anchoredActor("member-a")
+	events := []domain.CIREvent{
+		{Kind: domain.EventMessage, Role: domain.RoleUser, Blocks: []domain.ContentBlock{{Type: "text", Text: "Fix the widget parser."}}},
+		{Kind: domain.EventMessage, Role: domain.RoleAssistant, Blocks: []domain.ContentBlock{{Type: "text", Text: "The widget parser is fixed."}}},
+		{Kind: domain.EventMessage, Role: domain.RoleUser, AgentMessage: true, AgentAuthor: "a1", Blocks: []domain.ContentBlock{{Type: "text", Text: "Report: the widget tests pass."}}},
+		{Kind: domain.EventMessage, Role: domain.RoleUser, AgentMessage: true, AgentAuthor: "harness:claude-code", Blocks: []domain.ContentBlock{{Type: "text", Text: "Base directory for the widget skill."}}},
+		{Kind: domain.EventMessage, Role: domain.RoleSystem, Blocks: []domain.ContentBlock{{Type: "text", Text: "Widget approval mode changed."}}},
+		{Kind: domain.EventMessage, Role: domain.RoleUser, Blocks: []domain.ContentBlock{{Type: "text", Text: "<task-notification>\n<summary>Widget build finished</summary>\n</task-notification>"}}},
+		{Kind: domain.EventMessage, Role: domain.RoleUser, Blocks: []domain.ContentBlock{{Type: "text", Text: "Another Claude session sent a message:\n<agent-message from=\"a2\">\nWidget docs written."}}},
+		{Kind: domain.EventMessage, Role: domain.RoleUser, AgentMessage: true, AgentAuthor: "parent-session", AgentRecipient: "a3", Blocks: []domain.ContentBlock{{Type: "text", Text: "Review the widget parser."}}},
+		{Kind: domain.EventMessage, Role: domain.RoleUser, CompactSummary: true, Blocks: []domain.ContentBlock{{Type: "text",
+			Text: "This session is being continued from a previous conversation that ran out of context.\n\nSummary:\n1. The widget lexer was split."}}},
+		{Kind: domain.EventMessage, Role: domain.RoleUser, CompactSummary: true, Blocks: []domain.ContentBlock{{Type: "text",
+			Text: "[cxt] This session was resumed from a branch context seed. 12 events were omitted.\n\nThe widget scanner was rewritten."}}},
+	}
+	doc := domain.SessionDoc{CIR: domain.CIRDocument{}}
+	doc.CIR.Envelope.CIRVersion, doc.CIR.Envelope.SourceProvider = domain.CIRVersionV2, "claude"
+	for index := range events {
+		events[index].Seq = index
+	}
+	doc.CIR.Events = events
+	raw, err := domain.CanonicalBytes(doc.CIR)
+	if err != nil {
+		t.Fatal(err)
+	}
+	doc.Hash = domain.HashContent(raw)
+	if _, err := fixture.storage.PutDoc(systemTestContext(), repo, doc); err != nil {
+		t.Fatal(err)
+	}
+	body := domain.AnchoredSessionBody{RuleVersion: domain.AnchoredSessionRuleVersion, Scope: domain.AnchoredScopeFolder, Records: len(events),
+		Content: &domain.AnchoredContent{Events: len(events), Parts: []domain.AnchoredContentPart{{Doc: doc.Hash, Events: len(events)}}},
+		Uncommitted: &domain.AnchoredUncommitted{AnchoredRange: domain.AnchoredRange{First: "m0", Last: "m9", FirstOrdinal: 0, LastOrdinal: len(events) - 1, FirstEvent: 0, Events: len(events)},
+			Places: []domain.AnchoredPlace{{Worktree: "app", Branch: "topic", Rule: domain.AnchoredPlaceRecorded}}}}
+	if _, err := service.PutAnchoredSession(alice, repo, domain.ProviderClaude, "session-w", body); err != nil {
+		t.Fatal(err)
+	}
+	want := map[int]string{0: "user", 1: "assistant", 2: "agent", 3: "notice", 4: "notice", 5: "notice", 6: "agent", 7: "agent", 8: "summary", 9: "summary"}
+	got := map[int]string{}
+	for _, query := range []string{"fix the widget", "the widget parser is", "widget tests", "widget skill", "widget approval", "widget build", "widget docs", "review the widget", "widget lexer", "widget scanner"} {
+		found, err := service.SearchAnchored(alice, repo, query)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, hit := range found.Hits {
+			if hit.Kind == domain.AnchoredHitSegment && hit.Event != nil {
+				got[*hit.Event] = hit.Title
+			}
+		}
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("hit titles by event:\n got %v\nwant %v", got, want)
+	}
+}
+
+// In a Claude sub-session converted before the marks were read, what is on
+// the user's side and is not the tool's notice is the parent's request or
+// message, as the web shows it. A Codex sub-session is read as it is.
+func TestSearchHitInASubSessionTakesItsUserSideForTheParent(t *testing.T) {
+	fixture := anchoredPublicationFixture(t)
+	service, repo := fixture.service, fixture.repo
+	alice := anchoredActor("member-a")
+	put := func(provider domain.ProviderKind, sessionID string, events []domain.CIREvent) {
+		t.Helper()
+		doc := domain.SessionDoc{CIR: domain.CIRDocument{Events: events}}
+		doc.CIR.Envelope.CIRVersion, doc.CIR.Envelope.SourceProvider = domain.CIRVersionV1, provider
+		for index := range doc.CIR.Events {
+			doc.CIR.Events[index].Seq = index
+		}
+		raw, err := domain.CanonicalBytes(doc.CIR)
+		if err != nil {
+			t.Fatal(err)
+		}
+		doc.Hash = domain.HashContent(raw)
+		if _, err := fixture.storage.PutDoc(systemTestContext(), repo, doc); err != nil {
+			t.Fatal(err)
+		}
+		body := domain.AnchoredSessionBody{RuleVersion: domain.AnchoredSessionRuleVersion, Scope: domain.AnchoredScopeFolder, Records: len(events), Sub: true, Parent: "session-parent",
+			Spawn:   &domain.AnchoredSpawn{AtRecord: "m1", AtOrdinal: 0, Rule: domain.AnchoredSpawnStartTime},
+			Content: &domain.AnchoredContent{Events: len(events), Parts: []domain.AnchoredContentPart{{Doc: doc.Hash, Events: len(events)}}},
+			Uncommitted: &domain.AnchoredUncommitted{AnchoredRange: domain.AnchoredRange{First: "s0", Last: fmt.Sprintf("s%d", len(events)-1), FirstOrdinal: 0, LastOrdinal: len(events) - 1, FirstEvent: 0, Events: len(events)},
+				Places: []domain.AnchoredPlace{{Worktree: "app", Branch: "topic", Rule: domain.AnchoredPlaceRecorded}}}}
+		if _, err := service.PutAnchoredSession(alice, repo, provider, sessionID, body); err != nil {
+			t.Fatal(err)
+		}
+	}
+	text := func(role domain.Role, value string) domain.CIREvent {
+		return domain.CIREvent{Kind: domain.EventMessage, Role: role, Blocks: []domain.ContentBlock{{Type: "text", Text: value}}}
+	}
+	put(domain.ProviderClaude, "child-claude", []domain.CIREvent{
+		text(domain.RoleUser, "Review the gizmo parser."),
+		text(domain.RoleUser, "[Request interrupted by user] Gizmo stop."),
+		text(domain.RoleAssistant, "The gizmo parser is reviewed."),
+		{Kind: domain.EventMessage, Role: domain.RoleUser, CompactSummary: true, Blocks: []domain.ContentBlock{{Type: "text",
+			Text: "This session is being continued from a previous conversation that ran out of context.\n\nSummary:\n1. The gizmo tokens were counted."}}},
+		{Kind: domain.EventMessage, Role: domain.RoleUser, CompactSummary: true, Blocks: []domain.ContentBlock{{Type: "text",
+			Text: "[cxt seed] Branch-switch context: main -> topic\n\nThe gizmo cache was dropped."}}},
+	})
+	put(domain.ProviderCodex, "child-codex", []domain.CIREvent{text(domain.RoleUser, "Review the gizmo lexer.")})
+	got := map[string]string{}
+	for _, query := range []string{"review the gizmo", "gizmo stop", "gizmo parser is", "gizmo tokens", "gizmo cache"} {
+		found, err := service.SearchAnchored(alice, repo, query)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, hit := range found.Hits {
+			if hit.Kind == domain.AnchoredHitSegment && hit.Event != nil {
+				got[fmt.Sprintf("%s/%d", hit.SessionID, *hit.Event)] = hit.Title
+			}
+		}
+	}
+	want := map[string]string{"child-claude/0": "agent", "child-claude/1": "notice", "child-claude/2": "assistant", "child-claude/3": "summary", "child-claude/4": "summary", "child-codex/0": "user"}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("hit titles:\n got %v\nwant %v", got, want)
+	}
+}
+
+// A conversation hit is dated by when its message was recorded, not by the
+// end of the whole session; a message that says no time is dated by the end
+// of the part it is in.
+func TestSearchHitIsDatedByItsMessage(t *testing.T) {
+	fixture := anchoredPublicationFixture(t)
+	service, repo := fixture.service, fixture.repo
+	alice := anchoredActor("member-a")
+	events := []domain.CIREvent{
+		{Kind: domain.EventMessage, Role: domain.RoleUser, TS: "2031-01-02T03:04:05Z", Blocks: []domain.ContentBlock{{Type: "text", Text: "Fix the gadget parser."}}},
+		{Kind: domain.EventMessage, Role: domain.RoleAssistant, Blocks: []domain.ContentBlock{{Type: "text", Text: "The gadget lexer is split."}}},
+	}
+	doc := domain.SessionDoc{CIR: domain.CIRDocument{}}
+	doc.CIR.Envelope.CIRVersion, doc.CIR.Envelope.SourceProvider = domain.CIRVersionV2, "claude"
+	for index := range events {
+		events[index].Seq = index
+	}
+	doc.CIR.Events = events
+	raw, err := domain.CanonicalBytes(doc.CIR)
+	if err != nil {
+		t.Fatal(err)
+	}
+	doc.Hash = domain.HashContent(raw)
+	if _, err := fixture.storage.PutDoc(systemTestContext(), repo, doc); err != nil {
+		t.Fatal(err)
+	}
+	partEnd := time.Date(2031, 1, 3, 0, 0, 0, 0, time.UTC)
+	sessionEnd := time.Date(2031, 2, 1, 0, 0, 0, 0, time.UTC)
+	body := domain.AnchoredSessionBody{RuleVersion: domain.AnchoredSessionRuleVersion, Scope: domain.AnchoredScopeFolder, Records: len(events), EndedAt: &sessionEnd,
+		Content: &domain.AnchoredContent{Events: len(events), Parts: []domain.AnchoredContentPart{{Doc: doc.Hash, Events: len(events)}}},
+		Uncommitted: &domain.AnchoredUncommitted{AnchoredRange: domain.AnchoredRange{First: "m0", Last: "m1", FirstOrdinal: 0, LastOrdinal: 1, FirstEvent: 0, Events: len(events), EndedAt: &partEnd},
+			Places: []domain.AnchoredPlace{{Worktree: "app", Branch: "topic", Rule: domain.AnchoredPlaceRecorded}}}}
+	if _, err := service.PutAnchoredSession(alice, repo, domain.ProviderClaude, "session-t", body); err != nil {
+		t.Fatal(err)
+	}
+	for query, want := range map[string]time.Time{"gadget parser": time.Date(2031, 1, 2, 3, 4, 5, 0, time.UTC), "gadget lexer": partEnd} {
+		found, err := service.SearchAnchored(alice, repo, query)
+		if err != nil {
+			t.Fatal(err)
+		}
+		dated := false
+		for _, hit := range found.Hits {
+			if hit.Kind == domain.AnchoredHitSegment {
+				if hit.At == nil || !hit.At.Equal(want) {
+					t.Fatalf("%s: dated %v, want %v", query, hit.At, want)
+				}
+				dated = true
+			}
+		}
+		if !dated {
+			t.Fatalf("%s: no conversation hit", query)
+		}
 	}
 }

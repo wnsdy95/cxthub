@@ -2,12 +2,17 @@ import { useState, type FormEvent } from 'react';
 import { firebaseEnabled, githubLoginEnabled, AuthStepError } from '../auth';
 import { useLogin, useSignUp } from '../hooks';
 import { useT, Rich } from '../i18n';
+import { LocaleSwitcher } from './LocaleSwitcher';
 
-export function Login() {
+/**
+ * The sign-in card. `reason` says why it appeared (a link that needs an
+ * account); `onBack` leaves it for the page the person came from.
+ */
+export function Login({ initialMode = 'login', reason, onBack }: { initialMode?: 'login' | 'signup'; reason?: string; onBack?: () => void } = {}) {
   const t = useT();
   const login = useLogin();
   const signUp = useSignUp();
-  const [authMode, setAuthMode] = useState<'login' | 'signup'>('login');
+  const [authMode, setAuthMode] = useState<'login' | 'signup'>(initialMode);
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [name, setName] = useState('');
@@ -50,16 +55,25 @@ export function Login() {
   return (
     <div className="auth-wrap">
       <div className="auth-card">
+        {onBack && (
+          <button type="button" className="ghost auth-back" onClick={onBack}>
+            ← {t('auth.back')}
+          </button>
+        )}
         <div className="auth-head">
           <div className="brand">
             cxthub<span>/</span>
           </div>
-          <span className="mode-chip">{firebaseEnabled ? 'FIREBASE' : 'DEV'}</span>
+          <div className="auth-head-side">
+            {!firebaseEnabled && <span className="mode-chip">DEV</span>}
+            <LocaleSwitcher className="in-form" />
+          </div>
         </div>
-        <p className="sub">{t('auth.tagline')}</p>
+        <p className="auth-tagline">{t('auth.tagline')}</p>
+        {reason && <p className="auth-reason" role="status">{reason}</p>}
 
         {firebaseEnabled && (
-          <div className="auth-tabs" role="tablist" aria-label={t('auth.tabLogin')}>
+          <div className="auth-tabs" role="tablist" aria-label={t('auth.tabsLabel')}>
             <button
               type="button"
               role="tab"

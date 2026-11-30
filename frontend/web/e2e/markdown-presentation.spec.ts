@@ -102,6 +102,32 @@ test('Markdown renders actual block and inline elements with the production styl
   expect(errors).toEqual([]);
 });
 
+test('Markdown draws tables in a scroller, quotes, rules, italics and the numbering of a list', async ({ page }) => {
+  const errors = await harness(page, [
+    '| File | Change |',
+    '| --- | --- |',
+    '| `a.go` | *new* check |',
+    '',
+    '> quoted',
+    '',
+    '---',
+    '',
+    '2. second',
+    '   continues',
+    '   - nested',
+    '3. third',
+  ].join('\n'));
+  const root = page.locator('#root > .md');
+  expect(await root.evaluate(element => Array.from(element.children, child => child.tagName))).toEqual(['DIV', 'BLOCKQUOTE', 'HR', 'OL']);
+  await expect(root.locator(':scope > .md-table')).toHaveCSS('overflow-x', 'auto');
+  await expect(root.locator('th')).toHaveText(['File', 'Change']);
+  await expect(root.locator('td em')).toHaveText('new');
+  await expect(root.locator(':scope > ol')).toHaveAttribute('start', '2');
+  await expect(root.locator(':scope > ol > li')).toHaveCount(2);
+  await expect(root.locator(':scope > ol > li').first().locator('ul > li')).toHaveText('nested');
+  expect(errors).toEqual([]);
+});
+
 const unicodeWhitespace = 'A\u00a0\u00a0B\u2003\u2003C\u2009\u2009D\u202f\u202fE\u3000\u3000F\u200b\u200bG\ufeff\ufeffH\f\fI\v\vJ';
 
 for (const scenario of [

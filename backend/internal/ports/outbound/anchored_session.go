@@ -14,7 +14,11 @@ import (
 type AnchoredSessionStore interface {
 	GetAnchoredSession(ctx context.Context, repo domain.ContentHash, provider domain.ProviderKind, sessionID string) (domain.AnchoredSession, error)
 	ListAnchoredSessions(ctx context.Context, repo domain.ContentHash, uploader string) ([]domain.AnchoredSession, error)
-	// ListRepositoryAnchoredSessions lists the reports of every uploader, by tool then identifier.
+	// ListRepositoryAnchoredSessions lists the reports of every uploader, by
+	// tool then identifier. A stored report that does not decode or validate,
+	// such as one a newer server stored with a field this one does not know,
+	// is left out and logged by its key, so that it hides no other report;
+	// GetAnchoredSession still fails for it.
 	ListRepositoryAnchoredSessions(ctx context.Context, repo domain.ContentHash) ([]domain.AnchoredSession, error)
 	PutAnchoredSession(ctx context.Context, session domain.AnchoredSession) error
 	// SetAnchoredSessionArchive archives the session at that time by that

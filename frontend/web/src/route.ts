@@ -18,7 +18,9 @@ export type AnchoredSelection =
  | { kind: 'branch'; name: string }
  | { kind: 'worktree'; name: string; machine?: string }
  | { kind: 'pull'; number: number }
- | { kind: 'session'; provider: 'claude' | 'codex'; id: string; segment?: number; rest?: true };
+ | { kind: 'session'; provider: 'claude' | 'codex'; id: string; segment?: number; rest?: true;
+   /** The event a link points to, as a search hit, and how the conversation is shown when not as a conversation only. */
+   event?: number; view?: 'prompts' | 'all' };
 const SESSION_ID = /^[A-Za-z0-9._-]{1,128}$/;
 const COMMIT_SHA = /^[0-9a-f]{40}(?:[0-9a-f]{24})?$/;
 const PLACE_NAME = /^[^\u0000-\u001f\u007f]{1,256}$/;
@@ -64,6 +66,8 @@ export function anchoredPath(repository: RepositoryAddress, selection?: Anchored
   params.set('session', `${selection.provider}:${selection.id}`);
   if (selection.segment) params.set('segment', String(selection.segment));
   else if (selection.rest) params.set('segment', 'rest');
+  if (selection.event !== undefined) params.set('event', String(selection.event));
+  if (selection.view) params.set('view', selection.view);
  }
  return `${repositoryPath(repository)}?${params}`;
 }
@@ -77,7 +81,10 @@ function parseAnchoredSelection(query: URLSearchParams): AnchoredSelection | und
   const raw = query.get('segment');
   // A segment is named by its number; "rest" names the part after the last commit.
   const segment = raw !== null && /^[1-9][0-9]{0,6}$/.test(raw) ? { segment: Number(raw) } : raw === 'rest' ? { rest: true as const } : {};
-  return { kind: 'session', provider, id, ...segment };
+  const event = query.get('event');
+  const view = query.get('view');
+  return { kind: 'session', provider, id, ...segment, ...(event !== null && /^(0|[1-9][0-9]{0,8})$/.test(event) ? { event: Number(event) } : {}),
+   ...(view === 'prompts' || view === 'all' ? { view } : {}) };
  }
  const commit = query.get('commit');
  if (commit !== null) {

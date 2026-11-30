@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log"
 	"time"
 
 	"github.com/wnsdy95/cxthub/backend/internal/domain"
@@ -95,7 +96,7 @@ func (s *Service) PutAnchoredSession(ctx context.Context, repo domain.ContentHas
 			}
 			for _, doc := range docs {
 				if _, ok := held[doc]; !ok {
-					return domain.AnchoredSessionReceipt{}, fmt.Errorf("%w: anchored session: a content document is not in this repository", domain.ErrValidation)
+					return domain.AnchoredSessionReceipt{}, fmt.Errorf("%w: anchored session: %w", domain.ErrValidation, domain.ErrContentNotHeld)
 				}
 			}
 		}
@@ -120,8 +121,31 @@ func (s *Service) PutAnchoredSession(ctx context.Context, repo domain.ContentHas
 			return domain.AnchoredSessionReceipt{}, fmt.Errorf("%w: this identifier is already reported by another account", domain.ErrConflict)
 		case existing.BodyHash == hash:
 			return domain.AnchoredSessionReceipt{Revision: existing.Revision, BodyHash: hash}, nil
+		case len(existing.Body.Content.Docs()) > 0 && len(body.Content.Docs()) == 0 && body.Records > 0:
+			// A report without the conversation does not replace one with
+			// it. The run that sent it could not upload the conversation
+			// (its records changed while they were read, a document was
+			// refused, or the tool's records could not be read), and taking
+			// the report would delete the conversation the server holds. The
+			// stored report and its conversation stay until a run sends the
+			// report with the conversation. A report of no records at all
+			// says the session holds nothing any more, and is taken.
+			return domain.AnchoredSessionReceipt{}, fmt.Errorf("%w: %w; the stored report stays until one with the conversation is sent", domain.ErrConflict, domain.ErrConversationKept)
 		default:
 			next.Revision, next.CreatedAt = existing.Revision+1, existing.CreatedAt
+		}
+		// A report names its conversation in the format the server reads. The
+		// earlier manifest-root format is no longer taken: the documents the
+		// server held in it were converted, and a cxt that still remembers
+		// them would point its report back at a document nobody can read. The
+		// same report sent again is answered above, as unchanged; a report
+		// already stored this way is still listed. A server set up to publish
+		// that format (CXT_CONVERSATION_ROOT_PUBLICATION) takes reports that
+		// name it, as it takes the documents.
+		if !s.RootPublicationEnabled() {
+			if err := legacyContentOnly(body.Content); err != nil {
+				return domain.AnchoredSessionReceipt{}, err
+			}
 		}
 		if err := store.PutAnchoredSession(bound, next); err != nil {
 			return domain.AnchoredSessionReceipt{}, err
@@ -131,14 +155,16 @@ func (s *Service) PutAnchoredSession(ctx context.Context, repo domain.ContentHas
 		// another last part, and one that was masked another way has other
 		// parts altogether. It is deleted when nothing else uses it. A
 		// deletion that fails does not fail the report; the document then
-		// stays until the session is removed.
+		// stays, named by no report, and the log says why.
 		kept := map[domain.ContentHash]struct{}{}
 		for _, doc := range body.Content.Docs() {
 			kept[doc] = struct{}{}
 		}
 		for _, doc := range existing.Body.Content.Docs() {
 			if _, named := kept[doc]; !named {
-				_ = s.dropAnchoredContent(bound, store, repo, doc)
+				if err := s.dropAnchoredContent(bound, store, repo, doc); err != nil {
+					log.Printf("session report %s: replaced conversation document %s is kept: %v", repo, doc, err)
+				}
 			}
 		}
 		// What the report explains may already be on the remote.
@@ -147,6 +173,20 @@ func (s *Service) PutAnchoredSession(ctx context.Context, repo domain.ContentHas
 		}
 		return domain.AnchoredSessionReceipt{Revision: next.Revision, BodyHash: hash, Changed: true}, nil
 	})
+}
+
+// legacyContentOnly refuses content with a part in another format than the
+// one the server reads.
+func legacyContentOnly(content *domain.AnchoredContent) error {
+	if content == nil {
+		return nil
+	}
+	for _, part := range content.Parts {
+		if part.Identity != domain.DocumentIdentityLegacy {
+			return fmt.Errorf("%w: the report names a conversation document in the earlier format %s, which the server no longer takes; update cxt, or run: cxt config capture.identity legacy", domain.ErrUnsupportedDocumentIdentity, part.Identity)
+		}
+	}
+	return nil
 }
 
 func (s *Service) anchoredPublicationStore() (outbound.AnchoredPublicationStore, error) {
@@ -443,8 +483,7 @@ func (s *Service) SetAnchoredSessionArchived(ctx context.Context, repo domain.Co
 }
 
 // dropAnchoredContent deletes a conversation document that no stored report
-// of the repository names and no snapshot holds. A document still in use is
-// left as it is.
+// of the repository names. A document still in use is left as it is.
 func (s *Service) dropAnchoredContent(ctx context.Context, store outbound.AnchoredSessionStore, repo, doc domain.ContentHash) error {
 	if doc == "" {
 		return nil

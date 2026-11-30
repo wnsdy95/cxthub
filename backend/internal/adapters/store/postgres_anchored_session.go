@@ -31,11 +31,14 @@ func scanAnchoredSession(row pgx.Row) (domain.AnchoredSession, error) {
 		at := session.ArchivedAt.UTC()
 		session.ArchivedAt = &at
 	}
+	// A row that does not decode or validate is a storedAnchoredSessionFault,
+	// which names the row by its key alone.
+	key := domain.AnchoredSession{Provider: session.Provider, SessionID: session.SessionID}
 	if err := json.Unmarshal(body, &session.Body); err != nil {
-		return domain.AnchoredSession{}, fmt.Errorf("%w: invalid stored anchored session body: %v", domain.ErrIntegrity, err)
+		return key, &storedAnchoredSessionFault{err: fmt.Errorf("%w: invalid stored anchored session body: %v", domain.ErrIntegrity, err), check: "its body does not decode"}
 	}
 	if err := validateAnchoredSession(session); err != nil {
-		return domain.AnchoredSession{}, fmt.Errorf("%w: invalid stored anchored session: %v", domain.ErrIntegrity, err)
+		return key, storedAnchoredSessionInvalid(err)
 	}
 	return session, nil
 }
@@ -61,6 +64,10 @@ func (s *PostgresStore) GetAnchoredSession(ctx context.Context, repo domain.Cont
 	return session, nil
 }
 
+// ListRepositoryAnchoredSessions lists every stored report of a repository. A
+// row this server does not accept as it is, such as one a newer server stored
+// with a field this one does not know, is left out and logged, so that it
+// hides no other; GetAnchoredSession still fails for it.
 func (s *PostgresStore) ListRepositoryAnchoredSessions(ctx context.Context, repo domain.ContentHash) ([]domain.AnchoredSession, error) {
 	if err := validateHash(repo); err != nil {
 		return nil, err
@@ -75,6 +82,9 @@ func (s *PostgresStore) ListRepositoryAnchoredSessions(ctx context.Context, repo
 	for rows.Next() {
 		session, err := scanAnchoredSession(rows)
 		if err != nil {
+			if leftOutOfAnchoredSessionList(repo, fmt.Sprintf("the %s session %q", session.Provider, session.SessionID), err) {
+				continue
+			}
 			return nil, err
 		}
 		if session.RepoID != repo {

@@ -95,6 +95,21 @@ type AnchoredSpawn struct {
 	AtRecord  string         `json:"at_record"`
 	AtOrdinal int            `json:"at_ordinal"`
 	Rule      SpawnPointRule `json:"rule"`
+	// CallID is the parent's tool call that spawned the session, as the
+	// parent's conversation names it, so that the call can be linked to the
+	// session. Only with rule tool-call.
+	CallID string `json:"call_id,omitempty"`
+}
+
+// WithoutSpawnCall is the body without the spawning call's identifier: what
+// a server from before that field takes.
+func (b AnchoredSessionBody) WithoutSpawnCall() AnchoredSessionBody {
+	if b.Spawn != nil && b.Spawn.CallID != "" {
+		spawn := *b.Spawn
+		spawn.CallID = ""
+		b.Spawn = &spawn
+	}
+	return b
 }
 
 type AnchoredAgentCall struct {
@@ -186,6 +201,10 @@ type AnchoredSessionReceipt struct {
 	Revision int64       `json:"revision"`
 	BodyHash ContentHash `json:"body_hash"`
 	Changed  bool        `json:"changed"`
+	// WithoutSpawnCall is set, by this computer and never by the server,
+	// when the server took the report only without the spawning call's
+	// identifier: what it stored is Body.WithoutSpawnCall().
+	WithoutSpawnCall bool `json:"-"`
 }
 
 // AnchoredUploadPlan is everything one run uploads, and what it leaves out.
@@ -244,6 +263,9 @@ func BuildAnchoredUploadPlan(report SegmentReport, commits []RecordedCommit, mac
 		}
 		if spawn, ok := spawns[key{session.Provider, session.ID}]; ok && spawn.AtRecord != "" && spawn.AtOrdinal != nil && spawn.Rule != "" {
 			body.Spawn = &AnchoredSpawn{AtRecord: spawn.AtRecord, AtOrdinal: *spawn.AtOrdinal, Rule: spawn.Rule}
+			if spawn.Rule == SpawnPointToolCall {
+				body.Spawn.CallID = spawn.CallID
+			}
 		}
 		next := 0
 		span := func(r SegmentRange) AnchoredRange {
@@ -309,6 +331,10 @@ const (
 	// SegmentPushRemoved means the session was removed from the server and
 	// not allowed again: nothing of it was read back or sent.
 	SegmentPushRemoved SegmentPushState = "removed"
+	// SegmentPushKept means this run could not upload the session's
+	// conversation, and the server kept its earlier report and conversation
+	// rather than take a report without it. The next run tries again.
+	SegmentPushKept SegmentPushState = "kept"
 )
 
 // SegmentContentState is what happened to the conversation of one session.
@@ -354,6 +380,10 @@ type SegmentPushResult struct {
 	// Removed counts sessions that were removed from the server and are
 	// therefore not sent. It is no failure.
 	Removed int `json:"removed,omitempty"`
+	// Kept counts sessions whose conversation could not be uploaded in this
+	// run, so the server kept their earlier report and conversation. It is
+	// no failure: the next run tries again.
+	Kept int `json:"kept,omitempty"`
 	// ContentNotUploaded counts sessions whose report went up without their
 	// conversation; each one says why.
 	ContentNotUploaded int `json:"content_not_uploaded"`

@@ -442,6 +442,7 @@ func TestFinalizationOwnerFailureReceiptAndPreparedCleanup(test *testing.T) {
 		{name: "version", failure: domain.ErrUnsupportedCIRVersion, state: "rejected", reason: "invalid_document"},
 		{name: "manifest", failure: domain.ErrConversationManifest, state: "rejected", reason: "invalid_document"},
 		{name: "identity", failure: domain.ErrUnsupportedDocumentIdentity, state: "rejected", reason: "invalid_document"},
+		{name: "root publication", failure: domain.ErrRootPublicationDisabled, state: "rejected", reason: "invalid_document"},
 		{name: "invalid-resource", failure: errors.Join(domain.ErrDocumentResourceLimit, domain.ErrIntegrity), state: "rejected", reason: "invalid_document"},
 	} {
 		test.Run(fixture.name, func(test *testing.T) {

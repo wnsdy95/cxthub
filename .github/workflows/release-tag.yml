@@ -1,0 +1,239 @@
+# Mirror the owner's release tag onto the CLI repository, wnsdy95/cxthub-cli,
+# so that go install ...@vX.Y.Z and the default pkg.go.dev page get the release.
+#
+# It runs after the Release workflow of a tag the owner pushed. A workflow_run
+# always runs this file as it is on main, never the tagged commit's copy, and
+# the tagged commit is only read, never checked out. The owner can also run it
+# by hand from main for a tag made before this workflow existed. Nothing runs
+# until the repository variables REPOSITORY_SYNC_ENABLED and
+# CLI_RELEASE_TAGS_ENABLED are both "true". Tags are created, never moved.
+#
+# Only the tag job reads the sync App's key. The key is a secret of the
+# repository-sync environment, which deploys from main only, so a workflow
+# on another branch, a tag or a pull request never gets it.
+name: Mirror release tag
+
+on:
+  workflow_run:
+    workflows: [Release]
+    types: [completed]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: An existing vX.Y.Z tag of this repository
+        required: true
+        type: string
+      allow_unsigned:
+        description: Mirror v0.2.0 or v0.3.0, made before signing was required, without a verified signature (no other tag)
+        required: false
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: cli-release-tag-${{ github.event.workflow_run.head_branch || inputs.tag }}
+  cancel-in-progress: false
+
+jobs:
+  # Checks the tag and waits for its export. It holds only this repository's
+  # read-only token and reads the CLI repository anonymously.
+  plan:
+    if: >-
+      github.repository == 'wnsdy95/cxthub' &&
+      vars.REPOSITORY_SYNC_ENABLED == 'true' &&
+      vars.CLI_RELEASE_TAGS_ENABLED == 'true' &&
+      ((github.event_name == 'workflow_run' &&
+        github.event.workflow_run.event == 'push' &&
+        github.event.workflow_run.conclusion == 'success' &&
+        github.event.workflow_run.head_repository.full_name == github.repository &&
+        github.event.workflow_run.actor.login == github.repository_owner) ||
+       (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' &&
+        github.actor == github.repository_owner))
+    runs-on: ubuntu-latest
+    timeout-minutes: 50
+    outputs:
+      tag: ${{ steps.plan.outputs.tag }}
+      status: ${{ steps.plan.outputs.status }}
+      source_commit: ${{ steps.plan.outputs.source_commit }}
+      mirror_commit: ${{ steps.plan.outputs.mirror_commit }}
+    steps:
+      # The reviewed exporter from main; fetch-depth 0 brings every main commit,
+      # so the tagged commit can be exported without being checked out.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: main
+          fetch-depth: 0
+          persist-credentials: false
+      # Reads the tag with git ls-remote, checks it, and waits up to 40 minutes
+      # for distribution to export the tagged commit.
+      - name: Wait for the export of the tagged commit and check the tag
+        id: plan
+        env:
+          SOURCE_GITHUB_TOKEN: ${{ github.token }}
+          EVENT_NAME: ${{ github.event_name }}
+          RUN_TAG: ${{ github.event.workflow_run.head_branch }}
+          RUN_COMMIT: ${{ github.event.workflow_run.head_sha }}
+          INPUT_TAG: ${{ inputs.tag }}
+          ALLOW_UNSIGNED: ${{ github.event_name == 'workflow_dispatch' && inputs.allow_unsigned }}
+        run: |
+          set -euo pipefail
+          options=()
+          if [ "$EVENT_NAME" = workflow_run ]; then
+            tag="$RUN_TAG"
+            [[ "$RUN_COMMIT" =~ ^[0-9a-f]{40}$ ]]
+            options+=(--expect-commit "$RUN_COMMIT")
+          else
+            tag="$INPUT_TAG"
+          fi
+          [[ "$tag" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-rc\.(0|[1-9][0-9]*))?$ ]]
+          if [ "$ALLOW_UNSIGNED" = true ]; then
+            options+=(--allow-unsigned)
+          fi
+          plan="$RUNNER_TEMP/cli-release-tag-plan.json"
+          python3 scripts/distribute-repositories.py tag --tag "$tag" "${options[@]}" --wait 2400 > "$plan"
+          cat "$plan"
+          jq -r '.warnings[] | "::warning title=CLI repository tag::\(.)"' "$plan"
+          status="$(jq -er '.status' "$plan")"
+          [[ "$status" = ready || "$status" = present ]]
+          {
+            printf 'tag=%s\n' "$tag"
+            printf 'status=%s\n' "$status"
+            printf 'source_commit=%s\n' "$(jq -er '.source_commit' "$plan")"
+            printf 'mirror_commit=%s\n' "$(jq -er '.mirror_commit' "$plan")"
+          } >> "$GITHUB_OUTPUT"
+
+  # Creates the tag once the plan is ready. Only this job mints the App token.
+  tag:
+    needs: plan
+    if: needs.plan.outputs.status == 'ready'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment: repository-sync
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: main
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/create-github-app-token@fee1f7d63c2ff003460e3d139729b119787bc349
+        id: sync-auth
+        with:
+          app-id: ${{ vars.REPOSITORY_SYNC_APP_ID }}
+          private-key: ${{ secrets.REPOSITORY_SYNC_APP_PRIVATE_KEY }}
+          owner: wnsdy95
+          repositories: cxthub-cli
+          permission-contents: write
+          permission-workflows: write
+      - name: Resolve publisher bot identity
+        id: publisher
+        env:
+          GH_TOKEN: ${{ steps.sync-auth.outputs.token }}
+          APP_SLUG: ${{ steps.sync-auth.outputs.app-slug }}
+        run: |
+          [[ "$APP_SLUG" =~ ^[a-z0-9-]+$ ]]
+          bot_id="$(gh api "users/${APP_SLUG}%5Bbot%5D" --jq .id)"
+          [[ "$bot_id" =~ ^[0-9]+$ ]]
+          printf 'name=%s[bot]\nemail=%s+%s[bot]@users.noreply.github.com\n' "$APP_SLUG" "$bot_id" "$APP_SLUG" >> "$GITHUB_OUTPUT"
+      # Checks everything again, reads the tag once more, and creates the
+      # annotated tag with a create-only push.
+      - name: Create the tag on the CLI repository
+        env:
+          GH_TOKEN: ${{ steps.sync-auth.outputs.token }}
+          SOURCE_GITHUB_TOKEN: ${{ github.token }}
+          GIT_COMMITTER_NAME: ${{ steps.publisher.outputs.name }}
+          GIT_COMMITTER_EMAIL: ${{ steps.publisher.outputs.email }}
+          TAG: ${{ needs.plan.outputs.tag }}
+          PLANNED_COMMIT: ${{ needs.plan.outputs.source_commit }}
+          PLANNED_MIRROR_COMMIT: ${{ needs.plan.outputs.mirror_commit }}
+          ALLOW_UNSIGNED: ${{ github.event_name == 'workflow_dispatch' && inputs.allow_unsigned }}
+        run: |
+          set -euo pipefail
+          options=()
+          if [ "$ALLOW_UNSIGNED" = true ]; then
+            options+=(--allow-unsigned)
+          fi
+          result="$RUNNER_TEMP/cli-release-tag.json"
+          python3 scripts/distribute-repositories.py tag --tag "$TAG" --expect-commit "$PLANNED_COMMIT" "${options[@]}" --push > "$result"
+          cat "$result"
+          status="$(jq -er '.status' "$result")"
+          [[ "$status" = created || "$status" = present ]]
+          mirror_commit="$(jq -er '.mirror_commit' "$result")"
+          [[ "$mirror_commit" = "$PLANNED_MIRROR_COMMIT" ]]
+          echo "CLI repository tag \`$TAG\`: $status at \`$mirror_commit\`." >> "$GITHUB_STEP_SUMMARY"
+
+  # Asks the Go module proxy for the new version, so that pkg.go.dev and
+  # go install ...@latest see it. A request made before the tag existed is
+  # cached as missing for up to 30 minutes, so the tag is retried for 35. It
+  # also runs when the plan found the tag already there.
+  go-proxy:
+    needs: [plan, tag]
+    if: >-
+      needs.plan.result == 'success' && needs.plan.outputs.mirror_commit != '' &&
+      (needs.tag.result == 'success' || needs.tag.result == 'skipped') && !cancelled()
+    runs-on: ubuntu-latest
+    timeout-minutes: 70
+    permissions: {}
+    env:
+      MODULE: github.com/wnsdy95/cxthub-cli
+      TAG: ${{ needs.plan.outputs.tag }}
+      MIRROR_COMMIT: ${{ needs.plan.outputs.mirror_commit }}
+    steps:
+      - name: Ask the Go module proxy for the tag
+        timeout-minutes: 45
+        run: |
+          set -euo pipefail
+          [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-rc\.[0-9]+)?$ ]]
+          [[ "$MIRROR_COMMIT" =~ ^[0-9a-f]{40}$ ]]
+          base="https://proxy.golang.org/$MODULE/@v"
+          info=""
+          deadline=$((SECONDS + 35 * 60))
+          until info="$(curl -fsS --max-time 30 "$base/$TAG.info")"; do
+            info=""
+            if [ "$SECONDS" -ge "$deadline" ]; then
+              echo "::error title=$TAG is not on the Go module proxy::proxy.golang.org does not serve $MODULE@$TAG after 35 minutes"
+              exit 1
+            fi
+            sleep 30
+          done
+          echo "$info"
+          if ! jq -e --arg tag "$TAG" --arg commit "$MIRROR_COMMIT" '.Version == $tag and .Origin.Hash == $commit' <<< "$info" > /dev/null; then
+            echo "::error title=$TAG differs on the Go module proxy::proxy.golang.org serves $MODULE@$TAG at another commit than $MIRROR_COMMIT"
+            exit 1
+          fi
+          deadline=$((SECONDS + 5 * 60))
+          until curl -fsS --max-time 30 "$base/list" | grep -Fxq -- "$TAG"; do
+            if [ "$SECONDS" -ge "$deadline" ]; then
+              echo "::error title=$TAG is not listed::proxy.golang.org does not list $TAG for $MODULE after 5 minutes"
+              exit 1
+            fi
+            sleep 10
+          done
+          {
+            echo "proxy.golang.org serves \`$MODULE@$TAG\` at \`$MIRROR_COMMIT\`."
+            echo "- https://pkg.go.dev/$MODULE/cmd/cxt@$TAG"
+          } >> "$GITHUB_STEP_SUMMARY"
+      # pkg.go.dev reads the proxy's index on its own schedule, so this only
+      # warns, and a slow or failing answer never turns the run red.
+      - name: Check that pkg.go.dev shows the release (warning only)
+        continue-on-error: true
+        timeout-minutes: 22
+        run: |
+          set -uo pipefail
+          url="https://pkg.go.dev/v1/module/$MODULE"
+          latest=true
+          if [[ "$TAG" == *-rc.* ]]; then
+            # A release candidate never becomes the default version.
+            url="$url?version=$TAG"
+            latest=false
+          fi
+          deadline=$((SECONDS + 20 * 60))
+          until curl -fsS --max-time 20 "$url" | jq -e --arg tag "$TAG" --argjson latest "$latest" '.version == $tag and (.isLatest == true or ($latest | not))' > /dev/null 2>&1; do
+            if [ "$SECONDS" -ge "$deadline" ]; then
+              echo "::warning title=pkg.go.dev is slow::pkg.go.dev does not show $MODULE@$TAG as expected after 20 minutes; it reads index.golang.org on its own schedule"
+              exit 0
+            fi
+            sleep 30
+          done
+          echo "pkg.go.dev shows $MODULE@$TAG."

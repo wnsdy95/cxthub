@@ -43,6 +43,7 @@ jobs:
             while IFS= read -r file; do
               case "$file" in
                 "") ;;
+                docs/CLI.md) go=true ;;       # the CLI tests read the CLI reference
                 docs/*) ;;                    # documentation only
                 */*) case "$file" in
                        frontend/web/*) web=true ;;
@@ -93,6 +94,10 @@ jobs:
         run: python3 scripts/test-check-public-git-metadata.py
       - name: Verify repository export and synchronization fences
         run: python3 scripts/test-distribute-repositories.py
+      - name: Verify the release signing script
+        run: bash scripts/test-sign-release.sh
+      - name: Verify the install script's pinned program check
+        run: bash scripts/test-install.sh
       - name: Verify the npm audit gate and its dated exceptions
         run: python3 scripts/test-npm-audit-gate.py
       - name: Verify E2E publication fence and failure evidence
@@ -130,7 +135,7 @@ jobs:
         working-directory: backend
         env:
           GOMAXPROCS: "1"
-        run: go test ./internal/app -run '^TestResourceAdmission(DispatchReservesBothClasses|MixedGraphVerification)$' -count=3 -timeout=120s
+        run: go test ./internal/app -run '^TestResourceAdmissionDispatchReservesBothClasses$' -count=3 -timeout=120s
       - name: vulnerability scan (FS and production PostgreSQL)
         working-directory: backend
         run: |
@@ -188,7 +193,6 @@ jobs:
           --health-interval 5s --health-timeout 5s --health-retries 10
     env:
       CXT_TEST_DSN: postgres://cxt:cxt@localhost:5432/cxthub_test?sslmode=disable
-      CXT_ROOT_WRITER_COST: "1"
       TIER: fast
       WORKERS: ${{ matrix.workers }}
     steps:
@@ -247,6 +251,101 @@ jobs:
           go vet ./...
           go test $(go list ./... | grep -v '/internal/adapters/delivery/cli$')
           python3 scripts/test-go-batches.py ./internal/adapters/delivery/cli/
+
+  # The owner signs a release only when a rebuild of its tag on the owner's own
+  # computer is byte-identical to the Release workflow's draft
+  # (scripts/sign-release.sh), so a change that makes the build depend on where
+  # or how it runs must fail here, before a release. This builds a snapshot
+  # with goreleaser as the Release workflow does, then rebuilds the commit in a
+  # git worktree as the script does, with the newest Go, which fetches the
+  # toolchain cli/go.mod pins through GOTOOLCHAIN as the owner's computer
+  # does, and compares the four programs byte for byte. The macOS run uses
+  # macOS's own /bin/bash 3.2, which the owner's computer may run the script
+  # with. Each run compares builds of its own host; the Linux run also keeps
+  # its snapshot for release-reproducibility-across-hosts.
+  release-reproducibility:
+    name: release-reproducibility (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.go != 'false' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: cli/go.mod
+          cache: false
+      - name: Build a snapshot as the Release workflow builds a release
+        uses: goreleaser/goreleaser-action@a4f02ab5355a589de60d917a659ce617ed19b3de # v7
+        with:
+          version: "~> v2"
+          args: release --snapshot --clean
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: stable
+          cache: false
+      - name: Rebuild as scripts/sign-release.sh does and compare byte for byte
+        run: |
+          if [ "$RUNNER_OS" = macOS ]; then PATH="/bin:$PATH"; fi
+          bash --version | head -n 1
+          go version
+          bash scripts/sign-release.sh --check-reproducible dist "$(jq -er .version dist/metadata.json)"
+      - name: Keep the Linux snapshot for the comparison across hosts
+        if: runner.os == 'Linux'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: release-snapshot-linux
+          path: |
+            dist/cxt_*.tar.gz
+            dist/metadata.json
+          if-no-files-found: error
+          retention-days: 3
+      - name: Verify the release signing script with macOS's bash
+        if: runner.os == 'macOS'
+        run: |
+          PATH="/bin:$PATH"
+          bash --version | head -n 1
+          bash scripts/test-sign-release.sh
+
+  # The pairing that is signed: the Release workflow builds the draft with
+  # goreleaser on Linux, and the owner rebuilds it on macOS. This rebuilds the
+  # Linux run's snapshot on macOS, as scripts/sign-release.sh does on the
+  # owner's computer, and compares the programs byte for byte, so that a
+  # build that depends on the host fails here and not when the owner signs.
+  release-reproducibility-across-hosts:
+    runs-on: macos-latest
+    timeout-minutes: 30
+    needs: [changes, release-reproducibility]
+    # Only when both runs passed: a failed run already says what differs.
+    if: ${{ !cancelled() && needs.changes.outputs.go != 'false' && needs.release-reproducibility.result == 'success' }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: stable
+          cache: false
+      # Outside the checkout, whose working tree must stay clean.
+      - name: Fetch the Linux run's snapshot
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: release-snapshot-linux
+          path: ${{ runner.temp }}/linux-dist
+      - name: Rebuild on macOS and compare with the Linux goreleaser build
+        run: |
+          PATH="/bin:$PATH"
+          bash --version | head -n 1
+          go version
+          bash scripts/sign-release.sh --check-reproducible "$RUNNER_TEMP/linux-dist" "$(jq -er .version "$RUNNER_TEMP/linux-dist/metadata.json")"
 
   web:
     runs-on: ubuntu-latest
@@ -332,12 +431,6 @@ jobs:
         env:
           CXT_E2E_FULLSTACK: "1"
           CXT_E2E_DSN: postgres://cxt:cxt@localhost:5432/cxthub_browser_test?sslmode=disable
-      - name: Windowed document combined candidate
-        if: matrix.shard == 1
-        working-directory: frontend/web
-        run: npm run test:e2e -- e2e/document-combined-adoption.spec.ts --project=chromium --workers=1
-        env:
-          CXT_DOCUMENT_WINDOW: "1"
       - name: Upload Playwright failure report
         if: failure()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
@@ -391,18 +484,15 @@ jobs:
         run: |
           diagnostics_root=$(mktemp -d "$RUNNER_TEMP/cxt-sync-diagnostics.XXXXXX") || exit 1
           printf 'root=%s\n' "$diagnostics_root" >> "$GITHUB_OUTPUT"
-      - name: Synchronized E2E deep dive (append/graft · memory promotion · session boundary · fetch-only)
+      - name: Hook-to-server E2E (file store)
         env:
           CXT_E2E_DIAGNOSTICS_DIR: ${{ steps.sync-diagnostics.outputs.root }}/fs
         run: make e2e-sync
-      - name: Production PostgreSQL CLI push/pull and hook contracts
+      - name: Hook-to-server E2E (production PostgreSQL)
         env:
           CXT_E2E_DSN: postgres://cxt:cxt@localhost:5432/cxthub_sync?sslmode=disable
           CXT_E2E_DIAGNOSTICS_DIR: ${{ steps.sync-diagnostics.outputs.root }}/postgres
-        run: |
-          CXT_LOAD_DSN="$CXT_E2E_DSN" go test -C backend -tags postgres ./internal/adapters/delivery/http -run '^TestPostgresDocumentPipeline$' -count=1 -v
-          CXT_LOAD_DSN="$CXT_E2E_DSN" go test -C backend -tags postgres ./internal/adapters/delivery/http -run '^TestPostgresDocPublicationContention$' -count=1 -v -timeout=10m
-          make e2e-sync
+        run: make e2e-sync
       - name: Preserve allowlisted synchronization failure evidence
         if: failure() && steps.sync-diagnostics.outputs.root != ''
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2

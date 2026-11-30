@@ -171,9 +171,17 @@ batch that carries a capture is refused.
 A report names its documents in order, with the number of events in each
 (`content.parts`), and, for every segment and for the uncommitted part, where
 the range starts in the conversation and how many events it holds. A report
-that names a document the repository does not hold is refused. When a report
-no longer names a document the report before it named, that document is
-deleted when no other report uses it.
+that names a document the repository does not hold is refused
+(`content_not_held`). When a report no longer names a document the report
+before it named, that document is deleted when no other report uses it. A
+report that names no document is not taken over one that names some
+(`conversation_kept`): the run that sent it could not upload the
+conversation, and the stored report and its conversation stay until a run
+sends both. A report that names a document in the earlier manifest-root
+format is refused (`unsupported_document_identity`): the server reads only
+the hash of the canonical document, and the documents it held in the earlier
+format were converted (`cxt-admin convert-root-docs`, see
+[deploy/RENDER.md](../deploy/RENDER.md)).
 
 Two document identities exist: the hash of the canonical document, and the
 manifest-root identity described in

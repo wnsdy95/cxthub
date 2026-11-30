@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -152,6 +153,81 @@ func TestAnchoredSessionListPlacesSpawnedSessionsInTheirParent(t *testing.T) {
 	theirs, err := service.ListAnchoredSessions(bob, repo)
 	if err != nil || len(theirs) != 1 || theirs[0].SpawnedIn != nil {
 		t.Fatalf("another member's list: %+v %v", theirs, err)
+	}
+}
+
+// The parent's call that spawned a session is given with the place the
+// session was spawned at, under the same rule: to a reader who may read the
+// parent at that point.
+func TestSpawningCallIsGivenWhereTheParentIsReadableAtThatPoint(t *testing.T) {
+	fixture := anchoredPublicationFixture(t)
+	service, provider, repo := fixture.service, fixture.provider, fixture.repo
+	alice, bob := anchoredActor("member-a"), anchoredActor("member-b")
+	provider.heads["main"] = provider.chain(1, "")
+	if _, err := fixture.pass(t); err != nil {
+		t.Fatal(err)
+	}
+	parentCommit, childCommit := anchoredTestSHA("c"), anchoredTestSHA("d")
+	parent := domain.AnchoredSessionBody{RuleVersion: domain.AnchoredSessionRuleVersion, Scope: domain.AnchoredScopeFolder, Records: 4,
+		Segments: []domain.AnchoredSegment{{AnchoredRange: domain.AnchoredRange{First: "m1", Last: "m2", FirstOrdinal: 0, LastOrdinal: 1},
+			Commits: []domain.AnchoredCommit{{SHA: parentCommit, Rule: domain.AnchoredLinkPrintedNumber}}}},
+		Uncommitted: &domain.AnchoredUncommitted{AnchoredRange: domain.AnchoredRange{First: "m3", Last: "m4", FirstOrdinal: 2, LastOrdinal: 3}, Unplaced: true, Places: []domain.AnchoredPlace{}}}
+	if _, err := service.PutAnchoredSession(alice, repo, domain.ProviderClaude, "session-parent", parent); err != nil {
+		t.Fatal(err)
+	}
+	// Each child made a commit of its own, so it opens by itself once that
+	// is pushed, wherever in its parent it was spawned.
+	child := func(at int, call string) domain.AnchoredSessionBody {
+		return domain.AnchoredSessionBody{RuleVersion: domain.AnchoredSessionRuleVersion, Scope: domain.AnchoredScopeFolder, Records: 2, Sub: true, Parent: "session-parent",
+			Spawn: &domain.AnchoredSpawn{AtRecord: fmt.Sprintf("m%d", at+1), AtOrdinal: at, Rule: domain.AnchoredSpawnToolCall, CallID: call},
+			Segments: []domain.AnchoredSegment{{AnchoredRange: domain.AnchoredRange{First: "s1", Last: "s2", FirstOrdinal: 0, LastOrdinal: 1},
+				Commits: []domain.AnchoredCommit{{SHA: childCommit, Rule: domain.AnchoredLinkPrintedNumber}}}}}
+	}
+	if _, err := service.PutAnchoredSession(alice, repo, domain.ProviderClaude, "child-open", child(0, "toolu_open")); err != nil {
+		t.Fatal(err)
+	}
+	private := child(3, "toolu_private")
+	private.Segments[0].Commits[0].SHA = anchoredTestSHA("e")
+	if _, err := service.PutAnchoredSession(alice, repo, domain.ProviderClaude, "child-private", private); err != nil {
+		t.Fatal(err)
+	}
+	// A call is named only for a point found at that call.
+	timed := child(0, "toolu_timed")
+	timed.Spawn.Rule = domain.AnchoredSpawnStartTime
+	if _, err := service.PutAnchoredSession(alice, repo, domain.ProviderClaude, "child-timed", timed); !errors.Is(err, domain.ErrValidation) {
+		t.Fatalf("a call named for a point found by its time: %v", err)
+	}
+	for sha, parentSHA := range map[string]string{parentCommit: provider.heads["main"], anchoredTestSHA("e"): parentCommit} {
+		provider.commits[sha] = domain.RemoteCommit{SHA: sha, Parents: []string{parentSHA}, AuthorName: "Member A", AuthorEmail: "member-a@example.com",
+			AuthoredAt: remoteGitTestTime(70), CommittedAt: remoteGitTestTime(70), Subject: "Pushed work"}
+	}
+	provider.heads["main"] = anchoredTestSHA("e")
+	fixture.nextPass(t)
+	placed := func(reader context.Context) map[string]*domain.AnchoredSummarySpawn {
+		t.Helper()
+		listed, err := service.ListAnchoredSessions(reader, repo)
+		if err != nil {
+			t.Fatal(err)
+		}
+		out := map[string]*domain.AnchoredSummarySpawn{}
+		for _, summary := range listed {
+			out[summary.SessionID] = summary.SpawnedIn
+		}
+		return out
+	}
+	own := placed(alice)
+	if got := own["child-open"]; got == nil || *got != (domain.AnchoredSummarySpawn{SegmentNo: 1, Rule: domain.AnchoredSpawnToolCall, CallID: "toolu_open"}) {
+		t.Fatalf("the uploader's open child: %+v", got)
+	}
+	if got := own["child-private"]; got == nil || *got != (domain.AnchoredSummarySpawn{Uncommitted: true, Rule: domain.AnchoredSpawnToolCall, CallID: "toolu_private"}) {
+		t.Fatalf("the uploader's child spawned after the last commit: %+v", got)
+	}
+	shared := placed(bob)
+	if got, listed := shared["child-open"]; !listed || got == nil || got.CallID != "toolu_open" || got.SegmentNo != 1 {
+		t.Fatalf("another member's view of the child spawned in an open segment: %+v", got)
+	}
+	if got, listed := shared["child-private"]; !listed || got != nil {
+		t.Fatalf("another member was placed in the parent where it is not open: %+v (listed %v)", got, listed)
 	}
 }
 

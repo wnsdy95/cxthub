@@ -3,24 +3,28 @@ import { EnterpriseDomains } from './EnterpriseDomains';
 import { EnterpriseIdentity } from './EnterpriseIdentity';
 import { RenameSpace } from './NamespaceAdministration';
 import { InvitationManager } from './CollaborationInvitations';
-import { useState, type FormEvent } from 'react';
+import { useEffect, useMemo, useState, type FormEvent } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '../api';
 import { useMe, useOrganizations } from '../hooks';
 import { useT } from '../i18n';
-import { navigate } from '../route';
+import { replacePath } from '../route';
 import { safeAvatarUrl } from '../urls';
+import { auditActionLabel, ENTERPRISE_TABS, enterpriseTabFromSearch, leaveEnterpriseTab, ORGANIZATION_ROLES, spaceRoleLabel, type EnterpriseTab } from '../accountText';
 import type { Enterprise, EnterpriseMembership, EnterprisePolicy } from '../types';
 import { Logo } from './Logo';
 import { avatarColor } from './Avatar';
+import { AppLink } from './AppLink';
 import { HeaderActions } from './HeaderActions';
 import { resizeToDataURL } from './Settings';
+import { AuditList, downloadAudit, ErrorText, SpaceNotFound } from './SpaceParts';
+
 
 export function EnterpriseProfile({ slug }: { slug: string }) {
  const t = useT(); const me = useMe().data;
  const query = useQuery({ queryKey: ['enterprise', slug], queryFn: () => api.getEnterprise(slug), retry: false });
- return <div className="app"><header className="topbar"><button className="linkish-logo" onClick={() => navigate('/')} aria-label={t('common.home')}><div className="brand sm"><Logo /></div></button><div className="who">{me && <HeaderActions user={me} />}</div></header>
-  {query.isLoading ? <div className="loading">…</div> : query.data ? <EnterpriseBody key={query.data.id} enterprise={query.data} /> : <div className="empty-box" role="alert">{t('enterprise.unavailable')}</div>}
+ return <div className="app"><header className="topbar"><AppLink className="linkish-logo" href={me ? `/${encodeURIComponent(me.username)}` : '/'} aria-label={t('common.home')}><div className="brand sm"><Logo /></div></AppLink><div className="who">{me && <HeaderActions user={me} />}</div></header>
+  {query.isLoading ? <div className="loading" role="status">{t('common.loadingLabel')}</div> : query.data ? <EnterpriseBody key={query.data.id} enterprise={query.data} /> : <SpaceNotFound title={t('enterprise.unavailable')} detail={slug} />}
  </div>;
 }
 
@@ -31,7 +35,20 @@ function EnterpriseBody({ enterprise }: { enterprise: Enterprise }) {
  const mine = useOrganizations();
  const role = members.data?.find((member) => member.user_id === me?.id)?.role;
  const canAdmin = role === 'owner' || role === 'admin';
- const [tab, setTab] = useState<'organizations' | 'members' | 'policies' | 'identity' | 'audit' | 'settings'>(() => new URLSearchParams(window.location.search).get('tab') === 'identity' ? 'identity' : 'organizations');
+ const [tab, setTab] = useState<EnterpriseTab>(() => enterpriseTabFromSearch(location.search));
+ const select = (next: EnterpriseTab) => {
+  setTab(next);
+  const params = new URLSearchParams(location.search);
+  if (next === 'organizations') params.delete('tab'); else params.set('tab', next);
+  const query = params.toString();
+  replacePath(`${location.pathname}${query ? `?${query}` : ''}`);
+ };
+ // An administrators' tab named in the address falls back to Organizations for anyone else.
+ const leave = leaveEnterpriseTab(tab, { roleLoaded: !members.isPending, canAdmin });
+ useEffect(() => {
+  if (leave) select('organizations');
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+ }, [leave]);
  const [organizationId, setOrganizationId] = useState('');
  const audit = useQuery({ queryKey: ['enterpriseAudit', enterprise.id], queryFn: () => api.listEnterpriseAudit(enterprise.id), enabled: canAdmin && tab === 'audit' });
  const mutation = useMutation({ mutationFn: (run: () => Promise<unknown>) => run(), onSuccess: async () => { await Promise.all([
@@ -40,29 +57,47 @@ function EnterpriseBody({ enterprise }: { enterprise: Enterprise }) {
   qc.invalidateQueries({ queryKey: ['enterpriseAudit', enterprise.id] }), qc.invalidateQueries({ queryKey: ['organizationEffectivePolicy'] }),
  ]); } });
  const busy = mutation.isPending;
- const error = members.error ?? organizations.error ?? mine.error ?? mutation.error ?? audit.error;
+ const error = members.error ?? organizations.error ?? mine.error ?? mutation.error;
  const logo = safeAvatarUrl(enterprise.logo);
  const memberLabel = (member: EnterpriseMembership) => member.user?.nickname || member.user?.name || member.user?.username || member.user_id;
+ const names = useMemo(() => {
+  const known = new Map<string, string>([[enterprise.id, enterprise.name]]);
+  for (const member of members.data ?? []) known.set(member.user_id, memberLabel(member));
+  for (const organization of organizations.data ?? []) known.set(organization.id, organization.name);
+  return known;
+ }, [enterprise.id, enterprise.name, members.data, organizations.data]);
+ const tabs = ENTERPRISE_TABS.filter((item) => canAdmin || (item !== 'audit' && item !== 'settings'));
  return <div className="profile"><div className="profile-grid">
-  <aside className="profile-side">{logo ? <img className="avatar-lg avatar-img organization-logo" src={logo} alt={enterprise.name} /> : <div className="avatar-lg organization-logo" style={{ background: avatarColor(enterprise.slug) }} aria-hidden="true">{enterprise.name.charAt(0)}</div>}<h1 className="profile-name">{enterprise.name}</h1><p className="profile-handle">{enterprise.slug}</p><span className="organization-badge">{t('enterprise.title')}</span></aside>
+  <aside className="profile-side">{logo ? <img className="avatar-lg avatar-img organization-logo" src={logo} alt={enterprise.name} /> : <div className="avatar-lg organization-logo" style={{ background: avatarColor(enterprise.slug) }} aria-hidden="true">{enterprise.name.charAt(0).toUpperCase()}</div>}<div className="profile-id"><h1 className="profile-name">{enterprise.name}</h1><div className="profile-handle">{enterprise.slug}</div></div><span className="organization-badge">{t('enterprise.label')}</span></aside>
   <main className="profile-main"><p className="organization-access-note">{t('enterprise.note')}</p>
-   <nav className="tabs organization-tabs" aria-label={t('enterprise.title')}>{(['organizations', 'members', 'policies', 'identity', 'audit', 'settings'] as const).filter((item) => canAdmin || (item !== 'audit' && item !== 'settings')).map((item) => <button key={item} className={`tab${tab === item ? ' on' : ''}`} onClick={() => setTab(item)}>{t(`enterprise.${item}`)}</button>)}</nav>
+   <nav className="tabs organization-tabs" aria-label={t('enterprise.tabsAria')}>{tabs.map((item) => <button key={item} type="button" className={`tab${tab === item ? ' on' : ''}`} aria-current={tab === item ? 'page' : undefined} onClick={() => select(item)}>{t(`enterprise.${item}`)}</button>)}</nav>
    {tab === 'identity' && <EnterpriseIdentity id={enterprise.id} owner={role === 'owner'} />}
-   {error && <p className="err" role="alert">{error.message}</p>}
+   <ErrorText error={error} />
    {tab === 'organizations' && <section><EnterpriseGitHubConnections id={enterprise.id} />
     {role === 'owner' && <form className="management-form" onSubmit={(event) => { event.preventDefault(); mutation.mutate(() => api.linkEnterpriseOrganization(enterprise.id, organizationId)); }}>
      <select aria-label={t('enterprise.chooseOrganization')} value={organizationId} onChange={(event) => setOrganizationId(event.target.value)} required><option value="">{t('enterprise.chooseOrganization')}</option>{mine.data?.filter((organization) => organization.effective_role === 'owner' && !organizations.data?.some((item) => item.id === organization.id)).map((organization) => <option key={organization.id} value={organization.id}>{organization.name}</option>)}</select><button disabled={busy || !organizationId}>{t('enterprise.link')}</button>
     </form>}
-    <ul className="management-rows">{organizations.data?.map((organization) => <li key={organization.id}><span><button className="linkish" onClick={() => navigate(`/${organization.slug}`)}>{organization.name}</button></span>{role === 'owner' && <button className="ghost mini" disabled={busy} onClick={() => mutation.mutate(() => api.unlinkEnterpriseOrganization(enterprise.id, organization.id))}>{t('enterprise.unlink')}</button>}</li>)}</ul>
+    <ul className="management-rows enterprise-organizations">{organizations.data?.map((organization) => <li key={organization.id}><AppLink className="enterprise-organization-link" href={`/${encodeURIComponent(organization.slug)}`}><strong>{organization.name}</strong><small>/{organization.slug}</small></AppLink>{role === 'owner' && <button className="ghost mini" disabled={busy} onClick={() => { if (confirm(t('enterprise.unlinkConfirm', { name: organization.name }))) mutation.mutate(() => api.unlinkEnterpriseOrganization(enterprise.id, organization.id)); }}>{t('enterprise.unlink')}</button>}</li>)}</ul>
    </section>}
    {tab === 'members' && <section>
+    <ul className="management-rows">{members.data?.map((member) => <li key={member.user_id}><span>{memberLabel(member)}</span>{role === 'owner' || role === 'admin' && member.role === 'member' ? <><select aria-label={`${memberLabel(member)} ${t('dashboard.roleChangeAria')}`} value={member.role} disabled={busy} onChange={(event) => { const value = event.target.value as EnterpriseMembership['role']; mutation.mutate(() => api.setEnterpriseMember(enterprise.id, member.user_id, value)); }}>{(role === 'owner' ? ORGANIZATION_ROLES : ['member'] as const).map((item) => <option key={item} value={item}>{spaceRoleLabel(t, item)}</option>)}</select><button className="ghost mini" disabled={busy} onClick={() => mutation.mutate(() => api.removeEnterpriseMember(enterprise.id, member.user_id))}>{t('common.remove')}</button></> : <span className="role">{spaceRoleLabel(t, member.role)}</span>}</li>)}</ul>
     {canAdmin && <InvitationManager kind="enterprise" spaceId={enterprise.id} owner={role === 'owner'} />}
-    <ul className="management-rows">{members.data?.map((member) => <li key={member.user_id}><span>{memberLabel(member)}</span>{role === 'owner' || role === 'admin' && member.role === 'member' ? <><select aria-label={`${memberLabel(member)} ${t('dashboard.roleChangeAria')}`} value={member.role} disabled={busy} onChange={(event) => { const value = event.target.value as EnterpriseMembership['role']; mutation.mutate(() => api.setEnterpriseMember(enterprise.id, member.user_id, value)); }}>{(role === 'owner' ? ['member', 'admin', 'owner'] : ['member']).map((item) => <option key={item} value={item}>{item}</option>)}</select><button className="ghost mini" disabled={busy} onClick={() => mutation.mutate(() => api.removeEnterpriseMember(enterprise.id, member.user_id))}>{t('common.remove')}</button></> : <span className="role">{member.role}</span>}</li>)}</ul>
    </section>}
    {tab === 'policies' && <EnterprisePolicies key={JSON.stringify(enterprise.policy)} value={enterprise.policy} disabled={!canAdmin || busy} onSave={(policy) => mutation.mutate(() => api.updateEnterprise(enterprise.id, { policy }))} />}
-   {tab === 'audit' && canAdmin && <ul className="management-rows">{audit.data?.map((event) => <li key={event.id}><span>{event.action}<small> · {event.target_id}</small></span><time>{new Date(event.created_at).toLocaleString()}</time></li>)}</ul>}
+   {tab === 'audit' && canAdmin && <AuditList
+    title={t('enterprise.audit')}
+    loading={audit.isLoading}
+    error={audit.error}
+    onExport={() => downloadAudit('enterprise-audit.jsonl', audit.data ?? [])}
+    entries={(audit.data ?? []).map((event) => ({
+     id: event.id, action: event.action, label: auditActionLabel(t, event.action),
+     actor: names.get(event.actor_id) ?? event.actor_id, actorId: event.actor_id,
+     target: event.target_id ? names.get(event.target_id) ?? event.target_id : undefined, targetId: event.target_id,
+     createdAt: event.created_at,
+    }))}
+   />}
+   {tab === 'settings' && canAdmin && <><EnterpriseSettings enterprise={enterprise} disabled={busy} onSave={(patch) => mutation.mutate(() => api.updateEnterprise(enterprise.id, patch))} /><EnterpriseDomains id={enterprise.id} owner={role === 'owner'} /></>}
    {tab === 'settings' && role === 'owner' && <RenameSpace key={enterprise.slug} kind="enterprise" id={enterprise.id} slug={enterprise.slug} />}
-   {tab === 'settings' && canAdmin && <><EnterpriseDomains id={enterprise.id} owner={role === 'owner'} /><EnterpriseSettings enterprise={enterprise} disabled={busy} onSave={(patch) => mutation.mutate(() => api.updateEnterprise(enterprise.id, patch))} /></>}
   </main>
  </div></div>;
 }
@@ -78,5 +113,16 @@ function EnterprisePolicies({ value, disabled, onSave }: { value: EnterprisePoli
 function EnterpriseSettings({ enterprise, disabled, onSave }: { enterprise: Enterprise; disabled: boolean; onSave: (patch: { name: string; logo: string }) => void }) {
  const t = useT(); const [name, setName] = useState(enterprise.name); const [logo, setLogo] = useState(enterprise.logo ?? ''); const [error, setError] = useState('');
  const submit = (event: FormEvent) => { event.preventDefault(); onSave({ name, logo }); };
- return <form className="management-policy" onSubmit={submit}><label>{t('enterprise.name')}<input value={name} onChange={(event) => setName(event.target.value)} required maxLength={128} disabled={disabled} /></label><label>{t('organization.uploadLogo')}<input type="file" accept="image/png,image/jpeg,image/webp" disabled={disabled} onChange={async (event) => { const file = event.target.files?.[0]; if (!file) return; try { setLogo(await resizeToDataURL(file, t)); setError(''); } catch (error) { setError(String(error)); } }} /></label>{safeAvatarUrl(logo) && <img className="avatar-lg avatar-img organization-logo" src={logo} alt={name} />}<button disabled={disabled || !name.trim()}>{t('common.save')}</button>{error && <p className="err" role="alert">{error}</p>}</form>;
+ const shown = safeAvatarUrl(logo);
+ return <form className="management-policy enterprise-settings-form" onSubmit={submit}>
+  <div className="avatar-field">
+   <div className="avatar-preview organization-logo" style={shown ? undefined : { background: avatarColor(enterprise.slug) }}>{shown ? <img src={shown} alt={name} /> : <span className="avatar-preview-empty avatar-preview-initial">{(name || enterprise.slug).charAt(0).toUpperCase()}</span>}</div>
+   <div className="avatar-actions">
+    <label className="file-btn">{t('organization.uploadLogo')}<input type="file" accept="image/png,image/jpeg,image/webp" disabled={disabled} hidden onChange={async (event) => { const file = event.target.files?.[0]; event.target.value = ''; if (!file) return; try { setLogo(await resizeToDataURL(file, t)); setError(''); } catch (error) { setError(error instanceof Error ? error.message : t('settings.imgProcessFail')); } }} /></label>
+    {shown && <button type="button" className="ghost mini" disabled={disabled} onClick={() => setLogo('')}>{t('common.remove')}</button>}
+   </div>
+  </div>
+  <label>{t('enterprise.name')}<input value={name} onChange={(event) => setName(event.target.value)} required maxLength={128} disabled={disabled} /></label>
+  <button disabled={disabled || !name.trim()}>{t('common.save')}</button>{error && <p className="err" role="alert">{error}</p>}
+ </form>;
 }
