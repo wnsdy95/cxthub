@@ -1,6 +1,8 @@
 package domain
 
 import (
+	"encoding/json"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -116,6 +118,10 @@ func TestDiagnosisNamesEachThingThatDoesNotFitWithItsFix(t *testing.T) {
 		"a session left only in its copy": {func(in *SegmentDiagnosisInput) {
 			in.Kept = append(in.Kept, SessionUploadListing{Provider: ProviderCodex, SessionID: "thread-9", ReportKept: true})
 		}, "only-in-copy", true, "cxt segments resend codex thread-9", "only the copy under .cxt/sessions is left"},
+		"the server converted the conversation that was sent": {func(in *SegmentDiagnosisInput) {
+			in.Server.Sessions[0].BodyHash = "sha256:converted"
+			in.Kept[0].RootParts, in.Kept[0].Log[0].Revision = 1, 1
+		}, "converted-on-server", false, "cxt segments push", "converted the conversations of 1 sessions"},
 	} {
 		in := diagnosisHealthy()
 		test.change(&in)
@@ -185,5 +191,147 @@ func TestDiagnosisCountsManySessionsAndPutsProblemsFirst(t *testing.T) {
 	in.Server.Sessions = append(in.Server.Sessions, shared)
 	if diagnosis := DiagnoseSegments(in); len(diagnosis.Findings) != 0 {
 		t.Fatalf("a copy on the remote, and another member's session: %+v", diagnosis.Findings)
+	}
+}
+
+// diagnosisSentSessions adds sessions to in that are among the tools'
+// records, kept here and on the server: this computer last sent each at
+// revision sent, its copy naming rootParts manifest-root documents, and the
+// server holds another report of it at revision held. A line that sent no
+// report follows the one that did.
+func diagnosisSentSessions(in *SegmentDiagnosisInput, prefix string, count, rootParts int, sent, held int64) []SessionUploadKey {
+	var keys []SessionUploadKey
+	for index := 0; index < count; index++ {
+		id := fmt.Sprintf("%s-%02d", prefix, index)
+		keys = append(keys, SessionUploadKey{Provider: ProviderClaude, SessionID: id})
+		in.Report.Sessions = append(in.Report.Sessions, SegmentedSession{Provider: ProviderClaude, ID: id, Records: 1, EndedAt: "2031-01-02T03:58:00Z"})
+		in.Kept = append(in.Kept, SessionUploadListing{Provider: ProviderClaude, SessionID: id, ReportKept: true, RootParts: rootParts, Log: []SessionUploadLogEntry{
+			{At: "2031-01-02T03:00:00Z", Report: SegmentPushStored, Revision: sent, ServerHash: "sha256:sent"},
+			{At: "2031-01-02T03:10:00Z", Action: "archived on the server"},
+		}})
+		in.Server.Sessions = append(in.Server.Sessions, AnchoredSessionListed{Provider: ProviderClaude, SessionID: id, Revision: held, BodyHash: "sha256:held", Records: 1})
+	}
+	return keys
+}
+
+func diagnosisFindings(diagnosis SegmentDiagnosis, code string) []SegmentFinding {
+	var out []SegmentFinding
+	for _, finding := range diagnosis.Findings {
+		if finding.Code == code {
+			out = append(out, finding)
+		}
+	}
+	return out
+}
+
+// A report the server changed only by converting the manifest-root documents
+// it named is told by its revision: one more for each document the copy
+// names in that format. All such sessions are one finding with one command,
+// and not a problem.
+func TestDiagnosisSaysOnceWhichConversationsTheServerConverted(t *testing.T) {
+	in := diagnosisHealthy()
+	one := diagnosisSentSessions(&in, "one-root", segmentDiagnosisListLimit+2, 1, 1, 2)
+	two := diagnosisSentSessions(&in, "two-roots", 1, 2, 3, 5)
+	diagnosis := DiagnoseSegments(in)
+	converted := diagnosisFindings(diagnosis, "converted-on-server")
+	if len(converted) != 1 || len(diagnosisFindings(diagnosis, "server-differs")) != 0 || diagnosis.Problems != 0 {
+		t.Fatalf("findings: %+v", diagnosis.Findings)
+	}
+	finding := converted[0]
+	if finding.Problem || finding.Fix != "cxt segments push" || finding.Session != nil || !strings.Contains(finding.What, "13 sessions") ||
+		!strings.Contains(finding.Why, "earlier manifest-root format into the format it reads; the conversations are the same") {
+		t.Fatalf("the finding: %+v", finding)
+	}
+	if fmt.Sprint(finding.Sessions) != fmt.Sprint(append(one, two...)) {
+		t.Fatalf("the sessions named: %v", finding.Sessions)
+	}
+	// --json names each session.
+	raw, err := json.Marshal(finding)
+	if err != nil || !strings.Contains(string(raw), `"sessions":[{"provider":"claude","session_id":"one-root-00"},`) {
+		t.Fatalf("as JSON: %s %v", raw, err)
+	}
+
+	// A session uploaded once more after the conversion, from anywhere, has
+	// one revision more than the conversion explains: it is not called
+	// converted. Neither is one whose copy names no root document, nor one
+	// the server holds another report of at the revision sent; and one that
+	// was never sent from here is not compared at all.
+	in = diagnosisHealthy()
+	diagnosisSentSessions(&in, "converted", 2, 1, 1, 2)
+	diagnosisSentSessions(&in, "uploaded-after", 1, 1, 1, 3)
+	diagnosisSentSessions(&in, "legacy", 1, 0, 1, 2)
+	diagnosisSentSessions(&in, "older", 1, 1, 1, 1)
+	never := diagnosisSentSessions(&in, "never-sent", 1, 1, 0, 1)
+	in.Kept[len(in.Kept)-1].Log = []SessionUploadLogEntry{{At: "2031-01-02T03:00:00Z", Report: SegmentPushRefused, Reason: "synthetic"}}
+	diagnosis = DiagnoseSegments(in)
+	if converted := diagnosisFindings(diagnosis, "converted-on-server"); len(converted) != 1 || len(converted[0].Sessions) != 2 || !strings.Contains(converted[0].What, "2 sessions") {
+		t.Fatalf("converted: %+v", converted)
+	}
+	differs := map[string]SegmentFinding{}
+	for _, finding := range diagnosisFindings(diagnosis, "server-differs") {
+		differs[finding.Session.SessionID] = finding
+	}
+	if len(differs) != 3 || !differs["uploaded-after-00"].Problem || differs["uploaded-after-00"].Fix != "cxt segments push claude uploaded-after-00" ||
+		!strings.Contains(differs["uploaded-after-00"].What, "(revision 3)") || differs["legacy-00"].Session == nil || differs["older-00"].Session == nil {
+		t.Fatalf("server-differs: %+v", differs)
+	}
+	if _, flagged := differs[never[0].SessionID]; flagged || diagnosis.Problems != 3 {
+		t.Fatalf("a session never sent from here, or the problems counted: %d %+v", diagnosis.Problems, diagnosis.Findings)
+	}
+}
+
+// More sessions whose report on the server is not the one sent from here
+// than are listed one by one are one finding with one command; --json still
+// names each.
+func TestDiagnosisCountsManySessionsTheServerHoldsOthersOf(t *testing.T) {
+	in := diagnosisHealthy()
+	keys := diagnosisSentSessions(&in, "differs", segmentDiagnosisListLimit+1, 0, 1, 2)
+	diagnosis := DiagnoseSegments(in)
+	differs := diagnosisFindings(diagnosis, "server-differs")
+	if len(differs) != 1 || diagnosis.Problems != 1 || len(diagnosisFindings(diagnosis, "converted-on-server")) != 0 {
+		t.Fatalf("findings: %+v", diagnosis.Findings)
+	}
+	if finding := differs[0]; !finding.Problem || finding.Fix != "cxt segments push" || finding.Session != nil || !strings.Contains(finding.What, "11 sessions") ||
+		finding.Why == "" || fmt.Sprint(finding.Sessions) != fmt.Sprint(keys) {
+		t.Fatalf("the finding: %+v", finding)
+	}
+	// Up to the limit, each is named with its own command.
+	in = diagnosisHealthy()
+	diagnosisSentSessions(&in, "differs", segmentDiagnosisListLimit, 0, 1, 2)
+	diagnosis = DiagnoseSegments(in)
+	differs = diagnosisFindings(diagnosis, "server-differs")
+	if len(differs) != segmentDiagnosisListLimit || diagnosis.Problems != segmentDiagnosisListLimit || differs[0].Session == nil || differs[0].Sessions != nil ||
+		differs[0].Fix != "cxt segments push claude differs-00" {
+		t.Fatalf("findings: %+v", diagnosis.Findings)
+	}
+	// Many sessions that are not on the server are named in --json as well.
+	in = diagnosisHealthy()
+	in.Server.Sessions = nil
+	diagnosisSentSessions(&in, "absent", segmentDiagnosisListLimit, 0, 1, 1)
+	in.Server.Sessions = nil
+	if absent := diagnosisFindings(DiagnoseSegments(in), "not-on-server"); len(absent) != 1 || len(absent[0].Sessions) != segmentDiagnosisListLimit+1 {
+		t.Fatalf("not on the server: %+v", absent)
+	}
+}
+
+// The listing counts the documents a report copy names in the manifest-root
+// format, each document once, as the server converts each once.
+func TestUploadListingCountsTheRootDocumentsOfTheCopy(t *testing.T) {
+	root := func(name string) ContentHash { return HashContent([]byte(name)) }
+	report := AnchoredSessionBody{Records: 4, Content: &AnchoredContent{Events: 8, Parts: []AnchoredContentPart{
+		{Doc: root("a"), Identity: DocumentIdentityRootV1, Events: 2}, {Doc: root("a"), Identity: DocumentIdentityRootV1, Events: 2},
+		{Doc: root("b"), Identity: DocumentIdentityRootV1, Events: 2}, {Doc: root("c"), Events: 2},
+	}}}
+	listing := SessionUploadListingOf(SessionUploadRecord{Provider: ProviderClaude, SessionID: "s", Report: &report}, false)
+	if listing.RootParts != 2 || listing.Parts != 4 {
+		t.Fatalf("listing: %+v", listing)
+	}
+	report.Content.Parts = report.Content.Parts[3:]
+	if listing := SessionUploadListingOf(SessionUploadRecord{Provider: ProviderClaude, SessionID: "s", Report: &report}, false); listing.RootParts != 0 {
+		t.Fatalf("a copy of whole documents: %+v", listing)
+	}
+	raw, _ := json.Marshal(SessionUploadListingOf(SessionUploadRecord{Provider: ProviderClaude, SessionID: "s", Report: &report}, false))
+	if strings.Contains(string(raw), "root_parts") {
+		t.Fatalf("a copy of whole documents says root_parts: %s", raw)
 	}
 }

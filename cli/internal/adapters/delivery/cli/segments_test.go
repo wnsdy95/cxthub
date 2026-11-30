@@ -438,7 +438,8 @@ func TestSegmentsLogSaysWhatIsKeptAndWhatHappened(t *testing.T) {
 	// to it have their own lines.
 	care.listings = []domain.SessionUploadListing{{Provider: domain.ProviderClaude, SessionID: "session-1", Lines: 2, Log: []domain.SessionUploadLogEntry{
 		{At: "2031-01-02T03:06:00Z", Content: domain.SegmentContentNotUploaded, ContentReason: "synthetic gap", Report: domain.SegmentPushUnchanged, SummaryReason: "synthetic summary gap"},
-		{At: "2031-01-02T03:07:00Z", Action: "removed from the server"}}}}
+		{At: "2031-01-02T03:07:00Z", Action: "removed from the server"},
+		{At: "2031-01-02T03:08:00Z", Action: "sent again from the copy", Report: domain.SegmentPushUnchanged, CopyReason: "synthetic disk failure"}}}}
 	out.Reset()
 	if err := RunSegmentsLog(context.Background(), care, "/work/app", []string{"claude", "session-1"}, false, &out); err != nil || care.asked == nil || *care.asked != (domain.SessionUploadKey{Provider: domain.ProviderClaude, SessionID: "session-1"}) {
 		t.Fatalf("%v asked=%+v", err, care.asked)
@@ -446,6 +447,7 @@ func TestSegmentsLogSaysWhatIsKeptAndWhatHappened(t *testing.T) {
 	for _, want := range []string{
 		"  2031-01-02T03:06:00Z  requested  report unchanged · conversation not uploaded: synthetic gap · a summary was not stored: synthetic summary gap",
 		"  2031-01-02T03:07:00Z  removed from the server",
+		"  2031-01-02T03:08:00Z  sent again from the copy \u00b7 the copy under .cxt/sessions was not kept whole: synthetic disk failure",
 	} {
 		if !strings.Contains(out.String(), want) || strings.Contains(out.String(), "Upload records kept") {
 			t.Fatalf("missing %q in:\n%s", want, out.String())
@@ -668,6 +670,27 @@ func TestSegmentsRefreshArchiveAndResendSayWhatWasDone(t *testing.T) {
 	uploader.result = domain.SegmentPushResult{Version: 1, Refused: 1, Sessions: []domain.SegmentPushSession{{Provider: key.Provider, ID: key.SessionID, State: domain.SegmentPushRefused, Reason: "synthetic refusal"}}}
 	if err := RunSegmentsResend(context.Background(), uploader, "/work/app", []string{"codex", "thread-1"}, false, &out); err == nil || !strings.Contains(err.Error(), "the server refused the copy of codex thread-1: synthetic refusal") {
 		t.Fatalf("a refused copy: %v", err)
+	}
+	// A copy rewritten to name the documents that were sent says so; one that
+	// could not be written fails, saying why and what writes it.
+	resent := []domain.SegmentPushSession{{Provider: key.Provider, ID: key.SessionID, State: domain.SegmentPushUnchanged, Revision: 3, Content: domain.SegmentContentStored}}
+	uploader.result = domain.SegmentPushResult{Version: 1, Unchanged: 1, Sessions: resent, LocalRecords: &domain.SegmentPushLocalRecords{Kept: 1}}
+	out.Reset()
+	if err := RunSegmentsResend(context.Background(), uploader, "/work/app", []string{"codex", "thread-1"}, false, &out); err != nil ||
+		!strings.Contains(out.String(), "report unchanged (revision 3), with its conversation\nThe copy under .cxt/sessions and its log now name the documents that were sent, in the format the server reads.") {
+		t.Fatalf("a rewritten copy: %v %s", err, out.String())
+	}
+	uploader.result.LocalRecords = &domain.SegmentPushLocalRecords{NotKept: "synthetic disk failure"}
+	for _, asJSON := range []bool{false, true} {
+		out.Reset()
+		err := RunSegmentsResend(context.Background(), uploader, "/work/app", []string{"codex", "thread-1"}, asJSON, &out)
+		if err == nil || !strings.Contains(err.Error(), "the copy of codex thread-1 under .cxt/sessions was not written whole; cxt segments resend codex thread-1 writes it once it can be") {
+			t.Fatalf("a copy not written (json %v): %v", asJSON, err)
+		}
+		if asJSON != strings.Contains(out.String(), `"not_kept":"synthetic disk failure"`) || asJSON == strings.Contains(out.String(), "The copy under .cxt/sessions was not written: synthetic disk failure\n") ||
+			strings.Contains(out.String(), "now name the documents") {
+			t.Fatalf("a copy not written (json %v): %s", asJSON, out.String())
+		}
 	}
 	uploader.err = errors.New("no copy is kept")
 	if err := RunSegmentsResend(context.Background(), uploader, "/work/app", []string{"codex", "thread-1"}, false, &out); err == nil {

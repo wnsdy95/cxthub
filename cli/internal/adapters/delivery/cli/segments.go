@@ -591,6 +591,22 @@ func RunSegmentsResend(ctx context.Context, uploader inbound.SegmentUploader, cw
 			}
 		}
 	}
+	// A copy whose report named manifest-root documents is rewritten to name
+	// the documents that were sent. For a session whose records are gone the
+	// copy is all there is on this computer, so one that was not written
+	// fails the command.
+	if records := result.LocalRecords; records != nil {
+		if records.NotKept != "" {
+			if !asJSON {
+				fmt.Fprintf(w, "The copy under .cxt/sessions was not written: %s\n", records.NotKept)
+			}
+			return fmt.Errorf("the server holds the report that was sent, and the copy of %s %s under .cxt/sessions was not written whole; cxt segments resend %s %s writes it once it can be",
+				key.Provider, key.SessionID, key.Provider, key.SessionID)
+		}
+		if !asJSON && records.Kept > 0 {
+			fmt.Fprintln(w, "The copy under .cxt/sessions and its log now name the documents that were sent, in the format the server reads.")
+		}
+	}
 	return nil
 }
 
@@ -648,10 +664,17 @@ func segmentLogLine(entry domain.SessionUploadLogEntry) string {
 	if entry.Automatic {
 		run = "automatic"
 	}
+	copied := ""
+	if entry.CopyReason != "" {
+		copied = "the copy under .cxt/sessions was not kept whole: " + entry.CopyReason
+	}
 	if entry.Action != "" {
 		line := entry.Action
 		if entry.Reason != "" {
 			line += ": " + entry.Reason
+		}
+		if copied != "" {
+			line += " · " + copied
 		}
 		return line
 	}
@@ -677,6 +700,9 @@ func segmentLogLine(entry domain.SessionUploadLogEntry) string {
 	}
 	if entry.SummaryReason != "" {
 		parts = append(parts, "a summary was not stored: "+entry.SummaryReason)
+	}
+	if copied != "" {
+		parts = append(parts, copied)
 	}
 	return run + "  " + strings.Join(parts, " · ")
 }
