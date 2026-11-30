@@ -104,10 +104,15 @@ document. Earlier versions stored a preference for root documents with
 `cxt config capture.identity cxt-manifest-sha256-v1`; cxt now refuses that
 value, ignores a stored preference, and clears it with
 `cxt config capture.identity legacy`, which works offline. In a clone that sent
-root documents, the first automatic upload after the upgrade reads each
-conversation again as a whole document. Where the server has converted the
-clone's root documents, it already holds those whole documents and the reports
-that name them, so nothing new is sent.
+root documents, the first automatic upload after the upgrade reads again, as a
+whole document, the conversation of each session it uploads by itself: those
+recorded since automatic reading began in the clone. Where the server has
+converted the clone's root documents, it already holds those whole documents
+and the reports that name them, so nothing new is sent. Sessions recorded
+before then, which were uploaded on request, are not read again: their copies
+under `.cxt/sessions` still name the root documents until one
+`cxt segments push`, and `cxt segments doctor` names them in one
+`converted-on-server` finding.
 
 Before a repository is opted in, replace all API and MCP instances, workers and
 maintenance binaries with compatible versions and drain older instances.

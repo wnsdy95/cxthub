@@ -224,6 +224,61 @@ func TestSessionUploadFilesKeepWhatWasSent(t *testing.T) {
 	}
 }
 
+// The documents of a copy are written before the report that names them,
+// and the files of the documents it no longer names are removed only after
+// the report: a copy that cannot be written stays the copy kept before,
+// whole. The run is logged all the same, saying what the server answered and
+// why the copy was not written, and the next run that can write it does.
+func TestSessionUploadFilesKeepTheEarlierCopyWholeWhenTheNewOneCannotBeWritten(t *testing.T) {
+	files, root, upload, built := sessionUploadFixture(t)
+	ctx := context.Background()
+	key := domain.SessionUploadKey{Provider: domain.ProviderClaude, SessionID: "session-1"}
+	if err := files.KeepSessionUpload(ctx, root, upload, built, sessionUploadEntry("2031-01-02T03:00:00Z", upload, domain.SegmentPushStored, 1)); err != nil {
+		t.Fatal(err)
+	}
+	dir := filepath.Join(root, ".cxt", "sessions", "claude", "session-1")
+	report, err := os.ReadFile(filepath.Join(dir, "report.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Another document in place of the first, whose file cannot be written.
+	other := sessionUploadPartOf("b", 0, "synthetic question", "another answer")
+	moved := sessionUploadOf(other)
+	blocked := filepath.Join(dir, "conversation", strings.Repeat("b", 64)+".json.gz")
+	if err := os.MkdirAll(blocked, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	entry := sessionUploadEntry("2031-01-02T03:01:00Z", moved, domain.SegmentPushUnchanged, 2)
+	entry.ServerHash = sessionUploadDoc("f")
+	notKept := files.KeepSessionUpload(ctx, root, moved, []domain.SessionPartDocument{other}, entry)
+	if notKept == nil {
+		t.Fatal("a copy that could not be written was kept")
+	}
+	if err := os.Remove(blocked); err != nil {
+		t.Fatal(err)
+	}
+	record, err := files.ReadSessionUpload(ctx, root, key, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if now, _ := os.ReadFile(filepath.Join(dir, "report.json")); !bytes.Equal(now, report) || !record.ConversationKept || !reflect.DeepEqual(record.Parts, built) {
+		t.Fatalf("the earlier copy is not whole: %+v", record)
+	}
+	if len(record.Log) != 2 || record.Log[1].CopyReason != notKept.Error() || record.Log[1].ServerHash != entry.ServerHash || record.Log[1].Revision != 2 ||
+		record.Log[1].ReportHash != domain.Fingerprint(moved.Body) {
+		t.Fatalf("the run that could not write its copy: %+v", record.Log)
+	}
+	// The next run that can write the copy writes it whole.
+	if err := files.KeepSessionUpload(ctx, root, moved, []domain.SessionPartDocument{other}, sessionUploadEntry("2031-01-02T03:02:00Z", moved, domain.SegmentPushUnchanged, 2)); err != nil {
+		t.Fatal(err)
+	}
+	record, err = files.ReadSessionUpload(ctx, root, key, true)
+	if kept := sessionUploadKept(t, dir); err != nil || !record.ConversationKept || !reflect.DeepEqual(record.Parts, []domain.SessionPartDocument{other}) || len(kept) != 1 ||
+		len(record.Log) != 3 || record.Log[2].CopyReason != "" {
+		t.Fatalf("the copy written at last: files %v record %+v %v", kept, record, err)
+	}
+}
+
 func TestSessionUploadFilesListReadAndRefuse(t *testing.T) {
 	files, root, upload, doc := sessionUploadFixture(t)
 	ctx := context.Background()

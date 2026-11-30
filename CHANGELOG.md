@@ -7,8 +7,46 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Changed
+
+- `cxt segments doctor` names in one finding, `converted-on-server`, the
+  sessions whose reports the server changed only by converting their
+  manifest-root conversation documents (`cxt-admin convert-root-docs`), where
+  it gave a `server-differs` problem with its own command for each. It is
+  something to know, not a problem: the conversations are the same, and only
+  the copies under `.cxt/sessions` and their logs are out of date. Its command
+  is one `cxt segments push`. A session counts as converted when its copy
+  names k manifest-root documents and the server's revision is the one last
+  answered to this computer plus k; one uploaded again since stays
+  `server-differs`.
+- `cxt segments doctor` counts more than ten `server-differs` sessions in one
+  finding with the command `cxt segments push`, as it does for
+  `not-on-server`. In `--json`, a finding that counts sessions names each of
+  them in `sessions`.
+- `cxt segments log --json` gives `root_parts`, the number of documents a
+  report copy names in the manifest-root format, when there are any.
+
 ### Fixed
 
+- `cxt segments resend` sends a copy whose report names manifest-root
+  documents, which it refused with "is not the document its report names". A
+  document of such a copy whose manifest hash is exactly the one its report
+  names is sent in the format the server reads, the report names the
+  document that was sent, as the server's conversion did, and the copy and its
+  log are kept as an upload keeps them. A copy that is another document is
+  still refused, before the report is sent. When the rewritten copy cannot be
+  written, the command says why and fails, and the copy stays the one it was,
+  which `cxt segments resend` sends again the same way; a run cancelled while
+  the summaries are written still keeps the copy and the log of the report
+  the server took.
+- A copy under `.cxt/sessions` that cannot be written whole, as on a full
+  disk, is no longer left with a report that names documents it does not
+  hold, beside documents nothing names, and no log line. Every upload writes
+  the documents before the report that names them and removes the files of
+  documents the report no longer names only after it, so such a copy stays
+  the one kept before. The run is logged all the same, with what the server
+  answered and, in the new `copy_reason`, why the copy is not what was sent;
+  `cxt segments log` shows it.
 - The automatic upload no longer reads every Codex thread again at each run
   when one thread keeps its history in an older rollout file, or holds an
   item or an identifier cxt cannot read. What the databases hold is
@@ -60,10 +98,16 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - cxt sends every conversation in the one format the server reads, each of its
   parts as a whole document and never as a manifest-root document, also in a
   clone where `cxt config capture.identity cxt-manifest-sha256-v1` was set. In
-  such a clone the first automatic upload after the upgrade reads each
-  conversation again; the server already holds what it converted, so nothing
-  new is sent and every report is unchanged. A clone without that setting
-  reads nothing again.
+  such a clone the first automatic upload after the upgrade reads again the
+  conversation of each session it uploads by itself, those recorded since
+  automatic reading began in the clone; the server already holds what it
+  converted, so nothing new is sent and those reports are unchanged. It does
+  not read the sessions recorded before then, which were uploaded on request:
+  their copies under `.cxt/sessions` keep naming the root documents, and
+  `cxt segments doctor` reports each as `server-differs` (later versions name
+  them all in one `converted-on-server` finding). One `cxt segments push`, not
+  one per session, brings them in line. A clone without that setting reads nothing
+  again.
 - `cxt config capture.identity cxt-manifest-sha256-v1` is refused. The setting
   only clears an earlier preference: `cxt config capture.identity legacy`, which
   works offline. Reading it says when such a preference is still stored and that
@@ -145,9 +189,11 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   upload, with "unsupported document identity". A changed report that names
   one of its earlier root documents is refused: with 422 `content_not_held`
   once the document was converted, or with 409 `unsupported_document_identity`
-  before that. After either fix, the first automatic run reads each
-  conversation again; the server already holds what it converted, so nothing
-  new is sent and every report is unchanged.
+  before that. After either fix, the first automatic run reads again the
+  conversation of each session it uploads by itself; the server already holds
+  what it converted, so nothing new is sent and those reports are unchanged.
+  Sessions recorded before automatic reading began in the clone are not read
+  again by it; one `cxt segments push` brings their copies in line.
 - Until a computer runs this cxt, a cxt of v0.3.0 or earlier lists a session
   the server kept (409 `conversation_kept`) among the refused sessions, which
   it says "are not on the server", and `cxt push` exits with "N of M session

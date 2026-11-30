@@ -27,15 +27,20 @@ import (
 
 // conversionTestServer is a server made for the test that holds documents
 // both ways an earlier version sent them: whole, or as a root manifest of
-// chunks. Like the real one, convert re-points every report from its root
-// documents to the whole documents the same chunks make, and from then on
-// the server takes no root document and no report that names one.
+// chunks. Like the real one, it answers each report's own revision and body
+// hash: a report of the same hash is unchanged at its revision, any other is
+// stored at the next one. And like the real one, convert re-points every
+// report from its root documents to the whole documents the same chunks
+// make, in a write of its own per document, which raises the report's
+// revision by one, and from then on the server takes no root document and no
+// report that names one.
 type conversionTestServer struct {
 	mu        sync.Mutex
 	root      bool // the server still takes root documents
 	chunks    map[string][]byte
 	docs      map[string]domain.DocumentRepresentation
 	reports   map[string]domain.AnchoredSessionBody
+	revisions map[string]int64
 	requests  int // every request of any kind
 	uploaded  int // chunk bodies received
 	docJobs   int // documents finalized
@@ -45,7 +50,13 @@ type conversionTestServer struct {
 }
 
 func newConversionTestServer(root bool) *conversionTestServer {
-	return &conversionTestServer{root: root, chunks: map[string][]byte{}, docs: map[string]domain.DocumentRepresentation{}, reports: map[string]domain.AnchoredSessionBody{}}
+	return &conversionTestServer{root: root, chunks: map[string][]byte{}, docs: map[string]domain.DocumentRepresentation{}, reports: map[string]domain.AnchoredSessionBody{},
+		revisions: map[string]int64{}}
+}
+
+// bodyHash is the hash the server answers and lists for a report.
+func (s *conversionTestServer) bodyHash(body domain.AnchoredSessionBody) string {
+	return "sha256:" + domain.Fingerprint(body)
 }
 
 func (s *conversionTestServer) fail(w http.ResponseWriter, status int, code string) {
@@ -169,9 +180,22 @@ func (s *conversionTestServer) ServeHTTP(w http.ResponseWriter, r *http.Request)
 			s.unchanged = append(s.unchanged, session)
 		} else {
 			s.reports[session] = body
+			s.revisions[session]++
 			s.stored = append(s.stored, session)
 		}
-		_, _ = fmt.Fprintf(w, `{"revision":1,"body_hash":"sha256:%s","changed":%v}`, strings.Repeat("0", 64), changed)
+		_, _ = fmt.Fprintf(w, `{"revision":%d,"body_hash":%q,"changed":%v}`, s.revisions[session], s.bodyHash(s.reports[session]), changed)
+	case r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/anchored-sessions"):
+		// What cxt segments doctor compares with.
+		listed := []map[string]any{}
+		for session, body := range s.reports {
+			listed = append(listed, map[string]any{"provider": "claude", "session_id": session, "revision": s.revisions[session], "body_hash": s.bodyHash(body),
+				"records": body.Records, "segments": len(body.Segments), "commits": []any{}})
+		}
+		_ = json.NewEncoder(w).Encode(listed)
+	case r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/remote-git"):
+		_, _ = w.Write([]byte(`{}`))
+	case r.Method == http.MethodGet && strings.Contains(r.URL.Path, "/anchored-commits/") && strings.HasSuffix(r.URL.Path, "/summaries"):
+		_, _ = w.Write([]byte(`[]`))
 	default:
 		w.WriteHeader(http.StatusNotFound)
 		_, _ = w.Write([]byte(`{"error":{"code":"not_found","message":"not found"}}`))
@@ -212,9 +236,14 @@ func (s *conversionTestServer) convert(t *testing.T) int {
 		if body.Content == nil {
 			continue
 		}
+		repointed := map[domain.ContentHash]bool{}
 		for index, part := range body.Content.Parts {
 			if part.Identity != domain.DocumentIdentityRootV1 {
 				continue
+			}
+			if !repointed[part.Doc] {
+				repointed[part.Doc] = true
+				s.revisions[session]++ // a write of its own for each root document
 			}
 			rootDoc, ok := s.docs[string(part.Doc)]
 			if !ok {
@@ -361,13 +390,39 @@ func partIdentities(state domain.CollectorState) (sent, sealed map[domain.Docume
 	return sent, sealed
 }
 
+// segmentIdentityTestDoctor runs cxt segments doctor --json against the
+// server and gives its findings by code.
+func segmentIdentityTestDoctor(t *testing.T) map[string][]domain.SegmentFinding {
+	t.Helper()
+	out, err := segmentsTestRunErr(t, "segments", "doctor", "--json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var diagnosis domain.SegmentDiagnosis
+	if err := json.Unmarshal([]byte(out), &diagnosis); err != nil {
+		t.Fatalf("%v: %s", err, out)
+	}
+	found := map[string][]domain.SegmentFinding{}
+	for _, finding := range diagnosis.Findings {
+		found[finding.Code] = append(found[finding.Code], finding)
+	}
+	if len(found["server-not-read"]) > 0 {
+		t.Fatalf("the diagnosis did not read the server: %+v", found["server-not-read"])
+	}
+	return found
+}
+
 // A clone where v0.3.0 sent root documents, because cxt config
 // capture.identity cxt-manifest-sha256-v1 was set there, remembers root parts,
 // sealed ones among them. Once the server converted them to whole documents,
-// the first run of this collector, with the preference still set, reads each
-// conversation again as a whole document, finds every one already on the
-// server, and finds every report unchanged: it sends no chunk and no document,
-// and nothing is refused. The run after it asks the server nothing.
+// cxt segments doctor says so once, as something to know, and cxt segments
+// resend sends a copy that names root documents again as the whole documents
+// the server holds, and keeps the copy in that form. The first run of
+// this collector, with the preference still set, reads each conversation
+// again as a whole document, finds every one already on the server, and
+// finds every report unchanged: it sends no chunk and no document, and
+// nothing is refused. The copies kept here then match the server. The run
+// after it asks the server nothing.
 func TestSegmentCollectorFindsConvertedRootConversationsUnchanged(t *testing.T) {
 	fake := newConversionTestServer(true)
 	repo, statePath := segmentIdentityTestClone(t, fake)
@@ -387,6 +442,25 @@ func TestSegmentCollectorFindsConvertedRootConversationsUnchanged(t *testing.T) 
 		t.Fatalf("the server converted %d parts of %d", converted, sent[domain.DocumentIdentityRootV1])
 	}
 	converted := fake.fingerprints()
+	found := segmentIdentityTestDoctor(t)
+	if c := found["converted-on-server"]; len(c) != 1 || c[0].Problem || c[0].Fix != "cxt segments push" || len(c[0].Sessions) != 3 || len(found["server-differs"]) != 0 {
+		t.Fatalf("the diagnosis after the conversion: %+v", found)
+	}
+	// The copy of the session sent in several root documents is sent again
+	// as the whole documents the server converted them to, which it holds,
+	// so no chunk is sent: the server finds the report unchanged, and the
+	// copy names those documents from then on.
+	fake.reset()
+	if out, err := segmentsTestRunErr(t, "segments", "resend", "claude", "fork"); err != nil || !strings.Contains(out, "report unchanged") {
+		t.Fatalf("the resend of a root copy: %v\n%s", err, out)
+	}
+	copied := mustRead(t, filepath.Join(repo, ".cxt", "sessions", "claude", "fork", "report.json"))
+	if strings.Contains(string(copied), string(domain.DocumentIdentityRootV1)) || len(fake.stored) != 0 || len(fake.unchanged) != 1 || fake.uploaded != 0 {
+		t.Fatalf("after the resend the copy is %s; stored %v, unchanged %v, %d chunks sent", copied, fake.stored, fake.unchanged, fake.uploaded)
+	}
+	if c := segmentIdentityTestDoctor(t)["converted-on-server"]; len(c) != 1 || len(c[0].Sessions) != 2 {
+		t.Fatalf("the diagnosis after the resend: %+v", c)
+	}
 	fake.reset()
 
 	if _, err := segmentsTestRunErr(t, "git-hook", "segment-collect"); err != nil {
@@ -414,6 +488,9 @@ func TestSegmentCollectorFindsConvertedRootConversationsUnchanged(t *testing.T) 
 	}
 	if !strings.Contains(string(mustRead(t, filepath.Join(repo, ".cxt", "config"))), "capture_document") {
 		t.Fatal("the collector changed the clone's configuration")
+	}
+	if found := segmentIdentityTestDoctor(t); len(found["converted-on-server"])+len(found["server-differs"]) != 0 {
+		t.Fatalf("the diagnosis after the first run: %+v", found)
 	}
 
 	fake.reset()

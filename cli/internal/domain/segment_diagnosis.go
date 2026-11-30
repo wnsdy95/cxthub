@@ -21,6 +21,9 @@ type SegmentFinding struct {
 	// Session and Commit name what the finding is about, when it is about one.
 	Session *SessionUploadKey `json:"session,omitempty"`
 	Commit  string            `json:"commit,omitempty"`
+	// Sessions names each session of a finding that counts sessions instead
+	// of naming each in a finding of its own.
+	Sessions []SessionUploadKey `json:"sessions,omitempty"`
 }
 
 // SegmentDiagnosis is the answer of cxt segments doctor. Checked says what
@@ -261,7 +264,7 @@ func DiagnoseSegments(in SegmentDiagnosisInput) SegmentDiagnosis {
 		keys = append(keys, key)
 	}
 	sort.Slice(keys, func(i, j int) bool { return name(keys[i]) < name(keys[j]) })
-	var absent []SessionUploadKey
+	var absent, differs, converted []SessionUploadKey
 	noCopy := 0
 	for _, key := range keys {
 		session := local[key]
@@ -297,9 +300,11 @@ func DiagnoseSegments(in SegmentDiagnosisInput) SegmentDiagnosis {
 			noCopy++
 		case copied:
 			if sent := lastServerHash(copyOf.Log); sent != "" && sent != server.BodyHash {
-				add(SegmentFinding{Code: "server-differs", Problem: true, Session: ptrKey(key),
-					What: fmt.Sprintf("the report of %s on the server (revision %d) is not the one this computer last sent", name(key), server.Revision),
-					Why:  "it was uploaded from another computer, or changed on the server since", Fix: "cxt segments push " + name(key)})
+				if convertedOnServer(copyOf, server) {
+					converted = append(converted, key)
+				} else {
+					differs = append(differs, key)
+				}
 			}
 		}
 		// A commit this clone shows on origin that the server has not seen there.
@@ -330,12 +335,34 @@ func DiagnoseSegments(in SegmentDiagnosisInput) SegmentDiagnosis {
 	if len(in.Server.Summarized) > 0 {
 		out.Checked = append(out.Checked, "summaries")
 	}
+	if len(converted) > 0 {
+		// Not a problem: the server holds the same conversations, in the
+		// format it reads, and nothing there is to be done. Only the copies
+		// here are out of date, and with the resend of a copy accepting a
+		// manifest-root document that is exactly the one its report names,
+		// they still serve. The push only brings them in line.
+		add(SegmentFinding{Code: "converted-on-server", Sessions: converted,
+			What: fmt.Sprintf("the server converted the conversations of %d sessions after this computer last sent them, so their reports there are not the ones this computer last sent", len(converted)),
+			Why:  "the server converted the conversations this computer sent in the earlier manifest-root format into the format it reads; the conversations are the same, and only the copies under .cxt/sessions and their logs are out of date",
+			Fix:  "cxt segments push"})
+	}
+	if len(differs) > segmentDiagnosisListLimit {
+		add(SegmentFinding{Code: "server-differs", Problem: true, Sessions: differs,
+			What: fmt.Sprintf("the reports of %d sessions on the server are not the ones this computer last sent", len(differs)),
+			Why:  "they were uploaded from another computer, or changed on the server since", Fix: "cxt segments push"})
+	} else {
+		for _, key := range differs {
+			add(SegmentFinding{Code: "server-differs", Problem: true, Session: ptrKey(key),
+				What: fmt.Sprintf("the report of %s on the server (revision %d) is not the one this computer last sent", name(key), listed[key].Revision),
+				Why:  "it was uploaded from another computer, or changed on the server since", Fix: "cxt segments push " + name(key)})
+		}
+	}
 	if len(absent) > segmentDiagnosisListLimit {
 		why := "they are uploaded only on request"
 		if in.Collector != nil && in.Collector.EnabledAt != "" {
 			why = "sessions recorded before automatic reading began here (" + in.Collector.EnabledAt + ") are uploaded only on request"
 		}
-		add(SegmentFinding{Code: "not-on-server", Problem: true, What: fmt.Sprintf("%d sessions the tools recorded for this repository on this computer are not on the server", len(absent)),
+		add(SegmentFinding{Code: "not-on-server", Problem: true, Sessions: absent, What: fmt.Sprintf("%d sessions the tools recorded for this repository on this computer are not on the server", len(absent)),
 			Why: why, Fix: "cxt segments push"})
 	} else {
 		for _, key := range absent {
@@ -367,6 +394,27 @@ func DiagnoseSegments(in SegmentDiagnosisInput) SegmentDiagnosis {
 }
 
 func ptrKey(key SessionUploadKey) *SessionUploadKey { return &key }
+
+// convertedOnServer says whether the report the server holds of a session
+// differs from the one this computer last sent only by the server's
+// conversion of the documents it named in the earlier manifest-root format.
+// The server converts each such document in a write of its own, which
+// raises the report's revision by one and names the converted document
+// instead: so the copy names k root documents, and the server's revision is
+// the one it answered for the report last sent, plus k. That is inferred, not
+// proven, and nothing is read or hashed for it. A report that changed in any
+// other way since has its revision raised once more and stays server-differs.
+func convertedOnServer(copyOf SessionUploadListing, server AnchoredSessionListed) bool {
+	if copyOf.RootParts == 0 {
+		return false
+	}
+	for index := len(copyOf.Log) - 1; index >= 0; index-- {
+		if entry := copyOf.Log[index]; entry.ServerHash != "" {
+			return entry.Revision > 0 && server.Revision == entry.Revision+int64(copyOf.RootParts)
+		}
+	}
+	return false
+}
 
 // lastServerHash is the hash the server answered for the report of the
 // newest log line that sent one.

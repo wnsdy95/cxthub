@@ -589,12 +589,16 @@ ignores:
   report names for the conversation (`parts`) and which is the last of them
   (`doc`), how many summaries were stored, and why something was not. A run in which nothing was sent and nothing failed leaves
   no line, and a failure that repeats is logged once.
-- The files are readable by you alone. A copy that cannot be written, or
-  that lacks a document its report names, does not stop the upload: the
-  result says so under `local_records` (`kept`, `not_kept`). The next run
-  that reads that session's conversation builds all of it and writes the copy
-  whole; `cxt segments push` does that at once. In a repository where cxt is not
-  set up, nothing is kept.
+- The files are readable by you alone. The documents are written before the
+  report that names them, and the files of documents the report no longer
+  names are removed only after it, so a copy that cannot be written, as on a
+  full disk, stays the copy kept before, whole. A copy that cannot be written,
+  or that lacks a document its report names, does not stop the upload: the
+  result says so under `local_records` (`kept`, `not_kept`), and the run is
+  still logged, with what the server answered and, in `copy_reason`, why the
+  copy is not what was sent. The next run that reads that session's
+  conversation builds all of it and writes the copy whole; `cxt segments push`
+  does that at once. In a repository where cxt is not set up, nothing is kept.
 
 ### `cxt segments log`
 
@@ -609,7 +613,8 @@ It reads only and needs no server. `--json` prints one object with `version`
 and `sessions`; each session carries `report_kept`, `conversation_kept`
 (true when every document the report names is kept), `segments`, `records`,
 `parts`, `doc` (the last of the documents), `events`, `report_hash`, `lines`
-and `log`.
+and `log`, and `root_parts` when the report copy names documents in the
+earlier manifest-root format: how many, each document once.
 `report_hash` is the fingerprint of the report copy; the last `stored` or
 `unchanged` line of the log carries the same value when the copy is the report
 the server last took.
@@ -680,6 +685,7 @@ said. `checked` lists what was looked at, so that no finding means something.
 | `not-on-server` | a session of this computer is not on the server | `cxt segments push <tool> <session>` |
 | `server-behind` | the server holds fewer records of a session than this computer | `cxt segments push <tool> <session>` |
 | `server-differs` | the report on the server is not the one this computer last sent | `cxt segments push <tool> <session>` |
+| `converted-on-server` | the server converted conversations this computer sent in the earlier manifest-root format (something to know) | `cxt segments push` |
 | `push-not-seen` | a commit is on origin here, but the server has not seen it on GitHub | `cxt segments refresh` |
 | `github-not-connected` | the server has a GitHub App and this repository is not connected to it | none: a maintainer of the repository opens the page the finding names |
 | `summary-missing` | a session has no summary at one of its commits | `cxt segments push <tool> <session>` |
@@ -690,7 +696,33 @@ said. `checked` lists what was looked at, so that no finding means something.
 | `only-in-copy` | a session is neither on the server nor among the tool's records | `cxt segments resend <tool> <session>` |
 | `server-not-read` | the server could not be read, with the error | `cxt login` for a missing login |
 
-More than ten sessions that are not on the server are counted, not listed.
+More than ten sessions that are not on the server, or more than ten whose
+report on the server is not the one this computer last sent, are counted in
+one finding whose command is `cxt segments push`, not listed one by one; in
+`--json` such a finding names each session in `sessions`.
+
+`converted-on-server` is one finding for every session whose report the server
+changed only by converting its conversation. An earlier cxt, in a clone where
+`cxt config capture.identity cxt-manifest-sha256-v1` was set, sent
+conversations in the manifest-root format, and the server converted them into
+the format it reads (`cxt-admin convert-root-docs`). The conversations are the
+same, and the web, the search and MCP read them; only the copies under
+`.cxt/sessions` and their logs still name the documents as they were sent. It
+is therefore something to know, not a problem, and `cxt segments resend` of
+such a copy still works. The diagnosis tells it from the server's revision,
+without reading or hashing anything: the copy names k manifest-root documents,
+and the server's revision is the one it answered when the report was last sent
+from here, plus k, because the server converts each document in a write of its
+own. A session that was also uploaded again since, from anywhere, has one
+revision more and is `server-differs`. One `cxt segments push`, never one per
+session, brings the copies and the logs in line: the server finds each report
+unchanged, or stores it at the next revision when something else in it changed
+since, such as the computer's name. Look at `not-on-server` before: a
+`cxt segments push` without a session also uploads the sessions that are not on
+the server. The automatic upload brings in line only the sessions it uploads by
+itself, those recorded since automatic reading began here; the others wait for
+that push.
+
 Summaries are asked about for the newest twenty commits of this computer's
 sessions, one request each. Whether a commit is on origin is read from this
 clone's remote-tracking branches, without asking the remote.
@@ -720,7 +752,17 @@ cxt segments resend claude|codex <session id> [--json]
   the summaries written anew from that conversation. It is for a session whose
   records the tool no longer holds and that the server lost; nothing is read
   from the tool. A copy of the conversation that is not the document its
-  report names is not sent, and neither is a session that is removed.
+  report names is not sent, and neither is a session that is removed. A copy
+  whose report names documents in the earlier manifest-root format is sent in
+  the format the server reads, as every upload sends it now, when each such
+  document of the copy is exactly the one its report names; the report then
+  names the documents that were sent, as the server's conversion did, and the
+  copy and the log are kept as an upload keeps them. A copy that cannot be
+  written then stays the one it was, which is sent again the same way: the
+  command says why and fails, the log says what the server holds, and
+  `cxt segments resend` again writes the copy once it can be written. A run
+  cancelled while the summaries are written still keeps the copy and the log
+  of the report the server took.
 
 ### `cxt segments fork`
 
@@ -1096,8 +1138,13 @@ value and ignores a preference an earlier version stored: reading the key
 prints `legacy`, and says so when such a preference is still in the clone.
 `cxt config capture.identity legacy` (or `default`) removes it; this works
 offline. In a clone that sent root documents, the first automatic upload after
-the upgrade reads each conversation again; the server already holds what it
-has converted, so nothing new is sent for those. See
+the upgrade reads again the conversation of each session it uploads by
+itself, those recorded since automatic reading began there; the server already
+holds what it has converted, so nothing new is sent for those. It does not
+read the sessions recorded before then, which were uploaded on request: one
+`cxt segments push` brings their copies under `.cxt/sessions` in line, and
+until then `cxt segments doctor` names them in one `converted-on-server`
+finding. See
 [conversation storage](https://github.com/wnsdy95/cxthub/blob/main/docs/CONVERSATION_MEMORY_STORAGE.md#explicit-conversation-roots).
 
 ## Global information
