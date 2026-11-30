@@ -211,8 +211,15 @@ type segmentsTestServer struct {
 	worktrees []string
 	// collectors holds what the collector said about itself.
 	collectors []string
-	answer     func(session string) (int, string)
-	token      string
+	// usage holds the token usage uploads, and usageAnswer answers them;
+	// without it the server stores what it is sent.
+	usage       []segmentsTestRequest
+	usageAnswer func(session string) (int, string)
+	// held is the last report taken of each session, which the server lists
+	// and gives back to its uploader.
+	held   map[string]string
+	answer func(session string) (int, string)
+	token  string
 }
 
 type segmentsTestRequest struct {
@@ -300,16 +307,64 @@ func (s *segmentsTestServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		// A summary of a session at a commit, sent after the session's report.
 		s.summaries = append(s.summaries, segmentsTestRequest{r.Method, r.URL.Path, r.Header.Get("Authorization"), string(raw)})
 		_, _ = w.Write([]byte(`{"body_hash":"sha256:` + strings.Repeat("0", 64) + `","changed":true}`))
+	case r.Method == http.MethodPut && strings.Contains(r.URL.Path, "/anchored-sessions/claude/") && strings.HasSuffix(r.URL.Path, "/usage"):
+		// A session's token usage, sent after its report.
+		s.usage = append(s.usage, segmentsTestRequest{r.Method, r.URL.Path, r.Header.Get("Authorization"), string(raw)})
+		if s.usageAnswer != nil {
+			session := strings.TrimSuffix(r.URL.Path, "/usage")
+			status, body := s.usageAnswer(session[strings.LastIndex(session, "/")+1:])
+			if status == 0 {
+				// The connection drops before any answer.
+				if conn, _, err := w.(http.Hijacker).Hijack(); err == nil {
+					_ = conn.Close()
+				}
+				return
+			}
+			w.WriteHeader(status)
+			_, _ = w.Write([]byte(body))
+			return
+		}
+		var usage domain.AnchoredSessionUsage
+		_ = json.Unmarshal(raw, &usage)
+		_, _ = fmt.Fprintf(w, `{"stored":%d}`, len(usage.Slots))
 	case r.Method == http.MethodPut && strings.Contains(r.URL.Path, "/anchored-sessions/claude/"):
 		s.puts = append(s.puts, segmentsTestRequest{r.Method, r.URL.Path, r.Header.Get("Authorization"), string(raw)})
-		status, body := s.answer(r.URL.Path[strings.LastIndex(r.URL.Path, "/")+1:])
+		session := r.URL.Path[strings.LastIndex(r.URL.Path, "/")+1:]
+		status, body := s.answer(session)
+		if status < 300 {
+			if s.held == nil {
+				s.held = map[string]string{}
+			}
+			s.held[session] = string(raw)
+		}
 		w.WriteHeader(status)
 		_, _ = w.Write([]byte(body))
+	case r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/anchored-sessions"):
+		// The caller's own sessions, each at the hash every receipt names.
+		listed := []map[string]any{}
+		for session, raw := range s.held {
+			var body domain.AnchoredSessionBody
+			_ = json.Unmarshal([]byte(raw), &body)
+			listed = append(listed, map[string]any{"provider": "claude", "session_id": session, "revision": 1, "body_hash": segmentsTestBodyHash,
+				"records": body.Records, "segments": len(body.Segments), "commits": []any{}})
+		}
+		_ = json.NewEncoder(w).Encode(listed)
+	case r.Method == http.MethodGet && strings.Contains(r.URL.Path, "/anchored-sessions/claude/"):
+		raw, ok := s.held[r.URL.Path[strings.LastIndex(r.URL.Path, "/")+1:]]
+		if !ok {
+			w.WriteHeader(http.StatusNotFound)
+			_, _ = w.Write([]byte(`{"error":{"code":"not_found","message":"not found"}}`))
+			return
+		}
+		_, _ = fmt.Fprintf(w, `{"revision":1,"body_hash":%q,"body":%s}`, segmentsTestBodyHash, raw)
 	default:
 		w.WriteHeader(http.StatusNotFound)
 		_, _ = w.Write([]byte(`{"error":{"code":"not_found","message":"not found"}}`))
 	}
 }
+
+// segmentsTestBodyHash is the hash the tests' receipts name for every report.
+var segmentsTestBodyHash = "sha256:" + strings.Repeat("0", 64)
 
 // document rebuilds a stored document from its manifest and chunks.
 func (s *segmentsTestServer) document(t *testing.T, hash string) (string, []map[string]any) {

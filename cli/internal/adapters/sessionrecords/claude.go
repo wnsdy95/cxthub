@@ -62,7 +62,7 @@ func (r *ClaudeRecords) read(path string, wanted map[string]struct{}) claudeFile
 	}
 	entry := cacheFile(r.cache, "claude", path)
 	var cached claudeFileCache
-	known := loadCache(entry, &cached) && cached.Version == recordCacheVersion
+	known := loadCache(entry, &cached) && cached.Version == recordCacheVersion && cached.Layout == claudeCacheLayout
 	if !known || cached.Stamp != before {
 		// The file is another one than it was. When it only grew, the read
 		// goes on where the last one ended; in every other case, and as the
@@ -92,7 +92,7 @@ func cacheOfClaudeFile(file claudeFile, stamp sourceStamp) claudeFileCache {
 	for id, command := range file.end.pending {
 		pending[id] = claudeCachedCommand{StartedMs: command.startedMs, Folder: command.folder}
 	}
-	return claudeFileCache{Version: recordCacheVersion, Stamp: stamp, Session: file.session, Items: file.items, Calls: file.calls, Runs: file.runs,
+	return claudeFileCache{Version: recordCacheVersion, Layout: claudeCacheLayout, Stamp: stamp, Session: file.session, Items: file.items, Calls: file.calls, Runs: file.runs,
 		BadLines: file.badLines, FirstBadLine: file.firstBadLine, BadEntries: file.badEntries,
 		Offset: file.end.offset, PrefixHash: file.end.hash, Lines: file.end.lines, Turn: file.end.turn, Pending: pending}
 }
@@ -291,7 +291,7 @@ func (r *ClaudeRecords) ReadSessionRecords(ctx context.Context, scope domain.Ses
 				held = append(held, file)
 				continue
 			}
-			alone := domain.RecordedSession{Provider: domain.ProviderClaude, ID: id, Scope: domain.SessionScopeFolder, Source: file.path, Items: file.items}
+			alone := domain.RecordedSession{Provider: domain.ProviderClaude, ID: id, Scope: domain.SessionScopeFolder, Source: file.path, UsageRead: true, Items: file.items}
 			addClaudeSession(&batch, alone, inScope, file)
 		}
 		if len(held) == 0 {
@@ -300,7 +300,7 @@ func (r *ClaudeRecords) ReadSessionRecords(ctx context.Context, scope domain.Ses
 		merged := mergeClaudeFiles(held)
 		calls[id], runs[id] = merged.calls, merged.runs
 		session := domain.RecordedSession{Provider: domain.ProviderClaude, ID: id, Scope: domain.SessionScopeFolder,
-			Source: merged.sources[0], Continued: merged.sources[1:], Items: merged.items}
+			Source: merged.sources[0], Continued: merged.sources[1:], UsageRead: true, Items: merged.items}
 		addClaudeSession(&batch, session, inScope, merged.files...)
 	}
 	for _, key := range order {
@@ -311,7 +311,7 @@ func (r *ClaudeRecords) ReadSessionRecords(ctx context.Context, scope domain.Ses
 		file := r.read(group.file.path, nil)
 		session := domain.RecordedSession{
 			Provider: domain.ProviderClaude, ID: group.file.agent, Sub: true, Parent: group.parent,
-			Scope: domain.SessionScopeFolder, FileCopies: group.copies, Source: group.file.path, Items: file.items,
+			Scope: domain.SessionScopeFolder, FileCopies: group.copies, Source: group.file.path, UsageRead: true, Items: file.items,
 		}
 		// The call that spawned the sub-session: the one the tool recorded
 		// beside its file, or for a workflow's sub-session the call that
@@ -699,7 +699,11 @@ func continueClaudeFile(earlier claudeFile, wanted map[string]struct{}, all bool
 			item.Branch = entry.GitBranch
 		}
 		run := entry.ToolUseResult.RunID
-		for _, block := range claudeBlocks(entry.Message) {
+		message := claudeMessageOf(entry.Message)
+		if entry.Type == "assistant" {
+			item.Usage = message.usage()
+		}
+		for _, block := range message.blocks() {
 			switch block.Type {
 			case "tool_use":
 				if block.Name == "Bash" && block.ID != "" {
@@ -729,17 +733,87 @@ func continueClaudeFile(earlier claudeFile, wanted map[string]struct{}, all bool
 	}
 }
 
-func claudeBlocks(message json.RawMessage) []claudeBlock {
-	var body struct {
-		Content json.RawMessage `json:"content"`
-	}
-	if json.Unmarshal(message, &body) != nil {
+// claudeMessage is what is read of a record's message: its content blocks
+// and, for an answer of the model, which answer it is and its token usage.
+// Neither the answer nor its usage makes a record unreadable.
+type claudeMessage struct {
+	Content json.RawMessage     `json:"content"`
+	ID      claudeLenientString `json:"id"`
+	Model   claudeLenientString `json:"model"`
+	Usage   claudeUsage         `json:"usage"`
+	// read is false when the message is no object.
+	read bool
+}
+
+func claudeMessageOf(raw json.RawMessage) claudeMessage {
+	var message claudeMessage
+	message.read = json.Unmarshal(raw, &message) == nil
+	return message
+}
+
+func (m claudeMessage) blocks() []claudeBlock {
+	if !m.read {
 		return nil
 	}
 	var blocks []claudeBlock
 	// A plain-text message has a string here and carries no tool blocks.
-	_ = json.Unmarshal(body.Content, &blocks)
+	_ = json.Unmarshal(m.Content, &blocks)
 	return blocks
+}
+
+// claudeSyntheticModel names the answers Claude Code writes itself, such as
+// the notice that a request failed. No model wrote them, so they carry no
+// usage of one.
+const claudeSyntheticModel = "<synthetic>"
+
+// usage is the token usage of the answer the message is a record of. Claude
+// Code writes one record for each content block of an answer, and each one
+// repeats the answer's identifier and usage; the rules count the answer
+// once. A record without the answer's identifier, such as a summary of a
+// whole session that cxt itself wrote, is no answer of the model and is not
+// counted.
+func (m claudeMessage) usage() *domain.RecordedUsage {
+	if !m.read || !m.Usage.present || m.ID == "" || m.Model == claudeSyntheticModel {
+		return nil
+	}
+	return &domain.RecordedUsage{MessageID: string(m.ID), Output: m.Usage.output, Input: m.Usage.input, CacheWrite: m.Usage.cacheWrite, CacheRead: m.Usage.cacheRead}
+}
+
+// claudeUsage is the usage object of an answer: the four token counts it
+// is billed by. Its other fields are not read. A count that is not a
+// non-negative whole number reads as zero.
+type claudeUsage struct {
+	present                              bool
+	output, input, cacheWrite, cacheRead int64
+}
+
+func (u *claudeUsage) UnmarshalJSON(raw []byte) error {
+	if len(raw) == 0 || raw[0] != '{' {
+		return nil
+	}
+	var counts struct {
+		Output     claudeTokenCount `json:"output_tokens"`
+		Input      claudeTokenCount `json:"input_tokens"`
+		CacheWrite claudeTokenCount `json:"cache_creation_input_tokens"`
+		CacheRead  claudeTokenCount `json:"cache_read_input_tokens"`
+	}
+	if json.Unmarshal(raw, &counts) != nil {
+		return nil
+	}
+	*u = claudeUsage{present: true, output: int64(counts.Output), input: int64(counts.Input), cacheWrite: int64(counts.CacheWrite), cacheRead: int64(counts.CacheRead)}
+	return nil
+}
+
+// claudeTokenCount is a token count that reads as zero when it is anything
+// but a non-negative whole number.
+type claudeTokenCount int64
+
+func (c *claudeTokenCount) UnmarshalJSON(raw []byte) error {
+	var count int64
+	if json.Unmarshal(raw, &count) == nil && count >= 0 {
+		*c = claudeTokenCount(count)
+	}
+	return nil
 }
 
 // claudeResultTokens reads the commit-number candidates of a tool result,

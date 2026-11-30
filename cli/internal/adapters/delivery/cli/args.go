@@ -67,7 +67,7 @@ var commandArgSpecs = map[string]commandArgSpec{
 	"config":    {usage: "cxt config <key> [value]", minArgs: 1, maxArgs: 2},
 	"login":     {usage: "cxt login [token|-t <token>] [--server <server-url>]", maxArgs: 1, flags: commandFlags([]string{"-t", "--server"}, nil)},
 	"logout":    {usage: "cxt logout"},
-	"segments":  {usage: segmentsUsage, maxArgs: 3, flags: commandFlags([]string{"--at", "--branch", "--to"}, []string{"--json", "--yes"})},
+	"segments":  {usage: segmentsUsage, maxArgs: 3, flags: commandFlags([]string{"--at", "--branch", "--to"}, []string{"--json", "--yes", "--usage"})},
 	"secrets":   {usage: "cxt secrets push|pull [-p <passphrase>] [--remember] [--rotate (push only)] [--force (pull only)]", minArgs: 1, maxArgs: 1, flags: commandFlags([]string{"-p"}, []string{"--remember", "--rotate", "--force"})},
 	"settings":  {usage: "cxt settings pull|list|restore [n]", minArgs: 1, maxArgs: 2},
 	"hooks":     {usage: "cxt hooks install|uninstall", minArgs: 1, maxArgs: 1},
@@ -79,7 +79,7 @@ var commandArgSpecs = map[string]commandArgSpec{
 
 // segmentsUsage names every session command. Each verb is also a top-level
 // command: `cxt push` is `cxt segments push`.
-const segmentsUsage = "cxt segments [--json] | cxt doctor [--json] | cxt push|log [claude|codex <session>] [--json] | cxt remove claude|codex <session> --yes [--json] | cxt allow|resend claude|codex <session> [--json] | cxt archive|unarchive claude|codex <session> | cxt refresh | cxt fork [claude|codex <session>] [--at <commit>] [--branch <name>] [--to claude|codex] [--json]  (each also as cxt segments <command>)"
+const segmentsUsage = "cxt segments [--json] | cxt doctor [--json] | cxt push [claude|codex <session>] [--usage] [--json] | cxt log [claude|codex <session>] [--json] | cxt remove claude|codex <session> --yes [--json] | cxt allow|resend claude|codex <session> [--json] | cxt archive|unarchive claude|codex <session> | cxt refresh | cxt fork [claude|codex <session>] [--at <commit>] [--branch <name>] [--to claude|codex] [--json]  (each also as cxt segments <command>)"
 
 // PreflightArgs must run before composition. It only parses and prints help;
 // invalid input cannot touch repository state, providers, or the network.
@@ -289,6 +289,10 @@ func validateCommand(cmd string, p *parsedCommand, spec commandArgSpec) error {
 		}
 		// Only removing is confirmed.
 		if _, yes := flags["--yes"]; yes && sub != "remove" {
+			valid = false
+		}
+		// Only a push sends the token counts alone.
+		if _, usage := flags["--usage"]; usage && sub != "push" {
 			valid = false
 		}
 	case "config":

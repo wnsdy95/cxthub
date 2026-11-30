@@ -363,6 +363,9 @@ type SegmentPushSession struct {
 	// commits. SummaryReason says why one was not stored.
 	Summaries     int    `json:"summaries,omitempty"`
 	SummaryReason string `json:"summary_reason,omitempty"`
+	// Usage is what happened to the session's token usage; empty when the
+	// run sends none for it.
+	Usage SegmentUsageState `json:"usage,omitempty"`
 }
 
 // SegmentPushResult lists every session of the report with what happened to
@@ -402,6 +405,8 @@ type SegmentPushResult struct {
 	Worktrees *SegmentPushWorktrees `json:"worktrees,omitempty"`
 	// LocalRecords is absent when this run keeps no copy of what it sends.
 	LocalRecords *SegmentPushLocalRecords `json:"local_records,omitempty"`
+	// Usage is absent when this run sends no token usage.
+	Usage *SegmentPushUsage `json:"usage,omitempty"`
 	// NotFound names sessions the run was asked for that the tools' records
 	// on this computer do not hold. It is set only by a run for named
 	// sessions.

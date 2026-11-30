@@ -149,6 +149,10 @@ func run(args []string) error {
 			if err != nil {
 				return err
 			}
+			if slices.Contains(args[2:], "--usage") {
+				// Only the token counts of sessions already on the server.
+				return delivcli.RunSegmentsPushUsage(ctx, uploader, cwd, positionals[1:], asJSON, os.Stdout)
+			}
 			return delivcli.RunSegmentsPush(ctx, uploader, cwd, positionals[1:], asJSON, os.Stdout)
 		case "log":
 			// What .cxt keeps is read from this computer alone.

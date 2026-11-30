@@ -224,6 +224,87 @@ func RunSegmentsPush(ctx context.Context, uploader inbound.SegmentUploader, cwd 
 	return nil
 }
 
+// RunSegmentsPushUsage sends only the token counts of the sessions whose
+// report the server already holds, every one or the one named; it uploads no
+// report and no conversation. Every session is listed with what happened to
+// its counts. It fails when the server took none of them for a reason that
+// holds for every session, when it refused a session's counts, or when the
+// named session is not among the tools' records on this computer.
+func RunSegmentsPushUsage(ctx context.Context, uploader inbound.SegmentUploader, cwd string, session []string, asJSON bool, w io.Writer) error {
+	if uploader == nil {
+		return fmt.Errorf("token count upload unavailable")
+	}
+	var keys []domain.SessionUploadKey
+	if len(session) == 2 {
+		keys = []domain.SessionUploadKey{{Provider: domain.ProviderKind(session[0]), SessionID: session[1]}}
+	}
+	result, err := uploader.PushUsage(ctx, cwd, keys)
+	if err != nil {
+		return err
+	}
+	if asJSON {
+		if err := json.NewEncoder(w).Encode(result); err != nil {
+			return err
+		}
+	} else {
+		writeSegmentUsageResult(w, result)
+	}
+	switch {
+	case result.NotSent != "":
+		return fmt.Errorf("token counts were not sent: %s", result.NotSent)
+	case result.Refused > 0:
+		return fmt.Errorf("the server refused the token counts of %d sessions", result.Refused)
+	case len(result.NotFound) > 0:
+		return fmt.Errorf("%s %s is not among the sessions the tools recorded for this repository on this computer", result.NotFound[0].Provider, result.NotFound[0].SessionID)
+	}
+	return nil
+}
+
+func writeSegmentUsageResult(w io.Writer, result domain.SegmentUsageResult) {
+	var output int64
+	for _, session := range result.Sessions {
+		output += session.OutputTokens
+	}
+	fmt.Fprintf(w, "Token counts: stored for %d sessions (%d output tokens), %d not on the server, %d on the server in another cut, %d of a tool whose counts are not read yet",
+		result.Stored, output, result.NotOnServer, result.OtherReport, result.NotRead)
+	if result.Refused > 0 {
+		fmt.Fprintf(w, ", %d refused", result.Refused)
+	}
+	fmt.Fprintf(w, " (%d sessions)\n", len(result.Sessions))
+	fmt.Fprintln(w, "Only token counts were sent: no report, no conversation and no summary. Nothing was written on this computer.")
+	if result.NotSent != "" {
+		fmt.Fprintf(w, "\nNot sent: %s\n", result.NotSent)
+	}
+	for _, group := range []struct {
+		state domain.SegmentUsageState
+		title string
+	}{
+		{domain.SegmentUsageRefused, "Refused — the server did not take the counts of these sessions"},
+		{domain.SegmentUsageOtherReport, "In another cut — the server's report of these sessions was made from other records than this computer holds now"},
+		{domain.SegmentUsageNotOnServer, "Not on the server — these sessions have no report of yours there"},
+	} {
+		var lines []string
+		for _, session := range result.Sessions {
+			if session.State == group.state {
+				lines = append(lines, fmt.Sprintf("  %s %s: %s", session.Provider, session.ID, session.Reason))
+			}
+		}
+		if len(lines) > 0 {
+			fmt.Fprintf(w, "\n%s (%d)\n%s\n", group.title, len(lines), strings.Join(lines, "\n"))
+		}
+	}
+	if len(result.Unread) > 0 {
+		fmt.Fprintf(w, "\nUnread session records (%d) — these exist but were not read, so their counts are not sent\n", len(result.Unread))
+		for _, unread := range result.Unread {
+			tool := ""
+			if unread.Provider != "" {
+				tool = "[" + string(unread.Provider) + "] "
+			}
+			fmt.Fprintf(w, "  %s%s: %s\n", tool, unread.Source, unread.Reason)
+		}
+	}
+}
+
 func writeSegmentPushResult(w io.Writer, result domain.SegmentPushResult) {
 	removed := ""
 	if result.Removed > 0 {
@@ -241,6 +322,16 @@ func writeSegmentPushResult(w io.Writer, result domain.SegmentPushResult) {
 	}
 	if withContent > 0 || result.ContentNotUploaded > 0 {
 		fmt.Fprintf(w, "Conversation: uploaded for %d sessions, not uploaded for %d\n", withContent, result.ContentNotUploaded)
+	}
+	if usage := result.Usage; usage != nil {
+		fmt.Fprintf(w, "Token counts: stored for %d sessions, unchanged for %d", usage.Stored, usage.Unchanged)
+		if usage.Refused > 0 {
+			fmt.Fprintf(w, ", refused for %d", usage.Refused)
+		}
+		fmt.Fprintln(w)
+		if usage.NotSent != "" {
+			fmt.Fprintf(w, "  not sent after that: %s\n", usage.NotSent)
+		}
 	}
 	if worktrees := result.Worktrees; worktrees != nil {
 		if worktrees.Reported {

@@ -62,7 +62,8 @@ than the latest version tag.
 
 - [`cxt segments [--json]`](docs/CLI.md#cxt-segments): show the sessions of this folder cut at their commits, without writes
 - [`cxt doctor [--json]`](docs/CLI.md#cxt-segments-doctor): read this computer and the server and say what does not fit, each with the command that puts it right; changes nothing
-- [`cxt push [claude|codex <session>] [--json]`](docs/CLI.md#cxt-segments-push): upload the sessions to the server now, or the one session named; a copy of what was sent is kept under .cxt/sessions
+- [`cxt push [claude|codex <session>] [--json]`](docs/CLI.md#cxt-segments-push): upload the sessions to the server now, or the one session named, with their token counts; a copy of what was sent is kept under .cxt/sessions
+- [`cxt push --usage [claude|codex <session>] [--json]`](docs/CLI.md#cxt-segments-push): send only the token counts of sessions already on the server, so that your token activity shows the days before cxt 0.3.4; no conversation is uploaded
 - [`cxt log [claude|codex <session>] [--json]`](docs/CLI.md#cxt-segments-log): show what .cxt/sessions keeps about the uploads: every session with its last upload, or one session's whole log
 - [`cxt remove claude|codex <session> --yes [--json]`](docs/CLI.md#cxt-segments-remove-and-cxt-segments-allow): remove a session from the server for every reader, with the sessions it spawned; it is not uploaded again until it is allowed again
 - [`cxt allow claude|codex <session> [--json]`](docs/CLI.md#cxt-segments-remove-and-cxt-segments-allow): take back the removal of a session and upload it again

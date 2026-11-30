@@ -57,6 +57,18 @@ type CollectorSessionState struct {
 	// Summarized lists the session's commits whose summary the server
 	// stored, so that a later run does not write them down again.
 	Summarized []string `json:"summarized,omitempty"`
+	// BodyHash is the server's hash of the report it last stored, the one
+	// Sent names: token usage is sent pinned to it, also by a run that
+	// sends the report no more.
+	BodyHash ContentHash `json:"body_hash,omitempty"`
+	// UsageSent is the fingerprint of the token usage the server last
+	// stored, with the report it was pinned to.
+	UsageSent string `json:"usage_sent,omitempty"`
+	// UsageRefused is the fingerprint of token usage the server refused as
+	// it was (400, 413 or 422), with the report it was pinned to. It is not
+	// sent again until the session's records or its report change: the
+	// server would refuse it again.
+	UsageRefused string `json:"usage_refused,omitempty"`
 }
 
 // CollectorRun records how the last automatic run ended, so that a collector
@@ -73,6 +85,13 @@ type CollectorRun struct {
 	// server kept, because the run could not upload the conversation.
 	Kept  int    `json:"kept,omitempty"`
 	Error string `json:"error,omitempty"`
+	// UsageNotSent says why the run stopped sending token usage. It is no
+	// error of the run: the reports were sent all the same.
+	UsageNotSent string `json:"usage_not_sent,omitempty"`
+	// UsageRefused counts the sessions whose token usage the server refused,
+	// in this run or an earlier one, and that is not sent again until the
+	// session or its report changes.
+	UsageRefused int `json:"usage_refused,omitempty"`
 	// Version and Path name the cxt that made the run, so that a run of
 	// another program, or of a newer version, is told apart.
 	Version string `json:"version,omitempty"`

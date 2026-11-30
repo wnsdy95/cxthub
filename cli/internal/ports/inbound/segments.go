@@ -22,6 +22,10 @@ type SegmentUploader interface {
 	// ResendSession sends the copy kept under .cxt for a session again, for
 	// a session the tool no longer holds. Nothing is read from the tool.
 	ResendSession(ctx context.Context, cwd string, key domain.SessionUploadKey) (domain.SegmentPushResult, error)
+	// PushUsage sends only the token usage of sessions whose report the
+	// server already holds: every session, or the ones keys names when it
+	// is not nil. It uploads no report and no conversation.
+	PushUsage(ctx context.Context, cwd string, keys []domain.SessionUploadKey) (domain.SegmentUsageResult, error)
 }
 
 // SegmentCollector is the upload nobody has to ask for. It reads the same
