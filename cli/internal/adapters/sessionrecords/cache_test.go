@@ -202,3 +202,59 @@ func TestCodexRecordsWithCacheReadAgainOnlyWhenADatabaseChanged(t *testing.T) {
 		t.Fatalf("the read after a failed one came from the cache: %+v", recovered.Unread)
 	}
 }
+
+// What the databases hold that cxt does not read is the same at every read of
+// the same files, so it does not keep the cache from being used: one thread
+// kept in an older rollout file must not make every run read every thread of
+// a large database again. It is still reported, from the cache.
+func TestCodexRecordsWithCacheRememberWhatTheDatabasesHoldButCannotBeRead(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		fixture *codexFixture
+	}{
+		{"a thread keeps its history in a rollout file", &codexFixture{
+			threads: []map[string]any{codexThreadRow("thread-1", "/work/app", nil, "paginated"), codexThreadRow("old-thread", "/work/app", nil, "legacy")},
+			items:   []map[string]any{codexCommand("thread-1", "t1", "i1", 2000, nil, nil, "/work/app", nil, nil)},
+		}},
+		{"a thread identifier is not safe to query", &codexFixture{
+			threads: []map[string]any{codexThreadRow("thread-1", "/work/app", nil, "paginated"), codexThreadRow("x'; DROP TABLE threads; --", "/work/app", nil, "paginated")},
+			items:   []map[string]any{codexCommand("thread-1", "t1", "i1", 2000, nil, nil, "/work/app", nil, nil)},
+		}},
+		{"an item cannot be decoded", &codexFixture{
+			threads: []map[string]any{codexThreadRow("thread-1", "/work/app", nil, "paginated")},
+			items: []map[string]any{codexCommand("thread-1", "t1", "i1", 2000, nil, nil, "/work/app", nil, nil),
+				{"thread_id": "thread-1", "turn_id": "t", "item_id": "i", "item_type": "commandExecution", "created_at_ms": "soon", "cwd": "/work/app"}},
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			home, cache := codexHome(t, "state_5.sqlite", "thread_history_1.sqlite"), filepath.Join(t.TempDir(), "cache")
+			reader := NewCodexRecords(home, func(raw string) string { return raw }).WithCache(cache)
+			reader.rows = tc.fixture.rows
+			read := func() domain.SessionRecordBatch {
+				t.Helper()
+				batch, err := reader.ReadSessionRecords(context.Background(), testScope)
+				if err != nil {
+					t.Fatal(err)
+				}
+				return batch
+			}
+			first := read()
+			queries := len(tc.fixture.queries)
+			if len(first.Unread) == 0 || len(first.Sessions) == 0 || queries == 0 {
+				t.Fatalf("first read: %+v queries=%d", first, queries)
+			}
+			// The same files: no query at all, the same sessions, and what
+			// could not be read is still reported.
+			if again := read(); !reflect.DeepEqual(again, first) || len(tc.fixture.queries) != queries {
+				t.Fatalf("unchanged databases were read again: queries=%d\n got %+v\nwant %+v", len(tc.fixture.queries)-queries, again, first)
+			}
+			// A changed database is read again.
+			if err := os.WriteFile(filepath.Join(home, "thread_history_1.sqlite"), []byte("changed"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if read(); len(tc.fixture.queries) == queries {
+				t.Fatal("a changed database was not read again")
+			}
+		})
+	}
+}

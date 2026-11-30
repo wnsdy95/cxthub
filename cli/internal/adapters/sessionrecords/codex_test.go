@@ -1,6 +1,7 @@
 package sessionrecords
 
 import (
+	"bufio"
 	"context"
 	"encoding/json"
 	"errors"
@@ -422,22 +423,42 @@ INSERT INTO thread_items VALUES ('unrelated','t3','a',1,3000,json_object('type',
 	if err != nil {
 		t.Fatal(err)
 	}
+	stdout, err := writer.StdoutPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
 	if err := writer.Start(); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := io.WriteString(stdin, "INSERT INTO thread_items VALUES ('lead','t1','c',3,2500,json_object('type','agentMessage'),'agentMessage',0,NULL,NULL);\n"); err != nil {
+	// The writer answers the SELECT only after the INSERT before it was
+	// committed, so the log is complete and stays as it is while the reader
+	// reads. Without waiting for that answer the writer can still be adding
+	// to the log after the files are listed, and the test would blame the
+	// reader for the writer's own write.
+	if _, err := io.WriteString(stdin, "INSERT INTO thread_items VALUES ('lead','t1','c',3,2500,json_object('type','agentMessage'),'agentMessage',0,NULL,NULL);\nSELECT 'committed';\n"); err != nil {
 		t.Fatal(err)
 	}
-	logged := false
-	for attempt := 0; attempt < 200 && !logged; attempt++ {
-		if info, err := os.Stat(history + "-wal"); err == nil && info.Size() > 0 {
-			logged = true
-		} else {
-			time.Sleep(25 * time.Millisecond)
+	committed := make(chan error, 1)
+	go func() {
+		lines := bufio.NewScanner(stdout)
+		for lines.Scan() {
+			if strings.TrimSpace(lines.Text()) == "committed" {
+				committed <- nil
+				return
+			}
 		}
+		committed <- fmt.Errorf("the writer ended before it committed its item: %v", lines.Err())
+	}()
+	select {
+	case err := <-committed:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("the writer did not commit its item")
 	}
-	if !logged {
-		t.Fatal("the writer did not log its item")
+	if info, err := os.Stat(history + "-wal"); err != nil || info.Size() == 0 {
+		t.Fatalf("the writer's item is not in the write-ahead log: %v", err)
 	}
 	before = files()
 	batch, err = NewCodexRecords(home, testNormalize).ReadSessionRecords(context.Background(), testScope)
