@@ -696,7 +696,8 @@ said. `checked` lists what was looked at, so that no finding means something.
 | `only-in-copy` | a session is neither on the server nor among the tool's records | `cxt segments resend <tool> <session>` |
 | `server-not-read` | the server could not be read, with the error | `cxt login` for a missing login |
 | `cxt-update-available` | a newer cxt release is out than this computer runs, and why it is not installed yet | `cxt update` |
-| `cxt-update-failing` | a newer release is out and this cxt cannot install it: it cannot replace its file, or the release did not verify; it put the previous program back after crashes, or it could not; the version it installed crashed while automatic updates are off; no update check has completed for a week; or it cannot write `~/.cxt` or `~/.cxt/update` (a full disk, a read-only home folder) | the install command pinned to the verified release, `cxt update --check`, `cxt update --undo` or `cxt update` |
+| `cxt-update-failing` | a newer release is out and this cxt cannot install it: it cannot replace its file, or the release on GitHub is not signed by a cxt release key or did not pass cxt's checks (also while automatic updates are off or not answered yet); it put the previous program back after crashes, or it could not; the version it installed crashed while automatic updates are off; no update check has completed for a week; or it cannot write or lock files in `~/.cxt` or `~/.cxt/update` (a full disk, a read-only home folder, a network file system without file locks) | the install command pinned to the verified release, `cxt update --check`, `cxt update --undo`, `cxt update`, or what makes `~/.cxt` writable or its file locks work |
+| `cxt-update-sandboxed` | this process cannot write `~/.cxt`, as in a coding agent's sandbox, while cxt saved its update state there in the last two days, and when, and whether it cannot replace the cxt program there either (something to know) | none: the commands you run where cxt can write keep its answer and its checks |
 | `cxt-update-switch` | `/etc/cxt/update.json` is ignored (root does not own it, or it is no regular file) or counts as off without saying `{"auto":"off"}` | make it a root-owned file that says `{"auto":"off"}` or `{"auto":"on"}` |
 | `cxt-several-binaries` | the running cxt, the collector's last run and the Git hook scripts name different cxt files | remove the cxt you do not use, then `cxt hooks install` |
 | `cxt-rosetta` | this is the Intel build running under Rosetta; its next update installs the Apple silicon build | `cxt update` |
@@ -1182,8 +1183,9 @@ verifies its signed statement, and prints the running cxt and its file,
 whether this cxt can replace that file, the newest release and when it may be
 installed automatically, whether automatic updates are on, when the last check
 was and how it ended, whether the server asked for a newer cxt, and a warning
-when this repository's Git hooks run another cxt file or no check has
-completed for a week.
+when this repository's Git hooks run another cxt file, no check has
+completed for a week, or cxt cannot write or lock files in `~/.cxt`; a note
+says when only this process cannot write there, as in a sandbox.
 
 `cxt update --undo` puts back the program the last install replaced, and
 automatic updates then skip the version it replaced until a newer one comes
@@ -1231,7 +1233,10 @@ outside the repository's lock. A check that could not be completed (GitHub or
 its release assets could not be reached or read) is tried again an hour later,
 and every six hours once that has lasted a day. A server that answers that it
 needs a newer cxt makes the next check come early, once the last one is an
-hour old, and a yes (or `cxt update auto on`) makes the next run check.
+hour old, and a yes (or `cxt update auto on`) makes the next run check, also
+when another cxt held the update lock as you answered, as a check that only
+looked while nobody had answered yet: that check leaves the next one due at
+once.
 
 Where no collector runs, because the automatic upload is off
 (`cxt config segments.auto off`), no server is configured or no repository is
@@ -1259,9 +1264,20 @@ say so.
 
 When cxt cannot write `~/.cxt` or `~/.cxt/update` (a full disk, a read-only
 home folder or state folder, or an `update.json` there that is a folder or a
-symbolic link), it does not ask its question, and the commands you run start
-no check, since it could not keep its answer or when it last checked;
-`cxt update --check` and `cxt doctor` say so.
+symbolic link), or cannot lock files there (a home folder on NFS whose lock
+manager does not run), it does not ask its question, and the commands you run
+start no check, since it could not keep its answer or when it last checked;
+`cxt update --check` and `cxt doctor` say so, and `cxt update` names
+`update.lock` and why it cannot be locked. When the system refuses this
+process a write that the permissions of `~/.cxt` allow (a read-only file
+system, or a coding agent's sandbox) while cxt saved its update state in the
+last two days, only this process is kept from writing: it still asks nothing
+and starts no check, and `cxt doctor` says so as something to know
+(`cxt-update-sandboxed`), with when cxt last saved its state, instead of a
+problem. When the same process is also refused a write to the folder of the
+cxt program that the folder's permissions allow, that line says so too, and
+doctor and `cxt update --check` do not report that cxt cannot replace its
+file, nor give an install command that could not run there.
 
 What it installs. Only the newest stable release of
 `github.com/wnsdy95/cxthub`, never a release candidate and never an older
@@ -1310,10 +1326,22 @@ log keeps only what this needs: the last seven days, at most 64 lines for
 each place.
 
 A release whose statement is signed by a key cxt does not trust is never
-installed, and cxt never points it at the install script: the notice names the
-key's fingerprint, says to compare it with the release keys in
+installed, and cxt never points it at the install script. After a command you
+run, at most once a day, a notice says that cxt did not install it because the
+release on GitHub is not signed by a cxt release key, names the fingerprint of
+the key that signed it, says to compare that key with the release keys in
 [SECURITY.md](https://github.com/wnsdy95/cxthub/blob/main/SECURITY.md#release-keys)
-and to report it there if it is not listed. A proxy's or captive portal's page
+and, if it is not listed there, to report it privately to the cxthub owner as
+SECURITY.md describes; `cxt doctor` reports it as `cxt-update-failing`. A
+release with no signed statement (no `cxt-release.txt` or no
+`cxt-release.txt.sig`; every release from v0.3.2 on is signed before it is
+published) is said the same way, as not signed by a cxt release key, and so
+is a release that does not pass cxt's checks (a release key's signature that
+does not verify, a checksum that does not match, a statement for another
+version), with the check that failed; both are to be reported too. All are
+said whether automatic updates are on, off, or not answered yet, as long as
+the release the last check refused is newer than the running cxt, and none
+names an install command. A proxy's or captive portal's page
 in place of a release asset counts as a temporary failure, not as a failed
 check. When cxt cannot replace its file, the install command it prints is
 pinned to the release it verified: `CXT_VERSION` names its tag and

@@ -98,26 +98,46 @@ curl -fsSL -o allowed_signers https://raw.githubusercontent.com/wnsdy95/cxthub/m
 
 ### When a check fails
 
-- **Unknown signer.** cxt says it "did not install" a release whose statement
-  is signed by a key it does not trust, and names that key's fingerprint, or
-  `ssh-keygen -Y verify` finds no matching key. Do not install the release,
-  and do not run the install script for it: the script checks an archive only
-  against `checksums.txt` of the same release, which whoever published the
-  release also wrote. Look up the fingerprint in the table above, on the main
-  branch of this repository. If it is not listed, report it privately as
+- **Unknown signer.** cxt says it "did not install" a release because "the
+  release on GitHub is not signed by a cxt release key", and names the
+  fingerprint of the key that signed it, or `ssh-keygen -Y verify` finds no
+  matching key. Do not install the release, and do not run the install script
+  for it: the script checks an archive only against `checksums.txt` of the
+  same release, which whoever published the release also wrote. Look up the
+  fingerprint in the table above, on the main branch of this repository. If
+  it is not listed, report it privately as
   [above](#reporting-a-vulnerability). Every release carries a signature by a
   key that every release of the last 12 months trusts, so a genuine release is
   unknown only to a cxt older than that. If the key is listed, check the
   release by hand as above, then install exactly what you checked, with the
   release's tag and the `binary` line of your platform:
   `curl -fsSL https://raw.githubusercontent.com/wnsdy95/cxthub/main/distrib/install | CXT_VERSION=<tag> CXT_SHA256=<sha256> sh`.
+- **Not signed.** cxt says it "did not install" a release because "the
+  release on GitHub is not signed by a cxt release key (it has no signed
+  release statement)": the release has no `cxt-release.txt` or no
+  `cxt-release.txt.sig`. Every release from v0.3.2 on is signed before it is
+  published, so a newer release without them was not published as
+  [Signing and publishing](docs/RELEASING.md#signing-and-publishing)
+  describes. Do not install it, also not with the install script, and report
+  it privately as [above](#reporting-a-vulnerability), with the release tag.
 - **Verification failed.** A listed key's signature does not verify, a
   checksum does not match, the statement names another version, or cxt says
-  it "did not install" a release because a check "did not match". Do not
-  install the release. cxt leaves the program it runs unchanged. Report it
+  it "did not install" a release because "the release on GitHub did not pass
+  cxt's checks", and names the check. Do not install the release, also not
+  with the install script. cxt leaves the program it runs unchanged. Report it
   privately as [above](#reporting-a-vulnerability), with the release tag,
   your platform, the output of `cxt update --check` or of the commands above,
   and the sha256 of the files you downloaded. Do not post it publicly.
+
+cxt says each of these after a command you run, at most once a day, and
+`cxt doctor` reports it as `cxt-update-failing`, while the release its last
+check refused is newer than the cxt you run, whether automatic updates are on,
+off, or not answered yet: with them off or not answered, cxt still looks once
+a day.
+Where automatic updates are off entirely (for the computer in
+`/etc/cxt/update.json`, in CI, with `CXT_AUTO_UPDATE=off` or as root), only
+`cxt update` and `cxt update --check` check. What cxt says of such a release
+never contains an install command.
 
 ### Key change, loss and compromise
 

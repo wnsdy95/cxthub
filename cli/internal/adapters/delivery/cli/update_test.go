@@ -200,10 +200,14 @@ func TestUpdateCommandOutputs(t *testing.T) {
 		sha   string
 	}{
 		"temporary": {domain.UpdateFailed(domain.OutcomeTemporary, "looking for the newest release", "dial tcp: timeout"), []string{"could not reach", "Nothing was changed"}, nil, ""},
-		"unsigned":  {domain.UpdateFailed(domain.OutcomeUnsigned, "release statement", "none"), []string{"no signed release statement", "Nothing was changed"}, nil, ""},
+		"unsigned": {domain.UpdateFailed(domain.OutcomeUnsigned, "release statement", "release v0.3.3 has no signed release statement"),
+			[]string{"did not install 0.3.3", "not signed by a cxt release key (it has no signed release statement)", "Nothing was changed",
+				"Do not run the install script for it", "SECURITY.md"}, []string{"distrib/install", "curl"}, ""},
 		"unknown signer": {domain.UpdateFailed(domain.OutcomeUnknownSigner, "statement signature", "signed by SHA256:xyz, a key this cxt does not trust"),
-			[]string{"did not install 0.3.3", "SHA256:xyz", "Nothing was changed", "Do not install it by hand", "SECURITY.md"}, []string{"distrib/install", "curl", "key change"}, program},
-		"verification":   {domain.UpdateFailed(domain.OutcomeVerification, "archive checksum", "differs"), []string{"archive checksum", "Nothing was changed", "SECURITY.md"}, nil, ""},
+			[]string{"did not install 0.3.3", "not signed by a cxt release key", "SHA256:xyz", "Nothing was changed", "Do not run the install script for it", "SECURITY.md"},
+			[]string{"distrib/install", "curl", "key change"}, program},
+		"verification": {domain.UpdateFailed(domain.OutcomeVerification, "archive checksum", "differs"),
+			[]string{"did not pass cxt's checks", "archive checksum", "Nothing was changed", "SECURITY.md"}, []string{"distrib/install", "curl"}, program},
 		"does not start": {domain.UpdateFailed(domain.OutcomeDoesNotStart, "", "killed, on macOS 12.7"), []string{"does not start on this computer", "macOS 12.7", "Nothing was changed"}, nil, ""},
 		"cannot install": {domain.UpdateFailed(domain.OutcomeCannotInstallHere, "", "/usr/local/bin/cxt belongs to another user"),
 			[]string{"cannot replace", "Nothing was changed", "Install v0.3.3", "| CXT_VERSION=v0.3.3 CXT_SHA256=" + program + " sh"}, []string{domain.InstallScriptLine}, program},
@@ -223,7 +227,7 @@ func TestUpdateCommandOutputs(t *testing.T) {
 				t.Errorf("%s: %v says %q", name, err, bad)
 			}
 		}
-		if name != "verification" && name != "unknown signer" && strings.Contains(err.Error(), "SECURITY") {
+		if name != "verification" && name != "unknown signer" && name != "unsigned" && strings.Contains(err.Error(), "SECURITY") {
 			t.Errorf("%s uses security wording: %v", name, err)
 		}
 	}
@@ -269,6 +273,29 @@ func TestUpdateCommandOutputs(t *testing.T) {
 		t.Fatal(err)
 	}
 	if want := "warning: no update check has completed since 2026-12-04: the check stopped before it ended"; !strings.Contains(buf.String(), want) {
+		t.Errorf("--check lacks %q:\n%s", want, buf.String())
+	}
+	// In a sandbox, where only this process cannot write ~/.cxt, a note
+	// with when cxt last saved its state, and no warning.
+	check.facts.WriteRefused, check.facts.LastSaved = "cxt cannot write /home/u/.cxt: open /home/u/.cxt/x: read-only file system", "2026-12-05T09:00:00Z"
+	buf.Reset()
+	if err := RunUpdate(context.Background(), check, []string{"--check"}, UpdateIO{Out: &buf}); err != nil {
+		t.Fatal(err)
+	}
+	saved := time.Date(2026, 12, 5, 9, 0, 0, 0, time.UTC).Local().Format("2006-01-02 15:04")
+	if want := "note: this process cannot write ~/.cxt (a sandbox?): cxt cannot write /home/u/.cxt: open /home/u/.cxt/x: read-only file system; " +
+		"cxt last saved its update state at " + saved; !strings.Contains(buf.String(), want) || strings.Contains(buf.String(), "does not ask") {
+		t.Errorf("--check lacks %q:\n%s", want, buf.String())
+	}
+	// The same sandbox refuses this process a write to the program's
+	// folder: this process cannot replace it, not this user.
+	check.facts.InstallRefused = "the system refuses writes to the folder /home/u/.local/bin (read-only file system) that its permissions allow: a read-only mount, or a sandbox?"
+	buf.Reset()
+	if err := RunUpdate(context.Background(), check, []string{"--check"}, UpdateIO{Out: &buf}); err != nil {
+		t.Fatal(err)
+	}
+	if want := "cxt 0.3.2 at /home/u/.local/bin/cxt (release archive; this process cannot replace it: the system refuses writes to the folder"; !strings.Contains(buf.String(), want) ||
+		strings.Contains(buf.String(), "not writable by this user") {
 		t.Errorf("--check lacks %q:\n%s", want, buf.String())
 	}
 }

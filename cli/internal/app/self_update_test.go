@@ -21,19 +21,22 @@ type memUpdateStore struct {
 	saves   int
 	// full makes every write fail, as on a full disk.
 	full error
+	// savedAt is when the state was last saved, as SavedAt says it.
+	savedAt time.Time
 }
 
 func (m *memUpdateStore) Switches() domain.UpdateSwitches { return m.sw }
 func (m *memUpdateStore) HomeProblem() string             { return "" }
 func (m *memUpdateStore) WriteCheck() error               { return m.full }
-func (m *memUpdateStore) SetConsent(c domain.UpdateConsent) error {
+func (m *memUpdateStore) SetConsent(c domain.UpdateConsent, at time.Time) error {
 	if m.full != nil {
 		return m.full
 	}
-	m.sw.Consent, m.sw.ConsentDamaged = c, false
+	m.sw.Consent, m.sw.ConsentDamaged, m.sw.ConsentAt = c, false, at
 	return nil
 }
 func (m *memUpdateStore) Load() domain.UpdateState { return copyState(m.state) }
+func (m *memUpdateStore) SavedAt() time.Time       { return m.savedAt }
 func (m *memUpdateStore) Update(_ context.Context, _ bool, change func(*domain.UpdateState) error) error {
 	if m.busy {
 		return outbound.ErrUpdateBusy

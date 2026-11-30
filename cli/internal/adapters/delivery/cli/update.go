@@ -91,9 +91,7 @@ func updateFailure(report domain.UpdateReport, err error) error {
 	switch f.Outcome {
 	case domain.OutcomeTemporary:
 		return fmt.Errorf("cxt could not reach the newest release (%s). Nothing was changed; try again later", f.Error())
-	case domain.OutcomeUnsigned:
-		return fmt.Errorf("the newest release, v%s, has no signed release statement, so cxt does not install it. Nothing was changed", newest)
-	case domain.OutcomeUnknownSigner, domain.OutcomeVerification, domain.OutcomeDoesNotStart:
+	case domain.OutcomeUnknownSigner, domain.OutcomeUnsigned, domain.OutcomeVerification, domain.OutcomeDoesNotStart:
 		return errors.New(strings.TrimSuffix(domain.FailureNotice(f.Outcome, newest, report.Running, report.Path, f.Error(), ""), "."))
 	case domain.OutcomeCannotInstallHere:
 		if report.NewestSHA256 == "" {
@@ -288,8 +286,11 @@ func writeUpdateStatus(w io.Writer, facts domain.UpdateFacts, report domain.Upda
 		fmt.Fprintf(w, "cxt %s at %s (built with go install, which cxt does not replace; update it with: %s)\n", facts.Running, facts.Path, domain.GoInstallLine)
 	default:
 		can := "this cxt can replace it"
-		if facts.CannotInstall != "" {
+		switch {
+		case facts.CannotInstall != "":
 			can = "this cxt cannot replace it: " + facts.CannotInstall
+		case facts.InstallRefused != "":
+			can = "this process cannot replace it: " + facts.InstallRefused
 		}
 		fmt.Fprintf(w, "cxt %s at %s (release archive; %s)\n", facts.Running, facts.Path, can)
 	}
@@ -349,6 +350,10 @@ func writeUpdateStatus(w io.Writer, facts domain.UpdateFacts, report domain.Upda
 	}
 	if facts.WriteProblem != "" && facts.Kind != domain.BuildDev {
 		fmt.Fprintf(w, "warning: %s; until it can, cxt does not ask whether it may update itself, and commands start no update check\n", facts.WriteProblem)
+	}
+	if facts.WriteRefused != "" && facts.WriteProblem == "" && facts.Kind != domain.BuildDev {
+		fmt.Fprintf(w, "note: this process cannot write ~/.cxt (a sandbox?): %s; cxt last saved its update state at %s, so it keeps checking from where it can write\n",
+			facts.WriteRefused, when(facts.LastSaved))
 	}
 }
 

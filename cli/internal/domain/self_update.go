@@ -75,9 +75,12 @@ type UpdateSwitches struct {
 	// to say.
 	SystemNote string
 	// Consent is the person's answer; ConsentDamaged when the file could
-	// not be read as one.
+	// not be read as one. ConsentAt is when the answer was given (the
+	// file's modification time, which only an answer sets); zero when
+	// nobody answered or the file is damaged.
 	Consent        UpdateConsent
 	ConsentDamaged bool
+	ConsentAt      time.Time
 	// Env is CXT_AUTO_UPDATE and CI the CI variable, as set.
 	Env, CI string
 	// Root is true when cxt runs with effective user id 0.
@@ -332,6 +335,21 @@ func updateDue(st UpdateState, now time.Time) (due, early bool) {
 	return false, false
 }
 
+// YesSinceLastCheck reports whether the person turned automatic updates on
+// (a yes to the question, or `cxt update auto on`) after the last check
+// began. That check could not install, and a yes that could not clear the
+// next check, while another cxt held the update lock, is still answered by
+// a check right away: the check is due early. An answer dated after now, as
+// by a clock that was ahead, does not count until now reaches it. Times are
+// compared to the second, as the state keeps them.
+func YesSinceLastCheck(sw UpdateSwitches, st UpdateState, now time.Time) bool {
+	if sw.Consent != ConsentOn || sw.ConsentDamaged || sw.ConsentAt.IsZero() || sw.ConsentAt.After(now) {
+		return false
+	}
+	last, ok := parseTime(st.LastCheck)
+	return !ok || sw.ConsentAt.Truncate(time.Second).After(last)
+}
+
 // serverAskedSince reports whether the server asked for a newer cxt after
 // the last check, and that check is at least an hour old.
 func serverAskedSince(st UpdateState, last, now time.Time) bool {
@@ -547,8 +565,22 @@ type UpdateFacts struct {
 	// SystemNote is UpdateSwitches.SystemNote.
 	SystemNote string
 	// WriteProblem says why cxt cannot write under ~/.cxt now, such as a full
-	// disk or a read-only home folder; empty when it can.
+	// disk, a read-only home folder or a file system that does not lock
+	// files; empty when it can. WriteNoLocks is true for the last.
 	WriteProblem string
+	WriteNoLocks bool
+	// WriteRefused says why this process cannot write under ~/.cxt when the
+	// system refused a write that the permissions allow (a read-only file
+	// system, or a coding agent's sandbox) while the state shows that cxt
+	// saved it in the last two days, at LastSaved (RFC 3339): only this
+	// process is kept from writing, and WriteProblem is empty.
+	WriteRefused, LastSaved string
+	// InstallRefused says why this process cannot replace its program when
+	// the system refuses it a write to the program's folder that the
+	// folder's permissions allow, while WriteRefused is set: the same
+	// sandbox keeps this process from both, and CannotInstall is empty, since
+	// the person's own commands may replace it.
+	InstallRefused string
 	// Crashed is true when the version cxt installed crashed twice and
 	// automatic updates are off, so cxt did not put the previous one back;
 	// false when cxt tried and could not (RollbackFailed says that).
@@ -559,12 +591,35 @@ type UpdateFacts struct {
 	NotCompletedSince, NotCompletedReason string
 }
 
-// failedVersion is the release the last failed check was about.
-func (f UpdateFacts) failedVersion(newest string) string {
-	if f.State.LastNewest != "" {
-		return f.State.LastNewest
+// RefusedRelease is the release the last check of a release build refused
+// (LastNewest) because its statement is not signed by a key cxt trusts
+// (unknown signer), because it has no signed statement at all (unsigned), or
+// because it did not pass a check (verification failed), when that release
+// is newer than the running version; ok is false otherwise. It is said
+// whether or not a newer release ever verified, and however automatic
+// updates are set: it may be a release someone published without a release
+// key, or one that a release key this cxt does not know yet signed. Only
+// releases before v0.3.2, which have no updater and are older than any cxt
+// that reads this, were published unsigned: every later one is signed before
+// it is published (docs/RELEASING.md).
+func (f UpdateFacts) RefusedRelease() (version string, outcome UpdateOutcome, ok bool) {
+	outcome = f.State.LastOutcome
+	if f.Kind != BuildRelease || (outcome != OutcomeUnknownSigner && outcome != OutcomeUnsigned && outcome != OutcomeVerification) {
+		return "", "", false
 	}
-	return newest
+	version = f.State.LastNewest
+	if version == "" {
+		version = f.State.Newest
+	}
+	refused, err := ParseReleaseVersion(version)
+	if err != nil {
+		return "", "", false
+	}
+	running, err := ParseReleaseVersion(f.Running)
+	if err != nil || refused.Compare(running) <= 0 {
+		return "", "", false
+	}
+	return refused.String(), outcome, true
 }
 
 // NewestFound is the newest version the checks of this kind of build found:
@@ -596,7 +651,13 @@ func (f UpdateFacts) NewerRelease() (string, bool) {
 func UpdateFindings(f UpdateFacts) []SegmentFinding {
 	var out []SegmentFinding
 	newest, newer := f.NewerRelease()
+	refused, refusedOutcome, isRefused := f.RefusedRelease()
 	switch {
+	case isRefused:
+		// Before a verified newer release: automatic updates and
+		// `cxt update` take the newest release, which is this one.
+		out = append(out, SegmentFinding{Code: "cxt-update-failing", Problem: true, What: RefusedWhat(refusedOutcome, refused, f.State.LastReason),
+			Why: refusedWhy(refusedOutcome), Fix: "cxt update --check"})
 	case !newer:
 	case f.Kind == BuildGoInstall:
 		out = append(out, SegmentFinding{Code: "cxt-update-available", What: fmt.Sprintf("cxt %s is out; this cxt was built with go install (%s)", newest, f.Running),
@@ -612,9 +673,6 @@ func UpdateFindings(f UpdateFacts) []SegmentFinding {
 		}
 		out = append(out, SegmentFinding{Code: "cxt-update-failing", Problem: true, What: fmt.Sprintf("cxt %s is out, and this cxt cannot replace %s: %s", newest, f.Path, reason),
 			Why: "without the latest cxt, uploads can stop when the server changes", Fix: fix})
-	case f.State.LastOutcome == OutcomeVerification || f.State.LastOutcome == OutcomeUnknownSigner:
-		out = append(out, SegmentFinding{Code: "cxt-update-failing", Problem: true, What: fmt.Sprintf("cxt did not install %s: %s", f.failedVersion(newest), f.State.LastReason),
-			Why: "nothing was changed; the release could not be verified. Do not install it by hand; compare the key with SECURITY.md and report it", Fix: "cxt update --check"})
 	default:
 		why := "it is installed automatically once its waiting time has passed"
 		fix := "cxt update"
@@ -650,9 +708,22 @@ func UpdateFindings(f UpdateFacts) []SegmentFinding {
 			Why:  "cxt can neither install a fixed release nor say that a newer one is out", Fix: "cxt update --check"})
 	}
 	if f.WriteProblem != "" && f.Kind != BuildDev {
+		fix := "free disk space, or make ~/.cxt and ~/.cxt/update writable"
+		if f.WriteNoLocks {
+			fix = "make file locks work in ~/.cxt (for a home folder on NFS: run its lock manager, or mount it with local locks)"
+		}
 		out = append(out, SegmentFinding{Code: "cxt-update-failing", Problem: true, What: f.WriteProblem,
 			Why: "until cxt can keep its answer to whether it may update itself and when it last checked, it does not ask, and commands start no update check",
-			Fix: "free disk space, or make ~/.cxt and ~/.cxt/update writable"})
+			Fix: fix})
+	}
+	if f.WriteRefused != "" && f.WriteProblem == "" && f.Kind != BuildDev {
+		what := fmt.Sprintf("this process cannot write ~/.cxt (a sandbox?): %s; cxt last saved its update state at %s", f.WriteRefused, f.LastSaved)
+		if f.InstallRefused != "" {
+			what += fmt.Sprintf("; nor can it replace %s: %s", f.Path, f.InstallRefused)
+		}
+		out = append(out, SegmentFinding{Code: "cxt-update-sandboxed", What: what,
+			Why: "cxt keeps its answer and its update checks, and installs updates, from where it can write, such as your terminal; " +
+				"this process does not ask and starts no update check"})
 	}
 	if f.SystemNote != "" {
 		out = append(out, SegmentFinding{Code: "cxt-update-switch", Problem: true, What: SystemSwitchPath + ": " + f.SystemNote,
@@ -685,8 +756,12 @@ func UpdateFindings(f UpdateFacts) []SegmentFinding {
 type ProgramTarget struct {
 	// Path is the file itself, symbolic links resolved.
 	Path string
-	// Problem says why this process cannot replace the file; empty when it can.
+	// Problem says why this process cannot replace the file; empty when it
+	// can. Refused is true when the system refuses this process a write to
+	// the file's folder that the folder's permissions allow (a read-only
+	// file system, or a coding agent's sandbox).
 	Problem string
+	Refused bool
 	// Platform is the release platform to install, <os>_<arch>; an amd64
 	// cxt under Rosetta gets darwin_arm64.
 	Platform string
@@ -740,8 +815,10 @@ const (
 	SystemSwitchPath = "/etc/cxt/update.json"
 	ReleasesURL      = "https://github.com/wnsdy95/cxthub/releases/tag/"
 	IssuesURL        = "https://github.com/wnsdy95/cxthub/issues"
-	// ReleaseKeysURL is the table of release key fingerprints.
+	// ReleaseKeysURL is the table of release key fingerprints, and
+	// CheckFailsURL what to do when a check of a release fails.
 	ReleaseKeysURL        = "https://github.com/wnsdy95/cxthub/blob/main/SECURITY.md#release-keys"
+	CheckFailsURL         = "https://github.com/wnsdy95/cxthub/blob/main/SECURITY.md#when-a-check-fails"
 	InstallScriptURL      = "https://raw.githubusercontent.com/wnsdy95/cxthub/main/distrib/install"
 	InstallScriptLine     = "curl -fsSL https://raw.githubusercontent.com/wnsdy95/cxthub/main/distrib/install | sh"
 	InstallScriptSudoLine = "curl -fsSL https://raw.githubusercontent.com/wnsdy95/cxthub/main/distrib/install | sudo sh"
@@ -793,6 +870,34 @@ func PinnedInstallLine(version, programSHA256 string) string {
 	return fmt.Sprintf("curl -fsSL %s | CXT_VERSION=v%s CXT_SHA256=%s sh", InstallScriptURL, version, programSHA256)
 }
 
+// RefusedWhat says which release cxt did not install, and why: the release on
+// GitHub is not signed by a cxt release key (reason names the key it is
+// signed by), it has no signed release statement at all, or it did not pass
+// cxt's checks (reason names the check).
+func RefusedWhat(outcome UpdateOutcome, version, reason string) string {
+	switch outcome {
+	case OutcomeUnknownSigner:
+		return fmt.Sprintf("cxt did not install %s: the release on GitHub is not signed by a cxt release key (%s)", version, reason)
+	case OutcomeUnsigned:
+		return fmt.Sprintf("cxt did not install %s: the release on GitHub is not signed by a cxt release key (it has no signed release statement)", version)
+	}
+	return fmt.Sprintf("cxt did not install %s: the release on GitHub did not pass cxt's checks (%s)", version, reason)
+}
+
+// refusedWhy is doctor's Why for a release cxt refused.
+func refusedWhy(outcome UpdateOutcome) string {
+	switch outcome {
+	case OutcomeUnknownSigner:
+		return "nothing was changed, and a release no cxt release key signed must not be installed with the install script: compare the key with " +
+			"the release keys in SECURITY.md, and if it is not listed there, report it privately to the cxthub owner as SECURITY.md describes"
+	case OutcomeUnsigned:
+		return "nothing was changed, and a release no cxt release key signed must not be installed with the install script: every cxt release " +
+			"from v0.3.2 on is signed before it is published, so report it privately to the cxthub owner as SECURITY.md describes"
+	}
+	return "nothing was changed, and a release that does not pass the checks must not be installed, also not with the install script: " +
+		"report it privately to the cxthub owner as SECURITY.md describes"
+}
+
 // FailureNotice is the daily line for an update that keeps failing while a
 // newer release exists; empty for outcomes that say nothing. programSHA256
 // is the verified statement's sha256 of this computer's program, which the
@@ -801,10 +906,14 @@ func PinnedInstallLine(version, programSHA256 string) string {
 func FailureNotice(outcome UpdateOutcome, newest, running, path, reason, programSHA256 string) string {
 	switch outcome {
 	case OutcomeUnknownSigner:
-		return fmt.Sprintf("cxt did not install %s: %s. Nothing was changed. Do not install it by hand: compare that key with the release keys in SECURITY.md (%s), "+
-			"and if it is not listed there, report it privately as SECURITY.md describes.", newest, reason, ReleaseKeysURL)
+		return RefusedWhat(outcome, newest, reason) + ". Nothing was changed. Do not run the install script for it: compare the key with the release keys in " +
+			"SECURITY.md (" + ReleaseKeysURL + "), and if it is not listed there, report it privately to the cxthub owner as SECURITY.md describes."
+	case OutcomeUnsigned:
+		return RefusedWhat(outcome, newest, reason) + ". Nothing was changed. Do not run the install script for it: every cxt release from v0.3.2 on " +
+			"is signed before it is published; report it privately to the cxthub owner as SECURITY.md describes (" + CheckFailsURL + ")."
 	case OutcomeVerification:
-		return fmt.Sprintf("cxt did not install %s: %s. Nothing was changed. Please report this privately as SECURITY.md describes.", newest, reason)
+		return RefusedWhat(outcome, newest, reason) + ". Nothing was changed. Do not install it, also not with the install script; " +
+			"report it privately to the cxthub owner as SECURITY.md describes (" + CheckFailsURL + ")."
 	case OutcomeCannotInstallHere:
 		line := PinnedInstallLine(newest, programSHA256)
 		if line == "" {
