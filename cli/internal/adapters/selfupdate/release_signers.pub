@@ -1,0 +1,10 @@
+# Public keys that may sign cxt releases (cxt-release.txt.sig and
+# cxt-release.txt.bridge.sig), one per line, as ssh-keygen writes a .pub file:
+#
+#   sk-ssh-ed25519@openssh.com AAAA... cxt release key 1
+#   ssh-ed25519 AAAA... cxt release key 2
+#
+# This list is empty on purpose: with no trusted key, every release counts as
+# signed by an unknown key and nothing is installed automatically. The owner
+# adds the public key lines (public, never secret) before tagging v0.3.2, and
+# keeps distrib/allowed_signers holding the same keys. At most four keys.

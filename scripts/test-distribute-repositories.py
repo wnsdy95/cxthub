@@ -997,6 +997,30 @@ class WorkflowTests(unittest.TestCase):
         self.assertNotIn("REPOSITORY_SYNC", workflow)
         self.assertNotIn("create-github-app-token", workflow)
 
+    def test_release_workflow_never_signs(self):
+        """The Release workflow only makes a draft; the owner signs and publishes it
+        on the owner's own computer (scripts/sign-release.sh), so CI holds no
+        signing key and has only its own GITHUB_TOKEN."""
+        workflow = self.read("release.yml")
+        self.assertEqual(re.findall(r"secrets\.([A-Za-z0-9_]+)", workflow), ["GITHUB_TOKEN"])
+        self.assertNotIn("ssh-keygen", workflow)
+        self.assertNotIn("gh release", workflow)
+        # It runs the signing script only to rebuild and compare, never to sign.
+        self.assertEqual(re.findall(r"bash scripts/sign-release\.sh (\S+)", workflow), ["--check-reproducible"])
+        config = (ROOT / ".goreleaser.yaml").read_text()
+        self.assertIn("\nrelease:\n  # A draft until the owner signs and publishes it (scripts/sign-release.sh).\n  draft: true\n", config)
+
+    def test_mirror_does_not_depend_on_a_published_release(self):
+        """The Release run leaves a draft, which the owner publishes after the mirror
+        may already have run, so neither the mirror workflow nor the exporter it
+        runs reads GitHub Releases: they read only the tag."""
+        workflow = self.read("release-tag.yml")
+        exporter = (ROOT / "scripts/distribute-repositories.py").read_text()
+        for text in (workflow, exporter):
+            self.assertNotIn("/releases", text)
+            self.assertNotIn("gh release", text)
+        self.assertIn("github.event.workflow_run.conclusion == 'success'", workflow)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -47,6 +47,8 @@ type SegmentUploadService struct {
 	collectorRemote outbound.CollectorReportRemote
 	originPushes    func(ctx context.Context, cwd string) ([]domain.RecordedPush, error)
 	version         string
+	// program is the path of the running cxt, set by WithProgram.
+	program string
 	// state, now and contentEpoch are set together by WithCollectorState.
 	state        outbound.CollectorStateStore
 	now          func() time.Time
@@ -250,6 +252,14 @@ func (s *SegmentUploadService) WithCollectorReports(remote outbound.CollectorRep
 	return s
 }
 
+// WithProgram names the file of the running cxt, which an automatic run
+// records with its version, so that doctor can tell when more than one cxt
+// program works in a repository.
+func (s *SegmentUploadService) WithProgram(path string) *SegmentUploadService {
+	s.program = path
+	return s
+}
+
 // reportCollector tells the server about the collector when there is
 // something to say that the server was not told yet: this clone pushed or
 // fetched, so origin's branches as it holds them are other ones, or its run
@@ -395,7 +405,8 @@ func (s *SegmentUploadService) CollectSegments(ctx context.Context, cwd string) 
 	// Whether the run ended well or not: the server is told which pushes
 	// this clone made, and what went wrong.
 	s.reportCollector(ctx, cwd, string(repo.ID), &state, runErr)
-	state.LastRun = &domain.CollectorRun{At: now.Format(time.RFC3339Nano), Millis: s.now().UTC().Sub(now).Milliseconds(), Stored: result.Stored, Unchanged: result.Unchanged, Refused: result.Refused, Kept: result.Kept}
+	state.LastRun = &domain.CollectorRun{At: now.Format(time.RFC3339Nano), Millis: s.now().UTC().Sub(now).Milliseconds(), Stored: result.Stored, Unchanged: result.Unchanged, Refused: result.Refused, Kept: result.Kept,
+		Version: domain.CollectorLine(s.version, domain.CollectorVersionLimit), Path: s.program}
 	if runErr != nil {
 		state.LastRun.Error = runErr.Error()
 	}

@@ -1,4 +1,8 @@
-# Publish the vX.Y.Z tag as a GitHub Release on the current public repository.
+# Build the vX.Y.Z tag into a DRAFT GitHub Release on the current public
+# repository. A draft reaches no computer: the owner publishes it with
+# scripts/sign-release.sh vX.Y.Z after rebuilding the tag on the owner's own
+# computer, comparing the binaries byte for byte and signing the release
+# statement (docs/RELEASING.md). No signing key is ever in CI.
 # Do not use a long-lived PAT or cross-repository write permissions.
 name: Release
 on:
@@ -30,3 +34,29 @@ jobs:
           args: release --clean
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      # An early warning for the owner: the rebuild and byte comparison that
+      # scripts/sign-release.sh makes before signing, run here on the draft's
+      # own binaries. It only reads, it is not what the owner's signature
+      # rests on, and a failure never fails the run, so "Mirror release tag"
+      # still follows.
+      - name: Check that the draft's binaries rebuild byte for byte
+        id: reproducible
+        continue-on-error: true
+        run: bash scripts/sign-release.sh --check-reproducible dist "$(jq -er .version dist/metadata.json)"
+      - name: Say what the owner does next
+        env:
+          TAG: ${{ github.ref_name }}
+          REPRODUCIBLE: ${{ steps.reproducible.outcome }}
+        run: |
+          {
+            echo "\`$TAG\` is a **draft** release. No computer installs it until the owner runs:"
+            echo
+            echo "    scripts/sign-release.sh $TAG"
+            echo
+          } >> "$GITHUB_STEP_SUMMARY"
+          if [ "$REPRODUCIBLE" = success ]; then
+            echo "A rebuild in this run matched the draft's four binaries byte for byte." >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "A rebuild in this run did **not** match the draft's binaries, so signing will refuse; see docs/RELEASING.md." >> "$GITHUB_STEP_SUMMARY"
+            echo "::error title=The draft does not rebuild byte for byte::scripts/sign-release.sh will refuse to sign $TAG; see docs/RELEASING.md"
+          fi

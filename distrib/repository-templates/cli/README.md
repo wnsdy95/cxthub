@@ -80,6 +80,8 @@ Every command of this group is also `cxt segments <command>`.
 - [`cxt secrets push|pull [-p <pw>] [--remember] [--rotate] [--force (pull only)]`](docs/CLI.md#cxt-secrets): share .cxtsecrets with end-to-end encryption
 - [`cxt hooks install|uninstall`](docs/CLI.md#cxt-hooks): manage Git hooks manually
 - [`cxt config <key> [value]`](docs/CLI.md#cxt-config): inspect or set segments.auto, capture.identity, secrets.scrub, secrets.redact, secrets.minlen
+- [`cxt update [--check|--undo]`](docs/CLI.md#cxt-update): install the newest signed release now; `--check` shows what automatic updates found, `--undo` puts the previous program back
+- [`cxt update auto on|off|ask`](docs/CLI.md#cxt-update): turn automatic updates on or off; `ask` asks once, in a terminal
 - [`cxt hook --provider P --event E`](docs/CLI.md#cxt-hook): what the agent hooks run (integration use)
 - [`cxt version | --version`](docs/CLI.md#global-information): print the cxt version
 - [`cxt help | -h | --help`](docs/CLI.md#global-information): show this help

@@ -64,7 +64,13 @@ The destination is selected in this order:
 3. `$HOME/.local/bin`.
 
 When the selected directory is not already in `PATH`, the installer adds a
-marked entry to the appropriate shell startup file.
+marked entry to the appropriate shell startup file. It warns when another
+`cxt` comes first on `PATH`, because `cxt` would then run that file instead.
+
+When it runs in a terminal and not as root, and the installed cxt is 0.3.2 or
+later, the installer then asks once whether cxt may install updates by itself
+(`cxt update auto ask`). The answer can be changed at any time with
+`cxt update auto on` or `cxt update auto off`.
 
 Verify the installation:
 
@@ -94,6 +100,18 @@ curl -fsSL https://raw.githubusercontent.com/wnsdy95/cxthub/main/distrib/install
 
 `CXT_VERSION` must include the leading `v`. `CXT_REPO=<owner>/<repository>` may
 be used when testing a compatible fork with the same release asset layout.
+
+`CXT_SHA256=<64 hex digits>` pins the program itself: the installer installs
+nothing unless the `cxt` in the archive has that sha256. `checksums.txt` comes
+from the same release as the archive, so it shows only that the download is
+complete. When cxt cannot replace its own file, it prints the install command
+with `CXT_VERSION` and `CXT_SHA256` taken from the release statement whose
+signature it verified:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/wnsdy95/cxthub/main/distrib/install |
+  CXT_VERSION=v0.3.3 CXT_SHA256=<sha256 of the program> sh
+```
 
 ## Manual archive installation
 
@@ -144,7 +162,10 @@ install -m 0755 cxt "$HOME/.local/bin/cxt"
 
 Add `$HOME/.local/bin` to `PATH` if needed. The checksum protects against
 corruption or an unexpected archive; it is distributed from the same GitHub
-Release as the archive and is not a separate publisher signature.
+Release as the archive and is not a separate publisher signature. From v0.3.2,
+each release also carries `cxt-release.txt`, signed by the owner's release key;
+[SECURITY.md](../SECURITY.md#checking-a-release-by-hand) shows how to check
+it and the program inside the archive.
 
 ## Set up a repository
 

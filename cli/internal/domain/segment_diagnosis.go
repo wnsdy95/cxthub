@@ -87,6 +87,9 @@ type SegmentDiagnosisInput struct {
 	// Server is nil when the server was not read; ServerError then says why.
 	Server      *SegmentDiagnosisServer
 	ServerError string
+	// Update is what this computer says about updating cxt; nil when it was
+	// not read.
+	Update *UpdateFacts
 }
 
 // segmentDiagnosisListLimit bounds how many sessions one kind of finding
@@ -149,6 +152,15 @@ func DiagnoseSegments(in SegmentDiagnosisInput) SegmentDiagnosis {
 			}
 			add(SegmentFinding{Code: "collector-failing", Problem: true, What: fmt.Sprintf("the collector's last run, at %s, failed: %s", run.At, run.Error),
 				Why: "nothing is uploaded automatically while it fails; it tries again 10 minutes after a failure", Fix: fix})
+		}
+	}
+
+	// 1b. cxt itself: whether it is the newest release, whether it can
+	// update itself, and whether one program works here.
+	if in.Update != nil {
+		out.Checked = append(out.Checked, "cxt-update")
+		for _, finding := range UpdateFindings(*in.Update) {
+			add(finding)
 		}
 	}
 

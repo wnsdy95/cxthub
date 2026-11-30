@@ -1,0 +1,347 @@
+package domain
+
+import (
+	"strings"
+	"testing"
+	"time"
+)
+
+func TestParseUpdateConsent(t *testing.T) {
+	for raw, want := range map[string]struct {
+		consent UpdateConsent
+		damaged bool
+	}{
+		"on\n": {ConsentOn, false}, "off\n": {ConsentOff, false}, " on ": {ConsentOn, false},
+		"": {ConsentOff, true}, "yes\n": {ConsentOff, true}, "\x00\x01": {ConsentOff, true},
+	} {
+		consent, damaged := ParseUpdateConsent([]byte(raw))
+		if consent != want.consent || damaged != want.damaged {
+			t.Errorf("%q: %q %v", raw, consent, damaged)
+		}
+	}
+}
+
+// Every off switch stops the daily check; the person's answer decides
+// between installing and only looking.
+func TestAutomaticUpdateModeEverySwitch(t *testing.T) {
+	on := UpdateSwitches{Kind: BuildRelease, Consent: ConsentOn}
+	for name, c := range map[string]struct {
+		change func(*UpdateSwitches)
+		want   UpdateMode
+	}{
+		"release, answered yes":            {func(*UpdateSwitches) {}, UpdateInstall},
+		"not answered yet":                 {func(s *UpdateSwitches) { s.Consent = ConsentUnanswered }, UpdateCheckOnly},
+		"answered no":                      {func(s *UpdateSwitches) { s.Consent = ConsentOff }, UpdateCheckOnly},
+		"answer file damaged":              {func(s *UpdateSwitches) { s.ConsentDamaged = true }, UpdateCheckOnly},
+		"development build":                {func(s *UpdateSwitches) { s.Kind = BuildDev }, UpdateNever},
+		"go install build":                 {func(s *UpdateSwitches) { s.Kind = BuildGoInstall }, UpdateCheckOnly},
+		"/etc/cxt/update.json off":         {func(s *UpdateSwitches) { s.SystemOff = true }, UpdateNever},
+		"CXT_AUTO_UPDATE=off":              {func(s *UpdateSwitches) { s.Env = "off" }, UpdateNever},
+		"CXT_AUTO_UPDATE=0":                {func(s *UpdateSwitches) { s.Env = "0" }, UpdateNever},
+		"CXT_AUTO_UPDATE=false":            {func(s *UpdateSwitches) { s.Env = "FALSE" }, UpdateNever},
+		"CI":                               {func(s *UpdateSwitches) { s.CI = "true" }, UpdateNever},
+		"CI=1":                             {func(s *UpdateSwitches) { s.CI = "1" }, UpdateNever},
+		"CI=false":                         {func(s *UpdateSwitches) { s.CI = "false" }, UpdateInstall},
+		"CI with CXT_AUTO_UPDATE=on":       {func(s *UpdateSwitches) { s.CI, s.Env = "true", "on" }, UpdateInstall},
+		"CXT_AUTO_UPDATE=on, not answered": {func(s *UpdateSwitches) { s.Consent, s.Env = ConsentUnanswered, "1" }, UpdateInstall},
+		// The person's answer is the switch: no variable another program
+		// puts into the environment overrides a no.
+		"CXT_AUTO_UPDATE=on, answered no":         {func(s *UpdateSwitches) { s.Consent, s.Env = ConsentOff, "on" }, UpdateCheckOnly},
+		"CXT_AUTO_UPDATE=1, answer file damaged":  {func(s *UpdateSwitches) { s.Consent, s.ConsentDamaged, s.Env = ConsentOff, true, "1" }, UpdateCheckOnly},
+		"CI and CXT_AUTO_UPDATE=on, answered no":  {func(s *UpdateSwitches) { s.Consent, s.CI, s.Env = ConsentOff, "true", "on" }, UpdateCheckOnly},
+		"CI and CXT_AUTO_UPDATE=on, not answered": {func(s *UpdateSwitches) { s.Consent, s.CI, s.Env = ConsentUnanswered, "true", "on" }, UpdateInstall},
+		"root":                             {func(s *UpdateSwitches) { s.Root = true }, UpdateNever},
+		"root with CXT_AUTO_UPDATE=on":     {func(s *UpdateSwitches) { s.Root, s.Env = true, "on" }, UpdateNever},
+		"~/.cxt of another user":           {func(s *UpdateSwitches) { s.StateProblem = "~/.cxt belongs to another user" }, UpdateNever},
+		"system off beats CXT_AUTO_UPDATE": {func(s *UpdateSwitches) { s.SystemOff, s.Env = true, "on" }, UpdateNever},
+	} {
+		sw := on
+		c.change(&sw)
+		got, why := AutomaticUpdateMode(sw)
+		if got != c.want {
+			t.Errorf("%s: mode %d (%s), want %d", name, got, why, c.want)
+		}
+		if strings.HasSuffix(name, "answered no") && strings.Contains(name, "CXT_AUTO_UPDATE") && !strings.Contains(why, "does not override") {
+			t.Errorf("%s: the reason does not say the variable is overruled: %s", name, why)
+		}
+		if got != UpdateInstall && why == "" {
+			t.Errorf("%s: no reason given", name)
+		}
+	}
+}
+
+func TestUpdateDueAndNextCheck(t *testing.T) {
+	now := time.Date(2026, 12, 1, 9, 0, 0, 0, time.UTC)
+	at := func(d time.Duration) string { return now.Add(d).Format(time.RFC3339) }
+	for name, c := range map[string]struct {
+		state UpdateState
+		want  bool
+	}{
+		"never checked":                    {UpdateState{}, true},
+		"next check passed":                {UpdateState{LastCheck: at(-25 * time.Hour), NextCheck: at(-time.Hour)}, true},
+		"next check ahead":                 {UpdateState{LastCheck: at(-time.Hour), NextCheck: at(23 * time.Hour)}, false},
+		"last check in the future":         {UpdateState{LastCheck: at(2 * time.Hour), NextCheck: at(26 * time.Hour)}, true},
+		"next check four days ahead":       {UpdateState{LastCheck: at(-time.Hour), NextCheck: at(96 * time.Hour)}, true},
+		"server asked after an old check":  {UpdateState{LastCheck: at(-2 * time.Hour), NextCheck: at(22 * time.Hour), ServerAskedAt: at(-time.Minute)}, true},
+		"server asked after a fresh check": {UpdateState{LastCheck: at(-10 * time.Minute), NextCheck: at(23 * time.Hour), ServerAskedAt: at(-time.Minute)}, false},
+		"server asked before the check":    {UpdateState{LastCheck: at(-2 * time.Hour), NextCheck: at(22 * time.Hour), ServerAskedAt: at(-3 * time.Hour)}, false},
+		"damaged times":                    {UpdateState{LastCheck: "yesterday", NextCheck: "tomorrow"}, true},
+	} {
+		if got := UpdateDue(c.state, now); got != c.want {
+			t.Errorf("%s: due %v", name, got)
+		}
+	}
+	jitter := 30 * time.Minute
+	for outcome, want := range map[UpdateOutcome]time.Time{
+		OutcomeUpToDate:          now.Add(24*time.Hour + jitter),
+		OutcomeInstalled:         now.Add(24*time.Hour + jitter),
+		OutcomeUnknownSigner:     now.Add(24*time.Hour + jitter),
+		OutcomeVerification:      now.Add(24*time.Hour + jitter),
+		OutcomeCannotInstallHere: now.Add(24*time.Hour + jitter),
+		OutcomeDoesNotStart:      now.Add(24*time.Hour + jitter),
+		OutcomeUnsigned:          now.Add(24*time.Hour + jitter),
+		OutcomeTemporary:         now.Add(time.Hour),
+	} {
+		if got := NextUpdateCheck(outcome, now, jitter, time.Time{}); !got.Equal(want) {
+			t.Errorf("%s: next %s, want %s", outcome, got, want)
+		}
+	}
+	// A release waiting for its auto-after is looked at again soon after it.
+	if got := NextUpdateCheck(OutcomeWaiting, now, jitter, now.Add(5*time.Hour)); !got.Equal(now.Add(5*time.Hour + jitter)) {
+		t.Errorf("waiting: %s", got)
+	}
+	if got := NextUpdateCheck(OutcomeWaiting, now, jitter, now.Add(72*time.Hour)); !got.Equal(now.Add(24*time.Hour + jitter)) {
+		t.Errorf("waiting long: %s", got)
+	}
+}
+
+func TestRollBackAfterCrashes(t *testing.T) {
+	now := time.Date(2026, 12, 5, 9, 0, 0, 0, time.UTC)
+	installedAt := now.Add(-48 * time.Hour)
+	state := UpdateState{Installed: &UpdateInstalled{From: "0.3.2", To: "0.3.3", At: installedAt.Format(time.RFC3339)},
+		Previous: &UpdatePrevious{Version: "0.3.2"}}
+	crash := func(where, version string, ago time.Duration) UpdateCrash {
+		return UpdateCrash{Where: where, Version: version, At: now.Add(-ago)}
+	}
+	two := []UpdateCrash{crash("collector", "0.3.3", time.Hour), crash("collector", "0.3.3", 2*time.Hour)}
+	if !RollBackAfterCrashes(state, "0.3.3", two, now) {
+		t.Error("two collector crashes of the installed version do not roll it back")
+	}
+	// A version whose agent hooks panic does nothing for the sessions, even
+	// though the hook exits 0: it is rolled back as well.
+	hooks := []UpdateCrash{crash("hook", "0.3.3", time.Hour), crash("hook", "0.3.3", 2*time.Hour)}
+	if !RollBackAfterCrashes(state, "0.3.3", hooks, now) || !RollBackAfterCrashes(state, "0.3.3", []UpdateCrash{hooks[0], two[0]}, now) {
+		t.Error("hook crashes of the installed version do not roll it back")
+	}
+	for name, c := range map[string]struct {
+		state   UpdateState
+		crashes []UpdateCrash
+	}{
+		"one crash":                    {state, two[:1]},
+		"crashes of another place":     {state, []UpdateCrash{crash("other", "0.3.3", time.Hour), crash("other", "0.3.3", time.Hour)}},
+		"crashes of another version":   {state, []UpdateCrash{crash("collector", "0.3.2", time.Hour), crash("collector", "0.3.2", time.Hour)}},
+		"crashes before the install":   {state, []UpdateCrash{crash("collector", "0.3.3", 72*time.Hour), crash("collector", "0.3.3", 60*time.Hour)}},
+		"installed by hand":            {UpdateState{}, two},
+		"no previous program kept":     {UpdateState{Installed: state.Installed}, two},
+		"installed more than 7d ago":   {UpdateState{Installed: &UpdateInstalled{To: "0.3.3", At: now.Add(-8 * 24 * time.Hour).Format(time.RFC3339)}, Previous: state.Previous}, two},
+		"installed version is another": {UpdateState{Installed: &UpdateInstalled{To: "0.3.4", At: installedAt.Format(time.RFC3339)}, Previous: state.Previous}, two},
+	} {
+		if RollBackAfterCrashes(c.state, "0.3.3", c.crashes, now) {
+			t.Errorf("%s: rolled back", name)
+		}
+	}
+	log := UpdateCrashLine("collector", "0.3.3", now) + "garbage\n" + UpdateCrashLine("hook", "0.3.3", now)
+	if crashes := ParseUpdateCrashes([]byte(log)); len(crashes) != 2 || crashes[0].Where != "collector" || !crashes[1].At.Equal(now) {
+		t.Errorf("%+v", crashes)
+	}
+}
+
+func TestUpdateFindings(t *testing.T) {
+	base := UpdateFacts{Running: "0.3.2", Kind: BuildRelease, Path: "/home/u/.local/bin/cxt", Mode: UpdateInstall, State: UpdateState{Newest: "0.3.3"}}
+	codes := func(f UpdateFacts) string {
+		var out []string
+		for _, finding := range UpdateFindings(f) {
+			out = append(out, finding.Code)
+		}
+		return strings.Join(out, ",")
+	}
+	if got := codes(base); got != "cxt-update-available" {
+		t.Errorf("newer release: %s", got)
+	}
+	upToDate := base
+	upToDate.State.Newest = "0.3.2"
+	if got := codes(upToDate); got != "" {
+		t.Errorf("up to date: %s", got)
+	}
+	failing := base
+	failing.State.LastOutcome = OutcomeVerification
+	if got := codes(failing); got != "cxt-update-failing" {
+		t.Errorf("verification failed: %s", got)
+	}
+	cannot := base
+	cannot.CannotInstall = "/usr/local/bin/cxt belongs to another user"
+	if got := codes(cannot); got != "cxt-update-failing" {
+		t.Errorf("cannot install: %s", got)
+	}
+	several := upToDate
+	several.LastCollectorPath, several.HookScriptPath = "/usr/local/bin/cxt", "/home/u/.local/bin/cxt"
+	if got := codes(several); got != "cxt-several-binaries" {
+		t.Errorf("several binaries: %s", got)
+	}
+	same := upToDate
+	same.LastCollectorPath, same.HookScriptPath = base.Path, "cxt"
+	if got := codes(same); got != "" {
+		t.Errorf("one binary: %s", got)
+	}
+	rosetta := upToDate
+	rosetta.Rosetta = true
+	if got := codes(rosetta); got != "cxt-rosetta" {
+		t.Errorf("rosetta: %s", got)
+	}
+	rolled := upToDate
+	rolled.State.LastOutcome = OutcomeRolledBack
+	if got := codes(rolled); got != "cxt-update-failing" {
+		t.Errorf("rolled back: %s", got)
+	}
+	notRolled := upToDate
+	notRolled.State.RollbackFailed = &UpdateRollbackFailure{Version: "0.3.2", Previous: "0.3.1", Reason: "the previous program is not kept any more"}
+	if got := codes(notRolled); got != "cxt-update-failing" {
+		t.Errorf("rollback failed: %s", got)
+	}
+	notRolled.Running = "0.3.3"
+	if got := codes(notRolled); got != "" {
+		t.Errorf("a rollback failure of another version: %s", got)
+	}
+	switchNote := upToDate
+	switchNote.SystemNote = "does not belong to root, so it is ignored"
+	if got := UpdateFindings(switchNote); len(got) != 1 || got[0].Code != "cxt-update-switch" || !strings.Contains(got[0].What, "/etc/cxt/update.json: does not belong to root") {
+		t.Errorf("system switch note: %+v", got)
+	}
+	// A release cxt cannot install itself is pointed at the install script
+	// pinned to the verified tag and program, never at whatever is latest.
+	cannot.State.NewestSHA256 = strings.Repeat("ab", 32)
+	if got := UpdateFindings(cannot); len(got) != 1 || got[0].Fix != "curl -fsSL "+InstallScriptURL+" | CXT_VERSION=v0.3.3 CXT_SHA256="+strings.Repeat("ab", 32)+" sh" {
+		t.Errorf("cannot install fix: %+v", got)
+	}
+	// A failed verification names the release it was about and is never
+	// pointed at an install command.
+	failing.State.LastOutcome, failing.State.LastNewest, failing.State.LastReason = OutcomeUnknownSigner, "0.3.4", "statement signature: signed by SHA256:x"
+	if got := UpdateFindings(failing); len(got) != 1 || !strings.Contains(got[0].What, "did not install 0.3.4") || strings.Contains(got[0].Fix, "install") && !strings.Contains(got[0].Fix, "--check") {
+		t.Errorf("unknown signer: %+v", got)
+	}
+	in := SegmentDiagnosisInput{Now: time.Now(), SetUp: true, AutoOn: true, Connected: true, Update: &failing}
+	diagnosis := DiagnoseSegments(in)
+	found := false
+	for _, f := range diagnosis.Findings {
+		found = found || f.Code == "cxt-update-failing"
+	}
+	if !found || !strings.Contains(strings.Join(diagnosis.Checked, ","), "cxt-update") {
+		t.Errorf("doctor does not carry the update findings: %+v", diagnosis)
+	}
+}
+
+func TestUpdateNoticeTexts(t *testing.T) {
+	text := InstalledNotice(UpdateInstalled{From: "0.3.2", To: "0.3.3", Path: "/home/u/.local/bin/cxt", ArchSwitched: true})
+	for _, want := range []string{"from 0.3.2 to 0.3.3", "/home/u/.local/bin/cxt", "releases/tag/v0.3.3", "cxt update --undo", "Apple silicon"} {
+		if !strings.Contains(text, want) {
+			t.Errorf("installed notice lacks %q: %s", want, text)
+		}
+	}
+	if !strings.Contains(DeclineWarning, "cxt update auto on") || !strings.Contains(DeclineWarning, "session uploads can stop") {
+		t.Errorf("decline warning: %s", DeclineWarning)
+	}
+	if !strings.HasSuffix(ConsentQuestion, "[Y/n] ") {
+		t.Errorf("question: %q", ConsentQuestion)
+	}
+	if text := FailureNotice(OutcomeDoesNotStart, "0.3.3", "0.3.2", "", "killed, on macOS 12.7", ""); strings.Contains(text, "SECURITY") {
+		t.Errorf("a program that does not start is no security matter: %s", text)
+	}
+	if text := FailureNotice(OutcomeVerification, "0.3.3", "0.3.2", "", "archive checksum", ""); !strings.Contains(text, "SECURITY.md") {
+		t.Errorf("a failed verification is: %s", text)
+	}
+	// A release signed by a key cxt does not trust is never pointed at an
+	// install path: the install script would install whatever is latest.
+	unknown := FailureNotice(OutcomeUnknownSigner, "0.4.0", "0.3.2", "", "statement signature: signed by SHA256:abc, a key this cxt does not trust", strings.Repeat("ab", 32))
+	for _, bad := range []string{"curl", "distrib/install", "probably", "key change", "Install it"} {
+		if strings.Contains(unknown, bad) {
+			t.Errorf("the unknown-signer notice says %q: %s", bad, unknown)
+		}
+	}
+	for _, want := range []string{"did not install 0.4.0", "SHA256:abc", "Nothing was changed", "Do not install it by hand", ReleaseKeysURL, "report it privately"} {
+		if !strings.Contains(unknown, want) {
+			t.Errorf("the unknown-signer notice lacks %q: %s", want, unknown)
+		}
+	}
+	program := strings.Repeat("cd", 32)
+	cannot := FailureNotice(OutcomeCannotInstallHere, "0.3.3", "0.3.2", "/usr/local/bin/cxt", "/usr/local/bin/cxt belongs to another user", program)
+	if !strings.Contains(cannot, "| CXT_VERSION=v0.3.3 CXT_SHA256="+program+" sh") || strings.Contains(cannot, InstallScriptLine) {
+		t.Errorf("cannot install here is not pinned to the verified release: %s", cannot)
+	}
+	if line := PinnedInstallLine("0.3.3", ""); strings.Contains(line, "CXT_SHA256") || !strings.Contains(line, "by hand") || !strings.Contains(line, "CXT_VERSION=v0.3.3") {
+		t.Errorf("without the program's sha256: %s", line)
+	}
+	if line := PinnedInstallLine("0.3.3", "ABC"); strings.Contains(line, "CXT_SHA256") {
+		t.Errorf("a malformed sha256 is pinned: %s", line)
+	}
+	if text := RollbackFailedNotice("0.3.3", "0.3.2", "the previous program is not kept any more"); !strings.Contains(text, "could not put 0.3.2 back") || !strings.Contains(text, IssuesURL) {
+		t.Errorf("rollback failed notice: %s", text)
+	}
+}
+
+// The crash log keeps what the rollback can still use: the last seven days,
+// and at most the newest 64 lines of each place, so that a flood of hook
+// panics never pushes out the collector's.
+func TestPruneUpdateCrashes(t *testing.T) {
+	now := time.Date(2026, 12, 5, 9, 0, 0, 0, time.UTC)
+	var crashes []UpdateCrash
+	crashes = append(crashes, UpdateCrash{Where: "collector", Version: "0.3.3", At: now.Add(-8 * 24 * time.Hour)})
+	crashes = append(crashes, UpdateCrash{Where: "collector", Version: "0.3.3", At: now.Add(-3 * time.Hour)})
+	for i := 0; i < 2000; i++ {
+		crashes = append(crashes, UpdateCrash{Where: "hook", Version: "0.3.3", At: now.Add(-2*time.Hour + time.Duration(i)*time.Second)})
+	}
+	crashes = append(crashes, UpdateCrash{Where: "collector", Version: "0.3.3", At: now.Add(-time.Minute)})
+	kept := PruneUpdateCrashes(crashes, now)
+	hooks, collectors := 0, 0
+	for _, c := range kept {
+		switch c.Where {
+		case "hook":
+			hooks++
+		case "collector":
+			collectors++
+			if now.Sub(c.At) > 7*24*time.Hour {
+				t.Errorf("a crash older than seven days is kept: %v", c.At)
+			}
+		}
+	}
+	if hooks != 64 || collectors != 2 {
+		t.Fatalf("kept %d hook and %d collector crashes", hooks, collectors)
+	}
+	if last := kept[len(kept)-1]; last.Where != "collector" || !last.At.Equal(now.Add(-time.Minute)) {
+		t.Errorf("the order changed: %+v", last)
+	}
+	if kept[1].Where != "hook" || !kept[1].At.Equal(now.Add(-2*time.Hour+1936*time.Second)) {
+		t.Errorf("not the newest hook crashes: %+v", kept[1])
+	}
+}
+
+func TestRollbackRetryDue(t *testing.T) {
+	now := time.Date(2026, 12, 5, 9, 0, 0, 0, time.UTC)
+	failed := func(version string, ago time.Duration) UpdateState {
+		return UpdateState{RollbackFailed: &UpdateRollbackFailure{Version: version, At: now.Add(-ago).Format(time.RFC3339)}}
+	}
+	for name, c := range map[string]struct {
+		state UpdateState
+		want  bool
+	}{
+		"never failed":             {UpdateState{}, true},
+		"failed an hour ago":       {failed("0.3.3", time.Hour), false},
+		"failed a day ago":         {failed("0.3.3", 25*time.Hour), true},
+		"failed for another":       {failed("0.3.2", time.Hour), true},
+		"failed in the future":     {failed("0.3.3", -2*time.Hour), true},
+		"failed at a damaged time": {UpdateState{RollbackFailed: &UpdateRollbackFailure{Version: "0.3.3", At: "x"}}, true},
+	} {
+		if got := RollbackRetryDue(c.state, "0.3.3", now); got != c.want {
+			t.Errorf("%s: %v", name, got)
+		}
+	}
+}

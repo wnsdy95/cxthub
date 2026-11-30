@@ -77,6 +77,16 @@ type Container struct {
 	TakeSegmentCollectorPush func(ctx context.Context, cwd string) bool
 	// SegmentCollectorState reads what the collector last did.
 	SegmentCollectorState func(ctx context.Context, cwd string) (domain.CollectorState, error)
+	// Version is the running cxt's version, as `cxt version` prints it.
+	Version string
+	// AutoUpdate is the collector's update step, run after its loop, out of
+	// the repository's lock; it reports whether the program at cxt's path
+	// changed. NoteCrash records a panic the collector recovered from.
+	AutoUpdate func(ctx context.Context) bool
+	NoteCrash  func(recovered any)
+	// AskUpdateConsent asks once, in a terminal, whether cxt may update
+	// itself; cxt setup calls it.
+	AskUpdateConsent func()
 }
 
 // segmentVerbs are the session commands that are also top-level commands:

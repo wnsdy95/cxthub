@@ -1,0 +1,23 @@
+# cxt release keys: the keys whose signature of a release statement
+# (cxt-release.txt) cxt accepts, in ssh-keygen's allowed signers format.
+#
+# cli/internal/adapters/selfupdate/release_signers.pub lists the same keys for
+# the cxt program, and a monorepo test keeps the two lists equal. Change both
+# in one reviewed change (docs/RELEASING.md, "Release keys").
+#
+# No key is listed yet. Until the owner adds the release keys, every release
+# counts as signed by an unknown key, scripts/sign-release.sh refuses to sign,
+# and no computer installs a release by itself.
+#
+# One line per key, the .pub line with "cxt-release namespaces="cxt-release""
+# in front of it:
+#
+#   cxt-release namespaces="cxt-release" sk-ssh-ed25519@openssh.com AAAA... cxt release key 1
+#
+# The key type is sk-ssh-ed25519@openssh.com (a FIDO security key; a touch is
+# required, a PIN is not) or ssh-ed25519 (a key file with a passphrase).
+#
+# To check a release by hand (SECURITY.md):
+#
+#   ssh-keygen -Y verify -f distrib/allowed_signers -I cxt-release -n cxt-release \
+#     -s cxt-release.txt.sig < cxt-release.txt

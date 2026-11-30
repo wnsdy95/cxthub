@@ -270,6 +270,10 @@ func runSetup(ctx context.Context, c *Container, cwd string, rest []string) erro
 	// Whoever sets up is told which, and how to change it.
 	mark, line := setupAutomaticUploadLine(remotecfg.SegmentsAuto(cxtRepoRoot(ctx, cwd)))
 	fmt.Printf("  %s %s\n", mark, line)
+	// Whether cxt may install its own updates is asked once, in a terminal.
+	if c.AskUpdateConsent != nil {
+		c.AskUpdateConsent()
+	}
 
 	// 6) Team default settings pull(.claude/.agents/.codex) — only when login and origin exist.
 	connectGitHubAt, githubMissing := "", false

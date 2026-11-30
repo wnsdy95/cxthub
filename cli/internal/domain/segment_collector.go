@@ -73,6 +73,10 @@ type CollectorRun struct {
 	// server kept, because the run could not upload the conversation.
 	Kept  int    `json:"kept,omitempty"`
 	Error string `json:"error,omitempty"`
+	// Version and Path name the cxt that made the run, so that a run of
+	// another program, or of a newer version, is told apart.
+	Version string `json:"version,omitempty"`
+	Path    string `json:"path,omitempty"`
 }
 
 // CollectorSessionKey is the key of a session in CollectorState.Sessions.
