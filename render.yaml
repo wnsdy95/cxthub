@@ -30,6 +30,9 @@ services:
         fromDatabase:
           name: cxthub-postgres
           property: connectionString
+      # CXT_CHUNK_CLEANUP is not set here, so the orphan chunk cleanup only
+      # reports. Set it to delete in the dashboard once its reports look
+      # right, or to off to stop it; see deploy/README.md.
   - type: web
     name: cxthub-mcp
     runtime: docker

@@ -338,6 +338,14 @@ retry/maintenance progress. An awake MCP remains readable during an API restart,
 web logins and background processing wait for API availability. A database
 outage affects both services and fails readiness/authorization closed.
 
+The API runs the orphan conversation chunk cleanup. Neither Blueprint sets
+`CXT_CHUNK_CLEANUP`, so it starts in `report` mode and deletes nothing. After a
+deploy, read its `chunk cleanup report:` lines in the API logs for at least two
+hours; then set `CXT_CHUNK_CLEANUP=delete` on the API service and let it
+restart with the new value. No new build or code deploy is needed, and setting
+`off` (or `report`) the same way stops deletion again. See
+[orphan chunk cleanup](../docs/CONVERSATION_MEMORY_STORAGE.md#orphan-chunk-cleanup-on-postgresql).
+
 Budget database connections across **both** pools and all replicas. pgx accepts
 `pool_max_conns` and `connect_timeout` in each DSN; configure per-service limits
 when scaling. Use direct Postgres connections for startup advisory locks and

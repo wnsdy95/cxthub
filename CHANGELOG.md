@@ -53,6 +53,18 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Neither Codex reader fails on a row of a thread that is not in Codex's
   thread list, such as items written before their thread: those rows belong
   to no session and are not read.
+- Remove conversation chunks from PostgreSQL once no stored document or pending
+  upload names them, such as the tail chunk of a capture replaced by a longer
+  one. A background worker finds them and deletes them after a one-hour grace
+  period, and storage usage drops with them; no migration is needed. It runs
+  in `cxtd serve` with its own workers and in `cxt-worker` with the bounded
+  workers profile, and deletes only with `CXT_CHUNK_CLEANUP=delete` there.
+  The default, `report`, checks everything a deletion would, rolls back and
+  logs per repository what it would remove, so storage and usage do not
+  change; `off` does not start the worker, and any other value stops those
+  processes at startup. Each logs its mode when the worker starts. Deploy with
+  the default, read the `chunk cleanup report:` lines, then set `delete`;
+  `off` stops it again with a restart, not a deploy.
 
 ## [0.3.2] - 2026-11-30
 

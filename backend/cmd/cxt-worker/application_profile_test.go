@@ -28,7 +28,7 @@ func wave48CommandEnvironment(test *testing.T) string {
 		"CXT_GITHUB_APP_ID", "CXT_GITHUB_APP_CLIENT_ID",
 		"CXT_GITHUB_APP_CLIENT_SECRET", "CXT_GITHUB_APP_PRIVATE_KEY", "CXT_GITHUB_APP_SLUG",
 		"CXT_GITHUB_APP_WEBHOOK_SECRET", "RESEND_API_KEY", "RESEND_FROM", "CXT_WEB_URL",
-		"CXT_LEGACY_BYTE_RANGE_PUBLICATION", "CXT_LEGACY_DERIVED_BYTE_PUBLICATION",
+		"CXT_LEGACY_BYTE_RANGE_PUBLICATION", "CXT_LEGACY_DERIVED_BYTE_PUBLICATION", "CXT_CHUNK_CLEANUP",
 	} {
 		test.Setenv(variable, "")
 	}
@@ -143,6 +143,15 @@ func TestWave48WorkerArgvValidatesProvidersBeforePostgres(test *testing.T) {
 			wave48AssertCommandError(test, run(context.Background(), []string{"run"}), data, scenario.want, nil)
 		})
 	}
+}
+
+func TestWorkerArgvRejectsAnUnknownChunkCleanupBeforePostgres(test *testing.T) {
+	data := wave48CommandEnvironment(test)
+	test.Setenv("CXT_EXECUTION_PROFILE", wave48ApplicationProfile)
+	test.Setenv("CXT_EXECUTION_BUDGET_FILE", wave48CommandBudgetFile(test, wave48ApplicationProfile))
+	test.Setenv("CXT_POSTGRES_DSN", "postgres://user:wave48-secret@localhost/db")
+	test.Setenv("CXT_CHUNK_CLEANUP", "Delete")
+	wave48AssertCommandError(test, run(context.Background(), []string{"run"}), data, "CXT_CHUNK_CLEANUP must be off, report or delete", domain.ErrValidation)
 }
 
 func TestWave48WorkerArgvSanitizesInvalidPostgresConfiguration(test *testing.T) {

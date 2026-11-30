@@ -113,24 +113,47 @@ func TestConstructorsValidateProfilesAndStores(test *testing.T) {
 }
 
 func TestOwnersContainOnlyTheirNarrowStore(test *testing.T) {
+	// The chunk cleanup also keeps its mode: a plain value, not a dependency.
+	cleanup := reflect.TypeOf(domain.DocChunkCleanup(""))
 	for _, fixture := range []struct {
-		owner reflect.Type
-		store reflect.Type
+		owner  reflect.Type
+		store  reflect.Type
+		values map[string]reflect.Type
 	}{
 		{owner: reflect.TypeOf(systemmaintenance.Runtime{}), store: reflect.TypeOf((*systemmaintenance.RuntimeStore)(nil)).Elem()},
 		{owner: reflect.TypeOf(systemmaintenance.Storage{}), store: reflect.TypeOf((*systemmaintenance.StorageStore)(nil)).Elem()},
+		{owner: reflect.TypeOf(systemmaintenance.Chunks{}), store: reflect.TypeOf((*systemmaintenance.ChunkStore)(nil)).Elem(), values: map[string]reflect.Type{"cleanup": cleanup}},
 	} {
-		if fixture.owner.NumField() != 1 {
+		if fixture.owner.NumField() != 1+len(fixture.values) {
 			test.Fatal("owner retained dependencies beyond its narrow store", fixture.owner)
 		}
 		field := fixture.owner.Field(0)
 		if field.Name != "store" || field.Type != fixture.store || field.IsExported() || field.Anonymous || fixture.store.NumMethod() != 1 {
 			test.Fatal("owner store boundary widened", fixture.owner, field)
 		}
+		for index := 1; index < fixture.owner.NumField(); index++ {
+			value := fixture.owner.Field(index)
+			if want, ok := fixture.values[value.Name]; !ok || value.Type != want || value.IsExported() || value.Anonymous {
+				test.Fatal("owner retained more than its narrow store and setting", fixture.owner, value)
+			}
+		}
 	}
-	for _, config := range []reflect.Type{reflect.TypeOf(systemmaintenance.RuntimeConfig{}), reflect.TypeOf(systemmaintenance.StorageConfig{})} {
-		if config.NumField() != 2 || config.Field(0).Name != "Profile" || config.Field(0).Type != reflect.TypeOf(systemmaintenance.Profile("")) || config.Field(1).Name != "Store" {
+	for _, fixture := range []struct {
+		config reflect.Type
+		values map[string]reflect.Type
+	}{
+		{config: reflect.TypeOf(systemmaintenance.RuntimeConfig{})},
+		{config: reflect.TypeOf(systemmaintenance.StorageConfig{})},
+		{config: reflect.TypeOf(systemmaintenance.ChunksConfig{}), values: map[string]reflect.Type{"Cleanup": cleanup}},
+	} {
+		config := fixture.config
+		if config.NumField() != 2+len(fixture.values) || config.Field(0).Name != "Profile" || config.Field(0).Type != reflect.TypeOf(systemmaintenance.Profile("")) || config.Field(1).Name != "Store" {
 			test.Fatal("configuration acquired an additional dependency", config)
+		}
+		for index := 2; index < config.NumField(); index++ {
+			if field := config.Field(index); fixture.values[field.Name] != field.Type {
+				test.Fatal("configuration acquired an additional dependency", config, field.Name)
+			}
 		}
 	}
 }

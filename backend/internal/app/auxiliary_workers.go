@@ -40,11 +40,15 @@ func NewNotificationWorker(config NotificationWorkerConfig) (*notificationworker
 type MaintenanceWorkersConfig struct {
 	Profile      systemmaintenance.Profile
 	Repositories outbound.RepositoryStore
+	// ChunkCleanup is what the orphan chunk cleanup may do; the zero value
+	// is the default, report.
+	ChunkCleanup domain.DocChunkCleanup
 }
 
 type MaintenanceWorkers struct {
 	Runtime *systemmaintenance.Runtime
 	Storage *systemmaintenance.Storage
+	Chunks  *systemmaintenance.Chunks
 }
 
 func NewMaintenanceWorkers(config MaintenanceWorkersConfig) (*MaintenanceWorkers, error) {
@@ -53,7 +57,8 @@ func NewMaintenanceWorkers(config MaintenanceWorkersConfig) (*MaintenanceWorkers
 	}
 	runtimeStore, _ := config.Repositories.(systemmaintenance.RuntimeStore)
 	storageStore, _ := config.Repositories.(systemmaintenance.StorageStore)
-	if config.Profile == systemmaintenance.Complete && (!rootAdapterPresent(runtimeStore) || !rootAdapterPresent(storageStore)) {
+	chunkStore, _ := config.Repositories.(systemmaintenance.ChunkStore)
+	if config.Profile == systemmaintenance.Complete && (!rootAdapterPresent(runtimeStore) || !rootAdapterPresent(storageStore) || !rootAdapterPresent(chunkStore)) {
 		return nil, domain.ErrCatalogUnsupported
 	}
 	runtime, err := systemmaintenance.NewRuntime(systemmaintenance.RuntimeConfig{Profile: config.Profile, Store: runtimeStore})
@@ -64,5 +69,9 @@ func NewMaintenanceWorkers(config MaintenanceWorkersConfig) (*MaintenanceWorkers
 	if err != nil {
 		return nil, err
 	}
-	return &MaintenanceWorkers{Runtime: runtime, Storage: storage}, nil
+	chunks, err := systemmaintenance.NewChunks(systemmaintenance.ChunksConfig{Profile: config.Profile, Store: chunkStore, Cleanup: config.ChunkCleanup})
+	if err != nil {
+		return nil, err
+	}
+	return &MaintenanceWorkers{Runtime: runtime, Storage: storage, Chunks: chunks}, nil
 }
