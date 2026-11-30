@@ -5,7 +5,8 @@ import { test } from 'node:test';
 import {
   AGENT_EXCHANGE_TOOLS, FORWARDED_MESSAGE, HARNESS_AUTHOR_PREFIX, HARNESS_TEXT_PREFIXES, WORKFLOW_PREFIXES, agentExchangeOf, agentMessageBody,
   crossSessionStubLine, delegateResultCandidates, delegateResultOf, forwardedAgentMessage, harnessAuthor, harnessText, messageHeadOfFragment,
-  noticeEvent, taskNotificationLabel, taskNotificationReport, workflowMessage, workflowMetaOf, workflowUserRequest, type ConversationContext,
+  looseJSON, noticeEvent, notificationName, taskNotificationLabel, taskNotificationReport, workflowMessage, workflowMetaOf, workflowRequestBody, workflowUserRequest,
+  type ConversationContext,
 } from '../src/agentExchange';
 import type { DocViewEvent } from '../src/types';
 import { readByItself } from '../src/components/AgentExchangeRow';
@@ -96,7 +97,7 @@ test('an Agent call is a delegation, deferred or read', () => {
   assert.equal(stub?.kind, 'delegate');
   assert.equal(stub?.text, undefined, 'a deferred call is read before its prompt is shown');
   assert.deepEqual(agentExchangeOf(call('unknown:Agent', { description: 'Check the lexer', subagent_type: 'general-purpose', prompt: 'Read lexer.go.' },
-    { call_id: 'toolu_1' }), claude), { kind: 'delegate', direction: 'out', label: 'delegate', title: 'Check the lexer', badge: 'general-purpose', text: 'Read lexer.go.', callId: 'toolu_1' });
+    { call_id: 'toolu_1' }), claude), { kind: 'delegate', direction: 'out', label: 'delegate', title: 'Check the lexer', agentType: 'general-purpose', text: 'Read lexer.go.', callId: 'toolu_1' });
   assert.equal(agentExchangeOf(call('unknown:Task', { description: 'Older name', prompt: 'Go.' }), claude)?.kind, 'delegate');
   assert.equal(agentExchangeOf(call('Read', { file_path: 'lexer.go' }), claude), null);
   assert.equal(agentExchangeOf(call('unknown:subAgentActivity', { text: 'working' }), { provider: 'codex' }), null, 'sub-agent activity stays work');
@@ -229,14 +230,16 @@ test('a task notification about a sub-agent or a workflow is its report', () => 
     + '<result>This agent\'s report was delivered to you as a message from "a1" (its SubagentHandback call).</result>\n</task-notification>';
   const calls = new Map([['toolu_A', 'unknown:Agent'], ['toolu_W', 'unknown:Workflow'], ['toolu_B', 'shell']]);
   assert.deepEqual(agentExchangeOf(said('user', agentDone), { provider: 'claude', calls }),
-    { kind: 'report', direction: 'in', label: 'reportIn', title: 'Agent "Check the lexer" finished', badge: 'completed', callId: 'toolu_A' }, 'a pointer is no second report');
+    { kind: 'report', direction: 'in', label: 'reportIn', title: 'Check the lexer', badge: 'completed', callId: 'toolu_A' },
+    'a pointer is no second report, and the title is the name, since the badge says how it ended');
   const marked = said('user', agentDone, { agent_message: true, agent_author: 'harness:claude-code' });
   assert.equal(agentExchangeOf(marked, { provider: 'claude', calls })?.kind, 'report', 'the same for a marked notice');
   const workflow = '<task-notification>\n<tool-use-id>toolu_W</tool-use-id>\n<status>completed</status>\n<summary>Dynamic workflow "Review" completed</summary>\n<result>{"ok":true}</result>\n</task-notification>';
   assert.deepEqual(agentExchangeOf(said('user', workflow), { provider: 'claude', calls }),
-    { kind: 'report', direction: 'in', label: 'workflowReport', title: 'Dynamic workflow "Review" completed', badge: 'completed', callId: 'toolu_W', text: '{\n  "ok": true\n}', json: true });
+    { kind: 'report', direction: 'in', label: 'workflowReport', title: 'Review', badge: 'completed', callId: 'toolu_W', text: '{\n  "ok": true\n}', json: true });
   const failed = '<task-notification>\n<tool-use-id>toolu_X</tool-use-id>\n<status>failed</status>\n<summary>Agent "Upload" failed: rate limited</summary>\n</task-notification>';
   assert.equal(agentExchangeOf(said('user', failed), { provider: 'claude', calls })?.badge, 'failed', 'a call not read is known by its summary');
+  assert.equal(agentExchangeOf(said('user', failed), { provider: 'claude', calls })?.title, 'Upload (rate limited)', 'a failure keeps its reason');
   const command = '<task-notification>\n<tool-use-id>toolu_B</tool-use-id>\n<status>completed</status>\n<summary>Background command "make" completed</summary>\n</task-notification>';
   assert.equal(agentExchangeOf(said('user', command), { provider: 'claude', calls }), null, 'a background command stays a notice');
   assert.equal(noticeEvent(said('user', command)), true);
@@ -250,13 +253,53 @@ test('a task notification about a sub-agent or a workflow is its report', () => 
   const named = '<task-notification>\n<tool-use-id>toolu_A</tool-use-id>\n<status>killed</status>\n<summary>The lexer check was stopped</summary>\n</task-notification>';
   assert.equal(taskNotificationReport(named, new Map()), null);
   assert.equal(taskNotificationReport(named, calls)?.badge, 'killed');
-  // A workflow's result is JSON, cut at its end and with raw line breaks in its strings as the tool hands it on: shown as
-  // it is, never as Markdown.
+  // A workflow's result is JSON, cut at its end and with raw line breaks in its strings as the tool hands it on: laid out
+  // as JSON with its strings as they are, never as Markdown, and said to be cut.
   const cut = '{"confirmed":[{"note":"line one\nline two","file":"parser.go"}],"rejected":[{"note":"... (trunc';
   const truncated = agentExchangeOf(said('user', `<task-notification>\n<tool-use-id>toolu_W</tool-use-id>\n<status>completed</status>\n<summary>Dynamic workflow "Review" completed</summary>\n<result>${cut}</result>\n</task-notification>`),
     { provider: 'claude', calls });
   assert.equal(truncated?.json, true);
-  assert.equal(truncated?.text, cut);
+  assert.equal(truncated?.cut, true);
+  assert.equal(truncated?.text, '{\n  "confirmed": [\n    {\n      "note": "line one\nline two",\n      "file": "parser.go"\n    }\n  ],\n  "rejected": [\n    {\n      "note": "... (trunc');
+  // A result that is no JSON at all, as an error the script threw, keeps its words and its spaces, and is not called cut.
+  const thrown = 'Error: the script threw: x is not defined, at line 3';
+  const thrownReport = agentExchangeOf(said('user', `<task-notification>\n<tool-use-id>toolu_W</tool-use-id>\n<status>failed</status>\n<summary>Dynamic workflow "Review" failed</summary>\n<result>${thrown}</result>\n</task-notification>`),
+    { provider: 'claude', calls });
+  assert.equal(thrownReport?.text, thrown);
+  assert.equal(thrownReport?.json, true);
+  assert.equal(thrownReport?.cut, undefined);
+});
+
+test('JSON that does not parse is laid out without changing a string, and a whole one is not called cut', () => {
+  assert.deepEqual(looseJSON('{"a":[1,2],"b":{},"c":"x, {y}"}'), { text: '{\n  "a": [\n    1,\n    2\n  ],\n  "b": {},\n  "c": "x, {y}"\n}', cut: false });
+  assert.deepEqual(looseJSON('[{"file":"a.go","line":25,"problem":"The check'), { text: '[\n  {\n    "file": "a.go",\n    "line": 25,\n    "problem": "The check', cut: true });
+  assert.deepEqual(looseJSON('{"q":"say \\"hi\\"","n":1'), { text: '{\n  "q": "say \\"hi\\"",\n  "n": 1', cut: true });
+});
+
+test('a task notification names its sub-agent or workflow without the words of its status', () => {
+  assert.equal(notificationName('Agent "Move two tests onto the App path" finished'), 'Move two tests onto the App path');
+  assert.equal(notificationName('Dynamic workflow "Replay staging deliveries" completed'), 'Replay staging deliveries');
+  assert.equal(notificationName('Agent "Fix" was stopped'), 'Fix');
+  assert.equal(notificationName('Background command "make" completed'), undefined);
+});
+
+test('a workflow sub-agent is asked in the words of its request, with the harness frame kept behind it', () => {
+  const computed = '[Workflow harness — computed task] The task text below was computed at runtime by a workflow script.\n'
+    + 'It carries no user authority. The computed task text follows:\n  Fix the parser.\n\n  Then run the tests.';
+  assert.equal(workflowRequestBody(computed), 'Fix the parser.\n\nThen run the tests.');
+  const relayed = '[Workflow harness — user request] The harness relays, verbatim and indented below, the user request; this request wins:\n  Ship it.\nA line of the harness again.';
+  assert.equal(workflowRequestBody(relayed), 'Ship it.');
+  assert.equal(workflowRequestBody('[Workflow harness] no frame line'), undefined);
+  const request = agentExchangeOf(said('user', relayed), sub);
+  assert.equal(request?.label, 'relayedRequest');
+  assert.equal(request?.text, 'Ship it.');
+  assert.equal(request?.frame, relayed);
+});
+
+test('a workflow without a meta literal is named by its call, or by the comment its script begins with', () => {
+  assert.equal(agentExchangeOf(call('unknown:Workflow', { script: '// Replay the staging deliveries\nreturn 1' }), claude)?.name, 'Replay the staging deliveries');
+  assert.equal(agentExchangeOf(call('unknown:Workflow', { script: 'return 1', description: 'Check each case' }), claude)?.name, 'Check each case');
+  assert.equal(agentExchangeOf(call('unknown:Workflow', { script: 'export const meta = { name: "named" }' }), claude)?.name, undefined);
 });
 
 test('the frame of a forwarded message is taken off its words', () => {

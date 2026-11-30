@@ -33,6 +33,18 @@ var ErrConflict = errors.New("conflict")
 // ErrValidation indicates an input format violation (422). Example: invalid slug username, incorrect visibility.
 var ErrValidation = errors.New("validation")
 
+// ErrConversationKept indicates a session report without its conversation
+// was not taken over a stored report with one (409 conversation_kept). It
+// always comes with ErrConflict. The stored report and its conversation stay;
+// the client sends the report again once it can send the conversation too.
+var ErrConversationKept = errors.New("the server keeps this session's conversation, which this report does not carry")
+
+// ErrContentNotHeld indicates a session report names a conversation document
+// the repository does not hold (422 content_not_held). It always comes with
+// ErrValidation. A client that named a part it uploaded in an earlier run, and
+// did not upload again, uploads the whole conversation again.
+var ErrContentNotHeld = errors.New("a content document is not in this repository")
+
 // ErrUnsupportedCIRVersion requires a peer upgrade before a document can be
 // transferred without changing its content hash.
 var ErrUnsupportedCIRVersion = errors.New("unsupported CIR version")

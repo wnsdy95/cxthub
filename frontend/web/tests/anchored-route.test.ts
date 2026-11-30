@@ -19,6 +19,10 @@ const selections: [AnchoredSelection | undefined, string][] = [
   [{ kind: 'session', provider: 'claude', id: '0f4b3c2a-1d5e' }, '/alice/cxthub?tab=sessions&session=claude%3A0f4b3c2a-1d5e'],
   [{ kind: 'session', provider: 'codex', id: 'thread_1', segment: 3 }, '/alice/cxthub?tab=sessions&session=codex%3Athread_1&segment=3'],
   [{ kind: 'session', provider: 'codex', id: 'thread_1', rest: true }, '/alice/cxthub?tab=sessions&session=codex%3Athread_1&segment=rest'],
+  // A search hit leads to its message, and the address keeps how the conversation is shown.
+  [{ kind: 'session', provider: 'claude', id: 'abc', segment: 6, event: 4120 }, '/alice/cxthub?tab=sessions&session=claude%3Aabc&segment=6&event=4120'],
+  [{ kind: 'session', provider: 'claude', id: 'abc', event: 0, view: 'all' }, '/alice/cxthub?tab=sessions&session=claude%3Aabc&event=0&view=all'],
+  [{ kind: 'session', provider: 'claude', id: 'abc', view: 'prompts' }, '/alice/cxthub?tab=sessions&session=claude%3Aabc&view=prompts'],
 ];
 for (const [selection, path] of selections) {
   assert.equal(anchoredPath(repository, selection), path);
@@ -36,6 +40,9 @@ for (const search of [
 ]) {
   assert.deepEqual(parseRoute('/alice/cxthub', search), { kind: 'repository', username: 'alice', slug: 'cxthub', tab: 'sessions' }, search);
 }
+assert.deepEqual(parseRoute('/alice/cxthub', '?tab=sessions&session=claude:abc&event=-1&view=chat'),
+  { kind: 'repository', username: 'alice', slug: 'cxthub', tab: 'sessions', anchored: { kind: 'session', provider: 'claude', id: 'abc' } },
+  'an event that is no index and a view that is the default are dropped');
 assert.deepEqual(parseRoute('/alice/cxthub', '?tab=sessions&session=claude:abc&segment=0'),
   { kind: 'repository', username: 'alice', slug: 'cxthub', tab: 'sessions', anchored: { kind: 'session', provider: 'claude', id: 'abc' } }, 'segments are numbered from one');
 assert.deepEqual(parseRoute('/alice/cxthub', `?tab=sessions&commit=${sha}&base=abc`),

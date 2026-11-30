@@ -1,13 +1,15 @@
-import { useContext, useMemo, useState } from 'react';
+import { useContext, useEffect, useMemo, useState } from 'react';
 import type { CIREvent, DocViewEvent } from '../types';
 import { useT } from '../i18n';
+import { ANCHORED_PROVIDERS } from '../anchoredSessions';
 import {
   conversationAnswers, conversationItemOf, conversationItems, conversationTurns, type ConversationAnswer, type ConversationItem, type ConversationMode,
   type ConversationTurn,
 } from '../conversationView';
 import { harnessAuthor, messageHeadOfFragment, messageText, noticeEvent, taskNotificationLabel } from '../agentExchange';
+import { toolCallShape, toolResultText, reasoningLine } from '../toolDisplay';
 import { Markdown } from './Markdown';
-import { AgentExchangeContext, AgentExchangeRow, AgentText, AutomaticReads, RequestedReads, StatusBadge, agentExchangeLabelKey, knownStatus } from './AgentExchangeRow';
+import { AgentExchangeContext, AgentExchangeRow, AgentText, AutomaticReads, Clamp, RequestedReads, StatusBadge, agentExchangeLabelKey, knownStatus } from './AgentExchangeRow';
 import { useDocEvent, useDocEventFragment } from '../hooks';
 import { ApiError } from '../api';
 import { DOCUMENT_RAW_EVENT_BYTES, DocumentReadLimitError } from '../documentReads';
@@ -16,20 +18,30 @@ import { documentEventIsSummary, documentSeedPrefixes } from '../documentEventCl
 type DisplayEvent = DocViewEvent & { seed_summary?: boolean; empty_reasoning?: boolean };
 type Items = ReadonlyMap<number, ConversationItem>;
 
-type RowsProps = { repoId: string; hash: string; items: Items };
+/** `target`: the event a link points to, whose fold opens by itself. */
+type RowsProps = { repoId: string; hash: string; items: Items; target?: number };
+
+/** What a row's role column says: the person, the provider's name for its agent, the tool; nothing for the rest. */
+function useRoleLabel(): (role: string | undefined) => string {
+  const t = useT();
+  const { context } = useContext(AgentExchangeContext);
+  return role => role === 'user' ? t('anchored.roleUser')
+    : role === 'assistant' ? ANCHORED_PROVIDERS[context.provider as keyof typeof ANCHORED_PROVIDERS]?.name ?? t('anchored.roleAssistant')
+    : role === 'tool' ? t('anchored.roleTool') : role ?? '';
+}
 
 /**
  * The events of a conversation, as the mode shows them. `continues` says that
  * the events do not start at the beginning of the conversation, so those
  * before their first prompt are the rest of a turn begun above.
  */
-export function EventStream({ events, repoId = '', hash = '', mode = 'all', continues = false }: {
-  events: DisplayEvent[]; repoId?: string; hash?: string; mode?: ConversationMode; continues?: boolean;
+export function EventStream({ events, repoId = '', hash = '', mode = 'all', continues = false, target }: {
+  events: DisplayEvent[]; repoId?: string; hash?: string; mode?: ConversationMode; continues?: boolean; target?: number;
 }) {
   // What each event is depends on whose conversation it is: in a sub-session, the parent speaks where a person would.
   const { context } = useContext(AgentExchangeContext);
   const items = useMemo(() => conversationItems(events, context), [events, context]);
-  const props = { repoId, hash, items };
+  const props = { repoId, hash, items, target };
   if (mode === 'all') return <EventRows events={events} {...props} />;
   return conversationTurns(events, items).map(turn => (
     <ConversationTurnView key={(turn.prompt ?? turn.rest[0]).event_index} turn={turn} mode={mode} continues={continues} {...props} />
@@ -59,6 +71,8 @@ function ConversationTurnView({ turn, mode, continues, ...props }: RowsProps & {
   const translate = useT();
   const [open, setOpen] = useState(false);
   const answers = useMemo(() => (mode === 'chat' ? conversationAnswers(turn.rest, props.items) : []), [mode, turn.rest, props.items]);
+  const holds = mode === 'prompts' && turn.rest.some(event => event.event_index === props.target);
+  useEffect(() => { if (holds) setOpen(true); }, [holds]);
   const toggle = () => setOpen(value => !value);
   const count = turn.rest.length;
   return (
@@ -82,11 +96,14 @@ function ConversationTurnView({ turn, mode, continues, ...props }: RowsProps & {
 function ConversationAnswerView({ answer, ...props }: RowsProps & { answer: ConversationAnswer<DisplayEvent> }) {
   const translate = useT();
   const [open, setOpen] = useState(false);
+  const holds = answer.work.some(event => event.event_index === props.target);
+  useEffect(() => { if (holds) setOpen(true); }, [holds]);
   return (
     <div className="turn-answer">
+      {/* Work that no answer follows yet, as at the end of what is read, is not said to come before one. */}
       {answer.work.length > 0 && (
         <FoldButton open={open} toggle={() => setOpen(value => !value)}>
-          {translate('anchored.answerWork', { count: answer.work.length })}
+          {translate(answer.answer ? 'anchored.answerWork' : 'anchored.trailingWork', { count: answer.work.length })}
         </FoldButton>
       )}
       {open && <div className="asst-work"><EventRows events={answer.work} {...props} /></div>}
@@ -99,15 +116,16 @@ type DeferredEventProps = { event: DisplayEvent; repoId: string; hash: string; i
 
 // An event as its row: an exchange between agents, a user message too large for its page, or, as before, an event
 // read later on request or drawn from what the page holds. The first two read what they need by themselves.
-function DocumentEventRow({ event, index, repoId, hash, items, attached }: RowsProps & { event: DisplayEvent; index: number; attached?: boolean }) {
+function DocumentEventRow({ event, index, repoId, hash, items, attached, target }: RowsProps & { event: DisplayEvent; index: number; attached?: boolean }) {
   const item = items.get(index) ?? conversationItemOf(event);
   // Reasoning that left no readable summary draws nothing, nor does a message the row before it stands for.
   if (event.empty_reasoning || item.merged) return null;
   const deferred = <DeferredEventRow event={event} index={index} repoId={repoId} hash={hash} />;
-  return <div data-event-index={index}>
+  return <div data-event-index={index} className={index === target ? 'target' : undefined}>
     {item.exchange ? <AutomaticReads><AgentExchangeRow event={event} exchange={item.exchange} repoId={repoId} hash={hash} plain={full => <EventRow ev={full} />} fallback={deferred} /></AutomaticReads>
       : item.role === 'large' ? <AutomaticReads><LargeMessageRow event={event} index={index} repoId={repoId} hash={hash} /></AutomaticReads>
       : item.role === 'attachment' ? <AttachmentRow role={attached ? undefined : event.role} />
+      : item.role === 'interrupt' ? <InterruptRow ev={event} />
       : event.deferred && event.kind !== 'compaction' ? deferred
       : <EventRow ev={event} />}
   </div>;
@@ -117,9 +135,24 @@ function DocumentEventRow({ event, index, repoId, hash, items, attached }: RowsP
 // line says it was there. Above the prompt it came with, the prompt says whose it was; anywhere else its role does.
 function AttachmentRow({ role }: { role?: string }) {
   const t = useT();
+  const roleLabel = useRoleLabel();
   return <div className="msg meta attachment" data-attachment="">
-    <span className="msg-role">{role}</span>
+    <span className="msg-role">{roleLabel(role)}</span>
     <div className="msg-body">{t('anchored.attachment')}</div>
+  </div>;
+}
+
+// Where the person stopped the agent: a line of its own, which opens to the tool's words.
+function InterruptRow({ ev }: { ev: DisplayEvent }) {
+  const t = useT();
+  return <div className="msg notice interrupt" data-interrupt="">
+    <span className="msg-role" />
+    <div className="msg-body">
+      <details className="tool-more">
+        <summary>{t('anchored.interrupted')}</summary>
+        <pre>{messageText(ev)}</pre>
+      </details>
+    </div>
   </div>;
 }
 
@@ -133,8 +166,19 @@ function DeferredEventRow(props: DeferredEventProps) {
       <div className="msg-body"><DeferredEventDetails {...props} /></div>
     </div>;
   }
-  return <div className={`msg ${event.role ?? 'tool'}`}>
-    <span className="msg-role">{event.role ?? event.kind}</span>
+  return <DeferredWorkRow {...props} />;
+}
+
+// A row the page described without its content: a tool call by its tool, a result by its first line, when the server
+// gives them, and by its size otherwise. Its role is said as the row it stands for says it.
+function DeferredWorkRow(props: DeferredEventProps) {
+  const { event } = props;
+  const roleLabel = useRoleLabel();
+  const call = event.kind === 'tool_call';
+  const role = call ? roleLabel('tool') : event.kind === 'tool_result' || event.kind === 'reasoning' ? '' : roleLabel(event.role ?? event.kind);
+  const failed = event.kind === 'tool_result' && event.is_error;
+  return <div className={`msg ${call || event.kind === 'tool_result' ? 'tool' : event.role ?? 'tool'}${failed ? ' failed' : ''}`}>
+    <span className="msg-role">{role}</span>
     <div className="msg-body"><DeferredEventDetails {...props} /></div>
   </div>;
 }
@@ -145,10 +189,17 @@ function DeferredEventDetails({ event, repoId, hash, index }: DeferredEventProps
   const summary = documentEventIsSummary(event);
   const label = event.seed_summary ? translate('context.cxtSeedSummary') : event.compact_summary ? translate('context.compactSummary')
     : event.provider_tool_name || event.tool_name || event.role || event.kind;
+  const size = event.event_bytes ? ` (${event.event_bytes.toLocaleString()} B)` : '';
+  // What the server says the row holds, when it says it: a call's tool and argument, a result's first line.
+  const head = event.head && (event.kind === 'tool_call' || event.kind === 'tool_result') ? event.head : undefined;
   return (
     <details open={expanded} className="tool-more" data-deferred-event={index} onClick={click => click.stopPropagation()}
       onToggle={toggle => setExpanded(toggle.currentTarget.open)}>
-      <summary>{summary ? '◈ ' : ''}{translate('common.expand')} — {label}{event.event_bytes ? ` (${event.event_bytes.toLocaleString()} B)` : ''}</summary>
+      {head === undefined ? <summary>{summary ? '◈ ' : ''}{translate('common.expand')} — {label}{size}</summary>
+        : <summary title={`${translate('common.expand')}${size}`}>
+          {event.kind === 'tool_call' ? <><strong>{label}</strong> <code>({head})</code></> : <>↳ <code>{head}</code></>}
+          {event.is_error && <> <span className="ref-badge failed">{translate('anchored.resultFailed')}</span></>}
+        </summary>}
       {expanded && <RequestedReads><DeferredEventContent event={event} repoId={repoId} hash={hash} index={index} /></RequestedReads>}
     </details>
   );
@@ -185,6 +236,7 @@ const LARGE_PREVIEW = 2000;
 
 function LargeMessageView({ head, failed, ...props }: DeferredEventProps & { head?: ReturnType<typeof messageHeadOfFragment>; failed?: boolean }) {
   const t = useT();
+  const roleLabel = useRoleLabel();
   const { context } = useContext(AgentExchangeContext);
   const { event } = props;
   const begun = head ? { ...event, ...head, deferred: false } : undefined;
@@ -195,7 +247,7 @@ function LargeMessageView({ head, failed, ...props }: DeferredEventProps & { hea
   const preview = text.length > LARGE_PREVIEW ? `${text.slice(0, LARGE_PREVIEW)}…` : text;
   return (
     <div className={`msg large ${item?.exchange ? 'agent in' : notice ? 'notice' : begun ? event.role ?? '' : ''}`} data-large-message={what}>
-      <span className="msg-role">{item?.exchange ? t('anchored.agentRole') : notice ? t('anchored.noticeRole') : event.role}</span>
+      <span className="msg-role">{item?.exchange ? t('anchored.agentRole') : notice ? t('anchored.noticeRole') : roleLabel(event.role)}</span>
       <div className="msg-body">
         <p className="agent-head">
           {item?.exchange && <span className="agent-label">{t(agentExchangeLabelKey(item.exchange.label))}</span>}
@@ -252,21 +304,18 @@ function FragmentEventContent({ repoId, hash, index }: DeferredEventProps) {
 // In CIR, the original tool input/output is preserved, so rendering is handled (truncation is for display — data is complete).
 function EventRow({ ev }: { ev: DisplayEvent }) {
   const t = useT();
+  const roleName = useRoleLabel();
   if (ev.kind === 'tool_call') return <ToolCallRow ev={ev} />;
   if (ev.kind === 'tool_result') return <ToolResultRow ev={ev} />;
   if (ev.kind === 'reasoning') return <ReasoningRow ev={ev} />;
   if (ev.kind === 'compaction') return <div className="compaction-divider">{t('context.compactionDivider')}</div>;
   if (documentEventIsSummary(ev)) return <CompactSummaryRow ev={ev} />;
   if (ev.kind !== 'message' || !ev.blocks?.length) {
-    return <div className="msg meta">[{ev.kind}]</div>;
+    return <div className="msg meta">{t('anchored.otherEvent', { kind: ev.kind })}</div>;
   }
   if (noticeEvent(ev)) return <NoticeRow ev={ev} />;
-  const roleLabel = ev.agent_message && ev.agent_author && !harnessAuthor(ev.agent_author) ? ev.agent_author : ev.role;
-  return (
-    <div className={`msg ${ev.role ?? ''}`}>
-      <span className="msg-role">{roleLabel}</span>
-      <div className="msg-body">
-        {ev.blocks.map((b, i) =>
+  const roleLabel = ev.agent_message && ev.agent_author && !harnessAuthor(ev.agent_author) ? ev.agent_author : roleName(ev.role);
+  const blocks = ev.blocks.map((b, i) =>
           b.type === 'text' ? (
             // Conversation body (user prompt·assistant answer) is also marked down in the same way as compressed memory
             // rendering — agent answers are usually in titles/lists/codefences, so plain text <p> can degrade readability.
@@ -278,7 +327,13 @@ function EventRow({ ev }: { ev: DisplayEvent }) {
               {b.name ? `: ${b.name}` : ''}]
             </p>
           ),
-        )}
+        );
+  // A long prompt, as a pasted log, is shown in part until it is asked for in full.
+  return (
+    <div className={`msg ${ev.role ?? ''}`}>
+      <span className="msg-role">{roleLabel}</span>
+      <div className="msg-body">
+        {ev.role === 'user' ? <Clamp text={messageText(ev)}>{blocks}</Clamp> : blocks}
       </div>
     </div>
   );
@@ -293,12 +348,6 @@ function mdSlice(text: string, n: number): string {
   const cut = text.slice(0, n);
   const fences = (cut.match(/^\s*```/gm) ?? []).length;
   return fences % 2 === 1 ? cut + '\n```' : cut;
-}
-
-// File relative path (absolute path outside repo root is last segments only).
-function shortPath(p: string): string {
-  const seg = p.split('/');
-  return seg.length > 4 ? '…/' + seg.slice(-3).join('/') : p;
 }
 
 // Diff line render (±prefix). kind: 'del' | 'add'
@@ -318,31 +367,47 @@ function DiffLines({ text, sign }: { text: string; sign: 'add' | 'del' }) {
   );
 }
 
-// ToolCallRow — Tool header + body. Edit/Write shows code modification logs as diff.
+// A patch in apply_patch's format: added and removed lines by their sign, the rest as it is.
+function PatchLines({ patch }: { patch: string }) {
+  const t = useT();
+  const lines = patch.split('\n');
+  return (
+    <>
+      {lines.slice(0, MAX_DIFF_LINES).map((line, i) => (
+        <div key={i} className={`diff-line${line.startsWith('+') && !line.startsWith('+++') ? ' add' : line.startsWith('-') && !line.startsWith('---') ? ' del' : ''}`}>{line}</div>
+      ))}
+      {lines.length > MAX_DIFF_LINES && <div className="diff-line more">… {t('context.moreLines', { count: lines.length - MAX_DIFF_LINES })}</div>}
+    </>
+  );
+}
+
+// ToolCallRow — Tool header + body. Edit/Write shows code modification logs as diff, a shell command shows once, as a
+// command, and a Codex patch as its lines.
 function ToolCallRow({ ev }: { ev: CIREvent }) {
   const t = useT();
-  const name = ev.provider_tool_name || ev.tool_name || 'tool';
+  const roleLabel = useRoleLabel();
   const input = ev.input ?? {};
-  const filePath = str(input.file_path);
-  const headArg = filePath ? shortPath(filePath) : str(input.command) || str(input.pattern) || str(input.url) || '';
+  const shape = toolCallShape(ev);
 
   let body: JSX.Element | null = null;
-  if (name === 'Edit' && (input.old_string || input.new_string)) {
+  if (shape.body === 'edit') {
     body = (
       <div className="tool-diff">
         {str(input.old_string) && <DiffLines text={str(input.old_string)} sign="del" />}
         {str(input.new_string) && <DiffLines text={str(input.new_string)} sign="add" />}
       </div>
     );
-  } else if (name === 'Write' && input.content) {
+  } else if (shape.body === 'write') {
     body = (
       <div className="tool-diff">
         <DiffLines text={str(input.content)} sign="add" />
       </div>
     );
-  } else if (name === 'Bash' && input.command) {
-    body = <pre className="tool-cmd">$ {str(input.command)}</pre>;
-  } else if (Object.keys(input).length > 0) {
+  } else if (shape.body === 'command') {
+    body = <pre className="tool-cmd">$ {shape.command}</pre>;
+  } else if (shape.body === 'patch') {
+    body = <div className="tool-diff"><PatchLines patch={shape.patch} /></div>;
+  } else if (shape.body === 'input') {
     body = (
       <details className="tool-more">
         <summary>{t('context.viewInput')}</summary>
@@ -353,11 +418,11 @@ function ToolCallRow({ ev }: { ev: CIREvent }) {
 
   return (
     <div className="msg tool">
-      <span className="msg-role">tool</span>
+      <span className="msg-role">{roleLabel('tool')}</span>
       <div className="msg-body">
         <p className="tool-head">
-          <strong>{name}</strong>
-          {headArg && <code>({headArg})</code>}
+          <strong>{shape.name}</strong>
+          {shape.head && <code>({shape.head})</code>}
         </p>
         {body}
       </div>
@@ -365,19 +430,21 @@ function ToolCallRow({ ev }: { ev: CIREvent }) {
   );
 }
 
-// ToolResultRow — Result is collapsible (first line preview).
+// ToolResultRow — Result is collapsible (first line preview); a failed one says so.
 function ToolResultRow({ ev }: { ev: CIREvent }) {
-  const out = typeof ev.output === 'string' ? ev.output : ev.output != null ? JSON.stringify(ev.output, null, 2) : '';
-  if (!out.trim()) return <div className="msg meta">[tool_result]</div>;
+  const t = useT();
+  const out = toolResultText(ev.output);
+  if (!out.trim()) return <div className="msg meta">{t('anchored.emptyResult')}</div>;
   const firstLine = out.trimStart().split('\n')[0].slice(0, 100);
   return (
-    <div className="msg tool">
+    <div className={ev.is_error ? 'msg tool failed' : 'msg tool'}>
       <span className="msg-role" />
       <div className="msg-body">
         <details className="tool-more">
           <summary>
             ↳ <code>{firstLine}</code>
-            {out.length > firstLine.length && ' …'}
+            {out.trim().length > firstLine.length && ' …'}
+            {ev.is_error && <> <span className="ref-badge failed">{t('anchored.resultFailed')}</span></>}
           </summary>
           <pre>{out.slice(0, 8000)}</pre>
         </details>
@@ -415,14 +482,16 @@ function NoticeRow({ ev }: { ev: DisplayEvent }) {
 // ReasoningRow — Plain text summary only (locked original text is not shown). Summary-less codex
 // encrypted reasoning is shown as 0 — empty "[reasoning]" line is noise and omitted.
 function ReasoningRow({ ev }: { ev: CIREvent }) {
+  const t = useT();
   const summary = ev.redacted_summary ?? '';
   if (!summary.trim()) return null;
+  const { line, cut } = reasoningLine(summary);
   return (
     <div className="msg meta">
       <span className="msg-role" />
       <div className="msg-body">
         <details className="tool-more reasoning">
-          <summary>reasoning — {summary.split('\n')[0].slice(0, 80)}…</summary>
+          <summary>{t('anchored.reasoning')} — {line}{cut ? '…' : ''}</summary>
           {/* Reasoning summary also markdown text — rendered like chat body */}
           <Markdown text={mdSlice(summary, 8000)} />
         </details>

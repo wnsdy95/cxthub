@@ -47,6 +47,8 @@ type SegmentUploadService struct {
 	collectorRemote outbound.CollectorReportRemote
 	originPushes    func(ctx context.Context, cwd string) ([]domain.RecordedPush, error)
 	version         string
+	// program is the path of the running cxt, set by WithProgram.
+	program string
 	// state, now and contentEpoch are set together by WithCollectorState.
 	state        outbound.CollectorStateStore
 	now          func() time.Time
@@ -250,6 +252,14 @@ func (s *SegmentUploadService) WithCollectorReports(remote outbound.CollectorRep
 	return s
 }
 
+// WithProgram names the file of the running cxt, which an automatic run
+// records with its version, so that doctor can tell when more than one cxt
+// program works in a repository.
+func (s *SegmentUploadService) WithProgram(path string) *SegmentUploadService {
+	s.program = path
+	return s
+}
+
 // reportCollector tells the server about the collector when there is
 // something to say that the server was not told yet: this clone pushed or
 // fetched, so origin's branches as it holds them are other ones, or its run
@@ -302,6 +312,18 @@ func refusedSessionReport(err error) bool {
 	}
 	code := status.StatusCode()
 	return code == 409 || code == 413 || code == 422
+}
+
+// serverCode is the server's code for a refusal, such as content_not_held
+// (the report names a conversation document the repository does not hold) or
+// conversation_kept (a report without the conversation was not taken over one
+// with it). It is empty for an error that carries none.
+func serverCode(err error) string {
+	var coded interface{ ErrorCode() string }
+	if errors.As(err, &coded) {
+		return coded.ErrorCode()
+	}
+	return ""
 }
 
 // PushSegments uploads every session of the repository holding cwd. It is
@@ -383,7 +405,8 @@ func (s *SegmentUploadService) CollectSegments(ctx context.Context, cwd string) 
 	// Whether the run ended well or not: the server is told which pushes
 	// this clone made, and what went wrong.
 	s.reportCollector(ctx, cwd, string(repo.ID), &state, runErr)
-	state.LastRun = &domain.CollectorRun{At: now.Format(time.RFC3339Nano), Millis: s.now().UTC().Sub(now).Milliseconds(), Stored: result.Stored, Unchanged: result.Unchanged, Refused: result.Refused}
+	state.LastRun = &domain.CollectorRun{At: now.Format(time.RFC3339Nano), Millis: s.now().UTC().Sub(now).Milliseconds(), Stored: result.Stored, Unchanged: result.Unchanged, Refused: result.Refused, Kept: result.Kept,
+		Version: domain.CollectorLine(s.version, domain.CollectorVersionLimit), Path: s.program}
 	if runErr != nil {
 		state.LastRun.Error = runErr.Error()
 	}
@@ -601,9 +624,39 @@ func (s *SegmentUploadService) push(ctx context.Context, cwd string, auto *colle
 			session.State, session.Revision = domain.SegmentPushUnchanged, receipt.Revision
 			result.Unchanged++
 			remembered.Sent = sent
+		case serverCode(err) == "conversation_kept":
+			// This run could not upload the conversation, and the server
+			// keeps the earlier report with its conversation rather than
+			// take one without it. The next run reads the conversation again
+			// and sends both.
+			session.State = domain.SegmentPushKept
+			session.Reason = "the server keeps the earlier report of this session and its conversation, because this run could not upload the conversation; the next run tries again"
+			result.Kept++
+			if session.Content == domain.SegmentContentNotUploaded {
+				result.ContentNotUploaded--
+			}
+			if session.ContentReason == "" {
+				session.ContentReason = "this run found no conversation in the session's records"
+			}
+			// Whatever this run made of the records, the next one reads
+			// them again.
+			remembered.ContentKey, remembered.Content, remembered.FirstEvent, remembered.Events = "", nil, nil, nil
 		case refusedSessionReport(err):
 			session.State, session.Reason = domain.SegmentPushRefused, err.Error()
 			result.Refused++
+			// The report did not go up, so it is no report on the server
+			// without its conversation.
+			if session.Content == domain.SegmentContentNotUploaded {
+				result.ContentNotUploaded--
+			}
+			if serverCode(err) == "content_not_held" {
+				// The report named a part sealed in an earlier run, which
+				// this run did not upload again, and the server no longer
+				// holds it. The next run reads the whole conversation and
+				// uploads every part.
+				remembered.ContentKey, remembered.Content, remembered.FirstEvent, remembered.Events = "", nil, nil, nil
+				remembered.PartsEpoch, remembered.Parts = "", nil
+			}
 		default:
 			// Not signed in, not a member, or the server cannot be reached:
 			// the remaining sessions would fail the same way.
@@ -870,6 +923,12 @@ func (s *SegmentUploadService) pushSummaries(ctx context.Context, repoID, folder
 // report, and the summaries written anew from that conversation. It is for a
 // session whose records the tool no longer holds; nothing is read from the
 // tool, and nothing is computed anew but the summaries.
+//
+// A document an earlier cxt sent in the manifest-root format is sent in the
+// format the server reads, as every upload sends it now, when the copy is
+// exactly the root document its report names; the report then names the
+// document that upload returns, as the server's conversion of the root
+// document did, and the copy and the log are kept as an upload keeps them.
 func (s *SegmentUploadService) ResendSession(ctx context.Context, cwd string, key domain.SessionUploadKey) (domain.SegmentPushResult, error) {
 	result := domain.SegmentPushResult{Version: 1, Sessions: []domain.SegmentPushSession{}, Unread: []domain.UnreadSessionRecord{}}
 	if s.remote == nil || s.repo == nil || s.uploadRecords == nil || s.clock == nil {
@@ -905,18 +964,39 @@ func (s *SegmentUploadService) ResendSession(ctx context.Context, cwd string, ke
 	// The conversation first, as in every upload: the report may only name
 	// documents the repository holds. Each document of the copy is sent, and
 	// each must be the one the report names in its place.
+	var built []domain.SessionPartDocument
+	repointed := false
 	if content := upload.Body.Content; content != nil {
 		if len(record.Parts) != len(content.Parts) || len(record.Parts) == 0 || s.contentRemote == nil {
 			return result, fmt.Errorf("the report of %s names a conversation, and no copy of it is kept under .cxt/sessions", name)
 		}
+		notNamed := fmt.Errorf("the copy of the conversation of %s is not the document its report names; nothing was sent of the report", name)
+		parts := append([]domain.AnchoredContentPart(nil), content.Parts...)
 		for index, part := range record.Parts {
+			named := content.Parts[index]
+			// A root document is checked before anything is sent: the copy
+			// is the document the report names only when its manifest hash
+			// is exactly that name.
+			if named.Identity == domain.DocumentIdentityRootV1 && !isRootDocument(part.Document, named.Doc) {
+				return result, notNamed
+			}
 			ref, err := s.contentRemote.PutSessionContent(ctx, string(repo.ID), part.Document)
 			if err != nil {
 				return result, fmt.Errorf("the copy of the conversation of %s was not taken: %w", name, err)
 			}
-			if ref.Hash != content.Parts[index].Doc {
-				return result, fmt.Errorf("the copy of the conversation of %s is not the document its report names; nothing was sent of the report", name)
+			switch {
+			case ref.Hash == named.Doc:
+			case named.Identity == domain.DocumentIdentityRootV1 && ref.Identity == domain.DocumentIdentityLegacy:
+				parts[index], repointed = domain.AnchoredContentPart{Doc: ref.Hash, Identity: ref.Identity, Events: named.Events}, true
+			default:
+				return result, notNamed
 			}
+			built = append(built, domain.SessionPartDocument{Doc: parts[index].Doc, Document: part.Document})
+		}
+		if repointed {
+			resent := *content
+			resent.Parts = parts
+			upload.Body.Content = &resent
 		}
 		session.Content = domain.SegmentContentStored
 	}
@@ -929,19 +1009,26 @@ func (s *SegmentUploadService) ResendSession(ctx context.Context, cwd string, ke
 		session.State, session.Revision, result.Stored = domain.SegmentPushStored, receipt.Revision, 1
 	case err == nil:
 		session.State, session.Revision, result.Unchanged = domain.SegmentPushUnchanged, receipt.Revision, 1
+	case serverCode(err) == "conversation_kept":
+		// The copy has no conversation, and the server holds a report of
+		// this session with one: it keeps that one, and nothing needs to be
+		// sent again.
+		session.State, session.Reason, result.Kept = domain.SegmentPushKept, "the server holds a report of this session with its conversation and keeps it; the copy, which has none, was not taken", 1
 	case refusedSessionReport(err):
 		session.State, session.Reason, result.Refused = domain.SegmentPushRefused, err.Error(), 1
 	default:
 		return result, err
 	}
-	if s.summaryRemote != nil && s.summarizer != nil && len(record.Parts) > 0 && session.State != domain.SegmentPushRefused {
+	// A run cancelled while the summaries are written stops after the report
+	// was taken: what the server holds is still kept and logged below, and
+	// the error is returned after that.
+	var stoppedErr error
+	if s.summaryRemote != nil && s.summarizer != nil && len(record.Parts) > 0 && session.State != domain.SegmentPushRefused && session.State != domain.SegmentPushKept {
 		remembered := domain.CollectorSessionState{}
 		whole := func() (domain.CIRDocument, error) { return domain.SessionDocumentsConversation(record.Parts), nil }
 		written, reason, err := s.pushSummaries(ctx, string(repo.ID), cwd, upload, whole, &remembered, false)
 		session.Summaries, session.SummaryReason, result.Summaries = written, reason, written
-		if err != nil {
-			return result, err
-		}
+		stoppedErr = err
 	}
 	entry := domain.SessionUploadLogEntry{At: s.clock().UTC().Format(time.RFC3339Nano), Report: session.State, Revision: session.Revision,
 		ReportHash: domain.Fingerprint(upload.Body), ServerHash: receipt.BodyHash, Reason: session.Reason, Content: session.Content,
@@ -949,9 +1036,35 @@ func (s *SegmentUploadService) ResendSession(ctx context.Context, cwd string, ke
 	if content := upload.Body.Content; content != nil {
 		entry.Doc, entry.Parts, entry.Events = content.Last(), len(content.Parts), content.Events
 	}
-	_ = s.uploadRecords.LogSessionAction(context.WithoutCancel(ctx), cwd, key, entry)
+	if repointed {
+		// The report now names other documents than the copy: the copy
+		// becomes the report sent and the documents it names, as after an
+		// upload, the documents before the report that names them. A report
+		// the server did not take leaves the copy as it was. A copy that
+		// cannot be written stays the one kept before, which is sent again
+		// the same way, and the log says what the server holds.
+		result.LocalRecords = &domain.SegmentPushLocalRecords{}
+		if err := s.uploadRecords.KeepSessionUpload(context.WithoutCancel(ctx), cwd, upload, built, entry); err != nil {
+			result.LocalRecords.NotKept = err.Error()
+		} else {
+			result.LocalRecords.Kept = 1
+		}
+	} else {
+		_ = s.uploadRecords.LogSessionAction(context.WithoutCancel(ctx), cwd, key, entry)
+	}
 	result.Sessions = append(result.Sessions, session)
-	return result, nil
+	return result, stoppedErr
+}
+
+// isRootDocument reports whether doc is the manifest-root document named
+// root: whether the manifest an earlier cxt built of it hashes to root.
+func isRootDocument(doc domain.CIRDocument, root domain.ContentHash) bool {
+	manifest, _, err := domain.ConversationManifestForCIR(doc)
+	if err != nil {
+		return false
+	}
+	hash, err := domain.ConversationManifestHash(manifest)
+	return err == nil && hash == root
 }
 
 // removedSessionReason says why a removed session is not sent and what

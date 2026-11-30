@@ -40,20 +40,25 @@ func TestEndpointResolutionIsPassive(t *testing.T) {
 	}
 }
 
-func TestEndpointCASPreservesIdentityAndCapture(t *testing.T) {
+// A new endpoint for origin keeps the remotes and the repository identity. A
+// preference for root documents that an earlier version stored for origin
+// was bound to its old endpoint: it is cleared, with no question to the
+// server, and every other setting stays.
+func TestEndpointCASPreservesIdentityAndClearsARootPreference(t *testing.T) {
 	ctx := context.Background()
 	root := t.TempDir()
 	if err := configFixtureSave(root, Remotes{"origin": migrationIdentity, "mirror": migrationIdentity}); err != nil {
 		t.Fatal(err)
 	}
-	if err := SetCaptureDocumentIdentity(ctx, observeConfig(t, root), domain.DocumentIdentityRootV1); err != nil {
+	storeEarlierRootPreference(t, root, migrationIdentity)
+	if err := SetSecretsRedact(ctx, root, "kept"); err != nil {
 		t.Fatal(err)
 	}
 	before := observeConfig(t, root)
-	if err := SetEndpoint(ctx, before, "origin", migrationBinding(), false); err == nil || !sameObservation(before, observeConfig(t, root)) {
-		t.Fatal("unconfirmed capture capability changed config", err)
+	if identity, err := before.CaptureIdentity(); err != nil || identity != domain.DocumentIdentityRootV1 {
+		t.Fatal("fixture has no root preference", identity, err)
 	}
-	if err := SetEndpoint(ctx, before, "origin", migrationBinding(), true); err != nil {
+	if err := SetEndpoint(ctx, before, "origin", migrationBinding()); err != nil {
 		t.Fatal(err)
 	}
 	current := observeConfig(t, root)
@@ -65,16 +70,37 @@ func TestEndpointCASPreservesIdentityAndCapture(t *testing.T) {
 	if err != nil || remotes["origin"] != migrationIdentity || remotes["mirror"] != migrationIdentity {
 		t.Fatal(remotes, err)
 	}
-	if identity, err := current.CaptureIdentity(); err != nil || identity != domain.DocumentIdentityRootV1 {
-		t.Fatal(identity, err)
+	if identity, err := current.CaptureIdentity(); err != nil || identity != domain.DocumentIdentityLegacy {
+		t.Fatal("root preference survived the new endpoint", identity, err)
 	}
-	if err := SetEndpoint(ctx, before, "origin", migrationBinding(), true); !errors.Is(err, ErrChanged) || !sameObservation(current, observeConfig(t, root)) {
+	if fields, err := current.fields(); err != nil || fields["capture_document"] != nil || SecretsRedact(root) != "kept" {
+		t.Fatal("the new endpoint did not clear only the root preference", err, SecretsRedact(root))
+	}
+	if err := SetEndpoint(ctx, before, "origin", migrationBinding()); !errors.Is(err, ErrChanged) || !sameObservation(current, observeConfig(t, root)) {
 		t.Fatal("stale endpoint CAS changed config", err)
 	}
 	wrong := migrationBinding()
 	wrong.RepositoryID = "different-owner"
-	if err := SetEndpoint(ctx, current, "origin", wrong, true); err == nil || !sameObservation(current, observeConfig(t, root)) {
+	if err := SetEndpoint(ctx, current, "origin", wrong); err == nil || !sameObservation(current, observeConfig(t, root)) {
 		t.Fatal("repository binding drift accepted", err)
+	}
+}
+
+// The endpoint of a remote that is not origin's address leaves a preference
+// stored for origin as it is.
+func TestEndpointOfAnotherRemoteKeepsOriginsPreference(t *testing.T) {
+	ctx := context.Background()
+	root := t.TempDir()
+	const origin = "http://localhost:5173/acme/other"
+	if err := configFixtureSave(root, Remotes{"origin": origin, "mirror": migrationIdentity}); err != nil {
+		t.Fatal(err)
+	}
+	storeEarlierRootPreference(t, root, origin)
+	if err := SetEndpoint(ctx, observeConfig(t, root), "mirror", migrationBinding()); err != nil {
+		t.Fatal(err)
+	}
+	if identity, err := observeConfig(t, root).CaptureIdentity(); err != nil || identity != domain.DocumentIdentityRootV1 {
+		t.Fatal(identity, err)
 	}
 }
 

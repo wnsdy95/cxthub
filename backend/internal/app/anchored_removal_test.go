@@ -344,6 +344,58 @@ func TestSessionThatGoesOnKeepsItsEarlierDocumentsAndDropsTheOnesItNoLongerNames
 	if got := stored(sealed, grown, further); got != "kept kept kept " {
 		t.Fatalf("after a further document began: %s", got)
 	}
+	// A run that could not upload the conversation this time (its records
+	// changed while they were read, or a document was refused) sends the
+	// report without it. That report does not replace the one with the
+	// conversation (conversation_kept), whose documents all stay; the next
+	// run sends both.
+	bare := report(sealed, grown, further)
+	bare.Records, bare.Content = 6, nil
+	bare.Uncommitted.LastOrdinal, bare.Uncommitted.FirstEvent, bare.Uncommitted.Events = 5, 0, 0
+	before, err := service.GetAnchoredSession(alice, repo, domain.ProviderClaude, "session-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := service.PutAnchoredSession(alice, repo, domain.ProviderClaude, "session-1", bare); !errors.Is(err, domain.ErrConversationKept) || !errors.Is(err, domain.ErrConflict) {
+		t.Fatalf("a report without the conversation over one with it: %v", err)
+	}
+	after, err := service.GetAnchoredSession(alice, repo, domain.ProviderClaude, "session-1")
+	if err != nil || after.Revision != before.Revision || after.BodyHash != before.BodyHash {
+		t.Fatalf("the stored report changed: %+v %v", after, err)
+	}
+	if got := stored(sealed, grown, further); got != "kept kept kept " {
+		t.Fatalf("after a report without the conversation: %s", got)
+	}
+	// A report of no records at all says the session holds nothing any
+	// more: it is taken, and the documents of the report before it go.
+	if err := put("session-emptied", part(0, "Only this.")); err != nil {
+		t.Fatal(err)
+	}
+	emptied, err := service.GetAnchoredSession(alice, repo, domain.ProviderClaude, "session-emptied")
+	if err != nil {
+		t.Fatal(err)
+	}
+	empty := domain.AnchoredSessionBody{RuleVersion: domain.AnchoredSessionRuleVersion, Scope: domain.AnchoredScopeFolder}
+	if _, err := service.PutAnchoredSession(alice, repo, domain.ProviderClaude, "session-emptied", empty); err != nil {
+		t.Fatalf("a report of no records over one with the conversation: %v", err)
+	}
+	if got := stored(emptied.Body.Content.Parts...); got != "gone " {
+		t.Fatalf("after a report of no records: %s", got)
+	}
+	// Another account's report under the same identifier is still refused
+	// as another account's, whatever its content.
+	if _, err := service.PutAnchoredSession(anchoredActor("member-b"), repo, domain.ProviderClaude, "session-1", bare); !errors.Is(err, domain.ErrConflict) || errors.Is(err, domain.ErrConversationKept) {
+		t.Fatalf("another account's report without the conversation: %v", err)
+	}
+	// A session that never had a conversation on the server takes such a
+	// report, and so does one whose report had none.
+	if _, err := service.PutAnchoredSession(alice, repo, domain.ProviderClaude, "session-bare", bare); err != nil {
+		t.Fatalf("a first report without the conversation: %v", err)
+	}
+	bare.Records, bare.Uncommitted.LastOrdinal = 7, 6
+	if _, err := service.PutAnchoredSession(alice, repo, domain.ProviderClaude, "session-bare", bare); err != nil {
+		t.Fatalf("a report without the conversation over one without it: %v", err)
+	}
 	// A report may only name documents the repository holds, each of them.
 	absent := domain.AnchoredContentPart{Doc: domain.HashContent([]byte("never uploaded")), Events: 1}
 	for name, parts := range map[string][]domain.AnchoredContentPart{
@@ -379,5 +431,65 @@ func TestSessionThatGoesOnKeepsItsEarlierDocumentsAndDropsTheOnesItNoLongerNames
 	}
 	if got := stored(whole, last, grown); got != "gone gone kept " {
 		t.Fatalf("after the session was removed (its two documents, another session's): %s", got)
+	}
+}
+
+// A report names its conversation in the format the server reads. One that
+// names a document in the earlier manifest-root format is refused, as a cxt
+// that remembers such a document from before its conversion would send it,
+// so the converted report stays as it is. A report stored that way before is
+// still listed and read, and sent again unchanged it is answered as
+// unchanged.
+func TestReportNamingAnEarlierFormatDocumentIsRefused(t *testing.T) {
+	fixture := anchoredPublicationFixture(t)
+	service, repo := fixture.service, fixture.repo
+	alice := anchoredActor("member-a")
+	doc := anchoredConversationDoc(t, fixture, 0, "Plan the parser.", "The parser is planned.")
+	report := func(identity domain.DocumentIdentity, records int) domain.AnchoredSessionBody {
+		return domain.AnchoredSessionBody{
+			RuleVersion: domain.AnchoredSessionRuleVersion, Scope: domain.AnchoredScopeFolder, Records: records,
+			Content: &domain.AnchoredContent{Events: 2, Parts: []domain.AnchoredContentPart{{Doc: doc, Identity: identity, Events: 2}}},
+			Uncommitted: &domain.AnchoredUncommitted{AnchoredRange: domain.AnchoredRange{First: "m1", Last: "m2", FirstOrdinal: 0, LastOrdinal: records - 1, FirstEvent: 0, Events: 2},
+				Places: []domain.AnchoredPlace{{Worktree: "app", Branch: "main", Rule: domain.AnchoredPlaceRecorded}}},
+		}
+	}
+	// A first report in the earlier format is refused, and nothing is stored.
+	if _, err := service.PutAnchoredSession(alice, repo, domain.ProviderClaude, "session-new", report(domain.DocumentIdentityRootV1, 2)); !errors.Is(err, domain.ErrUnsupportedDocumentIdentity) {
+		t.Fatalf("a first report naming an earlier-format document: %v", err)
+	}
+	if _, err := service.GetAnchoredSession(alice, repo, domain.ProviderClaude, "session-new"); !errors.Is(err, domain.ErrNotFound) {
+		t.Fatalf("a refused first report was stored: %v", err)
+	}
+	// A report stored in the earlier format before is still listed and read.
+	earlier := report(domain.DocumentIdentityRootV1, 2).Canonical()
+	hash, err := earlier.Hash()
+	if err != nil {
+		t.Fatal(err)
+	}
+	at := time.Now().UTC().Truncate(time.Microsecond)
+	if err := fixture.storage.PutAnchoredSession(systemTestContext(), domain.AnchoredSession{RepoID: repo, Provider: domain.ProviderClaude, SessionID: "session-1",
+		Uploader: "member-a", Revision: 3, BodyHash: hash, CreatedAt: at, UpdatedAt: at, Body: earlier}); err != nil {
+		t.Fatal(err)
+	}
+	stored, err := service.GetAnchoredSession(alice, repo, domain.ProviderClaude, "session-1")
+	if err != nil || stored.Revision != 3 {
+		t.Fatalf("a report stored in the earlier format: %+v %v", stored, err)
+	}
+	// Sent again unchanged, it is unchanged.
+	receipt, err := service.PutAnchoredSession(alice, repo, domain.ProviderClaude, "session-1", report(domain.DocumentIdentityRootV1, 2))
+	if err != nil || receipt.Changed || receipt.Revision != 3 {
+		t.Fatalf("the same earlier-format report again: %+v %v", receipt, err)
+	}
+	// Changed, it is refused, and the stored report and its document stay.
+	if _, err := service.PutAnchoredSession(alice, repo, domain.ProviderClaude, "session-1", report(domain.DocumentIdentityRootV1, 3)); !errors.Is(err, domain.ErrUnsupportedDocumentIdentity) {
+		t.Fatalf("a changed report naming an earlier-format document: %v", err)
+	}
+	if after, err := service.GetAnchoredSession(alice, repo, domain.ProviderClaude, "session-1"); err != nil || after.BodyHash != hash || !anchoredRemovalHas(t, fixture, doc) {
+		t.Fatalf("after the refused report: %+v %v", after, err)
+	}
+	// In the format the server reads, it replaces the stored report.
+	receipt, err = service.PutAnchoredSession(alice, repo, domain.ProviderClaude, "session-1", report(domain.DocumentIdentityLegacy, 3))
+	if err != nil || !receipt.Changed || receipt.Revision != 4 {
+		t.Fatalf("the report in the format the server reads: %+v %v", receipt, err)
 	}
 }

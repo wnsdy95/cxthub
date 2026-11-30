@@ -352,6 +352,70 @@ References: [Render Blueprint specification](https://render.com/docs/blueprint-s
 [Render health checks](https://render.com/docs/health-checks),
 [Vercel external rewrites](https://vercel.com/docs/routing/rewrites).
 
+### Measuring what conversation content takes
+
+When a session's conversation is uploaded again, the server keeps the new
+document and drops the one it replaces, but on PostgreSQL the 512 KiB chunks
+of the replaced document stay: nothing deletes them yet. To see how much space
+that is, [`render-content-measure.yaml`](render-content-measure.yaml) runs
+[`content_measure.sql`](../schemas/db/maintenance/content_measure.sql) from
+inside the database's private network, as the account `cxthub-api` uses, with
+the IP allow list closed. It is read only: each statement runs in a read-only
+transaction and prints sizes and counts, never conversation text. Create a
+Blueprint from the file, run its one cron job, read its output in the job's
+logs, remove the job's `CXT_POSTGRES_DSN`, then delete the job. The services
+keep running while it measures; on the `0.1c-256mb` database the reads slow
+other requests for the minutes it takes.
+
+### Converting the earlier conversation documents
+
+Conversations uploaded while the server published the manifest-root format
+(`cxt-manifest-sha256-v1`) are kept as documents of that format, which the
+server no longer reads: their sessions are listed, and opening one answers
+`unsupported document identity`. Such a document is made of the same 512 KiB
+chunks as the document the server reads of the same conversation, so it is
+converted without uploading anything: `cxt-admin convert-root-docs` reads its
+chunks, checking each, publishes the document the server reads through the job
+an upload uses, points every session report that names it at the new document,
+and deletes it, in one repository transaction per document. A report keeps
+everything else: its events, times, archive mark and commit links. The server
+refuses a report that names a document of that format, so a cxt that still
+remembers one cannot point a converted report back at it.
+
+[`render-convert-root-docs.yaml`](render-convert-root-docs.yaml) runs it as
+the account `cxthub-api` uses, from inside the database's private network,
+while the services keep running. It prints one JSON line per document, with
+hashes and counts only, and a summary.
+
+1. Create a Blueprint from the file and run the job once as it is
+   (`CONVERT_APPLY=false`): nothing is changed. Every line should say
+   `would-convert`. Each line names the reports that name the document, as
+   `named` (`codex:<session id>`), and gives its largest event
+   (`max_event_bytes`). The summary gives the documents, their bytes and
+   events, the largest event, those whose text holds the NUL character
+   (search leaves it out of the text it keeps), and any right the account
+   lacks. A document with an event the job that publishes documents cannot
+   take (32 MiB or more) is `failed:event-too-large` and is left for a
+   person.
+2. Pick a session you know from step 1's `named` (the one you saw answer
+   `unsupported document identity`, for one), set `CONVERT_ONLY` to that
+   line's `repo:root`, set `CONVERT_APPLY=true`, run the job, then set
+   `CONVERT_APPLY=false` again. Open the session on the web: it reads to its
+   end, and search finds it. Do the same with `CONVERT_LIMIT=3` and no
+   `CONVERT_ONLY`; each converted line names the sessions to open.
+3. Before each apply run, look at the database's disk on Render (the
+   metric counts the write-ahead log too) and run only with 2 GB or more
+   free. Set `CONVERT_ONLY` and `CONVERT_LIMIT` empty or `0`,
+   `CONVERT_APPLY=true`, and run it; it converts what is left, one document
+   at a time, `CONVERT_PAUSE` (1s) apart, and stops before a document once
+   the database is `CONVERT_MAX_DB_BYTES` (18 GB), with an error and the
+   `next_cursor` to go on from (`CONVERT_AFTER`). A document it leaves as it
+   was says why (`skip:` to try again, `failed:` for a person to look at),
+   and the job then ends with an error. Running it again converts only what
+   is left. Set `CONVERT_APPLY=false` again afterwards: the job keeps a
+   yearly schedule until it is deleted.
+4. Remove the job's `CXT_POSTGRES_DSN`, then delete the job and its Blueprint.
+
 ## Before provisioning
 
 Create a local virtual environment, install `deploy/requirements-preflight.txt`,

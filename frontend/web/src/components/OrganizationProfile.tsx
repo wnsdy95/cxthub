@@ -3,11 +3,10 @@ import { RenameSpace } from './NamespaceAdministration';
 import { InvitationManager } from './CollaborationInvitations';
 import { OrganizationTeams } from './OrganizationTeams';
 import { StorageUsage } from './StorageUsage';
-import { useEffect, useMemo, useState, type ChangeEvent, type FormEvent, type ReactNode } from 'react';
+import { useEffect, useMemo, useRef, useState, type ChangeEvent, type ReactNode } from 'react';
 import { useInfiniteQuery, useQuery } from '@tanstack/react-query';
 import { api } from '../api';
 import {
-  useCreateOrganizationRepository,
   useOrganizationMembers,
   useOrganizationPolicy,
   useOrganizations,
@@ -20,7 +19,8 @@ import {
   useRepositories,
 } from '../hooks';
 import { useT } from '../i18n';
-import { navigate, repositoryPath } from '../route';
+import { navigate, replacePath, repositoryCreationPath, repositoryPath } from '../route';
+import { ADMIN_TABS, auditActionLabel, leaveOrganizationTab, MEMBER_TABS, ORGANIZATION_ROLES, organizationTabAddress, organizationTabFromSearch, repositoryRoleLabel, spaceRoleLabel, type OrganizationTab } from '../accountText';
 import { safeAvatarUrl } from '../urls';
 import type {
   Organization,
@@ -34,8 +34,9 @@ import type {
 import { avatarColor } from './Avatar';
 import { LockIcon } from './Breadcrumb';
 import { resizeToDataURL } from './Settings';
+import { AppLink } from './AppLink';
+import { AuditList, downloadAudit, ErrorText, LoadingNote } from './SpaceParts';
 
-type OrganizationTab = 'repositories' | 'teams' | 'people' | 'policies' | 'audit' | 'settings' | 'storage';
 
 function roleRank(role: OrganizationRole | undefined): number {
   return role === 'owner' ? 3 : role === 'admin' ? 2 : role === 'member' ? 1 : 0;
@@ -55,15 +56,23 @@ export function OrganizationProfile({ data }: { data: PublicOrganization }) {
   const members = useOrganizationMembers(joined?.id ?? null);
   const role = members.data?.find((member) => member.user_id === me?.id)?.role;
   const canAdmin = roleRank(role) >= roleRank('admin');
-  const [tab, setTab] = useState<OrganizationTab>('repositories');
+  const [tab, setTab] = useState<OrganizationTab>(() => organizationTabFromSearch(location.search));
   const logo = safeAvatarUrl(organization.logo);
   const initial = (organization.name || organization.slug || '?').trim().charAt(0).toUpperCase();
+  const select = (next: OrganizationTab) => {
+    setTab(next);
+    const address = organizationTabAddress(location.pathname, location.search, next);
+    if (address !== `${location.pathname}${location.search}`) replacePath(address);
+  };
 
+  // A tab the viewer may not open falls back to the repositories tab, once the viewer's role is known.
+  // A signed-out visitor has no organizations to wait for: their list query never runs.
+  const leave = leaveOrganizationTab(tab, { signedIn: Boolean(me), organizationsLoaded: !organizations.isPending, joined: Boolean(joined), roleLoaded: !members.isPending, canAdmin });
   useEffect(() => {
-    if (!joined && tab !== 'repositories') setTab('repositories');
-    if (tab === 'audit' && !canAdmin) setTab('repositories');
-    if ((tab === 'settings' || tab === 'storage') && !canAdmin) setTab('repositories');
-  }, [joined, canAdmin, tab]);
+    if (leave) select('repositories');
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [leave]);
+  const tabCount = 1 + (joined ? MEMBER_TABS.length : 0) + (canAdmin ? ADMIN_TABS.length : 0);
 
   return (
     <div className="profile organization-profile">
@@ -86,46 +95,46 @@ export function OrganizationProfile({ data }: { data: PublicOrganization }) {
           </div>
           <span className="organization-badge">{t('organization.label')}</span>
           {joined ? (
-            <p className="hint">{t('organization.roleLabel', { role: role ?? t('organization.roleLoading') })}</p>
+            <p className="hint">{t('organization.roleLabel', { role: role ? spaceRoleLabel(t, role) : t('organization.roleLoading') })}</p>
           ) : (
             <p className="hint">{t('organization.publicProfile')}</p>
           )}
         </aside>
 
         <main className="profile-main">
-          <p className="organization-access-note">{t('organization.accessSeparation')}</p>
-          <div className="tabs organization-tabs" role="tablist" aria-label={t('organization.tabsAria')}>
-            <OrganizationTabButton active={tab === 'repositories'} onClick={() => setTab('repositories')}>
+          {tabCount > 1 && <nav className="tabs organization-tabs" aria-label={t('organization.tabsAria')}>
+            <OrganizationTabButton active={tab === 'repositories'} onClick={() => select('repositories')}>
               {t('common.repositories')}
             </OrganizationTabButton>
-            {joined && <OrganizationTabButton active={tab === 'teams'} onClick={() => setTab('teams')}>{t('teams.title')}</OrganizationTabButton>}
+            {joined && <OrganizationTabButton active={tab === 'teams'} onClick={() => select('teams')}>{t('teams.title')}</OrganizationTabButton>}
             {joined && (
-              <OrganizationTabButton active={tab === 'people'} onClick={() => setTab('people')}>
+              <OrganizationTabButton active={tab === 'people'} onClick={() => select('people')}>
                 {t('organization.people')}
               </OrganizationTabButton>
             )}
             {joined && (
-              <OrganizationTabButton active={tab === 'policies'} onClick={() => setTab('policies')}>
+              <OrganizationTabButton active={tab === 'policies'} onClick={() => select('policies')}>
                 {t('organization.policies')}
               </OrganizationTabButton>
             )}
             {canAdmin && (
-              <OrganizationTabButton active={tab === 'audit'} onClick={() => setTab('audit')}>
+              <OrganizationTabButton active={tab === 'audit'} onClick={() => select('audit')}>
                 {t('organization.audit')}
               </OrganizationTabButton>
             )}
-            {canAdmin && <OrganizationTabButton active={tab === 'storage'} onClick={() => setTab('storage')}>{t('storage.title')}</OrganizationTabButton>}
+            {canAdmin && <OrganizationTabButton active={tab === 'storage'} onClick={() => select('storage')}>{t('storage.title')}</OrganizationTabButton>}
             {canAdmin && (
-              <OrganizationTabButton active={tab === 'settings'} onClick={() => setTab('settings')}>
+              <OrganizationTabButton active={tab === 'settings'} onClick={() => select('settings')}>
                 {t('organization.settings')}
               </OrganizationTabButton>
             )}
-          </div>
+          </nav>}
 
           {tab === 'repositories' && (
             <OrganizationRepositories
               publicRepositories={data.repositories ?? []}
               organizationId={joined?.id ?? null}
+              organizationSlug={organization.slug}
               role={role}
             />
           )}
@@ -134,10 +143,10 @@ export function OrganizationProfile({ data }: { data: PublicOrganization }) {
             <OrganizationPeople organization={organization as Organization} members={members.data ?? []} role={role} />
           )}
           {tab === 'policies' && joined && <OrganizationPolicies organizationId={joined.id} canAdmin={canAdmin} canOwner={role === 'owner'} />}
-          {tab === 'audit' && joined && canAdmin && <OrganizationAudit organizationId={joined.id} />}
+          {tab === 'audit' && joined && canAdmin && <OrganizationAudit organizationId={joined.id} organizationName={organization.name} members={members.data ?? []} />}
           {tab === 'storage' && joined && canAdmin && <StorageUsage namespace={joined.namespace_id} canReconcile={role === 'owner'} />}
           {tab === 'settings' && joined && canAdmin && (
-            <><GitHubConnectionsLink namespace={joined.namespace_id} /><OrganizationSettings organization={organization as Organization} />{role === 'owner' && <RenameSpace key={organization.slug} kind="organization" id={organization.id} slug={organization.slug} />}</>
+            <><OrganizationSettings organization={organization as Organization} namespace={joined.namespace_id} canRename={role === 'owner'} />{role === 'owner' && <RenameSpace key={organization.slug} kind="organization" id={organization.id} slug={organization.slug} />}</>
           )}
         </main>
       </div>
@@ -155,7 +164,7 @@ function OrganizationTabButton({
   children: ReactNode;
 }) {
   return (
-    <button type="button" role="tab" aria-selected={active} className={`tab${active ? ' on' : ''}`} onClick={onClick}>
+    <button type="button" aria-current={active ? 'page' : undefined} className={`tab${active ? ' on' : ''}`} onClick={onClick}>
       {children}
     </button>
   );
@@ -164,18 +173,18 @@ function OrganizationTabButton({
 function OrganizationRepositories({
   publicRepositories,
   organizationId,
+  organizationSlug,
   role,
 }: {
   publicRepositories: PublicRepository[];
   organizationId: string | null;
+  organizationSlug: string;
   role?: OrganizationRole;
 }) {
   const t = useT();
   const policy = useOrganizationPolicy(organizationId);
   const privateRepositories = useOrganizationRepositories(organizationId);
   const personalAccess = useRepositories();
-  const create = useCreateOrganizationRepository();
-  const [name, setName] = useState('');
   const repositories: Array<Repository | PublicRepository> = organizationId
     ? privateRepositories.data ?? []
     : publicRepositories;
@@ -188,15 +197,6 @@ function OrganizationRepositories({
     (roleRank(role) >= roleRank('admin') ||
       (role === 'member' && policy.data?.repository_creation === 'members'));
 
-  function submitRepository(event: FormEvent) {
-    event.preventDefault();
-    if (!organizationId || !name.trim()) return;
-    create.mutate(
-      { organizationId, name: name.trim() },
-      { onSuccess: () => setName('') },
-    );
-  }
-
   function openRepository(repository: Repository | PublicRepository) {
     if (repository.visibility === 'public' || accessible.has(repository.id)) navigate(repositoryPath(repository));
   }
@@ -206,21 +206,8 @@ function OrganizationRepositories({
       <div className="profile-section-head">
         <h2 className="profile-section">{t('common.repositories')}</h2>
         <span className="count-badge">{repositories.length}</span>
+        {canCreate && <AppLink className="profile-new-link" href={`${repositoryCreationPath()}?owner=${encodeURIComponent(organizationSlug)}`}>{t('createMenu.repository')}</AppLink>}
       </div>
-      {canCreate && (
-        <form className="organization-inline-form" onSubmit={submitRepository}>
-          <input
-            value={name}
-            onChange={(event) => setName(event.target.value)}
-            placeholder={t('organization.repositoryName')}
-            aria-label={t('organization.repositoryName')}
-          />
-          <button className="primary" disabled={!name.trim() || create.isPending}>
-            {create.isPending ? t('common.creating') : t('organization.createRepository')}
-          </button>
-        </form>
-      )}
-      {create.isError && <p className="err">{create.error.message}</p>}
       {repositories.length === 0 ? (
         <div className="empty-box">{t('organization.noRepositories')}</div>
       ) : (
@@ -267,29 +254,24 @@ function OrganizationPeople({
   const remove = useRemoveOrganizationMember();
   const [removing, setRemoving] = useState('');
   const [removalAccess, setRemovalAccess] = useState<'' | 'revoke' | 'retain'>('');
+  const removeButtons = useRef(new Map<string, HTMLButtonElement>());
   const canAdmin = roleRank(role) >= roleRank('admin');
   const canAssignOwner = role === 'owner';
   const ownerCount = members.filter((member) => member.role === 'owner').length;
+  const cancelRemoval = () => {
+    const button = removeButtons.current.get(removing);
+    setRemoving('');
+    requestAnimationFrame(() => button?.focus());
+  };
 
   return (
     <section className="organization-panel">
+      <p className="organization-access-note">{t('organization.accessSeparation')}</p>
       <div className="profile-section-head">
-        <h2 className="profile-section">{t('organization.people')}</h2>
+        <h2 className="profile-section">{t('organization.members')}</h2>
         <span className="count-badge">{members.length}</span>
       </div>
-      {canAdmin && <InvitationManager kind="organization" spaceId={organization.id} owner={canAssignOwner} />}
-      <p className="hint">{t('organization.memberAccessNote')}</p>
-      {(update.isError || remove.isError) && <p className="err">{update.error?.message ?? remove.error?.message}</p>}
-      {removing && <form className="management-form" onSubmit={event => {
-       event.preventDefault(); if (!removalAccess) return;
-       remove.mutate({organizationId:organization.id,userId:removing,access:removalAccess},{onSuccess:()=>setRemoving('')});
-      }}>
-       <label>{t('organization.removalAccess')}<select required value={removalAccess} onChange={event=>setRemovalAccess(event.target.value as 'revoke' | 'retain')}>
-        <option value="">{t('organization.chooseRemovalAccess')}</option><option value="revoke">{t('organization.revokeDirectAccess')}</option><option value="retain">{t('organization.retainDirectAccess')}</option>
-       </select></label>
-       <p className="hint">{t('organization.removalHint')}</p>
-       <button disabled={!removalAccess || remove.isPending}>{t('common.remove')}</button><button type="button" className="ghost" onClick={()=>setRemoving('')}>{t('common.cancel')}</button>
-      </form>}
+      <ErrorText error={update.error ?? remove.error} />
       <div className="organization-member-list">
         {members.map((member) => {
           const display = member.user?.nickname || member.user?.name || member.user?.username || member.user_id;
@@ -317,17 +299,16 @@ function OrganizationPeople({
                         })
                       }
                     >
-                      <option value="member">member</option>
-                      <option value="admin">admin</option>
-                      <option value="owner">owner</option>
+                      {ORGANIZATION_ROLES.map((item) => <option key={item} value={item}>{spaceRoleLabel(t, item)}</option>)}
                     </select>
                   ) : (
-                    <span className="ref-badge">{member.role}</span>
+                    <span className="ref-badge">{spaceRoleLabel(t, member.role)}</span>
                   )}
                   {canRemove && (
                     <button
                       type="button"
                       className="ghost mini"
+                      ref={(element) => { if (element) removeButtons.current.set(member.user_id, element); else removeButtons.current.delete(member.user_id); }}
                       onClick={() => { setRemoving(member.user_id); setRemovalAccess(''); }}
                     >
                       {t('common.remove')}
@@ -335,12 +316,24 @@ function OrganizationPeople({
                   )}
                 </div>
               ) : (
-                <span className="ref-badge">{member.role}</span>
+                <span className="ref-badge">{spaceRoleLabel(t, member.role)}</span>
               )}
+              {removing === member.user_id && <form className="management-form organization-member-removal" aria-label={t('organization.removeTitle', { name: display, organization: organization.name })} onSubmit={event => {
+               event.preventDefault(); if (!removalAccess) return;
+               remove.mutate({organizationId:organization.id,userId:removing,access:removalAccess},{onSuccess:()=>setRemoving('')});
+              }}>
+               <strong className="organization-member-removal-title">{t('organization.removeTitle', { name: display, organization: organization.name })}</strong>
+               <label>{t('organization.removalAccess')}<select autoFocus required value={removalAccess} onChange={event=>setRemovalAccess(event.target.value as 'revoke' | 'retain')}>
+                <option value="">{t('organization.chooseRemovalAccess')}</option><option value="revoke">{t('organization.revokeDirectAccess')}</option><option value="retain">{t('organization.retainDirectAccess')}</option>
+               </select></label>
+               <p className="hint">{t('organization.removalHint')}</p>
+               <button disabled={!removalAccess || remove.isPending}>{t('common.remove')}</button><button type="button" className="ghost" onClick={cancelRemoval}>{t('common.cancel')}</button>
+              </form>}
             </div>
           );
         })}
       </div>
+      {canAdmin && <InvitationManager kind="organization" spaceId={organization.id} owner={canAssignOwner} />}
     </section>
   );
 }
@@ -354,7 +347,7 @@ function OrganizationPolicies({ organizationId, canAdmin, canOwner }: { organiza
   useEffect(() => {
     if (query.data) setDraft((previous) => previous ?? query.data);
   }, [query.data]);
-  if (!draft) return <div className="loading">…</div>;
+  if (!draft) return <LoadingNote />;
 
   return (
     <section className="organization-panel">
@@ -364,7 +357,7 @@ function OrganizationPolicies({ organizationId, canAdmin, canOwner }: { organiza
         <li>{t('enterprise.creation')}: {effective.data.repository_creation === 'admins' ? t('enterprise.adminsOnly') : t('organization.allMembers')}</li>
         <li>{t('organization.allowPublic')}: {effective.data.allow_public_repositories ? t('common.yes') : t('common.no')}</li>
       </ul></details>}
-      {effective.error && <p className="err" role="alert">{effective.error.message}</p>}
+      <ErrorText error={effective.error} />
       <div className="organization-policy-list">
         <label className="policy-row">
           <span>{t('organization.repositoryCreation')}</span>
@@ -409,7 +402,7 @@ function OrganizationPolicies({ organizationId, canAdmin, canOwner }: { organiza
           <span>{t('organization.baseAccess')}</span>
           <select disabled={!canOwner || update.isPending} value={draft.default_repository_role ?? ''} onChange={(event) => setDraft({ ...draft, default_repository_role: event.target.value as OrganizationPolicy['default_repository_role'] })}>
             <option value="">{t('organization.noBaseAccess')}</option>
-            {['viewer', 'puller', 'member', 'maintainer', 'owner'].map((role) => <option key={role} value={role}>{role}</option>)}
+            {['viewer', 'puller', 'member', 'maintainer', 'owner'].map((role) => <option key={role} value={role}>{repositoryRoleLabel(t, role)}</option>)}
           </select>
         </label>
         <p className="hint">{t('organization.baseAccessHint')}</p>
@@ -434,52 +427,38 @@ function OrganizationPolicies({ organizationId, canAdmin, canOwner }: { organiza
           {update.isPending ? t('common.saving') : t('common.save')}
         </button>
       )}
-      {update.isError && <p className="err">{update.error.message}</p>}
+      <ErrorText error={update.error} />
     </section>
   );
 }
 
-function OrganizationAudit({ organizationId }: { organizationId: string }) {
+function OrganizationAudit({ organizationId, organizationName, members }: { organizationId: string; organizationName: string; members: OrganizationMembership[] }) {
   const t = useT();
   const audit = useInfiniteQuery({ queryKey: ['organization-audit', organizationId, 'pages'], initialPageParam: '', queryFn: ({ pageParam }) => api.organizationAuditPage(organizationId, pageParam), getNextPageParam: page => page.next_cursor || undefined });
+  const repositories = useOrganizationRepositories(organizationId);
   const events = audit.data?.pages.flatMap(page => page.events) ?? [];
-  const download = () => {
-    const url = URL.createObjectURL(new Blob([events.map(event => JSON.stringify(event)).join('\n') + '\n'], { type: 'application/x-ndjson' }));
-    const link = document.createElement('a'); link.href = url; link.download = 'organization-audit.jsonl'; link.click(); setTimeout(() => URL.revokeObjectURL(url), 1000);
-  };
-  return (
-    <section className="organization-panel">
-      <h2 className="profile-section">{t('organization.audit')}</h2>
-      <button className="ghost mini" disabled={!events.length} onClick={download}>{t('organization.auditExport')}</button>
-      {audit.error && <p className="err" role="alert">{audit.error.message}</p>}
-      {audit.isLoading ? (
-        <div className="loading">…</div>
-      ) : events.length === 0 ? (
-        <div className="empty-box">{t('organization.noAudit')}</div>
-      ) : (
-        <div className="organization-audit-list">
-          {events.map((event) => (
-            <div className="organization-audit-row" key={event.id}>
-              <strong>{event.action}</strong>
-              <code>{event.actor_id}</code>
-              {(event.target_type || event.target_id) && (
-                <span>{[event.target_type, event.target_id].filter(Boolean).join(' · ')}</span>
-              )}
-              {event.reason && <p>{event.reason}</p>}
-              <div className="organization-audit-meta">
-                {event.correlation_id && <code>{event.correlation_id}</code>}
-                <time dateTime={event.created_at}>{new Date(event.created_at).toLocaleString()}</time>
-              </div>
-            </div>
-          ))}
-        </div>
-      )}
-      {audit.hasNextPage && <button className="ghost" disabled={audit.isFetchingNextPage} onClick={() => void audit.fetchNextPage()}>{t('organization.auditMore')}</button>}
-    </section>
-  );
+  const names = useMemo(() => {
+    const known = new Map<string, string>([[organizationId, organizationName]]);
+    for (const member of members) known.set(member.user_id, member.user?.nickname || member.user?.name || (member.user?.username ? `@${member.user.username}` : member.user_id));
+    for (const repository of repositories.data ?? []) known.set(repository.id, `${repository.owner_username}/${repository.slug}`);
+    return known;
+  }, [organizationId, organizationName, members, repositories.data]);
+  return <AuditList
+    title={t('organization.audit')}
+    loading={audit.isLoading}
+    error={audit.error}
+    onExport={() => downloadAudit('organization-audit.jsonl', events)}
+    more={audit.hasNextPage ? { pending: audit.isFetchingNextPage, load: () => void audit.fetchNextPage() } : undefined}
+    entries={events.map((event) => ({
+      id: event.id, action: event.action, label: auditActionLabel(t, event.action),
+      actor: names.get(event.actor_id) ?? event.actor_id, actorId: event.actor_id,
+      target: event.target_id ? names.get(event.target_id) ?? event.target_id : undefined, targetId: event.target_id,
+      reason: event.reason, correlation: event.correlation_id, createdAt: event.created_at,
+    }))}
+  />;
 }
 
-function OrganizationSettings({ organization }: { organization: Organization }) {
+function OrganizationSettings({ organization, namespace, canRename }: { organization: Organization; namespace: string; canRename: boolean }) {
   const t = useT();
   const update = useUpdateOrganization();
   const [name, setName] = useState(organization.name);
@@ -517,8 +496,8 @@ function OrganizationSettings({ organization }: { organization: Organization }) 
         }}
       >
         <div className="avatar-field">
-          <div className="avatar-preview organization-logo">
-            {logo ? <img src={logo} alt={organization.name} /> : <span className="avatar-preview-empty">{organization.name.charAt(0)}</span>}
+          <div className="avatar-preview organization-logo" style={logo ? undefined : { background: avatarColor(organization.slug) }}>
+            {logo ? <img src={logo} alt={organization.name} /> : <span className="avatar-preview-empty avatar-preview-initial">{organization.name.charAt(0).toUpperCase()}</span>}
           </div>
           <div className="avatar-actions">
             <label className="file-btn">
@@ -533,16 +512,16 @@ function OrganizationSettings({ organization }: { organization: Organization }) 
           {t('organization.displayName')}
           <input value={name} onChange={(event) => setName(event.target.value)} maxLength={128} />
         </label>
-        <label>
-          {t('organization.namespace')}
-          <input value={organization.slug} disabled />
-        </label>
-        <p className="hint">{t('organization.namespaceImmutable')}</p>
+        <p className="hint">{t('organization.addressLine', { address: `${location.host}/${organization.slug}` })}{canRename && <> · {t('organization.addressChangeBelow')}</>}</p>
         <button className="primary" disabled={!name.trim() || update.isPending}>
           {update.isPending ? t('common.saving') : t('common.save')}
         </button>
-        {update.isError && <p className="err">{update.error.message}</p>}
+        <ErrorText error={update.error} />
       </form>
+      <div className="organization-github-row">
+        <div><strong>GitHub</strong><p className="hint">{t('organization.githubHint')}</p></div>
+        <GitHubConnectionsLink namespace={namespace} />
+      </div>
     </section>
   );
 }

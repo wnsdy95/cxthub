@@ -250,3 +250,31 @@ func EnsureExcluded(repoRoot string) error {
 	}
 	return providerfs.WriteRegularFileAtomic(path, []byte(content), 0o644)
 }
+
+// ScriptTarget reads the program the Git hook scripts cxt installed in the
+// repository run: the CXT= line of its post-commit hook. found is false when
+// cxt installed no hook there.
+func ScriptTarget(repoRoot string) (program string, found bool) {
+	dir, err := hooksDir(repoRoot)
+	if err != nil {
+		return "", false
+	}
+	b, err := providerfs.ReadRegularFile(filepath.Join(dir, "post-commit"))
+	if err != nil || !strings.Contains(string(b), Marker) {
+		return "", false
+	}
+	for _, line := range strings.Split(string(b), "\n") {
+		if value, ok := strings.CutPrefix(line, "CXT="); ok {
+			return shellUnquote(value), true
+		}
+	}
+	return "", false
+}
+
+// shellUnquote reverses shellQuote.
+func shellUnquote(value string) string {
+	if len(value) < 2 || value[0] != '\'' || value[len(value)-1] != '\'' {
+		return value
+	}
+	return strings.ReplaceAll(value[1:len(value)-1], `'"'"'`, "'")
+}

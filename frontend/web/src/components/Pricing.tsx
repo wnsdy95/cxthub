@@ -2,19 +2,16 @@ import { useEffect } from 'react';
 import { useMe } from '../hooks';
 import { useT } from '../i18n';
 import { navigate } from '../route';
-import { MarketingFooter, MarketingHeader, MarketingLink } from './MarketingChrome';
+import { MarketingFooter, MarketingHeader, type SignInMode } from './MarketingChrome';
 
-export function Pricing({ onSignIn }: { onSignIn?: () => void }) {
+export function Pricing({ onSignIn }: { onSignIn?: (mode: SignInMode) => void }) {
   const t = useT();
   const me = useMe().data;
   useEffect(() => { window.scrollTo({ top: 0, left: 0 }); }, []);
 
   return (
     <div className="landing pricing-page">
-      <MarketingHeader onSignIn={onSignIn}>
-        <MarketingLink to="/">{t('landing.navProduct')}</MarketingLink>
-        <MarketingLink to="/pricing" current>{t('landing.navPricing')}</MarketingLink>
-      </MarketingHeader>
+      <MarketingHeader onSignIn={onSignIn} page="pricing" />
       <main className="pricing-main">
         <section className="pricing-hero">
           <span className="hero-eyebrow">{t('pricing.eyebrow')}</span>
@@ -39,7 +36,7 @@ export function Pricing({ onSignIn }: { onSignIn?: () => void }) {
               <li>{t('pricing.includeAgents')}</li>
               <li>{t('pricing.includeStorage')}</li>
             </ul>
-            <button className="btn-primary lg" onClick={me ? () => navigate('/') : onSignIn}>
+            <button className="btn-primary lg" onClick={me ? () => navigate(`/${encodeURIComponent(me.username)}`) : () => onSignIn?.('signup')}>
               {me ? t('pricing.ctaAuthed') : t('pricing.ctaGuest')}
             </button>
           </article>

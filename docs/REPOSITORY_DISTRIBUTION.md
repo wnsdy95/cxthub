@@ -120,9 +120,16 @@ For persistent synchronization, the owner must:
    repository, organization, or account permissions. GitHub documents the
    [Contents/Workflows permissions for Git refs](https://docs.github.com/en/rest/git/refs#create-a-reference).
 3. Store `REPOSITORY_SYNC_APP_ID` as an Actions **variable** and
-   `REPOSITORY_SYNC_APP_PRIVATE_KEY` as an Actions **secret**, in the **source
-   monorepo only**. Never place them in the four mirrors, source files, export
-   artifacts, command-line arguments, logs, or plaintext handoff notes.
+   `REPOSITORY_SYNC_APP_PRIVATE_KEY` as a **secret of the Actions environment
+   `repository-sync`**, in the **source monorepo only**. The environment
+   deploys only from `main`, so only the jobs of main's reviewed workflows
+   that name it, `synchronize` in "Distribute repositories" and `tag` in
+   "Mirror release tag", can read the key; a workflow on another branch, a
+   tag or a pull request cannot. Do not keep a repository secret of that
+   name: every workflow of every branch can read a repository secret. Never
+   place them in the four mirrors, source files, export artifacts,
+   command-line arguments, logs, or plaintext handoff notes. The setting is
+   described under [owner steps for version tags](#owner-steps-for-version-tags).
 4. Set source Actions variable `REPOSITORY_SYNC_ENABLED=true` only after review;
    the source workflow is disabled by default without that opt-in.
    It must obtain
@@ -137,7 +144,9 @@ For persistent synchronization, the owner must:
    silently add Actions read or a copied PAT to the persistent sync setup.
 5. Configure target rulesets so only the approved generated-publication path
    can update `main`, while preventing deletion/force-push and protecting
-   immutable release tags. Do not weaken the source PR rules for mirror sync.
+   immutable release tags; the tag rulesets are listed under
+   [owner steps for version tags](#owner-steps-for-version-tags). Do not weaken
+   the source PR rules for mirror sync.
 
 Generated commits use the installation's real `<app-slug>[bot]` identity and
 numeric bot-ID noreply email, as documented by
@@ -344,22 +353,219 @@ Consent rewrites must precede the general API proxy.
 A local configuration check does not replace an owner-approved Git import and
 deployment check on Vercel.
 
-### CLI compatibility and future releases
+### CLI compatibility
 
-The CLI mirror README starts with a source build, not a promise that downloads
-exist. Existing `distrib/install`, its monorepo URLs, source `.goreleaser.yaml`,
-and source release workflow are unchanged. Do not redirect old install paths
-or migrate existing release tags as part of repository bootstrap.
+The existing `distrib/install`, its monorepo URLs and the source release
+workflow still publish the CLI's binary releases from this repository. Since
+signed releases, the source `.goreleaser.yaml` makes a draft release that the
+owner publishes with `scripts/sign-release.sh` ([RELEASING](RELEASING.md#signing-and-publishing)).
+Do not redirect old install paths: cxt's automatic updates read
+`wnsdy95/cxthub` releases too. The CLI repository's README starts with
+`go install` and a source build.
 
 The generated root `goreleaser.yaml` builds `./cmd/cxt` as `cxt`. Its release
 workflow is manual, uses only that repository's `GITHUB_TOKEN`, validates a
 `vX.Y.Z` tag reachable from exported `main`, reruns CLI checks, and refuses an
-existing release. After release-set verification and green CI, a maintainer may
-create a new immutable tag from exported `main` and dispatch that workflow from
-`main` with the tag name. Tag protections are a prerequisite: the workflow is
-not a substitute for rules preventing tag deletion or movement. Failed or
-published releases must not be repaired by replacing a tag or overwriting
-assets; use a new patch tag. No cloud deployment follows a CLI release.
+existing release. The owner may dispatch it from `main` with a tag that the
+"Mirror release tag" workflow created. Failed or published releases must not
+be repaired by replacing a tag or overwriting assets; use a new patch tag. No
+cloud deployment follows a CLI release.
+
+## CLI version tags
+
+The CLI repository carries the owner's release tags, so that
+`go install github.com/wnsdy95/cxthub-cli/cmd/cxt@vX.Y.Z` and `@latest` install
+a release and pkg.go.dev shows it. Its tags are made only by the
+`.github/workflows/release-tag.yml` workflow ("Mirror release tag") of this
+repository, with the sync App's token limited to `wnsdy95/cxthub-cli`. Nobody
+tags the CLI repository by hand, and no agent ever pushes a tag. Two settings
+enforce this: the CLI repository lets only the sync App create a `v*` tag,
+and the App's key is a secret of the `repository-sync` environment, which
+only main's reviewed workflows can use (owner steps 2 and 3 below).
+
+### How a tag is mirrored
+
+1. The owner pushes a signed `vX.Y.Z` tag on the exported `main` commit, one
+   tag per push, as [RELEASING](RELEASING.md#stable-release) describes.
+2. The Release workflow of that tag builds the archives into a draft release,
+   which the owner publishes later with `scripts/sign-release.sh`.
+3. When the Release run succeeds, "Mirror release tag" starts from its
+   `workflow_run` event. GitHub runs that workflow file as it is on the default
+   branch, so a tag on any commit runs main's reviewed copy. It reads the tag
+   name from the run's `head_branch` and the commit from its `head_sha`, and
+   checks out `main`, never the tagged commit. It runs only for a successful
+   push run of this repository whose actor is the owner, and only while the
+   variables `REPOSITORY_SYNC_ENABLED` and `CLI_RELEASE_TAGS_ENABLED` are
+   `true`.
+4. In the `plan` job, with no write token, `distribute-repositories.py tag
+   --tag vX.Y.Z --expect-commit <head_sha> --wait 2400` reads the tag with
+   `git ls-remote` and refuses it at once unless:
+   - it still points at the commit the Release run built;
+   - it is annotated, named `vX.Y.Z` or `vX.Y.Z-rc.N` with major version 0 or
+     1, and its tagger is `63093692+wnsdy95@users.noreply.github.com` or
+     `wnsdy95@users.noreply.github.com`;
+   - GitHub verified its signature (`verified: true`, reason `valid`), and
+     GitHub's tag object has the same name and commit;
+   - its commit is on `main`;
+   - the CLI repository has no tag of that name at another commit;
+   - the version is above the CLI repository's highest tag and is the next
+     one: the next patch, minor or major, an rc of one of those, or the
+     release of an rc. The version before it is the CLI repository's highest
+     tag, or a later release tag of this repository that was itself the next
+     one, such as a release whose commit distribution passed over. A tag that
+     skipped ahead never counts, so a typo such as v0.30.0 is refused, and so
+     is v0.31.0 after it.
+
+   It then reads the CLI repository's `main` anonymously every 30 seconds, for
+   up to 40 minutes, until a commit's `.cxthub-source.json` names the tagged
+   commit, and reads the tag again each time. That commit's files must equal
+   a fresh export of the tagged commit.
+5. Only when the plan is ready does the `tag` job, in the `repository-sync`
+   environment, mint the App token, scoped to `cxthub-cli` with Contents and
+   Workflows write; Workflows write is kept because the tagged commit
+   contains `.github/workflows/**`, and the App already holds both. The script
+   checks everything again, reads the tag once more, creates an annotated tag
+   whose message names the source tag object and commit, and pushes it
+   without force. A tag that already exists is never changed.
+6. The `go-proxy` job, with no permissions, asks proxy.golang.org for
+   `@v/vX.Y.Z.info` until it names the tagged commit, for up to 35 minutes,
+   and waits for `@v/list` to list the version. It then checks, as a warning
+   only that never fails the run, that pkg.go.dev's `/v1/module` API shows
+   the version as the latest. It also runs when the plan found the tag
+   already there.
+
+Monorepo CI is the evidence for the tagged code. A mirror commit exists only
+after source CI passed on that exact source commit, and that CI built, vetted
+and tested the same exported bytes. The mirror's own CI is not waited for.
+
+The mirror reads only the tag, never the GitHub Release, so it does not wait
+for the owner to publish the draft, and `go install ...@vX.Y.Z` can work before
+the binary release is published. A draft that is never published (for example
+because its rebuild did not match) leaves the CLI repository with that tag;
+the next version follows it as usual.
+
+### When the workflow fails
+
+The run is red and the CLI repository is unchanged unless the log says
+`created`. GitHub emails the owner about failed runs when Actions failure
+notifications are on.
+
+| Failure | Meaning | What to do |
+|---|---|---|
+| `is pending` | The tagged commit was not exported within 40 minutes, usually because CI on `main` was still running or failed. | Once the CLI repository's `main` exports the commit, re-run the failed run. |
+| `passed over without exporting` | `main` moved on before distribution exported the tagged commit, so the CLI repository can never carry this tag. | Tag the commit the CLI repository's `main` exports with the next version (`tag --check` prints it). |
+| `tags are immutable` | The CLI repository already has this tag at another commit. | Investigate; never move or delete the tag. Publish the next version, with `retract` in `go.mod` if the existing one must not be used. |
+| `points at ..., not at ...` | The tag moved after its Release run. | Investigate; a moved tag is never mirrored. |
+| `skips versions` or `is not above` | The version is not the next one. | Tag the exported commit with one of the versions the message names. |
+| A signature or tagger refusal | The tag is not a release the workflow may mirror. | Push a correct tag for the next version. Only v0.2.0 and v0.3.0, made before signing was required, can be back-filled without a signature (below). |
+| `go-proxy` fails | The tag exists, but the proxy does not serve it as expected yet. | Re-run the `go-proxy` job; it only reads. |
+
+The log of every run also lists, as warnings, existing CLI repository tags
+whose message or manifest does not name the source tag and commit. Such a
+warning never fails the run.
+
+To see what to tag before tagging, run the read-only check from an up-to-date
+clone. It prints the commit the CLI repository's `main` exports, the highest
+tag there, and the tag command, and refuses a version that skips ahead:
+
+```bash
+git fetch origin main
+python3 scripts/distribute-repositories.py tag --check --tag vX.Y.Z
+```
+
+### Back-filling an existing tag
+
+The owner can run "Mirror release tag" by hand from `main` (Actions, "Mirror
+release tag", "Run workflow") with an existing tag. Only the owner's manual
+run may set `allow_unsigned`, which waives the signature check for the
+monorepo tags v0.2.0 and v0.3.0 and nothing else. They are the tags made
+before signing was required, and the script names their tag objects
+(`UNSIGNED_BACKFILL` in `scripts/distribute-repositories.py`), so another
+unsigned tag, or another tag object under either name, is refused; making an
+exception needs a reviewed change on `main`. The tagger, `main`, the export,
+its bytes and the version step are still checked, and the tag message records
+that the source tag was not signed. The exports of v0.2.0 and v0.3.0 are the
+CLI repository commits `129ba9c8` and `4679345d`. Because of the version step,
+back-fill v0.2.0 before v0.3.0 if both are wanted. A coding agent never starts
+this workflow.
+
+A back-filled tag carries the source as it was released. v0.3.0 predates the
+generated package comment, so its pkg.go.dev page shows the comment it was
+released with. The default page shows the generated one from the first
+release tagged after this change, and `cmd/cxt@main` shows it from the first
+export after the merge. v0.2.0 and v0.3.0 also predate printing the module
+version: installed with `go install`, their `cxt version` prints `cxt dev`,
+and so does `@latest` until a release after v0.3.0 is mirrored.
+
+### Go module proxy and pkg.go.dev
+
+After every synchronization, the `go-proxy` job of "Distribute repositories"
+asks proxy.golang.org for the exported CLI commit (`@v/<commit>.info`), and
+checks that the answer names that commit. pkg.go.dev reads the proxy's index,
+so it lists the new pseudo-version within minutes, and
+`https://pkg.go.dev/github.com/wnsdy95/cxthub-cli/cmd/cxt@main` shows the
+newest export with its generated package comment. That job only warns, since
+the proxy is outside this repository.
+
+The default page, without `@main`, shows the newest version tag once the CLI
+repository has one, and moves only when a new tag is mirrored. Before the first
+tag it stays on whatever pseudo-version pkg.go.dev first saw. It shows the
+package comment of that tag's source, so a back-filled v0.3.0 still shows the
+old comment until the next release is mirrored. To check:
+
+```bash
+curl -fsS https://proxy.golang.org/github.com/wnsdy95/cxthub-cli/@v/list
+curl -fsS https://pkg.go.dev/v1/module/github.com/wnsdy95/cxthub-cli
+```
+
+### Owner steps for version tags
+
+These are one-time settings that only the owner can make. Do steps 1 to 5
+before step 6, which turns the mirror on.
+
+1. On this repository, split the existing "Protect release tags" ruleset for
+   `refs/tags/v*`: keep *Restrict creations* with the owner's bypass, and move
+   *Restrict updates* and *Restrict deletions* to a second ruleset with no
+   bypass. Then even the owner's credentials, or an agent using them, cannot
+   move or delete a release tag.
+2. On `wnsdy95/cxthub-cli`, add two tag rulesets for `v*`: "immutable", with
+   *Restrict updates* and *Restrict deletions* and no bypass; and "creation",
+   with *Restrict creations* and only the sync App `cxthub-repository-sync` in
+   its bypass list. Check them with
+   `gh api repos/wnsdy95/cxthub-cli/rulesets`.
+3. On this repository, limit the sync App's key to main's reviewed workflows,
+   since with step 2 the key alone can create a CLI repository tag:
+   - In Settings, Environments, open `repository-sync` (the first run of
+     either workflow after this change creates it) or create it. Under
+     *Deployment branches and tags* choose *Selected branches and tags* and
+     add only the branch `main`: no tag rule, and no required reviewers,
+     which would stop the unattended runs.
+   - Add `REPOSITORY_SYNC_APP_PRIVATE_KEY` there as an environment secret,
+     then delete the repository secret of that name. Until then the jobs keep
+     reading the repository secret, so distribution never stops.
+   - Check with `gh api repos/wnsdy95/cxthub/environments/repository-sync
+     --jq .deployment_branch_policy`, which must show
+     `"custom_branch_policies": true`;
+     `gh api repos/wnsdy95/cxthub/environments/repository-sync/deployment-branch-policies --jq '.branch_policies[] | [.type, .name]'`,
+     which must list only `["branch","main"]`; and
+     `gh secret list --repo wnsdy95/cxthub`, which must no longer list the key.
+4. Register a signing key that needs the owner present for each signature (a
+   FIDO `sk-ssh-ed25519` key, or an agent key added with `ssh-add -c`) as a
+   *Signing Key* on GitHub. Do not rely on a global `tag.gpgSign` with an
+   unlocked agent key. Confirm it by pushing a signed release candidate and
+   checking that `gh api repos/wnsdy95/cxthub/git/tags/<tag object> --jq
+   .verification` shows `"verified": true`; its Release run makes a draft
+   prerelease, which `scripts/sign-release.sh` publishes.
+5. Turn on GitHub's notifications for failed Actions runs.
+6. Set the variable:
+   `gh variable set CLI_RELEASE_TAGS_ENABLED --body true --repo wnsdy95/cxthub`.
+7. Back-fill v0.3.0 (and first v0.2.0, if wanted) by a manual run with
+   `allow_unsigned`, as above. This moves the default pkg.go.dev page from the
+   old pseudo-version to v0.3.0, which still shows the package comment
+   v0.3.0 was released with, and makes v0.3.0 `@latest`, whose `cxt version`
+   prints `cxt dev`. The generated comment reaches the default page, and
+   `@latest` prints its version, with the next release, v0.3.1 or later, so
+   tag one soon after the merge.
 
 ## Handoff checklist
 
@@ -395,4 +601,12 @@ Release gates and remaining deployment work:
   new release set and collect CI on each exact destination commit.
 - [ ] Owner approves the manual service/repository handoff without creating or
   replacing any resource; verify health, routing, and rollback readiness.
-- [ ] Separately approve any first CLI binary release and immutable tag.
+- [ ] Separately approve any first CLI binary release on the CLI repository.
+- [ ] Owner splits the monorepo tag ruleset, adds the CLI repository's tag
+  rulesets, moves the sync App's key into the `repository-sync` environment
+  limited to `main`, registers a signing key that needs the owner present, and
+  sets `CLI_RELEASE_TAGS_ENABLED`; see
+  [owner steps for version tags](#owner-steps-for-version-tags).
+- [ ] Owner back-fills the v0.3.0 tag of the CLI repository by a manual run of
+  "Mirror release tag", then tags the next release so that the default
+  pkg.go.dev page shows the generated package comment.

@@ -17,9 +17,10 @@ import {
 import { Logo } from './Logo';
 import { LocaleSwitcher } from './LocaleSwitcher';
 import { Breadcrumb } from './Breadcrumb';
-import { useT } from '../i18n';
+import { useLocale, useT } from '../i18n';
 import { AnchoredView } from './AnchoredView';
 import { AccessDenied } from './AccessDenied';
+import { AppLink } from './AppLink';
 import { useMe, useRepositories } from '../hooks';
 import { HeaderActions } from './HeaderActions';
 import { RepositorySidebar, RepositorySidebarToggle } from './RepositorySidebar';
@@ -30,9 +31,11 @@ export function PublicBrowse({
   onLogin,
 }: {
   route: Extract<NonNullable<Route>, { kind: 'repository' }>;
-  onLogin?: () => void;
+  /** Opens sign-in; 'unavailable' when the repository is private or missing. */
+  onLogin?: (why?: 'unavailable') => void;
 }) {
   const t = useT();
+  const [locale] = useLocale();
   const me = useMe().data;
   const repositories = useRepositories().data ?? [];
   const detailsOpen = useUiStore((state) => state.repositoryDetailsOpen);
@@ -61,7 +64,7 @@ export function PublicBrowse({
   // private or non-existent — Do not leak existence, redirect to login (no setState during render → effect).
   const notFound = !repositoryQuery.isLoading && !repositoryMetadata;
   useEffect(() => {
-    if (notFound) onLogin?.();
+    if (notFound) onLogin?.('unavailable');
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [notFound]);
 
@@ -70,7 +73,7 @@ export function PublicBrowse({
   if (!repositoryMetadata) return null;
 
   return (
-    <div className="app">
+    <div className="app" lang={locale}>
       <header className="topbar public-topbar">
         <div className="topbar-left">
           <button className="linkish-logo" onClick={() => navigate('/')} aria-label={t('common.home')}>
@@ -91,12 +94,12 @@ export function PublicBrowse({
           )}
         </div>
         <div className="who">
+          <LocaleSwitcher />
+          {repositoryMetadata.visibility === 'public'
+            ? <span className="repository-card-vis public-view-chip">{t('common.publicView')}</span>
+            : <span className="vis-chip emergency">{t('organization.emergencyReadOnly')}</span>}
           {activeRepo && <RepositorySidebarToggle />}
           {me && <HeaderActions user={me} />}
-          <LocaleSwitcher />
-          <span className={`vis-chip${repositoryMetadata.visibility === 'public' ? '' : ' emergency'}`}>
-            {repositoryMetadata.visibility === 'public' ? t('common.publicView') : t('organization.emergencyReadOnly')}
-          </span>
           {onLogin && (
             <button
               className="ghost"
@@ -116,9 +119,9 @@ export function PublicBrowse({
           <div className="repository-head">
             <h2>
               {repositoryMetadata.name}
-              <span className={`vis-chip${repositoryMetadata.visibility === 'public' ? '' : ' emergency'}`}>
-                {repositoryMetadata.visibility === 'public' ? t('common.public') : t('common.private')}
-              </span>
+              {repositoryMetadata.visibility === 'public'
+                ? <span className="repository-card-vis">{t('common.public')}</span>
+                : <span className="vis-chip emergency">{t('common.private')}</span>}
             </h2>
             <p className="repository-meta">
               <code>
@@ -126,17 +129,23 @@ export function PublicBrowse({
               </code>
             </p>
             {repositoryMetadata.visibility !== 'public' && <p className="warn-red">{t('organization.emergencySessionNotice')}</p>}
+            {/* A visitor who is not signed in is told what this page is. */}
+            {!me && repositoryMetadata.visibility === 'public' && (
+              <p className="hint public-about">
+                {t('anchored.publicAbout')} <AppLink href="/">{t('anchored.publicAboutLink')}</AppLink>
+              </p>
+            )}
           </div>
 
           <nav className="tabs" aria-label={t('dashboard.tabsAria')}>
-            <button className={`tab${tab === 'sessions' ? ' on' : ''}`} onClick={() => navigate(anchoredPath(repositoryMetadata))}>
+            <button className={`tab${tab === 'sessions' ? ' on' : ''}`} aria-current={tab === 'sessions' ? 'page' : undefined} onClick={() => navigate(anchoredPath(repositoryMetadata))}>
               {t('dashboard.sessions')}
             </button>
           </nav>
 
           <section className="panel">
             {tab === 'settings' ? (
-              <AccessDenied message={t('dashboard.repositoryAccessDenied')} />
+              <AccessDenied message={onLogin ? `${t('dashboard.repositoryAccessDenied')} ${t('dashboard.signInAsOwner')}` : t('dashboard.repositoryAccessDenied')} />
             ) : activeRepo && (tab === 'sessions' || tab === undefined) ? (
               // Whoever may view the repository reads its sessions as far as they are pushed.
               <AnchoredView key={activeRepo.id} repo={activeRepo} member={false} selection={route.anchored} href={(selection) => anchoredPath(repositoryMetadata, selection)} />

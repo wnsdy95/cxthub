@@ -7,6 +7,8 @@ import { useT } from '../i18n';
 import { Logo } from './Logo';
 import { HeaderActions } from './HeaderActions';
 import { useMe } from '../hooks';
+import { AppLink } from './AppLink';
+import { ErrorText, LoadingNote, useDateFormat } from './SpaceParts';
 
 function statusKey(status: string) {
  const keys = { connected: 'github.connected', pending: 'github.pending', retrying: 'github.retrying', access_removed: 'github.accessRemoved', disconnected: 'github.disconnected', team_access_required: 'github.teamAccessRequired', not_connected: 'github.notConnected' } as const;
@@ -23,15 +25,15 @@ export function GitHubConnectionsPage() {
   refetchInterval: q => q.state.data?.owners.some(o => o.connection?.enabled && (o.connection.status === 'pending' || Date.parse(o.connection.next_sync) <= Date.now() + 30_000)) ? 30_000 : false });
  const identity = useMutation({ mutationFn: () => api.githubStart(), onSuccess: v => location.assign(v.url) });
  const params = new URLSearchParams(location.search), selected = params.get('namespace'), result = params.get('result');
- return <div className="page github-connections"><header className="topbar"><button className="linkish-logo" aria-label={t('common.home')} onClick={() => navigate('/')}><span className="brand sm"><Logo /></span></button><div className="who">{me && <HeaderActions user={me} />}</div></header>
+ return <div className="page github-connections"><header className="topbar"><AppLink className="linkish-logo" aria-label={t('common.home')} href={me ? `/${encodeURIComponent(me.username)}` : '/'}><span className="brand sm"><Logo /></span></AppLink><div className="who">{me && <HeaderActions user={me} />}</div></header>
   <main className="github-connections-body"><h1>{t('github.title')}</h1><p className="hint">{t('github.intro')}</p>
    {result && <p role="status" className={result === 'failed' ? 'err' : 'hint'}>{result === 'connected' ? t('github.callbackSuccess') : result === 'approval-required' ? t('github.approvalRequired') : t('github.callbackFailed')}</p>}
-   {query.isPending && <p role="status">{t('common.loading')}</p>}
-   {query.error && <p role="alert" className="err">{query.error.message}</p>}
+   {query.isPending && <LoadingNote />}
+   <ErrorText error={query.error} />
    {query.data && !query.data.enabled && <p role="status">{t('github.notConfigured')}</p>}
    {query.data?.enabled && <section className="github-identity"><h2>{t('github.identity')}</h2><p className="hint">{t('github.identityHint')}</p>
     {query.data.identity ? <strong>@{query.data.identity.login}</strong> : <button type="button" disabled={identity.isPending} onClick={() => identity.mutate()}>{t('github.verifyIdentity')}</button>}
-    {identity.error && <p role="alert" className="err">{identity.error.message}</p>}
+    <ErrorText error={identity.error} />
    </section>}
    {query.data?.owners.filter(o => !selected || o.namespace.id === selected).map(owner => <OwnerConnection key={owner.namespace.id} owner={owner} />)}
    {selected && <button className="ghost" onClick={() => navigate('/connect/github')}>{t('github.allOwners')}</button>}
@@ -44,7 +46,7 @@ function repositoryPath(repository?: { slug: string; owner_username?: string }) 
  return repository && (repository.owner_username ? repository.owner_username + '/' + repository.slug : repository.slug);
 }
 function OwnerConnection({ owner }: { owner: GitHubOwner }) {
- const t = useT(), qc = useQueryClient(), c = owner.connection;
+ const t = useT(), qc = useQueryClient(), c = owner.connection; const { dateTime } = useDateFormat();
  const [external, setExternal] = useState(''), [local, setLocal] = useState('');
  const [team, setTeam] = useState(''), [remoteTeam, setRemoteTeam] = useState(''), [sync, setSync] = useState(false);
  const refresh = () => qc.invalidateQueries({ queryKey: ['github-connections'] });
@@ -55,20 +57,21 @@ function OwnerConnection({ owner }: { owner: GitHubOwner }) {
  const available = c?.enabled && (c.status === 'connected' || c.status === 'team_access_required');
  return <section className="github-owner" aria-label={owner.namespace.slug}>
   <div className="github-owner-heading"><h2>/{owner.namespace.slug}</h2><span className="ref-badge">{t(statusKey(c?.status ?? 'not_connected'))}</span></div>
-  {c && <p className="hint">GitHub: {c.installation.login}{c.checked_at && !c.checked_at.startsWith('0001') && <> · {t('github.checked')} {new Date(c.checked_at).toLocaleString()}</>}</p>}
+  {c && <p className="hint">GitHub: {c.installation.login}{c.checked_at && !c.checked_at.startsWith('0001') && <> · {t('github.checked')} {dateTime(c.checked_at)}</>}</p>}
   <div className="github-actions">
    {(!c?.enabled || c.status === 'access_removed') && <button type="button" disabled={busy} onClick={() => connect.mutate()}>{t('github.connect')}</button>}
    {c?.enabled && <><button type="button" className="ghost" disabled={busy} onClick={() => edit.mutate({ action: 'refresh' })}>{t('github.refresh')}</button><button type="button" className="ghost" disabled={busy} onClick={() => { if (confirm(t('github.disconnectConfirm'))) edit.mutate({ action: 'disconnect' }); }}>{t('github.disconnect')}</button></>}
   </div>
-  {(connect.error || edit.error) && <p className="err" role="alert">{(connect.error || edit.error)?.message}</p>}
+  <ErrorText error={connect.error || edit.error} />
   {c?.enabled && <>
    <h3>{t('github.repositories')}</h3><p className="hint">{t('github.repositoriesHint')}</p>
-   <ul className="github-binding-list">{c.bindings.map(b => <li key={b.context_repo_id}><span>{c.repositories.find(r => r.id === b.external_id)?.full_name ?? `GitHub #${b.external_id}`} → {repositoryPath(owner.repositories.find(r => r.id === b.repository_id)) ?? b.repository_id}</span><button type="button" className="ghost mini" disabled={busy} onClick={() => edit.mutate({ action: 'unbind', binding: b })}>{t('github.unlink')}</button></li>)}</ul>
+   <ul className="github-binding-list">{c.bindings.map(b => <li key={b.context_repo_id}><span>{c.repositories.find(r => r.id === b.external_id)?.full_name ?? `GitHub #${b.external_id}`} → {repositoryPath(owner.repositories.find(r => r.id === b.repository_id)) ?? b.repository_id}</span><button type="button" className="ghost mini" disabled={busy} onClick={() => { if (confirm(t('github.unbindConfirm'))) edit.mutate({ action: 'unbind', binding: b }); }}>{t('github.unlink')}</button></li>)}</ul>
    {available && <div className="github-controls">
     <label>{t('github.remoteRepository')}<select value={external} onChange={e => setExternal(e.target.value)}><option value="">{t('github.choose')}</option>{c.repositories.filter(r => !c.bindings.some(b => b.external_id === r.id)).map(r => <option key={r.id} value={r.id}>{r.full_name}</option>)}</select></label>
     <label>{t('github.localRepository')}<select value={local} onChange={e => setLocal(e.target.value)}><option value="">{t('github.choose')}</option>{owner.context_repos.filter(r => !c.bindings.some(b => b.context_repo_id === r.id)).map(r => <option key={r.id} value={r.id}>{repositoryPath(owner.repositories.find(local => local.id === r.repository_id))} · {r.git_remote_url}</option>)}</select></label>
     <button type="button" disabled={busy || !external || !repo?.repository_id} onClick={() => repo?.repository_id && edit.mutate({ action: 'bind', binding: { repository_id: repo.repository_id, context_repo_id: repo.id, external_id: Number(external) } })}>{t('github.bind')}</button>
    </div>}
+   {available && !owner.context_repos.some(r => !c.bindings.some(b => b.context_repo_id === r.id)) && <p className="hint">{t('github.noLocalRepositories')}</p>}
    {owner.namespace.kind === 'organization' && <>
     <h3>{t('github.teams')}</h3><p className="hint">{t('github.teamsHint')}</p>
     {c.unresolved_members > 0 && <p className="hint">{t('github.unresolved', { count: c.unresolved_members })}</p>}
@@ -87,7 +90,7 @@ export function EnterpriseGitHubConnections({ id }: { id: string }) {
  const t = useT();
  const q = useQuery({ queryKey: ['enterprise-github', id], queryFn: () => api.githubEnterprise(id), retry: false });
  return <details className="github-enterprise"><summary>{t('github.title')}</summary><p className="hint">{t('github.enterpriseHint')}</p>
-  {q.error && <p className="err" role="alert">{q.error.message}</p>}
+  <ErrorText error={q.error} />
   {q.data?.map(o => <div className="github-owner-heading" key={o.organization_id}><span>/{o.slug} · {t(statusKey(o.status))}</span>{o.can_manage && <GitHubConnectionsLink namespace={o.namespace_id} />}</div>)}
  </details>;
 }

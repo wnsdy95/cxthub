@@ -1,8 +1,23 @@
 # GoReleaser configuration for publishing the cxt CLI from the public cxthub repository.
 #
-# Trigger: git tag vX.Y.Z && git push --tags → .github/workflows/release.yml
+# Trigger: git tag -s vX.Y.Z -m "CXTHub vX.Y.Z" <commit> && git push origin vX.Y.Z → .github/workflows/release.yml
+# (one tag per push: GitHub starts no workflow for a push of more than three tags)
 # Destination: the current github.com/wnsdy95/cxthub repository (GITHUB_TOKEN only)
 # Local validation: goreleaser check / goreleaser release --snapshot --clean
+#
+# The Release workflow only makes a DRAFT release. A draft reaches no computer:
+# the installer and cxt's automatic updates read only published releases. The
+# owner then runs scripts/sign-release.sh vX.Y.Z on the owner's own computer.
+# It rebuilds the four binaries from the tag, refuses unless they are
+# byte-identical to the draft's, signs a release statement (cxt-release.txt)
+# with the owner's key, uploads it and publishes the release. Computers install
+# a published release by themselves only after that signature, the statement's
+# checksums and its auto-after time all check out.
+#
+# The builds must stay byte-reproducible: scripts/sign-release.sh repeats this
+# build section exactly and refuses a tag whose build section differs from the
+# one it knows, and the release-reproducibility job in ci.yml compares a
+# snapshot of this configuration with that rebuild on every change.
 version: 2
 project_name: cxt
 
@@ -14,21 +29,48 @@ builds:
     env: [CGO_ENABLED=0]
     goos: [darwin, linux]
     goarch: [amd64, arm64]
+    # -trimpath leaves out the build directory. -buildvcs=false leaves out the
+    # Git stamp, which differs between a clone and a git worktree of the same
+    # commit (Go reads a .git directory only), so the owner's rebuild in a
+    # worktree gives the same bytes as this checkout.
+    flags: [-trimpath, -buildvcs=false]
     ldflags: ["-s -w -X main.version={{.Version}}"]
+    # The file time comes from the commit, so the archives do not depend on
+    # when the build ran.
+    mod_timestamp: "{{ .CommitTimestamp }}"
 
 archives:
   - ids: [cxt]
     formats: [tar.gz]
     name_template: "cxt_{{ .Os }}_{{ .Arch }}"
+    builds_info:
+      mode: 0755
+      mtime: "{{ .CommitDate }}"
     files:
-      - LICENSE
-      - NOTICE
-      - THIRD_PARTY_NOTICES.md
+      - src: LICENSE
+        info:
+          mode: 0644
+          mtime: "{{ .CommitDate }}"
+      - src: NOTICE
+        info:
+          mode: 0644
+          mtime: "{{ .CommitDate }}"
+      - src: THIRD_PARTY_NOTICES.md
+        info:
+          mode: 0644
+          mtime: "{{ .CommitDate }}"
 
 checksum:
   name_template: checksums.txt
 
 release:
+  # A draft until the owner signs and publishes it (scripts/sign-release.sh).
+  draft: true
+  # A re-run of the Release workflow replaces its own unpublished draft
+  # instead of adding a second one.
+  replace_existing_draft: true
+  # vX.Y.Z-rc.N becomes a prerelease, which is never the latest release.
+  prerelease: auto
   # Never overwrite assets for an existing tag; publish fixes under a new patch tag.
   mode: keep-existing
   header: |
@@ -38,6 +80,10 @@ release:
     ```bash
     curl -fsSL https://raw.githubusercontent.com/wnsdy95/cxthub/main/distrib/install | sh
     ```
+
+    `cxt-release.txt` lists the sha256 of every archive and program, and
+    `cxt-release.txt.sig` is the owner's signature of it. SECURITY.md says how
+    to check both by hand.
 
 changelog:
   sort: asc

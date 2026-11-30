@@ -32,10 +32,10 @@ test('organization owner administers an admin-created private repository and los
   // Give another person ownership first, then demote the original owner.
   expect((await owner.patch(`/api/v1/organizations/${org.id}/members/${teammate.id}`,{headers,data:{role:'owner'}})).ok()).toBeTruthy();
   await page.goto(`/${org.slug}`);
-  await page.getByRole('tab',{name:'People',exact:true}).click();
-  await page.getByRole('combobox',{name:`Change ${me.name}'s Organization role`}).selectOption('member');
+  await page.getByRole('button',{name:'People',exact:true}).click();
+  await page.getByRole('combobox',{name:`Change ${me.name}'s organization role`}).selectOption('member');
   await expect.poll(async () => (await (await owner.get('/api/v1/repositories')).json()).length).toBe(0);
-  await page.getByRole('tab',{name:'Repositories',exact:true}).click();
+  await page.getByRole('button',{name:'Repositories',exact:true}).click();
   await expect(page.getByRole('button').filter({has:page.locator('.repository-card-name',{hasText:'private-api'})})).toBeDisabled();
   expect((await owner.patch(`/api/v1/repositories/${repo.id}`,{headers,data:{secrets_policy:'members'}})).status()).toBe(403);
   expect((await owner.get(`/api/v1/public/repositories/${org.slug}/${repo.slug}`)).status()).toBe(404);
@@ -70,7 +70,7 @@ test('real server enforces organization teams and enterprise policy through the 
   expect(await (await member.get('/api/v1/repositories')).json()).toEqual([]);
   await page.goto(`/${org.slug}`);
   await expect(page.locator('.profile-name')).toHaveText('Acme Engineering');
-  await page.getByRole('tab',{name:'Teams',exact:true}).click();
+  await page.getByRole('button',{name:'Teams',exact:true}).click();
   await page.getByLabel('Team name',{exact:true}).fill('Backend');
   await page.getByLabel('Team slug',{exact:true}).fill('backend');
   await page.getByRole('button',{name:'Create team',exact:true}).click();
@@ -100,7 +100,7 @@ test('real server enforces organization teams and enterprise policy through the 
   const invite = await invitation.json();
   const accepted = await member.post(`/api/v1/invites/${invite.token}/accept`,{data:{}});
   expect(accepted.ok(),await accepted.text()).toBeTruthy();
-  await page.getByRole('tab',{name:'People',exact:true}).click();
+  await page.getByRole('button',{name:'People',exact:true}).click();
   await page.locator('.organization-member-row').filter({hasText:'Team Member'}).getByRole('button',{name:'Remove',exact:true}).click();
   const removal = page.locator('form').filter({has:page.getByRole('combobox',{name:'Direct repository access',exact:true})});
   await expect(removal.getByRole('button',{name:'Remove',exact:true})).toBeDisabled();

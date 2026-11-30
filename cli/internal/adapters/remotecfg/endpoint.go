@@ -117,7 +117,11 @@ func (observed Observation) CaptureIdentity() (domain.DocumentIdentity, error) {
 	return captureIdentityFromObservation(observed, nil)
 }
 
-func SetEndpoint(ctx context.Context, expected Observation, name string, binding EndpointBinding, rootConfirmed bool) error {
+// SetEndpoint saves the endpoint verified for a remote. A preference for root
+// documents that an earlier version stored for origin was bound to origin's
+// endpoint; cxt no longer sends root documents, so when origin's endpoint
+// changes the preference is cleared rather than bound to the new endpoint.
+func SetEndpoint(ctx context.Context, expected Observation, name string, binding EndpointBinding) error {
 	if !validRemoteName(name) || binding.Validate() != nil {
 		return fmt.Errorf("invalid remote endpoint binding")
 	}
@@ -139,10 +143,7 @@ func SetEndpoint(ctx context.Context, expected Observation, name string, binding
 	if err != nil {
 		return err
 	}
-	keepRoot := remotes["origin"] == binding.RemoteURL && identity == domain.DocumentIdentityRootV1
-	if keepRoot && !rootConfirmed {
-		return fmt.Errorf("fresh root capture capability confirmation required; config unchanged")
-	}
+	clearRoot := remotes["origin"] == binding.RemoteURL && identity == domain.DocumentIdentityRootV1
 	return mutate(ctx, expected.root, &expected, func(fields map[string]json.RawMessage, _ Observation) error {
 		bindings, err := endpointBindings(fields)
 		if err != nil {
@@ -150,13 +151,8 @@ func SetEndpoint(ctx context.Context, expected Observation, name string, binding
 		}
 		bindings[binding.RemoteURL] = binding
 		fields["transport_endpoints"], _ = json.Marshal(bindings)
-		if keepRoot {
-			capture, err := captureBinding(binding.RemoteURL)
-			if err != nil {
-				return err
-			}
-			capture.Endpoint = binding.Endpoint
-			fields["capture_document"], _ = json.Marshal(capture)
+		if clearRoot {
+			delete(fields, "capture_document")
 		}
 		return nil
 	})

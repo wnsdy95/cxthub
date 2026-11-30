@@ -1,22 +1,30 @@
 // Home (Landing) — product narrative, installation, and product screenshots.
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useMe } from '../hooks';
 import { useT, Rich } from '../i18n';
+import { navigate, repositoryCreationPath } from '../route';
+import { copyOrSelect, type CopyOutcome } from '../copyText';
 import codexLogo from '../assets/codex.webp';
 import claudeLogo from '../assets/claude.webp';
-import { MarketingFooter, MarketingHeader, MarketingLink } from './MarketingChrome';
+import { MarketingFooter, MarketingHeader, type SignInMode } from './MarketingChrome';
 
 const INSTALL =
   'curl -fsSL https://raw.githubusercontent.com/wnsdy95/cxthub/main/distrib/install | sh';
 
-const SHOTS = {
+/** Captures of the product as it is now, 1200×700, made from the e2e fixture data. */
+export const SHOTS = {
   setup: '/landing/setup.jpg',
-  context: '/landing/context.jpg',
-  onhold: '/landing/onhold.jpg',
-  profile: '/landing/profile.jpg',
-  security: '/landing/security.jpg',
-  permissions: '/landing/permissions.jpg',
+  commit: '/landing/commit.jpg',
+  held: '/landing/held.jpg',
+  conversation: '/landing/conversation.jpg',
+  secrets: '/landing/secrets.jpg',
+  settings: '/landing/settings.jpg',
 } as const;
+
+/** The server this page is served from: the host the setup command names. */
+function currentOrigin(): string {
+  return typeof window === 'undefined' ? 'https://cxthub.io' : window.location.origin;
+}
 
 function ProductShot({ src, label }: { src: string; label: string }) {
   return (
@@ -30,30 +38,62 @@ function ProductShot({ src, label }: { src: string; label: string }) {
   );
 }
 
-export function Landing({ onSignIn }: { onSignIn?: () => void }) {
+/** The install command with its own Copy button, which says what happened. */
+function InstallBox({ label }: { label?: string }) {
   const t = useT();
-  const me = useMe().data;
-  const [copied, setCopied] = useState(false);
+  const code = useRef<HTMLElement>(null);
+  const [outcome, setOutcome] = useState<CopyOutcome | null>(null);
+  const timer = useRef<number | undefined>(undefined);
+  useEffect(() => () => window.clearTimeout(timer.current), []);
 
-  useEffect(() => {
-    window.scrollTo({ top: 0, left: 0 });
-  }, []);
-
-  function copyInstall() {
-    navigator.clipboard?.writeText(INSTALL).then(() => {
-      setCopied(true);
-      window.setTimeout(() => setCopied(false), 1500);
-    });
+  async function copy() {
+    const result = await copyOrSelect(INSTALL, code.current);
+    setOutcome(result);
+    window.clearTimeout(timer.current);
+    if (result === 'copied') timer.current = window.setTimeout(() => setOutcome(null), 1500);
   }
 
   return (
+    <div className="install-box">
+      {label && (
+        <span className="install-label">
+          {label} <span className="install-platforms">{t('landing.installPlatforms')}</span>
+        </span>
+      )}
+      <code ref={code}>{INSTALL}</code>
+      <button className="btn-primary" onClick={() => void copy()}>
+        <span aria-live="polite">{outcome === 'copied' ? t('common.copied') : t('common.copy')}</span>
+      </button>
+      {outcome === 'selected' && <span className="install-manual" role="status">{t('common.copyManual')}</span>}
+    </div>
+  );
+}
+
+export function Landing({ onSignIn }: { onSignIn?: (mode: SignInMode) => void }) {
+  const t = useT();
+  const me = useMe().data;
+
+  useEffect(() => {
+    // A link from another page names a section: open the page there.
+    const target = location.hash ? document.getElementById(location.hash.slice(1)) : null;
+    if (target) target.scrollIntoView();
+    else window.scrollTo({ top: 0, left: 0 });
+  }, []);
+
+  const signedInActions = me && (
+    <div className="landing-actions">
+      <button className="btn-primary lg" onClick={() => navigate(`/${encodeURIComponent(me.username)}`)}>
+        {t('landing.goRepositories')}
+      </button>
+      <button className="landing-secondary lg" onClick={() => navigate(repositoryCreationPath())}>
+        {t('landing.createRepository')}
+      </button>
+    </div>
+  );
+
+  return (
     <div className="landing">
-      <MarketingHeader onSignIn={onSignIn}>
-          <a href="#workflow">{t('landing.navWorkflow')}</a>
-          <a href="#timeline">{t('landing.navProduct')}</a>
-          <a href="#security">{t('landing.navSecurity')}</a>
-          <MarketingLink to="/pricing">{t('landing.navPricing')}</MarketingLink>
-      </MarketingHeader>
+      <MarketingHeader onSignIn={onSignIn} page="landing" />
 
       <section className="landing-hero">
         <span className="hero-eyebrow">{t('landing.eyebrow')}</span>
@@ -63,28 +103,32 @@ export function Landing({ onSignIn }: { onSignIn?: () => void }) {
         </h1>
         <p className="hero-sub">{t('landing.heroSub')}</p>
 
-        <div className="hero-integrations" aria-label={t('landing.integrationsLabel')}>
-          <span className="integration-pill">
-            <img src={codexLogo} alt="" aria-hidden="true" /> Codex app
+        <div className="hero-integrations" role="list" aria-label={t('landing.integrationsLabel')}>
+          <span className="integration-pill" role="listitem">
+            <img src={claudeLogo} alt="" aria-hidden="true" /> {t('landing.pillClaude')}
           </span>
-          <span className="integration-pill">
-            <img src={claudeLogo} alt="" aria-hidden="true" /> Claude Desktop
+          <span className="integration-pill" role="listitem">
+            <img src={codexLogo} alt="" aria-hidden="true" /> {t('landing.pillCodex')}
           </span>
-          <span className="integration-pill cli"><code>&gt;_</code> CLI</span>
         </div>
+        <p className="hero-integrations-note">{t('landing.pillNote')}</p>
 
-        <div className="install-box">
-          <span className="install-label">{t('landing.installLabel')}</span>
-          <code>{INSTALL}</code>
-          <button className="btn-primary" onClick={copyInstall}>
-            {copied ? t('common.copied') : t('common.copy')}
-          </button>
-        </div>
-        <p className="install-next">
-          <Rich>{t('landing.installNext1')}</Rich>
-          <br />
-          <Rich>{t('landing.installNext2')}</Rich>
-        </p>
+        <InstallBox label={t('landing.installLabel')} />
+        <ol className="get-started" aria-label={t('landing.stepsLabel')}>
+          <li>{t('landing.step1')}</li>
+          <li>{t('landing.step2')}</li>
+          <li>{t('landing.step3')}</li>
+          <li>
+            <Rich>{t('landing.installNext1', { host: currentOrigin() })}</Rich>{' '}
+            <span className="get-started-more">{t('landing.installNext2')}</span>
+          </li>
+          <li>{t('landing.step5')}</li>
+        </ol>
+        {me ? signedInActions : (
+          <div className="landing-actions">
+            <button className="btn-primary lg" onClick={() => onSignIn?.('signup')}>{t('landing.ctaSignUp')}</button>
+          </div>
+        )}
         <a className="landing-source" href="https://github.com/wnsdy95/cxthub" target="_blank" rel="noreferrer">
           {t('landing.sourceLink')} <span aria-hidden="true">↗</span>
         </a>
@@ -128,7 +172,7 @@ export function Landing({ onSignIn }: { onSignIn?: () => void }) {
               <Rich>{t('landing.f2Why')}</Rich>
             </p>
           </div>
-          <ProductShot src={SHOTS.context} label={t('landing.f2Shot')} />
+          <ProductShot src={SHOTS.commit} label={t('landing.f2Shot')} />
         </section>
 
         <section className="landing-feat">
@@ -142,7 +186,7 @@ export function Landing({ onSignIn }: { onSignIn?: () => void }) {
               <Rich>{t('landing.f3Why')}</Rich>
             </p>
           </div>
-          <ProductShot src={SHOTS.onhold} label={t('landing.f3Shot')} />
+          <ProductShot src={SHOTS.held} label={t('landing.f3Shot')} />
         </section>
 
         <section className="landing-feat reverse">
@@ -156,7 +200,7 @@ export function Landing({ onSignIn }: { onSignIn?: () => void }) {
               <Rich>{t('landing.f4Why')}</Rich>
             </p>
           </div>
-          <ProductShot src={SHOTS.profile} label={t('landing.f4Shot')} />
+          <ProductShot src={SHOTS.conversation} label={t('landing.f4Shot')} />
         </section>
 
         <section className="landing-feat" id="security">
@@ -170,7 +214,7 @@ export function Landing({ onSignIn }: { onSignIn?: () => void }) {
               <Rich>{t('landing.f5Why')}</Rich>
             </p>
           </div>
-          <ProductShot src={SHOTS.security} label={t('landing.f5Shot')} />
+          <ProductShot src={SHOTS.secrets} label={t('landing.f5Shot')} />
         </section>
 
         <section className="landing-feat reverse">
@@ -184,7 +228,7 @@ export function Landing({ onSignIn }: { onSignIn?: () => void }) {
               <Rich>{t('landing.f6Why')}</Rich>
             </p>
           </div>
-          <ProductShot src={SHOTS.permissions} label={t('landing.f6Shot')} />
+          <ProductShot src={SHOTS.settings} label={t('landing.f6Shot')} />
         </section>
       </div>
 
@@ -192,14 +236,9 @@ export function Landing({ onSignIn }: { onSignIn?: () => void }) {
         <span className="hero-eyebrow">{t('landing.ctaKicker')}</span>
         <h2>{t('landing.ctaTitle')}</h2>
         <p>{t('landing.ctaBody')}</p>
-        <div className="install-box">
-          <code>{INSTALL}</code>
-          <button className="btn-primary" onClick={copyInstall}>
-            {copied ? t('common.copied') : t('common.copy')}
-          </button>
-        </div>
-        {!me && (
-          <button className="btn-primary lg" onClick={onSignIn}>
+        <InstallBox />
+        {me ? signedInActions : (
+          <button className="btn-primary lg" onClick={() => onSignIn?.('signup')}>
             {t('landing.ctaSignUp')}
           </button>
         )}

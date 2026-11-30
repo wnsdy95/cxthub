@@ -839,6 +839,9 @@ components:
               deferred: { type: boolean, description: Only presentation metadata is present; read the body with view=raw or by fragments. }
               empty_reasoning: { type: boolean, description: On a deferred reasoning event, it has no readable summary and draws nothing. }
               seed_summary: { type: boolean, description: On a deferred message, it is a summary cxt wrote to seed a session. }
+              head: { type: string, maxLength: 512, description: "On a deferred tool call or result small enough for the server to read: the call's argument (a command's first line, a patch's file, a path, a pattern or an address) or the result's first line, on one line and cut to 120 characters. Absent when the server did not read it." }
+              provider_tool_name: { type: string, description: "On a deferred tool call that carries a head: the tool's name as the coding tool calls it." }
+              is_error: { type: boolean, description: On a deferred tool result that carries a head, the tool said it failed. }
               kind: { type: string }
         offset: { type: integer, minimum: 0 }
         next: { type: integer, minimum: -1, description: The next event to ask for, or -1 at the end of what is open to the caller from here. }
@@ -1249,7 +1252,10 @@ components:
                 - ref_conflict
                 - git_origin_mismatch
                 - conflict
+                - conversation_kept
+                - unsupported_document_identity
                 - validation
+                - content_not_held
                 - csrf_rejected
                 - integrity_violation
             message:
@@ -2161,10 +2167,10 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
-        '409': { description: 'The identifier is already reported by another account, the session was removed from the server and not allowed again, or storage is unavailable' }
+        '409': { description: 'The identifier is already reported by another account, the session was removed from the server and not allowed again, or storage is unavailable. A report of one or more records that names no document over a stored report that names some is not taken (code conversation_kept): the stored report and its conversation stay, and the client sends the report again once it can send the conversation too. A report that names a document in the earlier manifest-root format (a part whose identity is cxt-manifest-sha256-v1) is not taken (code unsupported_document_identity); the same report sent again unchanged is answered as stored.' }
         '413': { description: Report exceeds the 4 MiB transport limit }
         '415': { description: Content-Type must be application/json }
-        '422': { description: Report is not well formed }
+        '422': { description: 'Report is not well formed. A report that names a document the repository does not hold is answered with code content_not_held; the client uploads the whole conversation again.' }
         '503': { description: Anchored session service unavailable }
     delete:
       operationId: removeAnchoredSession

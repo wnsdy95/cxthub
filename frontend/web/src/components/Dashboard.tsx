@@ -28,23 +28,30 @@ import {
 import { Logo } from './Logo';
 import { HeaderActions } from './HeaderActions';
 import { AppLink } from './AppLink';
-import { useT } from '../i18n';
+import { useLocale, useT } from '../i18n';
 import { Breadcrumb } from './Breadcrumb';
 import { AnchoredView } from './AnchoredView';
 import { RepositorySettings } from './Settings';
 import { RoleCapabilities } from './RoleCapabilities';
 import { LockIcon } from './Breadcrumb';
-import { myRole, atLeast, ROLES } from '../roles';
+import { myRole, atLeast, ROLES, type Role } from '../roles';
 import { gitWebUrl, sanitizeRemoteUrl } from '../urls';
 import { AccessDenied } from './AccessDenied';
 import { RepositorySidebar, RepositorySidebarToggle } from './RepositorySidebar';
+import { CopyButton, CopyCommand } from './CopyCommand';
 
-function short(hash: string): string {
-  return hash.replace(/^sha256:/, '').slice(0, 12);
+/** Each role as the invite and role menus name it: the role and what it adds. */
+function useRoleLabels(): Record<Role, string> {
+  const t = useT();
+  return { viewer: t('roles.viewer'), puller: t('roles.puller'), member: t('roles.member'), maintainer: t('roles.maintainer'), owner: t('roles.owner') };
 }
+
+const INVITE_STATUSES = ['pending', 'accepted', 'revoked'] as const;
 
 export function Dashboard() {
   const t = useT();
+  const [locale] = useLocale();
+  const roleLabel = useRoleLabels();
   const user = useMe().data;
   const selectedId = useUiStore((s) => s.selectedRepositoryId);
   const selectRepository = useUiStore((s) => s.selectRepository);
@@ -119,12 +126,14 @@ export function Dashboard() {
   }
 
   const err = repositoriesQ.error;
+  // What `cxt setup` connects a clone of the code repository with.
+  const setupAddress = selected ? `${location.origin}/${selected.owner_username}/${selected.slug}` : '';
 
   return (
-    <div className="app">
+    <div className="app" lang={locale}>
       <header className="topbar">
         <div className="topbar-left">
-          <button className="linkish-logo" onClick={() => navigate('/')} aria-label={t('common.home')}>
+          <button className="linkish-logo" onClick={() => navigate(user ? `/${encodeURIComponent(user.username)}` : '/')} aria-label={t('common.home')}>
             <div className="brand sm">
               <Logo />
             </div>
@@ -171,17 +180,17 @@ export function Dashboard() {
                   </code>
                 </p>
                 <nav className="tabs" aria-label={t('dashboard.tabsAria')}>
-                  <button className={`tab${tab === 'sessions' ? ' on' : ''}`} onClick={() => goTab('sessions')}>
+                  <button className={`tab${tab === 'sessions' ? ' on' : ''}`} aria-current={tab === 'sessions' ? 'page' : undefined} onClick={() => goTab('sessions')}>
                     {t('dashboard.sessions')}
                   </button>
-                  <button className={`tab${tab === 'connections' ? ' on' : ''}`} onClick={() => goTab('connections')}>
+                  <button className={`tab${tab === 'connections' ? ' on' : ''}`} aria-current={tab === 'connections' ? 'page' : undefined} onClick={() => goTab('connections')}>
                     {t('dashboard.connected')} <span className="count-badge">{repos.length}</span>
                   </button>
-                  <button className={`tab${tab === 'members' ? ' on' : ''}`} onClick={() => goTab('members')}>
+                  <button className={`tab${tab === 'members' ? ' on' : ''}`} aria-current={tab === 'members' ? 'page' : undefined} onClick={() => goTab('members')}>
                     {t('dashboard.members')} <span className="count-badge">{members.length}</span>
                   </button>
                   {(selected.visibility === 'public' || (user && atLeast(role, 'owner'))) && (
-                    <button className={`tab${tab === 'settings' ? ' on' : ''}`} onClick={() => goTab('settings')}>
+                    <button className={`tab${tab === 'settings' ? ' on' : ''}`} aria-current={tab === 'settings' ? 'page' : undefined} onClick={() => goTab('settings')}>
                       {t('dashboard.settings')}
                     </button>
                   )}
@@ -213,8 +222,10 @@ export function Dashboard() {
                         const isSelf = m.user_id === user?.id;
                         return (
                           <li key={m.user_id}>
-                            <span>{m.user?.nickname || m.user?.name || m.user_id}</span>
-                            <em>{m.user?.email}</em>
+                            <div className="member-id">
+                              <span>{m.user?.nickname || m.user?.name || m.user_id}</span>
+                              {m.user?.email && <em>{m.user.email}</em>}
+                            </div>
                             {iAmOwner && !isCreator ? (
                               <select
                                 className="role-select"
@@ -225,14 +236,14 @@ export function Dashboard() {
                                 disabled={setRole.isPending}
                                 aria-label={t('dashboard.roleChangeAria')}
                               >
-                                <option value="viewer">viewer</option>
-                                <option value="puller">puller</option>
-                                <option value="member">member</option>
-                                <option value="maintainer">maintainer</option>
-                                <option value="owner">owner</option>
+                                {ROLES.map((r) => (
+                                  <option key={r} value={r}>
+                                    {roleLabel[r]}
+                                  </option>
+                                ))}
                               </select>
                             ) : (
-                              <span className={`role ${m.role}`}>{isCreator ? t('dashboard.ownerCreator') : m.role}</span>
+                              <span className={`role ${m.role}`}>{isCreator ? t('dashboard.ownerCreator') : roleLabel[m.role as Role] ?? m.role}</span>
                             )}
                             {!isCreator && (iAmOwner || isSelf) && (
                               <button
@@ -256,20 +267,21 @@ export function Dashboard() {
               ) : tab === 'sessions' ? (
                 <section className="panel">
                   <div className="panel-head">
-                    <h4>
-                      {t('dashboard.sessions')}{' '}
-                      {activeRepo && <code className="repo-tag">{sanitizeRemoteUrl(activeRepo.remote_url) || short(activeRepo.id)}</code>}
-                    </h4>
+                    <h4>{t('dashboard.sessions')}</h4>
+                    <span className="setup-address">
+                      <span>{t('dashboard.setupAddress')}</span>
+                      <code className="repo-tag">{setupAddress}</code>
+                      <CopyButton text={setupAddress} label={t('dashboard.setupAddress')} />
+                    </span>
                   </div>
                   {activeRepo ? (
-                    <AnchoredView key={activeRepo.id} repo={activeRepo} member={atLeast(role, 'member')} manage={atLeast(role, 'maintainer')} selection={anchoredSelection} href={(selection) => anchoredPath(selected, selection)} />
+                    <AnchoredView key={activeRepo.id} repo={activeRepo} member={atLeast(role, 'member')} manage={atLeast(role, 'maintainer')} selection={anchoredSelection}
+                      href={(selection) => anchoredPath(selected, selection)} setupAddress={setupAddress} />
                   ) : (
                     <div className="empty-box">
                       {t('dashboard.sessionsEmptyLead')}
                       <br />
-                      <code>
-                        cxt setup {location.origin}/{selected.owner_username}/{selected.slug}
-                      </code>
+                      <CopyCommand text={`cxt setup ${setupAddress}`} />
                       <br />
                       {t('dashboard.sessionsEmptyTail')}
                     </div>
@@ -290,7 +302,7 @@ export function Dashboard() {
                   <div className="panel-head">
                     <h4>{t('dashboard.repositorySettings')}</h4>
                   </div>
-                  <AccessDenied message={t('dashboard.repositoryAccessDenied')} />
+                  <AccessDenied message={user && role ? `${t('dashboard.repositoryAccessDenied')} ${t('dashboard.askOwner', { role })}` : t('dashboard.repositoryAccessDenied')} />
                 </section>
               )}
 
@@ -301,10 +313,12 @@ export function Dashboard() {
                       {t('dashboard.connectedRepos')} <span className="count-badge">{repos.length}</span>
                     </h4>
                   </div>
+                  <p className="hint connected-hint">{t('dashboard.connectedHint')}</p>
                   {repos.length > 0 ? (
                     <ul className="repos">
                       {repos.map((r) => {
                         const gh = gitWebUrl(r.git_remote_url);
+                        const address = sanitizeRemoteUrl(r.remote_url) || setupAddress;
                         return (
                           <li key={r.id}>
                             <button
@@ -314,9 +328,10 @@ export function Dashboard() {
                               }}
                               title={t('dashboard.viewRepoSessions')}
                             >
-                              <code>{short(r.id)}</code>
-                              <span className="remote">{sanitizeRemoteUrl(r.remote_url) || '(local)'}</span>
+                              <span className="repo-label">{t('dashboard.setupAddress')}</span>
+                              <span className="remote">{address}</span>
                             </button>
+                            <CopyButton text={address} label={t('dashboard.setupAddress')} />
                             {gh && (
                               <a
                                 className="gh-link"
@@ -336,9 +351,7 @@ export function Dashboard() {
                   ) : (
                     <div className="empty-box">
                       {t('dashboard.connEmptyPre')}
-                      <code>
-                        cxt setup {location.origin}/{selected.owner_username}/{selected.slug}
-                      </code>
+                      <CopyCommand text={`cxt setup ${setupAddress}`} />
                       {t('dashboard.connEmptyTail')}
                     </div>
                   )}
@@ -375,13 +388,7 @@ function InvitePanel({ repositoryId }: { repositoryId: string }) {
   const [showAll, setShowAll] = useState(false);
 
   const list = (invites ?? []).filter((i) => showAll || i.status === 'pending');
-  const roleLabel = {
-    viewer: t('roles.viewer'),
-    puller: t('roles.puller'),
-    member: t('roles.member'),
-    maintainer: t('roles.maintainer'),
-    owner: t('roles.owner'),
-  } as const;
+  const roleLabel = useRoleLabels();
 
   function make() {
     createInv.mutate(
@@ -449,10 +456,10 @@ function InvitePanel({ repositoryId }: { repositoryId: string }) {
         <ul className="members invites">
           {list.map((i) => (
             <li key={i.token}>
-              <span className={`role ${i.role}`}>{i.role}</span>
+              <span className={`role ${i.role}`}>{roleLabel[i.role as Role] ?? i.role}</span>
               <span className="inv-target">{i.email || t('dashboard.anyoneWithLink')}</span>
               <em>
-                {i.status}
+                {(INVITE_STATUSES as readonly string[]).includes(i.status) ? t(`dashboard.inviteStatus_${i.status as (typeof INVITE_STATUSES)[number]}`) : i.status}
                 {i.created_at ? ` · ${i.created_at.slice(0, 10)}` : ''}
                 {i.expires_at &&
                   (new Date(i.expires_at) < new Date() ? ` · ${t('dashboard.expired')}` : ` · ~${i.expires_at.slice(0, 10)}`)}

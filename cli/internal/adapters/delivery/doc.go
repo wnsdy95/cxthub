@@ -1,8 +1,6 @@
-// Package delivery contains the driving adapters for the cxt client.
+// Package delivery holds the two entry points of cxt: the commands (package
+// cli) and the handler of the agent tools' hooks (package hook).
 //
-// It provides two client drivers as sub-packages for calling inbound ports:
-//   - cli/   : command driver (cxt setup, cxt push, cxt doctor, ...)
-//   - hook/  : handler of the agent tools' hook events (cxt hook --provider X --event Y)
-//
-// The REST/JSON HTTP server (serve) is not responsible for client duties → it is handled by a separate backend module.
+// The CXTHub server is a separate program, in the backend module of the
+// monorepo; cxt talks to it only over HTTP.
 package delivery

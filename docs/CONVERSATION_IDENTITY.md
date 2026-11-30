@@ -114,9 +114,8 @@ does not remove the repository requirement or make old clients compatible.
 Before repository opt-in, replace and verify every API, MCP, worker and
 maintenance binary that can access it. A schema migration alone cannot protect
 data from an old binary. See [conversation storage](CONVERSATION_MEMORY_STORAGE.md)
-for admission settings and [CLI configuration](CLI.md) for the `capture.identity`
-preference. Configuring it checks the server; every upload checks current
-admission again.
+for admission settings. The CLI no longer sends root documents; see
+[CLI configuration](CLI.md) for what the `capture.identity` setting still does.
 
 Root hashing is proportional to manifest size. Full current-byte verification
 still reads existing bytes, and the flat manifest remains proportional to chunk

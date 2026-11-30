@@ -43,7 +43,7 @@ func TestSegmentCollectorWaitSpacesRunsAndBacksOffAfterAFailure(t *testing.T) {
 		"a five minute run waits the longest": {&domain.CollectorRun{At: at(time.Minute), Millis: 300_000}, 9 * time.Minute},
 		"a failed long run waits the same":    {&domain.CollectorRun{At: at(time.Minute), Millis: 300_000, Error: "synthetic"}, 9 * time.Minute},
 	} {
-		if got := segmentCollectorWait(domain.CollectorState{LastRun: test.last}, now); got != test.want {
+		if got := segmentCollectorWait(domain.CollectorState{LastRun: test.last}, now, ""); got != test.want {
 			t.Errorf("%s: %s", name, got)
 		}
 	}
