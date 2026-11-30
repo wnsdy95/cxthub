@@ -12,7 +12,7 @@
 # MCP Server Registration — CXTHub remote Streamable HTTP server
 # ---------------------------------------------------------------------------
 [mcp_servers.cxt]
-url  = "https://cxthub.com/mcp"
+url  = "https://mcp.cxthub.io/mcp"
 auth = "oauth"
 
 # ---------------------------------------------------------------------------

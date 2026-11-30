@@ -256,8 +256,22 @@ go_version_m() {
   (cd "$WORK" && GOENV=off GOTOOLCHAIN=local go version -m "$1") >&2 2>&1 || say "(go version -m cannot read $1)"
 }
 
+# archive_source SRC NAME prints the file of the tree SRC that the archive's
+# NAME is a copy of. The archive's LICENSE is the CLI's own license,
+# cli/LICENSE, since the repository root LICENSE became a map of the licenses
+# by directory; a tree from before that has no cli/LICENSE and packaged the
+# root LICENSE. .goreleaser.yaml names the same files.
+archive_source() {
+  if [ "$2" = LICENSE ] && [ -f "$1/cli/LICENSE" ]; then
+    printf '%s\n' "$1/cli/LICENSE"
+  else
+    printf '%s\n' "$1/$2"
+  fi
+}
+
 # compare_release SRC LOCAL DRAFT refuses unless each DRAFT/<platform>/cxt is
-# byte-identical to LOCAL/<platform>/cxt and each extra archive file to SRC's.
+# byte-identical to LOCAL/<platform>/cxt and each extra archive file to the
+# file of SRC it is a copy of (archive_source).
 compare_release() {
   local src="$1" local_dir="$2" draft_dir="$3" platform name mismatched=""
   for platform in "${PLATFORMS[@]}"; do
@@ -275,9 +289,9 @@ compare_release() {
       go_version_m "$draft_dir/$platform/cxt"
     fi
     for name in "${ARCHIVE_EXTRA_FILES[@]}"; do
-      if ! cmp -s "$src/$name" "$draft_dir/$platform/$name"; then
+      if ! cmp -s "$(archive_source "$src" "$name")" "$draft_dir/$platform/$name"; then
         mismatched="$mismatched $platform/$name"
-        say "$platform: $name in the archive differs from the tag's $name"
+        say "$platform: $name in the archive differs from the tag's $(archive_source "$src" "$name" | sed "s|^$src/||")"
       fi
     done
   done

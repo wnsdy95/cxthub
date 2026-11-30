@@ -165,5 +165,5 @@ existing releases. Never move or replace a published tag; publish a new patch
 version instead. No cloud deployment runs here.
 
 The runbook also covers provenance, synchronization, and release-set
-verification. Shared `LICENSE`, `NOTICE`, and third-party notices are exported
-from the monorepo.
+verification. The Apache-2.0 `LICENSE`, `NOTICE`, and third-party notices are
+exported from the monorepo.

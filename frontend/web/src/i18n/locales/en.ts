@@ -818,7 +818,7 @@ export const en: Messages = {
     installNext2:
       'It installs Git and agent hooks, signs you in and checks the GitHub connection. From then on, the session behind each commit is uploaded by itself; teammates read it once the commit is pushed.',
     step5: 'Work with Claude Code or Codex as usual, then commit and push. Each commit links to the part of the session that made it.',
-    sourceLink: 'View the open-source code',
+    sourceLink: 'View the source code',
     proofCapture: 'Sessions read from what the tools recorded',
     proofHistory: 'Each session cut at the commits it made',
     proofSecurity: 'Secrets masked before upload · .cxtsecrets end-to-end encrypted',

@@ -65,7 +65,7 @@ URL from the Codex app's MCP settings:
 
 ```toml
 [mcp_servers.cxt]
-url = "https://cxthub.com/mcp"
+url = "https://mcp.cxthub.io/mcp"
 auth = "oauth"
 ```
 
@@ -122,7 +122,7 @@ manual command runs only in response to an explicit user action.
 
 - `cxt: command not found`: install `cxt` and ensure the app can resolve it from
   its PATH.
-- Remote MCP unavailable: inspect `https://cxthub.com/.well-known/oauth-authorization-server`,
+- Remote MCP unavailable: inspect `https://cxthub.io/.well-known/oauth-authorization-server`,
   then use `codex mcp login cxt`.
 - Sessions do not appear on the server: run `cxt doctor`. It names what does
   not fit and the command that puts it right, including a missing `sqlite3`

@@ -3,7 +3,7 @@
 CXTHub's product MCP is the OAuth-protected Streamable HTTP endpoint at:
 
 ```text
-https://cxthub.com/mcp
+https://mcp.cxthub.io/mcp
 ```
 
 Codex, Claude, ChatGPT, and other remote MCP clients read the same sessions
@@ -18,7 +18,7 @@ it.
 Codex / Claude / ChatGPT
         │ Streamable HTTP + OAuth
         ▼
-https://cxthub.com/mcp
+https://mcp.cxthub.io/mcp
         │
         ▼
 Render cxt-mcp service (independent process)
@@ -242,7 +242,7 @@ Equivalent `~/.codex/config.toml`:
 
 ```toml
 [mcp_servers.cxt]
-url = "https://cxthub.com/mcp"
+url = "https://mcp.cxthub.io/mcp"
 auth = "oauth"
 ```
 
@@ -261,7 +261,7 @@ Official Codex configuration reference:
 
 ## Claude and Claude Code
 
-In Claude, add `https://cxthub.com/mcp` as a custom connector and complete the
+In Claude, add `https://mcp.cxthub.io/mcp` as a custom connector and complete the
 per-user connection. Claude reaches remote connectors from Anthropic's cloud,
 so a production server must be publicly reachable over HTTPS.
 
@@ -272,7 +272,7 @@ Claude Code project configuration:
   "mcpServers": {
     "cxt": {
       "type": "http",
-      "url": "https://cxthub.com/mcp"
+      "url": "https://mcp.cxthub.io/mcp"
     }
   }
 }

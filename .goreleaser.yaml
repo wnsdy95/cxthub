@@ -47,7 +47,10 @@ archives:
       mode: 0755
       mtime: "{{ .CommitDate }}"
     files:
-      - src: LICENSE
+      # The CLI is Apache-2.0; the repository root LICENSE is only a map.
+      # scripts/sign-release.sh compares the archive's LICENSE with cli/LICENSE.
+      - src: cli/LICENSE
+        strip_parent: true
         info:
           mode: 0644
           mtime: "{{ .CommitDate }}"

@@ -53,7 +53,7 @@ the collector runs and what, if anything, does not fit.
 
 ## Default cloud read-only MCP
 
-Add `https://cxthub.com/mcp` as a custom connector in Claude, or merge the
+Add `https://mcp.cxthub.io/mcp` as a custom connector in Claude, or merge the
 following project-scoped HTTP server into Claude Code's `.mcp.json`:
 
 ```json
@@ -61,7 +61,7 @@ following project-scoped HTTP server into Claude Code's `.mcp.json`:
   "mcpServers": {
     "cxt": {
       "type": "http",
-      "url": "https://cxthub.com/mcp"
+      "url": "https://mcp.cxthub.io/mcp"
     }
   }
 }

@@ -2,7 +2,7 @@
   "mcpServers": {
     "cxt": {
       "type": "http",
-      "url": "https://cxthub.com/mcp"
+      "url": "https://mcp.cxthub.io/mcp"
     }
   }
 }
