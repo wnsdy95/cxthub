@@ -193,7 +193,7 @@ func (r *CodexRecords) ReadSessionRecords(ctx context.Context, scope domain.Sess
 		return r.readSessionRecords(ctx, scope)
 	}
 	before := databaseStamps(state, history)
-	entry := cacheFile(r.cache, "codex", r.home+"\x00"+strings.Join(scope.Folders, "\x00")+"\x00"+scope.Origin)
+	entry := cacheFile(r.cache, "codex", codexCacheKey(r.home, scope))
 	var cached codexBatchCache
 	if loadCache(entry, &cached) && cached.Version == recordCacheVersion && reflect.DeepEqual(cached.Stamps, before) && reflect.DeepEqual(cached.Scope, scope) {
 		return cached.Batch, nil
@@ -212,6 +212,21 @@ func (r *CodexRecords) ReadSessionRecords(ctx context.Context, scope domain.Sess
 		storeCache(entry, codexBatchCache{Version: recordCacheVersion, Stamps: before, Scope: scope, Batch: batch})
 	}
 	return batch, nil
+}
+
+// codexCacheKey names the one cache entry of a repository's clone on this
+// computer: the Codex home, the clone's main worktree (Git lists it first)
+// and its origin. It leaves out the other worktrees on purpose. They come and
+// go, often once per agent session, and an entry named after all of them
+// would leave a new file of the whole history behind at every change. The
+// entry holds the scope it was read for, so a scope that changed is read
+// again and the same entry is replaced.
+func codexCacheKey(home string, scope domain.SessionRecordScope) string {
+	clone := ""
+	if len(scope.Folders) > 0 {
+		clone = scope.Folders[0]
+	}
+	return home + "\x00" + clone + "\x00" + scope.Origin
 }
 
 func (r *CodexRecords) readSessionRecords(ctx context.Context, scope domain.SessionRecordScope) (domain.SessionRecordBatch, error) {
