@@ -24,6 +24,7 @@ jobs:
     outputs:
       go: ${{ steps.scope.outputs.go }}
       web: ${{ steps.scope.outputs.web }}
+      release: ${{ steps.scope.outputs.release }}
     steps:
       # A pull_request run checks out the test merge commit; its first parent is the
       # base tip, so HEAD^1..HEAD is exactly the change that would be merged.
@@ -36,11 +37,18 @@ jobs:
         env:
           EVENT: ${{ github.event_name }}
         run: |
-          go=true web=true
+          go=true web=true release=true
           if [ "$EVENT" = pull_request ]; then
-            go=false web=false
+            go=false web=false release=false
             files="$(git diff --no-renames --name-only HEAD^1 HEAD)"
             while IFS= read -r file; do
+              # What a release is built, packed and signed from, and the check
+              # that 0.3.2 installs it (v032-accepts-snapshot).
+              case "$file" in
+                cli/*|distrib/*|.goreleaser.yaml|scripts/sign-release.sh|\
+                scripts/compat-v032.sh|scripts/test-compat-v032.sh|scripts/compat/*|\
+                .github/workflows/ci.yml) release=true ;;
+              esac
               case "$file" in
                 "") ;;
                 docs/CLI.md) go=true ;;       # the CLI tests read the CLI reference
@@ -55,7 +63,7 @@ jobs:
             done <<< "$files"
             printf 'Changed paths:\n%s\n' "$files"
           fi
-          printf 'go=%s\nweb=%s\n' "$go" "$web" | tee -a "$GITHUB_OUTPUT"
+          printf 'go=%s\nweb=%s\nrelease=%s\n' "$go" "$web" "$release" | tee -a "$GITHUB_OUTPUT"
 
   public-safety:
     runs-on: ubuntu-latest
@@ -346,6 +354,49 @@ jobs:
           bash --version | head -n 1
           go version
           bash scripts/sign-release.sh --check-reproducible "$RUNNER_TEMP/linux-dist" "$(jq -er .version "$RUNNER_TEMP/linux-dist/metadata.json")"
+
+  # Every computer that installed cxt 0.3.2 updates itself with 0.3.2's own
+  # code, and each release it installs must install the next one, or every
+  # computer that installed it is stranded. scripts/compat-v032.sh builds
+  # v0.3.2 from its tag (checked byte for byte against the published
+  # program, then with a throwaway key instead of the release keys), builds
+  # releases N and N+1 of this commit as scripts/sign-release.sh rebuilds a
+  # release, serves them from a local fake GitHub, and runs the real
+  # programs on two computers, each update check started as there: by the
+  # collector where nobody runs a cxt command, and by a command a person
+  # runs where no collector runs. 0.3.2's automatic check and `cxt update`
+  # install N, and N's install N+1, from the state 0.3.2's automatic install
+  # left, with `cxt update --undo` after each. The script's own test then
+  # shows that it fails on a release 0.3.2 refuses, on releases whose
+  # updater, collector or commands no longer check, and on archives 0.3.2
+  # would not find. Nothing here reaches GitHub or uses a release key; the
+  # network is only Go's (the pinned toolchain).
+  v032-accepts-snapshot:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.release != 'false' }}
+    steps:
+      # fetch-depth 0 brings the tags; the script refuses to run unless tag
+      # v0.3.2 names b0f41df, the commit 0.3.2 computers run.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Check that tag v0.3.2 is here
+        run: git rev-parse --verify 'refs/tags/v0.3.2^{commit}'
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: cli/go.mod
+          cache: false
+      - name: 0.3.2 installs release N of this commit, and N installs N+1
+        env:
+          CXT_COMPAT_GOCACHE: ${{ runner.temp }}/compat-gocache
+        run: bash scripts/compat-v032.sh
+      - name: The check fails on releases that would strand computers
+        env:
+          CXT_COMPAT_GOCACHE: ${{ runner.temp }}/compat-gocache
+        run: bash scripts/test-compat-v032.sh
 
   web:
     runs-on: ubuntu-latest

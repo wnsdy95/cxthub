@@ -36,10 +36,15 @@ tag does not deploy a hosted CXTHub service.
 1. Confirm the release commit is on `main` and the working tree is clean.
 2. Confirm all required GitHub checks pass for that commit, including both
    `release-reproducibility` runs, which show that the release build still
-   rebuilds byte for byte on each host, and
+   rebuilds byte for byte on each host,
    `release-reproducibility-across-hosts`, which rebuilds the Linux
    goreleaser snapshot on macOS: the pairing you sign, a draft built on Linux
-   and your rebuild on a Mac.
+   and your rebuild on a Mac, and `v032-accepts-snapshot`, which shows that
+   computers running v0.3.2 install a release of that commit and that this
+   release installs the next one
+   ([Compatibility with v0.3.2](#compatibility-with-v032)). **Do not tag a
+   commit whose `v032-accepts-snapshot` run on `main` failed**, and do not
+   re-run it until it passes by chance: find out why it failed first.
 3. Review user-visible changes and update `CHANGELOG.md`.
 4. Run the local release gate:
 
@@ -53,6 +58,15 @@ tag does not deploy a hosted CXTHub service.
    make public-check-full
    bash scripts/test-sign-release.sh
    bash scripts/test-install.sh
+   ```
+
+   On a Linux computer, as a user other than root and with the v0.3.2 tag
+   fetched (`git fetch origin tag v0.3.2`), also run the check of
+   `v032-accepts-snapshot` and its own test:
+
+   ```bash
+   bash scripts/compat-v032.sh
+   bash scripts/test-compat-v032.sh
    ```
 
 5. For persistence changes, run PostgreSQL tests and migration checks.
@@ -347,6 +361,125 @@ binary <sha256>  cxt_linux_arm64
 owner's own rebuild. The signatures are OpenSSH signatures (`ssh-keygen -Y
 sign`) in the namespace `cxt-release`. Releases before v0.3.2 carry no
 statement.
+
+## Compatibility with v0.3.2
+
+Every computer that installed v0.3.2 updates itself with v0.3.2's own code,
+not with the code of the release it installs. That code reads only
+`releases/latest`, `cxt-release.txt` with its two signatures, and
+`cxt_<os>_<arch>.tar.gz` for its own platform. It parses the statement
+strictly: exactly the twelve lines above, for exactly the four darwin and
+linux platforms. And each release it installs updates the computer from then
+on, so it too must install the release after it. A release that v0.3.2
+refuses never reaches those computers, and a statement format it refuses
+would keep every later release from them. A release whose own updater is
+broken is worse: v0.3.2 installs it, and from then on those computers never
+install anything again; each needs a manual install with the install script.
+
+So `cxt-release.txt` stays in this format and the four archives keep their
+names and contents, in every release: v0.3.2 installs the one regular file
+named exactly `cxt` at the top of `cxt_<os>_<arch>.tar.gz`. Anything new a
+release needs to say goes into another file, which v0.3.2 never reads.
+These checks hold this:
+
+- `cli/internal/domain/release_contract_test.go` pins the format: the asset
+  names, the namespace, the size limits, the four platforms in their order,
+  the exact bytes `FormatReleaseStatement` writes
+  (`testdata/release-statement-v1.golden`), the published statement of
+  v0.3.2, and a table of texts that v0.3.2 accepts and refuses. A change to
+  the statement's writer or parser that v0.3.2 would refuse fails it. Never
+  change its expectations to make it pass.
+- `cli/internal/domain/release_statement_shell_test.go` (build tag
+  `monorepo`) builds v0.3.2's own parser from a frozen copy,
+  `testdata/v0.3.2/*.go.txt`, which it compares with the tag's code. It
+  checks that this parser gives the table's verdicts, and that it accepts
+  what `write_statement` of `scripts/sign-release.sh` writes.
+- The `v032-accepts-snapshot` CI job runs `scripts/compat-v032.sh` and its
+  own test, `scripts/test-compat-v032.sh`. It runs on `main` and on every
+  pull request that changes `cli/`, `distrib/`, `.goreleaser.yaml`,
+  `scripts/sign-release.sh` or the check itself. It does not run goreleaser:
+  it packs archives of its own, and refuses unless the `builds` and
+  `archives` sections of `.goreleaser.yaml` are the ones it repeats, so that
+  its archives have the names and files a release's have.
+- The `release-reproducibility` jobs check goreleaser's own archives: that
+  each of the four `cxt_<os>_<arch>.tar.gz` is there and holds exactly
+  `cxt`, `LICENSE`, `NOTICE` and `THIRD_PARTY_NOTICES.md`
+  (`check_reproducible` and `extract_archive` of `scripts/sign-release.sh`),
+  and that its `cxt` is the rebuild byte for byte.
+
+`scripts/compat-v032.sh` runs the real programs, release builds, in scratch
+home folders, against a local fake GitHub (`scripts/compat/fakegh.go`, an
+HTTPS proxy for `github.com` that redirects downloads as GitHub does):
+
+1. It builds v0.3.2 from its tag, whose commit it checks (b0f41df), and
+   refuses unless the build is byte-identical to the linux program the
+   signed v0.3.2 statement lists. It then builds v0.3.2 again with only
+   `release_signers.pub` changed, to trust a throwaway key.
+2. It builds releases N and N+1 of the commit (by default, the next two
+   patch versions), with the same throwaway key, as `scripts/sign-release.sh`
+   rebuilds a release: the build the `release-reproducibility` jobs show is
+   byte-identical to the Release workflow's. It packs the four archives with
+   the names and files of the `archives` section of `.goreleaser.yaml`,
+   checks them with the script's own check of a draft, writes
+   `checksums.txt`, writes `cxt-release.txt` with `write_statement`, and
+   signs it with the throwaway key, auto-after two days ago.
+3. It runs two computers, each with a home folder of its own. No update
+   check is typed by hand: each is started by what starts it on such a
+   computer, and each step waits until what it started in the background
+   has ended and requires that an update check ran.
+   - Computer A, where nobody runs a cxt command, so that the collector the
+     hooks wake (`cxt git-hook segment-collect`, in a scratch repository
+     that v0.3.2's `cxt init` set up) checks once a day. Hop 1: v0.3.2 runs
+     `cxt update auto on`, and v0.3.2's collector installs N. Hop 2: a day
+     passes, and N's collector finds N up to date; this runs on the state
+     v0.3.2's automatic install left, its notice not yet shown, as on a
+     computer where nobody saw it. N+1 is published, a day passes, and N's
+     collector installs N+1.
+   - Computer B, where no collector runs, so that a command a person runs
+     (`cxt remote`) starts the check in the background once it is due.
+     Hop 1: v0.3.2 runs `cxt update auto on`; the check its next command
+     starts installs N; N's `cxt update --undo` puts v0.3.2 back; v0.3.2's
+     `cxt update` installs N again. Hop 2: N+1 is published and two days
+     pass; the check N's next command starts installs N+1; N+1's
+     `cxt update --undo` puts N back; N's `cxt update` installs N+1.
+
+   Each install is the installing program's own: the signature, both
+   sha256s, the smoke test of the new program, and the replacement. After
+   each step the installed file must be exactly the program expected.
+
+`scripts/test-compat-v032.sh` shows that the check fails when it must, at
+the step expected, each time for a copy of the tree with one change:
+
+- a release whose `cxt version` prints another version: v0.3.2's smoke test
+  refuses it in hop 1;
+- a release whose parser refuses every statement, and one that reads its own
+  file's identity through a link it does not follow, whose selfupdate tests
+  pass: v0.3.2 installs them, and in hop 2 they install nothing;
+- a release whose collector no longer runs its update step, and one that
+  installs nothing while the notice of the last automatic install is
+  unshown: on computer A they never check again, and all Go tests pass;
+- a release whose commands start `cxt update-check` instead of
+  `cxt git-hook update-check`: on computer B it never checks again, and all
+  Go tests pass;
+- a `.goreleaser.yaml` that names the archives with the version: v0.3.2
+  would find no archive for its platform, and the check refuses to pack
+  other archives than a release would publish.
+
+What it does not prove: that the real release keys sign (the bridge check of
+`scripts/sign-release.sh` and `TestReleaseSignersMatchAllowedSigners` cover
+that), that GitHub itself serves the assets as the fake does, that the Git
+and agent hooks wake the collector (the scratch repositories have no hooks;
+a step starts the collector as a hook does), that the collector's uploads
+work (its server answers nothing), and anything on macOS or linux_arm64: it
+runs on the CI runner's linux_amd64 only. It starts from v0.3.2 only; a
+later release is checked as hop 2 while it is the commit under test.
+
+When `v032-accepts-snapshot` fails, the commit would strand computers. Do
+not tag it, and do not tag any later commit until the job passes on `main`
+again. Its log names the hop, the step and the reason, with what cxt printed,
+`~/.cxt/update/update.json`, and what the fake GitHub was asked. Reproduce
+it on Linux with `bash scripts/compat-v032.sh --keep`, which keeps the scratch
+folder.
 
 ## Release keys
 
