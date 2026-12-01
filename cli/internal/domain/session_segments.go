@@ -1,6 +1,7 @@
 package domain
 
 import (
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -23,7 +24,10 @@ const (
 	SegmentLinkPrintedNumber SegmentLinkRule = "printed-number"
 	// SegmentLinkFolderAndTime is the fallback for a commit no session printed:
 	// the HEAD log of a worktree records the commit, and a command of the
-	// session was running in that worktree at that time.
+	// session was running in that worktree at that time. For a commit no
+	// HEAD log records, because the worktree it was made in is gone, it is
+	// the one session whose command ran git commit or git merge giving the
+	// commit's subject at that time.
 	SegmentLinkFolderAndTime SegmentLinkRule = "same-folder-and-time"
 )
 
@@ -81,6 +85,16 @@ type RecordedCommand struct {
 	EndedMs   int64
 	// Folder is the working folder the tool recorded for the command.
 	Folder string
+	// Moved is set when the command's own text took it out of Folder, by
+	// cd, pushd or git -C (ReadText). Folders then lists the folders it ran
+	// in, each named literally by the text; a part that ran in a folder the
+	// text does not name literally is in none of them.
+	Moved   bool
+	Folders []string
+	// Commits are the git commands of the text that make commits, each in
+	// the folder the text names for it, if it names one, and with the
+	// message it gives, if it gives one.
+	Commits []CommandCommit
 	// Tokens are the commit-number candidates the output printed.
 	Tokens []string
 }
@@ -183,6 +197,8 @@ type RecordedCommit struct {
 	AuthoredSec int64
 	AuthorEmail string
 	Subject     string
+	// Parents counts the commit's parents.
+	Parents int
 	// OnBranch reports reachability from a local or remote-tracking branch.
 	OnBranch bool
 }
@@ -519,7 +535,8 @@ func BuildSegmentReportWithRecords(in SegmentInputs) (SegmentReport, []SessionRe
 	roots := newWorktreeRoots(in.Git.Worktrees)
 	commits := newCommitIndex(in.Git.Commits)
 	printed := linkPrintedNumbers(states, commits)
-	linkByFolderAndTime(states, in.Git.Worktrees, roots, printed)
+	linkByFolderAndTime(states, in.Git.Worktrees, roots, commits, printed)
+	linkGoneWorktreeCommits(states, in.Git.Worktrees, roots, commits, printed)
 	for _, state := range states {
 		state.cut()
 	}
@@ -669,10 +686,36 @@ func newWorktreeRoots(worktrees []RecordedWorktree) worktreeRoots {
 
 // of returns the worktree holding folder, preferring the deepest root, or -1.
 func (r worktreeRoots) of(folder string) int {
+	best, _ := r.deepest(folder)
+	return best
+}
+
+func (r worktreeRoots) deepest(folder string) (int, int) {
 	best, length := -1, -1
 	for index, root := range r.paths {
 		if len(root) > length && (folder == root || strings.HasPrefix(folder, root+"/")) {
 			best, length = r.index[index], len(root)
+		}
+	}
+	return best, length
+}
+
+// nestedWorktreeFolders are where tools keep worktrees inside another
+// worktree: Claude Code under .claude/worktrees.
+var nestedWorktreeFolders = []string{"/.claude/worktrees/"}
+
+// holding is the worktree a command in folder worked in. It is the one of
+// returns, except for a folder in a place where worktrees are kept inside
+// another worktree that holds no worktree now: that worktree has been
+// removed, and the folder was never part of the one around it.
+func (r worktreeRoots) holding(folder string) int {
+	best, length := r.deepest(folder)
+	if best < 0 {
+		return best
+	}
+	for _, place := range nestedWorktreeFolders {
+		if strings.HasPrefix(folder[length:], place) {
+			return -1
 		}
 	}
 	return best
@@ -755,22 +798,37 @@ func linkPrintedNumbers(states []*segmentSessionState, commits commitIndex) map[
 }
 
 // linkByFolderAndTime applies the one fallback, only to commits no session
-// printed.
-func linkByFolderAndTime(states []*segmentSessionState, worktrees []RecordedWorktree, roots worktreeRoots, printed map[string]struct{}) {
+// printed. A command counts for a worktree it ran in, by its text or the
+// folder the tool recorded. When some of the commands running then ran a git
+// command that gives the commit's subject, there or in a folder their text
+// does not name, only they are linked.
+func linkByFolderAndTime(states []*segmentSessionState, worktrees []RecordedWorktree, roots worktreeRoots, commits commitIndex, printed map[string]struct{}) {
 	type running struct {
 		state    *segmentSessionState
 		position int
 		command  RecordedCommand
 	}
-	byWorktree := map[int][]running{}
+	byWorktree := make([][]running, len(worktrees))
+	// unnamed are the commands that ran a git command with a message in a
+	// folder their text does not name: it can have been any worktree.
+	var unnamed []running
 	for _, state := range states {
 		for position, itemIndex := range state.own {
 			for _, command := range state.record.Items[itemIndex].Commands {
-				if command.Folder == "" {
-					continue
+				// A command runs where its text took it, which may be
+				// another worktree than the folder the tool recorded.
+				seen := map[int]bool{}
+				for _, folder := range command.RanIn() {
+					if worktree := roots.holding(folder); worktree >= 0 && !seen[worktree] {
+						seen[worktree] = true
+						byWorktree[worktree] = append(byWorktree[worktree], running{state, position, command})
+					}
 				}
-				if worktree := roots.of(command.Folder); worktree >= 0 {
-					byWorktree[worktree] = append(byWorktree[worktree], running{state, position, command})
+				for _, made := range command.Commits {
+					if made.Folder == "" && made.Named() {
+						unnamed = append(unnamed, running{state, position, command})
+						break
+					}
 				}
 			}
 		}
@@ -780,16 +838,229 @@ func linkByFolderAndTime(states []*segmentSessionState, worktrees []RecordedWork
 			if _, done := printed[made.SHA]; done {
 				continue
 			}
+			var object *RecordedCommit
+			if position, known := commits.bySHA[made.SHA]; known {
+				object = &commits.commits[position]
+			}
+			// names reports whether the command ran a git command that gives
+			// the commit's subject, in this worktree or a folder its text
+			// does not name.
+			names := func(command RecordedCommand) bool {
+				if object == nil {
+					return false
+				}
+				for _, git := range command.Commits {
+					if (git.Folder == "" || roots.holding(git.Folder) == index) && git.Names(*object) {
+						return true
+					}
+				}
+				return false
+			}
+			var here, committing []running
 			for _, candidate := range byWorktree[index] {
 				if !withinCommand(candidate.command, made.AtSec*1000) {
 					continue
 				}
+				here = append(here, candidate)
+				if names(candidate.command) {
+					committing = append(committing, candidate)
+				}
+			}
+			for _, candidate := range unnamed {
+				if withinCommand(candidate.command, made.AtSec*1000) && names(candidate.command) && !slices.ContainsFunc(committing, func(other running) bool {
+					return other.state == candidate.state && other.position == candidate.position
+				}) {
+					committing = append(committing, candidate)
+				}
+			}
+			if len(committing) > 0 {
+				here = committing
+			}
+			for _, candidate := range here {
 				if _, linked := candidate.state.links[made.SHA]; !linked {
 					candidate.state.links[made.SHA] = segmentLink{candidate.position, SegmentLinkFolderAndTime}
 				}
 			}
 		}
 	}
+}
+
+// linkGoneWorktreeCommits applies the fallback to a commit no HEAD log
+// records, because the worktree it was made in has since been removed and
+// its HEAD log with it. The commit object is still in the repository. It is
+// linked to the one session whose command, while the commit was created, ran
+// git commit or git merge with the commit's subject in its text, in a folder
+// no worktree holds now or one the text does not name. A worktree that still
+// exists would have recorded the commit in its HEAD log, and a commit whose
+// message the text does not give cannot be told from one someone else made
+// at that moment. A command that gives a subject counts for no more commits
+// of that subject than it makes, less those it printed or a HEAD log
+// recorded. A copy of an earlier commit, as a rebase writes, is linked
+// through its original instead.
+func linkGoneWorktreeCommits(states []*segmentSessionState, worktrees []RecordedWorktree, roots worktreeRoots, commits commitIndex, printed map[string]struct{}) {
+	recorded := map[string]struct{}{}
+	for _, worktree := range worktrees {
+		for _, made := range worktree.Made {
+			recorded[made.SHA] = struct{}{}
+		}
+	}
+	type copyKey struct {
+		authoredSec int64
+		email       string
+		subject     string
+	}
+	// A copy keeps the author, author time and subject of its original. It is
+	// made later, or, when the rewrite keeps the commit time too, at the same
+	// second as an original another rule links.
+	type earliest struct {
+		createdSec int64
+		linked     []string
+	}
+	first := map[copyKey]*earliest{}
+	var unique []RecordedCommit
+	for position, commit := range commits.commits {
+		if indexed, known := commits.bySHA[commit.SHA]; !known || indexed != position {
+			continue
+		}
+		unique = append(unique, commit)
+		key := copyKey{commit.AuthoredSec, commit.AuthorEmail, commit.Subject}
+		at := first[key]
+		if at == nil || commit.CreatedSec < at.createdSec {
+			at = &earliest{createdSec: commit.CreatedSec}
+			first[key] = at
+		}
+		_, done := printed[commit.SHA]
+		_, made := recorded[commit.SHA]
+		if commit.CreatedSec == at.createdSec && (done || made) {
+			at.linked = append(at.linked, commit.SHA)
+		}
+	}
+	open := map[string]bool{}
+	for _, commit := range unique {
+		_, done := printed[commit.SHA]
+		_, made := recorded[commit.SHA]
+		at := first[copyKey{commit.AuthoredSec, commit.AuthorEmail, commit.Subject}]
+		if !done && !made && commit.CreatedSec <= at.createdSec && len(at.linked) == 0 {
+			open[commit.SHA] = true
+		}
+	}
+	if len(open) == 0 {
+		return
+	}
+	sort.Slice(unique, func(i, j int) bool {
+		if unique[i].CreatedSec != unique[j].CreatedSec {
+			return unique[i].CreatedSec < unique[j].CreatedSec
+		}
+		return unique[i].SHA < unique[j].SHA
+	})
+	type claim struct {
+		state    *segmentSessionState
+		position int
+	}
+	claims := map[string][]claim{}
+	for _, state := range states {
+		for position, itemIndex := range state.own {
+			for _, command := range state.record.Items[itemIndex].Commands {
+				// The git commands that can have made a commit no HEAD log
+				// records, by the message each gives.
+				makes := map[CommandCommit]int{}
+				for _, made := range command.Commits {
+					if made.Named() && (made.Folder == "" || roots.holding(made.Folder) < 0) {
+						made.Folder = ""
+						makes[made]++
+					}
+				}
+				if len(makes) == 0 {
+					continue
+				}
+				from := sort.Search(len(unique), func(i int) bool {
+					return unique[i].CreatedSec*1000 >= command.StartedMs-segmentSlackBeforeMs
+				})
+				// A commit and its copies count once: a rebase in the same
+				// text, or a rewrite that keeps the dates, copies it.
+				found := map[CommandCommit]map[copyKey][]string{}
+				accounted := map[CommandCommit]map[copyKey]bool{}
+				for _, commit := range unique[from:] {
+					if !withinCommand(command, commit.CreatedSec*1000) {
+						break
+					}
+					known := !open[commit.SHA] && (commandPrinted(command, commit.SHA) || hasKey(recorded, commit.SHA))
+					if !open[commit.SHA] && !known {
+						continue
+					}
+					key := copyKey{commit.AuthoredSec, commit.AuthorEmail, commit.Subject}
+					for made := range makes {
+						switch {
+						case !made.Names(commit):
+						case known:
+							if accounted[made] == nil {
+								accounted[made] = map[copyKey]bool{}
+							}
+							accounted[made][key] = true
+						default:
+							if found[made] == nil {
+								found[made] = map[copyKey][]string{}
+							}
+							found[made][key] = append(found[made][key], commit.SHA)
+						}
+					}
+				}
+				for made, keys := range found {
+					count := len(keys)
+					for key := range accounted[made] {
+						if _, same := keys[key]; !same {
+							count++
+						}
+					}
+					if count > makes[made] {
+						// More commits than the command makes: which are its
+						// own is not known.
+						continue
+					}
+					for _, shas := range keys {
+						for _, sha := range shas {
+							claims[sha] = append(claims[sha], claim{state, position})
+						}
+					}
+				}
+			}
+		}
+	}
+	for sha, list := range claims {
+		chosen := list[0]
+		for _, other := range list[1:] {
+			if other.state != chosen.state {
+				chosen.state = nil
+				break
+			}
+			if other.position < chosen.position {
+				chosen.position = other.position
+			}
+		}
+		if chosen.state == nil {
+			// Commands of two sessions could have made it.
+			continue
+		}
+		if _, linked := chosen.state.links[sha]; !linked {
+			chosen.state.links[sha] = segmentLink{chosen.position, SegmentLinkFolderAndTime}
+		}
+	}
+}
+
+// commandPrinted reports whether the command's output printed the commit's
+// number.
+func commandPrinted(command RecordedCommand, sha string) bool {
+	for _, token := range command.Tokens {
+		if len(token) >= 7 && strings.HasPrefix(sha, token) {
+			return true
+		}
+	}
+	return false
+}
+
+func hasKey(set map[string]struct{}, key string) bool {
+	_, ok := set[key]
+	return ok
 }
 
 // cut closes a segment at every command that made a commit. The last commit of

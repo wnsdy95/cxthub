@@ -189,7 +189,7 @@ func DiagnoseSegments(in SegmentDiagnosisInput) SegmentDiagnosis {
 			if session.Rule == SegmentLinkFolderAndTime {
 				key := keyOf(session.Provider, session.ID)
 				add(SegmentFinding{Code: "weak-link", Session: &key, Commit: commit.SHA,
-					What: fmt.Sprintf("commit %s is linked to %s because a command of that session was running in the same folder when the commit was made, not because the session printed the commit's number", short(commit.SHA), name(key)),
+					What: fmt.Sprintf("commit %s is linked to %s because a command of that session was running in the same folder when the commit was made, or ran a git commit giving the commit's subject at that time, not because the session printed the commit's number", short(commit.SHA), name(key)),
 					Why:  "another session working in the same folder at that moment could be the one that made the commit; nothing re-links a commit by hand"})
 			}
 		}

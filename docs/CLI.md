@@ -221,7 +221,48 @@ How the report is computed:
   to three seconds after it ended (`printed-number`). The one fallback applies
   only to a commit no session printed: a worktree's HEAD log records that the
   commit was made there, and a command of the session was running in that
-  worktree at that time (`same-folder-and-time`). Each link names its rule.
+  worktree at that time (`same-folder-and-time`). When some of those commands
+  ran `git commit` or `git merge` giving the commit's subject, there or in a
+  folder their text does not name, only they are linked. Each link names its
+  rule.
+- **Where a command ran.** A command runs in the working folder the tool
+  recorded, unless its own text moved it: a `cd` or `pushd` (also after
+  `NAME=value` assignments of the same text), or `git -C`. A folder is read
+  only when the text names it literally, through a variable the same text set
+  to a literal value, or as `~` and `$HOME`, the home folder of the user who
+  runs cxt. `cd -` and `popd` go back to a folder read that way, and
+  `cd "$(git rev-parse --show-toplevel)"` stays in the same worktree. A folder
+  built any other way, from a substitution, a pattern, `~user` or a variable
+  the text did not set, is never guessed, and what ran there is in no folder.
+  A `cd` that may not have run (inside `if`, `case`, a loop or a `{ ... }`
+  group, after `||`, in a pipe or in the background) leaves the folder unknown
+  from there on, and one after `&&` holds only for the rest of its `&&` list.
+  The body of a function the text defines does not run where it is written;
+  calling the function, `source` and `eval` leave the folder unknown. A folder
+  under `.claude/worktrees` of a worktree that holds no worktree there now is a
+  removed worktree, not part of the one around it. Claude Code records the
+  text of each Bash call; for Codex the recorded folder is used.
+- **A worktree that is gone.** When the worktree a commit was made in has been
+  removed, so has its HEAD log, but the commit object is still in the
+  repository. Such a commit is linked, by the same fallback, to the one
+  session whose command, while the commit was created, ran `git commit` or
+  `git merge` giving the commit's subject, in a folder no worktree holds now
+  or one its text does not name. The subject is read from `git commit -m`,
+  from a here-document or here-string on standard input, from a message file
+  the same text wrote with `cat > FILE <<'EOF'`, or, for a merge of one branch,
+  tag or commit, from Git's own "Merge branch 'topic'"; a merge counts only
+  for a commit of two or more parents. A command whose text does not give the
+  message links no such commit, since it cannot be told from one that made
+  nothing while someone else committed; nor do `cherry-pick`, `revert` and
+  `am`, whose messages come from elsewhere. A command counts for no more
+  commits of a subject than it makes, counting those it printed or a HEAD log
+  recorded; with more, it counts for none. When commands of two sessions
+  qualify, the commit is linked to neither. A commit in a repository the same
+  text made with `git init` or `git clone`, or one git was pointed at with
+  `GIT_DIR`, `GIT_WORK_TREE`, `git --git-dir` or `git --work-tree`, is not
+  read. A
+  copy of an earlier commit, as a rebase writes, is not linked on its own: it
+  is found as a copy of its original.
 - **Segments.** A session is cut at every command that made a commit. The last
   commit of a turn keeps the rest of that turn; earlier commits of the same
   turn close right after their command. A command that made several commits

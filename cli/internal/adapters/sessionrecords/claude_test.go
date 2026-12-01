@@ -125,22 +125,61 @@ func TestClaudeRecordsReadsConversationRecordsAndCommands(t *testing.T) {
 	if session.Provider != domain.ProviderClaude || session.Sub || session.Scope != domain.SessionScopeFolder {
 		t.Fatalf("session = %+v", session)
 	}
+	// The text of each call, `git commit`, is read for where it committed.
+	commitHere := []domain.CommandCommit{{Folder: "/work/app", Verb: "commit"}}
 	want := []domain.RecordedItem{
 		{ID: "u1", Turn: "p1", AtMs: claudeMs(0), Folder: "/work/app", Branch: "main"},
 		{ID: "a1", Turn: "p1", AtMs: claudeMs(1), Folder: "/work/app", Branch: "main"},
 		{ID: "u2", Turn: "p1", AtMs: claudeMs(9), Folder: "/work/app/pkg", Branch: "main", Commands: []domain.RecordedCommand{
-			{StartedMs: claudeMs(1), EndedMs: claudeMs(9), Folder: "/work/app", Tokens: []string{"abc1234"}},
+			{StartedMs: claudeMs(1), EndedMs: claudeMs(9), Folder: "/work/app", Commits: commitHere, Tokens: []string{"abc1234"}},
 		}},
 		{ID: "a2", Turn: "p1", AtMs: claudeMs(10), Folder: "/work/app/pkg", Branch: "main"},
 		{ID: "u3", Turn: "p2", AtMs: claudeMs(20), Folder: "/work/app", Detached: true},
 		{ID: "a3", Turn: "p2", AtMs: claudeMs(21), Folder: "/work/app", Detached: true},
 		{ID: "u4", Turn: "p2", AtMs: claudeMs(25), Folder: "/work/app", Detached: true, Commands: []domain.RecordedCommand{
-			{StartedMs: claudeMs(21), EndedMs: claudeMs(25), Folder: "/work/app", Tokens: []string{"def5678"}},
+			{StartedMs: claudeMs(21), EndedMs: claudeMs(25), Folder: "/work/app", Commits: commitHere, Tokens: []string{"def5678"}},
 		}},
 		{ID: "u5", Turn: "p2", AtMs: claudeMs(30), Folder: "/work/app"},
 	}
 	if !reflect.DeepEqual(session.Items, want) {
 		t.Fatalf("items:\n got %+v\nwant %+v", session.Items, want)
+	}
+}
+
+func TestClaudeRecordsReadWhereABashCommandsTextTookIt(t *testing.T) {
+	projects := t.TempDir()
+	home := claudeHome
+	claudeHome = func() string { return "/home/me" }
+	t.Cleanup(func() { claudeHome = home })
+	quiet := "cd /work/app-feature && git add -A && git commit -q -F - <<'EOF'\nfix: a quiet change\n\nCo-Authored-By: someone\nEOF"
+	writeClaudeFile(t, filepath.Join(projects, "-work-app", "s1.jsonl"),
+		claudeUser("u1", "s1", "p1", 0, "/work/app", "main", "commit in the other worktree"),
+		claudeAssistant("a1", "s1", 1, "/work/app", "main", []any{map[string]any{"type": "tool_use", "id": "call-1", "name": "Bash",
+			"input": map[string]any{"command": quiet, "description": "Commit quietly"}}}),
+		claudeUser("u2", "s1", "p1", 3, "/work/app", "main", toolResult("call-1", "")),
+		// An input that is not an object fails nothing.
+		claudeAssistant("a2", "s1", 4, "/work/app", "main", []any{map[string]any{"type": "tool_use", "id": "call-2", "name": "Bash", "input": "ls"}}),
+		claudeUser("u3", "s1", "p1", 5, "/work/app", "main", toolResult("call-2", "")),
+		// `~` is the home folder of the user whose records these are.
+		claudeAssistant("a3", "s1", 6, "/work/app", "main", []any{map[string]any{"type": "tool_use", "id": "call-3", "name": "Bash",
+			"input": map[string]any{"command": "cd ~/app && git commit -q -m 'fix: at home'"}}}),
+		claudeUser("u4", "s1", "p1", 7, "/work/app", "main", toolResult("call-3", "")),
+	)
+	session := sessionByID(t, readClaude(t, projects), "s1")
+	if len(session.Items) != 7 {
+		t.Fatalf("items = %+v", session.Items)
+	}
+	if got := session.Items[6].Commands; len(got) != 1 || !reflect.DeepEqual(got[0].Commits, []domain.CommandCommit{{Folder: "/home/me/app", Verb: "commit", Subject: "fix: at home"}}) {
+		t.Fatalf("a command under the home folder: %+v", got)
+	}
+	got := session.Items[2].Commands
+	want := []domain.RecordedCommand{{StartedMs: claudeMs(1), EndedMs: claudeMs(3), Folder: "/work/app", Moved: true, Folders: []string{"/work/app-feature"},
+		Commits: []domain.CommandCommit{{Folder: "/work/app-feature", Verb: "commit", Subject: "fix: a quiet change"}}}}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("commands:\n got %+v\nwant %+v", got, want)
+	}
+	if got := session.Items[4].Commands; len(got) != 1 || got[0].Moved || got[0].Commits != nil || got[0].Folder != "/work/app" {
+		t.Fatalf("a call without a readable text: %+v", got)
 	}
 }
 
