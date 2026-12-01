@@ -19,9 +19,19 @@ type SegmentUploader interface {
 	PushSegments(ctx context.Context, cwd string) (domain.SegmentPushResult, error)
 	// PushSegmentsOf uploads only the named sessions.
 	PushSegmentsOf(ctx context.Context, cwd string, keys []domain.SessionUploadKey) (domain.SegmentPushResult, error)
+	// PushSessionDroppingMissing uploads one named session as PushSegmentsOf
+	// does, and replaces the server's report of it even when that report
+	// holds records the tool's files on this computer no longer have; those
+	// records are then no longer on the server. Only a person asks for it.
+	PushSessionDroppingMissing(ctx context.Context, cwd string, key domain.SessionUploadKey) (domain.SegmentPushResult, error)
 	// ResendSession sends the copy kept under .cxt for a session again, for
 	// a session the tool no longer holds. Nothing is read from the tool.
 	ResendSession(ctx context.Context, cwd string, key domain.SessionUploadKey) (domain.SegmentPushResult, error)
+	// ResendSessionDroppingMissing sends the copy again as ResendSession
+	// does, even over a report on the server that holds records the copy
+	// does not have; those records are then no longer on the server. Only a
+	// person asks for it.
+	ResendSessionDroppingMissing(ctx context.Context, cwd string, key domain.SessionUploadKey) (domain.SegmentPushResult, error)
 	// PushUsage sends only the token usage of sessions whose report the
 	// server already holds: every session, or the ones keys names when it
 	// is not nil. It uploads no report and no conversation.

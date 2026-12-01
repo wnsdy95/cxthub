@@ -740,6 +740,72 @@ func TestSegmentResumedChainGivesEachRecordToItsFirstSession(t *testing.T) {
 	}
 }
 
+// A withheld record, one a removed session held, belongs to no session,
+// whoever started first, but to the first that names it as reclaimed; the
+// sessions keep their order. A record that is not withheld stays with the
+// session that started first, whoever names it.
+func TestSegmentWithheldRecordBelongsOnlyToTheSessionThatReclaimsIt(t *testing.T) {
+	first := []RecordedItem{segmentMessage("a1", "t1", 10, ""), segmentMessage("a2", "t1", 20, "")}
+	second := append(append([]RecordedItem{}, first...), segmentMessage("b1", "t2", 30, ""))
+	third := append(append([]RecordedItem{}, second...), segmentMessage("c1", "t3", 40, ""))
+	inputs := SegmentInputs{Sessions: []RecordedSession{
+		{Provider: ProviderClaude, ID: "third", Items: third},
+		{Provider: ProviderClaude, ID: "first", Items: first},
+		{Provider: ProviderClaude, ID: "second", Items: second},
+	}}
+	order := func(report SegmentReport) []string {
+		var ids []string
+		for _, session := range report.Sessions {
+			ids = append(ids, session.ID)
+		}
+		return ids
+	}
+	before := BuildSegmentReport(inputs)
+	// first was removed: a1 and a2 are withheld. third reclaims a1 and b1,
+	// second a1 too: a1 goes to second, which started first of the two; a2
+	// stays first's, which started first and is not sent, and b1 stays
+	// second's.
+	inputs.Withheld = map[ProviderKind]map[string]string{ProviderClaude: {"a1": "first", "a2": "first"}}
+	inputs.Reclaimed = map[string]map[string]bool{
+		CollectorSessionKey(ProviderClaude, "third"):  {"a1": true, "b1": true},
+		CollectorSessionKey(ProviderClaude, "second"): {"a1": true},
+	}
+	report := BuildSegmentReport(inputs)
+	for id, want := range map[string][2]int{"first": {1, 1}, "second": {2, 1}, "third": {1, 3}} {
+		session := segmentSession(t, report, id)
+		if session.Records != want[0] || session.CopiedRecords != want[1] {
+			t.Fatalf("%s: records=%d copied=%d, want %v", id, session.Records, session.CopiedRecords, want)
+		}
+	}
+	// b1 was second's: the removed session that holds it now, third, did
+	// not start first, and nobody reclaims it. It belongs to none.
+	inputs.Withheld[ProviderClaude]["b1"] = "third"
+	delete(inputs.Reclaimed[CollectorSessionKey(ProviderClaude, "third")], "b1")
+	report = BuildSegmentReport(inputs)
+	for id, want := range map[string][2]int{"first": {1, 1}, "second": {1, 2}, "third": {1, 3}} {
+		session := segmentSession(t, report, id)
+		if session.Records != want[0] || session.CopiedRecords != want[1] {
+			t.Fatalf("b1 withheld: %s: records=%d copied=%d, want %v", id, session.Records, session.CopiedRecords, want)
+		}
+	}
+	if got := segmentSession(t, report, "third").CopiedFrom; !reflect.DeepEqual(got, []string{"first", "second"}) {
+		t.Fatalf("third copied from %v", got)
+	}
+	if !reflect.DeepEqual(order(report), order(before)) {
+		t.Fatalf("order %v, was %v", order(report), order(before))
+	}
+	// Named as reclaimed without being withheld, a record stays with the
+	// session that started first.
+	inputs.Withheld = nil
+	report = BuildSegmentReport(inputs)
+	for id, want := range map[string][2]int{"first": {2, 0}, "second": {1, 2}, "third": {1, 3}} {
+		session := segmentSession(t, report, id)
+		if session.Records != want[0] || session.CopiedRecords != want[1] {
+			t.Fatalf("not withheld: %s: records=%d copied=%d, want %v", id, session.Records, session.CopiedRecords, want)
+		}
+	}
+}
+
 func TestSegmentSessionWithoutCommitsIsPlacedWhereItWorked(t *testing.T) {
 	feature := RecordedWorktree{Root: "/work/app-feature", Current: "feature"}
 	report := BuildSegmentReport(SegmentInputs{
@@ -1024,10 +1090,13 @@ func TestSegmentReportNamesTheRecordsBehindEveryRange(t *testing.T) {
 		// The segment that ends at the commit keeps the rest of its turn; the
 		// record after it is the uncommitted part.
 		// The files of a session written in two are both named.
-		"original": {Provider: ProviderClaude, ID: "original", Source: "/home/dev/original.jsonl", Continued: []string{"/home/dev/elsewhere/original.jsonl"}, Ranges: [][]string{{"m1", "m2", "m3"}, {"m4"}}},
-		// The copied records belong to the original and are in no range of the fork.
-		"fork":  {Provider: ProviderClaude, ID: "fork", Source: "/home/dev/fork.jsonl", Ranges: [][]string{{"f1", "f2"}}},
-		"empty": {Provider: ProviderCodex, ID: "empty", Ranges: [][]string{}},
+		"original": {Provider: ProviderClaude, ID: "original", Source: "/home/dev/original.jsonl", Continued: []string{"/home/dev/elsewhere/original.jsonl"}, Ranges: [][]string{{"m1", "m2", "m3"}, {"m4"}},
+			Read: []SessionRecordRead{{ID: "m1"}, {ID: "m2"}, {ID: "m3"}, {ID: "m4"}}},
+		// The copied records belong to the original and are in no range of
+		// the fork; they are read in its file all the same.
+		"fork": {Provider: ProviderClaude, ID: "fork", Source: "/home/dev/fork.jsonl", Ranges: [][]string{{"f1", "f2"}},
+			Read: []SessionRecordRead{{ID: "m1", Copy: true}, {ID: "m2", Copy: true}, {ID: "m3", Copy: true}, {ID: "f1"}, {ID: "f2"}}},
+		"empty": {Provider: ProviderCodex, ID: "empty", Ranges: [][]string{}, Read: []SessionRecordRead{}},
 	}
 	for index, session := range report.Sessions {
 		if records[index].ID != session.ID || !reflect.DeepEqual(records[index], want[session.ID]) {

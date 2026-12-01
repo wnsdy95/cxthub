@@ -149,6 +149,9 @@ type RecordedSession struct {
 	// whose usage cxt does not read yet leaves it false.
 	UsageRead bool
 	Items     []RecordedItem
+	// Aside is what the reader set aside of the session's files, nil when
+	// it read every one of them with the others.
+	Aside *RecordedAside
 }
 
 // RecordedAgentCall is one agent-to-agent call a tool recorded. Sender and
@@ -233,6 +236,21 @@ type SegmentInputs struct {
 	Sessions []RecordedSession
 	Calls    []RecordedAgentCall
 	Unread   []UnreadSessionRecord
+	// Withheld names, by tool and record identifier, the records of sessions
+	// removed from the server: those a removed session owns, and those the
+	// last report this computer sent of one holds. The value is
+	// the identifier of the removed session. Such a record belongs to the
+	// first session, in the order they started, that names it in Reclaimed;
+	// else to the removed session, when it is the one that started first,
+	// which is not sent; else to none. So removing a session never brings its
+	// records back in another session's report or conversation, whoever
+	// started first.
+	Withheld map[ProviderKind]map[string]string
+	// Reclaimed names, by CollectorSessionKey of a session, withheld records
+	// the session takes: the report the server holds of it holds them
+	// already, as the history of a session a fork took over before the fork
+	// was removed.
+	Reclaimed map[string]map[string]bool
 }
 
 // SegmentRange is a part of one session. It names the first and last record by
@@ -499,6 +517,10 @@ type SessionRecordRanges struct {
 	Source    string
 	Continued []string
 	Ranges    [][]string
+	// Read lists every record the session's files give, once and in their
+	// order: the records the ranges name and the copies of records that
+	// belong to another session.
+	Read []SessionRecordRead
 	// Usage is the token usage of the same records, counted by
 	// SessionUsageSlots and split at the same ranges; nil when the tool's
 	// usage was not read.
@@ -530,7 +552,7 @@ func BuildSegmentReportWithRecords(in SegmentInputs) (SegmentReport, []SessionRe
 		}
 		return a.Parent < b.Parent
 	})
-	assignRecordOwners(states)
+	assignRecordOwners(states, in.Withheld, in.Reclaimed)
 
 	roots := newWorktreeRoots(in.Git.Worktrees)
 	commits := newCommitIndex(in.Git.Commits)
@@ -560,6 +582,25 @@ func BuildSegmentReportWithRecords(in SegmentInputs) (SegmentReport, []SessionRe
 				out = append(out, state.record.Items[state.own[position]].ID)
 			}
 			return out
+		}
+		// Every record of the files, once: a copy of an earlier record of
+		// the same session is the same record, and was counted where it
+		// was first read.
+		own := make([]bool, len(state.record.Items))
+		for _, position := range state.own {
+			own[position] = true
+		}
+		seen := make(map[string]struct{}, len(state.record.Items))
+		ranges.Read = make([]SessionRecordRead, 0, len(state.record.Items))
+		for position, item := range state.record.Items {
+			if _, dup := seen[item.ID]; dup && item.ID != "" {
+				continue
+			}
+			if item.ID != "" {
+				seen[item.ID] = struct{}{}
+			}
+			_, withheld := in.Withheld[state.record.Provider][item.ID]
+			ranges.Read = append(ranges.Read, SessionRecordRead{ID: item.ID, Copy: !own[position], Withheld: withheld && !own[position]})
 		}
 		// bounds are the first own position of every range, in order.
 		var bounds []int
@@ -603,7 +644,24 @@ type recordHolderKey struct {
 // sessions belongs to the one that started first. Because a copy keeps its
 // original time, a session starts at its earliest record no other session
 // holds; a session whose records were all copied onward starts at its last.
-func assignRecordOwners(states []*segmentSessionState) {
+//
+// A withheld record, one a session removed from the server held, belongs
+// instead to the first session that names it in reclaimed, as the report the
+// server holds of that session holds it already; else it stays with the
+// removed session when that one started first, and belongs to none
+// otherwise: it is then a copy in the files of every session that holds it.
+// Who starts first does not change with it, so the sessions keep their
+// order.
+func assignRecordOwners(states []*segmentSessionState, withheld map[ProviderKind]map[string]string, reclaimed map[string]map[string]bool) {
+	keys := make([]string, len(states))
+	for index, state := range states {
+		keys[index] = CollectorSessionKey(state.record.Provider, state.record.ID)
+	}
+	// earlier reports whether other started before owner; states are
+	// sorted, so the lower index wins a tie on time.
+	earlier := func(other, owner int) bool {
+		return states[other].startedMs < states[owner].startedMs || (states[other].startedMs == states[owner].startedMs && other < owner)
+	}
 	holders := map[recordHolderKey][]int{}
 	for index, state := range states {
 		seen := map[string]struct{}{}
@@ -649,19 +707,30 @@ func assignRecordOwners(states []*segmentSessionState) {
 				continue
 			}
 			seen[item.ID] = struct{}{}
-			owner := index
+			by, held := withheld[state.record.Provider][item.ID]
+			owner, taker := index, -1
 			for _, other := range holders[recordHolderKey{state.record.Provider, item.ID}] {
-				// states are sorted, so the lower index wins a tie on time.
-				if states[other].startedMs < states[owner].startedMs || (states[other].startedMs == states[owner].startedMs && other < owner) {
+				if earlier(other, owner) {
 					owner = other
 				}
+				if held && reclaimed[keys[other]][item.ID] && (taker < 0 || earlier(other, taker)) {
+					taker = other
+				}
+			}
+			switch {
+			case held && taker >= 0:
+				owner = taker
+			case held && states[owner].record.ID != by:
+				owner = -1
 			}
 			if owner == index {
 				state.own = append(state.own, position)
 				continue
 			}
 			state.copied++
-			state.copiedFrom[owner] = struct{}{}
+			if owner >= 0 {
+				state.copiedFrom[owner] = struct{}{}
+			}
 		}
 	}
 }

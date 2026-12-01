@@ -13,6 +13,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -305,12 +306,13 @@ func (r *ClaudeRecords) ReadSessionRecords(ctx context.Context, scope domain.Ses
 	calls := map[string]map[string]string{}
 	runs := map[string]map[string]claudeRun{}
 	for _, id := range ids {
-		var held []claudeFile
+		var held, aside []claudeFile
 		for _, file := range files[id] {
 			if claudeFileWorksIn(file, inScope) {
 				held = append(held, file)
 				continue
 			}
+			aside = append(aside, file)
 			alone := domain.RecordedSession{Provider: domain.ProviderClaude, ID: id, Scope: domain.SessionScopeFolder, Source: file.path, UsageRead: true, Items: file.items}
 			addClaudeSession(&batch, alone, inScope, file)
 		}
@@ -320,7 +322,7 @@ func (r *ClaudeRecords) ReadSessionRecords(ctx context.Context, scope domain.Ses
 		merged := mergeClaudeFiles(held)
 		calls[id], runs[id] = merged.calls, merged.runs
 		session := domain.RecordedSession{Provider: domain.ProviderClaude, ID: id, Scope: domain.SessionScopeFolder,
-			Source: merged.sources[0], Continued: merged.sources[1:], UsageRead: true, Items: merged.items}
+			Source: merged.sources[0], Continued: merged.sources[1:], UsageRead: true, Items: merged.items, Aside: claudeAside(files[id], aside)}
 		addClaudeSession(&batch, session, inScope, merged.files...)
 	}
 	for _, key := range order {
@@ -447,6 +449,47 @@ func mergeClaudeFiles(files []claudeFile) claudeSessionFiles {
 		out.items = append(out.items, owned[pick][next[pick]])
 		next[pick]++
 	}
+}
+
+// claudeAside says what was set aside of a session read from some of its
+// files: the folders the other files worked in, and the records of all its
+// files in the order they would be read in together. A report the server
+// holds of the session may name those records, from when the folders were
+// the repository's, as a worktree since removed is; nothing of them is sent.
+//
+// A file's folder is where its first record worked. It is named as a worktree
+// that is gone only when no folder is there now, as after git worktree
+// remove, so that adding a worktree there again is a way back. A folder that
+// is there was not removed with a worktree: it is the folder a session began
+// in before it went into the repository, as the home folder, or a folder of
+// another repository, and is said as such.
+func claudeAside(files, aside []claudeFile) *domain.RecordedAside {
+	if len(aside) == 0 {
+		return nil
+	}
+	out := &domain.RecordedAside{}
+	seen := map[string]struct{}{}
+	for _, file := range aside {
+		folder := ""
+		for _, item := range file.items {
+			if item.Folder != "" {
+				folder = item.Folder
+				break
+			}
+		}
+		if _, err := os.Lstat(folder); folder == "" || !errors.Is(err, os.ErrNotExist) {
+			out.Elsewhere = true
+			continue
+		}
+		if _, known := seen[folder]; !known {
+			seen[folder] = struct{}{}
+			out.Folders = append(out.Folders, folder)
+		}
+	}
+	for _, item := range mergeClaudeFiles(files).items {
+		out.Read = append(out.Read, item.ID)
+	}
+	return out
 }
 
 // claudeFileWorksIn reports whether a session file holds a record of work

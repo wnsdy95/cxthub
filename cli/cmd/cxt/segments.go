@@ -81,6 +81,9 @@ func newSegmentUploader(cfg config, cache string) (*app.SegmentUploadService, er
 	}, memory.NewRuleDistiller(), capture.ScrubNativeMemory))
 	// Sessions that were removed from the server are not sent again.
 	service.WithRemovals(remote)
+	// A report the server holds with records the tool's files here no longer
+	// have is not replaced: that would drop them from the server.
+	service.WithRecordGuard(remote)
 	// The token usage of each session goes up after its report, pinned to
 	// the report the server holds.
 	service.WithUsage(remote)

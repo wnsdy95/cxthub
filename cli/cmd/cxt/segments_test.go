@@ -220,6 +220,8 @@ type segmentsTestServer struct {
 	held   map[string]string
 	answer func(session string) (int, string)
 	token  string
+	// reads names each session whose report was read back.
+	reads []string
 }
 
 type segmentsTestRequest struct {
@@ -350,6 +352,7 @@ func (s *segmentsTestServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		_ = json.NewEncoder(w).Encode(listed)
 	case r.Method == http.MethodGet && strings.Contains(r.URL.Path, "/anchored-sessions/claude/"):
+		s.reads = append(s.reads, r.URL.Path[strings.LastIndex(r.URL.Path, "/")+1:])
 		raw, ok := s.held[r.URL.Path[strings.LastIndex(r.URL.Path, "/")+1:]]
 		if !ok {
 			w.WriteHeader(http.StatusNotFound)

@@ -203,6 +203,44 @@ func DiagnoseSegments(in SegmentDiagnosisInput) SegmentDiagnosis {
 	for _, listing := range in.Kept {
 		kept[keyOf(listing.Provider, listing.SessionID)] = listing
 	}
+	// A session whose last upload found that the server's report holds
+	// records the tool's files here no longer have, and left it as it was.
+	protected := map[SessionUploadKey]SessionUploadLogEntry{}
+	for key, listing := range kept {
+		if entry, ok := LastHeldBack(listing.Log); ok {
+			protected[key] = entry
+		}
+	}
+	notReplaced := func(key SessionUploadKey, entry SessionUploadLogEntry) {
+		why := "replacing the report would drop those records from the server; if the tool's files come back, the next upload sends the session as usual, and " + DropMissingCommand(key) + " replaces the report only if losing them is what you want"
+		switch remedy, allow := entry.Lacking.Remedy(), entry.Lacking.AllowAgain(); {
+		case remedy != "":
+			why = "replacing the report would drop those records from the server; " + remedy + ", and " + DropMissingCommand(key) + " replaces the report only if losing them is what you want"
+		case allow != "":
+			why = "replacing the report would drop those records from the server; " + allow + ", and " + DropMissingCommand(key) + " replaces the report only if losing them is what you want"
+		case entry.Lacking.Held > 0:
+			why = "replacing the report would drop those records from the server; " + DropMissingCommand(key) + " replaces the report only if losing them is what you want"
+		}
+		// What the log here last says of the sessions the records wait on,
+		// when the server did not take them.
+		for _, owner := range append(append([]string(nil), entry.Lacking.Unstored...), entry.Lacking.Refused...) {
+			provider, id, named := strings.Cut(owner, " ")
+			if !named {
+				continue
+			}
+			line, ok := lastReportLine(kept[keyOf(ProviderKind(provider), id)].Log)
+			switch {
+			case !ok:
+			case line.Reason != "" && (line.Report == SegmentPushRefused || line.Report == SegmentPushKept):
+				why += "; the last upload of " + owner + " from this computer was " + string(line.Report) + ": " + line.Reason
+			case line.Content == SegmentContentNotUploaded && line.ContentReason != "" && (line.Report == SegmentPushStored || line.Report == SegmentPushUnchanged):
+				why += "; the last upload of " + owner + " from this computer was " + string(line.Report) + " without its conversation: " + line.ContentReason
+			}
+		}
+		add(SegmentFinding{Code: "not-replaced", Problem: true, Session: ptrKey(key),
+			What: fmt.Sprintf("the server's report of %s holds %s, so no upload replaces it and nothing of the session is sent", name(key), entry.Lacking.Says()),
+			Why:  why, Fix: RecordsLackingFix(key, entry.Lacking)})
+	}
 
 	// 4. The collector against what the tools recorded since it last ran.
 	if !lastRun.IsZero() && in.AutoOn {
@@ -236,6 +274,17 @@ func DiagnoseSegments(in SegmentDiagnosisInput) SegmentDiagnosis {
 	}
 
 	if in.Server == nil {
+		// What the last upload found is all there is to go by.
+		keys := make([]SessionUploadKey, 0, len(protected))
+		for key := range protected {
+			if _, held := local[key]; held {
+				keys = append(keys, key)
+			}
+		}
+		sort.Slice(keys, func(i, j int) bool { return name(keys[i]) < name(keys[j]) })
+		for _, key := range keys {
+			notReplaced(key, protected[key])
+		}
 		if in.ServerError != "" {
 			fix := ""
 			lower := strings.ToLower(in.ServerError)
@@ -301,7 +350,14 @@ func DiagnoseSegments(in SegmentDiagnosisInput) SegmentDiagnosis {
 			add(SegmentFinding{Code: "archived", Session: ptrKey(key), What: fmt.Sprintf("%s is archived on the server since %s", name(key), server.ArchivedAt),
 				Why: "an archived session is left out of commits, the search and the summaries, for every reader", Fix: "cxt segments unarchive " + name(key)})
 		}
-		if server.Records < session.Records {
+		entry, held := protected[key]
+		// Only while the server still holds the report the upload left as
+		// it was; otherwise the next upload compares again.
+		held = held && (entry.ServerHash == "" || entry.ServerHash == server.BodyHash)
+		if held {
+			notReplaced(key, entry)
+		}
+		if server.Records < session.Records && !held {
 			add(SegmentFinding{Code: "server-behind", Problem: true, Session: ptrKey(key),
 				What: fmt.Sprintf("the server holds %d of the %d records this computer has of %s", server.Records, session.Records, name(key)),
 				Why:  "the collector has not sent what was recorded since, or its memory says it did", Fix: "cxt segments push " + name(key)})
@@ -378,8 +434,16 @@ func DiagnoseSegments(in SegmentDiagnosisInput) SegmentDiagnosis {
 			Why: why, Fix: "cxt segments push"})
 	} else {
 		for _, key := range absent {
-			add(SegmentFinding{Code: "not-on-server", Problem: true, Session: ptrKey(key), What: name(key) + " is not on the server",
-				Why: "the collector uploads only sessions recorded since it first ran here, and only while it works", Fix: "cxt segments push " + name(key)})
+			why, fix := "the collector uploads only sessions recorded since it first ran here, and only while it works", "cxt segments push "+name(key)
+			if line, ok := lastReportLine(kept[key].Log); ok && line.Report == SegmentPushRefused && line.Reason != "" {
+				// Another upload meets the same refusal, but for a part the
+				// server no longer holds, which the next upload sends again.
+				why = "the server refused its last upload from this computer: " + line.Reason
+				if !strings.Contains(line.Reason, "content_not_held") {
+					why, fix = why+"; another upload meets the same refusal", ""
+				}
+			}
+			add(SegmentFinding{Code: "not-on-server", Problem: true, Session: ptrKey(key), What: name(key) + " is not on the server", Why: why, Fix: fix})
 		}
 	}
 	if noCopy > 0 {
@@ -426,6 +490,16 @@ func convertedOnServer(copyOf SessionUploadListing, server AnchoredSessionListed
 		}
 	}
 	return false
+}
+
+// lastReportLine is the newest log line that says what happened to a report.
+func lastReportLine(log []SessionUploadLogEntry) (SessionUploadLogEntry, bool) {
+	for index := len(log) - 1; index >= 0; index-- {
+		if log[index].Report != "" {
+			return log[index], true
+		}
+	}
+	return SessionUploadLogEntry{}, false
 }
 
 // lastServerHash is the hash the server answered for the report of the

@@ -227,6 +227,16 @@ func (f segmentUploaderFunc) PushSegmentsOf(ctx context.Context, cwd string, key
 	return result, err
 }
 
+// PushSessionDroppingMissing answers what the function answers.
+func (f segmentUploaderFunc) PushSessionDroppingMissing(ctx context.Context, cwd string, _ domain.SessionUploadKey) (domain.SegmentPushResult, error) {
+	return f(ctx, cwd)
+}
+
+// ResendSessionDroppingMissing answers what the function answers.
+func (f segmentUploaderFunc) ResendSessionDroppingMissing(ctx context.Context, cwd string, _ domain.SessionUploadKey) (domain.SegmentPushResult, error) {
+	return f(ctx, cwd)
+}
+
 // A session whose conversation could not be uploaded, and whose earlier
 // report and conversation the server kept, is listed as kept with the reason,
 // not as refused or as stored without its conversation, and is no failure.
@@ -522,8 +532,22 @@ func (u segmentNamedUploader) ResendSession(_ context.Context, _ string, key dom
 	return u.result, u.err
 }
 
+// ResendSessionDroppingMissing names the one session it was asked for,
+// after the same marker.
+func (u segmentNamedUploader) ResendSessionDroppingMissing(_ context.Context, _ string, key domain.SessionUploadKey) (domain.SegmentPushResult, error) {
+	*u.asked = []domain.SessionUploadKey{{Provider: "drop-missing"}, key}
+	return u.result, u.err
+}
+
 func (u segmentNamedUploader) PushSegmentsOf(_ context.Context, _ string, keys []domain.SessionUploadKey) (domain.SegmentPushResult, error) {
 	*u.asked = keys
+	return u.result, nil
+}
+
+// PushSessionDroppingMissing names the one session it was asked for, after
+// a marker that tells it from a push that keeps the server's report.
+func (u segmentNamedUploader) PushSessionDroppingMissing(_ context.Context, _ string, key domain.SessionUploadKey) (domain.SegmentPushResult, error) {
+	*u.asked = []domain.SessionUploadKey{{Provider: "drop-missing"}, key}
 	return u.result, nil
 }
 
@@ -668,18 +692,36 @@ func TestSegmentsRefreshArchiveAndResendSayWhatWasDone(t *testing.T) {
 	uploader := segmentNamedUploader{asked: &asked, result: domain.SegmentPushResult{Version: 1, Stored: 1, Sessions: []domain.SegmentPushSession{
 		{Provider: key.Provider, ID: key.SessionID, State: domain.SegmentPushStored, Revision: 1, Content: domain.SegmentContentStored, Summaries: 2}}}}
 	out.Reset()
-	if err := RunSegmentsResend(context.Background(), uploader, "/work/app", []string{"codex", "thread-1"}, false, &out); err != nil || len(asked) != 1 || asked[0] != key ||
+	if err := RunSegmentsResend(context.Background(), uploader, "/work/app", []string{"codex", "thread-1"}, false, false, &out); err != nil || len(asked) != 1 || asked[0] != key ||
 		!strings.Contains(out.String(), "Sent again from the copy under .cxt/sessions: report stored (revision 1), with its conversation, 2 summaries written again") {
 		t.Fatalf("resend: %v asked=%+v %s", err, asked, out.String())
+	}
+	// A copy the server holds a newer report than is not sent, and that is
+	// no failure; --drop-missing asks for it all the same, and the output
+	// says what that dropped.
+	lacking := domain.RecordsLacking{Records: 3, From: "2031-01-02T08:00:00Z", To: "2031-01-02T08:30:00Z"}
+	uploader.result = domain.SegmentPushResult{Version: 1, Protected: 1, Sessions: []domain.SegmentPushSession{{Provider: key.Provider, ID: key.SessionID, State: domain.SegmentPushProtected,
+		Revision: 9, Lacking: &lacking, Reason: domain.ResendLackingReason(key, 9, lacking)}}}
+	out.Reset()
+	if err := RunSegmentsResend(context.Background(), uploader, "/work/app", []string{"codex", "thread-1"}, false, false, &out); err != nil ||
+		!strings.Contains(out.String(), "Nothing was sent: the server holds a report of this session (revision 9) with 3 records, from 2031-01-02T08:00:00Z to 2031-01-02T08:30:00Z, that the copy under .cxt/sessions does not have") ||
+		!strings.Contains(out.String(), "cxt segments resend codex thread-1 --drop-missing sends it all the same") {
+		t.Fatalf("a newer report: %v %s", err, out.String())
+	}
+	uploader.result = domain.SegmentPushResult{Version: 1, Stored: 1, Sessions: []domain.SegmentPushSession{{Provider: key.Provider, ID: key.SessionID, State: domain.SegmentPushStored, Revision: 10, Lacking: &lacking}}}
+	out.Reset()
+	if err := RunSegmentsResend(context.Background(), uploader, "/work/app", []string{"codex", "thread-1"}, true, false, &out); err != nil || len(asked) != 2 || asked[0].Provider != "drop-missing" ||
+		!strings.Contains(out.String(), "Replaced as asked: the server's report held 3 records of it, from 2031-01-02T08:00:00Z to 2031-01-02T08:30:00Z, that the copy did not have") {
+		t.Fatalf("resend --drop-missing: %v asked=%+v %s", err, asked, out.String())
 	}
 	// A removed session and a refused copy fail, saying why.
 	uploader.result = domain.SegmentPushResult{Version: 1, Removed: 1, Sessions: []domain.SegmentPushSession{{Provider: key.Provider, ID: key.SessionID, State: domain.SegmentPushRemoved, Reason: "you removed it from the server"}}}
 	out.Reset()
-	if err := RunSegmentsResend(context.Background(), uploader, "/work/app", []string{"codex", "thread-1"}, false, &out); err == nil || !strings.Contains(out.String(), "Nothing was sent: you removed it from the server") {
+	if err := RunSegmentsResend(context.Background(), uploader, "/work/app", []string{"codex", "thread-1"}, false, false, &out); err == nil || !strings.Contains(out.String(), "Nothing was sent: you removed it from the server") {
 		t.Fatalf("a removed session: %v %s", err, out.String())
 	}
 	uploader.result = domain.SegmentPushResult{Version: 1, Refused: 1, Sessions: []domain.SegmentPushSession{{Provider: key.Provider, ID: key.SessionID, State: domain.SegmentPushRefused, Reason: "synthetic refusal"}}}
-	if err := RunSegmentsResend(context.Background(), uploader, "/work/app", []string{"codex", "thread-1"}, false, &out); err == nil || !strings.Contains(err.Error(), "the server refused the copy of codex thread-1: synthetic refusal") {
+	if err := RunSegmentsResend(context.Background(), uploader, "/work/app", []string{"codex", "thread-1"}, false, false, &out); err == nil || !strings.Contains(err.Error(), "the server refused the copy of codex thread-1: synthetic refusal") {
 		t.Fatalf("a refused copy: %v", err)
 	}
 	// A copy rewritten to name the documents that were sent says so; one that
@@ -687,14 +729,14 @@ func TestSegmentsRefreshArchiveAndResendSayWhatWasDone(t *testing.T) {
 	resent := []domain.SegmentPushSession{{Provider: key.Provider, ID: key.SessionID, State: domain.SegmentPushUnchanged, Revision: 3, Content: domain.SegmentContentStored}}
 	uploader.result = domain.SegmentPushResult{Version: 1, Unchanged: 1, Sessions: resent, LocalRecords: &domain.SegmentPushLocalRecords{Kept: 1}}
 	out.Reset()
-	if err := RunSegmentsResend(context.Background(), uploader, "/work/app", []string{"codex", "thread-1"}, false, &out); err != nil ||
+	if err := RunSegmentsResend(context.Background(), uploader, "/work/app", []string{"codex", "thread-1"}, false, false, &out); err != nil ||
 		!strings.Contains(out.String(), "report unchanged (revision 3), with its conversation\nThe copy under .cxt/sessions and its log now name the documents that were sent, in the format the server reads.") {
 		t.Fatalf("a rewritten copy: %v %s", err, out.String())
 	}
 	uploader.result.LocalRecords = &domain.SegmentPushLocalRecords{NotKept: "synthetic disk failure"}
 	for _, asJSON := range []bool{false, true} {
 		out.Reset()
-		err := RunSegmentsResend(context.Background(), uploader, "/work/app", []string{"codex", "thread-1"}, asJSON, &out)
+		err := RunSegmentsResend(context.Background(), uploader, "/work/app", []string{"codex", "thread-1"}, false, asJSON, &out)
 		if err == nil || !strings.Contains(err.Error(), "the copy of codex thread-1 under .cxt/sessions was not written whole; cxt segments resend codex thread-1 writes it once it can be") {
 			t.Fatalf("a copy not written (json %v): %v", asJSON, err)
 		}
@@ -704,7 +746,7 @@ func TestSegmentsRefreshArchiveAndResendSayWhatWasDone(t *testing.T) {
 		}
 	}
 	uploader.err = errors.New("no copy is kept")
-	if err := RunSegmentsResend(context.Background(), uploader, "/work/app", []string{"codex", "thread-1"}, false, &out); err == nil {
+	if err := RunSegmentsResend(context.Background(), uploader, "/work/app", []string{"codex", "thread-1"}, false, false, &out); err == nil {
 		t.Fatal("a missing copy succeeded")
 	}
 }
@@ -786,5 +828,94 @@ func TestSegmentsForkSaysWhatWasMadeAndHowToStartIt(t *testing.T) {
 	}
 	if err := RunSegmentsFork(context.Background(), nil, "/work/app", nil, "ccccccc", "topic/again", "", false, &out); err == nil {
 		t.Fatal("a missing service must be an error")
+	}
+}
+
+// A session whose report on the server holds records this computer no
+// longer has is listed on one line with the count, the times and the
+// command, and is no failure; --drop-missing goes to the one session named,
+// and what a replacement dropped is said.
+func TestRunSegmentsPushSaysWhichReportsWereNotReplaced(t *testing.T) {
+	lacking := domain.RecordsLacking{Records: 3158, From: "2031-01-01T05:03:00Z", To: "2031-01-01T20:30:00Z"}
+	key := domain.SessionUploadKey{Provider: domain.ProviderClaude, SessionID: "session-1"}
+	result := domain.SegmentPushResult{Version: 1, Stored: 1, Protected: 1, Sessions: []domain.SegmentPushSession{
+		{Provider: domain.ProviderClaude, ID: "session-1", State: domain.SegmentPushProtected, Revision: 59, Reason: domain.RecordsLackingReason(key, lacking), Lacking: &lacking},
+		{Provider: domain.ProviderClaude, ID: "session-2", State: domain.SegmentPushStored, Revision: 2},
+	}}
+	uploader := segmentUploaderFunc(func(context.Context, string) (domain.SegmentPushResult, error) { return result, nil })
+	var out bytes.Buffer
+	if err := RunSegmentsPush(context.Background(), uploader, "/work/app", nil, false, &out); err != nil {
+		t.Fatalf("a protected session failed the command: %v\n%s", err, out.String())
+	}
+	for _, want := range []string{
+		"Session reports: 1 stored, 0 unchanged, 0 refused, 1 not replaced (2 sessions)",
+		"Not replaced (1) — the server's report of these sessions holds records that the report built now leaves out; it is kept and nothing of them was sent",
+		"  claude session-1: the server's report holds 3158 records of this session, from 2031-01-01T05:03:00Z to 2031-01-01T20:30:00Z, that this session's files on this computer no longer have; it was kept and nothing of the session was sent. cxt segments push claude session-1 --drop-missing replaces it and drops them from the server",
+	} {
+		if !strings.Contains(out.String(), want) {
+			t.Fatalf("missing %q in:\n%s", want, out.String())
+		}
+	}
+	if strings.Contains(out.String(), "Replaced as asked") || strings.Count(out.String(), "claude session-1:") != 1 {
+		t.Fatalf("output:\n%s", out.String())
+	}
+
+	var asked []domain.SessionUploadKey
+	replaced := domain.SegmentPushResult{Version: 1, Stored: 1, Sessions: []domain.SegmentPushSession{
+		{Provider: domain.ProviderClaude, ID: "session-1", State: domain.SegmentPushStored, Revision: 60, Lacking: &lacking}}}
+	named := segmentNamedUploader{result: replaced, asked: &asked}
+	out.Reset()
+	if err := RunSegmentsPushDroppingMissing(context.Background(), named, "/work/app", []string{"claude", "session-1"}, false, &out); err != nil ||
+		len(asked) != 2 || asked[0].Provider != "drop-missing" || asked[1] != key {
+		t.Fatalf("%v asked=%+v", err, asked)
+	}
+	if want := "Replaced as asked: claude session-1 was stored although the server's report held 3158 records of this session, from 2031-01-01T05:03:00Z to 2031-01-01T20:30:00Z, that this session's files on this computer no longer have; they are no longer on the server"; !strings.Contains(out.String(), want) {
+		t.Fatalf("missing %q in:\n%s", want, out.String())
+	}
+	if err := RunSegmentsPushDroppingMissing(context.Background(), named, "/work/app", nil, false, &out); err == nil || !strings.Contains(err.Error(), "name it by its tool and its identifier") {
+		t.Fatalf("without a session: %v", err)
+	}
+	// From the entry point: the flag reaches that one session, and only a
+	// push of one named session takes it.
+	asked = nil
+	if err := Run(&Container{SegmentUpload: named}, []string{"cxt", "push", "claude", "session-1", "--drop-missing"}); err != nil || len(asked) != 2 || asked[1] != key {
+		t.Fatalf("cxt push claude session-1 --drop-missing: %v asked=%+v", err, asked)
+	}
+	// resend takes it too, for the one session it sends.
+	asked = nil
+	if err := Run(&Container{SegmentUpload: named}, []string{"cxt", "resend", "claude", "session-1", "--drop-missing"}); err != nil || len(asked) != 2 || asked[0].Provider != "drop-missing" || asked[1] != key {
+		t.Fatalf("cxt resend claude session-1 --drop-missing: %v asked=%+v", err, asked)
+	}
+	for _, args := range [][]string{
+		{"cxt", "push", "--drop-missing"},
+		{"cxt", "segments", "--drop-missing"},
+		{"cxt", "log", "claude", "session-1", "--drop-missing"},
+		{"cxt", "push", "--usage", "claude", "session-1", "--drop-missing"},
+		{"cxt", "resend", "--drop-missing"},
+		{"cxt", "allow", "claude", "session-1", "--drop-missing"},
+	} {
+		if err := Run(&Container{SegmentUpload: named}, args); err == nil || !strings.Contains(err.Error(), "unsupported argument or flag combination") {
+			t.Fatalf("%v: %v", args, err)
+		}
+	}
+}
+
+// A log line says what a protected run found and what a replacement dropped.
+func TestSegmentLogLineSaysWhatTheServersReportHeld(t *testing.T) {
+	lacking := domain.RecordsLacking{Records: 4, From: "2031-01-01T05:03:00Z", To: "2031-01-01T20:30:00Z"}
+	line := segmentLogLine(domain.SessionUploadLogEntry{At: "2031-01-03T00:00:00Z", Automatic: true, Report: domain.SegmentPushProtected, Revision: 59, Lacking: lacking})
+	if line != "automatic  report not replaced: the server's report (revision 59) holds 4 records of this session, from 2031-01-01T05:03:00Z to 2031-01-01T20:30:00Z, that this session's files on this computer no longer have; nothing was sent" {
+		t.Fatalf("protected: %q", line)
+	}
+	line = segmentLogLine(domain.SessionUploadLogEntry{At: "2031-01-03T00:01:00Z", Report: domain.SegmentPushStored, Revision: 60, Lacking: lacking})
+	if line != "requested  report stored (revision 60) · replaced as asked, dropping 4 records, from 2031-01-01T05:03:00Z to 2031-01-01T20:30:00Z, from the server" {
+		t.Fatalf("replaced: %q", line)
+	}
+	// Records a file set aside still holds: the line says where.
+	aside := lacking
+	aside.Held, aside.Folders = 4, []string{"/work/app-topic"}
+	line = segmentLogLine(domain.SessionUploadLogEntry{At: "2031-01-03T00:02:00Z", Report: domain.SegmentPushProtected, Revision: 59, Lacking: aside})
+	if !strings.Contains(line, "still hold them, from work in /work/app-topic, which is no longer inside one of the repository's worktrees; nothing was sent") {
+		t.Fatalf("set aside: %q", line)
 	}
 }

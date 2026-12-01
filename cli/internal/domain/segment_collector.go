@@ -69,6 +69,12 @@ type CollectorSessionState struct {
 	// sent again until the session's records or its report change: the
 	// server would refuse it again.
 	UsageRefused string `json:"usage_refused,omitempty"`
+	// HeldBack is the RecordsReadFingerprint of the records the run read
+	// that last held the session's report back, because the server's report
+	// holds records it did not have. A later run that reads the same records
+	// holds it back again without reading the server's report: nothing it
+	// could send is new.
+	HeldBack string `json:"held_back,omitempty"`
 }
 
 // CollectorRun records how the last automatic run ended, so that a collector
@@ -83,8 +89,11 @@ type CollectorRun struct {
 	Refused   int   `json:"refused"`
 	// Kept counts sessions whose earlier report and conversation the
 	// server kept, because the run could not upload the conversation.
-	Kept  int    `json:"kept,omitempty"`
-	Error string `json:"error,omitempty"`
+	Kept int `json:"kept,omitempty"`
+	// Protected counts sessions whose report on the server holds records
+	// the tool's files on this computer no longer have; they were not sent.
+	Protected int    `json:"protected,omitempty"`
+	Error     string `json:"error,omitempty"`
 	// UsageNotSent says why the run stopped sending token usage. It is no
 	// error of the run: the reports were sent all the same.
 	UsageNotSent string `json:"usage_not_sent,omitempty"`
