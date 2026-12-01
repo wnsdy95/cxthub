@@ -35,6 +35,15 @@ var captureLeftoverChanged = []string{
 	"storage_accounts", "storage_usage_ledger", "storage_usage_objects",
 }
 
+// What the migrations after 0171 add. The operator path applies the whole
+// release bundle, so they run with 0171: the tables they create, and the
+// columns they add to tables that stay, are left out of the image and checked
+// on their own.
+var (
+	captureLeftoverLaterTables  = []string{"anchored_session_usage"}
+	captureLeftoverLaterColumns = map[string][]string{"users": {"show_token_activity"}}
+)
+
 // The rows of every table that stays and that 0171 must not change.
 func captureLeftoverImage(test *testing.T, ctx context.Context, storage *PostgresStore) map[string]string {
 	test.Helper()
@@ -49,11 +58,15 @@ func captureLeftoverImage(test *testing.T, ctx context.Context, storage *Postgre
 	}
 	image := map[string]string{}
 	for _, table := range tables {
-		if slices.Contains(captureLeftoverTables, table) || slices.Contains(captureLeftoverChanged, table) {
+		if slices.Contains(captureLeftoverTables, table) || slices.Contains(captureLeftoverChanged, table) || slices.Contains(captureLeftoverLaterTables, table) {
 			continue
 		}
+		row := "to_jsonb(stored)"
+		for _, column := range captureLeftoverLaterColumns[table] {
+			row += " - '" + column + "'"
+		}
 		var body string
-		if err := storage.pool.QueryRow(ctx, `SELECT COALESCE(jsonb_agg(to_jsonb(stored) ORDER BY to_jsonb(stored)::text),'[]'::jsonb)::text FROM `+
+		if err := storage.pool.QueryRow(ctx, `SELECT COALESCE(jsonb_agg(`+row+` ORDER BY (`+row+`)::text),'[]'::jsonb)::text FROM `+
 			pgx.Identifier{"public", table}.Sanitize()+` stored`).Scan(&body); err != nil {
 			test.Fatal(table, err)
 		}
@@ -178,8 +191,13 @@ func TestPGDropCaptureLeftoversKeepsWhatStays(test *testing.T) {
 	ledgerBefore := captureLeftoverText(test, ctx, storage, `SELECT COALESCE(max(seq),0)::text FROM storage_usage_ledger WHERE namespace_id=$1`, namespace)
 	before := captureLeftoverImage(test, ctx, storage)
 
-	if n, err := storage.ApplyPublicMigrations(ctx, bundle); err != nil || n != 1 {
-		test.Fatal("apply 0171 with the operator path", n, err)
+	users := captureLeftoverText(test, ctx, storage, `SELECT count(*)::text FROM users`)
+	if n, err := storage.ApplyPublicMigrations(ctx, bundle); err != nil || n != 2 {
+		test.Fatal("apply 0171 and 0172 with the operator path", n, err)
+	}
+	// 0172 adds an empty table, and a column every user has at its default.
+	if added := captureLeftoverText(test, ctx, storage, `SELECT (SELECT count(*) FROM anchored_session_usage)||' '||(SELECT count(*) FROM users WHERE show_token_activity)`); added != "0 "+users {
+		test.Fatal("what 0172 added", added, users)
 	}
 	if err := storage.VerifyMigrations(ctx, bundle); err != nil {
 		test.Fatal("the migrated database must pass startup verification", err)

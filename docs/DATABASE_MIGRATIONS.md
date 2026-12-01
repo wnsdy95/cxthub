@@ -55,10 +55,10 @@ and offline tooling; production roots do not receive its apply capability.
 
 ## Current release catalog
 
-This source release requires the complete 171-file SQL bundle, from
-`0001_init.sql` through `0171_drop_capture_leftovers.sql`. Its catalog
+This source release requires the complete 172-file SQL bundle, from
+`0001_init.sql` through `0172_anchored_session_usage.sql`. Its catalog
 digest is
-`beabb7d608a577b1482c317f95971671b2c732c2e2e5a5781eb877683508422b`, matching
+`990b7e7442cd00d9e385ee30603adc68926a04178d5d3d252f252db54e7a3dee`, matching
 `releasedMigrationCatalogSHA256` in
 `backend/internal/adapters/store/migration_manifest.go`. Ship that exact bundle
 with the corresponding API, MCP, worker and operator artifacts. The current
@@ -120,10 +120,25 @@ rights the runtime principals had on the dropped tables go with the tables.
 0171 cannot be undone from the database. Follow
 [Upgrading to 0171](#upgrading-to-0171) below.
 
+**`0172_anchored_session_usage.sql` only adds; it destroys nothing.** It
+creates `anchored_session_usage`, the token usage of each session in
+15-minute UTC slots as its uploader's CLI counted it, with an index on
+`(uploader, repo_id, slot)`, and adds `users.show_token_activity`
+(`BOOLEAN NOT NULL DEFAULT true`), whether other viewers see a person's token
+activity on their profile. A session's usage rows are replaced whole on each
+upload and go with the session through the foreign key, as its commit links
+and open ranges do. The column's default is the one the server's code assumes
+(`domain.DefaultShowTokenActivity`); change both together, before the
+migration is released. The new table needs runtime rights of its own:
+`schemas/db/runtime_rights/0172.sql` gives them, as
+[Rights on the tables of this release](#rights-on-the-tables-of-this-release)
+describes. The new column needs none, because the rights on `users` are given
+on the whole table. Follow [Upgrading to 0172](#upgrading-to-0172) below.
+
 There is no automatic destructive schema downgrade. Do not remove Codex
 settings, edit migration receipts, rewrite historical SQL, or point an old
 binary at a substitute bundle to force startup. Recovery requires an artifact
-compatible with the actual database catalog (171 after this release's upgrade),
+compatible with the actual database catalog (172 after this release's upgrade),
 or a separately verified pre-upgrade backup recovery that explicitly accounts
 for writes after the backup. Local fixture tests are not evidence that a
 production backup or recovery has been tested.
@@ -250,6 +265,24 @@ line names each principal and what it may now do. The script grants nothing and
 stops when the tables are missing or when no principal but the owner has rights
 on `repos`. Running it again changes nothing. Migration 0171 creates no table
 and needs no rights of its own.
+
+Migration 0172 creates one table, `anchored_session_usage`, with a script of its
+own that follows the same rule: a principal that reads `repos` reads it, and a
+principal that writes `repos` inserts, updates and deletes in it (a session's
+usage is replaced whole). Run it after `--apply`, as the migration principal:
+
+```sh
+psql "$CXT_POSTGRES_DSN" -v ON_ERROR_STOP=1 -f schemas/db/runtime_rights/0172.sql
+```
+
+Without it every upload of a session's usage, every report upload or read of
+the Git host that opens a part of a session (the open parts of its usage are
+updated with it) and every profile's token activity answers "internal server
+error", and the log says `permission denied for table anchored_session_usage`. Both runtime
+services need it: the API writes usage and publications, and the MCP service's
+principal is given the same rights so that what either may do stays the same.
+The one-off Render job (`deploy/render-runtime-rights.yaml`) runs both scripts
+in order.
 
 ## Operator image and invocation
 
@@ -397,6 +430,57 @@ COMMIT;
 
 Then point the previous release at it and start it. What was written after the
 backup is lost.
+
+### Upgrading to 0172
+
+A database that holds 0171 needs only 0172. It adds a table and a column and
+destroys nothing, but the two releases still do not share a database:
+
+- A server of the previous release does not start on a database with 0172:
+  `database contains migration "0172_anchored_session_usage.sql" absent from
+  this image`. One that is still running when 0172 is applied keeps serving
+  until it restarts; it never reads the new table.
+- A server of this release does not start before 0172 is applied:
+  `migration "0172_anchored_session_usage.sql" is not applied`.
+- The operator image of the previous release cannot apply 0172: its compiled
+  catalog refuses the 172-file bundle.
+
+So, in a window:
+
+1. Build the operator image and the API and MCP images of this release before
+   the window, and keep automatic deploys of both services off.
+2. Stop the API, MCP and worker of the previous release.
+3. Take a backup of the whole database, with its owners and rights, and check
+   that it reads back (`pg_restore --list`). 0172 destroys nothing, but the
+   backup is the only way back (see below).
+4. Apply with the operator image of this release: `--apply` prints
+   `{"mode":"apply","applied":1,"verified":true}`.
+5. Give the runtime principals their rights on the new table:
+   `psql "$CXT_POSTGRES_DSN" -v ON_ERROR_STOP=1 -f schemas/db/runtime_rights/0172.sql`.
+   Its `NOTICE` lines name each principal.
+6. Check without `--apply`, as the operator and as each runtime principal.
+7. Start the API, MCP and worker of this release. Each logs `schema: verified`.
+
+To see that it worked, as the operator:
+
+```sql
+SELECT version FROM schema_migrations WHERE version = '0172_anchored_session_usage.sql';
+SELECT grantee, string_agg(privilege_type, ', ' ORDER BY privilege_type)
+  FROM information_schema.role_table_grants
+ WHERE table_name = 'anchored_session_usage' GROUP BY grantee;
+SELECT count(*), bool_and(show_token_activity) FROM users;   -- every user shown
+```
+
+Then open a profile page: `GET /api/v1/public/users/<handle>/token-activity`
+answers 200 with empty days until a cxt that sends usage uploads.
+
+0172 is not undone by editing the migration history. Since it only adds, a
+fault in this release is fixed forward. If the previous release must run
+again, stop this release, restore the backup of step 3 into an empty database
+with its owners and rights, rotate the epoch of every restored repository as
+for [Upgrading to 0171](#upgrading-to-0171), and start the previous release
+against it. What was written after the backup is lost; the usage comes back
+when each cxt uploads its sessions again.
 
 ## Moving a repository to another address
 

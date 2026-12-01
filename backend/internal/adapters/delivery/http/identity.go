@@ -28,7 +28,7 @@ type IdentityBackend interface {
 	Logout(ctx context.Context, sessionToken string) error
 	ResolveUser(ctx context.Context, bearer string) (domain.User, error)
 
-	UpdateProfile(ctx context.Context, u domain.User, username, nickname, avatar, locale *string) (domain.User, error)
+	UpdateAccount(ctx context.Context, u domain.User, username *string, patch domain.UserPreferencesPatch) (domain.User, error)
 	CreateCLIToken(ctx context.Context, userID, label string) (domain.Session, error)
 	CreateRepository(ctx context.Context, owner domain.User, name string) (domain.Repository, error)
 	UpdateRepositorySettings(ctx context.Context, userID, repositoryID string, p app.RepositoryPatch) (domain.Repository, error)
@@ -236,6 +236,7 @@ func (s *Server) registerIdentity(mux *http.ServeMux) {
 	// Anonymous public read: username/slug → public repository interpretation (private results in 404 — non-existence not exposed).
 	mux.HandleFunc("GET /api/v1/public/repositories/{username}/{slug}", s.optionalUser(s.publicRepository))
 	mux.HandleFunc("GET /api/v1/public/users/{username}", s.optionalUser(s.publicUser))
+	mux.HandleFunc("GET /api/v1/public/users/{username}/token-activity", s.optionalUser(s.signedInRateLimit("token-activity", tokenActivityReads, time.Minute, s.tokenActivity)))
 	mux.HandleFunc("POST /api/v1/repositories", s.requireUser(s.createRepository))
 	mux.HandleFunc("PATCH /api/v1/repositories/{repositoryID}", s.requireUser(s.patchRepository))
 	mux.HandleFunc("POST /api/v1/repositories/{repositoryID}/transfer", s.requireUser(s.transferRepository))
@@ -353,7 +354,7 @@ func (s *Server) createSession(w http.ResponseWriter, r *http.Request) {
 		_ = s.id.Logout(r.Context(), replaced) // clean up replaced previous session (idempotent — no-op if invalid cookie)
 	}
 	s.setSessionCookie(w, sess.Token, sess.ExpiresAt)
-	s.respond(w, sessionResponse{User: u, ExpiresAt: sess.ExpiresAt}, nil)
+	s.respond(w, sessionResponse{User: u.WithTokenActivitySetting(), ExpiresAt: sess.ExpiresAt}, nil)
 }
 
 // logout deletes the current session and expires the cookie.
@@ -363,27 +364,31 @@ func (s *Server) logout(w http.ResponseWriter, r *http.Request) {
 	s.respond(w, map[string]string{"status": "logged_out"}, err)
 }
 
+// me answers the signed-in account, with its settings spelled out.
 func (s *Server) me(w http.ResponseWriter, r *http.Request) {
 	u, _ := userFrom(r.Context())
-	s.respond(w, u, nil)
+	s.respond(w, u.WithTokenActivitySetting(), nil)
 }
 
 // updateMe updates account settings. nil fields are unchanged (partial PATCH).
 // username is a heavy change that alters the URL (422 format error / 409 conflict), nickname is free.
+// show_token_activity says whether other viewers see the account's token activity.
 // An older web client may still send load_mode, the removed load preference: the decoder ignores it.
 func (s *Server) updateMe(w http.ResponseWriter, r *http.Request) {
 	var body struct {
-		Username *string `json:"username"`
-		Nickname *string `json:"nickname"`
-		Avatar   *string `json:"avatar"`
-		Locale   *string `json:"locale"`
+		Username          *string `json:"username"`
+		Nickname          *string `json:"nickname"`
+		Avatar            *string `json:"avatar"`
+		Locale            *string `json:"locale"`
+		ShowTokenActivity *bool   `json:"show_token_activity"`
 	}
 	if !s.decode(w, r, &body) {
 		return
 	}
 	u, _ := userFrom(r.Context())
-	out, err := s.id.UpdateProfile(r.Context(), u, body.Username, body.Nickname, body.Avatar, body.Locale)
-	s.respond(w, out, err)
+	out, err := s.id.UpdateAccount(r.Context(), u, body.Username, domain.UserPreferencesPatch{Nickname: body.Nickname, Avatar: body.Avatar,
+		Locale: body.Locale, ShowTokenActivity: body.ShowTokenActivity})
+	s.respond(w, out.WithTokenActivitySetting(), err)
 }
 
 // patchRepository updates repository settings (visibility·policy — owner only, partial PATCH).

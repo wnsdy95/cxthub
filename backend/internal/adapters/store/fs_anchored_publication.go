@@ -84,7 +84,11 @@ func (s *FSStore) PutAnchoredPublication(ctx context.Context, repo domain.Conten
 	}
 	next = append(next, publication)
 	sortAnchoredPublications(next)
-	return writeRepoJSON(s.anchoredPublicationPath(repo), next)
+	if err := writeRepoJSON(s.anchoredPublicationPath(repo), next); err != nil {
+		return err
+	}
+	// What opened may open slots of the session's usage.
+	return s.refreshAnchoredUsageOpen(repo, publication.Provider, publication.SessionID, domain.PublishedOrdinals(publication.Ranges))
 }
 
 func (s *FSStore) ListAnchoredPublications(ctx context.Context, repo domain.ContentHash) ([]domain.AnchoredPublication, error) {

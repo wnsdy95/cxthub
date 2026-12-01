@@ -12,6 +12,8 @@ import (
 type AnchoredPublicationStore interface {
 	// GetAnchoredPublication answers an empty list for a session nothing is open of.
 	GetAnchoredPublication(context.Context, domain.ContentHash, domain.ProviderKind, string) ([]domain.AnchoredPublishedRange, error)
+	// PutAnchoredPublication replaces the session's list and computes again
+	// which slots of the session's token usage are open (AnchoredUsageStore).
 	PutAnchoredPublication(context.Context, domain.ContentHash, domain.AnchoredPublication) error
 	// ListAnchoredPublications lists every session of the repository that has an open range, by tool then identifier.
 	ListAnchoredPublications(context.Context, domain.ContentHash) ([]domain.AnchoredPublication, error)

@@ -38,6 +38,18 @@ type AnchoredSessions interface {
 	ReadAnchoredSessionFragments(ctx context.Context, repo domain.ContentHash, provider domain.ProviderKind, sessionID string, index, offset, limit, budget int) (domain.AnchoredFragmentPage, error)
 }
 
+// AnchoredUsage stores the token usage a member's CLI counted for one of that
+// member's sessions, and reads one person's token activity.
+type AnchoredUsage interface {
+	// PutAnchoredSessionUsage replaces a session's usage. Only the session's
+	// uploader may, and only against the stored report the usage names.
+	PutAnchoredSessionUsage(ctx context.Context, repo domain.ContentHash, provider domain.ProviderKind, sessionID string, usage domain.AnchoredSessionUsage) (domain.AnchoredUsageReceipt, error)
+	// TokenActivity adds up the token activity of the person with that
+	// handle per day of the viewer's zone, as the viewer may see it. viewer
+	// is the signed-in account, or empty for a reader who is not signed in.
+	TokenActivity(ctx context.Context, username, viewer string, request domain.TokenActivityRequest) (domain.TokenActivity, error)
+}
+
 // AnchoredSearch looks for a query in what the sessions tab shows: pull
 // requests, branches, commits, conversations and notes, as far as the caller
 // may read them.

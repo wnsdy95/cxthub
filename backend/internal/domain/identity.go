@@ -97,6 +97,28 @@ type User struct {
 	// Stored in the web switcher, applied by the client on login to ensure consistency across devices.
 	Locale    string    `json:"locale,omitempty"`
 	CreatedAt time.Time `json:"created_at"`
+	// ShowTokenActivity is the user's choice whether other viewers see the
+	// user's token activity; nil is the default (DefaultShowTokenActivity).
+	// It is changed only as a preference (UpdateUserPreferences): storing a
+	// user otherwise leaves it as it is stored.
+	ShowTokenActivity *bool `json:"show_token_activity,omitempty"`
+}
+
+// TokenActivityShown reports whether other viewers see the user's token
+// activity.
+func (u User) TokenActivityShown() bool {
+	if u.ShowTokenActivity == nil {
+		return DefaultShowTokenActivity
+	}
+	return *u.ShowTokenActivity
+}
+
+// WithTokenActivitySetting returns the user with the setting spelled out, as
+// the user's own account answers it.
+func (u User) WithTokenActivitySetting() User {
+	shown := u.TokenActivityShown()
+	u.ShowTokenActivity = &shown
+	return u
 }
 
 // Visibility is the repository public scope. Default is private (empty value is also interpreted as private).

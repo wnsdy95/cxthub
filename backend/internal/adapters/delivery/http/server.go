@@ -181,6 +181,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/v1/repos/{repoID}/anchored-search", s.guard(domain.RoleViewer, s.bulkRead(s.searchAnchored)))
 	mux.HandleFunc("GET /api/v1/repos/{repoID}/anchored-memory", s.guard(domain.RoleViewer, s.bulkRead(s.readAnchoredMemory)))
 	mux.HandleFunc("PUT /api/v1/repos/{repoID}/anchored-sessions/{provider}/{sessionID}/archive", s.guard(domain.RoleMember, s.setAnchoredSessionArchive))
+	mux.HandleFunc("PUT /api/v1/repos/{repoID}/anchored-sessions/{provider}/{sessionID}/usage", s.guard(domain.RoleMember, s.putAnchoredSessionUsage))
 	mux.HandleFunc("DELETE /api/v1/repos/{repoID}/anchored-sessions/{provider}/{sessionID}", s.guard(domain.RoleMember, s.removeAnchoredSession))
 	mux.HandleFunc("DELETE /api/v1/repos/{repoID}/anchored-sessions/{provider}/{sessionID}/removal", s.guard(domain.RoleMember, s.allowAnchoredSession))
 	mux.HandleFunc("GET /api/v1/repos/{repoID}/anchored-removals", s.guard(domain.RoleMember, s.listAnchoredSessionRemovals))

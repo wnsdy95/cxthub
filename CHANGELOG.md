@@ -7,6 +7,29 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- The server keeps the token usage of each session and adds it up into a
+  person's token activity: the output tokens their sessions used per day of
+  the viewer's own zone (`GET /api/v1/public/users/{username}/token-activity`).
+  A cxt that counts usage sends it per session, in 15-minute slots, to
+  `PUT /api/v1/repos/{repoID}/anchored-sessions/{provider}/{sessionID}/usage`,
+  against the stored report it names. Only work the viewer can already open is
+  counted: repositories the viewer may open, whole sessions for the profile
+  user and the opened parts for everyone else. Archived sessions, and the
+  sessions they spawned, are not counted, also when a manager of the
+  repository archived them. One tool session uploaded to two repositories
+  counts once. The amount per day is new information all the same, so the
+  account setting `show_token_activity` (`PATCH /api/v1/me`) hides it from
+  everyone but the person; it is shown by default.
+- Migration 0172 adds the table `anchored_session_usage` and the column
+  `users.show_token_activity`. It destroys nothing, but a server of the
+  previous release does not start on a database with it, and this release
+  does not start without it: apply it in a window, then run
+  `schemas/db/runtime_rights/0172.sql` as the migration principal, before the
+  API and MCP start. See "Upgrading to 0172" in
+  [docs/DATABASE_MIGRATIONS.md](docs/DATABASE_MIGRATIONS.md#upgrading-to-0172).
+
 ## [0.3.3] - 2026-11-30
 
 ### Fixed

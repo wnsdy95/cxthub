@@ -4,6 +4,7 @@ package store
 
 import (
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -42,12 +43,19 @@ func runtimeRight(t *testing.T, fixture *processAdmissionPGFixture, role, table,
 }
 
 // On a database the migrations made, an account of the server may not use the
-// tables of 0161 to 0170, whatever it may do on repos. The rights script lets
-// the account that writes repos read, insert and update on each of those
-// tables and delete from the ones the server deletes from; the account that
-// only reads repos reads them; an account without rights on repos gets
-// nothing. It grants nothing else, and running it again changes nothing.
+// tables of 0161 to 0170, or the one of 0172, whatever it may do on repos.
+// Each rights script lets the account that writes repos read, insert and
+// update on each of its tables and delete from the ones the server deletes
+// from; the account that only reads repos reads them; an account without
+// rights on repos gets nothing. It grants nothing else, and running it again
+// changes nothing.
 func TestPGRuntimeRightsGiveTheNewTablesTheRightsOfRepos(t *testing.T) {
+	for _, script := range []string{runtimeRights0161, runtimeRights0172} {
+		t.Run(filepath.Base(script), func(t *testing.T) { checkPGRuntimeRights(t, script) })
+	}
+}
+
+func checkPGRuntimeRights(t *testing.T, path string) {
 	fixture, storage := migrationVerificationStorePG(t)
 	if _, err := storage.ApplyPublicMigrations(fixture.ctx, migrationVerificationBundlePG); err != nil {
 		t.Fatal(err)
@@ -64,9 +72,9 @@ func TestPGRuntimeRightsGiveTheNewTablesTheRightsOfRepos(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	tables := runtimeRightsTables(t, runtimeRights0161)
+	tables := runtimeRightsTables(t, path)
 	deleted := map[string]bool{}
-	for _, table := range runtimeRightsDeleted(t, runtimeRights0161) {
+	for _, table := range runtimeRightsDeleted(t, path) {
 		deleted[table] = true
 	}
 	for _, table := range tables {
@@ -74,7 +82,7 @@ func TestPGRuntimeRightsGiveTheNewTablesTheRightsOfRepos(t *testing.T) {
 			t.Fatalf("before the script, the writer may read %s", table)
 		}
 	}
-	script, err := os.ReadFile(runtimeRights0161)
+	script, err := os.ReadFile(path)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -106,24 +114,36 @@ func TestPGRuntimeRightsGiveTheNewTablesTheRightsOfRepos(t *testing.T) {
 	}
 }
 
-// The script stops, and grants nothing, where the migrations were not applied
+// The scripts stop, and grant nothing, where the migrations were not applied
 // or no account but the owner may use repos.
 func TestPGRuntimeRightsRefuseWhatTheyCannotDo(t *testing.T) {
 	fixture, storage := migrationVerificationStorePG(t)
-	script, err := os.ReadFile(runtimeRights0161)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := fixture.observer.Exec(fixture.ctx, string(script)); err == nil || !strings.Contains(err.Error(), "apply migrations 0161 to 0170 first") {
-		t.Fatalf("before the migrations: %v", err)
-	}
-	if _, err := fixture.observer.Exec(fixture.ctx, "ROLLBACK"); err != nil {
-		t.Fatal(err)
+	scripts := map[string]string{runtimeRights0161: "apply migrations 0161 to 0170 first", runtimeRights0172: "apply migration 0172 first"}
+	for path, missing := range scripts {
+		script, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := fixture.observer.Exec(fixture.ctx, string(script)); err == nil || !strings.Contains(err.Error(), missing) {
+			t.Fatalf("%s before the migrations: %v", path, err)
+		}
+		if _, err := fixture.observer.Exec(fixture.ctx, "ROLLBACK"); err != nil {
+			t.Fatal(err)
+		}
 	}
 	if _, err := storage.ApplyPublicMigrations(fixture.ctx, migrationVerificationBundlePG); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := fixture.observer.Exec(fixture.ctx, string(script)); err == nil || !strings.Contains(err.Error(), "nothing was granted") {
-		t.Fatalf("without an account on repos: %v", err)
+	for path := range scripts {
+		script, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := fixture.observer.Exec(fixture.ctx, string(script)); err == nil || !strings.Contains(err.Error(), "nothing was granted") {
+			t.Fatalf("%s without an account on repos: %v", path, err)
+		}
+		if _, err := fixture.observer.Exec(fixture.ctx, "ROLLBACK"); err != nil {
+			t.Fatal(err)
+		}
 	}
 }
