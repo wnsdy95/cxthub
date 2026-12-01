@@ -68,7 +68,11 @@ func (s *Service) PutAnchoredSessionUsage(ctx context.Context, repo domain.Conte
 		if err != nil {
 			return domain.AnchoredUsageReceipt{}, err
 		}
-		ranges, err := publications.GetAnchoredPublication(bound, repo, provider, sessionID)
+		// A slot is open when what counts of the session's ranges opens
+		// every record it counts.
+		counting := anchoredCountingFrom(sessions, publications, repo)
+		counting.know(session)
+		ranges, err := counting.of(bound, anchoredKey{provider, sessionID})
 		if err != nil {
 			return domain.AnchoredUsageReceipt{}, err
 		}

@@ -99,6 +99,24 @@ func (s *FSStore) PutAnchoredSessionUsage(ctx context.Context, repo domain.Conte
 	return len(slots), nil
 }
 
+// RefreshAnchoredUsageOpen computes the open flag of a session's usage again
+// from the spans given.
+func (s *FSStore) RefreshAnchoredUsageOpen(ctx context.Context, repo domain.ContentHash, provider domain.ProviderKind, sessionID string, open [][2]int) error {
+	if err := validateHash(repo); err != nil {
+		return err
+	}
+	if !domain.ValidAnchoredSessionKey(provider, sessionID) {
+		return fmt.Errorf("%w: anchored session usage key", domain.ErrValidation)
+	}
+	lock := s.anchoredSessionLock(repo)
+	lock.Lock()
+	defer lock.Unlock()
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	return s.refreshAnchoredUsageOpen(repo, provider, sessionID, open)
+}
+
 // refreshAnchoredUsageOpen computes the open flag of a session's usage again.
 // The caller holds the repository's session lock.
 func (s *FSStore) refreshAnchoredUsageOpen(repo domain.ContentHash, provider domain.ProviderKind, sessionID string, open [][2]int) error {

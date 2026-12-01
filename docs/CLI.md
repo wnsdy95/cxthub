@@ -356,8 +356,9 @@ What is uploaded for a session:
   as its folder name only, never as a path, together with this computer's host
   name so that your own computers can be told apart. The part is not cut any
   further, but where each of its turns begins is uploaded (the position of the
-  turn's first record, its place in the conversation and its time), so that
-  the server can tell which turns had begun when a branch was pushed;
+  turn's first record, its place in the conversation and its time). The server
+  shows you by them how many turns of the part are not open; no turn opens by
+  its mark;
 - how many of its records are copies that belong to an earlier session, and the
   agent-to-agent calls the session recorded;
 - for a Claude Code session, its token counts, after its report (see Token
@@ -515,24 +516,30 @@ counts (a server from before them answers 404) or refuses a session's counts.
 `slots` and `output_tokens` when stored, or `reason`), `unread` and
 `not_found`.
 
-On the server a report belongs to the account that uploaded it. A push is what
-opens it, part by part, to whoever may view the repository: its members and
-viewers, and in a public repository also a visitor who is not signed in:
+On the server a report belongs to the account that uploaded it. A pushed
+commit is what opens it, part by part, to whoever may view the repository: its
+members and viewers, and in a public repository also a visitor who is not
+signed in:
 
 - a segment, when one of its commits, or a cherry-picked or rebased copy of
   it, is on the remote;
-- the uncommitted part, up to the turns that had begun when a branch it passed
-  through was pushed. The turn in progress at the push is included whole;
 - a spawned session as a whole, when the point of its parent that spawned it
-  is open.
+  is open and your account uploaded the parent, as cxt uploads both.
+
+The uncommitted part, the work after a session's last commit, does not open
+when a branch it passed through is pushed: a branch name says nothing of what
+the commit it moved to holds, and anyone's push of that name moves it. It
+opens once its work is committed and that commit is pushed, as a segment, or
+with the session as a whole when the session was spawned at an open point.
+Earlier servers opened it up to the turns begun by the time the server saw a
+branch move; what they opened that way is kept but no longer shown to anyone
+but you, nor anything spawned at a point only that opened.
 
 The server decides this from its own read of the Git hosting provider, never
-from what a CLI says. The time of a push is the time the server saw the branch
-changed: seconds after the push where the server was told of it, by the host
-or by the collector, and later where nothing told it. The first read
-of a repository says nothing about when its branches were pushed. What was
-opened stays open: a forced push that removes the commit, or cutting the
-session another way, takes nothing back.
+from what a CLI says. What was opened stays open: a forced push that removes
+the commit, or cutting the session another way, takes nothing back, nor does a
+later run that finds a sub-session spawned elsewhere in its parent, or cannot
+read the parent.
 
 Anyone but the uploader reads only the open parts, and is given the uploader's
 public handle with them. Worktree names, the computer's host

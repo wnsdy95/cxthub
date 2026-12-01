@@ -145,22 +145,28 @@ export interface AnchoredIndex {
 
 /** How recent the last record of a part after the last commit is while the part counts as still being worked on. */
 export const HELD_IN_PROGRESS_MS = 60 * 60 * 1000;
-/** How long work stays unpushed before it is folded away as set aside. */
+/** How long work stays unpushed, or not committed, before it is folded away as set aside. */
 export const HELD_STALE_MS = 14 * 24 * 60 * 60 * 1000;
+/** How soon after the list of work before a push was last classed its clock moves on at the earliest. */
+const HELD_CLOCK_MIN_MS = 60 * 1000;
+/** The longest the clock's timer waits; a timer set for longer than a timer can wait fires at once. */
+const HELD_CLOCK_MAX_MS = 24 * 60 * 60 * 1000;
 
 /**
  * What one item of the caller's own work is to the list of work before a push. An item is a commit one of the
  * caller's sessions made that the remote lacks, once for each segment that ends at it, or a session's part after its
- * last commit.
+ * last commit. A part after the last commit never opens by a push of a branch it passed through: it opens once its work
+ * is committed and that commit is pushed, or with the place in its parent it was spawned at.
  * - `open`: the team can read it. It is not listed.
- * - `waiting`: a push of what the caller has would open it. Listed and counted.
+ * - `waiting`: what the caller can open: a commit by pushing it, a part by committing its work and pushing that commit,
+ *   whatever branch it was worked on, or none, as in a worktree on a detached HEAD or a folder in no worktree. Listed
+ *   and counted.
  * - `with-parent`: a sub-session's part that opens with the place in its parent it was spawned at, where that place is
- *   listed and not open, and that no push of a branch of its own opens apart from that place. Shown under that place,
- *   not counted.
+ *   listed and not open. Shown under that place, not counted.
  * - `in-progress`: a part whose last record is less than an hour old. Listed, not counted.
- * - `stale`: not pushed for 14 days or more. Folded away, not counted.
+ * - `stale`: a commit not pushed, or a part not committed, for 14 days or more. Folded away, not counted.
  * - `stuck`: the server's rule opens all of it with what the server read, but the server has not stored it as open.
- *   Shown as the server's problem, not counted. A part the rule opens only the beginning of still waits for a push.
+ *   Shown as the server's problem, not counted. A part the rule opens only the beginning of still waits.
  */
 export type AnchoredHeldClass = 'open' | 'waiting' | 'with-parent' | 'in-progress' | 'stale' | 'stuck';
 
@@ -176,11 +182,11 @@ export interface AnchoredHeldEntry {
   /** When the commit was made, or when the part's last record was written. */
   at?: string;
   /**
-   * Of what is open in part: of a part open up to a push, the branch whose push opened it, and the turns after what is
-   * open that only a push opens. `unstored` is set when the server's rule opens that beginning but the server has not
-   * stored it. A commit's segment open in part says neither.
+   * Of what is open in part: of a part whose beginning is open, the turns after what is open, which open once their work
+   * is committed and pushed. `unstored` is set when the server's rule opens that beginning but the server has not stored
+   * it. A commit's segment open in part says neither. Nothing here names a branch: no push of one opens a part.
    */
-  partial?: { branch?: string; turns?: number; from?: string; unstored?: boolean };
+  partial?: { turns?: number; from?: string; unstored?: boolean };
   /** Sub-sessions that open with this item, by key, the oldest first. */
   subs: string[];
 }
@@ -188,12 +194,16 @@ export interface AnchoredHeldEntry {
 export interface AnchoredHeldGroup { root: string; entries: AnchoredHeldEntry[] }
 /**
  * The caller's own work before a push. `marked` is false when the server did not say what of the caller's sessions is
- * open, as a server from before it does not: every item then waits, as before. `counted` is what waits for a push:
- * each commit once, and each part. `groups` hold what waits and what is still being worked on, `stale` what was not
- * pushed for 14 days or more and `stuck` what the server opens without having stored it, each by root session, the
- * group with the newest item first.
+ * open, as a server from before it does not: every item then waits, as before. `counted` is what waits for the caller:
+ * each commit once, to be pushed, and each part, to be committed and pushed. `groups` hold what waits and what is still
+ * being worked on, `stale` what was set aside for 14 days or more and `stuck` what the server opens without having
+ * stored it, each by root session, the group with the newest item first. `changesAt` is the first moment after the
+ * time the list was classed at when time alone moves an item to another class: a part's last record is an hour old, or
+ * an item is set aside. It is absent when nothing changes with time, as in a list without the server's marks.
  */
-export interface AnchoredHeld { marked: boolean; counted: number; groups: AnchoredHeldGroup[]; stale: AnchoredHeldGroup[]; stuck: AnchoredHeldGroup[] }
+export interface AnchoredHeld {
+  marked: boolean; counted: number; groups: AnchoredHeldGroup[]; stale: AnchoredHeldGroup[]; stuck: AnchoredHeldGroup[]; changesAt?: number;
+}
 
 /**
  * Classes the caller's own work before a push and folds it by root session. `sessions` are the sessions the tab lists
@@ -202,19 +212,22 @@ export interface AnchoredHeld { marked: boolean; counted: number; groups: Anchor
  * A commit is classed by each segment that ends at it: open when that segment is, stuck when the rule opens it without
  * its being stored, stale when it was made 14 days ago or more, otherwise waiting. A part is open when all of it is,
  * stuck when the rule opens all of it without its being stored. A sub-session's part then waits with the place in its
- * parent it was spawned at, when that place is listed and not open, unless any of it is open or opens unstored, or it
- * passed through a branch that place is not known to be on (a push of that branch opens the sub-session on its own; a
- * place is known to be on the branches of the parent's part after its last commit), or that place is stale and the
- * part is not: it is then classed as a root's part is. A root's part is in progress when its last record is under an
- * hour old, stale when it is 14 days or more, otherwise waiting. A commit whose segment is open in part, and a part the
- * rule opens the beginning of, keep their class and say so.
+ * parent it was spawned at, when that place is listed and not open, unless any of it is open or opens unstored, or that
+ * place is stale and the part is not: it is then classed as a root's part is. The branches a part passed through do
+ * not matter: a push of one opens nothing of it. A root's part is in progress when its last record is under an hour
+ * old, stale when it is 14 days or more, otherwise waiting. A commit whose segment is open in part, and a part whose
+ * beginning is open, keep their class and say so.
  */
 export function anchoredHeld(sessions: Map<string, AnchoredSessionSummary>, now = Date.now()): AnchoredHeld {
   const own = [...sessions].filter(([, summary]) => !summary.shared);
   const marked = own.some(([, summary]) => summary.commits.some(commit => commit.open !== undefined) || summary.uncommitted?.open !== undefined
     || summary.spawned_in?.open !== undefined);
-  const branchesOf = (part?: AnchoredSessionSummary['uncommitted']) => [...new Set((part?.places ?? []).flatMap(place => (place.branch ? [place.branch] : [])))];
   const age = (at?: string) => now - time(at);
+  // The first moment after now when an item's age moves it to another class.
+  let changesAt: number | undefined;
+  const changes = (moment: number) => {
+    if (moment > now && (changesAt === undefined || moment < changesAt)) changesAt = moment;
+  };
   const rootOf = (key: string) => {
     const seen = new Set<string>();
     let current = key;
@@ -243,7 +256,9 @@ export function anchoredHeld(sessions: Map<string, AnchoredSessionSummary>, now 
       const at = commit.created_at ?? commit.authored_at;
       const kind: AnchoredHeldClass = !marked ? 'waiting' : commit.open ? 'open' : commit.opens_unstored ? 'stuck' : age(at) >= HELD_STALE_MS ? 'stale' : 'waiting';
       if (kind === 'open') continue;
-      // The team reads the beginning of a segment a branch push opened before it was committed: said so, apart.
+      if (marked && kind === 'waiting') changes(time(at) + HELD_STALE_MS);
+      // The team reads the beginning of a segment that a range stored while the session was cut another way opens: said
+      // so, apart.
       const inPart = marked && Boolean(commit.open_part);
       const root = rootOf(key);
       const id = `${root}\ncommit:${kind}${inPart ? ':in-part' : ''}:${commit.sha}`;
@@ -265,21 +280,23 @@ export function anchoredHeld(sessions: Map<string, AnchoredSessionSummary>, now 
     if (known) return known;
     const summary = sessions.get(key)!;
     const part = summary.uncommitted!;
-    const lastAge = age(part.ended_at ?? summary.ended_at);
+    const ended = time(part.ended_at ?? summary.ended_at);
+    const lastAge = now - ended;
     const alone: Listed = !marked ? 'waiting' : lastAge < HELD_IN_PROGRESS_MS ? 'in-progress' : lastAge >= HELD_STALE_MS ? 'stale' : 'waiting';
     let found: Part;
-    const branches = branchesOf(part);
     if (marked && part.open === 'whole') found = { class: 'open' };
     else if (marked && part.opens_unstored === 'whole') found = { class: 'stuck' };
     else {
       found = { class: alone };
+      if (marked) {
+        changes(ended + HELD_IN_PROGRESS_MS);
+        changes(ended + HELD_STALE_MS);
+      }
       if (marked && summary.sub && summary.spawned_in && part.open !== 'partial' && !part.opens_unstored && !placing.has(key)) {
         placing.add(key);
         const place = parentPlace(summary);
         placing.delete(key);
-        // A branch the sub-session passed through opens it when pushed, whether the place it was spawned at opens or
-        // not: it waits with that place only when a push of each of those branches opens the place too.
-        if (place && !(place.of === 'stale' && alone !== 'stale') && branches.every(branch => place.branches.includes(branch))) {
+        if (place && !(place.of === 'stale' && alone !== 'stale')) {
           found = { class: 'with-parent', anchor: place.anchor, of: place.of, alone };
         }
       }
@@ -287,37 +304,32 @@ export function anchoredHeld(sessions: Map<string, AnchoredSessionSummary>, now 
     parts.set(key, found);
     return found;
   };
-  // The listed place in its own parent a sub-session was spawned at, unless that point is open, with the branches a push
-  // of which opens that place. Of the parent's part after its last commit they are the branches it passed through. A
-  // commit is taken to be on the branches the parent went on working on after it, as those of that part: a commit set
-  // aside on a branch the parent stayed on is not told apart, and its sub-sessions then wait with it, shown under it.
-  const parentPlace = (summary: AnchoredSessionSummary): { anchor: string; of: Listed; branches: string[] } | undefined => {
+  // The listed place in its own parent a sub-session was spawned at, unless that point is open.
+  const parentPlace = (summary: AnchoredSessionSummary): { anchor: string; of: Listed } | undefined => {
     const spawn = summary.spawned_in!;
     const parentKey = anchoredKey(summary.provider, summary.parent ?? '');
     const parent = sessions.get(parentKey);
     if (!parent || parent.shared || spawn.open) return undefined;
-    const branches = branchesOf(parent.uncommitted);
     if (spawn.segment_no) {
       const place = segments.get(`${parentKey}#${spawn.segment_no}`);
-      return place && { anchor: place.id, of: place.class, branches };
+      return place && { anchor: place.id, of: place.class };
     }
     if (!spawn.uncommitted || !parent.uncommitted) return undefined;
     const held = classPart(parentKey);
     if (held.class === 'open') return undefined;
-    if (held.class === 'with-parent') return { anchor: held.anchor!, of: held.of!, branches };
-    return { anchor: `${rootOf(parentKey)}\npart:${parentKey}`, of: held.class as Listed, branches };
+    if (held.class === 'with-parent') return { anchor: held.anchor!, of: held.of! };
+    return { anchor: `${rootOf(parentKey)}\npart:${parentKey}`, of: held.class as Listed };
   };
   const listPart = (key: string, held: Listed) => {
     const summary = sessions.get(key)!;
     const part = summary.uncommitted!;
     const root = rootOf(key);
     const at = part.ended_at ?? summary.ended_at;
-    const branch = part.open_by?.kind === 'branch-push' ? part.open_by.branch : undefined;
-    // Open in part: up to a push, as stored, or further by the rule without its being stored. A part the rule opens all
+    // Open in part: its beginning as stored, or further by the rule without its being stored. A part the rule opens all
     // of is stuck and says only what is stored.
     const unstored = part.opens_unstored === 'partial';
     entry(`${root}\npart:${key}`, () => ({ kind: 'part', class: held, key, links: [], ...(at ? { at } : {}), subs: [], root,
-      ...(marked && (part.open === 'partial' || unstored) ? { partial: { ...(branch ? { branch } : {}), ...(part.held_turns ? { turns: part.held_turns } : {}),
+      ...(marked && (part.open === 'partial' || unstored) ? { partial: { ...(part.held_turns ? { turns: part.held_turns } : {}),
         ...(part.held_from ? { from: part.held_from } : {}), ...(unstored ? { unstored } : {}) } } : {}) }));
   };
   const nested: { key: string; held: Part }[] = [];
@@ -352,7 +364,22 @@ export function anchoredHeld(sessions: Map<string, AnchoredSessionSummary>, now 
   const groups = fold(['waiting', 'in-progress']);
   const waiting = groups.flatMap(group => group.entries).filter(item => item.class === 'waiting');
   const counted = new Set(waiting.filter(item => item.kind === 'commit').map(item => item.sha)).size + waiting.filter(item => item.kind === 'part').length;
-  return { marked, counted, groups, stale: fold(['stale']), stuck: fold(['stuck']) };
+  return { marked, counted, groups, stale: fold(['stale']), stuck: fold(['stuck']), ...(changesAt === undefined ? {} : { changesAt }) };
+}
+
+/**
+ * The clock of the list of work before a push, so that the list and its count follow the time while a page stays open
+ * and nothing new is read: a part counts once its last record is an hour old. `from` is the time the list was classed
+ * at, and `changesAt` what that list says of it (AnchoredHeld.changesAt). Calls `tick` with the time to class the list
+ * at again once `changesAt` has come, but not sooner than a minute after `from`, so that the list is classed again at
+ * most once a minute. Sets nothing when nothing changes with time. Returns what stops the timer.
+ */
+export function anchoredHeldClock(changesAt: number | undefined, from: number, tick: (now: number) => void): () => void {
+  if (changesAt === undefined) return () => {};
+  const at = Math.min(Math.max(changesAt, from + HELD_CLOCK_MIN_MS), Date.now() + HELD_CLOCK_MAX_MS);
+  // A timer that fires a little early still classes the list at the moment it was set for.
+  const timer = setTimeout(() => tick(Math.max(Date.now(), at)), Math.max(0, at - Date.now()));
+  return () => clearTimeout(timer);
 }
 
 function time(value?: string): number {

@@ -41,7 +41,8 @@ func checkAnchoredPublicationPersistence(t *testing.T, ctx context.Context, stor
 	if ranges, err := storage.GetAnchoredPublication(ctx, repo, domain.ProviderCodex, "session-1"); err != nil || len(ranges) != 0 {
 		t.Fatalf("another tool's session: %+v %v", ranges, err)
 	}
-	// A session's list is replaced whole.
+	// A session's list is replaced whole. A range of a kind that no longer
+	// counts, as what a branch push once opened, is kept as it is.
 	second.Ranges = append(second.Ranges, domain.AnchoredPublishedRange{FirstOrdinal: 4, LastOrdinal: 4, FirstEvent: 6, Events: 2, At: at.Add(time.Hour),
 		By: domain.AnchoredPublicationReason{Kind: domain.AnchoredPublishedByBranchPush, Branch: "main"}})
 	if err := storage.PutAnchoredPublication(ctx, repo, second); err != nil {

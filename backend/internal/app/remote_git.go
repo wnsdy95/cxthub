@@ -328,7 +328,8 @@ func (worker *RemoteGitSync) finish(ctx context.Context, pass *remoteGitPass, fa
 
 // openSessions applies the publication rule after a pass that finished: what
 // was read may open parts of sessions to the team, a commit that is now on
-// the remote or a branch that was pushed. It has its own transaction and
+// the remote, and what was spawned where that commit's segment is. A branch
+// that was pushed opens nothing by itself. It has its own transaction and
 // time, so that a repository with many sessions does not hold the pass's
 // state; a failure is tried again after the next pass, since the rule only
 // adds what the facts support.

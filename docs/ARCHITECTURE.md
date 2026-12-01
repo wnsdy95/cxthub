@@ -38,9 +38,48 @@ hosting provider and never from what a CLI says:
 
 - a segment, when one of its commits, or a copy with the same author time,
   author and subject, is on the remote;
-- the uncommitted part, up to the turns that had begun when a branch it passed
-  through was seen pushed;
-- a spawned session, when the point of its parent that spawned it is open.
+- a spawned session, when the point of its parent that spawned it is open and
+  the same account reported the parent.
+
+The part after a session's last commit does not open by itself: it opens with
+the session when the session was spawned at an open point, and otherwise once
+its work is committed and that commit is pushed, as a segment. A push of a
+branch it passed through opens nothing of it. The name of a branch says nothing
+of what the commit it moved to holds, any account's push of that name moves it,
+and the time the server sees it move is the time of its read, not of the push.
+The server used to open the part that way, up to the turns begun by the time it
+saw the branch move; the ranges it stored so are kept as they are but no longer
+count (`AnchoredPublishedRange.Honoured`, the one place that decides it). No
+reader other than the uploader is given anything of them: not the session, a
+list, the conversation, a search hit, a summary, a commit's segments, token
+counts or an MCP tool. A spawned range counts only while the parent's spawn
+point is open by ranges that count, so a sub-session spawned where only such a
+range opened is closed with it, and so is everything it spawned in turn
+(`AnchoredSessionBody.CountedRanges`). It counts only in a parent the same
+account reported: the CLI takes a sub-session's parent from the tool's records
+on the machine where both ran, and a session that another account reports
+under that identifier, which any reader of the sub-session learns, opens
+nothing of it. The point is the one the range opened at, which the range
+records (`AnchoredPublicationReason.AtRecord`, `AtOrdinal`), so a later report
+that finds the sub-session spawned elsewhere in its parent, or nowhere because
+the parent could not be read, takes nothing back and opens nothing more. A
+spawned range stored before the server recorded the point counts at the point
+the report names. A report that names another point, or none, stores the
+widest such range that counted until then again beside itself with that point
+(`KeepSpawnPoints`); from then on the ranges it covers count no more by
+themselves, so each is kept once however often the session is cut again. One
+that did not count there, as at a point only a branch push opened, is not
+kept there: it would count once that point opens, where the report no longer
+places the sub-session. A report that names another parent closes its spawned
+ranges, and the open flags of the token usage of the session and of what it
+spawned are computed again at once, since what counts of them changed while
+the rule added nothing. A loop of parents opens nothing in it, a report naming
+its own session as its parent is refused, and a range stored already is not
+stored again. A parent that is removed opens no spawn point either. Nothing is
+removed from storage, so counting such ranges again is a change of that one
+function. `cxt-admin publications --by branch-push` lists
+them per repository (read only; `--reopen` runs the rule once, `--refresh-usage`
+computes the usage open flags again).
 
 The read routes of sessions ask for the viewer role, which a public repository
 gives to a visitor who is not signed in. Storing a report, writing a note,
@@ -223,7 +262,9 @@ branch and the read of a session's content enter as bulk reads.
 
 The repository page opens on the Sessions tab, which is also what an address
 without a tab shows. A list named "On Hold" inside that tab shows what of the
-reader's own sessions nobody else can read yet and that a push can still open.
+reader's own sessions nobody else can read yet and that the reader can still
+open: a commit by pushing it, a part after the last commit by committing its
+work and pushing that commit, whatever branch it was worked on, or none.
 In the reader's own session summaries only, the server marks what of each
 session is open to the team (each commit's segment, as a whole or in part, how
 far the part after the last commit is, whether a sub-session's spawn point is)
@@ -231,12 +272,16 @@ and what its publication rule opens with the facts it read that no stored
 publication holds yet (`opens_unstored`, on the part `whole` or `partial`).
 The marks are computed when the list is read, from the publications it already
 loads; no other reader is sent them. The list leaves out what is open and
-counts only what a push would open: a sub-session's part is shown under the
-place in its parent it opens with, unless a push of a branch of its own opens
-it apart from that place; a part whose last record is under an hour old is
-shown as still being worked on; what was not pushed for 14 days or more is
+counts only what the reader can open: a sub-session's part is shown under the
+place in its parent it opens with, whatever branch it passed through, since no
+push of a branch opens it; a part whose last record is under an hour old is
+shown as still being worked on, and counts once that record is an hour old,
+also on a page left open, which classes the list again then, at most once a
+minute; what was set aside for 14 days or more is
 folded away; and what the server opens as a whole without having stored it is
-shown as the server's problem. None of those count. Without the marks, as from
+shown as the server's problem. None of those count. The list never says that
+pushing a branch opens a part: a part not committed yet is listed as "not
+committed yet: commit and push to open". Without the marks, as from
 an older server, every item counts as before, folded by root session. The
 other tabs are
 Connections, Members and Settings. An address that still names the earlier

@@ -111,7 +111,7 @@ func TestOwnListSaysWhatIsOpenAndWhatOpensUnstored(t *testing.T) {
 	fixture.nextPass(t)
 	own, _ = listed(alice)
 	got := part(own["child-in-segment"])
-	if got.Open != domain.AnchoredOpenWhole || got.OpensUnstored != "" || got.OpenBy == nil || *got.OpenBy != (domain.AnchoredPublicationReason{Kind: domain.AnchoredPublishedBySpawn, Parent: "session-parent"}) {
+	if got.Open != domain.AnchoredOpenWhole || got.OpensUnstored != "" || got.OpenBy == nil || *got.OpenBy != (domain.AnchoredPublicationReason{Kind: domain.AnchoredPublishedBySpawn, Parent: "session-parent", AtRecord: "m", AtOrdinal: 0}) {
 		t.Fatalf("the sub-session once stored: %+v", got)
 	}
 	shared, encoded = listed(bob)

@@ -468,7 +468,7 @@ components:
         turns:
           type: array
           maxItems: 20000
-          description: Where each turn of the part begins, in order. The part is not cut at them. They let the server tell which turns had begun when a branch the part passed through was pushed.
+          description: Where each turn of the part begins, in order. The part is not cut at them, and no turn opens by its mark. The uploader's own summary counts by them the turns after what is open of the part (held_turns).
           items: { $ref: '#/components/schemas/AnchoredTurnMark' }
         places: { type: array, items: { $ref: '#/components/schemas/AnchoredPlace' } }
         unplaced: { type: boolean }
@@ -513,7 +513,7 @@ components:
       properties:
         rule_version: { type: integer, enum: [1] }
         sub: { type: boolean }
-        parent: { type: string }
+        parent: { type: string, description: The session this one was spawned in. A report naming its own session is refused. }
         spawn: { $ref: '#/components/schemas/AnchoredSpawn' }
         scope: { type: string, enum: [working-folder, origin-url] }
         machine: { type: string }
@@ -793,7 +793,7 @@ components:
           type: boolean
           description: >-
             Given only in the uploader's own summaries: whether the parent's record at the spawn point is open to the
-            team, as stored. The session opens as a whole with it.
+            team, as stored, in a parent the same account reported. The session opens as a whole with it.
     AnchoredSummaryCommit:
       type: object
       required: [sha, segment_no, rule]
@@ -823,8 +823,9 @@ components:
           type: boolean
           description: >-
             Given only in the uploader's own summaries: the segment is not open as a whole, but some of its records
-            are, as a branch push opens the beginning of a part after the last commit that is then committed. Other
-            members read that much of its conversation.
+            are, as when a range stored while the session was cut another way covers them. Other members read that
+            much of its conversation. A range a branch push once opened counts for this no more than for anything
+            else.
         opens_unstored:
           type: boolean
           description: >-
@@ -846,15 +847,18 @@ components:
           type: string
           enum: [whole, partial, none]
           description: >-
-            Given only in the uploader's own summaries: how much of the part is open to the team, as the stored
-            publication says. The part opens from its beginning.
+            Given only in the uploader's own summaries: how much of the part is open to the team, as what counts of
+            the stored publication says. The part opens from its beginning. It never opens by a push of a branch it
+            passed through: as a whole with its session, when the session was spawned at an open point, or once its
+            work is committed and that commit is pushed.
         open_by: { $ref: '#/components/schemas/AnchoredPublicationReason' }
         held_turns:
           type: integer
           minimum: 0
           description: >-
-            Given only in the uploader's own summaries, of a part the publication rule opens in part (stored or not),
-            when the report marks its turns: how many turns begin after what the rule opens. Only a push opens them.
+            Given only in the uploader's own summaries, of a part open in part (stored or not), when the report marks
+            its turns: how many turns begin after what is open. They open once their work is committed and that
+            commit is pushed.
         held_from:
           type: string
           format: date-time
@@ -865,19 +869,28 @@ components:
           description: >-
             Given only in the uploader's own summaries, when the publication rule opens more of the part with what
             the server knows now than the stored publication holds: whole when it opens all of the part, partial
-            when it opens only more of its beginning, so that the rest still waits for a push.
+            when it opens only more of its beginning, so that the rest still waits to be committed and pushed.
     AnchoredPublicationReason:
       type: object
       description: >-
         What opened a run of a session's records: the remote commit a segment ends at (the commit itself or a copy),
-        the pushed branch an uncommitted part passed through, or the parent session that spawned it. Given only to
-        the session's uploader.
+        or the parent session that spawned it. Given only to the session's uploader. `branch-push` names what a push
+        of a branch an uncommitted part passed through opened before the server stopped opening that way; such a
+        range is kept but counts for nobody but the uploader, and is never given as what opened anything.
       required: [kind]
       properties:
         kind: { type: string, enum: [commit, branch-push, spawned] }
         commit: { type: string }
         branch: { type: string }
         parent: { type: string }
+        at_record:
+          type: string
+          description: >-
+            Of `spawned`: the parent's record where the session was spawned when the range opened. The range counts
+            while that record is open, whatever later reports say of where the session was spawned. Missing for a
+            range stored before the server recorded it, which counts at the spawn point the report names until a
+            spawned range of the same parent that names its point covers it.
+        at_ordinal: { type: integer, minimum: 0, description: "Given with at_record: that record's position among the parent's own records." }
     AnchoredEventPage:
       type: object
       description: A page of a session's conversation as one reader may read it.
@@ -2219,9 +2232,12 @@ paths:
       description: >-
         Readable by whoever may view the repository, which is a viewer and, in a public repository, a visitor who is not signed in. Returns the reports the signed-in account uploaded, and of other accounts' sessions
         those with a part open to the team, listed with that part only (`shared` is true). A part opens when
-        what it explains is pushed: a segment when one of its commits, or a copy of it, is on the remote; the
-        uncommitted part up to the turns that had begun when a branch it passed through was seen pushed; a
-        spawned session when the point of its parent that spawned it is open. What was opened stays open.
+        what it explains is pushed: a segment when one of its commits, or a copy of it, is on the remote; a
+        spawned session when the point of its parent that spawned it is open, in a parent the same account
+        reported. The uncommitted part does not open
+        when a branch it passed through is pushed; what earlier servers opened that way is kept and counts for
+        nobody but the uploader, nor does a spawned session whose spawn point only that opened. What was opened
+        stays open.
       tags: [anchored-sessions]
       responses:
         '200':

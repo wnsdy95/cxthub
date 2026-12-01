@@ -126,7 +126,8 @@ func TestPGSessionUsageAndPublicationAreSerialized(t *testing.T) {
 
 	// The local commit is pushed on main. The uploader's CLI sends the usage
 	// again, and once the upload has read what is open, still only the first
-	// record, the server reads the push.
+	// record, the server reads the push. The push opens the second segment;
+	// the part after the last commit, on main too, stays closed.
 	provider.commits[local] = domain.RemoteCommit{SHA: local, Parents: []string{pushed}, AuthorName: "Member A", AuthorEmail: "member-a@example.com",
 		AuthoredAt: remoteGitTestTime(70), CommittedAt: remoteGitTestTime(70), Subject: "Pushed work"}
 	provider.heads["main"] = local
@@ -150,17 +151,17 @@ func TestPGSessionUsageAndPublicationAreSerialized(t *testing.T) {
 		t.Fatal(err)
 	}
 	ranges, err := storage.GetAnchoredPublication(context.Background(), repo, domain.ProviderClaude, "session-1")
-	if err != nil || len(domain.PublishedOrdinals(ranges)) != 1 || domain.PublishedOrdinals(ranges)[0] != [2]int{0, 3} {
+	if err != nil || len(domain.PublishedOrdinals(ranges)) != 1 || domain.PublishedOrdinals(ranges)[0] != [2]int{0, 2} {
 		t.Fatalf("open after the push: %v %v", domain.PublishedOrdinals(ranges), err)
 	}
-	if got := open(); got != 111 {
+	if got := open(); got != 11 {
 		t.Fatalf("open slots after the upload and the read that waited for it: %d", got)
 	}
 	// A later upload computes the same from the stored publication.
 	if _, err := service.PutAnchoredSessionUsage(alice, repo, domain.ProviderClaude, "session-1", usage); err != nil {
 		t.Fatal(err)
 	}
-	if got := open(); got != 111 {
+	if got := open(); got != 11 {
 		t.Fatalf("open slots after another upload: %d", got)
 	}
 }

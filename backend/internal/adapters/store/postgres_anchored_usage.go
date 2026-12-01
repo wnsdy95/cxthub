@@ -25,6 +25,18 @@ const anchoredUsageOpenStatement = `UPDATE anchored_session_usage u
        SELECT 1 FROM unnest($4::int[], $5::int[]) AS span(first, stop)
         WHERE span.first <= u.first_ordinal AND u.last_ordinal < span.stop)`
 
+// RefreshAnchoredUsageOpen computes the open flag of a session's usage again
+// from the spans given. The caller holds the repository's write.
+func (s *PostgresStore) RefreshAnchoredUsageOpen(ctx context.Context, repo domain.ContentHash, provider domain.ProviderKind, sessionID string, open [][2]int) error {
+	if err := validateHash(repo); err != nil {
+		return err
+	}
+	if !domain.ValidAnchoredSessionKey(provider, sessionID) {
+		return fmt.Errorf("%w: anchored session usage key", domain.ErrValidation)
+	}
+	return s.refreshAnchoredUsageOpen(ctx, repo, provider, sessionID, open)
+}
+
 // refreshAnchoredUsageOpen computes the open flag of a session's usage again.
 // The caller holds the repository's write, so the usage and the publication
 // cannot change in between.

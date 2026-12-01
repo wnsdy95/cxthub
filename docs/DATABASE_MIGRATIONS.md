@@ -363,6 +363,9 @@ does not provision a database, database roles, a cloud service, or a deployment.
    PostgreSQL root must pass its own verify-only startup before resuming its
    normal work. Observe readiness and useful operations across all roles before
    resuming traffic; keep migration credentials out of these environments.
+   Check which release each service runs once it is back: a platform that
+   resumes a stopped service can bring it back on the image it ran before (see
+   step 7 of [Upgrading to 0172](#upgrading-to-0172)).
 
 Uncontrolled old binaries continuing to run against the migrated database remain
 unproven. A successful new startup check does not validate old-process behavior,
@@ -460,6 +463,15 @@ So, in a window:
    Its `NOTICE` lines name each principal.
 6. Check without `--apply`, as the operator and as each runtime principal.
 7. Start the API, MCP and worker of this release. Each logs `schema: verified`.
+   On Render, after resuming `cxthub-api` and `cxthub-mcp`, check that each
+   started a new deploy of this release: resuming a suspended service can bring
+   it back on the image it last ran. On 2026-12-01 `cxthub-mcp` resumed on its
+   previous image, whose startup check refused the database (`database contains
+   migration "0172_anchored_session_usage.sql" absent from this image`), and it
+   had to be deployed by hand. If `cxthub-mcp` shows no new deploy after it is
+   resumed, deploy it by hand to the same mirror commit as `cxthub-api`: the
+   commit of its mirror exported from the same source commit (see
+   [repository distribution](REPOSITORY_DISTRIBUTION.md)).
 
 To see that it worked, as the operator:
 
@@ -526,6 +538,72 @@ The operator image runs `migrate` by default; name the executable instead:
 Then, on each computer with a clone, run `cxt setup <new address>`: it moves the
 clone's origin when its endpoint pins the workspace the server names under the
 new address.
+
+## Ranges a branch push opened
+
+The server no longer opens the part of a session after its last commit when a
+branch it passed through is pushed, and what it opened that way before is kept
+as stored but counts for nobody but the uploader (see "Who reads what" in
+[ARCHITECTURE.md](ARCHITECTURE.md#who-reads-what)). That needs no migration,
+and the services need not be stopped, but every process of this release that
+reads or writes publications must still be deployed in the same window, and
+the audit command run after them:
+
+1. Deploy the API (`cxtd`, `cxthub-api` on Render) and the MCP server
+   (`cxt-mcp`, `cxthub-mcp`) of this release, each by hand to its mirror's
+   commit exported from the same source commit. Each reads publications
+   through the same rule, and one left on the previous release keeps serving
+   what is now hidden, the API on the web and the MCP server to teammates' AI
+   tools.
+2. Where the bounded workers profile runs
+   (`CXT_EXECUTION_PROFILE=bounded-workers-v1`), deploy the worker
+   (`cxt-worker`) of the same commit in the same window. The publication rule
+   runs on each upload, in the API, and on each read of the Git hosting
+   provider, which `cxt-worker` runs in that profile and `cxtd` runs
+   otherwise, as on Render. A worker or an API left on the previous release
+   keeps opening parts by branch push, their token counts open, and a
+   `--refresh-usage` run before it is gone does not reach what it opens
+   after.
+3. Check that each process is live on that commit, `cxthub-mcp` in particular
+   (see step 7 of [Upgrading to 0172](#upgrading-to-0172)), and deploy by hand
+   the one that is not.
+4. Only then run, on PostgreSQL, as the API's account, while they serve:
+
+   ```sh
+   cxt-admin publications --by branch-push --json
+   cxt-admin publications --by branch-push --reopen --refresh-usage --json
+   ```
+
+   The operator image runs `migrate` by default; name the executable, as for
+   `repo-address`: `docker run --rm --read-only --env CXT_POSTGRES_DSN
+   --entrypoint /app/cxt-admin "$CXT_MIGRATE_IMAGE" publications --by
+   branch-push --json`. On Render the database takes no connection from
+   outside (`ipAllowList: []`): the job of `deploy/render-publications.yaml`
+   runs the command from inside its network with the connection string of
+   `cxthub-api`, its options given as `PUBLICATIONS_` variables (see
+   "Deploying the release that stops opening by branch push" in
+   `deploy/RENDER.md`).
+
+- Without `--reopen` or `--refresh-usage` nothing is written. Per repository
+  (`--repo ID` for one) it lists each session with a range a branch push
+  opened (uploader, records and events, when, branch), the records and events
+  of it no range that counts covers any more, the sub-sessions spawned where
+  only such a range opened, or in a parent another account reported, of
+  which something is hidden (`spawn_stored` is false when nothing stored of
+  the parent covers the spawn point, as when the parent was removed), and the
+  push records of those branches: `seen_at`, when the server's read saw the
+  branch move, beside `committed_at` of the commit it moved to.
+- `--reopen` runs the publication rule once for each repository listed and
+  says which sessions it added to. It only adds what commits and spawn points
+  open now: a sub-session that a run met before its parent, whose only stored
+  range is therefore a branch push, gets back the spawned range its parent's
+  pushed commit grants. What it lists as hidden is read after that run.
+- `--refresh-usage` computes the open flags of the token counts of the
+  sessions listed again, from what counts; until then a profile can count
+  their hidden slots for other readers. It writes nothing else and moves no
+  repository revision.
+- Undo: the ranges are still stored. Counting them again, or those stored
+  before a date, is a change of `AnchoredPublishedRange.Honoured` alone.
 
 ## Failure and rollback
 

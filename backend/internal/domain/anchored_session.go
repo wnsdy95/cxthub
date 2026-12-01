@@ -142,8 +142,9 @@ type AnchoredPlace struct {
 type AnchoredUncommitted struct {
 	AnchoredRange
 	// Turns says where each turn of the part begins, in order. The part is
-	// not cut at them: they let the server tell which turns had begun when a
-	// branch the part passed through was pushed. A report may leave them out.
+	// not cut at them, and no turn opens by its mark: the uploader's own
+	// summary counts by them the turns after what is open of the part. A
+	// report may leave them out.
 	Turns    []AnchoredTurnMark `json:"turns,omitempty"`
 	Places   []AnchoredPlace    `json:"places"`
 	Unplaced bool               `json:"unplaced"`
@@ -301,12 +302,13 @@ type AnchoredSummaryCommit struct {
 	Copies   []string `json:"copies,omitempty"`
 	// Open, OpenPart and OpensUnstored are set only in the uploader's own
 	// summaries. Open says whether the segment the commit ends is open to the
-	// team, as the stored publication says. OpenPart is true when it is not,
-	// but some of its records are: a branch push opened them while they were
-	// the part after the last commit, and the team reads that much of the
-	// conversation. OpensUnstored is true when the publication rule opens
-	// that segment with what the server knows now, but no stored publication
-	// does yet: the server failed to store it, or has not run since.
+	// team, as what counts of the stored publication says. OpenPart is true
+	// when it is not, but some of its records are: a range stored while the
+	// session was cut another way covers them, and the team reads that much
+	// of the conversation. OpensUnstored is true when the publication rule
+	// opens that segment with what the server knows now, but no stored
+	// publication does yet: the server failed to store it, or has not run
+	// since.
 	Open          *bool `json:"open,omitempty"`
 	OpenPart      bool  `json:"open_part,omitempty"`
 	OpensUnstored bool  `json:"opens_unstored,omitempty"`
@@ -329,14 +331,20 @@ type AnchoredSummaryUncommitted struct {
 	Places    []AnchoredPlace `json:"places"`
 	Unplaced  bool            `json:"unplaced"`
 	// The fields below are set only in the uploader's own summaries. Open
-	// is AnchoredOpenWhole, AnchoredOpenPartial or AnchoredOpenNone, as the
-	// stored publication says; OpenBy is what opened its beginning.
-	// OpensUnstored is set when the publication rule opens more of the part
-	// with what the server knows now than is stored: AnchoredOpenWhole when
-	// it opens all of it, AnchoredOpenPartial when only more of its
-	// beginning. Of a part the rule opens in part, stored or not, HeldTurns
-	// counts the turns that begin after what it opens, which only a push
-	// opens, and HeldFrom is when the first of them began.
+	// is AnchoredOpenWhole, AnchoredOpenPartial or AnchoredOpenNone, as what
+	// counts of the stored publication says; OpenBy is what opened its
+	// beginning, never a range that does not count. The part does not open by
+	// a push of a branch it passed through: it opens as a whole with the
+	// session, when its parent's spawn point opens, and otherwise only once
+	// its work is committed and that commit is pushed. Its beginning can be
+	// open while the rest is not when a range stored while the session was
+	// cut another way covers it. OpensUnstored is set when the publication
+	// rule opens more of the part with what the server knows now than is
+	// stored: AnchoredOpenWhole when it opens all of it, AnchoredOpenPartial
+	// when only more of its beginning. Of a part open in part, stored or not,
+	// HeldTurns counts the turns that begin after what is open, which open
+	// once their work is committed and pushed, and HeldFrom is when the first
+	// of them began.
 	Open          string                     `json:"open,omitempty"`
 	OpenBy        *AnchoredPublicationReason `json:"open_by,omitempty"`
 	HeldTurns     int                        `json:"held_turns,omitempty"`
@@ -727,17 +735,18 @@ func (c anchoredCoverage) openEnd(part AnchoredUncommitted) int {
 }
 
 // OpenView returns the session as another account reads it: only what is
-// open. A segment that is not open keeps its place and says nothing else, so
+// open, by what counts of the stored ranges (CountedRanges; a range that is
+// not honoured opens nothing here either). A segment that is not open keeps its place and says nothing else, so
 // a segment number means the same to everyone. The uncommitted part is cut to
 // its open beginning. Worktree names, the machine label, the agent calls, the
 // turn marks and the content document's hash are the uploader's alone; the
 // conversation is read through the session, never by that hash. It answers
 // false when nothing of the session is open.
 func (s AnchoredSession) OpenView(open []AnchoredPublishedRange) (AnchoredSession, bool) {
-	if len(open) == 0 {
+	cover := anchoredCovered(open)
+	if len(cover) == 0 {
 		return AnchoredSession{}, false
 	}
-	cover := anchoredCovered(open)
 	body := s.Body
 	view := AnchoredSessionBody{RuleVersion: body.RuleVersion, Sub: body.Sub, Parent: body.Parent, Scope: body.Scope, StartedAt: body.StartedAt,
 		Segments: make([]AnchoredSegment, len(body.Segments))}
@@ -823,12 +832,13 @@ func (s AnchoredSession) OpenSummary(open []AnchoredPublishedRange) (AnchoredSes
 
 // OwnSummary lists a session for its uploader with what of it is open to the
 // team: whether each commit's segment is, all of it or some of it, and how
-// far the part after the last commit is. open is what the stored publication
-// holds. opens is what the publication rule opens with what the server knows
-// now, stored or not: what it opens beyond open is marked OpensUnstored, so
-// that an opening the server has not stored is not taken for work that waits
-// for a push. Only the uploader is given these marks; OpenSummary never sets
-// them.
+// far the part after the last commit is. open is what counts of the stored
+// publication (CountedRanges); a range that is not honoured opens nothing
+// here either. opens is what the publication rule opens with what the server
+// knows now, stored or not: what it opens beyond open is marked
+// OpensUnstored, so that an opening the server has not stored is not taken
+// for work that waits for a push. Only the uploader is given these marks;
+// OpenSummary never sets them.
 func (s AnchoredSession) OwnSummary(open, opens []AnchoredPublishedRange) AnchoredSessionSummary {
 	summary := s.Summary()
 	stored := anchoredCovered(open)
@@ -858,12 +868,12 @@ func (s AnchoredSession) OwnSummary(open, opens []AnchoredPublishedRange) Anchor
 	end := stored.openEnd(*part)
 	listed.Open = extent(end)
 	if listed.Open != AnchoredOpenNone {
-		// What opened the beginning: of the stored ranges that hold the
-		// part's first record, the one that reaches furthest.
+		// What opened the beginning: of the stored ranges that count and hold
+		// the part's first record, the one that reaches furthest.
 		var by *AnchoredPublicationReason
 		furthest := -1
 		for _, published := range open {
-			if published.FirstOrdinal <= part.FirstOrdinal && part.FirstOrdinal <= published.LastOrdinal && published.LastOrdinal > furthest {
+			if published.Honoured() && published.FirstOrdinal <= part.FirstOrdinal && part.FirstOrdinal <= published.LastOrdinal && published.LastOrdinal > furthest {
 				reason := published.By
 				by, furthest = &reason, published.LastOrdinal
 			}

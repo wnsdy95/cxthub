@@ -21,6 +21,9 @@ func TestOwnSummaryTellsItsUploaderWhatIsOpen(t *testing.T) {
 	hash, _ := body.Hash()
 	session := AnchoredSession{RepoID: HashContent([]byte("repo")), Provider: ProviderClaude, SessionID: "session-1", Uploader: "member-a", Revision: 2, BodyHash: hash, CreatedAt: at, UpdatedAt: at, Body: body}
 	byCommit := AnchoredPublicationReason{Kind: AnchoredPublishedByCommit, Commit: anchoredTestSHA("c")}
+	// byEarlier opened records while the session was cut another way: the
+	// commit of a segment that is now the part after the last commit.
+	byEarlier := AnchoredPublicationReason{Kind: AnchoredPublishedByCommit, Commit: anchoredTestSHA("d")}
 	byBranch := AnchoredPublicationReason{Kind: AnchoredPublishedByBranchPush, Branch: "main"}
 	opened := func(first, last int, by AnchoredPublicationReason) AnchoredPublishedRange {
 		return AnchoredPublishedRange{FirstOrdinal: first, LastOrdinal: last, At: at, By: by}
@@ -46,19 +49,19 @@ func TestOwnSummaryTellsItsUploaderWhatIsOpen(t *testing.T) {
 
 	// The second segment, with both its commits, and the part's first turn
 	// are open: the part is open in part, with one turn after it.
-	stored := []AnchoredPublishedRange{opened(2, 3, byCommit), opened(4, 4, byBranch)}
+	stored := []AnchoredPublishedRange{opened(2, 3, byCommit), opened(4, 4, byEarlier)}
 	summary = session.OwnSummary(stored, nil)
 	if open, unstored := marks(summary); !reflect.DeepEqual(open, []bool{false, true, true}) || !reflect.DeepEqual(unstored, []bool{false, false, false}) {
 		t.Fatalf("second segment open: %v %v", open, unstored)
 	}
 	part := summary.Uncommitted
-	if part == nil || part.Open != AnchoredOpenPartial || part.OpenBy == nil || *part.OpenBy != byBranch || part.HeldTurns != 1 || part.HeldFrom == nil ||
+	if part == nil || part.Open != AnchoredOpenPartial || part.OpenBy == nil || *part.OpenBy != byEarlier || part.HeldTurns != 1 || part.HeldFrom == nil ||
 		!part.HeldFrom.Equal(*anchoredTestTime(45)) || part.OpensUnstored != "" {
 		t.Fatalf("a part open up to its second turn: %+v", part)
 	}
 	// A range over only a piece of a segment does not open it, but says
 	// that some of it is open: the team reads those records.
-	summary = session.OwnSummary([]AnchoredPublishedRange{opened(0, 0, byBranch)}, nil)
+	summary = session.OwnSummary([]AnchoredPublishedRange{opened(0, 0, byEarlier)}, nil)
 	if open, _ := marks(summary); open[0] {
 		t.Fatal("a segment only partly covered was said to be open")
 	}
@@ -73,7 +76,7 @@ func TestOwnSummaryTellsItsUploaderWhatIsOpen(t *testing.T) {
 	// The rule also opens the first segment and the rest of the part with
 	// what the server knows now, but nothing stores them: they are marked
 	// apart, and what is stored is all that is said to be open.
-	ruled := append(append([]AnchoredPublishedRange{}, stored...), opened(0, 1, byCommit), opened(4, 5, byBranch))
+	ruled := append(append([]AnchoredPublishedRange{}, stored...), opened(0, 1, byCommit), opened(4, 5, byEarlier))
 	summary = session.OwnSummary(stored, ruled)
 	if open, unstored := marks(summary); !reflect.DeepEqual(open, []bool{false, true, true}) || !reflect.DeepEqual(unstored, []bool{true, false, false}) {
 		t.Fatalf("what the rule opens unstored: %v %v", open, unstored)
@@ -84,14 +87,14 @@ func TestOwnSummaryTellsItsUploaderWhatIsOpen(t *testing.T) {
 	// The rule opens only the part's first turn and nothing is stored: that
 	// much is the server's to store, and the turn after it still waits for a
 	// push, so it is counted as held.
-	summary = session.OwnSummary(nil, []AnchoredPublishedRange{opened(4, 4, byBranch)})
+	summary = session.OwnSummary(nil, []AnchoredPublishedRange{opened(4, 4, byEarlier)})
 	if part := summary.Uncommitted; part.Open != AnchoredOpenNone || part.OpenBy != nil || part.OpensUnstored != AnchoredOpenPartial || part.HeldTurns != 1 ||
 		part.HeldFrom == nil || !part.HeldFrom.Equal(*anchoredTestTime(45)) {
 		t.Fatalf("a part the rule opens in part, nothing stored: %+v", part)
 	}
 	// The rule opens all of the part and nothing is stored: nothing of it
 	// waits for a push.
-	summary = session.OwnSummary(nil, []AnchoredPublishedRange{opened(4, 5, byBranch)})
+	summary = session.OwnSummary(nil, []AnchoredPublishedRange{opened(4, 5, byEarlier)})
 	if part := summary.Uncommitted; part.Open != AnchoredOpenNone || part.OpensUnstored != AnchoredOpenWhole || part.HeldTurns != 0 {
 		t.Fatalf("a part the rule opens all of, nothing stored: %+v", part)
 	}
@@ -108,9 +111,23 @@ func TestOwnSummaryTellsItsUploaderWhatIsOpen(t *testing.T) {
 	}
 	// Of two stored ranges that open the part's beginning, the one that
 	// reaches further says what opened it.
-	summary = session.OwnSummary([]AnchoredPublishedRange{opened(4, 4, byBranch), opened(4, 5, AnchoredPublicationReason{Kind: AnchoredPublishedByBranchPush, Branch: "topic"})}, nil)
-	if part := summary.Uncommitted; part.Open != AnchoredOpenWhole || part.OpenBy == nil || part.OpenBy.Branch != "topic" {
-		t.Fatalf("the part opened by two pushes: %+v", part)
+	summary = session.OwnSummary([]AnchoredPublishedRange{opened(4, 4, byEarlier), opened(4, 5, bySpawn)}, nil)
+	if part := summary.Uncommitted; part.Open != AnchoredOpenWhole || part.OpenBy == nil || *part.OpenBy != bySpawn {
+		t.Fatalf("the part opened by two ranges: %+v", part)
+	}
+
+	// A range a branch push opened is stored but opens nothing: not the
+	// part, nor a piece of a segment, and it is never what opened anything.
+	summary = session.OwnSummary([]AnchoredPublishedRange{opened(4, 5, byBranch), opened(0, 0, byBranch)}, []AnchoredPublishedRange{opened(4, 5, byBranch)})
+	if part := summary.Uncommitted; part.Open != AnchoredOpenNone || part.OpenBy != nil || part.OpensUnstored != "" || part.HeldTurns != 0 {
+		t.Fatalf("a part only a branch push opened: %+v", part)
+	}
+	if got := summary.Commits; got[0].OpenPart || *got[0].Open {
+		t.Fatalf("a segment a branch push covered in part: %+v", got[0])
+	}
+	summary = session.OwnSummary([]AnchoredPublishedRange{opened(4, 5, byBranch), opened(4, 4, byEarlier)}, nil)
+	if part := summary.Uncommitted; part.Open != AnchoredOpenPartial || part.OpenBy == nil || *part.OpenBy != byEarlier || part.HeldTurns != 1 {
+		t.Fatalf("a part a branch push reached further into: %+v", part)
 	}
 
 	// The marks are the uploader's alone: what another account is listed
@@ -140,12 +157,14 @@ func TestOwnSummaryTellsItsUploaderWhatIsOpen(t *testing.T) {
 	}
 }
 
-// A branch push opens the beginning of the part after the last commit; the
-// session then commits without pushing, and that part becomes a segment that
-// ends at the commit. The stored range still covers its beginning, so the
-// team reads that much of it: the uploader is told the segment is open in
-// part, not that the team cannot read it.
-func TestOwnSummarySaysASegmentOpenedInPartByAnEarlierPush(t *testing.T) {
+// The beginning of the part after the last commit was open while the session
+// was cut another way; the session then commits without pushing, and that
+// part becomes a segment that ends at the commit. The stored range still
+// covers its beginning, so the team reads that much of it: the uploader is
+// told the segment is open in part, not that the team cannot read it. A
+// branch-push range over the same records says nothing of the kind: the team
+// reads none of them.
+func TestOwnSummarySaysASegmentOpenedInPartByAnEarlierCut(t *testing.T) {
 	at := time.Date(2031, 1, 3, 0, 0, 0, 0, time.UTC)
 	body := anchoredPublicationBody()
 	// The part after the second commit, records 4 and 5, is committed: it is
@@ -156,12 +175,12 @@ func TestOwnSummarySaysASegmentOpenedInPartByAnEarlierPush(t *testing.T) {
 	body.Uncommitted = nil
 	hash, _ := body.Hash()
 	session := AnchoredSession{RepoID: HashContent([]byte("repo")), Provider: ProviderClaude, SessionID: "session-1", Uploader: "member-a", Revision: 3, BodyHash: hash, CreatedAt: at, UpdatedAt: at, Body: body}
-	// What the push opened of the part while it was one: its first turn.
-	stored := []AnchoredPublishedRange{{FirstOrdinal: 4, LastOrdinal: 4, FirstEvent: 6, Events: 2, At: at, By: AnchoredPublicationReason{Kind: AnchoredPublishedByBranchPush, Branch: "topic"}}}
+	// What was open of those records before: their first turn.
+	stored := []AnchoredPublishedRange{{FirstOrdinal: 4, LastOrdinal: 4, FirstEvent: 6, Events: 2, At: at, By: AnchoredPublicationReason{Kind: AnchoredPublishedByCommit, Commit: anchoredTestSHA("d")}}}
 	summary := session.OwnSummary(stored, nil)
 	commit := summary.Commits[len(summary.Commits)-1]
 	if commit.SHA != anchoredTestSHA("e") || commit.Open == nil || *commit.Open || !commit.OpenPart || commit.OpensUnstored {
-		t.Fatalf("the segment the push opened in part: %+v", commit)
+		t.Fatalf("the segment open in part: %+v", commit)
 	}
 	// Another member reads that much of its conversation, which is why the
 	// uploader is told: the stored range opens the segment's first events.
@@ -172,5 +191,12 @@ func TestOwnSummarySaysASegmentOpenedInPartByAnEarlierPush(t *testing.T) {
 	shared, _ := session.OpenSummary(stored)
 	if encoded, _ := json.Marshal(shared); strings.Contains(string(encoded), `"open_part"`) {
 		t.Errorf("another account is told a segment is open in part: %s", encoded)
+	}
+	// The same records opened by a branch push: nothing of them is read.
+	byBranch := stored[0]
+	byBranch.By = AnchoredPublicationReason{Kind: AnchoredPublishedByBranchPush, Branch: "topic"}
+	commit = session.OwnSummary([]AnchoredPublishedRange{byBranch}, nil).Commits[len(summary.Commits)-1]
+	if commit.Open == nil || *commit.Open || commit.OpenPart || len(PublishedEvents([]AnchoredPublishedRange{byBranch})) != 0 {
+		t.Fatalf("the segment a branch push covered in part: %+v", commit)
 	}
 }

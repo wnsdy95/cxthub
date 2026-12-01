@@ -115,7 +115,7 @@ case "$LANE" in
       --run '^Test(ExecutionProfilePostgres|BoundedExecutionProcessesPG|InfrastructurePostgres|RuntimePostgresCallersReuseInfrastructurePool)'
     python3 "$RUNNER" ./cmd/cxtd/ --tags postgres ${race[@]+"${race[@]}"} "${selection[@]}" --run '^TestServerLifecyclePGProcess(SIGTERM|BindFailure)'
     python3 "$RUNNER" ./internal/adapters/delivery/mcp/ --tags postgres ${race[@]+"${race[@]}"} "${selection[@]}" --run '^TestPGMCPResourceCutover$'
-    python3 "$RUNNER" ./cmd/cxt-admin/ --tags postgres ${race[@]+"${race[@]}"} "${selection[@]}" --run '^(TestIdentityKeyCommandRejectsSecretsWithoutEchoingConfiguration|TestParseConvertRootDocsOptions|TestConvertRootDocsDSNTakesTheConversionsSettings|TestConvertRootDocsPGCommandLooksConvertsAndFindsNothingLeft)$'
+    python3 "$RUNNER" ./cmd/cxt-admin/ --tags postgres ${race[@]+"${race[@]}"} "${selection[@]}" --run '^(TestIdentityKeyCommandRejectsSecretsWithoutEchoingConfiguration|TestParseConvertRootDocsOptions|TestConvertRootDocsDSNTakesTheConversionsSettings|TestConvertRootDocsPGCommandLooksConvertsAndFindsNothingLeft|TestParsePublicationsOptions|TestPublicationsNeedsTheDatabaseBeforeOpeningIt|TestPublicationAuditIsPrintedForAReader|TestPublicationsPGCommandListsReopensAndRefreshes|TestPublicationsTakesItsOptionsFromTheJobsVariables|TestPublicationsJobRunsTheCommandAsTheAPIsAccount|TestThePublicationsRunbookDeploysEveryProcessThatOpensFirst)$'
 
     if [ "$TIER" = heavy ]; then
       # Race-only check: admission progress on one CPU (backend-checks runs it without the race detector).

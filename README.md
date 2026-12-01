@@ -42,7 +42,7 @@ branch. A hook that did not run is made up for by the next one that does.
 | You do | What follows |
 |---|---|
 | `git commit` | The session that made the commit is cut at it. That part is a segment linked to the commit, and a summary of the session is written at that commit |
-| `git push` | Once the server has read the commit from GitHub, the segments that explain it open to whoever may view the repository. So does the work after a session's last commit, up to the turns that had begun when its branch was pushed |
+| `git push` | Once the server has read the commit from GitHub, the segments that explain it open to whoever may view the repository, with the sub-agent sessions started in them. The work after a session's last commit does not open with a push of its branch: it opens once it is committed and that commit is pushed |
 | `git switch` / `git checkout` | Nothing is restored or replaced. At its start or next prompt, a session on the branch is given the most recent summary another session wrote along that branch, at a commit the folder has |
 | `git rebase` / `git cherry-pick` | The server recognizes the copy of a commit by its author time, author and subject, so the segment still opens when the copy is pushed |
 
@@ -251,11 +251,11 @@ and newest commit numbers; it carries no conversation.
 Among the server's users, a session is read by the account that uploaded it.
 Once the server reads on GitHub that what a part explains was pushed, that
 part is read by whoever may view the repository; in a public repository that
-includes visitors who are not signed in. A push also opens the work after a
-session's last commit, up to the turns that had begun when a branch it passed
-through was pushed (the turn in progress at the push opens whole), and a
-sub-agent's session opens whole once the point of its parent that started it
-is open. What was opened stays open, even after a forced push.
+includes visitors who are not signed in. The work after a session's last
+commit does not open when a branch it passed through is pushed: it opens once
+that work is committed and the commit is pushed. A sub-agent's session opens
+whole once the point of its parent that started it is open. What was opened
+stays open, even after a forced push.
 
 Commit author emails, worktree names, the host name in a session's report and
 the calls between agents are shown to the uploader alone. The collector's own
