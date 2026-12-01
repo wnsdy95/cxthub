@@ -633,6 +633,20 @@ func TestPGBillingOrganizationIsBilledToItsCreator(t *testing.T) {
 	if err := f.ids.UpdateOrganizationMember(f.ctx, payer.ID, org.ID, another.ID, domain.OrganizationOwner); !errors.Is(err, domain.ErrSeatLimit) {
 		t.Fatalf("a second writer in an organization billed to nobody: %v", err)
 	}
+	// Making the founder an owner again brings the organization's people
+	// into the founder's plan, which must hold them: not on Free.
+	if _, err := f.db.Exec(f.ctx, `UPDATE billing_subscriptions SET status='SUSPENDED' WHERE subscription_id=$1`, basic); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.ids.UpdateOrganizationMember(f.ctx, payer.ID, org.ID, founder.ID, domain.OrganizationOwner); !errors.Is(err, domain.ErrSeatLimit) {
+		t.Fatalf("an organization joined a plan without seats for its people: %v", err)
+	}
+	if _, err := f.db.Exec(f.ctx, `UPDATE billing_subscriptions SET status='ACTIVE' WHERE subscription_id=$1`, basic); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.ids.UpdateOrganizationMember(f.ctx, payer.ID, org.ID, founder.ID, domain.OrganizationOwner); err != nil {
+		t.Fatalf("an organization joining a plan with seats for its people: %v", err)
+	}
 }
 
 // A subscription the server holds as active, which PayPal has since

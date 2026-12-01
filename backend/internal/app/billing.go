@@ -758,6 +758,22 @@ func (b *BillingService) SeatGuard(ctx context.Context, namespaceID string) (fun
 		if added > 0 && len(after) > pool.Entitlement.Seats {
 			return seatLimitError(pool.Entitlement)
 		}
+		// The change may have moved the space into another account's pool
+		// (an organization's creator made an owner again): its people join
+		// that pool, which must hold them all. Moving out to no account (the
+		// creator stepping down) ends the plan as a lapse does: people keep
+		// their access.
+		moved, ok, err := b.store.BillingSeatPool(ctx, namespaceID, b.now())
+		if err != nil || !ok || moved.Account == "" || moved.Account == pool.Account {
+			return err
+		}
+		joined, err := b.store.BillingSeatHolders(ctx, moved)
+		if err != nil {
+			return err
+		}
+		if len(joined) > moved.Entitlement.Seats {
+			return seatLimitError(moved.Entitlement)
+		}
 		return nil
 	}, nil
 }
