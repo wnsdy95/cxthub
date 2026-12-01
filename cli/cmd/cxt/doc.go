@@ -39,7 +39,9 @@
 //	segments [--json]         show the sessions of this folder cut at their commits, without writes
 //	doctor [--json]           read this computer and the server and say what does not fit, each with the command that puts it right; changes nothing
 //	push [claude|codex <session>] [--json]
-//	                          upload the sessions to the server now, or the one session named; a copy of what was sent is kept under .cxt/sessions
+//	                          upload the sessions to the server now, or the one session named, with their token counts; a copy of what was sent is kept under .cxt/sessions
+//	push --usage [claude|codex <session>] [--json]
+//	                          send only the token counts of sessions already on the server, so that your token activity shows the days before cxt 0.3.4; no conversation is uploaded
 //	log [claude|codex <session>] [--json]
 //	                          show what .cxt/sessions keeps about the uploads: every session with its last upload, or one session's whole log
 //	remove claude|codex <session> --yes [--json]

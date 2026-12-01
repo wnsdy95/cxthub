@@ -98,6 +98,9 @@ type RecordedItem struct {
 	Detached bool
 	// Commands are the shell commands this item completes.
 	Commands []RecordedCommand
+	// Usage is the token usage the tool recorded on this item for a model
+	// answer; nil when it recorded none, or when its reader reads none.
+	Usage *RecordedUsage
 }
 
 // RecordedSession is one session as a tool recorded it. A session spawned by
@@ -127,6 +130,10 @@ type RecordedSession struct {
 	// into, in the order they are read after Source. A record that an
 	// earlier file holds is that file's.
 	Continued []string
+	// UsageRead is true when the reader read the token usage the tool
+	// records on the items, so that an item without Usage had none. A tool
+	// whose usage cxt does not read yet leaves it false.
+	UsageRead bool
 	Items     []RecordedItem
 }
 
@@ -476,6 +483,10 @@ type SessionRecordRanges struct {
 	Source    string
 	Continued []string
 	Ranges    [][]string
+	// Usage is the token usage of the same records, counted by
+	// SessionUsageSlots and split at the same ranges; nil when the tool's
+	// usage was not read.
+	Usage []AnchoredUsageSlot
 }
 
 // BuildSegmentReport applies the linking and cutting rules to the records.
@@ -533,8 +544,11 @@ func BuildSegmentReportWithRecords(in SegmentInputs) (SegmentReport, []SessionRe
 			}
 			return out
 		}
+		// bounds are the first own position of every range, in order.
+		var bounds []int
 		for _, span := range state.segments {
 			ranges.Ranges = append(ranges.Ranges, ids(span.first, span.last))
+			bounds = append(bounds, span.first)
 		}
 		// The uncommitted part is listed turn by turn, so that the place of
 		// every turn in the conversation is known.
@@ -545,6 +559,16 @@ func BuildSegmentReportWithRecords(in SegmentInputs) (SegmentReport, []SessionRe
 				last = starts[index+1] - 1
 			}
 			ranges.Ranges = append(ranges.Ranges, ids(first, last))
+			bounds = append(bounds, first)
+		}
+		if state.record.UsageRead {
+			// The token usage is counted from the same records and split at
+			// the same ranges, so it fits the report built with them.
+			own := make([]RecordedItem, len(state.own))
+			for position, item := range state.own {
+				own[position] = state.record.Items[item]
+			}
+			ranges.Usage = SessionUsageSlots(own, bounds)
 		}
 		records[index] = ranges
 	}

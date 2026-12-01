@@ -289,6 +289,7 @@ many long sessions.
 ```text
 cxt segments push [--json]
 cxt segments push claude|codex <session id> [--json]
+cxt segments push --usage [claude|codex <session id>] [--json]
 ```
 
 Computes the same report and uploads it to the repository's CXTHub server, one
@@ -317,7 +318,9 @@ What is uploaded for a session:
   turn's first record, its place in the conversation and its time), so that
   the server can tell which turns had begun when a branch was pushed;
 - how many of its records are copies that belong to an earlier session, and the
-  agent-to-agent calls the session recorded.
+  agent-to-agent calls the session recorded;
+- for a Claude Code session, its token counts, after its report (see Token
+  counts below).
 
 Each run also sends the list of the repository's worktrees on this computer:
 for each one its folder name and the branch checked out in it, with this
@@ -400,6 +403,76 @@ when its records changed while they were read, when a document of it was not
 taken by the server, or when a Codex thread's items could not be read (no `sqlite3`
 program, or a database Codex laid out another way); each one says why. That is
 not a failure of the command: the next run uploads it.
+
+Token counts. Claude Code records, for each answer of the model, how many
+tokens it wrote (output), read (input), wrote to the prompt cache and read
+from it. cxt sends these four counts for each Claude Code session, so that
+your profile can show how much work you did on each day:
+
+- An answer is counted once. Claude Code writes one record for each part of
+  an answer and repeats the answer's counts on each; cxt counts the answer at
+  its first record, with the largest count any of its records carries. A
+  record that names no answer, such as a total of a whole session written by
+  cxt itself, and a notice Claude Code wrote itself (`<synthetic>`) are not
+  counted. Only the session's own records count: a sub-agent's records are
+  counted with the sub-agent's session, and a record copied from an earlier
+  session that cxt reads in the same repository is counted with that one. A
+  session with work in two repositories is sent with each of them, and the
+  server counts each of its slots once, at the larger of the two counts.
+- What is counted twice: cxt tells a copied record from the session's own
+  only within one repository. When Claude Code resumes or forks a session
+  under a new identifier and the new session goes on in another repository,
+  the answers it copied from the earlier session are counted again with it
+  there, and your profile counts them twice.
+- The counts are summed in 15-minute slots of UTC time, so that the server can
+  add them up by the day of any time zone. A slot is split again where a
+  segment or a turn of the uncommitted part begins, and says the positions of
+  the first and last record it counts: the server counts a slot for someone
+  else only when the part of the session that holds it is open to them. No
+  text, file name or model name is sent.
+- They are sent after the report, with the server's hash of the report they
+  were counted against, and the server takes them only while it holds that
+  report. They replace what the server held for the session.
+- Codex's token counts are not read yet; a Codex session sends none.
+- Sending them never stops the upload, and nothing about them is counted as
+  a refused report. When the server does not take a session's counts, the
+  run says why once, under `usage` (`not_sent`), sends no more counts in that
+  run and goes on with every report. What the next run does depends on the
+  answer:
+  - a server from before token counts has no such route and answers 404
+    without an error code of its own: the next run tries again;
+  - a server that answers 404 with its error code holds no report of the
+    session any more, as when it was removed on the web: the run forgets what
+    it sent of the session, and the next run asks which sessions were removed
+    before it sends anything of it, and sends the counts of the others;
+  - when the server holds another report of the session than the one the
+    counts were counted against (409), the next run sends the report again
+    and then the counts;
+  - counts the server refuses as they are (400, 413 or 422) are counted under
+    `refused`. An automatic run does not send them again until the session's
+    records or its report change, and lists the session as `refused` on every
+    run until then; a run a person asks for sends them again;
+  - any other error, or no answer: the next run tries again.
+- `cxt segments resend` sends no counts: the server keeps the ones it has.
+
+With `--usage` only the token counts are sent, of the sessions whose report
+the server already holds: no report, no conversation and no summary are
+uploaded, and nothing is written on this computer. It is for the sessions an
+earlier cxt uploaded without their counts: run it once after updating to
+fill the days before. For each session the server is asked for its report,
+and the counts are sent only when that report cuts the same records into the
+same segments and turns as this computer's records do now; a session whose
+report the server holds otherwise is listed (`other-report`), and
+`cxt segments push` sends its report, conversation and counts together. A
+session that has no report of yours on the server is listed
+(`not-on-server`) and not uploaded. With a tool and a session identifier only
+that session is sent. The command fails when the server does not take the
+counts (a server from before them answers 404) or refuses a session's counts.
+`--json` prints `version`, `stored`, `refused`, `not_on_server`,
+`other_report`, `not_read` (sessions of a tool whose counts are not read yet),
+`not_sent` with the reason when it stopped, `sessions` (each with `state`, and
+`slots` and `output_tokens` when stored, or `reason`), `unread` and
+`not_found`.
 
 On the server a report belongs to the account that uploaded it. A push is what
 opens it, part by part, to whoever may view the repository: its members and
@@ -553,9 +626,12 @@ reports that went up without their conversation; kept and refused sessions
 are not counted), `sessions`, `unread`,
 `agent_calls_without_sender` and `branches` (`with_id`, `assigned`,
 `on_origin`, `registered`, and `not_assigned` or `not_registered` with the
-reason when a step did not happen) and `local_records`. Each session carries
-`content` (`stored`, `none` or `not-uploaded`) and, for the last,
-`content_reason`.
+reason when a step did not happen), `local_records` and `usage` (`stored`,
+`unchanged`, `refused`, and `not_sent` with the reason when the run stopped
+sending token counts). Each session carries `content` (`stored`, `none` or
+`not-uploaded`) and, for the last, `content_reason`, and `usage` (`stored`,
+`unchanged`, `refused`, `not-on-server` or `not-sent`) when its token counts
+were to be sent.
 
 Every run reads all records again and rebuilds every session's document to
 know its identity, which can take a while on a computer with many long
@@ -840,7 +916,12 @@ It differs from `cxt segments push` in two ways only:
   is read back and built again when the session's records or their cut changed,
   or when the masking policy, the document identity or the way this release
   of cxt reads records did, and branch IDs are
-  registered again when the branches on origin or their IDs changed.
+  registered again when the branches on origin or their IDs changed. A
+  session's token counts are sent again when they or its report changed,
+  and counts the server refused are not sent again until then. The
+  first run of a cxt that sends token counts sends the report of each Claude
+  Code session it uploads once more, unchanged, so that the server names its
+  hash, and then the session's counts; it uploads no conversation for that.
 
 **After a push.** The server opens a part of a session to others once it has
 seen the part's commit on the Git host. On a server with a GitHub App it
@@ -906,7 +987,9 @@ Like every upload it sends nothing of a session that was removed from the
 server, and it then forgets what it had sent of that session, so that the
 session is sent whole again once it is allowed again. A run with nothing new
 still makes no request at all: the server is asked which sessions are removed
-only by a run that is about to send something.
+only by a run that is about to send something. The one exception is a server
+from before token counts: each run that has counts to send sends one
+session's, and the server's 404 says again that it does not take them.
 
 One collector runs per repository at a time, detached from the hook that woke
 it. A wake that arrives while one runs is answered by one more run afterwards.
@@ -926,8 +1009,10 @@ What it keeps on this computer:
 
 - beside Git's own files of the repository (`<git-dir>/cxt/`): what was last
   sent (`collector-v1.json`, with the moment automatic reading began, how
-  the last run ended and, for each session, where its sealed parts end and
-  which documents hold them), a lock and a request marker. This is a memory of what
+  the last run ended and, for each session, where its sealed parts end,
+  which documents hold them, the server's hash of its report and
+  fingerprints of the token counts last sent and of counts the server
+  refused), a lock and a request marker. This is a memory of what
   was sent, not a source of facts: deleting it only makes the next run begin
   again from now and send more.
 - in your user cache directory (`cxthub/session-records-v1`): what the readers
@@ -946,8 +1031,11 @@ What it keeps on this computer:
   earliest. When the cache cannot read the databases, a run reads them
   without it, and what it read is used again until a database file or the
   repository's worktrees change. The cache holds identifiers, times,
-  folders, remote addresses, branch names, commit-number candidates and
-  where each record was in its source, and no conversation text.
+  folders, remote addresses, branch names, commit-number candidates, token
+  counts and where each record was in its source, and no conversation text.
+  A release that reads more of the Claude Code session files, as the one that
+  began reading token counts did, reads each of them once more; the Codex
+  part of the cache is kept.
 - in the repository's `.cxt` folder (`.cxt/sessions`): the same copies
   `cxt segments push` keeps, each log line marked as automatic. A run that
   did not read a session's conversation back, because nothing of it changed,

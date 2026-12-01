@@ -177,6 +177,38 @@ func (c *BackendClient) SetAnchoredSessionArchived(ctx context.Context, repoID s
 	}{archived}, &answer, 1<<10)
 }
 
+// PutAnchoredSessionUsage stores the token usage of one session with
+// PUT /repos/{repoID}/anchored-sessions/{provider}/{sessionID}/usage. The
+// server takes it only from the session's uploader, and only while it holds
+// the report usage.BodyHash names. A server from before token usage has no
+// such route and answers 404.
+func (c *BackendClient) PutAnchoredSessionUsage(ctx context.Context, repoID string, provider domain.ProviderKind, sessionID string, usage domain.AnchoredSessionUsage) (domain.AnchoredUsageReceipt, error) {
+	var receipt domain.AnchoredUsageReceipt
+	path, err := anchoredSessionPath(c, repoID, provider, sessionID)
+	if err != nil {
+		return receipt, err
+	}
+	if usage.Slots == nil {
+		// None is sent as none, never as null.
+		usage.Slots = []domain.AnchoredUsageSlot{}
+	}
+	err = c.doLimited(ctx, http.MethodPut, path+"/usage", usage, &receipt, 1<<10)
+	return receipt, err
+}
+
+// GetStoredAnchoredSession reads one of the caller's own reports as the
+// server holds it, with the server's hash of it, with
+// GET /repos/{repoID}/anchored-sessions/{provider}/{sessionID}.
+func (c *BackendClient) GetStoredAnchoredSession(ctx context.Context, repoID string, provider domain.ProviderKind, sessionID string) (domain.AnchoredSessionStored, error) {
+	var stored domain.AnchoredSessionStored
+	path, err := anchoredSessionPath(c, repoID, provider, sessionID)
+	if err != nil {
+		return stored, err
+	}
+	err = c.doLimited(ctx, http.MethodGet, path, nil, &stored, 16<<20)
+	return stored, err
+}
+
 // GetAnchoredSessionBody reads how a session is cut, as far as the caller
 // may read it, with GET /repos/{repoID}/anchored-sessions/{provider}/{sessionID}.
 func (c *BackendClient) GetAnchoredSessionBody(ctx context.Context, repoID string, provider domain.ProviderKind, sessionID string) (domain.AnchoredSessionBody, error) {

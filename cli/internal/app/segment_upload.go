@@ -49,6 +49,8 @@ type SegmentUploadService struct {
 	version         string
 	// program is the path of the running cxt, set by WithProgram.
 	program string
+	// usageRemote is set by WithUsage.
+	usageRemote outbound.AnchoredUsageRemote
 	// state, now and contentEpoch are set together by WithCollectorState.
 	state        outbound.CollectorStateStore
 	now          func() time.Time
@@ -407,6 +409,9 @@ func (s *SegmentUploadService) CollectSegments(ctx context.Context, cwd string) 
 	s.reportCollector(ctx, cwd, string(repo.ID), &state, runErr)
 	state.LastRun = &domain.CollectorRun{At: now.Format(time.RFC3339Nano), Millis: s.now().UTC().Sub(now).Milliseconds(), Stored: result.Stored, Unchanged: result.Unchanged, Refused: result.Refused, Kept: result.Kept,
 		Version: domain.CollectorLine(s.version, domain.CollectorVersionLimit), Path: s.program}
+	if result.Usage != nil {
+		state.LastRun.UsageNotSent, state.LastRun.UsageRefused = result.Usage.NotSent, result.Usage.Refused
+	}
 	if runErr != nil {
 		state.LastRun.Error = runErr.Error()
 	}
@@ -461,6 +466,12 @@ func (s *SegmentUploadService) push(ctx context.Context, cwd string, auto *colle
 	result.AgentCallsWithoutSender = plan.CallsWithoutSender
 	stopped := func(err error) error {
 		return fmt.Errorf("stopped after %d of %d session reports: %w", len(result.Sessions), len(plan.Uploads), err)
+	}
+	// Token usage goes up after each report, and never stops the run.
+	var usage *usageRun
+	if s.usageRemote != nil {
+		usage = &usageRun{out: &domain.SegmentPushUsage{}}
+		result.Usage = usage.out
 	}
 	// Sessions that were removed from the server are not sent. The server
 	// would refuse their report; asking first keeps their conversation from
@@ -585,6 +596,12 @@ func (s *SegmentUploadService) push(ctx context.Context, cwd string, auto *colle
 			sent = domain.Fingerprint(upload.Body)
 		}
 		known := auto != nil && sent != "" && remembered.Sent == sent
+		if known && remembered.BodyHash == "" && usage.wants(records[index]) {
+			// The usage is pinned to the server's hash of the report, which an
+			// earlier cxt did not keep: the report is sent again, unchanged,
+			// and the server names it.
+			known = false
+		}
 		var receipt domain.AnchoredSessionReceipt
 		if !known {
 			// The report is about to be sent.
@@ -600,7 +617,7 @@ func (s *SegmentUploadService) push(ctx context.Context, cwd string, auto *colle
 				continue
 			}
 			receipt, err = s.remote.PutAnchoredSession(ctx, string(repo.ID), upload)
-			remembered.Sent = ""
+			remembered.Sent, remembered.BodyHash = "", ""
 			if err == nil && receipt.WithoutSpawnCall {
 				// The server took the report only without the spawning
 				// call's identifier. What it holds is what was sent and is
@@ -619,11 +636,11 @@ func (s *SegmentUploadService) push(ctx context.Context, cwd string, auto *colle
 		case err == nil && receipt.Changed:
 			session.State, session.Revision = domain.SegmentPushStored, receipt.Revision
 			result.Stored++
-			remembered.Sent = sent
+			remembered.Sent, remembered.BodyHash = sent, receipt.BodyHash
 		case err == nil:
 			session.State, session.Revision = domain.SegmentPushUnchanged, receipt.Revision
 			result.Unchanged++
-			remembered.Sent = sent
+			remembered.Sent, remembered.BodyHash = sent, receipt.BodyHash
 		case serverCode(err) == "conversation_kept":
 			// This run could not upload the conversation, and the server
 			// keeps the earlier report with its conversation rather than
@@ -664,6 +681,20 @@ func (s *SegmentUploadService) push(ctx context.Context, cwd string, auto *colle
 				auto.state.Sessions[key] = remembered
 			}
 			return result, stopped(err)
+		}
+		// The report is on the server: its token usage goes with it, pinned
+		// to the report the server holds.
+		if (session.State == domain.SegmentPushStored || session.State == domain.SegmentPushUnchanged) && usage.wants(records[index]) {
+			bodyHash := receipt.BodyHash
+			if known {
+				bodyHash = remembered.BodyHash
+			}
+			if err := s.sendUsage(ctx, string(repo.ID), upload, records[index].Usage, bodyHash, &remembered, auto != nil, usage, &session); err != nil {
+				if auto != nil {
+					auto.state.Sessions[key] = remembered
+				}
+				return result, err
+			}
 		}
 		// The report is on the server: its summaries can be stored. They are
 		// made from the conversation read in this run.

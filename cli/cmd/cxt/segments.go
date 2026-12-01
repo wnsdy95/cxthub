@@ -81,6 +81,9 @@ func newSegmentUploader(cfg config, cache string) (*app.SegmentUploadService, er
 	}, memory.NewRuleDistiller(), capture.ScrubNativeMemory))
 	// Sessions that were removed from the server are not sent again.
 	service.WithRemovals(remote)
+	// The token usage of each session goes up after its report, pinned to
+	// the report the server holds.
+	service.WithUsage(remote)
 	// A copy of what is sent for each session, and a log of the uploads, is
 	// kept in the repository's .cxt folder, where cxt is set up.
 	service.WithUploadRecords(storage.NewSessionUploadFiles(gitctx.ContextRoot), time.Now)

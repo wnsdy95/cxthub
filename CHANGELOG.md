@@ -9,6 +9,34 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- cxt sends how many tokens Claude Code used in each of your sessions, so that
+  your profile can show your token activity day by day. For each answer of
+  the model it counts the tokens the model wrote, read, wrote to the prompt
+  cache and read from it, once per answer even when Claude Code repeated the
+  answer over several records, and sends the counts after the session's
+  report, summed in 15-minute slots of time. No text of the conversation goes
+  with them. Others are shown only the counts of the parts of a session they
+  can open, and you can hide your token activity from others in your account
+  settings. Codex sessions send no token counts yet. A session that Claude
+  Code resumed under a new identifier and that went on in another repository
+  counts the answers it copied from the earlier session again.
+- `cxt segments push --usage` (or `cxt push --usage`) sends only the token
+  counts of your sessions that are already on the server: no report, no
+  conversation and no summary is uploaded. Run it once after updating to fill
+  the days before this version. The automatic upload sends counts only for
+  the sessions it uploads, those recorded since it began in a repository.
+- The upload never stops over token counts. When the server does not take
+  them, as a server from before them does not, or answers with an error, the
+  upload says so once, sends every report as before and counts no report as
+  refused; the next run tries the counts again. Counts the server refuses as
+  they are are listed as refused, and the automatic upload sends them again
+  only once the session or its report changed. A session removed on the web
+  since its report was sent does not hold back the counts of the others.
+- The first automatic run after updating sends each Claude Code session's
+  report once more, unchanged and without its conversation, so that the
+  server names the report the counts belong to, and then the counts. It also
+  reads every Claude Code session file once more, because the reader's cache
+  now keeps the counts; the Codex cache is kept as it is.
 - The server keeps the token usage of each session and adds it up into a
   person's token activity: the output tokens their sessions used per day of
   the viewer's own zone (`GET /api/v1/public/users/{username}/token-activity`).

@@ -20,7 +20,8 @@ import (
 // since, so that a run reads again only what changed. It holds what the
 // tool-neutral records hold, and where each record was in its source, and
 // nothing more: identifiers, times, folders, remote addresses, branch names,
-// commit-number candidates and positions. No conversation text is in it.
+// commit-number candidates, token counts and positions. No conversation text
+// is in it.
 //
 // It is only a shortcut. An entry is used when the source it was read from
 // still has the same size and modification time, and a missing, unreadable or
@@ -82,12 +83,22 @@ func storeCache(path string, value any) bool {
 	return os.Rename(temp.Name(), path) == nil
 }
 
+// claudeCacheLayout changes whenever the Claude Code reader makes something
+// else of the same session file, as when it began reading each answer's
+// token usage (layout 1). An entry of another layout, such as one an earlier
+// cxt wrote, is read again from the file and replaced. It is the Claude
+// reader's own, so that the Codex cache, which recordCacheVersion also
+// guards and which takes much longer to make again, is kept.
+const claudeCacheLayout = 1
+
 // claudeFileCache is a parsed session file with the stamp it was parsed at.
 // Calls holds every tool call of the file, so that one entry answers a read
 // for any set of wanted calls. Runs holds the workflow runs the file's tool
 // results name, with the call that started each.
 type claudeFileCache struct {
-	Version      int
+	Version int
+	// Layout is claudeCacheLayout; an entry from before it has none.
+	Layout       int
 	Stamp        sourceStamp
 	Session      string
 	Items        []domain.RecordedItem

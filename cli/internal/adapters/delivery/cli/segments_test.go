@@ -214,6 +214,11 @@ func (f segmentUploaderFunc) ResendSession(ctx context.Context, cwd string, _ do
 	return f(ctx, cwd)
 }
 
+// PushUsage is not what these tests ask for.
+func (f segmentUploaderFunc) PushUsage(context.Context, string, []domain.SessionUploadKey) (domain.SegmentUsageResult, error) {
+	return domain.SegmentUsageResult{}, errors.New("only the token counts were asked for")
+}
+
 // PushSegmentsOf answers what the function answers, with the sessions asked
 // for named as not found, so that a test sees which were asked for.
 func (f segmentUploaderFunc) PushSegmentsOf(ctx context.Context, cwd string, keys []domain.SessionUploadKey) (domain.SegmentPushResult, error) {
@@ -503,6 +508,7 @@ func TestSegmentsPushOfOneSessionAndWhatWasRemoved(t *testing.T) {
 
 type segmentNamedUploader struct {
 	result domain.SegmentPushResult
+	usage  domain.SegmentUsageResult
 	asked  *[]domain.SessionUploadKey
 	err    error
 }
@@ -519,6 +525,11 @@ func (u segmentNamedUploader) ResendSession(_ context.Context, _ string, key dom
 func (u segmentNamedUploader) PushSegmentsOf(_ context.Context, _ string, keys []domain.SessionUploadKey) (domain.SegmentPushResult, error) {
 	*u.asked = keys
 	return u.result, nil
+}
+
+func (u segmentNamedUploader) PushUsage(_ context.Context, _ string, keys []domain.SessionUploadKey) (domain.SegmentUsageResult, error) {
+	*u.asked = keys
+	return u.usage, u.err
 }
 
 func TestSegmentsRemoveNeedsToBeConfirmedAndSaysWhatBringsItBack(t *testing.T) {

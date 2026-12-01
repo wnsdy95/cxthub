@@ -135,6 +135,9 @@ func Run(c *Container, args []string) error {
 		}
 		switch parsed.first() {
 		case "push":
+			if parsed.has("--usage") {
+				return RunSegmentsPushUsage(ctx, uploader, cwd, parsed.positionals[1:], parsed.has("--json"), os.Stdout)
+			}
 			return RunSegmentsPush(ctx, uploader, cwd, parsed.positionals[1:], parsed.has("--json"), os.Stdout)
 		case "log":
 			return RunSegmentsLog(ctx, care, cwd, parsed.positionals[1:], parsed.has("--json"), os.Stdout)
