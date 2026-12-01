@@ -49,6 +49,7 @@ test('landing renders every captured product view without placeholders', async (
     if (method === 'GET' && pathname === '/api/v1/me') {
       return { status: 401, body: { error: { message: 'anonymous fixture' } } };
     }
+    if (method === 'GET' && pathname === '/api/v1/billing/plans') return billingOff;
     return undefined;
   });
 
@@ -100,8 +101,12 @@ test('landing renders every captured product view without placeholders', async (
   expect(unexpected).toEqual([]);
 });
 
+/** A server without billing: the pricing page shows its built-in price list. */
+const billingOff: ApiResponse = { status: 503, body: { error: { code: 'billing_unavailable', message: 'billing is not available on this server' } } };
+
 function anonymousApi({ method, pathname }: ApiRequest): ApiResponse | undefined {
   if (method === 'GET' && pathname === '/api/v1/me') return { status: 401, body: { error: { message: 'anonymous fixture' } } };
+  if (method === 'GET' && pathname === '/api/v1/billing/plans') return billingOff;
   return undefined;
 }
 
@@ -255,27 +260,35 @@ test('signed in, the landing and pricing lead to my repositories', async ({ page
   await expect(page).toHaveURL(/\/alice$/);
 });
 
-test('pricing offers free access without a billable allowance or calculator', async ({ page }) => {
+test('pricing shows four plans, the launch offer and the cost by team size', async ({ page }) => {
   const pageErrors = capturePageErrors(page);
   const unexpected = await installApiFixture(page, ({ method, pathname }) => {
     if (method === 'GET' && pathname === '/api/v1/me') {
       return { status: 401, body: { error: { message: 'anonymous fixture' } } };
     }
+    if (method === 'GET' && pathname === '/api/v1/billing/plans') return billingOff;
     return undefined;
   });
 
   await page.goto('/pricing');
   await expect(page).toHaveURL(/\/pricing$/);
-  await expect(page.locator('.pricing-hero h1')).toHaveText('Build with context. Start free.');
-  await expect(page.locator('.pricing-free')).toContainText('$0');
-  await expect(page.locator('.pricing-includes')).toContainText('No storage overage charges');
-  await expect(page.locator('.pricing-notice')).toContainText('They do not create a bill.');
-  await expect(page.locator('#future-plans-title')).toHaveText('Designed around how you work');
-  await expect(page.locator('#pricing-storage')).toHaveCount(0);
-  await expect(page.locator('.pricing-overage')).toHaveCount(0);
-  await expect(page.getByText('$0.07', { exact: false })).toHaveCount(0);
+  await expect(page.locator('.pricing-hero h1')).toHaveText('Pay for what your team uses.');
+  await expect(page.locator('article.pricing-card')).toHaveCount(4);
+  await expect(page.locator('#pricing-pro-title')).toHaveText('Pro');
+  await expect(page.locator('.pricing-tier-pro .pricing-price')).toContainText('$24');
+  await expect(page.locator('.pricing-tier-basic .pricing-includes')).toContainText('each extra person $8/month');
+  await page.getByRole('button', { name: 'Annual', exact: true }).click();
+  await expect(page.locator('.pricing-tier-pro .pricing-price')).toContainText('$240');
+  await expect(page.locator('.pricing-tier-pro .pricing-badge')).toHaveText('First year 40% off');
+  await expect(page.locator('.pricing-tier-pro .pricing-first')).toContainText('$144 the first year');
+  // 17 people: Pro is cheaper; 18 people: Unlimited.
+  await expect(page.locator('.pricing-compare tr', { hasText: /^17/ }).locator('td.cheapest')).toContainText('$192');
+  await expect(page.locator('.pricing-compare tr', { hasText: /^18/ }).locator('td.cheapest')).toContainText('$194');
+  await page.locator('.pricing-tier-pro').getByRole('button').click();
+  await expect(page.locator('.auth-card')).toBeVisible();
 
   await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto('/pricing');
   await expect(page.locator('.pricing-card').first()).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
   expect(pageErrors).toEqual([]);

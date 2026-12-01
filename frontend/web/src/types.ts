@@ -261,7 +261,7 @@ export interface CIREvent {
 
 export interface StorageUsageReport {
   namespace_id: string;
-  policy: { plan: '' | 'free' | 'team' | 'enterprise'; included_bytes: number; pay_as_you_go: boolean; max_bytes: number | null; grace_bytes: number; grace_until: string | null };
+  policy: { plan: '' | 'free' | 'team' | 'enterprise' | 'basic' | 'pro' | 'unlimited'; included_bytes: number; pay_as_you_go: boolean; max_bytes: number | null; grace_bytes: number; grace_until: string | null };
   policy_revision: number;
   current_bytes: number;
   excess_bytes: number;

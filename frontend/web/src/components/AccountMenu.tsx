@@ -48,6 +48,7 @@ export function AccountMenu({ user }: { user: User }) {
       <AppLink href={accountPath('organizations')}>{t('accountNav.organizations')}</AppLink>
       <AppLink href={accountPath('enterprises')}>{t('accountNav.enterprises')}</AppLink>
       <AppLink href="/connect/github">{t('github.title')}</AppLink>
+      <AppLink href={accountPath('billing')}>{t('billing.title')}</AppLink>
       <AppLink href={accountPath('account')}>{t('settings.account')}</AppLink>
       <button type="button" className="ghost account-menu-logout" disabled={logout.isPending} onClick={() => logout.mutate()}>{t('common.logout')}</button>
     </nav>}

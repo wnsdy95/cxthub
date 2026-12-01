@@ -140,6 +140,15 @@ export const api = {
   retryNotification: (repository: string, id: string) => call('POST', `/repositories/${encodeURIComponent(repository)}/notifications/${encodeURIComponent(id)}/retry`, {}),
   storageUsage: (namespace: string, month: string, signal?: AbortSignal) => call<StorageUsageReport>('GET', `${namespace === 'self' ? '/me' : '/namespaces/' + encodeURIComponent(namespace)}/storage?month=${encodeURIComponent(month)}`, undefined, undefined, signal),
   reconcileStorage: (namespace: string) => call<{ reconciled: boolean }>('POST', `${namespace === 'self' ? '/me' : '/namespaces/' + encodeURIComponent(namespace)}/storage/reconcile`, {}),
+  /** The public price list. A server without billing answers 503 billing_unavailable. */
+  billingPlans: (signal?: AbortSignal) => call<import('./billing').BillingCatalog>('GET', '/billing/plans', undefined, undefined, signal),
+  billing: (signal?: AbortSignal) => call<import('./billing').BillingOverview>('GET', '/billing', undefined, undefined, signal),
+  /** Creates the subscription at PayPal; the browser then goes to approve_url. No amount is sent: the server's plan holds the price. */
+  billingCheckout: (tier: import('./billing').PaidTier, interval: import('./billing').BillingInterval, seats: number) =>
+    call<import('./billing').BillingRedirect>('POST', '/billing/checkout', { tier, interval, seats }),
+  billingConfirm: (subscription_id: string) => call<import('./billing').BillingOverview>('POST', '/billing/confirm', { subscription_id }),
+  billingCancel: () => call<import('./billing').BillingOverview>('POST', '/billing/cancel', {}),
+  billingSeats: (seats: number) => call<import('./billing').BillingRedirect>('POST', '/billing/seats', { seats }),
   anchoredSessions: (repoId: string, signal?: AbortSignal) =>
     call<import('./types').AnchoredSessionSummary[]>('GET', `/repos/${encodeURIComponent(repoId)}/anchored-sessions`, undefined, undefined, signal),
   anchoredSession: (repoId: string, provider: string, sessionId: string, signal?: AbortSignal) =>

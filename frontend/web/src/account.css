@@ -190,3 +190,21 @@ a.account-secondary-button { color: var(--text); }
   .account-savebar { align-items: flex-start; }
   .account-storage > summary { padding: 20px; }
 }
+
+/* Billing settings */
+.billing-settings .account-card h2 { margin: 0 0 8px; font-size: 1rem; }
+.billing-notice { padding: 10px 14px; border: 1px solid var(--ok); border-radius: 8px; color: var(--ok); }
+.billing-spaces { list-style: none; display: grid; gap: 16px; margin: 12px 0 0; padding: 0; }
+.billing-space-head { display: flex; justify-content: space-between; gap: 12px; flex-wrap: wrap; font-size: 0.82rem; }
+.billing-bar { height: 8px; margin-top: 8px; border-radius: 99px; background: #eef0f3; overflow: hidden; }
+.billing-bar > span { display: block; height: 100%; background: var(--ink); }
+.billing-space.warning .billing-bar > span { background: #b7791f; }
+.billing-space.read_only .billing-bar > span { background: var(--danger); }
+.billing-tiers { display: flex; gap: 8px; flex-wrap: wrap; margin: 0; padding: 0; border: 0; }
+.billing-tiers legend { margin-bottom: 6px; font-size: 0.82rem; }
+.billing-tiers label { display: inline-flex; align-items: center; gap: 6px; padding: 7px 12px; border: 1px solid var(--line); border-radius: 7px; cursor: pointer; }
+.billing-tiers label.on { border-color: var(--ink); }
+.billing-total { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin: 4px 0; }
+.billing-legal { margin: 0; font-size: 0.8rem; }
+.billing-checkout input[type="number"], .billing-seats input[type="number"] { display: block; width: 120px; margin-top: 6px; }
+.billing-cancel .danger { color: var(--danger); border-color: color-mix(in srgb, var(--danger) 45%, #dce0e6); }

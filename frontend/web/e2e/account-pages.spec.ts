@@ -244,7 +244,7 @@ for (const width of [1280, 390]) {
   }
 }
 
-for (const path of ['/settings/account', '/settings/organizations', '/settings/enterprises', '/settings/organizations/new', '/settings/enterprises/new', '/settings/repositories/new']) {
+for (const path of ['/settings/account', '/settings/organizations', '/settings/enterprises', '/settings/billing', '/settings/organizations/new', '/settings/enterprises/new', '/settings/repositories/new']) {
   test(`anonymous visits to ${path} require login without losing the URL`, async ({ page }) => {
     const fixture = await accountFixture(page, { anonymous: true });
     await page.goto(path);
