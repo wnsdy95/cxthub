@@ -202,6 +202,12 @@ func (worker *Chunks) Process(ctx context.Context) (int, error) {
 		if sweep.Repo == "" {
 			return visited, errors.Join(failures...)
 		}
+		if sweep.Unread > 0 {
+			// A repository with more documents than one visit can read is
+			// read over several; say how far it got.
+			log.Printf("chunk cleanup: repository %s: read %d stored document(s), %d left to read; its orphans are listed once every document is read",
+				sweep.Repo, sweep.Read, sweep.Unread)
+		}
 		if worker.cleanup == domain.DocChunkCleanupReport {
 			if sweep.Removed > 0 || sweep.Bodies > 0 || sweep.Bytes > 0 {
 				failures = append(failures, fmt.Errorf("repository %s: %w: chunk cleanup deleted %d chunk grant(s) in report mode", sweep.Repo, domain.ErrIntegrity, sweep.Removed))

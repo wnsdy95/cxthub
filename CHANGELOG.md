@@ -82,6 +82,38 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   Sessions tab could never say of a commit without a session where it was
   pushed from ("pushed without cxt", "cxt failed"). A test now compares the
   fields the server sends for the commit list with the API description.
+- The orphan conversation chunk cleanup on PostgreSQL now gets through
+  repositories with more documents than one visit can read. To learn which
+  chunks are live it fetched and decoded every stored document of the
+  repository in one visit, and on the largest repository every 20-second visit
+  ended in `chunk cleanup failed: repository ...: timeout: context deadline
+  exceeded`, so that repository was never reported nor cleaned. A visit now
+  keeps what it read and reads for about ten seconds; the next visits, one a
+  minute, read on and log `chunk cleanup: repository ...: read N stored
+  document(s), M left to read`. Orphans are listed only once every document
+  has been read, against the documents as they are then: one stored, rewritten
+  or deleted between visits counts as it is at the end. Later visits read only
+  documents added or rewritten since. The check under the locks before a
+  deletion or report still lists the documents again, now 1,024 documents per
+  statement, and reads every one not in the exact version the orphans were
+  listed against; it used to be one statement over all of them, which
+  PostgreSQL could plan as a scan of the whole `blobs` table, under the
+  five-second statement timeout. That check now gives up once it has held the
+  repository lock for two seconds: the batch rolls back, the visit logs
+  `chunk cleanup failed: repository ...: the check under the repository lock
+  ran out of time ...`, and the repository is tried again on a later pass. The
+  check takes about 0.75 seconds for 100,000 documents and 2.5 seconds for
+  300,000, so a repository of more than roughly 250,000 documents is neither
+  cleaned nor reported until a migration gives the check a cheaper way to find
+  changed documents. On a synthetic repository of 24,800 documents (3 million
+  chunk references in their manifests, 110 MB stored), the old code needed 61
+  seconds to list orphans and failed every visit; the new code read it in
+  five visits of about 10 seconds and one of 1.3 seconds, a visit after that
+  takes 0.4 seconds, and the check under the locks 0.2 seconds per
+  transaction. What is kept costs about 32 MB for that repository; up to about
+  64 MiB is kept for repositories other than the one being visited. A restart
+  forgets it, so the first visits after one read everything again. This change
+  needs no migration.
 
 ## [0.3.3] - 2026-11-30
 
