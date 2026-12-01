@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"sort"
 	"strings"
 	"testing"
 	"time"
@@ -493,7 +494,6 @@ func TestPGDocChunkSweepSkipsChunksInUseAndRestartsGraceForNewGrants(t *testing.
 func TestPGDocChunkSweepRechecksReferencesUnderItsLocks(t *testing.T) {
 	fixture := newChunkSweepFixture(t)
 	st, ctx, repo := fixture.store, fixture.ctx, fixture.repo
-	st.chunkSweep.manifests = make(map[docChunkSweepSource][]uint64)
 	observe := func(plan domain.DocChunkPlan) []docChunkOrphan {
 		t.Helper()
 		if _, _, err := st.PutChunks(ctx, repo, plan.Bodies); err != nil {
@@ -513,7 +513,7 @@ func TestPGDocChunkSweepRechecksReferencesUnderItsLocks(t *testing.T) {
 		t.Helper()
 		// A report runs the same checks, so it must not count these either.
 		for _, cleanup := range []domain.DocChunkCleanup{domain.DocChunkCleanupReport, domain.DocChunkCleanupDelete} {
-			outcome, err := st.removeOrphanDocChunks(ctx, repo, orphans, cleanup)
+			outcome, err := st.removeOrphanDocChunks(ctx, repo, nil, orphans, cleanup)
 			if err != nil || len(outcome.removed) != 0 || outcome.bodies != 0 || outcome.busy || outcome.slow {
 				t.Fatal("stale orphan list deleted or reported chunks", when, cleanup, outcome, err)
 			}
@@ -560,14 +560,14 @@ func TestPGDocChunkSweepRechecksReferencesUnderItsLocks(t *testing.T) {
 
 	// The same list is reported, and then deleted, once it describes the
 	// current, unnamed rows. The report counts what the deletion removes.
-	reported, err := st.removeOrphanDocChunks(ctx, repo, fresh, domain.DocChunkCleanupReport)
+	reported, err := st.removeOrphanDocChunks(ctx, repo, nil, fresh, domain.DocChunkCleanupReport)
 	if err != nil || len(reported.removed) != len(reuploadedPlan.Bodies) || reported.bodies != len(reuploadedPlan.Bodies) || reported.bytes <= 0 {
 		t.Fatal("current orphans were not reported", reported, err)
 	}
 	if owned := fixture.owned(t, repo, reuploadedPlan.Order); len(owned) != len(reuploadedPlan.Bodies) {
 		t.Fatal("report deleted chunks", len(owned))
 	}
-	outcome, err := st.removeOrphanDocChunks(ctx, repo, fresh, domain.DocChunkCleanupDelete)
+	outcome, err := st.removeOrphanDocChunks(ctx, repo, nil, fresh, domain.DocChunkCleanupDelete)
 	if err != nil || len(outcome.removed) != len(reuploadedPlan.Bodies) || outcome.bodies != len(reuploadedPlan.Bodies) {
 		t.Fatal("current orphans were not deleted", outcome, err)
 	}
@@ -1162,9 +1162,10 @@ func TestPGDocChunkSweepRefusesRepositoriesItCannotClassify(t *testing.T) {
 	if !fixture.owned(t, repo, []domain.ContentHash{chunk})[chunk] || !fixture.stored(t, chunk) {
 		t.Fatal("chunk deleted beside an unknown document representation")
 	}
-	// A repository that cannot be swept gives its tracking budget back.
-	if len(st.chunkSweep.repos) != 0 || st.chunkSweep.tracked != 0 {
-		t.Fatal("unsweepable repository kept its tracking budget", len(st.chunkSweep.repos), st.chunkSweep.tracked)
+	// A repository that cannot be swept gives its tracking budget back, and
+	// the memory of what was read of it.
+	if len(st.chunkSweep.repos) != 0 || st.chunkSweep.tracked != 0 || len(st.chunkSweep.scans) != 0 {
+		t.Fatal("unsweepable repository kept its tracking budget", len(st.chunkSweep.repos), st.chunkSweep.tracked, len(st.chunkSweep.scans))
 	}
 	// Once the unknown object is gone the repository is swept as usual, with
 	// a new grace period for what it finds.
@@ -1465,5 +1466,453 @@ func TestPGDocChunkSweepVisitsADatabaseMigratedToHead(t *testing.T) {
 		if _, err := st.SweepNextDocChunks(ctx, cleanup); !errors.Is(err, domain.ErrValidation) {
 			t.Fatal("pass accepted a mode that does not visit", cleanup, err)
 		}
+	}
+}
+
+// tracked returns the orphans the worker tracks in the repository.
+func (fixture *chunkSweepFixture) tracked(repo domain.ContentHash) map[domain.ContentHash]bool {
+	tracked := make(map[domain.ContentHash]bool)
+	if state := fixture.store.chunkSweep.repos[repo]; state != nil {
+		for hash := range state.chunks {
+			tracked[hash] = true
+		}
+	}
+	return tracked
+}
+
+// A repository with more documents than one visit can read is read over
+// several visits, and its orphans are listed only once every document is read.
+// The listing is made against the documents as they are then: one stored
+// between visits keeps its chunks even where it sorts before the documents
+// already read, one rewritten between visits counts in its new version, and
+// one deleted between visits no longer keeps anything. Delete mode then removes
+// exactly the true orphans, and the check under the locks still catches a
+// document committed after the listing.
+func TestPGDocChunkSweepReadsALargeRepositoryOverSeveralVisits(t *testing.T) {
+	fixture := newChunkSweepFixture(t)
+	st, ctx, repo := fixture.store, fixture.ctx, fixture.repo
+	// Two document objects per visit, listed two per statement.
+	st.chunkSweep.readLimit, st.chunkSweep.page = 2, 2
+
+	var stored []domain.VerifiedSessionDoc
+	for index := 0; index < 5; index++ {
+		doc := fixture.conversation(t, fmt.Sprint("stored", index), 20)
+		if _, err := st.PutVerifiedDoc(ctx, repo, doc); err != nil {
+			t.Fatal(err)
+		}
+		stored = append(stored, doc)
+	}
+	sort.Slice(stored, func(left, right int) bool { return stored[left].Hash() < stored[right].Hash() })
+	// The first visit reads the two documents that sort first: one is then
+	// deleted and the other rewritten.
+	removed, rewritten := stored[0], stored[1]
+	removedPlan, rewrittenPlan := fixture.plan(t, removed), fixture.plan(t, rewritten)
+
+	// The rewritten document's object is cut once more inside its first chunk,
+	// as another implementation may store it. The two halves are uploaded now
+	// and named only once the object is rewritten.
+	first := rewrittenPlan.Bodies[rewrittenPlan.Order[0]]
+	left, right := first[:len(first)/2], first[len(first)/2:]
+	halves := []domain.ContentHash{domain.HashContent(left), domain.HashContent(right)}
+	if _, _, err := st.PutChunks(ctx, repo, map[domain.ContentHash][]byte{halves[0]: left, halves[1]: right}); err != nil {
+		t.Fatal(err)
+	}
+	recut := domain.DocChunkManifest{Format: rewrittenPlan.Manifest.Format, Envelope: rewrittenPlan.Manifest.Envelope,
+		Chunks: append(append([]domain.ContentHash(nil), halves...), rewrittenPlan.Manifest.Chunks[1:]...)}
+	recutBytes, err := json.Marshal(recut)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// A document whose chunks are uploaded now and whose manifest is stored
+	// between visits, sorting before what the first visit read.
+	var added domain.VerifiedSessionDoc
+	for attempt := 0; ; attempt++ {
+		if added = fixture.conversation(t, fmt.Sprint("added", attempt), 20); added.Hash() < rewritten.Hash() {
+			break
+		}
+	}
+	addedPlan := fixture.plan(t, added)
+	// And an upload nobody finished. It sorts after every stored document, so
+	// that once its manifest is committed the check under the locks reaches it
+	// only on its third page, whatever the hashes of this run.
+	var abandoned domain.VerifiedSessionDoc
+	for attempt := 0; ; attempt++ {
+		if abandoned = fixture.conversation(t, fmt.Sprint("abandoned", attempt), 20); abandoned.Hash() > stored[len(stored)-1].Hash() {
+			break
+		}
+	}
+	abandonedPlan := fixture.plan(t, abandoned)
+	for _, plan := range []domain.DocChunkPlan{addedPlan, abandonedPlan} {
+		if _, _, err := st.PutChunks(ctx, repo, plan.Bodies); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	// The first visit reads two documents and lists nothing.
+	result := fixture.report(t, repo)
+	if result.Read != 2 || result.Unread != len(stored)-2 || result.Orphans != 0 || result.Waiting != 0 || len(fixture.tracked(repo)) != 0 {
+		t.Fatalf("first visit: %+v", result)
+	}
+	if state := st.chunkSweep.repos[repo]; state == nil || !state.visit.Equal(fixture.clock.Add(docChunkSweepRevisit)) {
+		t.Fatal("repository left unread was not scheduled for the next tick")
+	}
+
+	// Between visits: one document is deleted, one rewritten, one stored.
+	if err := st.DeleteDoc(ctx, repo, removed.Hash()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.pool.Exec(ctx, `UPDATE blobs SET bytes=$2 WHERE hash=$1`, string(rewritten.Hash()), docCompress(recutBytes)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.PutVerifiedDoc(ctx, repo, added); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := st.GetDoc(ctx, repo, rewritten.Hash()); err != nil || domain.ValidateSessionDocHash(got) != nil {
+		t.Fatal("fixture: the rewritten object must still read back", err)
+	}
+
+	// The remaining visits read on: the stored and the rewritten document
+	// first, as they are now, and then the rest.
+	visits := 1
+	for unread := result.Unread; ; {
+		fixture.clock = fixture.clock.Add(docChunkSweepRevisit)
+		result = fixture.report(t, repo)
+		visits++
+		if result.Read == 0 || result.Read > 2 || result.Unread > unread {
+			t.Fatalf("visit %d did not read on: %+v", visits, result)
+		}
+		if result.Unread == 0 {
+			break
+		}
+		if result.Orphans != 0 || len(fixture.tracked(repo)) != 0 {
+			t.Fatalf("visit %d listed orphans before every document was read: %+v", visits, result)
+		}
+		unread = result.Unread
+	}
+	if visits < 4 {
+		t.Fatal("repository was read in fewer visits than its documents need", visits)
+	}
+
+	// The orphans: the deleted document's chunks, the first chunk of the
+	// rewritten document's earlier cut and the unfinished upload.
+	want := map[domain.ContentHash]bool{rewrittenPlan.Order[0]: true}
+	for _, chunk := range append(append([]domain.ContentHash(nil), removedPlan.Order...), abandonedPlan.Order...) {
+		want[chunk] = true
+	}
+	if result.Orphans != len(want) || result.Waiting != len(want) || result.WouldRemove != 0 {
+		t.Fatalf("listing after the last document was read: %+v, want %d orphans", result, len(want))
+	}
+	if got := fixture.tracked(repo); fmt.Sprint(got) != fmt.Sprint(want) {
+		t.Fatalf("tracked %v, want %v", got, want)
+	}
+	scan := st.chunkSweep.scans[repo]
+	if scan == nil || scan.reading || scan.docs[removed.Hash()] != nil || len(scan.docs) != len(stored) {
+		t.Fatal("what was read does not match the stored documents", scan)
+	}
+
+	// Once read, a visit reads only what changed and lists at once.
+	fixture.clock = fixture.clock.Add(docChunkSweepGrace)
+	reported := fixture.report(t, repo)
+	if reported.Read != 0 || reported.Unread != 0 || reported.WouldRemove != len(want) || reported.WouldFreeBodies != len(want) || reported.Deferred != 0 {
+		t.Fatalf("report after the grace period: %+v", reported)
+	}
+
+	// Delete mode: first sighting, then the grace period.
+	if result := fixture.sweep(t, repo); result.Orphans != len(want) || result.Removed != 0 || result.Read != 0 {
+		t.Fatalf("first sighting in delete mode: %+v", result)
+	}
+	fixture.clock = fixture.clock.Add(docChunkSweepGrace)
+	var due []docChunkOrphan
+	for hash, seen := range st.chunkSweep.repos[repo].chunks {
+		due = append(due, docChunkOrphan{hash: hash, xmin: seen.xmin})
+	}
+	// Someone finishes the abandoned upload after the listing, without
+	// touching its chunk grants: only the check under the locks can see it.
+	manifest, err := json.Marshal(abandonedPlan.Manifest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.pool.Exec(ctx, `INSERT INTO blobs(hash,bytes) VALUES($1,$2)`, string(abandoned.Hash()), docCompress(manifest)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.pool.Exec(ctx, `INSERT INTO repo_blobs(repo_id,kind,hash) VALUES($1,'doc',$2)`, string(repo), string(abandoned.Hash())); err != nil {
+		t.Fatal(err)
+	}
+	if first, err := listDocChunkSources(ctx, st.pool, repo, "", st.chunkSweep.pageSize()); err != nil || len(first) != 2 || first[1].source.hash >= abandoned.Hash() {
+		t.Fatal("fixture: the finished upload must not be on the first page of the check", first, err)
+	}
+	outcome, err := st.removeOrphanDocChunks(ctx, repo, scan, due, domain.DocChunkCleanupDelete)
+	if err != nil || len(outcome.removed) != len(want)-len(abandonedPlan.Bodies) || outcome.bodies != len(outcome.removed) {
+		t.Fatal("deletion under the locks", outcome, err)
+	}
+	for _, hash := range outcome.removed {
+		if _, finished := abandonedPlan.Bodies[hash]; finished || !want[hash] {
+			t.Fatal("deleted a chunk a stored document names", hash)
+		}
+	}
+	every := append(append(append([]domain.ContentHash(nil), halves...), addedPlan.Order...), abandonedPlan.Order...)
+	for _, doc := range stored {
+		every = append(every, fixture.plan(t, doc).Order...)
+	}
+	owned := fixture.owned(t, repo, every)
+	for _, chunk := range every {
+		if _, finished := abandonedPlan.Bodies[chunk]; owned[chunk] != (!want[chunk] || finished) {
+			t.Fatal("chunk ownership after the deletion", chunk, owned[chunk])
+		}
+	}
+	// Every stored document reads back from the chunks that are left.
+	for _, doc := range append(append([]domain.VerifiedSessionDoc(nil), stored[2:]...), added, abandoned) {
+		if err := fixture.readsBack(repo, doc); err != nil {
+			t.Fatal("document no longer reads back", err)
+		}
+	}
+	if got, err := st.GetDoc(ctx, repo, rewritten.Hash()); err != nil || domain.ValidateSessionDocHash(got) != nil {
+		t.Fatal("rewritten document no longer reads back", err)
+	}
+	// Nothing is left to remove.
+	fixture.clock = fixture.clock.Add(docChunkSweepRevisit)
+	if result := fixture.sweep(t, repo); result.Orphans != 0 || result.Removed != 0 || result.Read != 1 {
+		t.Fatalf("after the deletion: %+v", result)
+	}
+}
+
+// A visit close to its deadline still reads one document object, so that a
+// repository is read even when every visit is short, and leaves the rest for
+// later visits.
+func TestPGDocChunkSweepReadsAtLeastOneDocumentPerVisit(t *testing.T) {
+	fixture := newChunkSweepFixture(t)
+	st, ctx, repo := fixture.store, fixture.ctx, fixture.repo
+	for index := 0; index < 3; index++ {
+		if _, err := st.PutVerifiedDoc(ctx, repo, fixture.conversation(t, fmt.Sprint(index), 20)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	body := []byte(t.Name() + string(repo))
+	if _, _, err := st.PutChunks(ctx, repo, map[domain.ContentHash][]byte{domain.HashContent(body): body}); err != nil {
+		t.Fatal(err)
+	}
+	for unread := 2; unread >= 0; unread-- {
+		short, cancel := context.WithTimeout(ctx, docChunkSweepReadReserve-time.Second)
+		result, err := st.SweepOrphanDocChunks(short, repo, domain.DocChunkCleanupReport)
+		cancel()
+		if err != nil || result.Read != 1 || result.Unread != unread || (result.Orphans == 1) != (unread == 0) {
+			t.Fatal("short visit", unread, result, err)
+		}
+	}
+}
+
+// What was read of a repository is kept for its next visits, within a memory
+// bound for the repositories not being visited: the least recently visited go
+// first, and a repository still being read is never dropped.
+func TestDocChunkSweepKeepsWhatItReadWithinItsBound(t *testing.T) {
+	sweeper := &docChunkSweeper{}
+	held := func(refs int, reading bool) *docChunkSweepScan {
+		scan := newDocChunkSweepScan()
+		ids := make([]uint64, refs)
+		for index := range ids {
+			ids[index] = uint64(index)
+		}
+		scan.put(docChunkSweepSource{hash: domain.HashContent([]byte(fmt.Sprint(refs))), incarnation: "1"}, ids)
+		scan.reading = reading
+		return scan
+	}
+	repo := func(name string) domain.ContentHash { return domain.HashContent([]byte(name)) }
+	sweeper.scanFor(repo("old"))
+	sweeper.scans[repo("old")] = held(100, false)
+	sweeper.scanFor(repo("reading"))
+	sweeper.scans[repo("reading")] = held(100, true)
+	sweeper.scanFor(repo("recent"))
+	sweeper.scans[repo("recent")] = held(100, false)
+	size := sweeper.scans[repo("old")].bytes()
+	for name, scan := range map[string]*docChunkSweepScan{"old": sweeper.scans[repo("old")], "reading": sweeper.scans[repo("reading")], "recent": sweeper.scans[repo("recent")]} {
+		scan.used = map[string]uint64{"old": 1, "reading": 0, "recent": 3}[name]
+	}
+	// Within the bound nothing is dropped.
+	sweeper.keep = 3 * size
+	if sweeper.scanFor(repo("visited")); len(sweeper.scans) != 4 {
+		t.Fatal("dropped what was read within the bound", len(sweeper.scans))
+	}
+	// Over it the least recently visited finished one goes first.
+	sweeper.keep = 2 * size
+	sweeper.scanFor(repo("visited"))
+	if _, kept := sweeper.scans[repo("old")]; kept || len(sweeper.scans) != 3 {
+		t.Fatal("did not drop the least recently visited", len(sweeper.scans))
+	}
+	// Never the one being read, nor the one visited.
+	sweeper.keep = 1
+	visited := sweeper.scanFor(repo("visited"))
+	if _, kept := sweeper.scans[repo("reading")]; !kept || sweeper.scans[repo("visited")] != visited || len(sweeper.scans) != 2 {
+		t.Fatal("dropped a repository still being read, or the visited one", len(sweeper.scans))
+	}
+	// A dropped document gives its references back.
+	scan := held(3, false)
+	scan.drop(domain.HashContent([]byte("3")))
+	if scan.refs != 0 || len(scan.live) != 0 || len(scan.docs) != 0 {
+		t.Fatal("dropping a document left references behind", scan.refs, len(scan.live), len(scan.docs))
+	}
+}
+
+// The check under the locks skips a stored document only when the scan holds
+// it in the version the listing used, which names none of the orphans. A
+// document whose object changed after the listing is read again, whether it
+// was rewritten in place (a new source version) or deleted and stored again
+// under the same hash (a new incarnation), so the chunks its new version names
+// are kept. The changed document sorts last and the check lists one document
+// per statement, so it is reached only on the last page.
+func TestPGDocChunkSweepRechecksDocumentsChangedSinceTheListing(t *testing.T) {
+	for _, change := range []string{"rewritten", "stored again"} {
+		t.Run(change, func(t *testing.T) {
+			fixture := newChunkSweepFixture(t)
+			st, ctx, repo := fixture.store, fixture.ctx, fixture.repo
+			st.chunkSweep.page = 1
+			var docs []domain.VerifiedSessionDoc
+			for index := 0; index < 3; index++ {
+				doc := fixture.conversation(t, fmt.Sprint(change, index), 20)
+				if _, err := st.PutVerifiedDoc(ctx, repo, doc); err != nil {
+					t.Fatal(err)
+				}
+				docs = append(docs, doc)
+			}
+			sort.Slice(docs, func(left, right int) bool { return docs[left].Hash() < docs[right].Hash() })
+			doc := docs[len(docs)-1]
+			plan := fixture.plan(t, doc)
+			// Its first chunk cut in two, uploaded now and named only once the
+			// object changes.
+			first := plan.Bodies[plan.Order[0]]
+			left, right := first[:len(first)/2], first[len(first)/2:]
+			halves := []domain.ContentHash{domain.HashContent(left), domain.HashContent(right)}
+			if _, _, err := st.PutChunks(ctx, repo, map[domain.ContentHash][]byte{halves[0]: left, halves[1]: right}); err != nil {
+				t.Fatal(err)
+			}
+			recut, err := json.Marshal(domain.DocChunkManifest{Format: plan.Manifest.Format, Envelope: plan.Manifest.Envelope,
+				Chunks: append(append([]domain.ContentHash(nil), halves...), plan.Manifest.Chunks[1:]...)})
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			// The listing finds the halves unnamed.
+			if result := fixture.report(t, repo); result.Read != len(docs) || result.Unread != 0 || result.Orphans != len(halves) {
+				t.Fatalf("listing: %+v", result)
+			}
+			scan := st.chunkSweep.scans[repo]
+			if scan == nil || scan.reading || scan.docs[doc.Hash()] == nil {
+				t.Fatal("the listing did not read every document", scan)
+			}
+			listed := scan.docs[doc.Hash()].source
+			var due []docChunkOrphan
+			for hash, seen := range st.chunkSweep.repos[repo].chunks {
+				due = append(due, docChunkOrphan{hash: hash, xmin: seen.xmin})
+			}
+
+			switch change {
+			case "rewritten":
+				if _, err := st.pool.Exec(ctx, `UPDATE blobs SET bytes=$2 WHERE hash=$1`, string(doc.Hash()), docCompress(recut)); err != nil {
+					t.Fatal(err)
+				}
+			case "stored again":
+				hash := string(doc.Hash())
+				for _, statement := range []struct {
+					sql       string
+					arguments []any
+				}{
+					{`DELETE FROM repo_blobs WHERE repo_id=$1 AND kind='doc' AND hash=$2`, []any{string(repo), hash}},
+					{`DELETE FROM blobs WHERE hash=$1`, []any{hash}},
+					{`INSERT INTO blobs(hash,bytes) VALUES($1,$2)`, []any{hash, docCompress(recut)}},
+					{`INSERT INTO repo_blobs(repo_id,kind,hash) VALUES($1,'doc',$2)`, []any{string(repo), hash}},
+				} {
+					if _, err := st.pool.Exec(ctx, statement.sql, statement.arguments...); err != nil {
+						t.Fatal(err)
+					}
+				}
+			}
+			// The object is now another version of the same document, told
+			// from the one listed by its source version alone, or by its
+			// incarnation alone.
+			rows, err := listDocChunkSources(ctx, st.pool, repo, "", len(docs))
+			if err != nil {
+				t.Fatal(err)
+			}
+			var current docChunkSweepSource
+			for _, row := range rows {
+				if row.source.hash == doc.Hash() {
+					current = row.source
+				}
+			}
+			sameIncarnation, sameVersion := current.incarnation == listed.incarnation, current.version == listed.version
+			if current.hash != doc.Hash() || scan.holds(current) || sameIncarnation != (change == "rewritten") || sameVersion != (change == "stored again") {
+				t.Fatal("fixture: the changed object", listed, current)
+			}
+
+			// A report runs the same check as a deletion; neither may count
+			// the halves.
+			for _, cleanup := range []domain.DocChunkCleanup{domain.DocChunkCleanupReport, domain.DocChunkCleanupDelete} {
+				outcome, err := st.removeOrphanDocChunks(ctx, repo, scan, due, cleanup)
+				if err != nil || len(outcome.removed) != 0 || outcome.bodies != 0 || outcome.busy || outcome.slow {
+					t.Fatal("deleted or reported chunks the changed document names", cleanup, outcome, err)
+				}
+			}
+			if owned := fixture.owned(t, repo, halves); len(owned) != len(halves) || !fixture.stored(t, halves[0]) || !fixture.stored(t, halves[1]) {
+				t.Fatal("chunks the changed document names are gone", owned)
+			}
+			if err := fixture.readsBack(repo, doc); err != nil {
+				t.Fatal("changed document no longer reads back", err)
+			}
+
+			// The next visit reads the new version alone: the chunk only the
+			// earlier cut named is the orphan now.
+			fixture.clock = fixture.clock.Add(docChunkSweepRevisit)
+			if result := fixture.report(t, repo); result.Read != 1 || result.Orphans != 1 || !fixture.tracked(repo)[plan.Order[0]] {
+				t.Fatalf("visit after the change: %+v", result)
+			}
+		})
+	}
+}
+
+// The check under the locks holds the repository lock for at most its limit.
+// A check that runs past it starts no further statement and rolls back:
+// nothing is removed or reported, the orphans stay tracked with their grace
+// period, the visit fails and the repository waits for a later pass.
+func TestPGDocChunkSweepBoundsHowLongTheCheckHoldsTheRepositoryLock(t *testing.T) {
+	fixture := newChunkSweepFixture(t)
+	st, ctx, repo := fixture.store, fixture.ctx, fixture.repo
+	if _, err := st.PutVerifiedDoc(ctx, repo, fixture.conversation(t, "stored", 20)); err != nil {
+		t.Fatal(err)
+	}
+	body := []byte(t.Name() + string(repo))
+	orphan := domain.HashContent(body)
+	if _, _, err := st.PutChunks(ctx, repo, map[domain.ContentHash][]byte{orphan: body}); err != nil {
+		t.Fatal(err)
+	}
+	if result := fixture.report(t, repo); result.Orphans != 1 {
+		t.Fatalf("listing: %+v", result)
+	}
+	fixture.clock = fixture.clock.Add(docChunkSweepGrace)
+	before := fixture.accounting(t)
+
+	// Every check now runs out of time before it lists the first document.
+	st.chunkSweep.checkHold = time.Nanosecond
+	for _, cleanup := range []domain.DocChunkCleanup{domain.DocChunkCleanupReport, domain.DocChunkCleanupDelete} {
+		result, err := st.SweepOrphanDocChunks(ctx, repo, cleanup)
+		if !errors.Is(err, errDocChunkCheckTooLong) || !strings.Contains(err.Error(), "nothing was removed or reported") ||
+			result.Removed != 0 || result.WouldRemove != 0 || result.Deferred != 1 {
+			t.Fatal("check past its limit", cleanup, result, err)
+		}
+		state := st.chunkSweep.repos[repo]
+		if state == nil || !fixture.tracked(repo)[orphan] || !state.visit.Equal(fixture.clock.Add(docChunkSweepPass)) {
+			t.Fatal("orphan not kept for a later pass", cleanup, state)
+		}
+		if !fixture.owned(t, repo, []domain.ContentHash{orphan})[orphan] || !fixture.stored(t, orphan) {
+			t.Fatal("check past its limit deleted the orphan", cleanup)
+		}
+	}
+	if after := fixture.accounting(t); after != before {
+		t.Fatal("check past its limit changed the storage accounting", before, after)
+	}
+
+	// Within the limit the same orphan is removed: it kept its grace period.
+	st.chunkSweep.checkHold = 0
+	if result := fixture.sweep(t, repo); result.Removed != 1 || result.Bodies != 1 {
+		t.Fatalf("visit within the limit: %+v", result)
 	}
 }

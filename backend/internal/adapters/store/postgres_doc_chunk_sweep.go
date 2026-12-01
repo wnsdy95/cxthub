@@ -15,6 +15,22 @@ package store
 //   - the stored manifest of a document the repository owns,
 //   - a finalization job that is waiting, running or retrying.
 //
+// Learning which chunks the stored documents name means fetching and decoding
+// every document object, which a large repository cannot do in one visit. So
+// the sweep keeps, per repository, what it read: each document's object
+// version (incarnation and source version) with the chunks that version
+// names. Every visit lists all the documents the repository owns, a page per
+// statement, forgets those that are gone and reads only the others whose
+// current version it does not hold, until its reading budget is spent; the
+// rest is read on later visits. A visit lists orphans only when it left no
+// document unread, so a listing is always made against the chunks of every
+// document the repository owned when that visit listed them, including
+// documents added or rewritten between visits. The check under the locks
+// (below) lists the documents again. It skips a document only when the scan
+// holds it in the exact version that listing used (same incarnation and
+// source version), whose chunks are therefore none of the orphans, and reads
+// every other one: added, rewritten, or deleted and stored again since.
+//
 // An upload in progress has stored chunks whose manifest does not exist yet.
 // Those survive because an orphan is deleted only after this process has seen
 // the same grant unreferenced for a whole grace period. The period starts when
@@ -100,6 +116,20 @@ const (
 	docChunkSweepBatch      = 256
 	docChunkSweepFirstBatch = 16
 	docChunkSweepHold       = time.Second
+	// Before its delete statements a transaction lists the repository's
+	// documents again (namedDocChunks), which costs the same for any batch
+	// and grows with the number of documents, all of it under the repository
+	// lock: on PostgreSQL 16 about 0.2 s for 25,000 documents, 0.75 s for
+	// 100,000 and 2.5 s for 300,000. The batch resizer leaves it out on
+	// purpose, since smaller batches would only repeat it more often.
+	// Instead, once a transaction has held the lock for
+	// docChunkSweepCheckHold, the check starts no further statement: it rolls
+	// back, the visit fails, and the repository is tried again on a later
+	// pass. A repository of more than roughly 250,000 documents is therefore
+	// neither cleaned nor reported. Finding the documents changed since the
+	// listing without listing them all needs a migration (a change sequence
+	// with an index).
+	docChunkSweepCheckHold = 2 * time.Second
 	// A visit does not start another transaction this close to its deadline.
 	docChunkSweepReserve = 5 * time.Second
 	// Orphans tracked per repository and per process. Untracked orphans are
@@ -107,8 +137,26 @@ const (
 	// reported.
 	docChunkSweepRepoTracked = 16384
 	docChunkSweepTracked     = 65536
-	// docChunkSweepCachedRefs bounds the cached manifest chunk references.
-	docChunkSweepCachedRefs = 1 << 20
+	// A visit reads document objects until docChunkSweepReadReserve before its
+	// deadline, and always at least one, so that even short visits get on; the
+	// reserve is what is left for listing the orphans and deleting them once
+	// the last object is read. A worker visit of 20 s thus reads for about
+	// 10 s.
+	docChunkSweepReadReserve = 10 * time.Second
+	// Documents are listed docChunkSweepPage per statement and their objects
+	// fetched at most docChunkSweepFetchDocs or docChunkSweepFetchBytes per
+	// statement, so that no statement grows with the repository. This matters
+	// most in the check under the locks, where every statement runs under the
+	// statement timeout below.
+	docChunkSweepPage       = 1024
+	docChunkSweepFetchDocs  = 64
+	docChunkSweepFetchBytes = 4 << 20
+	// docChunkSweepKeptBytes roughly bounds the memory that what was read of
+	// repositories other than the one being visited keeps between visits. The
+	// least recently visited are dropped first, and read again when next
+	// visited. What was read of a repository whose reading is not finished is
+	// never dropped, so that its reading goes on where it stopped.
+	docChunkSweepKeptBytes = 64 << 20
 	// docChunkSweepDocBytes bounds a stored document object the sweep decodes.
 	// Manifests are far smaller; a larger legacy whole-body document leaves
 	// its repository unswept rather than decoded in a serving process.
@@ -131,6 +179,76 @@ type docChunkSweepSource struct {
 	version     int64
 }
 
+// docChunkSweepDoc is what was read of one stored document: the version of its
+// object and the live ids of the chunks that version names.
+type docChunkSweepDoc struct {
+	source docChunkSweepSource
+	ids    []uint64
+	seen   uint64 // the last listing that found the document in the repository
+}
+
+// docChunkSweepScan is what visits read of one repository's stored documents.
+type docChunkSweepScan struct {
+	docs map[domain.ContentHash]*docChunkSweepDoc
+	// live counts, for each chunk, the documents read that name it.
+	live map[uint64]int32
+	refs int // chunk references held in docs
+	// listing numbers the listings of the repository's documents.
+	listing uint64
+	// unread counts the documents the last listing found and could not read.
+	// reading is set until a visit gets through its listing with none left
+	// unread; only then do the documents read name every live chunk.
+	unread  int
+	reading bool
+	used    uint64 // the visit that last used it, for docChunkSweepKeptBytes
+}
+
+func newDocChunkSweepScan() *docChunkSweepScan {
+	return &docChunkSweepScan{docs: make(map[domain.ContentHash]*docChunkSweepDoc), live: make(map[uint64]int32), reading: true}
+}
+
+// holds reports whether the scan read the document in the version listed. An
+// object without an incarnation cannot be told from one stored again under
+// the same hash, so it is never taken as read.
+func (scan *docChunkSweepScan) holds(source docChunkSweepSource) bool {
+	if scan == nil || source.incarnation == "" {
+		return false
+	}
+	doc := scan.docs[source.hash]
+	return doc != nil && doc.source == source
+}
+
+// put records what a version of a document names, in place of what an earlier
+// version named.
+func (scan *docChunkSweepScan) put(source docChunkSweepSource, ids []uint64) {
+	scan.drop(source.hash)
+	for _, id := range ids {
+		scan.live[id]++
+	}
+	scan.refs += len(ids)
+	scan.docs[source.hash] = &docChunkSweepDoc{source: source, ids: ids, seen: scan.listing}
+}
+
+func (scan *docChunkSweepScan) drop(hash domain.ContentHash) {
+	doc := scan.docs[hash]
+	if doc == nil {
+		return
+	}
+	for _, id := range doc.ids {
+		if scan.live[id]--; scan.live[id] <= 0 {
+			delete(scan.live, id)
+		}
+	}
+	scan.refs -= len(doc.ids)
+	delete(scan.docs, hash)
+}
+
+// bytes estimates the memory the scan holds: about 8 bytes per chunk
+// reference, 192 per document and 32 per live chunk.
+func (scan *docChunkSweepScan) bytes() int {
+	return 8*scan.refs + 192*len(scan.docs) + 32*len(scan.live)
+}
+
 type docChunkObservation struct {
 	xmin  uint32
 	first time.Time
@@ -151,8 +269,18 @@ type docChunkSweeper struct {
 	passAfter time.Time
 	repos     map[domain.ContentHash]*docChunkSweepRepo
 	tracked   int
-	manifests map[docChunkSweepSource][]uint64
-	refs      int
+	// scans holds what visits read of each repository's documents; visits
+	// numbers the visits, to drop the least recently used first.
+	scans  map[domain.ContentHash]*docChunkSweepScan
+	visits uint64
+	// Tests shrink these: the document objects one visit reads (0: as many
+	// as its reading budget allows), the documents one statement lists, the
+	// memory kept for repositories other than the one visited, and how long
+	// the check under the locks may hold them (0: docChunkSweepCheckHold).
+	readLimit int
+	page      int
+	keep      int
+	checkHold time.Duration
 	batch     int
 	// reportFrom holds, for a repository with more orphans than this process
 	// tracks, the last orphan a report reached. A report deletes nothing, so
@@ -186,6 +314,65 @@ func (sweeper *docChunkSweeper) repoLimit() int {
 		return sweeper.perRepo
 	}
 	return docChunkSweepRepoTracked
+}
+
+func (sweeper *docChunkSweeper) pageSize() int {
+	if sweeper.page > 0 {
+		return sweeper.page
+	}
+	return docChunkSweepPage
+}
+
+func (sweeper *docChunkSweeper) checkLimit() time.Duration {
+	if sweeper.checkHold > 0 {
+		return sweeper.checkHold
+	}
+	return docChunkSweepCheckHold
+}
+
+// scanFor returns what was read of the repository's documents. When what is
+// kept for the other repositories exceeds docChunkSweepKeptBytes, it first
+// drops the least recently visited of them whose reading is finished.
+func (sweeper *docChunkSweeper) scanFor(repo domain.ContentHash) *docChunkSweepScan {
+	if sweeper.scans == nil {
+		sweeper.scans = make(map[domain.ContentHash]*docChunkSweepScan)
+	}
+	sweeper.visits++
+	scan := sweeper.scans[repo]
+	if scan == nil {
+		scan = newDocChunkSweepScan()
+		sweeper.scans[repo] = scan
+	}
+	scan.used = sweeper.visits
+	limit := docChunkSweepKeptBytes
+	if sweeper.keep > 0 {
+		limit = sweeper.keep
+	}
+	kept := 0
+	var finished []domain.ContentHash
+	for other, held := range sweeper.scans {
+		if other == repo {
+			continue
+		}
+		kept += held.bytes()
+		if !held.reading {
+			finished = append(finished, other)
+		}
+	}
+	if kept <= limit {
+		return scan
+	}
+	sort.Slice(finished, func(left, right int) bool {
+		return sweeper.scans[finished[left]].used < sweeper.scans[finished[right]].used
+	})
+	for _, other := range finished {
+		if kept <= limit {
+			break
+		}
+		kept -= sweeper.scans[other].bytes()
+		delete(sweeper.scans, other)
+	}
+	return scan
 }
 
 // docChunkLiveID is the first 64 bits of a chunk digest. The live set holds
@@ -245,21 +432,36 @@ func docChunkDependencies(ctx context.Context, hash domain.ContentHash, raw []by
 	return nil, ctx.Err()
 }
 
-// liveDocChunks returns the chunks the repository's stored manifests and
-// pending finalization jobs name. With only set, it reports just the members
-// of that set that are named, which is all the check under the locks needs.
-// Any failure leaves the repository unswept.
-func (s *PostgresStore) liveDocChunks(ctx context.Context, db pgDatabase, repo domain.ContentHash, only map[uint64]struct{}) (map[uint64]struct{}, error) {
-	live := make(map[uint64]struct{})
-	name := func(id uint64) {
-		if only != nil {
-			if _, asked := only[id]; !asked {
-				return
-			}
-		}
-		live[id] = struct{}{}
+// pendingDocChunks calls name for every chunk a pending finalization job of
+// the repository names.
+func pendingDocChunks(ctx context.Context, db pgDatabase, repo domain.ContentHash, name func(uint64)) error {
+	rows, err := db.Query(ctx, `SELECT payload FROM doc_finalization_jobs
+ WHERE repo_id=$1 AND state IN ('waiting','running','retrying')`, string(repo))
+	if err != nil {
+		return err
 	}
-	mark := func(chunks []domain.ContentHash) error {
+	var payloads [][]byte
+	for rows.Next() {
+		var payload []byte
+		if err := rows.Scan(&payload); err != nil {
+			rows.Close()
+			return err
+		}
+		payloads = append(payloads, payload)
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	for _, payload := range payloads {
+		var job domain.DocFinalizationJob
+		if err := json.Unmarshal(payload, &job); err != nil {
+			return fmt.Errorf("%w: pending finalization job is unreadable", domain.ErrIntegrity)
+		}
+		chunks, err := publicationJobChunks(job)
+		if err != nil {
+			return fmt.Errorf("pending finalization job %s: %w", job.ID, err)
+		}
 		for _, chunk := range chunks {
 			id, err := docChunkLiveID(chunk)
 			if err != nil {
@@ -267,95 +469,75 @@ func (s *PostgresStore) liveDocChunks(ctx context.Context, db pgDatabase, repo d
 			}
 			name(id)
 		}
-		return nil
 	}
-	rows, err := db.Query(ctx, `SELECT payload FROM doc_finalization_jobs
- WHERE repo_id=$1 AND state IN ('waiting','running','retrying')`, string(repo))
-	if err != nil {
-		return nil, err
-	}
-	var payloads [][]byte
-	for rows.Next() {
-		var payload []byte
-		if err := rows.Scan(&payload); err != nil {
-			rows.Close()
-			return nil, err
-		}
-		payloads = append(payloads, payload)
-	}
-	rows.Close()
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	for _, payload := range payloads {
-		var job domain.DocFinalizationJob
-		if err := json.Unmarshal(payload, &job); err != nil {
-			return nil, fmt.Errorf("%w: pending finalization job is unreadable", domain.ErrIntegrity)
-		}
-		chunks, err := publicationJobChunks(job)
-		if err != nil {
-			return nil, fmt.Errorf("pending finalization job %s: %w", job.ID, err)
-		}
-		if err := mark(chunks); err != nil {
-			return nil, err
-		}
-	}
+	return nil
+}
 
-	rows, err = db.Query(ctx, `SELECT b.hash,COALESCE(i.incarnation::text,''),b.doc_range_source_version,octet_length(b.bytes)
- FROM (SELECT hash FROM repo_blobs WHERE repo_id=$1 AND kind='doc') roots
- JOIN blobs b ON b.hash=roots.hash
- LEFT JOIN blob_source_incarnations i ON i.hash=b.hash
- ORDER BY b.hash`, string(repo))
+// docChunkSweepRow is a stored document as a listing finds it: the version of
+// its object and the object's stored size.
+type docChunkSweepRow struct {
+	source docChunkSweepSource
+	size   int64
+}
+
+// listDocChunkSources lists at most limit of the repository's stored
+// documents, in hash order after the given hash. The page is taken from the
+// primary key of repo_blobs first and each of its documents then looked up by
+// hash: joined directly, the planner may walk blobs and its incarnations in
+// hash order from the first hash of the deployment (a merge join) or read them
+// whole (a hash join), and either grows with every repository's data.
+func listDocChunkSources(ctx context.Context, db pgDatabase, repo, after domain.ContentHash, limit int) ([]docChunkSweepRow, error) {
+	rows, err := db.Query(ctx, `SELECT r.hash,COALESCE(i.incarnation::text,''),b.doc_range_source_version,b.size
+ FROM (SELECT hash FROM repo_blobs WHERE repo_id=$1 AND kind='doc' AND hash>$2 ORDER BY hash LIMIT $3) r
+ CROSS JOIN LATERAL (SELECT doc_range_source_version,octet_length(bytes) AS size FROM blobs WHERE hash=r.hash LIMIT 1) b
+ LEFT JOIN LATERAL (SELECT incarnation FROM blob_source_incarnations WHERE hash=r.hash LIMIT 1) i ON true
+ ORDER BY r.hash`, string(repo), string(after), limit)
 	if err != nil {
 		return nil, err
 	}
-	sweeper := &s.chunkSweep
-	var missing []string
-	var batchBytes int64
-	var batches [][]string
-	flush := func() {
-		if len(missing) > 0 {
-			batches = append(batches, missing)
-			missing, batchBytes = nil, 0
-		}
-	}
+	defer rows.Close()
+	var listed []docChunkSweepRow
 	for rows.Next() {
-		var source docChunkSweepSource
-		var size int64
-		if err := rows.Scan(&source.hash, &source.incarnation, &source.version, &size); err != nil {
-			rows.Close()
+		var row docChunkSweepRow
+		if err := rows.Scan(&row.source.hash, &row.source.incarnation, &row.source.version, &row.size); err != nil {
 			return nil, err
 		}
-		if cached, ok := sweeper.manifests[source]; ok && source.incarnation != "" {
-			for _, id := range cached {
-				name(id)
-			}
-			continue
-		}
-		if size > 2*docChunkSweepDocBytes {
-			rows.Close()
-			return nil, fmt.Errorf("document %s: %w", source.hash, domain.ErrDocumentResourceLimit)
-		}
-		if len(missing) >= 64 || batchBytes+size > 4<<20 {
-			flush()
-		}
-		missing = append(missing, string(source.hash))
-		batchBytes += size
+		listed = append(listed, row)
 	}
-	rows.Close()
-	if err := rows.Err(); err != nil {
-		return nil, err
+	return listed, rows.Err()
+}
+
+// readDocChunkObjects lists every stored document of the repository, a page
+// per statement, and reads the objects of the documents pick selects, a
+// bounded batch per statement. pick is told how many objects already wait in
+// the batch. got receives each object read, in its version at the time it was
+// read, with the live ids of the chunks it names; a document deleted since it
+// was listed is not read and names nothing. Any object that cannot be
+// accounted for completely fails the walk. With until set, the walk starts no
+// statement after that time and fails with errDocChunkCheckTooLong.
+func (s *PostgresStore) readDocChunkObjects(ctx context.Context, db pgDatabase, repo domain.ContentHash, until time.Time,
+	pick func(row docChunkSweepRow, waiting int) bool, got func(source docChunkSweepSource, ids []uint64)) error {
+	late := func() error {
+		if !until.IsZero() && !time.Now().Before(until) {
+			return errDocChunkCheckTooLong
+		}
+		return ctx.Err()
 	}
-	flush()
-	for _, batch := range batches {
-		if err := ctx.Err(); err != nil {
-			return nil, err
+	var batch []string
+	var batchBytes int64
+	flush := func() error {
+		if len(batch) == 0 {
+			return nil
+		}
+		if err := late(); err != nil {
+			return err
 		}
 		rows, err := db.Query(ctx, `SELECT b.hash,COALESCE(i.incarnation::text,''),b.doc_range_source_version,b.bytes
  FROM blobs b LEFT JOIN blob_source_incarnations i ON i.hash=b.hash
  WHERE b.hash=ANY($1::text[])`, batch)
+		batch, batchBytes = batch[:0], 0
 		if err != nil {
-			return nil, err
+			return err
 		}
 		type object struct {
 			source docChunkSweepSource
@@ -366,38 +548,141 @@ func (s *PostgresStore) liveDocChunks(ctx context.Context, db pgDatabase, repo d
 			var next object
 			if err := rows.Scan(&next.source.hash, &next.source.incarnation, &next.source.version, &next.raw); err != nil {
 				rows.Close()
-				return nil, err
+				return err
 			}
 			objects = append(objects, next)
 		}
 		rows.Close()
 		if err := rows.Err(); err != nil {
-			return nil, err
+			return err
 		}
-		// A document deleted since the first query no longer names anything.
 		for _, object := range objects {
 			chunks, err := docChunkDependencies(ctx, object.source.hash, object.raw)
 			if err != nil {
-				return nil, fmt.Errorf("document %s: %w", object.source.hash, err)
+				return fmt.Errorf("document %s: %w", object.source.hash, err)
 			}
 			ids := make([]uint64, 0, len(chunks))
 			for _, chunk := range chunks {
 				id, err := docChunkLiveID(chunk)
 				if err != nil {
-					return nil, fmt.Errorf("document %s: %w", object.source.hash, err)
+					return fmt.Errorf("document %s: %w", object.source.hash, err)
 				}
 				ids = append(ids, id)
-				name(id)
 			}
-			if object.source.incarnation != "" {
-				if _, replaced := sweeper.manifests[object.source]; !replaced {
-					sweeper.refs += len(ids)
+			got(object.source, ids)
+		}
+		return nil
+	}
+	page := s.chunkSweep.pageSize()
+	var after domain.ContentHash
+	for {
+		if err := late(); err != nil {
+			return err
+		}
+		rows, err := listDocChunkSources(ctx, db, repo, after, page)
+		if err != nil {
+			return err
+		}
+		for _, row := range rows {
+			if !pick(row, len(batch)) {
+				continue
+			}
+			if row.size > 2*docChunkSweepDocBytes {
+				return fmt.Errorf("document %s: %w", row.source.hash, domain.ErrDocumentResourceLimit)
+			}
+			if len(batch) >= docChunkSweepFetchDocs || batchBytes+row.size > docChunkSweepFetchBytes {
+				if err := flush(); err != nil {
+					return err
 				}
-				sweeper.manifests[object.source] = ids
 			}
+			batch = append(batch, string(row.source.hash))
+			batchBytes += row.size
+		}
+		if len(rows) < page {
+			break
+		}
+		after = rows[len(rows)-1].source.hash
+	}
+	if err := flush(); err != nil {
+		return err
+	}
+	return ctx.Err()
+}
+
+// readDocChunkScan brings what was read of the repository's documents up to
+// date. It lists all of them and reads those the scan does not hold in their
+// current version, until the visit's reading budget is spent: an object a
+// visit has no time for is counted in scan.unread and read by a later one,
+// while an older version of it, if read, stays live. Documents the listing no
+// longer finds are forgotten. It returns how many objects it read.
+func (s *PostgresStore) readDocChunkScan(ctx context.Context, repo domain.ContentHash, scan *docChunkSweepScan) (int, error) {
+	limit := s.chunkSweep.readLimit
+	until, bounded := ctx.Deadline()
+	until = until.Add(-docChunkSweepReadReserve)
+	scan.listing++
+	scan.unread, scan.reading = 0, true
+	read := 0
+	pick := func(row docChunkSweepRow, waiting int) bool {
+		doc := scan.docs[row.source.hash]
+		if scan.holds(row.source) {
+			doc.seen = scan.listing
+			return false
+		}
+		// The first object is always read, so that every visit gets on.
+		spent := limit > 0 && read+waiting >= limit
+		if !spent && read+waiting > 0 && bounded {
+			spent = !time.Now().Before(until)
+		}
+		if !spent {
+			return true
+		}
+		if doc != nil {
+			doc.seen = scan.listing
+		}
+		scan.unread++
+		return false
+	}
+	got := func(source docChunkSweepSource, ids []uint64) {
+		scan.put(source, ids)
+		read++
+	}
+	if err := s.readDocChunkObjects(ctx, s.pool, repo, time.Time{}, pick, got); err != nil {
+		return read, err
+	}
+	for hash, doc := range scan.docs {
+		if doc.seen != scan.listing {
+			scan.drop(hash)
 		}
 	}
-	return live, ctx.Err()
+	scan.reading = scan.unread > 0
+	return read, nil
+}
+
+// namedDocChunks returns the asked chunks that a pending finalization job or a
+// stored document of the repository names now. It lists every document and
+// reads each whose object is not the version the scan read: the orphans were
+// listed against those versions, which therefore name none of them. With no
+// scan it reads every document. It starts no statement after until.
+func (s *PostgresStore) namedDocChunks(ctx context.Context, db pgDatabase, repo domain.ContentHash, scan *docChunkSweepScan, asked map[uint64]struct{}, until time.Time) (map[uint64]struct{}, error) {
+	named := make(map[uint64]struct{})
+	name := func(id uint64) {
+		if _, ok := asked[id]; ok {
+			named[id] = struct{}{}
+		}
+	}
+	if err := pendingDocChunks(ctx, db, repo, name); err != nil {
+		return nil, err
+	}
+	pick := func(row docChunkSweepRow, _ int) bool { return !scan.holds(row.source) }
+	got := func(_ docChunkSweepSource, ids []uint64) {
+		for _, id := range ids {
+			name(id)
+		}
+	}
+	if err := s.readDocChunkObjects(ctx, db, repo, until, pick, got); err != nil {
+		return nil, err
+	}
+	return named, nil
 }
 
 // SweepOrphanDocChunks visits one repository: it records the chunk grants no
@@ -512,20 +797,23 @@ func (s *PostgresStore) sweepOrphanDocChunks(ctx context.Context, repo domain.Co
 	if sweeper.repos == nil {
 		sweeper.repos = make(map[domain.ContentHash]*docChunkSweepRepo)
 	}
-	if sweeper.manifests == nil || sweeper.refs > docChunkSweepCachedRefs {
-		// Nothing is evicted during a visit, so the check under the locks finds
-		// every manifest the first read parsed.
-		sweeper.manifests, sweeper.refs = make(map[docChunkSweepSource][]uint64), 0
-	}
+	// Nothing is dropped from the scan during the visit, so the check under the
+	// locks knows every version the listing used.
+	scan := sweeper.scanFor(repo)
 	now := sweeper.clock()
 	report := cleanup == domain.DocChunkCleanupReport
 	var from domain.ContentHash
 	if report {
 		from = sweeper.reportFrom[repo]
 	}
-	orphans, total, err := s.listOrphanDocChunks(ctx, repo, from)
-	result.Orphans = total
+	orphans, total, read, err := s.listOrphanDocChunks(ctx, repo, from, scan)
+	result.Orphans, result.Read, result.Unread = total, read, scan.unread
 	if err != nil {
+		if ctx.Err() == nil {
+			// What was read stays valid, but a repository that cannot be swept
+			// as it is gives its memory back too.
+			delete(sweeper.scans, repo)
+		}
 		if state := sweeper.repos[repo]; state != nil {
 			if ctx.Err() != nil {
 				// Cut short by the deadline: keep what is tracked and come
@@ -541,6 +829,23 @@ func (s *PostgresStore) sweepOrphanDocChunks(ctx context.Context, repo domain.Co
 			}
 		}
 		return result, fmt.Errorf("repository %s: %w", repo, err)
+	}
+	if scan.reading {
+		// Documents are left unread, so nothing is listed: the tracked orphans
+		// keep their sightings, and the next visit reads on.
+		state := sweeper.repos[repo]
+		if state == nil {
+			state = &docChunkSweepRepo{chunks: make(map[domain.ContentHash]docChunkObservation)}
+			sweeper.repos[repo] = state
+		}
+		state.strikes = 0
+		state.visit = now.Add(docChunkSweepRevisit)
+		return result, nil
+	}
+	if len(scan.docs) == 0 {
+		// Nothing to keep. The check under the locks still lists the
+		// documents, and reads any stored meanwhile.
+		delete(sweeper.scans, repo)
 	}
 
 	// Keep the first sighting of a grant that is still the same row; a grant
@@ -602,7 +907,7 @@ func (s *PostgresStore) sweepOrphanDocChunks(ctx context.Context, repo domain.Co
 		}
 		batch := due[start:min(start+sweeper.batch, len(due))]
 		start += len(batch)
-		outcome, err := s.removeOrphanDocChunks(ctx, repo, batch, cleanup)
+		outcome, err := s.removeOrphanDocChunks(ctx, repo, scan, batch, cleanup)
 		// A reported orphan is forgotten as a removed one is, so that it is
 		// reported again only after the next pass has seen it for another
 		// grace period, not on every tick.
@@ -683,16 +988,24 @@ func (s *PostgresStore) sweepOrphanDocChunks(ctx context.Context, repo domain.Co
 // stored manifest or pending job names, up to the tracking limit, and how many
 // there are in all. They come in hash order, starting after from; when the
 // ones after it do not reach the limit, the listing goes on from the first.
-// An empty from lists from the first.
-func (s *PostgresStore) listOrphanDocChunks(ctx context.Context, repo, from domain.ContentHash) ([]docChunkOrphan, int, error) {
+// An empty from lists from the first. It first brings the scan up to date and
+// returns how many document objects that read; while the scan is still
+// reading, it lists nothing.
+func (s *PostgresStore) listOrphanDocChunks(ctx context.Context, repo, from domain.ContentHash, scan *docChunkSweepScan) ([]docChunkOrphan, int, int, error) {
 	limit := s.chunkSweep.repoLimit()
-	live, err := s.liveDocChunks(ctx, s.pool, repo, nil)
-	if err != nil {
-		return nil, 0, err
+	// Jobs first: a job that completes meanwhile is then seen either pending
+	// or as the document it stored.
+	pending := make(map[uint64]struct{})
+	if err := pendingDocChunks(ctx, s.pool, repo, func(id uint64) { pending[id] = struct{}{} }); err != nil {
+		return nil, 0, 0, err
+	}
+	read, err := s.readDocChunkScan(ctx, repo, scan)
+	if err != nil || scan.reading {
+		return nil, 0, read, err
 	}
 	rows, err := s.pool.Query(ctx, `SELECT hash,xmin::text FROM repo_blobs WHERE repo_id=$1 AND kind='chunk' ORDER BY hash`, string(repo))
 	if err != nil {
-		return nil, 0, err
+		return nil, 0, read, err
 	}
 	defer rows.Close()
 	var orphans, before []docChunkOrphan
@@ -701,13 +1014,13 @@ func (s *PostgresStore) listOrphanDocChunks(ctx context.Context, repo, from doma
 		var hash domain.ContentHash
 		var inserted string
 		if err := rows.Scan(&hash, &inserted); err != nil {
-			return nil, 0, err
+			return nil, 0, read, err
 		}
 		id, err := docChunkLiveID(hash)
 		if err != nil {
 			continue // Not a chunk any manifest can name; leave it alone.
 		}
-		if _, referenced := live[id]; referenced {
+		if _, referenced := pending[id]; referenced || scan.live[id] > 0 {
 			continue
 		}
 		total++
@@ -718,15 +1031,15 @@ func (s *PostgresStore) listOrphanDocChunks(ctx context.Context, repo, from doma
 		if len(*list) < limit {
 			xmin, err := strconv.ParseUint(inserted, 10, 32)
 			if err != nil {
-				return nil, 0, fmt.Errorf("%w: unreadable row version", domain.ErrIntegrity)
+				return nil, 0, read, fmt.Errorf("%w: unreadable row version", domain.ErrIntegrity)
 			}
 			*list = append(*list, docChunkOrphan{hash: hash, xmin: uint32(xmin)})
 		}
 	}
 	if err := rows.Err(); err != nil {
-		return nil, 0, err
+		return nil, 0, read, err
 	}
-	return append(orphans, before[:min(len(before), limit-len(orphans))]...), total, nil
+	return append(orphans, before[:min(len(before), limit-len(orphans))]...), total, read, nil
 }
 
 // docChunkRemoval is what one deletion transaction did, or in report mode what
@@ -746,19 +1059,28 @@ type docChunkRemoval struct {
 // it would delete.
 var errDocChunkReport = errors.New("chunk cleanup report: rolled back")
 
+// errDocChunkCheckTooLong rolls back a transaction whose check under the locks
+// has held the repository lock for docChunkSweepCheckHold.
+var errDocChunkCheckTooLong = errors.New("the check under the repository lock ran out of time listing the repository's documents again")
+
 // removeOrphanDocChunks deletes the repository's grants for the given orphans
 // and the chunk bodies that are left without any grant. The orphans it does
 // not report as removed were in use or named again, and stay. In report mode
 // it stops before the delete statements, counts what they would remove and
-// rolls back.
-func (s *PostgresStore) removeOrphanDocChunks(ctx context.Context, repo domain.ContentHash, orphans []docChunkOrphan, cleanup domain.DocChunkCleanup) (docChunkRemoval, error) {
+// rolls back. scan is what the orphans were listed against; with none, the
+// check under the locks reads every document. A check that holds the
+// repository lock for docChunkSweepCheckHold rolls back and fails with
+// errDocChunkCheckTooLong.
+func (s *PostgresStore) removeOrphanDocChunks(ctx context.Context, repo domain.ContentHash, scan *docChunkSweepScan, orphans []docChunkOrphan, cleanup domain.DocChunkCleanup) (docChunkRemoval, error) {
 	report := cleanup == domain.DocChunkCleanupReport
+	limit := s.chunkSweep.checkLimit()
 	var outcome docChunkRemoval
 	remove := func(ctx context.Context) error {
 		outcome = docChunkRemoval{}
-		tx := s.db(ctx)
 		// From here on this transaction holds the repository lock, so it must
 		// neither wait nor run long.
+		until := time.Now().Add(limit)
+		tx := s.db(ctx)
 		if _, err := tx.Exec(ctx, docChunkSweepTimeouts); err != nil {
 			return err
 		}
@@ -841,15 +1163,16 @@ func (s *PostgresStore) removeOrphanDocChunks(ctx context.Context, repo domain.C
 			return err
 		}
 		// Every committed manifest and job is visible now, and none can be
-		// added for these chunks until this transaction ends. Only the grants
-		// that are still the rows first seen are asked about.
+		// added for these chunks until this transaction ends, so the pages of
+		// the listing below may come from different statements. Only the
+		// grants that are still the rows first seen are asked about.
 		asked := make(map[uint64]struct{}, len(grants))
 		for hash, xmin := range grants {
 			if id, err := docChunkLiveID(hash); err == nil && xmin == expected[hash] {
 				asked[id] = struct{}{}
 			}
 		}
-		live, err := s.liveDocChunks(ctx, tx, repo, asked)
+		live, err := s.namedDocChunks(ctx, tx, repo, scan, asked, until)
 		if err != nil {
 			return err
 		}
@@ -938,6 +1261,11 @@ func (s *PostgresStore) removeOrphanDocChunks(ctx context.Context, repo domain.C
 	}
 	// The transaction rolled back: nothing was deleted.
 	outcome = docChunkRemoval{}
+	if errors.Is(err, errDocChunkCheckTooLong) && ctx.Err() == nil {
+		// Every batch would list the same documents again, so the visit stops
+		// here and the repository waits for a later pass.
+		return outcome, fmt.Errorf("%w (limit %v): the batch was rolled back, nothing was removed or reported, and the repository is tried again on a later pass", err, limit)
+	}
 	var failure *pgconn.PgError
 	if ctx.Err() == nil && errors.As(err, &failure) {
 		switch failure.Code {
