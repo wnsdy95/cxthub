@@ -23,10 +23,10 @@ async function accountFixture(page: Page, options: { empty?: boolean; anonymous?
       if (pathname === '/api/v1/me/sessions') return { body: [{ ...credential, current: true }] };
       if (pathname === '/api/v1/me/mcp-applications') return { body: [{ client_id: 'test-client-' + 'a'.repeat(80), name: 'Coding assistant', scope: 'mcp:read', created_at: user.created_at, expires_at: credential.expires_at }] };
     }
-    if (pathname === `/api/v1/public/users/${user.username}`) return { body: { user, repositories: [] } };
-    if (pathname.startsWith('/api/v1/public/users/')) return { status: 404, body: { error: { message: 'Not found' } } };
-    if (pathname === `/api/v1/public/organizations/${organization.slug}`) return { body: { ...organization, repositories: [] } };
-    if (pathname.startsWith('/api/v1/public/organizations/')) return { status: 404, body: { error: { message: 'Not found' } } };
+    if (pathname === `/api/v1/public/namespaces/${user.username}`) return { body: { kind: 'user', user, repositories: [] } };
+    if (pathname === `/api/v1/public/namespaces/${organization.slug}`) return { body: { kind: 'organization', ...organization, repositories: [] } };
+    if (pathname.startsWith('/api/v1/public/namespaces/')) return { status: 404, body: { error: { code: 'not_found', message: 'Not found' } } };
+    if (pathname.startsWith('/api/v1/public/users/')) return { status: 404, body: { error: { code: 'not_found', message: 'Not found' } } };
     if (pathname === `/api/v1/organizations/${organization.id}`) return { body: organization };
     if (pathname === `/api/v1/organizations/${organization.id}/members`) return { body: [{ organization_id: organization.id, user_id: user.id, role: 'owner', user }] };
     if (pathname === `/api/v1/organizations/${organization.id}/policy`) return { body: { organization_id: organization.id, repository_creation: 'admins', default_repository_visibility: 'private', default_repository_role: '', allow_public_repositories: true } };

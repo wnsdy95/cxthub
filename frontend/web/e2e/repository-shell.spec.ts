@@ -14,8 +14,7 @@ async function repositoryFixture(page: Page, anonymous = false) {
     reads.push(pathname);
     if (pathname === '/api/v1/me') return anonymous ? { status: 401, body: {} } : { body: user };
     if (pathname === '/api/v1/repositories') return { body: repositories };
-    if (pathname === '/api/v1/public/users/alice') return { body: { user, repositories: repositories.filter(entry => entry.owner_username === 'alice') } };
-    if (pathname === '/api/v1/public/organizations/alice') return { status: 404, body: {} };
+    if (pathname === '/api/v1/public/namespaces/alice') return { body: { kind: 'user', user, repositories: repositories.filter(entry => entry.owner_username === 'alice') } };
     if (pathname === '/api/v1/public/repositories/alice/cxthub') return { body: repositories[0] };
     if (pathname === '/api/v1/repos') return { body: [{
       id: searchParams.get('repository'), default_branch: 'main',

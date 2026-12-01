@@ -94,6 +94,14 @@ modify their own grant or acquire organization administration privileges.
   dialogs. Organization and Enterprise creation use the corresponding `/new`
   child pages; the personal profile contains neither directory nor creation
   form. These management pages require login and retain their URL through login.
+- A profile address (`/<name>`) is read with
+  `GET /api/v1/public/namespaces/{slug}`: the Organization with that name as
+  `GET /api/v1/public/organizations/{slug}` answers it, else the person as
+  `GET /api/v1/public/users/{username}` answers them to the same caller, with
+  `kind` (`organization` or `user`) saying which, and 404 when neither has the
+  name. It tells no caller more than those two reads do, and both stay. The
+  page asks it, and a person's token activity, without waiting for
+  `GET /api/v1/me`, and draws once the name is answered.
 - `GET/POST /api/v1/repositories` manages repositories; `repos/{contentID}`
   remains the content-sync API. The two IDs have distinct purposes, not a
   parent/child product hierarchy. Each repository has at most one content ID.
