@@ -90,7 +90,7 @@ func (r *ClaudeRecords) read(path string, wanted map[string]struct{}) claudeFile
 func cacheOfClaudeFile(file claudeFile, stamp sourceStamp) claudeFileCache {
 	pending := make(map[string]claudeCachedCommand, len(file.end.pending))
 	for id, command := range file.end.pending {
-		pending[id] = claudeCachedCommand{StartedMs: command.startedMs, Folder: command.folder}
+		pending[id] = claudeCachedCommand{StartedMs: command.StartedMs, Folder: command.Folder, Moved: command.Moved, Folders: command.Folders, Commits: command.Commits}
 	}
 	return claudeFileCache{Version: recordCacheVersion, Layout: claudeCacheLayout, Stamp: stamp, Session: file.session, Items: file.items, Calls: file.calls, Runs: file.runs,
 		BadLines: file.badLines, FirstBadLine: file.firstBadLine, BadEntries: file.badEntries,
@@ -101,7 +101,7 @@ func cacheOfClaudeFile(file claudeFile, stamp sourceStamp) claudeFileCache {
 func (c claudeFileCache) file(path string) claudeFile {
 	pending := make(map[string]claudePending, len(c.Pending))
 	for id, command := range c.Pending {
-		pending[id] = claudePending{startedMs: command.StartedMs, folder: command.Folder}
+		pending[id] = claudePending{StartedMs: command.StartedMs, Folder: command.Folder, Moved: command.Moved, Folders: command.Folders, Commits: command.Commits}
 	}
 	return claudeFile{path: path, session: c.Session, items: c.Items, calls: c.Calls, runs: c.Runs,
 		badLines: c.BadLines, firstBadLine: c.FirstBadLine, badEntries: c.BadEntries,
@@ -182,6 +182,26 @@ type claudeBlock struct {
 	Name      string          `json:"name"`
 	ToolUseID string          `json:"tool_use_id"`
 	Content   json.RawMessage `json:"content"`
+	Input     claudeToolInput `json:"input"`
+}
+
+// claudeToolInput is the one thing read of a tool call's input: the command
+// a Bash call runs. Nothing in an input fails the record.
+type claudeToolInput struct {
+	Command string
+}
+
+func (in *claudeToolInput) UnmarshalJSON(raw []byte) error {
+	if len(raw) == 0 || raw[0] != '{' {
+		return nil
+	}
+	var named struct {
+		Command claudeLenientString `json:"command"`
+	}
+	if json.Unmarshal(raw, &named) == nil {
+		in.Command = string(named.Command)
+	}
+	return nil
 }
 
 type claudeFile struct {
@@ -573,9 +593,18 @@ func peekClaudeSession(path string) string {
 	}
 }
 
-type claudePending struct {
-	startedMs int64
-	folder    string
+// claudePending is a command that has started: its start, its folder and
+// what its text says, until its result gives its end and output.
+type claudePending = domain.RecordedCommand
+
+// claudeHome is the home folder a Bash command's `~` names: the one of the
+// user whose records these are, who runs cxt.
+var claudeHome = func() string {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return ""
+	}
+	return home
 }
 
 // claudeEnd is where a read of a session file ended: what a later read needs
@@ -707,7 +736,11 @@ func continueClaudeFile(earlier claudeFile, wanted map[string]struct{}, all bool
 			switch block.Type {
 			case "tool_use":
 				if block.Name == "Bash" && block.ID != "" {
-					pending[block.ID] = claudePending{startedMs: item.AtMs, folder: entry.Cwd}
+					// What the command's text says of where it ran is read
+					// now, and only that is kept of the text.
+					command := claudePending{StartedMs: item.AtMs, Folder: entry.Cwd}
+					command.ReadTextFrom(block.Input.Command, claudeHome())
+					pending[block.ID] = command
 				}
 				if _, want := wanted[block.ID]; (want || all) && block.ID != "" {
 					out.calls[block.ID] = entry.UUID
@@ -724,9 +757,8 @@ func continueClaudeFile(earlier claudeFile, wanted map[string]struct{}, all bool
 					continue
 				}
 				delete(pending, block.ToolUseID)
-				item.Commands = append(item.Commands, domain.RecordedCommand{
-					StartedMs: started.startedMs, EndedMs: item.AtMs, Folder: started.folder, Tokens: claudeResultTokens(block.Content),
-				})
+				started.EndedMs, started.Tokens = item.AtMs, claudeResultTokens(block.Content)
+				item.Commands = append(item.Commands, started)
 			}
 		}
 		out.items = append(out.items, item)

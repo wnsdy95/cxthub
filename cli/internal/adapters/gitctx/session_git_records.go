@@ -288,14 +288,14 @@ func readCommitObjects(ctx context.Context, worktree string) ([]domain.RecordedC
 	} else if ctx.Err() != nil {
 		return nil, ctx.Err()
 	}
-	described, err := gitRead(ctx, worktree, shas.Bytes(), "log", "--no-walk=unsorted", "--stdin", "--format=%H%x1f%ct%x1f%at%x1f%ae%x1f%s")
+	described, err := gitRead(ctx, worktree, shas.Bytes(), "log", "--no-walk=unsorted", "--stdin", "--format=%H%x1f%ct%x1f%at%x1f%ae%x1f%P%x1f%s")
 	if err != nil {
 		return nil, err
 	}
 	var commits []domain.RecordedCommit
 	for _, line := range strings.Split(string(described), "\n") {
-		fields := strings.SplitN(line, "\x1f", 5)
-		if len(fields) != 5 {
+		fields := strings.SplitN(line, "\x1f", 6)
+		if len(fields) != 6 {
 			continue
 		}
 		created, createdErr := strconv.ParseInt(fields[1], 10, 64)
@@ -304,7 +304,8 @@ func readCommitObjects(ctx context.Context, worktree string) ([]domain.RecordedC
 			continue
 		}
 		_, reached := onBranch[fields[0]]
-		commits = append(commits, domain.RecordedCommit{SHA: fields[0], CreatedSec: created, AuthoredSec: authored, AuthorEmail: fields[3], Subject: fields[4], OnBranch: reached})
+		commits = append(commits, domain.RecordedCommit{SHA: fields[0], CreatedSec: created, AuthoredSec: authored, AuthorEmail: fields[3],
+			Parents: len(strings.Fields(fields[4])), Subject: fields[5], OnBranch: reached})
 	}
 	sort.Slice(commits, func(i, j int) bool { return commits[i].SHA < commits[j].SHA })
 	return commits, nil

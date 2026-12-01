@@ -245,9 +245,10 @@ func TestReadGitRecordsFromARepositoryWithLinkedWorktrees(t *testing.T) {
 	for name, want := range map[string]struct {
 		sha      string
 		onBranch bool
-	}{"first": {first, true}, "second": {second, true}, "picked": {picked, true}, "merged": {merged, true}, "third (detached only)": {third, false}, "reverted (reset away)": {reverted, false}} {
+		parents  int
+	}{"first": {first, true, 0}, "second": {second, true, 1}, "picked": {picked, true, 1}, "merged": {merged, true, 2}, "third (detached only)": {third, false, 1}, "reverted (reset away)": {reverted, false, 1}} {
 		commit, known := commits[want.sha]
-		if !known || commit.OnBranch != want.onBranch || commit.CreatedSec == 0 {
+		if !known || commit.OnBranch != want.onBranch || commit.CreatedSec == 0 || commit.Parents != want.parents {
 			t.Fatalf("%s: known=%v commit=%+v", name, known, commit)
 		}
 	}

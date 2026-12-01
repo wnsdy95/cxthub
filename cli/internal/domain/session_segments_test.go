@@ -133,11 +133,23 @@ func TestSegmentPrintedNumberMustBeAPrefixOfTheCommit(t *testing.T) {
 	}
 }
 
+// segmentShell is a command whose own text the tool recorded.
+func segmentShell(id, turn string, start, end int64, folder, text, output string) RecordedItem {
+	item := segmentCommand(id, turn, start, end, folder, output)
+	item.Commands[0].ReadText(text)
+	return item
+}
+
 func TestSegmentFallbackLinksACommitNobodyPrintedByFolderAndTime(t *testing.T) {
 	linked := RecordedWorktree{Root: "/work/app-feature", Current: "feature", Made: []MadeCommit{{AtSec: segmentAt(105) / 1000, SHA: segmentSHA("a")}}}
 	sessions := []RecordedSession{
 		{Provider: ProviderCodex, ID: "in-folder", Items: []RecordedItem{segmentCommand("i1", "t1", 100, 110, "/work/app-feature/pkg", "ok")}},
-		{Provider: ProviderCodex, ID: "other-folder", Items: []RecordedItem{segmentCommand("o1", "t1", 100, 110, "/work/app", "ok")}},
+		// The tool recorded the main checkout, but the command's text ran
+		// it in the worktree where the commit was made.
+		{Provider: ProviderClaude, ID: "other-folder", Items: []RecordedItem{segmentShell("o1", "t1", 100, 110, "/work/app", "cd /work/app-feature/pkg && go test ./...", "ok")}},
+		{Provider: ProviderClaude, ID: "stayed-elsewhere", Items: []RecordedItem{segmentShell("e1", "t1", 100, 110, "/work/app", "go test ./...", "ok")}},
+		// The other way round: recorded in the worktree, run elsewhere.
+		{Provider: ProviderClaude, ID: "left-folder", Items: []RecordedItem{segmentShell("l1", "t1", 100, 110, "/work/app-feature", "cd /tmp/scratch && sqlite3 -readonly db 'SELECT 1'", "1")}},
 		{Provider: ProviderCodex, ID: "other-time", Items: []RecordedItem{segmentCommand("x1", "t1", 200, 210, "/work/app-feature", "ok")}},
 	}
 	report := BuildSegmentReport(SegmentInputs{
@@ -145,12 +157,66 @@ func TestSegmentFallbackLinksACommitNobodyPrintedByFolderAndTime(t *testing.T) {
 		Sessions: sessions,
 	})
 	got := segmentCommitEntry(t, report, segmentSHA("a")).Sessions
-	want := []SegmentCommitSession{{Provider: ProviderCodex, ID: "in-folder", Rule: SegmentLinkFolderAndTime}}
+	want := []SegmentCommitSession{
+		{Provider: ProviderClaude, ID: "other-folder", Rule: SegmentLinkFolderAndTime},
+		{Provider: ProviderCodex, ID: "in-folder", Rule: SegmentLinkFolderAndTime},
+	}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("fallback links = %+v", got)
 	}
 	if report.Summary.LinkedByFolderAndTime != 1 || report.Summary.LinkedByPrintedNumber != 0 || report.Summary.HeadLogCommits != 1 {
 		t.Fatalf("summary = %+v", report.Summary)
+	}
+}
+
+func TestSegmentFallbackReadsTheFolderACommandsTextNames(t *testing.T) {
+	worktree := RecordedWorktree{Root: "/work/app-feature", Current: "feature", Made: []MadeCommit{{AtSec: segmentAt(105) / 1000, SHA: segmentSHA("a")}}}
+	for _, tc := range []struct {
+		name, folder, text string
+		linked             bool
+	}{
+		{"cd into the worktree", "/work/app", "cd /work/app-feature && git add -A && git commit -q -F - <<'EOF'\nchange a\nEOF", true},
+		{"a relative cd", "/work/app/pkg", "cd ../../app-feature; git commit -q -F msg", true},
+		{"git -C", "/work/app", "git -C ../app-feature commit -q -m 'change a'", true},
+		{"a variable set to a literal", "/work/app", "WT=/work/app-feature\ncd \"$WT\" && git commit -q -m 'change a'", true},
+		{"a folder the text does not spell out", "/work/app-feature", "cd \"$(mktemp -d)\" && git init -q && git commit -q -m 'change a'", false},
+		// A git commit in a folder the text does not name gives the
+		// commit's subject: it made the commit, wherever it was.
+		{"a variable the text did not set, with the commit's subject", "/work/app", "cd $WT && git commit -q -m 'change a'", true},
+		{"a variable the text did not set, with another subject", "/work/app", "cd $WT && git commit -q -m 'change b'", false},
+		{"cd - back to the worktree", "/work/app-feature/pkg", "cd /tmp/scratch && python3 gen.py; cd - >/dev/null && git commit -q -F msg", true},
+		{"popd back to the worktree", "/work/app-feature", "pushd /tmp/scratch && python3 gen.py && popd && git commit -q -F msg", true},
+		{"the top of the worktree", "/work/app-feature/pkg", "cd \"$(git rev-parse --show-toplevel)\" && git commit -q -F msg", true},
+		{"a function body does not run", "/work/app", "function wt {\n  cd /work/app-feature\n}\nsleep 8; ls", false},
+		{"a command that stayed in the main checkout", "/work/app", "git status --short", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			report := BuildSegmentReport(SegmentInputs{
+				Git:      GitRecords{Worktrees: []RecordedWorktree{segmentMain, worktree}, Commits: []RecordedCommit{segmentCommit("a", 105)}},
+				Sessions: []RecordedSession{{Provider: ProviderClaude, ID: "s1", Items: []RecordedItem{segmentShell("m1", "t1", 100, 110, tc.folder, tc.text, "")}}},
+			})
+			got := segmentCommitEntry(t, report, segmentSHA("a")).Sessions
+			if tc.linked != (len(got) == 1) || (tc.linked && got[0].Rule != SegmentLinkFolderAndTime) {
+				t.Fatalf("links = %+v, want linked=%v", got, tc.linked)
+			}
+		})
+	}
+}
+
+func TestSegmentFallbackPrefersTheCommandThatCommittedInTheWorktree(t *testing.T) {
+	worktree := RecordedWorktree{Root: "/work/app-feature", Current: "feature", Made: []MadeCommit{{AtSec: segmentAt(105) / 1000, SHA: segmentSHA("a")}}}
+	report := BuildSegmentReport(SegmentInputs{
+		Git: GitRecords{Worktrees: []RecordedWorktree{segmentMain, worktree}, Commits: []RecordedCommit{segmentCommit("a", 105)}},
+		Sessions: []RecordedSession{
+			{Provider: ProviderClaude, ID: "committer", Items: []RecordedItem{segmentShell("c1", "t1", 104, 106, "/work/app", "cd /work/app-feature && git commit -q -m 'change a'", "")}},
+			{Provider: ProviderClaude, ID: "reader", Items: []RecordedItem{segmentShell("r1", "t1", 100, 110, "/work/app", "cd /work/app-feature && go test ./...", "ok")}},
+			// A commit with another subject is not this one.
+			{Provider: ProviderClaude, ID: "other-subject", Items: []RecordedItem{segmentShell("o1", "t1", 100, 110, "/work/app-feature", "git commit -q -m 'something else'", "")}},
+		},
+	})
+	got := segmentCommitEntry(t, report, segmentSHA("a")).Sessions
+	if want := []SegmentCommitSession{{Provider: ProviderClaude, ID: "committer", Rule: SegmentLinkFolderAndTime}}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("links = %+v", got)
 	}
 }
 
@@ -171,6 +237,321 @@ func TestSegmentFallbackIsNotUsedForACommitASessionPrinted(t *testing.T) {
 	}
 	if len(segmentSession(t, report, "only-running").Segments) != 0 {
 		t.Fatal("a session that only ran in the folder must not be linked once another session printed the commit")
+	}
+}
+
+// segmentQuiet is a commit object no HEAD log records, made at the given
+// second with the given subject and number of parents.
+func segmentQuiet(letter string, second int64, subject string, parents int) RecordedCommit {
+	commit := segmentCommit(letter, second)
+	commit.Subject, commit.Parents = subject, parents
+	return commit
+}
+
+func TestSegmentLinksACommitWhoseWorktreeIsGone(t *testing.T) {
+	quiet := func(id, folder, text string, start, end int64) RecordedSession {
+		return RecordedSession{Provider: ProviderClaude, ID: id, Sub: true, Items: []RecordedItem{segmentShell(id+"-1", "t1", start, end, folder, text, "")}}
+	}
+	links := func(report SegmentReport) map[string][]string {
+		out := map[string][]string{}
+		for _, commit := range report.Commits {
+			for _, session := range commit.Sessions {
+				if session.Rule != SegmentLinkFolderAndTime {
+					t.Fatalf("commit %s linked by %s", commit.SHA[:7], session.Rule)
+				}
+				out[commit.SHA[:1]] = append(out[commit.SHA[:1]], session.ID)
+			}
+		}
+		return out
+	}
+	for _, tc := range []struct {
+		name     string
+		commits  []RecordedCommit
+		sessions []RecordedSession
+		want     map[string][]string
+	}{
+		{"a worktree inside the checkout, removed since",
+			[]RecordedCommit{segmentQuiet("a", 105, "change a", 1)},
+			[]RecordedSession{quiet("s1", "/work/app", "cd /work/app/.claude/worktrees/w1 && git commit -q -F - <<'EOF'\nchange a\n\nThe body.\nEOF", 104, 106)},
+			map[string][]string{"a": {"s1"}}},
+		{"a worktree elsewhere, with the message in a file",
+			[]RecordedCommit{segmentQuiet("a", 105, "change a", 1)},
+			[]RecordedSession{quiet("s1", "/work/app", "cat > /tmp/scratch/msg <<'EOF'\nchange a\nEOF\nWT=/tmp/scratch/wt; git -C $WT add -A && git -C $WT commit -q -F /tmp/scratch/msg", 104, 106)},
+			map[string][]string{"a": {"s1"}}},
+		{"a message the text does not give",
+			[]RecordedCommit{segmentQuiet("a", 105, "change a", 1)},
+			[]RecordedSession{quiet("s1", "/work/app", "cd /tmp/w1 && git commit -q -F ../msg", 104, 106)},
+			map[string][]string{}},
+		{"a folder the text does not name, with the commit's subject",
+			[]RecordedCommit{segmentQuiet("a", 105, "change a", 1)},
+			[]RecordedSession{quiet("s1", "/work/app", "cd \"$WT\" && git commit -q -m 'change a'", 104, 106)},
+			map[string][]string{"a": {"s1"}}},
+		{"a merge with Git's own message",
+			[]RecordedCommit{segmentQuiet("m", 105, "Merge branch 'topic' into integration", 2), segmentQuiet("n", 105, "Merge branch 'other'", 2)},
+			[]RecordedSession{quiet("s1", "/work/app", "cd /tmp/w1 && git merge -q --no-ff topic", 104, 106)},
+			map[string][]string{"m": {"s1"}}},
+		{"two sessions at the same time: the subjects decide",
+			[]RecordedCommit{segmentQuiet("a", 105, "change a", 1), segmentQuiet("b", 105, "change b", 1)},
+			[]RecordedSession{
+				quiet("s1", "/work/app", "cd /tmp/w1 && git commit -q -m 'change a'", 104, 106),
+				quiet("s2", "/work/app", "cd /tmp/w2 && git commit -q -m 'change b'", 103, 107),
+			},
+			map[string][]string{"a": {"s1"}, "b": {"s2"}}},
+		{"two sessions giving the same subject at the same time",
+			[]RecordedCommit{segmentQuiet("a", 105, "change a", 1)},
+			[]RecordedSession{
+				quiet("s1", "/work/app", "cd /tmp/w1 && git commit -q -m 'change a'", 104, 106),
+				quiet("s2", "/work/app", "cd /tmp/w2 && git commit -q -m 'change a'", 103, 107),
+			},
+			map[string][]string{}},
+		{"more commits of the subject than the command makes",
+			[]RecordedCommit{segmentQuiet("a", 105, "wip", 1), segmentQuiet("b", 106, "wip", 1)},
+			[]RecordedSession{quiet("s1", "/work/app", "cd /tmp/w1 && git commit -q -m wip", 104, 107)},
+			map[string][]string{}},
+		{"as many commits of the subject as the command makes",
+			[]RecordedCommit{segmentQuiet("a", 105, "wip", 1), segmentQuiet("b", 106, "wip", 1)},
+			[]RecordedSession{quiet("s1", "/work/app", "cd /tmp/w1 && git commit -q -m wip && cd /tmp/w2 && git commit -q -m wip", 104, 107)},
+			map[string][]string{"a": {"s1"}, "b": {"s1"}}},
+		{"a merge with a message makes only a merge commit",
+			[]RecordedCommit{segmentQuiet("a", 105, "Merge topic", 1), segmentQuiet("m", 105, "Merge topic", 2)},
+			[]RecordedSession{quiet("s1", "/work/app", "cd /tmp/w1 && git merge -q -m 'Merge topic' topic", 104, 106)},
+			map[string][]string{"m": {"s1"}}},
+		{"commands that make no commit of their own",
+			[]RecordedCommit{segmentQuiet("a", 105, "change a", 1), segmentQuiet("w", 105, "WIP on topic: 1234567 change", 2)},
+			[]RecordedSession{quiet("s1", "/work/app", "cd /tmp/w1 && git stash -q && git rebase -q main && git merge --ff-only main", 104, 106)},
+			map[string][]string{}},
+		{"a command at another time",
+			[]RecordedCommit{segmentQuiet("a", 105, "change a", 1)},
+			[]RecordedSession{quiet("s1", "/work/app", "cd /tmp/w1 && git commit -q -m 'change a'", 200, 210)},
+			map[string][]string{}},
+		{"a repository the text made",
+			[]RecordedCommit{segmentQuiet("a", 105, "change a", 1)},
+			[]RecordedSession{quiet("s1", "/work/app", "cd \"$(mktemp -d)\" && git init -q && git commit -q -m 'change a'", 104, 106)},
+			map[string][]string{}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			report := BuildSegmentReport(SegmentInputs{Git: GitRecords{Worktrees: []RecordedWorktree{segmentMain}, Commits: tc.commits}, Sessions: tc.sessions})
+			if got := links(report); !reflect.DeepEqual(got, tc.want) {
+				t.Fatalf("links = %v, want %v", got, tc.want)
+			}
+			if report.Summary.LinkedByFolderAndTime != len(tc.want) || report.Summary.HeadLogCommits != 0 {
+				t.Fatalf("summary = %+v", report.Summary)
+			}
+		})
+	}
+}
+
+// segmentLinkIDs lists the sessions a commit is linked to, with their rules.
+func segmentLinkIDs(report SegmentReport, sha string) []string {
+	for _, commit := range report.Commits {
+		if commit.SHA == sha {
+			var ids []string
+			for _, session := range commit.Sessions {
+				ids = append(ids, session.ID+"/"+string(session.Rule))
+			}
+			return ids
+		}
+	}
+	return nil
+}
+
+// Each case is a commit no session made, made while a session ran a
+// commit-making command: the commit stays without a session.
+func TestSegmentGoneWorktreeFallbackLeavesOthersCommitsAlone(t *testing.T) {
+	logged := func(worktree RecordedWorktree, commits ...RecordedCommit) RecordedWorktree {
+		for _, commit := range commits {
+			worktree.Made = append(worktree.Made, MadeCommit{AtSec: commit.CreatedSec, SHA: commit.SHA})
+		}
+		return worktree
+	}
+	theirs := segmentQuiet("h", 106, "docs: a teammate's change", 1)
+	theirs.AuthorEmail = "human@example.test"
+	for _, tc := range []struct {
+		name      string
+		worktrees []RecordedWorktree
+		commits   []RecordedCommit
+		command   RecordedItem
+	}{
+		{"the session committed in a worktree that still exists, without its message in the text",
+			[]RecordedWorktree{logged(segmentMain, segmentQuiet("a", 105, "fix: my change", 1))},
+			[]RecordedCommit{segmentQuiet("a", 105, "fix: my change", 1), theirs},
+			segmentShell("c1", "t1", 104, 108, "/work/app", "git add -A && git commit -q -F /tmp/msg && git push -q", "")},
+		{"the session's commit made nothing",
+			[]RecordedWorktree{segmentMain},
+			[]RecordedCommit{theirs},
+			segmentShell("c1", "t1", 104, 108, "/work/app", "cd /tmp/agent-wt && git commit -q -F ../msg", "nothing to commit, working tree clean")},
+		{"a cherry-pick, a revert and am give no message",
+			[]RecordedWorktree{segmentMain},
+			[]RecordedCommit{theirs, segmentQuiet("y", 500, "feat: someone else's second", 1)},
+			segmentShell("c1", "t1", 100, 900, "/work/app", "cd /tmp/w1 && git cherry-pick oooooooo && git revert -q pppppppp && git am -q < x.mbox && go test ./...", "ok")},
+		{"the session printed its own commit of that subject",
+			[]RecordedWorktree{segmentMain},
+			[]RecordedCommit{segmentQuiet("a", 105, "wip", 1), segmentQuiet("h", 106, "wip", 1)},
+			segmentShell("c1", "t1", 104, 108, "/work/app", "cd /tmp/w1 && git commit -q -m wip && git rev-parse HEAD", segmentSHA("a"))},
+		{"a HEAD log recorded the session's own commit of that subject",
+			[]RecordedWorktree{logged(segmentMain, segmentQuiet("a", 105, "wip", 1))},
+			[]RecordedCommit{segmentQuiet("a", 105, "wip", 1), segmentQuiet("h", 106, "wip", 1)},
+			segmentShell("c1", "t1", 104, 108, "/work/app", "cd \"$WT\" && git commit -q -m wip", "")},
+		{"the session committed in a repository its text made",
+			[]RecordedWorktree{segmentMain},
+			[]RecordedCommit{segmentQuiet("h", 106, "snapshot", 1)},
+			segmentShell("c1", "t1", 104, 108, "/work/app", "mkdir -p /tmp/verify && cd /tmp/verify && git init -q && git add -A && git commit -q -m snapshot", "")},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			report := BuildSegmentReport(SegmentInputs{Git: GitRecords{Worktrees: tc.worktrees, Commits: tc.commits},
+				Sessions: []RecordedSession{{Provider: ProviderClaude, ID: "s1", Items: []RecordedItem{tc.command}}}})
+			if got := segmentLinkIDs(report, segmentSHA("h")); got != nil {
+				t.Fatalf("a commit the session did not make is linked to %v", got)
+			}
+			if got := segmentLinkIDs(report, segmentSHA("y")); got != nil {
+				t.Fatalf("a commit the session did not make is linked to %v", got)
+			}
+		})
+	}
+}
+
+func TestSegmentGoneWorktreeFallbackCountsACommitAndItsCopyOnce(t *testing.T) {
+	// The command commits quietly, rebases and prints the copy: the
+	// original is its one commit, and the copy is reached through it.
+	original := segmentQuiet("a", 105, "fix: the change", 1)
+	rebased, twin := original, original
+	rebased.SHA, rebased.CreatedSec = segmentSHA("c"), segmentAt(107)/1000
+	// A rewrite that keeps both dates leaves a twin at the same second.
+	twin.SHA = segmentSHA("d")
+	report := BuildSegmentReport(SegmentInputs{
+		Git: GitRecords{Worktrees: []RecordedWorktree{segmentMain}, Commits: []RecordedCommit{original, rebased, twin}},
+		Sessions: []RecordedSession{{Provider: ProviderClaude, ID: "s1", Items: []RecordedItem{segmentShell("c1", "t1", 104, 108, "/work/app",
+			"P=/tmp/s; cat > $P/msg <<'EOF'\nfix: the change\nEOF\ncd /tmp/w1 && git commit -q -F $P/msg && git rebase -q origin/main && git log --oneline -1",
+			"ccccccc fix: the change")}}},
+	})
+	for _, sha := range []string{original.SHA, twin.SHA} {
+		if got := segmentLinkIDs(report, sha); !reflect.DeepEqual(got, []string{"s1/same-folder-and-time"}) {
+			t.Fatalf("%s: links = %v", sha[:7], got)
+		}
+	}
+	if got := segmentLinkIDs(report, rebased.SHA); !reflect.DeepEqual(got, []string{"s1/printed-number"}) {
+		t.Fatalf("the printed copy: links = %v", got)
+	}
+}
+
+func TestSegmentGoneWorktreeFallbackGivesTheCommitToTheSessionThatNamedIt(t *testing.T) {
+	// A builder commits quietly in a worktree removed since, giving its
+	// subject, while a verifier commits a snapshot in a scratch repository
+	// and another sub-agent commits with a message file.
+	quiet := segmentQuiet("a", 105, "fix: the real change", 1)
+	// b is the one commit the message-file committer's window still holds.
+	// It is left without a session: only the count says it is that
+	// command's, and a count alone also fits a commit someone else made
+	// while that command made nothing.
+	other := segmentQuiet("b", 106, "fix: change b", 1)
+	report := BuildSegmentReport(SegmentInputs{
+		Git: GitRecords{Worktrees: []RecordedWorktree{segmentMain}, Commits: []RecordedCommit{quiet, other}},
+		Sessions: []RecordedSession{
+			{Provider: ProviderClaude, ID: "builder", Sub: true, Items: []RecordedItem{segmentShell("b1", "t1", 104, 106, "/work/app",
+				"cd /work/app/.claude/worktrees/w1 && git commit -q -F - <<'EOF'\nfix: the real change\nEOF", "")}},
+			{Provider: ProviderClaude, ID: "verifier", Sub: true, Items: []RecordedItem{segmentShell("v1", "t1", 100, 110, "/work/app",
+				"mkdir -p /tmp/verify && cd /tmp/verify && git init -q && git add -A && git -c user.email=v@v commit -q -F /tmp/snapshot-msg", "")}},
+			{Provider: ProviderClaude, ID: "other", Sub: true, Items: []RecordedItem{segmentShell("o1", "t1", 103, 107, "/work/app",
+				"cd /tmp/w2 && git commit -q -F /tmp/msg-b", "")}},
+		},
+	})
+	if got := segmentLinkIDs(report, quiet.SHA); !reflect.DeepEqual(got, []string{"builder/same-folder-and-time"}) {
+		t.Fatalf("links = %v, want the builder only", got)
+	}
+	if got := segmentLinkIDs(report, other.SHA); got != nil {
+		t.Fatalf("a commit only a count points at is linked to %v", got)
+	}
+}
+
+func TestSegmentFallbackPrefersOnlyACommandThatGivesTheSubject(t *testing.T) {
+	merge := segmentQuiet("m", 105, "Merge branch 'main' of github.com:o/r", 2)
+	release := segmentQuiet("r", 105, "release: v1.2.3", 1)
+	main := segmentMain
+	main.Made = []MadeCommit{{AtSec: merge.CreatedSec, SHA: merge.SHA}}
+	report := BuildSegmentReport(SegmentInputs{
+		Git: GitRecords{Worktrees: []RecordedWorktree{main}, Commits: []RecordedCommit{merge}},
+		Sessions: []RecordedSession{
+			{Provider: ProviderClaude, ID: "puller", Items: []RecordedItem{segmentShell("p1", "t1", 104, 106, "/work/app", "git pull --no-rebase -q origin main", "")}},
+			{Provider: ProviderClaude, ID: "committer", Items: []RecordedItem{segmentShell("c1", "t1", 100, 110, "/work/app", "git commit -q -F /tmp/msg", "nothing to commit")}},
+		},
+	})
+	// A commit command without the subject in its text is not preferred:
+	// it may have made nothing.
+	if got := segmentLinkIDs(report, merge.SHA); !reflect.DeepEqual(got, []string{"committer/same-folder-and-time", "puller/same-folder-and-time"}) {
+		t.Fatalf("merge links = %v", got)
+	}
+	// A command in a worktree nested in the checkout and removed since did
+	// not work in the checkout.
+	main.Made = []MadeCommit{{AtSec: release.CreatedSec, SHA: release.SHA}}
+	report = BuildSegmentReport(SegmentInputs{
+		Git: GitRecords{Worktrees: []RecordedWorktree{main}, Commits: []RecordedCommit{release, segmentQuiet("w", 104, "fix: the sub-agent's change", 1)}},
+		Sessions: []RecordedSession{
+			{Provider: ProviderClaude, ID: "releaser", Items: []RecordedItem{segmentShell("r1", "t1", 100, 110, "/work/app", "./scripts/release.sh v1.2.3", "")}},
+			{Provider: ProviderClaude, ID: "sub", Sub: true, Items: []RecordedItem{segmentShell("s1", "t1", 103, 106, "/work/app",
+				"cd /work/app/.claude/worktrees/w1 && git add -A && git commit -q -F ../msg", "")}},
+			{Provider: ProviderClaude, ID: "sub-recorded-there", Sub: true, Items: []RecordedItem{segmentShell("s2", "t1", 103, 106, "/work/app/.claude/worktrees/w2",
+				"go test ./...", "ok")}},
+		},
+	})
+	if got := segmentLinkIDs(report, release.SHA); !reflect.DeepEqual(got, []string{"releaser/same-folder-and-time"}) {
+		t.Fatalf("release links = %v", got)
+	}
+}
+
+func TestSegmentGoneWorktreeFallbackLeavesCopiesAndPrintedCommitsAlone(t *testing.T) {
+	original := segmentQuiet("a", 105, "change a", 1)
+	// A rebase writes a copy later; a rewrite that keeps the dates writes
+	// one at the same second.
+	rebased, rewritten := original, original
+	rebased.SHA, rebased.CreatedSec, rebased.OnBranch = segmentSHA("c"), segmentAt(205)/1000, true
+	rewritten.SHA = segmentSHA("d")
+	report := BuildSegmentReport(SegmentInputs{
+		Git: GitRecords{Worktrees: []RecordedWorktree{segmentMain}, Commits: []RecordedCommit{original, rebased, rewritten}},
+		Sessions: []RecordedSession{
+			{Provider: ProviderClaude, ID: "printer", Items: []RecordedItem{segmentShell("p1", "t1", 104, 106, "/work/app",
+				"cd /tmp/w1 && git log --oneline -1", "aaaaaaa change a")}},
+			{Provider: ProviderClaude, ID: "quiet", Items: []RecordedItem{
+				segmentShell("q1", "t1", 104, 106, "/work/app", "cd /tmp/w2 && git commit -q -m 'change a'", ""),
+				segmentShell("q2", "t1", 200, 210, "/work/app", "cd /tmp/w2 && git rebase -q main && git commit -q --amend --no-edit", ""),
+			}},
+		},
+	})
+	got := segmentCommitEntry(t, report, original.SHA)
+	if want := []SegmentCommitSession{{Provider: ProviderClaude, ID: "printer", Rule: SegmentLinkPrintedNumber}}; !reflect.DeepEqual(got.Sessions, want) {
+		t.Fatalf("the printed commit keeps its rule and session: %+v", got.Sessions)
+	}
+	if got.Local.State != LocalCommitThroughCopy || !reflect.DeepEqual(got.Local.Copies, []string{rebased.SHA}) {
+		t.Fatalf("the original is reached through its copy: %+v", got.Local)
+	}
+	for _, commit := range report.Commits {
+		if commit.SHA == rebased.SHA || commit.SHA == rewritten.SHA {
+			t.Fatalf("a copy is linked through its original, not on its own: %+v", commit)
+		}
+	}
+	if len(segmentSession(t, report, "quiet").Segments) != 0 {
+		t.Fatal("the quiet session made none of these")
+	}
+}
+
+func TestSegmentGoneWorktreeFallbackLinksARebasedCopyThroughItsOriginal(t *testing.T) {
+	original := segmentQuiet("a", 105, "change a", 1)
+	rebased := original
+	rebased.SHA, rebased.CreatedSec, rebased.OnBranch = segmentSHA("c"), segmentAt(205)/1000, true
+	report := BuildSegmentReport(SegmentInputs{
+		Git: GitRecords{Worktrees: []RecordedWorktree{segmentMain}, Commits: []RecordedCommit{original, rebased}},
+		Sessions: []RecordedSession{
+			{Provider: ProviderClaude, ID: "author", Items: []RecordedItem{segmentShell("a1", "t1", 104, 106, "/work/app", "cd /tmp/w1 && git commit -q -m 'change a'", "")}},
+			{Provider: ProviderClaude, ID: "rebaser", Items: []RecordedItem{segmentShell("r1", "t1", 200, 210, "/work/app",
+				"cd /tmp/w2 && git rebase -q main && git commit -q --amend --no-edit", "")}},
+		},
+	})
+	got := segmentCommitEntry(t, report, original.SHA)
+	if want := []SegmentCommitSession{{Provider: ProviderClaude, ID: "author", Rule: SegmentLinkFolderAndTime}}; !reflect.DeepEqual(got.Sessions, want) ||
+		got.Local.State != LocalCommitThroughCopy || !reflect.DeepEqual(got.Local.Copies, []string{rebased.SHA}) {
+		t.Fatalf("original = %+v", got)
+	}
+	if len(report.Commits) != 1 || len(segmentSession(t, report, "rebaser").Segments) != 0 {
+		t.Fatalf("the copy is reached through its original only: %+v", report.Commits)
 	}
 }
 

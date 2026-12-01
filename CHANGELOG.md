@@ -115,6 +115,40 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   forgets it, so the first visits after one read everything again. This change
   needs no migration.
 
+### Fixed
+
+- `cxt segments` and the automatic upload link a commit a session made
+  quietly in another folder: `cd <worktree> && git commit -q` or
+  `git -C <worktree> commit`, as workflow sub-agents commit. A Bash command of
+  Claude Code is now placed where its own text took it: a `cd`, `pushd` or
+  `git -C` to a folder the text names literally (also through a variable it
+  set, `~` and `$HOME`), `cd -` and `popd` back to such a folder, and
+  `$(git rev-parse --show-toplevel)`. A folder the text does not name is not
+  guessed. The text also gives each `git commit` and `git merge` its subject:
+  from `-m`, from a here-document or here-string on standard input, from
+  `-m "$(cat <<'EOF' ... EOF)"`, from a message file the same text wrote with
+  `cat > FILE <<'EOF'`, or Git's own "Merge branch 'topic'".
+- A commit no HEAD log records, because the worktree it was made in has been
+  removed since, is linked to the one session whose command ran `git commit`
+  or `git merge` giving that commit's subject while it was created, in a
+  folder no worktree holds now or one the text does not name. A command whose
+  text does not give the message links no such commit: it cannot be told from
+  one that made nothing while someone else committed. A command counts for no
+  more commits of a subject than it makes, less the ones it printed or a HEAD
+  log recorded, and a commit and its rebased copy count once. Commits in a
+  repository the same text made with `git init` or `git clone` are left out.
+- Among the commands running in a worktree when its HEAD log records a
+  commit, a command that gives the commit's subject is linked alone, also when
+  its text commits in a folder it does not name. A command recorded in a
+  worktree but run elsewhere by its text, such as a sub-agent reading files in
+  a scratch folder while another session committed, is no longer linked. A
+  folder under `.claude/worktrees` of a checkout that holds no worktree now is
+  a removed worktree, not part of the checkout. All these links are
+  `same-folder-and-time`, so `cxt segments doctor` notes them as made by the
+  weaker rule. Commits printed by number keep their link, and a rebased copy is
+  still linked through its original. Each session file is read again once,
+  because its cached read holds none of this.
+
 ## [0.3.3] - 2026-11-30
 
 ### Fixed
