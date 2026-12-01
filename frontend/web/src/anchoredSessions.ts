@@ -90,6 +90,13 @@ export interface AnchoredCommitRow extends GitNode {
   /** Pull requests that list this commit, and the one merged as it. */
   pulls: number[];
   merged?: number;
+  /**
+   * The sessions of the pull request merged as this commit, by key, each once: those with a segment that ends at one
+   * of its other commits, the newest commit's first, leaving out a session that has a segment in `links`. A squash
+   * leaves those commits out of the history of the branch it lands on, and stands for them. Absent when no other
+   * session made them.
+   */
+  mergedSessions?: string[];
   /** The newest commit of the push this commit came with, when the server saw that push. */
   pushHead?: string;
 }
@@ -228,6 +235,24 @@ export function buildAnchoredIndex(
         (merged.joined ??= []).push(pull.head_sha);
       }
     }
+  }
+  // A commit a pull request was merged as, also by a squash, stands for that pull request's commits: it is named with
+  // their sessions. Its own links stay what they are, so opening it shows what it showed before, and a session it has a
+  // segment of is named by that segment, not counted a second time.
+  const pullByNumber = new Map(pulls.map(pull => [pull.number, pull]));
+  for (const row of commitBySha.values()) {
+    const pull = row.merged === undefined ? undefined : pullByNumber.get(row.merged);
+    if (!pull) continue;
+    const own = new Set(row.links.map(link => anchoredKey(link.provider, link.session_id)));
+    const keys: string[] = [];
+    for (const sha of [...pull.commits].reverse()) {
+      if (sha === row.sha) continue;
+      for (const link of commitBySha.get(sha)?.links ?? []) {
+        const key = anchoredKey(link.provider, link.session_id);
+        if (!own.has(key)) pushUnique(keys, key);
+      }
+    }
+    if (keys.length > 0) row.mergedSessions = keys;
   }
   const commits = [...commitBySha.values()].sort((a, b) => newestFirst(a.at, b.at) || a.sha.localeCompare(b.sha));
 

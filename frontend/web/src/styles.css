@@ -1123,6 +1123,16 @@ details.memory-box > summary { cursor: pointer; color: #8957e5; list-style: reve
 .anchor-commit-subject { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 0.86rem; }
 .anchor-commit-meta { display: flex; align-items: center; gap: 8px; min-width: 0; overflow: hidden; white-space: nowrap; color: var(--muted); font-size: 0.72rem; }
 .anchor-commit-meta > * { flex: none; }
+/* Where a commit without a session was pushed from is the last thing on its line, cut with an ellipsis when the line
+   is too narrow, not mid-word. */
+.anchor-commit-meta [data-origin] { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+/* The number of sessions that came through a merge commit's pull request is never cut. The pull request they came
+   through, which the subject also names, takes only what is left of the line and is cut with an ellipsis; when even
+   the number does not fit, the commit's short name gives way to it, also with an ellipsis. */
+.anchor-commit-meta .anchor-through { display: flex; gap: 1ch; flex: 1 1 auto; }
+.anchor-through-count { flex: none; }
+.anchor-through-pull { flex: 1 1 0; width: 0; overflow: hidden; text-overflow: ellipsis; }
+.anchor-commit-meta:has(.anchor-through) > code { flex: 0 1 auto; min-width: 7ch; overflow: hidden; text-overflow: ellipsis; }
 .anchor-detail-title { margin: 0 0 6px; font-size: 0.92rem; }
 .anchor-card { margin-bottom: 8px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; }
 .anchor-card:focus-visible { outline: 2px solid var(--ink); outline-offset: 1px; }

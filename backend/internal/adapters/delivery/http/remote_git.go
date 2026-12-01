@@ -19,7 +19,9 @@ func (s *Server) remoteGit(w http.ResponseWriter) (inbound.RemoteGit, bool) {
 }
 
 // remoteGitCommitView is a commit as a member reads it. The author's email is
-// not part of it.
+// not part of it. Head is the newest commit of the push the commit came with,
+// absent when the server saw no such push: the Sessions tab finds by it where
+// a commit without a session was pushed from (push-origins).
 type remoteGitCommitView struct {
 	SHA         string    `json:"sha"`
 	Parents     []string  `json:"parents"`
@@ -27,6 +29,7 @@ type remoteGitCommitView struct {
 	AuthoredAt  time.Time `json:"authored_at"`
 	CommittedAt time.Time `json:"committed_at"`
 	Subject     string    `json:"subject"`
+	Head        string    `json:"head,omitempty"`
 }
 
 // remoteGitCommitsView is a page of the commit list. Next is where the
@@ -77,7 +80,7 @@ func (s *Server) getRemoteGit(w http.ResponseWriter, r *http.Request) {
 	commits := remoteGitCommitsView{Commits: make([]remoteGitCommitView, 0, len(page.Commits))}
 	for _, commit := range page.Commits {
 		commits.Commits = append(commits.Commits, remoteGitCommitView{SHA: commit.SHA, Parents: append([]string{}, commit.Parents...),
-			AuthorName: commit.AuthorName, AuthoredAt: commit.AuthoredAt, CommittedAt: commit.CommittedAt, Subject: commit.Subject})
+			AuthorName: commit.AuthorName, AuthoredAt: commit.AuthoredAt, CommittedAt: commit.CommittedAt, Subject: commit.Subject, Head: commit.Head})
 	}
 	if page.Next != nil {
 		commits.Next = page.Next.String()

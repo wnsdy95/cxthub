@@ -66,6 +66,23 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   Windows `cxt` does not replace itself, keeps no update state and reads no
   `/etc/cxt/update.json`. Nothing changes on macOS and Linux.
 
+### Fixed
+
+- The commit list of the Sessions tab no longer says "No session" for a
+  commit a pull request was merged as, a squash commit on main among them,
+  when the pull request's commits have sessions. The row counts those
+  sessions, each once, and names the pull request they came through, such as
+  "2 sessions via #604"; segments that end at the commit itself are shown
+  first, their sessions are not counted again, and opening the commit shows
+  what it showed before. On a line too narrow for all of it, such as on a
+  phone, the number of sessions stays whole: the pull request's number, which
+  the subject also shows, is cut first.
+- The server's commit list sends `head`, the newest commit of the push each
+  commit came with, as the API description already said. Without it the
+  Sessions tab could never say of a commit without a session where it was
+  pushed from ("pushed without cxt", "cxt failed"). A test now compares the
+  fields the server sends for the commit list with the API description.
+
 ## [0.3.3] - 2026-11-30
 
 ### Fixed

@@ -619,7 +619,7 @@ components:
     RemoteGitCommit:
       type: object
       required: [sha, parents, author_name, authored_at, committed_at, subject]
-      description: A commit as the Git hosting provider lists it. The email of its author is not part of the answer.
+      description: A commit as the Git hosting provider lists it, with the push the server saw it come with. The email of its author is not part of the answer. Every page of the commit list carries `head` for each commit that has one.
       properties:
         sha: { type: string, pattern: '^[0-9a-f]{40}([0-9a-f]{24})?$' }
         parents:

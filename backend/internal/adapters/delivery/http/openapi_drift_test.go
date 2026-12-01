@@ -2,9 +2,13 @@ package http
 
 import (
 	"os"
+	"reflect"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
+
+	"github.com/wnsdy95/cxthub/backend/internal/domain"
 )
 
 // TestOpenAPIDrift checks if all routes registered with the mux are documented in schemas/openapi.yaml (including reverse routes — phantom paths that exist only in the spec also fail). When routes are added or removed, the spec must be updated accordingly to pass: a guard against silently outdated contract documents.
@@ -40,6 +44,109 @@ func TestOpenAPIDrift(t *testing.T) {
 	if len(registered) == 0 || len(specced) == 0 {
 		t.Fatalf("Parsing failed: registered=%d, specced=%d", len(registered), len(specced))
 	}
+}
+
+// TestOpenAPISchemaFieldDrift checks that a schema of schemas/openapi.yaml
+// lists exactly the JSON fields of the Go value the server answers with, in
+// both directions: a field the server sends that the spec does not name fails,
+// and so does a field the spec promises that the server does not send. The
+// spec named a commit's head while the server left it out, and the Sessions tab
+// read it from a test fixture only; this guard keeps the two together.
+func TestOpenAPISchemaFieldDrift(t *testing.T) {
+	const spec = "../../../../../schemas/openapi.yaml"
+	for _, c := range []struct {
+		schema string
+		value  any
+	}{
+		{"RemoteGit", remoteGitView{}},
+		{"RemoteGitCommits", remoteGitCommitsView{}},
+		{"RemoteGitCommit", remoteGitCommitView{}},
+		{"RemoteBranch", domain.RemoteBranch{}},
+		{"RemotePull", domain.RemotePull{}},
+	} {
+		properties := specSchemaProperties(t, spec, c.schema)
+		fields := jsonFieldNames(reflect.TypeOf(c.value))
+		for _, field := range fields {
+			if !slices.Contains(properties, field) {
+				t.Errorf("%s: the server sends %q, which the spec does not name (add it to schemas/openapi.yaml %s.properties)", c.schema, field, c.schema)
+			}
+		}
+		for _, property := range properties {
+			if !slices.Contains(fields, property) {
+				t.Errorf("%s: the spec names %q, which the server does not send (send it, or remove it from the spec)", c.schema, property)
+			}
+		}
+	}
+	// What the Sessions tab reads of a commit to tell where it was pushed from.
+	if !slices.Contains(jsonFieldNames(reflect.TypeOf(remoteGitCommitView{})), "head") {
+		t.Error("a commit of the commit list no longer names the push it came with")
+	}
+}
+
+// jsonFieldNames returns the JSON names of a struct's fields, with the fields
+// of an embedded struct as its own.
+func jsonFieldNames(typ reflect.Type) []string {
+	var names []string
+	for index := 0; index < typ.NumField(); index++ {
+		field := typ.Field(index)
+		if field.Anonymous && field.Type.Kind() == reflect.Struct {
+			names = append(names, jsonFieldNames(field.Type)...)
+			continue
+		}
+		if !field.IsExported() {
+			continue
+		}
+		name, _, _ := strings.Cut(field.Tag.Get("json"), ",")
+		if name != "" && name != "-" {
+			names = append(names, name)
+		}
+	}
+	return names
+}
+
+var specPropertyRe = regexp.MustCompile(`^        (\w+):`)
+
+// specSchemaProperties returns the names under components.schemas.<schema>.properties.
+// It reads by indentation, as the route guard does: a schema name has four
+// spaces, its properties block six and each property eight; a deeper line
+// belongs to a property, and a line of six spaces or fewer ends the block.
+func specSchemaProperties(t *testing.T, specPath, schema string) []string {
+	t.Helper()
+	raw, err := os.ReadFile(specPath)
+	if err != nil {
+		t.Fatalf("read spec: %v", err)
+	}
+	lines := strings.Split(string(raw), "\n")
+	start := slices.Index(lines, "    "+schema+":")
+	if start < 0 {
+		t.Fatalf("schema %s is not in the spec", schema)
+	}
+	var properties []string
+	inProperties := false
+	for _, line := range lines[start+1:] {
+		if strings.TrimSpace(line) == "" {
+			continue
+		}
+		indent := len(line) - len(strings.TrimLeft(line, " "))
+		if indent <= 4 {
+			break // the next schema
+		}
+		if line == "      properties:" {
+			inProperties = true
+			continue
+		}
+		if indent <= 6 {
+			inProperties = false
+			continue
+		}
+		if m := specPropertyRe.FindStringSubmatch(line); inProperties && m != nil {
+			properties = append(properties, m[1])
+		}
+	}
+	if len(properties) == 0 {
+		t.Fatalf("schema %s has no properties in the spec", schema)
+	}
+	return properties
 }
 
 var handleFuncRe = regexp.MustCompile(`mux\.HandleFunc\("([A-Z]+) (/api/v1[^"]*)"`)
