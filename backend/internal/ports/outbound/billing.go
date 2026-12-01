@@ -101,8 +101,10 @@ type BillingWebhookDelivery struct {
 type BillingStore interface {
 	// SaveBillingSubscription inserts or replaces a subscription by its
 	// provider ID. A stored subscription keeps its account: saving one under
-	// another account answers domain.ErrConflict. ActivatedAt, once set, is
-	// kept; CurrentPeriodEnd is kept when the new value is nil.
+	// another account answers domain.ErrConflict. A second active
+	// subscription of an account answers domain.ErrSubscriptionExists.
+	// ActivatedAt, once set, is kept; CurrentPeriodEnd is kept when the new
+	// value is nil.
 	SaveBillingSubscription(context.Context, domain.BillingSubscription) (domain.BillingSubscription, error)
 	GetBillingSubscription(ctx context.Context, provider, subscriptionID string) (domain.BillingSubscription, error)
 	ListBillingSubscriptions(ctx context.Context, accountID string) ([]domain.BillingSubscription, error)
@@ -123,9 +125,8 @@ type BillingStore interface {
 
 	// ApplyBillingPolicies puts on every space the storage policy of the best
 	// entitling subscription of the account it is billed to at now (a
-	// personal space's user, an organization's billing owner: the owner who
-	// has been one longest), Free when none, and answers how many spaces
-	// changed. A space whose plan the operator provisioned (team,
+	// personal space's user, an organization's creator while the creator is
+	// an owner), Free when none, and answers how many spaces changed. A space whose plan the operator provisioned (team,
 	// enterprise) is left alone. accountID limits the work to the spaces
 	// billed to that account; empty means every space.
 	ApplyBillingPolicies(ctx context.Context, accountID string, now time.Time) (int, error)
@@ -134,15 +135,19 @@ type BillingStore interface {
 	// BillingSpacesOver answers the spaces holding more than the given bytes.
 	BillingSpacesOver(ctx context.Context, bytes int64) ([]domain.BillingSpace, error)
 
-	// BillingSeatAccount answers the account a space is billed to, with its
-	// entitlement at now. ok is false for a space without an owner.
-	BillingSeatAccount(ctx context.Context, namespaceID string, now time.Time) (accountID string, entitlement domain.BillingEntitlement, ok bool, err error)
-	// BillingSeatHolders answers the people with write access in the spaces
-	// billed to an account, the account included, by user
-	// ID with each one's email in lower case. In a transaction it first takes
-	// the account's seat lock, so two changes in one account's spaces are
-	// counted one after the other.
-	BillingSeatHolders(ctx context.Context, accountID string) (map[string]string, error)
+	// BillingSeatPool answers the pool whose plan governs a space's seats:
+	// the account it is billed to with that account's entitlement at now,
+	// or, for an organization billed to nobody, the organization alone on
+	// Free. ok is false for a space that does not exist.
+	BillingSeatPool(ctx context.Context, namespaceID string, now time.Time) (pool domain.BillingSeatPool, ok bool, err error)
+	// BillingSeatHolders answers the people with write access in a pool's
+	// spaces, its account included, by user ID with each one's email in lower
+	// case. In a transaction it first takes the pool's seat lock, so two
+	// changes in one pool are counted one after the other.
+	BillingSeatHolders(ctx context.Context, pool domain.BillingSeatPool) (map[string]string, error)
+	// ClearBillingPeriod forgets a subscription's paid period, for one the
+	// server refused, so that it never entitles.
+	ClearBillingPeriod(ctx context.Context, provider, subscriptionID string) error
 }
 
 // StorageWriteState answers the storage policy and bytes of the space that

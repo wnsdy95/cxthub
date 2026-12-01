@@ -45,7 +45,8 @@ type BillingConfig struct {
 // SeatPolicy is consulted by identity changes that can give a person write
 // access to a repository. Without one (billing not configured) nothing is
 // counted. A space is billed to one account: a personal space to its user,
-// an organization to its billing owner, the owner who has been one longest.
+// an organization to its creator while the creator is an owner. An
+// organization billed to nobody has Free, and its people count on their own.
 type SeatPolicy interface {
 	// SeatGuard measures, inside the caller's transaction, the people with
 	// write access in the spaces of the account whose plan governs a space,
@@ -260,7 +261,7 @@ func (b *BillingService) Overview(ctx context.Context, account string) (domain.B
 			out.EndsAt = s.CurrentPeriodEnd
 		}
 	}
-	holders, err := b.store.BillingSeatHolders(ctx, account)
+	holders, err := b.store.BillingSeatHolders(ctx, domain.BillingSeatPool{Account: account})
 	if err != nil {
 		return domain.BillingOverview{}, err
 	}
@@ -293,12 +294,35 @@ func (b *BillingService) Checkout(ctx context.Context, account string, checkout 
 	if err != nil {
 		return domain.BillingRedirect{}, err
 	}
+	// What the server holds may be behind PayPal (a lost webhook): a
+	// subscription that looks current is read again before it refuses the
+	// checkout.
+	refreshed := false
+	for _, s := range subs {
+		if s.Status == domain.BillingActive || s.Status == domain.BillingApproved || s.Status == domain.BillingSuspended {
+			read, err := b.provider.GetSubscription(ctx, s.SubscriptionID)
+			if err != nil {
+				return domain.BillingRedirect{}, err
+			}
+			if read.CustomID == account {
+				if _, _, err := b.sync(ctx, read, nil); err != nil {
+					return domain.BillingRedirect{}, err
+				}
+				refreshed = true
+			}
+		}
+	}
+	if refreshed {
+		if subs, err = b.store.ListBillingSubscriptions(ctx, account); err != nil {
+			return domain.BillingRedirect{}, err
+		}
+	}
 	for _, s := range subs {
 		if s.Status == domain.BillingActive || s.Status == domain.BillingApproved || s.Status == domain.BillingSuspended {
 			return domain.BillingRedirect{}, domain.ErrSubscriptionExists
 		}
 	}
-	holders, err := b.store.BillingSeatHolders(ctx, account)
+	holders, err := b.store.BillingSeatHolders(ctx, domain.BillingSeatPool{Account: account})
 	if err != nil {
 		return domain.BillingRedirect{}, err
 	}
@@ -328,15 +352,22 @@ func (b *BillingService) Checkout(ctx context.Context, account string, checkout 
 
 // sync stores what the provider answered about a subscription and puts the
 // resulting storage plans on the owner's spaces, in one transaction. The
-// account is the provider's custom_id, which the server set at checkout.
+// account is the provider's custom_id, which the server set at checkout. A
+// subscription that activates against the rules of refuseActivation is
+// refused instead.
 func (b *BillingService) sync(ctx context.Context, read outbound.BillingProviderSubscription, event *billingEvent) (domain.BillingSubscription, bool, error) {
 	key, ok := b.byPlanID[read.PlanID]
-	if !ok {
+	if !ok || strings.TrimSpace(read.CustomID) == "" {
 		return domain.BillingSubscription{}, false, nil
 	}
-	read, err := b.refuseSupersededActivation(ctx, read, key)
-	if err != nil {
-		return domain.BillingSubscription{}, false, err
+	if read.Status == domain.BillingActive {
+		reason, err := b.activationRefusal(ctx, read, key)
+		if err != nil {
+			return domain.BillingSubscription{}, false, err
+		}
+		if reason != "" {
+			return b.refuseActivation(ctx, read, key, reason, event)
+		}
 	}
 	now := b.now()
 	sub := domain.BillingSubscription{Provider: domain.BillingProviderPayPal, SubscriptionID: read.ID, AccountID: read.CustomID, PlanID: read.PlanID,
@@ -344,15 +375,25 @@ func (b *BillingService) sync(ctx context.Context, read outbound.BillingProvider
 	if read.Status == domain.BillingActive {
 		sub.ActivatedAt = &now
 	}
-	if strings.TrimSpace(sub.AccountID) == "" {
-		return domain.BillingSubscription{}, false, nil
+	saved, fresh, err := b.save(ctx, sub, event, false)
+	if errors.Is(err, domain.ErrSubscriptionExists) {
+		// Another subscription of the account became active first, at the
+		// same moment: the unique index decided.
+		return b.refuseActivation(ctx, read, key, "another subscription of the account is active", event)
 	}
+	return saved, fresh, err
+}
+
+// save stores a subscription (and the event that led to it) and puts the
+// account's plans on its spaces, in one transaction. A refused subscription
+// keeps no paid period.
+func (b *BillingService) save(ctx context.Context, sub domain.BillingSubscription, event *billingEvent, refused bool) (domain.BillingSubscription, bool, error) {
 	var saved domain.BillingSubscription
 	fresh := true
-	err = b.store.WithinBilling(ctx, func(ctx context.Context) error {
+	err := b.store.WithinBilling(ctx, func(ctx context.Context) error {
 		if event != nil {
 			var err error
-			if fresh, err = b.store.RecordBillingEvent(ctx, domain.BillingProviderPayPal, event.ID, event.Type, read.ID); err != nil || !fresh {
+			if fresh, err = b.store.RecordBillingEvent(ctx, domain.BillingProviderPayPal, event.ID, event.Type, sub.SubscriptionID); err != nil || !fresh {
 				return err
 			}
 		}
@@ -360,58 +401,75 @@ func (b *BillingService) sync(ctx context.Context, read outbound.BillingProvider
 		if saved, err = b.store.SaveBillingSubscription(ctx, sub); err != nil {
 			return err
 		}
-		_, err = b.store.ApplyBillingPolicies(ctx, sub.AccountID, now)
+		if refused {
+			if err = b.store.ClearBillingPeriod(ctx, sub.Provider, sub.SubscriptionID); err != nil {
+				return err
+			}
+			saved.CurrentPeriodEnd, saved.ActivatedAt = nil, nil
+		}
+		_, err = b.store.ApplyBillingPolicies(ctx, sub.AccountID, b.now())
 		return err
 	})
 	return saved, fresh, err
 }
 
-// refuseSupersededActivation keeps an account to one active subscription,
-// and the launch promotion to its first. A checkout refuses to start while a
+// activationRefusal keeps an account to one active subscription, and the
+// launch promotion to its first. A checkout refuses to start while a
 // subscription is active, but two checkouts started before either was
 // approved can both be approved, and an old approval link can be used after
-// the promotion was had. A subscription activating for the first time that
-// would break either rule is cancelled at PayPal at once and stored
-// cancelled with no paid period, so it grants nothing; the operator is told,
-// to refund what PayPal may have charged for its first cycle.
-func (b *BillingService) refuseSupersededActivation(ctx context.Context, read outbound.BillingProviderSubscription, key domain.BillingPlanKey) (outbound.BillingProviderSubscription, error) {
-	if read.Status != domain.BillingActive || strings.TrimSpace(read.CustomID) == "" {
-		return read, nil
-	}
+// the promotion was had. It answers why a subscription activating for the
+// first time breaks either rule, empty when it does not. Two activations at
+// the same moment are told apart by the unique index on active
+// subscriptions (sync).
+func (b *BillingService) activationRefusal(ctx context.Context, read outbound.BillingProviderSubscription, key domain.BillingPlanKey) (string, error) {
 	stored, err := b.store.GetBillingSubscription(ctx, domain.BillingProviderPayPal, read.ID)
 	if err == nil && stored.ActivatedAt != nil {
-		return read, nil
+		return "", nil
 	}
 	if err != nil && !errors.Is(err, domain.ErrNotFound) {
-		return read, err
+		return "", err
 	}
 	others, err := b.store.ListBillingSubscriptions(ctx, read.CustomID)
 	if err != nil {
-		return read, err
+		return "", err
 	}
 	reason := ""
 	for _, other := range others {
 		switch {
 		case other.SubscriptionID == read.ID:
 		case other.Status == domain.BillingActive:
-			reason = "another subscription of the account is active"
-		case key.Promo && other.ActivatedAt != nil && reason == "":
+			return "another subscription of the account is active", nil
+		case key.Promo && other.ActivatedAt != nil:
 			reason = "the account already had the launch promotion"
 		}
 	}
-	if reason == "" {
-		return read, nil
-	}
+	return reason, nil
+}
+
+// refuseActivation cancels a subscription at PayPal and stores it with no
+// paid period, so that it grants nothing; the operator is told, to refund
+// what PayPal may have charged for its first cycle. While PayPal still holds
+// it active, nothing is stored and the refusal is tried again on the next
+// read (confirmation, webhook or refresh).
+func (b *BillingService) refuseActivation(ctx context.Context, read outbound.BillingProviderSubscription, key domain.BillingPlanKey, reason string, event *billingEvent) (domain.BillingSubscription, bool, error) {
 	if err := b.provider.CancelSubscription(ctx, read.ID, "Superseded: "+reason); err != nil && !errors.Is(err, domain.ErrConflict) {
-		return read, err
+		return domain.BillingSubscription{}, false, err
 	}
-	cancelled, err := b.provider.GetSubscription(ctx, read.ID)
+	again, err := b.provider.GetSubscription(ctx, read.ID)
 	if err != nil {
-		return read, err
+		return domain.BillingSubscription{}, false, err
 	}
-	cancelled.NextBillingTime = nil
-	log.Printf("billing: operator alert: subscription %s was cancelled when it activated, because %s; refund its first payment if PayPal charged one", read.ID, reason)
-	return cancelled, nil
+	if again.Status == domain.BillingActive || again.Status == domain.BillingApproved || again.CustomID != read.CustomID {
+		return domain.BillingSubscription{}, false, fmt.Errorf("%w: paypal still holds superseded subscription %s active", domain.ErrBillingProvider, read.ID)
+	}
+	now := b.now()
+	sub := domain.BillingSubscription{Provider: domain.BillingProviderPayPal, SubscriptionID: read.ID, AccountID: read.CustomID, PlanID: read.PlanID,
+		Tier: key.Tier, Interval: key.Interval, Promo: key.Promo, Quantity: again.Quantity, Status: again.Status, CreatedAt: now, UpdatedAt: now}
+	saved, fresh, err := b.save(ctx, sub, event, true)
+	if err == nil && fresh {
+		log.Printf("billing: operator alert: subscription %s was cancelled when it activated, because %s; refund its first payment if PayPal charged one", read.ID, reason)
+	}
+	return saved, fresh, err
 }
 
 // Confirm reads a subscription the subscriber approved and stores it for the
@@ -491,7 +549,7 @@ func (b *BillingService) ChangeSeats(ctx context.Context, account string, seats 
 	if quantity == sub.Quantity {
 		return domain.BillingRedirect{SubscriptionID: sub.SubscriptionID}, nil
 	}
-	holders, err := b.store.BillingSeatHolders(ctx, account)
+	holders, err := b.store.BillingSeatHolders(ctx, domain.BillingSeatPool{Account: account})
 	if err != nil {
 		return domain.BillingRedirect{}, err
 	}
@@ -678,16 +736,16 @@ func (b *BillingService) SeatGuard(ctx context.Context, namespaceID string) (fun
 	if namespaceID == "" {
 		return pass, nil
 	}
-	account, entitlement, ok, err := b.store.BillingSeatAccount(ctx, namespaceID, b.now())
+	pool, ok, err := b.store.BillingSeatPool(ctx, namespaceID, b.now())
 	if err != nil || !ok {
 		return pass, err
 	}
-	before, err := b.store.BillingSeatHolders(ctx, account)
+	before, err := b.store.BillingSeatHolders(ctx, pool)
 	if err != nil {
 		return pass, err
 	}
 	return func(ctx context.Context) error {
-		after, err := b.store.BillingSeatHolders(ctx, account)
+		after, err := b.store.BillingSeatHolders(ctx, pool)
 		if err != nil {
 			return err
 		}
@@ -697,8 +755,8 @@ func (b *BillingService) SeatGuard(ctx context.Context, namespaceID string) (fun
 				added++
 			}
 		}
-		if added > 0 && len(after) > entitlement.Seats {
-			return seatLimitError(entitlement)
+		if added > 0 && len(after) > pool.Entitlement.Seats {
+			return seatLimitError(pool.Entitlement)
 		}
 		return nil
 	}, nil
@@ -717,11 +775,11 @@ func (b *BillingService) AdmitInvitation(ctx context.Context, namespaceID, email
 	if namespaceID == "" {
 		return nil
 	}
-	account, entitlement, ok, err := b.store.BillingSeatAccount(ctx, namespaceID, b.now())
+	pool, ok, err := b.store.BillingSeatPool(ctx, namespaceID, b.now())
 	if err != nil || !ok {
 		return err
 	}
-	holders, err := b.store.BillingSeatHolders(ctx, account)
+	holders, err := b.store.BillingSeatHolders(ctx, pool)
 	if err != nil {
 		return err
 	}
@@ -732,8 +790,8 @@ func (b *BillingService) AdmitInvitation(ctx context.Context, namespaceID, email
 			}
 		}
 	}
-	if len(holders) >= entitlement.Seats {
-		return seatLimitError(entitlement)
+	if len(holders) >= pool.Entitlement.Seats {
+		return seatLimitError(pool.Entitlement)
 	}
 	return nil
 }

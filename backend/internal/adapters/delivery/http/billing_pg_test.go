@@ -522,6 +522,16 @@ func TestPGBillingSupersededActivationGrantsNothing(t *testing.T) {
 	if status, _ := f.call("POST", "/api/v1/billing/confirm", token, map[string]any{"subscription_id": first}, nil); status != 200 {
 		t.Fatal("first confirmation", status)
 	}
+	// While PayPal does not apply the cancellation, nothing is stored and the
+	// subscription still grants nothing.
+	f.fake.IgnoreCancel = true
+	if status, out := f.call("POST", "/api/v1/billing/confirm", token, map[string]any{"subscription_id": second}, nil); status != http.StatusBadGateway {
+		t.Fatalf("confirmation while PayPal keeps it active: %d %v", status, out)
+	}
+	if stored, err := f.st.GetBillingSubscription(f.ctx, "paypal", second); err != nil || stored.Status != domain.BillingApprovalPending || stored.Entitles(time.Now()) {
+		t.Fatalf("stored while PayPal keeps it active: %+v %v", stored, err)
+	}
+	f.fake.IgnoreCancel = false
 	if status, _ := f.call("POST", "/api/v1/billing/confirm", token, map[string]any{"subscription_id": second}, nil); status != 200 {
 		t.Fatal("second confirmation", status)
 	}
@@ -541,7 +551,7 @@ func TestPGBillingSupersededActivationGrantsNothing(t *testing.T) {
 // Making a paying account an owner of someone else's organization borrows
 // nothing from its plan and counts nobody against its seats; an
 // organization's repository made by a member takes a seat.
-func TestPGBillingOrganizationIsBilledToItsFirstOwner(t *testing.T) {
+func TestPGBillingOrganizationIsBilledToItsCreator(t *testing.T) {
 	f := newBillingPG(t, time.Now().Add(30*24*time.Hour))
 	payer, payerToken := f.login("payer")
 	status, out := f.call("POST", "/api/v1/billing/checkout", payerToken, map[string]any{"tier": "pro", "interval": "monthly", "seats": 3}, nil)
@@ -602,5 +612,48 @@ func TestPGBillingOrganizationIsBilledToItsFirstOwner(t *testing.T) {
 	}
 	if _, err := f.ids.CreateOrganizationRepository(f.ctx, member, org.ID, "members-repo"); !errors.Is(err, domain.ErrSeatLimit) {
 		t.Fatalf("a member's repository past the seats: %v", err)
+	}
+	// When the founder stops being an owner, the organization is billed to
+	// nobody: Free, counted on its own, and still not the payer's.
+	if err := f.ids.UpdateOrganizationMember(f.ctx, founder.ID, org.ID, founder.ID, domain.OrganizationMember); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.billing.Pass(f.ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.db.QueryRow(f.ctx, `SELECT coalesce(plan,'') FROM storage_accounts WHERE namespace_id=$1`, org.NamespaceID).Scan(&plan); err != nil || plan != "free" {
+		t.Fatalf("an organization billed to nobody has plan %q: %v", plan, err)
+	}
+	for _, s := range f.overview(payerToken).Spaces {
+		if s.NamespaceID == org.NamespaceID {
+			t.Fatal("the payer became billed for the organization its founder left")
+		}
+	}
+	another, _ := f.login("another-owner")
+	if err := f.ids.UpdateOrganizationMember(f.ctx, payer.ID, org.ID, another.ID, domain.OrganizationOwner); !errors.Is(err, domain.ErrSeatLimit) {
+		t.Fatalf("a second writer in an organization billed to nobody: %v", err)
+	}
+}
+
+// A subscription the server holds as active, which PayPal has since
+// cancelled (the webhook was lost), does not refuse a new checkout.
+func TestPGBillingCheckoutReadsAStaleSubscriptionAgain(t *testing.T) {
+	f := newBillingPG(t, time.Now().Add(30*24*time.Hour))
+	_, token := f.login("stale")
+	status, out := f.call("POST", "/api/v1/billing/checkout", token, map[string]any{"tier": "basic", "interval": "monthly", "seats": 1}, nil)
+	if status != 200 {
+		t.Fatalf("checkout %d %v", status, out)
+	}
+	id := out["subscription_id"].(string)
+	f.fake.Approve(id, time.Now())
+	if status, _ := f.call("POST", "/api/v1/billing/confirm", token, map[string]any{"subscription_id": id}, nil); status != 200 {
+		t.Fatal("confirm", status)
+	}
+	f.fake.SetStatus(id, domain.BillingCancelled)
+	if status, out := f.call("POST", "/api/v1/billing/checkout", token, map[string]any{"tier": "pro", "interval": "annual", "seats": 3}, nil); status != 200 {
+		t.Fatalf("checkout after a lost cancellation webhook: %d %v", status, out)
+	}
+	if stored, err := f.st.GetBillingSubscription(f.ctx, "paypal", id); err != nil || stored.Status != domain.BillingCancelled {
+		t.Fatalf("the stale subscription was not read again: %+v %v", stored, err)
 	}
 }

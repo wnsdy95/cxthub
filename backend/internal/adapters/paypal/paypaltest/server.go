@@ -71,6 +71,8 @@ type Server struct {
 	PlanPrices map[string]domain.BillingCyclePrice
 	// Down makes every request but the token answer 503.
 	Down bool
+	// IgnoreCancel makes a cancellation answer 204 and change nothing.
+	IgnoreCancel bool
 }
 
 func New() *Server {
@@ -284,7 +286,9 @@ func (s *Server) cancel(w http.ResponseWriter, id string) {
 		writeJSON(w, http.StatusUnprocessableEntity, map[string]any{"name": "UNPROCESSABLE_ENTITY", "details": []map[string]any{{"issue": "SUBSCRIPTION_STATUS_INVALID"}}})
 		return
 	}
-	sub.Status, sub.NextBillingTime = domain.BillingCancelled, nil
+	if !s.IgnoreCancel {
+		sub.Status, sub.NextBillingTime = domain.BillingCancelled, nil
+	}
 	w.WriteHeader(http.StatusNoContent)
 }
 

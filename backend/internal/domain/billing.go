@@ -394,6 +394,15 @@ type BillingSpace struct {
 	State        string `json:"state"`
 }
 
+// BillingSeatPool is a set of spaces whose people with write access count
+// against one plan: the spaces billed to an account, or one organization
+// billed to nobody (its creator is no longer an owner), which has Free.
+type BillingSeatPool struct {
+	Account     string
+	Namespace   string
+	Entitlement BillingEntitlement
+}
+
 // BillingSeatUsage is how many people hold write access in the spaces an
 // account owns, against what its entitlement covers.
 type BillingSeatUsage struct {

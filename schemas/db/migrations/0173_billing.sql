@@ -36,6 +36,12 @@ CREATE TABLE billing_subscriptions (
 -- An account's subscriptions are read on every billing page and seat check.
 CREATE INDEX billing_subscriptions_account ON billing_subscriptions (account_id, status);
 
+-- An account has one active subscription. A second subscription that
+-- activates (two checkouts approved, an old approval link used) is refused
+-- by this index however the two arrive, and the server cancels it at the
+-- provider.
+CREATE UNIQUE INDEX billing_subscriptions_one_active ON billing_subscriptions (account_id) WHERE status = 'ACTIVE';
+
 -- The provider events the server has processed, by the provider's event ID.
 -- The provider delivers an event again until it is answered, and may deliver
 -- it twice; a stored ID is answered without being processed again. Events

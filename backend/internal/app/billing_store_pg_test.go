@@ -113,6 +113,30 @@ func TestPGBillingSubscriptionsAndEvents(t *testing.T) {
 	if err != nil || saved.AccountID != alice.ID || saved.CurrentPeriodEnd == nil || !saved.CurrentPeriodEnd.Equal(end) || saved.ActivatedAt == nil {
 		t.Fatalf("cancellation kept %+v %v", saved, err)
 	}
+	// One active subscription per account, however two saves arrive.
+	second := sub
+	second.SubscriptionID, second.Status, second.CurrentPeriodEnd, second.ActivatedAt = domain.NewID("I-"), domain.BillingActive, &end, &now
+	reactivated := sub
+	reactivated.Status = domain.BillingActive
+	if _, err := st.SaveBillingSubscription(ctx, reactivated); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.SaveBillingSubscription(ctx, second); !errors.Is(err, domain.ErrSubscriptionExists) {
+		t.Fatalf("a second active subscription: %v", err)
+	}
+	second.Status = domain.BillingCancelled
+	if _, err := st.SaveBillingSubscription(ctx, second); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.ClearBillingPeriod(ctx, domain.BillingProviderPayPal, second.SubscriptionID); err != nil {
+		t.Fatal(err)
+	}
+	if cleared, err := st.GetBillingSubscription(ctx, domain.BillingProviderPayPal, second.SubscriptionID); err != nil || cleared.CurrentPeriodEnd != nil || cleared.ActivatedAt != nil || cleared.Entitles(time.Now()) {
+		t.Fatalf("a refused subscription keeps a period: %+v %v", cleared, err)
+	}
+	if err := st.ClearBillingPeriod(ctx, domain.BillingProviderPayPal, sub.SubscriptionID); !errors.Is(err, domain.ErrNotFound) {
+		t.Fatalf("the period of an active subscription was cleared: %v", err)
+	}
 	event := domain.NewID("WH-")
 	if fresh, err := st.RecordBillingEvent(ctx, domain.BillingProviderPayPal, event, "BILLING.SUBSCRIPTION.RE-ACTIVATED", sub.SubscriptionID); err != nil || !fresh {
 		t.Fatalf("first event %v %v", fresh, err)

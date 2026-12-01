@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/wnsdy95/cxthub/backend/internal/domain"
 	"github.com/wnsdy95/cxthub/backend/internal/ports/outbound"
 )
@@ -79,10 +80,22 @@ func (s *PostgresStore) SaveBillingSubscription(ctx context.Context, sub domain.
 	if errors.Is(err, pgx.ErrNoRows) {
 		return domain.BillingSubscription{}, fmt.Errorf("%w: subscription belongs to another account", domain.ErrConflict)
 	}
+	var pgErr *pgconn.PgError
+	if errors.As(err, &pgErr) && pgErr.Code == "23505" && pgErr.ConstraintName == "billing_subscriptions_one_active" {
+		return domain.BillingSubscription{}, domain.ErrSubscriptionExists
+	}
 	if err != nil {
 		return domain.BillingSubscription{}, mapPGConstraint(err)
 	}
 	return out, nil
+}
+
+func (s *PostgresStore) ClearBillingPeriod(ctx context.Context, provider, id string) error {
+	tag, err := s.db(ctx).Exec(ctx, `UPDATE billing_subscriptions SET current_period_end=NULL, activated_at=NULL WHERE provider=$1 AND subscription_id=$2 AND status<>'ACTIVE'`, provider, id)
+	if err == nil && tag.RowsAffected() != 1 {
+		return domain.ErrNotFound
+	}
+	return err
 }
 
 func (s *PostgresStore) GetBillingSubscription(ctx context.Context, provider, id string) (domain.BillingSubscription, error) {
@@ -142,13 +155,15 @@ func (s *PostgresStore) PruneBillingEvents(ctx context.Context, before time.Time
 	return tag.RowsAffected(), err
 }
 
-// An organization is billed to one account, its billing owner: the owner who
-// has been an owner longest, which is the account that created it while that
-// account stays an owner. Another owner's plan never reaches it, so making a
-// paying account an owner of an organization borrows nothing from it and
-// counts nobody against its seats.
-const billingOrganizationOwner = `(SELECT m.user_id FROM organization_memberships m
-	WHERE m.organization_id=n.organization_id AND m.role='owner' ORDER BY m.created_at, m.user_id LIMIT 1)`
+// An organization is billed to the account that created it, for as long as
+// that account is one of its owners. No other owner's plan ever reaches it:
+// making a paying account an owner borrows nothing from it and counts nobody
+// against its seats, whoever leaves later. An organization whose creator is
+// no longer an owner is billed to nobody; it has Free, and its people count
+// against Free on their own.
+const billingOrganizationOwner = `(SELECT o.created_by FROM organizations o
+	JOIN organization_memberships m ON m.organization_id=o.id AND m.user_id=o.created_by AND m.role='owner'
+	WHERE o.id=n.organization_id)`
 
 // billingOwnedSpaces selects the spaces billed to an account: its personal
 // space and the organizations it is the billing owner of. An empty account
@@ -346,13 +361,23 @@ func (s *PostgresStore) BillingSpacesOver(ctx context.Context, bytes int64) ([]d
 		WHERE a.current_bytes>$1 ORDER BY a.current_bytes DESC, n.id`, bytes)
 }
 
-func (s *PostgresStore) BillingSeatAccount(ctx context.Context, ns string, now time.Time) (string, domain.BillingEntitlement, bool, error) {
+func (s *PostgresStore) BillingSeatPool(ctx context.Context, ns string, now time.Time) (domain.BillingSeatPool, bool, error) {
+	var kind string
+	if err := s.db(ctx).QueryRow(ctx, `SELECT kind FROM namespaces WHERE id=$1`, ns).Scan(&kind); errors.Is(err, pgx.ErrNoRows) {
+		return domain.BillingSeatPool{}, false, nil
+	} else if err != nil {
+		return domain.BillingSeatPool{}, false, err
+	}
 	owners, subs, err := s.billingOwnership(ctx, []string{ns}, now)
-	if err != nil || len(owners) == 0 {
-		return "", domain.BillingEntitlement{}, false, err
+	if err != nil {
+		return domain.BillingSeatPool{}, false, err
+	}
+	if len(owners) == 0 {
+		// An organization billed to nobody counts on its own, on Free.
+		return domain.BillingSeatPool{Namespace: ns, Entitlement: domain.FreeEntitlement()}, true, nil
 	}
 	account := owners[0].user
-	return account, domain.BestEntitlement(subs[account], now), true, nil
+	return domain.BillingSeatPool{Account: account, Entitlement: domain.BestEntitlement(subs[account], now)}, true, nil
 }
 
 // billingSeatHolders counts write access the way the server grants it
@@ -363,14 +388,14 @@ func (s *PostgresStore) BillingSeatAccount(ctx context.Context, ns string, now t
 // adds nobody); and the members of a team granted member or above. Archived
 // repositories count: they can be brought back.
 const billingSeatHolders = `WITH owned AS (
-	  SELECT n.id AS ns, NULL::text AS org FROM namespaces n WHERE n.kind='user' AND n.user_id=$1
+	  SELECT n.id AS ns, NULL::text AS org FROM namespaces n WHERE $1<>'' AND n.kind='user' AND n.user_id=$1
 	  UNION ALL
-	  SELECT n.id, n.organization_id FROM namespaces n WHERE n.kind='organization' AND ` + billingOrganizationOwner + `=$1),
+	  SELECT n.id, n.organization_id FROM namespaces n WHERE n.kind='organization' AND (($1<>'' AND ` + billingOrganizationOwner + `=$1) OR ($1='' AND n.id=$2))),
 	r AS (
 	  SELECT w.id, w.owner_id, ow.org FROM repositories w JOIN owned ow ON ow.ns=w.owner_namespace_id
 	  UNION SELECT w.id, w.owner_id, NULL FROM repositories w WHERE w.owner_namespace_id IS NULL AND w.owner_id=$1),
 	writers AS (
-	  SELECT $1::text AS u
+	  SELECT $1::text AS u WHERE $1<>''
 	  UNION SELECT owner_id FROM r
 	  UNION SELECT m.user_id FROM memberships m JOIN r ON r.id=m.repository_id WHERE m.role IN ('member','maintainer','owner')
 	  UNION SELECT om.user_id FROM organization_memberships om LEFT JOIN organization_policies p ON p.organization_id=om.organization_id
@@ -383,17 +408,21 @@ const billingSeatHolders = `WITH owned AS (
 	        WHERE g.role IN ('member','maintainer','owner'))
 	SELECT w.u, lower(coalesce(u.email,'')) FROM writers w LEFT JOIN users u ON u.id=w.u`
 
-func (s *PostgresStore) BillingSeatHolders(ctx context.Context, account string) (map[string]string, error) {
-	if strings.TrimSpace(account) == "" {
+func (s *PostgresStore) BillingSeatHolders(ctx context.Context, pool domain.BillingSeatPool) (map[string]string, error) {
+	if (strings.TrimSpace(pool.Account) == "") == (strings.TrimSpace(pool.Namespace) == "") {
 		return nil, domain.ErrValidation
+	}
+	key := "account:" + pool.Account
+	if pool.Account == "" {
+		key = "namespace:" + pool.Namespace
 	}
 	db := s.db(ctx)
 	if s.InTransaction(ctx) {
-		if _, err := db.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended('cxt-billing-seats:'||$1,0))`, account); err != nil {
+		if _, err := db.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended('cxt-billing-seats:'||$1,0))`, key); err != nil {
 			return nil, err
 		}
 	}
-	rows, err := db.Query(ctx, billingSeatHolders, account)
+	rows, err := db.Query(ctx, billingSeatHolders, pool.Account, pool.Namespace)
 	if err != nil {
 		return nil, err
 	}
