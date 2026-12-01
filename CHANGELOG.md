@@ -74,28 +74,32 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   server had already opened, such as the sub-sessions an agent spawned in a
   segment whose commit is pushed: on one computer whose agent spawned 319
   sub-sessions it counted 306 items, of which 10 waited for a push. The list
-  now leaves out what is open and counts only what a push would open. A
-  sub-session that opens with the place in its parent it was spawned at is
-  shown under that place instead of on its own, unless any of it is open
-  already, it passed through a branch of its own that a push opens it with
-  (unless that place is a part after the last commit on the same branch), or
-  that place was set aside and it was not. A part whose last record is under
-  an hour old is shown as still being worked on. What was not pushed for 14
-  days or more is folded into a section of its own, and what the server would
+  now leaves out what is open and counts only what you can open: a commit by
+  pushing it, a part after the last commit by committing it and pushing that
+  commit, whatever branch it was worked on, or none, which the list says ("Not
+  committed yet: commit and push to open"). A sub-session that opens with the
+  place in its parent it was spawned at is shown under that place instead of
+  on its own, whatever branch it passed through, unless any of it is open
+  already or that place was set aside and it was not. A part whose last record
+  is under an hour old is shown as still being worked on, and counts once that
+  record is an hour old, also while the page stays open and reads nothing new:
+  the page classes the list again then, at most once a minute. What was set
+  aside for 14 days or more is folded into a
+  section of its own, and what the server would
   open as a whole but has not stored as open is shown apart as the server's
   problem, its commits under "Committed" since they can be on GitHub. None of
   those count. The list has one card per root session, 20 at a time, with
-  five commits and ten parts each before the rest are asked for. A part open
-  up to a push says up to which branch's push it is open and how many turns
-  after it are not; a part the server would open the beginning of without
-  having stored it says so and still counts for the turns after it; a commit
+  five commits and ten parts each before the rest are asked for. A part whose
+  beginning is open says how many turns after it are not; a part the server
+  would open the beginning of without having stored it says so and still
+  counts for the turns after it; a commit
   whose segment the team reads the beginning of says it is open in part. A
   commit made in two of your sessions is listed with the one whose segment is
   not open. With a server from before this version the list counts as it did,
   folded by root session, under its earlier lead.
 - The server tells you, in your own list of sessions
   (`GET /api/v1/repos/{repoID}/anchored-sessions`) and nowhere else, what of
-  each session is open to the team: `open` and `open_part` on each commit's
+  each session is open to the team, by the ranges that count (see Security): `open` and `open_part` on each commit's
   segment, `open` (`whole`, `partial` or `none`) and `open_by` on the part
   after the last commit, and `open` on where a sub-session was spawned.
   `opens_unstored` marks what the publication rule opens with what the server
@@ -187,6 +191,70 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   weaker rule. Commits printed by number keep their link, and a rebased copy is
   still linked through its original. Each session file is read again once,
   because its cached read holds none of this.
+
+### Security
+
+- The server no longer opens the part of a session after its last commit when
+  a branch it passed through is pushed. It opened that part, up to the turns
+  that had begun, when the server's read saw a remote branch of the same name
+  move: a push of another worktree or another member to that name opened work
+  that was never pushed (a teammate's push or merge to `main` opened the
+  uncommitted work of everyone on a local `main`), a push of one branch opened
+  turns worked on another, a turn begun before the push opened whole with the
+  records it wrote hours later, and the time of the push was the time of the
+  server's read, so a late read, a read cut short or the first read after an
+  outage opened turns begun after the push. The part now opens with its
+  session when the session was spawned at an open point, and otherwise only
+  once its work is committed and that commit is pushed, as a segment. Until a
+  later release opens a turn by the commit that holds its work, the work after
+  a root session's last commit stays closed even where it was pushed later.
+- What a branch push opened before is kept as stored but no longer counts: no
+  member other than its uploader, and no visitor, reads anything of it, in the
+  list, the session, its conversation (content, events and fragments), a
+  search, a commit's segments, its summaries, a read along a branch, the MCP
+  tools or the token counts on a profile. Its uploader still reads all of it.
+  A sub-session counts as opened with its parent only while the point of the
+  parent it was spawned at is open by ranges that count, so one spawned where
+  only a branch push opened, and what it spawned in turn, is closed too; one
+  spawned in a segment whose commit is pushed stays open. A spawned range
+  rests on the point of the parent it opened at, which the server now stores
+  with it, so a later run that finds the sub-session spawned elsewhere, or
+  cannot read its parent and sends no spawn point, takes nothing back; one
+  stored before this version is kept, once, at the point it counted at when
+  such a report replaces the one that named it, and one that did not count
+  there, as where only a branch push opened, is not kept there. A report that
+  names another parent closes what opened in the earlier one, and the token
+  counts of the session and of what it spawned follow at once. A report that
+  names its own session as its parent is refused, and nothing opens in a loop
+  of parents. Nothing is deleted, no migration is needed, and the rule that
+  decides what counts is one function, so keeping the ranges stored before a
+  date is a small change if the owners decide so.
+- A sub-session opens with its parent only when the same account reported
+  both, as cxt does. Another member could report a session under the
+  identifier of a sub-session's parent while the server held none, an
+  identifier any reader of the sub-session sees, and so open all of the
+  sub-session to every reader, its work never committed and its token counts
+  included; that was so before this version too. A spawned range stored in a
+  parent another account reported no longer counts, and `cxt-admin
+  publications --by branch-push` lists such sub-sessions with the others.
+- `cxt-admin publications --by branch-push [--repo REPO] [--json]` lists, per
+  repository, the sessions a branch push opened (uploader, records and events,
+  when, branch), what of them no range that counts covers any more, the
+  sub-sessions spawned where only such a range opened, and the server's push
+  records of those branches (when its read saw each, beside the pushed
+  commit's committer time). It changes nothing. `--reopen` runs the
+  publication rule once for each repository listed, which only adds what
+  commits and spawn points open now, so a sub-session whose only stored range
+  a branch push opened gets back the range its parent's pushed commit grants;
+  `--refresh-usage` computes the open flags of the listed sessions' token
+  counts again. Each option can also be given as a `PUBLICATIONS_` variable,
+  as the one-off Render job of `deploy/render-publications.yaml` gives them,
+  running the command from inside the database's private network as the
+  account `cxthub-api` uses. Deploy the API, the MCP server and, in the
+  bounded workers profile, `cxt-worker` in the same window, as each reads or
+  writes publications: an API or a worker of the earlier release keeps
+  opening parts by branch push, their token counts open, after the audit has
+  run. Only then run it with `--reopen --refresh-usage`.
 
 ## [0.3.3] - 2026-11-30
 

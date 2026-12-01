@@ -15,7 +15,8 @@ import {
   useGitHubConnection, useMe, usePushOrigins, useRemoteGit, useReportedWorktrees, useSaveAnchoredNote,
 } from '../hooks';
 import {
-  ANCHORED_PROVIDERS, anchoredBranchCommits, anchoredCompare, anchoredKey, anchoredNotesFor, anchoredSegmentCommits, anchoredSessionName, anchoredShortId, anchoredSnippet, anchoredShortSha, buildAnchoredIndex,
+  ANCHORED_PROVIDERS, anchoredBranchCommits, anchoredCompare, anchoredHeldClock, anchoredKey, anchoredNotesFor, anchoredSegmentCommits, anchoredSessionName, anchoredShortId, anchoredSnippet,
+  anchoredShortSha, buildAnchoredIndex,
   type AnchoredBranchUse, type AnchoredCommitRow, type AnchoredHeldEntry, type AnchoredHeldGroup, type AnchoredIndex, type AnchoredRemote,
 } from '../anchoredSessions';
 import { layoutGitGraph, type GitRow } from '../anchoredGraph';
@@ -65,8 +66,14 @@ export function AnchoredView({ repo, member = true, manage = false, selection, h
     if (!pages?.length) return undefined;
     return { read: Boolean(pages[0].synced_at), defaultBranch: pages[0].default_branch ?? '', branches: pages[0].branches ?? [], pulls: pages[0].pulls ?? [], commits: pages.flatMap(page => page.commits) };
   }, [remoteQ.data]);
-  const index = useMemo(() => buildAnchoredIndex(sessionsQ.data ?? [], lifetimesQ.data ?? [], { worktrees: worktreesQ.data, remote }),
-    [sessionsQ.data, lifetimesQ.data, worktreesQ.data, remote]);
+  // The time the list of work before a push is classed at. A part counts once its last record is an hour old, also
+  // while the page stays open and nothing new is read: the clock moves on when time alone changes the list, at most
+  // once a minute.
+  const [heldNow, setHeldNow] = useState(() => Date.now());
+  const index = useMemo(() => buildAnchoredIndex(sessionsQ.data ?? [], lifetimesQ.data ?? [], { worktrees: worktreesQ.data, remote, now: heldNow }),
+    [sessionsQ.data, lifetimesQ.data, worktreesQ.data, remote, heldNow]);
+  const heldChangesAt = index.held.changesAt;
+  useEffect(() => anchoredHeldClock(heldChangesAt, heldNow, setHeldNow), [heldChangesAt, heldNow]);
   // Commits that share the segment under the pointer are marked together.
   const [highlighted, setHighlighted] = useState<string[]>([]);
 
@@ -121,7 +128,7 @@ export function AnchoredView({ repo, member = true, manage = false, selection, h
         </AppLink>
         {member && (
           <AppLink className={`anchor-nav-item${shown.kind === 'held' ? ' on' : ''}`} href={href({ kind: 'held' })} aria-current={shown.kind === 'held' ? 'page' : undefined}>
-            {/* Only what a push would open counts: what is still being worked on, set aside or not yet stored as open by the server does not. */}
+            {/* Only what the caller can open counts, a commit by a push and a part by a commit and a push: what is still being worked on, set aside or not yet stored as open by the server does not. */}
             {t('anchored.held')} {!sessionsQ.error && <span className="count-badge">{index.held.counted}</span>}
             <span className="ref-badge pending">{t('anchored.heldOnlyYou')}</span>
           </AppLink>
@@ -893,9 +900,10 @@ const HELD_COMMITS_SHOWN = 5;
 const HELD_PARTS_SHOWN = 10;
 
 /**
- * The caller's own work that a push would open, one card per root session: the commits the remote lacks and the parts
- * not committed yet, with the sub-sessions that open with each. What the server opens without having stored it is
- * said apart, as the server's problem, and what was not pushed for two weeks is folded away; neither is counted.
+ * The caller's own work the team cannot read yet, one card per root session: the commits the remote lacks, which a push
+ * opens, and the parts not committed yet, which open once committed and pushed, with the sub-sessions that open with
+ * each. What the server opens without having stored it is said apart, as the server's problem, and what was set aside
+ * for two weeks is folded away; neither is counted.
  */
 function HeldDetail({ index, href }: { index: AnchoredIndex; href: AnchoredHref }) {
   const t = useT();
@@ -1057,8 +1065,7 @@ function HeldPart({ entry, index, href, root }: { entry: AnchoredHeldEntry; inde
       {partial && (
         <p className="anchor-card-meta" data-held-partial={partial.unstored ? 'unstored' : ''}>
           {partial.unstored ? (partial.turns ? t('anchored.heldPartialUnstored', { count: partial.turns }) : t('anchored.heldPartialUnstoredRest'))
-            : !partial.branch ? t('anchored.heldPartialSome')
-              : partial.turns ? t('anchored.heldPartial', { branch: partial.branch, count: partial.turns }) : t('anchored.heldPartialRest', { branch: partial.branch })}
+            : partial.turns ? t('anchored.heldPartial', { count: partial.turns }) : t('anchored.heldPartialSome')}
         </p>
       )}
       <HeldSubs keys={entry.subs} index={index} href={href} />

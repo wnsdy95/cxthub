@@ -353,18 +353,23 @@ interface AnchoredSummaryCommit {
   on_remote?: boolean; copies?: string[];
   /**
    * Given only in the caller's own summaries, by a server that tells them: whether the segment is open to the team;
-   * when it is not, whether some of its records are, as a branch push opens the beginning of a part that is later
-   * committed; and whether the publication rule opens it while the server has not stored that yet.
+   * when it is not, whether some of its records are, as a range stored while the session was cut another way opens
+   * them; and whether the publication rule opens it while the server has not stored that yet.
    */
   open?: boolean; open_part?: boolean; opens_unstored?: boolean;
 }
-/** What opened a run of a session's records: a commit on the remote, a pushed branch, or the parent that spawned it. */
-export interface AnchoredPublicationReason { kind: 'commit' | 'branch-push' | 'spawned'; commit?: string; branch?: string; parent?: string }
+/**
+ * What opened a run of a session's records: a commit on the remote, or the parent that spawned it. A server stores
+ * `branch-push` only for what a branch push opened before it stopped opening that way, and never gives it as what is
+ * open: such a range counts for nobody but the uploader.
+ */
+export interface AnchoredPublicationReason { kind: 'commit' | 'branch-push' | 'spawned'; commit?: string; branch?: string; parent?: string; at_record?: string; at_ordinal?: number }
 /**
  * The part after the last commit. The fields from `open` on are given only in the caller's own summaries, by a server
  * that tells them: how much of the part is open to the team and what opened it; whether the publication rule opens more
- * of it than is stored, all of it (`whole`) or more of its beginning (`partial`); and of a part the rule opens in part,
- * stored or not, how many turns begin after what it opens, which only a push opens, and when the first of them began.
+ * of it than is stored, all of it (`whole`) or more of its beginning (`partial`); and of a part open in part, stored or
+ * not, how many turns begin after what is open, which open once their work is committed and pushed, and when the first
+ * of them began. A push of a branch the part passed through opens none of it.
  */
 interface AnchoredSummaryUncommitted {
   commands: number; started_at?: string; ended_at?: string; places: AnchoredPlace[]; unplaced: boolean;

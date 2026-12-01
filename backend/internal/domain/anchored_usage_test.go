@@ -160,19 +160,18 @@ func TestAnchoredUsageOpenFollowsContentAccess(t *testing.T) {
 		t.Fatal("open without anything open")
 	}
 
-	// The uncommitted part opened up to its second turn: a slot of the
-	// first turn is open, one that reaches into the second turn is not.
-	pushed := at.Add(5 * time.Minute)
-	first, second := at, at.Add(10*time.Minute)
-	part := AnchoredUncommitted{AnchoredRange: AnchoredRange{First: "m1", Last: "m4", FirstOrdinal: 0, LastOrdinal: 3, FirstEvent: 0, Events: 4},
-		Turns: []AnchoredTurnMark{{FirstOrdinal: 0, FirstEvent: 0, StartedAt: &first}, {FirstOrdinal: 2, FirstEvent: 2, StartedAt: &second}}}
-	opened, ok := part.openUntil(pushed)
-	if !ok {
-		t.Fatal("the first turn did not open")
-	}
+	// The first two records were open when the session was cut another way:
+	// a slot of them is open, one that reaches past them is not. A branch
+	// push over the same records opens no slot.
+	opened := published(0, 1)
 	spans := PublishedOrdinals([]AnchoredPublishedRange{opened})
 	if !AnchoredUsageOpen(spans, 0, 1) || AnchoredUsageOpen(spans, 1, 2) || AnchoredUsageOpen(spans, 2, 3) {
-		t.Fatalf("slots of a partly opened uncommitted part: %v", spans)
+		t.Fatalf("slots of a session open in part: %v", spans)
+	}
+	byBranch := published(0, 3)
+	byBranch.By = AnchoredPublicationReason{Kind: AnchoredPublishedByBranchPush, Branch: "main"}
+	if hidden := PublishedOrdinals([]AnchoredPublishedRange{byBranch}); AnchoredUsageOpen(hidden, 0, 0) || len(hidden) != 0 {
+		t.Fatalf("slots a branch-push range opens: %v", hidden)
 	}
 
 	// The same records later cut into a segment whose commit is not on the
@@ -183,7 +182,6 @@ func TestAnchoredUsageOpenFollowsContentAccess(t *testing.T) {
 		Content: &AnchoredContent{Events: 4},
 		Segments: []AnchoredSegment{{AnchoredRange: AnchoredRange{First: "m1", Last: "m4", FirstOrdinal: 0, LastOrdinal: 3, FirstEvent: 0, Events: 4},
 			Commits: []AnchoredCommit{{SHA: strings.Repeat("b", 40), Rule: AnchoredLinkPrintedNumber}}}}}}
-	opened.At, opened.By = at, AnchoredPublicationReason{Kind: AnchoredPublishedByBranchPush, Branch: "main"}
 	ranges := []AnchoredPublishedRange{opened}
 	if _, shown := session.OpenView(ranges); shown {
 		t.Fatal("OpenView showed a segment open only in part")

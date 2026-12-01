@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"errors"
 	"reflect"
 	"strings"
 	"testing"
@@ -228,6 +229,34 @@ func checkAnchoredUsagePersistence(t *testing.T, ctx context.Context, storage an
 	expect("straddling slots, opened by the publication", sum(later), map[int]int64{240: 1 + 4000, 270: 600000})
 	put(a, "straddle", uploader, domain.PublishedOrdinals(twoSpans.Ranges), straddling...)
 	expect("straddling slots, opened by the upload", sum(later), map[int]int64{240: 1 + 4000, 270: 600000})
+	// A range a branch push opened is stored and opens no slot: here it
+	// would join the two spans into one.
+	hidden := twoSpans
+	hidden.Ranges = append(append([]domain.AnchoredPublishedRange{}, twoSpans.Ranges...), domain.AnchoredPublishedRange{FirstOrdinal: 2, LastOrdinal: 3, At: usageStoreTime(20),
+		By: domain.AnchoredPublicationReason{Kind: domain.AnchoredPublishedByBranchPush, Branch: "main"}})
+	if err := storage.PutAnchoredPublication(ctx, a, hidden); err != nil {
+		t.Fatal(err)
+	}
+	expect("straddling slots beside a branch-push range", sum(later), map[int]int64{240: 1 + 4000, 270: 600000})
+	// The flags are computed again from the spans the application gives.
+	if err := storage.RefreshAnchoredUsageOpen(ctx, a, domain.ProviderClaude, "straddle", [][2]int{{0, 6}}); err != nil {
+		t.Fatal(err)
+	}
+	expect("straddling slots, all refreshed open", sum(later), map[int]int64{240: 4321, 255: 50000, 270: 600000})
+	if err := storage.RefreshAnchoredUsageOpen(ctx, a, domain.ProviderClaude, "straddle", nil); err != nil {
+		t.Fatal(err)
+	}
+	expect("straddling slots, refreshed closed", sum(later), map[int]int64{})
+	if err := storage.RefreshAnchoredUsageOpen(ctx, a, domain.ProviderClaude, "straddle", domain.PublishedOrdinals(twoSpans.Ranges)); err != nil {
+		t.Fatal(err)
+	}
+	expect("straddling slots, refreshed as published", sum(later), map[int]int64{240: 1 + 4000, 270: 600000})
+	if err := storage.RefreshAnchoredUsageOpen(ctx, a, domain.ProviderClaude, "no-usage", [][2]int{{0, 1}}); err != nil {
+		t.Fatalf("refreshing a session without usage: %v", err)
+	}
+	if err := storage.RefreshAnchoredUsageOpen(ctx, a, "other", "straddle", nil); !errors.Is(err, domain.ErrValidation) {
+		t.Fatalf("refreshing a session of no tool: %v", err)
+	}
 	expect("straddling slots, to the uploader", sum(func(q *domain.TokenUsageQuery) { later(q); q.OpenOnly = false }),
 		map[int]int64{240: 4321, 255: 50000, 270: 600000})
 

@@ -141,6 +141,7 @@ func (s *Service) searchAnchoredRepository(ctx context.Context, repo domain.Cont
 	if err != nil {
 		return found, err
 	}
+	reader.know(repo, sessions)
 	sort.SliceStable(sessions, func(left, right int) bool { return sessions[left].UpdatedAt.After(sessions[right].UpdatedAt) })
 	local := 0
 	for _, session := range sessions {

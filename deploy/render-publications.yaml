@@ -1,0 +1,36 @@
+# A one-off operator job for the Render deployment described in RENDER.md: it
+# runs the audit of the release that stops opening by branch push
+# (cxt-admin publications --by branch-push). It runs from inside the private
+# network of cxthub-postgres, as the account cxthub-api uses, while the
+# services serve, so the IP allow list stays closed and no credential leaves
+# Render.
+#
+# Run it only once cxthub-api and cxthub-mcp are live on this release. As it
+# is, it changes nothing: its logs hold the audit as JSON. Then set
+# PUBLICATIONS_REOPEN=true and PUBLICATIONS_REFRESH_USAGE=true, run it again,
+# and set both back to false: the job keeps the yearly schedule below until it
+# is deleted. Afterwards remove the job's CXT_POSTGRES_DSN and delete the job.
+services:
+  - type: cron
+    name: cxthub-publications
+    runtime: docker
+    dockerfilePath: ./deploy/publications.Dockerfile
+    dockerContext: .
+    plan: starter
+    region: singapore
+    # Once a year at most; it is meant to be run by hand and then deleted.
+    schedule: "0 0 1 1 *"
+    envVars:
+      - key: CXT_POSTGRES_DSN
+        fromService:
+          type: web
+          name: cxthub-api
+          envVarKey: CXT_POSTGRES_DSN
+      - key: PUBLICATIONS_BY
+        value: branch-push
+      - key: PUBLICATIONS_JSON
+        value: "true"
+      - key: PUBLICATIONS_REOPEN
+        value: "false"
+      - key: PUBLICATIONS_REFRESH_USAGE
+        value: "false"

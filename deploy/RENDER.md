@@ -135,9 +135,38 @@ same as for 0171, with one step more, the rights:
 6. Run the operator image without arguments; it prints `"verified":true`.
    Restore `ipAllowList: []` if it was opened.
 7. Deploy this release to both services and resume them; check the commit
-   each is live on, as for 0171. Each log shows `schema: verified`.
+   each is live on, as for 0171. Each log shows `schema: verified`. On
+   2026-12-01 `cxthub-mcp` came back on its earlier image and refused the
+   database; deploy it by hand to its mirror's commit of the same release as
+   `cxthub-api` (see step 7 of
+   [Upgrading to 0172](../docs/DATABASE_MIGRATIONS.md#upgrading-to-0172)).
 8. Open a profile: `/api/v1/public/users/<handle>/token-activity` answers
    200. Leave automatic deploys off.
+
+### Deploying the release that stops opening by branch push
+
+This release no longer opens the part of a session after its last commit when
+a branch it passed through is pushed, and hides what that opened before (see
+[Ranges a branch push opened](../docs/DATABASE_MIGRATIONS.md#ranges-a-branch-push-opened)).
+It needs no migration, and the services keep serving. On this deployment
+`cxtd` itself reads the Git hosting provider, so there is no `cxt-worker` to
+deploy with it.
+
+1. Deploy this release by hand to `cxthub-api` and to `cxthub-mcp`, each to
+   its mirror's commit exported from the same source commit, and check the
+   commit each is live on. One left on the previous release keeps serving
+   what is now hidden, and `cxthub-api` left on it keeps opening parts by
+   branch push.
+2. Create a Blueprint from [`render-publications.yaml`](render-publications.yaml)
+   of this release's commit and run its one cron job as it is. It runs
+   `cxt-admin publications --by branch-push --json` as the account
+   `cxthub-api` uses, from inside the database's private network, and changes
+   nothing. Read the audit in the job's logs and keep it.
+3. Set `PUBLICATIONS_REOPEN=true` and `PUBLICATIONS_REFRESH_USAGE=true` on the
+   job, run it again, and set both back to `false`: the job keeps a yearly
+   schedule until it is deleted. Its audit then says `"reopened": true` and
+   `"usage_refreshed": true`.
+4. Remove the job's `CXT_POSTGRES_DSN`, then delete the job and its Blueprint.
 
 ## Provision
 
