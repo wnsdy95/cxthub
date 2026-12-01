@@ -5,9 +5,25 @@ package store
 import (
 	"context"
 	"testing"
+	"time"
 
 	"github.com/wnsdy95/cxthub/backend/internal/domain"
 )
+
+// removeAnchoredSessionsPG takes the repository's reports out of the database
+// when the test ends. Tests that share a database read every stored report
+// (the maintenance measurements do), so a report a test damaged on purpose
+// must not outlive it.
+func removeAnchoredSessionsPG(t *testing.T, st *PostgresStore, repo domain.ContentHash) {
+	t.Helper()
+	t.Cleanup(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		if _, err := st.pool.Exec(ctx, `DELETE FROM anchored_sessions WHERE repo_id=$1`, repo); err != nil {
+			t.Errorf("removing the test's reports: %v", err)
+		}
+	})
+}
 
 func TestPGAnchoredSessionPersistence(t *testing.T) {
 	st, ctx, repo := sessionArchivePG(t)
@@ -16,6 +32,7 @@ func TestPGAnchoredSessionPersistence(t *testing.T) {
 
 func TestPGAnchoredSessionListLeavesOutAReportItDoesNotAccept(t *testing.T) {
 	st, ctx, repo := sessionArchivePG(t)
+	removeAnchoredSessionsPG(t, st, repo)
 	update := func(t *testing.T, statement string, args ...any) {
 		t.Helper()
 		tag, err := st.pool.Exec(ctx, statement, args...)
