@@ -31,6 +31,12 @@ func usageTestUsers(t *testing.T, storage *store.FSStore) {
 
 func usageTestActivity(t *testing.T, service *Service, viewer string) domain.TokenActivity {
 	t.Helper()
+	// The read is made at usageTestNow, not at the time the test runs: the
+	// range it answers is counted back from "today". A test that moves its
+	// own clock keeps it.
+	if service.tokenActivityClock == nil {
+		service.tokenActivityClock = func() time.Time { return usageTestNow }
+	}
 	activity, err := service.TokenActivity(context.Background(), "alice", viewer, domain.TokenActivityRequest{TZ: "UTC", Days: "7"})
 	if err != nil {
 		t.Fatal(err)
