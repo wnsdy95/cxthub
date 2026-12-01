@@ -343,7 +343,11 @@ func (s *IdentityService) mutateCreateOrganizationRepository(ctx context.Context
 	}
 	owner := domain.Membership{RepositoryID: repository.ID, UserID: actor.ID, Role: domain.RoleOwner, CreatedAt: now}
 	audit := organizationAudit(ctx, organizationID, actor.ID, "organization.repository.created", "repository", repository.ID, "", now)
-	if err := s.organization.CreateOrganizationRepositoryWithAudit(ctx, repository, owner, audit); err != nil {
+	// The creator becomes the repository's owner, which may give a member
+	// write access for the first time.
+	if err := s.guardSeats(ctx, organizationRecord.NamespaceID, func() error {
+		return s.organization.CreateOrganizationRepositoryWithAudit(ctx, repository, owner, audit)
+	}); err != nil {
 		return domain.Repository{}, err
 	}
 	return repository, nil

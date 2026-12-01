@@ -44,7 +44,8 @@ type BillingConfig struct {
 
 // SeatPolicy is consulted by identity changes that can give a person write
 // access to a repository. Without one (billing not configured) nothing is
-// counted.
+// counted. A space is billed to one account: a personal space to its user,
+// an organization to its billing owner, the owner who has been one longest.
 type SeatPolicy interface {
 	// SeatGuard measures, inside the caller's transaction, the people with
 	// write access in the spaces of the account whose plan governs a space,
@@ -333,6 +334,10 @@ func (b *BillingService) sync(ctx context.Context, read outbound.BillingProvider
 	if !ok {
 		return domain.BillingSubscription{}, false, nil
 	}
+	read, err := b.refuseSupersededActivation(ctx, read, key)
+	if err != nil {
+		return domain.BillingSubscription{}, false, err
+	}
 	now := b.now()
 	sub := domain.BillingSubscription{Provider: domain.BillingProviderPayPal, SubscriptionID: read.ID, AccountID: read.CustomID, PlanID: read.PlanID,
 		Tier: key.Tier, Interval: key.Interval, Promo: key.Promo, Quantity: read.Quantity, Status: read.Status, CurrentPeriodEnd: read.NextBillingTime, CreatedAt: now, UpdatedAt: now}
@@ -344,7 +349,7 @@ func (b *BillingService) sync(ctx context.Context, read outbound.BillingProvider
 	}
 	var saved domain.BillingSubscription
 	fresh := true
-	err := b.store.WithinBilling(ctx, func(ctx context.Context) error {
+	err = b.store.WithinBilling(ctx, func(ctx context.Context) error {
 		if event != nil {
 			var err error
 			if fresh, err = b.store.RecordBillingEvent(ctx, domain.BillingProviderPayPal, event.ID, event.Type, read.ID); err != nil || !fresh {
@@ -359,6 +364,54 @@ func (b *BillingService) sync(ctx context.Context, read outbound.BillingProvider
 		return err
 	})
 	return saved, fresh, err
+}
+
+// refuseSupersededActivation keeps an account to one active subscription,
+// and the launch promotion to its first. A checkout refuses to start while a
+// subscription is active, but two checkouts started before either was
+// approved can both be approved, and an old approval link can be used after
+// the promotion was had. A subscription activating for the first time that
+// would break either rule is cancelled at PayPal at once and stored
+// cancelled with no paid period, so it grants nothing; the operator is told,
+// to refund what PayPal may have charged for its first cycle.
+func (b *BillingService) refuseSupersededActivation(ctx context.Context, read outbound.BillingProviderSubscription, key domain.BillingPlanKey) (outbound.BillingProviderSubscription, error) {
+	if read.Status != domain.BillingActive || strings.TrimSpace(read.CustomID) == "" {
+		return read, nil
+	}
+	stored, err := b.store.GetBillingSubscription(ctx, domain.BillingProviderPayPal, read.ID)
+	if err == nil && stored.ActivatedAt != nil {
+		return read, nil
+	}
+	if err != nil && !errors.Is(err, domain.ErrNotFound) {
+		return read, err
+	}
+	others, err := b.store.ListBillingSubscriptions(ctx, read.CustomID)
+	if err != nil {
+		return read, err
+	}
+	reason := ""
+	for _, other := range others {
+		switch {
+		case other.SubscriptionID == read.ID:
+		case other.Status == domain.BillingActive:
+			reason = "another subscription of the account is active"
+		case key.Promo && other.ActivatedAt != nil && reason == "":
+			reason = "the account already had the launch promotion"
+		}
+	}
+	if reason == "" {
+		return read, nil
+	}
+	if err := b.provider.CancelSubscription(ctx, read.ID, "Superseded: "+reason); err != nil && !errors.Is(err, domain.ErrConflict) {
+		return read, err
+	}
+	cancelled, err := b.provider.GetSubscription(ctx, read.ID)
+	if err != nil {
+		return read, err
+	}
+	cancelled.NextBillingTime = nil
+	log.Printf("billing: operator alert: subscription %s was cancelled when it activated, because %s; refund its first payment if PayPal charged one", read.ID, reason)
+	return cancelled, nil
 }
 
 // Confirm reads a subscription the subscriber approved and stores it for the
@@ -656,7 +709,7 @@ func seatLimitError(e domain.BillingEntitlement) error {
 	if e.Seats != 1 {
 		people = "people"
 	}
-	return fmt.Errorf("%w: the %s plan covers %d %s with write access, and they all have it; upgrade the plan or add people in billing settings, or give read access instead", domain.ErrSeatLimit, e.Tier, e.Seats, people)
+	return fmt.Errorf("%w: the %s plan covers %d %s with write access, and that many have it already; upgrade the plan or add people in billing settings, or give read access instead", domain.ErrSeatLimit, e.Tier, e.Seats, people)
 }
 
 // AdmitInvitation implements SeatPolicy.

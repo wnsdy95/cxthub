@@ -500,3 +500,107 @@ func TestPGBillingRefusesAPlanWithOtherPrices(t *testing.T) {
 		t.Fatalf("checkout on a verified plan: %v", err)
 	}
 }
+
+// Two checkouts started before either was approved, or an old approval link
+// used after the promotion was had: the second activation is cancelled at
+// PayPal and grants nothing.
+func TestPGBillingSupersededActivationGrantsNothing(t *testing.T) {
+	f := newBillingPG(t, time.Now().Add(30*24*time.Hour))
+	_, token := f.login("twice")
+	checkout := func(tier string) string {
+		t.Helper()
+		status, out := f.call("POST", "/api/v1/billing/checkout", token, map[string]any{"tier": tier, "interval": "monthly", "seats": 3}, nil)
+		if status != 200 {
+			t.Fatalf("checkout %d %v", status, out)
+		}
+		return out["subscription_id"].(string)
+	}
+	first, second := checkout("pro"), checkout("basic")
+	for _, id := range []string{first, second} {
+		f.fake.Approve(id, time.Now())
+	}
+	if status, _ := f.call("POST", "/api/v1/billing/confirm", token, map[string]any{"subscription_id": first}, nil); status != 200 {
+		t.Fatal("first confirmation", status)
+	}
+	if status, _ := f.call("POST", "/api/v1/billing/confirm", token, map[string]any{"subscription_id": second}, nil); status != 200 {
+		t.Fatal("second confirmation", status)
+	}
+	if f.fake.Subscription(second).Status != domain.BillingCancelled || f.fake.Subscription(first).Status != domain.BillingActive {
+		t.Fatalf("at PayPal: first %s, second %s", f.fake.Subscription(first).Status, f.fake.Subscription(second).Status)
+	}
+	o := f.overview(token)
+	if o.Entitlement.SubscriptionID != first || o.Entitlement.Tier != domain.BillingTierPro {
+		t.Fatalf("entitlement %+v", o.Entitlement)
+	}
+	stored, err := f.st.GetBillingSubscription(f.ctx, "paypal", second)
+	if err != nil || stored.Status != domain.BillingCancelled || stored.CurrentPeriodEnd != nil || stored.Entitles(time.Now()) {
+		t.Fatalf("superseded subscription %+v %v", stored, err)
+	}
+}
+
+// Making a paying account an owner of someone else's organization borrows
+// nothing from its plan and counts nobody against its seats; an
+// organization's repository made by a member takes a seat.
+func TestPGBillingOrganizationIsBilledToItsFirstOwner(t *testing.T) {
+	f := newBillingPG(t, time.Now().Add(30*24*time.Hour))
+	payer, payerToken := f.login("payer")
+	status, out := f.call("POST", "/api/v1/billing/checkout", payerToken, map[string]any{"tier": "pro", "interval": "monthly", "seats": 3}, nil)
+	if status != 200 {
+		t.Fatalf("checkout %d %v", status, out)
+	}
+	id := out["subscription_id"].(string)
+	f.fake.Approve(id, time.Now())
+	if status, _ := f.call("POST", "/api/v1/billing/confirm", payerToken, map[string]any{"subscription_id": id}, nil); status != 200 {
+		t.Fatal("confirm", status)
+	}
+	founder, founderToken := f.login("founder")
+	status, out = f.call("POST", "/api/v1/billing/checkout", founderToken, map[string]any{"tier": "basic", "interval": "monthly", "seats": 2}, nil)
+	if status != 200 {
+		t.Fatalf("founder checkout %d %v", status, out)
+	}
+	basic := out["subscription_id"].(string)
+	f.fake.Approve(basic, time.Now())
+	if status, _ := f.call("POST", "/api/v1/billing/confirm", founderToken, map[string]any{"subscription_id": basic}, nil); status != 200 {
+		t.Fatal("founder confirm", status)
+	}
+	org, err := f.ids.CreateOrganization(f.ctx, founder, "Borrowing Org", "borrowing-org-"+domain.NewID("")[:10])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := f.ids.UpdateOrganizationMember(f.ctx, founder.ID, org.ID, payer.ID, domain.OrganizationOwner); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.billing.Pass(f.ctx); err != nil {
+		t.Fatal(err)
+	}
+	o := f.overview(payerToken)
+	for _, s := range o.Spaces {
+		if s.NamespaceID == org.NamespaceID {
+			t.Fatalf("the payer is billed for an organization it was made an owner of: %+v", o.Spaces)
+		}
+	}
+	if o.Seats.Used != 1 {
+		t.Fatalf("the payer's seats count another's organization: %+v", o.Seats)
+	}
+	var plan string
+	if err := f.db.QueryRow(f.ctx, `SELECT coalesce(plan,'') FROM storage_accounts WHERE namespace_id=$1`, org.NamespaceID).Scan(&plan); err != nil || plan != "basic" {
+		t.Fatalf("the organization has plan %q, not its founder's basic: %v", plan, err)
+	}
+	// The founder's two seats hold the two owners: a member who creates a
+	// repository would take a third.
+	policy, err := f.ids.GetOrganizationPolicy(f.ctx, founder.ID, org.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	policy.RepositoryCreation = "members"
+	if _, err := f.ids.UpdateOrganizationPolicy(f.ctx, founder.ID, policy); err != nil {
+		t.Fatal(err)
+	}
+	member, _ := f.login("org-creator")
+	if err := f.ids.UpdateOrganizationMember(f.ctx, founder.ID, org.ID, member.ID, domain.OrganizationMember); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.ids.CreateOrganizationRepository(f.ctx, member, org.ID, "members-repo"); !errors.Is(err, domain.ErrSeatLimit) {
+		t.Fatalf("a member's repository past the seats: %v", err)
+	}
+}

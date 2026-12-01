@@ -122,23 +122,23 @@ type BillingStore interface {
 	WithinBilling(context.Context, func(context.Context) error) error
 
 	// ApplyBillingPolicies puts on every space the storage policy of the best
-	// entitling subscription among its owners at now, Free when none, and
-	// answers how many spaces changed. A space whose plan the operator
-	// provisioned (team, enterprise) is left alone. accountID limits the
-	// work to the spaces that account owns; empty means every space.
+	// entitling subscription of the account it is billed to at now (a
+	// personal space's user, an organization's billing owner: the owner who
+	// has been one longest), Free when none, and answers how many spaces
+	// changed. A space whose plan the operator provisioned (team,
+	// enterprise) is left alone. accountID limits the work to the spaces
+	// billed to that account; empty means every space.
 	ApplyBillingPolicies(ctx context.Context, accountID string, now time.Time) (int, error)
-	// BillingSpaces answers the spaces an account owns with their storage.
+	// BillingSpaces answers the spaces billed to an account with their storage.
 	BillingSpaces(ctx context.Context, accountID string) ([]domain.BillingSpace, error)
 	// BillingSpacesOver answers the spaces holding more than the given bytes.
 	BillingSpacesOver(ctx context.Context, bytes int64) ([]domain.BillingSpace, error)
 
-	// BillingSeatAccount answers the account whose plan governs a space: a
-	// personal space's user, or the owner of an organization with the best
-	// entitling subscription at now (the earliest owner when none has one).
-	// ok is false for a space without an owner.
+	// BillingSeatAccount answers the account a space is billed to, with its
+	// entitlement at now. ok is false for a space without an owner.
 	BillingSeatAccount(ctx context.Context, namespaceID string, now time.Time) (accountID string, entitlement domain.BillingEntitlement, ok bool, err error)
-	// BillingSeatHolders answers the people with write access to any
-	// repository of the spaces an account owns, the account included, by user
+	// BillingSeatHolders answers the people with write access in the spaces
+	// billed to an account, the account included, by user
 	// ID with each one's email in lower case. In a transaction it first takes
 	// the account's seat lock, so two changes in one account's spaces are
 	// counted one after the other.

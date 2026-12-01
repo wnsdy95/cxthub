@@ -142,27 +142,35 @@ func (s *PostgresStore) PruneBillingEvents(ctx context.Context, before time.Time
 	return tag.RowsAffected(), err
 }
 
-// billingOwnedSpaces selects the spaces an account owns: its personal space
-// and the spaces of the organizations it is an owner of. An empty account
+// An organization is billed to one account, its billing owner: the owner who
+// has been an owner longest, which is the account that created it while that
+// account stays an owner. Another owner's plan never reaches it, so making a
+// paying account an owner of an organization borrows nothing from it and
+// counts nobody against its seats.
+const billingOrganizationOwner = `(SELECT m.user_id FROM organization_memberships m
+	WHERE m.organization_id=n.organization_id AND m.role='owner' ORDER BY m.created_at, m.user_id LIMIT 1)`
+
+// billingOwnedSpaces selects the spaces billed to an account: its personal
+// space and the organizations it is the billing owner of. An empty account
 // selects every space.
 const billingOwnedSpaces = `SELECT n.id FROM namespaces n
 	WHERE $1='' OR (n.kind='user' AND n.user_id=$1)
-	   OR (n.kind='organization' AND EXISTS (SELECT 1 FROM organization_memberships m WHERE m.organization_id=n.organization_id AND m.user_id=$1 AND m.role='owner'))`
+	   OR (n.kind='organization' AND ` + billingOrganizationOwner + `=$1)`
 
-// billingSpaceOwners pairs each selected space with its owners, earliest
-// first: a personal space's user, an organization's owners.
-const billingSpaceOwners = `SELECT n.id, n.user_id, n.created_at FROM namespaces n WHERE n.kind='user' AND n.id = ANY($1)
+// billingSpaceOwners pairs each selected space with the account it is
+// billed to.
+const billingSpaceOwners = `SELECT n.id, n.user_id FROM namespaces n WHERE n.kind='user' AND n.id = ANY($1)
 	UNION ALL
-	SELECT n.id, m.user_id, m.created_at FROM namespaces n JOIN organization_memberships m ON m.organization_id=n.organization_id AND m.role='owner'
-	WHERE n.kind='organization' AND n.id = ANY($1)
-	ORDER BY 1, 3, 2`
+	SELECT n.id, ` + billingOrganizationOwner + ` FROM namespaces n WHERE n.kind='organization' AND n.id = ANY($1)
+	ORDER BY 1`
 
 type billingOwner struct {
 	namespace, user string
 }
 
-// billingOwnership reads the owners of the given spaces and the subscriptions
-// of those owners that can entitle (active, or cancelled with time left).
+// billingOwnership reads the billing owners of the given spaces and the
+// subscriptions of those owners that can entitle (active, or cancelled with
+// time left).
 func (s *PostgresStore) billingOwnership(ctx context.Context, spaces []string, now time.Time) ([]billingOwner, map[string][]domain.BillingSubscription, error) {
 	rows, err := s.db(ctx).Query(ctx, billingSpaceOwners, spaces)
 	if err != nil {
@@ -172,11 +180,15 @@ func (s *PostgresStore) billingOwnership(ctx context.Context, spaces []string, n
 	users := map[string]bool{}
 	for rows.Next() {
 		var o billingOwner
-		var since time.Time
-		if err := rows.Scan(&o.namespace, &o.user, &since); err != nil {
+		var user *string
+		if err := rows.Scan(&o.namespace, &user); err != nil {
 			rows.Close()
 			return nil, nil, err
 		}
+		if user == nil {
+			continue
+		}
+		o.user = *user
 		owners = append(owners, o)
 		users[o.user] = true
 	}
@@ -339,26 +351,21 @@ func (s *PostgresStore) BillingSeatAccount(ctx context.Context, ns string, now t
 	if err != nil || len(owners) == 0 {
 		return "", domain.BillingEntitlement{}, false, err
 	}
-	// Owners come earliest first, so a tie (all on Free) goes to the earliest.
-	account, best := owners[0].user, domain.BestEntitlement(subs[owners[0].user], now)
-	for _, o := range owners[1:] {
-		if e := domain.BestEntitlement(subs[o.user], now); e.Better(best) {
-			account, best = o.user, e
-		}
-	}
-	return account, best, true, nil
+	account := owners[0].user
+	return account, domain.BestEntitlement(subs[account], now), true, nil
 }
 
 // billingSeatHolders counts write access the way the server grants it
-// (domain.EffectiveRepositoryRole): a repository's creator; a direct member
-// at member or above; in an organization's repositories every owner of the
-// organization, every member when the organization's default role is member
-// or above, and the members of a team granted member or above. Archived
+// (domain.EffectiveRepositoryRole), in the spaces billed to the account: a
+// repository's creator; a direct member at member or above; in an
+// organization every owner, and every member when its default role is member
+// or above, whether or not it has a repository yet (so that creating one
+// adds nobody); and the members of a team granted member or above. Archived
 // repositories count: they can be brought back.
 const billingSeatHolders = `WITH owned AS (
 	  SELECT n.id AS ns, NULL::text AS org FROM namespaces n WHERE n.kind='user' AND n.user_id=$1
 	  UNION ALL
-	  SELECT o.namespace_id, o.id FROM organization_memberships m JOIN organizations o ON o.id=m.organization_id WHERE m.user_id=$1 AND m.role='owner'),
+	  SELECT n.id, n.organization_id FROM namespaces n WHERE n.kind='organization' AND ` + billingOrganizationOwner + `=$1),
 	r AS (
 	  SELECT w.id, w.owner_id, ow.org FROM repositories w JOIN owned ow ON ow.ns=w.owner_namespace_id
 	  UNION SELECT w.id, w.owner_id, NULL FROM repositories w WHERE w.owner_namespace_id IS NULL AND w.owner_id=$1),
@@ -367,7 +374,7 @@ const billingSeatHolders = `WITH owned AS (
 	  UNION SELECT owner_id FROM r
 	  UNION SELECT m.user_id FROM memberships m JOIN r ON r.id=m.repository_id WHERE m.role IN ('member','maintainer','owner')
 	  UNION SELECT om.user_id FROM organization_memberships om LEFT JOIN organization_policies p ON p.organization_id=om.organization_id
-	        WHERE om.organization_id IN (SELECT org FROM r WHERE org IS NOT NULL)
+	        WHERE om.organization_id IN (SELECT org FROM owned WHERE org IS NOT NULL)
 	          AND (om.role='owner' OR coalesce(p.default_repository_role,'') IN ('member','maintainer','owner'))
 	  UNION SELECT tm.user_id FROM team_repository_grants g
 	        JOIN r ON r.id=g.repository_id AND r.org=g.organization_id
