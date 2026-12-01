@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import {
   anchoredBranchCommits, anchoredCompare, anchoredKey, anchoredNotesFor, anchoredOpenStarts, anchoredPartIndex, anchoredPartners, anchoredParts, anchoredSegmentCommits, anchoredStart,
   anchoredSessionTitle, anchoredSnippet, anchoredStream, buildAnchoredIndex,
-  type AnchoredRemote,
+  type AnchoredHeld, type AnchoredRemote,
 } from '../src/anchoredSessions';
 import type { AnchoredNote, AnchoredSessionBody, AnchoredSessionSummary, BranchLifetime, RemoteCommit } from '../src/types';
 
@@ -65,8 +65,15 @@ test('the caller\'s work before a push is the commits the remote lacks and the p
     summary('theirs', { shared: true, uploader: 'bob', segments: 1, uncommitted: part(55),
       commits: [{ sha: sha('9'), segment_no: 1, rule: 'printed-number', created_at: at(56), on_remote: false }] }),
   ]);
-  assert.deepEqual(index.held.commits, [sha('c'), sha('b')], 'newest first; not one on the remote, copied there, or not yet checked');
-  assert.deepEqual(index.held.uncommitted, ['claude:talk', 'claude:mine'], 'newest first; never another member\'s');
+  // A server that does not say what is open: every item waits, as before, folded by root session.
+  assert.equal(index.held.marked, false);
+  assert.equal(index.held.counted, 4);
+  assert.deepEqual(index.held.groups.map(group => [group.root, group.entries.map(entry => entry.sha ?? entry.key)]), [
+    ['claude:talk', ['claude:talk']],
+    ['claude:mine', [sha('c'), sha('b'), 'claude:mine']],
+  ], 'newest first; not one on the remote, copied there, or not yet checked; never another member\'s');
+  assert.ok(index.held.groups.flatMap(group => group.entries).every(entry => entry.class === 'waiting'));
+  assert.deepEqual([index.held.stale, index.held.stuck], [[], []]);
 });
 
 test('an archived session is held apart from everything the tab lists', () => {
@@ -83,9 +90,191 @@ test('an archived session is held apart from everything the tab lists', () => {
   assert.deepEqual(index.roots.map(root => root.session_id).sort(), ['child', 'kept'], 'a session whose parent is archived is listed on its own');
   assert.deepEqual(index.commits.map(commit => commit.sha), [sha('a')], 'a commit only an archived session made is not listed');
   assert.deepEqual(index.commitBySha.get(sha('a'))!.links.map(link => link.session_id), ['kept']);
-  assert.deepEqual(index.held, { commits: [sha('a')], uncommitted: [] }, 'what is archived does not wait for a push');
+  assert.equal(index.held.counted, 1, 'what is archived does not wait for a push');
+  assert.deepEqual(index.held.groups.map(group => [group.root, group.entries.map(entry => [entry.sha, entry.links])]),
+    [['claude:kept', [[sha('a'), [{ key: 'claude:kept', segment: 1 }]]]]]);
   assert.deepEqual(index.worktrees, [], 'and makes no worktree row');
   assert.equal(buildAnchoredIndex([summary('one')]).archived.size, 0);
+});
+
+// The caller's own work as a server that tells what is open lists it, measured at a fixed time.
+const NOW = Date.parse('2031-02-01T00:00:00Z');
+const ago = (minutes: number) => new Date(NOW - minutes * 60_000).toISOString();
+const DAY = 24 * 60;
+type Summary = AnchoredSessionSummary;
+const ownPart = (ended: number, extra: Partial<NonNullable<Summary['uncommitted']>> = {}): NonNullable<Summary['uncommitted']> =>
+  ({ commands: 1, started_at: ago(ended + 5), ended_at: ago(ended), unplaced: false, places: [], open: 'none', ...extra });
+const ownCommit = (letter: string, segment: number, minutes: number, extra: Partial<Summary['commits'][number]> = {}): Summary['commits'][number] =>
+  ({ sha: sha(letter), segment_no: segment, rule: 'printed-number', created_at: ago(minutes), on_remote: false, open: false, ...extra });
+const spawnedIn = (parent: string, started: number, place: NonNullable<Summary['spawned_in']>, uncommitted: NonNullable<Summary['uncommitted']>, id: string): Summary =>
+  summary(id, { sub: true, parent, started_at: ago(started), spawned_in: place, uncommitted });
+const marked: Summary[] = [
+  summary('main', { started_at: ago(30 * DAY), segments: 7, commits: [
+    ownCommit('a', 1, 25 * DAY, { on_remote: true, open: true }),
+    ownCommit('b', 2, 2 * DAY),
+    ownCommit('c', 3, 20 * DAY),
+    // On the remote, and the rule opens its segment, but nothing stored that.
+    ownCommit('d', 4, DAY, { on_remote: true, opens_unstored: true }),
+    // Not on the remote, but its segment opened through the other commit of it.
+    ownCommit('e', 5, DAY, { open: true }), ownCommit('5', 5, DAY, { on_remote: true, open: true }),
+    // The remote's read is unfinished: the commit is not said to be missing, so its segment is not listed.
+    ownCommit('f', 6, DAY, { on_remote: undefined }),
+    ownCommit('g', 7, 3 * DAY),
+  ], uncommitted: ownPart(3 * 60, { open: 'partial', open_by: { kind: 'branch-push', branch: 'feature' }, held_turns: 2, held_from: ago(4 * 60),
+    places: [{ worktree: 'app', branch: 'feature', rule: 'recorded-by-tool' }] }) }),
+  spawnedIn('main', 29 * DAY, { segment_no: 1, rule: 'tool-call', open: true }, ownPart(2 * DAY, { open: 'whole', open_by: { kind: 'spawned', parent: 'main' } }), 'opened'),
+  spawnedIn('main', 3 * DAY, { segment_no: 2, rule: 'tool-call', open: false }, ownPart(2 * DAY), 'nested'),
+  spawnedIn('nested', 2.5 * DAY, { uncommitted: true, rule: 'tool-call', open: false }, ownPart(2 * DAY), 'nested-deep'),
+  // Spawned where its parent waits, but its own branch was pushed: in part, then all of it.
+  spawnedIn('main', 3 * DAY, { segment_no: 2, rule: 'tool-call', open: false },
+    ownPart(2 * DAY, { open: 'partial', open_by: { kind: 'branch-push', branch: 'own' }, held_turns: 1, held_from: ago(2 * DAY + 2) }), 'own-branch'),
+  spawnedIn('main', 3 * DAY, { segment_no: 2, rule: 'tool-call', open: false }, ownPart(2 * DAY, { open: 'whole', open_by: { kind: 'branch-push', branch: 'own' } }), 'own-branch-whole'),
+  // Spawned in the commit set aside 20 days ago: one went on until yesterday, one did not.
+  spawnedIn('main', 21 * DAY, { segment_no: 3, rule: 'tool-call', open: false }, ownPart(DAY), 'fresh-under-stale'),
+  spawnedIn('main', 21 * DAY, { segment_no: 3, rule: 'tool-call', open: false }, ownPart(20 * DAY), 'stale-under-stale'),
+  spawnedIn('main', 3 * DAY, { segment_no: 6, rule: 'tool-call', open: false }, ownPart(2 * DAY), 'unlisted-parent'),
+  spawnedIn('main', 28 * DAY, { segment_no: 1, rule: 'tool-call', open: true }, ownPart(2 * DAY, { opens_unstored: 'whole' }), 'stuck-child'),
+  // Spawned in the part of main that is open up to a push: after that push, and before it.
+  spawnedIn('main', 6 * 60, { uncommitted: true, rule: 'tool-call', open: false }, ownPart(5 * 60), 'in-tail'),
+  spawnedIn('main', 7 * 60, { uncommitted: true, rule: 'tool-call', open: true }, ownPart(5 * 60, { open: 'whole' }), 'in-head'),
+  summary('live', { started_at: ago(30), uncommitted: ownPart(10) }),
+  spawnedIn('live', 20, { uncommitted: true, rule: 'tool-call', open: false }, ownPart(5), 'live-child'),
+  // The same commits from another session: one of its segments is open, the other is not.
+  summary('second', { started_at: ago(4 * DAY), segments: 2, commits: [ownCommit('b', 1, 2 * DAY, { open: true }), ownCommit('g', 2, 3 * DAY)] }),
+  summary('old', { started_at: ago(31 * DAY), uncommitted: ownPart(30 * DAY) }),
+  summary('put-away', { archived_at: ago(DAY), uncommitted: ownPart(2 * DAY) }),
+  summary('theirs', { shared: true, uploader: 'bob', segments: 1, uncommitted: ownPart(2 * DAY), commits: [ownCommit('9', 1, DAY)] }),
+];
+const shape = (groups: AnchoredHeld['groups']) => groups.map(group => [group.root, group.entries.map(entry => {
+  const what = `${entry.class} ${entry.sha ? `${entry.sha.slice(0, 1)} ${entry.links.map(link => `${link.key.slice(7)}#${link.segment}`).join(',')}` : entry.key.slice(7)}`;
+  return entry.subs.length ? `${what} < ${entry.subs.map(key => key.slice(7)).join(',')}` : what;
+})]);
+
+test('the caller\'s work before a push is classed by what of it is open, and only what a push would open is counted', () => {
+  const held = buildAnchoredIndex(marked, [], { now: NOW }).held;
+  assert.equal(held.marked, true);
+  assert.deepEqual(shape(held.groups), [
+    // What is still being worked on is listed first, and what was spawned in it sits under it.
+    ['claude:live', ['in-progress live < live-child']],
+    ['claude:main', [
+      // Commits first, newest first, each with the sub-sessions spawned in its segment, also those they spawned.
+      'waiting b main#2 < nested,nested-deep',
+      'waiting g main#7',
+      // The part open up to a push, with the sub-session spawned after that push.
+      'waiting main < in-tail',
+      'waiting fresh-under-stale',
+      // A sub-session opened in part by a push of its own branch stands on its own, and so does one whose parent's
+      // segment is not listed.
+      'waiting own-branch',
+      'waiting unlisted-parent',
+    ]],
+    ['claude:second', ['waiting g second#2']],
+  ]);
+  assert.deepEqual(shape(held.stale), [['claude:main', ['stale c main#3 < stale-under-stale']], ['claude:old', ['stale old']]]);
+  assert.deepEqual(shape(held.stuck), [['claude:main', ['stuck d main#4', 'stuck stuck-child']]]);
+  // b and g once each, and the four parts.
+  assert.equal(held.counted, 6);
+  const listed = [...held.groups, ...held.stale, ...held.stuck].flatMap(group => group.entries);
+  for (const gone of ['opened', 'own-branch-whole', 'in-head', 'put-away', 'theirs']) {
+    assert.ok(!listed.some(entry => entry.key === `claude:${gone}` || entry.subs.includes(`claude:${gone}`)), `${gone} is not listed`);
+  }
+  assert.ok(!listed.some(entry => ['a', 'e', '5', 'f', '9'].some(letter => entry.sha === sha(letter))), 'no open, unknown or other member\'s commit is listed');
+  const main = held.groups[1].entries.find(entry => entry.key === 'claude:main' && entry.kind === 'part')!;
+  assert.deepEqual(main.partial, { branch: 'feature', turns: 2, from: ago(4 * 60) });
+  assert.deepEqual(held.groups[1].entries.find(entry => entry.key === 'claude:own-branch')!.partial, { branch: 'own', turns: 1, from: ago(2 * DAY + 2) });
+});
+
+test('a sub-session that a push of its own branch opens, a segment open in part and a part the rule opens in part all wait for a push', () => {
+  const branch = (name: string) => [{ worktree: 'app', branch: name, rule: 'recorded-by-tool' as const }];
+  const listed: Summary[] = [
+    summary('root', { started_at: ago(10 * DAY), segments: 3, commits: [
+      // A commit set aside, on no branch, that nobody pushed.
+      ownCommit('w', 1, 9 * DAY, { subject: 'wip: set aside' }),
+      // A branch push opened the beginning of what became this segment before it was committed: the team reads that much.
+      // The same commit also ends the next segment, of which nothing is open.
+      ownCommit('p', 2, 2 * DAY, { open_part: true }), ownCommit('p', 3, 2 * DAY),
+    ],
+    // The rule opens the beginning of the part, up to a push of feature; nothing stores it, and two turns after it wait.
+    uncommitted: ownPart(3 * 60, { opens_unstored: 'partial', held_turns: 2, held_from: ago(4 * 60), places: branch('feature') }) }),
+    // Spawned in the set-aside commit's segment. One passed through a branch of its own, which a push opens it with: it
+    // waits on its own. One did not, and opens only with that commit. One passed through the branch its parent went on
+    // working on, which the commit is taken to be on: it waits with the commit.
+    spawnedIn('root', 9.5 * DAY, { segment_no: 1, rule: 'tool-call', open: false }, ownPart(9 * DAY, { places: branch('claude/feature') }), 'own-branch'),
+    spawnedIn('root', 9.5 * DAY, { segment_no: 1, rule: 'tool-call', open: false }, ownPart(9 * DAY), 'no-branch'),
+    spawnedIn('root', 9.5 * DAY, { segment_no: 1, rule: 'tool-call', open: false }, ownPart(9 * DAY, { places: branch('feature') }), 'commit-same'),
+    // A parent with no part after its last commit says no branch its commit is on: a sub-session on a branch waits on its own.
+    summary('bare', { started_at: ago(9 * DAY), segments: 1, commits: [ownCommit('x', 1, 8 * DAY)] }),
+    spawnedIn('bare', 8.5 * DAY, { segment_no: 1, rule: 'tool-call', open: false }, ownPart(8.1 * DAY, { places: branch('feature') }), 'bare-sub'),
+    // Spawned in the part after the push: on the part's own branch, on none, and on a branch the part is not on.
+    spawnedIn('root', 2.5 * 60, { uncommitted: true, rule: 'tool-call', open: false }, ownPart(2 * 60, { places: branch('feature') }), 'tail-same'),
+    spawnedIn('root', 2.2 * 60, { uncommitted: true, rule: 'tool-call', open: false }, ownPart(2 * 60), 'tail-after'),
+    spawnedIn('root', 2.1 * 60, { uncommitted: true, rule: 'tool-call', open: false }, ownPart(2 * 60, { places: branch('other') }), 'tail-other'),
+    // Open up to a push as stored, and the rule opens a little more that is not stored: the rest still waits.
+    summary('more', { started_at: ago(6 * 60), uncommitted: ownPart(5 * 60, { open: 'partial', open_by: { kind: 'branch-push', branch: 'feature' },
+      opens_unstored: 'partial', held_turns: 1, held_from: ago(5.5 * 60), places: branch('feature') }) }),
+    // The rule opens all of it and nothing stores it: the server's problem, whatever a push does.
+    summary('all', { started_at: ago(3 * DAY), uncommitted: ownPart(2 * DAY, { open: 'partial', open_by: { kind: 'branch-push', branch: 'feature' },
+      opens_unstored: 'whole', places: branch('feature') }) }),
+  ];
+  const held = buildAnchoredIndex(listed, [], { now: NOW }).held;
+  assert.deepEqual(shape(held.groups), [
+    ['claude:root', [
+      'waiting p root#2',
+      'waiting p root#3',
+      'waiting w root#1 < commit-same,no-branch',
+      'waiting tail-other',
+      'waiting root < tail-same,tail-after',
+      'waiting own-branch',
+    ]],
+    ['claude:more', ['waiting more']],
+    ['claude:bare', ['waiting x bare#1', 'waiting bare-sub']],
+  ]);
+  assert.deepEqual(shape(held.stuck), [['claude:all', ['stuck all']]]);
+  assert.deepEqual(held.stale, []);
+  // p, w and x once each; the root's part, the three sub-sessions on branches of their own, and the part opened a little more.
+  assert.equal(held.counted, 8);
+  const entries = held.groups.flatMap(group => group.entries);
+  const commitP = entries.filter(entry => entry.sha === sha('p'));
+  assert.deepEqual(commitP.map(entry => [entry.links, entry.partial]), [
+    [[{ key: 'claude:root', segment: 2 }], {}],
+    [[{ key: 'claude:root', segment: 3 }], undefined],
+  ], 'a commit is listed apart for the segment open in part');
+  assert.deepEqual(entries.find(entry => entry.key === 'claude:root' && entry.kind === 'part')!.partial, { turns: 2, from: ago(4 * 60), unstored: true });
+  assert.deepEqual(entries.find(entry => entry.key === 'claude:more')!.partial, { branch: 'feature', turns: 1, from: ago(5.5 * 60), unstored: true });
+  assert.deepEqual(held.stuck[0].entries[0].partial, { branch: 'feature' }, 'what is stored of a part the rule opens all of');
+});
+
+test('without the server\'s marks every item waits as before, folded by root session', () => {
+  const unmarked = marked.map(({ spawned_in, uncommitted, commits, ...rest }) => ({
+    ...rest, commits: commits.map(({ open, open_part, opens_unstored, ...commit }) => commit),
+    ...(uncommitted ? { uncommitted: { commands: uncommitted.commands, started_at: uncommitted.started_at, ended_at: uncommitted.ended_at, places: uncommitted.places, unplaced: false } } : {}),
+    ...(spawned_in ? { spawned_in: { ...(spawned_in.segment_no ? { segment_no: spawned_in.segment_no } : { uncommitted: true }), rule: spawned_in.rule } } : {}),
+  } as Summary));
+  const held = buildAnchoredIndex(unmarked, [], { now: NOW }).held;
+  const own = unmarked.filter(one => !one.shared && !one.archived_at);
+  const before = new Set(own.flatMap(one => one.commits).filter(commit => commit.on_remote === false && !commit.copies?.length).map(commit => commit.sha)).size
+    + own.filter(one => one.uncommitted).length;
+  assert.equal(held.marked, false);
+  assert.equal(held.counted, before);
+  assert.equal(held.counted, 19, 'b, c, e and g, and fifteen parts');
+  assert.deepEqual(held.groups.map(group => group.root), ['claude:live', 'claude:main', 'claude:second', 'claude:old']);
+  assert.ok(held.groups.flatMap(group => group.entries).every(entry => entry.class === 'waiting' && entry.subs.length === 0 && !entry.partial));
+  assert.deepEqual([held.stale, held.stuck], [[], []]);
+});
+
+test('hundreds of sub-sessions opened with their parent leave only the parent\'s commit that is not pushed', () => {
+  const subs = Array.from({ length: 300 }, (_, at) => spawnedIn('big', 3 * DAY - at, { segment_no: (at % 3) + 1, rule: 'start-time', open: true },
+    ownPart(2 * DAY, { open: 'whole', open_by: { kind: 'spawned', parent: 'big' } }), `sub-${at}`));
+  const big = summary('big', { started_at: ago(4 * DAY), segments: 4, commits: [
+    ownCommit('a', 1, 3 * DAY, { on_remote: true, open: true }), ownCommit('b', 2, 3 * DAY, { on_remote: true, open: true }),
+    ownCommit('c', 3, 3 * DAY, { on_remote: false, copies: [sha('d')], open: true }), ownCommit('e', 4, DAY) ] });
+  const held = buildAnchoredIndex([big, ...subs], [], { now: NOW }).held;
+  assert.equal(held.counted, 1);
+  assert.deepEqual(shape(held.groups), [['claude:big', ['waiting e big#4']]]);
+  // As a server from before the marks lists them: all of them.
+  const before = buildAnchoredIndex([big, ...subs].map(one => ({ ...one, commits: one.commits.map(({ open, ...commit }) => commit),
+    ...(one.uncommitted ? { uncommitted: { ...one.uncommitted, open: undefined, open_by: undefined } } : {}) })), [], { now: NOW }).held;
+  assert.equal(before.counted, 301);
 });
 
 test('uncommitted parts are listed by worktree and by the use of a branch name they fall in', () => {

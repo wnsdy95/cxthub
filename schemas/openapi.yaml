@@ -789,6 +789,11 @@ components:
         uncommitted: { type: boolean }
         rule: { type: string, enum: [tool-call, start-time] }
         call_id: { type: string, description: "The parent's tool call that spawned the session, when the report names it: the parent's conversation links that call to this session." }
+        open:
+          type: boolean
+          description: >-
+            Given only in the uploader's own summaries: whether the parent's record at the spawn point is open to the
+            team, as stored. The session opens as a whole with it.
     AnchoredSummaryCommit:
       type: object
       required: [sha, segment_no, rule]
@@ -809,6 +814,22 @@ components:
           type: array
           description: Commits on the remote with the same author time, author and subject as this one, when the remote does not hold it.
           items: { type: string, pattern: '^[0-9a-f]{40}([0-9a-f]{24})?$' }
+        open:
+          type: boolean
+          description: >-
+            Given only in the uploader's own summaries: whether the segment this commit ends is open to the team, as
+            the stored publication says. Another member's list holds only open segments and never carries it.
+        open_part:
+          type: boolean
+          description: >-
+            Given only in the uploader's own summaries: the segment is not open as a whole, but some of its records
+            are, as a branch push opens the beginning of a part after the last commit that is then committed. Other
+            members read that much of its conversation.
+        opens_unstored:
+          type: boolean
+          description: >-
+            Given only in the uploader's own summaries: the publication rule opens this segment with what the server
+            knows now, but no stored publication does yet. It is stored on the server's next opening run.
     AnchoredSummaryUncommitted:
       type: object
       description: Where the part of a session after its last commit was worked on.
@@ -821,6 +842,42 @@ components:
           type: array
           items: { $ref: '#/components/schemas/AnchoredPlace' }
         unplaced: { type: boolean }
+        open:
+          type: string
+          enum: [whole, partial, none]
+          description: >-
+            Given only in the uploader's own summaries: how much of the part is open to the team, as the stored
+            publication says. The part opens from its beginning.
+        open_by: { $ref: '#/components/schemas/AnchoredPublicationReason' }
+        held_turns:
+          type: integer
+          minimum: 0
+          description: >-
+            Given only in the uploader's own summaries, of a part the publication rule opens in part (stored or not),
+            when the report marks its turns: how many turns begin after what the rule opens. Only a push opens them.
+        held_from:
+          type: string
+          format: date-time
+          description: Given with held_turns: when the first of those turns began.
+        opens_unstored:
+          type: string
+          enum: [whole, partial]
+          description: >-
+            Given only in the uploader's own summaries, when the publication rule opens more of the part with what
+            the server knows now than the stored publication holds: whole when it opens all of the part, partial
+            when it opens only more of its beginning, so that the rest still waits for a push.
+    AnchoredPublicationReason:
+      type: object
+      description: >-
+        What opened a run of a session's records: the remote commit a segment ends at (the commit itself or a copy),
+        the pushed branch an uncommitted part passed through, or the parent session that spawned it. Given only to
+        the session's uploader.
+      required: [kind]
+      properties:
+        kind: { type: string, enum: [commit, branch-push, spawned] }
+        commit: { type: string }
+        branch: { type: string }
+        parent: { type: string }
     AnchoredEventPage:
       type: object
       description: A page of a session's conversation as one reader may read it.

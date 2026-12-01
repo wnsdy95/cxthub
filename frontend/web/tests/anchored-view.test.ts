@@ -348,6 +348,74 @@ assert.match(held, /Not committed yet <span class="count-badge">2<\/span>.*?sess
 assert.doesNotMatch(held, /class="anchor-commits"/, 'the list stands in place of the commit graph');
 assert.match(render({ kind: 'held' }, true, [{ ...summaries[0], uncommitted: undefined }]), /Nothing of yours is waiting for a push\./);
 assert.match(render({ kind: 'held' }, false, waiting), /The commit list has not been read from GitHub yet\./, 'until the remote is read no commit is said to be missing there');
+// With the server's marks, only what a push would open is counted. What opened with its parent is not listed; what
+// waits with its parent's commit sits under it; what is still being worked on, set aside two weeks ago or not yet
+// stored as open by the server is shown and not counted. The list measures ages from now.
+const minutesAgo = (minutes: number) => new Date(Date.now() - minutes * 60_000).toISOString();
+const DAY = 24 * 60;
+const child = summaries[1];
+const markedList: AnchoredSessionSummary[] = [
+  { ...summaries[0], segments: 4, ended_at: minutesAgo(3 * 60), commits: [
+    ...summaries[0].commits.map(commit => ({ ...commit, on_remote: true, open: true })),
+    { sha: sha('9'), segment_no: 3, rule: 'printed-number', subject: 'Draft the lexer', created_at: minutesAgo(2 * DAY), on_remote: false, open: false },
+    { sha: sha('8'), segment_no: 4, rule: 'printed-number', subject: 'Set the lexer aside', created_at: minutesAgo(20 * DAY), on_remote: false, open: false },
+  ], uncommitted: { ...summaries[0].uncommitted!, started_at: minutesAgo(4 * 60), ended_at: minutesAgo(3 * 60), open: 'partial',
+    open_by: { kind: 'branch-push', branch: 'feature' }, held_turns: 2, held_from: minutesAgo(3.5 * 60) } },
+  { ...child, spawned_in: { segment_no: 3, rule: 'tool-call', open: false }, uncommitted: { commands: 0, unplaced: true, places: [], ended_at: minutesAgo(2 * DAY), open: 'none' } },
+  { ...child, session_id: 'opened-child', spawned_in: { segment_no: 2, rule: 'tool-call', open: true }, uncommitted: { commands: 0, unplaced: true, places: [], open: 'whole' } },
+  { ...child, session_id: 'stuck-child', spawned_in: { segment_no: 2, rule: 'tool-call', open: true },
+    uncommitted: { commands: 0, unplaced: true, places: [], ended_at: minutesAgo(DAY), open: 'none', opens_unstored: 'whole' } },
+  { ...child, session_id: 'live-session', sub: false, parent: undefined, spawned_in: undefined, started_at: minutesAgo(30),
+    uncommitted: { commands: 2, unplaced: false, places: [], started_at: minutesAgo(30), ended_at: minutesAgo(5), open: 'none' } },
+];
+const markedHeld = render({ kind: 'held' }, true, markedList);
+assert.match(markedHeld, /show=held">On Hold <span class="count-badge">2<\/span>/, 'the commit 9 and the part open in part; nothing else counts');
+assert.match(markedHeld, /Your work the team cannot read in full yet and that a push can open\. Only you see this list\./);
+assert.match(held, /Your work that is not pushed yet\. Only you see this list\./, 'without the server\'s marks the list holds what is open too, and its lead says only that');
+assert.doesNotMatch(held, /cannot read/);
+assert.equal(count(markedHeld, /<li class="anchor-card" data-held-root=/g), 4, 'one card per root session: two listed, one folded away, one the server has not stored');
+assert.match(markedHeld, /data-held-root="claude:live-session".*?After the last commit<\/a> · 2 commands.*?<span class="ref-badge pending">still working<\/span>/s);
+assert.match(markedHeld, /data-held-commit="9{40}" data-held-class="waiting">.*?Draft the lexer.*?segment=3.*?<summary>1 sub-session waits with this and opens with it<\/summary>.*?child-se/s);
+assert.match(markedHeld, /data-held-part="claude:parent-session" data-held-class="waiting">.*?segment=rest.*?branch=feature.*?Open up to the push of feature; 2 turns after it are not/s);
+assert.doesNotMatch(markedHeld, /data-held-part="claude:(opened-child|child-session)"/, 'opened with its parent, or waiting with it, it is no item of its own');
+assert.match(markedHeld, /data-held="stuck">.*?has not stored them as open.*?<summary>Opens on the server&#x27;s next read <span class="count-badge">1<\/span><\/summary>.*?data-held-part="claude:stuck-child" data-held-class="stuck"/s);
+assert.match(markedHeld, /data-held="stale"><summary>Not pushed for 14 days or more <span class="count-badge">1<\/span><\/summary>.*?data-held-commit="8{40}" data-held-class="stale">.*?Set the lexer aside/s);
+assert.ok(markedHeld.indexOf('data-held="stuck"') < markedHeld.indexOf('data-held-root="claude:live-session"') && markedHeld.indexOf('data-held="stale"') > markedHeld.indexOf('data-held-commit="9'),
+  'the server\'s problem is said first, what was set aside is folded away last');
+// Nothing waits, though something is set aside: the list says so above the fold.
+const setAside = render({ kind: 'held' }, true, [{ ...markedList[0], commits: markedList[0].commits.filter(commit => commit.sha !== sha('9')), uncommitted: undefined }]);
+assert.match(setAside, /show=held">On Hold <span class="count-badge">0<\/span>.*?Nothing of yours is waiting for a push\..*?data-held="stale"/s);
+// A root session's card shows ten parts, and the rest when asked; root sessions come twenty at a time.
+const manyParts = render({ kind: 'held' }, true, [summaries[0], ...Array.from({ length: 12 }, (_, at) => ({ ...child, session_id: `child-${at}` }))]);
+assert.equal(count(manyParts, /data-held-part=/g), 10);
+assert.match(manyParts, /<button type="button" class="ghost mini">Show 3 more<\/button>/, 'thirteen parts: the parent\'s and twelve sub-sessions\'');
+const manyRoots = render({ kind: 'held' }, true, Array.from({ length: 23 }, (_, at) => ({ ...summaries[0], session_id: `root-${at}`, commits: [] })));
+assert.equal(count(manyRoots, /<li class="anchor-card" data-held-root=/g), 20);
+assert.match(manyRoots, /<button type="button" class="ghost">Show 3 more<\/button>/);
+// The button names how many it shows, not how many are left.
+const moreRoots = render({ kind: 'held' }, true, Array.from({ length: 45 }, (_, at) => ({ ...summaries[0], session_id: `root-${at}`, commits: [] })));
+assert.match(moreRoots, /<button type="button" class="ghost">Show 20 more<\/button>/);
+// A commit whose segment the team reads the beginning of says so; what the server opens without storing it is listed
+// under a heading that does not say it is not pushed; a part the rule opens the beginning of still waits for a push.
+const inPart = render({ kind: 'held' }, true, [
+  { ...summaries[0], segments: 3, ended_at: minutesAgo(3 * 60), commits: [
+    { sha: sha('9'), segment_no: 3, rule: 'printed-number', subject: 'Draft the lexer', created_at: minutesAgo(2 * DAY), on_remote: false, open: false, open_part: true },
+    { sha: sha('7'), segment_no: 2, rule: 'printed-number', subject: 'Pushed and on GitHub', created_at: minutesAgo(DAY), on_remote: true, open: false, opens_unstored: true },
+  ], uncommitted: { ...summaries[0].uncommitted!, started_at: minutesAgo(4 * 60), ended_at: minutesAgo(3 * 60), open: 'none', opens_unstored: 'partial',
+    held_turns: 4, held_from: minutesAgo(3.5 * 60) } },
+]);
+assert.match(inPart, /show=held">On Hold <span class="count-badge">2<\/span>/, 'the commit open in part and the part the rule opens the beginning of');
+assert.match(inPart, /data-held-commit="9{40}" data-held-class="waiting">.*?Draft the lexer.*?data-held-partial="">Open in part; what came after is not/s);
+assert.match(inPart, /data-held-part="claude:parent-session" data-held-class="waiting">.*?data-held-partial="unstored">The server opens more of this on its next read; 4 turns after that still wait for a push/s);
+assert.match(inPart, /data-held="stuck">.*?<h6>Committed <span class="count-badge">1<\/span><\/h6>.*?data-held-commit="7{40}" data-held-class="stuck">.*?Pushed and on GitHub/s);
+assert.doesNotMatch(/data-held="stuck">(.*?)<\/details><\/div>/s.exec(inPart)![1], /Committed, not pushed yet/);
+assert.match(inPart, /<\/details><\/div><ul class="anchor-cards anchor-held">.*?<h6>Committed, not pushed yet <span class="count-badge">1<\/span>/s);
+assert.match(translate('ko', 'anchored.heldLead'), /^\uD300\uC774 \uC544\uC9C1 \uC804\uBD80 \uC77D\uC744 \uC218\uB294 \uC5C6\uACE0 \uD478\uC2DC\uD558\uBA74 \uC5F4\uB9AC\uB294 \uB0B4 \uC791\uC5C5\uC785\uB2C8\uB2E4\./);
+assert.match(translate('ko', 'anchored.heldLeadUnmarked'), /^\uC544\uC9C1 \uD478\uC2DC\uD558\uC9C0 \uC54A\uC740 \uB0B4 \uC791\uC5C5\uC785\uB2C8\uB2E4\./);
+assert.match(translate('ko', 'anchored.heldPartialUnstored', { count: 4 }), /4/);
+assert.match(translate('ko', 'anchored.heldPartial', { branch: 'feature', count: 2 }), /^feature .*2/);
+assert.match(translate('ko', 'anchored.heldWithParent', { count: 3 }), /3/);
+
 // A search lists what the query was found in, each hit beginning with what it is and leading to it.
 function renderSearch(query: string, found?: AnchoredSearchResult): string {
   const client = new QueryClient({ defaultOptions: { queries: { staleTime: Infinity } } });

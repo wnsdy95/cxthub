@@ -351,10 +351,30 @@ interface AnchoredSummaryCommit {
   sha: string; segment_no: number; rule: AnchoredLinkRule; subject?: string; created_at?: string; authored_at?: string;
   /** True when the remote holds the commit; otherwise `copies` names the remote commits that are copies of it. */
   on_remote?: boolean; copies?: string[];
+  /**
+   * Given only in the caller's own summaries, by a server that tells them: whether the segment is open to the team;
+   * when it is not, whether some of its records are, as a branch push opens the beginning of a part that is later
+   * committed; and whether the publication rule opens it while the server has not stored that yet.
+   */
+  open?: boolean; open_part?: boolean; opens_unstored?: boolean;
 }
-interface AnchoredSummaryUncommitted { commands: number; started_at?: string; ended_at?: string; places: AnchoredPlace[]; unplaced: boolean }
-/** `call_id` is given only to a reader who may read the parent at the spawn point. */
-interface AnchoredSummarySpawn { segment_no?: number; uncommitted?: boolean; rule: AnchoredSpawnRule; call_id?: string }
+/** What opened a run of a session's records: a commit on the remote, a pushed branch, or the parent that spawned it. */
+export interface AnchoredPublicationReason { kind: 'commit' | 'branch-push' | 'spawned'; commit?: string; branch?: string; parent?: string }
+/**
+ * The part after the last commit. The fields from `open` on are given only in the caller's own summaries, by a server
+ * that tells them: how much of the part is open to the team and what opened it; whether the publication rule opens more
+ * of it than is stored, all of it (`whole`) or more of its beginning (`partial`); and of a part the rule opens in part,
+ * stored or not, how many turns begin after what it opens, which only a push opens, and when the first of them began.
+ */
+interface AnchoredSummaryUncommitted {
+  commands: number; started_at?: string; ended_at?: string; places: AnchoredPlace[]; unplaced: boolean;
+  open?: 'whole' | 'partial' | 'none'; open_by?: AnchoredPublicationReason; held_turns?: number; held_from?: string; opens_unstored?: 'whole' | 'partial';
+}
+/**
+ * `call_id` is given only to a reader who may read the parent at the spawn point. `open`, given only in the caller's
+ * own summaries, says whether the parent is open to the team at that point.
+ */
+interface AnchoredSummarySpawn { segment_no?: number; uncommitted?: boolean; rule: AnchoredSpawnRule; call_id?: string; open?: boolean }
 export interface AnchoredSessionSummary {
   provider: AnchoredProvider; session_id: string; parent?: string; sub: boolean; revision: number; body_hash: string;
   records: number; commands: number; segments: number; machine?: string; started_at?: string; ended_at?: string; content: boolean;

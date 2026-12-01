@@ -279,6 +279,10 @@ type AnchoredSummarySpawn struct {
 	// report names it: the parent's conversation links that call to this
 	// session.
 	CallID string `json:"call_id,omitempty"`
+	// Open is set only in the uploader's own summaries: whether the parent's
+	// record at the spawn point is open to the team, as stored. The session
+	// opens as a whole with it.
+	Open *bool `json:"open,omitempty"`
 }
 
 // AnchoredSummaryCommit is a commit one of the session's segments ends at.
@@ -295,7 +299,26 @@ type AnchoredSummaryCommit struct {
 	// provider was read: nothing is then known to be there, or missing.
 	OnRemote *bool    `json:"on_remote,omitempty"`
 	Copies   []string `json:"copies,omitempty"`
+	// Open, OpenPart and OpensUnstored are set only in the uploader's own
+	// summaries. Open says whether the segment the commit ends is open to the
+	// team, as the stored publication says. OpenPart is true when it is not,
+	// but some of its records are: a branch push opened them while they were
+	// the part after the last commit, and the team reads that much of the
+	// conversation. OpensUnstored is true when the publication rule opens
+	// that segment with what the server knows now, but no stored publication
+	// does yet: the server failed to store it, or has not run since.
+	Open          *bool `json:"open,omitempty"`
+	OpenPart      bool  `json:"open_part,omitempty"`
+	OpensUnstored bool  `json:"opens_unstored,omitempty"`
 }
+
+// How far the part after the last commit is open, in its uploader's own
+// summary: all of it, its beginning up to a record, or none of it.
+const (
+	AnchoredOpenWhole   = "whole"
+	AnchoredOpenPartial = "partial"
+	AnchoredOpenNone    = "none"
+)
 
 // AnchoredSummaryUncommitted is where the part after the last commit was
 // worked on.
@@ -305,6 +328,20 @@ type AnchoredSummaryUncommitted struct {
 	EndedAt   *time.Time      `json:"ended_at,omitempty"`
 	Places    []AnchoredPlace `json:"places"`
 	Unplaced  bool            `json:"unplaced"`
+	// The fields below are set only in the uploader's own summaries. Open
+	// is AnchoredOpenWhole, AnchoredOpenPartial or AnchoredOpenNone, as the
+	// stored publication says; OpenBy is what opened its beginning.
+	// OpensUnstored is set when the publication rule opens more of the part
+	// with what the server knows now than is stored: AnchoredOpenWhole when
+	// it opens all of it, AnchoredOpenPartial when only more of its
+	// beginning. Of a part the rule opens in part, stored or not, HeldTurns
+	// counts the turns that begin after what it opens, which only a push
+	// opens, and HeldFrom is when the first of them began.
+	Open          string                     `json:"open,omitempty"`
+	OpenBy        *AnchoredPublicationReason `json:"open_by,omitempty"`
+	HeldTurns     int                        `json:"held_turns,omitempty"`
+	HeldFrom      *time.Time                 `json:"held_from,omitempty"`
+	OpensUnstored string                     `json:"opens_unstored,omitempty"`
 }
 
 // AnchoredCommitSegment is one session's segment that ends at a commit.
@@ -646,6 +683,49 @@ func (b AnchoredSessionBody) SpawnedIn(spawn AnchoredSpawn) (AnchoredSummarySpaw
 	return AnchoredSummarySpawn{}, false
 }
 
+// anchoredCoverage is what open ranges cover of a session's own records, as
+// disjoint spans [first, end) in order. What another account reads of a
+// session and what its uploader is told is open are both read from it.
+type anchoredCoverage [][2]int
+
+func anchoredCovered(open []AnchoredPublishedRange) anchoredCoverage {
+	return PublishedOrdinals(open)
+}
+
+// covers reports whether every record from first to last is open.
+func (c anchoredCoverage) covers(first, last int) bool {
+	for _, span := range c {
+		if span[0] <= first && last < span[1] {
+			return true
+		}
+	}
+	return false
+}
+
+// touches reports whether any record from first to last is open.
+func (c anchoredCoverage) touches(first, last int) bool {
+	for _, span := range c {
+		if span[0] <= last && first < span[1] {
+			return true
+		}
+	}
+	return false
+}
+
+// openEnd returns where the open beginning of the part after the last commit
+// ends: the first of its records that is not open, or the one after its last
+// record when all of it is. The part opens from its beginning, so only the
+// span that holds its first record counts.
+func (c anchoredCoverage) openEnd(part AnchoredUncommitted) int {
+	end := part.FirstOrdinal
+	for _, span := range c {
+		if span[0] <= part.FirstOrdinal && part.FirstOrdinal < span[1] {
+			end = span[1]
+		}
+	}
+	return min(end, part.LastOrdinal+1)
+}
+
 // OpenView returns the session as another account reads it: only what is
 // open. A segment that is not open keeps its place and says nothing else, so
 // a segment number means the same to everyone. The uncommitted part is cut to
@@ -657,14 +737,7 @@ func (s AnchoredSession) OpenView(open []AnchoredPublishedRange) (AnchoredSessio
 	if len(open) == 0 {
 		return AnchoredSession{}, false
 	}
-	covered := func(first, last int) bool {
-		for _, span := range PublishedOrdinals(open) {
-			if span[0] <= first && last < span[1] {
-				return true
-			}
-		}
-		return false
-	}
+	cover := anchoredCovered(open)
 	body := s.Body
 	view := AnchoredSessionBody{RuleVersion: body.RuleVersion, Sub: body.Sub, Parent: body.Parent, Scope: body.Scope, StartedAt: body.StartedAt,
 		Segments: make([]AnchoredSegment, len(body.Segments))}
@@ -674,7 +747,7 @@ func (s AnchoredSession) OpenView(open []AnchoredPublishedRange) (AnchoredSessio
 	}
 	shown := false
 	for index, segment := range body.Segments {
-		if !covered(segment.FirstOrdinal, segment.LastOrdinal) {
+		if !cover.covers(segment.FirstOrdinal, segment.LastOrdinal) {
 			view.Segments[index] = AnchoredSegment{Commits: []AnchoredCommit{}, Hidden: true}
 			continue
 		}
@@ -688,17 +761,7 @@ func (s AnchoredSession) OpenView(open []AnchoredPublishedRange) (AnchoredSessio
 		shown = true
 	}
 	if part := body.Uncommitted; part != nil {
-		// The part opens from its beginning; find how far.
-		end := part.FirstOrdinal
-		for _, span := range PublishedOrdinals(open) {
-			if span[0] <= part.FirstOrdinal && part.FirstOrdinal < span[1] {
-				end = span[1]
-			}
-		}
-		if end > part.LastOrdinal+1 {
-			end = part.LastOrdinal + 1
-		}
-		if end > part.FirstOrdinal {
+		if end := cover.openEnd(*part); end > part.FirstOrdinal {
 			cut := AnchoredUncommitted{AnchoredRange: AnchoredRange{FirstOrdinal: part.FirstOrdinal, LastOrdinal: end - 1, StartedAt: part.StartedAt, FirstEvent: part.FirstEvent},
 				Places: []AnchoredPlace{}, Partial: end <= part.LastOrdinal}
 			if cut.Partial {
@@ -756,4 +819,72 @@ func (s AnchoredSession) OpenSummary(open []AnchoredPublishedRange) (AnchoredSes
 		}
 	}
 	return summary, true
+}
+
+// OwnSummary lists a session for its uploader with what of it is open to the
+// team: whether each commit's segment is, all of it or some of it, and how
+// far the part after the last commit is. open is what the stored publication
+// holds. opens is what the publication rule opens with what the server knows
+// now, stored or not: what it opens beyond open is marked OpensUnstored, so
+// that an opening the server has not stored is not taken for work that waits
+// for a push. Only the uploader is given these marks; OpenSummary never sets
+// them.
+func (s AnchoredSession) OwnSummary(open, opens []AnchoredPublishedRange) AnchoredSessionSummary {
+	summary := s.Summary()
+	stored := anchoredCovered(open)
+	ruled := anchoredCovered(append(append([]AnchoredPublishedRange{}, open...), opens...))
+	for index := range summary.Commits {
+		commit := &summary.Commits[index]
+		segment := s.Body.Segments[commit.SegmentNo-1]
+		covered := stored.covers(segment.FirstOrdinal, segment.LastOrdinal)
+		commit.Open = &covered
+		commit.OpenPart = !covered && stored.touches(segment.FirstOrdinal, segment.LastOrdinal)
+		commit.OpensUnstored = !covered && ruled.covers(segment.FirstOrdinal, segment.LastOrdinal)
+	}
+	part, listed := s.Body.Uncommitted, summary.Uncommitted
+	if part == nil || listed == nil {
+		return summary
+	}
+	// How far a run that ends before end opens the part.
+	extent := func(end int) string {
+		switch {
+		case end > part.LastOrdinal:
+			return AnchoredOpenWhole
+		case end > part.FirstOrdinal:
+			return AnchoredOpenPartial
+		}
+		return AnchoredOpenNone
+	}
+	end := stored.openEnd(*part)
+	listed.Open = extent(end)
+	if listed.Open != AnchoredOpenNone {
+		// What opened the beginning: of the stored ranges that hold the
+		// part's first record, the one that reaches furthest.
+		var by *AnchoredPublicationReason
+		furthest := -1
+		for _, published := range open {
+			if published.FirstOrdinal <= part.FirstOrdinal && part.FirstOrdinal <= published.LastOrdinal && published.LastOrdinal > furthest {
+				reason := published.By
+				by, furthest = &reason, published.LastOrdinal
+			}
+		}
+		listed.OpenBy = by
+	}
+	reach := ruled.openEnd(*part)
+	if reach > end {
+		listed.OpensUnstored = extent(reach)
+	}
+	if extent(reach) == AnchoredOpenPartial {
+		for _, turn := range part.Turns {
+			if turn.FirstOrdinal < reach {
+				continue
+			}
+			if listed.HeldTurns == 0 && turn.StartedAt != nil {
+				from := *turn.StartedAt
+				listed.HeldFrom = &from
+			}
+			listed.HeldTurns++
+		}
+	}
+	return summary
 }

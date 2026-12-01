@@ -223,7 +223,22 @@ branch and the read of a session's content enter as bulk reads.
 
 The repository page opens on the Sessions tab, which is also what an address
 without a tab shows. A list named "On Hold" inside that tab shows what of the
-reader's own sessions nobody else can read yet. The other tabs are
+reader's own sessions nobody else can read yet and that a push can still open.
+In the reader's own session summaries only, the server marks what of each
+session is open to the team (each commit's segment, as a whole or in part, how
+far the part after the last commit is, whether a sub-session's spawn point is)
+and what its publication rule opens with the facts it read that no stored
+publication holds yet (`opens_unstored`, on the part `whole` or `partial`).
+The marks are computed when the list is read, from the publications it already
+loads; no other reader is sent them. The list leaves out what is open and
+counts only what a push would open: a sub-session's part is shown under the
+place in its parent it opens with, unless a push of a branch of its own opens
+it apart from that place; a part whose last record is under an hour old is
+shown as still being worked on; what was not pushed for 14 days or more is
+folded away; and what the server opens as a whole without having stored it is
+shown as the server's problem. None of those count. Without the marks, as from
+an older server, every item counts as before, folded by root session. The
+other tabs are
 Connections, Members and Settings. An address that still names the earlier
 `onhold` tab leads to the On Hold list, and one that names the earlier
 `context` tab leads to the Sessions tab.

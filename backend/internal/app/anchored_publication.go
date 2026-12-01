@@ -198,8 +198,20 @@ func openAnchoredSessions(ctx context.Context, meta outbound.MetadataStore, repo
 	for _, publication := range stored {
 		open[anchoredKey{publication.Provider, publication.SessionID}] = publication.Ranges
 	}
-	// A spawned session is looked at after its parent. A chain of parents is
-	// at most as long as the list, so the rounds end.
+	return applyAnchoredRule(looked, open, facts, at, func(session domain.AnchoredSession, merged []domain.AnchoredPublishedRange) error {
+		return publications.PutAnchoredPublication(ctx, repo, domain.AnchoredPublication{Provider: session.Provider, SessionID: session.SessionID, Ranges: merged})
+	})
+}
+
+// applyAnchoredRule applies the publication rule to the sessions with the
+// facts given. open holds what is open of each session and is brought up to
+// date in place; added is told each session's list when the rule added to
+// it, and an error from it ends the run. A spawned session is looked at again
+// after its parent opened, so that what its parent opened in this run opens
+// it in the same run. A chain of parents is at most as long as the list, so
+// the rounds end.
+func applyAnchoredRule(looked []domain.AnchoredSession, open map[anchoredKey][]domain.AnchoredPublishedRange, facts anchoredRemoteFacts, at time.Time,
+	added func(domain.AnchoredSession, []domain.AnchoredPublishedRange) error) error {
 	for round := 0; round <= len(looked); round++ {
 		changedAny := false
 		for _, session := range looked {
@@ -215,7 +227,7 @@ func openAnchoredSessions(ctx context.Context, meta outbound.MetadataStore, repo
 			if !changed {
 				continue
 			}
-			if err := publications.PutAnchoredPublication(ctx, repo, domain.AnchoredPublication{Provider: session.Provider, SessionID: session.SessionID, Ranges: merged}); err != nil {
+			if err := added(session, merged); err != nil {
 				return err
 			}
 			open[key], changedAny = merged, true
@@ -225,4 +237,24 @@ func openAnchoredSessions(ctx context.Context, meta outbound.MetadataStore, repo
 		}
 	}
 	return nil
+}
+
+// anchoredRuledOpen answers, for each of the sessions given, what the
+// publication rule opens of it with the facts given, stored or not: what an
+// opening run would leave open. Nothing is stored. A session the rule adds
+// nothing to is left out; what is stored is all that is open of it. The
+// sessions a list is answered for are the reader's own: another account's
+// parent counts only with what is stored of it.
+func anchoredRuledOpen(sessions []domain.AnchoredSession, stored map[anchoredKey][]domain.AnchoredPublishedRange, facts anchoredRemoteFacts) map[anchoredKey][]domain.AnchoredPublishedRange {
+	open := make(map[anchoredKey][]domain.AnchoredPublishedRange, len(stored))
+	for key, ranges := range stored {
+		open[key] = ranges
+	}
+	ruled := map[anchoredKey][]domain.AnchoredPublishedRange{}
+	// The function given never fails.
+	_ = applyAnchoredRule(sessions, open, facts, time.Time{}, func(session domain.AnchoredSession, merged []domain.AnchoredPublishedRange) error {
+		ruled[anchoredKey{session.Provider, session.SessionID}] = merged
+		return nil
+	})
+	return ruled
 }

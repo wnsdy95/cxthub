@@ -1158,6 +1158,15 @@ details.memory-box > summary { cursor: pointer; color: #8957e5; list-style: reve
 .anchor-sub { margin: 6px 0 0; padding-left: 10px; border-left: 2px solid var(--line); }
 .anchor-sub li { padding: 4px 0; }
 .anchor-use h6 { margin: 12px 0 6px; font-size: 0.8rem; }
+/* The list of work before a push: one card per root session, what is folded away and what the server has not stored. */
+.anchor-held-items h6 { margin: 10px 0 4px; font-size: 0.78rem; }
+.anchor-held .anchor-refs li > .anchor-card-meta { margin: 2px 0 0; }
+.anchor-held-subs { margin-top: 4px; }
+.anchor-held-fold { margin-top: 14px; }
+.anchor-held-fold > summary, .anchor-held-stuck > details > summary { cursor: pointer; font-size: 0.84rem; font-weight: 600; }
+.anchor-held-fold > .anchor-card-meta { margin-bottom: 8px; }
+.anchor-held-stuck > details { margin-top: 6px; }
+.anchor-held-stuck .anchor-cards { margin-top: 8px; }
 .anchor-session-head { margin-bottom: 12px; }
 .anchor-crumb { margin: 0; font-size: 0.86rem; }
 .anchor-parts ol li { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 4px 8px; border-left: 2px solid transparent; font-size: 0.82rem; }

@@ -261,11 +261,15 @@ test('the sessions tab shows a member their sessions by commit, branch and workt
   await expect(page).toHaveURL(url('?tab=sessions&show=held'));
   const held = page.getByRole('region', { name: 'On Hold' });
   await expect(held).toContainText('Only you see this list.');
-  await expect(held.locator('.anchor-use h6')).toHaveText([/^Not committed yet/]);
-  await expect(held.locator('.anchor-card')).toHaveCount(2);
-  await expect(held.locator('.anchor-card').first()).toContainText('After the last commit · 1 command');
+  // A server that does not say what is open: both parts wait, on the one card of the session they descend from, and
+  // the list says only that they are not pushed yet.
+  await expect(held).toContainText('Your work that is not pushed yet.');
+  await expect(held.locator('.anchor-held-items h6')).toHaveText([/^Not committed yet/]);
+  await expect(held.locator('.anchor-card')).toHaveCount(1);
+  await expect(held.locator('[data-held-part]')).toHaveCount(2);
+  await expect(held.locator('[data-held-part]').first()).toContainText('After the last commit · 1 command');
   await expect(page.locator('.anchor-commits')).toHaveCount(0);
-  await held.getByRole('link', { name: 'Fix the parser tests', exact: true }).click();
+  await held.getByRole('link', { name: 'After the last commit', exact: true }).click();
   await expect(page).toHaveURL(url('?tab=sessions&session=claude%3Aparent-session&segment=rest'));
 
   // A search lists what the query was found in; each hit says what it is and leads to it.
@@ -1084,6 +1088,77 @@ test('a member is told that the repository is not connected to GitHub and where 
   await page.waitForLoadState('networkidle');
   expect(state.asked).toBe(asked);
   await expect(notice).toHaveCount(0);
+
+  expect(errors).toEqual([]);
+  expect(unexpected).toEqual([]);
+});
+
+test('On Hold counts only what a push would open, also beside hundreds of sub-sessions opened with their parent', async ({ page }) => {
+  const errors = capturePageErrors(page);
+  const reads: string[] = [];
+  const minutesAgo = (minutes: number) => new Date(Date.now() - minutes * 60_000).toISOString();
+  const DAY = 24 * 60;
+  const base = { provider: 'claude', revision: 1, body_hash: hash, records: 4, commands: 1, content: true, updated_at: minutesAgo(1), uploader: 'member' };
+  const commit = (letter: string, segment: number, minutes: number, subject: string, pushed = false) =>
+    ({ sha: sha(letter), segment_no: segment, rule: 'printed-number', subject, created_at: minutesAgo(minutes), on_remote: pushed, open: pushed });
+  const part = (ended: number, open: 'whole' | 'none') => ({ commands: 1, started_at: minutesAgo(ended + 5), ended_at: minutesAgo(ended), unplaced: false, places: [], open });
+  const sub = (id: string, segment: number, open: boolean, started: number) => ({ ...base, session_id: id, sub: true, parent: 'root-session', segments: 0, commits: [],
+    started_at: minutesAgo(started), spawned_in: { segment_no: segment, rule: 'start-time', open }, uncommitted: part(started - 30, open ? 'whole' : 'none') });
+  // A sub-session that passed through a branch of its own, which a push opens it with apart from its parent's commit.
+  const ownBranch = { ...sub('sub-own-branch', 4, false, 2 * DAY),
+    uncommitted: { ...part(2 * DAY - 30, 'none'), places: [{ worktree: 'app', branch: 'claude/own', rule: 'recorded-by-tool' }] } };
+  const listed = [
+    // A commit set aside three weeks ago, two that are pushed, one that is not, and the part still being worked on. The
+    // remote read lists none of them.
+    { ...base, session_id: 'root-session', sub: false, segments: 4, started_at: minutesAgo(25 * DAY), ended_at: minutesAgo(5),
+      commits: [commit('5', 1, 20 * DAY, 'Set the old idea aside'), commit('6', 2, 10 * DAY, 'Ship the printer', true), commit('7', 3, 5 * DAY, 'Ship the formatter', true),
+        commit('8', 4, 2 * DAY, 'Draft the printer')], uncommitted: part(5, 'none') },
+    // Four hundred sub-sessions spawned where their parent is pushed, three where it is not.
+    ...Array.from({ length: 400 }, (_, at) => sub(`sub-open-${at}`, at % 2 ? 2 : 3, true, 9 * DAY - at)),
+    ...Array.from({ length: 3 }, (_, at) => sub(`sub-waiting-${at}`, 4, false, 3 * DAY - at)),
+    ownBranch,
+    // Forty-five sessions not pushed for a month.
+    ...Array.from({ length: 45 }, (_, at) => ({ ...base, session_id: `old-session-${at}`, sub: false, segments: 0, commits: [], started_at: minutesAgo((31 + at) * DAY),
+      uncommitted: part((30 + at) * DAY, 'none') })),
+  ];
+  const answer = fixture('member', reads, true);
+  const unexpected = await installApiFixture(page, request => (decodeURIComponent(request.pathname) === '/api/v1/repos/repo/anchored-sessions' && request.method === 'GET'
+    ? { body: listed } : answer(request)));
+
+  await page.goto('/alice/app?tab=sessions&show=held');
+  const nav = page.getByRole('navigation', { name: 'Worktrees and branches' });
+  await expect(nav.getByRole('link', { name: /^On Hold/ }).locator('.count-badge')).toHaveText('2');
+  const held = page.getByRole('region', { name: 'On Hold' });
+  await expect(held).toContainText('Your work the team cannot read in full yet and that a push can open.');
+  const cards = held.locator(':scope > ul.anchor-held > li');
+  await expect(cards).toHaveCount(1);
+  const card = cards.first();
+  await expect(card.locator('[data-held-commit]')).toHaveCount(1);
+  await expect(card.locator(`[data-held-commit="${sha('8')}"]`)).toContainText('Draft the printer');
+  await expect(card.locator('[data-held-part="claude:root-session"]')).toContainText('still working');
+  await expect(held).not.toContainText(/Ship the (printer|formatter)/);
+  // Of the sub-sessions only the one on a branch of its own is an item, with that branch.
+  await expect(held.locator('[data-held-part^="claude:sub-"]')).toHaveCount(1);
+  await expect(card.locator('[data-held-part="claude:sub-own-branch"]')).toContainText('claude/own');
+  // The sub-sessions that wait with the commit sit under it, folded away.
+  const subs = card.locator('[data-held-subs]');
+  await expect(subs.locator('summary')).toHaveText('3 sub-sessions wait with this and open with it');
+  await expect(subs.locator('.anchor-sub > li').first()).toBeHidden();
+  await subs.locator('summary').click();
+  await expect(subs.locator('.anchor-sub > li')).toHaveCount(3);
+  // What was set aside is folded away and paged: the commit and the 45 old parts, 20 root sessions at a time, each
+  // button naming how many it shows.
+  const stale = held.locator('[data-held="stale"]');
+  await expect(stale.locator('summary').first()).toHaveText('Not pushed for 14 days or more 46');
+  await expect(stale.locator(':scope > ul.anchor-held > li').first()).toBeHidden();
+  await stale.locator('summary').first().click();
+  await expect(stale.locator(':scope > ul.anchor-held > li')).toHaveCount(20);
+  await expect(stale.locator(':scope > ul.anchor-held > li').first()).toContainText('Set the old idea aside');
+  await stale.getByRole('button', { name: 'Show 20 more' }).click();
+  await expect(stale.locator(':scope > ul.anchor-held > li')).toHaveCount(40);
+  await stale.getByRole('button', { name: 'Show 6 more' }).click();
+  await expect(stale.locator(':scope > ul.anchor-held > li')).toHaveCount(46);
+  await expect(held.locator('[data-held="stuck"]')).toHaveCount(0);
 
   expect(errors).toEqual([]);
   expect(unexpected).toEqual([]);

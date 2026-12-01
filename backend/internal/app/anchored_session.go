@@ -278,7 +278,9 @@ func (s *Service) GetAnchoredSession(ctx context.Context, repo domain.ContentHas
 }
 
 // ListAnchoredSessions lists the caller's own reports, and of other members'
-// sessions what is open to the team.
+// sessions what is open to the team. The caller's own summaries also say what
+// of each session is open to the team, and what the publication rule opens
+// that is not stored yet; no other member is told either.
 func (s *Service) ListAnchoredSessions(ctx context.Context, repo domain.ContentHash) ([]domain.AnchoredSessionSummary, error) {
 	if err := validateHashes(repo); err != nil {
 		return nil, err
@@ -308,12 +310,24 @@ func (s *Service) ListAnchoredSessions(ctx context.Context, repo domain.ContentH
 		if err != nil {
 			return nil, err
 		}
+		// The caller's own sessions say what of them is open, and what the
+		// rule opens with these facts that is not stored yet.
+		var owned []domain.AnchoredSession
+		for _, session := range sessions {
+			if anchoredOwn(reader.actor, session.Uploader) {
+				owned = append(owned, session)
+			}
+		}
+		ruled := anchoredRuledOpen(owned, open, facts)
 		summaries := make([]domain.AnchoredSessionSummary, 0, len(sessions))
 		for _, session := range sessions {
 			own := anchoredOwn(reader.actor, session.Uploader)
-			summary := session.Summary()
-			if !own {
-				shared, ok := session.OpenSummary(open[anchoredKey{session.Provider, session.SessionID}])
+			key := anchoredKey{session.Provider, session.SessionID}
+			var summary domain.AnchoredSessionSummary
+			if own {
+				summary = session.OwnSummary(open[key], ruled[key])
+			} else {
+				shared, ok := session.OpenSummary(open[key])
 				if !ok {
 					continue
 				}
@@ -343,6 +357,11 @@ func (s *Service) ListAnchoredSessions(ctx context.Context, repo domain.ContentH
 				parentKey := anchoredKey{session.Provider, session.Body.Parent}
 				if parent, ok := byKey[parentKey]; ok && (anchoredOwn(reader.actor, parent.Uploader) || domain.OrdinalOpen(open[parentKey], spawn.AtOrdinal)) {
 					if place, found := parent.Body.SpawnedIn(*spawn); found {
+						// Its uploader is told whether that point is open.
+						if own {
+							opened := domain.OrdinalOpen(open[parentKey], spawn.AtOrdinal)
+							place.Open = &opened
+						}
 						summary.SpawnedIn = &place
 					}
 				}
