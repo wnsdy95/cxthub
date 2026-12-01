@@ -605,6 +605,117 @@ the audit command run after them:
 - Undo: the ranges are still stored. Counting them again, or those stored
   before a date, is a change of `AnchoredPublishedRange.Honoured` alone.
 
+## Recovering a replaced session report
+
+A session report replaced by one that no longer names the earlier
+conversation (a reading of the tool's records that lacked them) takes that
+conversation off the server: the documents the earlier report named are
+deleted with the replacement when no other report names them, and the
+uploader's own copy under `.cxt/sessions` is replaced too. A point-in-time copy
+of the database from before the replacement still holds both.
+`cxt-admin export-anchored-session` reads the report and its conversation from
+that copy and writes them as cxt keeps a session it sent, under a new session
+identifier; `cxt segments resend` then sends that copy to the server as a
+session of its own, beside the one the server holds, which is left as it is.
+
+1. Make the copy: on Render, the production database's point-in-time
+   recovery, to a moment before the replacement, as a new database. The
+   session's `.cxt/sessions/<tool>/<id>/log.jsonl` says when each report was
+   sent and its `server_hash`. In the copy's access control allow only the
+   public IP address of the computer that runs the export. Production keeps
+   taking no connection from outside.
+2. As the copy's own user (`psql` with its external URL), check that it holds
+   the report meant, and whether it was archived, then make an account that
+   may only read:
+
+   ```sql
+   SELECT s.repo_id, s.revision, s.body_hash, s.updated_at, s.archived_at,
+          s.uploader, u.username,
+          jsonb_array_length(s.body->'content'->'parts') AS parts
+     FROM anchored_sessions s LEFT JOIN users u ON u.id = s.uploader
+    WHERE s.provider = 'claude' AND s.session_id = '<id>';
+   CREATE ROLE cxt_export LOGIN PASSWORD '<new password>';
+   GRANT CONNECT ON DATABASE <database> TO cxt_export;
+   GRANT USAGE ON SCHEMA public TO cxt_export;
+   GRANT SELECT ON ALL TABLES IN SCHEMA public TO cxt_export;
+   ALTER DATABASE <database> SET default_transaction_read_only = on;
+   ```
+
+   If the copy takes no other role, use its own user. The export's
+   connections are read-only by default whoever connects, and its reads run in
+   one read-only transaction.
+3. Build the command of this release and export into the clone, as that
+   account:
+
+   ```sh
+   (cd backend && go build -tags postgres -o "$HOME/cxt-admin" ./cmd/cxt-admin)
+   CXT_POSTGRES_DSN='postgres://cxt_export:<password>@<host>/<database>?sslmode=require' \
+     "$HOME/cxt-admin" export-anchored-session --repo <repo_id> --provider claude \
+     --session <id> --as <id>.r<revision> --out <clone> \
+     --expect-revision <revision> --expect-body-hash <body_hash> --json
+   ```
+
+   It neither checks nor migrates the schema, so a copy of an earlier release
+   (one this release's server would refuse to serve) is read as it is. It
+   writes `<clone>/.cxt/sessions/<tool>/<new id>/`: `report.json` holds the
+   stored report under the new identifier (times as the server stores them,
+   which it reads as the same report), `conversation/<hex>.json.gz` holds each
+   document in the encoding cxt writes, and `log.jsonl` has one line saying
+   where the copy came from. Each document is reassembled from its stored
+   chunks and checked against its hash. A missing or mismatched document or
+   chunk writes nothing and is listed, and so is a report other than the one
+   `--expect-revision` and `--expect-body-hash` name. A folder that exists is
+   never written into. `--as` must name no session the copy holds, of any
+   account, and none it records as removed: the server replaces the report of
+   a session it holds with a copy sent under its identifier and deletes the
+   conversation that report named, so such an export writes nothing. The
+   output gives the uploader (`uploader`, and `uploader_username`, the name
+   `cxt login` prints), the commit links, the spawn point and the commit
+   summaries the copy holds: resend writes its own summaries again from the
+   conversation and cannot send those. For an archived session it gives
+   `archived_at` and, as `archive`, the command of step 5.
+4. On the computer that sends the copy, in that clone, check two things, and
+   stop if either fails. If the export ran elsewhere, move the folder into the
+   clone's `.cxt/sessions/<tool>/` first.
+   - The account. `cxt login` signs in again and prints `Logged in to <host>
+     as <username>`: that must be the `uploader_username` the export printed.
+     The server stores a new session as the account that sends it, so a copy
+     sent from another account becomes that account's session, and its
+     uploader then cannot replace it ("already reported by another account").
+   - The identifier. `cxt segments doctor --json` must list a finding with
+     the code `only-in-copy` for the session `<id>.r<revision>` exactly, and
+     the fix `cxt segments resend claude <id>.r<revision>`. The export checked
+     the copy, which is the database at a point in time; doctor checks the
+     server as it is now. Without that finding do not send it: the server
+     took a session of yours under the identifier since, which a resend would
+     replace, the identifier was removed, or doctor could not read the
+     server. In the first two cases, export again under another `--as`.
+
+   Then send it:
+
+   ```sh
+   cxt segments resend claude <id>.r<revision> --json
+   ```
+
+   It sends each document, then the report. The server holds the report
+   under the new identifier with the same body hash, commit links, spawn
+   point and documents, and the session cxt keeps is that copy from then on.
+   A copy whose document is not the one its report names sends nothing.
+5. If the session was archived (the export printed `archived_at`), archive
+   the new one with the command it printed as `archive`:
+
+   ```sh
+   cxt segments archive claude <id>.r<revision>
+   ```
+
+   The archive mark is not part of the report, so resend sends the session
+   unarchived, and until then it is listed, searched and summarized again
+   like any other.
+6. Delete the copy database, which also ends its access-control entry, and
+   the export's output. Also delete the exported folder unless the clone is
+   to keep it as cxt's copy of the new session; without it `cxt segments
+   doctor` only notes that no copy is kept.
+
 ## Failure and rollback
 
 The exact file/checksum/unknown-newer guard intentionally fails closed when an

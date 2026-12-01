@@ -65,6 +65,31 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   sessions; `CXT_WINDOWS_PREVIEW=1` runs every command, unsupported. A
   Windows `cxt` does not replace itself, keeps no update state and reads no
   `/etc/cxt/update.json`. Nothing changes on macOS and Linux.
+- `cxt-admin export-anchored-session --repo REPO --provider claude|codex
+  --session ID --as NEW_ID --out DIR [--expect-revision N]
+  [--expect-body-hash HASH] [--json]` recovers a session report that a later
+  report replaced, and whose conversation the server deleted with the
+  replacement, from a point-in-time copy of the database. It reads the stored
+  report and each document of its conversation, reassembled from the stored
+  chunks and checked against its hash, and writes them where cxt keeps what
+  it sent for a session, under `DIR/.cxt/sessions/<tool>/NEW_ID/`.
+  `cxt segments resend <tool> NEW_ID` then sends it to the server as a new
+  session with the same report, commit links, spawn point and documents,
+  beside the session the server holds. It writes nothing to the database: its
+  connections are read-only by default, its reads run in one read-only
+  transaction, and it neither checks nor migrates the schema, so it reads a
+  copy of an earlier release. A missing or mismatched document or chunk
+  writes nothing and is listed. It never writes into a folder that exists,
+  and refuses a `NEW_ID` that the database holds a session under, of any
+  account, or records as removed: the server would replace that session's
+  report with the copy and delete the conversation it named. Its output
+  names the uploader by username, as `cxt login` prints the account cxt is
+  signed in as, since the server stores the copy as the session of the
+  account that sends it. For an archived session it says that the copy is
+  sent unarchived and prints the `cxt segments archive` command that archives
+  it again. The commit summaries stored for the session are listed in its
+  output, since resend writes its own. See "Recovering a replaced session
+  report" in [docs/DATABASE_MIGRATIONS.md](docs/DATABASE_MIGRATIONS.md#recovering-a-replaced-session-report).
 
 ### Fixed
 
