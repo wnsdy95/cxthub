@@ -151,8 +151,13 @@ func TestPGSpawningCallIsKeptWithTheReport(t *testing.T) {
 		}
 		found := false
 		for _, summary := range listed {
-			if summary.SessionID == "session-child" {
-				found = summary.SpawnedIn != nil && *summary.SpawnedIn == (domain.AnchoredSummarySpawn{SegmentNo: 1, Rule: domain.AnchoredSpawnToolCall, CallID: "toolu_1"})
+			if summary.SessionID == "session-child" && summary.SpawnedIn != nil {
+				// Only the uploader is told whether the spawn point is open:
+				// here it is, in the segment of the pushed commit.
+				place, open := *summary.SpawnedIn, summary.SpawnedIn.Open
+				place.Open = nil
+				found = place == (domain.AnchoredSummarySpawn{SegmentNo: 1, Rule: domain.AnchoredSpawnToolCall, CallID: "toolu_1"}) &&
+					(name == "the uploader") == (open != nil) && (open == nil || *open)
 			}
 		}
 		if !found {

@@ -63,6 +63,12 @@ func TestOpenAPISchemaFieldDrift(t *testing.T) {
 		{"RemoteGitCommit", remoteGitCommitView{}},
 		{"RemoteBranch", domain.RemoteBranch{}},
 		{"RemotePull", domain.RemotePull{}},
+		// The list of sessions, with what only a session's uploader is told of it.
+		{"AnchoredSessionSummary", domain.AnchoredSessionSummary{}},
+		{"AnchoredSummarySpawn", domain.AnchoredSummarySpawn{}},
+		{"AnchoredSummaryCommit", domain.AnchoredSummaryCommit{}},
+		{"AnchoredSummaryUncommitted", domain.AnchoredSummaryUncommitted{}},
+		{"AnchoredPublicationReason", domain.AnchoredPublicationReason{}},
 	} {
 		properties := specSchemaProperties(t, spec, c.schema)
 		fields := jsonFieldNames(reflect.TypeOf(c.value))

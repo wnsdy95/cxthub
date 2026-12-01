@@ -68,6 +68,45 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- On Hold, in the Sessions tab, no longer counts your work that the team can
+  already read. It counted every part after the last commit of each of your
+  sessions and every commit of yours that GitHub does not hold, also what the
+  server had already opened, such as the sub-sessions an agent spawned in a
+  segment whose commit is pushed: on one computer whose agent spawned 319
+  sub-sessions it counted 306 items, of which 10 waited for a push. The list
+  now leaves out what is open and counts only what a push would open. A
+  sub-session that opens with the place in its parent it was spawned at is
+  shown under that place instead of on its own, unless any of it is open
+  already, it passed through a branch of its own that a push opens it with
+  (unless that place is a part after the last commit on the same branch), or
+  that place was set aside and it was not. A part whose last record is under
+  an hour old is shown as still being worked on. What was not pushed for 14
+  days or more is folded into a section of its own, and what the server would
+  open as a whole but has not stored as open is shown apart as the server's
+  problem, its commits under "Committed" since they can be on GitHub. None of
+  those count. The list has one card per root session, 20 at a time, with
+  five commits and ten parts each before the rest are asked for. A part open
+  up to a push says up to which branch's push it is open and how many turns
+  after it are not; a part the server would open the beginning of without
+  having stored it says so and still counts for the turns after it; a commit
+  whose segment the team reads the beginning of says it is open in part. A
+  commit made in two of your sessions is listed with the one whose segment is
+  not open. With a server from before this version the list counts as it did,
+  folded by root session, under its earlier lead.
+- The server tells you, in your own list of sessions
+  (`GET /api/v1/repos/{repoID}/anchored-sessions`) and nowhere else, what of
+  each session is open to the team: `open` and `open_part` on each commit's
+  segment, `open` (`whole`, `partial` or `none`) and `open_by` on the part
+  after the last commit, and `open` on where a sub-session was spawned.
+  `opens_unstored` marks what the publication rule opens with what the server
+  has read but no stored publication holds yet, such as a sub-session reported
+  before its parent, which the server stores on its next read of GitHub: on a
+  commit it is true, on the part it says whether the rule opens all of it
+  (`whole`) or only more of its beginning (`partial`). `held_turns` and
+  `held_from` say how many turns of the part the rule does not open, stored or
+  not, and when the first of them began. The marks are worked out from what
+  the list already reads; nothing new is stored, nothing opens that did not
+  before, and another member is never sent them. No migration.
 - The commit list of the Sessions tab no longer says "No session" for a
   commit a pull request was merged as, a squash commit on main among them,
   when the pull request's commits have sessions. The row counts those

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -141,10 +142,12 @@ func TestAnchoredSessionListPlacesSpawnedSessionsInTheirParent(t *testing.T) {
 	for _, summary := range listed {
 		placed[summary.SessionID] = summary.SpawnedIn
 	}
-	if got := placed["in-segment"]; got == nil || *got != (domain.AnchoredSummarySpawn{SegmentNo: 1, Rule: domain.AnchoredSpawnToolCall}) {
+	// The uploader is also told that the parent is not open at either point.
+	closed := false
+	if got := placed["in-segment"]; got == nil || !reflect.DeepEqual(*got, domain.AnchoredSummarySpawn{SegmentNo: 1, Rule: domain.AnchoredSpawnToolCall, Open: &closed}) {
 		t.Errorf("in-segment placed at %+v", got)
 	}
-	if got := placed["after-last-commit"]; got == nil || *got != (domain.AnchoredSummarySpawn{Uncommitted: true, Rule: domain.AnchoredSpawnToolCall}) {
+	if got := placed["after-last-commit"]; got == nil || !reflect.DeepEqual(*got, domain.AnchoredSummarySpawn{Uncommitted: true, Rule: domain.AnchoredSpawnToolCall, Open: &closed}) {
 		t.Errorf("after-last-commit placed at %+v", got)
 	}
 	if placed["beyond"] != nil || placed["parent-not-reported"] != nil || placed["parent"] != nil {
@@ -216,14 +219,15 @@ func TestSpawningCallIsGivenWhereTheParentIsReadableAtThatPoint(t *testing.T) {
 		return out
 	}
 	own := placed(alice)
-	if got := own["child-open"]; got == nil || *got != (domain.AnchoredSummarySpawn{SegmentNo: 1, Rule: domain.AnchoredSpawnToolCall, CallID: "toolu_open"}) {
+	opened, closed := true, false
+	if got := own["child-open"]; got == nil || !reflect.DeepEqual(*got, domain.AnchoredSummarySpawn{SegmentNo: 1, Rule: domain.AnchoredSpawnToolCall, CallID: "toolu_open", Open: &opened}) {
 		t.Fatalf("the uploader's open child: %+v", got)
 	}
-	if got := own["child-private"]; got == nil || *got != (domain.AnchoredSummarySpawn{Uncommitted: true, Rule: domain.AnchoredSpawnToolCall, CallID: "toolu_private"}) {
+	if got := own["child-private"]; got == nil || !reflect.DeepEqual(*got, domain.AnchoredSummarySpawn{Uncommitted: true, Rule: domain.AnchoredSpawnToolCall, CallID: "toolu_private", Open: &closed}) {
 		t.Fatalf("the uploader's child spawned after the last commit: %+v", got)
 	}
 	shared := placed(bob)
-	if got, listed := shared["child-open"]; !listed || got == nil || got.CallID != "toolu_open" || got.SegmentNo != 1 {
+	if got, listed := shared["child-open"]; !listed || got == nil || got.CallID != "toolu_open" || got.SegmentNo != 1 || got.Open != nil {
 		t.Fatalf("another member's view of the child spawned in an open segment: %+v", got)
 	}
 	if got, listed := shared["child-private"]; !listed || got != nil {

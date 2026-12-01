@@ -16,7 +16,7 @@ import {
 } from '../hooks';
 import {
   ANCHORED_PROVIDERS, anchoredBranchCommits, anchoredCompare, anchoredKey, anchoredNotesFor, anchoredSegmentCommits, anchoredSessionName, anchoredShortId, anchoredSnippet, anchoredShortSha, buildAnchoredIndex,
-  type AnchoredBranchUse, type AnchoredCommitRow, type AnchoredIndex, type AnchoredRemote,
+  type AnchoredBranchUse, type AnchoredCommitRow, type AnchoredHeldEntry, type AnchoredHeldGroup, type AnchoredIndex, type AnchoredRemote,
 } from '../anchoredSessions';
 import { layoutGitGraph, type GitRow } from '../anchoredGraph';
 import { commitOrigin, ownFailingCollectors, pushOriginsByHead, type CommitOrigin } from '../pushOrigins';
@@ -121,7 +121,8 @@ export function AnchoredView({ repo, member = true, manage = false, selection, h
         </AppLink>
         {member && (
           <AppLink className={`anchor-nav-item${shown.kind === 'held' ? ' on' : ''}`} href={href({ kind: 'held' })} aria-current={shown.kind === 'held' ? 'page' : undefined}>
-            {t('anchored.held')} {!sessionsQ.error && <span className="count-badge">{index.held.commits.length + index.held.uncommitted.length}</span>}
+            {/* Only what a push would open counts: what is still being worked on, set aside or not yet stored as open by the server does not. */}
+            {t('anchored.held')} {!sessionsQ.error && <span className="count-badge">{index.held.counted}</span>}
             <span className="ref-badge pending">{t('anchored.heldOnlyYou')}</span>
           </AppLink>
         )}
@@ -859,7 +860,6 @@ function SearchResults({ repo, query, href, index }: { repo: Repo; query: string
   );
 }
 
-/** The caller's own work before a push: commits the remote does not hold, and what is not committed yet. */
 /** The archived sessions: the only place they are listed. Each is opened from here and read as far as the reader may. */
 function ArchivedDetail({ index, href }: { index: AnchoredIndex; href: AnchoredHref }) {
   const t = useT();
@@ -886,36 +886,200 @@ function ArchivedDetail({ index, href }: { index: AnchoredIndex; href: AnchoredH
   );
 }
 
+/** How many root sessions' work the list of work before a push shows before the rest are asked for. */
+const HELD_GROUPS_SHOWN = 20;
+/** How many of one root session's commits, and of its parts not committed yet, the list shows before the rest are asked for. */
+const HELD_COMMITS_SHOWN = 5;
+const HELD_PARTS_SHOWN = 10;
+
+/**
+ * The caller's own work that a push would open, one card per root session: the commits the remote lacks and the parts
+ * not committed yet, with the sub-sessions that open with each. What the server opens without having stored it is
+ * said apart, as the server's problem, and what was not pushed for two weeks is folded away; neither is counted.
+ */
 function HeldDetail({ index, href }: { index: AnchoredIndex; href: AnchoredHref }) {
   const t = useT();
-  const { commits, uncommitted } = index.held;
+  const { groups, stale, stuck } = index.held;
+  const items = (list: AnchoredHeldGroup[]) => list.reduce((sum, group) => sum + group.entries.length, 0);
   return (
     <section className="anchor-detail" aria-label={t('anchored.held')}>
       <h5 className="anchor-detail-title">{t('anchored.held')}</h5>
-      <p className="anchor-card-meta">{t('anchored.heldLead')}</p>
+      {/* A server from before the marks lists everything that is not pushed, open or not; the lead says only that. */}
+      <p className="anchor-card-meta">{t(index.held.marked ? 'anchored.heldLead' : 'anchored.heldLeadUnmarked')}</p>
       {!index.remoteRead && <p className="anchor-card-meta">{t('anchored.remoteNotRead')}</p>}
-      {commits.length + uncommitted.length === 0 && <p className="empty-box">{t('anchored.heldEmpty')}</p>}
-      {commits.length > 0 && (
-        <section className="anchor-use">
-          <h6>{t('anchored.heldCommits')} <span className="count-badge">{commits.length}</span></h6>
-          <CommitRefs shas={commits} index={index} href={href} />
-        </section>
+      {stuck.length > 0 && (
+        <div className="anchor-notice anchor-held-stuck" role="status" data-held="stuck">
+          <p>{t('anchored.heldStuckLead')}</p>
+          <details>
+            <summary>{t('anchored.heldStuck')} <span className="count-badge">{items(stuck)}</span></summary>
+            <HeldGroups groups={stuck} index={index} href={href} stuck />
+          </details>
+        </div>
       )}
-      {uncommitted.length > 0 && (
-        <section className="anchor-use">
-          <h6>{t('anchored.heldUncommitted')} <span className="count-badge">{uncommitted.length}</span></h6>
-          <UncommittedCards keys={uncommitted} index={index} href={href} places />
-        </section>
+      {groups.length === 0 ? <p className="empty-box">{t('anchored.heldEmpty')}</p> : <HeldGroups groups={groups} index={index} href={href} />}
+      {stale.length > 0 && (
+        <details className="anchor-held-fold" data-held="stale">
+          <summary>{t('anchored.heldStale')} <span className="count-badge">{items(stale)}</span></summary>
+          <p className="anchor-card-meta">{t('anchored.heldStaleLead')}</p>
+          <HeldGroups groups={stale} index={index} href={href} />
+        </details>
       )}
     </section>
   );
 }
 
-function UncommittedCards({ keys, index, href, places = false }: {
-  keys: string[]; index: AnchoredIndex; href: AnchoredHref;
-  /** Also says where each part was worked on, for a list that is not of one place. */
-  places?: boolean;
+function HeldGroups({ groups, index, href, stuck = false }: {
+  groups: AnchoredHeldGroup[]; index: AnchoredIndex; href: AnchoredHref;
+  /** The list of what the server opens without having stored it, whose commits can be on GitHub. */
+  stuck?: boolean;
 }) {
+  const t = useT();
+  const [shown, setShown] = useState(HELD_GROUPS_SHOWN);
+  return (
+    <>
+      <ul className="anchor-cards anchor-held">
+        {groups.slice(0, shown).map(group => <HeldGroupCard key={group.root} group={group} index={index} href={href} stuck={stuck} />)}
+      </ul>
+      {groups.length > shown && (
+        <button type="button" className="ghost" onClick={() => setShown(shown + HELD_GROUPS_SHOWN)}>
+          {t('anchored.showMore', { count: Math.min(HELD_GROUPS_SHOWN, groups.length - shown) })}
+        </button>
+      )}
+    </>
+  );
+}
+
+/** One root session's work in the list: its commits the remote lacks, then its parts not committed yet. */
+function HeldGroupCard({ group, index, href, stuck }: { group: AnchoredHeldGroup; index: AnchoredIndex; href: AnchoredHref; stuck: boolean }) {
+  const t = useT();
+  const [allCommits, setAllCommits] = useState(false);
+  const [allParts, setAllParts] = useState(false);
+  const root = index.sessions.get(group.root);
+  const commits = group.entries.filter(entry => entry.kind === 'commit');
+  const parts = group.entries.filter(entry => entry.kind === 'part');
+  const listed = allCommits ? commits : commits.slice(0, HELD_COMMITS_SHOWN);
+  // What is still being worked on comes first, so it stays in sight.
+  const listedParts = allParts ? parts : parts.slice(0, HELD_PARTS_SHOWN);
+  const items = (
+    <>
+      {commits.length > 0 && (
+        <section className="anchor-held-items">
+          <h6>{t(stuck ? 'anchored.heldCommitsStuck' : 'anchored.heldCommits')} <span className="count-badge">{commits.length}</span></h6>
+          <ul className="anchor-refs">
+            {listed.map(entry => <HeldCommit key={`${entry.class}:${entry.partial ? 'in-part:' : ''}${entry.sha}`} entry={entry} index={index} href={href} />)}
+          </ul>
+          {listed.length < commits.length && (
+            <button type="button" className="ghost mini" onClick={() => setAllCommits(true)}>{t('anchored.showMore', { count: commits.length - listed.length })}</button>
+          )}
+        </section>
+      )}
+      {parts.length > 0 && (
+        <section className="anchor-held-items">
+          <h6>{t('anchored.heldUncommitted')} <span className="count-badge">{parts.length}</span></h6>
+          <ul className="anchor-refs">
+            {listedParts.map(entry => <HeldPart key={entry.key} entry={entry} index={index} href={href} root={entry.key === group.root} />)}
+          </ul>
+          {listedParts.length < parts.length && (
+            <button type="button" className="ghost mini" onClick={() => setAllParts(true)}>{t('anchored.showMore', { count: parts.length - listedParts.length })}</button>
+          )}
+        </section>
+      )}
+    </>
+  );
+  return (
+    <li className="anchor-card" data-held-root={group.root}>
+      {root ? <SessionCard summary={root} index={index} href={href} selection={{ kind: 'session', provider: root.provider, id: root.session_id }}>{items}</SessionCard> : items}
+    </li>
+  );
+}
+
+function HeldCommit({ entry, index, href }: { entry: AnchoredHeldEntry; index: AnchoredIndex; href: AnchoredHref }) {
+  const t = useT();
+  const sha = entry.sha!;
+  return (
+    <li data-held-commit={sha} data-held-class={entry.class}>
+      <AppLink href={href({ kind: 'commit', sha })}><code>{anchoredShortSha(sha)}</code></AppLink>{' '}
+      <span>{index.commitBySha.get(sha)?.subject}</span>{' '}
+      {entry.links.map(link => {
+        const summary = index.sessions.get(link.key);
+        return summary && (
+          <AppLink key={`${link.key}#${link.segment}`} className="ref-badge" title={[sessionTitle(summary, t), summary.session_id].filter(Boolean).join(' · ')}
+            href={href({ kind: 'session', provider: summary.provider, id: summary.session_id, segment: link.segment })}>
+            {ANCHORED_PROVIDERS[summary.provider]?.name ?? summary.provider} {anchoredShortId(summary.session_id)} · {t('anchored.segmentNo', { no: link.segment })}
+          </AppLink>
+        );
+      })}
+      {entry.partial && <p className="anchor-card-meta" data-held-partial="">{t('anchored.heldPartialSome')}</p>}
+      <HeldSubs keys={entry.subs} index={index} href={href} />
+    </li>
+  );
+}
+
+/** A part after the last commit in the list. The root session's own part is named by the card it is on. */
+function HeldPart({ entry, index, href, root }: { entry: AnchoredHeldEntry; index: AnchoredIndex; href: AnchoredHref; root: boolean }) {
+  const t = useT();
+  const summary = index.sessions.get(entry.key);
+  const part = summary?.uncommitted;
+  if (!summary || !part) return null;
+  const partial = entry.partial;
+  const rest = href({ kind: 'session', provider: summary.provider, id: summary.session_id, rest: true });
+  const working = entry.class === 'in-progress' && <span className="ref-badge pending">{t('anchored.heldStillWorking')}</span>;
+  const extent = (
+    <>
+      {t('anchored.commandCount', { count: part.commands })}
+      {part.started_at && <> · <time dateTime={part.started_at}>{when(part.started_at, true)}</time></>}
+      {part.ended_at && <> – <time dateTime={part.ended_at}>{when(part.ended_at, true)}</time></>}
+    </>
+  );
+  return (
+    <li data-held-part={entry.key} data-held-class={entry.class}>
+      {root ? (
+        <><AppLink href={rest}>{t('anchored.afterLastCommit')}</AppLink> · {extent} {working}</>
+      ) : (
+        <>
+          <ProviderMark provider={summary.provider} />{' '}
+          <SessionName summary={summary} href={rest} />
+          {summary.sub && <span className="ref-badge">{t('anchored.subSession')}</span>}
+          {working}
+          <p className="anchor-card-meta">{t('anchored.afterLastCommit')} · {extent}</p>
+        </>
+      )}
+      {part.places.length > 0 && (
+        <p className="anchor-card-meta">
+          {part.places.map((place, at) => (
+            <span key={at}>
+              {place.worktree && <>{t('anchored.worktreeTitle')} <code>{place.worktree}</code> </>}
+              {place.branch && <AppLink className="ref-badge branch" href={href({ kind: 'branch', name: place.branch })}>{place.branch}</AppLink>}{' '}
+            </span>
+          ))}
+        </p>
+      )}
+      {partial && (
+        <p className="anchor-card-meta" data-held-partial={partial.unstored ? 'unstored' : ''}>
+          {partial.unstored ? (partial.turns ? t('anchored.heldPartialUnstored', { count: partial.turns }) : t('anchored.heldPartialUnstoredRest'))
+            : !partial.branch ? t('anchored.heldPartialSome')
+              : partial.turns ? t('anchored.heldPartial', { branch: partial.branch, count: partial.turns }) : t('anchored.heldPartialRest', { branch: partial.branch })}
+        </p>
+      )}
+      <HeldSubs keys={entry.subs} index={index} href={href} />
+    </li>
+  );
+}
+
+/** The sub-sessions that open with one item of the list, folded away. */
+function HeldSubs({ keys, index, href }: { keys: string[]; index: AnchoredIndex; href: AnchoredHref }) {
+  const t = useT();
+  const sessions = keys.map(key => index.sessions.get(key)).filter((summary): summary is AnchoredSessionSummary => Boolean(summary));
+  if (sessions.length === 0) return null;
+  return (
+    <details className="anchor-held-subs" data-held-subs={sessions.length}>
+      <summary>{t('anchored.heldWithParent', { count: sessions.length })}</summary>
+      <SessionLinks sessions={sessions} index={index} href={href} />
+    </details>
+  );
+}
+
+function UncommittedCards({ keys, index, href }: { keys: string[]; index: AnchoredIndex; href: AnchoredHref }) {
   const t = useT();
   return (
     <ul className="anchor-cards">
@@ -931,16 +1095,6 @@ function UncommittedCards({ keys, index, href, places = false }: {
                   {t('anchored.afterLastCommit')} · {t('anchored.commandCount', { count: part.commands })}
                   {part.started_at && <> · <time dateTime={part.started_at}>{when(part.started_at, true)}</time></>}
                   {part.ended_at && <> – <time dateTime={part.ended_at}>{when(part.ended_at, true)}</time></>}
-                </p>
-              )}
-              {places && part && part.places.length > 0 && (
-                <p className="anchor-card-meta">
-                  {part.places.map((place, at) => (
-                    <span key={at}>
-                      {place.worktree && <>{t('anchored.worktreeTitle')} <code>{place.worktree}</code> </>}
-                      {place.branch && <AppLink className="ref-badge branch" href={href({ kind: 'branch', name: place.branch })}>{place.branch}</AppLink>}{' '}
-                    </span>
-                  ))}
                 </p>
               )}
             </SessionCard>
