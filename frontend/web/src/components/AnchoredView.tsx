@@ -382,8 +382,11 @@ function AnchoredCommits({ index, origins, selected, base, highlighted, marked, 
           const on = commit.sha === selected;
           // Only once the remote was read can a commit be said to be missing there.
           const missing = index.remoteRead && !commit.remote;
+          // A commit a pull request was merged as is named with the other sessions of that pull request's commits, after its own.
+          const through = commit.mergedSessions?.length ?? 0;
+          const none = commit.links.length === 0 && through === 0;
           // A commit without a session says where it was pushed from, when that is known.
-          const origin = commit.links.length === 0 && sessionsRead ? commitOrigin(origins, commit.pushHead) : undefined;
+          const origin = none && sessionsRead ? commitOrigin(origins, commit.pushHead) : undefined;
           return (
             <li key={commit.sha}>
               <AppLink className={`anchor-commit${on ? ' on' : ''}${highlighted.includes(commit.sha) ? ' hl' : ''}${marked.includes(commit.sha) ? ' in' : ''}`}
@@ -399,9 +402,14 @@ function AnchoredCommits({ index, origins, selected, base, highlighted, marked, 
                   <span className="anchor-commit-meta">
                     <code>{anchoredShortSha(commit.sha)}</code>
                     {commit.at && <time dateTime={commit.at}>{when(commit.at, true)}</time>}
-                    {commit.links.length > 0
-                      ? <span className="count-badge">{t('anchored.segmentCount', { count: commit.links.length })}</span>
-                      : sessionsRead && <span className="anchor-none">{t('anchored.noContext')}</span>}
+                    {commit.links.length > 0 && <span className="count-badge">{t('anchored.segmentCount', { count: commit.links.length })}</span>}
+                    {through > 0 && commit.merged !== undefined && (
+                      <span className="count-badge anchor-through" data-through={commit.merged} title={t('anchored.throughPullHint', { number: commit.merged })}>
+                        <span className="anchor-through-count">{t('anchored.throughCount', { count: through })}</span>{' '}
+                        <span className="anchor-through-pull">{t('anchored.throughPull', { number: commit.merged })}</span>
+                      </span>
+                    )}
+                    {none && sessionsRead && <span className="anchor-none">{t('anchored.noContext')}</span>}
                     {origin && <span className="anchor-none" data-origin={origin.push.state}>{t(`anchored.origin_${origin.push.state}`)}</span>}
                     {missing && <span className="anchor-none">{t('anchored.notPushed')}</span>}
                   </span>

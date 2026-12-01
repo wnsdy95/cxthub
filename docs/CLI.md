@@ -540,6 +540,15 @@ each summary says the commit of the walk it stands at (`at`) and the pull
 request it was reached through (`pull`). Any other commit that is on no branch
 of GitHub is not on the walk.
 
+The commit list of the Sessions tab treats a commit a pull request was merged
+as the same way: after the segments that end at the commit itself, if any, it
+counts the other sessions of the pull request's other commits, each session
+once, and names the pull request they came through ("2 sessions via #604").
+Opening the commit lists the pull request's commits, each with its segments.
+A commit without any session says where it was pushed from, when the server
+saw that push: each commit of the list names the newest commit of the push it
+came with (`head`).
+
 The Sessions tab searches all of this at once: pull request titles, branch
 names, commit subjects and the beginning of commit numbers, the conversations
 and the notes. Each result says which of these it is. A reader is answered

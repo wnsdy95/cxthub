@@ -191,7 +191,36 @@ const graph = render(undefined, true);
 assert.deepEqual([...graph.matchAll(/data-commit="([0-9a-f])[0-9a-f]{39}" data-lane="(\d)"/g)].map(match => match[1] + match[2]), ['e0', 'd2', 'c1', 'b1', 'a0'],
   'the default branch keeps the first lane; the merged line and the unmerged branch get their own');
 assert.equal(count(graph, /<svg class="anchor-lanes"/g), 5);
-assert.match(graph, /data-commit="e{40}".*?<span class="ref-badge branch">main<\/span><span class="ref-badge">#7<\/span>Merge pull request<\/span>.*?No session/s);
+// The commit pull request 7 was merged as is listed with the sessions of the pull request's commits, each once: b and c
+// end one segment of one session. It has none of its own, and opening it shows them under the pull request (below).
+const rowOf = (html: string, letter: string) => html.match(new RegExp(`data-commit="${letter}{40}".*?</li>`, 's'))?.[0] ?? '';
+const mergeRow = rowOf(graph, 'e');
+assert.match(mergeRow, /<span class="ref-badge branch">main<\/span><span class="ref-badge">#7<\/span>Merge pull request<\/span>/);
+assert.match(mergeRow, /<span class="count-badge anchor-through" data-through="7" title="The sessions of the commits of pull request #7, which was merged as this commit\. Open the commit to see them\."><span class="anchor-through-count">1 session<\/span> <span class="anchor-through-pull">via #7<\/span><\/span>/,
+  'the count and the pull request it came through are apart, so a narrow line cuts only the pull request');
+assert.doesNotMatch(mergeRow, /No session|segment/, 'a merged pull request\'s commit is not said to have no session');
+{
+  // A merge commit a session made keeps that session's segment first; the pull request's sessions follow, a session
+  // that made several of its commits counted once.
+  const merger: AnchoredSessionSummary = { ...summaries[0], session_id: 'merge-session', segments: 1, uncommitted: undefined,
+    commits: [{ sha: sha('e'), segment_no: 1, rule: 'printed-number', subject: 'Merge pull request', created_at: at(40) }] };
+  const helper: AnchoredSessionSummary = { ...summaries[0], session_id: 'helper-session', segments: 1, uncommitted: undefined,
+    commits: [{ sha: sha('c'), segment_no: 1, rule: 'printed-number', subject: 'Fix the parser tests', created_at: at(21) }] };
+  const own = rowOf(render(undefined, true, [...summaries, merger, helper]), 'e');
+  assert.match(own, /<span class="count-badge">1 segment<\/span><span class="count-badge anchor-through" data-through="7"[^>]*><span class="anchor-through-count">2 sessions<\/span> <span class="anchor-through-pull">via #7<\/span><\/span>/);
+  assert.doesNotMatch(own, /No session/);
+  // A session that made a commit of the pull request and then the merge commit is named by its segment there, once:
+  // nothing else came through the pull request.
+  const worker: AnchoredSessionSummary = { ...summaries[0], session_id: 'worker-session', segments: 2, uncommitted: undefined,
+    commits: [{ sha: sha('c'), segment_no: 1, rule: 'printed-number', subject: 'Fix the parser tests', created_at: at(21) },
+      { sha: sha('e'), segment_no: 2, rule: 'printed-number', subject: 'Merge pull request', created_at: at(40) }] };
+  const once = rowOf(render(undefined, true, [worker]), 'e');
+  assert.match(once, /<span class="count-badge">1 segment<\/span>/);
+  assert.doesNotMatch(once, /data-through|anchor-through|No session/, 'one session is not counted in both badges');
+}
+assert.equal(translate('ko', 'anchored.throughCount', { count: 2 }), '\uC138\uC158 2');
+assert.equal(translate('ko', 'anchored.throughPull', { number: 604 }), '#604 \uACBD\uC720');
+assert.match(translate('ko', 'anchored.throughPullHint', { number: 604 }), /^\uC774 \uCEE4\uBC0B\uC73C\uB85C \uBCD1\uD569\uB41C PR #604\uC758 /);
 assert.match(graph, /data-commit="d{40}".*?Quiet change<\/span>.*?No session/s);
 assert.match(graph, /data-commit="b{40}".*?1 segment/s);
 assert.doesNotMatch(graph, /not on the remote/, 'every commit of the reports is on the remote here');

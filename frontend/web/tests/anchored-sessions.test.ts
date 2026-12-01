@@ -338,6 +338,59 @@ test('a pull request merged by squash joins its branch to the commit it became; 
   assert.equal(merge.joined, undefined, 'its parents are not known, so a join could stand where a parent is');
 });
 
+test('a commit a pull request was merged as is named with the sessions of the pull request\'s commits, each once', () => {
+  const index = buildAnchoredIndex([
+    summary('one', { segments: 2, commits: [
+      { sha: sha('1'), segment_no: 1, rule: 'printed-number', on_remote: true },
+      { sha: sha('2'), segment_no: 2, rule: 'printed-number', on_remote: true },
+    ] }),
+    summary('two', { segments: 1, commits: [{ sha: sha('2'), segment_no: 1, rule: 'same-folder-and-time', on_remote: true }] }),
+    // The session that merged the pull request: the merge commit is its own.
+    summary('merger', { segments: 1, commits: [{ sha: sha('e'), segment_no: 1, rule: 'printed-number', on_remote: true }] }),
+    summary('archived', { archived_at: at(50), segments: 1, commits: [{ sha: sha('1'), segment_no: 1, rule: 'printed-number', on_remote: true }] }),
+  ], [], { remote });
+  const row = (letter: string) => index.commitBySha.get(sha(letter))!;
+  assert.deepEqual(row('e').mergedSessions, ['claude:one', 'claude:two'], 'the newest commit\'s first; a session that made both commits is named once');
+  assert.deepEqual(row('e').links.map(link => link.session_id), ['merger'], 'its own segment stays its own, so opening it shows what it did');
+  assert.deepEqual([row('1').mergedSessions, row('2').mergedSessions, row('b').mergedSessions], [undefined, undefined, undefined],
+    'only the commit the pull request became stands for its commits');
+  assert.equal(buildAnchoredIndex([], [], { remote }).commitBySha.get(sha('e'))!.mergedSessions, undefined, 'none when no commit of it has a session');
+
+  // The session that made a commit of the pull request and then merged it is named by its segment at the merge, once.
+  const worked = buildAnchoredIndex([
+    summary('worker', { segments: 2, commits: [
+      { sha: sha('1'), segment_no: 1, rule: 'printed-number', on_remote: true },
+      { sha: sha('e'), segment_no: 2, rule: 'printed-number', on_remote: true },
+    ] }),
+  ], [], { remote }).commitBySha.get(sha('e'))!;
+  assert.deepEqual([worked.links.map(link => `${link.session_id}#${link.segment_no}`), worked.mergedSessions], [['worker#2'], undefined],
+    'a session the commit has a segment of is not counted again as coming through the pull request');
+  const joined = buildAnchoredIndex([
+    summary('worker', { segments: 2, commits: [
+      { sha: sha('1'), segment_no: 1, rule: 'printed-number', on_remote: true },
+      { sha: sha('e'), segment_no: 2, rule: 'printed-number', on_remote: true },
+    ] }),
+    summary('helper', { segments: 1, commits: [{ sha: sha('2'), segment_no: 1, rule: 'printed-number', on_remote: true }] }),
+  ], [], { remote }).commitBySha.get(sha('e'))!;
+  assert.deepEqual(joined.mergedSessions, ['claude:helper'], 'only the sessions the commit has no segment of');
+
+  // Merged by squash, and by fast-forward as its own newest commit. A commit of a report the remote list has not reached
+  // yet counts, and so does a copy: a rebased commit is shown at its copy.
+  const squashed: AnchoredRemote = { ...remote, pulls: [
+    { number: 11, title: 'squashed', state: 'merged', head_ref: 's', head_sha: sha('2'), base_ref: 'main', merge_sha: sha('9'), commits: [sha('3'), sha('2')], updated_at: at(30) },
+    { number: 12, title: 'fast-forward', state: 'merged', head_ref: 'f', head_sha: sha('b'), base_ref: 'main', merge_sha: sha('b'), commits: [sha('a'), sha('b')], updated_at: at(30) },
+  ] };
+  const merged = buildAnchoredIndex([
+    summary('local', { segments: 1, commits: [{ sha: sha('3'), segment_no: 1, rule: 'printed-number', subject: 'not read yet', created_at: at(3) }] }),
+    summary('rebased', { segments: 1, commits: [{ sha: sha('c'), segment_no: 1, rule: 'printed-number', on_remote: false, copies: [sha('2')] }] }),
+    summary('first', { segments: 1, commits: [{ sha: sha('a'), segment_no: 1, rule: 'printed-number', on_remote: true }] }),
+    summary('last', { segments: 1, commits: [{ sha: sha('b'), segment_no: 1, rule: 'printed-number', on_remote: true }] }),
+  ], [], { remote: squashed });
+  assert.deepEqual([merged.commitBySha.get(sha('9'))!.merged, merged.commitBySha.get(sha('9'))!.mergedSessions], [11, ['claude:rebased', 'claude:local']]);
+  assert.deepEqual(merged.commitBySha.get(sha('b'))!.mergedSessions, ['claude:first'], 'the commit itself is not among the commits it stands for');
+  assert.deepEqual(merged.commitBySha.get(sha('b'))!.links.map(link => link.session_id), ['last']);
+});
+
 test('a session is named by the newest commit it made, else by where its uncommitted work was done', () => {
   assert.deepEqual(anchoredSessionTitle(summary('s', { commits: [
     { sha: sha('a'), segment_no: 1, rule: 'printed-number', subject: 'Add the parser', created_at: at(10) },
