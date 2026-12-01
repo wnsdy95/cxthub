@@ -42,8 +42,8 @@ Before starting API, MCP, or worker processes, follow the
 [explicit migration procedure](../docs/DATABASE_MIGRATIONS.md): drain the old
 release, review the backup and compatible image/schema pair, apply with the
 operator image using `--apply`, give the runtime accounts their rights on the
-tables of this release (`schemas/db/runtime_rights/0161_0170.sql` and
-`schemas/db/runtime_rights/0172.sql`), verify,
+tables of this release (`schemas/db/runtime_rights/0161_0170.sql`,
+`schemas/db/runtime_rights/0172.sql` and `schemas/db/runtime_rights/0173.sql`), verify,
 then start runtime services with their separate DML credentials. On Render,
 [`render-runtime-rights.yaml`](render-runtime-rights.yaml) gives those rights
 from inside the database's private network, with the IP allow list closed:
@@ -142,6 +142,24 @@ same as for 0171, with one step more, the rights:
    [Upgrading to 0172](../docs/DATABASE_MIGRATIONS.md#upgrading-to-0172)).
 8. Open a profile: `/api/v1/public/users/<handle>/token-activity` answers
    200. Leave automatic deploys off.
+
+### Upgrading a 0172 database to 0173, and billing
+
+Migration 0173 adds billing's tables. The window is the one for 0172, with
+`schemas/db/runtime_rights/0173.sql` as the rights script (the rights job runs
+all three scripts). See
+[Upgrading to 0173](../docs/DATABASE_MIGRATIONS.md#upgrading-to-0173).
+
+Billing is configured on `cxthub-api` only, in the dashboard: `PAYPAL_ENV`,
+`PAYPAL_CLIENT_ID`, `PAYPAL_CLIENT_SECRET`, `PAYPAL_WEBHOOK_ID`, the twelve
+`PAYPAL_PLAN_{BASIC,PRO,UNLIMITED}_{MONTHLY,ANNUAL}_{PROMO,REGULAR}` and,
+optionally, `BILLING_PROMO_UNTIL`. `scripts/paypal-billing-setup.sh` creates
+the plans and the webhook and prints the values that are not secret. Without
+every variable the API logs `billing: off: set ...` and answers 503 on the
+billing routes; `cxthub-mcp` needs none of them. After a deploy, the API log
+shows `billing: on (PayPal live)`, and any plan whose prices differ from the
+server's in `billing: plans refused for checkout ...`. See
+[billing](../docs/BILLING.md).
 
 ### Deploying the release that stops opening by branch push
 

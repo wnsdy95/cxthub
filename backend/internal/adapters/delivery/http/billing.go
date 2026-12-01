@@ -1,0 +1,182 @@
+package http
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"net/http"
+	"time"
+
+	"github.com/wnsdy95/cxthub/backend/internal/domain"
+	"github.com/wnsdy95/cxthub/backend/internal/ports/outbound"
+)
+
+// Billing is the billing service the routes under /api/v1/billing answer
+// from. Without one every billing route answers 503 billing_unavailable and
+// nothing else changes.
+type Billing interface {
+	Catalog() domain.BillingCatalog
+	Overview(ctx context.Context, account string) (domain.BillingOverview, error)
+	Checkout(ctx context.Context, account string, checkout domain.BillingCheckout) (domain.BillingRedirect, error)
+	Confirm(ctx context.Context, account, subscriptionID string) (domain.BillingOverview, error)
+	Cancel(ctx context.Context, account string) (domain.BillingOverview, error)
+	ChangeSeats(ctx context.Context, account string, seats int) (domain.BillingRedirect, error)
+	HandleWebhook(ctx context.Context, delivery outbound.BillingWebhookDelivery) error
+}
+
+func (s *Server) SetBilling(b Billing) { s.billing = b }
+
+// billingBodyLimit bounds every billing request body; a PayPal event is a few
+// kilobytes.
+const billingBodyLimit = 256 << 10
+
+func (s *Server) registerBillingRoutes(mux *http.ServeMux) {
+	mux.HandleFunc("GET /api/v1/billing/plans", s.billingPlans)
+	mux.HandleFunc("GET /api/v1/billing", s.requireUser(s.billingOverview))
+	mux.HandleFunc("POST /api/v1/billing/checkout", s.requireUser(s.rateLimit(10, time.Minute, s.billingCheckout)))
+	mux.HandleFunc("POST /api/v1/billing/confirm", s.requireUser(s.rateLimit(20, time.Minute, s.billingConfirm)))
+	mux.HandleFunc("POST /api/v1/billing/cancel", s.requireUser(s.rateLimit(5, time.Minute, s.billingCancel)))
+	mux.HandleFunc("POST /api/v1/billing/seats", s.requireUser(s.rateLimit(10, time.Minute, s.billingSeats)))
+	mux.HandleFunc("POST /api/v1/billing/paypal/webhook", s.billingWebhook)
+}
+
+func (s *Server) billingAvailable(w http.ResponseWriter) bool {
+	w.Header().Set("Cache-Control", "no-store")
+	if s.billing == nil {
+		s.respond(w, nil, domain.ErrBillingUnavailable)
+		return false
+	}
+	return true
+}
+
+func (s *Server) billingPlans(w http.ResponseWriter, r *http.Request) {
+	if !s.billingAvailable(w) {
+		return
+	}
+	s.respond(w, s.billing.Catalog(), nil)
+}
+
+func (s *Server) billingOverview(w http.ResponseWriter, r *http.Request) {
+	if !s.billingAvailable(w) {
+		return
+	}
+	u, _ := userFrom(r.Context())
+	out, err := s.billing.Overview(r.Context(), u.ID)
+	s.respond(w, out, err)
+}
+
+// billingCheckout takes a tier, an interval and a number of people, never an
+// amount: the price is the provider plan's.
+func (s *Server) billingCheckout(w http.ResponseWriter, r *http.Request) {
+	if !s.billingAvailable(w) {
+		return
+	}
+	var body domain.BillingCheckout
+	if !s.decodeBilling(w, r, &body) {
+		return
+	}
+	u, _ := userFrom(r.Context())
+	out, err := s.billing.Checkout(r.Context(), u.ID, body)
+	s.respond(w, out, err)
+}
+
+func (s *Server) billingConfirm(w http.ResponseWriter, r *http.Request) {
+	if !s.billingAvailable(w) {
+		return
+	}
+	var body struct {
+		SubscriptionID string `json:"subscription_id"`
+	}
+	if !s.decodeBilling(w, r, &body) {
+		return
+	}
+	u, _ := userFrom(r.Context())
+	out, err := s.billing.Confirm(r.Context(), u.ID, body.SubscriptionID)
+	s.respond(w, out, err)
+}
+
+func (s *Server) billingCancel(w http.ResponseWriter, r *http.Request) {
+	if !s.billingAvailable(w) {
+		return
+	}
+	u, _ := userFrom(r.Context())
+	out, err := s.billing.Cancel(r.Context(), u.ID)
+	s.respond(w, out, err)
+}
+
+func (s *Server) billingSeats(w http.ResponseWriter, r *http.Request) {
+	if !s.billingAvailable(w) {
+		return
+	}
+	var body struct {
+		Seats int `json:"seats"`
+	}
+	if !s.decodeBilling(w, r, &body) {
+		return
+	}
+	u, _ := userFrom(r.Context())
+	out, err := s.billing.ChangeSeats(r.Context(), u.ID, body.Seats)
+	s.respond(w, out, err)
+}
+
+func (s *Server) decodeBilling(w http.ResponseWriter, r *http.Request, v any) bool {
+	if !isJSONBody(r) {
+		s.writeError(w, http.StatusUnsupportedMediaType, "bad_request", "Content-Type must be application/json")
+		return false
+	}
+	decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, billingBodyLimit))
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(v); err != nil {
+		var tooLarge *http.MaxBytesError
+		if errors.As(err, &tooLarge) {
+			s.writeError(w, http.StatusRequestEntityTooLarge, "payload_too_large", "request body exceeds transport limit")
+			return false
+		}
+		s.writeDecodeError(w, err)
+		return false
+	}
+	return true
+}
+
+// billingWebhook receives PayPal's deliveries. It has no session: PayPal is
+// authenticated by asking PayPal to verify the delivery's signature over its
+// exact bytes. A delivery that does not verify answers 400; one the server
+// could not process answers an error status, and PayPal delivers it again.
+// Nothing of the delivery is logged.
+func (s *Server) billingWebhook(w http.ResponseWriter, r *http.Request) {
+	if !s.billingAvailable(w) {
+		return
+	}
+	raw, err := io.ReadAll(http.MaxBytesReader(w, r.Body, billingBodyLimit))
+	if err != nil {
+		s.writeError(w, http.StatusRequestEntityTooLarge, "payload_too_large", "webhook exceeds size limit")
+		return
+	}
+	err = s.billing.HandleWebhook(r.Context(), outbound.BillingWebhookDelivery{
+		AuthAlgo:         r.Header.Get("PAYPAL-AUTH-ALGO"),
+		CertURL:          r.Header.Get("PAYPAL-CERT-URL"),
+		TransmissionID:   r.Header.Get("PAYPAL-TRANSMISSION-ID"),
+		TransmissionSig:  r.Header.Get("PAYPAL-TRANSMISSION-SIG"),
+		TransmissionTime: r.Header.Get("PAYPAL-TRANSMISSION-TIME"),
+		Body:             raw,
+	})
+	s.respond(w, map[string]bool{"accepted": err == nil}, err)
+}
+
+// storageWritable refuses an upload to a repository whose space is read-only
+// (402 storage_limit) before any of it is read. The route's guard has
+// already admitted the caller.
+func (s *Server) storageWritable(next http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if checker, ok := s.id.(interface {
+			RequireStorageWritable(context.Context, domain.ContentHash) error
+		}); ok {
+			if err := checker.RequireStorageWritable(r.Context(), s.repoID(r)); err != nil {
+				s.respond(w, nil, err)
+				return
+			}
+		}
+		next(w, r)
+	}
+}

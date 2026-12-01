@@ -18,8 +18,14 @@ type StoragePolicy struct {
 	GraceUntil    *time.Time `json:"grace_until"`
 }
 
+// Validate checks a policy before it is stored. free, basic, pro and
+// unlimited are the plans billing puts on a space
+// (BillingEntitlement.StoragePolicy); team and enterprise are provisioned by
+// the operator and never changed by billing.
 func (p StoragePolicy) Validate() error {
-	if p.Plan != "free" && p.Plan != "team" && p.Plan != "enterprise" {
+	switch p.Plan {
+	case "free", "team", "enterprise", string(BillingTierBasic), string(BillingTierPro), string(BillingTierUnlimited):
+	default:
 		return ErrValidation
 	}
 	if p.IncludedBytes < 0 || p.IncludedBytes > 1<<60 || p.GraceBytes < 0 || p.GraceBytes > 1<<60 || (p.MaxBytes != nil && (*p.MaxBytes < 0 || *p.MaxBytes > 1<<60)) {
@@ -30,6 +36,18 @@ func (p StoragePolicy) Validate() error {
 	}
 	if p.Plan == "free" && p.PayAsYouGo {
 		return ErrValidation
+	}
+	if terms, ok := BillingTerms(BillingTier(p.Plan)); ok {
+		if p.PayAsYouGo {
+			return fmt.Errorf("%w: %s caps storage and meters nothing", ErrValidation, p.Plan)
+		}
+		if terms.StoragePerUnit {
+			if p.IncludedBytes <= 0 || p.IncludedBytes%terms.StorageBytes != 0 {
+				return fmt.Errorf("%w: %s includes %d bytes for each bundle", ErrValidation, p.Plan, terms.StorageBytes)
+			}
+		} else if p.IncludedBytes != terms.StorageBytes {
+			return fmt.Errorf("%w: %s includes %d bytes", ErrValidation, p.Plan, terms.StorageBytes)
+		}
 	}
 	return nil
 }

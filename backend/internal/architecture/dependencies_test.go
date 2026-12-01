@@ -25,8 +25,8 @@ func TestIndependentServerDependencies(test *testing.T) {
 	}
 	for command, forbidden := range map[string][]string{
 		"cxtd":       {"/internal/mcpserver", "/internal/adapters/delivery/mcp"},
-		"cxt-mcp":    {"/internal/adapters/delivery/http", "/internal/adapters/githubapp", "/internal/adapters/gitevidence", "/internal/adapters/resend"},
-		"cxt-worker": {"/internal/mcpserver", "/internal/adapters/delivery/http", "/internal/adapters/delivery/mcp"},
+		"cxt-mcp":    {"/internal/adapters/delivery/http", "/internal/adapters/githubapp", "/internal/adapters/gitevidence", "/internal/adapters/resend", "/internal/adapters/paypal"},
+		"cxt-worker": {"/internal/mcpserver", "/internal/adapters/delivery/http", "/internal/adapters/delivery/mcp", "/internal/adapters/paypal"},
 	} {
 		for _, variant := range []struct {
 			name string

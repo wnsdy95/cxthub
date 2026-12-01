@@ -55,10 +55,10 @@ and offline tooling; production roots do not receive its apply capability.
 
 ## Current release catalog
 
-This source release requires the complete 172-file SQL bundle, from
-`0001_init.sql` through `0172_anchored_session_usage.sql`. Its catalog
+This source release requires the complete 173-file SQL bundle, from
+`0001_init.sql` through `0173_billing.sql`. Its catalog
 digest is
-`990b7e7442cd00d9e385ee30603adc68926a04178d5d3d252f252db54e7a3dee`, matching
+`021719ee6ef02468d9160e2c6f4617c9d619539e42608c00aeb15e5d3af435c9`, matching
 `releasedMigrationCatalogSHA256` in
 `backend/internal/adapters/store/migration_manifest.go`. Ship that exact bundle
 with the corresponding API, MCP, worker and operator artifacts. The current
@@ -281,8 +281,21 @@ updated with it) and every profile's token activity answers "internal server
 error", and the log says `permission denied for table anchored_session_usage`. Both runtime
 services need it: the API writes usage and publications, and the MCP service's
 principal is given the same rights so that what either may do stays the same.
-The one-off Render job (`deploy/render-runtime-rights.yaml`) runs both scripts
-in order.
+Migration 0173 creates two tables, `billing_subscriptions` and
+`billing_events`, with a script of its own that follows the same rule: a
+principal that reads `repos` reads them, and a principal that writes `repos`
+inserts and updates in both and deletes from `billing_events` (processed
+events are deleted once PayPal no longer delivers them again). Run it after
+`--apply`, as the migration principal:
+
+```sh
+psql "$CXT_POSTGRES_DSN" -v ON_ERROR_STOP=1 -f schemas/db/runtime_rights/0173.sql
+```
+
+Without it every billing request answers "internal server error" (the log says
+`permission denied for table billing_subscriptions`), while the rest of the
+server keeps working. The one-off Render job (`deploy/render-runtime-rights.yaml`)
+runs the three scripts in order.
 
 ## Operator image and invocation
 
@@ -493,6 +506,53 @@ with its owners and rights, rotate the epoch of every restored repository as
 for [Upgrading to 0171](#upgrading-to-0171), and start the previous release
 against it. What was written after the backup is lost; the usage comes back
 when each cxt uploads its sessions again.
+
+### Upgrading to 0173
+
+A database that holds 0172 needs only 0173. It adds the two billing tables
+(see [billing](BILLING.md)) and lets `storage_accounts.plan` hold `basic`,
+`pro` and `unlimited`; it changes no row and destroys nothing. The two releases
+still do not share a database:
+
+- A server of the previous release does not start on a database with 0173:
+  `database contains migration "0173_billing.sql" absent from this image`.
+- A server of this release does not start before 0173 is applied:
+  `migration "0173_billing.sql" is not applied`.
+- The operator image of the previous release cannot apply 0173.
+
+So, in a window, as for [0172](#upgrading-to-0172):
+
+1. Build the operator image and the API and MCP images of this release before
+   the window, and keep automatic deploys of both services off.
+2. Stop the API, MCP and worker of the previous release.
+3. Take a backup with owners and rights, and check that it reads back.
+4. Apply with the operator image of this release: `--apply` prints
+   `{"mode":"apply","applied":1,"verified":true}`.
+5. Give the runtime principals their rights on the new tables:
+   `psql "$CXT_POSTGRES_DSN" -v ON_ERROR_STOP=1 -f schemas/db/runtime_rights/0173.sql`.
+6. Check without `--apply`.
+7. Start the API, MCP and worker of this release; each logs `schema: verified`.
+   On Render, check that `cxthub-mcp` started a new deploy of this release
+   after it was resumed, as for 0172.
+
+Billing stays off until its variables are set ([billing](BILLING.md#configuration)).
+Once it is on, every space without an operator-provisioned plan gets the plan
+of its owners' subscriptions, Free (1 GiB) without one, within five minutes:
+before turning billing on, check that no space you mean to keep writable holds
+more than its plan (`SELECT namespace_id, current_bytes FROM storage_accounts
+ORDER BY current_bytes DESC`).
+
+To see that it worked, as the operator:
+
+```sql
+SELECT version FROM schema_migrations WHERE version = '0173_billing.sql';
+SELECT grantee, table_name, string_agg(privilege_type, ', ' ORDER BY privilege_type)
+  FROM information_schema.role_table_grants
+ WHERE table_name IN ('billing_subscriptions', 'billing_events') GROUP BY 1, 2;
+```
+
+0173 is fixed forward. If the previous release must run again, restore the
+backup of step 3 as for 0172.
 
 ## Moving a repository to another address
 

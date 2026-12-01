@@ -45,6 +45,7 @@ type Backend interface {
 type Server struct {
 	deviceVerificationOrigin string
 	githubConnections        GitHubConnections
+	billing                  Billing
 	githubAppSecret          string
 	githubReturnURL          string
 	docFinalization          inbound.DocFinalization
@@ -169,7 +170,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/v1/repos/{repoID}", s.guard(domain.RoleViewer, s.getRepo))
 	mux.HandleFunc("GET /api/v1/repos/{repoID}/anchored-sessions", s.guard(domain.RoleViewer, s.listAnchoredSessions))
 	mux.HandleFunc("GET /api/v1/repos/{repoID}/anchored-sessions/{provider}/{sessionID}", s.guard(domain.RoleViewer, s.getAnchoredSession))
-	mux.HandleFunc("PUT /api/v1/repos/{repoID}/anchored-sessions/{provider}/{sessionID}", s.guard(domain.RoleMember, s.putAnchoredSession))
+	mux.HandleFunc("PUT /api/v1/repos/{repoID}/anchored-sessions/{provider}/{sessionID}", s.guard(domain.RoleMember, s.storageWritable(s.putAnchoredSession)))
 	mux.HandleFunc("GET /api/v1/repos/{repoID}/anchored-commits/{sha}", s.guard(domain.RoleViewer, s.anchoredCommitSegments))
 	mux.HandleFunc("GET /api/v1/repos/{repoID}/anchored-commits/{sha}/summaries", s.guard(domain.RoleViewer, s.listAnchoredCommitSummaries))
 	mux.HandleFunc("PUT /api/v1/repos/{repoID}/anchored-sessions/{provider}/{sessionID}/summaries/{sha}", s.guard(domain.RoleMember, s.putAnchoredSummary))
@@ -208,10 +209,10 @@ func (s *Server) Handler() http.Handler {
 
 	// Conversation document upload (member): negotiation, chunks, durable document jobs and objects.
 	mux.HandleFunc("POST /api/v1/repos/{repoID}/push/negotiate", s.guard(domain.RoleMember, s.pushNegotiate))
-	mux.HandleFunc("POST /api/v1/repos/{repoID}/push/chunks", s.guard(domain.RoleMember, s.pushChunks))
-	mux.HandleFunc("POST /api/v1/repos/{repoID}/push/doc-jobs", s.guard(domain.RoleMember, s.submitDocFinalization))
+	mux.HandleFunc("POST /api/v1/repos/{repoID}/push/chunks", s.guard(domain.RoleMember, s.storageWritable(s.pushChunks)))
+	mux.HandleFunc("POST /api/v1/repos/{repoID}/push/doc-jobs", s.guard(domain.RoleMember, s.storageWritable(s.submitDocFinalization)))
 	mux.HandleFunc("GET /api/v1/repos/{repoID}/push/doc-jobs/{jobID}", s.guard(domain.RoleMember, s.getDocFinalization))
-	mux.HandleFunc("POST /api/v1/repos/{repoID}/push/objects", s.guard(domain.RoleMember, s.pushObjects))
+	mux.HandleFunc("POST /api/v1/repos/{repoID}/push/objects", s.guard(domain.RoleMember, s.storageWritable(s.pushObjects)))
 
 	// Authentication · Repository · Invite (all Firebase/dev tokens required — requireUser middleware).
 	s.registerIdentity(mux)
@@ -738,7 +739,21 @@ func mapError(err error) (code string, status int) {
 	case errors.Is(err, domain.ErrSecretsMalformedEnvelope):
 		return "bad_request", http.StatusBadRequest
 	case errors.Is(err, domain.ErrStorageLimit):
-		return "storage_limit", http.StatusConflict
+		// 402: the space's plan holds no more. Existing context stays
+		// readable, and the upload is taken once the plan includes more.
+		return "storage_limit", http.StatusPaymentRequired
+	case errors.Is(err, domain.ErrSeatLimit):
+		return "seat_limit", http.StatusPaymentRequired
+	case errors.Is(err, domain.ErrBillingUnavailable):
+		return "billing_unavailable", http.StatusServiceUnavailable
+	case errors.Is(err, domain.ErrBillingPlanUnverified):
+		return "billing_plan_unverified", http.StatusServiceUnavailable
+	case errors.Is(err, domain.ErrBillingProvider):
+		return "billing_provider_unavailable", http.StatusBadGateway
+	case errors.Is(err, domain.ErrBillingWebhookUnverified):
+		return "webhook_unverified", http.StatusBadRequest
+	case errors.Is(err, domain.ErrSubscriptionExists):
+		return "subscription_exists", http.StatusConflict
 	case errors.Is(err, domain.ErrUsageUnavailable):
 		return "usage_unavailable", http.StatusServiceUnavailable
 	case errors.Is(err, domain.ErrNotFound):

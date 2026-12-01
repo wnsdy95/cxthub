@@ -70,6 +70,11 @@ func (s *IdentityService) TransferRepositoryNamespace(ctx context.Context, actor
 		if next.Kind == domain.NamespaceUser {
 			repo.OwnerID = actor
 		}
+		// The direct collaborators travel: they count in the destination.
+		seats, err := s.seatCheck(ctx, next.ID)
+		if err != nil {
+			return domain.Repository{}, err
+		}
 		if err = s.repositories.CreateRepository(ctx, repo); err != nil {
 			return domain.Repository{}, err
 		}
@@ -93,6 +98,9 @@ func (s *IdentityService) TransferRepositoryNamespace(ctx context.Context, actor
 					return domain.Repository{}, err
 				}
 			}
+		}
+		if err = seats(ctx); err != nil {
+			return domain.Repository{}, err
 		}
 		for _, ns := range []domain.Namespace{old, next} {
 			if ns.Kind == domain.NamespaceOrganization {

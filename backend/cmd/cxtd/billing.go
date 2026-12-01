@@ -1,0 +1,88 @@
+package main
+
+import (
+	"fmt"
+	"log"
+	"os"
+	"strings"
+	"time"
+
+	"github.com/wnsdy95/cxthub/backend/internal/adapters/paypal"
+	"github.com/wnsdy95/cxthub/backend/internal/adapters/store"
+	"github.com/wnsdy95/cxthub/backend/internal/app"
+	"github.com/wnsdy95/cxthub/backend/internal/domain"
+	"github.com/wnsdy95/cxthub/backend/internal/ports/outbound"
+)
+
+// billingKeys are the environment variables of billing besides the plans.
+var billingKeys = []string{"PAYPAL_ENV", "PAYPAL_CLIENT_ID", "PAYPAL_CLIENT_SECRET", "PAYPAL_WEBHOOK_ID"}
+
+// configureBilling reads billing's configuration. Billing is on only with
+// every variable set and the PostgreSQL store; otherwise it is off, every
+// billing route answers 503, and nothing else changes. A partial
+// configuration is reported by the names of the missing variables, never a
+// value, and does not stop the server.
+func configureBilling(st store.Store, publicURL string) *app.BillingService {
+	var missing []string
+	present := 0
+	for _, key := range billingKeys {
+		if strings.TrimSpace(os.Getenv(key)) == "" {
+			missing = append(missing, key)
+		} else {
+			present++
+		}
+	}
+	plans := map[domain.BillingPlanKey]string{}
+	for _, key := range domain.BillingPlanKeys() {
+		value := strings.TrimSpace(os.Getenv(key.EnvName()))
+		if value == "" {
+			missing = append(missing, key.EnvName())
+		} else {
+			present++
+		}
+		plans[key] = value
+	}
+	if present == 0 {
+		return nil
+	}
+	if len(missing) > 0 {
+		log.Printf("billing: off: set %s", strings.Join(missing, ", "))
+		return nil
+	}
+	service, err := newBilling(st, publicURL, plans)
+	if err != nil {
+		log.Printf("billing: off: %v", err)
+		return nil
+	}
+	log.Printf("billing: on (PayPal %s)", strings.TrimSpace(os.Getenv("PAYPAL_ENV")))
+	return service
+}
+
+func newBilling(st store.Store, publicURL string, plans map[domain.BillingPlanKey]string) (*app.BillingService, error) {
+	billingStore, ok := st.(outbound.BillingStore)
+	if !ok {
+		return nil, fmt.Errorf("billing needs the PostgreSQL store")
+	}
+	promotion := domain.BillingPromotion{Until: domain.DefaultBillingPromotionUntil}
+	if raw := strings.TrimSpace(os.Getenv("BILLING_PROMO_UNTIL")); raw != "" {
+		until, err := time.Parse(time.RFC3339, raw)
+		if err != nil {
+			return nil, fmt.Errorf("BILLING_PROMO_UNTIL must be an RFC 3339 time")
+		}
+		promotion.Until = until.UTC()
+	}
+	client, err := paypal.New(paypal.Config{
+		Environment:  paypal.Environment(strings.TrimSpace(os.Getenv("PAYPAL_ENV"))),
+		ClientID:     os.Getenv("PAYPAL_CLIENT_ID"),
+		ClientSecret: os.Getenv("PAYPAL_CLIENT_SECRET"),
+		WebhookID:    os.Getenv("PAYPAL_WEBHOOK_ID"),
+	})
+	if err != nil {
+		return nil, err
+	}
+	origin := strings.TrimRight(strings.TrimSpace(os.Getenv("CXT_WEB_URL")), "/")
+	if origin == "" {
+		origin = publicURL
+	}
+	return app.NewBillingService(client, billingStore, app.BillingConfig{Plans: plans, Promotion: promotion, ReturnURL: origin + "/settings/billing"})
+}

@@ -7,6 +7,36 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- Paid plans on a hosted CXTHub, bought through PayPal subscriptions: Free
+  (one person, 1 GiB), Basic (up to five people, 10 GiB), Pro (three people
+  or more, 100 GiB) and Unlimited (bundles of ten people, 1 TiB of fair use
+  per bundle), monthly or annual, with a launch promotion until
+  `BILLING_PROMO_UNTIL`. The server creates the subscription at PayPal,
+  confirms it by reading it back, follows PayPal's verified webhook, and puts
+  the plan's storage on every space the account owns. Prices are held by the
+  PayPal plans, which the server checks against its own; a client never names
+  an amount. A server without the PayPal variables has no billing, and its
+  billing routes answer 503. See [docs/BILLING.md](docs/BILLING.md).
+- With billing on, giving one more person write access than the plan of the
+  space's owner covers is refused with `402 seat_limit`; people who already
+  have access keep it.
+- Migration 0173 adds the tables `billing_subscriptions` and
+  `billing_events` and the storage plans `basic`, `pro` and `unlimited`. Run
+  `schemas/db/runtime_rights/0173.sql` as the migration principal before the
+  API starts. See "Upgrading to 0173" in
+  [docs/DATABASE_MIGRATIONS.md](docs/DATABASE_MIGRATIONS.md#upgrading-to-0173).
+
+### Changed
+
+- An upload refused because its space's plan holds no more answers
+  `402 storage_limit` instead of `409`, and an upload to a space that already
+  holds its plan or more is refused before it is read. cxt 0.3.4 took a 409
+  on a session report as that session refused for good; on a 402 it stops
+  the run with the server's message, and a later run uploads the sessions
+  once the space has room. What a space holds stays readable.
+
 ### Fixed
 
 - `cxt-admin publications --reopen` and `--refresh-usage` now write to a

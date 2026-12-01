@@ -1,7 +1,7 @@
 #!/bin/sh
 # The job of render-runtime-rights.yaml: psql runs the rights scripts of
-# migrations 0161 to 0170 and of migration 0172, in order, as the account in
-# CXT_POSTGRES_DSN. Each script changes nothing when run again, so the job is
+# migrations 0161 to 0170 and of migrations 0172 and 0173, in order, as the
+# account in CXT_POSTGRES_DSN. Each script changes nothing when run again, so the job is
 # run once after each release that adds a script. Where PGPASSWORD is set, it
 # is that account's password, and the one in the address is left out: the
 # address Render keeps can hold a password changed since.
@@ -10,6 +10,6 @@ dsn=$CXT_POSTGRES_DSN
 if [ -n "${PGPASSWORD:-}" ]; then
   dsn=$(printf '%s' "$dsn" | sed -E 's#^([a-z]+://[^:/@]+):[^@]*@#\1@#')
 fi
-for script in /runtime_rights/0161_0170.sql /runtime_rights/0172.sql; do
+for script in /runtime_rights/0161_0170.sql /runtime_rights/0172.sql /runtime_rights/0173.sql; do
   psql "$dsn" -v ON_ERROR_STOP=1 -f "$script"
 done

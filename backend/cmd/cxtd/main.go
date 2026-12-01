@@ -153,6 +153,13 @@ func serve(ctx context.Context, args []string) error {
 	if err := configureInvitationEmail(idSvc, addr, publicURL); err != nil {
 		return err
 	}
+	// Billing runs where its PayPal configuration is: in this process, with
+	// or without external workers.
+	billingService := configureBilling(st, publicURL)
+	if billingService != nil {
+		api.SetBilling(billingService)
+		idSvc.SetSeatPolicy(billingService)
+	}
 	handler := api.Handler()
 	fmt.Fprintf(os.Stderr, "cxtd: listening on %s (auth=%s)\n", addr, runtime.AuthMode)
 	if !runtime.ExternalWorkers() {
@@ -209,6 +216,9 @@ func serve(ctx context.Context, args []string) error {
 		lifecycle.start(maintenanceWorkers.Runtime.Run)
 		lifecycle.start(maintenanceWorkers.Storage.Run)
 		lifecycle.start(maintenanceWorkers.Chunks.Run)
+	}
+	if billingService != nil {
+		lifecycle.start(billingService.Run)
 	}
 	return serverruntime.Serve(ctx, addr, runtime.HealthHandler(handler))
 }
