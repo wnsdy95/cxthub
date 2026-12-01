@@ -570,14 +570,14 @@ the audit command run after them:
 4. Only then run, on PostgreSQL, as the API's account, while they serve:
 
    ```sh
-   cxt-admin publications --by branch-push --json
-   cxt-admin publications --by branch-push --reopen --refresh-usage --json
+   cxt-admin publications --by branch-push
+   cxt-admin publications --by branch-push --reopen --refresh-usage
    ```
 
    The operator image runs `migrate` by default; name the executable, as for
    `repo-address`: `docker run --rm --read-only --env CXT_POSTGRES_DSN
    --entrypoint /app/cxt-admin "$CXT_MIGRATE_IMAGE" publications --by
-   branch-push --json`. On Render the database takes no connection from
+   branch-push`. On Render the database takes no connection from
    outside (`ipAllowList: []`): the job of `deploy/render-publications.yaml`
    runs the command from inside its network with the connection string of
    `cxthub-api`, its options given as `PUBLICATIONS_` variables (see
@@ -585,14 +585,36 @@ the audit command run after them:
    `deploy/RENDER.md`).
 
 - Without `--reopen` or `--refresh-usage` nothing is written. Per repository
-  (`--repo ID` for one) it lists each session with a range a branch push
-  opened (uploader, records and events, when, branch), the records and events
-  of it no range that counts covers any more, the sub-sessions spawned where
-  only such a range opened, or in a parent another account reported, of
+  (`--repo ID` for one) the audit lists each session with a range a branch
+  push opened (uploader, records and events, when, branch), the records and
+  events of it no range that counts covers any more, the sub-sessions spawned
+  where only such a range opened, or in a parent another account reported, of
   which something is hidden (`spawn_stored` is false when nothing stored of
   the parent covers the spawn point, as when the parent was removed), and the
   push records of those branches: `seen_at`, when the server's read saw the
   branch move, beside `committed_at` of the commit it moved to.
+- By default the command prints a summary of the audit whose size has a
+  bound whatever the data (as text, at most about 500 lines), so that a job
+  log holds all of it: per repository the sessions that hide records or events
+  with their hidden record and event counts, the sub-sessions grouped by
+  parent (how many, what they hide, the parent's records they were spawned
+  at, a few of their identifiers), and the push records per branch (how
+  many, first and last seen, the last commit), each list its largest entries
+  first and the rest counted, then the totals. A sub-session with a
+  branch-push range of its own is counted in both lists. `--json` prints the
+  summary as JSON, with the same bound on its entries but about ten times the
+  lines: give a job log the text.
+- `--detail` (`PUBLICATIONS_DETAIL=true`) prints the whole audit instead,
+  every session, range, sub-session and push, as text or with `--json` as
+  JSON. A repository with many sub-sessions makes that thousands of lines,
+  which a job log may cut: Render's log rate limit drops what comes after
+  the first few thousand. Read the detail where the whole output is kept,
+  such as a file the command's output is redirected to, not in a job log.
+- The last line, on standard error, says the run finished and what it
+  changed: `publications: finished: N repositories listed; nothing was
+  changed`, or `...; reopened M sessions; usage open flags computed again`.
+  An output without it was cut, or the run failed with the error printed
+  instead.
 - `--reopen` runs the publication rule once for each repository listed and
   says which sessions it added to. It only adds what commits and spawn points
   open now: a sub-session that a run met before its parent, whose only stored
@@ -602,6 +624,20 @@ the audit command run after them:
   sessions listed again, from what counts; until then a profile can count
   their hidden slots for other readers. It writes nothing else and moves no
   repository revision.
+- Both switches write through the service as the server's own workers do,
+  declaring the document identities this server knows, so a repository that
+  requires manifest-root documents (`cxt-manifest-sha256-v1`) takes their
+  writes. The command writes the repositories it lists one at a time, in
+  identifier order, each in transactions of its own: a run that stops with
+  an error keeps what it wrote to every repository listed before the one it
+  names, and may have reopened that one. The release before stopped that way
+  at the first repository that requires manifest-root documents, with
+  `document identity upgrade required`, having reopened and refreshed those
+  before it. Running it again is safe, as the rule only adds, but its count
+  leaves out the sessions the run that stopped reopened: it counts only what
+  it adds itself. `--detail` lists the repositories in identifier order, so
+  those it lists before the one an error named are the ones that run may
+  have written.
 - Undo: the ranges are still stored. Counting them again, or those stored
   before a date, is a change of `AnchoredPublishedRange.Honoured` alone.
 

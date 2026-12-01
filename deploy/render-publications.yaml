@@ -6,7 +6,14 @@
 # Render.
 #
 # Run it only once cxthub-api and cxthub-mcp are live on this release. As it
-# is, it changes nothing: its logs hold the audit as JSON. Then set
+# is, it changes nothing: its log holds a summary of the audit as text, at
+# most about 500 lines whatever the data, and its last line starts with
+# "publications: finished:". A log without that line was cut. Leave
+# PUBLICATIONS_JSON and PUBLICATIONS_DETAIL false: the same summary as JSON
+# takes about ten times the lines, and PUBLICATIONS_DETAIL=true prints every
+# session, range, spawned session and push, which for a repository with many
+# sub-sessions runs to thousands of lines, of which Render's log rate limit
+# drops what comes after the first few thousand. Then set
 # PUBLICATIONS_REOPEN=true and PUBLICATIONS_REFRESH_USAGE=true, run it again,
 # and set both back to false: the job keeps the yearly schedule below until it
 # is deleted. Afterwards remove the job's CXT_POSTGRES_DSN and delete the job.
@@ -29,7 +36,9 @@ services:
       - key: PUBLICATIONS_BY
         value: branch-push
       - key: PUBLICATIONS_JSON
-        value: "true"
+        value: "false"
+      - key: PUBLICATIONS_DETAIL
+        value: "false"
       - key: PUBLICATIONS_REOPEN
         value: "false"
       - key: PUBLICATIONS_REFRESH_USAGE

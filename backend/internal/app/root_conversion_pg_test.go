@@ -72,7 +72,7 @@ func rootConversionPG(t *testing.T) *rootConversionPGFixture {
 	// the repository requires it.
 	member := inbound.WithDocumentIdentities(anchoredActor(users[1]), []domain.DocumentIdentity{domain.DocumentIdentityRootV1})
 	return &rootConversionPGFixture{service: service, storage: storage, repo: repo, member: member, uploader: users[1],
-		workers: workers, system: service.rootConversionContext(context.Background())}
+		workers: workers, system: service.systemDocumentContext(context.Background())}
 }
 
 // finish runs the document jobs until the one named ends, and says how.

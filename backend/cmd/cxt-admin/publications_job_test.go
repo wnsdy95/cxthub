@@ -31,7 +31,8 @@ func TestPublicationsTakesItsOptionsFromTheJobsVariables(test *testing.T) {
 }
 
 // The job runs, from inside Render's network, the command of this release's
-// cxt-admin as the account cxthub-api uses, and as it is it changes nothing.
+// cxt-admin as the account cxthub-api uses, and as it is it changes nothing
+// and prints what fits a job log.
 func TestPublicationsJobRunsTheCommandAsTheAPIsAccount(test *testing.T) {
 	read := func(name string) string {
 		test.Helper()
@@ -79,8 +80,18 @@ func TestPublicationsJobRunsTheCommandAsTheAPIsAccount(test *testing.T) {
 		}
 		return variables[name]
 	})
-	if err != nil || options.by != "branch-push" || !options.json || options.reopen || options.refreshUsage || options.repo != "" || options.directory != "/app/migrations" {
+	// It prints the summary, whose size has a bound, as text: the whole
+	// audit of a large repository runs past what Render's log keeps.
+	if err != nil || options.by != "branch-push" || options.json || options.detail || options.reopen || options.refreshUsage || options.repo != "" || options.directory != "/app/migrations" {
 		test.Fatalf("the job as the Blueprint sets it: %+v %v (%v)", options, err, variables)
+	}
+	for _, name := range []string{"PUBLICATIONS_JSON", "PUBLICATIONS_DETAIL", "PUBLICATIONS_REOPEN", "PUBLICATIONS_REFRESH_USAGE"} {
+		if variables[name] != "false" {
+			test.Errorf("the Blueprint does not set %s to false, where an operator sees it: %q", name, variables[name])
+		}
+	}
+	if !strings.Contains(blueprint, `"publications: finished:"`) {
+		test.Error("the Blueprint does not say which line ends a log that was not cut")
 	}
 }
 
@@ -118,7 +129,7 @@ func TestThePublicationsRunbookDeploysEveryProcessThatOpensFirst(test *testing.T
 	}
 	_, section, _ := strings.Cut(string(raw), "\n## Ranges a branch push opened\n")
 	section, _, _ = strings.Cut(section, "\n## ")
-	steps, _, found := strings.Cut(section, "cxt-admin publications --by branch-push --json")
+	steps, _, found := strings.Cut(section, "cxt-admin publications --by branch-push\n")
 	if !found {
 		test.Fatal("the runbook does not run the audit")
 	}
@@ -133,5 +144,47 @@ func TestThePublicationsRunbookDeploysEveryProcessThatOpensFirst(test *testing.T
 	}
 	if !strings.Contains(section, "`deploy/render-publications.yaml`") {
 		test.Error("the runbook does not say how the audit runs on Render, where the database takes no connection from outside")
+	}
+}
+
+// A run with --reopen or --refresh-usage that stops with an error keeps what
+// it wrote of the repositories before the one it names, as the release before
+// did when it stopped at the first repository that requires manifest-root
+// documents. Both runbooks say in which order it writes, so that an operator
+// can tell what such a run wrote, and that a run after it leaves that out of
+// its count (TestPublicationsPGCommandWritesRepositoriesOneByOneInIdentifierOrder);
+// neither says that such a run wrote nothing.
+func TestThePublicationsRunbooksSayWhatARunThatStoppedWrote(test *testing.T) {
+	heading := regexp.MustCompile(`(?m)^#+ `)
+	for name, title := range map[string]string{
+		"docs/DATABASE_MIGRATIONS.md": "## Ranges a branch push opened",
+		"deploy/RENDER.md":            "### Deploying the release that stops opening by branch push",
+	} {
+		raw, err := os.ReadFile(filepath.Join("../../..", name))
+		if err != nil {
+			test.Fatal(err)
+		}
+		_, section, found := strings.Cut(string(raw), "\n"+title+"\n")
+		if !found {
+			test.Fatalf("%s has no section %q", name, title)
+		}
+		if end := heading.FindStringIndex(section); end != nil {
+			section = section[:end[0]]
+		}
+		text := strings.Join(strings.Fields(section), " ")
+		for _, claim := range []string{
+			"one at a time, in identifier order",
+			"before the one it names",
+			"`document identity upgrade required`",
+			"Running it again is safe",
+			"its count leaves out the sessions the run that stopped reopened",
+		} {
+			if !strings.Contains(text, claim) {
+				test.Errorf("%s, %s, does not say %q", name, title, claim)
+			}
+		}
+		if strings.Contains(text, "before writing anything") {
+			test.Errorf("%s, %s, says that a run that stopped wrote nothing", name, title)
+		}
 	}
 }

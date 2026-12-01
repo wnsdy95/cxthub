@@ -13,10 +13,14 @@ import (
 
 	"github.com/wnsdy95/cxthub/backend/internal/adapters/store"
 	"github.com/wnsdy95/cxthub/backend/internal/domain"
+	"github.com/wnsdy95/cxthub/backend/internal/ports/inbound"
 )
 
 // The command an operator runs: it lists what is stored, shows what a move
-// would change, and moves only when told to.
+// would change, and moves only when told to. The repository requires
+// manifest-root documents, as one a client published them to does: the move
+// writes through the store's own transaction, not the service's document
+// identity check, and the repository keeps the requirement.
 func TestRepoAddressPGCommandListsLooksAndMoves(test *testing.T) {
 	dsn := strings.TrimSpace(os.Getenv("CXT_TEST_DSN"))
 	if dsn == "" {
@@ -49,6 +53,9 @@ func TestRepoAddressPGCommandListsLooksAndMoves(test *testing.T) {
 	from, to := "http://localhost:5173/"+owner.Username+"/tool", "https://cxthub.example/"+owner.Username+"/tool"
 	fromID, toID := domain.HashContent([]byte(domain.NormalizeGitRemoteURL(from))), domain.HashContent([]byte(domain.NormalizeGitRemoteURL(to)))
 	if _, err := storage.PutRepo(ctx, domain.Repo{ID: fromID, RemoteURL: from, RepositoryID: workspace.ID, DefaultBranch: "main"}); err != nil {
+		test.Fatal(err)
+	}
+	if err := storage.RequireDocumentIdentity(inbound.WithSystemActor(ctx), fromID, domain.DocumentIdentityRootV1); err != nil {
 		test.Fatal(err)
 	}
 	test.Setenv("CXT_POSTGRES_DSN", dsn)
@@ -94,6 +101,9 @@ func TestRepoAddressPGCommandListsLooksAndMoves(test *testing.T) {
 	after := listed()
 	if _, ok := after[fromID]; ok || after[toID].Address != to || after[toID].Path != owner.Username+"/tool" {
 		test.Fatalf("after the move: %+v", after[toID])
+	}
+	if stored, err := storage.GetRepo(ctx, toID); err != nil || stored.RequiredDocIdentity != domain.DocumentIdentityRootV1 {
+		test.Fatalf("the moved repository requires %q: %v", stored.RequiredDocIdentity, err)
 	}
 	if _, _, err := run("--from", from, "--to", to, "--apply"); err == nil || !strings.Contains(err.Error(), "nothing was changed") {
 		test.Fatalf("moving it again: %v", err)

@@ -78,8 +78,9 @@ its own session as its parent is refused, and a range stored already is not
 stored again. A parent that is removed opens no spawn point either. Nothing is
 removed from storage, so counting such ranges again is a change of that one
 function. `cxt-admin publications --by branch-push` lists
-them per repository (read only; `--reopen` runs the rule once, `--refresh-usage`
-computes the usage open flags again).
+them per repository, as a summary of bounded size unless `--detail` is given
+(read only; `--reopen` runs the rule once, `--refresh-usage` computes the
+usage open flags again).
 
 The read routes of sessions ask for the viewer role, which a public repository
 gives to a visitor who is not signed in. Storing a report, writing a note,
