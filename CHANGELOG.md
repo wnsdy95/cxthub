@@ -7,6 +7,28 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Fixed
+
+- `cxt-admin publications --reopen` and `--refresh-usage` now write to a
+  repository whose documents were published as manifest roots. They stopped
+  at the first such repository, in identifier order, with `document identity
+  upgrade required`, because the command did not declare the document
+  identities the server's own workers declare; the repositories listed
+  before it had already been reopened and refreshed. The audit now writes as
+  the read of the Git hosting provider does. Running it again after a run
+  that stopped is safe, and counts only the sessions it reopens itself.
+  Listing without either switch was not affected.
+- `cxt-admin publications` prints a summary by default, whose size has a
+  bound whatever the data: per repository the sessions that hide records or
+  events with their counts, the sub-sessions grouped by parent with a few
+  examples, and the pushes per branch, each list largest first with the rest
+  counted, then the totals. The whole listing, which for a repository with
+  many sub-sessions runs to thousands of lines and was cut by the Render
+  job's log, is printed only with `--detail` (`PUBLICATIONS_DETAIL=true`).
+  The last line, on standard error, says the run finished and what it
+  changed, so a log that was cut can be told from one that was not. The job
+  of `deploy/render-publications.yaml` now prints the summary as text.
+
 ## [0.3.4] - 2026-12-01
 
 ### Added

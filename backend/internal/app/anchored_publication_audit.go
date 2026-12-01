@@ -34,12 +34,16 @@ type AnchoredPublicationAuditOptions struct {
 // the ranges a branch push opened before the server stopped opening that
 // way (domain.AnchoredPublicationAudit). Without Reopen or RefreshUsage it
 // reads and writes nothing. It answers every account's sessions, so only the
-// server's own context may ask: an operator's command.
+// server's own context may ask: an operator's command. What it writes, it
+// writes as the read of the Git hosting provider does, declaring the
+// document identities this server knows, so that a repository that requires
+// manifest-root documents takes it.
 func (s *Service) AuditBranchPushPublications(ctx context.Context, options AnchoredPublicationAuditOptions) (domain.AnchoredPublicationAudit, error) {
 	audit := domain.AnchoredPublicationAudit{Repos: []domain.AnchoredPublicationAuditRepo{}}
 	if _, system := inbound.RepositoryActor(ctx); !system {
 		return audit, domain.ErrForbidden
 	}
+	ctx = s.systemDocumentContext(ctx)
 	if _, ok := s.meta.(outbound.AnchoredPublicationStore); !ok {
 		return audit, fmt.Errorf("%w: publication storage unavailable", domain.ErrConflict)
 	}

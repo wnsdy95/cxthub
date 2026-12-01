@@ -159,13 +159,32 @@ deploy with it.
    branch push.
 2. Create a Blueprint from [`render-publications.yaml`](render-publications.yaml)
    of this release's commit and run its one cron job as it is. It runs
-   `cxt-admin publications --by branch-push --json` as the account
-   `cxthub-api` uses, from inside the database's private network, and changes
-   nothing. Read the audit in the job's logs and keep it.
+   `cxt-admin publications --by branch-push` as the account `cxthub-api`
+   uses, from inside the database's private network, and changes nothing.
+   Its log holds a summary of the audit as text, at most about 500 lines
+   whatever the data: per repository the sessions that hide records or
+   events, the spawned sessions grouped by parent, the pushes per branch, and
+   the totals. Keep it. The log's last line is `publications: finished: N
+   repositories listed; nothing was changed`; a log without it was cut by
+   Render's log rate limit, so run the job again. Leave
+   `PUBLICATIONS_JSON=false` and `PUBLICATIONS_DETAIL=false`: the summary as
+   JSON takes about ten times the lines, and the whole audit of a repository
+   with many sub-sessions runs to thousands of lines, of which Render drops
+   what comes after the first few thousand.
 3. Set `PUBLICATIONS_REOPEN=true` and `PUBLICATIONS_REFRESH_USAGE=true` on the
    job, run it again, and set both back to `false`: the job keeps a yearly
-   schedule until it is deleted. Its audit then says `"reopened": true` and
-   `"usage_refreshed": true`.
+   schedule until it is deleted. Its summary then says how many sessions each
+   repository had reopened, and its last line is `publications: finished: N
+   repositories listed; reopened M sessions; usage open flags computed
+   again`. The run writes as the API's own workers do, to repositories whose
+   documents were published as manifest roots too. It writes the
+   repositories one at a time, in identifier order: a run that stops with an
+   error has reopened and refreshed those listed before the one it names, and
+   may have reopened that one. The job of the release before stopped that
+   way, with `document identity upgrade required`, at the first repository
+   whose documents were published as manifest roots. Running it again is
+   safe, as the rule only adds, but its count leaves out the sessions the run
+   that stopped reopened.
 4. Remove the job's `CXT_POSTGRES_DSN`, then delete the job and its Blueprint.
 
 ## Provision

@@ -4,10 +4,12 @@ import (
 	"context"
 	"errors"
 	"reflect"
+	"slices"
 	"testing"
 	"time"
 
 	"github.com/wnsdy95/cxthub/backend/internal/domain"
+	"github.com/wnsdy95/cxthub/backend/internal/ports/inbound"
 )
 
 // auditTestFamily stores the sessions of anchoredSpawnFamily as a server
@@ -194,6 +196,39 @@ func TestThePublicationAuditReopensAndRefreshesUsage(t *testing.T) {
 		if stored, err := fixture.storage.GetAnchoredPublication(context.Background(), repo, domain.ProviderClaude, id); err != nil || len(stored) == 0 {
 			t.Fatalf("what is stored of %s after the audit: %+v %v", id, stored, err)
 		}
+	}
+}
+
+// A repository whose documents a client published as manifest roots
+// requires that identity of every writer. The operator's command gives the
+// audit only the server's own account; the audit declares what this server
+// reads, as its read of the Git hosting provider does, so that each switch
+// writes there as on any other repository.
+func TestThePublicationAuditWritesToARepositoryThatRequiresRootDocuments(t *testing.T) {
+	fixture, _ := auditTestFamily(t)
+	service, repo := fixture.service, fixture.repo
+	if !slices.Contains(service.DocumentIdentitiesSupported(), domain.DocumentIdentityRootV1) {
+		t.Fatalf("the fixture's server reads no manifest roots: %v", service.DocumentIdentitiesSupported())
+	}
+	if err := fixture.storage.RequireDocumentIdentity(systemTestContext(), repo, domain.DocumentIdentityRootV1); err != nil {
+		t.Fatal(err)
+	}
+	audit, err := service.AuditBranchPushPublications(systemTestContext(), AnchoredPublicationAuditOptions{Reopen: true, At: remoteGitTestTime(200)})
+	if err != nil || !audit.Reopened || !reflect.DeepEqual(audit.Repos[0].Reopened, []string{"claude/child-in-segment"}) {
+		t.Fatalf("--reopen: %+v %v", audit, err)
+	}
+	audit, err = service.AuditBranchPushPublications(systemTestContext(), AnchoredPublicationAuditOptions{RefreshUsage: true})
+	if err != nil || !audit.UsageRefreshed {
+		t.Fatalf("--refresh-usage: %+v %v", audit, err)
+	}
+	if got := auditTestOpenUsage(t, fixture); got != 1<<12 {
+		t.Fatalf("usage open after --refresh-usage: %x", got)
+	}
+	// The account is still the server's own and no other: a member's
+	// context is refused before anything is declared for it.
+	if _, err := service.AuditBranchPushPublications(inbound.WithDocumentIdentities(anchoredActor("member-a"), service.DocumentIdentitiesSupported()),
+		AnchoredPublicationAuditOptions{Reopen: true}); !errors.Is(err, domain.ErrForbidden) {
+		t.Fatalf("a member's audit declaring manifest roots: %v", err)
 	}
 }
 

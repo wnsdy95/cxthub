@@ -51,6 +51,19 @@ func binaryDocumentIdentitiesSupported() []domain.DocumentIdentity {
 	}
 	return []domain.DocumentIdentity{domain.DocumentIdentityLegacy}
 }
+
+// systemDocumentContext is the server's own account, declaring every
+// document identity this server knows, as its own workers declare them (the
+// document worker, the read of the Git hosting provider): what an operator's
+// command changes through the service then passes the same document identity
+// checks as what the server changes itself. A repository that requires
+// manifest-root documents refuses a writer that does not declare them.
+func (s *Service) systemDocumentContext(ctx context.Context) context.Context {
+	supported := s.DocumentIdentitiesSupported()
+	ctx = inbound.WithDocumentIdentities(inbound.WithSystemActor(ctx), supported)
+	return outbound.WithDocumentIdentityCompatibility(ctx, inbound.DocumentIdentities(ctx), supported)
+}
+
 func (s *Service) RootPublicationEnabled() bool {
 	return conversationRootReleaseReady && s.rootPublication && s.rootPublicationAdaptersAvailable()
 }
