@@ -45,6 +45,11 @@ func versionOf(ldflag string, info *debug.BuildInfo, ok bool) string {
 }
 
 func main() {
+	// A Windows build runs only a few commands until cxt is released for
+	// Windows; elsewhere this stops nothing.
+	if code, stop := windowsPreviewGuard(os.Args, os.Getenv, os.Stderr); stop {
+		os.Exit(code)
+	}
 	selfID = selfupdate.SelfIdentity()
 	printed, _, _ := buildVersions()
 	backendclient.SetClientVersion(printed)

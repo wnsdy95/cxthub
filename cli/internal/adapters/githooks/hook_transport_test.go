@@ -1,7 +1,6 @@
 package githooks
 
 import (
-	"errors"
 	"net/http/cgi"
 	"net/http/httptest"
 	"os"
@@ -10,8 +9,9 @@ import (
 	"reflect"
 	"strconv"
 	"strings"
-	"syscall"
 	"testing"
+
+	"github.com/wnsdy95/cxthub-cli/internal/adapters/platform"
 )
 
 // What the wait for a push relies on, seen with the generated hook script and
@@ -110,8 +110,8 @@ func TestPrePushNamesThePushingProcessOverEveryTransport(t *testing.T) {
 			if during, err := os.ReadFile(filepath.Join(root, "cxt-pushing")); err != nil || string(during) != "runs\n" {
 				t.Fatalf("during the hook the process it named: %q %v", during, err)
 			}
-			if err := syscall.Kill(pushing, 0); !errors.Is(err, syscall.ESRCH) {
-				t.Fatalf("the process that pushed is still there after the push: %v", err)
+			if state := platform.StateOf(pushing); state != platform.ProcessGone {
+				t.Fatalf("the process that pushed is still there after the push: %v", state)
 			}
 			// The process has ended: what it pushed is on origin, and this
 			// clone already holds origin's branch at that commit.

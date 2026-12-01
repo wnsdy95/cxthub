@@ -6,8 +6,8 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
-	"syscall"
 
+	"github.com/wnsdy95/cxthub-cli/internal/adapters/platform"
 	"github.com/wnsdy95/cxthub-cli/internal/domain"
 )
 
@@ -103,24 +103,23 @@ func (*CollectorFiles) WithCollectorLock(ctx context.Context, cwd string, use fu
 		return false, err
 	}
 	request := filepath.Join(dir, collectorRequestFile)
-	lock, err := os.OpenFile(filepath.Join(dir, collectorLockFile), os.O_CREATE|os.O_RDWR|syscall.O_NOFOLLOW, 0o600)
+	lock, err := platform.OpenNoFollow(filepath.Join(dir, collectorLockFile), os.O_CREATE|os.O_RDWR, 0o600)
 	if err != nil {
 		return false, err
 	}
 	defer lock.Close()
-	if err := syscall.Flock(int(lock.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
-		if !errors.Is(err, syscall.EWOULDBLOCK) {
-			return false, err
-		}
+	if busy, err := platform.TryLock(lock, platform.Exclusive); err != nil {
+		return false, err
+	} else if busy {
 		// The request is written while the other collector may be finishing.
 		// It takes requests only while it holds the lock, so one written just
 		// after its last look stays for the next collector to find.
-		if file, err := os.OpenFile(request, os.O_CREATE|os.O_WRONLY|syscall.O_NOFOLLOW, 0o600); err == nil {
+		if file, err := platform.OpenNoFollow(request, os.O_CREATE|os.O_WRONLY, 0o600); err == nil {
 			file.Close()
 		}
 		return false, nil
 	}
-	defer syscall.Flock(int(lock.Fd()), syscall.LOCK_UN)
+	defer platform.Unlock(lock)
 	another := func() bool { return os.Remove(request) == nil }
 	// A request left before this collector started is answered by its first run.
 	another()
@@ -135,7 +134,7 @@ func (*CollectorFiles) MarkPush(ctx context.Context, cwd string) {
 	if err != nil {
 		return
 	}
-	if file, err := os.OpenFile(filepath.Join(dir, collectorPushedFile), os.O_CREATE|os.O_WRONLY|syscall.O_NOFOLLOW, 0o600); err == nil {
+	if file, err := platform.OpenNoFollow(filepath.Join(dir, collectorPushedFile), os.O_CREATE|os.O_WRONLY, 0o600); err == nil {
 		file.Close()
 	}
 }
@@ -159,18 +158,18 @@ func (*CollectorFiles) RequestRunIfBusy(ctx context.Context, cwd string) bool {
 	if err != nil {
 		return false
 	}
-	lock, err := os.OpenFile(filepath.Join(dir, collectorLockFile), os.O_CREATE|os.O_RDWR|syscall.O_NOFOLLOW, 0o600)
+	lock, err := platform.OpenNoFollow(filepath.Join(dir, collectorLockFile), os.O_CREATE|os.O_RDWR, 0o600)
 	if err != nil {
 		return false
 	}
 	defer lock.Close()
-	if err := syscall.Flock(int(lock.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err == nil {
-		_ = syscall.Flock(int(lock.Fd()), syscall.LOCK_UN)
+	if busy, err := platform.TryLock(lock, platform.Exclusive); err != nil {
 		return false
-	} else if !errors.Is(err, syscall.EWOULDBLOCK) {
+	} else if !busy {
+		_ = platform.Unlock(lock)
 		return false
 	}
-	if file, err := os.OpenFile(filepath.Join(dir, collectorRequestFile), os.O_CREATE|os.O_WRONLY|syscall.O_NOFOLLOW, 0o600); err == nil {
+	if file, err := platform.OpenNoFollow(filepath.Join(dir, collectorRequestFile), os.O_CREATE|os.O_WRONLY, 0o600); err == nil {
 		file.Close()
 	}
 	return true

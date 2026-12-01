@@ -2,15 +2,15 @@ package githooks
 
 import (
 	"bytes"
-	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"reflect"
 	"strconv"
 	"strings"
-	"syscall"
 	"testing"
+
+	"github.com/wnsdy95/cxthub-cli/internal/adapters/platform"
 )
 
 // The only remote is an owned local bare repository. Every git push executes
@@ -113,8 +113,8 @@ func TestManagedPrePushWithLocalGit(t *testing.T) {
 		if during := string(read("cxt-pushing")); during != "runs\n" {
 			t.Fatalf("during the hook the process it named %s", during)
 		}
-		if err := syscall.Kill(pushing, 0); !errors.Is(err, syscall.ESRCH) {
-			t.Fatalf("after the push the process the hook named is still there: %v", err)
+		if state := platform.StateOf(pushing); state != platform.ProcessGone {
+			t.Fatalf("after the push the process the hook named is still there: %v", state)
 		}
 	}
 	checkRows := func(want map[string][]string, expectCxt bool) {

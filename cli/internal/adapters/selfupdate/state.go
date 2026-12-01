@@ -13,6 +13,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/wnsdy95/cxthub-cli/internal/adapters/platform"
 	"github.com/wnsdy95/cxthub-cli/internal/adapters/providerfs"
 	"github.com/wnsdy95/cxthub-cli/internal/domain"
 	"github.com/wnsdy95/cxthub-cli/internal/ports/outbound"
@@ -91,6 +92,9 @@ func (s *Store) Dir() string { return s.dir }
 // is ignored. note says why, when the file is ignored or counts as off
 // without saying {"auto":"off"}.
 func (s *Store) systemSwitch() (off bool, note string) {
+	if notOnThisSystem != "" {
+		return false, ""
+	}
 	cannotRead := func(err error) (bool, string) {
 		return true, fmt.Sprintf("cannot be read (%v), so it counts as off", err)
 	}
@@ -145,6 +149,9 @@ func (s *Store) systemSwitch() (off bool, note string) {
 
 // stateProblem says why ~/.cxt or ~/.cxt/update cannot be used.
 func (s *Store) stateProblem() string {
+	if notOnThisSystem != "" {
+		return notOnThisSystem
+	}
 	if s.home == "" || !filepath.IsAbs(s.home) {
 		return "the home folder is unknown"
 	}
@@ -266,9 +273,7 @@ func (s *Store) writeCheckFailure(name, at string, err error) error {
 
 // refusedWrite reports whether err is a write the system refused, not a
 // full disk or a broken disk.
-func refusedWrite(err error) bool {
-	return errors.Is(err, syscall.EROFS) || errors.Is(err, syscall.EPERM) || errors.Is(err, syscall.EACCES)
-}
+func refusedWrite(err error) bool { return platform.IsWriteRefused(err) }
 
 // permitsWrite reports whether the permissions of name, a folder or file of
 // the user euid, let that user write it: a write refused all the same was
@@ -312,14 +317,14 @@ func writeAndRemove(dir string) error {
 // without waiting.
 func probeLock(f *os.File, dir string) error {
 	for {
-		err := flock(int(f.Fd()), syscall.LOCK_SH|syscall.LOCK_NB)
+		busy, err := tryLock(f, platform.Shared)
 		switch {
-		case err == nil:
-			_ = flock(int(f.Fd()), syscall.LOCK_UN)
+		case err == nil && !busy:
+			_ = platform.Unlock(f)
 			return nil
-		case errors.Is(err, syscall.EINTR):
+		case platform.Interrupted(err):
 			continue
-		case lockBusy(err):
+		case err == nil:
 			// Held by another process: locks work.
 			return nil
 		}
@@ -327,19 +332,13 @@ func probeLock(f *os.File, dir string) error {
 	}
 }
 
-// flock is syscall.Flock; a test makes it fail as a file system that does
-// not lock files does. createTemp is os.CreateTemp; a test makes it fail as
-// a sandbox refuses a write.
+// tryLock is platform.TryLock; a test makes it fail as a file system that
+// does not lock files does. createTemp is os.CreateTemp; a test makes it
+// fail as a sandbox refuses a write.
 var (
-	flock      = syscall.Flock
+	tryLock    = platform.TryLock
 	createTemp = os.CreateTemp
 )
-
-// lockBusy reports whether an error of flock means that another process
-// holds the lock.
-func lockBusy(err error) bool {
-	return errors.Is(err, syscall.EWOULDBLOCK) || errors.Is(err, syscall.EAGAIN)
-}
 
 // lockFailure is a lock that failed for another reason than a holder: the
 // file system does not lock files, as an NFS home folder without its lock
@@ -428,14 +427,14 @@ func (s *Store) lock(ctx context.Context, wait bool) (unlock func(), err error) 
 	}
 	deadline := time.Now().Add(lockWait)
 	for {
-		err := flock(int(lock.Fd()), syscall.LOCK_EX|syscall.LOCK_NB)
-		if err == nil {
+		busy, err := tryLock(lock, platform.Exclusive)
+		if err == nil && !busy {
 			break
 		}
-		if errors.Is(err, syscall.EINTR) {
+		if platform.Interrupted(err) {
 			continue
 		}
-		if !lockBusy(err) {
+		if err != nil {
 			_ = lock.Close()
 			return nil, &lockFailure{what: filepath.Join(s.dir, lockFile), err: err}
 		}
@@ -451,7 +450,7 @@ func (s *Store) lock(ctx context.Context, wait bool) (unlock func(), err error) 
 		}
 	}
 	return func() {
-		_ = flock(int(lock.Fd()), syscall.LOCK_UN)
+		_ = platform.Unlock(lock)
 		_ = lock.Close()
 	}, nil
 }
@@ -459,11 +458,11 @@ func (s *Store) lock(ctx context.Context, wait bool) (unlock func(), err error) 
 // openLock opens ~/.cxt/update/update.lock for writing, and only as a
 // regular file of this user; create makes it when it is missing.
 func (s *Store) openLock(create bool) (*os.File, error) {
-	flags := os.O_RDWR | syscall.O_NOFOLLOW
+	flags := os.O_RDWR
 	if create {
 		flags |= os.O_CREATE
 	}
-	lock, err := os.OpenFile(filepath.Join(s.dir, lockFile), flags, 0o600)
+	lock, err := platform.OpenNoFollow(filepath.Join(s.dir, lockFile), flags, 0o600)
 	if err != nil {
 		return nil, err
 	}
@@ -517,7 +516,7 @@ func (s *Store) NoteCrash(where, version string, at time.Time) {
 			return
 		}
 	}
-	f, err := os.OpenFile(name, os.O_APPEND|os.O_CREATE|os.O_WRONLY|syscall.O_NOFOLLOW, 0o600)
+	f, err := platform.OpenNoFollow(name, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
 	if err != nil {
 		return
 	}

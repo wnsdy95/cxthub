@@ -33,7 +33,9 @@ Published `cxt` binaries support:
   databases through it. Without it, Codex threads are listed as unread.
 
 The installer also requires `curl`, `tar`, and either `sha256sum` or `shasum`.
-Native Windows archives are not currently published.
+Native Windows archives are not currently published. Until they are, a
+Windows build from source runs only `cxt version`, `cxt help` and
+`cxt doctor` (see `CXT_WINDOWS_PREVIEW` in [the CLI reference](CLI.md#environment-variables)).
 
 Source builds additionally require:
 

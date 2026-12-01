@@ -57,6 +57,14 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   `schemas/db/runtime_rights/0172.sql` as the migration principal, before the
   API and MCP start. See "Upgrading to 0172" in
   [docs/DATABASE_MIGRATIONS.md](docs/DATABASE_MIGRATIONS.md#upgrading-to-0172).
+- `cxt` builds for Windows, as a preview that no release publishes yet. A
+  Windows build runs only `cxt version`, `cxt help` and `cxt doctor`, and
+  the agent hooks (`cxt hook`) and the Git hooks that `cxt hooks install`
+  adds end at once without doing anything, so that the hooks a Windows
+  computer shares with macOS and Linux teammates neither fail nor collect
+  sessions; `CXT_WINDOWS_PREVIEW=1` runs every command, unsupported. A
+  Windows `cxt` does not replace itself, keeps no update state and reads no
+  `/etc/cxt/update.json`. Nothing changes on macOS and Linux.
 
 ## [0.3.3] - 2026-11-30
 

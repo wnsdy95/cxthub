@@ -5,9 +5,9 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
-	"syscall"
 	"testing"
 
+	"github.com/wnsdy95/cxthub-cli/internal/adapters/platform"
 	"github.com/wnsdy95/cxthub-cli/internal/adapters/providerfs"
 )
 
@@ -22,7 +22,7 @@ func TestCommandRootLocksUseRequestedReplicaAndWorktree(test *testing.T) {
 	}
 	blocked := errors.New("protected operation failed")
 	err := container.WithSecretsLock(ctx, worktree, func() error {
-		acquired, err := providerfs.WithCxtLock(ctx, worktree, "secrets", "editing", syscall.LOCK_EX, false, func() error {
+		acquired, err := providerfs.WithCxtLock(ctx, worktree, "secrets", "editing", platform.Exclusive, false, func() error {
 			test.Fatal("secrets lock did not exclude another owner")
 			return nil
 		})
