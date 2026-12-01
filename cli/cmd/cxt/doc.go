@@ -40,6 +40,8 @@
 //	doctor [--json]           read this computer and the server and say what does not fit, each with the command that puts it right; changes nothing
 //	push [claude|codex <session>] [--json]
 //	                          upload the sessions to the server now, or the one session named, with their token counts; a copy of what was sent is kept under .cxt/sessions
+//	push claude|codex <session> --drop-missing [--json]
+//	                          replace the server's report of one session although it holds records the tool's files here no longer have; those records are dropped from the server
 //	push --usage [claude|codex <session>] [--json]
 //	                          send only the token counts of sessions already on the server, so that your token activity shows the days before cxt 0.3.4; no conversation is uploaded
 //	log [claude|codex <session>] [--json]
@@ -50,6 +52,8 @@
 //	                          take back the removal of a session and upload it again
 //	resend claude|codex <session> [--json]
 //	                          send the copy kept under .cxt/sessions again, for a session the tool no longer holds
+//	resend claude|codex <session> --drop-missing [--json]
+//	                          send the copy again although the server's report holds records the copy does not have; those records are dropped from the server
 //	archive|unarchive claude|codex <session>
 //	                          hide a session from lists, the search and the summaries on the server, or bring it back
 //	refresh                   ask the server to read the repository from GitHub again, so that a push it has not seen opens what it explains

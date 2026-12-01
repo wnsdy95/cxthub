@@ -101,6 +101,21 @@ type AnchoredSpawn struct {
 	CallID string `json:"call_id,omitempty"`
 }
 
+// NamesConversation reports whether the report names a document of its
+// conversation. A report the server took without its conversation holds the
+// identifiers of its records, and none of what they say.
+func (b AnchoredSessionBody) NamesConversation() bool {
+	if b.Content == nil {
+		return false
+	}
+	for _, part := range b.Content.Parts {
+		if part.Doc != "" {
+			return true
+		}
+	}
+	return false
+}
+
 // WithoutSpawnCall is the body without the spawning call's identifier: what
 // a server from before that field takes.
 func (b AnchoredSessionBody) WithoutSpawnCall() AnchoredSessionBody {
@@ -335,6 +350,11 @@ const (
 	// conversation, and the server kept its earlier report and conversation
 	// rather than take a report without it. The next run tries again.
 	SegmentPushKept SegmentPushState = "kept"
+	// SegmentPushProtected means the server holds a report of the session
+	// with records the tool's files on this computer no longer have, and
+	// this run did not replace it: nothing of the session was sent. Only a
+	// person who names the session and asks for it replaces that report.
+	SegmentPushProtected SegmentPushState = "protected"
 )
 
 // SegmentContentState is what happened to the conversation of one session.
@@ -366,6 +386,10 @@ type SegmentPushSession struct {
 	// Usage is what happened to the session's token usage; empty when the
 	// run sends none for it.
 	Usage SegmentUsageState `json:"usage,omitempty"`
+	// Lacking is what the server's report holds that the tool's files on
+	// this computer no longer have: why a protected session was not sent,
+	// or what a replacement a person asked for dropped from the server.
+	Lacking *RecordsLacking `json:"lacking,omitempty"`
 }
 
 // SegmentPushResult lists every session of the report with what happened to
@@ -387,6 +411,10 @@ type SegmentPushResult struct {
 	// run, so the server kept their earlier report and conversation. It is
 	// no failure: the next run tries again.
 	Kept int `json:"kept,omitempty"`
+	// Protected counts sessions whose report on the server holds records
+	// the tool's files on this computer no longer have, and which were
+	// therefore not sent. It is no failure, and stops no other session.
+	Protected int `json:"protected,omitempty"`
 	// ContentNotUploaded counts sessions whose report went up without their
 	// conversation; each one says why.
 	ContentNotUploaded int `json:"content_not_uploaded"`

@@ -220,6 +220,95 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- `cxt push` and the automatic upload no longer replace a session's report on
+  the server with one that lacks records the server's report holds. A report
+  replaces the session's report as a whole, so when a tool began a session's
+  file anew, as Claude Code can when it compacts and continues a
+  conversation, a push built from the file dropped every record from before
+  that point from the server, even though the new report was longer. Before
+  anything of a session is sent, its conversation or its report, cxt now
+  compares the server's report with the records it read, by the identifier
+  the tool gave each record (Claude Code's record `uuid`, Codex's turn and
+  item), in the order of the session's files, copies of other sessions'
+  records included: each range of the stored report must still be read with
+  its first and last record and at least as many records between them, and
+  an end, or a withheld record between the ends (see below), that is read but
+  not kept is lacking whatever else is kept. A copy
+  counts only when the session it now belongs to is stored in the same run:
+  that session's upload, which comes first, ended stored or unchanged with its
+  conversation, not held back, refused, kept, removed or stored without its
+  conversation (as a session's first report can be); a record that its
+  session took back from its report on the server counts too, also when that
+  session comes later in the run; a
+  session the automatic upload took as
+  unchanged without asking counts only once the server confirms it still
+  holds the report sent last, and is sent by the next run when it does not.
+  The records of a session removed from the server are withheld whoever
+  started first: those it owns, and those its last report kept under
+  `.cxt/sessions` holds as far as it can be told (within its ranges in its own
+  files; in other sessions' files the ends of its ranges, the ranges read
+  whole, and, of a range read in part, the records within its time, or, with
+  neither end read, those whose time is that of an event of the conversation
+  kept with that report), so also after its file was begun anew or deleted.
+  Every record its files hold is withheld only when that report is not known
+  here (no copy, or a later comparison here found the server holding another
+  report of it), so removing a resumed session or a fork takes nothing of the
+  original's own records. A report names in its log line (`left_out`) the
+  records between the ends of its ranges it leaves out, copies of other
+  sessions' records and withheld ones, and they are not taken for records it
+  holds while the server holds it. A
+  withheld record goes into another session's report only when the report the
+  server holds of that other session holds it already with its conversation
+  (an end of one of its ranges, or a range of it whose two ends are read with
+  exactly as many records between them, counted without what that report left
+  out when this computer sent it, and over every record read otherwise), so
+  removing a fork that took over the original's history
+  neither drops that history from the server nor freezes the original, also
+  in the runs after; otherwise the records a fork or a resumed session copied
+  from a removed session are not sent under it, neither in its report nor in
+  its conversation, also when it started first. A removed session uploaded
+  only from another computer, whose file is not on this one either, cannot be
+  looked for. A range with one end read keeps what lies
+  from that end to the nearest end of the next or previous range, so the
+  count is what was lost, not all but one of the range's records; a range
+  whose end survives only in another session's file is not taken as held. A
+  session that went on, the same records cut again by other linking rules or
+  read through another cache, a session read from two files, added summaries
+  and records that moved to another session sent with it all pass. A session
+  that fails is `protected`: nothing of it is sent, the server keeps its
+  report and its conversation, the output says on one line how many records
+  and from when to when, and why where it is known (gone from the session's
+  files; in a file of the session that worked in a worktree since removed,
+  with `git worktree add <folder>` to bring them back, said only when no
+  folder is there now; in a file of the session that no longer works in the
+  repository, as one that began in the home folder; or now belonging to a
+  session the run does not send, the server did not store, refused for a
+  reason another upload meets again, or removed), the session's
+  log gets a line with the same, `cxt segments doctor` reports it as
+  `not-replaced` with the fix that loses nothing where there is one, and what
+  the log says of a session the records wait on that the server did not take
+  (that session's own `not-on-server` finding gives the server's refusal, and
+  no push when another upload meets the same refusal), and the other sessions
+  are uploaded as usual; it is no failure. A later run that
+  finds the session as it last sent it, as once the worktree is back, says so
+  in the log, and the doctor no longer reports it. Before a session is sent,
+  cxt reads the server's report of it
+  (`GET .../anchored-sessions/{provider}/{sessionID}`): a session the server
+  holds no report of is sent as before, and a report another computer or
+  clone uploaded since decides. A run that compares more than eight sessions,
+  as a push of every session, reads one listing of the caller's reports
+  (`GET .../anchored-sessions`) for the rest instead: a session it does not
+  name has no report there, and the copy under `.cxt/sessions` stands for
+  the server's report when its log says the server last took it and the
+  listing still gives the hash the server answered for it. The automatic
+  upload does not ask the server anything about a session it holds back again
+  while the records it reads stay the same. The automatic upload never replaces
+  such a report. `cxt push claude|codex <session> --drop-missing` replaces it
+  for that one session, and says what it dropped. `cxt segments resend` reads
+  the server's report first too, and does not send the copy over one that
+  holds records the copy does not have, unless `--drop-missing` is given, nor
+  a copy that holds records of another session removed from the server, unless
+  the server holds that very copy.
 - `cxt segments` and the automatic upload link a commit a session made
   quietly in another folder: `cd <worktree> && git commit -q` or
   `git -C <worktree> commit`, as workflow sub-agents commit. A Bash command of

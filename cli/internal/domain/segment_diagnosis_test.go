@@ -335,3 +335,153 @@ func TestUploadListingCountsTheRootDocumentsOfTheCopy(t *testing.T) {
 		t.Fatalf("a copy of whole documents says root_parts: %s", raw)
 	}
 }
+
+// A session whose last upload left the server's report as it was, because
+// that report holds records the tool's files here no longer have, is a
+// problem with the command that gives them up, and not a server that is
+// behind: pushing again would only stop at the same check.
+func TestDiagnosisSaysWhichReportsNoUploadReplaces(t *testing.T) {
+	protected := func(in *SegmentDiagnosisInput) {
+		in.Report.Sessions[0].Records = 9
+		in.Kept[0].Log = append(in.Kept[0].Log, SessionUploadLogEntry{At: "2031-01-02T03:59:30Z", Automatic: true, Report: SegmentPushProtected, Revision: 2,
+			ServerHash: "sha256:server", Lacking: RecordsLacking{Records: 4, From: "2031-01-01T10:00:00Z", To: "2031-01-01T11:00:00Z"}})
+	}
+	in := diagnosisHealthy()
+	protected(&in)
+	diagnosis := DiagnoseSegments(in)
+	finding := diagnosisFinding(t, diagnosis, "not-replaced")
+	if !finding.Problem || finding.Fix != "cxt segments push claude session-1 --drop-missing" || finding.Session == nil || finding.Session.SessionID != "session-1" ||
+		!strings.Contains(finding.What, "holds 4 records of this session, from 2031-01-01T10:00:00Z to 2031-01-01T11:00:00Z, that this session's files on this computer no longer have") ||
+		!strings.Contains(finding.Why, "would drop those records from the server") {
+		t.Fatalf("finding = %+v", finding)
+	}
+	for _, code := range diagnosisCodes(diagnosis) {
+		if code == "server-behind" || code == "server-differs" {
+			t.Fatalf("a protected session is also %s: %v", code, diagnosisCodes(diagnosis))
+		}
+	}
+
+	// Records a file of the session still holds, from work in a worktree
+	// since removed: the finding names the folder, and its fix adds the
+	// worktree back rather than drop anything.
+	in = diagnosisHealthy()
+	protected(&in)
+	last := &in.Kept[0].Log[len(in.Kept[0].Log)-1]
+	last.Lacking.Held, last.Lacking.Folders = 4, []string{"/work/app-topic"}
+	finding = diagnosisFinding(t, DiagnoseSegments(in), "not-replaced")
+	if finding.Fix != "git worktree add /work/app-topic" || !strings.Contains(finding.What, "from work in /work/app-topic, which is no longer inside one of the repository's worktrees") ||
+		!strings.Contains(finding.Why, "the next upload sends them with the rest") || !strings.Contains(finding.Why, "--drop-missing") {
+		t.Fatalf("a removed worktree: %+v", finding)
+	}
+
+	// Records a file of the session holds that works in a folder that is
+	// there: no way back is offered, and the fix gives them up.
+	in = diagnosisHealthy()
+	protected(&in)
+	last = &in.Kept[0].Log[len(in.Kept[0].Log)-1]
+	last.Lacking.Held, last.Lacking.Elsewhere = 4, true
+	finding = diagnosisFinding(t, DiagnoseSegments(in), "not-replaced")
+	if finding.Fix != "cxt segments push claude session-1 --drop-missing" || strings.Contains(finding.Why, "git worktree add") || strings.Contains(finding.Why, "if the tool's files come back") ||
+		!strings.Contains(finding.What, "in a file of the session that no longer works inside the repository") {
+		t.Fatalf("a folder that is there: %+v", finding)
+	}
+
+	// Records that now belong to a session the server refused for a reason
+	// another upload meets again: the finding says that session's refusal
+	// from its log, does not promise that it will be stored, and its fix
+	// gives the records up, the only command there is.
+	in = diagnosisHealthy()
+	protected(&in)
+	last = &in.Kept[0].Log[len(in.Kept[0].Log)-1]
+	last.Lacking.Held, last.Lacking.Refused = 4, []string{"claude earlier"}
+	in.Kept = append(in.Kept, SessionUploadListing{Provider: ProviderClaude, SessionID: "earlier", Log: []SessionUploadLogEntry{{At: "2031-01-02T03:59:30Z", Report: SegmentPushRefused,
+		Reason: "PUT /repos/r/anchored-sessions/claude/earlier: payload_too_large (413): request body exceeds transport limit"}}})
+	in.Report.Sessions = append(in.Report.Sessions, SegmentedSession{Provider: ProviderClaude, ID: "earlier", Records: 3, EndedAt: "2031-01-02T03:58:00Z"})
+	diagnosis = DiagnoseSegments(in)
+	finding = diagnosisFinding(t, diagnosis, "not-replaced")
+	if finding.Fix != "cxt segments push claude session-1 --drop-missing" || strings.Contains(finding.Why, "once the server stores") ||
+		!strings.Contains(finding.What, "whose report the server refused in this run for a reason another upload meets again") ||
+		!strings.Contains(finding.Why, "the last upload of claude earlier from this computer was refused: PUT /repos/r/anchored-sessions/claude/earlier: payload_too_large (413)") {
+		t.Fatalf("an owner refused for good: %+v", finding)
+	}
+	// That session's own finding says the refusal, and names no push that
+	// would be refused again.
+	if owner := diagnosisFinding(t, diagnosis, "not-on-server"); owner.Fix != "" || owner.Session == nil || owner.Session.SessionID != "earlier" ||
+		!strings.Contains(owner.Why, "the server refused its last upload from this computer: PUT /repos/r/anchored-sessions/claude/earlier: payload_too_large (413)") {
+		t.Fatalf("the refused owner: %+v", owner)
+	}
+	// One the server did not store for a reason the next upload puts right:
+	// no fix of its own, and what became of that session is said.
+	last = &in.Kept[0].Log[len(in.Kept[0].Log)-1]
+	last.Lacking.Refused, last.Lacking.Unstored = nil, []string{"claude earlier"}
+	in.Kept[1].Log[0].Report, in.Kept[1].Log[0].Reason = SegmentPushKept, "the server keeps the earlier report of this session and its conversation"
+	finding = diagnosisFinding(t, DiagnoseSegments(in), "not-replaced")
+	if finding.Fix != "" || !strings.Contains(finding.Why, "once the server stores claude earlier") ||
+		!strings.Contains(finding.Why, "the last upload of claude earlier from this computer was kept: the server keeps the earlier report") {
+		t.Fatalf("an owner not stored: %+v", finding)
+	}
+	// One stored without its conversation, which the next upload sends.
+	in.Kept[1].Log[0].Report, in.Kept[1].Log[0].Reason = SegmentPushStored, ""
+	in.Kept[1].Log[0].Content, in.Kept[1].Log[0].ContentReason = SegmentContentNotUploaded, "1 records changed while they were read; the next run uploads the conversation"
+	finding = diagnosisFinding(t, DiagnoseSegments(in), "not-replaced")
+	if finding.Fix != "" || !strings.Contains(finding.Why, "once the server stores claude earlier") ||
+		!strings.Contains(finding.Why, "the last upload of claude earlier from this computer was stored without its conversation: 1 records changed while they were read") {
+		t.Fatalf("an owner stored without its conversation: %+v", finding)
+	}
+	// One removed from the server: no upload sends it, so that is no fix;
+	// allowing it again is said as the other way, since it uploads it.
+	last.Lacking.Unstored, last.Lacking.Removed = nil, []string{"claude fork"}
+	finding = diagnosisFinding(t, DiagnoseSegments(in), "not-replaced")
+	if finding.Fix != "cxt segments push claude session-1 --drop-missing" || !strings.Contains(finding.What, "which was removed from the server") ||
+		!strings.Contains(finding.Why, "allowing claude fork again (cxt segments allow claude fork) keeps on the server those that belong to it, and uploads it again") {
+		t.Fatalf("an owner removed: %+v", finding)
+	}
+
+	// A later line that says the server holds the report, unchanged, ends
+	// it: the collector found the session as it last sent it.
+	in = diagnosisHealthy()
+	protected(&in)
+	in.Report.Sessions[0].Records = 5
+	in.Kept[0].Log = append(in.Kept[0].Log, SessionUploadLogEntry{At: "2031-01-02T03:59:50Z", Automatic: true, Report: SegmentPushUnchanged})
+	for _, code := range diagnosisCodes(DiagnoseSegments(in)) {
+		if code == "not-replaced" {
+			t.Fatal("a session found unchanged since is said to be kept")
+		}
+	}
+
+	// Without the server, the last upload is all there is to go by.
+	in = diagnosisHealthy()
+	protected(&in)
+	in.Server, in.ServerError = nil, "synthetic: no network"
+	diagnosisFinding(t, DiagnoseSegments(in), "not-replaced")
+
+	// The server holds another report by now, or none: the next upload
+	// compares again, and the finding is not made.
+	in = diagnosisHealthy()
+	protected(&in)
+	in.Server.Sessions[0].BodyHash = "sha256:newer"
+	for _, code := range diagnosisCodes(DiagnoseSegments(in)) {
+		if code == "not-replaced" {
+			t.Fatal("a report the server no longer holds is said to be kept")
+		}
+	}
+	in = diagnosisHealthy()
+	protected(&in)
+	in.Server.Sessions = nil
+	for _, code := range diagnosisCodes(DiagnoseSegments(in)) {
+		if code == "not-replaced" {
+			t.Fatal("a session the server holds no report of is said to be kept")
+		}
+	}
+
+	// Once a later upload stored the session, as --drop-missing does or
+	// once the files came back, there is nothing to say.
+	in = diagnosisHealthy()
+	protected(&in)
+	in.Report.Sessions[0].Records = 5
+	in.Kept[0].Log = append(in.Kept[0].Log, SessionUploadLogEntry{At: "2031-01-02T03:59:40Z", Report: SegmentPushStored, Revision: 3, ServerHash: "sha256:server",
+		Lacking: RecordsLacking{Records: 4, From: "2031-01-01T10:00:00Z", To: "2031-01-01T11:00:00Z"}})
+	if diagnosis := DiagnoseSegments(in); len(diagnosis.Findings) != 0 {
+		t.Fatalf("after the report was replaced: %v", diagnosisCodes(diagnosis))
+	}
+}

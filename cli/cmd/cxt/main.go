@@ -158,6 +158,11 @@ func run(args []string) error {
 				// Only the token counts of sessions already on the server.
 				return delivcli.RunSegmentsPushUsage(ctx, uploader, cwd, positionals[1:], asJSON, os.Stdout)
 			}
+			if slices.Contains(args[2:], "--drop-missing") {
+				// One named session, replacing the server's report even
+				// though it holds records this computer no longer has.
+				return delivcli.RunSegmentsPushDroppingMissing(ctx, uploader, cwd, positionals[1:], asJSON, os.Stdout)
+			}
 			return delivcli.RunSegmentsPush(ctx, uploader, cwd, positionals[1:], asJSON, os.Stdout)
 		case "log":
 			// What .cxt keeps is read from this computer alone.
@@ -171,7 +176,7 @@ func run(args []string) error {
 			if err != nil {
 				return err
 			}
-			return delivcli.RunSegmentsResend(ctx, uploader, cwd, positionals[1:], asJSON, os.Stdout)
+			return delivcli.RunSegmentsResend(ctx, uploader, cwd, positionals[1:], slices.Contains(args[2:], "--drop-missing"), asJSON, os.Stdout)
 		case "remove", "allow", "doctor", "refresh", "archive", "unarchive":
 			care, err := newSegmentCareWithServer(loadConfig())
 			if err != nil {

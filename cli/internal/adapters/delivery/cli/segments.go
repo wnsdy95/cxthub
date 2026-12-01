@@ -206,6 +206,30 @@ func RunSegmentsPush(ctx context.Context, uploader inbound.SegmentUploader, cwd 
 	if err != nil {
 		return err
 	}
+	return finishSegmentsPush(result, asJSON, w)
+}
+
+// RunSegmentsPushDroppingMissing uploads one named session, as
+// RunSegmentsPush does, and replaces the server's report of it even when that
+// report holds records the tool's files on this computer no longer have.
+// What that drops from the server is said.
+func RunSegmentsPushDroppingMissing(ctx context.Context, uploader inbound.SegmentUploader, cwd string, session []string, asJSON bool, w io.Writer) error {
+	if uploader == nil {
+		return fmt.Errorf("session report upload unavailable")
+	}
+	if len(session) != 2 {
+		return fmt.Errorf("--drop-missing replaces the report of one session: name it by its tool and its identifier")
+	}
+	result, err := uploader.PushSessionDroppingMissing(ctx, cwd, domain.SessionUploadKey{Provider: domain.ProviderKind(session[0]), SessionID: session[1]})
+	if err != nil {
+		return err
+	}
+	return finishSegmentsPush(result, asJSON, w)
+}
+
+// finishSegmentsPush prints what a push did and fails for a refused report
+// or a named session the tools' records do not hold.
+func finishSegmentsPush(result domain.SegmentPushResult, asJSON bool, w io.Writer) error {
 	if asJSON {
 		if err := json.NewEncoder(w).Encode(result); err != nil {
 			return err
@@ -311,6 +335,9 @@ func writeSegmentPushResult(w io.Writer, result domain.SegmentPushResult) {
 	if result.Kept > 0 {
 		removed += fmt.Sprintf(", %d kept as they were", result.Kept)
 	}
+	if result.Protected > 0 {
+		removed += fmt.Sprintf(", %d not replaced", result.Protected)
+	}
 	fmt.Fprintf(w, "Session reports: %d stored, %d unchanged, %d refused%s (%d sessions)\n", result.Stored, result.Unchanged, result.Refused, removed, len(result.Sessions))
 	withContent := 0
 	for _, session := range result.Sessions {
@@ -378,6 +405,20 @@ func writeSegmentPushResult(w io.Writer, result domain.SegmentPushResult) {
 			if session.State == domain.SegmentPushKept {
 				fmt.Fprintf(w, "  %s %s: %s\n", session.Provider, session.ID, session.ContentReason)
 			}
+		}
+	}
+	if result.Protected > 0 {
+		fmt.Fprintf(w, "\nNot replaced (%d) — the server's report of these sessions holds records that the report built now leaves out; it is kept and nothing of them was sent\n", result.Protected)
+		for _, session := range result.Sessions {
+			if session.State == domain.SegmentPushProtected {
+				fmt.Fprintf(w, "  %s %s: %s\n", session.Provider, session.ID, session.Reason)
+			}
+		}
+	}
+	for _, session := range result.Sessions {
+		if session.Lacking != nil && (session.State == domain.SegmentPushStored || session.State == domain.SegmentPushUnchanged) {
+			fmt.Fprintf(w, "\nReplaced as asked: %s %s was stored although the server's report held %s; they are no longer on the server\n",
+				session.Provider, session.ID, session.Lacking.Says())
 		}
 	}
 	if result.Removed > 0 {
@@ -633,8 +674,10 @@ func RunSegmentsArchive(ctx context.Context, care inbound.SegmentCare, cwd strin
 }
 
 // RunSegmentsResend sends the copy kept under .cxt/sessions for a session
-// again. It is for a session the tool no longer holds.
-func RunSegmentsResend(ctx context.Context, uploader inbound.SegmentUploader, cwd string, session []string, asJSON bool, w io.Writer) error {
+// again. It is for a session the tool no longer holds. dropMissing sends it
+// even over a report on the server that holds records the copy does not
+// have.
+func RunSegmentsResend(ctx context.Context, uploader inbound.SegmentUploader, cwd string, session []string, dropMissing, asJSON bool, w io.Writer) error {
 	if uploader == nil {
 		return fmt.Errorf("session report upload unavailable")
 	}
@@ -642,7 +685,11 @@ func RunSegmentsResend(ctx context.Context, uploader inbound.SegmentUploader, cw
 		return fmt.Errorf("name the session by its tool and its identifier")
 	}
 	key := domain.SessionUploadKey{Provider: domain.ProviderKind(session[0]), SessionID: session[1]}
-	result, err := uploader.ResendSession(ctx, cwd, key)
+	resend := uploader.ResendSession
+	if dropMissing {
+		resend = uploader.ResendSessionDroppingMissing
+	}
+	result, err := resend(ctx, cwd, key)
 	if err != nil {
 		return err
 	}
@@ -665,6 +712,12 @@ func RunSegmentsResend(ctx context.Context, uploader inbound.SegmentUploader, cw
 				fmt.Fprintf(w, "Nothing needs to be sent again: %s\n", sent.Reason)
 			}
 			return nil
+		case domain.SegmentPushProtected:
+			// No failure: the server holds more than the copy, and keeps it.
+			if !asJSON {
+				fmt.Fprintf(w, "Nothing was sent: %s\n", sent.Reason)
+			}
+			return nil
 		}
 		if !asJSON {
 			fmt.Fprintf(w, "Sent again from the copy under .cxt/sessions: report %s (revision %d)", sent.State, sent.Revision)
@@ -675,6 +728,10 @@ func RunSegmentsResend(ctx context.Context, uploader inbound.SegmentUploader, cw
 				fmt.Fprintf(w, ", %d summaries written again", sent.Summaries)
 			}
 			fmt.Fprintln(w)
+			if sent.Lacking != nil {
+				fmt.Fprintf(w, "Replaced as asked: the server's report held %s of it, %s, that the copy did not have; they are no longer on the server\n",
+					domain.RecordCount(sent.Lacking.Records), sent.Lacking.Span())
+			}
 			if sent.SummaryReason != "" {
 				fmt.Fprintf(w, "A summary was not stored: %s\n", sent.SummaryReason)
 			}
@@ -773,6 +830,9 @@ func segmentLogLine(entry domain.SessionUploadLogEntry) string {
 		parts = append(parts, "report refused: "+entry.Reason)
 	case entry.Report == domain.SegmentPushKept:
 		parts = append(parts, "report not replaced: the server kept the earlier report and its conversation")
+	case entry.Report == domain.SegmentPushProtected:
+		parts = append(parts, fmt.Sprintf("report not replaced: the server's report (revision %d) holds %s; nothing was sent",
+			entry.Revision, entry.Lacking.Says()))
 	case entry.Report != "" && entry.Revision > 0:
 		parts = append(parts, fmt.Sprintf("report %s (revision %d)", entry.Report, entry.Revision))
 	case entry.Report != "":
@@ -783,6 +843,9 @@ func segmentLogLine(entry domain.SessionUploadLogEntry) string {
 		parts = append(parts, fmt.Sprintf("conversation of %d events", entry.Events))
 	case domain.SegmentContentNotUploaded:
 		parts = append(parts, "conversation not uploaded: "+entry.ContentReason)
+	}
+	if entry.Lacking.Records > 0 && entry.Report != domain.SegmentPushProtected {
+		parts = append(parts, fmt.Sprintf("replaced as asked, dropping %s, %s, from the server", domain.RecordCount(entry.Lacking.Records), entry.Lacking.Span()))
 	}
 	if entry.Summaries > 0 {
 		parts = append(parts, fmt.Sprintf("%d summaries stored", entry.Summaries))

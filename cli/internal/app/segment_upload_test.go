@@ -7,6 +7,7 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/wnsdy95/cxthub-cli/internal/domain"
 	"github.com/wnsdy95/cxthub-cli/internal/ports/outbound"
@@ -148,6 +149,9 @@ type segmentContentSourceFake struct {
 	missing map[string][]string
 	// sealedAt is how many records seal a part; zero reads everything as one open part.
 	sealedAt int
+	// at gives the time of a record, which its events then carry, as the
+	// tool's do; nil leaves events without a time.
+	at func(id string) (int64, bool)
 }
 
 func (f *segmentContentSourceFake) ReadSessionParts(_ context.Context, root string, records domain.SessionRecordRanges, ids []string, from domain.SessionPartResume) (domain.SessionPartsRead, error) {
@@ -173,8 +177,14 @@ func (f *segmentContentSourceFake) ReadSessionParts(_ context.Context, root stri
 		part := domain.SessionPartRead{Envelope: envelope, Sealed: end-at == size}
 		for _, id := range ids[at:end] {
 			part.Counts = append(part.Counts, 2)
+			ts := ""
+			if f.at != nil {
+				if ms, ok := f.at(id); ok {
+					ts = time.UnixMilli(ms).UTC().Format(time.RFC3339Nano)
+				}
+			}
 			for _, half := range []string{"a", "b"} {
-				part.Events = append(part.Events, domain.Event{Kind: domain.EventMessage, Seq: seq, Role: "user", Blocks: []domain.ContentBlock{{Type: "text", Text: id + half}}})
+				part.Events = append(part.Events, domain.Event{Kind: domain.EventMessage, Ts: ts, Seq: seq, Role: "user", Blocks: []domain.ContentBlock{{Type: "text", Text: id + half}}})
 				seq++
 			}
 		}
