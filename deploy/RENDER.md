@@ -481,6 +481,17 @@ hashes and counts only, and a summary.
    yearly schedule until it is deleted.
 4. Remove the job's `CXT_POSTGRES_DSN`, then delete the job and its Blueprint.
 
+### Recovering a replaced session report
+
+A session report that the server replaced and whose conversation it deleted
+is recovered from a point-in-time copy of `cxthub-db`, made within the plan's
+recovery window, as a new database that allows connections only from the IP
+address of the computer that runs the export. `cxt-admin
+export-anchored-session` reads it from there as an account that may only
+read, and `cxt segments resend` sends it to the API as a new session. Delete
+the copy afterwards. See
+[Recovering a replaced session report](../docs/DATABASE_MIGRATIONS.md#recovering-a-replaced-session-report).
+
 ## Before provisioning
 
 Create a local virtual environment, install `deploy/requirements-preflight.txt`,
