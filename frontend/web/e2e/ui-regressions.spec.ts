@@ -1,6 +1,6 @@
 import { expect, test } from '@playwright/test';
 import { createHash } from 'node:crypto';
-import { capturePageErrors, installApiFixture, type ApiRequest, type ApiResponse } from './api-fixture';
+import { capturePageErrors, installApiFixture, renderedAnswer, type ApiRequest, type ApiResponse } from './api-fixture';
 import { ko } from '../src/i18n/locales/ko';
 
 const repoId = 'repo-1';
@@ -646,11 +646,19 @@ test('real cxtd wire renders a newly created public profile', async ({ page }, t
   const logout = await api.delete('/api/v1/auth/session', { headers: mutationHeaders });
   expect(logout.ok()).toBe(true);
 
+  const tokenActivity = renderedAnswer(page, (url) => url.pathname === `/api/v1/public/users/${encodeURIComponent(me.username)}/token-activity`);
   await page.goto(`/${encodeURIComponent(me.username)}`);
   await expect(page.locator('.profile-name')).toHaveText('Browser E2E');
   await expect(page.locator('.repository-card-name').filter({ hasText: repositoryName })).toHaveCount(1);
-  // The profile shows repositories only: what it once counted per day were captures.
+  // The old capture graph and feed are gone.
   await expect(page.locator('.contrib-legend, .act')).toHaveCount(0);
+  // Token activity counts only what a visitor can open, and this person has no session yet: the
+  // server says there is nothing (or, without the endpoint yet, 404), and once the page has
+  // rendered that answer the section stays out of the way.
+  const answer = await tokenActivity;
+  expect([200, 404]).toContain(answer.status());
+  if (answer.status() === 200) expect(await answer.json()).toMatchObject({ view: 'open', days: [], total: 0, hidden: false });
+  await expect(page.locator('.heatmap-section')).toHaveCount(0);
   expect(pageErrors).toEqual([]);
 });
 

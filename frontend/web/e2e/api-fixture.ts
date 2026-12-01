@@ -1,9 +1,11 @@
-import type { Page } from '@playwright/test';
+import type { Page, Response } from '@playwright/test';
 
 export interface ApiRequest {
   method: string;
   pathname: string;
   searchParams: URLSearchParams;
+  /** The parsed JSON body of a write, or undefined. */
+  body?: unknown;
 }
 
 export interface ApiResponse {
@@ -14,6 +16,58 @@ export interface ApiResponse {
 
 export type ApiResponder = (request: ApiRequest) => ApiResponse | undefined;
 
+/** Today as `YYYY-MM-DD` in an IANA zone; an unknown zone counts in UTC, as the server does. */
+export function todayIn(tz: string, now = new Date()): string {
+  const format = (timeZone: string) => new Intl.DateTimeFormat('en-CA', { timeZone, year: 'numeric', month: '2-digit', day: '2-digit' }).format(now);
+  try {
+    return format(tz);
+  } catch {
+    return format('UTC');
+  }
+}
+
+/** The date `days` days before `date` (both `YYYY-MM-DD`). */
+export function daysBefore(date: string, days: number): string {
+  return new Date(Date.parse(`${date}T00:00:00Z`) - days * 86_400_000).toISOString().slice(0, 10);
+}
+
+/**
+ * The answer of GET /public/users/{username}/token-activity for the request's
+ * zone and range: nobody's tokens unless a test gives some. Days outside the
+ * range are left out, like the server leaves them out.
+ */
+export function tokenActivityAnswer(
+  request: ApiRequest,
+  options: { view?: 'uploader' | 'open'; days?: { date: string; tokens: number }[]; hidden?: boolean } = {},
+): ApiResponse {
+  const tz = knownZone(request.searchParams.get('tz') || 'UTC');
+  const to = request.searchParams.get('to') || todayIn(tz);
+  const from = daysBefore(to, Number(request.searchParams.get('days') || 371) - 1);
+  const hidden = Boolean(options.hidden) && options.view !== 'uploader';
+  const days = hidden ? [] : (options.days ?? []).filter((day) => day.tokens > 0 && day.date >= from && day.date <= to).sort((a, b) => a.date.localeCompare(b.date));
+  return {
+    body: {
+      measure: 'output_tokens',
+      view: options.view ?? 'open',
+      tz,
+      from,
+      to,
+      days,
+      total: days.reduce((sum, day) => sum + day.tokens, 0),
+      hidden,
+    },
+  };
+}
+
+function knownZone(tz: string): string {
+  try {
+    new Intl.DateTimeFormat('en', { timeZone: tz });
+    return tz;
+  } catch {
+    return 'UTC';
+  }
+}
+
 /**
  * What a signed-in person with no organization and no invitation is answered,
  * and what a repository with no session and nothing read from its Git host
@@ -23,6 +77,8 @@ export type ApiResponder = (request: ApiRequest) => ApiResponse | undefined;
 function emptyAnswers(request: ApiRequest): ApiResponse | undefined {
   if (request.method !== 'GET') return undefined;
   if (['/api/v1/organizations', '/api/v1/me/invitations'].includes(request.pathname)) return { body: [] };
+  // A profile's token activity: none, as a visitor sees it, unless a test says otherwise.
+  if (/^\/api\/v1\/public\/users\/[^/]+\/token-activity$/.test(request.pathname)) return tokenActivityAnswer(request);
   if (/^\/api\/v1\/repositories\/[^/]+\/notifications$/.test(request.pathname)) return { body: [] };
   const resource = request.pathname.match(/^\/api\/v1\/repos\/[^/]+\/(.+)$/)?.[1];
   if (resource === 'remote-git') return { body: { commits: [] } };
@@ -43,7 +99,13 @@ export async function installApiFixture(page: Page, responder: ApiResponder): Pr
     const request = route.request();
     const url = new URL(request.url());
     const key = `${request.method()} ${url.pathname}${url.search}`;
-    const input = { method: request.method(), pathname: url.pathname, searchParams: url.searchParams };
+    let body: unknown;
+    try {
+      body = request.postDataJSON() ?? undefined;
+    } catch {
+      body = undefined;
+    }
+    const input = { method: request.method(), pathname: url.pathname, searchParams: url.searchParams, body };
     const response = responder(input) ?? emptyAnswers(input);
     if (!response) {
       unexpected.push(key);
@@ -61,6 +123,21 @@ export async function installApiFixture(page: Page, responder: ApiResponder): Pr
     });
   });
   return unexpected;
+}
+
+/**
+ * The answer to the next request whose URL `matches`, once the page has read it to
+ * its end and had its chance to show it: a task and two frames pass, in which React
+ * renders it. Something absent after this is absent because of the answer, not
+ * because the answer has not been rendered yet. Call it before the step that sends
+ * the request. A request the page aborts is passed over: in development, StrictMode
+ * aborts a query's first request and sends it again, and on a real network the
+ * aborted one can get its response headers first, whose body then never finishes.
+ */
+export async function renderedAnswer(page: Page, matches: (url: URL) => boolean): Promise<Response> {
+  const request = await page.waitForEvent('requestfinished', (request) => matches(new URL(request.url())));
+  await page.evaluate(() => new Promise<void>((resolve) => setTimeout(() => requestAnimationFrame(() => requestAnimationFrame(() => resolve())), 0)));
+  return (await request.response())!;
 }
 
 export function capturePageErrors(page: Page): Error[] {

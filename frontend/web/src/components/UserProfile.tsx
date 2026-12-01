@@ -5,16 +5,18 @@ import { useMe, useRepositories } from '../hooks';
 import { accountPath, navigate, repositoryCreationPath, repositoryPath } from '../route';
 import { Logo } from './Logo';
 import { avatarColor } from './Avatar';
-import { useT } from '../i18n';
+import { useLocale, useT } from '../i18n';
 import { LockIcon } from './Breadcrumb';
 import { HeaderActions } from './HeaderActions';
 import { AppLink } from './AppLink';
 import { safeAvatarUrl } from '../urls';
 import { OrganizationProfile } from './OrganizationProfile';
 import { SpaceNotFound } from './SpaceParts';
+import { TokenActivity } from './TokenActivity';
 
 export function UserProfile({ username, onLogin }: { username: string; onLogin?: () => void }) {
   const t = useT();
+  const [locale] = useLocale();
   const me = useMe().data;
   const q = useQuery({
     queryKey: ['publicUser', username],
@@ -33,7 +35,7 @@ export function UserProfile({ username, onLogin }: { username: string; onLogin?:
   const organization = organizationQ.data;
   const canonicalSlug = data?.user.username ?? organization?.slug ?? username;
   return (
-    <div className="app">
+    <div className="app" lang={locale}>
       <header className="topbar">
         <div className="topbar-left">
           <button className="linkish-logo" onClick={() => navigate(me ? `/${encodeURIComponent(me.username)}` : '/')} aria-label={t('common.home')}>
@@ -157,6 +159,7 @@ function ProfileBody({
         )}
 
         {isSelf && <InvitationInbox />}
+        <TokenActivity username={u.username} isSelf={isSelf} />
       </main>
       </div>
     </div>
