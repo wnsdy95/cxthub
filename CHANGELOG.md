@@ -7,6 +7,8 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.3.4] - 2026-12-01
+
 ### Added
 
 - cxt sends how many tokens Claude Code used in each of your sessions, so that
@@ -217,8 +219,6 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   64 MiB is kept for repositories other than the one being visited. A restart
   forgets it, so the first visits after one read everything again. This change
   needs no migration.
-
-### Fixed
 
 - `cxt push` and the automatic upload no longer replace a session's report on
   the server with one that lacks records the server's report holds. A report
