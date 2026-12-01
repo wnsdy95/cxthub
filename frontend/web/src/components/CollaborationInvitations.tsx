@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { queryOptions, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api, ApiError } from '../api';
 import { useMe } from '../hooks';
 import { useT } from '../i18n';
@@ -75,10 +75,12 @@ function CopyInvitation({invite}:{invite:CollaborationInvitation}) {
  const t=useT(); const [copied,setCopied]=useState(false); const [error,setError]=useState('');
  return <span><button className="ghost mini" onClick={async()=>{try {await navigator.clipboard.writeText(new URL(invitePath(invite.id),location.origin).href);setCopied(true);setError('');} catch(e) {setError(String(e));}}}>{t(copied?'invitations.copied':'invitations.copy')}</button>{error && <small role="alert">{error}</small>}</span>;
 }
+/** The signed-in person's invitations; the profile asks it as soon as it knows the page is the person's own. */
+export const invitationInboxQuery = queryOptions({ queryKey: ['invitations', 'inbox'], queryFn: api.invitationInbox, refetchOnWindowFocus: true });
 /** Invitations waiting for this person. Nothing is drawn when there are none. */
 export function InvitationInbox() {
  const t=useT();
- const query=useQuery({queryKey:['invitations','inbox'],queryFn:api.invitationInbox,refetchOnWindowFocus:true});
+ const query=useQuery(invitationInboxQuery);
  if (!query.error && !query.data?.length) return null;
  return <section className="profile-section-block"><div className="profile-section-head"><h2 className="profile-section">{t('invitations.inbox')}</h2><button className="ghost mini" disabled={query.isFetching} onClick={()=>void query.refetch()}>{t('invitations.refresh')}</button></div>
   <ErrorText error={query.error} />

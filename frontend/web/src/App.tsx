@@ -117,7 +117,8 @@ function Root() {
   }, [authed]);
 
   // Boot loader only during initial session check. Without isFetched, background re-fetches (status='pending' on no data) will unmount the entire subtree, causing a remount loop.
-  if (me.isLoading && !me.isFetched) return <div className="loading">…</div>;
+  // A profile address (/<name>) does not wait for it: the page asks for the name alongside /me and fills in its header when /me answers.
+  if (me.isLoading && !me.isFetched && parseRoute()?.kind !== 'user') return <div className="loading">…</div>;
   const content = routedContent();
   return (
     <>
@@ -142,14 +143,13 @@ function Root() {
       />
     );
     if (r?.kind === 'notFound') return !authed && forceLogin ? login : <NotFound onSignIn={openSignIn} />;
+    // The same element before /me answers, signed in and signed out, so that /me answering does not draw the page again.
+    if (r?.kind === 'user' && (authed || !forceLogin)) return <UserProfile username={r.username} onLogin={() => openSignIn('login')} />;
     if (!authed) {
       // Non-logged in + /<username>/<slug> → public repository: read-only view (determined by server). /login/device re-renders to approval page after login.
       if (r?.kind === 'mcpConsent') return login;
       if (!forceLogin && r?.kind === 'repository') {
         return <PublicBrowse route={r} onLogin={(why) => (why === 'unavailable' ? openSignInForUnavailable() : openSignIn('login'))} />;
-      }
-      if (!forceLogin && r?.kind === 'user') {
-        return <UserProfile username={r.username} onLogin={() => openSignIn('login')} />;
       }
       if (!forceLogin && r?.kind === 'pricing') {
         return <Pricing onSignIn={openSignIn} />;
@@ -166,7 +166,6 @@ function Root() {
     if (r?.kind === 'githubConnections') return <GitHubConnectionsPage />;
     if (r?.kind === 'device') return <DeviceApprove code={r.code} />;
     if (r?.kind === 'mcpConsent') return <MCPConsent requestId={r.request} />;
-    if (r?.kind === 'user') return <UserProfile username={r.username} />;
     if (r?.kind === 'pricing') return <Pricing />;
     if (r?.kind === 'enterprise') return <EnterpriseProfile slug={r.slug} />;
     if (r?.kind === 'repository') return <AuthenticatedRepository route={r} />;

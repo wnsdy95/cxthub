@@ -69,6 +69,14 @@ func TestOpenAPISchemaFieldDrift(t *testing.T) {
 		{"AnchoredSummaryCommit", domain.AnchoredSummaryCommit{}},
 		{"AnchoredSummaryUncommitted", domain.AnchoredSummaryUncommitted{}},
 		{"AnchoredPublicationReason", domain.AnchoredPublicationReason{}},
+		// The public profile reads, which the profile page reads in one request
+		// as a namespace: each answer is the other two's, with its kind.
+		{"PublicUser", publicUserView{}},
+		{"PublicRepository", publicRepositoryView{}},
+		{"PublicUserProfile", publicUserResponse{}},
+		{"PublicOrganization", publicOrganizationResponse{}},
+		{"PublicNamespaceUser", publicNamespaceUserResponse{}},
+		{"PublicNamespaceOrganization", publicNamespaceOrganizationResponse{}},
 	} {
 		properties := specSchemaProperties(t, spec, c.schema)
 		fields := jsonFieldNames(reflect.TypeOf(c.value))

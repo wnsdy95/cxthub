@@ -68,6 +68,41 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- A profile page (`/<username>`) opens sooner. It waited for the check of
+  who is signed in (`GET /api/v1/me`) before it asked anything, then for two
+  lookups of the name, as a person's and as an organization's, of which one
+  always failed ("Failed to load resource: 404" in the browser's console for
+  `/api/v1/public/organizations/<username>`), and only then asked for the
+  token activity: three requests one after another, each a round trip of 350
+  to 850 ms to the server from the United States. The page now asks for the
+  name once, with `GET /api/v1/public/namespaces/{slug}`, and for the token
+  activity at the same time, without waiting for `/me`; it is drawn as soon as
+  the name is answered, the heatmap just after the rest, and its header fills
+  in when `/me` answers. Your own page asks for your repositories and
+  invitations as soon as `/me` says it is yours. On a local copy with 150 ms
+  each way added to every request, a visitor saw the profile after 412 ms
+  instead of 779 and the token activity after 484 ms instead of 1,125; your
+  own repositories showed after 737 ms instead of 1,114. The token activity
+  is still kept under the account `/me` names, so signing in or out never
+  shows the answer given to the other. An organization's page, and a name
+  nobody holds, still ask for token activity once, before the name is known
+  to be no person's; that request's 404 still shows in the console, as the
+  person lookup's 404 did before, and it is not asked again while the name
+  is looked up. An organization's page showed after 408 ms instead of 752.
+- `GET /api/v1/public/namespaces/{slug}` answers what a profile address
+  names: the answer of `GET /api/v1/public/organizations/{slug}` for an
+  organization with that name, else that of
+  `GET /api/v1/public/users/{username}` for the person with that handle as
+  they answer the same caller, with `kind` (`organization` or `user`) saying
+  which; 404 when neither has the name. It tells no caller more than those
+  two do, and both stay. A web of this version asks the two older reads when
+  the server answers the new path with its router's plain 404, as a server
+  from before it does, so either can be deployed first.
+- The built web's files under `/assets/` are kept by browsers for a year
+  (`Cache-Control: public, max-age=31536000, immutable`); their names change
+  with their content. `index.html` is still checked on every visit, so a new
+  deployment is seen at once. A returning visitor no longer asks again for
+  the script and the style sheet.
 - On Hold, in the Sessions tab, no longer counts your work that the team can
   already read. It counted every part after the last commit of each of your
   sessions and every commit of yours that GitHub does not hold, also what the

@@ -1482,6 +1482,77 @@ components:
         created_by: { type: string }
         created_at: { type: string, format: date-time }
 
+    PublicUser:
+      type: object
+      description: "What anyone is told of a person: no account ID, email or settings."
+      properties:
+        name: { type: string }
+        username: { type: string }
+        nickname: { type: string }
+        avatar: { type: string, description: "Profile picture data URL; absent when unset." }
+        created_at: { type: string, format: date-time }
+
+    PublicRepository:
+      type: object
+      description: "What a public read tells of a Repository: no policies, webhook or GitHub sync state."
+      properties:
+        id: { type: string }
+        name: { type: string }
+        slug: { type: string }
+        owner_username: { type: string }
+        visibility: { type: string, enum: [private, public] }
+        public_role: { type: string, enum: ["", viewer, puller] }
+        archived: { type: boolean }
+        created_at: { type: string, format: date-time }
+
+    PublicUserProfile:
+      type: object
+      description: "A person's profile: the person and the Repositories they own that the caller may see (their private ones only to themselves)."
+      properties:
+        user: { $ref: "#/components/schemas/PublicUser" }
+        repositories:
+          type: array
+          items: { $ref: "#/components/schemas/PublicRepository" }
+
+    PublicOrganization:
+      type: object
+      description: "An Organization's public profile and its public Repositories."
+      properties:
+        id: { type: string }
+        name: { type: string }
+        slug: { type: string }
+        logo: { type: string, description: "Organization logo data URL; absent when unset." }
+        created_at: { type: string, format: date-time }
+        repositories:
+          type: array
+          items: { $ref: "#/components/schemas/PublicRepository" }
+
+    PublicNamespaceUser:
+      type: object
+      description: "A person's profile (PublicUserProfile), as GET /public/namespaces/{slug} answers it."
+      required: [kind, user, repositories]
+      properties:
+        kind: { type: string, enum: [user] }
+        user: { $ref: "#/components/schemas/PublicUser" }
+        repositories:
+          type: array
+          items: { $ref: "#/components/schemas/PublicRepository" }
+
+    PublicNamespaceOrganization:
+      type: object
+      description: "An Organization's public profile (PublicOrganization), as GET /public/namespaces/{slug} answers it."
+      required: [kind, id, name, slug, created_at, repositories]
+      properties:
+        kind: { type: string, enum: [organization] }
+        id: { type: string }
+        name: { type: string }
+        slug: { type: string }
+        logo: { type: string, description: "Organization logo data URL; absent when unset." }
+        created_at: { type: string, format: date-time }
+        repositories:
+          type: array
+          items: { $ref: "#/components/schemas/PublicRepository" }
+
     OrganizationMembership:
       type: object
       required: [organization_id, user_id, role, created_at]
@@ -4081,6 +4152,37 @@ paths:
               schema: { $ref: "#/components/schemas/Repository" }
         "404": { $ref: "#/components/responses/NotFound" }
 
+  /public/namespaces/{slug}:
+    parameters:
+      - name: slug
+        in: path
+        required: true
+        schema: { type: string }
+    get:
+      operationId: publicNamespace
+      summary: What a profile address names — an organization or a person — in one read
+      description: >-
+        The answer of GET /public/organizations/{slug} for the organization with this name, else the answer of
+        GET /public/users/{username} for the person with this handle, as each answers the same caller, with kind
+        saying which. An organization comes first when both would answer. Nothing more is read for the caller
+        than those two reads give them, and 404 means neither has the name. A profile page asks this instead of
+        the two, so a person's page asks nothing about organizations, and the reverse.
+      security:
+        - {}
+        - SessionCookie: []
+        - BearerToken: []
+      tags: [identity]
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - $ref: "#/components/schemas/PublicNamespaceUser"
+                  - $ref: "#/components/schemas/PublicNamespaceOrganization"
+        "404": { $ref: "#/components/responses/NotFound" }
+
   /public/users/{username}:
     parameters:
       - name: username
@@ -4098,13 +4200,7 @@ paths:
           description: OK
           content:
             application/json:
-              schema:
-                type: object
-                properties:
-                  user: { $ref: "#/components/schemas/User" }
-                  repositories:
-                    type: array
-                    items: { $ref: "#/components/schemas/Repository" }
+              schema: { $ref: "#/components/schemas/PublicUserProfile" }
         "404": { $ref: "#/components/responses/NotFound" }
 
   /public/users/{username}/token-activity:
@@ -4491,7 +4587,11 @@ paths:
       summary: Public Organization profile and public Repository projection
       tags: [organizations]
       responses:
-        "200": { description: OK }
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/PublicOrganization" }
         "404": { $ref: "#/components/responses/NotFound" }
 
   /organizations/{organizationID}/members:

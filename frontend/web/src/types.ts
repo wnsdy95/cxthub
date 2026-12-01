@@ -115,6 +115,15 @@ export interface PublicOrganization {
   repositories: PublicRepository[];
 }
 
+/** A person's profile: GET /public/users/{username}. */
+export interface PublicProfile {
+  user: PublicUser;
+  repositories: PublicRepository[];
+}
+
+/** What a profile address (/<name>) names, GET /public/namespaces/{slug}: the person's or the organization's own answer, and which it is. */
+export type PublicNamespace = ({ kind: 'user' } & PublicProfile) | ({ kind: 'organization' } & PublicOrganization);
+
 export interface OrganizationMembership {
   organization_id: string;
   user_id: string;

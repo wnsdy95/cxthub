@@ -106,8 +106,7 @@ async function tokenFixture(page: Page, options: FixtureOptions = {}) {
       if (viewer === 'anonymous') return { status: 401, body: { error: { message: 'anonymous fixture' } } };
       return { body: viewer === 'other' ? { ...carol, locale } : state.me };
     }
-    if (pathname === '/api/v1/public/users/bob') return { body: { user: { name: 'Bob', username: 'bob', created_at: '2026-01-01T00:00:00Z' }, repositories: [] } };
-    if (pathname.startsWith('/api/v1/public/organizations/')) return { status: 404, body: { error: { message: 'not an organization' } } };
+    if (pathname === '/api/v1/public/namespaces/bob') return { body: { kind: 'user', user: { name: 'Bob', username: 'bob', created_at: '2026-01-01T00:00:00Z' }, repositories: [] } };
     if (pathname === '/api/v1/public/users/bob/token-activity') {
       if (state.status !== 200) return { status: state.status, body: { error: { message: state.status === 404 ? 'not found' : 'unavailable' } } };
       return tokenActivityAnswer(request, { view: viewer === 'self' ? 'uploader' : 'open', days: state.days, hidden: state.hidden });
@@ -175,7 +174,8 @@ const rgbOf = (value: string): Rgb => value.match(/\d+/g)!.slice(0, 3).map(Numbe
 for (const locale of ['en', 'ko'] as const) {
   test(`the owner reads a year of tokens with the keyboard and the tooltip (1280px, ${locale})`, async ({ page }, testInfo) => {
     const errors = capturePageErrors(page);
-    // The account answers late, as over a slow network: the page must wait for it before it asks.
+    // The account answers late, as over a slow network: the page asks without waiting for it, and keeps
+    // the answer under the account /me then names.
     const fixture = await tokenFixture(page, { locale, meDelay: 400 });
     const t = messages[locale];
     await page.setViewportSize({ width: 1280, height: 900 });
@@ -183,11 +183,14 @@ for (const locale of ['en', 'ko'] as const) {
     await expect(grid(page)).toBeVisible();
     const to = todayIn(TZ);
     const from = daysBefore(to, 364);
-    // The page asks in its own zone for a year, once, after it knows who is asking: an answer kept
-    // under the wrong viewer, or a second request, would show here. (Development's StrictMode may
-    // abort the first request and send it again; an aborted request is never read.)
-    expect(fixture.state.order[0]).toBe('me answered');
+    // The page asks in its own zone for a year, once, before it knows who is asking: a second request
+    // after /me answered, or an answer kept under the wrong viewer (the owner's copy below would be the
+    // visitor's), would show here. (Development's StrictMode may abort the first request and send it
+    // again; an aborted request is never read.)
+    expect(fixture.state.order[0]).toBe('activity asked');
+    expect(fixture.state.order.slice(fixture.state.order.indexOf('me answered'))).not.toContain('activity asked');
     expect(fixture.state.finished).toEqual([new URLSearchParams({ tz: TZ, days: '365' }).toString()]);
+    await expect(section(page).locator('.heatmap-note')).toContainText(t.profile.tokens.scopeSelf);
 
     await expect(section(page).getByRole('heading', { level: 2 })).toHaveText(t.profile.tokens.heading);
     const expected = expectedStats(fixture.state.days, to);

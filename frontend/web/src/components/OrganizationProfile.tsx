@@ -44,7 +44,8 @@ function roleRank(role: OrganizationRole | undefined): number {
 
 export function OrganizationProfile({ data }: { data: PublicOrganization }) {
   const t = useT();
-  const me = useMe().data;
+  const account = useMe();
+  const me = account.data;
   const organizations = useOrganizations();
   const joined = (organizations.data ?? []).find((organization) => organization.id === data.id) ?? null;
   const privateOrganization = useQuery({
@@ -66,8 +67,9 @@ export function OrganizationProfile({ data }: { data: PublicOrganization }) {
   };
 
   // A tab the viewer may not open falls back to the repositories tab, once the viewer's role is known.
-  // A signed-out visitor has no organizations to wait for: their list query never runs.
-  const leave = leaveOrganizationTab(tab, { signedIn: Boolean(me), organizationsLoaded: !organizations.isPending, joined: Boolean(joined), roleLoaded: !members.isPending, canAdmin });
+  // A signed-out visitor has no organizations to wait for: their list query never runs. The page is
+  // drawn before /me answers, and whether the viewer is signed in is not known until then.
+  const leave = !account.isPending && leaveOrganizationTab(tab, { signedIn: Boolean(me), organizationsLoaded: !organizations.isPending, joined: Boolean(joined), roleLoaded: !members.isPending, canAdmin });
   useEffect(() => {
     if (leave) select('repositories');
     // eslint-disable-next-line react-hooks/exhaustive-deps

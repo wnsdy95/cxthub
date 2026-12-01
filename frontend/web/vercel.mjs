@@ -75,6 +75,13 @@ function createVercelConfig() {
           { key: 'Permissions-Policy', value: 'camera=(), microphone=(), geolocation=()' },
         ],
       },
+      {
+        // Vite names each file it writes under /assets/ after its content, so a new build never reuses a
+        // name: browsers keep them for a year without asking again. index.html is not under /assets/ and
+        // keeps Vercel's default, revalidated on every visit, so a deployment is seen at once.
+        source: '/assets/(.*)',
+        headers: [{ key: 'Cache-Control', value: 'public, max-age=31536000, immutable' }],
+      },
     ],
   };
 }

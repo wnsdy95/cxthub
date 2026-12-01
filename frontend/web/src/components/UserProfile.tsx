@@ -1,4 +1,5 @@
-import { InvitationInbox } from './CollaborationInvitations';
+import { startTransition, useEffect, useState } from 'react';
+import { InvitationInbox, invitationInboxQuery } from './CollaborationInvitations';
 import { useQuery } from '@tanstack/react-query';
 import { api } from '../api';
 import { useMe, useRepositories } from '../hooks';
@@ -12,28 +13,38 @@ import { AppLink } from './AppLink';
 import { safeAvatarUrl } from '../urls';
 import { OrganizationProfile } from './OrganizationProfile';
 import { SpaceNotFound } from './SpaceParts';
-import { TokenActivity } from './TokenActivity';
+import { TokenActivity, useTokenActivity } from './TokenActivity';
+import type { PublicProfile, PublicUser, User } from '../types';
 
+/**
+ * A profile address (/<name>): a person's page or an organization's. It is drawn
+ * once the name is answered, without waiting for /me: the header fills in when /me
+ * answers. Each read starts as soon as what it needs is known, not after the page
+ * is drawn: the name, the person's heatmap, and once /me says the page is the
+ * viewer's own, their repositories and invitations.
+ */
 export function UserProfile({ username, onLogin }: { username: string; onLogin?: () => void }) {
   const t = useT();
   const [locale] = useLocale();
-  const me = useMe().data;
-  const q = useQuery({
-    queryKey: ['publicUser', username],
-    queryFn: () => api.publicUser(username),
+  const account = useMe();
+  const me = account.data;
+  const namespace = useQuery({
+    queryKey: ['publicNamespace', username],
+    queryFn: () => api.publicNamespace(username),
     retry: false,
   });
-  const organizationQ = useQuery({
-    queryKey: ['publicOrganization', username],
-    queryFn: () => api.publicOrganization(username),
-    retry: false,
-  });
+  // Hooks here, not in the parts drawn later, so that no read is dropped and sent
+  // again when the page goes from loading to drawn. The heatmap is asked while the
+  // name may still be a person's, and not again once it is known to be no person's.
+  useTokenActivity(username, namespace.isPending ? 'pending' : namespace.data?.kind === 'user' ? 'person' : 'other');
+  const own = Boolean(me && me.username === username);
+  useRepositories(own);
+  useQuery({ ...invitationInboxQuery, enabled: own });
 
-  if (q.isLoading || organizationQ.isLoading) return <div className="loading" role="status">{t('common.loadingLabel')}</div>;
+  if (namespace.isPending) return <div className="loading" role="status">{t('common.loadingLabel')}</div>;
 
-  const data = q.data;
-  const organization = organizationQ.data;
-  const canonicalSlug = data?.user.username ?? organization?.slug ?? username;
+  const data = namespace.data;
+  const canonicalSlug = !data ? username : data.kind === 'user' ? data.user.username : data.slug;
   return (
     <div className="app" lang={locale}>
       <header className="topbar">
@@ -55,7 +66,7 @@ export function UserProfile({ username, onLogin }: { username: string; onLogin?:
           </nav>
         </div>
         <div className="who">
-          {me ? (
+          {account.isPending ? null : me ? (
             <HeaderActions user={me} />
           ) : (
             <button className="ghost" onClick={() => onLogin?.()}>
@@ -65,12 +76,12 @@ export function UserProfile({ username, onLogin }: { username: string; onLogin?:
         </div>
       </header>
 
-      {!data && !organization ? (
+      {!data ? (
         <SpaceNotFound title={t('profile.namespaceNotFound')} detail={username} />
-      ) : organization ? (
-        <OrganizationProfile data={organization} />
+      ) : data.kind === 'organization' ? (
+        <OrganizationProfile data={data} />
       ) : (
-        <ProfileBody data={data!} isSelf={Boolean(me && me.username === data!.user.username)} me={me ?? null} />
+        <ProfileBody data={data} isSelf={Boolean(me && me.username === data.user.username)} me={me ?? null} accountPending={account.isPending} />
       )}
     </div>
   );
@@ -80,20 +91,27 @@ function ProfileBody({
   data,
   isSelf,
   me,
+  accountPending,
 }: {
-  data: { user: import('../types').PublicUser; repositories: import('../types').PublicRepository[] };
+  data: PublicProfile;
   isSelf: boolean;
-  me: import('../types').User | null;
+  me: User | null;
+  /** Until /me answers, whose page this is is not known, nor which list of repositories it shows. */
+  accountPending: boolean;
 }) {
   const t = useT();
-  const u = data.user;
+  const u: PublicUser = data.user;
   const displayName = u.nickname || u.name || u.username;
   const initial = (displayName || u.username || '?').trim().charAt(0).toUpperCase();
   const joinedRepositories = useRepositories(isSelf);
   const repositories = (isSelf ? joinedRepositories.data : data.repositories) ?? [];
-  const repositoriesLoading = isSelf && joinedRepositories.isPending;
+  const repositoriesLoading = accountPending || (isSelf && joinedRepositories.isPending);
   const repositoriesError = isSelf && joinedRepositories.isError;
   const avatar = safeAvatarUrl(u.avatar);
+  // The heatmap's year of days takes longest to draw, and its answer often comes with the
+  // name's: it is drawn just after the rest of the page, so the page is not held back by it.
+  const [heatmapDrawn, drawHeatmap] = useState(false);
+  useEffect(() => startTransition(() => drawHeatmap(true)), []);
 
   return (
     <div className="profile">
@@ -159,7 +177,7 @@ function ProfileBody({
         )}
 
         {isSelf && <InvitationInbox />}
-        <TokenActivity username={u.username} isSelf={isSelf} />
+        {heatmapDrawn && <TokenActivity username={u.username} isSelf={isSelf} />}
       </main>
       </div>
     </div>

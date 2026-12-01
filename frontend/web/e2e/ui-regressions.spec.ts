@@ -534,11 +534,8 @@ test('Organization owner opens repositories directly and retains audited adminis
     if (method === 'GET' && pathname === '/api/v1/me') {
       return { body: { id: 'owner-1', email: 'owner@acme.test', name: 'Owner', username: 'owner', locale: 'en' } };
     }
-    if (method === 'GET' && pathname === '/api/v1/public/users/acme') {
-      return { status: 404, body: { error: { message: 'not a user namespace' } } };
-    }
-    if (method === 'GET' && pathname === '/api/v1/public/organizations/acme') {
-      return { body: { ...organization, repositories: [] } };
+    if (method === 'GET' && pathname === '/api/v1/public/namespaces/acme') {
+      return { body: { kind: 'organization', ...organization, repositories: [] } };
     }
     if (method === 'GET' && pathname === '/api/v1/organizations') return { body: [organization] };
     if (method === 'GET' && pathname === `/api/v1/organizations/${organizationId}`) return { body: organization };

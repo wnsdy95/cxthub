@@ -4,8 +4,8 @@
 // All requests include 'credentials: 'include' to automatically send cookies to the browser.
 // Exception: exchangeSession only sends the IDP token in the Authorization header once,
 // and the server sets the session cookie in the Set-Cookie response.
-import type { StorageUsageReport, User, PublicUser, Repository, PublicRepository, RepositoryPatch, Membership, Invite, Repo, SettingsUpload, Organization, PublicOrganization, OrganizationMembership, OrganizationPolicy, OrganizationAuditEvent, OrganizationRole } from './types';
-import type { DocFragmentPage, GitHubRepositoryConnection, PushOriginView, TokenActivity } from './types';
+import type { StorageUsageReport, User, Repository, PublicRepository, RepositoryPatch, Membership, Invite, Repo, SettingsUpload, Organization, PublicOrganization, OrganizationMembership, OrganizationPolicy, OrganizationAuditEvent, OrganizationRole } from './types';
+import type { DocFragmentPage, GitHubRepositoryConnection, PublicNamespace, PublicProfile, PushOriginView, TokenActivity } from './types';
 import { DOCUMENT_DETAIL_BYTES, DOCUMENT_FRAGMENT_BYTES, DOCUMENT_FRAGMENT_RESPONSE_BYTES, DOCUMENT_PAGE_BYTES, readDocumentResponse, scheduleDocumentRead } from './documentReads';
 import { DOCUMENT_VISIBLE_MESSAGES, validateAnchoredEventPage, validateDocFragment, type AnchoredEventPage } from './documentPaging';
 
@@ -102,6 +102,18 @@ export function validateTokenActivity(value: unknown): TokenActivity {
   });
   const total = typeof body.total === 'number' && Number.isFinite(body.total) ? body.total : days.reduce((sum, day) => sum + day.tokens, 0);
   return { measure: 'output_tokens', view: body.view, tz: typeof body.tz === 'string' ? body.tz : 'UTC', from: body.from, to: body.to, days, total, hidden: body.hidden === true };
+}
+
+/**
+ * A profile address asked as a server from before GET /public/namespaces/{slug} answers it: the organization
+ * and the person at once, the organization first when both answer, as that read does. The person's error is the
+ * page's, so an unknown name stays not found.
+ */
+async function publicNamespaceOfTwoReads(slug: string): Promise<PublicNamespace> {
+  const [organization, profile] = await Promise.allSettled([api.publicOrganization(slug), api.publicUser(slug)]);
+  if (organization.status === 'fulfilled') return { kind: 'organization', ...organization.value };
+  if (profile.status === 'fulfilled') return { kind: 'user', ...profile.value };
+  throw profile.reason;
 }
 
 function anchoredSessionPath(repoId: string, provider: string, sessionId: string) {
@@ -252,7 +264,20 @@ export const api = {
   publicRepository: (username: string, slug: string) =>
     call<PublicRepository>('GET', `/public/repositories/${encodeURIComponent(username)}/${encodeURIComponent(slug)}`),
   publicUser: (username: string) =>
-    call<{ user: PublicUser; repositories: PublicRepository[] }>('GET', `/public/users/${encodeURIComponent(username)}`),
+    call<PublicProfile>('GET', `/public/users/${encodeURIComponent(username)}`),
+  /**
+   * What a profile address names, in one request: a person's page asks nothing about organizations. A server from
+   * before this read answers it with its router's plain 404, which names no error code, unlike the API's own
+   * not_found; it is asked the two older reads instead, so the web can be deployed before the server.
+   */
+  publicNamespace: async (slug: string): Promise<PublicNamespace> => {
+    try {
+      return await call<PublicNamespace>('GET', `/public/namespaces/${encodeURIComponent(slug)}`);
+    } catch (error) {
+      if (!(error instanceof ApiError) || error.status !== 404 || error.code !== '') throw error;
+      return publicNamespaceOfTwoReads(slug);
+    }
+  },
   /** A person's output tokens per local day of `tz`, counted from what the caller may open. */
   userTokenActivity: async (username: string, query: { tz: string; days: number; to?: string }, signal?: AbortSignal) => {
     const params = new URLSearchParams({ tz: query.tz, days: String(query.days) });
