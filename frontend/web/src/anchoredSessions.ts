@@ -90,6 +90,13 @@ export interface AnchoredCommitRow extends GitNode {
   /** Pull requests that list this commit, and the one merged as it. */
   pulls: number[];
   merged?: number;
+  /**
+   * The sessions of the pull request merged as this commit, by key, each once: those with a segment that ends at one
+   * of its other commits, the newest commit's first, leaving out a session that has a segment in `links`. A squash
+   * leaves those commits out of the history of the branch it lands on, and stands for them. Absent when no other
+   * session made them.
+   */
+  mergedSessions?: string[];
   /** The newest commit of the push this commit came with, when the server saw that push. */
   pushHead?: string;
 }
@@ -130,19 +137,250 @@ export interface AnchoredIndex {
   remoteRead: boolean;
   /** Sessions whose uncommitted part could not be placed. */
   unplaced: string[];
-  /** What of the caller's own sessions nobody else reads yet. */
+  /** What of the caller's own sessions nobody else reads yet, as the list of work before a push shows it. */
   held: AnchoredHeld;
   /** The archived sessions by key, the one archived last first. Nothing else in the index holds them. */
   archived: Map<string, AnchoredSessionSummary>;
 }
+
+/** How recent the last record of a part after the last commit is while the part counts as still being worked on. */
+export const HELD_IN_PROGRESS_MS = 60 * 60 * 1000;
+/** How long work stays unpushed, or not committed, before it is folded away as set aside. */
+export const HELD_STALE_MS = 14 * 24 * 60 * 60 * 1000;
+/** How soon after the list of work before a push was last classed its clock moves on at the earliest. */
+const HELD_CLOCK_MIN_MS = 60 * 1000;
+/** The longest the clock's timer waits; a timer set for longer than a timer can wait fires at once. */
+const HELD_CLOCK_MAX_MS = 24 * 60 * 60 * 1000;
+
 /**
- * The caller's own work before a push. `commits` are the commits of the
- * caller's sessions that the server found neither on the remote nor copied
- * there, newest first; a commit the server could not say this about is left
- * out. `uncommitted` are the caller's sessions with a part after their last
- * commit, newest first.
+ * What one item of the caller's own work is to the list of work before a push. An item is a commit one of the
+ * caller's sessions made that the remote lacks, once for each segment that ends at it, or a session's part after its
+ * last commit. A part after the last commit never opens by a push of a branch it passed through: it opens once its work
+ * is committed and that commit is pushed, or with the place in its parent it was spawned at.
+ * - `open`: the team can read it. It is not listed.
+ * - `waiting`: what the caller can open: a commit by pushing it, a part by committing its work and pushing that commit,
+ *   whatever branch it was worked on, or none, as in a worktree on a detached HEAD or a folder in no worktree. Listed
+ *   and counted.
+ * - `with-parent`: a sub-session's part that opens with the place in its parent it was spawned at, where that place is
+ *   listed and not open. Shown under that place, not counted.
+ * - `in-progress`: a part whose last record is less than an hour old. Listed, not counted.
+ * - `stale`: a commit not pushed, or a part not committed, for 14 days or more. Folded away, not counted.
+ * - `stuck`: the server's rule opens all of it with what the server read, but the server has not stored it as open.
+ *   Shown as the server's problem, not counted. A part the rule opens only the beginning of still waits.
  */
-interface AnchoredHeld { commits: string[]; uncommitted: string[] }
+export type AnchoredHeldClass = 'open' | 'waiting' | 'with-parent' | 'in-progress' | 'stale' | 'stuck';
+
+/** One listed item: a commit the remote lacks, with the segments here that end at it, or a session's part after its last commit. */
+export interface AnchoredHeldEntry {
+  kind: 'commit' | 'part';
+  class: Exclude<AnchoredHeldClass, 'open' | 'with-parent'>;
+  /** The session the part is of; for a commit, the first session here with a segment that ends at it. */
+  key: string;
+  sha?: string;
+  /** Of a commit: the segments that end at it and are classed alike, open in part alike too, by session key and segment number. */
+  links: { key: string; segment: number }[];
+  /** When the commit was made, or when the part's last record was written. */
+  at?: string;
+  /**
+   * Of what is open in part: of a part whose beginning is open, the turns after what is open, which open once their work
+   * is committed and pushed. `unstored` is set when the server's rule opens that beginning but the server has not stored
+   * it. A commit's segment open in part says neither. Nothing here names a branch: no push of one opens a part.
+   */
+  partial?: { turns?: number; from?: string; unstored?: boolean };
+  /** Sub-sessions that open with this item, by key, the oldest first. */
+  subs: string[];
+}
+/** The listed items of the sessions that descend from one root session, as All sessions has them. */
+export interface AnchoredHeldGroup { root: string; entries: AnchoredHeldEntry[] }
+/**
+ * The caller's own work before a push. `marked` is false when the server did not say what of the caller's sessions is
+ * open, as a server from before it does not: every item then waits, as before. `counted` is what waits for the caller:
+ * each commit once, to be pushed, and each part, to be committed and pushed. `groups` hold what waits and what is still
+ * being worked on, `stale` what was set aside for 14 days or more and `stuck` what the server opens without having
+ * stored it, each by root session, the group with the newest item first. `changesAt` is the first moment after the
+ * time the list was classed at when time alone moves an item to another class: a part's last record is an hour old, or
+ * an item is set aside. It is absent when nothing changes with time, as in a list without the server's marks.
+ */
+export interface AnchoredHeld {
+  marked: boolean; counted: number; groups: AnchoredHeldGroup[]; stale: AnchoredHeldGroup[]; stuck: AnchoredHeldGroup[]; changesAt?: number;
+}
+
+/**
+ * Classes the caller's own work before a push and folds it by root session. `sessions` are the sessions the tab lists
+ * by key, archived ones left out; `now` is the time to measure ages from.
+ *
+ * A commit is classed by each segment that ends at it: open when that segment is, stuck when the rule opens it without
+ * its being stored, stale when it was made 14 days ago or more, otherwise waiting. A part is open when all of it is,
+ * stuck when the rule opens all of it without its being stored. A sub-session's part then waits with the place in its
+ * parent it was spawned at, when that place is listed and not open, unless any of it is open or opens unstored, or that
+ * place is stale and the part is not: it is then classed as a root's part is. The branches a part passed through do
+ * not matter: a push of one opens nothing of it. A root's part is in progress when its last record is under an hour
+ * old, stale when it is 14 days or more, otherwise waiting. A commit whose segment is open in part, and a part whose
+ * beginning is open, keep their class and say so.
+ */
+export function anchoredHeld(sessions: Map<string, AnchoredSessionSummary>, now = Date.now()): AnchoredHeld {
+  const own = [...sessions].filter(([, summary]) => !summary.shared);
+  const marked = own.some(([, summary]) => summary.commits.some(commit => commit.open !== undefined) || summary.uncommitted?.open !== undefined
+    || summary.spawned_in?.open !== undefined);
+  const age = (at?: string) => now - time(at);
+  // The first moment after now when an item's age moves it to another class.
+  let changesAt: number | undefined;
+  const changes = (moment: number) => {
+    if (moment > now && (changesAt === undefined || moment < changesAt)) changesAt = moment;
+  };
+  const rootOf = (key: string) => {
+    const seen = new Set<string>();
+    let current = key;
+    for (;;) {
+      seen.add(current);
+      const summary = sessions.get(current)!;
+      const parent = summary.parent ? anchoredKey(summary.provider, summary.parent) : '';
+      if (!parent || !sessions.has(parent) || seen.has(parent)) return current;
+      current = parent;
+    }
+  };
+  type Listed = AnchoredHeldEntry['class'];
+  const entries = new Map<string, AnchoredHeldEntry & { root: string }>();
+  const entry = (id: string, make: () => AnchoredHeldEntry & { root: string }) => {
+    let found = entries.get(id);
+    if (!found) entries.set(id, found = make());
+    return found;
+  };
+
+  // Commits, by each segment that ends at them. A place in a session where a sub-session can wait is a segment with a
+  // listed commit: its newest one stands for it.
+  const segments = new Map<string, { id: string; class: Listed; at?: string; sha: string }>();
+  for (const [key, summary] of own) {
+    for (const commit of summary.commits) {
+      if (!(commit.on_remote === false && !commit.copies?.length) && !commit.opens_unstored) continue;
+      const at = commit.created_at ?? commit.authored_at;
+      const kind: AnchoredHeldClass = !marked ? 'waiting' : commit.open ? 'open' : commit.opens_unstored ? 'stuck' : age(at) >= HELD_STALE_MS ? 'stale' : 'waiting';
+      if (kind === 'open') continue;
+      if (marked && kind === 'waiting') changes(time(at) + HELD_STALE_MS);
+      // The team reads the beginning of a segment that a range stored while the session was cut another way opens: said
+      // so, apart.
+      const inPart = marked && Boolean(commit.open_part);
+      const root = rootOf(key);
+      const id = `${root}\ncommit:${kind}${inPart ? ':in-part' : ''}:${commit.sha}`;
+      entry(id, () => ({ kind: 'commit', class: kind, key, sha: commit.sha, links: [], ...(at ? { at } : {}), ...(inPart ? { partial: {} } : {}), subs: [], root }))
+        .links.push({ key, segment: commit.segment_no });
+      const place = `${key}#${commit.segment_no}`;
+      const before = segments.get(place);
+      if (!before || newestFirst(at, before.at) < 0 || (newestFirst(at, before.at) === 0 && commit.sha < before.sha)) segments.set(place, { id, class: kind, at, sha: commit.sha });
+    }
+  }
+
+  // Parts. A part is listed as an entry of its own, or waits with a listed place in its parent: then `anchor` is that
+  // place's entry, `of` its class and `alone` the class the part has on its own.
+  type Part = { class: AnchoredHeldClass; anchor?: string; of?: Listed; alone?: Listed };
+  const parts = new Map<string, Part>();
+  const placing = new Set<string>();
+  const classPart = (key: string): Part => {
+    const known = parts.get(key);
+    if (known) return known;
+    const summary = sessions.get(key)!;
+    const part = summary.uncommitted!;
+    const ended = time(part.ended_at ?? summary.ended_at);
+    const lastAge = now - ended;
+    const alone: Listed = !marked ? 'waiting' : lastAge < HELD_IN_PROGRESS_MS ? 'in-progress' : lastAge >= HELD_STALE_MS ? 'stale' : 'waiting';
+    let found: Part;
+    if (marked && part.open === 'whole') found = { class: 'open' };
+    else if (marked && part.opens_unstored === 'whole') found = { class: 'stuck' };
+    else {
+      found = { class: alone };
+      if (marked) {
+        changes(ended + HELD_IN_PROGRESS_MS);
+        changes(ended + HELD_STALE_MS);
+      }
+      if (marked && summary.sub && summary.spawned_in && part.open !== 'partial' && !part.opens_unstored && !placing.has(key)) {
+        placing.add(key);
+        const place = parentPlace(summary);
+        placing.delete(key);
+        if (place && !(place.of === 'stale' && alone !== 'stale')) {
+          found = { class: 'with-parent', anchor: place.anchor, of: place.of, alone };
+        }
+      }
+    }
+    parts.set(key, found);
+    return found;
+  };
+  // The listed place in its own parent a sub-session was spawned at, unless that point is open.
+  const parentPlace = (summary: AnchoredSessionSummary): { anchor: string; of: Listed } | undefined => {
+    const spawn = summary.spawned_in!;
+    const parentKey = anchoredKey(summary.provider, summary.parent ?? '');
+    const parent = sessions.get(parentKey);
+    if (!parent || parent.shared || spawn.open) return undefined;
+    if (spawn.segment_no) {
+      const place = segments.get(`${parentKey}#${spawn.segment_no}`);
+      return place && { anchor: place.id, of: place.class };
+    }
+    if (!spawn.uncommitted || !parent.uncommitted) return undefined;
+    const held = classPart(parentKey);
+    if (held.class === 'open') return undefined;
+    if (held.class === 'with-parent') return { anchor: held.anchor!, of: held.of! };
+    return { anchor: `${rootOf(parentKey)}\npart:${parentKey}`, of: held.class as Listed };
+  };
+  const listPart = (key: string, held: Listed) => {
+    const summary = sessions.get(key)!;
+    const part = summary.uncommitted!;
+    const root = rootOf(key);
+    const at = part.ended_at ?? summary.ended_at;
+    // Open in part: its beginning as stored, or further by the rule without its being stored. A part the rule opens all
+    // of is stuck and says only what is stored.
+    const unstored = part.opens_unstored === 'partial';
+    entry(`${root}\npart:${key}`, () => ({ kind: 'part', class: held, key, links: [], ...(at ? { at } : {}), subs: [], root,
+      ...(marked && (part.open === 'partial' || unstored) ? { partial: { ...(part.held_turns ? { turns: part.held_turns } : {}),
+        ...(part.held_from ? { from: part.held_from } : {}), ...(unstored ? { unstored } : {}) } } : {}) }));
+  };
+  const nested: { key: string; held: Part }[] = [];
+  for (const [key, summary] of own) {
+    if (!summary.uncommitted) continue;
+    const held = classPart(key);
+    if (held.class === 'open') continue;
+    if (held.class === 'with-parent') nested.push({ key, held });
+    else listPart(key, held.class as Listed);
+  }
+  // Every place a part waits with is listed; should one not be, the part is listed on its own rather than nowhere.
+  for (const { key, held } of nested) {
+    const place = entries.get(held.anchor!);
+    if (place) place.subs.push(key);
+    else listPart(key, held.alone!);
+  }
+
+  const started = (key: string) => sessions.get(key)?.started_at;
+  const rank = (item: AnchoredHeldEntry) => (item.class === 'in-progress' ? 0 : item.kind === 'commit' ? 1 : 2);
+  const fold = (wanted: Listed[]) => {
+    const groups = new Map<string, AnchoredHeldEntry[]>();
+    for (const { root, ...item } of entries.values()) {
+      if (!wanted.includes(item.class)) continue;
+      item.subs.sort((a, b) => oldestFirst(started(a), started(b)) || a.localeCompare(b));
+      groups.set(root, [...(groups.get(root) ?? []), item]);
+    }
+    const newest = (items: AnchoredHeldEntry[]) => items.reduce<string | undefined>((best, item) => (newestFirst(item.at, best) < 0 ? item.at : best), undefined);
+    return [...groups].map(([root, items]) => ({
+      root, entries: items.sort((a, b) => rank(a) - rank(b) || newestFirst(a.at, b.at) || (a.sha ?? a.key).localeCompare(b.sha ?? b.key)),
+    })).sort((a, b) => newestFirst(newest(a.entries), newest(b.entries)) || a.root.localeCompare(b.root));
+  };
+  const groups = fold(['waiting', 'in-progress']);
+  const waiting = groups.flatMap(group => group.entries).filter(item => item.class === 'waiting');
+  const counted = new Set(waiting.filter(item => item.kind === 'commit').map(item => item.sha)).size + waiting.filter(item => item.kind === 'part').length;
+  return { marked, counted, groups, stale: fold(['stale']), stuck: fold(['stuck']), ...(changesAt === undefined ? {} : { changesAt }) };
+}
+
+/**
+ * The clock of the list of work before a push, so that the list and its count follow the time while a page stays open
+ * and nothing new is read: a part counts once its last record is an hour old. `from` is the time the list was classed
+ * at, and `changesAt` what that list says of it (AnchoredHeld.changesAt). Calls `tick` with the time to class the list
+ * at again once `changesAt` has come, but not sooner than a minute after `from`, so that the list is classed again at
+ * most once a minute. Sets nothing when nothing changes with time. Returns what stops the timer.
+ */
+export function anchoredHeldClock(changesAt: number | undefined, from: number, tick: (now: number) => void): () => void {
+  if (changesAt === undefined) return () => {};
+  const at = Math.min(Math.max(changesAt, from + HELD_CLOCK_MIN_MS), Date.now() + HELD_CLOCK_MAX_MS);
+  // A timer that fires a little early still classes the list at the moment it was set for.
+  const timer = setTimeout(() => tick(Math.max(Date.now(), at)), Math.max(0, at - Date.now()));
+  return () => clearTimeout(timer);
+}
 
 function time(value?: string): number {
   const parsed = value ? Date.parse(value) : NaN;
@@ -175,7 +413,7 @@ function branchUse(row: AnchoredBranchRow, at?: string): AnchoredBranchUse {
 
 export function buildAnchoredIndex(
   listed: AnchoredSessionSummary[], lifetimes: BranchLifetime[] = [],
-  extra: { worktrees?: ReportedWorktree[]; remote?: AnchoredRemote } = {},
+  extra: { worktrees?: ReportedWorktree[]; remote?: AnchoredRemote; now?: number } = {},
 ): AnchoredIndex {
   const remote = extra.remote;
   // An archived session is left out of everything the tab lists; it is kept apart for the list of archived sessions.
@@ -195,7 +433,6 @@ export function buildAnchoredIndex(
   for (const list of children.values()) list.sort((a, b) => oldestFirst(a.started_at, b.started_at) || a.session_id.localeCompare(b.session_id));
 
   const commitBySha = new Map<string, AnchoredCommitRow>();
-  const heldCommits: string[] = [];
   for (const commit of remote?.commits ?? []) {
     commitBySha.set(commit.sha, { sha: commit.sha, parents: commit.parents, at: commit.committed_at, subject: commit.subject, links: [], remote: true,
       author: commit.author_name ?? '', heads: [], pulls: [], ...(commit.head ? { pushHead: commit.head } : {}) });
@@ -212,7 +449,6 @@ export function buildAnchoredIndex(
       row.at ||= commit.created_at ?? commit.authored_at ?? '';
       row.links.push(link);
       commitBySha.set(commit.sha, row);
-      if (!summary.shared && commit.on_remote === false && !commit.copies?.length) pushUnique(heldCommits, commit.sha);
     }
   }
   for (const branch of remote?.branches ?? []) commitBySha.get(branch.sha)?.heads.push(branch.name);
@@ -228,6 +464,24 @@ export function buildAnchoredIndex(
         (merged.joined ??= []).push(pull.head_sha);
       }
     }
+  }
+  // A commit a pull request was merged as, also by a squash, stands for that pull request's commits: it is named with
+  // their sessions. Its own links stay what they are, so opening it shows what it showed before, and a session it has a
+  // segment of is named by that segment, not counted a second time.
+  const pullByNumber = new Map(pulls.map(pull => [pull.number, pull]));
+  for (const row of commitBySha.values()) {
+    const pull = row.merged === undefined ? undefined : pullByNumber.get(row.merged);
+    if (!pull) continue;
+    const own = new Set(row.links.map(link => anchoredKey(link.provider, link.session_id)));
+    const keys: string[] = [];
+    for (const sha of [...pull.commits].reverse()) {
+      if (sha === row.sha) continue;
+      for (const link of commitBySha.get(sha)?.links ?? []) {
+        const key = anchoredKey(link.provider, link.session_id);
+        if (!own.has(key)) pushUnique(keys, key);
+      }
+    }
+    if (keys.length > 0) row.mergedSessions = keys;
   }
   const commits = [...commitBySha.values()].sort((a, b) => newestFirst(a.at, b.at) || a.sha.localeCompare(b.sha));
 
@@ -276,12 +530,8 @@ export function buildAnchoredIndex(
   }
   const worktrees = [...worktreeRows.values()].sort((a, b) => a.name.localeCompare(b.name) || a.machine.localeCompare(b.machine));
   const branches = [...branchRows.values()].sort((a, b) => a.name.localeCompare(b.name));
-  heldCommits.sort((a, b) => newestFirst(commitBySha.get(a)?.at, commitBySha.get(b)?.at) || a.localeCompare(b));
-  const heldParts = summaries.filter(summary => !summary.shared && summary.uncommitted)
-    .sort((a, b) => newestFirst(a.uncommitted!.ended_at ?? a.ended_at, b.uncommitted!.ended_at ?? b.ended_at) || a.session_id.localeCompare(b.session_id))
-    .map(summary => anchoredKey(summary.provider, summary.session_id));
   return { sessions, roots, children, commits, commitBySha, worktrees, branches, pulls, defaultBranch: remote?.defaultBranch ?? '', remoteRead: Boolean(remote?.read), unplaced,
-    held: { commits: heldCommits, uncommitted: heldParts }, archived };
+    held: anchoredHeld(sessions, extra.now), archived };
 }
 
 /**

@@ -59,9 +59,12 @@ func (s *PostgresStore) PutAnchoredPublication(ctx context.Context, repo domain.
 	if err != nil {
 		return err
 	}
-	_, err = s.db(ctx).Exec(ctx, `INSERT INTO anchored_session_publications(repo_id,provider,session_id,body) VALUES($1,$2,$3,$4)
- ON CONFLICT (repo_id,provider,session_id) DO UPDATE SET body=EXCLUDED.body`, repo, publication.Provider, publication.SessionID, body)
-	return err
+	if _, err := s.db(ctx).Exec(ctx, `INSERT INTO anchored_session_publications(repo_id,provider,session_id,body) VALUES($1,$2,$3,$4)
+ ON CONFLICT (repo_id,provider,session_id) DO UPDATE SET body=EXCLUDED.body`, repo, publication.Provider, publication.SessionID, body); err != nil {
+		return err
+	}
+	// What opened may open slots of the session's usage.
+	return s.refreshAnchoredUsageOpen(ctx, repo, publication.Provider, publication.SessionID, domain.PublishedOrdinals(publication.Ranges))
 }
 
 func (s *PostgresStore) ListAnchoredPublications(ctx context.Context, repo domain.ContentHash) ([]domain.AnchoredPublication, error) {

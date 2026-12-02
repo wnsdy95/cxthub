@@ -128,10 +128,11 @@ func TestRemoteGitReadHTTP(t *testing.T) {
 		t.Fatalf("a repository never read: %d %s", response.Code, response.Body.String())
 	}
 
-	// The first page carries everything; the author's email is not in it.
+	// The first page carries everything; the author's email is not in it. A
+	// commit says which push it came with.
 	synced := time.Date(2031, 1, 2, 3, 0, 0, 0, time.UTC)
 	commit := domain.RemoteCommit{SHA: a, Parents: []string{b}, AuthorName: "Author", AuthorEmail: "author@example.com",
-		AuthoredAt: synced.Add(-time.Hour), CommittedAt: synced.Add(-time.Minute), Subject: "A subject"}
+		AuthoredAt: synced.Add(-time.Hour), CommittedAt: synced.Add(-time.Minute), Subject: "A subject", Head: a}
 	root := domain.RemoteCommit{SHA: b, AuthorName: "Author", AuthorEmail: "author@example.com", AuthoredAt: synced.Add(-2 * time.Hour), CommittedAt: synced.Add(-2 * time.Hour), Subject: "Start"}
 	next := domain.RemoteCommitCursorAt(root)
 	backend.page = domain.RemoteGitPage{DefaultBranch: "main", SyncedAt: &synced,
@@ -166,11 +167,11 @@ func TestRemoteGitReadHTTP(t *testing.T) {
 	if first.DefaultBranch != "main" || !first.SyncedAt.Equal(synced) || !reflect.DeepEqual(first.Branches, backend.page.Branches) || first.Next != next.String() || len(first.Pulls) != 2 || len(first.Commits) != 2 {
 		t.Fatalf("the first page: %+v", first)
 	}
-	if got := string(first.Commits[0]); got != `{"sha":"`+a+`","parents":["`+b+`"],"author_name":"Author","authored_at":"2031-01-02T02:00:00Z","committed_at":"2031-01-02T02:59:00Z","subject":"A subject"}` {
+	if got := string(first.Commits[0]); got != `{"sha":"`+a+`","parents":["`+b+`"],"author_name":"Author","authored_at":"2031-01-02T02:00:00Z","committed_at":"2031-01-02T02:59:00Z","subject":"A subject","head":"`+a+`"}` {
 		t.Fatalf("a commit: %s", got)
 	}
-	if got := string(first.Commits[1]); !strings.Contains(got, `"parents":[]`) {
-		t.Fatalf("a commit without parents: %s", got)
+	if got := string(first.Commits[1]); !strings.Contains(got, `"parents":[]`) || strings.Contains(got, `"head"`) {
+		t.Fatalf("a commit without parents, stored with no push the server saw: %s", got)
 	}
 	if got := string(first.Pulls[0]); got != `{"number":2,"title":"Second","state":"merged","head_ref":"topic","head_sha":"`+a+`","base_ref":"main","merge_sha":"`+b+`","fork":true,"commits":["`+a+`"],"truncated":false,"updated_at":"2031-01-02T03:00:00Z"}` {
 		t.Fatalf("a merged pull request: %s", got)
@@ -197,6 +198,62 @@ func TestRemoteGitReadHTTP(t *testing.T) {
 	response = bpHTTP(t, handler, http.MethodGet, base+"/remote-git?before="+url.QueryEscape(first.Next), "", true)
 	if keys := remoteGitHTTPKeys(t, response.Body.Bytes()); response.Code != 200 || !reflect.DeepEqual(keys, []string{"commits", "next"}) {
 		t.Fatalf("fields of a following page: %d %v", response.Code, keys)
+	}
+}
+
+// The Sessions tab finds where a commit without a session was pushed from by
+// the push the commit came with: each commit of every page names the newest
+// commit of that push, and a commit the server stored with no push it saw
+// names none.
+func TestRemoteGitCommitsSayWhichPushTheyCameWithHTTP(t *testing.T) {
+	sha := func(letter string) string { return strings.Repeat(letter, 40) }
+	at := time.Date(2031, 1, 2, 3, 0, 0, 0, time.UTC)
+	commit := func(letter, head string, minute int) domain.RemoteCommit {
+		return domain.RemoteCommit{SHA: sha(letter), Parents: []string{}, AuthorName: "Author", AuthorEmail: "author@example.com",
+			AuthoredAt: at.Add(time.Duration(minute) * time.Minute), CommittedAt: at.Add(time.Duration(minute) * time.Minute), Subject: "commit " + letter, Head: head}
+	}
+	// c is the newest commit of a push that brought b with it; a came with the
+	// first read of the repository.
+	commits := []domain.RemoteCommit{commit("c", sha("c"), 3), commit("b", sha("c"), 2), commit("a", "", 1)}
+	want := map[string]string{sha("c"): sha("c"), sha("b"): sha("c"), sha("a"): ""}
+	backend, handler, base := remoteGitHTTPFixture(t, domain.RoleViewer)
+	read := func(query string) map[string]string {
+		t.Helper()
+		response := bpHTTP(t, handler, http.MethodGet, base+"/remote-git"+query, "", true)
+		if response.Code != 200 {
+			t.Fatalf("status=%d: %s", response.Code, response.Body.String())
+		}
+		var page struct {
+			Commits []map[string]json.RawMessage `json:"commits"`
+		}
+		if err := json.Unmarshal(response.Body.Bytes(), &page); err != nil {
+			t.Fatal(err)
+		}
+		heads := map[string]string{}
+		for _, fields := range page.Commits {
+			var number, head string
+			if err := json.Unmarshal(fields["sha"], &number); err != nil {
+				t.Fatal(err)
+			}
+			if raw, ok := fields["head"]; ok {
+				if err := json.Unmarshal(raw, &head); err != nil || head == "" {
+					t.Fatalf("commit %s names its push as %s", number, raw)
+				}
+			}
+			heads[number] = head
+		}
+		return heads
+	}
+	backend.page = domain.RemoteGitPage{DefaultBranch: "main", SyncedAt: &at, Branches: []domain.RemoteBranch{{Name: "main", SHA: sha("c")}},
+		Pulls: []domain.RemotePull{}, Commits: commits}
+	if got := read(""); !reflect.DeepEqual(got, want) {
+		t.Fatalf("the first page: %v, want %v", got, want)
+	}
+	cursor := domain.RemoteCommitCursorAt(commits[0])
+	backend.page = domain.RemoteGitPage{Commits: commits[1:]}
+	delete(want, sha("c"))
+	if got := read("?before=" + url.QueryEscape(cursor.String())); !reflect.DeepEqual(got, want) {
+		t.Fatalf("a following page: %v, want %v", got, want)
 	}
 }
 

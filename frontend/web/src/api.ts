@@ -4,8 +4,8 @@
 // All requests include 'credentials: 'include' to automatically send cookies to the browser.
 // Exception: exchangeSession only sends the IDP token in the Authorization header once,
 // and the server sets the session cookie in the Set-Cookie response.
-import type { StorageUsageReport, User, PublicUser, Repository, PublicRepository, RepositoryPatch, Membership, Invite, Repo, SettingsUpload, Organization, PublicOrganization, OrganizationMembership, OrganizationPolicy, OrganizationAuditEvent, OrganizationRole } from './types';
-import type { DocFragmentPage, GitHubRepositoryConnection, PushOriginView } from './types';
+import type { StorageUsageReport, User, Repository, PublicRepository, RepositoryPatch, Membership, Invite, Repo, SettingsUpload, Organization, PublicOrganization, OrganizationMembership, OrganizationPolicy, OrganizationAuditEvent, OrganizationRole } from './types';
+import type { DocFragmentPage, GitHubRepositoryConnection, PublicNamespace, PublicProfile, PushOriginView, TokenActivity } from './types';
 import { DOCUMENT_DETAIL_BYTES, DOCUMENT_FRAGMENT_BYTES, DOCUMENT_FRAGMENT_RESPONSE_BYTES, DOCUMENT_PAGE_BYTES, readDocumentResponse, scheduleDocumentRead } from './documentReads';
 import { DOCUMENT_VISIBLE_MESSAGES, validateAnchoredEventPage, validateDocFragment, type AnchoredEventPage } from './documentPaging';
 
@@ -82,6 +82,40 @@ async function call<T>(method: string, path: string, body?: unknown, idpToken?: 
   return (text ? JSON.parse(text) : null) as T;
 }
 
+/** The fields of PATCH /me; each one present is changed. */
+export type UserPatch = { username?: string; nickname?: string; avatar?: string; locale?: string; show_token_activity?: boolean };
+
+const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/;
+
+/** Checks the shape of a token activity answer, so a malformed one shows as an error instead of breaking the page. */
+export function validateTokenActivity(value: unknown): TokenActivity {
+  const invalid = () => new Error('Invalid token activity response');
+  if (!value || typeof value !== 'object') throw invalid();
+  const body = value as Partial<Record<keyof TokenActivity, unknown>>;
+  const isDate = (text: unknown): text is string => typeof text === 'string' && ISO_DATE.test(text);
+  const rawDays = body.days ?? [];
+  if ((body.view !== 'uploader' && body.view !== 'open') || !isDate(body.from) || !isDate(body.to) || !Array.isArray(rawDays)) throw invalid();
+  const days: TokenActivity['days'] = rawDays.map((entry: unknown) => {
+    const day = entry as Partial<Record<'date' | 'tokens' | 'estimated', unknown>> | null;
+    if (!day || !isDate(day.date) || typeof day.tokens !== 'number' || !Number.isFinite(day.tokens) || day.tokens < 0) throw invalid();
+    return { date: day.date, tokens: day.tokens, ...(day.estimated === true ? { estimated: true } : {}) };
+  });
+  const total = typeof body.total === 'number' && Number.isFinite(body.total) ? body.total : days.reduce((sum, day) => sum + day.tokens, 0);
+  return { measure: 'output_tokens', view: body.view, tz: typeof body.tz === 'string' ? body.tz : 'UTC', from: body.from, to: body.to, days, total, hidden: body.hidden === true };
+}
+
+/**
+ * A profile address asked as a server from before GET /public/namespaces/{slug} answers it: the organization
+ * and the person at once, the organization first when both answer, as that read does. The person's error is the
+ * page's, so an unknown name stays not found.
+ */
+async function publicNamespaceOfTwoReads(slug: string): Promise<PublicNamespace> {
+  const [organization, profile] = await Promise.allSettled([api.publicOrganization(slug), api.publicUser(slug)]);
+  if (organization.status === 'fulfilled') return { kind: 'organization', ...organization.value };
+  if (profile.status === 'fulfilled') return { kind: 'user', ...profile.value };
+  throw profile.reason;
+}
+
 function anchoredSessionPath(repoId: string, provider: string, sessionId: string) {
   return `/repos/${encodeURIComponent(repoId)}/anchored-sessions/${encodeURIComponent(provider)}/${encodeURIComponent(sessionId)}`;
 }
@@ -106,6 +140,16 @@ export const api = {
   retryNotification: (repository: string, id: string) => call('POST', `/repositories/${encodeURIComponent(repository)}/notifications/${encodeURIComponent(id)}/retry`, {}),
   storageUsage: (namespace: string, month: string, signal?: AbortSignal) => call<StorageUsageReport>('GET', `${namespace === 'self' ? '/me' : '/namespaces/' + encodeURIComponent(namespace)}/storage?month=${encodeURIComponent(month)}`, undefined, undefined, signal),
   reconcileStorage: (namespace: string) => call<{ reconciled: boolean }>('POST', `${namespace === 'self' ? '/me' : '/namespaces/' + encodeURIComponent(namespace)}/storage/reconcile`, {}),
+  /** The public price list. A server without billing answers 503 billing_unavailable. */
+  billingPlans: (signal?: AbortSignal) => call<import('./billing').BillingCatalog>('GET', '/billing/plans', undefined, undefined, signal),
+  billing: (signal?: AbortSignal) => call<import('./billing').BillingOverview>('GET', '/billing', undefined, undefined, signal),
+  /** Creates a space's subscription at PayPal; the browser then goes to approve_url. No amount is sent: the server's plan holds the price. */
+  billingCheckout: (subject: import('./billing').BillingSubject, tier: import('./billing').PaidTier, interval: import('./billing').BillingInterval, bundles = 0) =>
+    call<import('./billing').BillingRedirect>('POST', '/billing/checkout', bundles > 0 ? { subject, tier, interval, bundles } : { subject, tier, interval }),
+  billingConfirm: (subscription_id: string) => call<import('./billing').BillingOverview>('POST', '/billing/confirm', { subscription_id }),
+  billingCancel: (subject: import('./billing').BillingSubject) => call<import('./billing').BillingOverview>('POST', '/billing/cancel', { subject }),
+  /** Enterprise: asks PayPal to change the bundles (0: what its people need); the subscriber approves at approve_url. */
+  billingBundles: (subject: import('./billing').BillingSubject, bundles = 0) => call<import('./billing').BillingRedirect>('POST', '/billing/bundles', { subject, bundles }),
   anchoredSessions: (repoId: string, signal?: AbortSignal) =>
     call<import('./types').AnchoredSessionSummary[]>('GET', `/repos/${encodeURIComponent(repoId)}/anchored-sessions`, undefined, undefined, signal),
   anchoredSession: (repoId: string, provider: string, sessionId: string, signal?: AbortSignal) =>
@@ -221,7 +265,7 @@ export const api = {
   listEnterpriseAudit: (id: string) => call<import('./types').EnterpriseAuditEvent[]>('GET', `/enterprises/${encodeURIComponent(id)}/audit`),
   // Repository · Member · Invite
   listRepositories: () => call<Repository[]>('GET', '/repositories'),
-  updateMe: (patch: { username?: string; nickname?: string; avatar?: string; locale?: string }) =>
+  updateMe: (patch: UserPatch) =>
     call<User>('PATCH', '/me', patch),
   createCliToken: () => call<{ token: string; expires_at: string }>('POST', '/me/cli-tokens'),
   listSessions: () =>
@@ -230,7 +274,26 @@ export const api = {
   publicRepository: (username: string, slug: string) =>
     call<PublicRepository>('GET', `/public/repositories/${encodeURIComponent(username)}/${encodeURIComponent(slug)}`),
   publicUser: (username: string) =>
-    call<{ user: PublicUser; repositories: PublicRepository[] }>('GET', `/public/users/${encodeURIComponent(username)}`),
+    call<PublicProfile>('GET', `/public/users/${encodeURIComponent(username)}`),
+  /**
+   * What a profile address names, in one request: a person's page asks nothing about organizations. A server from
+   * before this read answers it with its router's plain 404, which names no error code, unlike the API's own
+   * not_found; it is asked the two older reads instead, so the web can be deployed before the server.
+   */
+  publicNamespace: async (slug: string): Promise<PublicNamespace> => {
+    try {
+      return await call<PublicNamespace>('GET', `/public/namespaces/${encodeURIComponent(slug)}`);
+    } catch (error) {
+      if (!(error instanceof ApiError) || error.status !== 404 || error.code !== '') throw error;
+      return publicNamespaceOfTwoReads(slug);
+    }
+  },
+  /** A person's output tokens per local day of `tz`, counted from what the caller may open. */
+  userTokenActivity: async (username: string, query: { tz: string; days: number; to?: string }, signal?: AbortSignal) => {
+    const params = new URLSearchParams({ tz: query.tz, days: String(query.days) });
+    if (query.to) params.set('to', query.to);
+    return validateTokenActivity(await call<unknown>('GET', `/public/users/${encodeURIComponent(username)}/token-activity?${params}`, undefined, undefined, signal));
+  },
   listCliTokens: () =>
     call<{ suffix: string; label?: string; created_at: string; expires_at: string }[] | null>('GET', '/me/cli-tokens'),
   revokeCliToken: (suffix: string) => call<{ status: string }>('DELETE', `/me/cli-tokens/${encodeURIComponent(suffix)}`),

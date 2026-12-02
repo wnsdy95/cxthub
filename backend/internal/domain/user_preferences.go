@@ -6,6 +6,9 @@ type UserPreferencesPatch struct {
 	Nickname *string
 	Avatar   *string
 	Locale   *string
+	// ShowTokenActivity says whether other viewers see the user's token
+	// activity.
+	ShowTokenActivity *bool
 }
 
 func ApplyUserPreferences(user User, patch UserPreferencesPatch) (User, error) {
@@ -24,6 +27,10 @@ func ApplyUserPreferences(user User, patch UserPreferencesPatch) (User, error) {
 			return User{}, ErrValidation
 		}
 		user.Locale = locale
+	}
+	if patch.ShowTokenActivity != nil {
+		shown := *patch.ShowTokenActivity
+		user.ShowTokenActivity = &shown
 	}
 	if err := ValidateUserRecord(user); err != nil {
 		return User{}, err

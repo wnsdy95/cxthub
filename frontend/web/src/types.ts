@@ -12,6 +12,8 @@ export interface User {
   avatar?: string;
 /** UI display language personal setting (ko|en). Fallback to client browser detection if none */
   locale?: string;
+/** Whether others see this person's token activity on their profile. Missing on a server that has no such setting. */
+  show_token_activity?: boolean;
 }
 
 /** Allowlist user field for anonymous/profile public endpoint. No account ID, email, or personal settings. */
@@ -21,6 +23,31 @@ export interface PublicUser {
   nickname?: string;
   avatar?: string;
   created_at: string;
+}
+
+/** Output tokens on one local day of the viewer; only days above zero are sent. */
+export interface TokenActivityDay {
+  date: string;
+  tokens: number;
+  estimated?: boolean;
+}
+
+/**
+ * A person's output tokens per day, from GET /public/users/{username}/token-activity.
+ * `view` is "uploader" when the viewer is that person (whole sessions) and "open"
+ * for everyone else (only the pushed parts of repositories the viewer can open).
+ * `hidden` is true when the person shows their token activity to nobody else.
+ */
+export interface TokenActivity {
+  measure: 'output_tokens';
+  view: 'uploader' | 'open';
+  /** The zone the days are counted in: UTC when the one asked for is unknown. */
+  tz: string;
+  from: string;
+  to: string;
+  days: TokenActivityDay[];
+  total: number;
+  hidden: boolean;
 }
 
 export interface Repository {
@@ -87,6 +114,15 @@ export interface PublicOrganization {
   created_at: string;
   repositories: PublicRepository[];
 }
+
+/** A person's profile: GET /public/users/{username}. */
+export interface PublicProfile {
+  user: PublicUser;
+  repositories: PublicRepository[];
+}
+
+/** What a profile address (/<name>) names, GET /public/namespaces/{slug}: the person's or the organization's own answer, and which it is. */
+export type PublicNamespace = ({ kind: 'user' } & PublicProfile) | ({ kind: 'organization' } & PublicOrganization);
 
 export interface OrganizationMembership {
   organization_id: string;
@@ -225,7 +261,7 @@ export interface CIREvent {
 
 export interface StorageUsageReport {
   namespace_id: string;
-  policy: { plan: '' | 'free' | 'team' | 'enterprise'; included_bytes: number; pay_as_you_go: boolean; max_bytes: number | null; grace_bytes: number; grace_until: string | null };
+  policy: { plan: '' | 'free' | 'team' | 'enterprise' | 'basic' | 'pro' | 'enterprise_pool'; included_bytes: number; pay_as_you_go: boolean; max_bytes: number | null; grace_bytes: number; grace_until: string | null };
   policy_revision: number;
   current_bytes: number;
   excess_bytes: number;
@@ -324,10 +360,35 @@ interface AnchoredSummaryCommit {
   sha: string; segment_no: number; rule: AnchoredLinkRule; subject?: string; created_at?: string; authored_at?: string;
   /** True when the remote holds the commit; otherwise `copies` names the remote commits that are copies of it. */
   on_remote?: boolean; copies?: string[];
+  /**
+   * Given only in the caller's own summaries, by a server that tells them: whether the segment is open to the team;
+   * when it is not, whether some of its records are, as a range stored while the session was cut another way opens
+   * them; and whether the publication rule opens it while the server has not stored that yet.
+   */
+  open?: boolean; open_part?: boolean; opens_unstored?: boolean;
 }
-interface AnchoredSummaryUncommitted { commands: number; started_at?: string; ended_at?: string; places: AnchoredPlace[]; unplaced: boolean }
-/** `call_id` is given only to a reader who may read the parent at the spawn point. */
-interface AnchoredSummarySpawn { segment_no?: number; uncommitted?: boolean; rule: AnchoredSpawnRule; call_id?: string }
+/**
+ * What opened a run of a session's records: a commit on the remote, or the parent that spawned it. A server stores
+ * `branch-push` only for what a branch push opened before it stopped opening that way, and never gives it as what is
+ * open: such a range counts for nobody but the uploader.
+ */
+export interface AnchoredPublicationReason { kind: 'commit' | 'branch-push' | 'spawned'; commit?: string; branch?: string; parent?: string; at_record?: string; at_ordinal?: number }
+/**
+ * The part after the last commit. The fields from `open` on are given only in the caller's own summaries, by a server
+ * that tells them: how much of the part is open to the team and what opened it; whether the publication rule opens more
+ * of it than is stored, all of it (`whole`) or more of its beginning (`partial`); and of a part open in part, stored or
+ * not, how many turns begin after what is open, which open once their work is committed and pushed, and when the first
+ * of them began. A push of a branch the part passed through opens none of it.
+ */
+interface AnchoredSummaryUncommitted {
+  commands: number; started_at?: string; ended_at?: string; places: AnchoredPlace[]; unplaced: boolean;
+  open?: 'whole' | 'partial' | 'none'; open_by?: AnchoredPublicationReason; held_turns?: number; held_from?: string; opens_unstored?: 'whole' | 'partial';
+}
+/**
+ * `call_id` is given only to a reader who may read the parent at the spawn point. `open`, given only in the caller's
+ * own summaries, says whether the parent is open to the team at that point.
+ */
+interface AnchoredSummarySpawn { segment_no?: number; uncommitted?: boolean; rule: AnchoredSpawnRule; call_id?: string; open?: boolean }
 export interface AnchoredSessionSummary {
   provider: AnchoredProvider; session_id: string; parent?: string; sub: boolean; revision: number; body_hash: string;
   records: number; commands: number; segments: number; machine?: string; started_at?: string; ended_at?: string; content: boolean;

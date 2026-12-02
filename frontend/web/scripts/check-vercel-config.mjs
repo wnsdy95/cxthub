@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { build } from 'esbuild';
 import ts from 'typescript';
@@ -79,6 +79,16 @@ assert.deepEqual(directives.get('form-action'), ["'self'"]);
 assert.deepEqual(directives.get('frame-src'), [
   'https://*.firebaseapp.com', 'https://accounts.google.com',
 ]);
+// Only the build output Vite names by content is kept for good; everything else, index.html first,
+// keeps Vercel's revalidated default. A file under public/assets/ would be copied there unnamed by
+// content and kept stale for a year.
+const cacheRules = config.headers.filter((entry) => entry.headers.some((header) => header.key.toLowerCase() === 'cache-control'));
+assert.deepEqual(cacheRules.map((entry) => entry.source), ['/assets/(.*)'], 'only /assets/ sets Cache-Control');
+assert.deepEqual(cacheRules[0].headers, [{ key: 'Cache-Control', value: 'public, max-age=31536000, immutable' }]);
+assert.ok(!existsSync(new URL('../public/assets', import.meta.url)), 'public/assets/ would be served under the immutable rule without content names');
+const viteConfig = readFileSync(new URL('../vite.config.ts', import.meta.url), 'utf8');
+assert.ok(!/assetsDir|assetFileNames|entryFileNames|chunkFileNames/.test(viteConfig), 'the build must keep writing content-named files under assets/');
+
 assert.equal(normalizeApiOrigin('https://api.example.com'), 'https://api.example.com');
 assert.equal(normalizeApiOrigin('https://cxthub-mcp.onrender.com/'), 'https://cxthub-mcp.onrender.com');
 
@@ -162,4 +172,4 @@ const colocated = spawnSync(process.execPath, ['--input-type=module', '-e', "imp
 assert.notEqual(colocated.status, 0, 'co-located MCP origin must fail deployment');
 assert.match(colocated.stderr, /API and MCP must use independent service origins/);
 
-console.log('✓ Vercel config: dynamic export boundary · bundled evaluation · complete rewrites · independent origins · Firebase auth · fail-closed');
+console.log('✓ Vercel config: dynamic export boundary · bundled evaluation · complete rewrites · independent origins · Firebase auth · immutable assets · fail-closed');

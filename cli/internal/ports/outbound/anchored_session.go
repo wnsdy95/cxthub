@@ -13,6 +13,34 @@ type AnchoredSessionRemote interface {
 	PutAnchoredSession(ctx context.Context, repoID string, upload domain.AnchoredSessionUpload) (domain.AnchoredSessionReceipt, error)
 }
 
+// AnchoredStoredRemote reads the report the server holds of one of the
+// caller's sessions, so that a run can see what replacing it would drop.
+type AnchoredStoredRemote interface {
+	// GetStoredAnchoredSession reads one of the caller's own reports as the
+	// server holds it, with the server's hash of it. A session the server
+	// holds no report of is a 404.
+	GetStoredAnchoredSession(ctx context.Context, repoID string, provider domain.ProviderKind, sessionID string) (domain.AnchoredSessionStored, error)
+	// ListAnchoredSessions lists the sessions the caller may read, each with
+	// the server's hash of its report; the caller's own are those that are
+	// not shared.
+	ListAnchoredSessions(ctx context.Context, repoID string) ([]domain.AnchoredSessionListed, error)
+}
+
+// AnchoredUsageRemote stores the token usage of one session on the server,
+// pinned to the report the server holds, and reads what a usage-only run
+// pins the usage to.
+type AnchoredUsageRemote interface {
+	// PutAnchoredSessionUsage replaces the session's usage as a whole. The
+	// server takes it only while it holds the report usage.BodyHash names.
+	PutAnchoredSessionUsage(ctx context.Context, repoID string, provider domain.ProviderKind, sessionID string, usage domain.AnchoredSessionUsage) (domain.AnchoredUsageReceipt, error)
+	// ListAnchoredSessions lists the sessions the caller may read; the
+	// caller's own are those that are not shared.
+	ListAnchoredSessions(ctx context.Context, repoID string) ([]domain.AnchoredSessionListed, error)
+	// GetStoredAnchoredSession reads one of the caller's own reports as the
+	// server holds it, with the server's hash of it.
+	GetStoredAnchoredSession(ctx context.Context, repoID string, provider domain.ProviderKind, sessionID string) (domain.AnchoredSessionStored, error)
+}
+
 // AnchoredRemovalRemote reads and changes which of the caller's sessions are
 // removed on the server.
 type AnchoredRemovalRemote interface {

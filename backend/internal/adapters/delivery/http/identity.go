@@ -28,7 +28,7 @@ type IdentityBackend interface {
 	Logout(ctx context.Context, sessionToken string) error
 	ResolveUser(ctx context.Context, bearer string) (domain.User, error)
 
-	UpdateProfile(ctx context.Context, u domain.User, username, nickname, avatar, locale *string) (domain.User, error)
+	UpdateAccount(ctx context.Context, u domain.User, username *string, patch domain.UserPreferencesPatch) (domain.User, error)
 	CreateCLIToken(ctx context.Context, userID, label string) (domain.Session, error)
 	CreateRepository(ctx context.Context, owner domain.User, name string) (domain.Repository, error)
 	UpdateRepositorySettings(ctx context.Context, userID, repositoryID string, p app.RepositoryPatch) (domain.Repository, error)
@@ -45,6 +45,7 @@ type IdentityBackend interface {
 	RevokeWebSession(ctx context.Context, userID, suffix string) error
 	ReadableRepository(ctx context.Context, namespace, slug, viewerID string) (domain.Repository, error)
 	PublicUser(ctx context.Context, username, viewerID string) (domain.User, []domain.Repository, error)
+	PublicNamespace(ctx context.Context, name, viewerID string) (app.PublicNamespace, error)
 	ListRepositories(ctx context.Context, userID string) ([]domain.Repository, error)
 	Invite(ctx context.Context, userID, repositoryID, email string, role domain.MemberRole, ttl time.Duration) (domain.Invite, error)
 	ListInvites(ctx context.Context, userID, repositoryID string) ([]domain.Invite, error)
@@ -236,6 +237,9 @@ func (s *Server) registerIdentity(mux *http.ServeMux) {
 	// Anonymous public read: username/slug → public repository interpretation (private results in 404 — non-existence not exposed).
 	mux.HandleFunc("GET /api/v1/public/repositories/{username}/{slug}", s.optionalUser(s.publicRepository))
 	mux.HandleFunc("GET /api/v1/public/users/{username}", s.optionalUser(s.publicUser))
+	mux.HandleFunc("GET /api/v1/public/users/{username}/token-activity", s.optionalUser(s.signedInRateLimit("token-activity", tokenActivityReads, time.Minute, s.tokenActivity)))
+	// A profile address (/<name>) in one read: the organization or the person, as their own public reads answer them.
+	mux.HandleFunc("GET /api/v1/public/namespaces/{slug}", s.optionalUser(s.publicNamespace))
 	mux.HandleFunc("POST /api/v1/repositories", s.requireUser(s.createRepository))
 	mux.HandleFunc("PATCH /api/v1/repositories/{repositoryID}", s.requireUser(s.patchRepository))
 	mux.HandleFunc("POST /api/v1/repositories/{repositoryID}/transfer", s.requireUser(s.transferRepository))
@@ -253,6 +257,7 @@ func (s *Server) registerIdentity(mux *http.ServeMux) {
 
 	s.registerTeamRoutes(mux)
 	s.registerGitHubRoutes(mux)
+	s.registerBillingRoutes(mux)
 	s.registerEnterpriseRoutes(mux)
 	mux.HandleFunc("GET /api/v1/repository-connections", s.optionalUser(s.resolveRepositoryConnection))
 
@@ -353,7 +358,7 @@ func (s *Server) createSession(w http.ResponseWriter, r *http.Request) {
 		_ = s.id.Logout(r.Context(), replaced) // clean up replaced previous session (idempotent — no-op if invalid cookie)
 	}
 	s.setSessionCookie(w, sess.Token, sess.ExpiresAt)
-	s.respond(w, sessionResponse{User: u, ExpiresAt: sess.ExpiresAt}, nil)
+	s.respond(w, sessionResponse{User: u.WithTokenActivitySetting(), ExpiresAt: sess.ExpiresAt}, nil)
 }
 
 // logout deletes the current session and expires the cookie.
@@ -363,27 +368,31 @@ func (s *Server) logout(w http.ResponseWriter, r *http.Request) {
 	s.respond(w, map[string]string{"status": "logged_out"}, err)
 }
 
+// me answers the signed-in account, with its settings spelled out.
 func (s *Server) me(w http.ResponseWriter, r *http.Request) {
 	u, _ := userFrom(r.Context())
-	s.respond(w, u, nil)
+	s.respond(w, u.WithTokenActivitySetting(), nil)
 }
 
 // updateMe updates account settings. nil fields are unchanged (partial PATCH).
 // username is a heavy change that alters the URL (422 format error / 409 conflict), nickname is free.
+// show_token_activity says whether other viewers see the account's token activity.
 // An older web client may still send load_mode, the removed load preference: the decoder ignores it.
 func (s *Server) updateMe(w http.ResponseWriter, r *http.Request) {
 	var body struct {
-		Username *string `json:"username"`
-		Nickname *string `json:"nickname"`
-		Avatar   *string `json:"avatar"`
-		Locale   *string `json:"locale"`
+		Username          *string `json:"username"`
+		Nickname          *string `json:"nickname"`
+		Avatar            *string `json:"avatar"`
+		Locale            *string `json:"locale"`
+		ShowTokenActivity *bool   `json:"show_token_activity"`
 	}
 	if !s.decode(w, r, &body) {
 		return
 	}
 	u, _ := userFrom(r.Context())
-	out, err := s.id.UpdateProfile(r.Context(), u, body.Username, body.Nickname, body.Avatar, body.Locale)
-	s.respond(w, out, err)
+	out, err := s.id.UpdateAccount(r.Context(), u, body.Username, domain.UserPreferencesPatch{Nickname: body.Nickname, Avatar: body.Avatar,
+		Locale: body.Locale, ShowTokenActivity: body.ShowTokenActivity})
+	s.respond(w, out.WithTokenActivitySetting(), err)
 }
 
 // patchRepository updates repository settings (visibility·policy — owner only, partial PATCH).
@@ -557,14 +566,55 @@ func (s *Server) publicUser(w http.ResponseWriter, r *http.Request) {
 		s.writeError(w, status, code, err.Error())
 		return
 	}
-	if repositoryList == nil {
-		repositoryList = []domain.Repository{}
+	s.respond(w, publicUserResponseOf(u, repositoryList), nil)
+}
+
+// publicUserResponse is what publicUser answers.
+type publicUserResponse struct {
+	User         publicUserView         `json:"user"`
+	Repositories []publicRepositoryView `json:"repositories"`
+}
+
+func publicUserResponseOf(u domain.User, repositories []domain.Repository) publicUserResponse {
+	return publicUserResponse{User: publicUserViewOf(u), Repositories: publicRepositoryViewsOf(repositories)}
+}
+
+// publicRepositoryViewsOf projects a list, never null.
+func publicRepositoryViewsOf(repositories []domain.Repository) []publicRepositoryView {
+	out := make([]publicRepositoryView, 0, len(repositories))
+	for _, repositoryRecord := range repositories {
+		out = append(out, publicRepositoryViewOf(repositoryRecord))
 	}
-	publicRepositories := make([]publicRepositoryView, 0, len(repositoryList))
-	for _, repositoryRecord := range repositoryList {
-		publicRepositories = append(publicRepositories, publicRepositoryViewOf(repositoryRecord))
+	return out
+}
+
+// The answer of publicNamespace: the answer of publicUser or of
+// publicOrganization for the same name and caller, and which one it is.
+type publicNamespaceUserResponse struct {
+	Kind string `json:"kind"` // "user"
+	publicUserResponse
+}
+
+type publicNamespaceOrganizationResponse struct {
+	Kind string `json:"kind"` // "organization"
+	publicOrganizationResponse
+}
+
+// publicNamespace answers a profile address in one request, so the page asks
+// neither publicOrganization for a person nor publicUser for an organization.
+func (s *Server) publicNamespace(w http.ResponseWriter, r *http.Request) {
+	viewer, _ := userFrom(r.Context())
+	namespace, err := s.id.PublicNamespace(r.Context(), r.PathValue("slug"), viewer.ID)
+	switch {
+	case err != nil:
+		s.respond(w, nil, err)
+	case namespace.Organization != nil:
+		s.respond(w, publicNamespaceOrganizationResponse{Kind: "organization", publicOrganizationResponse: publicOrganizationResponseOf(*namespace.Organization, namespace.Repositories)}, nil)
+	case namespace.User != nil:
+		s.respond(w, publicNamespaceUserResponse{Kind: "user", publicUserResponse: publicUserResponseOf(*namespace.User, namespace.Repositories)}, nil)
+	default:
+		s.respond(w, nil, domain.ErrNotFound)
 	}
-	s.respond(w, map[string]any{"user": publicUserViewOf(u), "repositories": publicRepositories}, nil)
 }
 
 // patchMember changes member role (owner only, constructor role fixed).
@@ -725,14 +775,14 @@ func (s *Server) publicOrganization(w http.ResponseWriter, r *http.Request) {
 		s.respond(w, publicOrganizationResponse{}, err)
 		return
 	}
-	publicRepositories := make([]publicRepositoryView, 0, len(repositories))
-	for _, repository := range repositories {
-		publicRepositories = append(publicRepositories, publicRepositoryViewOf(repository))
-	}
-	s.respond(w, publicOrganizationResponse{
+	s.respond(w, publicOrganizationResponseOf(organization, repositories), nil)
+}
+
+func publicOrganizationResponseOf(organization domain.Organization, repositories []domain.Repository) publicOrganizationResponse {
+	return publicOrganizationResponse{
 		ID: organization.ID, Name: organization.Name, Slug: organization.Slug,
-		Logo: organization.Logo, CreatedAt: organization.CreatedAt, Repositories: publicRepositories,
-	}, nil)
+		Logo: organization.Logo, CreatedAt: organization.CreatedAt, Repositories: publicRepositoryViewsOf(repositories),
+	}
 }
 
 func (s *Server) listOrganizationMembers(w http.ResponseWriter, r *http.Request) {

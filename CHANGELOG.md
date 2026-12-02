@@ -7,6 +7,477 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- Paid plans on a hosted CXTHub, bought through PayPal subscriptions, with
+  no limit on people in any plan, each for one unit: Free (1 GiB for each
+  repository, any number of repositories), Basic for one repository ($12 a
+  month or $120 a year, 10 GiB), Pro for one organization ($24 or $240, any
+  number of repositories sharing 100 GiB; a personal space cannot buy it),
+  and Enterprise for an enterprise account ($190 a month or $1,900 a year per
+  ten people, counted once across the enterprise; its organizations, any
+  number of repositories, no storage limit). A launch promotion until
+  `BILLING_PROMO_UNTIL`, once a subject: the first month of a monthly plan
+  free, and the first year of an annual plan 30% off (Basic) or 40% off
+  (Pro, Enterprise). A plan belongs to its unit, not to the person who paid:
+  every owner manages it, and it stays when the owner who paid leaves. A
+  plan covers what is below it, which buys nothing of its own. Prices are
+  held by the PayPal plans, which the server checks against its own; a client
+  never names an amount. A server without the PayPal variables has no
+  billing, and its billing routes answer 503. This release enforces Pro's
+  100 GiB; the limits for one repository come with storage counted by
+  repository. The operator is told about a space without a paid plan past
+  10 GiB and an enterprise past 1 TiB a bundle. See
+  [docs/PRICING.md](docs/PRICING.md).
+- With billing on, creating or changing an enterprise's domain claims, OIDC
+  and SAML connections, SAML signing keys, access approval policy and owner
+  recovery needs an Enterprise subscription (`402
+  enterprise_subscription_required`); sign-ins and settings already in place
+  keep working, and an enterprise that existed before billing keeps them
+  open for `BILLING_ENTERPRISE_GRACE_DAYS` (30).
+- `cxt-admin billing-grant` gives a repository Basic, an organization Pro or
+  an enterprise Enterprise without payment (the operator's own, before
+  billing is turned on), lists a subject's subscriptions, and revokes a
+  grant. It follows the billing units: a personal space is given nothing,
+  and neither is a unit a plan already covers.
+- Migration 0173 adds the tables `billing_subscriptions`, `billing_events`
+  and `billing_state` and the storage plans `basic`, `pro` and
+  `enterprise_pool`. Run `schemas/db/runtime_rights/0173.sql` as the
+  migration principal before the API starts. See "Upgrading to 0173" in
+  [docs/DATABASE_MIGRATIONS.md](docs/DATABASE_MIGRATIONS.md#upgrading-to-0173).
+- Migration 0174 lets a subscription name a repository and makes a live
+  subscription follow the units in the database. It needs no rights script.
+  See "Upgrading to 0174".
+
+### Changed
+
+- An upload refused because its space's plan holds no more answers
+  `402 storage_limit` instead of `409`, and an upload to a space that already
+  holds its plan or more is refused before it is read. cxt 0.3.4 took a 409
+  on a session report as that session refused for good; on a 402 it stops
+  the run with the server's message, and a later run uploads the sessions
+  once the space has room. What a space holds stays readable.
+
+### Fixed
+
+- `cxt-admin publications --reopen` and `--refresh-usage` now write to a
+  repository whose documents were published as manifest roots. They stopped
+  at the first such repository, in identifier order, with `document identity
+  upgrade required`, because the command did not declare the document
+  identities the server's own workers declare; the repositories listed
+  before it had already been reopened and refreshed. The audit now writes as
+  the read of the Git hosting provider does. Running it again after a run
+  that stopped is safe, and counts only the sessions it reopens itself.
+  Listing without either switch was not affected.
+- `cxt-admin publications` prints a summary by default, whose size has a
+  bound whatever the data: per repository the sessions that hide records or
+  events with their counts, the sub-sessions grouped by parent with a few
+  examples, and the pushes per branch, each list largest first with the rest
+  counted, then the totals. The whole listing, which for a repository with
+  many sub-sessions runs to thousands of lines and was cut by the Render
+  job's log, is printed only with `--detail` (`PUBLICATIONS_DETAIL=true`).
+  The last line, on standard error, says the run finished and what it
+  changed, so a log that was cut can be told from one that was not. The job
+  of `deploy/render-publications.yaml` now prints the summary as text.
+
+## [0.3.4] - 2026-12-01
+
+### Added
+
+- cxt sends how many tokens Claude Code used in each of your sessions, so that
+  your profile can show your token activity day by day. For each answer of
+  the model it counts the tokens the model wrote, read, wrote to the prompt
+  cache and read from it, once per answer even when Claude Code repeated the
+  answer over several records, and sends the counts after the session's
+  report, summed in 15-minute slots of time. No text of the conversation goes
+  with them. Others are shown only the counts of the parts of a session they
+  can open, and you can hide your token activity from others in your account
+  settings. Codex sessions send no token counts yet. A session that Claude
+  Code resumed under a new identifier and that went on in another repository
+  counts the answers it copied from the earlier session again.
+- `cxt segments push --usage` (or `cxt push --usage`) sends only the token
+  counts of your sessions that are already on the server: no report, no
+  conversation and no summary is uploaded. Run it once after updating to fill
+  the days before this version. The automatic upload sends counts only for
+  the sessions it uploads, those recorded since it began in a repository.
+- The upload never stops over token counts. When the server does not take
+  them, as a server from before them does not, or answers with an error, the
+  upload says so once, sends every report as before and counts no report as
+  refused; the next run tries the counts again. Counts the server refuses as
+  they are are listed as refused, and the automatic upload sends them again
+  only once the session or its report changed. A session removed on the web
+  since its report was sent does not hold back the counts of the others.
+- The first automatic run after updating sends each Claude Code session's
+  report once more, unchanged and without its conversation, so that the
+  server names the report the counts belong to, and then the counts. It also
+  reads every Claude Code session file once more, because the reader's cache
+  now keeps the counts; the Codex cache is kept as it is.
+- The server keeps the token usage of each session and adds it up into a
+  person's token activity: the output tokens their sessions used per day of
+  the viewer's own zone (`GET /api/v1/public/users/{username}/token-activity`).
+  A cxt that counts usage sends it per session, in 15-minute slots, to
+  `PUT /api/v1/repos/{repoID}/anchored-sessions/{provider}/{sessionID}/usage`,
+  against the stored report it names. Only work the viewer can already open is
+  counted: repositories the viewer may open, whole sessions for the profile
+  user and the opened parts for everyone else. Archived sessions, and the
+  sessions they spawned, are not counted, also when a manager of the
+  repository archived them. One tool session uploaded to two repositories
+  counts once. The amount per day is new information all the same, so the
+  account setting `show_token_activity` (`PATCH /api/v1/me`) hides it from
+  everyone but the person; it is shown by default.
+- Migration 0172 adds the table `anchored_session_usage` and the column
+  `users.show_token_activity`. It destroys nothing, but a server of the
+  previous release does not start on a database with it, and this release
+  does not start without it: apply it in a window, then run
+  `schemas/db/runtime_rights/0172.sql` as the migration principal, before the
+  API and MCP start. See "Upgrading to 0172" in
+  [docs/DATABASE_MIGRATIONS.md](docs/DATABASE_MIGRATIONS.md#upgrading-to-0172).
+- `cxt` builds for Windows, as a preview that no release publishes yet. A
+  Windows build runs only `cxt version`, `cxt help` and `cxt doctor`, and
+  the agent hooks (`cxt hook`) and the Git hooks that `cxt hooks install`
+  adds end at once without doing anything, so that the hooks a Windows
+  computer shares with macOS and Linux teammates neither fail nor collect
+  sessions; `CXT_WINDOWS_PREVIEW=1` runs every command, unsupported. A
+  Windows `cxt` does not replace itself, keeps no update state and reads no
+  `/etc/cxt/update.json`. Nothing changes on macOS and Linux.
+- `cxt-admin export-anchored-session --repo REPO --provider claude|codex
+  --session ID --as NEW_ID --out DIR [--expect-revision N]
+  [--expect-body-hash HASH] [--json]` recovers a session report that a later
+  report replaced, and whose conversation the server deleted with the
+  replacement, from a point-in-time copy of the database. It reads the stored
+  report and each document of its conversation, reassembled from the stored
+  chunks and checked against its hash, and writes them where cxt keeps what
+  it sent for a session, under `DIR/.cxt/sessions/<tool>/NEW_ID/`.
+  `cxt segments resend <tool> NEW_ID` then sends it to the server as a new
+  session with the same report, commit links, spawn point and documents,
+  beside the session the server holds. It writes nothing to the database: its
+  connections are read-only by default, its reads run in one read-only
+  transaction, and it neither checks nor migrates the schema, so it reads a
+  copy of an earlier release. A missing or mismatched document or chunk
+  writes nothing and is listed. It never writes into a folder that exists,
+  and refuses a `NEW_ID` that the database holds a session under, of any
+  account, or records as removed: the server would replace that session's
+  report with the copy and delete the conversation it named. Its output
+  names the uploader by username, as `cxt login` prints the account cxt is
+  signed in as, since the server stores the copy as the session of the
+  account that sends it. For an archived session it says that the copy is
+  sent unarchived and prints the `cxt segments archive` command that archives
+  it again. The commit summaries stored for the session are listed in its
+  output, since resend writes its own. See "Recovering a replaced session
+  report" in [docs/DATABASE_MIGRATIONS.md](docs/DATABASE_MIGRATIONS.md#recovering-a-replaced-session-report).
+
+### Fixed
+
+- A profile page (`/<username>`) opens sooner. It waited for the check of
+  who is signed in (`GET /api/v1/me`) before it asked anything, then for two
+  lookups of the name, as a person's and as an organization's, of which one
+  always failed ("Failed to load resource: 404" in the browser's console for
+  `/api/v1/public/organizations/<username>`), and only then asked for the
+  token activity: three requests one after another, each a round trip of 350
+  to 850 ms to the server from the United States. The page now asks for the
+  name once, with `GET /api/v1/public/namespaces/{slug}`, and for the token
+  activity at the same time, without waiting for `/me`; it is drawn as soon as
+  the name is answered, the heatmap just after the rest, and its header fills
+  in when `/me` answers. Your own page asks for your repositories and
+  invitations as soon as `/me` says it is yours. On a local copy with 150 ms
+  each way added to every request, a visitor saw the profile after 412 ms
+  instead of 779 and the token activity after 484 ms instead of 1,125; your
+  own repositories showed after 737 ms instead of 1,114. The token activity
+  is still kept under the account `/me` names, so signing in or out never
+  shows the answer given to the other. An organization's page, and a name
+  nobody holds, still ask for token activity once, before the name is known
+  to be no person's; that request's 404 still shows in the console, as the
+  person lookup's 404 did before, and it is not asked again while the name
+  is looked up. An organization's page showed after 408 ms instead of 752.
+- `GET /api/v1/public/namespaces/{slug}` answers what a profile address
+  names: the answer of `GET /api/v1/public/organizations/{slug}` for an
+  organization with that name, else that of
+  `GET /api/v1/public/users/{username}` for the person with that handle as
+  they answer the same caller, with `kind` (`organization` or `user`) saying
+  which; 404 when neither has the name. It tells no caller more than those
+  two do, and both stay. A web of this version asks the two older reads when
+  the server answers the new path with its router's plain 404, as a server
+  from before it does, so either can be deployed first.
+- The built web's files under `/assets/` are kept by browsers for a year
+  (`Cache-Control: public, max-age=31536000, immutable`); their names change
+  with their content. `index.html` is still checked on every visit, so a new
+  deployment is seen at once. A returning visitor no longer asks again for
+  the script and the style sheet.
+- On Hold, in the Sessions tab, no longer counts your work that the team can
+  already read. It counted every part after the last commit of each of your
+  sessions and every commit of yours that GitHub does not hold, also what the
+  server had already opened, such as the sub-sessions an agent spawned in a
+  segment whose commit is pushed: on one computer whose agent spawned 319
+  sub-sessions it counted 306 items, of which 10 waited for a push. The list
+  now leaves out what is open and counts only what you can open: a commit by
+  pushing it, a part after the last commit by committing it and pushing that
+  commit, whatever branch it was worked on, or none, which the list says ("Not
+  committed yet: commit and push to open"). A sub-session that opens with the
+  place in its parent it was spawned at is shown under that place instead of
+  on its own, whatever branch it passed through, unless any of it is open
+  already or that place was set aside and it was not. A part whose last record
+  is under an hour old is shown as still being worked on, and counts once that
+  record is an hour old, also while the page stays open and reads nothing new:
+  the page classes the list again then, at most once a minute. What was set
+  aside for 14 days or more is folded into a
+  section of its own, and what the server would
+  open as a whole but has not stored as open is shown apart as the server's
+  problem, its commits under "Committed" since they can be on GitHub. None of
+  those count. The list has one card per root session, 20 at a time, with
+  five commits and ten parts each before the rest are asked for. A part whose
+  beginning is open says how many turns after it are not; a part the server
+  would open the beginning of without having stored it says so and still
+  counts for the turns after it; a commit
+  whose segment the team reads the beginning of says it is open in part. A
+  commit made in two of your sessions is listed with the one whose segment is
+  not open. With a server from before this version the list counts as it did,
+  folded by root session, under its earlier lead.
+- The server tells you, in your own list of sessions
+  (`GET /api/v1/repos/{repoID}/anchored-sessions`) and nowhere else, what of
+  each session is open to the team, by the ranges that count (see Security): `open` and `open_part` on each commit's
+  segment, `open` (`whole`, `partial` or `none`) and `open_by` on the part
+  after the last commit, and `open` on where a sub-session was spawned.
+  `opens_unstored` marks what the publication rule opens with what the server
+  has read but no stored publication holds yet, such as a sub-session reported
+  before its parent, which the server stores on its next read of GitHub: on a
+  commit it is true, on the part it says whether the rule opens all of it
+  (`whole`) or only more of its beginning (`partial`). `held_turns` and
+  `held_from` say how many turns of the part the rule does not open, stored or
+  not, and when the first of them began. The marks are worked out from what
+  the list already reads; nothing new is stored, nothing opens that did not
+  before, and another member is never sent them. No migration.
+- The commit list of the Sessions tab no longer says "No session" for a
+  commit a pull request was merged as, a squash commit on main among them,
+  when the pull request's commits have sessions. The row counts those
+  sessions, each once, and names the pull request they came through, such as
+  "2 sessions via #604"; segments that end at the commit itself are shown
+  first, their sessions are not counted again, and opening the commit shows
+  what it showed before. On a line too narrow for all of it, such as on a
+  phone, the number of sessions stays whole: the pull request's number, which
+  the subject also shows, is cut first.
+- The server's commit list sends `head`, the newest commit of the push each
+  commit came with, as the API description already said. Without it the
+  Sessions tab could never say of a commit without a session where it was
+  pushed from ("pushed without cxt", "cxt failed"). A test now compares the
+  fields the server sends for the commit list with the API description.
+- The orphan conversation chunk cleanup on PostgreSQL now gets through
+  repositories with more documents than one visit can read. To learn which
+  chunks are live it fetched and decoded every stored document of the
+  repository in one visit, and on the largest repository every 20-second visit
+  ended in `chunk cleanup failed: repository ...: timeout: context deadline
+  exceeded`, so that repository was never reported nor cleaned. A visit now
+  keeps what it read and reads for about ten seconds; the next visits, one a
+  minute, read on and log `chunk cleanup: repository ...: read N stored
+  document(s), M left to read`. Orphans are listed only once every document
+  has been read, against the documents as they are then: one stored, rewritten
+  or deleted between visits counts as it is at the end. Later visits read only
+  documents added or rewritten since. The check under the locks before a
+  deletion or report still lists the documents again, now 1,024 documents per
+  statement, and reads every one not in the exact version the orphans were
+  listed against; it used to be one statement over all of them, which
+  PostgreSQL could plan as a scan of the whole `blobs` table, under the
+  five-second statement timeout. That check now gives up once it has held the
+  repository lock for two seconds: the batch rolls back, the visit logs
+  `chunk cleanup failed: repository ...: the check under the repository lock
+  ran out of time ...`, and the repository is tried again on a later pass. The
+  check takes about 0.75 seconds for 100,000 documents and 2.5 seconds for
+  300,000, so a repository of more than roughly 250,000 documents is neither
+  cleaned nor reported until a migration gives the check a cheaper way to find
+  changed documents. On a synthetic repository of 24,800 documents (3 million
+  chunk references in their manifests, 110 MB stored), the old code needed 61
+  seconds to list orphans and failed every visit; the new code read it in
+  five visits of about 10 seconds and one of 1.3 seconds, a visit after that
+  takes 0.4 seconds, and the check under the locks 0.2 seconds per
+  transaction. What is kept costs about 32 MB for that repository; up to about
+  64 MiB is kept for repositories other than the one being visited. A restart
+  forgets it, so the first visits after one read everything again. This change
+  needs no migration.
+
+- `cxt push` and the automatic upload no longer replace a session's report on
+  the server with one that lacks records the server's report holds. A report
+  replaces the session's report as a whole, so when a tool began a session's
+  file anew, as Claude Code can when it compacts and continues a
+  conversation, a push built from the file dropped every record from before
+  that point from the server, even though the new report was longer. Before
+  anything of a session is sent, its conversation or its report, cxt now
+  compares the server's report with the records it read, by the identifier
+  the tool gave each record (Claude Code's record `uuid`, Codex's turn and
+  item), in the order of the session's files, copies of other sessions'
+  records included: each range of the stored report must still be read with
+  its first and last record and at least as many records between them, and
+  an end, or a withheld record between the ends (see below), that is read but
+  not kept is lacking whatever else is kept. A copy
+  counts only when the session it now belongs to is stored in the same run:
+  that session's upload, which comes first, ended stored or unchanged with its
+  conversation, not held back, refused, kept, removed or stored without its
+  conversation (as a session's first report can be); a record that its
+  session took back from its report on the server counts too, also when that
+  session comes later in the run; a
+  session the automatic upload took as
+  unchanged without asking counts only once the server confirms it still
+  holds the report sent last, and is sent by the next run when it does not.
+  The records of a session removed from the server are withheld whoever
+  started first: those it owns, and those its last report kept under
+  `.cxt/sessions` holds as far as it can be told (within its ranges in its own
+  files; in other sessions' files the ends of its ranges, the ranges read
+  whole, and, of a range read in part, the records within its time, or, with
+  neither end read, those whose time is that of an event of the conversation
+  kept with that report), so also after its file was begun anew or deleted.
+  Every record its files hold is withheld only when that report is not known
+  here (no copy, or a later comparison here found the server holding another
+  report of it), so removing a resumed session or a fork takes nothing of the
+  original's own records. A report names in its log line (`left_out`) the
+  records between the ends of its ranges it leaves out, copies of other
+  sessions' records and withheld ones, and they are not taken for records it
+  holds while the server holds it. A
+  withheld record goes into another session's report only when the report the
+  server holds of that other session holds it already with its conversation
+  (an end of one of its ranges, or a range of it whose two ends are read with
+  exactly as many records between them, counted without what that report left
+  out when this computer sent it, and over every record read otherwise), so
+  removing a fork that took over the original's history
+  neither drops that history from the server nor freezes the original, also
+  in the runs after; otherwise the records a fork or a resumed session copied
+  from a removed session are not sent under it, neither in its report nor in
+  its conversation, also when it started first. A removed session uploaded
+  only from another computer, whose file is not on this one either, cannot be
+  looked for. A range with one end read keeps what lies
+  from that end to the nearest end of the next or previous range, so the
+  count is what was lost, not all but one of the range's records; a range
+  whose end survives only in another session's file is not taken as held. A
+  session that went on, the same records cut again by other linking rules or
+  read through another cache, a session read from two files, added summaries
+  and records that moved to another session sent with it all pass. A session
+  that fails is `protected`: nothing of it is sent, the server keeps its
+  report and its conversation, the output says on one line how many records
+  and from when to when, and why where it is known (gone from the session's
+  files; in a file of the session that worked in a worktree since removed,
+  with `git worktree add <folder>` to bring them back, said only when no
+  folder is there now; in a file of the session that no longer works in the
+  repository, as one that began in the home folder; or now belonging to a
+  session the run does not send, the server did not store, refused for a
+  reason another upload meets again, or removed), the session's
+  log gets a line with the same, `cxt segments doctor` reports it as
+  `not-replaced` with the fix that loses nothing where there is one, and what
+  the log says of a session the records wait on that the server did not take
+  (that session's own `not-on-server` finding gives the server's refusal, and
+  no push when another upload meets the same refusal), and the other sessions
+  are uploaded as usual; it is no failure. A later run that
+  finds the session as it last sent it, as once the worktree is back, says so
+  in the log, and the doctor no longer reports it. Before a session is sent,
+  cxt reads the server's report of it
+  (`GET .../anchored-sessions/{provider}/{sessionID}`): a session the server
+  holds no report of is sent as before, and a report another computer or
+  clone uploaded since decides. A run that compares more than eight sessions,
+  as a push of every session, reads one listing of the caller's reports
+  (`GET .../anchored-sessions`) for the rest instead: a session it does not
+  name has no report there, and the copy under `.cxt/sessions` stands for
+  the server's report when its log says the server last took it and the
+  listing still gives the hash the server answered for it. The automatic
+  upload does not ask the server anything about a session it holds back again
+  while the records it reads stay the same. The automatic upload never replaces
+  such a report. `cxt push claude|codex <session> --drop-missing` replaces it
+  for that one session, and says what it dropped. `cxt segments resend` reads
+  the server's report first too, and does not send the copy over one that
+  holds records the copy does not have, unless `--drop-missing` is given, nor
+  a copy that holds records of another session removed from the server, unless
+  the server holds that very copy.
+- `cxt segments` and the automatic upload link a commit a session made
+  quietly in another folder: `cd <worktree> && git commit -q` or
+  `git -C <worktree> commit`, as workflow sub-agents commit. A Bash command of
+  Claude Code is now placed where its own text took it: a `cd`, `pushd` or
+  `git -C` to a folder the text names literally (also through a variable it
+  set, `~` and `$HOME`), `cd -` and `popd` back to such a folder, and
+  `$(git rev-parse --show-toplevel)`. A folder the text does not name is not
+  guessed. The text also gives each `git commit` and `git merge` its subject:
+  from `-m`, from a here-document or here-string on standard input, from
+  `-m "$(cat <<'EOF' ... EOF)"`, from a message file the same text wrote with
+  `cat > FILE <<'EOF'`, or Git's own "Merge branch 'topic'".
+- A commit no HEAD log records, because the worktree it was made in has been
+  removed since, is linked to the one session whose command ran `git commit`
+  or `git merge` giving that commit's subject while it was created, in a
+  folder no worktree holds now or one the text does not name. A command whose
+  text does not give the message links no such commit: it cannot be told from
+  one that made nothing while someone else committed. A command counts for no
+  more commits of a subject than it makes, less the ones it printed or a HEAD
+  log recorded, and a commit and its rebased copy count once. Commits in a
+  repository the same text made with `git init` or `git clone` are left out.
+- Among the commands running in a worktree when its HEAD log records a
+  commit, a command that gives the commit's subject is linked alone, also when
+  its text commits in a folder it does not name. A command recorded in a
+  worktree but run elsewhere by its text, such as a sub-agent reading files in
+  a scratch folder while another session committed, is no longer linked. A
+  folder under `.claude/worktrees` of a checkout that holds no worktree now is
+  a removed worktree, not part of the checkout. All these links are
+  `same-folder-and-time`, so `cxt segments doctor` notes them as made by the
+  weaker rule. Commits printed by number keep their link, and a rebased copy is
+  still linked through its original. Each session file is read again once,
+  because its cached read holds none of this.
+
+### Security
+
+- The server no longer opens the part of a session after its last commit when
+  a branch it passed through is pushed. It opened that part, up to the turns
+  that had begun, when the server's read saw a remote branch of the same name
+  move: a push of another worktree or another member to that name opened work
+  that was never pushed (a teammate's push or merge to `main` opened the
+  uncommitted work of everyone on a local `main`), a push of one branch opened
+  turns worked on another, a turn begun before the push opened whole with the
+  records it wrote hours later, and the time of the push was the time of the
+  server's read, so a late read, a read cut short or the first read after an
+  outage opened turns begun after the push. The part now opens with its
+  session when the session was spawned at an open point, and otherwise only
+  once its work is committed and that commit is pushed, as a segment. Until a
+  later release opens a turn by the commit that holds its work, the work after
+  a root session's last commit stays closed even where it was pushed later.
+- What a branch push opened before is kept as stored but no longer counts: no
+  member other than its uploader, and no visitor, reads anything of it, in the
+  list, the session, its conversation (content, events and fragments), a
+  search, a commit's segments, its summaries, a read along a branch, the MCP
+  tools or the token counts on a profile. Its uploader still reads all of it.
+  A sub-session counts as opened with its parent only while the point of the
+  parent it was spawned at is open by ranges that count, so one spawned where
+  only a branch push opened, and what it spawned in turn, is closed too; one
+  spawned in a segment whose commit is pushed stays open. A spawned range
+  rests on the point of the parent it opened at, which the server now stores
+  with it, so a later run that finds the sub-session spawned elsewhere, or
+  cannot read its parent and sends no spawn point, takes nothing back; one
+  stored before this version is kept, once, at the point it counted at when
+  such a report replaces the one that named it, and one that did not count
+  there, as where only a branch push opened, is not kept there. A report that
+  names another parent closes what opened in the earlier one, and the token
+  counts of the session and of what it spawned follow at once. A report that
+  names its own session as its parent is refused, and nothing opens in a loop
+  of parents. Nothing is deleted, no migration is needed, and the rule that
+  decides what counts is one function, so keeping the ranges stored before a
+  date is a small change if the owners decide so.
+- A sub-session opens with its parent only when the same account reported
+  both, as cxt does. Another member could report a session under the
+  identifier of a sub-session's parent while the server held none, an
+  identifier any reader of the sub-session sees, and so open all of the
+  sub-session to every reader, its work never committed and its token counts
+  included; that was so before this version too. A spawned range stored in a
+  parent another account reported no longer counts, and `cxt-admin
+  publications --by branch-push` lists such sub-sessions with the others.
+- `cxt-admin publications --by branch-push [--repo REPO] [--json]` lists, per
+  repository, the sessions a branch push opened (uploader, records and events,
+  when, branch), what of them no range that counts covers any more, the
+  sub-sessions spawned where only such a range opened, and the server's push
+  records of those branches (when its read saw each, beside the pushed
+  commit's committer time). It changes nothing. `--reopen` runs the
+  publication rule once for each repository listed, which only adds what
+  commits and spawn points open now, so a sub-session whose only stored range
+  a branch push opened gets back the range its parent's pushed commit grants;
+  `--refresh-usage` computes the open flags of the listed sessions' token
+  counts again. Each option can also be given as a `PUBLICATIONS_` variable,
+  as the one-off Render job of `deploy/render-publications.yaml` gives them,
+  running the command from inside the database's private network as the
+  account `cxthub-api` uses. Deploy the API, the MCP server and, in the
+  bounded workers profile, `cxt-worker` in the same window, as each reads or
+  writes publications: an API or a worker of the earlier release keeps
+  opening parts by branch push, their token counts open, after the audit has
+  run. Only then run it with `--reopen --refresh-usage`.
+
 ## [0.3.3] - 2026-11-30
 
 ### Fixed

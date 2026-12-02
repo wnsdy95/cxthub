@@ -141,6 +141,9 @@ func (s *IdentityService) ConfigureSAML(ctx context.Context, actor, id string, i
 	if role, ok := s.EnterpriseRoleOf(ctx, id, actor); !ok || role != domain.EnterpriseOwner {
 		return SAMLView{}, domain.ErrForbidden
 	}
+	if err := s.requireEnterpriseSettings(ctx, id); err != nil {
+		return SAMLView{}, err
+	}
 	name, err := domain.NormalizeEnterpriseDomain(in.Domain)
 	if err != nil {
 		return SAMLView{}, err

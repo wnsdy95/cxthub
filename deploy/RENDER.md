@@ -42,7 +42,8 @@ Before starting API, MCP, or worker processes, follow the
 [explicit migration procedure](../docs/DATABASE_MIGRATIONS.md): drain the old
 release, review the backup and compatible image/schema pair, apply with the
 operator image using `--apply`, give the runtime accounts their rights on the
-tables of this release (`schemas/db/runtime_rights/0161_0170.sql`), verify,
+tables of this release (`schemas/db/runtime_rights/0161_0170.sql`,
+`schemas/db/runtime_rights/0172.sql` and `schemas/db/runtime_rights/0173.sql`), verify,
 then start runtime services with their separate DML credentials. On Render,
 [`render-runtime-rights.yaml`](render-runtime-rights.yaml) gives those rights
 from inside the database's private network, with the IP allow list closed:
@@ -51,7 +52,7 @@ lines, then delete the job. An unprepared or mismatched schema refuses startup.
 This is a release requirement, not an automatically provisioned Render service
 or pre-deploy hook. No new resources or credential grants are activated here.
 
-Use the complete **171-migration** bundle and digest in the
+Use the complete **172-migration** bundle and digest in the
 [current release catalog](../docs/DATABASE_MIGRATIONS.md#current-release-catalog).
 Bounded API, MCP, and worker roles use process admission **protocol 7**. The
 historical schema-152 and protocol-v2/v3 qualifications are not current release
@@ -110,6 +111,110 @@ the `ACL` entries of `before-0171-schema.dump` (list them with
 `pg_restore --use-list`). Then run `SELECT cxt_reset_catalog(id) FROM repos
 ORDER BY id;` on it in one transaction as the operator, and deploy the previous
 release against it. What was written after the backup is lost.
+
+### Upgrading a 0171 database to 0172
+
+Migration 0172 adds the token usage of sessions and the profile setting that
+hides it (see the [current release catalog](../docs/DATABASE_MIGRATIONS.md#current-release-catalog)).
+It destroys nothing, but the deployed release does not start on a database
+with 0172 and this release does not start without it, so the window is the
+same as for 0171, with one step more, the rights:
+
+1. Before the window, build the operator image of this release, and check
+   that automatic deploys of `cxthub-api` and `cxthub-mcp` are off.
+2. Suspend `cxthub-api` and `cxthub-mcp`.
+3. Take a backup, as for 0171.
+4. Run the operator image of this release with `--apply`; it prints
+   `{"mode":"apply","applied":1,"verified":true}`.
+5. Give the runtime account its rights on the new table: from the operator's
+   machine, `psql "$CXT_POSTGRES_DSN" -v ON_ERROR_STOP=1 -f
+   schemas/db/runtime_rights/0172.sql`, or run the job of
+   [`render-runtime-rights.yaml`](render-runtime-rights.yaml) from a Blueprint
+   of this release's commit, which runs `0161_0170.sql` (changing nothing) and
+   then `0172.sql`. Read the `NOTICE` lines.
+6. Run the operator image without arguments; it prints `"verified":true`.
+   Restore `ipAllowList: []` if it was opened.
+7. Deploy this release to both services and resume them; check the commit
+   each is live on, as for 0171. Each log shows `schema: verified`. On
+   2026-12-01 `cxthub-mcp` came back on its earlier image and refused the
+   database; deploy it by hand to its mirror's commit of the same release as
+   `cxthub-api` (see step 7 of
+   [Upgrading to 0172](../docs/DATABASE_MIGRATIONS.md#upgrading-to-0172)).
+8. Open a profile: `/api/v1/public/users/<handle>/token-activity` answers
+   200. Leave automatic deploys off.
+
+### Upgrading a 0172 database to 0173, and billing
+
+Migration 0173 adds billing's tables. The window is the one for 0172, with
+`schemas/db/runtime_rights/0173.sql` as the rights script (the rights job runs
+all three scripts). See
+[Upgrading to 0173](../docs/DATABASE_MIGRATIONS.md#upgrading-to-0173).
+
+Billing is configured on `cxthub-api` only, in the dashboard: `PAYPAL_ENV`,
+`PAYPAL_CLIENT_ID`, `PAYPAL_CLIENT_SECRET`, `PAYPAL_WEBHOOK_ID`, the twelve
+`PAYPAL_PLAN_{BASIC,PRO,ENTERPRISE}_{MONTHLY,ANNUAL}_{PROMO,REGULAR}` and,
+optionally, `BILLING_PROMO_UNTIL` and `BILLING_ENTERPRISE_GRACE_DAYS`. Before
+setting them, give the operator's own spaces and enterprises Enterprise with
+`cxt-admin billing-grant`, so that Free's 1 GiB does not stop their uploads. `scripts/paypal-billing-setup.sh` creates
+the plans and the webhook and prints the values that are not secret. Without
+every variable the API logs `billing: off: set ...` and answers 503 on the
+billing routes; `cxthub-mcp` needs none of them. After a deploy, the API log
+shows `billing: on (PayPal live)`, and any plan whose prices differ from the
+server's in `billing: plans refused for checkout ...`. See
+[pricing](../docs/PRICING.md).
+
+### Upgrading a 0173 database to 0174
+
+Migration 0174 changes only billing constraints (a subscription may name a
+repository). The window is the one for 0173 without the rights step; see
+[Upgrading to 0174](../docs/DATABASE_MIGRATIONS.md#upgrading-to-0174). Build
+the operator image from the release (`git archive <commit> | docker build -f
+deploy/Dockerfile.migrate -t cxt-admin:0174 -`), apply, check, deploy
+`cxthub-api`, and deploy `cxthub-mcp` by hand after it is resumed.
+
+### Deploying the release that stops opening by branch push
+
+This release no longer opens the part of a session after its last commit when
+a branch it passed through is pushed, and hides what that opened before (see
+[Ranges a branch push opened](../docs/DATABASE_MIGRATIONS.md#ranges-a-branch-push-opened)).
+It needs no migration, and the services keep serving. On this deployment
+`cxtd` itself reads the Git hosting provider, so there is no `cxt-worker` to
+deploy with it.
+
+1. Deploy this release by hand to `cxthub-api` and to `cxthub-mcp`, each to
+   its mirror's commit exported from the same source commit, and check the
+   commit each is live on. One left on the previous release keeps serving
+   what is now hidden, and `cxthub-api` left on it keeps opening parts by
+   branch push.
+2. Create a Blueprint from [`render-publications.yaml`](render-publications.yaml)
+   of this release's commit and run its one cron job as it is. It runs
+   `cxt-admin publications --by branch-push` as the account `cxthub-api`
+   uses, from inside the database's private network, and changes nothing.
+   Its log holds a summary of the audit as text, at most about 500 lines
+   whatever the data: per repository the sessions that hide records or
+   events, the spawned sessions grouped by parent, the pushes per branch, and
+   the totals. Keep it. The log's last line is `publications: finished: N
+   repositories listed; nothing was changed`; a log without it was cut by
+   Render's log rate limit, so run the job again. Leave
+   `PUBLICATIONS_JSON=false` and `PUBLICATIONS_DETAIL=false`: the summary as
+   JSON takes about ten times the lines, and the whole audit of a repository
+   with many sub-sessions runs to thousands of lines, of which Render drops
+   what comes after the first few thousand.
+3. Set `PUBLICATIONS_REOPEN=true` and `PUBLICATIONS_REFRESH_USAGE=true` on the
+   job, run it again, and set both back to `false`: the job keeps a yearly
+   schedule until it is deleted. Its summary then says how many sessions each
+   repository had reopened, and its last line is `publications: finished: N
+   repositories listed; reopened M sessions; usage open flags computed
+   again`. The run writes as the API's own workers do, to repositories whose
+   documents were published as manifest roots too. It writes the
+   repositories one at a time, in identifier order: a run that stops with an
+   error has reopened and refreshed those listed before the one it names, and
+   may have reopened that one. The job of the release before stopped that
+   way, with `document identity upgrade required`, at the first repository
+   whose documents were published as manifest roots. Running it again is
+   safe, as the rule only adds, but its count leaves out the sessions the run
+   that stopped reopened.
+4. Remove the job's `CXT_POSTGRES_DSN`, then delete the job and its Blueprint.
 
 ## Provision
 
@@ -212,6 +317,9 @@ References: [Render free limits](https://render.com/docs/free),
    | `VITE_FIREBASE_API_KEY` | Firebase web application API key |
    | `VITE_FIREBASE_AUTH_DOMAIN` | Firebase authorized auth domain |
    | `VITE_FIREBASE_PROJECT_ID` | Same Firebase project as both servers |
+   | `VITE_BILLING_TERMS_URL` | Where the terms of service are published; with billing on, checkout is offered only when this and the next are set |
+   | `VITE_BILLING_REFUND_URL` | Where the refund and automatic renewal policy is published |
+   | `VITE_BILLING_CONTACT_URL` | Where to ask for a custom contract (an `https:` or `mailto:` address); until it is set the pricing page names the enquiry without a link |
 
    Do not set `VITE_API_BASE` for this same-origin deployment. Vercel rejects
    missing or identical API/MCP origins. Add the public domain to Firebase's
@@ -423,6 +531,17 @@ hashes and counts only, and a summary.
    is left. Set `CONVERT_APPLY=false` again afterwards: the job keeps a
    yearly schedule until it is deleted.
 4. Remove the job's `CXT_POSTGRES_DSN`, then delete the job and its Blueprint.
+
+### Recovering a replaced session report
+
+A session report that the server replaced and whose conversation it deleted
+is recovered from a point-in-time copy of `cxthub-db`, made within the plan's
+recovery window, as a new database that allows connections only from the IP
+address of the computer that runs the export. `cxt-admin
+export-anchored-session` reads it from there as an account that may only
+read, and `cxt segments resend` sends it to the API as a new session. Delete
+the copy afterwards. See
+[Recovering a replaced session report](../docs/DATABASE_MIGRATIONS.md#recovering-a-replaced-session-report).
 
 ## Before provisioning
 

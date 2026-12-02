@@ -25,6 +25,7 @@ jobs:
       go: ${{ steps.scope.outputs.go }}
       web: ${{ steps.scope.outputs.web }}
       release: ${{ steps.scope.outputs.release }}
+      cli: ${{ steps.scope.outputs.cli }}
     steps:
       # A pull_request run checks out the test merge commit; its first parent is the
       # base tip, so HEAD^1..HEAD is exactly the change that would be merged.
@@ -37,11 +38,15 @@ jobs:
         env:
           EVENT: ${{ github.event_name }}
         run: |
-          go=true web=true release=true
+          go=true web=true release=true cli=true
           if [ "$EVENT" = pull_request ]; then
-            go=false web=false release=false
+            go=false web=false release=false cli=false
             files="$(git diff --no-renames --name-only HEAD^1 HEAD)"
             while IFS= read -r file; do
+              # What the Windows job builds and tests (cli-windows).
+              case "$file" in
+                cli/*|scripts/ci-windows-packages.txt|.github/workflows/ci.yml) cli=true ;;
+              esac
               # What a release is built, packed and signed from, and the check
               # that 0.3.2 installs it (v032-accepts-snapshot).
               case "$file" in
@@ -63,7 +68,7 @@ jobs:
             done <<< "$files"
             printf 'Changed paths:\n%s\n' "$files"
           fi
-          printf 'go=%s\nweb=%s\nrelease=%s\n' "$go" "$web" "$release" | tee -a "$GITHUB_OUTPUT"
+          printf 'go=%s\nweb=%s\nrelease=%s\ncli=%s\n' "$go" "$web" "$release" "$cli" | tee -a "$GITHUB_OUTPUT"
 
   public-safety:
     runs-on: ubuntu-latest
@@ -259,6 +264,106 @@ jobs:
           go vet ./...
           go test $(go list ./... | grep -v '/internal/adapters/delivery/cli$')
           python3 scripts/test-go-batches.py ./internal/adapters/delivery/cli/
+      # Vetting type-checks every package and its tests, so a change that
+      # breaks the Windows build, or the build of a Windows test, fails here
+      # at the cost of a compile; cli-windows runs what passes there.
+      - name: vet for Windows (amd64 and arm64)
+        working-directory: ${{ runner.temp }}/component
+        run: |
+          GOOS=windows GOARCH=amd64 go vet ./...
+          GOOS=windows GOARCH=arm64 go vet ./...
+
+  # cxt is being ported to Windows, and until it is released there a Windows
+  # build runs only `cxt version`, `cxt help` and `cxt doctor`. Every change
+  # to the CLI must keep it building and vetting on Windows itself, and keep
+  # passing what already passes there: the platform package's tests, those of
+  # the packages listed in scripts/ci-windows-packages.txt (the rest of the
+  # suite still assumes Unix), and the guard that keeps a Windows build from
+  # collecting: hooks end at once with nothing printed, other commands refuse.
+  #
+  # The job is new and its tests have not yet run on a Windows runner, and a
+  # failed CI run on main stops Distribute repositories and Release tag. Until
+  # cli-windows has passed on main several times in a row, a failure here
+  # shows on the job but does not fail the run; then remove continue-on-error
+  # so that it gates like every other job.
+  cli-windows:
+    runs-on: windows-latest
+    timeout-minutes: 25
+    continue-on-error: true
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.cli != 'false' }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      # Git for Windows may check text files out with CRLF line endings;
+      # the tests compare golden files with what cxt writes, byte for byte.
+      - name: Check files out as committed
+        run: git config --global core.autocrlf false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: cli/go.mod
+          cache: false
+      - name: build · vet
+        working-directory: cli
+        run: |
+          go version
+          go build ./...
+          go vet ./...
+      - name: Test what passes on Windows (scripts/ci-windows-packages.txt)
+        working-directory: cli
+        run: |
+          whole=() named=()
+          while read -r package name rest; do
+            case "$package" in "" | "#"*) continue ;; esac
+            case "$name" in "" | "#"*) whole+=("$package"); continue ;; esac
+            case "$rest" in "" | "#"*) ;; *) echo "::error::scripts/ci-windows-packages.txt: more than a package and a test name: $package $name $rest"; exit 1 ;; esac
+            named+=("$package $name")
+          done < <(tr -d '\r' < ../scripts/ci-windows-packages.txt)
+          if [ "${#whole[@]}" -gt 0 ]; then
+            go test -count=1 -timeout 15m "${whole[@]}"
+          fi
+          for entry in "${named[@]}"; do
+            read -r package name <<< "$entry"
+            if [ -z "$(go test -list "^${name}\$" "$package" | grep -x "$name")" ]; then
+              echo "::error::scripts/ci-windows-packages.txt: $package has no test $name"
+              exit 1
+            fi
+            go test -count=1 -timeout 5m -run "^${name}\$" "$package"
+          done
+      - name: A Windows build ends hooks silently and refuses other commands
+        working-directory: cli
+        env:
+          CXT_AUTO_UPDATE: "off"
+        run: |
+          cxt="$RUNNER_TEMP/cxt.exe"
+          go build -o "$cxt" ./cmd/cxt
+          cd "$RUNNER_TEMP"
+          "$cxt" version
+          "$cxt" help > /dev/null
+          # What Claude Code, Codex and Git run, as the 0.3.2 smoke test runs it.
+          silent() {
+            local out status=0
+            out="$(printf '{}' | "$cxt" "$@" 2>&1)" || status=$?
+            if [ "$status" -ne 0 ] || [ -n "$out" ]; then
+              echo "::error::cxt $* exited $status and printed: $out"
+              return 1
+            fi
+          }
+          silent hook --provider claude --event Stop
+          silent hook --provider claude --event UserPromptSubmit
+          silent git-hook wake post-commit 1
+          silent git-hook segment-collect
+          status=0
+          out="$("$cxt" setup 2>&1)" || status=$?
+          echo "cxt setup: exit $status: $out"
+          if [ "$status" -ne 1 ] || [[ "$out" != *"CXT_WINDOWS_PREVIEW=1"* ]]; then
+            echo "::error::cxt setup was not refused"
+            exit 1
+          fi
 
   # The owner signs a release only when a rebuild of its tag on the owner's own
   # computer is byte-identical to the Release workflow's draft

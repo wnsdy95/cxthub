@@ -10,7 +10,6 @@ import (
 	"time"
 
 	"github.com/wnsdy95/cxthub/backend/internal/domain"
-	"github.com/wnsdy95/cxthub/backend/internal/ports/inbound"
 	"github.com/wnsdy95/cxthub/backend/internal/ports/outbound"
 )
 
@@ -74,14 +73,6 @@ func (s *Service) RootConversionTarget() (outbound.RootConversionStore, error) {
 	return target, nil
 }
 
-// rootConversionContext is the server's own account, declaring every
-// document format this server knows, as its document worker does.
-func (s *Service) rootConversionContext(ctx context.Context) context.Context {
-	supported := s.DocumentIdentitiesSupported()
-	ctx = inbound.WithDocumentIdentities(inbound.WithSystemActor(ctx), supported)
-	return outbound.WithDocumentIdentityCompatibility(ctx, inbound.DocumentIdentities(ctx), supported)
-}
-
 // ConvertRootDocument converts one document named by stored reports. The
 // worker is the document worker of this process: the API that would take the
 // job may be asleep. A failure to reach the database is an error; anything
@@ -97,7 +88,7 @@ func (s *Service) ConvertRootDocument(ctx context.Context, worker interface {
 	if err != nil {
 		return out, err
 	}
-	ctx = s.rootConversionContext(ctx)
+	ctx = s.systemDocumentContext(ctx)
 	manifest, err := target.StoredRootManifest(ctx, item.Repo, item.Root)
 	switch {
 	case errors.Is(err, domain.ErrNotFound):

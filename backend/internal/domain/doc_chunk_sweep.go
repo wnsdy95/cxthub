@@ -62,4 +62,13 @@ type DocChunkSweep struct {
 	// Deferred counts orphans that were due but left for a later visit: in use
 	// by a concurrent writer, named again in the meantime, or out of time.
 	Deferred int
+	// Read counts the stored documents whose objects this visit read to learn
+	// which chunks they name: documents not read before, or not in their
+	// current version. What was read is kept for later visits.
+	Read int
+	// Unread counts the stored documents this visit found and had no time to
+	// read. A repository with more documents than one visit can read is read
+	// over several visits; until a visit leaves none unread it lists no
+	// orphans, and Orphans and every count of them stay zero.
+	Unread int
 }

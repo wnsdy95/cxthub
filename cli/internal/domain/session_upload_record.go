@@ -1,5 +1,7 @@
 package domain
 
+import "reflect"
+
 // SessionUploadLogEntry is one line of the log kept on this computer for a
 // session: what one run sent for it and what the server answered. A run in
 // which nothing was sent and nothing failed leaves no line, and a failure
@@ -9,7 +11,8 @@ type SessionUploadLogEntry struct {
 	// Automatic is true for a run of the collector and false for a run a
 	// person asked for.
 	Automatic bool `json:"automatic,omitempty"`
-	// Report is what happened to the report: stored, unchanged or refused.
+	// Report is what happened to the report: stored, unchanged, refused,
+	// kept or protected.
 	Report   SegmentPushState `json:"report,omitempty"`
 	Revision int64            `json:"revision,omitempty"`
 	// ReportHash is the fingerprint of the report that was sent. It is the
@@ -38,12 +41,22 @@ type SessionUploadLogEntry struct {
 	// lacks a document its report names. The rest of the line still says
 	// what the server answered.
 	CopyReason string `json:"copy_reason,omitempty"`
+	// Lacking is what the server's report holds that the tool's files on
+	// this computer no longer have: why the report was not replaced
+	// (report protected), or what a replacement the person asked for dropped.
+	Lacking RecordsLacking `json:"lacking,omitzero"`
+	// LeftOut names the records that lie between the ends of the report's
+	// ranges in the session's files and that the report leaves out
+	// (ReportLeavesOut): copies of other sessions' records, and records of
+	// sessions removed from the server. Its ranges do not hold them, though
+	// no count of the report tells so.
+	LeftOut []string `json:"left_out,omitempty"`
 }
 
 // Eventful reports whether the entry says that something was sent, done or
 // failed. An entry that is not eventful is not logged.
 func (e SessionUploadLogEntry) Eventful() bool {
-	return e.Report == SegmentPushStored || e.Report == SegmentPushRefused || e.Report == SegmentPushKept || e.Summaries > 0 || e.Action != "" ||
+	return e.Report == SegmentPushStored || e.Report == SegmentPushRefused || e.Report == SegmentPushKept || e.Report == SegmentPushProtected || e.Summaries > 0 || e.Action != "" ||
 		e.Reason != "" || e.ContentReason != "" || e.SummaryReason != "" || e.CopyReason != ""
 }
 
@@ -51,7 +64,28 @@ func (e SessionUploadLogEntry) Eventful() bool {
 // times.
 func (e SessionUploadLogEntry) SameOutcome(other SessionUploadLogEntry) bool {
 	e.At, other.At = "", ""
-	return e == other
+	return reflect.DeepEqual(e, other)
+}
+
+// LastHeldBack gives the newest line of a session's log that says what
+// happened to its report, when that line says the report was held back
+// (protected): the server's report holds records the upload did not have,
+// and no later upload stored the session.
+func LastHeldBack(log []SessionUploadLogEntry) (SessionUploadLogEntry, bool) {
+	entry, ok := lastReportLine(log)
+	return entry, ok && entry.Report == SegmentPushProtected
+}
+
+// EndsHoldingBack reports whether entry says the server holds the session's
+// report again after the log said it was held back. Such a line is kept
+// although nothing else of it is new, so that the log, and the doctor that
+// reads it, no longer say the report is held back.
+func (e SessionUploadLogEntry) EndsHoldingBack(log []SessionUploadLogEntry) bool {
+	if e.Report != SegmentPushStored && e.Report != SegmentPushUnchanged {
+		return false
+	}
+	_, held := LastHeldBack(log)
+	return held
 }
 
 // SessionUploadRecord is what is kept on this computer for one session: the

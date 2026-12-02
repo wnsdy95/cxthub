@@ -24,7 +24,7 @@ func (storage *FSStore) UpdateUserPreferences(ctx context.Context, userID string
 	if err := ctx.Err(); err != nil {
 		return domain.User{}, err
 	}
-	if err := storage.UpsertUser(ctx, updated); err != nil {
+	if err := storage.writeUser(updated); err != nil {
 		return domain.User{}, err
 	}
 	return updated, nil

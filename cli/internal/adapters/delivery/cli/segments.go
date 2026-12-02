@@ -3,17 +3,15 @@ package cli
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
 	"os"
-	"os/exec"
 	"strconv"
 	"strings"
-	"syscall"
 	"time"
 
 	"github.com/wnsdy95/cxthub-cli/internal/adapters/gitctx"
+	"github.com/wnsdy95/cxthub-cli/internal/adapters/platform"
 	"github.com/wnsdy95/cxthub-cli/internal/adapters/remotecfg"
 
 	"github.com/wnsdy95/cxthub-cli/internal/domain"
@@ -208,6 +206,30 @@ func RunSegmentsPush(ctx context.Context, uploader inbound.SegmentUploader, cwd 
 	if err != nil {
 		return err
 	}
+	return finishSegmentsPush(result, asJSON, w)
+}
+
+// RunSegmentsPushDroppingMissing uploads one named session, as
+// RunSegmentsPush does, and replaces the server's report of it even when that
+// report holds records the tool's files on this computer no longer have.
+// What that drops from the server is said.
+func RunSegmentsPushDroppingMissing(ctx context.Context, uploader inbound.SegmentUploader, cwd string, session []string, asJSON bool, w io.Writer) error {
+	if uploader == nil {
+		return fmt.Errorf("session report upload unavailable")
+	}
+	if len(session) != 2 {
+		return fmt.Errorf("--drop-missing replaces the report of one session: name it by its tool and its identifier")
+	}
+	result, err := uploader.PushSessionDroppingMissing(ctx, cwd, domain.SessionUploadKey{Provider: domain.ProviderKind(session[0]), SessionID: session[1]})
+	if err != nil {
+		return err
+	}
+	return finishSegmentsPush(result, asJSON, w)
+}
+
+// finishSegmentsPush prints what a push did and fails for a refused report
+// or a named session the tools' records do not hold.
+func finishSegmentsPush(result domain.SegmentPushResult, asJSON bool, w io.Writer) error {
 	if asJSON {
 		if err := json.NewEncoder(w).Encode(result); err != nil {
 			return err
@@ -224,6 +246,87 @@ func RunSegmentsPush(ctx context.Context, uploader inbound.SegmentUploader, cwd 
 	return nil
 }
 
+// RunSegmentsPushUsage sends only the token counts of the sessions whose
+// report the server already holds, every one or the one named; it uploads no
+// report and no conversation. Every session is listed with what happened to
+// its counts. It fails when the server took none of them for a reason that
+// holds for every session, when it refused a session's counts, or when the
+// named session is not among the tools' records on this computer.
+func RunSegmentsPushUsage(ctx context.Context, uploader inbound.SegmentUploader, cwd string, session []string, asJSON bool, w io.Writer) error {
+	if uploader == nil {
+		return fmt.Errorf("token count upload unavailable")
+	}
+	var keys []domain.SessionUploadKey
+	if len(session) == 2 {
+		keys = []domain.SessionUploadKey{{Provider: domain.ProviderKind(session[0]), SessionID: session[1]}}
+	}
+	result, err := uploader.PushUsage(ctx, cwd, keys)
+	if err != nil {
+		return err
+	}
+	if asJSON {
+		if err := json.NewEncoder(w).Encode(result); err != nil {
+			return err
+		}
+	} else {
+		writeSegmentUsageResult(w, result)
+	}
+	switch {
+	case result.NotSent != "":
+		return fmt.Errorf("token counts were not sent: %s", result.NotSent)
+	case result.Refused > 0:
+		return fmt.Errorf("the server refused the token counts of %d sessions", result.Refused)
+	case len(result.NotFound) > 0:
+		return fmt.Errorf("%s %s is not among the sessions the tools recorded for this repository on this computer", result.NotFound[0].Provider, result.NotFound[0].SessionID)
+	}
+	return nil
+}
+
+func writeSegmentUsageResult(w io.Writer, result domain.SegmentUsageResult) {
+	var output int64
+	for _, session := range result.Sessions {
+		output += session.OutputTokens
+	}
+	fmt.Fprintf(w, "Token counts: stored for %d sessions (%d output tokens), %d not on the server, %d on the server in another cut, %d of a tool whose counts are not read yet",
+		result.Stored, output, result.NotOnServer, result.OtherReport, result.NotRead)
+	if result.Refused > 0 {
+		fmt.Fprintf(w, ", %d refused", result.Refused)
+	}
+	fmt.Fprintf(w, " (%d sessions)\n", len(result.Sessions))
+	fmt.Fprintln(w, "Only token counts were sent: no report, no conversation and no summary. Nothing was written on this computer.")
+	if result.NotSent != "" {
+		fmt.Fprintf(w, "\nNot sent: %s\n", result.NotSent)
+	}
+	for _, group := range []struct {
+		state domain.SegmentUsageState
+		title string
+	}{
+		{domain.SegmentUsageRefused, "Refused — the server did not take the counts of these sessions"},
+		{domain.SegmentUsageOtherReport, "In another cut — the server's report of these sessions was made from other records than this computer holds now"},
+		{domain.SegmentUsageNotOnServer, "Not on the server — these sessions have no report of yours there"},
+	} {
+		var lines []string
+		for _, session := range result.Sessions {
+			if session.State == group.state {
+				lines = append(lines, fmt.Sprintf("  %s %s: %s", session.Provider, session.ID, session.Reason))
+			}
+		}
+		if len(lines) > 0 {
+			fmt.Fprintf(w, "\n%s (%d)\n%s\n", group.title, len(lines), strings.Join(lines, "\n"))
+		}
+	}
+	if len(result.Unread) > 0 {
+		fmt.Fprintf(w, "\nUnread session records (%d) — these exist but were not read, so their counts are not sent\n", len(result.Unread))
+		for _, unread := range result.Unread {
+			tool := ""
+			if unread.Provider != "" {
+				tool = "[" + string(unread.Provider) + "] "
+			}
+			fmt.Fprintf(w, "  %s%s: %s\n", tool, unread.Source, unread.Reason)
+		}
+	}
+}
+
 func writeSegmentPushResult(w io.Writer, result domain.SegmentPushResult) {
 	removed := ""
 	if result.Removed > 0 {
@@ -231,6 +334,9 @@ func writeSegmentPushResult(w io.Writer, result domain.SegmentPushResult) {
 	}
 	if result.Kept > 0 {
 		removed += fmt.Sprintf(", %d kept as they were", result.Kept)
+	}
+	if result.Protected > 0 {
+		removed += fmt.Sprintf(", %d not replaced", result.Protected)
 	}
 	fmt.Fprintf(w, "Session reports: %d stored, %d unchanged, %d refused%s (%d sessions)\n", result.Stored, result.Unchanged, result.Refused, removed, len(result.Sessions))
 	withContent := 0
@@ -241,6 +347,16 @@ func writeSegmentPushResult(w io.Writer, result domain.SegmentPushResult) {
 	}
 	if withContent > 0 || result.ContentNotUploaded > 0 {
 		fmt.Fprintf(w, "Conversation: uploaded for %d sessions, not uploaded for %d\n", withContent, result.ContentNotUploaded)
+	}
+	if usage := result.Usage; usage != nil {
+		fmt.Fprintf(w, "Token counts: stored for %d sessions, unchanged for %d", usage.Stored, usage.Unchanged)
+		if usage.Refused > 0 {
+			fmt.Fprintf(w, ", refused for %d", usage.Refused)
+		}
+		fmt.Fprintln(w)
+		if usage.NotSent != "" {
+			fmt.Fprintf(w, "  not sent after that: %s\n", usage.NotSent)
+		}
 	}
 	if worktrees := result.Worktrees; worktrees != nil {
 		if worktrees.Reported {
@@ -289,6 +405,20 @@ func writeSegmentPushResult(w io.Writer, result domain.SegmentPushResult) {
 			if session.State == domain.SegmentPushKept {
 				fmt.Fprintf(w, "  %s %s: %s\n", session.Provider, session.ID, session.ContentReason)
 			}
+		}
+	}
+	if result.Protected > 0 {
+		fmt.Fprintf(w, "\nNot replaced (%d) — the server's report of these sessions holds records that the report built now leaves out; it is kept and nothing of them was sent\n", result.Protected)
+		for _, session := range result.Sessions {
+			if session.State == domain.SegmentPushProtected {
+				fmt.Fprintf(w, "  %s %s: %s\n", session.Provider, session.ID, session.Reason)
+			}
+		}
+	}
+	for _, session := range result.Sessions {
+		if session.Lacking != nil && (session.State == domain.SegmentPushStored || session.State == domain.SegmentPushUnchanged) {
+			fmt.Fprintf(w, "\nReplaced as asked: %s %s was stored although the server's report held %s; they are no longer on the server\n",
+				session.Provider, session.ID, session.Lacking.Says())
 		}
 	}
 	if result.Removed > 0 {
@@ -544,8 +674,10 @@ func RunSegmentsArchive(ctx context.Context, care inbound.SegmentCare, cwd strin
 }
 
 // RunSegmentsResend sends the copy kept under .cxt/sessions for a session
-// again. It is for a session the tool no longer holds.
-func RunSegmentsResend(ctx context.Context, uploader inbound.SegmentUploader, cwd string, session []string, asJSON bool, w io.Writer) error {
+// again. It is for a session the tool no longer holds. dropMissing sends it
+// even over a report on the server that holds records the copy does not
+// have.
+func RunSegmentsResend(ctx context.Context, uploader inbound.SegmentUploader, cwd string, session []string, dropMissing, asJSON bool, w io.Writer) error {
 	if uploader == nil {
 		return fmt.Errorf("session report upload unavailable")
 	}
@@ -553,7 +685,11 @@ func RunSegmentsResend(ctx context.Context, uploader inbound.SegmentUploader, cw
 		return fmt.Errorf("name the session by its tool and its identifier")
 	}
 	key := domain.SessionUploadKey{Provider: domain.ProviderKind(session[0]), SessionID: session[1]}
-	result, err := uploader.ResendSession(ctx, cwd, key)
+	resend := uploader.ResendSession
+	if dropMissing {
+		resend = uploader.ResendSessionDroppingMissing
+	}
+	result, err := resend(ctx, cwd, key)
 	if err != nil {
 		return err
 	}
@@ -576,6 +712,12 @@ func RunSegmentsResend(ctx context.Context, uploader inbound.SegmentUploader, cw
 				fmt.Fprintf(w, "Nothing needs to be sent again: %s\n", sent.Reason)
 			}
 			return nil
+		case domain.SegmentPushProtected:
+			// No failure: the server holds more than the copy, and keeps it.
+			if !asJSON {
+				fmt.Fprintf(w, "Nothing was sent: %s\n", sent.Reason)
+			}
+			return nil
 		}
 		if !asJSON {
 			fmt.Fprintf(w, "Sent again from the copy under .cxt/sessions: report %s (revision %d)", sent.State, sent.Revision)
@@ -586,6 +728,10 @@ func RunSegmentsResend(ctx context.Context, uploader inbound.SegmentUploader, cw
 				fmt.Fprintf(w, ", %d summaries written again", sent.Summaries)
 			}
 			fmt.Fprintln(w)
+			if sent.Lacking != nil {
+				fmt.Fprintf(w, "Replaced as asked: the server's report held %s of it, %s, that the copy did not have; they are no longer on the server\n",
+					domain.RecordCount(sent.Lacking.Records), sent.Lacking.Span())
+			}
 			if sent.SummaryReason != "" {
 				fmt.Fprintf(w, "A summary was not stored: %s\n", sent.SummaryReason)
 			}
@@ -684,6 +830,9 @@ func segmentLogLine(entry domain.SessionUploadLogEntry) string {
 		parts = append(parts, "report refused: "+entry.Reason)
 	case entry.Report == domain.SegmentPushKept:
 		parts = append(parts, "report not replaced: the server kept the earlier report and its conversation")
+	case entry.Report == domain.SegmentPushProtected:
+		parts = append(parts, fmt.Sprintf("report not replaced: the server's report (revision %d) holds %s; nothing was sent",
+			entry.Revision, entry.Lacking.Says()))
 	case entry.Report != "" && entry.Revision > 0:
 		parts = append(parts, fmt.Sprintf("report %s (revision %d)", entry.Report, entry.Revision))
 	case entry.Report != "":
@@ -694,6 +843,9 @@ func segmentLogLine(entry domain.SessionUploadLogEntry) string {
 		parts = append(parts, fmt.Sprintf("conversation of %d events", entry.Events))
 	case domain.SegmentContentNotUploaded:
 		parts = append(parts, "conversation not uploaded: "+entry.ContentReason)
+	}
+	if entry.Lacking.Records > 0 && entry.Report != domain.SegmentPushProtected {
+		parts = append(parts, fmt.Sprintf("replaced as asked, dropping %s, %s, from the server", domain.RecordCount(entry.Lacking.Records), entry.Lacking.Span()))
 	}
 	if entry.Summaries > 0 {
 		parts = append(parts, fmt.Sprintf("%d summaries stored", entry.Summaries))
@@ -754,47 +906,17 @@ func segmentCollectorWanted(cwd string) bool {
 	return ok || os.Getenv("CXT_REMOTE") != ""
 }
 
-// spawnDetached starts this program again with args, in a session of its
-// own, and does not wait for it: what a hook starts must outlive the hook.
-// It inherits no descriptor but standard input, output and error, which are
-// /dev/null.
+// spawnDetached starts this program again with args, detached from what
+// runs this one (a session of its own on Unix), and does not wait for it:
+// what a hook starts must outlive the hook. It inherits no descriptor but
+// standard input, output and error, which are the null device; see
+// platform.SpawnDetached.
 func spawnDetached(cwd string, args ...string) {
 	exe, err := os.Executable()
 	if err != nil {
 		return
 	}
-	cmd := exec.Command(exe, args...)
-	cmd.Dir = cwd
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
-	closeInheritedOnExec()
-	if cmd.Start() == nil {
-		_ = cmd.Process.Release()
-	}
-}
-
-// closeInheritedOnExec marks every descriptor above standard error
-// close-on-exec, as /dev/fd lists them (Linux and macOS). What Go opens is
-// close-on-exec already; a descriptor this process was handed without it,
-// such as a pipe of the shell, the agent or the tool runner that started
-// cxt, would otherwise stay open in a detached program for as long as it
-// runs, and whoever waits for that pipe's end would wait for it too. This
-// process keeps every descriptor it has; only the programs it starts from
-// now on do not get them.
-func closeInheritedOnExec() {
-	dir, err := os.Open("/dev/fd")
-	if err != nil {
-		return
-	}
-	defer dir.Close()
-	self := int(dir.Fd())
-	names, _ := dir.Readdirnames(-1)
-	for _, name := range names {
-		fd, err := strconv.Atoi(name)
-		if err != nil || fd <= 2 || fd == self {
-			continue
-		}
-		syscall.CloseOnExec(fd)
-	}
+	_ = platform.SpawnDetached(cwd, exe, args...)
 }
 
 // wakeAfterPush is the command of the wait for a push to end.
@@ -821,10 +943,7 @@ func SpawnWakeAfterPush(cwd string, pushing int) {
 
 // processRuns reports whether a process with this number exists. A process
 // of another user exists too: asking about it is refused, not unanswered.
-func processRuns(process int) bool {
-	err := syscall.Kill(process, 0)
-	return err == nil || errors.Is(err, syscall.EPERM)
-}
+func processRuns(process int) bool { return platform.StateOf(process) == platform.ProcessRunning }
 
 // runWakeAfterPush is the detached wait. It waits until the process that
 // pushes has ended and then wakes the collector like any hook: it reads

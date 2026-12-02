@@ -55,10 +55,10 @@ and offline tooling; production roots do not receive its apply capability.
 
 ## Current release catalog
 
-This source release requires the complete 171-file SQL bundle, from
-`0001_init.sql` through `0171_drop_capture_leftovers.sql`. Its catalog
+This source release requires the complete 174-file SQL bundle, from
+`0001_init.sql` through `0174_billing_units.sql`. Its catalog
 digest is
-`beabb7d608a577b1482c317f95971671b2c732c2e2e5a5781eb877683508422b`, matching
+`09f71e2fbe9358ee94e11fa05746a97927366f26738e8296bf00faa182e88e11`, matching
 `releasedMigrationCatalogSHA256` in
 `backend/internal/adapters/store/migration_manifest.go`. Ship that exact bundle
 with the corresponding API, MCP, worker and operator artifacts. The current
@@ -120,10 +120,25 @@ rights the runtime principals had on the dropped tables go with the tables.
 0171 cannot be undone from the database. Follow
 [Upgrading to 0171](#upgrading-to-0171) below.
 
+**`0172_anchored_session_usage.sql` only adds; it destroys nothing.** It
+creates `anchored_session_usage`, the token usage of each session in
+15-minute UTC slots as its uploader's CLI counted it, with an index on
+`(uploader, repo_id, slot)`, and adds `users.show_token_activity`
+(`BOOLEAN NOT NULL DEFAULT true`), whether other viewers see a person's token
+activity on their profile. A session's usage rows are replaced whole on each
+upload and go with the session through the foreign key, as its commit links
+and open ranges do. The column's default is the one the server's code assumes
+(`domain.DefaultShowTokenActivity`); change both together, before the
+migration is released. The new table needs runtime rights of its own:
+`schemas/db/runtime_rights/0172.sql` gives them, as
+[Rights on the tables of this release](#rights-on-the-tables-of-this-release)
+describes. The new column needs none, because the rights on `users` are given
+on the whole table. Follow [Upgrading to 0172](#upgrading-to-0172) below.
+
 There is no automatic destructive schema downgrade. Do not remove Codex
 settings, edit migration receipts, rewrite historical SQL, or point an old
 binary at a substitute bundle to force startup. Recovery requires an artifact
-compatible with the actual database catalog (171 after this release's upgrade),
+compatible with the actual database catalog (172 after this release's upgrade),
 or a separately verified pre-upgrade backup recovery that explicitly accounts
 for writes after the backup. Local fixture tests are not evidence that a
 production backup or recovery has been tested.
@@ -251,6 +266,38 @@ stops when the tables are missing or when no principal but the owner has rights
 on `repos`. Running it again changes nothing. Migration 0171 creates no table
 and needs no rights of its own.
 
+Migration 0172 creates one table, `anchored_session_usage`, with a script of its
+own that follows the same rule: a principal that reads `repos` reads it, and a
+principal that writes `repos` inserts, updates and deletes in it (a session's
+usage is replaced whole). Run it after `--apply`, as the migration principal:
+
+```sh
+psql "$CXT_POSTGRES_DSN" -v ON_ERROR_STOP=1 -f schemas/db/runtime_rights/0172.sql
+```
+
+Without it every upload of a session's usage, every report upload or read of
+the Git host that opens a part of a session (the open parts of its usage are
+updated with it) and every profile's token activity answers "internal server
+error", and the log says `permission denied for table anchored_session_usage`. Both runtime
+services need it: the API writes usage and publications, and the MCP service's
+principal is given the same rights so that what either may do stays the same.
+Migration 0173 creates three tables, `billing_subscriptions`,
+`billing_events` and `billing_state`, with a script of its own that follows
+the same rule: a principal that reads `repos` reads them, and a principal that
+writes `repos` inserts and updates in all three and deletes from
+`billing_events` (processed
+events are deleted once PayPal no longer delivers them again). Run it after
+`--apply`, as the migration principal:
+
+```sh
+psql "$CXT_POSTGRES_DSN" -v ON_ERROR_STOP=1 -f schemas/db/runtime_rights/0173.sql
+```
+
+Without it every billing request answers "internal server error" (the log says
+`permission denied for table billing_subscriptions`), while the rest of the
+server keeps working. The one-off Render job (`deploy/render-runtime-rights.yaml`)
+runs the three scripts in order.
+
 ## Operator image and invocation
 
 `deploy/Dockerfile.migrate` builds only the PostgreSQL-tagged `cxt-admin` executable
@@ -330,6 +377,9 @@ does not provision a database, database roles, a cloud service, or a deployment.
    PostgreSQL root must pass its own verify-only startup before resuming its
    normal work. Observe readiness and useful operations across all roles before
    resuming traffic; keep migration credentials out of these environments.
+   Check which release each service runs once it is back: a platform that
+   resumes a stopped service can bring it back on the image it ran before (see
+   step 7 of [Upgrading to 0172](#upgrading-to-0172)).
 
 Uncontrolled old binaries continuing to run against the migrated database remain
 unproven. A successful new startup check does not validate old-process behavior,
@@ -398,6 +448,147 @@ COMMIT;
 Then point the previous release at it and start it. What was written after the
 backup is lost.
 
+### Upgrading to 0172
+
+A database that holds 0171 needs only 0172. It adds a table and a column and
+destroys nothing, but the two releases still do not share a database:
+
+- A server of the previous release does not start on a database with 0172:
+  `database contains migration "0172_anchored_session_usage.sql" absent from
+  this image`. One that is still running when 0172 is applied keeps serving
+  until it restarts; it never reads the new table.
+- A server of this release does not start before 0172 is applied:
+  `migration "0172_anchored_session_usage.sql" is not applied`.
+- The operator image of the previous release cannot apply 0172: its compiled
+  catalog refuses the 172-file bundle.
+
+So, in a window:
+
+1. Build the operator image and the API and MCP images of this release before
+   the window, and keep automatic deploys of both services off.
+2. Stop the API, MCP and worker of the previous release.
+3. Take a backup of the whole database, with its owners and rights, and check
+   that it reads back (`pg_restore --list`). 0172 destroys nothing, but the
+   backup is the only way back (see below).
+4. Apply with the operator image of this release: `--apply` prints
+   `{"mode":"apply","applied":1,"verified":true}`.
+5. Give the runtime principals their rights on the new table:
+   `psql "$CXT_POSTGRES_DSN" -v ON_ERROR_STOP=1 -f schemas/db/runtime_rights/0172.sql`.
+   Its `NOTICE` lines name each principal.
+6. Check without `--apply`, as the operator and as each runtime principal.
+7. Start the API, MCP and worker of this release. Each logs `schema: verified`.
+   On Render, after resuming `cxthub-api` and `cxthub-mcp`, check that each
+   started a new deploy of this release: resuming a suspended service can bring
+   it back on the image it last ran. On 2026-12-01 `cxthub-mcp` resumed on its
+   previous image, whose startup check refused the database (`database contains
+   migration "0172_anchored_session_usage.sql" absent from this image`), and it
+   had to be deployed by hand. If `cxthub-mcp` shows no new deploy after it is
+   resumed, deploy it by hand to the same mirror commit as `cxthub-api`: the
+   commit of its mirror exported from the same source commit (see
+   [repository distribution](REPOSITORY_DISTRIBUTION.md)).
+
+To see that it worked, as the operator:
+
+```sql
+SELECT version FROM schema_migrations WHERE version = '0172_anchored_session_usage.sql';
+SELECT grantee, string_agg(privilege_type, ', ' ORDER BY privilege_type)
+  FROM information_schema.role_table_grants
+ WHERE table_name = 'anchored_session_usage' GROUP BY grantee;
+SELECT count(*), bool_and(show_token_activity) FROM users;   -- every user shown
+```
+
+Then open a profile page: `GET /api/v1/public/users/<handle>/token-activity`
+answers 200 with empty days until a cxt that sends usage uploads.
+
+0172 is not undone by editing the migration history. Since it only adds, a
+fault in this release is fixed forward. If the previous release must run
+again, stop this release, restore the backup of step 3 into an empty database
+with its owners and rights, rotate the epoch of every restored repository as
+for [Upgrading to 0171](#upgrading-to-0171), and start the previous release
+against it. What was written after the backup is lost; the usage comes back
+when each cxt uploads its sessions again.
+
+### Upgrading to 0174
+
+A database that holds 0173 needs only 0174. It changes two constraints of
+`billing_subscriptions`: `subject_kind` may be `repository`, and a live
+subscription (pending, approved, active or suspended) must follow the units
+(Basic on a repository, Pro on a namespace, Enterprise on an enterprise); an
+ended one keeps what it was. It changes no row, creates no table and needs no
+rights script. A live operator grant that breaks the units (Enterprise on a
+namespace, say) makes it fail: end such a grant first with `cxt-admin
+billing-grant --revoke`.
+
+The two releases do not share a database, so the window is the one for
+[0173](#upgrading-to-0173) without step 5 (the rights): stop the API and MCP
+of the previous release, take a schema-only backup with rights and check it
+reads back, apply with the operator image of this release (`{"mode":"apply",
+"applied":1,"verified":true}`), check without `--apply`, and deploy both
+services of this release (each logs `schema: verified`). With billing off
+nothing else changes. With billing on, each space's policy follows the new
+rules within five minutes: a space without Pro is measured only (the Free
+plan's 1 GiB cap that 0173 put on spaces is taken off), and the
+organizations of an enterprise on Enterprise have no limit.
+
+To see that it worked, as the operator:
+
+```sql
+SELECT version FROM schema_migrations WHERE version = '0174_billing_units.sql';
+SELECT conname, pg_get_constraintdef(oid) FROM pg_constraint
+ WHERE conrelid = 'billing_subscriptions'::regclass
+   AND conname IN ('billing_subscriptions_subject_kind_check', 'billing_subscriptions_unit');
+```
+
+0174 is fixed forward.
+
+### Upgrading to 0173
+
+A database that holds 0172 needs only 0173. It adds the three billing tables
+(see [pricing](PRICING.md)) and lets `storage_accounts.plan` hold `basic`,
+`pro` and `enterprise_pool`; it changes no row and destroys nothing. The two releases
+still do not share a database:
+
+- A server of the previous release does not start on a database with 0173:
+  `database contains migration "0173_billing.sql" absent from this image`.
+- A server of this release does not start before 0173 is applied:
+  `migration "0173_billing.sql" is not applied`.
+- The operator image of the previous release cannot apply 0173.
+
+So, in a window, as for [0172](#upgrading-to-0172):
+
+1. Build the operator image and the API and MCP images of this release before
+   the window, and keep automatic deploys of both services off.
+2. Stop the API, MCP and worker of the previous release.
+3. Take a backup with owners and rights, and check that it reads back.
+4. Apply with the operator image of this release: `--apply` prints
+   `{"mode":"apply","applied":1,"verified":true}`.
+5. Give the runtime principals their rights on the new tables:
+   `psql "$CXT_POSTGRES_DSN" -v ON_ERROR_STOP=1 -f schemas/db/runtime_rights/0173.sql`.
+6. Check without `--apply`.
+7. Start the API, MCP and worker of this release; each logs `schema: verified`.
+   On Render, check that `cxthub-mcp` started a new deploy of this release
+   after it was resumed, as for 0172.
+
+Billing stays off until its variables are set (`deploy/RENDER.md`). Once it
+is on, every space without an operator-provisioned plan gets the plan of its
+own subscription (or of its enterprise's Enterprise), Free (1 GiB) without
+one, within five minutes: before turning billing on, give the operator's own
+spaces and enterprises Enterprise with `cxt-admin billing-grant`, and check
+that no other space you mean to keep writable holds more than its plan (`SELECT namespace_id, current_bytes FROM storage_accounts
+ORDER BY current_bytes DESC`).
+
+To see that it worked, as the operator:
+
+```sql
+SELECT version FROM schema_migrations WHERE version = '0173_billing.sql';
+SELECT grantee, table_name, string_agg(privilege_type, ', ' ORDER BY privilege_type)
+  FROM information_schema.role_table_grants
+ WHERE table_name IN ('billing_subscriptions', 'billing_events', 'billing_state') GROUP BY 1, 2;
+```
+
+0173 is fixed forward. If the previous release must run again, restore the
+backup of step 3 as for 0172.
+
 ## Moving a repository to another address
 
 A repository is stored under the hash of the address it was first connected
@@ -442,6 +633,219 @@ The operator image runs `migrate` by default; name the executable instead:
 Then, on each computer with a clone, run `cxt setup <new address>`: it moves the
 clone's origin when its endpoint pins the workspace the server names under the
 new address.
+
+## Ranges a branch push opened
+
+The server no longer opens the part of a session after its last commit when a
+branch it passed through is pushed, and what it opened that way before is kept
+as stored but counts for nobody but the uploader (see "Who reads what" in
+[ARCHITECTURE.md](ARCHITECTURE.md#who-reads-what)). That needs no migration,
+and the services need not be stopped, but every process of this release that
+reads or writes publications must still be deployed in the same window, and
+the audit command run after them:
+
+1. Deploy the API (`cxtd`, `cxthub-api` on Render) and the MCP server
+   (`cxt-mcp`, `cxthub-mcp`) of this release, each by hand to its mirror's
+   commit exported from the same source commit. Each reads publications
+   through the same rule, and one left on the previous release keeps serving
+   what is now hidden, the API on the web and the MCP server to teammates' AI
+   tools.
+2. Where the bounded workers profile runs
+   (`CXT_EXECUTION_PROFILE=bounded-workers-v1`), deploy the worker
+   (`cxt-worker`) of the same commit in the same window. The publication rule
+   runs on each upload, in the API, and on each read of the Git hosting
+   provider, which `cxt-worker` runs in that profile and `cxtd` runs
+   otherwise, as on Render. A worker or an API left on the previous release
+   keeps opening parts by branch push, their token counts open, and a
+   `--refresh-usage` run before it is gone does not reach what it opens
+   after.
+3. Check that each process is live on that commit, `cxthub-mcp` in particular
+   (see step 7 of [Upgrading to 0172](#upgrading-to-0172)), and deploy by hand
+   the one that is not.
+4. Only then run, on PostgreSQL, as the API's account, while they serve:
+
+   ```sh
+   cxt-admin publications --by branch-push
+   cxt-admin publications --by branch-push --reopen --refresh-usage
+   ```
+
+   The operator image runs `migrate` by default; name the executable, as for
+   `repo-address`: `docker run --rm --read-only --env CXT_POSTGRES_DSN
+   --entrypoint /app/cxt-admin "$CXT_MIGRATE_IMAGE" publications --by
+   branch-push`. On Render the database takes no connection from
+   outside (`ipAllowList: []`): the job of `deploy/render-publications.yaml`
+   runs the command from inside its network with the connection string of
+   `cxthub-api`, its options given as `PUBLICATIONS_` variables (see
+   "Deploying the release that stops opening by branch push" in
+   `deploy/RENDER.md`).
+
+- Without `--reopen` or `--refresh-usage` nothing is written. Per repository
+  (`--repo ID` for one) the audit lists each session with a range a branch
+  push opened (uploader, records and events, when, branch), the records and
+  events of it no range that counts covers any more, the sub-sessions spawned
+  where only such a range opened, or in a parent another account reported, of
+  which something is hidden (`spawn_stored` is false when nothing stored of
+  the parent covers the spawn point, as when the parent was removed), and the
+  push records of those branches: `seen_at`, when the server's read saw the
+  branch move, beside `committed_at` of the commit it moved to.
+- By default the command prints a summary of the audit whose size has a
+  bound whatever the data (as text, at most about 500 lines), so that a job
+  log holds all of it: per repository the sessions that hide records or events
+  with their hidden record and event counts, the sub-sessions grouped by
+  parent (how many, what they hide, the parent's records they were spawned
+  at, a few of their identifiers), and the push records per branch (how
+  many, first and last seen, the last commit), each list its largest entries
+  first and the rest counted, then the totals. A sub-session with a
+  branch-push range of its own is counted in both lists. `--json` prints the
+  summary as JSON, with the same bound on its entries but about ten times the
+  lines: give a job log the text.
+- `--detail` (`PUBLICATIONS_DETAIL=true`) prints the whole audit instead,
+  every session, range, sub-session and push, as text or with `--json` as
+  JSON. A repository with many sub-sessions makes that thousands of lines,
+  which a job log may cut: Render's log rate limit drops what comes after
+  the first few thousand. Read the detail where the whole output is kept,
+  such as a file the command's output is redirected to, not in a job log.
+- The last line, on standard error, says the run finished and what it
+  changed: `publications: finished: N repositories listed; nothing was
+  changed`, or `...; reopened M sessions; usage open flags computed again`.
+  An output without it was cut, or the run failed with the error printed
+  instead.
+- `--reopen` runs the publication rule once for each repository listed and
+  says which sessions it added to. It only adds what commits and spawn points
+  open now: a sub-session that a run met before its parent, whose only stored
+  range is therefore a branch push, gets back the spawned range its parent's
+  pushed commit grants. What it lists as hidden is read after that run.
+- `--refresh-usage` computes the open flags of the token counts of the
+  sessions listed again, from what counts; until then a profile can count
+  their hidden slots for other readers. It writes nothing else and moves no
+  repository revision.
+- Both switches write through the service as the server's own workers do,
+  declaring the document identities this server knows, so a repository that
+  requires manifest-root documents (`cxt-manifest-sha256-v1`) takes their
+  writes. The command writes the repositories it lists one at a time, in
+  identifier order, each in transactions of its own: a run that stops with
+  an error keeps what it wrote to every repository listed before the one it
+  names, and may have reopened that one. The release before stopped that way
+  at the first repository that requires manifest-root documents, with
+  `document identity upgrade required`, having reopened and refreshed those
+  before it. Running it again is safe, as the rule only adds, but its count
+  leaves out the sessions the run that stopped reopened: it counts only what
+  it adds itself. `--detail` lists the repositories in identifier order, so
+  those it lists before the one an error named are the ones that run may
+  have written.
+- Undo: the ranges are still stored. Counting them again, or those stored
+  before a date, is a change of `AnchoredPublishedRange.Honoured` alone.
+
+## Recovering a replaced session report
+
+A session report replaced by one that no longer names the earlier
+conversation (a reading of the tool's records that lacked them) takes that
+conversation off the server: the documents the earlier report named are
+deleted with the replacement when no other report names them, and the
+uploader's own copy under `.cxt/sessions` is replaced too. A point-in-time copy
+of the database from before the replacement still holds both.
+`cxt-admin export-anchored-session` reads the report and its conversation from
+that copy and writes them as cxt keeps a session it sent, under a new session
+identifier; `cxt segments resend` then sends that copy to the server as a
+session of its own, beside the one the server holds, which is left as it is.
+
+1. Make the copy: on Render, the production database's point-in-time
+   recovery, to a moment before the replacement, as a new database. The
+   session's `.cxt/sessions/<tool>/<id>/log.jsonl` says when each report was
+   sent and its `server_hash`. In the copy's access control allow only the
+   public IP address of the computer that runs the export. Production keeps
+   taking no connection from outside.
+2. As the copy's own user (`psql` with its external URL), check that it holds
+   the report meant, and whether it was archived, then make an account that
+   may only read:
+
+   ```sql
+   SELECT s.repo_id, s.revision, s.body_hash, s.updated_at, s.archived_at,
+          s.uploader, u.username,
+          jsonb_array_length(s.body->'content'->'parts') AS parts
+     FROM anchored_sessions s LEFT JOIN users u ON u.id = s.uploader
+    WHERE s.provider = 'claude' AND s.session_id = '<id>';
+   CREATE ROLE cxt_export LOGIN PASSWORD '<new password>';
+   GRANT CONNECT ON DATABASE <database> TO cxt_export;
+   GRANT USAGE ON SCHEMA public TO cxt_export;
+   GRANT SELECT ON ALL TABLES IN SCHEMA public TO cxt_export;
+   ALTER DATABASE <database> SET default_transaction_read_only = on;
+   ```
+
+   If the copy takes no other role, use its own user. The export's
+   connections are read-only by default whoever connects, and its reads run in
+   one read-only transaction.
+3. Build the command of this release and export into the clone, as that
+   account:
+
+   ```sh
+   (cd backend && go build -tags postgres -o "$HOME/cxt-admin" ./cmd/cxt-admin)
+   CXT_POSTGRES_DSN='postgres://cxt_export:<password>@<host>/<database>?sslmode=require' \
+     "$HOME/cxt-admin" export-anchored-session --repo <repo_id> --provider claude \
+     --session <id> --as <id>.r<revision> --out <clone> \
+     --expect-revision <revision> --expect-body-hash <body_hash> --json
+   ```
+
+   It neither checks nor migrates the schema, so a copy of an earlier release
+   (one this release's server would refuse to serve) is read as it is. It
+   writes `<clone>/.cxt/sessions/<tool>/<new id>/`: `report.json` holds the
+   stored report under the new identifier (times as the server stores them,
+   which it reads as the same report), `conversation/<hex>.json.gz` holds each
+   document in the encoding cxt writes, and `log.jsonl` has one line saying
+   where the copy came from. Each document is reassembled from its stored
+   chunks and checked against its hash. A missing or mismatched document or
+   chunk writes nothing and is listed, and so is a report other than the one
+   `--expect-revision` and `--expect-body-hash` name. A folder that exists is
+   never written into. `--as` must name no session the copy holds, of any
+   account, and none it records as removed: the server replaces the report of
+   a session it holds with a copy sent under its identifier and deletes the
+   conversation that report named, so such an export writes nothing. The
+   output gives the uploader (`uploader`, and `uploader_username`, the name
+   `cxt login` prints), the commit links, the spawn point and the commit
+   summaries the copy holds: resend writes its own summaries again from the
+   conversation and cannot send those. For an archived session it gives
+   `archived_at` and, as `archive`, the command of step 5.
+4. On the computer that sends the copy, in that clone, check two things, and
+   stop if either fails. If the export ran elsewhere, move the folder into the
+   clone's `.cxt/sessions/<tool>/` first.
+   - The account. `cxt login` signs in again and prints `Logged in to <host>
+     as <username>`: that must be the `uploader_username` the export printed.
+     The server stores a new session as the account that sends it, so a copy
+     sent from another account becomes that account's session, and its
+     uploader then cannot replace it ("already reported by another account").
+   - The identifier. `cxt segments doctor --json` must list a finding with
+     the code `only-in-copy` for the session `<id>.r<revision>` exactly, and
+     the fix `cxt segments resend claude <id>.r<revision>`. The export checked
+     the copy, which is the database at a point in time; doctor checks the
+     server as it is now. Without that finding do not send it: the server
+     took a session of yours under the identifier since, which a resend would
+     replace, the identifier was removed, or doctor could not read the
+     server. In the first two cases, export again under another `--as`.
+
+   Then send it:
+
+   ```sh
+   cxt segments resend claude <id>.r<revision> --json
+   ```
+
+   It sends each document, then the report. The server holds the report
+   under the new identifier with the same body hash, commit links, spawn
+   point and documents, and the session cxt keeps is that copy from then on.
+   A copy whose document is not the one its report names sends nothing.
+5. If the session was archived (the export printed `archived_at`), archive
+   the new one with the command it printed as `archive`:
+
+   ```sh
+   cxt segments archive claude <id>.r<revision>
+   ```
+
+   The archive mark is not part of the report, so resend sends the session
+   unarchived, and until then it is listed, searched and summarized again
+   like any other.
+6. Delete the copy database, which also ends its access-control entry, and
+   the export's output. Also delete the exported folder unless the clone is
+   to keep it as cxt's copy of the new session; without it `cxt segments
+   doctor` only notes that no copy is kept.
 
 ## Failure and rollback
 

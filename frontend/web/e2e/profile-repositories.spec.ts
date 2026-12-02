@@ -18,9 +18,8 @@ async function profileFixture(page: Page, options: { anonymous?: boolean; failLi
     if (pathname === '/api/v1/repositories') return state.failList
       ? { status: 403, body: { error: { message: 'Cannot load repositories' } } }
       : { body: state.repositories };
-    if (pathname === '/api/v1/public/users/bob') return { body: { user, repositories: state.repositories.filter(repository => repository.id === own.id) } };
-    if (pathname === '/api/v1/public/users/alice') return { body: { user: { ...user, id: 'alice', username: 'alice', name: 'Alice' }, repositories: [publicRepo] } };
-    if (pathname.startsWith('/api/v1/public/organizations/')) return { status: 404, body: {} };
+    if (pathname === '/api/v1/public/namespaces/bob') return { body: { kind: 'user', user, repositories: state.repositories.filter(repository => repository.id === own.id) } };
+    if (pathname === '/api/v1/public/namespaces/alice') return { body: { kind: 'user', user: { ...user, id: 'alice', username: 'alice', name: 'Alice' }, repositories: [publicRepo] } };
     return undefined;
   });
   return { state, reads, unexpected };

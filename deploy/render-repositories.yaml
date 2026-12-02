@@ -33,6 +33,10 @@ services:
       # CXT_CHUNK_CLEANUP is not set here, so the orphan chunk cleanup only
       # reports. Set it to delete in the dashboard once its reports look
       # right, or to off to stop it; see deploy/README.md.
+      # Billing (PAYPAL_ENV, PAYPAL_CLIENT_ID, PAYPAL_CLIENT_SECRET,
+      # PAYPAL_WEBHOOK_ID, the twelve PAYPAL_PLAN_*, BILLING_PROMO_UNTIL and
+      # BILLING_ENTERPRISE_GRACE_DAYS) is set in the dashboard of this service
+      # only; without it billing is off. See docs/PRICING.md.
   - type: web
     name: cxthub-mcp
     runtime: docker

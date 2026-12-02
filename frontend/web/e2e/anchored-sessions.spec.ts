@@ -1,5 +1,6 @@
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Locator, type Page } from '@playwright/test';
 import { capturePageErrors, installApiFixture } from './api-fixture';
+import { ko } from '../src/i18n/locales/ko';
 
 const origin = 'http://127.0.0.1:4174';
 const sha = (letter: string) => letter.repeat(40);
@@ -260,11 +261,15 @@ test('the sessions tab shows a member their sessions by commit, branch and workt
   await expect(page).toHaveURL(url('?tab=sessions&show=held'));
   const held = page.getByRole('region', { name: 'On Hold' });
   await expect(held).toContainText('Only you see this list.');
-  await expect(held.locator('.anchor-use h6')).toHaveText([/^Not committed yet/]);
-  await expect(held.locator('.anchor-card')).toHaveCount(2);
-  await expect(held.locator('.anchor-card').first()).toContainText('After the last commit · 1 command');
+  // A server that does not say what is open: both parts wait, on the one card of the session they descend from, and
+  // the list says only that they are not pushed yet.
+  await expect(held).toContainText('Your work that is not pushed yet.');
+  await expect(held.locator('.anchor-held-items h6')).toHaveText([/^Not committed yet/]);
+  await expect(held.locator('.anchor-card')).toHaveCount(1);
+  await expect(held.locator('[data-held-part]')).toHaveCount(2);
+  await expect(held.locator('[data-held-part]').first()).toContainText('After the last commit · 1 command');
   await expect(page.locator('.anchor-commits')).toHaveCount(0);
-  await held.getByRole('link', { name: 'Fix the parser tests', exact: true }).click();
+  await held.getByRole('link', { name: 'After the last commit', exact: true }).click();
   await expect(page).toHaveURL(url('?tab=sessions&session=claude%3Aparent-session&segment=rest'));
 
   // A search lists what the query was found in; each hit says what it is and leads to it.
@@ -599,6 +604,9 @@ test('the graph holds commits no session made, and a note can be written where n
   await expect(subjects).toHaveText([/Merge pull request$/, /Quiet change$/, /Fix the parser tests$/, 'Fix the parser', 'Add the parser']);
   await expect(page.locator(`[data-commit="${sha('e')}"]`)).toContainText('main');
   await expect(page.locator(`[data-commit="${sha('e')}"]`)).toContainText('#7');
+  // The merge commit stands for the commits of its pull request: b and c end one segment of one session.
+  await expect(page.locator(`[data-commit="${sha('e')}"] [data-through="7"]`)).toHaveText('1 session via #7');
+  await expect(page.locator(`[data-commit="${sha('e')}"]`)).not.toContainText('No session');
   await expect(page.locator(`[data-commit="${sha('d')}"]`)).toContainText('No session');
   await expect(page.locator(`[data-commit="${sha('b')}"]`)).toContainText('1 segment');
   await expect(page.locator('.anchor-commit svg.anchor-lanes')).toHaveCount(5);
@@ -703,6 +711,127 @@ test('a pull request merged by squash is joined to its branch by a dotted line; 
   expect(errors).toEqual([]);
   expect(unexpected).toEqual([]);
 });
+
+// Pull request 7 (b, c) merged by squash as f on top of a, as GitHub merges: f was pushed by GitHub, with no cxt, and so
+// was d on the branch quiet. Each commit names the push it came with, as the server sends it.
+function squashedRemote() {
+  const first = remotePages[''] as { branches: { name: string }[]; commits: { sha: string }[] };
+  return { ...first,
+    branches: [{ name: 'main', sha: sha('f') }, ...first.branches.filter(branch => branch.name !== 'main')],
+    pulls: [{ number: 7, title: 'Fix the parser', state: 'merged', head_ref: 'feature', head_sha: sha('c'), base_ref: 'main', merge_sha: sha('f'), commits: [sha('b'), sha('c')], updated_at: at(57) }],
+    commits: [{ ...remoteCommit('f', 45, 'Fix the parser (#7)', 'a'), head: sha('f') },
+      ...first.commits.filter(commit => commit.sha !== sha('e')).map(commit => (commit.sha === sha('d') ? { ...commit, head: sha('d') } : commit))] };
+}
+const squashedPushes = { collectors: [], pushes: [
+  { branch: 'main', sha: sha('f'), at: at(46), state: 'no_cxt' }, { branch: 'quiet', sha: sha('d'), at: at(31), state: 'no_cxt' },
+] };
+function squashFixture(locale: string, sessions: unknown[] = summaries) {
+  const base = fixture('member', [], true);
+  return (request: { method: string; pathname: string; searchParams: URLSearchParams }) => {
+    const path = decodeURIComponent(request.pathname);
+    if (request.method === 'GET' && path === '/api/v1/me') return { body: { id: 'member', username: 'alice', locale } };
+    if (request.method === 'GET' && path === '/api/v1/repos/repo/anchored-sessions') return { body: sessions };
+    if (request.method === 'GET' && path === '/api/v1/repos/repo/remote-git' && !request.searchParams.has('before')) return { body: squashedRemote() };
+    if (request.method === 'GET' && path === '/api/v1/repos/repo/push-origins') return { body: squashedPushes };
+    return base(request);
+  };
+}
+// What a reader sees of the sessions a row names as coming through a pull request: whether the count is whole, inside
+// the line, and whether the pull request it came through is whole, cut with an ellipsis, or not shown at all.
+function throughShown(row: Locator) {
+  return row.locator('.anchor-commit-meta').evaluate(meta => {
+    const count = meta.querySelector('.anchor-through-count')!, pull = meta.querySelector('.anchor-through-pull')!;
+    return {
+      count: count.scrollWidth <= count.clientWidth && count.getBoundingClientRect().right <= meta.getBoundingClientRect().right + 0.5,
+      pull: pull.scrollWidth <= pull.clientWidth ? 'whole' : pull.clientWidth > 0 ? 'cut' : 'hidden',
+    };
+  });
+}
+
+test('a squash commit is listed with the sessions of its pull request\'s commits, and opening it shows them as before', async ({ page }) => {
+  const errors = capturePageErrors(page);
+  const unexpected = await installApiFixture(page, squashFixture('en'));
+  const detail = page.getByRole('region', { name: 'Selected item' });
+
+  await page.goto('/alice/app?tab=sessions');
+  const squash = page.locator(`[data-commit="${sha('f')}"]`);
+  await expect(squash.locator('.anchor-commit-subject')).toHaveText(/#7Fix the parser \(#7\)$/);
+  await expect(squash.locator('[data-through="7"]')).toHaveText('1 session via #7');
+  await expect(squash.locator('[data-through="7"]')).toHaveAttribute('title', 'The sessions of the commits of pull request #7, which was merged as this commit. Open the commit to see them.');
+  expect(await throughShown(squash)).toEqual({ count: true, pull: 'whole' });
+  // On a phone the line still holds all of it.
+  await page.setViewportSize({ width: 390, height: 844 });
+  expect(await throughShown(squash)).toEqual({ count: true, pull: 'whole' });
+  await page.setViewportSize({ width: 1280, height: 720 });
+  // A row with sessions says nothing of where it was pushed from; a commit without one does, by the push the server names.
+  await expect(squash).not.toContainText('No session');
+  await expect(squash.locator('[data-origin]')).toHaveCount(0);
+  const quiet = page.locator(`[data-commit="${sha('d')}"]`);
+  await expect(quiet).toContainText('No session');
+  await expect(quiet.locator('[data-origin="no_cxt"]')).toHaveText('pushed without cxt');
+  // The commits of the pull request keep their own segments.
+  await expect(page.locator(`[data-commit="${sha('c')}"]`)).toContainText('1 segment');
+  await expect(page.locator(`[data-commit="${sha('c')}"] [data-through]`)).toHaveCount(0);
+
+  // Opening the squash commit shows the sessions under the pull request, at the commits that have them, as before.
+  await squash.click();
+  await expect(page).toHaveURL(new URL(`/alice/app?tab=sessions&commit=${sha('f')}`, origin).href);
+  await expect(detail).toContainText('This merge commit has no session of its own. The sessions are on the merged commits below.');
+  await expect(detail.locator('.anchor-card')).toHaveCount(0);
+  await expect(detail.locator('.anchor-use h6')).toContainText('Merged pull request #7');
+  await expect(detail.locator('.anchor-refs li')).toHaveCount(2);
+  await expect(detail.locator('.anchor-refs li').first()).toContainText('Claude parent-s · Segment 2');
+  await detail.locator('.anchor-refs').getByRole('link', { name: /Segment 2/ }).first().click();
+  await expect(page).toHaveURL(new URL('/alice/app?tab=sessions&session=claude%3Aparent-session&segment=2', origin).href);
+
+  expect(errors).toEqual([]);
+  expect(unexpected).toEqual([]);
+});
+
+test('in Korean the squash commit says which pull request its sessions came through', async ({ page }) => {
+  const errors = capturePageErrors(page);
+  const unexpected = await installApiFixture(page, squashFixture('ko'));
+  await page.goto('/alice/app?tab=sessions');
+  const through = page.locator(`[data-commit="${sha('f')}"] [data-through="7"]`);
+  await expect(through).toHaveText(`${ko.anchored.throughCount.replace('{count}', '1')} ${ko.anchored.throughPull.replace('{number}', '7')}`);
+  await expect(through).toHaveAttribute('title', ko.anchored.throughPullHint.replace('{number}', '7'));
+  await expect(page.locator(`[data-commit="${sha('d')}"]`)).toContainText(ko.anchored.noContext);
+  await expect(page.locator(`[data-commit="${sha('f')}"]`)).not.toContainText(ko.anchored.noContext);
+
+  expect(errors).toEqual([]);
+  expect(unexpected).toEqual([]);
+});
+
+// The session that squashed pull request 7 has a segment at f; parent-session and helper-session made its commits.
+const squashSessions = [...summaries,
+  { provider: 'claude', session_id: 'merge-session', sub: false, revision: 1, body_hash: hash, records: 2, commands: 1, segments: 1, machine: 'laptop',
+    started_at: at(44), ended_at: at(45), content: true, updated_at: at(55), uncommitted: { commands: 0, unplaced: true, places: [] },
+    commits: [{ sha: sha('f'), segment_no: 1, rule: 'printed-number', subject: 'Fix the parser (#7)', created_at: at(45) }] },
+  { provider: 'claude', session_id: 'helper-session', sub: false, revision: 1, body_hash: hash, records: 2, commands: 1, segments: 1, machine: 'laptop',
+    started_at: at(19), ended_at: at(21), content: true, updated_at: at(55), uncommitted: { commands: 0, unplaced: true, places: [] },
+    commits: [{ sha: sha('c'), segment_no: 1, rule: 'printed-number', subject: 'Fix the parser tests', created_at: at(21) }] },
+];
+for (const [locale, segment, through] of [
+  ['en', '1 segment', '2 sessions via #7'],
+  ['ko', ko.anchored.segmentCount.replace('{count}', '1'), `${ko.anchored.throughCount.replace('{count}', '2')} ${ko.anchored.throughPull.replace('{number}', '7')}`],
+] as const) {
+  test(`on a phone, in ${locale}, a squash commit with a session of its own keeps whole the number of sessions that came through its pull request`, async ({ page }) => {
+    const errors = capturePageErrors(page);
+    const unexpected = await installApiFixture(page, squashFixture(locale, squashSessions));
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto('/alice/app?tab=sessions');
+    const squash = page.locator(`[data-commit="${sha('f')}"]`);
+    await expect(squash.locator('.count-badge').first()).toHaveText(segment);
+    await expect(squash.locator('[data-through="7"]')).toHaveText(through);
+    // The line is too narrow for all of it: the pull request it came through, which the subject names, and then the
+    // commit's short name give way, but the number of sessions stays whole and inside the line.
+    expect((await throughShown(squash)).count).toBe(true);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+
+    expect(errors).toEqual([]);
+    expect(unexpected).toEqual([]);
+  });
+}
 
 test('a member archives a session, finds it only among the archived sessions, and restores it', async ({ page }) => {
   const errors = capturePageErrors(page);
@@ -959,6 +1088,117 @@ test('a member is told that the repository is not connected to GitHub and where 
   await page.waitForLoadState('networkidle');
   expect(state.asked).toBe(asked);
   await expect(notice).toHaveCount(0);
+
+  expect(errors).toEqual([]);
+  expect(unexpected).toEqual([]);
+});
+
+test('On Hold counts only what the caller can open, also beside hundreds of sub-sessions opened with their parent', async ({ page }) => {
+  const errors = capturePageErrors(page);
+  const reads: string[] = [];
+  const minutesAgo = (minutes: number) => new Date(Date.now() - minutes * 60_000).toISOString();
+  const DAY = 24 * 60;
+  const base = { provider: 'claude', revision: 1, body_hash: hash, records: 4, commands: 1, content: true, updated_at: minutesAgo(1), uploader: 'member' };
+  const commit = (letter: string, segment: number, minutes: number, subject: string, pushed = false) =>
+    ({ sha: sha(letter), segment_no: segment, rule: 'printed-number', subject, created_at: minutesAgo(minutes), on_remote: pushed, open: pushed });
+  const part = (ended: number, open: 'whole' | 'none') => ({ commands: 1, started_at: minutesAgo(ended + 5), ended_at: minutesAgo(ended), unplaced: false, places: [], open });
+  const sub = (id: string, segment: number, open: boolean, started: number) => ({ ...base, session_id: id, sub: true, parent: 'root-session', segments: 0, commits: [],
+    started_at: minutesAgo(started), spawned_in: { segment_no: segment, rule: 'start-time', open }, uncommitted: part(started - 30, open ? 'whole' : 'none') });
+  // A sub-session that passed through a branch of its own. No push of that branch opens it: it opens with its parent's
+  // commit, and waits with it.
+  const ownBranch = { ...sub('sub-own-branch', 4, false, 2 * DAY),
+    uncommitted: { ...part(2 * DAY - 30, 'none'), places: [{ worktree: 'app', branch: 'claude/own', rule: 'recorded-by-tool' }] } };
+  const listed = [
+    // A commit set aside three weeks ago, two that are pushed, one that is not, and the part still being worked on. The
+    // remote read lists none of them.
+    { ...base, session_id: 'root-session', sub: false, segments: 4, started_at: minutesAgo(25 * DAY), ended_at: minutesAgo(5),
+      commits: [commit('5', 1, 20 * DAY, 'Set the old idea aside'), commit('6', 2, 10 * DAY, 'Ship the printer', true), commit('7', 3, 5 * DAY, 'Ship the formatter', true),
+        commit('8', 4, 2 * DAY, 'Draft the printer')], uncommitted: part(5, 'none') },
+    // Four hundred sub-sessions spawned where their parent is pushed, three where it is not.
+    ...Array.from({ length: 400 }, (_, at) => sub(`sub-open-${at}`, at % 2 ? 2 : 3, true, 9 * DAY - at)),
+    ...Array.from({ length: 3 }, (_, at) => sub(`sub-waiting-${at}`, 4, false, 3 * DAY - at)),
+    ownBranch,
+    // Forty-five sessions not pushed for a month.
+    ...Array.from({ length: 45 }, (_, at) => ({ ...base, session_id: `old-session-${at}`, sub: false, segments: 0, commits: [], started_at: minutesAgo((31 + at) * DAY),
+      uncommitted: part((30 + at) * DAY, 'none') })),
+  ];
+  const answer = fixture('member', reads, true);
+  const unexpected = await installApiFixture(page, request => (decodeURIComponent(request.pathname) === '/api/v1/repos/repo/anchored-sessions' && request.method === 'GET'
+    ? { body: listed } : answer(request)));
+
+  await page.goto('/alice/app?tab=sessions&show=held');
+  const nav = page.getByRole('navigation', { name: 'Worktrees and branches' });
+  await expect(nav.getByRole('link', { name: /^On Hold/ }).locator('.count-badge')).toHaveText('1');
+  const held = page.getByRole('region', { name: 'On Hold' });
+  await expect(held).toContainText('Your work the team cannot read yet.');
+  await expect(held).toContainText('Work not committed yet opens once it is committed and that commit is pushed');
+  // Nothing on the list says that a push of a branch opens a part after the last commit.
+  await expect(held).not.toContainText(/push of/);
+  const cards = held.locator(':scope > ul.anchor-held > li');
+  await expect(cards).toHaveCount(1);
+  const card = cards.first();
+  await expect(card.locator('[data-held-commit]')).toHaveCount(1);
+  await expect(card.locator(`[data-held-commit="${sha('8')}"]`)).toContainText('Draft the printer');
+  await expect(card.locator('[data-held-part="claude:root-session"]')).toContainText('still working');
+  await expect(held).not.toContainText(/Ship the (printer|formatter)/);
+  // No sub-session is an item of its own, not even the one on a branch of its own.
+  await expect(held.locator('[data-held-part^="claude:sub-"]')).toHaveCount(0);
+  // The sub-sessions that wait with the commit sit under it, folded away.
+  const subs = card.locator('[data-held-subs]');
+  await expect(subs.locator('summary')).toHaveText('4 sub-sessions wait with this and open with it');
+  await expect(subs.locator('.anchor-sub > li').first()).toBeHidden();
+  await subs.locator('summary').click();
+  await expect(subs.locator('.anchor-sub > li')).toHaveCount(4);
+  // What was set aside is folded away and paged: the commit and the 45 old parts, 20 root sessions at a time, each
+  // button naming how many it shows.
+  const stale = held.locator('[data-held="stale"]');
+  await expect(stale.locator('summary').first()).toHaveText('Set aside for 14 days or more 46');
+  await expect(stale.locator(':scope > ul.anchor-held > li').first()).toBeHidden();
+  await stale.locator('summary').first().click();
+  await expect(stale.locator(':scope > ul.anchor-held > li')).toHaveCount(20);
+  await expect(stale.locator(':scope > ul.anchor-held > li').first()).toContainText('Set the old idea aside');
+  await stale.getByRole('button', { name: 'Show 20 more' }).click();
+  await expect(stale.locator(':scope > ul.anchor-held > li')).toHaveCount(40);
+  await stale.getByRole('button', { name: 'Show 6 more' }).click();
+  await expect(stale.locator(':scope > ul.anchor-held > li')).toHaveCount(46);
+  await expect(held.locator('[data-held="stuck"]')).toHaveCount(0);
+
+  expect(errors).toEqual([]);
+  expect(unexpected).toEqual([]);
+});
+
+test('On Hold counts a part once its last record is an hour old, while the page stays open and reads nothing new', async ({ page }) => {
+  const errors = capturePageErrors(page);
+  // The page's clock starts at this machine's time and runs on; the test moves it forward.
+  await page.clock.install();
+  const minutesAgo = (minutes: number) => new Date(Date.now() - minutes * 60_000).toISOString();
+  // A session on no branch whose last record is 50 minutes old: still being worked on, so not counted yet.
+  const listed = [{ provider: 'claude', session_id: 'root-session', sub: false, revision: 1, body_hash: hash, records: 4, commands: 1, segments: 0, content: true,
+    updated_at: minutesAgo(49), uploader: 'member', started_at: minutesAgo(60), ended_at: minutesAgo(50), commits: [],
+    uncommitted: { commands: 1, started_at: minutesAgo(55), ended_at: minutesAgo(50), unplaced: true, places: [], open: 'none' } }];
+  const answer = fixture('member', [], true);
+  let lists = 0;
+  const unexpected = await installApiFixture(page, request => {
+    if (decodeURIComponent(request.pathname) !== '/api/v1/repos/repo/anchored-sessions' || request.method !== 'GET') return answer(request);
+    lists++;
+    return { body: listed };
+  });
+
+  await page.goto('/alice/app?tab=sessions&show=held');
+  const badge = page.getByRole('navigation', { name: 'Worktrees and branches' }).getByRole('link', { name: /^On Hold/ }).locator('.count-badge');
+  const part = page.getByRole('region', { name: 'On Hold' }).locator('[data-held-part="claude:root-session"]');
+  await expect(badge).toHaveText('0');
+  await expect(part).toHaveAttribute('data-held-class', 'in-progress');
+  await expect(part).toContainText('still working');
+  const read = lists;
+
+  // Eleven minutes on, its last record is an hour old: it counts, and waits to be committed and pushed. The tab reads
+  // the list again in that time, which brings the same sessions.
+  await page.clock.fastForward('11:00');
+  await expect(badge).toHaveText('1');
+  await expect(part).toHaveAttribute('data-held-class', 'waiting');
+  await expect(part).not.toContainText('still working');
+  expect(lists).toBeLessThanOrEqual(read + 1);
 
   expect(errors).toEqual([]);
   expect(unexpected).toEqual([]);

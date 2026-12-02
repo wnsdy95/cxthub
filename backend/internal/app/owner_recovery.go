@@ -110,6 +110,9 @@ func (s *IdentityService) PrepareOwnerRecovery(ctx context.Context, actor, ep, t
 		if err != nil {
 			return PreparedOwnerRecovery{}, err
 		}
+		if err := s.requireEnterpriseSettings(ctx, ep); err != nil {
+			return PreparedOwnerRecovery{}, err
+		}
 		r, err := st.GetOwnerRecovery(ctx, ep, actor)
 		if err != nil {
 			return PreparedOwnerRecovery{}, err
@@ -154,6 +157,9 @@ func (s *IdentityService) ConfirmOwnerRecovery(ctx context.Context, actor, ep, t
 	return s.withIdentity(ctx, func(ctx context.Context) error {
 		sess, err := s.recoveryOwner(ctx, st, actor, ep, token, true)
 		if err != nil {
+			return err
+		}
+		if err := s.requireEnterpriseSettings(ctx, ep); err != nil {
 			return err
 		}
 		r, err := st.GetOwnerRecovery(ctx, ep, actor)

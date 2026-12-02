@@ -67,12 +67,13 @@ func TestClaudeRecordsWithCacheGiveTheSameAndReadOnlyWhatChanged(t *testing.T) {
 			t.Fatalf("cache entry %s: %v %v", entry.Name(), info, err)
 		}
 	}
-	// The entries of version 3 keep the runs a file's results name; one of
-	// an earlier version holds none and is read again.
+	// Entries of layout 2 keep the runs a file's results name and what a
+	// command's text says of where it ran and with which message; one of an
+	// earlier layout holds neither and is read again.
 	var kept claudeFileCache
-	if !loadCache(cacheFile(cache, "claude", parent), &kept) || kept.Version != 3 || recordCacheVersion != 3 ||
+	if !loadCache(cacheFile(cache, "claude", parent), &kept) || kept.Layout != 2 || claudeCacheLayout != 2 || kept.Version != recordCacheVersion ||
 		!reflect.DeepEqual(kept.Runs, map[string]claudeRun{"wf_1": {Call: "wf-call", Record: "a3"}}) {
-		t.Fatalf("the parent's cache entry: version %d, runs %v", kept.Version, kept.Runs)
+		t.Fatalf("the parent's cache entry: version %d, layout %d, runs %v", kept.Version, kept.Layout, kept.Runs)
 	}
 
 	// Unchanged files are answered from the cache: make them unreadable and

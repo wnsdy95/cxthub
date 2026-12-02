@@ -28,6 +28,7 @@ type IdentityService struct {
 	domainResolver           outbound.DomainTXTResolver
 	federation               *federationConfig
 	saml                     *samlConfig
+	enterpriseSettings       EnterpriseSettingsPolicy
 }
 
 // NewIdentityService creates an IdentityService.
@@ -143,12 +144,12 @@ func (s *IdentityService) uniqueUsername(ctx context.Context, u domain.User) (st
 //   - nickname: display alias — free change (empty string = remove).
 //   - username: personal Namespace first segment. The previous slug is retained
 //     as an alias so existing URL-derived RepoIDs and CLI remotes keep working.
-func (service *IdentityService) mutateUpdateProfile(ctx context.Context, user domain.User, username, nickname, avatar, locale *string) (domain.User, error) {
+func (service *IdentityService) mutateUpdateProfile(ctx context.Context, user domain.User, username *string, patch domain.UserPreferencesPatch) (domain.User, error) {
 	original, err := service.repositories.GetUser(ctx, user.ID)
 	if err != nil {
 		return domain.User{}, err
 	}
-	user, err = domain.ApplyUserPreferences(original, domain.UserPreferencesPatch{Nickname: nickname, Avatar: avatar, Locale: locale})
+	user, err = domain.ApplyUserPreferences(original, patch)
 	if err != nil {
 		return domain.User{}, err
 	}
@@ -513,6 +514,40 @@ func (s *IdentityService) PublicUser(ctx context.Context, username, viewerID str
 		u.Email = "" // Privacy — email is only for the user
 	}
 	return u, out, nil
+}
+
+// PublicNamespace is what a profile address (/<name>) names: an organization,
+// or a person. Exactly one of Organization and User is set, and Repositories
+// are the ones its own read lists.
+type PublicNamespace struct {
+	Organization *domain.Organization
+	User         *domain.User
+	Repositories []domain.Repository
+}
+
+// PublicNamespace resolves a profile address in one read, so a page need not
+// ask PublicOrganization and PublicUser in turn: the organization with that
+// name, as PublicOrganization answers it, else the person with that handle,
+// as PublicUser answers them to the viewer, else ErrNotFound. Nothing is read
+// for a caller beyond what those two reads would give the same caller.
+// PostgreSQL gives a name one owner; where a store holds both, the
+// organization comes first, as the web has shown it and as a repository
+// address resolves. A name that cannot be an organization's slug may still be
+// a handle; any other failure of the organization read is returned rather
+// than taken for its absence.
+func (s *IdentityService) PublicNamespace(ctx context.Context, name, viewerID string) (PublicNamespace, error) {
+	organization, repositories, err := s.PublicOrganization(ctx, name)
+	if err == nil {
+		return PublicNamespace{Organization: &organization, Repositories: repositories}, nil
+	}
+	if !errors.Is(err, domain.ErrNotFound) && !errors.Is(err, domain.ErrValidation) {
+		return PublicNamespace{}, err
+	}
+	user, repositories, err := s.PublicUser(ctx, name, viewerID)
+	if err != nil {
+		return PublicNamespace{}, err
+	}
+	return PublicNamespace{User: &user, Repositories: repositories}, nil
 }
 
 func (s *IdentityService) repositoryByNamespacePath(ctx context.Context, namespace, slug string) (domain.Repository, error) {

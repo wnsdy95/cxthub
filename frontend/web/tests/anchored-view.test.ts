@@ -191,7 +191,36 @@ const graph = render(undefined, true);
 assert.deepEqual([...graph.matchAll(/data-commit="([0-9a-f])[0-9a-f]{39}" data-lane="(\d)"/g)].map(match => match[1] + match[2]), ['e0', 'd2', 'c1', 'b1', 'a0'],
   'the default branch keeps the first lane; the merged line and the unmerged branch get their own');
 assert.equal(count(graph, /<svg class="anchor-lanes"/g), 5);
-assert.match(graph, /data-commit="e{40}".*?<span class="ref-badge branch">main<\/span><span class="ref-badge">#7<\/span>Merge pull request<\/span>.*?No session/s);
+// The commit pull request 7 was merged as is listed with the sessions of the pull request's commits, each once: b and c
+// end one segment of one session. It has none of its own, and opening it shows them under the pull request (below).
+const rowOf = (html: string, letter: string) => html.match(new RegExp(`data-commit="${letter}{40}".*?</li>`, 's'))?.[0] ?? '';
+const mergeRow = rowOf(graph, 'e');
+assert.match(mergeRow, /<span class="ref-badge branch">main<\/span><span class="ref-badge">#7<\/span>Merge pull request<\/span>/);
+assert.match(mergeRow, /<span class="count-badge anchor-through" data-through="7" title="The sessions of the commits of pull request #7, which was merged as this commit\. Open the commit to see them\."><span class="anchor-through-count">1 session<\/span> <span class="anchor-through-pull">via #7<\/span><\/span>/,
+  'the count and the pull request it came through are apart, so a narrow line cuts only the pull request');
+assert.doesNotMatch(mergeRow, /No session|segment/, 'a merged pull request\'s commit is not said to have no session');
+{
+  // A merge commit a session made keeps that session's segment first; the pull request's sessions follow, a session
+  // that made several of its commits counted once.
+  const merger: AnchoredSessionSummary = { ...summaries[0], session_id: 'merge-session', segments: 1, uncommitted: undefined,
+    commits: [{ sha: sha('e'), segment_no: 1, rule: 'printed-number', subject: 'Merge pull request', created_at: at(40) }] };
+  const helper: AnchoredSessionSummary = { ...summaries[0], session_id: 'helper-session', segments: 1, uncommitted: undefined,
+    commits: [{ sha: sha('c'), segment_no: 1, rule: 'printed-number', subject: 'Fix the parser tests', created_at: at(21) }] };
+  const own = rowOf(render(undefined, true, [...summaries, merger, helper]), 'e');
+  assert.match(own, /<span class="count-badge">1 segment<\/span><span class="count-badge anchor-through" data-through="7"[^>]*><span class="anchor-through-count">2 sessions<\/span> <span class="anchor-through-pull">via #7<\/span><\/span>/);
+  assert.doesNotMatch(own, /No session/);
+  // A session that made a commit of the pull request and then the merge commit is named by its segment there, once:
+  // nothing else came through the pull request.
+  const worker: AnchoredSessionSummary = { ...summaries[0], session_id: 'worker-session', segments: 2, uncommitted: undefined,
+    commits: [{ sha: sha('c'), segment_no: 1, rule: 'printed-number', subject: 'Fix the parser tests', created_at: at(21) },
+      { sha: sha('e'), segment_no: 2, rule: 'printed-number', subject: 'Merge pull request', created_at: at(40) }] };
+  const once = rowOf(render(undefined, true, [worker]), 'e');
+  assert.match(once, /<span class="count-badge">1 segment<\/span>/);
+  assert.doesNotMatch(once, /data-through|anchor-through|No session/, 'one session is not counted in both badges');
+}
+assert.equal(translate('ko', 'anchored.throughCount', { count: 2 }), '\uC138\uC158 2');
+assert.equal(translate('ko', 'anchored.throughPull', { number: 604 }), '#604 \uACBD\uC720');
+assert.match(translate('ko', 'anchored.throughPullHint', { number: 604 }), /^\uC774 \uCEE4\uBC0B\uC73C\uB85C \uBCD1\uD569\uB41C PR #604\uC758 /);
 assert.match(graph, /data-commit="d{40}".*?Quiet change<\/span>.*?No session/s);
 assert.match(graph, /data-commit="b{40}".*?1 segment/s);
 assert.doesNotMatch(graph, /not on the remote/, 'every commit of the reports is on the remote here');
@@ -234,7 +263,7 @@ assert.match(render({ kind: 'worktree', name: 'app', machine: 'laptop' }, true),
 assert.match(render({ kind: 'worktree', name: 'scratch', machine: 'laptop' }, true), /removed worktree.*?No session.*?Write a note/s);
 
 // A teammate's session: listed with its uploader, read as far as it is pushed. The second segment is not open; the part
-// after the last commit is open up to the last push. Its places name no worktree, and its notes are read but not changed.
+// after the last commit is open in part. Its places name no worktree, and its notes are read but not changed.
 const theirs: AnchoredSessionSummary = { provider: 'claude', session_id: 'their-session', sub: false, revision: 1, body_hash: `sha256:${'0'.repeat(64)}`,
   records: 3, commands: 1, segments: 1, content: true, updated_at: at(55), uploader: 'bob-id', uploader_name: 'bob', shared: true,
   commits: [{ sha: sha('a'), segment_no: 1, rule: 'printed-number', subject: 'Add the parser', on_remote: true }],
@@ -270,7 +299,7 @@ assert.doesNotMatch(sharedList, /worktree=&amp;|<span class="anchor-nav-name"><\
 const sharedOpened = renderShared({ kind: 'session', provider: 'claude', id: 'their-session' });
 assert.match(sharedOpened, /Session of bob\. You see the parts that are pushed\./);
 assert.match(sharedOpened, /<span>Segment 2<\/span><span class="ref-badge pending">not pushed yet<\/span>/);
-assert.match(sharedOpened, /shown up to the last push/);
+assert.match(sharedOpened, /shown in part/);
 assert.match(sharedOpened, /Write the parser\..*?Committed the parser\..*?class="session-divider anchor-divider hidden"[^>]*data-part="2">Segment 2<span> · not pushed yet, so not shown<\/span>.*?data-part="rest">After the last commit<\/h4>.*?What is left\?/s,
   'reading goes on past the part that is not open');
 assert.doesNotMatch(sharedOpened, /Fixed the parser\./);
@@ -315,10 +344,105 @@ const held = render({ kind: 'held' }, true, waiting);
 assert.match(held, /class="anchor-nav-item on" aria-current="page" href="\/alice\/app\?tab=sessions&amp;show=held">On Hold <span class="count-badge">3<\/span>/);
 assert.match(held, /Only you see this list\./);
 assert.match(held, /Committed, not pushed yet <span class="count-badge">1<\/span>.*?commit=9{40}.*?Draft the lexer.*?session=claude%3Aparent-session&amp;segment=3/s);
-assert.match(held, /Not committed yet <span class="count-badge">2<\/span>.*?session=claude%3Aparent-session&amp;segment=rest.*?Worktree <code>app<\/code>.*?branch=feature/s);
+assert.match(held, /Not committed yet: commit and push to open <span class="count-badge">2<\/span>.*?session=claude%3Aparent-session&amp;segment=rest.*?Worktree <code>app<\/code>.*?branch=feature/s);
 assert.doesNotMatch(held, /class="anchor-commits"/, 'the list stands in place of the commit graph');
-assert.match(render({ kind: 'held' }, true, [{ ...summaries[0], uncommitted: undefined }]), /Nothing of yours is waiting for a push\./);
+assert.match(render({ kind: 'held' }, true, [{ ...summaries[0], uncommitted: undefined }]), /Nothing of yours is waiting to be committed or pushed\./);
 assert.match(render({ kind: 'held' }, false, waiting), /The commit list has not been read from GitHub yet\./, 'until the remote is read no commit is said to be missing there');
+// With the server's marks, only what the caller can open is counted: a commit by pushing it, a part by committing it and
+// pushing that commit. What opened with its parent is not listed; what waits with its parent's commit sits under it;
+// what is still being worked on, set aside two weeks ago or not yet stored as open by the server is shown and not
+// counted. The list measures ages from now.
+const minutesAgo = (minutes: number) => new Date(Date.now() - minutes * 60_000).toISOString();
+const DAY = 24 * 60;
+const child = summaries[1];
+const markedList: AnchoredSessionSummary[] = [
+  { ...summaries[0], segments: 4, ended_at: minutesAgo(3 * 60), commits: [
+    ...summaries[0].commits.map(commit => ({ ...commit, on_remote: true, open: true })),
+    { sha: sha('9'), segment_no: 3, rule: 'printed-number', subject: 'Draft the lexer', created_at: minutesAgo(2 * DAY), on_remote: false, open: false },
+    { sha: sha('8'), segment_no: 4, rule: 'printed-number', subject: 'Set the lexer aside', created_at: minutesAgo(20 * DAY), on_remote: false, open: false },
+  ], uncommitted: { ...summaries[0].uncommitted!, started_at: minutesAgo(4 * 60), ended_at: minutesAgo(3 * 60), open: 'partial',
+    open_by: { kind: 'commit', commit: sha('6') }, held_turns: 2, held_from: minutesAgo(3.5 * 60) } },
+  { ...child, spawned_in: { segment_no: 3, rule: 'tool-call', open: false }, uncommitted: { commands: 0, unplaced: true, places: [], ended_at: minutesAgo(2 * DAY), open: 'none' } },
+  { ...child, session_id: 'opened-child', spawned_in: { segment_no: 2, rule: 'tool-call', open: true }, uncommitted: { commands: 0, unplaced: true, places: [], open: 'whole' } },
+  { ...child, session_id: 'stuck-child', spawned_in: { segment_no: 2, rule: 'tool-call', open: true },
+    uncommitted: { commands: 0, unplaced: true, places: [], ended_at: minutesAgo(DAY), open: 'none', opens_unstored: 'whole' } },
+  { ...child, session_id: 'live-session', sub: false, parent: undefined, spawned_in: undefined, started_at: minutesAgo(30),
+    uncommitted: { commands: 2, unplaced: false, places: [], started_at: minutesAgo(30), ended_at: minutesAgo(5), open: 'none' } },
+];
+const markedHeld = render({ kind: 'held' }, true, markedList);
+assert.match(markedHeld, /show=held">On Hold <span class="count-badge">2<\/span>/, 'the commit 9 and the part open in part; nothing else counts');
+assert.match(markedHeld, /Your work the team cannot read yet\. Only you see this list\. A commit opens once it is pushed\. Work not committed yet opens once it is committed and that commit is pushed/);
+assert.match(held, /Your work that is not pushed yet\. Only you see this list\./, 'without the server\'s marks the list holds what is open too, and its lead says only that');
+assert.doesNotMatch(held, /cannot read/);
+assert.equal(count(markedHeld, /<li class="anchor-card" data-held-root=/g), 4, 'one card per root session: two listed, one folded away, one the server has not stored');
+assert.match(markedHeld, /data-held-root="claude:live-session".*?After the last commit<\/a> · 2 commands.*?<span class="ref-badge pending">still working<\/span>/s);
+assert.match(markedHeld, /data-held-commit="9{40}" data-held-class="waiting">.*?Draft the lexer.*?segment=3.*?<summary>1 sub-session waits with this and opens with it<\/summary>.*?child-se/s);
+assert.match(markedHeld, /data-held-part="claude:parent-session" data-held-class="waiting">.*?segment=rest.*?branch=feature.*?Open in part; 2 turns after it open once committed and pushed/s);
+// Nothing on the list says that a push of a branch opens a part after the last commit.
+assert.doesNotMatch(markedHeld, /push of|push(es)? (a|the|its) branch/i);
+assert.doesNotMatch(markedHeld, /data-held-part="claude:(opened-child|child-session)"/, 'opened with its parent, or waiting with it, it is no item of its own');
+assert.match(markedHeld, /data-held="stuck">.*?has not stored them as open.*?<summary>Opens on the server&#x27;s next read <span class="count-badge">1<\/span><\/summary>.*?data-held-part="claude:stuck-child" data-held-class="stuck"/s);
+assert.match(markedHeld, /data-held="stale"><summary>Set aside for 14 days or more <span class="count-badge">1<\/span><\/summary>.*?data-held-commit="8{40}" data-held-class="stale">.*?Set the lexer aside/s);
+assert.ok(markedHeld.indexOf('data-held="stuck"') < markedHeld.indexOf('data-held-root="claude:live-session"') && markedHeld.indexOf('data-held="stale"') > markedHeld.indexOf('data-held-commit="9'),
+  'the server\'s problem is said first, what was set aside is folded away last');
+// A part on no branch, in a worktree on a detached HEAD or in no worktree at all, waits to be committed and pushed as
+// any part does, and counts; the sub-session spawned in it sits under it. No push of a branch is named.
+const detached = [{ worktree: 'agent-wt', rule: 'head-log' as const }];
+const noBranch = render({ kind: 'held' }, true, [
+  { ...child, session_id: 'detached-session', sub: false, parent: undefined, spawned_in: undefined, started_at: minutesAgo(5 * 60),
+    uncommitted: { commands: 2, unplaced: false, places: detached, started_at: minutesAgo(5 * 60), ended_at: minutesAgo(4 * 60), open: 'none' } },
+  { ...child, session_id: 'detached-sub', parent: 'detached-session', spawned_in: { uncommitted: true, rule: 'tool-call', open: false }, started_at: minutesAgo(4.5 * 60),
+    uncommitted: { commands: 0, unplaced: false, places: detached, ended_at: minutesAgo(4 * 60), open: 'none' } },
+  { ...child, session_id: 'unplaced-session', sub: false, parent: undefined, spawned_in: undefined, started_at: minutesAgo(3 * 60),
+    uncommitted: { commands: 1, unplaced: true, places: [], started_at: minutesAgo(3 * 60), ended_at: minutesAgo(2 * 60), open: 'none' } },
+  { ...child, session_id: 'unplaced-sub', parent: 'unplaced-session', spawned_in: { uncommitted: true, rule: 'tool-call', open: false }, started_at: minutesAgo(2.5 * 60),
+    uncommitted: { commands: 0, unplaced: true, places: [], ended_at: minutesAgo(2 * 60), open: 'none' } },
+]);
+const noBranchList = noBranch.slice(noBranch.indexOf('aria-label="On Hold"'));
+assert.match(noBranch, /show=held">On Hold <span class="count-badge">2<\/span>/, 'each root part counts once; its sub-session does not count apart');
+for (const root of ['unplaced-session', 'detached-session']) {
+  assert.match(noBranchList, new RegExp(`data-held-root="claude:${root}">.*?Not committed yet: commit and push to open <span class="count-badge">1</span>.*?`
+    + `data-held-part="claude:${root}" data-held-class="waiting">.*?<summary>1 sub-session waits with this and opens with it</summary>`, 's'));
+}
+assert.match(noBranchList, /data-held-root="claude:unplaced-session">.*?location unknown/s);
+assert.match(noBranchList, /data-held-part="claude:detached-session" data-held-class="waiting">.*?<span>Worktree <code>agent-wt<\/code>\s*<\/span>/s, 'its worktree, and no branch');
+assert.doesNotMatch(noBranchList, /ref-badge branch|branch=/, 'neither part names a branch');
+assert.doesNotMatch(noBranchList, /push of|push(es)? (a|the|its) branch/i);
+// Nothing waits, though something is set aside: the list says so above the fold.
+const setAside = render({ kind: 'held' }, true, [{ ...markedList[0], commits: markedList[0].commits.filter(commit => commit.sha !== sha('9')), uncommitted: undefined }]);
+assert.match(setAside, /show=held">On Hold <span class="count-badge">0<\/span>.*?Nothing of yours is waiting to be committed or pushed\..*?data-held="stale"/s);
+// A root session's card shows ten parts, and the rest when asked; root sessions come twenty at a time.
+const manyParts = render({ kind: 'held' }, true, [summaries[0], ...Array.from({ length: 12 }, (_, at) => ({ ...child, session_id: `child-${at}` }))]);
+assert.equal(count(manyParts, /data-held-part=/g), 10);
+assert.match(manyParts, /<button type="button" class="ghost mini">Show 3 more<\/button>/, 'thirteen parts: the parent\'s and twelve sub-sessions\'');
+const manyRoots = render({ kind: 'held' }, true, Array.from({ length: 23 }, (_, at) => ({ ...summaries[0], session_id: `root-${at}`, commits: [] })));
+assert.equal(count(manyRoots, /<li class="anchor-card" data-held-root=/g), 20);
+assert.match(manyRoots, /<button type="button" class="ghost">Show 3 more<\/button>/);
+// The button names how many it shows, not how many are left.
+const moreRoots = render({ kind: 'held' }, true, Array.from({ length: 45 }, (_, at) => ({ ...summaries[0], session_id: `root-${at}`, commits: [] })));
+assert.match(moreRoots, /<button type="button" class="ghost">Show 20 more<\/button>/);
+// A commit whose segment the team reads the beginning of says so; what the server opens without storing it is listed
+// under a heading that does not say it is not pushed; a part the rule opens the beginning of still waits.
+const inPart = render({ kind: 'held' }, true, [
+  { ...summaries[0], segments: 3, ended_at: minutesAgo(3 * 60), commits: [
+    { sha: sha('9'), segment_no: 3, rule: 'printed-number', subject: 'Draft the lexer', created_at: minutesAgo(2 * DAY), on_remote: false, open: false, open_part: true },
+    { sha: sha('7'), segment_no: 2, rule: 'printed-number', subject: 'Pushed and on GitHub', created_at: minutesAgo(DAY), on_remote: true, open: false, opens_unstored: true },
+  ], uncommitted: { ...summaries[0].uncommitted!, started_at: minutesAgo(4 * 60), ended_at: minutesAgo(3 * 60), open: 'none', opens_unstored: 'partial',
+    held_turns: 4, held_from: minutesAgo(3.5 * 60) } },
+]);
+assert.match(inPart, /show=held">On Hold <span class="count-badge">2<\/span>/, 'the commit open in part and the part the rule opens the beginning of');
+assert.match(inPart, /data-held-commit="9{40}" data-held-class="waiting">.*?Draft the lexer.*?data-held-partial="">Open in part; what came after is not/s);
+assert.match(inPart, /data-held-part="claude:parent-session" data-held-class="waiting">.*?data-held-partial="unstored">The server opens more of this on its next read; 4 turns after that open once committed and pushed/s);
+assert.match(inPart, /data-held="stuck">.*?<h6>Committed <span class="count-badge">1<\/span><\/h6>.*?data-held-commit="7{40}" data-held-class="stuck">.*?Pushed and on GitHub/s);
+assert.doesNotMatch(/data-held="stuck">(.*?)<\/details><\/div>/s.exec(inPart)![1], /Committed, not pushed yet/);
+assert.match(inPart, /<\/details><\/div><ul class="anchor-cards anchor-held">.*?<h6>Committed, not pushed yet <span class="count-badge">1<\/span>/s);
+assert.match(translate('ko', 'anchored.heldLead'), /^\uD300\uC774 \uC544\uC9C1 \uC77D\uC744 \uC218 \uC5C6\uB294 \uB0B4 \uC791\uC5C5\uC785\uB2C8\uB2E4\./);
+assert.match(translate('ko', 'anchored.heldUncommitted'), /^\uC544\uC9C1 \uCEE4\uBC0B\uD558\uC9C0 \uC54A\uC740 \uAC83: \uCEE4\uBC0B\uD558\uACE0 \uD478\uC2DC\uD558\uBA74 \uC5F4\uB9BD\uB2C8\uB2E4$/);
+assert.match(translate('ko', 'anchored.heldLeadUnmarked'), /^\uC544\uC9C1 \uD478\uC2DC\uD558\uC9C0 \uC54A\uC740 \uB0B4 \uC791\uC5C5\uC785\uB2C8\uB2E4\./);
+assert.match(translate('ko', 'anchored.heldPartialUnstored', { count: 4 }), /4/);
+assert.match(translate('ko', 'anchored.heldPartial', { count: 2 }), /2.*\uCEE4\uBC0B\uD558\uACE0 \uD478\uC2DC\uD558\uBA74 \uC5F4\uB9BD\uB2C8\uB2E4$/);
+assert.match(translate('ko', 'anchored.heldWithParent', { count: 3 }), /3/);
+
 // A search lists what the query was found in, each hit beginning with what it is and leading to it.
 function renderSearch(query: string, found?: AnchoredSearchResult): string {
   const client = new QueryClient({ defaultOptions: { queries: { staleTime: Infinity } } });

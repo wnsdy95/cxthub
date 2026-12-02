@@ -221,7 +221,48 @@ How the report is computed:
   to three seconds after it ended (`printed-number`). The one fallback applies
   only to a commit no session printed: a worktree's HEAD log records that the
   commit was made there, and a command of the session was running in that
-  worktree at that time (`same-folder-and-time`). Each link names its rule.
+  worktree at that time (`same-folder-and-time`). When some of those commands
+  ran `git commit` or `git merge` giving the commit's subject, there or in a
+  folder their text does not name, only they are linked. Each link names its
+  rule.
+- **Where a command ran.** A command runs in the working folder the tool
+  recorded, unless its own text moved it: a `cd` or `pushd` (also after
+  `NAME=value` assignments of the same text), or `git -C`. A folder is read
+  only when the text names it literally, through a variable the same text set
+  to a literal value, or as `~` and `$HOME`, the home folder of the user who
+  runs cxt. `cd -` and `popd` go back to a folder read that way, and
+  `cd "$(git rev-parse --show-toplevel)"` stays in the same worktree. A folder
+  built any other way, from a substitution, a pattern, `~user` or a variable
+  the text did not set, is never guessed, and what ran there is in no folder.
+  A `cd` that may not have run (inside `if`, `case`, a loop or a `{ ... }`
+  group, after `||`, in a pipe or in the background) leaves the folder unknown
+  from there on, and one after `&&` holds only for the rest of its `&&` list.
+  The body of a function the text defines does not run where it is written;
+  calling the function, `source` and `eval` leave the folder unknown. A folder
+  under `.claude/worktrees` of a worktree that holds no worktree there now is a
+  removed worktree, not part of the one around it. Claude Code records the
+  text of each Bash call; for Codex the recorded folder is used.
+- **A worktree that is gone.** When the worktree a commit was made in has been
+  removed, so has its HEAD log, but the commit object is still in the
+  repository. Such a commit is linked, by the same fallback, to the one
+  session whose command, while the commit was created, ran `git commit` or
+  `git merge` giving the commit's subject, in a folder no worktree holds now
+  or one its text does not name. The subject is read from `git commit -m`,
+  from a here-document or here-string on standard input, from a message file
+  the same text wrote with `cat > FILE <<'EOF'`, or, for a merge of one branch,
+  tag or commit, from Git's own "Merge branch 'topic'"; a merge counts only
+  for a commit of two or more parents. A command whose text does not give the
+  message links no such commit, since it cannot be told from one that made
+  nothing while someone else committed; nor do `cherry-pick`, `revert` and
+  `am`, whose messages come from elsewhere. A command counts for no more
+  commits of a subject than it makes, counting those it printed or a HEAD log
+  recorded; with more, it counts for none. When commands of two sessions
+  qualify, the commit is linked to neither. A commit in a repository the same
+  text made with `git init` or `git clone`, or one git was pointed at with
+  `GIT_DIR`, `GIT_WORK_TREE`, `git --git-dir` or `git --work-tree`, is not
+  read. A
+  copy of an earlier commit, as a rebase writes, is not linked on its own: it
+  is found as a copy of its original.
 - **Segments.** A session is cut at every command that made a commit. The last
   commit of a turn keeps the rest of that turn; earlier commits of the same
   turn close right after their command. A command that made several commits
@@ -289,6 +330,8 @@ many long sessions.
 ```text
 cxt segments push [--json]
 cxt segments push claude|codex <session id> [--json]
+cxt segments push claude|codex <session id> --drop-missing [--json]
+cxt segments push --usage [claude|codex <session id>] [--json]
 ```
 
 Computes the same report and uploads it to the repository's CXTHub server, one
@@ -314,10 +357,13 @@ What is uploaded for a session:
   as its folder name only, never as a path, together with this computer's host
   name so that your own computers can be told apart. The part is not cut any
   further, but where each of its turns begins is uploaded (the position of the
-  turn's first record, its place in the conversation and its time), so that
-  the server can tell which turns had begun when a branch was pushed;
+  turn's first record, its place in the conversation and its time). The server
+  shows you by them how many turns of the part are not open; no turn opens by
+  its mark;
 - how many of its records are copies that belong to an earlier session, and the
-  agent-to-agent calls the session recorded.
+  agent-to-agent calls the session recorded;
+- for a Claude Code session, its token counts, after its report (see Token
+  counts below).
 
 Each run also sends the list of the repository's worktrees on this computer:
 for each one its folder name and the branch checked out in it, with this
@@ -401,24 +447,100 @@ taken by the server, or when a Codex thread's items could not be read (no `sqlit
 program, or a database Codex laid out another way); each one says why. That is
 not a failure of the command: the next run uploads it.
 
-On the server a report belongs to the account that uploaded it. A push is what
-opens it, part by part, to whoever may view the repository: its members and
-viewers, and in a public repository also a visitor who is not signed in:
+Token counts. Claude Code records, for each answer of the model, how many
+tokens it wrote (output), read (input), wrote to the prompt cache and read
+from it. cxt sends these four counts for each Claude Code session, so that
+your profile can show how much work you did on each day:
+
+- An answer is counted once. Claude Code writes one record for each part of
+  an answer and repeats the answer's counts on each; cxt counts the answer at
+  its first record, with the largest count any of its records carries. A
+  record that names no answer, such as a total of a whole session written by
+  cxt itself, and a notice Claude Code wrote itself (`<synthetic>`) are not
+  counted. Only the session's own records count: a sub-agent's records are
+  counted with the sub-agent's session, and a record copied from an earlier
+  session that cxt reads in the same repository is counted with that one. A
+  session with work in two repositories is sent with each of them, and the
+  server counts each of its slots once, at the larger of the two counts.
+- What is counted twice: cxt tells a copied record from the session's own
+  only within one repository. When Claude Code resumes or forks a session
+  under a new identifier and the new session goes on in another repository,
+  the answers it copied from the earlier session are counted again with it
+  there, and your profile counts them twice.
+- The counts are summed in 15-minute slots of UTC time, so that the server can
+  add them up by the day of any time zone. A slot is split again where a
+  segment or a turn of the uncommitted part begins, and says the positions of
+  the first and last record it counts: the server counts a slot for someone
+  else only when the part of the session that holds it is open to them. No
+  text, file name or model name is sent.
+- They are sent after the report, with the server's hash of the report they
+  were counted against, and the server takes them only while it holds that
+  report. They replace what the server held for the session.
+- Codex's token counts are not read yet; a Codex session sends none.
+- Sending them never stops the upload, and nothing about them is counted as
+  a refused report. When the server does not take a session's counts, the
+  run says why once, under `usage` (`not_sent`), sends no more counts in that
+  run and goes on with every report. What the next run does depends on the
+  answer:
+  - a server from before token counts has no such route and answers 404
+    without an error code of its own: the next run tries again;
+  - a server that answers 404 with its error code holds no report of the
+    session any more, as when it was removed on the web: the run forgets what
+    it sent of the session, and the next run asks which sessions were removed
+    before it sends anything of it, and sends the counts of the others;
+  - when the server holds another report of the session than the one the
+    counts were counted against (409), the next run sends the report again
+    and then the counts;
+  - counts the server refuses as they are (400, 413 or 422) are counted under
+    `refused`. An automatic run does not send them again until the session's
+    records or its report change, and lists the session as `refused` on every
+    run until then; a run a person asks for sends them again;
+  - any other error, or no answer: the next run tries again.
+- `cxt segments resend` sends no counts: the server keeps the ones it has.
+
+With `--usage` only the token counts are sent, of the sessions whose report
+the server already holds: no report, no conversation and no summary are
+uploaded, and nothing is written on this computer. It is for the sessions an
+earlier cxt uploaded without their counts: run it once after updating to
+fill the days before. For each session the server is asked for its report,
+and the counts are sent only when that report cuts the same records into the
+same segments and turns as this computer's records do now; a session whose
+report the server holds otherwise is listed (`other-report`), and
+`cxt segments push` sends its report, conversation and counts together. A
+session that has no report of yours on the server is listed
+(`not-on-server`) and not uploaded. With a tool and a session identifier only
+that session is sent. The command fails when the server does not take the
+counts (a server from before them answers 404) or refuses a session's counts.
+`--json` prints `version`, `stored`, `refused`, `not_on_server`,
+`other_report`, `not_read` (sessions of a tool whose counts are not read yet),
+`not_sent` with the reason when it stopped, `sessions` (each with `state`, and
+`slots` and `output_tokens` when stored, or `reason`), `unread` and
+`not_found`.
+
+On the server a report belongs to the account that uploaded it. A pushed
+commit is what opens it, part by part, to whoever may view the repository: its
+members and viewers, and in a public repository also a visitor who is not
+signed in:
 
 - a segment, when one of its commits, or a cherry-picked or rebased copy of
   it, is on the remote;
-- the uncommitted part, up to the turns that had begun when a branch it passed
-  through was pushed. The turn in progress at the push is included whole;
 - a spawned session as a whole, when the point of its parent that spawned it
-  is open.
+  is open and your account uploaded the parent, as cxt uploads both.
+
+The uncommitted part, the work after a session's last commit, does not open
+when a branch it passed through is pushed: a branch name says nothing of what
+the commit it moved to holds, and anyone's push of that name moves it. It
+opens once its work is committed and that commit is pushed, as a segment, or
+with the session as a whole when the session was spawned at an open point.
+Earlier servers opened it up to the turns begun by the time the server saw a
+branch move; what they opened that way is kept but no longer shown to anyone
+but you, nor anything spawned at a point only that opened.
 
 The server decides this from its own read of the Git hosting provider, never
-from what a CLI says. The time of a push is the time the server saw the branch
-changed: seconds after the push where the server was told of it, by the host
-or by the collector, and later where nothing told it. The first read
-of a repository says nothing about when its branches were pushed. What was
-opened stays open: a forced push that removes the commit, or cutting the
-session another way, takes nothing back.
+from what a CLI says. What was opened stays open: a forced push that removes
+the commit, or cutting the session another way, takes nothing back, nor does a
+later run that finds a sub-session spawned elsewhere in its parent, or cannot
+read the parent.
 
 Anyone but the uploader reads only the open parts, and is given the uploader's
 public handle with them. Worktree names, the computer's host
@@ -466,6 +588,15 @@ commits, and a rebased or cherry-picked commit is found where its copy stands:
 each summary says the commit of the walk it stands at (`at`) and the pull
 request it was reached through (`pull`). Any other commit that is on no branch
 of GitHub is not on the walk.
+
+The commit list of the Sessions tab treats a commit a pull request was merged
+as the same way: after the segments that end at the commit itself, if any, it
+counts the other sessions of the pull request's other commits, each session
+once, and names the pull request they came through ("2 sessions via #604").
+Opening the commit lists the pull request's commits, each with its segments.
+A commit without any session says where it was pushed from, when the server
+saw that push: each commit of the list names the newest commit of the push it
+came with (`head`).
 
 The Sessions tab searches all of this at once: pull request titles, branch
 names, commit subjects and the beginning of commit numbers, the conversations
@@ -521,9 +652,158 @@ same rules: everything is read again and the report, the conversation and the
 summaries of that one session are sent. A session the tools' records on this
 computer do not hold makes the command fail and is named under `not_found`.
 
+Records the server holds and this computer no longer has. A report replaces
+the session's report on the server as a whole, so a report built from files
+that lost records would drop those records from the server. That happens when
+a tool rewrites a session's file: Claude Code can begin a session's file anew
+when it compacts and continues the conversation, and the records before that
+point are then nowhere on this computer. So before anything of a session is
+sent, its conversation or its report, every run compares the report the
+server holds of the session with the records it read:
+
+- A record is known by its identifier, which the tool writes once: Claude
+  Code's record `uuid`, Codex's turn and item. Each range of the stored report
+  (each segment and the uncommitted part) names its first and last record and
+  how many records lie between them. The session's records are read in the
+  order of its files: its own and the copies its files hold of records that
+  belong to another session (a tool keeps copies of a record in the files of
+  several sessions, as a fork's or a resumed session's file holds the earlier
+  conversation, and it belongs to the one that started first). A copy counts
+  only when the session it belongs to is stored in the same run: one the run
+  is for and, for the automatic upload, within its scope, whose upload in the
+  run, which comes before, ended `stored` or `unchanged` with its
+  conversation. One that was held back, refused, kept or removed from the
+  server does not hold the records there, nor does one stored without its
+  conversation (its records changed while they were read, a document was
+  refused, or they could not be read): the server takes such a report when it
+  holds no conversation of the session, as for its first report, and the
+  records would be in no conversation there. The one
+  exception is a withheld record (see below) that its session took back from
+  the report the server holds of it, as the run read it: whatever becomes of
+  that session's upload, also when it comes later in the run, a report of it
+  holds the record once the run is done, the one it is stored with or the one
+  the server keeps. The automatic upload takes a session whose report is the one it last
+  sent as `unchanged` without asking the server; when copies of its records
+  decide whether another session may be sent, it asks whether the server
+  still holds that report (a push or another computer may have sent another
+  since, or a removal taken back left none) and counts them only if it does.
+  If it does not, the other session waits for one run, and the next run sends
+  the skipped one. The range is held when both
+  of its records are read and counted, with at least as many counted records
+  between them; a copy counted between them never stands in for an end that
+  is not counted, nor for a withheld record (see below) between them that is
+  not counted, unless the report the server holds is the one this computer
+  last sent and left that record out (see `left_out` below).
+  Cutting the same records again by other linking rules, reading them through
+  another cache, a session that went on, records added between them by
+  another file of the same session (a session that went on from another
+  working folder is read from both files together), summaries, and records
+  that moved to another session sent with it all keep every range held.
+- The records of a session removed from the server are withheld, whoever
+  started first: every record it owns, and every record the last report this
+  computer sent of it (the copy under `.cxt/sessions`) holds as far as it can
+  be told, so also after its file was begun anew or deleted. In the removed
+  session's own files those are the records within that report's ranges; in
+  another session's files, the ends of its ranges and the ranges read whole
+  (as below). Of a range that another session's files hold only in part, as
+  a fork of part of it, that session's records within the range's time are
+  taken, its own too, when they hold an end of the range; when they hold
+  neither end, as a session made from the middle of a file begun anew, only
+  the records whose time is that of an event of the conversation kept with
+  that report (a copy keeps its record's time), or every record in that time
+  when no conversation is kept with it. Only when this computer does not
+  know that report is every record of the removed session's files withheld:
+  no copy is kept here, or the copy is not the report the server held when
+  this computer last learned what it held, as when another computer or clone
+  sent the session since and a run here compared it. So removing a session that resumed or forked another takes
+  nothing of the other's own records, also those not sent yet. A withheld record
+  goes into another session's report only when the report the server holds
+  of that other session holds it already, with its conversation: it is an end
+  of one of its ranges, or lies in a range whose two ends are read with
+  exactly as many records between them as it counts. A report this computer
+  sent names in its log line (`left_out`) the records between the ends of its
+  ranges that it left out: copies of other sessions' records and withheld
+  ones. While the server holds that report, those are never taken for records
+  it holds, and the others between the ends are counted; of any other report,
+  every record read between the ends is counted, since nothing tells which of
+  them it held, and a range that does not fit names only its ends. A report
+  the server took without its conversation holds none of what its ranges
+  name, and nothing is taken back from it: the session is held back, naming
+  the removed session. That is the history of a session a
+  fork took over before the fork was removed: it stays in the original's
+  report, nothing of it leaves the server, and the original is not held
+  back. Any other withheld record stays in no report and no conversation, so
+  a fork or a resumed session goes on being sent without the records it
+  copied from a session that was removed, also when it started first. To
+  tell, the run asks which sessions are removed before it compares any
+  session it may send, and reads the report the server holds of each session
+  that holds withheld records (once; the comparison below uses the same
+  read), except that the automatic upload does not read it while the
+  session's records are the ones it last sent the session with, with or
+  without the withheld ones. What is not known on this computer cannot be
+  withheld: a removed session uploaded only from another computer or clone,
+  whose file is not here either, is not looked for in the other sessions.
+- A range with only one of its records read keeps what is counted from that
+  record up to the nearest record of a later range that is read (or, for its
+  last record, from the nearest record of an earlier range), and lacks what
+  that falls short of its size and at least the record that is gone; a range
+  with neither keeps none of its records. A record that is only in another
+  session's file is not read: when a session's file is begun anew and the
+  beginning of a range survives only as copies in a fork's file, nothing tells
+  which of the fork's records were the range's, so the range is not held.
+- A session whose stored report holds records the report built now leaves
+  out is `protected`: nothing of it is sent, the server keeps its report and
+  its conversation, and the run goes on with the other sessions. It is no
+  failure. The output says, on one line per session, how many records and
+  from when to when, and why where it is known: records in none of the
+  session's files on this computer; records of a file of the session that
+  worked only in a folder that is no longer one of the repository's worktrees
+  and where no folder is now (Claude Code begins a new file when a session
+  goes on from another working folder, and a file whose folder was a linked
+  worktree since removed is read on its own), with `git worktree add <folder>`
+  to put it back; records of such a file whose folder is there, as the home
+  folder a session began in before it went into the repository, with no way
+  back but `--drop-missing`; or records that now belong to a session the run
+  does not send, one it sent and the server did not store (held back, kept,
+  or refused for a reason the next upload puts right), one whose report the
+  server refused for a reason another upload meets again (as a report too
+  large), or one removed from the server (allowing that one again with
+  `cxt segments allow` keeps them on the server, and uploads it again). A way
+  back is named only when it brings back every record lacking. The session's log gets a
+  line with the same, and `cxt segments doctor` reports it (`not-replaced`).
+  A later run that finds the session as it last sent it, as once the worktree
+  is back, logs that, and the doctor no longer reports it.
+- The server's report is read
+  (`GET /repos/{repoID}/anchored-sessions/{provider}/{sessionID}`) and
+  decides, a few kilobytes for each session a run is about to send. A run that
+  compares more than eight sessions, as a push of every session, reads the
+  list of the caller's reports once instead
+  (`GET /repos/{repoID}/anchored-sessions`, which names every session of the
+  repository the caller may read) for the rest: a session it does not name
+  has no report there, and the copy under `.cxt/sessions` stands for the
+  server's report when the log says it is the report the server last took
+  from this computer and its listed hash is the one the server answered for
+  the copy. The report is still read when there is no such copy, as in a
+  fresh clone, after `.cxt` was deleted or when a copy could not be written;
+  and when the server holds another report, uploaded from another computer
+  or clone or changed on the server since. The automatic upload does not read
+  the report of a session it held back again while the records it reads, and
+  which of them are kept, stay what they were then: nothing it could send is
+  new. A session the server holds no report of, also one removed and allowed
+  again, is sent as usual. A server that answers anything else, or cannot be
+  reached, stops the run before anything more is sent, and the next run tries
+  again.
+- The automatic upload never replaces such a report, and neither does a push
+  of every session. `--drop-missing`, given with a tool and a session
+  identifier, replaces it all the same: the report and conversation read now
+  are sent, the records this computer lacks are no longer on the server, and
+  the output and the log line say how many and from when to when. If the
+  tool's files can be put back instead, the next run sends the session as
+  usual.
+
 Every session is listed with what happened to it: `stored`, `unchanged`,
-`refused`, `removed` or `kept`. A session that was removed from the server (see
-`cxt segments remove`) is `removed`: nothing of it is read back or sent, the
+`refused`, `removed`, `kept` or `protected` (see above). A session that was
+removed from the server (see `cxt segments remove`) is `removed`: nothing of it is read back or sent, the
 reason says who removed it and what brings it back, and it is no failure. A
 session is `kept` when this run could not upload its conversation (its records
 changed while they were read, a document was refused, or the records could not
@@ -548,14 +828,33 @@ of agent calls recorded by a session outside this repository, which are
 uploaded with no session.
 
 `--json` prints one JSON object with `version`, `stored`, `unchanged`,
-`refused`, `removed` and `kept` (when not zero), `content_not_uploaded` (the
-reports that went up without their conversation; kept and refused sessions
+`refused`, `removed`, `kept` and `protected` (when not zero),
+`content_not_uploaded` (the reports that went up without their conversation; kept and refused sessions
 are not counted), `sessions`, `unread`,
 `agent_calls_without_sender` and `branches` (`with_id`, `assigned`,
 `on_origin`, `registered`, and `not_assigned` or `not_registered` with the
-reason when a step did not happen) and `local_records`. Each session carries
-`content` (`stored`, `none` or `not-uploaded`) and, for the last,
-`content_reason`.
+reason when a step did not happen), `local_records` and `usage` (`stored`,
+`unchanged`, `refused`, and `not_sent` with the reason when the run stopped
+sending token counts). Each session carries `content` (`stored`, `none` or
+`not-uploaded`) and, for the last, `content_reason`, and `usage` (`stored`,
+`unchanged`, `refused`, `not-on-server` or `not-sent`) when its token counts
+were to be sent. A `protected` session, and one `--drop-missing` replaced,
+carries `lacking`: `records`, `from` and `to`, the times of the first and the
+last range those records lie in, and, when the session's files still hold some
+of them, `held` with `folders` (the folders, no longer the repository's and
+where no folder is now, of the files that hold them), `elsewhere` (some are in
+a file of the session whose folder is there and not in the repository),
+`sessions` (the sessions they now belong to, which the run does not send),
+`unstored` (the sessions they now belong to, which the run sent and the server
+did not store, or stored without its conversation, for a reason the next
+upload or the session's own fix puts right, or which the automatic upload took
+as unchanged while the server no longer holds the report it last sent of
+them), `refused` (the sessions they now belong to, whose report the server
+refused for a reason another upload meets again) and `removed` (the sessions
+they now belong to, which were removed from the server). A `stored` or
+`unchanged` line may carry `left_out`: the records between the ends of the
+report's ranges that the report leaves out, copies of other sessions' records
+and records of removed sessions.
 
 Every run reads all records again and rebuilds every session's document to
 know its identity, which can take a while on a computer with many long
@@ -584,8 +883,11 @@ ignores:
   much disk as the conversations uploaded from this computer, compressed.
 - A log line says when the run was, whether a person asked for it or the
   collector ran, what the server did with the report (`stored` with its
-  revision, `unchanged`, `refused` with the reason, or `kept`: not replaced,
-  because the server kept the earlier report and its conversation), how many documents the
+  revision, `unchanged`, `refused` with the reason, `kept`: not replaced,
+  because the server kept the earlier report and its conversation, or
+  `protected`: not replaced, because the server's report, at the revision
+  named, holds the records `lacking` counts and this computer no longer has
+  them), how many documents the
   report names for the conversation (`parts`) and which is the last of them
   (`doc`), how many summaries were stored, and why something was not. A run in which nothing was sent and nothing failed leaves
   no line, and a failure that repeats is logged once.
@@ -639,8 +941,12 @@ repository.
   `.cxt/sessions` stay, and the session's log gets a line.
 - The server remembers the removal. No upload sends the session again, neither
   `cxt segments push` nor the collector, and the server refuses its report
-  from anyone, until it is allowed again. Archiving, by contrast, only hides a
-  session from lists; an archived session is still opened by its address.
+  from anyone, until it is allowed again. Its records are not sent under
+  another session either, as the copies a fork or a resumed session's file
+  holds of them, except those the report the server holds of that other
+  session holds already (see `cxt segments push`). Archiving, by contrast,
+  only hides a session from lists; an archived session is still opened by
+  its address.
 - Manual notes are not removed.
 - On the server the conversation can no longer be read through any route. The
   pieces it was stored in stay in the server's storage until the operator
@@ -682,8 +988,9 @@ said. `checked` lists what was looked at, so that no finding means something.
 | `collector-behind` | sessions have records newer than its last run, more than 10 minutes old | `cxt segments push` |
 | `unread-records` | records exist that were not read, with the reason | install `sqlite3`, or update cxt, when that is the reason |
 | `weak-link` | a commit is linked to a session by the fallback rule, not by a printed commit number | none: it is something to check |
-| `not-on-server` | a session of this computer is not on the server | `cxt segments push <tool> <session>` |
+| `not-on-server` | a session of this computer is not on the server, and the refusal when the server refused its last upload from here | `cxt segments push <tool> <session>`; none when that refusal is one another upload meets again |
 | `server-behind` | the server holds fewer records of a session than this computer | `cxt segments push <tool> <session>` |
+| `not-replaced` | the server's report of a session holds records the report built now leaves out, how many, from when to when and why, so no upload replaces it; for records that belong to a session the server did not take, what the log here last says of that session | `git worktree add <folder>` when a file of the session that worked in a removed worktree holds them all, `cxt segments push` when they belong to a session the run did not send, none when they belong to a session the server did not store for a reason the next upload or that session's own fix puts right (put that session right first), otherwise `cxt segments push <tool> <session> --drop-missing`, only to give those records up: so too when they belong to a session the server refused for a reason another upload meets again, or one removed from the server (allowing that one again also keeps them, and uploads it) |
 | `server-differs` | the report on the server is not the one this computer last sent | `cxt segments push <tool> <session>` |
 | `converted-on-server` | the server converted conversations this computer sent in the earlier manifest-root format (something to know) | `cxt segments push` |
 | `push-not-seen` | a commit is on origin here, but the server has not seen it on GitHub | `cxt segments refresh` |
@@ -744,6 +1051,7 @@ cxt segments refresh
 cxt segments archive claude|codex <session id>
 cxt segments unarchive claude|codex <session id>
 cxt segments resend claude|codex <session id> [--json]
+cxt segments resend claude|codex <session id> --drop-missing [--json]
 ```
 
 - `refresh` asks the server to read the repository from GitHub again soon. A
@@ -757,8 +1065,25 @@ cxt segments resend claude|codex <session id> [--json]
   `.cxt/sessions`: the conversation document and the report as they were, and
   the summaries written anew from that conversation. It is for a session whose
   records the tool no longer holds and that the server lost; nothing is read
-  from the tool. A copy of the conversation that is not the document its
-  report names is not sent, and neither is a session that is removed. A copy
+  from the tool. The report the server holds of the session is read first
+  (`GET /repos/{repoID}/anchored-sessions/{provider}/{sessionID}`): a server
+  that holds none lost the session, and the copy is sent. A report there that
+  names records the copy does not have, by the same comparison `cxt segments
+  push` makes with the copy's ranges standing for the records, as a report
+  another computer or clone uploaded since, is not replaced: the session is
+  `protected`, nothing is sent, the output and the log say how many records
+  and from when to when, and it is no failure. `--drop-missing` sends the copy
+  all the same, and those records are then no longer on the server. Nor is a
+  copy sent that holds records of another session removed from the server,
+  unless the server holds that very copy: the records the last report this
+  computer sent of that session names, by the ends of its ranges and the times
+  of the events of its conversation, or the records of its files when no such
+  report is kept here. The session is then `protected` too, the output names
+  the removed session, and `cxt segments allow` of that session is the way to
+  send the copy; `--drop-missing` does not change it. A server
+  that cannot be read stops the command before anything is sent. A copy of
+  the conversation that is not the document its report names is not sent, and
+  neither is a session that is removed. A copy
   whose report names documents in the earlier manifest-root format is sent in
   the format the server reads, as every upload sends it now, when each such
   document of the copy is exactly the one its report names; the report then
@@ -840,7 +1165,12 @@ It differs from `cxt segments push` in two ways only:
   is read back and built again when the session's records or their cut changed,
   or when the masking policy, the document identity or the way this release
   of cxt reads records did, and branch IDs are
-  registered again when the branches on origin or their IDs changed.
+  registered again when the branches on origin or their IDs changed. A
+  session's token counts are sent again when they or its report changed,
+  and counts the server refused are not sent again until then. The
+  first run of a cxt that sends token counts sends the report of each Claude
+  Code session it uploads once more, unchanged, so that the server names its
+  hash, and then the session's counts; it uploads no conversation for that.
 
 **After a push.** The server opens a part of a session to others once it has
 seen the part's commit on the Git host. On a server with a GitHub App it
@@ -905,8 +1235,18 @@ makes it another repository to the server.
 Like every upload it sends nothing of a session that was removed from the
 server, and it then forgets what it had sent of that session, so that the
 session is sent whole again once it is allowed again. A run with nothing new
-still makes no request at all: the server is asked which sessions are removed
-only by a run that is about to send something.
+makes no request: the server is asked which sessions are removed only by a
+run that is about to send something, or that reads again a session whose
+records changed, and nothing is asked about a session the run holds back
+again because it reads the same records as the run that last held it back.
+The exceptions: while the tool's files hold records of a session that was
+removed (its own file, or another session's file that holds records its last
+report named), each run asks once which sessions are removed, since the
+collector forgot that session or the other session's records read differ
+from what it was sent or held back with; a session whose report the server
+refused is compared with the server's report and sent again by each run; and
+a server from before token counts: each run that has counts to send sends one
+session's, and the server's 404 says again that it does not take them.
 
 One collector runs per repository at a time, detached from the hook that woke
 it. A wake that arrives while one runs is answered by one more run afterwards.
@@ -926,8 +1266,10 @@ What it keeps on this computer:
 
 - beside Git's own files of the repository (`<git-dir>/cxt/`): what was last
   sent (`collector-v1.json`, with the moment automatic reading began, how
-  the last run ended and, for each session, where its sealed parts end and
-  which documents hold them), a lock and a request marker. This is a memory of what
+  the last run ended and, for each session, where its sealed parts end,
+  which documents hold them, the server's hash of its report and
+  fingerprints of the token counts last sent and of counts the server
+  refused), a lock and a request marker. This is a memory of what
   was sent, not a source of facts: deleting it only makes the next run begin
   again from now and send more.
 - in your user cache directory (`cxthub/session-records-v1`): what the readers
@@ -946,8 +1288,11 @@ What it keeps on this computer:
   earliest. When the cache cannot read the databases, a run reads them
   without it, and what it read is used again until a database file or the
   repository's worktrees change. The cache holds identifiers, times,
-  folders, remote addresses, branch names, commit-number candidates and
-  where each record was in its source, and no conversation text.
+  folders, remote addresses, branch names, commit-number candidates, token
+  counts and where each record was in its source, and no conversation text.
+  A release that reads more of the Claude Code session files, as the one that
+  began reading token counts did, reads each of them once more; the Codex
+  part of the cache is kept.
 - in the repository's `.cxt` folder (`.cxt/sessions`): the same copies
   `cxt segments push` keeps, each log line marked as automatic. A run that
   did not read a session's conversation back, because nothing of it changed,
@@ -1439,6 +1784,7 @@ section of this reference that describes it.
 | `CXT_SECRETS_PASSPHRASE` | Passphrase fallback for encrypted secret-mask sharing |
 | `CXT_CODEX_BIN` | Path of a Codex program for the opt-in test that checks what cxt reads against what Codex writes |
 | `CXT_AUTO_UPDATE` | `off`, `0` or `false` stops automatic update checks; `on`, `1` or `true` turns automatic installs on while nobody has answered the question, also in CI, but never over an answered no or `cxt update auto off`. It does not affect `cxt update` |
+| `CXT_WINDOWS_PREVIEW=1` | Lets a Windows build of `cxt` run every command, unsupported. Until `cxt` is released for Windows, a Windows build (from source or `go install`) runs only `version`, `help` and `doctor`; the agent hooks (`cxt hook`) and the Git hooks that `cxt hooks install` adds end at once without doing anything |
 
 Do not expose tokens, passphrases, or private session content in command output,
 shell history, issue reports, or CI logs.

@@ -5,6 +5,7 @@ package store
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 
 	"github.com/jackc/pgx/v5"
@@ -37,6 +38,33 @@ func (s *PostgresStore) RepositoryOrganizationAccess(ctx context.Context, id, ac
 	return access, err
 }
 
+// pgUserColumns are the columns of a user, in the order pgUserFields scans
+// them; pgUserFields reads show_token_activity into the user only where it
+// differs from the default, so that nil means the default in every store.
+const pgUserColumns = `id, email, name, COALESCE(username,''), COALESCE(nickname,''), COALESCE(avatar,''), COALESCE(locale,''), created_at, show_token_activity`
+
+func pgUserFields(u *domain.User) []any {
+	return []any{&u.ID, &u.Email, &u.Name, &u.Username, &u.Nickname, &u.Avatar, &u.Locale, &u.CreatedAt, pgTokenActivitySetting{u}}
+}
+
+// pgTokenActivitySetting scans users.show_token_activity into a user.
+type pgTokenActivitySetting struct{ user *domain.User }
+
+func (setting pgTokenActivitySetting) Scan(value any) error {
+	shown, ok := value.(bool)
+	if !ok {
+		return fmt.Errorf("%w: show_token_activity is not a boolean", domain.ErrIntegrity)
+	}
+	setting.user.ShowTokenActivity = nil
+	if shown != domain.DefaultShowTokenActivity {
+		setting.user.ShowTokenActivity = &shown
+	}
+	return nil
+}
+
+// UpsertUser stores a user's identity and display settings. It never writes
+// show_token_activity: a new user gets the column's default, and the setting
+// changes only as a preference (UpdateUserPreferences).
 func (s *PostgresStore) UpsertUser(ctx context.Context, u domain.User) error {
 	if err := domain.ValidateUserRecord(u); err != nil {
 		return err
@@ -53,8 +81,8 @@ func (s *PostgresStore) GetUser(ctx context.Context, id string) (domain.User, er
 		return domain.User{}, err
 	}
 	var u domain.User
-	err := s.db(ctx).QueryRow(ctx, `SELECT id, email, name, COALESCE(username,''), COALESCE(nickname,''), COALESCE(avatar,''), COALESCE(locale,''), created_at FROM users WHERE id=$1`, id).
-		Scan(&u.ID, &u.Email, &u.Name, &u.Username, &u.Nickname, &u.Avatar, &u.Locale, &u.CreatedAt)
+	err := s.db(ctx).QueryRow(ctx, `SELECT `+pgUserColumns+` FROM users WHERE id=$1`, id).
+		Scan(pgUserFields(&u)...)
 	if err != nil {
 		return domain.User{}, mapNoRows(err)
 	}
@@ -70,8 +98,8 @@ func (s *PostgresStore) GetUser(ctx context.Context, id string) (domain.User, er
 // GetUserByUsername finds a user by handle (target column of partial unique index).
 func (s *PostgresStore) GetUserByUsername(ctx context.Context, username string) (domain.User, error) {
 	var u domain.User
-	err := s.db(ctx).QueryRow(ctx, `SELECT id, email, name, COALESCE(username,''), COALESCE(nickname,''), COALESCE(avatar,''), COALESCE(locale,''), created_at FROM users WHERE username=$1`, username).
-		Scan(&u.ID, &u.Email, &u.Name, &u.Username, &u.Nickname, &u.Avatar, &u.Locale, &u.CreatedAt)
+	err := s.db(ctx).QueryRow(ctx, `SELECT `+pgUserColumns+` FROM users WHERE username=$1`, username).
+		Scan(pgUserFields(&u)...)
 	if err != nil {
 		return domain.User{}, mapNoRows(err)
 	}

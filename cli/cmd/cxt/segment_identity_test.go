@@ -47,11 +47,15 @@ type conversionTestServer struct {
 	refused   []string
 	unchanged []string
 	stored    []string
+	// usage holds each session's token usage, and usageSent the sessions
+	// whose usage was sent since the last reset.
+	usage     map[string]domain.AnchoredSessionUsage
+	usageSent []string
 }
 
 func newConversionTestServer(root bool) *conversionTestServer {
 	return &conversionTestServer{root: root, chunks: map[string][]byte{}, docs: map[string]domain.DocumentRepresentation{}, reports: map[string]domain.AnchoredSessionBody{},
-		revisions: map[string]int64{}}
+		revisions: map[string]int64{}, usage: map[string]domain.AnchoredSessionUsage{}}
 }
 
 // bodyHash is the hash the server answers and lists for a report.
@@ -153,6 +157,22 @@ func (s *conversionTestServer) ServeHTTP(w http.ResponseWriter, r *http.Request)
 		_ = json.NewEncoder(w).Encode(map[string]any{"branches": []any{}})
 	case r.Method == http.MethodPut && strings.Contains(r.URL.Path, "/anchored-sessions/claude/") && strings.Contains(r.URL.Path, "/summaries/"):
 		_, _ = w.Write([]byte(`{"body_hash":"sha256:` + strings.Repeat("0", 64) + `","changed":true}`))
+	case r.Method == http.MethodPut && strings.HasSuffix(r.URL.Path, "/usage"):
+		// Like the real one, it takes a session's usage only while it holds
+		// the report the usage names.
+		session := strings.TrimSuffix(r.URL.Path, "/usage")
+		session = session[strings.LastIndex(session, "/")+1:]
+		var usage domain.AnchoredSessionUsage
+		if err := json.Unmarshal(raw, &usage); err != nil {
+			s.fail(w, http.StatusUnprocessableEntity, "validation")
+			return
+		}
+		if held, ok := s.reports[session]; !ok || string(usage.BodyHash) != s.bodyHash(held) {
+			s.fail(w, http.StatusConflict, "conflict")
+			return
+		}
+		s.usage[session], s.usageSent = usage, append(s.usageSent, session)
+		_, _ = fmt.Fprintf(w, `{"stored":%d}`, len(usage.Slots))
 	case r.Method == http.MethodPut && strings.Contains(r.URL.Path, "/anchored-sessions/claude/"):
 		session := r.URL.Path[strings.LastIndex(r.URL.Path, "/")+1:]
 		var body domain.AnchoredSessionBody
@@ -271,7 +291,7 @@ func (s *conversionTestServer) reset() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.requests, s.uploaded, s.docJobs = 0, 0, 0
-	s.refused, s.unchanged, s.stored = nil, nil, nil
+	s.refused, s.unchanged, s.stored, s.usageSent = nil, nil, nil, nil
 }
 
 // fingerprints names every report the server holds by its fingerprint.
@@ -306,6 +326,8 @@ func earlierCollector(t *testing.T, identity domain.DocumentIdentity) *app.Segme
 	if err != nil {
 		t.Fatal(err)
 	}
+	// An earlier cxt sent no token usage.
+	service.WithUsage(nil)
 	content := backendclient.NewSessionContentUploader(remote, func(context.Context) (domain.DocumentIdentity, error) { return identity, nil })
 	service.WithSessionContent(content, map[domain.ProviderKind]outbound.SessionContentSource{
 		domain.ProviderClaude: sessionrecords.NewClaudeContent(),
@@ -354,6 +376,24 @@ func segmentIdentityTestClone(t *testing.T, fake *conversionTestServer) (repo, s
 // segmentIdentityTestState reads the collector's memory. A run starts at once
 // only when the last one is a while ago; the test moves the last run back
 // instead of waiting.
+// forgetBodyHashes leaves the collector's memory as a cxt from before token
+// usage left it: without the server's hash of each report it sent.
+func forgetBodyHashes(t *testing.T, statePath string) {
+	t.Helper()
+	var state domain.CollectorState
+	if err := json.Unmarshal(mustRead(t, statePath), &state); err != nil {
+		t.Fatal(err)
+	}
+	for key, session := range state.Sessions {
+		session.BodyHash, session.UsageSent = "", ""
+		state.Sessions[key] = session
+	}
+	raw, _ := json.Marshal(state)
+	if err := os.WriteFile(statePath, raw, 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func segmentIdentityTestState(t *testing.T, statePath string) domain.CollectorState {
 	t.Helper()
 	var state domain.CollectorState
@@ -433,6 +473,7 @@ func TestSegmentCollectorFindsConvertedRootConversationsUnchanged(t *testing.T) 
 	if _, err := earlierCollector(t, domain.DocumentIdentityRootV1).CollectSegments(ctx, repo); err != nil {
 		t.Fatal(err)
 	}
+	forgetBodyHashes(t, statePath)
 	earlier := segmentIdentityTestState(t, statePath)
 	sent, sealed := partIdentities(earlier)
 	if earlier.LastRun.Stored != 3 || earlier.LastRun.Error != "" || sent[domain.DocumentIdentityRootV1] == 0 || sent[domain.DocumentIdentityLegacy] != 0 || sealed[domain.DocumentIdentityRootV1] == 0 {
@@ -474,6 +515,11 @@ func TestSegmentCollectorFindsConvertedRootConversationsUnchanged(t *testing.T) 
 	if fake.uploaded != 0 || fake.docJobs != 0 || len(fake.refused) != 0 || len(fake.stored) != 0 || len(fake.unchanged) != 3 {
 		t.Fatalf("the first run after the conversion sent %d chunks and %d documents; refused %v, stored %v, unchanged %v", fake.uploaded, fake.docJobs, fake.refused, fake.stored, fake.unchanged)
 	}
+	// The token usage an earlier cxt did not send goes up with them, each
+	// session's pinned to the report the server holds.
+	if len(fake.usageSent) != 3 || run.UsageNotSent != "" {
+		t.Fatalf("the first run after the conversion sent the usage of %v: %+v", fake.usageSent, run)
+	}
 	if after := fake.fingerprints(); fmt.Sprint(after) != fmt.Sprint(converted) {
 		t.Fatalf("the server's reports changed:\n%v\n%v", converted, after)
 	}
@@ -513,6 +559,7 @@ func TestSegmentCollectorKeepsTheEpochOfALegacyClone(t *testing.T) {
 	if _, err := earlierCollector(t, domain.DocumentIdentityLegacy).CollectSegments(ctx, repo); err != nil {
 		t.Fatal(err)
 	}
+	forgetBodyHashes(t, statePath)
 	earlier := segmentIdentityTestState(t, statePath)
 	if earlier.LastRun.Stored != 3 || earlier.LastRun.Error != "" {
 		t.Fatalf("v0.3.0's run: %+v", *earlier.LastRun)
@@ -523,8 +570,21 @@ func TestSegmentCollectorKeepsTheEpochOfALegacyClone(t *testing.T) {
 		t.Fatal(err)
 	}
 	state := segmentIdentityTestState(t, statePath)
-	if fake.requests != 0 || state.LastRun.Unchanged != 3 || state.LastRun.Error != "" {
-		t.Fatalf("the first run of this collector made %d requests: %+v", fake.requests, *state.LastRun)
+	// It sends no conversation and changes no report. The token usage an
+	// earlier cxt did not send goes up once, pinned to the server's hash of
+	// each report, which the server names again for a report it holds.
+	if fake.uploaded != 0 || fake.docJobs != 0 || len(fake.stored) != 0 || len(fake.unchanged) != 3 || len(fake.usageSent) != 3 ||
+		state.LastRun.Unchanged != 3 || state.LastRun.Error != "" || state.LastRun.UsageNotSent != "" {
+		t.Fatalf("the first run of this collector sent %d chunks and %d documents, stored %v, found %v unchanged and sent the usage of %v: %+v",
+			fake.uploaded, fake.docJobs, fake.stored, fake.unchanged, fake.usageSent, *state.LastRun)
+	}
+	// From then on a run over the same records asks the server nothing.
+	fake.reset()
+	if _, err := segmentsTestRunErr(t, "git-hook", "segment-collect"); err != nil {
+		t.Fatal(err)
+	}
+	if again := segmentIdentityTestState(t, statePath); fake.requests != 0 || again.LastRun.Unchanged != 3 || again.LastRun.Error != "" {
+		t.Fatalf("the next run of this collector made %d requests: %+v", fake.requests, *again.LastRun)
 	}
 	for key, session := range earlier.Sessions {
 		if now := state.Sessions[key]; now.PartsEpoch != session.PartsEpoch || now.ContentKey != session.ContentKey {

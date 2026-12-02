@@ -9,9 +9,9 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
-	"syscall"
 	"time"
 
+	"github.com/wnsdy95/cxthub-cli/internal/adapters/platform"
 	"github.com/wnsdy95/cxthub-cli/internal/domain"
 )
 
@@ -22,21 +22,7 @@ type Identity struct {
 	Known    bool
 }
 
-func identityOf(info os.FileInfo) Identity {
-	st, ok := info.Sys().(*syscall.Stat_t)
-	if !ok {
-		return Identity{}
-	}
-	return Identity{Dev: uint64(st.Dev), Ino: uint64(st.Ino), Known: true}
-}
-
-func ownerOf(info os.FileInfo) (int, bool) {
-	st, ok := info.Sys().(*syscall.Stat_t)
-	if !ok {
-		return 0, false
-	}
-	return int(st.Uid), true
-}
+// identityOf, ownerOf and access are in sys_unix.go and sys_windows.go.
 
 // SelfIdentity is the identity of the running program's file, read at the
 // start of main: /proc/self/exe on Linux still names the running file after
@@ -162,6 +148,10 @@ func (in *Installer) Inspect(_ context.Context, automatic bool) domain.ProgramTa
 		return target
 	}
 	target.Path = real
+	if notOnThisSystem != "" {
+		target.Problem = notOnThisSystem
+		return target
+	}
 	target.Problem, target.Refused = in.problem(real, automatic)
 	return target
 }
@@ -205,9 +195,6 @@ func (in *Installer) problem(real string, automatic bool) (problem string, refus
 	return "", false
 }
 
-// access is syscall.Access; a test makes it fail as a sandbox does.
-var access = syscall.Access
-
 // writeFailure classifies an error of writing a file. A write the
 // permissions allow but the system refused (a sandbox, a read-only mount)
 // and a full disk are temporary: a later run may succeed.
@@ -217,16 +204,16 @@ func writeFailure(err error) error {
 		return failure
 	}
 	switch {
-	case errors.Is(err, syscall.ENOSPC):
+	case platform.IsDiskFull(err):
 		return domain.UpdateFailed(domain.OutcomeTemporary, "writing the new program", "the disk is full")
-	case errors.Is(err, syscall.EACCES), errors.Is(err, syscall.EPERM), errors.Is(err, syscall.EROFS):
+	case refusedWrite(err):
 		return domain.UpdateFailed(domain.OutcomeTemporary, "writing the new program", "the system refused the write (%v); cxt tries again later", err)
 	}
 	return domain.UpdateFailed(domain.OutcomeTemporary, "writing the new program", "%v", err)
 }
 
 func openRegular(name string) (*os.File, error) {
-	f, err := os.OpenFile(name, os.O_RDONLY|syscall.O_NOFOLLOW, 0)
+	f, err := platform.OpenNoFollow(name, os.O_RDONLY, 0)
 	if err != nil {
 		return nil, err
 	}

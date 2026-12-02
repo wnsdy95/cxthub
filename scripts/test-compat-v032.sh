@@ -10,7 +10,8 @@
 #                          statement: 0.3.2 installs N, and N then installs
 #                          nothing (hop 2, once N+1 is published);
 #   self-identity          release N reads its own file through a no-follow
-#                          open of /proc/self/exe, as a shared helper might:
+#                          open of /proc/self/exe (platform.OpenNoFollow), as
+#                          a shared helper might:
 #                          the selfupdate tests pass and 0.3.2 installs N,
 #                          and N then refuses every later release as "no
 #                          longer this program" (hop 2);
@@ -133,7 +134,7 @@ broken_tree self-identity cli/internal/adapters/selfupdate/install.go \
 		return Identity{}
 	}
 	return identityOf(info)' \
-  '	f, err := os.OpenFile(name, os.O_RDONLY|syscall.O_NOFOLLOW, 0)
+  '	f, err := platform.OpenNoFollow(name, os.O_RDONLY, 0)
 	if err != nil {
 		return Identity{}
 	}

@@ -42,7 +42,7 @@ export function StorageUsage({ namespace, canReconcile }: { namespace: string; c
     {reconcile.isError && <p role="alert" className="err">{reconcile.error.message}</p>}
     <details><summary>{t('storage.ledger')}</summary><ol className="storage-ledger">{data.entries.map(e => <li key={e.sequence}>
       <time dateTime={e.occurred_at}>{dateTime(e.occurred_at)}</time>
-      <span>{t(e.reason.startsWith('reconcile') ? 'storage.correction' : e.reason === 'policy.changed' ? 'storage.policy' : 'storage.change')}</span>
+      <span>{t(e.reason.startsWith('reconcile') ? 'storage.correction' : e.reason === 'policy.changed' || e.reason === 'policy.billing' ? 'storage.policy' : 'storage.change')}</span>
       <strong>{e.delta_bytes > 0 ? '+' : ''}{bytes(e.delta_bytes)}</strong>
     </li>)}</ol></details>
   </section>;

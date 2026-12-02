@@ -148,6 +148,18 @@ func TestRemovedSessionIsGoneAndNotTakenAgainUntilAllowed(t *testing.T) {
 			}
 		}
 	}
+	// The other account's session that names the removed one as its parent
+	// never opened with it, as a spawned range counts only in a parent of
+	// the same account: its own pushed commit opened its segment, which
+	// stays open.
+	stranger, err := fixture.storage.GetAnchoredPublication(context.Background(), repo, domain.ProviderClaude, "stranger")
+	if err != nil || len(stranger) != 1 || stranger[0].By != (domain.AnchoredPublicationReason{Kind: domain.AnchoredPublishedByCommit, Commit: pushed}) {
+		t.Fatalf("what is stored of the other account's session after the removal: %+v %v", stranger, err)
+	}
+	if view, err := service.GetAnchoredSession(visitor, repo, domain.ProviderClaude, "stranger"); err != nil || view.Body.Segments[0].Hidden {
+		t.Fatalf("what a reader without an account reads of it: %+v %v", view.Body, err)
+	}
+
 	// The conversation documents of the removed sessions are deleted; one
 	// that another report names stays.
 	for name, doc := range map[string]domain.ContentHash{"parent": parentDoc, "child": childDoc, "grandchild": grandDoc} {

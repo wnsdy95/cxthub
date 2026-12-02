@@ -2,11 +2,10 @@ package storage
 
 import (
 	"context"
-	"errors"
 	"strconv"
 	"strings"
-	"syscall"
 
+	"github.com/wnsdy95/cxthub-cli/internal/adapters/platform"
 	"github.com/wnsdy95/cxthub-cli/internal/adapters/providerfs"
 )
 
@@ -14,13 +13,13 @@ import (
 // by the kernel on process exit. Keep the inode permanently: unlinking a lock
 // file would allow old and new open descriptors to protect different inodes.
 func (s *FileStore) withMutationLock(ctx context.Context, namespace, key string, fn func() error) error {
-	_, err := s.withOSLock(ctx, namespace, key, syscall.LOCK_EX, true, func() error {
+	_, err := s.withOSLock(ctx, namespace, key, platform.Exclusive, true, func() error {
 		return s.withLegacyMutationLock(ctx, namespace, key, fn)
 	})
 	return err
 }
 
-func (s *FileStore) withOSLock(ctx context.Context, namespace, key string, mode int, wait bool, fn func() error) (bool, error) {
+func (s *FileStore) withOSLock(ctx context.Context, namespace, key string, mode platform.LockMode, wait bool, fn func() error) (bool, error) {
 	return providerfs.WithCxtLock(ctx, s.repoRoot, namespace, key, mode, wait, fn)
 }
 
@@ -37,7 +36,7 @@ func deadMutationOwner(path string) bool {
 	if err != nil || pid <= 0 {
 		return false
 	}
-	return errors.Is(syscall.Kill(pid, 0), syscall.ESRCH)
+	return platform.StateOf(pid) == platform.ProcessGone
 }
 
 func liveMutationOwner(path string) bool {
@@ -53,8 +52,7 @@ func liveMutationOwner(path string) bool {
 	if err != nil || pid <= 0 {
 		return false
 	}
-	err = syscall.Kill(pid, 0)
-	return err == nil || errors.Is(err, syscall.EPERM)
+	return platform.StateOf(pid) == platform.ProcessRunning
 }
 
 // WithSecretsLock serializes plaintext and edit-baseline changes in one worktree.

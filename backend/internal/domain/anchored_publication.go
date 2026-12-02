@@ -11,17 +11,26 @@ import (
 // the team when what it explains is pushed:
 //
 //   - a segment, when one of its commits, or a copy of it, is on the remote;
-//   - the uncommitted part, up to the last turn that had begun when a branch
-//     it passed through was pushed;
 //   - a spawned session as a whole, when the point of its parent where it was
-//     spawned is open.
+//     spawned is open, in a parent the same account reported.
+//
+// The part after the last commit does not open by itself. It opens with the
+// session when the session was spawned at an open point, and otherwise once
+// its work is committed and that commit is pushed, as a segment. A push of a
+// branch it passed through opened it once, up to the turns begun by the time
+// the server saw the branch move; the server no longer opens anything that
+// way, and the ranges it stored so are kept but do not count (Honoured).
 //
 // What was opened stays open. It is recorded as ranges of the session's own
-// records, never as segment numbers, so cutting the session again, or a
-// forced push that removes the commit, takes nothing back.
+// records, never as segment numbers, and a spawned range with the point of the
+// parent it opened at, so cutting the session again, or a forced push that
+// removes the commit, takes nothing back.
 
 const (
-	AnchoredPublishedByCommit     = "commit"
+	AnchoredPublishedByCommit = "commit"
+	// AnchoredPublishedByBranchPush is what a branch push opened, before the
+	// server stopped opening by branch push. Such ranges are still stored and
+	// still valid; they do not count (Honoured).
 	AnchoredPublishedByBranchPush = "branch-push"
 	AnchoredPublishedBySpawn      = "spawned"
 
@@ -29,13 +38,24 @@ const (
 )
 
 // AnchoredPublicationReason says what opened a range: the remote commit a
-// segment ends at (the commit itself or its copy), the pushed branch an
-// uncommitted part passed through, or the parent session that spawned it.
+// segment ends at (the commit itself or its copy), the parent session that
+// spawned it, or, for a range stored before the server stopped opening by
+// branch push, the pushed branch an uncommitted part passed through.
+//
+// A spawned range also names the point of the parent it opened at, the
+// record and its position (AnchoredSpawn), and counts while that point is
+// open, whatever the session's later reports say of where it was spawned. A
+// spawned range stored before the server recorded the point names none
+// (AtRecord is empty) and counts while the point the session's report names
+// is open, until a spawned range of the same parent that names its point
+// covers it (KeepSpawnPoints): what it opened then rests on that point.
 type AnchoredPublicationReason struct {
-	Kind   string `json:"kind"`
-	Commit string `json:"commit,omitempty"`
-	Branch string `json:"branch,omitempty"`
-	Parent string `json:"parent,omitempty"`
+	Kind      string `json:"kind"`
+	Commit    string `json:"commit,omitempty"`
+	Branch    string `json:"branch,omitempty"`
+	Parent    string `json:"parent,omitempty"`
+	AtRecord  string `json:"at_record,omitempty"`
+	AtOrdinal int    `json:"at_ordinal,omitempty"`
 }
 
 // AnchoredPublishedRange is a run of a session's own records that is open to
@@ -49,21 +69,35 @@ type AnchoredPublishedRange struct {
 	By           AnchoredPublicationReason `json:"by"`
 }
 
+// Honoured reports whether a stored range counts: whether what it opened is
+// open to the team. A range a branch push opened does not. The name of a
+// branch that moved says nothing of what the commit it moved to holds, any
+// account's push of that name moved it, and the time the server saw it move
+// is the time of its read, not of the push, so such a range can open work
+// that was never pushed. It stays stored as it was, so that counting it again
+// is a change of this function alone.
+//
+// This is the one place that decides it. Every reader of stored ranges asks
+// it: PublishedOrdinals, PublishedEvents, OrdinalOpen and the cover check of
+// AddPublishedRanges skip a range it refuses, and CountedRanges leaves it
+// out, together with the spawned ranges that rest on it.
+func (r AnchoredPublishedRange) Honoured() bool { return r.By.Kind != AnchoredPublishedByBranchPush }
+
 // AnchoredPublicationFacts is what the server knows from the hosting provider
 // and from its own records when it decides what is open.
 type AnchoredPublicationFacts struct {
 	// OnRemote answers the commit on the remote that stands for a commit a
 	// session made: the commit itself, or a copy of it.
 	OnRemote func(commit AnchoredCommit) (string, bool)
-	// PushedAt lists the times the server saw a branch pushed.
-	PushedAt func(branch string) []time.Time
 	// ParentOpen reports whether the record at that position of the parent
-	// session is open.
+	// session is open, by what counts of it (CountedRanges).
 	ParentOpen func(parent string, ordinal int) bool
 }
 
 // PublishableRanges applies the rule to a report as it is cut now. The ranges
-// carry no time; AddPublishedRanges stamps what is new.
+// carry no time; AddPublishedRanges stamps what is new. Nothing of the part
+// after the last commit opens by itself: it opens with the session as a whole,
+// when the session was spawned at an open point.
 func (b AnchoredSessionBody) PublishableRanges(facts AnchoredPublicationFacts) []AnchoredPublishedRange {
 	var ranges []AnchoredPublishedRange
 	events := 0
@@ -72,7 +106,7 @@ func (b AnchoredSessionBody) PublishableRanges(facts AnchoredPublicationFacts) [
 	}
 	if b.Spawn != nil && b.Parent != "" && b.Records > 0 && facts.ParentOpen != nil && facts.ParentOpen(b.Parent, b.Spawn.AtOrdinal) {
 		return []AnchoredPublishedRange{{FirstOrdinal: 0, LastOrdinal: b.Records - 1, FirstEvent: 0, Events: events,
-			By: AnchoredPublicationReason{Kind: AnchoredPublishedBySpawn, Parent: b.Parent}}}
+			By: AnchoredPublicationReason{Kind: AnchoredPublishedBySpawn, Parent: b.Parent, AtRecord: b.Spawn.AtRecord, AtOrdinal: b.Spawn.AtOrdinal}}}
 	}
 	for _, segment := range b.Segments {
 		for _, commit := range segment.Commits {
@@ -86,58 +120,167 @@ func (b AnchoredSessionBody) PublishableRanges(facts AnchoredPublicationFacts) [
 			}
 		}
 	}
-	if part := b.Uncommitted; part != nil && facts.PushedAt != nil {
-		// The latest push of any branch the part passed through decides.
-		var pushed time.Time
-		branch := ""
-		for _, place := range part.Places {
-			if place.Branch == "" {
-				continue
-			}
-			for _, at := range facts.PushedAt(place.Branch) {
-				if at.After(pushed) {
-					pushed, branch = at, place.Branch
-				}
-			}
-		}
-		if branch != "" {
-			by := AnchoredPublicationReason{Kind: AnchoredPublishedByBranchPush, Branch: branch}
-			if open, ok := part.openUntil(pushed); ok {
-				open.By = by
-				ranges = append(ranges, open)
-			}
-		}
-	}
 	return ranges
 }
 
-// openUntil returns the beginning of the part that had begun by the given
-// time: every turn that started at or before it. A part without turn marks is
-// one unit and is open only when all of it lies at or before that time.
-func (part AnchoredUncommitted) openUntil(pushed time.Time) (AnchoredPublishedRange, bool) {
-	if len(part.Turns) == 0 {
-		if part.EndedAt == nil || part.EndedAt.After(pushed) {
-			return AnchoredPublishedRange{}, false
+// CountedRanges returns what of a session's stored ranges counts now: every
+// honoured range, of which a spawned one only while the point of its parent
+// it rests on is open, as parentOpen answers from what counts of the parent.
+// That is the point the range opened at, or, for a range stored before the
+// server recorded it, the point the report names (SpawnPoint). Such a range
+// that a spawned range of the same parent naming its point covers counts no
+// more by itself: what it opened rests on that point, and counting it at
+// whatever point the next report names would open there what it did not
+// open. A session spawned at a point that only a range that does not count
+// opened is closed with that point, and so is every session it spawned in
+// turn, as their parents are answered first. A spawned range of another
+// parent than the report names does not count, and parentOpen answers false
+// for a parent that another account reported. Nothing stored is changed:
+// once the point opens again on its own grounds, the spawned range counts
+// again. parentOpen is asked once for each point, and only when a spawned
+// range is stored.
+func (b AnchoredSessionBody) CountedRanges(stored []AnchoredPublishedRange, parentOpen func(parent string, ordinal int) bool) []AnchoredPublishedRange {
+	counted := make([]AnchoredPublishedRange, 0, len(stored))
+	var answers map[int]bool
+	// The spawned ranges of the parent that name their point, read once.
+	var pointed []AnchoredPublishedRange
+	pointedRead := false
+	for _, published := range stored {
+		if !published.Honoured() {
+			continue
 		}
-		return AnchoredPublishedRange{FirstOrdinal: part.FirstOrdinal, LastOrdinal: part.LastOrdinal, FirstEvent: part.FirstEvent, Events: part.Events}, true
+		if published.By.Kind == AnchoredPublishedBySpawn {
+			if published.By.Parent != b.Parent || b.Parent == "" || parentOpen == nil {
+				continue
+			}
+			if published.By.AtRecord == "" {
+				if !pointedRead {
+					for _, other := range stored {
+						if other.By.Kind == AnchoredPublishedBySpawn && other.By.AtRecord != "" && other.By.Parent == b.Parent {
+							pointed = append(pointed, other)
+						}
+					}
+					pointedRead = true
+				}
+				if anchoredSpawnPointKept(pointed, published) {
+					continue
+				}
+			}
+			point, placed := b.SpawnPoint(published)
+			if !placed {
+				continue
+			}
+			open, asked := answers[point]
+			if !asked {
+				if answers == nil {
+					answers = map[int]bool{}
+				}
+				open = parentOpen(b.Parent, point)
+				answers[point] = open
+			}
+			if !open {
+				continue
+			}
+		}
+		counted = append(counted, published)
 	}
-	begun := 0
-	for begun < len(part.Turns) && part.Turns[begun].StartedAt != nil && !part.Turns[begun].StartedAt.After(pushed) {
-		begun++
-	}
+	return counted
+}
+
+// SpawnPoint answers the position in the parent that a spawned range rests
+// on: the one it opened at, or, for a range stored before the server recorded
+// it, the one the report names. It answers false when neither is known.
+func (b AnchoredSessionBody) SpawnPoint(published AnchoredPublishedRange) (int, bool) {
 	switch {
-	case begun == 0:
-		return AnchoredPublishedRange{}, false
-	case begun == len(part.Turns):
-		return AnchoredPublishedRange{FirstOrdinal: part.FirstOrdinal, LastOrdinal: part.LastOrdinal, FirstEvent: part.FirstEvent, Events: part.Events}, true
+	case published.By.Kind != AnchoredPublishedBySpawn:
+		return 0, false
+	case published.By.AtRecord != "":
+		return published.By.AtOrdinal, true
+	case b.Spawn != nil:
+		return b.Spawn.AtOrdinal, true
 	}
-	next := part.Turns[begun]
-	return AnchoredPublishedRange{FirstOrdinal: part.FirstOrdinal, LastOrdinal: next.FirstOrdinal - 1, FirstEvent: part.FirstEvent, Events: next.FirstEvent - part.FirstEvent}, true
+	return 0, false
+}
+
+// KeepSpawnPoints is what is stored of a session when its report before is
+// replaced by next. A spawned range stored before the server recorded the
+// point it opened at counts at the point the report names, so when next names
+// another point, another parent or none, such a range of before's parent that
+// counts until then (counted: what counts of stored, as before is cut) is
+// stored again beside it with before's point and the same time. From then on
+// what it opened rests on that point, the one it counted at, and it counts no
+// more by itself (CountedRanges). The widest such range is stored again
+// first, and one that a range stored so already covers is not, so that each
+// is kept once, however often the session is cut again. One that did not
+// count until then is left as it is: kept at before's point, it would count
+// once that point opens, where it never counted. Cutting the session again
+// so takes nothing back and opens nothing more. Nothing is removed or
+// changed; it reports whether it added anything.
+func KeepSpawnPoints(stored, counted []AnchoredPublishedRange, before, next AnchoredSessionBody) ([]AnchoredPublishedRange, bool) {
+	if before.Spawn == nil || before.Parent == "" ||
+		(next.Spawn != nil && next.Parent == before.Parent && next.Spawn.AtOrdinal == before.Spawn.AtOrdinal) {
+		return stored, false
+	}
+	var counting []AnchoredPublishedRange
+	for _, published := range counted {
+		if published.By.Kind == AnchoredPublishedBySpawn && published.By.AtRecord == "" && published.By.Parent == before.Parent {
+			counting = append(counting, published)
+		}
+	}
+	// A range that covers another is at least as wide in records and in
+	// events, so it comes first.
+	sort.SliceStable(counting, func(left, right int) bool {
+		leftRecords, rightRecords := counting[left].LastOrdinal-counting[left].FirstOrdinal, counting[right].LastOrdinal-counting[right].FirstOrdinal
+		if leftRecords != rightRecords {
+			return leftRecords > rightRecords
+		}
+		return counting[left].Events > counting[right].Events
+	})
+	kept, changed := stored, false
+	for _, published := range counting {
+		if anchoredSpawnPointKept(kept, published) {
+			continue
+		}
+		published.By.AtRecord, published.By.AtOrdinal = before.Spawn.AtRecord, before.Spawn.AtOrdinal
+		if !changed {
+			kept = append([]AnchoredPublishedRange{}, stored...)
+		}
+		kept, changed = append(kept, published), true
+	}
+	return kept, changed
+}
+
+// anchoredSpawnPointKept reports whether stored holds a spawned range of the
+// same parent as earlier, a range stored before the server recorded the
+// point it opened at, that names its point and covers it in records and in
+// events.
+func anchoredSpawnPointKept(stored []AnchoredPublishedRange, earlier AnchoredPublishedRange) bool {
+	for _, published := range stored {
+		if published.By.Kind == AnchoredPublishedBySpawn && published.By.AtRecord != "" && published.By.Parent == earlier.By.Parent &&
+			published.FirstOrdinal <= earlier.FirstOrdinal && earlier.LastOrdinal <= published.LastOrdinal &&
+			(earlier.Events == 0 || (published.FirstEvent <= earlier.FirstEvent && earlier.FirstEvent+earlier.Events <= published.FirstEvent+published.Events)) {
+			return true
+		}
+	}
+	return false
+}
+
+// anchoredRangeStored reports whether stored holds that range, at any time:
+// the same records, events and reason.
+func anchoredRangeStored(stored []AnchoredPublishedRange, want AnchoredPublishedRange) bool {
+	for _, published := range stored {
+		if published.FirstOrdinal == want.FirstOrdinal && published.LastOrdinal == want.LastOrdinal &&
+			published.FirstEvent == want.FirstEvent && published.Events == want.Events && published.By == want.By {
+			return true
+		}
+	}
+	return false
 }
 
 func (r AnchoredPublishedRange) validate() error {
 	if r.FirstOrdinal < 0 || r.LastOrdinal < r.FirstOrdinal || r.FirstEvent < 0 || r.Events < 0 || r.At.IsZero() ||
-		!anchoredOneOf(r.By.Kind, AnchoredPublishedByCommit, AnchoredPublishedByBranchPush, AnchoredPublishedBySpawn) {
+		!anchoredOneOf(r.By.Kind, AnchoredPublishedByCommit, AnchoredPublishedByBranchPush, AnchoredPublishedBySpawn) ||
+		r.By.AtOrdinal < 0 || (r.By.AtRecord == "" && r.By.AtOrdinal != 0) || (r.By.AtRecord != "" && r.By.Kind != AnchoredPublishedBySpawn) {
 		return fmt.Errorf("%w: published range", ErrValidation)
 	}
 	return nil
@@ -190,10 +333,13 @@ func spansCover(spans []anchoredSpan, want anchoredSpan) bool {
 }
 
 // PublishedOrdinals returns the open records as disjoint spans [first, end).
+// A range that is not honoured opens none.
 func PublishedOrdinals(ranges []AnchoredPublishedRange) [][2]int {
 	spans := make([]anchoredSpan, 0, len(ranges))
 	for _, published := range ranges {
-		spans = append(spans, anchoredSpan{published.FirstOrdinal, published.LastOrdinal + 1})
+		if published.Honoured() {
+			spans = append(spans, anchoredSpan{published.FirstOrdinal, published.LastOrdinal + 1})
+		}
 	}
 	out := [][2]int{}
 	for _, span := range mergedSpans(spans) {
@@ -203,11 +349,13 @@ func PublishedOrdinals(ranges []AnchoredPublishedRange) [][2]int {
 }
 
 // PublishedEvents returns the open events of the content document as
-// disjoint spans [first, end).
+// disjoint spans [first, end). A range that is not honoured opens none.
 func PublishedEvents(ranges []AnchoredPublishedRange) [][2]int {
 	spans := make([]anchoredSpan, 0, len(ranges))
 	for _, published := range ranges {
-		spans = append(spans, anchoredSpan{published.FirstEvent, published.FirstEvent + published.Events})
+		if published.Honoured() {
+			spans = append(spans, anchoredSpan{published.FirstEvent, published.FirstEvent + published.Events})
+		}
 	}
 	out := [][2]int{}
 	for _, span := range mergedSpans(spans) {
@@ -217,14 +365,34 @@ func PublishedEvents(ranges []AnchoredPublishedRange) [][2]int {
 }
 
 // AddPublishedRanges adds what is newly open to what was open before and
-// reports whether anything was added. A range the earlier ones already cover,
-// in records and in events, adds nothing; nothing is ever removed.
+// reports whether anything was added. A range that the honoured ones before
+// it already cover, in records and in events, adds nothing; a range that is
+// not honoured covers nothing, so that what opens again on grounds that count
+// is stored. Nothing is ever removed.
 func AddPublishedRanges(open, publishable []AnchoredPublishedRange, at time.Time) ([]AnchoredPublishedRange, bool) {
-	merged := append([]AnchoredPublishedRange{}, open...)
+	return AddCountedRanges(open, open, publishable, at)
+}
+
+// AddCountedRanges is AddPublishedRanges for a session whose stored ranges
+// do not all count: stored is what is stored of it and counted what of that
+// counts (CountedRanges). A range that counted, with what this call adds
+// before it, already covers adds nothing, and nor does a range stored
+// already, counted or not: the same records, events and reason count or not
+// alike, so storing it again would only grow the list. What is added is
+// appended to stored, which keeps every range it held, counted or not.
+func AddCountedRanges(stored, counted, publishable []AnchoredPublishedRange, at time.Time) ([]AnchoredPublishedRange, bool) {
+	merged := append([]AnchoredPublishedRange{}, stored...)
+	covering := append([]AnchoredPublishedRange{}, counted...)
 	changed := false
 	for _, candidate := range publishable {
-		ordinals, events := make([]anchoredSpan, 0, len(merged)), make([]anchoredSpan, 0, len(merged))
-		for _, published := range merged {
+		if anchoredRangeStored(merged, candidate) {
+			continue
+		}
+		ordinals, events := make([]anchoredSpan, 0, len(covering)), make([]anchoredSpan, 0, len(covering))
+		for _, published := range covering {
+			if !published.Honoured() {
+				continue
+			}
 			ordinals = append(ordinals, anchoredSpan{published.FirstOrdinal, published.LastOrdinal + 1})
 			events = append(events, anchoredSpan{published.FirstEvent, published.FirstEvent + published.Events})
 		}
@@ -233,16 +401,17 @@ func AddPublishedRanges(open, publishable []AnchoredPublishedRange, at time.Time
 			continue
 		}
 		candidate.At = at.UTC()
-		merged = append(merged, candidate)
+		merged, covering = append(merged, candidate), append(covering, candidate)
 		changed = true
 	}
 	return merged, changed
 }
 
-// OrdinalOpen reports whether the record at that position is open.
+// OrdinalOpen reports whether the record at that position is open. A range
+// that is not honoured opens none.
 func OrdinalOpen(ranges []AnchoredPublishedRange, ordinal int) bool {
 	for _, published := range ranges {
-		if ordinal >= published.FirstOrdinal && ordinal <= published.LastOrdinal {
+		if published.Honoured() && ordinal >= published.FirstOrdinal && ordinal <= published.LastOrdinal {
 			return true
 		}
 	}

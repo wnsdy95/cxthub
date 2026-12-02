@@ -3,7 +3,7 @@ import { capturePageErrors, installApiFixture } from './api-fixture';
 import { ko } from '../src/i18n/locales/ko';
 
 async function accountFixture(page: Page, options: { empty?: boolean; anonymous?: boolean; failList?: boolean; populated?: boolean; locale?: 'en' | 'ko' } = {}) {
-  let user = { id: 'account-user', username: 'alice', name: 'Alice', nickname: '', email: 'alice@example.test', locale: options.locale ?? 'en', created_at: '2026-01-01T00:00:00Z' };
+  let user = { id: 'account-user', username: 'alice', name: 'Alice', nickname: '', email: 'alice@example.test', locale: options.locale ?? 'en', show_token_activity: true, created_at: '2026-01-01T00:00:00Z' };
   const organization = { id: 'org-1', namespace_id: 'ns-1', name: 'Acme Engineering', slug: 'acme', effective_role: 'owner', created_by: user.id, created_at: user.created_at };
   const enterprise = { id: 'enterprise-1', name: 'Acme Group', slug: 'acme-group', created_by: user.id, created_at: user.created_at, policy: { repository_creation: 'members', allow_public_repositories: true, allow_break_glass: true } };
   let authenticated = !options.anonymous;
@@ -23,10 +23,10 @@ async function accountFixture(page: Page, options: { empty?: boolean; anonymous?
       if (pathname === '/api/v1/me/sessions') return { body: [{ ...credential, current: true }] };
       if (pathname === '/api/v1/me/mcp-applications') return { body: [{ client_id: 'test-client-' + 'a'.repeat(80), name: 'Coding assistant', scope: 'mcp:read', created_at: user.created_at, expires_at: credential.expires_at }] };
     }
-    if (pathname === `/api/v1/public/users/${user.username}`) return { body: { user, repositories: [] } };
-    if (pathname.startsWith('/api/v1/public/users/')) return { status: 404, body: { error: { message: 'Not found' } } };
-    if (pathname === `/api/v1/public/organizations/${organization.slug}`) return { body: { ...organization, repositories: [] } };
-    if (pathname.startsWith('/api/v1/public/organizations/')) return { status: 404, body: { error: { message: 'Not found' } } };
+    if (pathname === `/api/v1/public/namespaces/${user.username}`) return { body: { kind: 'user', user, repositories: [] } };
+    if (pathname === `/api/v1/public/namespaces/${organization.slug}`) return { body: { kind: 'organization', ...organization, repositories: [] } };
+    if (pathname.startsWith('/api/v1/public/namespaces/')) return { status: 404, body: { error: { code: 'not_found', message: 'Not found' } } };
+    if (pathname.startsWith('/api/v1/public/users/')) return { status: 404, body: { error: { code: 'not_found', message: 'Not found' } } };
     if (pathname === `/api/v1/organizations/${organization.id}`) return { body: organization };
     if (pathname === `/api/v1/organizations/${organization.id}/members`) return { body: [{ organization_id: organization.id, user_id: user.id, role: 'owner', user }] };
     if (pathname === `/api/v1/organizations/${organization.id}/policy`) return { body: { organization_id: organization.id, repository_creation: 'admins', default_repository_visibility: 'private', default_repository_role: '', allow_public_repositories: true } };
@@ -228,8 +228,9 @@ for (const width of [1280, 390]) {
       await expect(page.locator('.settings-slot')).toHaveCount(2);
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
       expect(await page.locator('.account-field-grid').evaluate((element) => getComputedStyle(element).gridTemplateColumns.split(' ').length)).toBe(width > 700 ? 2 : 1);
-      // Language is the only preference: it applies at once, and saving is for the profile alone.
+      // The preferences (language, and whether others see token activity) apply at once; saving is for the profile alone.
       await expect(page.locator('section[aria-labelledby="account-preferences-title"] select')).toHaveCount(1);
+      await expect(page.locator('section[aria-labelledby="account-preferences-title"]').getByRole('switch')).toBeChecked();
       await expect(page.locator('.account-savebar [role="status"]')).toHaveText(locale === 'en' ? 'Save to apply profile changes.' : ko.accountUI.saveHint);
       expect(fixture.reads.some((url) => url.includes('/storage'))).toBe(false);
       await page.evaluate(() => window.scrollTo(0, 0));
@@ -243,7 +244,7 @@ for (const width of [1280, 390]) {
   }
 }
 
-for (const path of ['/settings/account', '/settings/organizations', '/settings/enterprises', '/settings/organizations/new', '/settings/enterprises/new', '/settings/repositories/new']) {
+for (const path of ['/settings/account', '/settings/organizations', '/settings/enterprises', '/settings/billing', '/settings/organizations/new', '/settings/enterprises/new', '/settings/repositories/new']) {
   test(`anonymous visits to ${path} require login without losing the URL`, async ({ page }) => {
     const fixture = await accountFixture(page, { anonymous: true });
     await page.goto(path);

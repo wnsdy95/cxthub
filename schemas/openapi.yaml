@@ -468,7 +468,7 @@ components:
         turns:
           type: array
           maxItems: 20000
-          description: Where each turn of the part begins, in order. The part is not cut at them. They let the server tell which turns had begun when a branch the part passed through was pushed.
+          description: Where each turn of the part begins, in order. The part is not cut at them, and no turn opens by its mark. The uploader's own summary counts by them the turns after what is open of the part (held_turns).
           items: { $ref: '#/components/schemas/AnchoredTurnMark' }
         places: { type: array, items: { $ref: '#/components/schemas/AnchoredPlace' } }
         unplaced: { type: boolean }
@@ -513,7 +513,7 @@ components:
       properties:
         rule_version: { type: integer, enum: [1] }
         sub: { type: boolean }
-        parent: { type: string }
+        parent: { type: string, description: The session this one was spawned in. A report naming its own session is refused. }
         spawn: { $ref: '#/components/schemas/AnchoredSpawn' }
         scope: { type: string, enum: [working-folder, origin-url] }
         machine: { type: string }
@@ -619,7 +619,7 @@ components:
     RemoteGitCommit:
       type: object
       required: [sha, parents, author_name, authored_at, committed_at, subject]
-      description: A commit as the Git hosting provider lists it. The email of its author is not part of the answer.
+      description: A commit as the Git hosting provider lists it, with the push the server saw it come with. The email of its author is not part of the answer. Every page of the commit list carries `head` for each commit that has one.
       properties:
         sha: { type: string, pattern: '^[0-9a-f]{40}([0-9a-f]{24})?$' }
         parents:
@@ -789,6 +789,11 @@ components:
         uncommitted: { type: boolean }
         rule: { type: string, enum: [tool-call, start-time] }
         call_id: { type: string, description: "The parent's tool call that spawned the session, when the report names it: the parent's conversation links that call to this session." }
+        open:
+          type: boolean
+          description: >-
+            Given only in the uploader's own summaries: whether the parent's record at the spawn point is open to the
+            team, as stored, in a parent the same account reported. The session opens as a whole with it.
     AnchoredSummaryCommit:
       type: object
       required: [sha, segment_no, rule]
@@ -809,6 +814,23 @@ components:
           type: array
           description: Commits on the remote with the same author time, author and subject as this one, when the remote does not hold it.
           items: { type: string, pattern: '^[0-9a-f]{40}([0-9a-f]{24})?$' }
+        open:
+          type: boolean
+          description: >-
+            Given only in the uploader's own summaries: whether the segment this commit ends is open to the team, as
+            the stored publication says. Another member's list holds only open segments and never carries it.
+        open_part:
+          type: boolean
+          description: >-
+            Given only in the uploader's own summaries: the segment is not open as a whole, but some of its records
+            are, as when a range stored while the session was cut another way covers them. Other members read that
+            much of its conversation. A range a branch push once opened counts for this no more than for anything
+            else.
+        opens_unstored:
+          type: boolean
+          description: >-
+            Given only in the uploader's own summaries: the publication rule opens this segment with what the server
+            knows now, but no stored publication does yet. It is stored on the server's next opening run.
     AnchoredSummaryUncommitted:
       type: object
       description: Where the part of a session after its last commit was worked on.
@@ -821,6 +843,54 @@ components:
           type: array
           items: { $ref: '#/components/schemas/AnchoredPlace' }
         unplaced: { type: boolean }
+        open:
+          type: string
+          enum: [whole, partial, none]
+          description: >-
+            Given only in the uploader's own summaries: how much of the part is open to the team, as what counts of
+            the stored publication says. The part opens from its beginning. It never opens by a push of a branch it
+            passed through: as a whole with its session, when the session was spawned at an open point, or once its
+            work is committed and that commit is pushed.
+        open_by: { $ref: '#/components/schemas/AnchoredPublicationReason' }
+        held_turns:
+          type: integer
+          minimum: 0
+          description: >-
+            Given only in the uploader's own summaries, of a part open in part (stored or not), when the report marks
+            its turns: how many turns begin after what is open. They open once their work is committed and that
+            commit is pushed.
+        held_from:
+          type: string
+          format: date-time
+          description: Given with held_turns: when the first of those turns began.
+        opens_unstored:
+          type: string
+          enum: [whole, partial]
+          description: >-
+            Given only in the uploader's own summaries, when the publication rule opens more of the part with what
+            the server knows now than the stored publication holds: whole when it opens all of the part, partial
+            when it opens only more of its beginning, so that the rest still waits to be committed and pushed.
+    AnchoredPublicationReason:
+      type: object
+      description: >-
+        What opened a run of a session's records: the remote commit a segment ends at (the commit itself or a copy),
+        or the parent session that spawned it. Given only to the session's uploader. `branch-push` names what a push
+        of a branch an uncommitted part passed through opened before the server stopped opening that way; such a
+        range is kept but counts for nobody but the uploader, and is never given as what opened anything.
+      required: [kind]
+      properties:
+        kind: { type: string, enum: [commit, branch-push, spawned] }
+        commit: { type: string }
+        branch: { type: string }
+        parent: { type: string }
+        at_record:
+          type: string
+          description: >-
+            Of `spawned`: the parent's record where the session was spawned when the range opened. The range counts
+            while that record is open, whatever later reports say of where the session was spawned. Missing for a
+            range stored before the server recorded it, which counts at the spawn point the report names until a
+            spawned range of the same parent that names its point covers it.
+        at_ordinal: { type: integer, minimum: 0, description: "Given with at_record: that record's position among the parent's own records." }
     AnchoredEventPage:
       type: object
       description: A page of a session's conversation as one reader may read it.
@@ -1018,6 +1088,71 @@ components:
         revision: { type: integer, minimum: 1 }
         body_hash: { $ref: '#/components/schemas/ContentHash' }
         changed: { type: boolean, description: False when the stored report already had the same content. }
+    AnchoredUsageSlot:
+      type: object
+      additionalProperties: false
+      required: [at, first_ordinal, last_ordinal, output, input, cache_write, cache_read, messages]
+      description: >-
+        The usage of the messages of one 15-minute slot of UTC time that lie between two records of the session.
+        first_ordinal and last_ordinal are the positions, among the session's own records, of the first and last
+        message counted, as the ranges of the report number them (0-based). The CLI splits a slot again at every
+        point the session can be opened at, so a slot lies inside one range publication can open.
+      properties:
+        at: { type: string, format: date-time, description: Start of the slot; a multiple of 900 seconds of UTC time. }
+        first_ordinal: { type: integer, minimum: 0 }
+        last_ordinal: { type: integer, minimum: 0, description: At or after first_ordinal, and a record of the stored report. }
+        output: { type: integer, format: int64, minimum: 0, maximum: 1000000000000, description: Output tokens, what the model wrote. }
+        input: { type: integer, format: int64, minimum: 0, maximum: 1000000000000 }
+        cache_write: { type: integer, format: int64, minimum: 0, maximum: 1000000000000 }
+        cache_read: { type: integer, format: int64, minimum: 0, maximum: 1000000000000 }
+        messages: { type: integer, minimum: 0, maximum: 1000000 }
+    AnchoredSessionUsage:
+      type: object
+      additionalProperties: false
+      required: [rule_version, body_hash, slots]
+      description: >-
+        A session's token usage as its uploader's CLI counted it, once per message. It replaces the session's
+        earlier usage as a whole. body_hash names the stored report the usage was counted against.
+      properties:
+        rule_version: { type: integer, enum: [1] }
+        body_hash: { $ref: '#/components/schemas/ContentHash' }
+        slots:
+          type: array
+          maxItems: 20000
+          description: >-
+            In order of at, then of first_ordinal; within one slot the ranges do not overlap. An empty list says
+            the session used no tokens.
+          items: { $ref: '#/components/schemas/AnchoredUsageSlot' }
+    AnchoredUsageReceipt:
+      type: object
+      required: [stored]
+      properties:
+        stored: { type: integer, minimum: 0, description: How many slots are stored. A slot outside the report's own time span is not stored. }
+    TokenActivityDay:
+      type: object
+      required: [date, tokens]
+      properties:
+        date: { type: string, format: date, description: A day of the viewer's zone, YYYY-MM-DD. }
+        tokens: { type: integer, format: int64, minimum: 1 }
+    TokenActivity:
+      type: object
+      required: [measure, view, tz, from, to, days, total, hidden]
+      properties:
+        measure: { type: string, enum: [output_tokens] }
+        view:
+          type: string
+          enum: [uploader, open]
+          description: uploader when the viewer is the profile user (whole sessions), open for everyone else (the open parts).
+        tz: { type: string, description: The zone the days are counted in; UTC when the one asked for is unknown. }
+        from: { type: string, format: date }
+        to: { type: string, format: date }
+        days:
+          type: array
+          maxItems: 371
+          description: Only the days with tokens, in order of date; never null.
+          items: { $ref: '#/components/schemas/TokenActivityDay' }
+        total: { type: integer, format: int64, minimum: 0 }
+        hidden: { type: boolean, description: The profile user hides their token activity from the viewer; days is empty and total 0. }
     AnchoredCommitSegment:
       type: object
       required: [provider, session_id, segment_no, rule, segment]
@@ -1036,12 +1171,131 @@ components:
     StoragePolicy:
       type: object
       properties:
-        plan: { type: string, enum: ['', free, team, enterprise] }
+        plan: { type: string, enum: ['', free, team, enterprise, basic, pro, enterprise_pool], description: 'free, basic, pro and enterprise_pool (an organization holding its enterprise''s Enterprise bundles) are put on a space by billing where it is configured; team and enterprise are provisioned by the operator.' }
         included_bytes: { type: integer, format: int64 }
         pay_as_you_go: { type: boolean }
         max_bytes: { type: [integer, 'null'], format: int64 }
         grace_bytes: { type: integer, format: int64 }
         grace_until: { type: [string, 'null'], format: date-time }
+    BillingPriceTier:
+      type: object
+      properties:
+        first: { type: integer, description: First unit the step prices. }
+        last: { type: integer, description: Last unit the step prices; 0 means no upper end. }
+        cents: { type: integer, format: int64, description: Price of each unit of the step, in US cents. }
+    BillingCyclePrice:
+      type: object
+      description: 'One billing cycle: free, or a fixed price for every unit (one for Basic and Pro, each bundle for Enterprise). tiers is only read from a provider plan; a plan with tiers fails the plan check.'
+      properties:
+        free: { type: boolean }
+        fixed_cents: { type: integer, format: int64 }
+        tiers: { type: array, items: { $ref: '#/components/schemas/BillingPriceTier' } }
+    BillingSchedule:
+      type: object
+      properties:
+        trial: { oneOf: [{ $ref: '#/components/schemas/BillingCyclePrice' }, { type: 'null' }], description: 'The launch promotion cycle, charged once before the regular cycle: the first month free on a monthly plan, the first year at a discount on an annual one.' }
+        regular: { $ref: '#/components/schemas/BillingCyclePrice' }
+        flat: { type: boolean, description: 'A plan without a quantity (Basic, Pro).' }
+    BillingPlanTerms:
+      type: object
+      properties:
+        tier: { type: string, enum: [free, basic, pro, enterprise] }
+        unit: { type: string, enum: [plan, bundle], description: 'What the subscription quantity counts: one plan (Basic, Pro), or bundles of ten people (Enterprise). No plan limits the people with write access.' }
+        seats_per_unit: { type: integer, description: People a bundle is priced for (Enterprise). }
+        min_quantity: { type: integer }
+        max_quantity: { type: integer }
+        scope: { type: string, enum: [repository, organization, enterprise], description: 'What the plan is for and what its storage is counted over: one repository (Free, Basic), one organization (Pro), one enterprise account (Enterprise).' }
+        storage_bytes: { type: integer, format: int64, description: 'Storage of the scope; 0 with storage_limited false for no limit (Enterprise).' }
+        storage_limited: { type: boolean }
+        storage_per_unit: { type: boolean }
+    BillingSubject:
+      type: object
+      required: [kind, id]
+      properties:
+        kind: { type: string, enum: [namespace, enterprise, repository], description: 'repository: one repository (Basic); namespace: an organization (Pro; a personal space buys no plan of its own); enterprise: an enterprise account (Enterprise).' }
+        id: { type: string }
+    BillingCatalog:
+      type: object
+      properties:
+        promotion_until: { type: string, format: date-time, description: Last moment a checkout gets the launch promotion. }
+        promotion_active: { type: boolean }
+        plans:
+          type: array
+          items:
+            type: object
+            properties:
+              terms: { $ref: '#/components/schemas/BillingPlanTerms' }
+              monthly: { oneOf: [{ $ref: '#/components/schemas/BillingSchedule' }, { type: 'null' }] }
+              annual: { oneOf: [{ $ref: '#/components/schemas/BillingSchedule' }, { type: 'null' }] }
+              monthly_promotion: { oneOf: [{ $ref: '#/components/schemas/BillingSchedule' }, { type: 'null' }] }
+              annual_promotion: { oneOf: [{ $ref: '#/components/schemas/BillingSchedule' }, { type: 'null' }] }
+              annual_promotion_percent: { type: integer, format: int64 }
+              available: { type: boolean, description: Whether the provider confirmed the prices of every plan of the tier; a tier that is not available refuses checkout. }
+    BillingSubscription:
+      type: object
+      properties:
+        provider: { type: string, enum: [paypal, operator], description: 'operator: a plan the operator granted without payment.' }
+        subscription_id: { type: string }
+        subject: { $ref: '#/components/schemas/BillingSubject' }
+        created_by: { type: string, description: The account that bought it; it stays when that account stops managing the space. }
+        tier: { type: string, enum: [basic, pro, enterprise] }
+        interval: { type: string, enum: [monthly, annual] }
+        quantity: { type: integer, description: 1 (Basic, Pro) or bundles of ten people (Enterprise). }
+        status: { type: string, enum: [APPROVAL_PENDING, APPROVED, ACTIVE, SUSPENDED, CANCELLED, EXPIRED] }
+        current_period_end: { type: [string, 'null'], format: date-time }
+        promo: { type: boolean }
+        activated_at: { type: [string, 'null'], format: date-time }
+        shortfall_due_at: { type: [string, 'null'], format: date-time, description: 'Enterprise: the payment by which the bundles should cover the enterprise''s people. Past it, the enterprise''s settings stop changing until more bundles are approved.' }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+    BillingSpace:
+      type: object
+      properties:
+        subject: { $ref: '#/components/schemas/BillingSubject' }
+        kind: { type: string, enum: [user, organization, repository, enterprise] }
+        slug: { type: string }
+        name: { type: string }
+        parent: { oneOf: [{ $ref: '#/components/schemas/BillingSubject' }, { type: 'null' }], description: The space a repository belongs to. }
+        covered_by: { type: string, enum: [pro, enterprise], description: 'The plan that already covers the subject from above (a repository of an organization on Pro; an organization or repository of an enterprise on Enterprise); such a subject buys nothing of its own.' }
+        entitlement:
+          type: object
+          properties:
+            tier: { type: string, enum: [free, basic, pro, enterprise] }
+            quantity: { type: integer }
+            storage_bytes: { type: integer, format: int64 }
+            subscription_id: { type: string }
+        subscription: { oneOf: [{ $ref: '#/components/schemas/BillingSubscription' }, { type: 'null' }] }
+        next_billing_at: { type: [string, 'null'], format: date-time }
+        ends_at: { type: [string, 'null'], format: date-time, description: When a cancelled subscription stops entitling. }
+        pending_approval: { type: boolean }
+        payer_left: { type: boolean, description: The account that pays no longer manages the space; another owner should replace the payment. }
+        promotion_eligible: { type: boolean, description: The space never had an active subscription and the promotion runs. }
+        storage:
+          type: object
+          properties:
+            plan: { type: string }
+            current_bytes: { type: integer, format: int64 }
+            limit_bytes: { type: integer, format: int64 }
+            state: { type: string, enum: [metering, active, warning, overage, grace, read_only], description: 'read_only: new uploads are refused (402 storage_limit); nothing is deleted.' }
+        people: { type: integer, description: 'Enterprise: people with write access in its organizations.' }
+        required_bundles: { type: integer, description: 'Enterprise: bundles that cover its people.' }
+        enterprise_settings:
+          type: object
+          description: Enterprise only.
+          properties:
+            open: { type: boolean, description: Whether the enterprise's settings may be created or changed. Sign-ins with the settings in place never stop. }
+            grace_until: { type: [string, 'null'], format: date-time, description: 'An enterprise that existed before billing started: its settings stay open until then without a subscription.' }
+            reason: { type: string, enum: [no_subscription, bundles] }
+    BillingOverview:
+      type: object
+      properties:
+        spaces: { type: array, items: { $ref: '#/components/schemas/BillingSpace' }, description: 'Every space the account manages: its personal space, the organizations it owns, the enterprises it owns.' }
+        promotion_until: { type: string, format: date-time }
+    BillingRedirect:
+      type: object
+      properties:
+        subscription_id: { type: string }
+        approve_url: { type: string, description: Where the browser goes to approve at PayPal; empty when nothing waits for approval. }
     StorageUsage:
       type: object
       properties:
@@ -1297,6 +1551,7 @@ components:
           description: "UI display language personal setting (web switch). Empty value = unset (client detects browser)."
           enum: ["", ko, en]
         created_at: { type: string, format: date-time }
+        show_token_activity: { type: boolean, description: "Whether other viewers see the user's token activity (default true). Always present in the user's own account (/me)." }
 
     Repository:
       type: object
@@ -1345,6 +1600,77 @@ components:
         logo: { type: string, description: "Organization logo data URL." }
         created_by: { type: string }
         created_at: { type: string, format: date-time }
+
+    PublicUser:
+      type: object
+      description: "What anyone is told of a person: no account ID, email or settings."
+      properties:
+        name: { type: string }
+        username: { type: string }
+        nickname: { type: string }
+        avatar: { type: string, description: "Profile picture data URL; absent when unset." }
+        created_at: { type: string, format: date-time }
+
+    PublicRepository:
+      type: object
+      description: "What a public read tells of a Repository: no policies, webhook or GitHub sync state."
+      properties:
+        id: { type: string }
+        name: { type: string }
+        slug: { type: string }
+        owner_username: { type: string }
+        visibility: { type: string, enum: [private, public] }
+        public_role: { type: string, enum: ["", viewer, puller] }
+        archived: { type: boolean }
+        created_at: { type: string, format: date-time }
+
+    PublicUserProfile:
+      type: object
+      description: "A person's profile: the person and the Repositories they own that the caller may see (their private ones only to themselves)."
+      properties:
+        user: { $ref: "#/components/schemas/PublicUser" }
+        repositories:
+          type: array
+          items: { $ref: "#/components/schemas/PublicRepository" }
+
+    PublicOrganization:
+      type: object
+      description: "An Organization's public profile and its public Repositories."
+      properties:
+        id: { type: string }
+        name: { type: string }
+        slug: { type: string }
+        logo: { type: string, description: "Organization logo data URL; absent when unset." }
+        created_at: { type: string, format: date-time }
+        repositories:
+          type: array
+          items: { $ref: "#/components/schemas/PublicRepository" }
+
+    PublicNamespaceUser:
+      type: object
+      description: "A person's profile (PublicUserProfile), as GET /public/namespaces/{slug} answers it."
+      required: [kind, user, repositories]
+      properties:
+        kind: { type: string, enum: [user] }
+        user: { $ref: "#/components/schemas/PublicUser" }
+        repositories:
+          type: array
+          items: { $ref: "#/components/schemas/PublicRepository" }
+
+    PublicNamespaceOrganization:
+      type: object
+      description: "An Organization's public profile (PublicOrganization), as GET /public/namespaces/{slug} answers it."
+      required: [kind, id, name, slug, created_at, repositories]
+      properties:
+        kind: { type: string, enum: [organization] }
+        id: { type: string }
+        name: { type: string }
+        slug: { type: string }
+        logo: { type: string, description: "Organization logo data URL; absent when unset." }
+        created_at: { type: string, format: date-time }
+        repositories:
+          type: array
+          items: { $ref: "#/components/schemas/PublicRepository" }
 
     OrganizationMembership:
       type: object
@@ -1630,6 +1956,20 @@ components:
 
     NotFound:
       description: "Resource not found (not_found)."
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorResponse"
+
+    StorageLimit:
+      description: "The repository's space is read-only, or this upload would take it past its plan (storage_limit). What the space holds stays readable; the upload is taken once the space holds less or its owner's plan includes more."
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorResponse"
+
+    BillingUnavailable:
+      description: "Billing is not configured on this server (billing_unavailable)."
       content:
         application/json:
           schema:
@@ -2096,9 +2436,12 @@ paths:
       description: >-
         Readable by whoever may view the repository, which is a viewer and, in a public repository, a visitor who is not signed in. Returns the reports the signed-in account uploaded, and of other accounts' sessions
         those with a part open to the team, listed with that part only (`shared` is true). A part opens when
-        what it explains is pushed: a segment when one of its commits, or a copy of it, is on the remote; the
-        uncommitted part up to the turns that had begun when a branch it passed through was seen pushed; a
-        spawned session when the point of its parent that spawned it is open. What was opened stays open.
+        what it explains is pushed: a segment when one of its commits, or a copy of it, is on the remote; a
+        spawned session when the point of its parent that spawned it is open, in a parent the same account
+        reported. The uncommitted part does not open
+        when a branch it passed through is pushed; what earlier servers opened that way is kept and counts for
+        nobody but the uploader, nor does a spawned session whose spawn point only that opened. What was opened
+        stays open.
       tags: [anchored-sessions]
       responses:
         '200':
@@ -2167,6 +2510,7 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
+        '402': { $ref: '#/components/responses/StorageLimit' }
         '409': { description: 'The identifier is already reported by another account, the session was removed from the server and not allowed again, or storage is unavailable. A report of one or more records that names no document over a stored report that names some is not taken (code conversation_kept): the stored report and its conversation stay, and the client sends the report again once it can send the conversation too. A report that names a document in the earlier manifest-root format (a part whose identity is cxt-manifest-sha256-v1) is not taken (code unsupported_document_identity); the same report sent again unchanged is answered as stored.' }
         '413': { description: Report exceeds the 4 MiB transport limit }
         '415': { description: Content-Type must be application/json }
@@ -2526,6 +2870,50 @@ paths:
         '413': { description: The body exceeds the transport limit }
         '415': { description: Content-Type is not application/json }
         '422': { description: Invalid identity }
+        '503': { description: Anchored session service unavailable }
+  /repos/{repoID}/anchored-sessions/{provider}/{sessionID}/usage:
+    parameters:
+      - $ref: '#/components/parameters/repoID'
+      - $ref: '#/components/parameters/DocIdentities'
+      - name: provider
+        in: path
+        required: true
+        schema: { type: string, enum: [claude, codex] }
+      - name: sessionID
+        in: path
+        required: true
+        schema: { type: string, pattern: '^[A-Za-z0-9._-]{1,128}$' }
+    put:
+      operationId: putAnchoredSessionUsage
+      summary: Store a session's token usage
+      description: >-
+        Member required, rechecked inside the repository transaction. Only the account the session belongs to
+        stores its usage, and only against the stored report: body_hash must be the stored report's (the
+        report's upload receipt answers it). The usage replaces the session's earlier usage and goes with the
+        session. It moves no repository revision; it writes one audit entry, anchored_session.usage_reported, for
+        a repository of an organization. A slot outside the report's own time span (from 15 minutes before it
+        started to 15 minutes after the last time it gives) is not stored, so that one record with a wrong clock
+        does not refuse the rest.
+      tags: [anchored-sessions]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/AnchoredSessionUsage' }
+      responses:
+        '200':
+          description: Stored
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AnchoredUsageReceipt' }
+        '400': { description: Malformed JSON, an unknown field or more than one object }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { description: No such session on the server (or no such repository) }
+        '409': { description: The session belongs to another account, or body_hash is not the stored report's }
+        '413': { description: The body exceeds the transport limit }
+        '415': { description: Content-Type is not application/json }
+        '422': { description: Invalid identity, rule version, alignment, order, overlap, bound, or a record the report does not have }
         '503': { description: Anchored session service unavailable }
   /repos/{repoID}/anchored-sessions/{provider}/{sessionID}/calls:
     parameters:
@@ -3237,6 +3625,7 @@ paths:
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
+        "402": { $ref: "#/components/responses/StorageLimit" }
         "409":
           description: Pending job capacity exhausted; retry later
         "413":
@@ -3334,6 +3723,8 @@ paths:
                     minimum: 0
         "401":
           $ref: "#/components/responses/Unauthorized"
+        "402":
+          $ref: "#/components/responses/StorageLimit"
         "403":
           $ref: "#/components/responses/Forbidden"
         "409":
@@ -3394,6 +3785,8 @@ paths:
                     minimum: 0
         "401":
           $ref: "#/components/responses/Unauthorized"
+        "402":
+          $ref: "#/components/responses/StorageLimit"
         "403":
           $ref: "#/components/responses/Forbidden"
         "413":
@@ -3702,6 +4095,177 @@ paths:
                   expires_at: { type: string, format: date-time }
         "404": { description: "Expired/Invalid pairing (including permission mismatch — Information not exposed)" }
 
+  /billing/plans:
+    get:
+      tags: [billing]
+      summary: Read the price list
+      description: 'The four tiers, what each sells, and the regular and launch promotion prices of each paid one, in US cents. Prices are those of the provider plans; a checkout never takes an amount.'
+      security: []
+      responses:
+        '200':
+          description: Price list
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/BillingCatalog' }
+        '503': { $ref: '#/components/responses/BillingUnavailable' }
+  /billing:
+    get:
+      tags: [billing]
+      summary: Read the plans and storage of the spaces the signed-in account manages
+      responses:
+        '200':
+          description: Billing overview
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/BillingOverview' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '503': { $ref: '#/components/responses/BillingUnavailable' }
+  /billing/checkout:
+    post:
+      tags: [billing]
+      summary: Create a subscription for a repository, an organization or an enterprise at PayPal and answer where to approve it
+      description: 'A subscription belongs to its unit, never to the payer: a repository buys Basic, an organization Pro, an enterprise account Enterprise; a personal space buys no plan of its own (its repositories buy Basic, Pro needs an organization). Only a manager checks out: the owners of a repository''s space (the user of a personal space), an organization''s owners, an enterprise''s owners. A subject a plan already covers from above (a repository of an organization on Pro; an organization or repository of an enterprise on Enterprise) buys nothing (409 conflict). The server picks the PayPal plan from the tier and interval (the launch promotion plan while it runs, for a subject that never had an active subscription). Basic and Pro have no quantity; Enterprise buys bundles of ten people, at least what its people need. No plan limits the people with write access. Rate limited to ten requests per minute.'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [subject, tier, interval]
+              properties:
+                subject: { $ref: '#/components/schemas/BillingSubject' }
+                tier: { type: string, enum: [basic, pro, enterprise], description: 'basic for a repository, pro for an organization, enterprise for an enterprise account.' }
+                interval: { type: string, enum: [monthly, annual] }
+                bundles: { type: integer, minimum: 0, description: 'Enterprise only: bundles to buy; fewer than its people need buys what they need.' }
+      responses:
+        '200':
+          description: Where the browser approves the subscription
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/BillingRedirect' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { description: The account does not manage the space. }
+        '409': { description: 'The subject already has an active subscription or an operator''s grant (subscription_exists), or a plan from above already covers it (conflict).' }
+        '422': { description: 'No space, a tier the space does not buy, an unknown interval, or bundles on Basic or Pro (validation).' }
+        '429': { description: Retry later. }
+        '502': { description: PayPal did not answer (billing_provider_unavailable). }
+        '503': { description: 'Billing is not configured (billing_unavailable), or PayPal did not confirm the plan''s prices (billing_plan_unverified).' }
+  /billing/confirm:
+    post:
+      tags: [billing]
+      summary: Store a subscription the subscriber approved at PayPal
+      description: 'Called with the subscription_id PayPal appends to the return URL, after a checkout or an approved change of bundles. The server reads the subscription from PayPal and stores it only for a manager of the space PayPal says it was made for. Rate limited to twenty requests per minute.'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [subscription_id]
+              properties:
+                subscription_id: { type: string }
+      responses:
+        '200':
+          description: Billing overview after the subscription was stored
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/BillingOverview' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { description: The account does not manage the space the subscription was made for. }
+        '404': { description: PayPal does not know the subscription. }
+        '422': { description: The subscription is not on a plan of this server. }
+        '429': { description: Retry later. }
+        '502': { description: PayPal did not answer. }
+        '503': { $ref: '#/components/responses/BillingUnavailable' }
+  /billing/cancel:
+    post:
+      tags: [billing]
+      summary: Cancel a space's subscription at PayPal
+      description: Any manager of the space may cancel. The plan stays until the end of the period paid for. Rate limited to five requests per minute.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [subject]
+              properties:
+                subject: { $ref: '#/components/schemas/BillingSubject' }
+      responses:
+        '200':
+          description: Billing overview after the cancellation
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/BillingOverview' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { description: The account does not manage the space. }
+        '404': { description: No active subscription. }
+        '429': { description: Retry later. }
+        '502': { description: PayPal did not answer. }
+        '503': { $ref: '#/components/responses/BillingUnavailable' }
+  /billing/bundles:
+    post:
+      tags: [billing]
+      summary: Change how many bundles an enterprise's subscription holds
+      description: 'Enterprise only. Revises the subscription quantity at PayPal to the bundles asked for, or at least what the enterprise''s people need (0 asks for exactly that). PayPal asks the subscriber to approve the change: the answer carries approve_url, and the change lands when the browser returns and confirms, charged from the next payment. People past the bundles are let in at once; past the payment they were due by, the enterprise''s settings stop changing until the bundles are approved. Rate limited to ten requests per minute.'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [subject, bundles]
+              properties:
+                subject: { $ref: '#/components/schemas/BillingSubject' }
+                bundles: { type: integer, minimum: 0 }
+      responses:
+        '200':
+          description: The revision, with an approval URL when PayPal asks for one
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/BillingRedirect' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { description: The account does not manage the enterprise. }
+        '404': { description: No active subscription. }
+        '409': { description: PayPal cannot change the subscription in its state. }
+        '422': { description: Not an enterprise, or more bundles than a checkout sells. }
+        '429': { description: Retry later. }
+        '502': { description: PayPal did not answer. }
+        '503': { $ref: '#/components/responses/BillingUnavailable' }
+  /billing/paypal/webhook:
+    post:
+      tags: [billing]
+      summary: Receive PayPal subscription and payment events
+      description: 'No session: the server asks PayPal to verify the delivery''s signature over its exact bytes for the configured webhook. A verified event only names a subscription, which the server reads again from PayPal. An event ID already processed is answered without effect. Handled events are BILLING.SUBSCRIPTION.* and PAYMENT.SALE.*; others are acknowledged.'
+      security: []
+      parameters:
+        - { in: header, name: PAYPAL-AUTH-ALGO, required: true, schema: { type: string } }
+        - { in: header, name: PAYPAL-CERT-URL, required: true, schema: { type: string } }
+        - { in: header, name: PAYPAL-TRANSMISSION-ID, required: true, schema: { type: string } }
+        - { in: header, name: PAYPAL-TRANSMISSION-SIG, required: true, schema: { type: string } }
+        - { in: header, name: PAYPAL-TRANSMISSION-TIME, required: true, schema: { type: string } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object }
+      responses:
+        '200':
+          description: Processed, or already processed
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  accepted: { type: boolean }
+        '400': { description: PayPal did not verify the delivery (webhook_unverified). }
+        '413': { description: Payload exceeds 256 KiB. }
+        '502': { description: PayPal did not answer; PayPal delivers the event again. }
+        '503': { $ref: '#/components/responses/BillingUnavailable' }
   /me/storage:
     get:
       summary: Read namespace retained storage and monthly excess usage
@@ -3786,7 +4350,7 @@ paths:
         "401": { $ref: "#/components/responses/Unauthorized" }
     patch:
       operationId: updateMe
-      summary: Account Settings — nickname (free) / username (heavy, URL change) / avatar / locale
+      summary: Account Settings — nickname (free) / username (heavy, URL change) / avatar / locale / token activity
       description: "username is validated as slug (422) · globally unique (409). On update, owner_username in associated repository is synchronized. Older clients may also send load_mode, the removed load preference; it is ignored."
       tags: [identity]
       requestBody:
@@ -3800,6 +4364,7 @@ paths:
                 nickname: { type: string }
                 avatar: { type: string, description: "Profile picture data URL (empty value = remove)" }
                 locale: { type: string, enum: ["", ko, en], description: "UI display language (empty value = unset)" }
+                show_token_activity: { type: boolean, description: "Whether other viewers see the account's token activity" }
       responses:
         "200":
           description: OK
@@ -3897,6 +4462,37 @@ paths:
               schema: { $ref: "#/components/schemas/Repository" }
         "404": { $ref: "#/components/responses/NotFound" }
 
+  /public/namespaces/{slug}:
+    parameters:
+      - name: slug
+        in: path
+        required: true
+        schema: { type: string }
+    get:
+      operationId: publicNamespace
+      summary: What a profile address names — an organization or a person — in one read
+      description: >-
+        The answer of GET /public/organizations/{slug} for the organization with this name, else the answer of
+        GET /public/users/{username} for the person with this handle, as each answers the same caller, with kind
+        saying which. An organization comes first when both would answer. Nothing more is read for the caller
+        than those two reads give them, and 404 means neither has the name. A profile page asks this instead of
+        the two, so a person's page asks nothing about organizations, and the reverse.
+      security:
+        - {}
+        - SessionCookie: []
+        - BearerToken: []
+      tags: [identity]
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - $ref: "#/components/schemas/PublicNamespaceUser"
+                  - $ref: "#/components/schemas/PublicNamespaceOrganization"
+        "404": { $ref: "#/components/responses/NotFound" }
+
   /public/users/{username}:
     parameters:
       - name: username
@@ -3914,14 +4510,52 @@ paths:
           description: OK
           content:
             application/json:
-              schema:
-                type: object
-                properties:
-                  user: { $ref: "#/components/schemas/User" }
-                  repositories:
-                    type: array
-                    items: { $ref: "#/components/schemas/Repository" }
+              schema: { $ref: "#/components/schemas/PublicUserProfile" }
         "404": { $ref: "#/components/responses/NotFound" }
+
+  /public/users/{username}/token-activity:
+    parameters:
+      - name: username
+        in: path
+        required: true
+        schema: { type: string }
+      - name: tz
+        in: query
+        description: The viewer's IANA zone. Unknown or absent, the days are counted in UTC, and tz says so.
+        schema: { type: string, maxLength: 64 }
+      - name: to
+        in: query
+        description: The last day, YYYY-MM-DD in tz; at most a day after today there and no earlier than 2020-01-01. Default today.
+        schema: { type: string, format: date }
+      - name: days
+        in: query
+        description: How many days, ending at to.
+        schema: { type: integer, minimum: 1, maximum: 371, default: 371 }
+    get:
+      operationId: userTokenActivity
+      summary: A person's output tokens per day, as the viewer may see them
+      description: >-
+        Authentication optional, as for the profile. Only repositories the viewer may open count (public ones, and
+        those the viewer holds a role in; never break-glass), and only work the viewer can already open: the
+        profile user counts whole sessions, everyone else the parts open to them. A session that is archived, or
+        whose parent is, is not counted, also when a manager of the repository archived it. One tool session
+        uploaded to several repositories counts once, at the largest of its repositories' sums for each slot.
+        When the profile user hides their token activity, everyone else is answered with hidden true and no days.
+        Answers to readers who are not signed in are kept for a minute; signed-in viewers are limited per minute.
+      security:
+        - {}
+        - SessionCookie: []
+        - BearerToken: []
+      tags: [identity]
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/TokenActivity" }
+        "400": { description: "An invalid to or days" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "429": { description: "A signed-in viewer read too often" }
 
   /me/cli-tokens/{suffix}:
     parameters:
@@ -4263,7 +4897,11 @@ paths:
       summary: Public Organization profile and public Repository projection
       tags: [organizations]
       responses:
-        "200": { description: OK }
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/PublicOrganization" }
         "404": { $ref: "#/components/responses/NotFound" }
 
   /organizations/{organizationID}/members:
@@ -5664,6 +6302,8 @@ paths:
 tags:
   - name: repos
     description: Repo registration and retrieval.
+  - name: billing
+    description: "Paid plans on a hosted CXTHub, bought at PayPal for a space or an enterprise: the price list, the plans of the spaces an account manages, checkout, confirmation, cancellation, Enterprise bundles, and PayPal's webhook. Without a payment configuration every billing route answers 503 and nothing else changes."
   - name: anchored-sessions
     description: "Reports a CLI computes for coding-agent sessions from the records the agents and Git left behind: where each session is cut at the commits it made. The uploading account reads its own reports; whoever may view the repository reads the parts that opened when what they explain was pushed."
   - name: branch-ledger

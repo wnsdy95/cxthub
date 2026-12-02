@@ -68,6 +68,11 @@ func (s *Service) PutAnchoredSession(ctx context.Context, repo domain.ContentHas
 	if err := body.Validate(); err != nil {
 		return domain.AnchoredSessionReceipt{}, err
 	}
+	// A session is not spawned in itself. What a report naming itself as its
+	// parent would open there could never count (anchoredCounting).
+	if body.Parent == sessionID {
+		return domain.AnchoredSessionReceipt{}, fmt.Errorf("%w: anchored session: a session does not name itself as its parent", domain.ErrValidation)
+	}
 	body = body.Canonical()
 	hash, err := body.Hash()
 	if err != nil {
@@ -113,6 +118,7 @@ func (s *Service) PutAnchoredSession(ctx context.Context, repo domain.ContentHas
 		next := domain.AnchoredSession{RepoID: repo, Provider: provider, SessionID: sessionID, Uploader: actor,
 			Revision: 1, BodyHash: hash, CreatedAt: now, UpdatedAt: now, Body: body}
 		existing, err := store.GetAnchoredSession(bound, repo, provider, sessionID)
+		replaces := false
 		switch {
 		case errors.Is(err, domain.ErrNotFound):
 		case err != nil:
@@ -132,7 +138,7 @@ func (s *Service) PutAnchoredSession(ctx context.Context, repo domain.ContentHas
 			// says the session holds nothing any more, and is taken.
 			return domain.AnchoredSessionReceipt{}, fmt.Errorf("%w: %w; the stored report stays until one with the conversation is sent", domain.ErrConflict, domain.ErrConversationKept)
 		default:
-			next.Revision, next.CreatedAt = existing.Revision+1, existing.CreatedAt
+			next.Revision, next.CreatedAt, replaces = existing.Revision+1, existing.CreatedAt, true
 		}
 		// A report names its conversation in the format the server reads. The
 		// earlier manifest-root format is no longer taken: the documents the
@@ -167,12 +173,80 @@ func (s *Service) PutAnchoredSession(ctx context.Context, repo domain.ContentHas
 				}
 			}
 		}
+		// A spawned range stored before the server recorded the point it
+		// opened at counts at the point the report names: when this report
+		// names another, it is kept at the one it counted at until now.
+		moved := replaces && anchoredSpawnMoved(existing.Body, body)
+		if moved {
+			if err := keepAnchoredSpawnPoints(bound, s.meta, repo, existing, body); err != nil {
+				return domain.AnchoredSessionReceipt{}, err
+			}
+		}
 		// What the report explains may already be on the remote.
-		if err := openAnchoredSessions(bound, s.meta, repo, &anchoredKey{provider, sessionID}, now); err != nil {
+		key := anchoredKey{provider, sessionID}
+		if err := openAnchoredSessions(bound, s.meta, repo, &key, now); err != nil {
 			return domain.AnchoredSessionReceipt{}, err
+		}
+		// What counts of a spawned range rests on the parent and the spawn
+		// point the report names, and what counts of the sessions it spawned
+		// rests on it in turn. A report that names another parent or point
+		// can change what counts of them while the rule adds nothing, and
+		// their usage is sent again only when it changes: the open flags of
+		// their token usage are computed again here.
+		if moved {
+			left, err := store.ListRepositoryAnchoredSessions(bound, repo)
+			if err != nil {
+				return domain.AnchoredSessionReceipt{}, err
+			}
+			keys := append([]anchoredKey{key}, anchoredDescendants(left, []domain.AnchoredSession{next})...)
+			if err := refreshAnchoredUsageOf(bound, s.meta, repo, keys); err != nil {
+				return domain.AnchoredSessionReceipt{}, err
+			}
 		}
 		return domain.AnchoredSessionReceipt{Revision: next.Revision, BodyHash: hash, Changed: true}, nil
 	})
+}
+
+// anchoredSpawnMoved reports whether a report names another parent or spawn
+// point than the one it replaces.
+func anchoredSpawnMoved(before, next domain.AnchoredSessionBody) bool {
+	if before.Parent != next.Parent || (before.Spawn == nil) != (next.Spawn == nil) {
+		return true
+	}
+	return before.Spawn != nil && before.Spawn.AtOrdinal != next.Spawn.AtOrdinal
+}
+
+// keepAnchoredSpawnPoints stores again, with the spawn point the replaced
+// report named, the spawned ranges of the session stored before the server
+// recorded the point they opened at that counted until now, as the replaced
+// report is cut (domain.KeepSpawnPoints).
+func keepAnchoredSpawnPoints(ctx context.Context, meta outbound.MetadataStore, repo domain.ContentHash, before domain.AnchoredSession, next domain.AnchoredSessionBody) error {
+	sessions, ok := meta.(outbound.AnchoredSessionStore)
+	if !ok {
+		return nil
+	}
+	publications, ok := meta.(outbound.AnchoredPublicationStore)
+	if !ok {
+		return nil
+	}
+	// The new report is stored already: what counted until now is counted
+	// with the one it replaces.
+	counting := anchoredCountingFrom(sessions, publications, repo)
+	counting.know(before)
+	key := anchoredKey{before.Provider, before.SessionID}
+	stored, err := counting.storedOf(ctx, key)
+	if err != nil {
+		return err
+	}
+	counted, err := counting.of(ctx, key)
+	if err != nil {
+		return err
+	}
+	kept, changed := domain.KeepSpawnPoints(stored, counted, before.Body, next)
+	if !changed {
+		return nil
+	}
+	return publications.PutAnchoredPublication(ctx, repo, domain.AnchoredPublication{Provider: before.Provider, SessionID: before.SessionID, Ranges: kept})
 }
 
 // legacyContentOnly refuses content with a part in another format than the
@@ -202,11 +276,15 @@ type anchoredKey struct {
 	id       string
 }
 
-// anchoredReader is who reads and what is open in the repository.
+// anchoredReader is who reads and what is open in the repository. What
+// counts of the stored ranges of each repository it reads is kept for the
+// request (anchoredCounting), so that the parents of many sessions are read
+// once.
 type anchoredReader struct {
-	actor string
-	store outbound.AnchoredSessionStore
-	open  outbound.AnchoredPublicationStore
+	actor    string
+	store    outbound.AnchoredSessionStore
+	open     outbound.AnchoredPublicationStore
+	counting map[domain.ContentHash]*anchoredCounting
 }
 
 func (s *Service) anchoredReader(ctx context.Context) (anchoredReader, error) {
@@ -222,7 +300,33 @@ func (s *Service) anchoredReader(ctx context.Context) (anchoredReader, error) {
 	if err != nil {
 		return anchoredReader{}, err
 	}
-	return anchoredReader{actor: actor, store: store, open: open}, nil
+	return anchoredReader{actor: actor, store: store, open: open, counting: map[domain.ContentHash]*anchoredCounting{}}, nil
+}
+
+// counted answers what counts of what is stored of a session: what another
+// account may read of it (domain.AnchoredSessionBody.CountedRanges).
+func (r anchoredReader) counted(ctx context.Context, repo domain.ContentHash, session domain.AnchoredSession) ([]domain.AnchoredPublishedRange, error) {
+	counting := r.countingOf(repo)
+	counting.know(session)
+	return counting.of(ctx, anchoredKey{session.Provider, session.SessionID})
+}
+
+// know gives the reader reports it has read already, so that the parents
+// what counts rests on are not read again.
+func (r anchoredReader) know(repo domain.ContentHash, sessions []domain.AnchoredSession) {
+	counting := r.countingOf(repo)
+	for _, session := range sessions {
+		counting.know(session)
+	}
+}
+
+func (r anchoredReader) countingOf(repo domain.ContentHash) *anchoredCounting {
+	counting, ok := r.counting[repo]
+	if !ok {
+		counting = anchoredCountingFrom(r.store, r.open, repo)
+		r.counting[repo] = counting
+	}
+	return counting
 }
 
 // listed returns the session as view does, and answers false for an archived
@@ -242,7 +346,7 @@ func (r anchoredReader) view(ctx context.Context, repo domain.ContentHash, sessi
 	if anchoredOwn(r.actor, session.Uploader) {
 		return session, true, nil
 	}
-	ranges, err := r.open.GetAnchoredPublication(ctx, repo, session.Provider, session.SessionID)
+	ranges, err := r.counted(ctx, repo, session)
 	if err != nil {
 		return domain.AnchoredSession{}, false, err
 	}
@@ -278,7 +382,10 @@ func (s *Service) GetAnchoredSession(ctx context.Context, repo domain.ContentHas
 }
 
 // ListAnchoredSessions lists the caller's own reports, and of other members'
-// sessions what is open to the team.
+// sessions what is open to the team: what counts of what is stored of them.
+// The caller's own summaries also say what of each session is open to the
+// team, and what the publication rule opens that is not stored yet; no other
+// member is told either.
 func (s *Service) ListAnchoredSessions(ctx context.Context, repo domain.ContentHash) ([]domain.AnchoredSessionSummary, error) {
 	if err := validateHashes(repo); err != nil {
 		return nil, err
@@ -296,9 +403,16 @@ func (s *Service) ListAnchoredSessions(ctx context.Context, repo domain.ContentH
 		if err != nil {
 			return nil, err
 		}
-		open := make(map[anchoredKey][]domain.AnchoredPublishedRange, len(publications))
+		stored := make(map[anchoredKey][]domain.AnchoredPublishedRange, len(publications))
 		for _, publication := range publications {
-			open[anchoredKey{publication.Provider, publication.SessionID}] = publication.Ranges
+			stored[anchoredKey{publication.Provider, publication.SessionID}] = publication.Ranges
+		}
+		// What counts of each session, which rests on what counts of its
+		// parents. Everything counted here was read above: it does not fail.
+		counting := anchoredCountingOf(sessions, stored)
+		open := make(map[anchoredKey][]domain.AnchoredPublishedRange, len(stored))
+		for key := range stored {
+			open[key], _ = counting.of(bound, key)
 		}
 		byKey := make(map[anchoredKey]domain.AnchoredSession, len(sessions))
 		for _, session := range sessions {
@@ -308,12 +422,24 @@ func (s *Service) ListAnchoredSessions(ctx context.Context, repo domain.ContentH
 		if err != nil {
 			return nil, err
 		}
+		// The caller's own sessions say what of them is open, and what the
+		// rule opens with these facts that is not stored yet.
+		var owned []domain.AnchoredSession
+		for _, session := range sessions {
+			if anchoredOwn(reader.actor, session.Uploader) {
+				owned = append(owned, session)
+			}
+		}
+		ruled := anchoredRuledOpen(bound, sessions, owned, stored, facts)
 		summaries := make([]domain.AnchoredSessionSummary, 0, len(sessions))
 		for _, session := range sessions {
 			own := anchoredOwn(reader.actor, session.Uploader)
-			summary := session.Summary()
-			if !own {
-				shared, ok := session.OpenSummary(open[anchoredKey{session.Provider, session.SessionID}])
+			key := anchoredKey{session.Provider, session.SessionID}
+			var summary domain.AnchoredSessionSummary
+			if own {
+				summary = session.OwnSummary(open[key], ruled[key])
+			} else {
+				shared, ok := session.OpenSummary(open[key])
 				if !ok {
 					continue
 				}
@@ -343,6 +469,12 @@ func (s *Service) ListAnchoredSessions(ctx context.Context, repo domain.ContentH
 				parentKey := anchoredKey{session.Provider, session.Body.Parent}
 				if parent, ok := byKey[parentKey]; ok && (anchoredOwn(reader.actor, parent.Uploader) || domain.OrdinalOpen(open[parentKey], spawn.AtOrdinal)) {
 					if place, found := parent.Body.SpawnedIn(*spawn); found {
+						// Its uploader is told whether that point is open, in
+						// a parent the same account reported.
+						if own {
+							opened := anchoredSameAccount(session, parent) && domain.OrdinalOpen(open[parentKey], spawn.AtOrdinal)
+							place.Open = &opened
+						}
 						summary.SpawnedIn = &place
 					}
 				}
@@ -507,7 +639,11 @@ func (s *Service) anchoredRemovalStore() (outbound.AnchoredRemovalStore, error) 
 // its commit links, its summaries and its open ranges, and its conversation
 // document when nothing else in the repository uses it. The sessions it
 // spawned, as far as they belong to the same account, are removed with it.
-// The session's uploader may, and so may whoever manages the repository.
+// A session of another account that it spawned stays, but its spawn point
+// is gone, so what opened with that point no longer counts: the publication
+// rule runs again at once, so that such a session keeps what its own commits
+// open, and the open flags of its token usage follow. The session's uploader
+// may remove, and so may whoever manages the repository.
 //
 // A removal is remembered for every removed session: no report is taken for
 // it again until it is allowed again. Removing what is already removed
@@ -594,6 +730,21 @@ func (s *Service) RemoveAnchoredSession(ctx context.Context, repo domain.Content
 				}
 			}
 		}
+		// What another account spawned in a removed session, and what that
+		// spawned in turn, rested on a spawn point that is gone.
+		left, err := store.ListRepositoryAnchoredSessions(bound, repo)
+		if err != nil {
+			return none, err
+		}
+		orphans := anchoredDescendants(left, doomed)
+		if len(orphans) > 0 {
+			if err := openAnchoredSessions(bound, s.meta, repo, nil, now); err != nil {
+				return none, err
+			}
+			if err := refreshAnchoredUsageOf(bound, s.meta, repo, orphans); err != nil {
+				return none, err
+			}
+		}
 		return receipt, nil
 	}
 	ctx = auditOperation(ctx, "anchored_session.removed")
@@ -602,6 +753,27 @@ func (s *Service) RemoveAnchoredSession(ctx context.Context, repo domain.Content
 		return receipt, err
 	}
 	return repositoryWrite(writeAction(ctx, "manage"), s, repo, func(bound context.Context) (domain.AnchoredSessionRemovalReceipt, error) { return remove(bound, false) })
+}
+
+// anchoredDescendants lists the sessions of left that descend from one of
+// gone: spawned in it, or in a session that was, and so on.
+func anchoredDescendants(left, gone []domain.AnchoredSession) []anchoredKey {
+	parents := map[anchoredKey]bool{}
+	for _, session := range gone {
+		parents[anchoredKey{session.Provider, session.SessionID}] = true
+	}
+	var found []anchoredKey
+	for grew := true; grew; {
+		grew = false
+		for _, session := range left {
+			key := anchoredKey{session.Provider, session.SessionID}
+			if !parents[key] && session.Body.Parent != "" && parents[anchoredKey{session.Provider, session.Body.Parent}] {
+				parents[key], grew = true, true
+				found = append(found, key)
+			}
+		}
+	}
+	return found
 }
 
 // AllowAnchoredSession takes back the removal of a session, so that it is
@@ -668,8 +840,8 @@ func (s *Service) ListAnchoredSessionRemovals(ctx context.Context, repo domain.C
 
 // AnchoredSessionContentAccess says what the caller may read of a session's
 // conversation: all of it for the uploader, the open events for another
-// member. The document's hash is for the server's own read; it is never
-// answered to a caller.
+// member, by what counts of what is stored of the session. The document's
+// hash is for the server's own read; it is never answered to a caller.
 func (s *Service) AnchoredSessionContentAccess(ctx context.Context, repo domain.ContentHash, provider domain.ProviderKind, sessionID string) (domain.AnchoredContentAccess, error) {
 	if err := anchoredSessionKey(repo, provider, sessionID); err != nil {
 		return domain.AnchoredContentAccess{}, err
@@ -695,7 +867,7 @@ func (s *Service) AnchoredSessionContentAccess(ctx context.Context, repo domain.
 			access.Open = [][2]int{{0, content.Events}}
 			return access, nil
 		}
-		ranges, err := reader.open.GetAnchoredPublication(bound, repo, provider, sessionID)
+		ranges, err := reader.counted(bound, repo, session)
 		if err != nil {
 			return domain.AnchoredContentAccess{}, err
 		}

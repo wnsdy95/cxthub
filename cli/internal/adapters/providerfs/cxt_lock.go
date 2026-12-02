@@ -2,17 +2,17 @@ package providerfs
 
 import (
 	"context"
-	"errors"
 	"github.com/wnsdy95/cxthub-cli/internal/domain"
 	"os"
 	"path/filepath"
-	"syscall"
 	"time"
+
+	"github.com/wnsdy95/cxthub-cli/internal/adapters/platform"
 )
 
 // WithCxtLock is the existing permanent-inode flock protocol shared by config
 // and storage. Never unlink a lock file or hold this lock over network work.
-func WithCxtLock(ctx context.Context, repoRoot, namespace, key string, mode int, wait bool, fn func() error) (bool, error) {
+func WithCxtLock(ctx context.Context, repoRoot, namespace, key string, mode platform.LockMode, wait bool, fn func() error) (bool, error) {
 	if err := ctx.Err(); err != nil {
 		return false, err
 	}
@@ -27,7 +27,7 @@ func WithCxtLock(ctx context.Context, repoRoot, namespace, key string, mode int,
 	if err := ValidateCxtWritePath(path); err != nil {
 		return false, err
 	}
-	f, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR|syscall.O_NOFOLLOW, 0600)
+	f, err := platform.OpenNoFollow(path, os.O_CREATE|os.O_RDWR, 0600)
 	if err != nil {
 		return false, err
 	}
@@ -43,15 +43,15 @@ func WithCxtLock(ctx context.Context, repoRoot, namespace, key string, mode int,
 		if err := ctx.Err(); err != nil {
 			return false, err
 		}
-		err = syscall.Flock(int(f.Fd()), mode|syscall.LOCK_NB)
-		if err == nil {
-			break
+		busy, err := platform.TryLock(f, mode)
+		if platform.Interrupted(err) {
+			continue
 		}
-		if !errors.Is(err, syscall.EWOULDBLOCK) && !errors.Is(err, syscall.EAGAIN) && !errors.Is(err, syscall.EINTR) {
+		if err != nil {
 			return false, err
 		}
-		if errors.Is(err, syscall.EINTR) {
-			continue
+		if !busy {
+			break
 		}
 		if !wait {
 			return false, nil
@@ -64,7 +64,7 @@ func WithCxtLock(ctx context.Context, repoRoot, namespace, key string, mode int,
 		case <-timer.C:
 		}
 	}
-	defer syscall.Flock(int(f.Fd()), syscall.LOCK_UN)
+	defer platform.Unlock(f)
 	return true, fn()
 }
 

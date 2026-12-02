@@ -1,48 +1,155 @@
-# Pricing status and draft plans
+# Pricing status and plans
 
-## Current decision — 2026-09-16
+## Current decision — 2026-12-02 (units)
 
-CXTHub will operate free during its initial phase. No subscription, seat fee,
-storage overage charge, or payment enrollment is active. Usage collected during
-this phase will not be retroactively billed. The pricing page describes this
-current policy; it does not publish a billable calculator or fixed allowances.
+CXTHub sells its plans through PayPal subscriptions, in US dollars. No plan
+limits the people with write access. Each plan is bought for one unit, never
+for the person who pays:
 
-Keep new and existing namespaces in the default **metering** state (empty
-`StoragePolicy.Plan`). Do not provision paid entitlements with `cxt-admin` in
-production. Storage accounting, reconciliation, request/payload limits, access
-controls, and operational monitoring remain in place. Free operation is not a
-promise of unlimited infrastructure or a relaxation of repository permissions.
+| Plan | Monthly | Annual | Bought for | Storage |
+|---|---|---|---|---|
+| Free | $0 | – | – | 1 GiB for each repository; any number of repositories, private ones included; no limit for a space as a whole |
+| Basic | $12 | $120 | one repository | 10 GiB for that repository |
+| Pro | $24 | $240 | one organization | any number of repositories sharing 100 GiB |
+| Enterprise | $190 per 10 people ($19 a person) | $1,900 per 10 people | one enterprise account | several organizations (teams), any number of repositories, no storage limit |
 
-## Draft only — not a commercial offer
+A personal space cannot buy Pro: the billing page points to creating an
+organization. Enterprise counts people once across the enterprise, however
+many of its organizations they belong to. For invoices and contracts, a
+custom contract applies (contact).
 
-The intended plan names remain **Free**, **Team**, and **Enterprise**. Prices,
-allowances, and the billing metric will be decided after observing real customer
-usage. Prefer aggregate operational measurements and customer feedback over
-collecting conversation content for pricing research. This decision does not
-introduce a new behavioral tracking SDK or analytics data collection.
+**Who manages a plan.** Basic: the owners of the repository's space (the
+user of a personal space). Pro: the organization's owners. Enterprise: the
+enterprise's owners. If the owner who paid stops being an owner, the
+subscription stays and the other owners are told, on the billing page, to
+replace the payment (PayPal cannot move a subscription to another payer: a
+new checkout after the old one is cancelled does that).
 
-Prior proposals are retained here solely as design history:
+**Coverage.** A plan covers what is below it: a repository of an
+organization on Pro, and an organization or repository of an enterprise on
+Enterprise, buy nothing of their own (409).
 
-- Storage-based pricing rather than charging for AI agent seats.
-- An earlier public page proposed 10 GiB included and USD 0.07 per additional
-  GiB-month, using GitHub LFS as a reference. These are **withdrawn draft values**,
-  not current CXTHub allowances or prices; GitHub's current prices are not asserted.
-- Enterprise: unlimited repositories, with 50 GiB included and excess storage
-  metered for possible pay-as-you-go billing. The storage-policy foundation
-  supports this candidate; it must remain unprovisioned during free operation.
-- Free and Team included storage, base prices, and Enterprise base price are
-  undecided. No paid plan is sold or automatically assigned.
+**Storage.** Past its limit a unit takes no new uploads (402
+`storage_limit`); nothing is deleted and everything stays readable. This
+release enforces Pro's 100 GiB per organization. Free's 1 GiB and Basic's
+10 GiB are for one repository, which needs storage counted by repository: a
+later release. Until it is out, a space without Pro has no limit, and billing
+should stay off.
 
-## Evidence for a later decision
+**Operator alerts** (not limits; nothing is refused): a space without a paid
+plan past 10 GiB, and an enterprise past 1 TiB for each bundle (to offer a
+custom contract), are written to the API log as `billing: operator alert`.
 
-Review retained-byte growth and deduplication, active repositories, collaboration
-patterns, read/search traffic and cost, retention needs, and direct customer
-feedback. Separate ordinary use from short test spikes. Establish an observation
-window and a review date once customers are using the product; no deadline or
-price change is scheduled by this document.
+**Launch promotion**, for checkouts until `BILLING_PROMO_UNTIL`
+(default 2026-12-31T23:59:59Z), once a space: every monthly plan's first
+month is free; an annual plan's first year is 30% off for Basic ($84), 40%
+off for Pro ($144) and 40% off for Enterprise ($1,140 a bundle). From the
+renewal the regular price applies.
 
-Before enabling payment: approve the plan contract, revise the public page,
-provide usage/budget controls and notices, obtain payment consent, and implement
-payment-provider lifecycle and settlement. Keep the free-period measurements
-separate from any future billable period. Existing policy and excess-byte-hour
-code is a technical foundation, not permission to charge customers.
+**Enterprise people.** The people of an enterprise are those with write
+access in its organizations. People past the bundles are let in at once.
+The billing page asks the enterprise's owners to approve more bundles at
+PayPal; an approved change is charged from the next payment. If the bundles
+still do not cover the people when that payment is due, only the
+enterprise's settings stop changing; sign-ins, accounts and data are
+untouched.
+
+**Enterprise features** need an Enterprise subscription to be created or
+changed: domain verification, OIDC and SAML connections, SAML signing key
+rollovers, the CLI and MCP access approval policy, and owner recovery.
+Without one (never had, lapsed, or bundles past due) only creating and
+changing these is refused (402 `enterprise_subscription_required`); what is
+in place keeps working: SSO sign-ins, the renewal of a domain the enterprise
+holds, access approvals, and turning a connection off. An enterprise that
+existed before billing started keeps its settings open for
+`BILLING_ENTERPRISE_GRACE_DAYS` (default 30). Required SSO, SCIM, MFA and IP
+policy enforcement, retention and external audit export are not built yet:
+the pricing page shows them as coming, and claims nothing the server does
+not enforce (see COMPLETION_PLAN.md).
+
+**Operator accounts.** Before billing is turned on, the operator gives its
+own units a plan without payment. A grant follows the billing units, as a
+checkout does: a repository is given Basic, an organization Pro, an
+enterprise account Enterprise; a personal space is given nothing, and
+neither is a unit a plan already covers. Another tier, a personal space or
+a covered unit is refused already in the dry run.
+
+```bash
+cxt-admin billing-grant --space ORG_SLUG --actor NAME            # dry run
+cxt-admin billing-grant --space ORG_SLUG --actor NAME --apply    # Pro
+cxt-admin billing-grant --repository OWNER/SLUG --actor NAME --apply   # Basic
+cxt-admin billing-grant --enterprise SLUG --bundles 2 --actor NAME --apply
+cxt-admin billing-grant --space SLUG --list
+cxt-admin billing-grant --revoke GRANT_ID --actor NAME --apply
+```
+
+A grant is the subject's one active subscription: a checkout is refused
+while it lasts, and it ends at `--until` or when revoked.
+
+### How the server keeps it
+
+- Twelve PayPal plans, named by `PAYPAL_PLAN_{BASIC|PRO|ENTERPRISE}_{MONTHLY|ANNUAL}_{PROMO|REGULAR}`.
+  Basic and Pro are fixed-price plans without a quantity; Enterprise plans
+  take the number of bundles as quantity, at a fixed price each. Promotion
+  plans have one trial cycle (the free month, or the discounted year) and
+  then the regular cycle. PayPal takes no tiered price in a trial cycle,
+  which is why no plan is tiered.
+- The server reads every plan back and refuses checkout on a plan whose
+  cycles or prices differ from `domain.BillingPlanKey.Schedule`. A checkout
+  takes a subject, a tier, an interval and (Enterprise) bundles, never an
+  amount.
+- `billing_subscriptions` holds what PayPal last said about each
+  subscription, by subject (`repository:ID`, `namespace:ID` or
+  `enterprise:ID`, which is also PayPal's `custom_id`); one active
+  subscription per subject. Since 0174 a live row follows the units in the
+  database too (Basic on a repository, Pro on a namespace, Enterprise on an
+  enterprise). A
+  confirmation, a verified webhook and a periodic refresh read the
+  subscription again from PayPal; a second subscription that activates for
+  the same space, or a second use of the promotion, is cancelled at PayPal
+  and grants nothing (the operator is told to refund a first payment).
+- Billing is off unless every `PAYPAL_*` variable is set; then every billing
+  route answers 503 and nothing else changes (self-hosted servers).
+- Keys, webhook signatures and buyer details are never logged.
+
+### Why these numbers
+
+- Fixed cost at launch is about $100 a month (larger Render API, MCP and
+  database plans, Vercel Pro).
+- After PayPal's fee (about 4.4% + $0.49), Basic monthly leaves about $11 and
+  Pro monthly about $22.5; five to ten paying spaces cover the fixed cost.
+- Storage costs about $0.30 per GB a month in the database: a full Basic
+  space about $3. A full Pro space (about $30) loses money on its own, which
+  is accepted because most spaces hold a few GiB.
+- One Enterprise bundle leaves about $181 after fees. Held in the database,
+  1 TiB would lose money from about 300 GiB; Enterprise has no limit, and
+  the operator is told past 1 TiB a bundle to offer a custom contract, until
+  conversation documents move to object storage (a later, separate change),
+  where 1 TiB costs about $25 a month.
+
+Namespaces of a server without billing stay in the **metering** state (empty
+`StoragePolicy.Plan`), as before.
+
+## Earlier drafts — superseded
+
+Kept as design history. On 2026-09-16 CXTHub decided to operate free during its
+initial phase, with the plan names **Free**, **Team** and **Enterprise** and
+prices to be decided after observing real use. Earlier proposals were
+storage-based pricing rather than charging for AI agent seats; 10 GiB included
+and USD 0.07 per additional GiB-month (withdrawn); and Enterprise with 50 GiB
+included and metered excess, which the operator can still provision with
+`cxt-admin --namespace … --policy …` (billing never changes a `team` or `enterprise`
+plan). A 2026-12-01 draft priced Basic and Pro by the person, with seat
+limits, and an "Unlimited" plan at $97 per ten people; it was replaced by the
+decision above before it was turned on.
+
+## Reviewing the prices
+
+Review retained-byte growth and deduplication, active repositories,
+collaboration patterns, read and search cost, and direct customer feedback,
+separating ordinary use from short test spikes. Prefer aggregate operational
+measurements over collecting conversation content; billing adds no tracking
+SDK or analytics collection. Prices change by creating new PayPal plans and
+pointing the `PAYPAL_PLAN_*` variables at them, with the expected prices in
+`domain.BillingPlanKey.Schedule` changed in the same release: existing
+subscriptions stay on the plans they were bought on.

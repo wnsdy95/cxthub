@@ -3,8 +3,8 @@
 // Authentication status is represented by the `me` query: success (200) → logged in, failure (401) → logged out.
 // Tokens are stored in HttpOnly cookies, which JS cannot read, so cookie validity is determined by the single judge, the `me` query on the server.
 import { useEffect, useRef } from 'react';
-import { useQuery, useInfiniteQuery, useMutation, useQueryClient, keepPreviousData } from '@tanstack/react-query';
-import { api } from './api';
+import { useQuery, useInfiniteQuery, useMutation, useQueryClient, keepPreviousData, queryOptions } from '@tanstack/react-query';
+import { api, type UserPatch } from './api';
 import { documentReadRetry } from './readRetry';
 import type { User } from './types';
 import { firebaseEnabled, devIdpToken, firebaseEmailIdToken, firebaseEmailSignUp, firebaseSocialIdToken, firebaseVerification, firebaseSignOut } from './auth';
@@ -17,8 +17,10 @@ import { followRevision, SESSIONS_FALLBACK_MS, VIEW_REVISION_MS, type SeenRevisi
 // ── Authentication/Query ─────────────────────────────────────────
 // me: Called once on boot to check cookie session validity. A 401 is normal (not logged in), so no retry.
 // retryOnMount:false is crucial — without it, components subscribing to an errored `me` query would re-query on mount, causing status='pending' (no data) and me.isLoading to become true. This would cause an infinite loop of /me unmounting and remounting in the App's loading gate.
+// The options are shared so that a read started before /me answers can wait for the same answer (TokenActivity).
+export const meQuery = queryOptions<User | null>({ queryKey: ['me'], queryFn: api.me, retry: false, retryOnMount: false, staleTime: Infinity });
 export function useMe() {
-  return useQuery({ queryKey: ['me'], queryFn: api.me, retry: false, retryOnMount: false, staleTime: Infinity });
+  return useQuery(meQuery);
 }
 function useAuthed() {
   return Boolean(useMe().data);
@@ -46,7 +48,7 @@ export function useUpdateOrganization() {
     onSuccess: (organization) => {
       qc.setQueryData(['organization', organization.id], organization);
       void qc.invalidateQueries({ queryKey: ['organizations'] });
-      void qc.invalidateQueries({ queryKey: ['publicOrganization', organization.slug] });
+      void qc.invalidateQueries({ queryKey: ['publicNamespace', organization.slug] });
     },
   });
 }
@@ -128,11 +130,11 @@ export function useCreateOrganizationRepository() {
 export function useUpdateMe() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: (patch: { username?: string; nickname?: string; avatar?: string; locale?: string }) =>
-      api.updateMe(patch),
+    mutationFn: (patch: UserPatch) => api.updateMe(patch),
     onSuccess: (u) => {
       qc.setQueryData(['me'], u);
-      void qc.invalidateQueries({ queryKey: ['publicUser'] });
+      void qc.invalidateQueries({ queryKey: ['publicNamespace'] });
+      void qc.invalidateQueries({ queryKey: ['publicUser'] }); // token activity, which a setting can hide
       qc.invalidateQueries({ queryKey: ['repositories'] }); // owner_username denormalization reflected
     },
   });
@@ -270,7 +272,7 @@ export function useCreateRepository() {
     mutationFn: (name: string) => api.createRepository(name),
     onSuccess: (repository) => Promise.all([
       qc.invalidateQueries({ queryKey: ['repositories'] }),
-      qc.invalidateQueries({ queryKey: ['publicUser', repository.owner_username] }),
+      qc.invalidateQueries({ queryKey: ['publicNamespace', repository.owner_username] }),
     ]),
   });
 }

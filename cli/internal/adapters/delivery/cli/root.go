@@ -135,6 +135,12 @@ func Run(c *Container, args []string) error {
 		}
 		switch parsed.first() {
 		case "push":
+			if parsed.has("--usage") {
+				return RunSegmentsPushUsage(ctx, uploader, cwd, parsed.positionals[1:], parsed.has("--json"), os.Stdout)
+			}
+			if parsed.has("--drop-missing") {
+				return RunSegmentsPushDroppingMissing(ctx, uploader, cwd, parsed.positionals[1:], parsed.has("--json"), os.Stdout)
+			}
 			return RunSegmentsPush(ctx, uploader, cwd, parsed.positionals[1:], parsed.has("--json"), os.Stdout)
 		case "log":
 			return RunSegmentsLog(ctx, care, cwd, parsed.positionals[1:], parsed.has("--json"), os.Stdout)
@@ -149,7 +155,7 @@ func Run(c *Container, args []string) error {
 		case "archive", "unarchive":
 			return RunSegmentsArchive(ctx, care, cwd, parsed.positionals[1:], parsed.first() == "archive", os.Stdout)
 		case "resend":
-			return RunSegmentsResend(ctx, uploader, cwd, parsed.positionals[1:], parsed.has("--json"), os.Stdout)
+			return RunSegmentsResend(ctx, uploader, cwd, parsed.positionals[1:], parsed.has("--drop-missing"), parsed.has("--json"), os.Stdout)
 		case "fork":
 			var forker inbound.SessionForker
 			if c != nil {

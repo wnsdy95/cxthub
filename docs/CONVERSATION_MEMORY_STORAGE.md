@@ -188,6 +188,19 @@ in `cxtd` when the API runs its own workers, otherwise in the worker process.
 - A pass over all repositories that own chunks starts at most once an hour. A
   repository with orphans is visited again when their grace period ends. Due
   repositories and the pass take turns.
+- To learn which chunks are live, a visit lists every document the repository
+  owns, 1,024 per statement, and reads the stored objects it has not read
+  before or not in their current version, until ten seconds before its
+  deadline (about ten seconds of a 20-second visit), and at least one. What it
+  read is kept in memory for later visits, so those read only documents added
+  or rewritten since; up to about 64 MiB is kept for repositories other than
+  the one being visited, the least recently visited dropped first. A
+  repository with more documents than one visit reads is read over several,
+  one a minute, and each such visit logs
+  `chunk cleanup: repository <id>: read N stored document(s), M left to read;
+  ...`. Its orphans are listed only by a visit that left no document unread,
+  against the documents the repository owns then. A restart forgets what was
+  read, so the first visits after it read everything again.
 - One transaction deletes at most 256 chunks. It starts with 16 and is resized
   from the measured cost so that the delete statements take about a second; no
   statement in it may run longer than five seconds. A report is sized the same
@@ -219,10 +232,13 @@ per-chunk locks that `PutDoc` and the chunk upload take, in the order those
 writers take them. A writer that relies on an ownership row without holding
 the per-chunk lock share-locks that row instead. The cleanup does not wait for
 a chunk lock or a row lock: a chunk another transaction is using is left for a
-later visit. With the locks held it reads the manifests and pending jobs
-again, so a manifest or job committed in the meantime keeps its chunks. A
-writer that names a chunk while it is being deleted waits for the transaction
-and then stores the chunk again.
+later visit. With the locks held it reads the pending jobs again and lists the
+repository's documents again, a page per statement, reading every one whose
+object is not in the exact version (incarnation and source version) the
+orphans were listed against, so a manifest or job committed in the meantime
+keeps its chunks, and so does a document rewritten, or deleted and stored
+again, since. A writer that names a chunk while it is being deleted waits for
+the transaction and then stores the chunk again.
 
 The grace period belongs to the ownership row, not to an upload. An upload
 that relies on a row which already existed does not restart it. Two cases
@@ -238,6 +254,26 @@ document:
 In both, the upload is refused, for example with `upload repository-owned
 chunks before finalization`, and the next sync uploads the missing chunks.
 
+### Repository size
+
+Listing the documents again under the locks costs the same for every batch
+and grows with the number of documents, all of it while the repository lock
+is held. Measured on PostgreSQL 16 with small manifests: about 0.2 s for
+25,000 documents, 0.75 s for 100,000 and 2.5 s for 300,000. A transaction
+therefore stops that check once it has held the lock for two seconds, rolls
+back, and fails the visit with `chunk cleanup failed: repository <id>: the
+check under the repository lock ran out of time listing the repository's
+documents again (limit 2s): ...`. Nothing is removed or reported; the orphans
+stay tracked and the repository is tried again on a later pass, about once an
+hour. A repository with more than roughly 250,000 documents is thus never
+cleaned or reported, and the lock is held for at most about two seconds an
+hour for it. The visit's own listing, outside the locks, grows the same way
+(about 2.5 s for 300,000 documents, 9 to 11 s for 800,000), so somewhere past
+a million documents a 20-second visit cannot even list them. Lifting either
+limit needs a way to find the documents changed since a listing without
+listing them all, which means a schema migration (for example a
+per-repository change sequence kept by a trigger, with an index).
+
 ### Repositories that are skipped
 
 A repository is left untouched, for the whole visit, when one of its document
@@ -245,8 +281,8 @@ objects cannot be accounted for completely: an unknown representation, a
 corrupt object, a pending job that cannot be read, or a legacy whole-body
 document larger than 16 MiB. An object the cleanup does not understand might
 name chunks in a way it cannot see. The worker logs the repository and the
-reason on each pass, forgets what it was tracking there, and continues with
-the next repository.
+reason on each pass, forgets what it was tracking and what it read there, and
+continues with the next repository.
 
 ### Storage accounting
 

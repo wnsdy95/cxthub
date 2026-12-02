@@ -37,6 +37,8 @@ try {
       platform: 'node',
       target: 'node20',
       define: { 'import.meta.env': '{}' },
+      // Vite serves an imported SVG as its URL; a data URL is the same kind of string.
+      loader: { '.svg': 'dataurl' },
     });
     await import(pathToFileURL(outfile).href);
     executed++;

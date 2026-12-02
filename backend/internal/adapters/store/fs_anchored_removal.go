@@ -14,9 +14,9 @@ import (
 
 var _ outbound.AnchoredRemovalStore = (*FSStore)(nil)
 
-// DeleteAnchoredSession removes a session's report file and, from the
-// repository's lists, its summaries and its open ranges. The commit index is
-// derived from the stored reports and needs no change.
+// DeleteAnchoredSession removes a session's report file, its usage file and,
+// from the repository's lists, its summaries and its open ranges. The commit
+// index is derived from the stored reports and needs no change.
 func (s *FSStore) DeleteAnchoredSession(ctx context.Context, repo domain.ContentHash, provider domain.ProviderKind, sessionID string) error {
 	if err := validateHash(repo); err != nil {
 		return err
@@ -65,6 +65,9 @@ func (s *FSStore) DeleteAnchoredSession(ctx context.Context, repo domain.Content
 		if err := writeRepoJSON(s.anchoredPublicationPath(repo), keptPublications); err != nil {
 			return err
 		}
+	}
+	if err := os.Remove(s.anchoredUsagePath(repo, provider, sessionID)); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
 	}
 	if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return err

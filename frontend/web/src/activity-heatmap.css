@@ -1,0 +1,131 @@
+/* Activity heatmap (components/ActivityHeatmap.tsx) and the profile's token activity section.
+   Plain CSS. Every color derives from the app's tokens, so an app-wide theme carries it.
+   Classes start with heatmap- and stay clear of the global single-word ones. */
+.heatmap {
+  --heatmap-cell: 11px;
+  --heatmap-gap: 3px;
+  --heatmap-radius: 2px;
+  --heatmap-axis: 30px;
+  --heatmap-month-h: 15px;
+  --heatmap-pad: 4px;
+  --heatmap-fade: 28px;
+  --heatmap-l0: var(--hover);
+  --heatmap-l1: color-mix(in srgb, var(--ok) 25%, var(--bg));
+  --heatmap-l2: color-mix(in srgb, var(--ok) 50%, var(--bg));
+  --heatmap-l3: color-mix(in srgb, var(--ok) 75%, var(--bg));
+  --heatmap-l4: var(--ok);
+  --heatmap-edge: color-mix(in srgb, var(--ink) 6%, transparent);
+  min-width: 0;
+}
+.heatmap-head { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 10px 16px; margin-bottom: 4px; }
+.heatmap-summary { margin: 0 0 14px; color: var(--muted); font-size: 0.84rem; font-variant-numeric: tabular-nums; }
+
+/* The view switch: three native radios drawn as a segmented control. */
+.heatmap-views { display: inline-flex; gap: 2px; min-width: 0; margin: 0; padding: 3px; border: 1px solid var(--line); border-radius: 8px; }
+.heatmap-view { position: relative; display: inline-flex; }
+.heatmap-view input { position: absolute; width: 1px; height: 1px; margin: 0; opacity: 0; overflow: hidden; pointer-events: none; }
+.heatmap-view span { display: inline-block; padding: 4px 12px; border-radius: 5px; color: var(--muted); font-size: 0.78rem; font-weight: 500;
+  white-space: nowrap; text-align: center; cursor: pointer; transition: background-color 0.15s, color 0.15s; }
+.heatmap-view span:hover { color: var(--text); }
+.heatmap-view input:checked + span { background: var(--ink); color: #fff; }
+.heatmap-view input:focus-visible + span { outline: 1.5px solid var(--ink); outline-offset: 2px; }
+
+.heatmap-stats { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; margin: 0 0 14px; }
+.heatmap-stats > div { min-width: 0; padding: 9px 12px; border: 1px solid var(--line); border-radius: 8px; }
+.heatmap-stats dt { color: var(--muted); font-size: 0.74rem; }
+.heatmap-stats dd { margin: 2px 0 0; color: var(--ink); font-size: 1.08rem; font-weight: 600; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+
+/* The grid and its legend share one frame, so the legend reads as the grid's own. */
+.heatmap-panel { min-width: 0; padding: 10px 12px 10px; border: 1px solid var(--line); border-radius: 8px; }
+
+/* Weekday labels stay outside the scroll box, so they remain while the weeks scroll. */
+.heatmap-body { display: flex; align-items: flex-start; min-width: 0; }
+.heatmap-axis { flex: none; display: grid; grid-template-rows: repeat(7, var(--heatmap-cell)); row-gap: var(--heatmap-gap); width: var(--heatmap-axis);
+  padding-top: calc(var(--heatmap-pad) + var(--heatmap-month-h) + var(--heatmap-gap)); }
+.heatmap-axis span { color: var(--muted); font-size: 0.64rem; line-height: var(--heatmap-cell); white-space: nowrap; overflow: hidden; }
+
+/* The scroll box fades only an edge that still hides something. */
+.heatmap-scroll { flex: 1 1 auto; min-width: 0; overflow-x: auto; overflow-y: hidden; overscroll-behavior-inline: contain; scrollbar-width: thin;
+  padding: var(--heatmap-pad); scroll-padding-inline: var(--heatmap-fade); }
+.heatmap-scroll[data-fade="right"] { -webkit-mask-image: linear-gradient(to right, #000 calc(100% - var(--heatmap-fade)), transparent); mask-image: linear-gradient(to right, #000 calc(100% - var(--heatmap-fade)), transparent); }
+.heatmap-scroll[data-fade="left"] { -webkit-mask-image: linear-gradient(to right, transparent, #000 var(--heatmap-fade)); mask-image: linear-gradient(to right, transparent, #000 var(--heatmap-fade)); }
+.heatmap-scroll[data-fade="both"] { -webkit-mask-image: linear-gradient(to right, transparent, #000 var(--heatmap-fade), #000 calc(100% - var(--heatmap-fade)), transparent);
+  mask-image: linear-gradient(to right, transparent, #000 var(--heatmap-fade), #000 calc(100% - var(--heatmap-fade)), transparent); }
+
+.heatmap-grid { width: max-content; animation: heatmap-in 0.15s ease; }
+@keyframes heatmap-in { from { opacity: 0; } }
+.heatmap-cell { flex: none; width: var(--heatmap-cell); height: var(--heatmap-cell); border-radius: var(--heatmap-radius); background: var(--heatmap-l0);
+  box-shadow: inset 0 0 0 1px var(--heatmap-edge); }
+.heatmap-cell[data-level="1"] { background: var(--heatmap-l1); }
+.heatmap-cell[data-level="2"] { background: var(--heatmap-l2); }
+.heatmap-cell[data-level="3"] { background: var(--heatmap-l3); }
+.heatmap-cell[data-level="4"] { background: var(--heatmap-l4); }
+.heatmap-cell[data-empty] { background: transparent; box-shadow: none; }
+.heatmap-grid .heatmap-cell[tabindex] { cursor: default; outline: 1px solid transparent; outline-offset: 0; transition: outline-color 0.1s; }
+.heatmap-grid .heatmap-cell[tabindex]:hover { outline-color: color-mix(in srgb, var(--ink) 55%, transparent); }
+.heatmap-grid .heatmap-cell[tabindex]:focus { outline: 1.5px solid var(--ink); outline-offset: 1px; border-radius: var(--heatmap-radius); }
+
+/* Calendar: weeks as columns, weekdays as rows. */
+.heatmap-month-labels, .heatmap-grid[data-view="calendar"] .heatmap-row { display: grid; grid-template-columns: repeat(var(--heatmap-weeks), var(--heatmap-cell)); column-gap: var(--heatmap-gap); }
+.heatmap-month-labels { width: max-content; height: var(--heatmap-month-h); margin-bottom: var(--heatmap-gap); }
+.heatmap-month-labels span { grid-row: 1; color: var(--muted); font-size: 0.64rem; line-height: var(--heatmap-month-h); white-space: nowrap; }
+.heatmap-grid[data-view="calendar"] { display: flex; flex-direction: column; gap: var(--heatmap-gap); }
+
+/* Weekdays: one bar per weekday, its heaviest days first. */
+.heatmap-grid[data-view="weekdays"] { display: flex; flex-direction: column; gap: 4px; }
+.heatmap-grid[data-view="weekdays"] .heatmap-row { display: flex; align-items: center; gap: var(--heatmap-gap); }
+.heatmap-rowhead { flex: none; width: 86px; padding-right: 6px; color: var(--muted); font-size: 0.68rem; line-height: var(--heatmap-cell); font-variant-numeric: tabular-nums;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+/* Months: a column per month, its active days stacked two wide from the bottom. */
+.heatmap-grid[data-view="months"] { display: flex; align-items: flex-end; gap: 10px; }
+.heatmap-month { display: flex; flex-direction: column-reverse; align-items: center; gap: 5px; min-width: calc(2 * var(--heatmap-cell) + var(--heatmap-gap)); }
+.heatmap-stack { display: flex; flex-wrap: wrap-reverse; align-content: flex-start; gap: var(--heatmap-gap); width: calc(2 * var(--heatmap-cell) + var(--heatmap-gap));
+  height: calc(var(--heatmap-stack-rows, 1) * (var(--heatmap-cell) + var(--heatmap-gap)) - var(--heatmap-gap)); }
+.heatmap-month-name { color: var(--muted); font-size: 0.64rem; line-height: 1; white-space: nowrap; }
+
+.heatmap-foot { display: flex; align-items: flex-start; justify-content: space-between; flex-wrap: wrap; gap: 8px 20px; margin-top: 6px; }
+.heatmap-note { flex: 1 1 280px; min-width: 0; margin: 0; color: var(--muted); font-size: 0.74rem; line-height: 1.55; }
+.heatmap-note a { color: var(--text); }
+.heatmap-legend { flex: none; display: flex; align-items: center; gap: var(--heatmap-gap); margin-left: auto; color: var(--muted); font-size: 0.68rem; }
+.heatmap-legend > span:first-child { margin-right: 2px; }
+.heatmap-legend > span:last-child { margin-left: 2px; }
+
+/* One tooltip, fixed to the viewport: no scroll box or edge fade can clip it. Above the topbar (30), below menus (41, 200). */
+.heatmap-tip { position: fixed; top: 0; left: 0; z-index: 35; display: flex; flex-direction: column; max-width: calc(100vw - 16px); padding: 6px 9px;
+  border-radius: 6px; background: var(--ink); color: #fff; font-size: 0.74rem; line-height: 1.4; white-space: nowrap; pointer-events: none;
+  box-shadow: 0 4px 14px rgba(20, 24, 29, 0.18); opacity: 0; visibility: hidden; transition: opacity 0.12s ease, visibility 0s linear 0.12s; }
+.heatmap-tip[data-open="true"] { opacity: 1; visibility: visible; transition: opacity 0.12s ease; }
+.heatmap-tip strong { font-weight: 600; font-variant-numeric: tabular-nums; }
+.heatmap-tip span { color: color-mix(in srgb, #fff 78%, var(--ink)); }
+
+.heatmap-sr { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip: rect(0 0 0 0); clip-path: inset(50%); white-space: nowrap; border: 0; }
+
+/* The profile section's own states. */
+.heatmap-skel { height: 196px; border-radius: 8px; margin-top: 10px; }
+.heatmap-error { margin: 8px 0 4px; color: var(--muted); font-size: 0.84rem; }
+.heatmap-section button.ghost.heatmap-retry { margin-left: -8px; }
+.heatmap-hint { margin: 12px 0 0; padding: 10px 12px; border: 1px dashed var(--line); border-radius: 8px; color: var(--muted); font-size: 0.8rem; line-height: 1.6; }
+.heatmap-hint code { font-size: 0.92em; color: var(--text); }
+
+@media (max-width: 720px) {
+  .heatmap-head { flex-direction: column; align-items: stretch; }
+  .heatmap-views { display: flex; }
+  .heatmap-view { flex: 1 1 0; }
+  .heatmap-view span { width: 100%; padding: 5px 6px; }
+  .heatmap-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+  .heatmap-legend { margin-left: 0; }
+  .heatmap-panel { padding: 8px 8px 10px; }
+}
+
+/* Less motion: no fades, no crossfade, no hover easing (smooth scrolling is turned off in the component). */
+@media (prefers-reduced-motion: reduce) {
+  .heatmap, .heatmap * { transition: none !important; animation: none !important; }
+}
+
+@media (forced-colors: active) {
+  .heatmap .heatmap-cell, .heatmap-grid .heatmap-cell[tabindex] { forced-color-adjust: none; box-shadow: none; outline: 1px solid CanvasText; outline-offset: -1px; }
+  .heatmap .heatmap-cell[data-empty] { outline: none; }
+  .heatmap-grid .heatmap-cell[tabindex]:focus { outline: 2px solid Highlight; outline-offset: 1px; }
+  .heatmap-view input:checked + span { forced-color-adjust: none; background: Highlight; color: HighlightText; }
+}

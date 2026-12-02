@@ -13,10 +13,11 @@ import { Logo } from './Logo';
 import { ErrorText } from './SpaceParts';
 import { spaceRoleLabel } from '../accountText';
 import { AccountSettings } from './Settings';
+import { BillingSettings } from './BillingSettings';
 
 export function AccountPage({ user, section, create = false }: { user: User; section: AccountSection; create?: boolean }) {
   const t = useT();
-  const title = section === 'account' ? t('settings.account') : create
+  const title = section === 'account' ? t('settings.account') : section === 'billing' ? t('billing.title') : create
     ? t(section === 'organizations' ? 'organization.createTitle' : 'enterprise.create')
     : t(section === 'organizations' ? 'accountNav.organizations' : 'accountNav.enterprises');
   return <div className="app account-app">
@@ -27,16 +28,17 @@ export function AccountPage({ user, section, create = false }: { user: User; sec
     <div className="account-layout">
       <nav className="account-nav" aria-label={t('accountNav.navigation')}>
         <AppLink href={`/${encodeURIComponent(user.username)}`}>{t('accountNav.profile')}</AppLink>
-        {(['organizations', 'enterprises', 'account'] as const).map((item) => <AppLink key={item} href={accountPath(item)} aria-current={section === item ? 'page' : undefined}>
-          {t(item === 'account' ? 'settings.account' : item === 'organizations' ? 'accountNav.organizations' : 'accountNav.enterprises')}
+        {(['organizations', 'enterprises', 'billing', 'account'] as const).map((item) => <AppLink key={item} href={accountPath(item)} aria-current={section === item ? 'page' : undefined}>
+          {t(item === 'account' ? 'settings.account' : item === 'billing' ? 'billing.title' : item === 'organizations' ? 'accountNav.organizations' : 'accountNav.enterprises')}
         </AppLink>)}
       </nav>
       <main className="account-main" key={`${user.id}:${section}:${create}`}>
         <div className="account-page-heading">
           <h1>{title}</h1>
           {section === 'account' && <p>{t('accountUI.intro')}</p>}
+          {section === 'billing' && <p>{t('billing.intro')}</p>}
         </div>
-        {section === 'account' ? <AccountSettings user={user} /> : create ? <CreateSpace section={section} /> : section === 'organizations' ? <OrganizationDirectory /> : <EnterpriseDirectory />}
+        {section === 'account' ? <AccountSettings user={user} /> : section === 'billing' ? <BillingSettings /> : create ? <CreateSpace section={section} /> : section === 'organizations' ? <OrganizationDirectory /> : <EnterpriseDirectory />}
       </main>
     </div>
   </div>;
@@ -45,7 +47,7 @@ export function AccountPage({ user, section, create = false }: { user: User; sec
 type Space = { id: string; name: string; slug: string; logo?: string; effective_role?: string };
 
 function SpaceDirectory({ section, spaces, loading, error, retry }: {
-  section: Exclude<AccountSection, 'account'>;
+  section: Exclude<AccountSection, 'account' | 'billing'>;
   spaces: Space[];
   loading: boolean;
   error: Error | null;
@@ -81,7 +83,7 @@ function EnterpriseDirectory() {
   return <SpaceDirectory section="enterprises" spaces={query.data ?? []} loading={query.isPending} error={query.error} retry={() => void query.refetch()} />;
 }
 
-function SpaceForm({ section, onSubmit, busy, error }: { section: Exclude<AccountSection, 'account'>; onSubmit: (name: string, slug: string) => void; busy: boolean; error: Error | null }) {
+function SpaceForm({ section, onSubmit, busy, error }: { section: Exclude<AccountSection, 'account' | 'billing'>; onSubmit: (name: string, slug: string) => void; busy: boolean; error: Error | null }) {
   const t = useT();
   const [name, setName] = useState('');
   const [slug, setSlug] = useState('');
@@ -102,7 +104,7 @@ function SpaceForm({ section, onSubmit, busy, error }: { section: Exclude<Accoun
   </form>;
 }
 
-function CreateSpace({ section }: { section: Exclude<AccountSection, 'account'> }) {
+function CreateSpace({ section }: { section: Exclude<AccountSection, 'account' | 'billing'> }) {
   return section === 'organizations' ? <CreateOrganization /> : <CreateEnterprise />;
 }
 

@@ -6,7 +6,7 @@ type RepositoryAddress = Pick<Repository, 'id' | 'owner_username' | 'slug'>;
 const RESERVED = new Set(['invite', 'w', 'login', 'settings', 'pricing', 'api', 'assets', 'public', 'admin', 'static', 'cxt', 'connect', 'oauth', 'mcp', 'enterprises']);
 /** The tabs of a repository. An address that names none shows the sessions tab. */
 type RepositoryTab = 'members' | 'connections' | 'sessions' | 'settings';
-export type AccountSection = 'organizations' | 'enterprises' | 'account';
+export type AccountSection = 'organizations' | 'enterprises' | 'account' | 'billing';
 const TABS = new Set<RepositoryTab>(['members', 'connections', 'sessions', 'settings']);
 /** What the sessions tab shows. It is the only selection below a tab that the address holds. */
 export type AnchoredSelection =
@@ -110,7 +110,7 @@ function parseAnchoredSelection(query: URLSearchParams): AnchoredSelection | und
 export function enterprisePath(slug: string): string { return `/enterprises/${encodeURIComponent(slug)}`; }
 export function accountPath(section: AccountSection): string { return `/settings/${section}`; }
 export function repositoryCreationPath(): string { return '/settings/repositories/new'; }
-export function accountCreationPath(section: Exclude<AccountSection, 'account'>): string { return `${accountPath(section)}/new`; }
+export function accountCreationPath(section: 'organizations' | 'enterprises'): string { return `${accountPath(section)}/new`; }
 export function invitePath(token: string): string { return `/invite/${encodeURIComponent(token)}`; }
 export function parseRoute(pathname: string = location.pathname, search: string = typeof location === 'undefined' ? '' : location.search): Route {
  let segments: string[];
@@ -122,7 +122,7 @@ export function parseRoute(pathname: string = location.pathname, search: string 
  if (segments[0] === 'settings') {
   const section = segments[1];
   if (segments.length === 3 && section === 'repositories' && segments[2] === 'new') return { kind: 'repositoryCreate' };
-  if (segments.length === 2 && (section === 'account' || section === 'organizations' || section === 'enterprises')) return { kind: 'account', section };
+  if (segments.length === 2 && (section === 'account' || section === 'organizations' || section === 'enterprises' || section === 'billing')) return { kind: 'account', section };
   if (segments.length === 3 && segments[2] === 'new' && (section === 'organizations' || section === 'enterprises')) return { kind: 'account', section, create: true };
   return { kind: 'notFound' };
  }

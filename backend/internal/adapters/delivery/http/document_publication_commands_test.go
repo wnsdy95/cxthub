@@ -224,7 +224,7 @@ func TestDocumentPublicationHTTPPreservesCommandErrors(test *testing.T) {
 			{name: "not found", err: domain.ErrNotFound, status: http.StatusNotFound, code: "not_found"},
 			{name: "identity", err: domain.ErrUnsupportedDocumentIdentity, status: http.StatusConflict, code: "unsupported_document_identity"},
 			{name: "upgrade", err: domain.ErrDocumentIdentityUpgradeRequired, status: http.StatusConflict, code: "document_identity_upgrade_required"},
-			{name: "storage limit", err: domain.ErrStorageLimit, status: http.StatusConflict, code: "storage_limit"},
+			{name: "storage limit", err: domain.ErrStorageLimit, status: http.StatusPaymentRequired, code: "storage_limit"},
 			{name: "overload", err: domain.ErrResourceOverloaded, status: http.StatusServiceUnavailable, code: "resource_overloaded", retry: "1"},
 			{name: "internal", err: errors.New("private publication storage detail"), status: http.StatusInternalServerError, code: "internal"},
 		} {

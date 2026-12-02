@@ -1,6 +1,6 @@
 import { expect, test } from '@playwright/test';
 import { createHash } from 'node:crypto';
-import { capturePageErrors, installApiFixture, type ApiRequest, type ApiResponse } from './api-fixture';
+import { capturePageErrors, installApiFixture, renderedAnswer, type ApiRequest, type ApiResponse } from './api-fixture';
 import { ko } from '../src/i18n/locales/ko';
 
 const repoId = 'repo-1';
@@ -49,6 +49,7 @@ test('landing renders every captured product view without placeholders', async (
     if (method === 'GET' && pathname === '/api/v1/me') {
       return { status: 401, body: { error: { message: 'anonymous fixture' } } };
     }
+    if (method === 'GET' && pathname === '/api/v1/billing/plans') return billingOff;
     return undefined;
   });
 
@@ -100,8 +101,12 @@ test('landing renders every captured product view without placeholders', async (
   expect(unexpected).toEqual([]);
 });
 
+/** A server without billing: the pricing page shows its built-in price list. */
+const billingOff: ApiResponse = { status: 503, body: { error: { code: 'billing_unavailable', message: 'billing is not available on this server' } } };
+
 function anonymousApi({ method, pathname }: ApiRequest): ApiResponse | undefined {
   if (method === 'GET' && pathname === '/api/v1/me') return { status: 401, body: { error: { message: 'anonymous fixture' } } };
+  if (method === 'GET' && pathname === '/api/v1/billing/plans') return billingOff;
   return undefined;
 }
 
@@ -255,27 +260,49 @@ test('signed in, the landing and pricing lead to my repositories', async ({ page
   await expect(page).toHaveURL(/\/alice$/);
 });
 
-test('pricing offers free access without a billable allowance or calculator', async ({ page }) => {
+test('pricing shows four plans with unlimited teammates, the launch offer and Enterprise bundles', async ({ page }) => {
   const pageErrors = capturePageErrors(page);
   const unexpected = await installApiFixture(page, ({ method, pathname }) => {
     if (method === 'GET' && pathname === '/api/v1/me') {
       return { status: 401, body: { error: { message: 'anonymous fixture' } } };
     }
+    if (method === 'GET' && pathname === '/api/v1/billing/plans') return billingOff;
     return undefined;
   });
 
   await page.goto('/pricing');
   await expect(page).toHaveURL(/\/pricing$/);
-  await expect(page.locator('.pricing-hero h1')).toHaveText('Build with context. Start free.');
-  await expect(page.locator('.pricing-free')).toContainText('$0');
-  await expect(page.locator('.pricing-includes')).toContainText('No storage overage charges');
-  await expect(page.locator('.pricing-notice')).toContainText('They do not create a bill.');
-  await expect(page.locator('#future-plans-title')).toHaveText('Designed around how you work');
-  await expect(page.locator('#pricing-storage')).toHaveCount(0);
-  await expect(page.locator('.pricing-overage')).toHaveCount(0);
-  await expect(page.getByText('$0.07', { exact: false })).toHaveCount(0);
+  await expect(page.locator('.pricing-hero h1')).toHaveText('Any number of teammates. Pay for the storage you use.');
+  await expect(page.locator('article.pricing-card')).toHaveCount(4);
+  for (const tier of ['free', 'basic', 'pro', 'enterprise']) {
+    await expect(page.locator(`.pricing-tier-${tier} .pricing-includes`)).toContainText('Unlimited teammates');
+  }
+  await expect(page.locator('#pricing-pro-title')).toHaveText('Pro');
+  await expect(page.locator('.pricing-tier-pro .pricing-price')).toContainText('$24');
+  await expect(page.locator('.pricing-tier-pro .pricing-badge')).toHaveText('First month free');
+  await expect(page.locator('.pricing-tier-enterprise .pricing-price')).toContainText('$190');
+  // Each card names its unit.
+  await expect(page.locator('.pricing-tier-free .pricing-unit')).toHaveText('1 GiB for each repository');
+  await expect(page.locator('.pricing-tier-basic .pricing-unit')).toHaveText('One repository, 10 GiB');
+  await expect(page.locator('.pricing-tier-pro .pricing-unit')).toHaveText('One organization, unlimited repositories, 100 GiB shared');
+  await expect(page.locator('.pricing-tier-enterprise .pricing-unit')).toHaveText('Several teams, no storage limit, $190/mo per 10 people');
+  await expect(page.locator('.pricing-tier-enterprise .pricing-includes')).toContainText('$19/mo per person');
+  await expect(page.locator('.pricing-tier-enterprise .pricing-features li.soon')).toHaveCount(5);
+  await expect(page.locator('.pricing-tier-enterprise .pricing-features li', { hasText: 'SCIM provisioning' })).toContainText('Coming');
+  await expect(page.locator('.pricing-tier-enterprise .pricing-features li', { hasText: 'OIDC and SAML sign-in' }).locator('.pricing-soon')).toHaveCount(0);
+  await expect(page.locator('.pricing-tier-enterprise .pricing-contact')).toContainText('custom contract');
+  await expect(page.locator('.pricing-compare')).toHaveCount(0);
+  await page.getByRole('button', { name: 'Annual', exact: true }).click();
+  await expect(page.locator('.pricing-tier-pro .pricing-price')).toContainText('$240');
+  await expect(page.locator('.pricing-tier-pro .pricing-badge')).toHaveText('First year 40% off');
+  await expect(page.locator('.pricing-tier-pro .pricing-first')).toContainText('First year $144');
+  await expect(page.locator('.pricing-tier-basic .pricing-badge')).toHaveText('First year 30% off');
+  await expect(page.locator('.pricing-tier-enterprise .pricing-first')).toContainText('First year $1,140');
+  await page.locator('.pricing-tier-pro').getByRole('button').click();
+  await expect(page.locator('.auth-card')).toBeVisible();
 
   await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto('/pricing');
   await expect(page.locator('.pricing-card').first()).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
   expect(pageErrors).toEqual([]);
@@ -534,11 +561,8 @@ test('Organization owner opens repositories directly and retains audited adminis
     if (method === 'GET' && pathname === '/api/v1/me') {
       return { body: { id: 'owner-1', email: 'owner@acme.test', name: 'Owner', username: 'owner', locale: 'en' } };
     }
-    if (method === 'GET' && pathname === '/api/v1/public/users/acme') {
-      return { status: 404, body: { error: { message: 'not a user namespace' } } };
-    }
-    if (method === 'GET' && pathname === '/api/v1/public/organizations/acme') {
-      return { body: { ...organization, repositories: [] } };
+    if (method === 'GET' && pathname === '/api/v1/public/namespaces/acme') {
+      return { body: { kind: 'organization', ...organization, repositories: [] } };
     }
     if (method === 'GET' && pathname === '/api/v1/organizations') return { body: [organization] };
     if (method === 'GET' && pathname === `/api/v1/organizations/${organizationId}`) return { body: organization };
@@ -646,11 +670,19 @@ test('real cxtd wire renders a newly created public profile', async ({ page }, t
   const logout = await api.delete('/api/v1/auth/session', { headers: mutationHeaders });
   expect(logout.ok()).toBe(true);
 
+  const tokenActivity = renderedAnswer(page, (url) => url.pathname === `/api/v1/public/users/${encodeURIComponent(me.username)}/token-activity`);
   await page.goto(`/${encodeURIComponent(me.username)}`);
   await expect(page.locator('.profile-name')).toHaveText('Browser E2E');
   await expect(page.locator('.repository-card-name').filter({ hasText: repositoryName })).toHaveCount(1);
-  // The profile shows repositories only: what it once counted per day were captures.
+  // The old capture graph and feed are gone.
   await expect(page.locator('.contrib-legend, .act')).toHaveCount(0);
+  // Token activity counts only what a visitor can open, and this person has no session yet: the
+  // server says there is nothing (or, without the endpoint yet, 404), and once the page has
+  // rendered that answer the section stays out of the way.
+  const answer = await tokenActivity;
+  expect([200, 404]).toContain(answer.status());
+  if (answer.status() === 200) expect(await answer.json()).toMatchObject({ view: 'open', days: [], total: 0, hidden: false });
+  await expect(page.locator('.heatmap-section')).toHaveCount(0);
   expect(pageErrors).toEqual([]);
 });
 

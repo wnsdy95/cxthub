@@ -352,16 +352,19 @@ func TestChunksOffStartsNothing(test *testing.T) {
 func TestChunksReportLogsWhatWouldBeRemoved(test *testing.T) {
 	synctest.Test(test, func(test *testing.T) {
 		logs := captureLog(test)
-		repo, other, broken := chunkRepo(1), chunkRepo(2), chunkRepo(3)
+		repo, other, broken, large := chunkRepo(1), chunkRepo(2), chunkRepo(3), chunkRepo(4)
 		ticks := 0
 		store := &chunkStore{sweep: func(context.Context) (domain.DocChunkSweep, error) {
 			ticks++
 			switch ticks {
 			case 1:
-				return domain.DocChunkSweep{Repo: repo, Orphans: 9, WouldRemove: 4, WouldFreeBodies: 3, WouldFreeBytes: 4096, Deferred: 2, Waiting: 3, Untracked: 2}, nil
+				return domain.DocChunkSweep{Repo: repo, Orphans: 9, WouldRemove: 4, WouldFreeBodies: 3, WouldFreeBytes: 4096, Deferred: 2, Waiting: 3, Untracked: 2, Read: 7}, nil
 			case 2:
-				return domain.DocChunkSweep{Repo: other, Orphans: 5, Waiting: 5}, nil
+				return domain.DocChunkSweep{Repo: other, Orphans: 5, Waiting: 5, Read: 3}, nil
 			case 3:
+				// More documents than one visit reads: no orphans listed yet.
+				return domain.DocChunkSweep{Repo: large, Read: 4289, Unread: 20511}, nil
+			case 4:
 				return domain.DocChunkSweep{Repo: broken, Orphans: 1, Removed: 1, Bodies: 1, Bytes: 10}, nil
 			}
 			return domain.DocChunkSweep{}, nil
@@ -378,7 +381,7 @@ func TestChunksReportLogsWhatWouldBeRemoved(test *testing.T) {
 		synctest.Wait()
 		cancel()
 		<-done
-		if ticks != 4 {
+		if ticks != 5 {
 			test.Fatal("tick visits", ticks)
 		}
 		for _, mode := range store.modes {
@@ -390,14 +393,15 @@ func TestChunksReportLogsWhatWouldBeRemoved(test *testing.T) {
 		for _, want := range []string{
 			"chunk cleanup reports only (CXT_CHUNK_CLEANUP=report): it logs what it would remove and deletes nothing; set CXT_CHUNK_CLEANUP=delete to remove orphan chunks\n",
 			"chunk cleanup report: repository " + string(repo) + ": would remove 4 orphan chunk(s), freeing 4096 stored byte(s) in 3 chunk bodies; 2 left for a later visit, 1 waiting for the grace period, 2 not tracked yet; nothing was deleted\n",
+			"chunk cleanup: repository " + string(large) + ": read 4289 stored document(s), 20511 left to read; its orphans are listed once every document is read\n",
 			"chunk cleanup failed: repository " + string(broken) + ": " + domain.ErrIntegrity.Error() + ": chunk cleanup deleted 1 chunk grant(s) in report mode\n",
 		} {
 			if !strings.Contains(output, want) {
 				test.Fatalf("missing %q in %q", want, output)
 			}
 		}
-		if strings.Count(output, "\n") != 3 || strings.Contains(output, string(other)) || strings.Contains(output, "removed ") {
-			test.Fatal("report mode logged more than its start, its reports and its failure", output)
+		if strings.Count(output, "\n") != 4 || strings.Contains(output, string(other)) || strings.Contains(output, "removed ") {
+			test.Fatal("report mode logged more than its start, its reports, its reading and its failure", output)
 		}
 	})
 }
