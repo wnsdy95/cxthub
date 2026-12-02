@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import { createElement, type ReactElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { I18nProvider } from '../src/i18n/index.tsx';
+import { I18nProvider, translate } from '../src/i18n/index.tsx';
 import {
   DEFAULT_CATALOG, ENTERPRISE_FEATURES, bundlesFor, cycleTotal, isPayPalApproval, legalLinksReady, perPerson, planOf, scheduleFor, storageOf, tiersFor, usd,
 } from '../src/billing.ts';
@@ -79,6 +79,7 @@ test('the pricing page shows four plans, unlimited teammates on each, and what E
   assert.doesNotMatch(html, /class="pricing-compare"/, 'no comparison by people');
   assert.equal((html.match(/class="pricing-soon"/g) ?? []).length, ENTERPRISE_FEATURES.filter((f) => !f.ready).length);
   assert.ok(ENTERPRISE_FEATURES.filter((f) => !f.ready).length > 0 && ENTERPRISE_FEATURES.some((f) => f.ready));
-  assert.match(html, /\$190\/mo per 10 people \(\$19\/mo per person\)|10명당 \$190\/월\(한 사람당 \$19\/월\)/);
+  const bundle = (locale: 'en' | 'ko') => translate(locale, 'pricing.enterpriseBundle', { bundle: '$190', person: '$19', period: translate(locale, 'pricing.perMonth') });
+  assert.ok(html.includes(bundle('en')) || html.includes(bundle('ko')), 'Enterprise is priced per ten people and per person');
   assert.doesNotMatch(html, /href="\/terms"/, 'no link to a page that does not exist');
 });
