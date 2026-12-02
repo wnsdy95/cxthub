@@ -98,6 +98,8 @@ function Checkout({ overview }: { overview: BillingOverview }) {
       <p className="hint">{flat ? t('billing.flatHint', { count: plan.terms.included_seats, cap: promotionSeatCap(tier) }) : t(`billing.peopleHint_${tier}`)}</p>
       {total && <p className="billing-total"><strong>{total}</strong>{promo && <span className="pricing-badge">{t('billing.promoApplied')}</span>}</p>}
       {!plan.available && <p className="warn-red">{t('billing.planUnavailable')}</p>}
+      {!flat && quantity !== undefined && seatsOf(plan.terms, quantity) < overview.seats.used && <p className="warn-red">{t('billing.seatsBelowWriters', { used: overview.seats.used })}</p>}
+      {quantity === undefined && <p className="warn-red">{t('billing.seatsPastPlan', { max: plan.terms.max_quantity * plan.terms.seats_per_unit })}</p>}
       <p className="hint">{t('billing.consent')}</p>
       <LegalLinks />
       <button className="btn-primary" type="submit" disabled={!ready || checkout.isPending}>{t(checkout.isPending ? 'billing.subscribing' : 'billing.subscribe')}</button>
@@ -220,9 +222,9 @@ export function BillingSettings() {
         </div>
       </div>
       <dl className="storage-totals">
-        <div><dt>{t('billing.seats')}</dt><dd>{t('billing.seatsValue', { used: data.seats.used, limit: data.seats.limit })}</dd></div>
+        <div><dt>{t('billing.seats')}</dt><dd>{data.seats.unlimited ? t('billing.seatsUnlimited', { used: data.seats.used }) : t('billing.seatsValue', { used: data.seats.used, limit: data.seats.limit })}</dd></div>
       </dl>
-      {data.seats.used > data.seats.limit && <p className="warn-red">{t('billing.seatsOver')}</p>}
+      {!data.seats.unlimited && data.seats.used > data.seats.limit && <p className="warn-red">{t('billing.seatsOver')}</p>}
     </section>
     <section className="account-card" aria-labelledby="billing-storage">
       <h2 id="billing-storage">{t('billing.storage')}</h2>

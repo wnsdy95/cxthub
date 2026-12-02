@@ -52,7 +52,7 @@ function PlanCard({ plan, interval, promo, onChoose, signedIn }: { plan: Catalog
       <li>{t(`pricing.people_${tier}`, { extra })}</li>
       <li>{tier === 'unlimited' ? t('pricing.storageFair', { size: bytesLabel(plan.terms.storage_bytes) }) : t('pricing.storage', { size: bytesLabel(plan.terms.storage_bytes) })}</li>
       <li>{t('pricing.includeAgents')}</li>
-      <li>{t('pricing.readersFree')}</li>
+      {tier !== 'free' && <li>{t('pricing.readersFree')}</li>}
       {flatOffer && <li>{t('pricing.flatOffer', { count: plan.terms.included_seats, cap: promotionSeatCap(tier) })}</li>}
     </ul>
     <button className={tier === 'pro' ? 'btn-primary lg' : 'btn-secondary lg'} type="button" disabled={!plan.available} onClick={onChoose}>

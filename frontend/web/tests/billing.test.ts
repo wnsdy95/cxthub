@@ -14,7 +14,7 @@ const monthly = (tier: 'free' | 'basic' | 'pro' | 'unlimited', people: number) =
 
 test('prices follow the published plans', () => {
   assert.equal(monthly('free', 1), 0);
-  assert.equal(monthly('free', 2), undefined, 'Free is one person');
+  assert.equal(monthly('free', 40), 0, 'Free has no limit on people');
   assert.equal(monthly('basic', 1), 1200);
   assert.equal(monthly('basic', 5), 1200 + 4 * 800);
   assert.equal(monthly('basic', 6), undefined, 'Basic stops at five');
@@ -43,7 +43,8 @@ test('prices follow the published plans', () => {
 });
 
 test('the comparison marks the cheapest plan for each size', () => {
-  assert.equal(cheapestTier(DEFAULT_CATALOG, 1), 'free');
+  // Free is $0 at any size; the comparison marks the cheapest paid plan.
+  assert.equal(cheapestTier(DEFAULT_CATALOG, 1), 'basic');
   assert.equal(cheapestTier(DEFAULT_CATALOG, 2), 'basic');
   assert.equal(cheapestTier(DEFAULT_CATALOG, 9), 'pro');
   assert.equal(cheapestTier(DEFAULT_CATALOG, 10), 'unlimited');

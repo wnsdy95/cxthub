@@ -6,12 +6,12 @@ const user = { id: 'billing-user', username: 'alice', name: 'Alice', nickname: '
 const GiB = 2 ** 30;
 
 const free: BillingOverview = {
-  entitlement: { tier: 'free', quantity: 1, seats: 1, storage_bytes: GiB },
+  entitlement: { tier: 'free', quantity: 1, seats: 0, unlimited_seats: true, storage_bytes: GiB },
   subscription: null,
   next_billing_at: null,
   ends_at: null,
   pending_approval: false,
-  seats: { used: 2, limit: 1 },
+  seats: { used: 8, limit: 0, unlimited: true },
   spaces: [
     { namespace_id: 'ns-user', slug: 'alice', kind: 'user', plan: 'free', current_bytes: 1.5 * GiB, limit_bytes: GiB, state: 'read_only' },
     { namespace_id: 'ns-org', slug: 'acme', kind: 'organization', plan: 'free', current_bytes: 0.25 * GiB, limit_bytes: GiB, state: 'active' },
@@ -25,7 +25,7 @@ const pro: BillingOverview = {
   entitlement: { tier: 'pro', quantity: 4, seats: 4, storage_bytes: 100 * GiB, subscription_id: 'I-TEST1' },
   subscription: { provider: 'paypal', subscription_id: 'I-TEST1', tier: 'pro', interval: 'monthly', quantity: 4, status: 'ACTIVE', current_period_end: '2027-01-02T00:00:00Z', promo: true, activated_at: '2026-12-02T00:00:00Z', promo_ends_at: '2027-01-02T00:00:00Z', created_at: '2026-12-02T00:00:00Z', updated_at: '2026-12-02T00:00:00Z' },
   next_billing_at: '2027-01-02T00:00:00Z',
-  seats: { used: 2, limit: 4 },
+  seats: { used: 2, limit: 4, unlimited: false },
   spaces: free.spaces.map((s) => ({ ...s, plan: 'pro', limit_bytes: 100 * GiB, state: 'active' as const })),
   promotion_eligible: false,
 };
@@ -63,16 +63,22 @@ test('coming back from PayPal confirms the subscription once and cleans the addr
 });
 
 test('a free account sees its storage, its people, and a checkout that waits for the legal pages', async ({ page }) => {
+  // Eight writers on Free: Unlimited covers them, Basic (five at most) cannot.
   const errors = capturePageErrors(page);
   const fixture = await billingFixture(page, free);
   await page.goto('/settings/billing?tier=unlimited&interval=annual');
   await expect(page.locator('#billing-current')).toHaveText('Current plan: Free');
-  await expect(page.getByText('More people have write access than your plan covers.')).toBeVisible();
+  // Free has no limit on people: eight writers, no warning.
+  await expect(page.locator('.storage-totals')).toContainText('8 · no limit');
+  await expect(page.getByText('More people have write access than your plan covers.')).toHaveCount(0);
   await expect(page.locator('.billing-space.read_only')).toContainText('Read-only');
   await expect(page.locator('.billing-space.read_only [role="meter"]')).toHaveAttribute('aria-valuenow', String(GiB));
   await expect(page.getByRole('radio', { name: 'Unlimited' })).toBeChecked();
   await expect(page.getByRole('button', { name: 'Annual' })).toHaveAttribute('aria-pressed', 'true');
   await expect(page.locator('.billing-total')).toContainText('$582 the first year, then $970/year');
+  await page.getByRole('button', { name: 'Monthly' }).click();
+  await page.getByRole('radio', { name: 'Basic' }).check();
+  await expect(page.getByText('This plan covers at most 5 people.')).toBeVisible();
   await expect(page.getByText('Checkout opens once the terms of service and the refund policy are published.')).toBeVisible();
   await expect(page.getByRole('button', { name: 'Continue to PayPal' })).toBeDisabled();
   expect(errors).toEqual([]);

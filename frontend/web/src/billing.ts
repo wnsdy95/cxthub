@@ -21,6 +21,8 @@ export interface PlanTerms {
   max_quantity: number;
   storage_bytes: number;
   storage_per_unit: boolean;
+  /** Any number of people may have write access (Free). */
+  unlimited_seats?: boolean;
 }
 export interface CatalogPlan {
   terms: PlanTerms;
@@ -58,12 +60,12 @@ export interface BillingSpace {
   state: 'metering' | 'active' | 'warning' | 'overage' | 'grace' | 'read_only';
 }
 export interface BillingOverview {
-  entitlement: { tier: BillingTier; quantity: number; seats: number; storage_bytes: number; subscription_id?: string };
+  entitlement: { tier: BillingTier; quantity: number; seats: number; unlimited_seats?: boolean; storage_bytes: number; subscription_id?: string };
   subscription: BillingSubscription | null;
   next_billing_at: string | null;
   ends_at: string | null;
   pending_approval: boolean;
-  seats: { used: number; limit: number };
+  seats: { used: number; limit: number; unlimited?: boolean };
   spaces: BillingSpace[];
   promotion_eligible: boolean;
   promotion_until: string;
@@ -97,7 +99,7 @@ export const DEFAULT_CATALOG: BillingCatalog = {
   promotion_until: '2026-12-31T23:59:59Z',
   promotion_active: true,
   plans: [
-    { terms: { tier: 'free', unit: 'seat', seats_per_unit: 1, included_seats: 1, min_quantity: 1, max_quantity: 1, storage_bytes: GiB, storage_per_unit: false },
+    { terms: { tier: 'free', unit: 'seat', seats_per_unit: 1, included_seats: 0, min_quantity: 1, max_quantity: 1, storage_bytes: GiB, storage_per_unit: false, unlimited_seats: true },
       monthly: null, annual: null, monthly_promotion: null, annual_promotion: null, annual_promotion_percent: 0, available: true },
     { terms: { tier: 'basic', unit: 'seat', seats_per_unit: 1, included_seats: 1, min_quantity: 1, max_quantity: 5, storage_bytes: 10 * GiB, storage_per_unit: false },
       ...schedules({ tiers: [{ first: 1, last: 1, cents: 1200 }, { first: 2, last: 5, cents: 800 }] }, 30, 1), annual_promotion_percent: 30, available: true },
@@ -147,16 +149,17 @@ export function planOf(catalog: BillingCatalog, tier: BillingTier): CatalogPlan 
 
 /** The regular price of a plan for a number of people per interval, in cents; undefined when the plan cannot cover them. */
 export function regularCost(plan: CatalogPlan, interval: BillingInterval, people: number): number | undefined {
-  if (plan.terms.tier === 'free') return people <= plan.terms.included_seats ? 0 : undefined;
+  if (plan.terms.tier === 'free') return plan.terms.unlimited_seats || people <= plan.terms.included_seats ? 0 : undefined;
   const q = quantityFor(plan.terms, people);
   const schedule = interval === 'monthly' ? plan.monthly : plan.annual;
   return q === undefined || !schedule ? undefined : cycleTotal(schedule.regular, q);
 }
 
-/** The cheapest tier for a number of people, by regular monthly price. */
+/** The cheapest paid tier for a number of people, by regular monthly price. Free costs nothing at any size; what sets it apart is its storage. */
 export function cheapestTier(catalog: BillingCatalog, people: number): BillingTier | undefined {
   let best: { tier: BillingTier; cents: number } | undefined;
   for (const plan of catalog.plans) {
+    if (plan.terms.tier === 'free') continue;
     const cents = regularCost(plan, 'monthly', people);
     if (cents !== undefined && (!best || cents < best.cents)) best = { tier: plan.terms.tier, cents };
   }
