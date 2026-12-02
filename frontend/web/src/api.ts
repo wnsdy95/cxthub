@@ -143,13 +143,13 @@ export const api = {
   /** The public price list. A server without billing answers 503 billing_unavailable. */
   billingPlans: (signal?: AbortSignal) => call<import('./billing').BillingCatalog>('GET', '/billing/plans', undefined, undefined, signal),
   billing: (signal?: AbortSignal) => call<import('./billing').BillingOverview>('GET', '/billing', undefined, undefined, signal),
-  /** Creates the subscription at PayPal; the browser then goes to approve_url. No amount is sent: the server's plan holds the price. */
-  billingCheckout: (tier: import('./billing').PaidTier, interval: import('./billing').BillingInterval, seats: number) =>
-    call<import('./billing').BillingRedirect>('POST', '/billing/checkout', { tier, interval, seats }),
+  /** Creates a space's subscription at PayPal; the browser then goes to approve_url. No amount is sent: the server's plan holds the price. */
+  billingCheckout: (subject: import('./billing').BillingSubject, tier: import('./billing').PaidTier, interval: import('./billing').BillingInterval, bundles = 0) =>
+    call<import('./billing').BillingRedirect>('POST', '/billing/checkout', bundles > 0 ? { subject, tier, interval, bundles } : { subject, tier, interval }),
   billingConfirm: (subscription_id: string) => call<import('./billing').BillingOverview>('POST', '/billing/confirm', { subscription_id }),
-  billingCancel: () => call<import('./billing').BillingOverview>('POST', '/billing/cancel', {}),
-  /** accept_regular_price: the subscriber accepted, shown the price, that adding people ends a first-year offer at the renewal. */
-  billingSeats: (seats: number, accept_regular_price = false) => call<import('./billing').BillingRedirect>('POST', '/billing/seats', { seats, accept_regular_price }),
+  billingCancel: (subject: import('./billing').BillingSubject) => call<import('./billing').BillingOverview>('POST', '/billing/cancel', { subject }),
+  /** Enterprise: asks PayPal to change the bundles (0: what its people need); the subscriber approves at approve_url. */
+  billingBundles: (subject: import('./billing').BillingSubject, bundles = 0) => call<import('./billing').BillingRedirect>('POST', '/billing/bundles', { subject, bundles }),
   anchoredSessions: (repoId: string, signal?: AbortSignal) =>
     call<import('./types').AnchoredSessionSummary[]>('GET', `/repos/${encodeURIComponent(repoId)}/anchored-sessions`, undefined, undefined, signal),
   anchoredSession: (repoId: string, provider: string, sessionId: string, signal?: AbortSignal) =>

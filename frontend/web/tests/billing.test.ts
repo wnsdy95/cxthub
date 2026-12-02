@@ -5,53 +5,46 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { I18nProvider } from '../src/i18n/index.tsx';
 import {
-  DEFAULT_CATALOG, chargedQuantity, cheapestTier, cycleTotal, isPayPalApproval, legalLinksReady, onFlatOffer, planOf, promotionSeatCap, quantityFor, regularCost, usd,
+  DEFAULT_CATALOG, ENTERPRISE_FEATURES, bundlesFor, cycleTotal, isPayPalApproval, legalLinksReady, perPerson, planOf, scheduleFor, storageOf, tiersFor, usd,
 } from '../src/billing.ts';
 import { parseRoute, accountPath } from '../src/route.ts';
 import { Pricing } from '../src/components/Pricing.tsx';
 
-const monthly = (tier: 'free' | 'basic' | 'pro' | 'unlimited', people: number) => regularCost(planOf(DEFAULT_CATALOG, tier), 'monthly', people);
-
 test('prices follow the published plans', () => {
-  assert.equal(monthly('free', 1), 0);
-  assert.equal(monthly('free', 40), 0, 'Free has no limit on people');
-  assert.equal(monthly('basic', 1), 1200);
-  assert.equal(monthly('basic', 5), 1200 + 4 * 800);
-  assert.equal(monthly('basic', 6), undefined, 'Basic stops at five');
-  assert.equal(monthly('pro', 1), 2400, 'Pro charges its three included people');
-  assert.equal(monthly('pro', 17), 19200);
-  assert.equal(monthly('pro', 18), 20400);
-  assert.equal(monthly('unlimited', 18), 19400, 'two bundles');
+  const basic = planOf(DEFAULT_CATALOG, 'basic');
   const pro = planOf(DEFAULT_CATALOG, 'pro');
-  assert.equal(cycleTotal(pro.annual!.regular, 3), 24000);
-  // The Basic and Pro first-year offers are flat: one price for the included people.
-  assert.equal(pro.annual_promotion!.flat, true);
-  assert.equal(chargedQuantity(pro.annual_promotion, 3), 1);
-  assert.equal(cycleTotal(pro.annual_promotion!.trial!, 1), 14400, 'Pro annual first year is 40% off, for 3 people');
-  assert.equal(cycleTotal(pro.annual_promotion!.regular, 1), 24000);
-  assert.equal(cycleTotal(planOf(DEFAULT_CATALOG, 'basic').annual_promotion!.trial!, 1), 8400);
-  assert.equal(planOf(DEFAULT_CATALOG, 'unlimited').annual_promotion!.flat, undefined, 'Unlimited keeps its bundles');
-  assert.equal(cycleTotal(pro.annual!.regular, 4), 36000, 'after people are added, four people at the regular price');
-  assert.equal(promotionSeatCap('pro'), 10);
-  assert.equal(promotionSeatCap('basic'), 5);
-  assert.equal(onFlatOffer({ tier: 'pro', interval: 'annual', promo: true }), true);
-  assert.equal(onFlatOffer({ tier: 'pro', interval: 'annual', promo: false }), false);
-  assert.equal(onFlatOffer({ tier: 'unlimited', interval: 'annual', promo: true }), false);
-  assert.equal(cycleTotal(planOf(DEFAULT_CATALOG, 'unlimited').annual_promotion!.trial!, 1), 58200);
-  assert.equal(cycleTotal(pro.monthly_promotion!.trial!, 9), 0, 'the first month is free');
-  assert.equal(quantityFor(planOf(DEFAULT_CATALOG, 'unlimited').terms, 11), 2);
+  const enterprise = planOf(DEFAULT_CATALOG, 'enterprise');
+  assert.equal(cycleTotal(basic.monthly!.regular, 1), 1200);
+  assert.equal(cycleTotal(pro.monthly!.regular, 1), 2400);
+  assert.equal(cycleTotal(basic.annual!.regular, 1), 12000);
+  assert.equal(cycleTotal(pro.annual!.regular, 1), 24000);
+  assert.equal(cycleTotal(enterprise.monthly!.regular, 2), 38000, 'two bundles');
+  assert.equal(cycleTotal(enterprise.annual!.regular, 1), 190000);
+  // Basic and Pro are flat: no quantity.
+  assert.equal(basic.monthly!.flat, true);
+  assert.equal(enterprise.monthly!.flat, undefined);
+  // The launch offer: the first month free, the first year off.
+  assert.equal(cycleTotal(scheduleFor(pro, 'monthly', true)!.trial!, 1), 0);
+  assert.equal(cycleTotal(scheduleFor(basic, 'annual', true)!.trial!, 1), 8400, 'Basic first year 30% off');
+  assert.equal(cycleTotal(scheduleFor(pro, 'annual', true)!.trial!, 1), 14400, 'Pro first year 40% off');
+  assert.equal(cycleTotal(scheduleFor(enterprise, 'annual', true)!.trial!, 1), 114000, 'Enterprise first year 40% off');
+  assert.equal(cycleTotal(scheduleFor(enterprise, 'annual', true)!.regular, 3), 570000);
+  assert.equal(scheduleFor(pro, 'monthly', false)!.trial, undefined, 'the regular plan has no trial');
+  assert.equal(perPerson(enterprise, 'monthly'), 1900, '$19 a person');
+  assert.equal(usd(19000), '$190');
+  assert.equal(usd(1250), '$12.50');
 });
 
-test('the comparison marks the cheapest plan for each size', () => {
-  // Free is $0 at any size; the comparison marks the cheapest paid plan.
-  assert.equal(cheapestTier(DEFAULT_CATALOG, 1), 'basic');
-  assert.equal(cheapestTier(DEFAULT_CATALOG, 2), 'basic');
-  assert.equal(cheapestTier(DEFAULT_CATALOG, 9), 'pro');
-  assert.equal(cheapestTier(DEFAULT_CATALOG, 10), 'unlimited');
-  assert.equal(cheapestTier(DEFAULT_CATALOG, 17), 'pro', '17 people: Pro $192 against Unlimited $194');
-  assert.equal(cheapestTier(DEFAULT_CATALOG, 18), 'unlimited', '18 people: Unlimited $194 against Pro $204');
-  assert.equal(usd(19400), '$194');
-  assert.equal(usd(1250), '$12.50');
+test('Enterprise is counted in bundles of ten; other plans hold any number of people', () => {
+  const enterprise = planOf(DEFAULT_CATALOG, 'enterprise').terms;
+  assert.equal(bundlesFor(enterprise, 0), 1);
+  assert.equal(bundlesFor(enterprise, 10), 1);
+  assert.equal(bundlesFor(enterprise, 11), 2);
+  assert.equal(bundlesFor(enterprise, 23), 3);
+  assert.equal(storageOf(enterprise, 3), 3 * 2 ** 40);
+  assert.equal(bundlesFor(planOf(DEFAULT_CATALOG, 'basic').terms, 20), 1, 'Basic holds twenty people');
+  assert.deepEqual(tiersFor({ kind: 'namespace', id: 'ns_1' }), ['basic', 'pro']);
+  assert.deepEqual(tiersFor({ kind: 'enterprise', id: 'ep_1' }), ['enterprise']);
 });
 
 test('only PayPal approval pages are followed, and checkout waits for the legal pages', () => {
@@ -77,11 +70,15 @@ function render(element: ReactElement): string {
   return renderToStaticMarkup(createElement(I18nProvider, null, createElement(QueryClientProvider, { client }, element)));
 }
 
-test('the pricing page shows four plans and the comparison by size', () => {
+test('the pricing page shows four plans, unlimited teammates on each, and what Enterprise has and does not have yet', () => {
   const html = render(createElement(Pricing, {}));
   assert.equal((html.match(/<article class="pricing-card/g) ?? []).length, 4);
-  for (const price of ['$0', '$12', '$24', '$97']) assert.ok(html.includes(`<strong>${price}</strong>`), price);
-  assert.match(html, /class="pricing-compare"/);
-  assert.equal((html.match(/class="cheapest"/g) ?? []).length, 11, 'one cheapest plan per row');
+  for (const price of ['$0', '$12', '$24', '$190']) assert.ok(html.includes(`<strong>${price}</strong>`), price);
+  const unlimited = html.match(/<li><strong>[^<]+<\/strong><\/li>/g) ?? [];
+  assert.equal(unlimited.length, 4, 'every card says teammates are unlimited');
+  assert.doesNotMatch(html, /class="pricing-compare"/, 'no comparison by people');
+  assert.equal((html.match(/class="pricing-soon"/g) ?? []).length, ENTERPRISE_FEATURES.filter((f) => !f.ready).length);
+  assert.ok(ENTERPRISE_FEATURES.filter((f) => !f.ready).length > 0 && ENTERPRISE_FEATURES.some((f) => f.ready));
+  assert.match(html, /\$190\/mo per 10 people \(\$19\/mo per person\)|10명당 \$190\/월\(한 사람당 \$19\/월\)/);
   assert.doesNotMatch(html, /href="\/terms"/, 'no link to a page that does not exist');
 });

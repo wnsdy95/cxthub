@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { api } from '../api';
 import {
-  DEFAULT_CATALOG, LEGAL_LINKS, bytesLabel, chargedQuantity, cheapestTier, cycleTotal, legalLinksReady, planOf, promotionSeatCap, regularCost, usd,
+  CONTACT_URL, DEFAULT_CATALOG, ENTERPRISE_FEATURES, LEGAL_LINKS, bytesLabel, cycleTotal, legalLinksReady, perPerson, planOf, usd,
   type BillingCatalog, type BillingInterval, type BillingTier, type CatalogPlan, type PaidTier,
 } from '../billing';
 import { useMe } from '../hooks';
@@ -11,8 +11,7 @@ import { navigate } from '../route';
 import { MarketingFooter, MarketingHeader, type SignInMode } from './MarketingChrome';
 import { useDateFormat } from './SpaceParts';
 
-const TIERS: BillingTier[] = ['free', 'basic', 'pro', 'unlimited'];
-const COMPARE_PEOPLE = [1, 2, 3, 5, 8, 10, 11, 17, 18, 25, 40];
+const TIERS: BillingTier[] = ['free', 'basic', 'pro', 'enterprise'];
 
 /** The price list, from the server when it answers, else the same list built in. */
 export function useBillingCatalog(): BillingCatalog {
@@ -24,18 +23,35 @@ export function promotionActive(catalog: BillingCatalog, now = Date.now()): bool
   return catalog.promotion_active && now <= Date.parse(catalog.promotion_until);
 }
 
+/** The enquiry for a custom contract: a link once its address is configured. */
+export function ContactLink({ className }: { className?: string }) {
+  const t = useT();
+  return CONTACT_URL
+    ? <a className={className} href={CONTACT_URL} target="_blank" rel="noopener noreferrer">{t('pricing.contact')}</a>
+    : <span className={className}>{t('pricing.contactText')}</span>;
+}
+
+export function EnterpriseFeatures() {
+  const t = useT();
+  return <ul className="pricing-features" aria-label={t('pricing.featuresTitle')}>
+    {ENTERPRISE_FEATURES.map((f) => <li key={f.key} className={f.ready ? undefined : 'soon'}>
+      <span>{t(`pricing.feature_${f.key}`)}</span>
+      {!f.ready && <span className="pricing-soon">{t('pricing.soon')}</span>}
+    </li>)}
+  </ul>;
+}
+
 function PlanCard({ plan, interval, promo, onChoose, signedIn }: { plan: CatalogPlan; interval: BillingInterval; promo: boolean; onChoose: () => void; signedIn: boolean }) {
   const t = useT();
   const tier = plan.terms.tier;
   const name = t(`pricing.name_${tier}`);
+  const enterprise = tier === 'enterprise';
   const schedule = interval === 'monthly' ? plan.monthly : plan.annual;
   const promotion = interval === 'monthly' ? plan.monthly_promotion : plan.annual_promotion;
-  const unit = tier === 'unlimited' ? t(interval === 'monthly' ? 'pricing.perBundleMonth' : 'pricing.perBundleYear') : t(interval === 'monthly' ? 'pricing.perMonth' : 'pricing.perYear');
-  const base = schedule ? cycleTotal(schedule.regular, plan.terms.min_quantity) : 0;
-  const extraTier = schedule?.regular.tiers?.[1];
-  const extra = tier === 'unlimited' ? `${usd(base)}${t(interval === 'monthly' ? 'pricing.perMonth' : 'pricing.perYear')}` : extraTier ? `${usd(extraTier.cents)}${t(interval === 'monthly' ? 'pricing.perMonth' : 'pricing.perYear')}` : '';
-  const first = promotion?.trial ? cycleTotal(promotion.trial, chargedQuantity(promotion, plan.terms.min_quantity)) : undefined;
-  const flatOffer = promo && interval === 'annual' && !!promotion?.flat;
+  const unit = enterprise ? t(interval === 'monthly' ? 'pricing.perBundleMonth' : 'pricing.perBundleYear') : t(interval === 'monthly' ? 'pricing.perMonth' : 'pricing.perYear');
+  const base = schedule ? cycleTotal(schedule.regular, 1) : 0;
+  const first = promotion?.trial ? cycleTotal(promotion.trial, 1) : undefined;
+  const period = t(interval === 'monthly' ? 'pricing.perMonth' : 'pricing.perYear');
   return <article className={`pricing-card pricing-tier-${tier}`} aria-labelledby={`pricing-${tier}-title`}>
     <div className="pricing-card-head">
       <div>
@@ -49,15 +65,20 @@ function PlanCard({ plan, interval, promo, onChoose, signedIn }: { plan: Catalog
       ? (interval === 'monthly' ? t('pricing.firstMonthFree', { regular: `${usd(base)}${unit}` }) : t('pricing.firstYear', { price: usd(first), regular: `${usd(base)}${unit}` }))
       : interval === 'annual' && tier !== 'free' ? t('pricing.annualSave') : ' '}</p>
     <ul className="pricing-includes">
-      <li>{t(`pricing.people_${tier}`, { extra })}</li>
-      <li>{tier === 'unlimited' ? t('pricing.storageFair', { size: bytesLabel(plan.terms.storage_bytes) }) : t('pricing.storage', { size: bytesLabel(plan.terms.storage_bytes) })}</li>
+      <li><strong>{t('pricing.peopleUnlimited')}</strong></li>
+      {enterprise && <li>{t('pricing.enterpriseBundle', { bundle: usd(base), person: usd(perPerson(plan, interval)), period })}</li>}
+      <li>{enterprise ? t('pricing.storageEnterprise', { size: bytesLabel(plan.terms.storage_bytes) }) : t('pricing.storage', { size: bytesLabel(plan.terms.storage_bytes) })}</li>
+      <li>{t(`pricing.scope_${tier}`)}</li>
       <li>{t('pricing.includeAgents')}</li>
-      {tier !== 'free' && <li>{t('pricing.readersFree')}</li>}
-      {flatOffer && <li>{t('pricing.flatOffer', { count: plan.terms.included_seats, cap: promotionSeatCap(tier) })}</li>}
     </ul>
+    {enterprise && <>
+      <h3 className="pricing-features-title">{t('pricing.featuresTitle')}</h3>
+      <EnterpriseFeatures />
+    </>}
     <button className={tier === 'pro' ? 'btn-primary lg' : 'btn-secondary lg'} type="button" disabled={!plan.available} onClick={onChoose}>
       {!plan.available ? t('pricing.unavailable') : tier === 'free' ? t(signedIn ? 'pricing.ctaAuthed' : 'pricing.ctaGuest') : t(signedIn ? 'pricing.ctaChoose' : 'pricing.ctaSignUp', { plan: name })}
     </button>
+    {enterprise && <p className="pricing-contact">{t('pricing.contactNote')} <ContactLink /></p>}
   </article>;
 }
 
@@ -99,30 +120,16 @@ export function Pricing({ onSignIn }: { onSignIn?: (mode: SignInMode) => void })
         </p>
         <section className="pricing-explainer">
           <div className="pricing-section-head">
-            <h2>{t('pricing.compareTitle')}</h2>
-            <p>{t('pricing.compareSubtitle')}</p>
+            <h2>{t('pricing.spacesTitle')}</h2>
+            <p>{t('pricing.spacesBody')}</p>
           </div>
-          <div className="pricing-compare-wrap">
-            <table className="pricing-compare">
-              <thead><tr><th scope="col">{t('pricing.comparePeople')}</th>{TIERS.map((tier) => <th key={tier} scope="col">{t(`pricing.name_${tier}`)}</th>)}</tr></thead>
-              <tbody>{COMPARE_PEOPLE.map((people) => {
-                const best = cheapestTier(catalog, people);
-                return <tr key={people}>
-                  <th scope="row">{people}</th>
-                  {TIERS.map((tier) => {
-                    const cents = regularCost(planOf(catalog, tier), 'monthly', people);
-                    return <td key={tier} className={best === tier ? 'cheapest' : undefined}>
-                      {cents === undefined ? t('pricing.compareNone') : usd(cents)}
-                      {best === tier && <span className="pricing-cheapest">{t('pricing.compareCheapest')}</span>}
-                    </td>;
-                  })}
-                </tr>;
-              })}</tbody>
-            </table>
+          <div className="pricing-section-head">
+            <h2>{t('pricing.storageTitle')}</h2>
+            <p>{t('pricing.storageBody')}</p>
           </div>
-          <div className="pricing-section-head pricing-seats">
-            <h2>{t('pricing.seatsTitle')}</h2>
-            <p>{t('pricing.seatsBody')}</p>
+          <div className="pricing-section-head">
+            <h2>{t('pricing.enterpriseTitle')}</h2>
+            <p>{t('pricing.enterpriseBody')}</p>
           </div>
         </section>
       </main>

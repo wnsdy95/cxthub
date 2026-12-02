@@ -290,6 +290,7 @@ References: [Render free limits](https://render.com/docs/free),
    | `VITE_FIREBASE_PROJECT_ID` | Same Firebase project as both servers |
    | `VITE_BILLING_TERMS_URL` | Where the terms of service are published; with billing on, checkout is offered only when this and the next are set |
    | `VITE_BILLING_REFUND_URL` | Where the refund and automatic renewal policy is published |
+   | `VITE_BILLING_CONTACT_URL` | Where to ask for a custom contract (an `https:` or `mailto:` address); until it is set the pricing page names the enquiry without a link |
 
    Do not set `VITE_API_BASE` for this same-origin deployment. Vercel rejects
    missing or identical API/MCP origins. Add the public domain to Firebase's

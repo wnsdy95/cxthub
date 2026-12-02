@@ -867,15 +867,14 @@ h4.session-divider { margin: 10px 0; font-size: 0.72rem; font-weight: 500; color
 .pricing-card button:disabled { opacity: 0.5; cursor: not-allowed; }
 .pricing-legal { margin: 22px 0 0; color: var(--muted); font-size: 0.76rem; text-align: center; }
 .pricing-legal a { color: var(--text); }
-.pricing-compare-wrap { margin-top: 30px; overflow-x: auto; border: 1px solid var(--line); border-radius: 12px; }
-.pricing-compare { width: 100%; border-collapse: collapse; font-size: 0.8rem; }
-.pricing-compare th, .pricing-compare td { padding: 10px 14px; border-bottom: 1px solid var(--line); text-align: right; white-space: nowrap; }
-.pricing-compare th:first-child { text-align: left; }
-.pricing-compare thead th { color: var(--muted); font-weight: 500; }
-.pricing-compare tbody tr:last-child > * { border-bottom: 0; }
-.pricing-compare td.cheapest { color: var(--ink); font-weight: 600; }
-.pricing-cheapest { margin-left: 8px; color: var(--ok); font-size: 0.66rem; font-weight: 600; }
-.pricing-seats { margin-top: 56px; }
+.pricing-features-title { margin: 16px 0 8px; color: var(--muted); font-size: 0.72rem; font-weight: 600; text-transform: uppercase; letter-spacing: 0.04em; }
+.pricing-features { display: grid; gap: 6px; margin: 0 0 18px; padding: 0; list-style: none; font-size: 0.76rem; }
+.pricing-features li { display: flex; justify-content: space-between; gap: 8px; }
+.pricing-features li.soon { color: var(--muted); }
+.pricing-soon { flex: none; padding: 1px 7px; border: 1px solid var(--line); border-radius: 99px; color: var(--muted); font-size: 0.64rem; white-space: nowrap; }
+.pricing-contact { margin: 12px 0 0; color: var(--muted); font-size: 0.74rem; text-align: center; }
+.pricing-contact a { color: var(--text); }
+.pricing-explainer .pricing-section-head + .pricing-section-head { margin-top: 40px; }
 
 .pricing-explainer { padding: 112px 0 88px; }
 .pricing-section-head { max-width: 680px; }
