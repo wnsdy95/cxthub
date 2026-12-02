@@ -43,7 +43,8 @@ Before starting API, MCP, or worker processes, follow the
 release, review the backup and compatible image/schema pair, apply with the
 operator image using `--apply`, give the runtime accounts their rights on the
 tables of this release (`schemas/db/runtime_rights/0161_0170.sql`,
-`schemas/db/runtime_rights/0172.sql` and `schemas/db/runtime_rights/0173.sql`), verify,
+`schemas/db/runtime_rights/0172.sql`, `schemas/db/runtime_rights/0173.sql` and
+`schemas/db/runtime_rights/0175.sql`), verify,
 then start runtime services with their separate DML credentials. On Render,
 [`render-runtime-rights.yaml`](render-runtime-rights.yaml) gives those rights
 from inside the database's private network, with the IP allow list closed:
@@ -52,7 +53,7 @@ lines, then delete the job. An unprepared or mismatched schema refuses startup.
 This is a release requirement, not an automatically provisioned Render service
 or pre-deploy hook. No new resources or credential grants are activated here.
 
-Use the complete **172-migration** bundle and digest in the
+Use the complete **175-migration** bundle and digest in the
 [current release catalog](../docs/DATABASE_MIGRATIONS.md#current-release-catalog).
 Bounded API, MCP, and worker roles use process admission **protocol 7**. The
 historical schema-152 and protocol-v2/v3 qualifications are not current release
@@ -147,7 +148,7 @@ same as for 0171, with one step more, the rights:
 
 Migration 0173 adds billing's tables. The window is the one for 0172, with
 `schemas/db/runtime_rights/0173.sql` as the rights script (the rights job runs
-all three scripts). See
+every script). See
 [Upgrading to 0173](../docs/DATABASE_MIGRATIONS.md#upgrading-to-0173).
 
 Billing is configured on `cxthub-api` only, in the dashboard: `PAYPAL_ENV`,
@@ -171,6 +172,17 @@ repository). The window is the one for 0173 without the rights step; see
 the operator image from the release (`git archive <commit> | docker build -f
 deploy/Dockerfile.migrate -t cxt-admin:0174 -`), apply, check, deploy
 `cxthub-api`, and deploy `cxthub-mcp` by hand after it is resumed.
+
+### Upgrading a 0174 database to 0175
+
+Migration 0175 adds the function through which billing puts a space's
+storage policy; without it, billing on `cxthub-api` logs `permission denied
+for table storage_accounts` on every pass. The window is the one for 0174 plus
+the rights step: after `--apply`, run `schemas/db/runtime_rights/0175.sql` as
+the migration principal (or the rights job, which runs every script). See
+[Upgrading to 0175](../docs/DATABASE_MIGRATIONS.md#upgrading-to-0175). Keep
+`PAYPAL_ENV` empty until both services of this release log `schema:
+verified`.
 
 ### Deploying the release that stops opening by branch push
 

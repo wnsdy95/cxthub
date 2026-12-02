@@ -14,11 +14,15 @@ const (
 	runtimeRights0161 = "../../../../schemas/db/runtime_rights/0161_0170.sql"
 	runtimeRights0172 = "../../../../schemas/db/runtime_rights/0172.sql"
 	runtimeRights0173 = "../../../../schemas/db/runtime_rights/0173.sql"
+	runtimeRights0175 = "../../../../schemas/db/runtime_rights/0175.sql"
 )
 
 var (
 	runtimeRightsList    = regexp.MustCompile(`(?s)new_tables text\[\] := ARRAY\[(.*?)\];`)
 	runtimeRightsDeletes = regexp.MustCompile(`(?s)deleted_from text\[\] := ARRAY\[(.*?)\];`)
+	runtimeRightsFuncs   = regexp.MustCompile(`(?s)functions text\[\] := ARRAY\[(.*?)\];`)
+	runtimeRightsFunc    = regexp.MustCompile(`'([a-z_][a-z0-9_]*\([a-z, ]*\))'`)
+	migrationCreatesFunc = regexp.MustCompile(`(?im)^\s*CREATE\s+(?:OR\s+REPLACE\s+)?FUNCTION\s+(?:public\.)?([a-z_][a-z0-9_]*)\(([^)]*)\)`)
 	runtimeRightsName    = regexp.MustCompile(`'([a-z_][a-z0-9_]*)'`)
 	migrationCreates     = regexp.MustCompile(`(?im)^\s*CREATE\s+(?:UNLOGGED\s+)?TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?(?:public\.)?([a-z_][a-z0-9_]*)`)
 	migrationDropsTable  = regexp.MustCompile(`(?is)DROP\s+TABLE\s+(?:IF\s+EXISTS\s+)?([a-z0-9_.,\s]+?)\s*(?:;|CASCADE|RESTRICT)`)
@@ -134,6 +138,51 @@ func TestRuntimeRights0173NameTheTablesTheMigrationCreates(t *testing.T) {
 
 func TestRuntimeRights0173DeleteWhereTheServerDeletes(t *testing.T) {
 	checkRuntimeRightsDeletes(t, runtimeRights0173)
+}
+
+// The rights script of migration 0175 names the function 0175 creates, and no
+// other; 0175 creates no table. The function runs with its owner's rights, so
+// 0175 takes its execution away from PUBLIC: only the script gives it.
+func TestRuntimeRights0175NameTheFunctionTheMigrationCreates(t *testing.T) {
+	if created := migrationTables(t, 175, 175); len(created) != 0 {
+		t.Fatalf("0175 creates %v, which no rights script names", created)
+	}
+	paths, err := filepath.Glob("../../../../schemas/db/migrations/0175_*.sql")
+	if err != nil || len(paths) != 1 {
+		t.Fatalf("migration 0175: %v %v", paths, err)
+	}
+	raw, err := os.ReadFile(paths[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	var want []string
+	for _, match := range migrationCreatesFunc.FindAllSubmatch(raw, -1) {
+		var types []string
+		for _, argument := range strings.Split(string(match[2]), ",") {
+			fields := strings.Fields(argument)
+			types = append(types, fields[len(fields)-1])
+		}
+		signature := string(match[1]) + "(" + strings.Join(types, ", ") + ")"
+		want = append(want, signature)
+		if !strings.Contains(string(raw), "REVOKE ALL ON FUNCTION "+signature+" FROM PUBLIC;") {
+			t.Errorf("0175 leaves %s to PUBLIC", signature)
+		}
+	}
+	script, err := os.ReadFile(runtimeRights0175)
+	if err != nil {
+		t.Fatal(err)
+	}
+	list := runtimeRightsFuncs.FindSubmatch(script)
+	if list == nil {
+		t.Fatal("the 0175 rights script names no functions")
+	}
+	var got []string
+	for _, name := range runtimeRightsFunc.FindAllSubmatch(list[1], -1) {
+		got = append(got, string(name[1]))
+	}
+	if !slices.Equal(want, []string{"cxt_billing_put_policy(text, text, bigint)"}) || !slices.Equal(got, want) {
+		t.Fatalf("the script gives execution of\n%v\nthe migration creates\n%v", got, want)
+	}
 }
 
 // Every rights script is in the image of the one-off rights job, and the job
