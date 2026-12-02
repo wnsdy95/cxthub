@@ -235,7 +235,7 @@ func TestPGBillingPlansBelongToSpaces(t *testing.T) {
 	if _, err := st.BillingFindSubject(ctx, domain.BillingSubjectNamespace, "no-such-space-"+domain.NewID("")[:6]); !errors.Is(err, domain.ErrNotFound) {
 		t.Fatalf("find nothing: %v", err)
 	}
-	grant, err := GrantBilling(ctx, st, BillingGrant{Subject: found.Subject, Tier: domain.BillingTierEnterprise, Bundles: 2, Actor: "test-operator"}, now)
+	grant, err := GrantBilling(ctx, st, BillingGrant{Subject: found.Subject, Bundles: 2, Actor: "test-operator"}, now)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -265,13 +265,33 @@ func TestPGBillingPlansBelongToSpaces(t *testing.T) {
 	if _, err := RevokeBillingGrant(ctx, st, grant.SubscriptionID, now.Add(2*time.Second)); !errors.Is(err, domain.ErrConflict) {
 		t.Fatalf("revoked twice: %v", err)
 	}
-	// An operator's Enterprise on a space outside any enterprise is that
-	// space's own pool.
-	if _, err := GrantBilling(ctx, st, BillingGrant{Subject: namespaceSubject(other.NamespaceID), Tier: domain.BillingTierEnterprise, Actor: "test-operator"}, now); err != nil {
-		t.Fatal(err)
+	// Grants follow the billing units: an organization is given Pro, an
+	// enterprise Enterprise, a personal space nothing.
+	if _, err := GrantBilling(ctx, st, BillingGrant{Subject: namespaceSubject(other.NamespaceID), Tier: domain.BillingTierEnterprise, Actor: "test-operator"}, now); !errors.Is(err, domain.ErrValidation) {
+		t.Fatalf("Enterprise granted to an organization: %v", err)
 	}
-	if p := plan(other.NamespaceID); p.Plan != domain.StoragePlanEnterprisePool || p.IncludedBytes != domain.TiB {
+	if _, err := GrantBilling(ctx, st, BillingGrant{Subject: found.Subject, Tier: domain.BillingTierPro, Actor: "test-operator"}, now); !errors.Is(err, domain.ErrValidation) {
+		t.Fatalf("Pro granted to an enterprise: %v", err)
+	}
+	if _, err := GrantBilling(ctx, st, BillingGrant{Subject: namespaceSubject(personal.ID), Actor: "test-operator"}, now); !errors.Is(err, domain.ErrValidation) {
+		t.Fatalf("a plan granted to a personal space: %v", err)
+	}
+	if _, err := GrantBilling(ctx, st, BillingGrant{Subject: namespaceSubject("ns_missing_" + domain.NewID("")[:6]), Actor: "test-operator"}, now); !errors.Is(err, domain.ErrNotFound) {
+		t.Fatalf("a grant to no space: %v", err)
+	}
+	proGrant, err := GrantBilling(ctx, st, BillingGrant{Subject: namespaceSubject(other.NamespaceID), Actor: "test-operator"}, now)
+	if err != nil || proGrant.Tier != domain.BillingTierPro || proGrant.Quantity != 1 {
+		t.Fatalf("Pro for an organization %+v %v", proGrant, err)
+	}
+	if p := plan(other.NamespaceID); p.Plan != "pro" || p.IncludedBytes != 100*domain.GiB {
 		t.Fatalf("granted organization %+v", p)
+	}
+	if _, err := GrantBilling(ctx, st, BillingGrant{Subject: namespaceSubject(org.NamespaceID), Bundles: 2, Actor: "test-operator"}, now); !errors.Is(err, domain.ErrValidation) {
+		t.Fatalf("Pro granted in bundles: %v", err)
+	}
+	described, err := st.BillingDescribeSubject(ctx, namespaceSubject(other.NamespaceID))
+	if err != nil || described.Kind != "organization" || described.Slug != other.Slug {
+		t.Fatalf("describe organization %+v %v", described, err)
 	}
 	created, err := st.BillingEnterpriseCreatedAt(ctx, enterprise.ID)
 	if err != nil || created.Sub(enterprise.CreatedAt).Abs() > time.Second {

@@ -159,6 +159,9 @@ type BillingStore interface {
 	// namespace) or the enterprise with a slug, domain.ErrNotFound when
 	// there is none.
 	BillingFindSubject(ctx context.Context, kind domain.BillingSubjectKind, slug string) (BillingSubjectInfo, error)
+	// BillingDescribeSubject answers what a subject is (its kind, slug and
+	// name), domain.ErrNotFound when there is none.
+	BillingDescribeSubject(ctx context.Context, subject domain.BillingSubject) (BillingSubjectInfo, error)
 	// BillingCanManage says whether an account manages a subject.
 	BillingCanManage(ctx context.Context, account string, subject domain.BillingSubject) (bool, error)
 	// BillingSubjectStorage answers what a subject holds against its plan:
@@ -176,11 +179,11 @@ type BillingStore interface {
 
 // BillingSubjectInfo is a subject with what names it on the billing page.
 type BillingSubjectInfo struct {
-	Subject domain.BillingSubject
+	Subject domain.BillingSubject `json:"subject"`
 	// Kind is user, organization or enterprise.
-	Kind string
-	Slug string
-	Name string
+	Kind string `json:"kind"`
+	Slug string `json:"slug"`
+	Name string `json:"name"`
 }
 
 // BillingStorageAlert is a space past the operator's alert size.

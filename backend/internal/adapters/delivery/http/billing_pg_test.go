@@ -794,21 +794,33 @@ func TestPGBillingAnnualPromotionIsActive(t *testing.T) {
 	}
 }
 
-// An operator's grant gives a space Enterprise without payment: its storage
-// follows, and a checkout is refused while the grant lasts.
+// An operator's grant follows the billing units: an organization is given
+// Pro without payment, its storage follows, and a checkout is refused while
+// the grant lasts; a personal space is given nothing.
 func TestPGBillingOperatorGrant(t *testing.T) {
 	f := newBillingPG(t, time.Now().Add(30*24*time.Hour))
-	_, token := f.login("operator-owned")
-	subject := personalSpace(t, f.overview(token)).Subject
-	grant, err := app.GrantBilling(f.ctx, f.st, app.BillingGrant{Subject: subject, Tier: domain.BillingTierEnterprise, Actor: "test-operator"}, time.Now().UTC())
+	owner, token := f.login("operator-owned")
+	personal := personalSpace(t, f.overview(token)).Subject
+	if _, err := app.GrantBilling(f.ctx, f.st, app.BillingGrant{Subject: personal, Actor: "test-operator"}, time.Now().UTC()); !errors.Is(err, domain.ErrValidation) {
+		t.Fatalf("a plan granted to a personal space: %v", err)
+	}
+	org, err := f.ids.CreateOrganization(f.ctx, owner, "Granted Org", "granted-org-"+domain.NewID("")[:10])
 	if err != nil {
 		t.Fatal(err)
 	}
-	if plan, included := f.plan(subject.ID); plan != domain.StoragePlanEnterprisePool || included != domain.TiB {
-		t.Fatalf("granted space %q %d", plan, included)
+	subject := namespaceOf(org.NamespaceID)
+	if _, err := app.GrantBilling(f.ctx, f.st, app.BillingGrant{Subject: subject, Tier: domain.BillingTierEnterprise, Actor: "test-operator"}, time.Now().UTC()); !errors.Is(err, domain.ErrValidation) {
+		t.Fatalf("Enterprise granted to an organization: %v", err)
+	}
+	grant, err := app.GrantBilling(f.ctx, f.st, app.BillingGrant{Subject: subject, Actor: "test-operator"}, time.Now().UTC())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if plan, included := f.plan(subject.ID); plan != "pro" || included != 100*domain.GiB {
+		t.Fatalf("granted organization %q %d", plan, included)
 	}
 	s := f.mustSpace(token, subject)
-	if s.Entitlement.Tier != domain.BillingTierEnterprise || s.PayerLeft || s.Subscription == nil || s.Subscription.Provider != domain.BillingProviderOperator {
+	if s.Entitlement.Tier != domain.BillingTierPro || s.PayerLeft || s.Subscription == nil || s.Subscription.Provider != domain.BillingProviderOperator {
 		t.Fatalf("granted overview %+v", s)
 	}
 	if status, out := f.checkout(token, subject, "pro", "monthly", 0); status != http.StatusConflict || errorCode(out) != "subscription_exists" {
@@ -822,7 +834,7 @@ func TestPGBillingOperatorGrant(t *testing.T) {
 	}
 	// A grant that has ended no longer holds the space.
 	until := time.Now().UTC().Add(time.Second)
-	if _, err := app.GrantBilling(f.ctx, f.st, app.BillingGrant{Subject: subject, Tier: domain.BillingTierEnterprise, Until: &until, Actor: "test-operator"}, time.Now().UTC()); err != nil {
+	if _, err := app.GrantBilling(f.ctx, f.st, app.BillingGrant{Subject: subject, Until: &until, Actor: "test-operator"}, time.Now().UTC()); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := f.db.Exec(f.ctx, `UPDATE billing_subscriptions SET current_period_end=now()-interval '1 minute' WHERE provider='operator' AND subject_id=$1 AND status='ACTIVE'`, subject.ID); err != nil {

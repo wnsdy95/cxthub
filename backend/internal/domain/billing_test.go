@@ -212,3 +212,16 @@ func TestBillingPromotionEndsAfterItsLastSecond(t *testing.T) {
 		t.Fatal("promotion bounds")
 	}
 }
+
+func TestBillingUnitsBuyOneTierEach(t *testing.T) {
+	for kind, want := range map[string]BillingTier{BillingUnitRepository: BillingTierBasic, BillingUnitOrganization: BillingTierPro, BillingUnitEnterprise: BillingTierEnterprise} {
+		if got, ok := BillingUnitTier(kind); !ok || got != want {
+			t.Errorf("%s buys %q %v, want %q", kind, got, ok, want)
+		}
+	}
+	for _, kind := range []string{"user", "", "namespace"} {
+		if got, ok := BillingUnitTier(kind); ok {
+			t.Errorf("%q buys %q", kind, got)
+		}
+	}
+}

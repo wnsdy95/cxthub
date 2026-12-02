@@ -355,6 +355,26 @@ func (s *PostgresStore) BillingFindSubject(ctx context.Context, kind domain.Bill
 	return info, err
 }
 
+func (s *PostgresStore) BillingDescribeSubject(ctx context.Context, subject domain.BillingSubject) (outbound.BillingSubjectInfo, error) {
+	info := outbound.BillingSubjectInfo{Subject: subject}
+	var err error
+	switch subject.Kind {
+	case domain.BillingSubjectNamespace:
+		err = s.db(ctx).QueryRow(ctx, `SELECT n.kind, n.slug, coalesce(nullif(u.name,''), o.name, n.slug) FROM namespaces n
+			LEFT JOIN users u ON n.kind='user' AND u.id=n.user_id LEFT JOIN organizations o ON n.kind<>'user' AND o.namespace_id=n.id
+			WHERE n.id=$1`, subject.ID).Scan(&info.Kind, &info.Slug, &info.Name)
+	case domain.BillingSubjectEnterprise:
+		info.Kind = "enterprise"
+		err = s.db(ctx).QueryRow(ctx, `SELECT e.slug, coalesce(e.record->>'name', e.slug) FROM enterprises e WHERE e.id=$1`, subject.ID).Scan(&info.Slug, &info.Name)
+	default:
+		return outbound.BillingSubjectInfo{}, domain.ErrValidation
+	}
+	if errors.Is(err, pgx.ErrNoRows) {
+		return outbound.BillingSubjectInfo{}, domain.ErrNotFound
+	}
+	return info, err
+}
+
 func billingKindOrder(kind string) int {
 	switch kind {
 	case "user":

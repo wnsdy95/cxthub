@@ -28,9 +28,11 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   enterprise_subscription_required`); sign-ins and settings already in place
   keep working, and an enterprise that existed before billing keeps them
   open for `BILLING_ENTERPRISE_GRACE_DAYS` (30).
-- `cxt-admin billing-grant` gives a space or an enterprise a plan without
-  payment (the operator's own, before billing is turned on), lists a
-  subject's subscriptions, and revokes a grant.
+- `cxt-admin billing-grant` gives an organization Pro or an enterprise
+  Enterprise without payment (the operator's own, before billing is turned
+  on), lists a space's subscriptions, and revokes a grant. It follows the
+  billing units: a personal space is given nothing, and another tier than the
+  unit's is refused.
 - Migration 0173 adds the tables `billing_subscriptions`, `billing_events`
   and `billing_state` and the storage plans `basic`, `pro` and
   `enterprise_pool`. Run `schemas/db/runtime_rights/0173.sql` as the
