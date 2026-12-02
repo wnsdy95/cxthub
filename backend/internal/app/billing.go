@@ -259,7 +259,10 @@ func (b *BillingService) space(ctx context.Context, info outbound.BillingSubject
 	if err != nil {
 		return domain.BillingSpace{}, err
 	}
-	out := domain.BillingSpace{Subject: info.Subject, Kind: info.Kind, Slug: info.Slug, Name: info.Name, Entitlement: domain.BestEntitlement(subs, now)}
+	out := domain.BillingSpace{Subject: info.Subject, Kind: info.Kind, Slug: info.Slug, Name: info.Name, Parent: info.Parent, Entitlement: domain.BestEntitlement(subs, now)}
+	if out.CoveredBy, err = b.store.BillingCoveredBy(ctx, info.Subject, now); err != nil {
+		return domain.BillingSpace{}, err
+	}
 	out.PromotionEligible = b.config.Promotion.Active(now) && !everActivated(subs)
 	for i := range subs {
 		s := subs[i]
@@ -310,10 +313,14 @@ func (b *BillingService) returnURLs() (string, string) {
 	return b.config.ReturnURL + sep + "paypal=return", b.config.ReturnURL + sep + "paypal=cancel"
 }
 
-// Checkout creates a subscription for a space at the provider and answers
-// where the subscriber approves it. The promotion plan is used while the
-// promotion runs, for a space that never had an active subscription. An
-// enterprise buys at least the bundles its people need.
+// Checkout creates a subscription at the provider and answers where the
+// subscriber approves it: Basic for a repository, Pro for an organization,
+// Enterprise for an enterprise account. A personal space buys no plan of its
+// own, and a subject already covered from above (a repository of an
+// organization on Pro, anything of an enterprise on Enterprise) buys
+// nothing. The promotion plan is used while the promotion runs, for a
+// subject that never had an active subscription. An enterprise buys at least
+// the bundles its people need.
 func (b *BillingService) Checkout(ctx context.Context, account string, checkout domain.BillingCheckout) (domain.BillingRedirect, error) {
 	if err := checkout.Validate(); err != nil {
 		return domain.BillingRedirect{}, err
@@ -321,8 +328,25 @@ func (b *BillingService) Checkout(ctx context.Context, account string, checkout 
 	if err := b.manage(ctx, account, checkout.Subject); err != nil {
 		return domain.BillingRedirect{}, err
 	}
-	terms, _ := domain.BillingTerms(checkout.Tier)
 	now := b.now()
+	info, err := b.store.BillingDescribeSubject(ctx, checkout.Subject)
+	if err != nil {
+		return domain.BillingRedirect{}, err
+	}
+	if tier, ok := domain.BillingUnitTier(info.Kind); !ok || tier != checkout.Tier {
+		if info.Kind == "user" {
+			return domain.BillingRedirect{}, fmt.Errorf("%w: a personal space buys no plan of its own: Basic is for one of its repositories, and Pro for an organization (create one)", domain.ErrValidation)
+		}
+		return domain.BillingRedirect{}, fmt.Errorf("%w: a %s buys %s", domain.ErrValidation, info.Kind, tier)
+	}
+	covered, err := b.store.BillingCoveredBy(ctx, checkout.Subject, now)
+	if err != nil {
+		return domain.BillingRedirect{}, err
+	}
+	if covered != "" {
+		return domain.BillingRedirect{}, fmt.Errorf("%w: %s already covers this %s", domain.ErrConflict, covered, info.Kind)
+	}
+	terms, _ := domain.BillingTerms(checkout.Tier)
 	subs, err := b.currentSubscriptions(ctx, checkout.Subject)
 	if err != nil {
 		return domain.BillingRedirect{}, err
@@ -887,18 +911,24 @@ func (b *BillingService) Pass(ctx context.Context) error {
 	if _, err := b.store.PruneBillingEvents(ctx, b.now().Add(-30*24*time.Hour)); err != nil {
 		errs = append(errs, err)
 	}
-	spaces, err := b.store.BillingSpacesOver(ctx, domain.BillingOperatorAlertBytes)
+	alerts, err := b.store.BillingOperatorAlerts(ctx, b.now())
 	errs = append(errs, err)
-	for _, space := range spaces {
+	for _, alert := range alerts {
+		key := alert.Subject.String()
 		b.mu.Lock()
-		last, told := b.alerted[space.NamespaceID]
+		last, told := b.alerted[key]
 		due := !told || b.now().Sub(last) >= 24*time.Hour
 		if due {
-			b.alerted[space.NamespaceID] = b.now()
+			b.alerted[key] = b.now()
 		}
 		b.mu.Unlock()
-		if due {
-			log.Printf("billing: operator alert: space %s (%s, plan %s) holds %d bytes, over the %d-byte fair-use alert", space.NamespaceID, space.Kind, space.Plan, space.CurrentBytes, domain.BillingOperatorAlertBytes)
+		if !due {
+			continue
+		}
+		if alert.Subject.Kind == domain.BillingSubjectEnterprise {
+			log.Printf("billing: operator alert: enterprise %s holds %d bytes, over the %d bytes of its bundles; offer a custom contract", alert.Slug, alert.CurrentBytes, alert.AlertBytes)
+		} else {
+			log.Printf("billing: operator alert: space %s without a paid plan holds %d bytes, over %d bytes", alert.Slug, alert.CurrentBytes, alert.AlertBytes)
 		}
 	}
 	return errors.Join(errs...)

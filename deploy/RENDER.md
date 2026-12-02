@@ -163,6 +163,15 @@ shows `billing: on (PayPal live)`, and any plan whose prices differ from the
 server's in `billing: plans refused for checkout ...`. See
 [pricing](../docs/PRICING.md).
 
+### Upgrading a 0173 database to 0174
+
+Migration 0174 changes only billing constraints (a subscription may name a
+repository). The window is the one for 0173 without the rights step; see
+[Upgrading to 0174](../docs/DATABASE_MIGRATIONS.md#upgrading-to-0174). Build
+the operator image from the release (`git archive <commit> | docker build -f
+deploy/Dockerfile.migrate -t cxt-admin:0174 -`), apply, check, deploy
+`cxthub-api`, and deploy `cxthub-mcp` by hand after it is resumed.
+
 ### Deploying the release that stops opening by branch push
 
 This release no longer opens the part of a session after its last commit when

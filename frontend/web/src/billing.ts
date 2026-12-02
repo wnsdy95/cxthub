@@ -1,7 +1,9 @@
 // Plans and prices as the pricing page shows them, and the shapes of the
 // billing API. The server holds the authoritative prices (the PayPal plans it
 // checks against its own catalog) and never takes an amount from this page:
-// a checkout sends a space, a tier, an interval and, for Enterprise, bundles.
+// a checkout sends a subject, a tier, an interval and, for Enterprise,
+// bundles. Each plan is for one unit: Basic for a repository, Pro for an
+// organization, Enterprise for an enterprise account.
 
 export type BillingTier = 'free' | 'basic' | 'pro' | 'enterprise';
 export type PaidTier = Exclude<BillingTier, 'free'>;
@@ -19,7 +21,11 @@ export interface PlanTerms {
   seats_per_unit?: number;
   min_quantity: number;
   max_quantity: number;
+  /** What the plan is for and what its storage is counted over. */
+  scope: 'repository' | 'organization' | 'enterprise';
+  /** 0 with storage_limited false: no limit (Enterprise). */
   storage_bytes: number;
+  storage_limited: boolean;
   storage_per_unit: boolean;
 }
 export interface CatalogPlan {
@@ -33,8 +39,8 @@ export interface CatalogPlan {
 }
 export interface BillingCatalog { promotion_until: string; promotion_active: boolean; plans: CatalogPlan[] }
 
-/** What a subscription belongs to: a personal space or an organization (namespace), or an enterprise account. */
-export interface BillingSubject { kind: 'namespace' | 'enterprise'; id: string }
+/** What a subscription belongs to: a repository, an organization (namespace), or an enterprise account. */
+export interface BillingSubject { kind: 'namespace' | 'enterprise' | 'repository'; id: string }
 
 export interface BillingSubscription {
   provider: 'paypal' | 'operator';
@@ -62,9 +68,14 @@ export interface BillingStorage {
 export interface EnterpriseSettingsState { open: boolean; grace_until: string | null; reason?: 'no_subscription' | 'bundles' }
 export interface BillingSpace {
   subject: BillingSubject;
-  kind: 'user' | 'organization' | 'enterprise';
+  kind: 'user' | 'organization' | 'repository' | 'enterprise';
+  /** "owner/slug" for a repository. */
   slug: string;
   name: string;
+  /** The space a repository belongs to. */
+  parent?: BillingSubject | null;
+  /** The plan that already covers this subject from above; it buys nothing of its own. */
+  covered_by?: 'pro' | 'enterprise';
   entitlement: { tier: BillingTier; quantity: number; storage_bytes: number; subscription_id?: string };
   subscription: BillingSubscription | null;
   next_billing_at: string | null;
@@ -102,13 +113,13 @@ export const DEFAULT_CATALOG: BillingCatalog = {
   promotion_until: '2026-12-31T23:59:59Z',
   promotion_active: true,
   plans: [
-    { terms: { tier: 'free', unit: 'plan', min_quantity: 1, max_quantity: 1, storage_bytes: GiB, storage_per_unit: false },
+    { terms: { tier: 'free', unit: 'plan', min_quantity: 1, max_quantity: 1, scope: 'repository', storage_bytes: GiB, storage_limited: true, storage_per_unit: false },
       monthly: null, annual: null, monthly_promotion: null, annual_promotion: null, annual_promotion_percent: 0, available: true },
-    { terms: { tier: 'basic', unit: 'plan', min_quantity: 1, max_quantity: 1, storage_bytes: 10 * GiB, storage_per_unit: false },
+    { terms: { tier: 'basic', unit: 'plan', min_quantity: 1, max_quantity: 1, scope: 'repository', storage_bytes: 10 * GiB, storage_limited: true, storage_per_unit: false },
       ...schedules(1200, 30, true), annual_promotion_percent: 30, available: true },
-    { terms: { tier: 'pro', unit: 'plan', min_quantity: 1, max_quantity: 1, storage_bytes: 100 * GiB, storage_per_unit: false },
+    { terms: { tier: 'pro', unit: 'plan', min_quantity: 1, max_quantity: 1, scope: 'organization', storage_bytes: 100 * GiB, storage_limited: true, storage_per_unit: false },
       ...schedules(2400, 40, true), annual_promotion_percent: 40, available: true },
-    { terms: { tier: 'enterprise', unit: 'bundle', seats_per_unit: 10, min_quantity: 1, max_quantity: 100, storage_bytes: TiB, storage_per_unit: true },
+    { terms: { tier: 'enterprise', unit: 'bundle', seats_per_unit: 10, min_quantity: 1, max_quantity: 100, scope: 'enterprise', storage_bytes: 0, storage_limited: false, storage_per_unit: false },
       ...schedules(19000, 40, false), annual_promotion_percent: 40, available: true },
   ],
 };
@@ -132,9 +143,19 @@ export const ENTERPRISE_FEATURES: { key: EnterpriseFeature; ready: boolean }[] =
   { key: 'auditExport', ready: false },
 ];
 
-/** The tiers a subject buys: Basic and Pro for a personal space or an organization, Enterprise for an enterprise. */
-export function tiersFor(subject: BillingSubject): PaidTier[] {
-  return subject.kind === 'enterprise' ? ['enterprise'] : ['basic', 'pro'];
+/**
+ * The tier a space buys: Basic for a repository, Pro for an organization,
+ * Enterprise for an enterprise account; none for a personal space, or for
+ * what a plan already covers from above.
+ */
+export function tierFor(space: Pick<BillingSpace, 'kind' | 'covered_by'>): PaidTier | undefined {
+  if (space.covered_by) return undefined;
+  switch (space.kind) {
+    case 'repository': return 'basic';
+    case 'organization': return 'pro';
+    case 'enterprise': return 'enterprise';
+    default: return undefined;
+  }
 }
 
 /** What one cycle charges for a quantity, in cents. */
@@ -153,7 +174,9 @@ export function bundlesFor(terms: PlanTerms, people: number): number {
   return Math.min(Math.max(Math.ceil(people / terms.seats_per_unit), terms.min_quantity), terms.max_quantity);
 }
 
+/** What a quantity includes; 0 for no limit. */
 export function storageOf(terms: PlanTerms, quantity: number): number {
+  if (!terms.storage_limited) return 0;
   return terms.storage_per_unit ? quantity * terms.storage_bytes : terms.storage_bytes;
 }
 

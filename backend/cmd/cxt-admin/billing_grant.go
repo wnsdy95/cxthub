@@ -21,12 +21,13 @@ import (
 	"github.com/wnsdy95/cxthub/backend/internal/ports/outbound"
 )
 
-const billingGrantUsage = `usage: cxt-admin billing-grant (--space SLUG | --enterprise SLUG) [--bundles N] [--until RFC3339] --actor NAME [--apply]
-       cxt-admin billing-grant (--space SLUG | --enterprise SLUG) --list
+const billingGrantUsage = `usage: cxt-admin billing-grant (--repository OWNER/SLUG | --space SLUG | --enterprise SLUG) [--bundles N] [--until RFC3339] --actor NAME [--apply]
+       cxt-admin billing-grant (--repository OWNER/SLUG | --space SLUG | --enterprise SLUG) --list
        cxt-admin billing-grant --revoke GRANT_ID --actor NAME [--apply]
-Gives an organization Pro, or an enterprise Enterprise, without payment (a
-personal space is given nothing: Basic is for one repository, Pro for an
-organization), lists a space's subscriptions and grants, or ends a grant. A
+Gives a repository Basic, an organization Pro, or an enterprise Enterprise,
+without payment (a personal space is given nothing, and neither is what a
+plan already covers from above), lists a subject's subscriptions and
+grants, or ends a grant. A
 grant is the subject's one active subscription: a checkout is refused while
 it lasts. Without --apply nothing is changed and the answer says what would be.
 Requires CXT_POSTGRES_DSN; directory: --dir, CXT_MIGRATIONS_DIR,
@@ -34,6 +35,7 @@ schemas/db/migrations.`
 
 type billingGrantOptions struct {
 	directory  string
+	repository string
 	space      string
 	enterprise string
 	tier       string
@@ -54,6 +56,7 @@ func parseBillingGrantOptions(args []string, directory string) (billingGrantOpti
 	flags := flag.NewFlagSet("billing-grant", flag.ContinueOnError)
 	flags.SetOutput(io.Discard)
 	flags.StringVar(&o.directory, "dir", directory, "migration bundle directory")
+	flags.StringVar(&o.repository, "repository", "", "a repository, as owner/slug")
 	flags.StringVar(&o.space, "space", "", "slug of an organization (or, with --list, of any space)")
 	flags.StringVar(&o.enterprise, "enterprise", "", "slug of an enterprise account")
 	flags.StringVar(&o.tier, "tier", "", "the space's tier (pro for an organization, enterprise for an enterprise); empty: that one")
@@ -70,6 +73,9 @@ func parseBillingGrantOptions(args []string, directory string) (billingGrantOpti
 		return billingGrantOptions{}, errors.New("invalid billing-grant arguments\n" + billingGrantUsage)
 	}
 	named := 0
+	if o.repository != "" {
+		named++
+	}
 	if o.space != "" {
 		named++
 	}
@@ -82,7 +88,7 @@ func parseBillingGrantOptions(args []string, directory string) (billingGrantOpti
 	case o.revoke != "" && named != 0:
 		return billingGrantOptions{}, errors.New("billing-grant --revoke takes the grant ID alone\n" + billingGrantUsage)
 	case o.revoke == "" && named != 1:
-		return billingGrantOptions{}, errors.New("billing-grant needs one of --space and --enterprise\n" + billingGrantUsage)
+		return billingGrantOptions{}, errors.New("billing-grant needs one of --repository, --space and --enterprise\n" + billingGrantUsage)
 	case o.list && (o.apply || o.revoke != ""):
 		return billingGrantOptions{}, errors.New("billing-grant --list changes nothing\n" + billingGrantUsage)
 	case !o.list && strings.TrimSpace(o.actor) == "":
@@ -152,6 +158,9 @@ func runBillingGrant(ctx context.Context, args []string, stdout, stderr io.Write
 	kind, slug := domain.BillingSubjectNamespace, o.space
 	if o.enterprise != "" {
 		kind, slug = domain.BillingSubjectEnterprise, o.enterprise
+	}
+	if o.repository != "" {
+		kind, slug = domain.BillingSubjectRepository, o.repository
 	}
 	info, err := storage.BillingFindSubject(ctx, kind, strings.TrimSpace(slug))
 	if err != nil {

@@ -66,9 +66,8 @@ function PlanCard({ plan, interval, promo, onChoose, signedIn }: { plan: Catalog
       : interval === 'annual' && tier !== 'free' ? t('pricing.annualSave') : ' '}</p>
     <ul className="pricing-includes">
       <li><strong>{t('pricing.peopleUnlimited')}</strong></li>
-      {enterprise && <li>{t('pricing.enterpriseBundle', { bundle: usd(base), person: usd(perPerson(plan, interval)), period })}</li>}
-      <li>{enterprise ? t('pricing.storageEnterprise', { size: bytesLabel(plan.terms.storage_bytes) }) : t('pricing.storage', { size: bytesLabel(plan.terms.storage_bytes) })}</li>
-      <li>{t(`pricing.scope_${tier}`)}</li>
+      <li className="pricing-unit">{t(`pricing.unit_${tier}`, { size: bytesLabel(plan.terms.storage_bytes), bundle: usd(base), period })}</li>
+      {enterprise && <li>{t('pricing.perPerson', { person: usd(perPerson(plan, interval)), period })}</li>}
       <li>{t('pricing.includeAgents')}</li>
     </ul>
     {enterprise && <>

@@ -10,34 +10,44 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ### Added
 
 - Paid plans on a hosted CXTHub, bought through PayPal subscriptions, with
-  no limit on people in any plan: Free (1 GiB), Basic ($12 a month or $120 a
-  year, 10 GiB) and Pro ($24 or $240, 100 GiB) for a personal space or an
-  organization, and Enterprise for an enterprise account ($190 a month or
-  $1,900 a year per ten people, 1 TiB of fair use per ten people shared by
-  its organizations). A launch promotion until `BILLING_PROMO_UNTIL`, once a
-  space: the first month of a monthly plan free, and the first year of an
-  annual plan 30% off (Basic) or 40% off (Pro, Enterprise). A plan belongs to
-  its space, not to the person who paid: every owner manages it, and it stays
-  when the owner who paid leaves. Prices are held by the PayPal plans, which
-  the server checks against its own; a client never names an amount. A
-  server without the PayPal variables has no billing, and its billing routes
-  answer 503. See [docs/PRICING.md](docs/PRICING.md).
+  no limit on people in any plan, each for one unit: Free (1 GiB for each
+  repository, any number of repositories), Basic for one repository ($12 a
+  month or $120 a year, 10 GiB), Pro for one organization ($24 or $240, any
+  number of repositories sharing 100 GiB; a personal space cannot buy it),
+  and Enterprise for an enterprise account ($190 a month or $1,900 a year per
+  ten people, counted once across the enterprise; its organizations, any
+  number of repositories, no storage limit). A launch promotion until
+  `BILLING_PROMO_UNTIL`, once a subject: the first month of a monthly plan
+  free, and the first year of an annual plan 30% off (Basic) or 40% off
+  (Pro, Enterprise). A plan belongs to its unit, not to the person who paid:
+  every owner manages it, and it stays when the owner who paid leaves. A
+  plan covers what is below it, which buys nothing of its own. Prices are
+  held by the PayPal plans, which the server checks against its own; a client
+  never names an amount. A server without the PayPal variables has no
+  billing, and its billing routes answer 503. This release enforces Pro's
+  100 GiB; the limits for one repository come with storage counted by
+  repository. The operator is told about a space without a paid plan past
+  10 GiB and an enterprise past 1 TiB a bundle. See
+  [docs/PRICING.md](docs/PRICING.md).
 - With billing on, creating or changing an enterprise's domain claims, OIDC
   and SAML connections, SAML signing keys, access approval policy and owner
   recovery needs an Enterprise subscription (`402
   enterprise_subscription_required`); sign-ins and settings already in place
   keep working, and an enterprise that existed before billing keeps them
   open for `BILLING_ENTERPRISE_GRACE_DAYS` (30).
-- `cxt-admin billing-grant` gives an organization Pro or an enterprise
-  Enterprise without payment (the operator's own, before billing is turned
-  on), lists a space's subscriptions, and revokes a grant. It follows the
-  billing units: a personal space is given nothing, and another tier than the
-  unit's is refused.
+- `cxt-admin billing-grant` gives a repository Basic, an organization Pro or
+  an enterprise Enterprise without payment (the operator's own, before
+  billing is turned on), lists a subject's subscriptions, and revokes a
+  grant. It follows the billing units: a personal space is given nothing,
+  and neither is a unit a plan already covers.
 - Migration 0173 adds the tables `billing_subscriptions`, `billing_events`
   and `billing_state` and the storage plans `basic`, `pro` and
   `enterprise_pool`. Run `schemas/db/runtime_rights/0173.sql` as the
   migration principal before the API starts. See "Upgrading to 0173" in
   [docs/DATABASE_MIGRATIONS.md](docs/DATABASE_MIGRATIONS.md#upgrading-to-0173).
+- Migration 0174 lets a subscription name a repository and makes a live
+  subscription follow the units in the database. It needs no rights script.
+  See "Upgrading to 0174".
 
 ### Changed
 

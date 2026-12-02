@@ -192,16 +192,17 @@ func TestPGDropCaptureLeftoversKeepsWhatStays(test *testing.T) {
 	before := captureLeftoverImage(test, ctx, storage)
 
 	users := captureLeftoverText(test, ctx, storage, `SELECT count(*)::text FROM users`)
-	if n, err := storage.ApplyPublicMigrations(ctx, bundle); err != nil || n != 3 {
-		test.Fatal("apply 0171 to 0173 with the operator path", n, err)
+	if n, err := storage.ApplyPublicMigrations(ctx, bundle); err != nil || n != 4 {
+		test.Fatal("apply 0171 to 0174 with the operator path", n, err)
 	}
 	// 0172 adds an empty table, and a column every user has at its default.
 	if added := captureLeftoverText(test, ctx, storage, `SELECT (SELECT count(*) FROM anchored_session_usage)||' '||(SELECT count(*) FROM users WHERE show_token_activity)`); added != "0 "+users {
 		test.Fatal("what 0172 added", added, users)
 	}
-	// 0173 adds two empty tables and changes no storage account.
-	if added := captureLeftoverText(test, ctx, storage, `SELECT (SELECT count(*) FROM billing_subscriptions)||' '||(SELECT count(*) FROM billing_events)`); added != "0 0" {
-		test.Fatal("what 0173 added", added)
+	// 0173 adds three empty tables and changes no storage account; 0174
+	// changes only constraints.
+	if added := captureLeftoverText(test, ctx, storage, `SELECT (SELECT count(*) FROM billing_subscriptions)||' '||(SELECT count(*) FROM billing_events)||' '||(SELECT count(*) FROM billing_state)`); added != "0 0 0" {
+		test.Fatal("what 0173 and 0174 added", added)
 	}
 	if err := storage.VerifyMigrations(ctx, bundle); err != nil {
 		test.Fatal("the migrated database must pass startup verification", err)

@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ApiError, api } from '../api';
 import {
-  LEGAL_LINKS, bundlesFor, bytesLabel, cycleTotal, isPayPalApproval, legalLinksReady, planOf, scheduleFor, storageOf, tiersFor, usd,
+  LEGAL_LINKS, bundlesFor, bytesLabel, cycleTotal, isPayPalApproval, legalLinksReady, planOf, sameSubject, scheduleFor, storageOf, tierFor, usd,
   type BillingInterval, type BillingSpace, type BillingStorage, type PaidTier,
 } from '../billing';
 import { useT } from '../i18n';
@@ -13,6 +13,8 @@ import { ErrorText, useDateFormat } from './SpaceParts';
 
 function isTier(value: string | null): value is PaidTier { return value === 'basic' || value === 'pro' || value === 'enterprise'; }
 function isInterval(value: string | null): value is BillingInterval { return value === 'monthly' || value === 'annual'; }
+
+type Preset = { tier?: PaidTier; interval?: BillingInterval };
 
 /** Sends the browser to PayPal's approval page, and nowhere else. */
 function goToPayPal(url: string): boolean {
@@ -46,11 +48,9 @@ function LegalLinks() {
   </p>;
 }
 
-function Checkout({ space, preset }: { space: BillingSpace; preset: { tier?: PaidTier; interval?: BillingInterval } }) {
+function Checkout({ space, tier, preset }: { space: BillingSpace; tier: PaidTier; preset: Preset }) {
   const t = useT();
   const catalog = useBillingCatalog();
-  const tiers = tiersFor(space.subject);
-  const [tier, setTier] = useState<PaidTier>(preset.tier && tiers.includes(preset.tier) ? preset.tier : tiers[tiers.length - 1]);
   const [interval, setBillingInterval] = useState<BillingInterval>(preset.interval ?? 'monthly');
   const plan = planOf(catalog, tier);
   const enterprise = tier === 'enterprise';
@@ -74,16 +74,10 @@ function Checkout({ space, preset }: { space: BillingSpace; preset: { tier?: Pai
       : interval === 'monthly' ? t('billing.totalPromoMonthly', { price: regular, unit })
         : t('billing.totalPromoAnnual', { first: usd(cycleTotal(schedule.trial, quantity)), price: regular, unit });
   }
+  const included = storageOf(plan.terms, quantity);
   const id = `billing-choose-${space.subject.kind}-${space.subject.id}`;
   return <form className="form billing-checkout" onSubmit={submit} aria-labelledby={id}>
-    <h3 id={id}>{t('billing.choose')}</h3>
-    {tiers.length > 1 && <fieldset className="billing-tiers">
-      <legend>{t('billing.tier')}</legend>
-      {tiers.map((value) => <label key={value} className={tier === value ? 'on' : undefined}>
-        <input type="radio" name={`tier-${space.subject.id}`} value={value} checked={tier === value} onChange={() => setTier(value)} />
-        <span>{t(`pricing.name_${value}`)}</span>
-      </label>)}
-    </fieldset>}
+    <h3 id={id}>{t('billing.chooseTier', { plan: t(`pricing.name_${tier}`) })}</h3>
     <div className="auth-tabs" role="group" aria-label={t('billing.interval')}>
       {(['monthly', 'annual'] as const).map((value) => <button key={value} type="button" className={interval === value ? 'on' : ''} aria-pressed={interval === value} onClick={() => setBillingInterval(value)}>{t(`billing.interval_${value}`)}</button>)}
     </div>
@@ -93,7 +87,7 @@ function Checkout({ space, preset }: { space: BillingSpace; preset: { tier?: Pai
       </label>
       <p className="hint">{t('billing.bundlesHint', { people: space.people ?? 0, required })}</p>
     </>}
-    <p className="hint">{t('billing.includes', { size: bytesLabel(storageOf(plan.terms, quantity)) })}</p>
+    <p className="hint">{included > 0 ? t(`billing.includes_${tier}`, { size: bytesLabel(included) }) : t('billing.includesUnlimited')}</p>
     {total && <p className="billing-total"><strong>{total}</strong>{promo && <span className="pricing-badge">{t('billing.promoApplied')}</span>}</p>}
     {!plan.available && <p className="warn-red">{t('billing.planUnavailable')}</p>}
     {quantity > plan.terms.max_quantity && <p className="warn-red">{t('billing.bundlesPastPlan')} <ContactLink /></p>}
@@ -149,7 +143,8 @@ function EnterpriseSettingsNote({ space }: { space: BillingSpace }) {
   return <p className="warn-red">{t(s.reason === 'bundles' ? 'billing.settingsLockedBundles' : 'billing.settingsLocked')}</p>;
 }
 
-function SpaceBilling({ space, preset, open: openFirst }: { space: BillingSpace; preset: { tier?: PaidTier; interval?: BillingInterval }; open: boolean }) {
+/** The plan of one subject: its state, cancellation, and a checkout when it may buy one. */
+function PlanControls({ space, preset, open: openFirst }: { space: BillingSpace; preset: Preset; open: boolean }) {
   const t = useT();
   const qc = useQueryClient();
   const { date } = useDateFormat();
@@ -160,34 +155,60 @@ function SpaceBilling({ space, preset, open: openFirst }: { space: BillingSpace;
   const [choosing, setChoosing] = useState(openFirst);
   const cancel = useMutation({ mutationFn: () => api.billingCancel(space.subject), onSuccess: (data) => qc.setQueryData(['billing'], data) });
   const active = paypal && sub.status === 'ACTIVE';
-  const canBuy = !entitled || (paypal && sub?.status === 'CANCELLED');
+  const buys = tierFor(space);
+  const canBuy = !!buys && (!entitled || (paypal && sub?.status === 'CANCELLED'));
   const askCancel = () => {
     const end = space.next_billing_at;
     if (window.confirm(end ? t('billing.cancelConfirm', { date: date(end) }) : t('billing.cancelConfirmNow'))) cancel.mutate();
   };
-  const id = `billing-space-${space.subject.kind}-${space.subject.id}`;
-  return <section className="account-card billing-space-card" aria-labelledby={id}>
-    <div className="account-card-toolbar">
-      <div>
-        <p className="hint">{t(`billing.kind_${space.kind}`)} · <code>{space.slug}</code></p>
-        <h2 id={id}>{space.name}: {t(`pricing.name_${tier}`)}</h2>
-        {sub && entitled && <p className="hint">{sub.provider === 'operator' ? t('billing.operatorGrant') : t(`billing.status_${sub.status}`)}{paypal ? ` · ${t(`billing.interval_${sub.interval}`)}` : ''}{sub.promo ? ` · ${t('billing.promoApplied')}` : ''}</p>}
-        {space.next_billing_at && paypal && <p>{t('billing.nextBilling', { date: date(space.next_billing_at) })}</p>}
-        {space.ends_at && <p>{t('billing.endsAt', { date: date(space.ends_at) })}</p>}
-        {space.pending_approval && <p className="hint">{t('billing.pending')}</p>}
-      </div>
-    </div>
+  return <>
+    {sub && entitled && <p className="hint">{sub.provider === 'operator' ? t('billing.operatorGrant') : t(`billing.status_${sub.status}`)}{paypal ? ` · ${t(`billing.interval_${sub.interval}`)}` : ''}{sub.promo ? ` · ${t('billing.promoApplied')}` : ''}</p>}
+    {space.next_billing_at && paypal && <p>{t('billing.nextBilling', { date: date(space.next_billing_at) })}</p>}
+    {space.ends_at && <p>{t('billing.endsAt', { date: date(space.ends_at) })}</p>}
+    {space.pending_approval && <p className="hint">{t('billing.pending')}</p>}
+    {space.covered_by && <p className="hint">{t(`billing.coveredBy_${space.covered_by}`)}</p>}
     {space.payer_left && <p className="warn-red" role="status">{t('billing.payerLeft')}</p>}
-    <StorageBar storage={space.storage} label={space.slug} />
     {space.kind === 'enterprise' && <EnterpriseSettingsNote space={space} />}
     {space.kind === 'enterprise' && active && sub.tier === 'enterprise' && <Bundles space={space} />}
     {(active || (paypal && sub.status === 'SUSPENDED')) && <div className="billing-cancel">
       <button type="button" className="ghost danger" disabled={cancel.isPending} onClick={askCancel}>{t(cancel.isPending ? 'billing.cancelling' : 'billing.cancel')}</button>
       <ErrorText error={cancel.error} />
     </div>}
-    {canBuy && sub?.status !== 'SUSPENDED' && (choosing
-      ? <Checkout space={space} preset={openFirst ? preset : {}} />
-      : <button type="button" className="btn-secondary" onClick={() => setChoosing(true)}>{t('billing.choose')}</button>)}
+    {canBuy && buys && sub?.status !== 'SUSPENDED' && (choosing
+      ? <Checkout space={space} tier={buys} preset={openFirst ? preset : {}} />
+      : <button type="button" className="btn-secondary" onClick={() => setChoosing(true)}>{t('billing.chooseTier', { plan: t(`pricing.name_${buys}`) })}</button>)}
+  </>;
+}
+
+function RepositoryRow({ space, preset, open }: { space: BillingSpace; preset: Preset; open: boolean }) {
+  const t = useT();
+  const id = `billing-space-${space.subject.kind}-${space.subject.id}`;
+  return <li className="billing-repository" aria-labelledby={id}>
+    <p className="billing-repository-head"><code id={id}>{space.slug}</code> <span>{t(`pricing.name_${space.covered_by ?? space.entitlement.tier}`)}</span></p>
+    <PlanControls space={space} preset={preset} open={open} />
+  </li>;
+}
+
+function SpaceCard({ space, repositories, preset, target }: { space: BillingSpace; repositories: BillingSpace[]; preset: Preset; target?: BillingSpace }) {
+  const t = useT();
+  const tier = space.covered_by ?? space.entitlement.tier;
+  const id = `billing-space-${space.subject.kind}-${space.subject.id}`;
+  return <section className="account-card billing-space-card" aria-labelledby={id}>
+    <div className="account-card-toolbar">
+      <div>
+        <p className="hint">{t(`billing.kind_${space.kind}`)} · <code>{space.slug}</code></p>
+        <h2 id={id}>{space.name}: {t(`pricing.name_${tier}`)}</h2>
+      </div>
+    </div>
+    {space.kind === 'user' && <p className="hint">{t('billing.personalNoPlan')} <AppLink href={accountCreationPath('organizations')}>{t('billing.createOrganization')}</AppLink></p>}
+    <PlanControls space={space} preset={preset} open={space === target} />
+    <StorageBar storage={space.storage} label={space.slug} />
+    {space.kind !== 'enterprise' && <div className="billing-repositories">
+      <h3>{t('billing.repositories')}</h3>
+      {repositories.length === 0
+        ? <p className="hint">{t('billing.noRepositories')}</p>
+        : <ul>{repositories.map((r) => <RepositoryRow key={r.subject.id} space={r} preset={preset} open={r === target} />)}</ul>}
+    </div>}
   </section>;
 }
 
@@ -196,7 +217,7 @@ export function BillingSettings() {
   const qc = useQueryClient();
   const overview = useQuery({ queryKey: ['billing'], queryFn: ({ signal }) => api.billing(signal), retry: false });
   const [notice, setNotice] = useState<'confirmed' | 'cancelled' | null>(null);
-  const [preset] = useState(() => {
+  const [preset] = useState<Preset>(() => {
     const query = new URLSearchParams(typeof location === 'undefined' ? '' : location.search);
     const tier = query.get('tier'), interval = query.get('interval');
     return { tier: isTier(tier) ? tier : undefined, interval: isInterval(interval) ? interval : undefined };
@@ -228,16 +249,20 @@ export function BillingSettings() {
       {!unavailable && <button type="button" onClick={() => void overview.refetch()}>{t('billing.retry')}</button>}</div>;
   }
   const spaces = overview.data.spaces;
-  // The plan chosen on the pricing page opens the checkout of the first space
-  // that can buy it.
-  const target = preset.tier ? spaces.find((s) => s.entitlement.tier === 'free' && tiersFor(s.subject).includes(preset.tier!)) : undefined;
-  const noEnterprise = preset.tier === 'enterprise' && !spaces.some((s) => s.kind === 'enterprise');
+  const tops = spaces.filter((s) => s.kind !== 'repository');
+  const repositoriesOf = (space: BillingSpace) => spaces.filter((s) => s.kind === 'repository' && s.parent && sameSubject(s.parent, space.subject));
+  // The plan chosen on the pricing page opens the checkout of the first
+  // subject that can buy it.
+  const target = preset.tier ? spaces.find((s) => s.entitlement.tier === 'free' && tierFor(s) === preset.tier) : undefined;
+  const missing = preset.tier && !target ? preset.tier : undefined;
   return <div className="account-settings billing-settings">
     {confirm.isPending && <p role="status">{t('billing.confirming')}</p>}
     <ErrorText error={confirm.error} />
     {notice === 'confirmed' && <p role="status" className="billing-notice">{t('billing.confirmed')}</p>}
     {notice === 'cancelled' && <p role="status" className="billing-notice">{t('billing.returnCancelled')}</p>}
-    {noEnterprise && <p className="hint billing-notice">{t('billing.noEnterprise')} <AppLink href={accountCreationPath('enterprises')}>{t('billing.createEnterprise')}</AppLink></p>}
-    {spaces.map((space) => <SpaceBilling key={`${space.subject.kind}:${space.subject.id}`} space={space} preset={preset} open={space === target} />)}
+    {missing === 'enterprise' && <p className="hint billing-notice">{t('billing.noEnterprise')} <AppLink href={accountCreationPath('enterprises')}>{t('billing.createEnterprise')}</AppLink></p>}
+    {missing === 'pro' && <p className="hint billing-notice">{t('billing.noOrganization')} <AppLink href={accountCreationPath('organizations')}>{t('billing.createOrganization')}</AppLink></p>}
+    {missing === 'basic' && <p className="hint billing-notice">{t('billing.noRepository')}</p>}
+    {tops.map((space) => <SpaceCard key={`${space.subject.kind}:${space.subject.id}`} space={space} repositories={repositoriesOf(space)} preset={preset} target={target} />)}
   </div>;
 }

@@ -53,13 +53,14 @@ func (p StoragePolicy) Validate() error {
 }
 
 // billingStorageTerms answers the billing terms behind a storage plan that
-// billing puts on a space.
+// billing puts on a space. enterprise_pool, which billing writes no more,
+// keeps the terms it was written with: 1 TiB for each bundle.
 func billingStorageTerms(plan string) (BillingPlanTerms, bool) {
 	switch plan {
 	case string(BillingTierBasic), string(BillingTierPro):
 		return BillingTerms(BillingTier(plan))
 	case StoragePlanEnterprisePool:
-		return BillingTerms(BillingTierEnterprise)
+		return BillingPlanTerms{Tier: BillingTierEnterprise, StorageBytes: TiB, StoragePerUnit: true, StorageLimited: true}, true
 	}
 	return BillingPlanTerms{}, false
 }

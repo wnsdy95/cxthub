@@ -281,7 +281,12 @@ test('pricing shows four plans with unlimited teammates, the launch offer and En
   await expect(page.locator('.pricing-tier-pro .pricing-price')).toContainText('$24');
   await expect(page.locator('.pricing-tier-pro .pricing-badge')).toHaveText('First month free');
   await expect(page.locator('.pricing-tier-enterprise .pricing-price')).toContainText('$190');
-  await expect(page.locator('.pricing-tier-enterprise .pricing-includes')).toContainText('$190/mo per 10 people ($19/mo per person)');
+  // Each card names its unit.
+  await expect(page.locator('.pricing-tier-free .pricing-unit')).toHaveText('1 GiB for each repository');
+  await expect(page.locator('.pricing-tier-basic .pricing-unit')).toHaveText('One repository, 10 GiB');
+  await expect(page.locator('.pricing-tier-pro .pricing-unit')).toHaveText('One organization, unlimited repositories, 100 GiB shared');
+  await expect(page.locator('.pricing-tier-enterprise .pricing-unit')).toHaveText('Several teams, no storage limit, $190/mo per 10 people');
+  await expect(page.locator('.pricing-tier-enterprise .pricing-includes')).toContainText('$19/mo per person');
   await expect(page.locator('.pricing-tier-enterprise .pricing-features li.soon')).toHaveCount(5);
   await expect(page.locator('.pricing-tier-enterprise .pricing-features li', { hasText: 'SCIM provisioning' })).toContainText('Coming');
   await expect(page.locator('.pricing-tier-enterprise .pricing-features li', { hasText: 'OIDC and SAML sign-in' }).locator('.pricing-soon')).toHaveCount(0);

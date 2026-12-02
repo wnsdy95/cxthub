@@ -152,12 +152,12 @@ type BillingStore interface {
 	// to its spaces; nil means every space.
 	ApplyBillingPolicies(ctx context.Context, subject *domain.BillingSubject, now time.Time) (int, error)
 	// BillingManagedSubjects answers the subjects an account manages: its
-	// personal space, the organizations it owns and the enterprises it
-	// owns.
+	// personal space and its repositories, the organizations it owns and
+	// their repositories, and the enterprises it owns.
 	BillingManagedSubjects(ctx context.Context, account string) ([]BillingSubjectInfo, error)
 	// BillingFindSubject answers the space (a user's or an organization's
-	// namespace) or the enterprise with a slug, domain.ErrNotFound when
-	// there is none.
+	// namespace), the enterprise, or the repository ("owner/slug") with a
+	// slug, domain.ErrNotFound when there is none.
 	BillingFindSubject(ctx context.Context, kind domain.BillingSubjectKind, slug string) (BillingSubjectInfo, error)
 	// BillingDescribeSubject answers what a subject is (its kind, slug and
 	// name), domain.ErrNotFound when there is none.
@@ -166,32 +166,47 @@ type BillingStore interface {
 	BillingCanManage(ctx context.Context, account string, subject domain.BillingSubject) (bool, error)
 	// BillingSubjectStorage answers what a subject holds against its plan:
 	// a namespace its own storage, an enterprise its organizations together.
+	// A repository answers nothing yet: storage is not counted by
+	// repository.
 	BillingSubjectStorage(ctx context.Context, subject domain.BillingSubject) (domain.BillingStorage, error)
+	// BillingCoveredBy answers the plan that already covers a subject from
+	// above at now: Pro for a repository of an organization on Pro,
+	// Enterprise for an organization (or its repository) of an enterprise on
+	// Enterprise; empty for none.
+	BillingCoveredBy(ctx context.Context, subject domain.BillingSubject, now time.Time) (domain.BillingTier, error)
 	// BillingEnterprisePeople answers the people with write access in an
-	// enterprise's organizations.
+	// enterprise's organizations, each counted once.
 	BillingEnterprisePeople(ctx context.Context, enterpriseID string) (int, error)
 	// BillingEnterpriseCreatedAt answers when an enterprise was created
 	// (domain.ErrNotFound for none).
 	BillingEnterpriseCreatedAt(ctx context.Context, enterpriseID string) (time.Time, error)
-	// BillingSpacesOver answers the spaces holding more than the given bytes.
-	BillingSpacesOver(ctx context.Context, bytes int64) ([]BillingStorageAlert, error)
+	// BillingOperatorAlerts answers what the operator is told about, at
+	// now: spaces without a paid plan holding more than
+	// domain.FreeSpaceAlertBytes, and enterprises on Enterprise holding more
+	// than domain.EnterpriseAlertBytesPerBundle for each bundle. Nothing is
+	// refused for either.
+	BillingOperatorAlerts(ctx context.Context, now time.Time) ([]BillingAlert, error)
 }
 
 // BillingSubjectInfo is a subject with what names it on the billing page.
 type BillingSubjectInfo struct {
 	Subject domain.BillingSubject `json:"subject"`
-	// Kind is user, organization or enterprise.
+	// Kind is user, organization, enterprise or repository.
 	Kind string `json:"kind"`
+	// Slug is the address: a space's or an enterprise's slug, or
+	// "owner/slug" for a repository.
 	Slug string `json:"slug"`
 	Name string `json:"name"`
+	// Parent is the namespace a repository belongs to.
+	Parent *domain.BillingSubject `json:"parent,omitempty"`
 }
 
-// BillingStorageAlert is a space past the operator's alert size.
-type BillingStorageAlert struct {
-	NamespaceID  string
-	Kind         string
-	Plan         string
+// BillingAlert is a space or an enterprise past the operator's alert size.
+type BillingAlert struct {
+	Subject      domain.BillingSubject
+	Slug         string
 	CurrentBytes int64
+	AlertBytes   int64
 }
 
 // StorageWriteState answers the storage policy and bytes of the space that

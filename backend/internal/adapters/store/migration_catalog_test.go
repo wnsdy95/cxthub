@@ -16,8 +16,8 @@ func TestMigrationCatalogMatchesOnlyReleasedBundle(test *testing.T) {
 	if err != nil {
 		test.Fatal(err)
 	}
-	if len(manifest) != 173 {
-		test.Fatal("released source catalog must contain all 173 SQL files", len(manifest))
+	if len(manifest) != 174 {
+		test.Fatal("released source catalog must contain all 174 SQL files", len(manifest))
 	}
 	if err := verifyMigrationCatalog(manifest); err != nil {
 		test.Fatal("complete source catalog does not match the compiled release digest", err)

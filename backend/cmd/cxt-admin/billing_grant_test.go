@@ -18,6 +18,8 @@ func TestBillingGrantOptions(t *testing.T) {
 		{[]string{"--enterprise", "group", "--bundles", "2", "--actor", "operator", "--apply"}, true},
 		{[]string{"--space", "ops-space", "--list"}, true},
 		{[]string{"--revoke", "grant-1", "--actor", "operator", "--apply"}, true},
+		{[]string{"--repository", "ops-space/repo", "--actor", "operator", "--apply"}, true},
+		{[]string{"--repository", "ops-space/repo", "--space", "ops-space", "--actor", "operator"}, false},
 		{[]string{"--space", "ops-space"}, false},
 		{[]string{"--space", "ops-space", "--enterprise", "group", "--actor", "operator"}, false},
 		{[]string{"--actor", "operator"}, false},

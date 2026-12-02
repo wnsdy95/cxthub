@@ -55,10 +55,10 @@ and offline tooling; production roots do not receive its apply capability.
 
 ## Current release catalog
 
-This source release requires the complete 173-file SQL bundle, from
-`0001_init.sql` through `0173_billing.sql`. Its catalog
+This source release requires the complete 174-file SQL bundle, from
+`0001_init.sql` through `0174_billing_units.sql`. Its catalog
 digest is
-`2418906ac0f09663b0bfa67a8955d7f9004bb5135e9cb5bc3ee9eb8c73951a09`, matching
+`09f71e2fbe9358ee94e11fa05746a97927366f26738e8296bf00faa182e88e11`, matching
 `releasedMigrationCatalogSHA256` in
 `backend/internal/adapters/store/migration_manifest.go`. Ship that exact bundle
 with the corresponding API, MCP, worker and operator artifacts. The current
@@ -507,6 +507,39 @@ with its owners and rights, rotate the epoch of every restored repository as
 for [Upgrading to 0171](#upgrading-to-0171), and start the previous release
 against it. What was written after the backup is lost; the usage comes back
 when each cxt uploads its sessions again.
+
+### Upgrading to 0174
+
+A database that holds 0173 needs only 0174. It changes two constraints of
+`billing_subscriptions`: `subject_kind` may be `repository`, and a live
+subscription (pending, approved, active or suspended) must follow the units
+(Basic on a repository, Pro on a namespace, Enterprise on an enterprise); an
+ended one keeps what it was. It changes no row, creates no table and needs no
+rights script. A live operator grant that breaks the units (Enterprise on a
+namespace, say) makes it fail: end such a grant first with `cxt-admin
+billing-grant --revoke`.
+
+The two releases do not share a database, so the window is the one for
+[0173](#upgrading-to-0173) without step 5 (the rights): stop the API and MCP
+of the previous release, take a schema-only backup with rights and check it
+reads back, apply with the operator image of this release (`{"mode":"apply",
+"applied":1,"verified":true}`), check without `--apply`, and deploy both
+services of this release (each logs `schema: verified`). With billing off
+nothing else changes. With billing on, each space's policy follows the new
+rules within five minutes: a space without Pro is measured only (the Free
+plan's 1 GiB cap that 0173 put on spaces is taken off), and the
+organizations of an enterprise on Enterprise have no limit.
+
+To see that it worked, as the operator:
+
+```sql
+SELECT version FROM schema_migrations WHERE version = '0174_billing_units.sql';
+SELECT conname, pg_get_constraintdef(oid) FROM pg_constraint
+ WHERE conrelid = 'billing_subscriptions'::regclass
+   AND conname IN ('billing_subscriptions_subject_kind_check', 'billing_subscriptions_unit');
+```
+
+0174 is fixed forward.
 
 ### Upgrading to 0173
 

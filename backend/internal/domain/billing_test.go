@@ -75,7 +75,8 @@ func TestBillingPlanKeysNameTwelvePlans(t *testing.T) {
 func TestBillingSubjects(t *testing.T) {
 	ns := BillingSubject{Kind: BillingSubjectNamespace, ID: "ns_1"}
 	ent := BillingSubject{Kind: BillingSubjectEnterprise, ID: "ent_1"}
-	for _, s := range []BillingSubject{ns, ent} {
+	repo := BillingSubject{Kind: BillingSubjectRepository, ID: "ws_1"}
+	for _, s := range []BillingSubject{ns, ent, repo} {
 		parsed, ok := ParseBillingSubject(s.String())
 		if !ok || parsed != s {
 			t.Fatalf("%v round trip: %v %v", s, parsed, ok)
@@ -86,8 +87,11 @@ func TestBillingSubjects(t *testing.T) {
 			t.Errorf("%q parsed", bad)
 		}
 	}
-	if !ns.Sells(BillingTierBasic) || !ns.Sells(BillingTierPro) || ns.Sells(BillingTierEnterprise) || ns.Sells(BillingTierFree) {
-		t.Fatal("a space buys Basic or Pro")
+	if ns.Sells(BillingTierBasic) || !ns.Sells(BillingTierPro) || ns.Sells(BillingTierEnterprise) || ns.Sells(BillingTierFree) {
+		t.Fatal("a namespace buys Pro alone")
+	}
+	if !repo.Sells(BillingTierBasic) || repo.Sells(BillingTierPro) || repo.Sells(BillingTierEnterprise) {
+		t.Fatal("a repository buys Basic alone")
 	}
 	if !ent.Sells(BillingTierEnterprise) || ent.Sells(BillingTierPro) {
 		t.Fatal("an enterprise buys Enterprise")
@@ -97,11 +101,14 @@ func TestBillingSubjects(t *testing.T) {
 func TestBillingCheckoutValidation(t *testing.T) {
 	ns := BillingSubject{Kind: BillingSubjectNamespace, ID: "ns_1"}
 	ent := BillingSubject{Kind: BillingSubjectEnterprise, ID: "ent_1"}
+	repo := BillingSubject{Kind: BillingSubjectRepository, ID: "ws_1"}
 	for _, tc := range []struct {
 		checkout BillingCheckout
 		valid    bool
 	}{
-		{BillingCheckout{Subject: ns, Tier: BillingTierBasic, Interval: BillingMonthly}, true},
+		{BillingCheckout{Subject: repo, Tier: BillingTierBasic, Interval: BillingMonthly}, true},
+		{BillingCheckout{Subject: ns, Tier: BillingTierBasic, Interval: BillingMonthly}, false},
+		{BillingCheckout{Subject: repo, Tier: BillingTierPro, Interval: BillingMonthly}, false},
 		{BillingCheckout{Subject: ns, Tier: BillingTierPro, Interval: BillingAnnual}, true},
 		{BillingCheckout{Subject: ent, Tier: BillingTierEnterprise, Interval: BillingAnnual, Bundles: 3}, true},
 		{BillingCheckout{Subject: ent, Tier: BillingTierEnterprise, Interval: BillingMonthly}, true},
@@ -155,14 +162,19 @@ func TestBillingEntitlementFollowsTheSubscriptionState(t *testing.T) {
 	}
 	enterprise := BillingSubscription{Provider: BillingProviderPayPal, SubscriptionID: "I-ENT", Tier: BillingTierEnterprise, Quantity: 2, Status: BillingActive}
 	e := BestEntitlement([]BillingSubscription{pro, enterprise}, now)
-	if e.Tier != BillingTierEnterprise || e.StorageBytes != 2*TiB || e.SubscriptionID != "I-ENT" {
+	if e.Tier != BillingTierEnterprise || e.StorageBytes != 0 || e.SubscriptionID != "I-ENT" {
 		t.Fatalf("best of two: %+v", e)
 	}
-	if p := e.StoragePolicy(); p.Validate() != nil || p.Plan != StoragePlanEnterprisePool || p.IncludedBytes != 2*TiB {
+	// Enterprise has no storage limit, and Free's limit is for one
+	// repository: their spaces are only measured. Pro caps its organization.
+	if p := e.StoragePolicy(); p != (StoragePolicy{}) {
 		t.Fatalf("enterprise policy %+v", p)
 	}
-	if p := FreeEntitlement().StoragePolicy(); p.Validate() != nil || p.Plan != "free" || p.IncludedBytes != GiB {
+	if p := FreeEntitlement().StoragePolicy(); p != (StoragePolicy{}) {
 		t.Fatalf("free policy %+v", p)
+	}
+	if p := BestEntitlement([]BillingSubscription{pro}, now).StoragePolicy(); p.Validate() != nil || p.Plan != "pro" || p.IncludedBytes != 100*GiB {
+		t.Fatalf("pro policy %+v", p)
 	}
 	// An operator's grant entitles until it ends, without asking anyone.
 	grant := BillingSubscription{Provider: BillingProviderOperator, SubscriptionID: "grant-1", Tier: BillingTierEnterprise, Quantity: 1, Status: BillingActive}
@@ -199,10 +211,14 @@ func TestBillingStoragePolicies(t *testing.T) {
 		}
 	}
 	// A space over its plan is read-only; existing context stays readable.
-	u := StorageUsage{Policy: FreeEntitlement().StoragePolicy(), CurrentBytes: 2 * GiB}
+	u := StorageUsage{Policy: StoragePolicy{Plan: "pro", IncludedBytes: 100 * GiB}, CurrentBytes: 101 * GiB}
 	u.ProjectState(time.Now())
 	if u.State != "read_only" {
-		t.Fatalf("over free: %s", u.State)
+		t.Fatalf("over pro: %s", u.State)
+	}
+	terms, _ := BillingTerms(BillingTierEnterprise)
+	if terms.StorageLimited || terms.Scope != BillingUnitEnterprise || FreeTerms.Scope != BillingUnitRepository || FreeTerms.StorageBytes != GiB {
+		t.Fatalf("terms %+v free %+v", terms, FreeTerms)
 	}
 }
 

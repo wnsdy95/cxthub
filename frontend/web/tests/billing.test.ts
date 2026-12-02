@@ -5,7 +5,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { I18nProvider, translate } from '../src/i18n/index.tsx';
 import {
-  DEFAULT_CATALOG, ENTERPRISE_FEATURES, bundlesFor, cycleTotal, isPayPalApproval, legalLinksReady, perPerson, planOf, scheduleFor, storageOf, tiersFor, usd,
+  DEFAULT_CATALOG, ENTERPRISE_FEATURES, bundlesFor, cycleTotal, isPayPalApproval, legalLinksReady, perPerson, planOf, scheduleFor, storageOf, tierFor, usd,
 } from '../src/billing.ts';
 import { parseRoute, accountPath } from '../src/route.ts';
 import { Pricing } from '../src/components/Pricing.tsx';
@@ -35,16 +35,25 @@ test('prices follow the published plans', () => {
   assert.equal(usd(1250), '$12.50');
 });
 
-test('Enterprise is counted in bundles of ten; other plans hold any number of people', () => {
+test('each unit buys one plan, and Enterprise is counted in bundles of ten with no storage limit', () => {
   const enterprise = planOf(DEFAULT_CATALOG, 'enterprise').terms;
   assert.equal(bundlesFor(enterprise, 0), 1);
   assert.equal(bundlesFor(enterprise, 10), 1);
   assert.equal(bundlesFor(enterprise, 11), 2);
   assert.equal(bundlesFor(enterprise, 23), 3);
-  assert.equal(storageOf(enterprise, 3), 3 * 2 ** 40);
+  assert.equal(storageOf(enterprise, 3), 0, 'Enterprise has no storage limit');
+  assert.equal(enterprise.storage_limited, false);
+  assert.equal(storageOf(planOf(DEFAULT_CATALOG, 'basic').terms, 1), 10 * 2 ** 30);
+  assert.equal(planOf(DEFAULT_CATALOG, 'basic').terms.scope, 'repository');
+  assert.equal(planOf(DEFAULT_CATALOG, 'pro').terms.scope, 'organization');
+  assert.equal(planOf(DEFAULT_CATALOG, 'free').terms.scope, 'repository');
   assert.equal(bundlesFor(planOf(DEFAULT_CATALOG, 'basic').terms, 20), 1, 'Basic holds twenty people');
-  assert.deepEqual(tiersFor({ kind: 'namespace', id: 'ns_1' }), ['basic', 'pro']);
-  assert.deepEqual(tiersFor({ kind: 'enterprise', id: 'ep_1' }), ['enterprise']);
+  assert.equal(tierFor({ kind: 'repository' }), 'basic');
+  assert.equal(tierFor({ kind: 'organization' }), 'pro');
+  assert.equal(tierFor({ kind: 'enterprise' }), 'enterprise');
+  assert.equal(tierFor({ kind: 'user' }), undefined, 'a personal space buys no plan of its own');
+  assert.equal(tierFor({ kind: 'repository', covered_by: 'pro' }), undefined, 'what Pro covers buys nothing');
+  assert.equal(tierFor({ kind: 'organization', covered_by: 'enterprise' }), undefined);
 });
 
 test('only PayPal approval pages are followed, and checkout waits for the legal pages', () => {
@@ -79,7 +88,9 @@ test('the pricing page shows four plans, unlimited teammates on each, and what E
   assert.doesNotMatch(html, /class="pricing-compare"/, 'no comparison by people');
   assert.equal((html.match(/class="pricing-soon"/g) ?? []).length, ENTERPRISE_FEATURES.filter((f) => !f.ready).length);
   assert.ok(ENTERPRISE_FEATURES.filter((f) => !f.ready).length > 0 && ENTERPRISE_FEATURES.some((f) => f.ready));
-  const bundle = (locale: 'en' | 'ko') => translate(locale, 'pricing.enterpriseBundle', { bundle: '$190', person: '$19', period: translate(locale, 'pricing.perMonth') });
-  assert.ok(html.includes(bundle('en')) || html.includes(bundle('ko')), 'Enterprise is priced per ten people and per person');
+  const unit = (locale: 'en' | 'ko', tier: 'free' | 'basic' | 'pro' | 'enterprise', size: string) => translate(locale, `pricing.unit_${tier}`, { size, bundle: '$190', period: translate(locale, 'pricing.perMonth') });
+  for (const [tier, size] of [['free', '1 GiB'], ['basic', '10 GiB'], ['pro', '100 GiB'], ['enterprise', '0 GiB']] as const) {
+    assert.ok(html.includes(unit('en', tier, size)) || html.includes(unit('ko', tier, size)), `${tier} names its unit`);
+  }
   assert.doesNotMatch(html, /href="\/terms"/, 'no link to a page that does not exist');
 });
