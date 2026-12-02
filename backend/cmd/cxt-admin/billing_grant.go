@@ -21,13 +21,14 @@ import (
 	"github.com/wnsdy95/cxthub/backend/internal/ports/outbound"
 )
 
-const billingGrantUsage = `usage: cxt-admin billing-grant (--space SLUG | --enterprise SLUG) [--tier enterprise] [--bundles N] [--until RFC3339] --actor NAME [--apply]
+const billingGrantUsage = `usage: cxt-admin billing-grant (--space SLUG | --enterprise SLUG) [--bundles N] [--until RFC3339] --actor NAME [--apply]
        cxt-admin billing-grant (--space SLUG | --enterprise SLUG) --list
        cxt-admin billing-grant --revoke GRANT_ID --actor NAME [--apply]
-Gives a space (a user's or an organization's) or an enterprise a plan
-without payment, lists its subscriptions and grants, or ends a grant. A grant
-is the subject's one active subscription: a checkout is refused while it
-lasts. Without --apply nothing is changed and the answer says what would be.
+Gives an organization Pro, or an enterprise Enterprise, without payment (a
+personal space is given nothing: Basic is for one repository, Pro for an
+organization), lists a space's subscriptions and grants, or ends a grant. A
+grant is the subject's one active subscription: a checkout is refused while
+it lasts. Without --apply nothing is changed and the answer says what would be.
 Requires CXT_POSTGRES_DSN; directory: --dir, CXT_MIGRATIONS_DIR,
 schemas/db/migrations.`
 
@@ -53,9 +54,9 @@ func parseBillingGrantOptions(args []string, directory string) (billingGrantOpti
 	flags := flag.NewFlagSet("billing-grant", flag.ContinueOnError)
 	flags.SetOutput(io.Discard)
 	flags.StringVar(&o.directory, "dir", directory, "migration bundle directory")
-	flags.StringVar(&o.space, "space", "", "slug of a user's or an organization's space")
+	flags.StringVar(&o.space, "space", "", "slug of an organization (or, with --list, of any space)")
 	flags.StringVar(&o.enterprise, "enterprise", "", "slug of an enterprise account")
-	flags.StringVar(&o.tier, "tier", string(domain.BillingTierEnterprise), "basic, pro or enterprise")
+	flags.StringVar(&o.tier, "tier", "", "the space's tier (pro for an organization, enterprise for an enterprise); empty: that one")
 	flags.IntVar(&o.bundles, "bundles", 1, "Enterprise bundles (1 TiB each)")
 	flags.StringVar(&o.until, "until", "", "when the grant ends (RFC 3339); empty: no end")
 	flags.StringVar(&o.actor, "actor", "", "operator identity recorded on the grant")
@@ -163,7 +164,16 @@ func runBillingGrant(ctx context.Context, args []string, stdout, stderr io.Write
 	if o.list {
 		return encoder.Encode(billingGrantAnswer{Subject: &info, Subscriptions: subs})
 	}
-	grant := app.BillingGrant{Subject: info.Subject, Tier: domain.BillingTier(o.tier), Bundles: o.bundles, Until: until, Actor: o.actor}
+	// The dry run refuses what the grant would refuse: a grant follows the
+	// billing units.
+	tier, unit := domain.BillingUnitTier(info.Kind)
+	switch {
+	case !unit:
+		return fmt.Errorf("billing-grant: %s is a personal space; nothing was changed: Basic is for one of its repositories, Pro for an organization", info.Slug)
+	case o.tier != "" && domain.BillingTier(o.tier) != tier:
+		return fmt.Errorf("billing-grant: an %s is given %s, not %s; nothing was changed", info.Kind, tier, o.tier)
+	}
+	grant := app.BillingGrant{Subject: info.Subject, Tier: tier, Bundles: o.bundles, Until: until, Actor: o.actor}
 	answer := billingGrantAnswer{Applied: o.apply, Subject: &info, Subscriptions: subs}
 	if o.apply {
 		saved, err := app.GrantBilling(ctx, storage, grant, now)

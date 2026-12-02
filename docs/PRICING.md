@@ -57,12 +57,16 @@ the pricing page shows them as coming, and claims nothing the server does
 not enforce (see COMPLETION_PLAN.md).
 
 **Operator accounts.** Before billing is turned on, the operator gives its
-own spaces and enterprises Enterprise without payment, so that Free's 1 GiB
-does not stop their uploads:
+own organizations and enterprises a plan without payment, so that Free's
+1 GiB does not stop their uploads. A grant follows the billing units, as a
+checkout does (user decision, 2026-12-02): an organization is given Pro, an
+enterprise account Enterprise; a personal space is given nothing (Basic is
+for one of its repositories, Pro for an organization). Another tier, or a
+personal space, is refused already in the dry run.
 
 ```bash
-cxt-admin billing-grant --space SLUG --actor NAME            # dry run
-cxt-admin billing-grant --space SLUG --actor NAME --apply
+cxt-admin billing-grant --space ORG_SLUG --actor NAME            # dry run
+cxt-admin billing-grant --space ORG_SLUG --actor NAME --apply    # Pro
 cxt-admin billing-grant --enterprise SLUG --bundles 2 --actor NAME --apply
 cxt-admin billing-grant --space SLUG --list
 cxt-admin billing-grant --revoke GRANT_ID --actor NAME --apply

@@ -128,6 +128,30 @@ func (s BillingSubject) Sells(tier BillingTier) bool {
 	return false
 }
 
+// The billing units (user decision, 2026-12-02): Basic is bought for one
+// repository, Pro for one organization, Enterprise for one enterprise
+// account. A personal space is no unit: its repositories buy Basic, and Pro
+// needs an organization. Operator grants follow the same units.
+const (
+	BillingUnitRepository   = "repository"
+	BillingUnitOrganization = "organization"
+	BillingUnitEnterprise   = "enterprise"
+)
+
+// BillingUnitTier answers the one tier a kind of unit buys; false for a kind
+// that buys none, such as a personal space ("user").
+func BillingUnitTier(kind string) (BillingTier, bool) {
+	switch kind {
+	case BillingUnitRepository:
+		return BillingTierBasic, true
+	case BillingUnitOrganization:
+		return BillingTierPro, true
+	case BillingUnitEnterprise:
+		return BillingTierEnterprise, true
+	}
+	return "", false
+}
+
 // BillingPlanTerms is what one tier sells: what the provider quantity counts
 // and the storage it entitles the subject to.
 type BillingPlanTerms struct {

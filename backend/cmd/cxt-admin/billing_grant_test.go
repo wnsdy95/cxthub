@@ -37,7 +37,7 @@ func TestBillingGrantOptions(t *testing.T) {
 		t.Fatalf("help: %v", err)
 	}
 	o, err := parseBillingGrantOptions([]string{"--space", "ops-space", "--actor", "operator"}, "")
-	if err != nil || o.tier != "enterprise" || o.bundles != 1 || o.directory != "schemas/db/migrations" || o.apply {
+	if err != nil || o.tier != "" || o.bundles != 1 || o.directory != "schemas/db/migrations" || o.apply {
 		t.Fatalf("defaults %+v %v", o, err)
 	}
 }
