@@ -74,6 +74,12 @@ func (s *IdentityService) RequestEnterpriseDomain(ctx context.Context, actor, id
 			return EnterpriseDomainView{}, domain.ErrConflict
 		}
 		if errors.Is(err, domain.ErrNotFound) {
+			// A new claim is a change of settings. A domain the enterprise
+			// already holds is renewed without one, so that its sign-ins
+			// keep working.
+			if err := s.requireEnterpriseSettings(ctx, id); err != nil {
+				return EnterpriseDomainView{}, err
+			}
 			list, err := st.ListEnterpriseDomains(ctx, id)
 			if err != nil {
 				return EnterpriseDomainView{}, err
