@@ -23,7 +23,7 @@ const free: BillingOverview = {
 const pro: BillingOverview = {
   ...free,
   entitlement: { tier: 'pro', quantity: 4, seats: 4, storage_bytes: 100 * GiB, subscription_id: 'I-TEST1' },
-  subscription: { provider: 'paypal', subscription_id: 'I-TEST1', tier: 'pro', interval: 'monthly', quantity: 4, status: 'ACTIVE', current_period_end: '2027-01-02T00:00:00Z', promo: true, activated_at: '2026-12-02T00:00:00Z', created_at: '2026-12-02T00:00:00Z', updated_at: '2026-12-02T00:00:00Z' },
+  subscription: { provider: 'paypal', subscription_id: 'I-TEST1', tier: 'pro', interval: 'monthly', quantity: 4, status: 'ACTIVE', current_period_end: '2027-01-02T00:00:00Z', promo: true, activated_at: '2026-12-02T00:00:00Z', promo_ends_at: '2027-01-02T00:00:00Z', created_at: '2026-12-02T00:00:00Z', updated_at: '2026-12-02T00:00:00Z' },
   next_billing_at: '2027-01-02T00:00:00Z',
   seats: { used: 2, limit: 4 },
   spaces: free.spaces.map((s) => ({ ...s, plan: 'pro', limit_bytes: 100 * GiB, state: 'active' as const })),
@@ -86,4 +86,44 @@ test('a checkout cancelled at PayPal says nothing was charged', async ({ page })
   await expect(page).toHaveURL(/\/settings\/billing$/);
   expect(fixture.confirmations).toEqual([]);
   expect(fixture.unexpected).toEqual([]);
+});
+
+test('adding people to a first-year offer shows the regular price from the renewal and asks first', async ({ page }) => {
+  const errors = capturePageErrors(page);
+  const firstYear: BillingOverview = {
+    ...pro,
+    entitlement: { tier: 'pro', quantity: 3, seats: 3, storage_bytes: 100 * GiB, subscription_id: 'I-FLAT' },
+    subscription: { ...pro.subscription!, subscription_id: 'I-FLAT', interval: 'annual', quantity: 1, current_period_end: '2099-12-02T00:00:00Z', promo_ends_at: '2099-12-02T00:00:00Z' },
+    next_billing_at: '2099-12-02T00:00:00Z',
+    seats: { used: 3, limit: 3 },
+  };
+  const revisions: unknown[] = [];
+  const unexpected = await installApiFixture(page, ({ method, pathname, body }) => {
+    if (pathname === '/api/v1/me') return { body: user };
+    if (method === 'GET' && pathname === '/api/v1/billing') return { body: firstYear };
+    if (method === 'GET' && pathname === '/api/v1/billing/plans') return { body: { ...DEFAULT_CATALOG, promotion_until: '2099-12-31T23:59:59Z' } };
+    if (method === 'POST' && pathname === '/api/v1/billing/seats') {
+      revisions.push(body);
+      return { body: { subscription_id: 'I-FLAT', approve_url: 'https://www.sandbox.paypal.com/webapps/billing/subscriptions/update?ba_token=BA-R-1' } };
+    }
+    if (method === 'GET' && (pathname === '/api/v1/me/invitations' || pathname === '/api/v1/organizations' || pathname === '/api/v1/enterprises')) return { body: [] };
+    return undefined;
+  });
+  let paypal = '';
+  await page.route('https://www.sandbox.paypal.com/**', async (route) => { paypal = route.request().url(); await route.fulfill({ status: 200, contentType: 'text/html', body: '<title>PayPal</title>' }); });
+  await page.goto('/settings/billing');
+  const people = page.locator('.billing-seats input[type="number"]');
+  await expect(people).toHaveValue('3');
+  await people.fill('11');
+  await expect(page.getByText('During the launch offer this plan covers at most 10 people.')).toHaveClass(/warn-red/);
+  await expect(page.getByRole('button', { name: 'Change at PayPal' })).toBeDisabled();
+  await people.fill('4');
+  await expect(page.locator('.billing-consent')).toContainText('the regular price of $360/year');
+  await expect(page.getByRole('button', { name: 'Change at PayPal' })).toBeDisabled();
+  await page.locator('.billing-consent input').check();
+  await page.getByRole('button', { name: 'Change at PayPal' }).click();
+  await expect.poll(() => paypal).toContain('ba_token=BA-R-1');
+  expect(revisions).toEqual([{ seats: 4, accept_regular_price: true }]);
+  expect(errors).toEqual([]);
+  expect(unexpected).toEqual([]);
 });

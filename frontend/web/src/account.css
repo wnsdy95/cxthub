@@ -208,3 +208,5 @@ a.account-secondary-button { color: var(--text); }
 .billing-legal { margin: 0; font-size: 0.8rem; }
 .billing-checkout input[type="number"], .billing-seats input[type="number"] { display: block; width: 120px; margin-top: 6px; }
 .billing-cancel .danger { color: var(--danger); border-color: color-mix(in srgb, var(--danger) 45%, #dce0e6); }
+.billing-consent { display: flex; gap: 8px; align-items: flex-start; font-size: 0.82rem; line-height: 1.5; }
+.billing-consent input { margin-top: 3px; }

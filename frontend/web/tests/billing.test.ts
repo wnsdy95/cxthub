@@ -5,7 +5,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { I18nProvider } from '../src/i18n/index.tsx';
 import {
-  DEFAULT_CATALOG, cheapestTier, cycleTotal, isPayPalApproval, legalLinksReady, planOf, quantityFor, regularCost, usd,
+  DEFAULT_CATALOG, chargedQuantity, cheapestTier, cycleTotal, isPayPalApproval, legalLinksReady, onFlatOffer, planOf, promotionSeatCap, quantityFor, regularCost, usd,
 } from '../src/billing.ts';
 import { parseRoute, accountPath } from '../src/route.ts';
 import { Pricing } from '../src/components/Pricing.tsx';
@@ -24,9 +24,19 @@ test('prices follow the published plans', () => {
   assert.equal(monthly('unlimited', 18), 19400, 'two bundles');
   const pro = planOf(DEFAULT_CATALOG, 'pro');
   assert.equal(cycleTotal(pro.annual!.regular, 3), 24000);
-  assert.equal(cycleTotal(pro.annual_promotion!.trial!, 3), 14400, 'Pro annual first year is 40% off');
-  assert.equal(cycleTotal(pro.annual_promotion!.trial!, 4), 14400 + 7200, 'extra people get the offer too');
+  // The Basic and Pro first-year offers are flat: one price for the included people.
+  assert.equal(pro.annual_promotion!.flat, true);
+  assert.equal(chargedQuantity(pro.annual_promotion, 3), 1);
+  assert.equal(cycleTotal(pro.annual_promotion!.trial!, 1), 14400, 'Pro annual first year is 40% off, for 3 people');
+  assert.equal(cycleTotal(pro.annual_promotion!.regular, 1), 24000);
   assert.equal(cycleTotal(planOf(DEFAULT_CATALOG, 'basic').annual_promotion!.trial!, 1), 8400);
+  assert.equal(planOf(DEFAULT_CATALOG, 'unlimited').annual_promotion!.flat, undefined, 'Unlimited keeps its bundles');
+  assert.equal(cycleTotal(pro.annual!.regular, 4), 36000, 'after people are added, four people at the regular price');
+  assert.equal(promotionSeatCap('pro'), 10);
+  assert.equal(promotionSeatCap('basic'), 5);
+  assert.equal(onFlatOffer({ tier: 'pro', interval: 'annual', promo: true }), true);
+  assert.equal(onFlatOffer({ tier: 'pro', interval: 'annual', promo: false }), false);
+  assert.equal(onFlatOffer({ tier: 'unlimited', interval: 'annual', promo: true }), false);
   assert.equal(cycleTotal(planOf(DEFAULT_CATALOG, 'unlimited').annual_promotion!.trial!, 1), 58200);
   assert.equal(cycleTotal(pro.monthly_promotion!.trial!, 9), 0, 'the first month is free');
   assert.equal(quantityFor(planOf(DEFAULT_CATALOG, 'unlimited').terms, 11), 2);

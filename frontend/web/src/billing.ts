@@ -10,7 +10,8 @@ export type BillingStatus = 'APPROVAL_PENDING' | 'APPROVED' | 'ACTIVE' | 'SUSPEN
 
 export interface PriceTier { first: number; last: number; cents: number }
 export interface CyclePrice { free?: boolean; fixed_cents?: number; tiers?: PriceTier[] }
-export interface Schedule { trial?: CyclePrice | null; regular: CyclePrice }
+/** flat: no quantity; the prices are for the people the tier includes (the Basic and Pro first-year offers). */
+export interface Schedule { trial?: CyclePrice | null; regular: CyclePrice; flat?: boolean }
 export interface PlanTerms {
   tier: BillingTier;
   unit: 'seat' | 'bundle';
@@ -42,6 +43,8 @@ export interface BillingSubscription {
   current_period_end: string | null;
   promo: boolean;
   activated_at: string | null;
+  /** First renewal of a subscription activated on a promotion plan. */
+  promo_ends_at: string | null;
   created_at: string;
   updated_at: string;
 }
@@ -70,17 +73,22 @@ export interface BillingRedirect { subscription_id: string; approve_url: string 
 const GiB = 2 ** 30;
 const TiB = 2 ** 40;
 
-function schedules(monthly: CyclePrice, annualPercent: number): Pick<CatalogPlan, 'monthly' | 'annual' | 'monthly_promotion' | 'annual_promotion'> {
+function schedules(monthly: CyclePrice, annualPercent: number, flatSeats = 0): Pick<CatalogPlan, 'monthly' | 'annual' | 'monthly_promotion' | 'annual_promotion'> {
   const scale = (p: CyclePrice, n: number, d: number): CyclePrice => ({
     ...(p.fixed_cents ? { fixed_cents: Math.floor(p.fixed_cents * n / d) } : {}),
     ...(p.tiers ? { tiers: p.tiers.map((t) => ({ ...t, cents: Math.floor(t.cents * n / d) })) } : {}),
   });
   const annual = scale(monthly, 10, 1);
+  // A flat first-year offer: one fixed price for the included people, as
+  // PayPal takes no tiered price in a trial cycle.
+  const flat: CyclePrice = { fixed_cents: cycleTotal(annual, flatSeats) };
   return {
     monthly: { regular: monthly },
     annual: { regular: annual },
     monthly_promotion: { trial: { free: true }, regular: monthly },
-    annual_promotion: { trial: scale(annual, 100 - annualPercent, 100), regular: annual },
+    annual_promotion: flatSeats > 0
+      ? { trial: scale(flat, 100 - annualPercent, 100), regular: flat, flat: true }
+      : { trial: scale(annual, 100 - annualPercent, 100), regular: annual },
   };
 }
 
@@ -92,13 +100,24 @@ export const DEFAULT_CATALOG: BillingCatalog = {
     { terms: { tier: 'free', unit: 'seat', seats_per_unit: 1, included_seats: 1, min_quantity: 1, max_quantity: 1, storage_bytes: GiB, storage_per_unit: false },
       monthly: null, annual: null, monthly_promotion: null, annual_promotion: null, annual_promotion_percent: 0, available: true },
     { terms: { tier: 'basic', unit: 'seat', seats_per_unit: 1, included_seats: 1, min_quantity: 1, max_quantity: 5, storage_bytes: 10 * GiB, storage_per_unit: false },
-      ...schedules({ tiers: [{ first: 1, last: 1, cents: 1200 }, { first: 2, last: 5, cents: 800 }] }, 30), annual_promotion_percent: 30, available: true },
+      ...schedules({ tiers: [{ first: 1, last: 1, cents: 1200 }, { first: 2, last: 5, cents: 800 }] }, 30, 1), annual_promotion_percent: 30, available: true },
     { terms: { tier: 'pro', unit: 'seat', seats_per_unit: 1, included_seats: 3, min_quantity: 3, max_quantity: 1000, storage_bytes: 100 * GiB, storage_per_unit: false },
-      ...schedules({ tiers: [{ first: 1, last: 3, cents: 800 }, { first: 4, last: 0, cents: 1200 }] }, 40), annual_promotion_percent: 40, available: true },
+      ...schedules({ tiers: [{ first: 1, last: 3, cents: 800 }, { first: 4, last: 0, cents: 1200 }] }, 40, 3), annual_promotion_percent: 40, available: true },
     { terms: { tier: 'unlimited', unit: 'bundle', seats_per_unit: 10, included_seats: 10, min_quantity: 1, max_quantity: 100, storage_bytes: TiB, storage_per_unit: true },
       ...schedules({ fixed_cents: 9700 }, 40), annual_promotion_percent: 40, available: true },
   ],
 };
+
+/** The quantity a schedule charges: 1 on a flat plan, else the quantity. */
+export function chargedQuantity(schedule: Schedule | null | undefined, quantity: number): number { return schedule?.flat ? 1 : quantity; }
+
+/** The most people a tier covers while a promotion period runs; 0 when only the tier's maximum applies. */
+export function promotionSeatCap(tier: BillingTier): number { return tier === 'basic' ? 5 : tier === 'pro' ? 10 : 0; }
+
+/** Whether a subscription is on a flat first-year offer. */
+export function onFlatOffer(sub: Pick<BillingSubscription, 'tier' | 'interval' | 'promo'>): boolean {
+  return sub.promo && sub.interval === 'annual' && (sub.tier === 'basic' || sub.tier === 'pro');
+}
 
 /** What one cycle charges for a quantity, in cents. */
 export function cycleTotal(price: CyclePrice, quantity: number): number {

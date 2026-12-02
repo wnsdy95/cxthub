@@ -958,6 +958,7 @@ export const en: Messages = {
     seatsBody: "We count the people who can write to a repository of your spaces: your personal space and the organizations you created. People who only read are not counted. Storage is the plan's for each space, whatever the number of people.",
     legalTerms: "Terms of service",
     legalRefund: "Refunds and automatic renewal",
+    flatOffer: "The first-year offer covers {count} person. People added in the first year (up to {cap}) cost nothing more until the renewal; from then everyone pays the regular price.|The first-year offer covers {count} people. People added in the first year (up to {cap}) cost nothing more until the renewal; from then everyone pays the regular price.",
     legalNote: "Paid plans renew automatically each billing period until you cancel. Payment is made at PayPal.",
   },
   billing: {
@@ -1014,6 +1015,9 @@ export const en: Messages = {
     cancelling: "Cancelling…",
     cancelConfirm: "Cancel the subscription? Your plan stays until {date}, and nothing stored is deleted.",
     cancelConfirmNow: "Cancel the subscription? Nothing stored is deleted.",
+    flatHint: "The first-year offer covers {count} person. After subscribing you can add people, up to {cap}; adding them means everyone is charged the regular price from the renewal.|The first-year offer covers {count} people. After subscribing you can add people, up to {cap}; adding them means everyone is charged the regular price from the renewal.",
+    promoCap: "During the launch offer this plan covers at most {cap} people. Choose Unlimited for more.",
+    flatConsent: "Adding people ends the first-year offer. From the next payment ({date}) you are charged the regular price of {price}/year, without the discount. Removing people later does not bring the discount back.",
     redirectRefused: "The checkout did not lead to PayPal, so it was not followed.",
   },
   oauth: {

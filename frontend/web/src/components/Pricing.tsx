@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { api } from '../api';
 import {
-  DEFAULT_CATALOG, LEGAL_LINKS, bytesLabel, cheapestTier, cycleTotal, legalLinksReady, planOf, regularCost, usd,
+  DEFAULT_CATALOG, LEGAL_LINKS, bytesLabel, chargedQuantity, cheapestTier, cycleTotal, legalLinksReady, planOf, promotionSeatCap, regularCost, usd,
   type BillingCatalog, type BillingInterval, type BillingTier, type CatalogPlan, type PaidTier,
 } from '../billing';
 import { useMe } from '../hooks';
@@ -34,7 +34,8 @@ function PlanCard({ plan, interval, promo, onChoose, signedIn }: { plan: Catalog
   const base = schedule ? cycleTotal(schedule.regular, plan.terms.min_quantity) : 0;
   const extraTier = schedule?.regular.tiers?.[1];
   const extra = tier === 'unlimited' ? `${usd(base)}${t(interval === 'monthly' ? 'pricing.perMonth' : 'pricing.perYear')}` : extraTier ? `${usd(extraTier.cents)}${t(interval === 'monthly' ? 'pricing.perMonth' : 'pricing.perYear')}` : '';
-  const first = promotion?.trial ? cycleTotal(promotion.trial, plan.terms.min_quantity) : undefined;
+  const first = promotion?.trial ? cycleTotal(promotion.trial, chargedQuantity(promotion, plan.terms.min_quantity)) : undefined;
+  const flatOffer = promo && interval === 'annual' && !!promotion?.flat;
   return <article className={`pricing-card pricing-tier-${tier}`} aria-labelledby={`pricing-${tier}-title`}>
     <div className="pricing-card-head">
       <div>
@@ -52,6 +53,7 @@ function PlanCard({ plan, interval, promo, onChoose, signedIn }: { plan: Catalog
       <li>{tier === 'unlimited' ? t('pricing.storageFair', { size: bytesLabel(plan.terms.storage_bytes) }) : t('pricing.storage', { size: bytesLabel(plan.terms.storage_bytes) })}</li>
       <li>{t('pricing.includeAgents')}</li>
       <li>{t('pricing.readersFree')}</li>
+      {flatOffer && <li>{t('pricing.flatOffer', { count: plan.terms.included_seats, cap: promotionSeatCap(tier) })}</li>}
     </ul>
     <button className={tier === 'pro' ? 'btn-primary lg' : 'btn-secondary lg'} type="button" disabled={!plan.available} onClick={onChoose}>
       {!plan.available ? t('pricing.unavailable') : tier === 'free' ? t(signedIn ? 'pricing.ctaAuthed' : 'pricing.ctaGuest') : t(signedIn ? 'pricing.ctaChoose' : 'pricing.ctaSignUp', { plan: name })}

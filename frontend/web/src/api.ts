@@ -148,7 +148,8 @@ export const api = {
     call<import('./billing').BillingRedirect>('POST', '/billing/checkout', { tier, interval, seats }),
   billingConfirm: (subscription_id: string) => call<import('./billing').BillingOverview>('POST', '/billing/confirm', { subscription_id }),
   billingCancel: () => call<import('./billing').BillingOverview>('POST', '/billing/cancel', {}),
-  billingSeats: (seats: number) => call<import('./billing').BillingRedirect>('POST', '/billing/seats', { seats }),
+  /** accept_regular_price: the subscriber accepted, shown the price, that adding people ends a first-year offer at the renewal. */
+  billingSeats: (seats: number, accept_regular_price = false) => call<import('./billing').BillingRedirect>('POST', '/billing/seats', { seats, accept_regular_price }),
   anchoredSessions: (repoId: string, signal?: AbortSignal) =>
     call<import('./types').AnchoredSessionSummary[]>('GET', `/repos/${encodeURIComponent(repoId)}/anchored-sessions`, undefined, undefined, signal),
   anchoredSession: (repoId: string, provider: string, sessionId: string, signal?: AbortSignal) =>

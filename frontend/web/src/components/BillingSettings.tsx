@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ApiError, api } from '../api';
 import {
-  LEGAL_LINKS, bytesLabel, cycleTotal, isPayPalApproval, legalLinksReady, planOf, quantityFor, seatsOf, usd,
+  LEGAL_LINKS, bytesLabel, chargedQuantity, cycleTotal, isPayPalApproval, legalLinksReady, onFlatOffer, planOf, promotionSeatCap, quantityFor, seatsOf, usd,
   type BillingInterval, type BillingOverview, type BillingSpace, type PaidTier,
 } from '../billing';
 import { useT } from '../i18n';
@@ -54,25 +54,30 @@ function Checkout({ overview }: { overview: BillingOverview }) {
   const [tier, setTier] = useState<PaidTier>(isTier(query.get('tier')) ? query.get('tier') as PaidTier : 'pro');
   const [interval, setBillingInterval] = useState<BillingInterval>(isInterval(query.get('interval')) ? query.get('interval') as BillingInterval : 'monthly');
   const plan = planOf(catalog, tier);
-  const [people, setPeople] = useState(() => Math.max(overview.seats.used, 1));
+  const [chosenPeople, setPeople] = useState(() => Math.max(overview.seats.used, 1));
   const [refused, setRefused] = useState(false);
-  const quantity = quantityFor(plan.terms, people);
-  const schedule = interval === 'monthly' ? plan.monthly : plan.annual;
   const promotion = interval === 'monthly' ? plan.monthly_promotion : plan.annual_promotion;
   const promo = overview.promotion_eligible && promotionActive(catalog);
+  // A flat first-year offer is for the people the tier includes; more are
+  // added after subscribing.
+  const flat = promo && !!promotion?.flat;
+  const people = flat ? plan.terms.included_seats : chosenPeople;
+  const quantity = quantityFor(plan.terms, people);
+  const schedule = promo && promotion ? promotion : interval === 'monthly' ? plan.monthly : plan.annual;
   const unit = t(interval === 'monthly' ? 'pricing.perMonth' : 'pricing.perYear');
   const checkout = useMutation({
     mutationFn: () => api.billingCheckout(tier, interval, people),
     onSuccess: (redirect) => { if (!goToPayPal(redirect.approve_url)) setRefused(true); },
   });
-  const ready = legalLinksReady() && plan.available && quantity !== undefined && seatsOf(plan.terms, quantity) >= overview.seats.used;
+  const ready = legalLinksReady() && plan.available && quantity !== undefined && (flat || seatsOf(plan.terms, quantity) >= overview.seats.used);
   const submit = (event: FormEvent) => { event.preventDefault(); if (ready) checkout.mutate(); };
   let total = '';
   if (quantity !== undefined && schedule) {
-    const regular = usd(cycleTotal(schedule.regular, quantity));
-    total = !promo || !promotion?.trial ? t('billing.total', { price: regular, unit })
+    const charged = chargedQuantity(schedule, quantity);
+    const regular = usd(cycleTotal(schedule.regular, charged));
+    total = !promo || !schedule.trial ? t('billing.total', { price: regular, unit })
       : interval === 'monthly' ? t('billing.totalPromoMonthly', { price: regular, unit })
-        : t('billing.totalPromoAnnual', { first: usd(cycleTotal(promotion.trial, quantity)), price: regular, unit });
+        : t('billing.totalPromoAnnual', { first: usd(cycleTotal(schedule.trial, charged)), price: regular, unit });
   }
   return <section className="account-card billing-checkout" aria-labelledby="billing-choose">
     <h2 id="billing-choose">{t('billing.choose')}</h2>
@@ -88,9 +93,9 @@ function Checkout({ overview }: { overview: BillingOverview }) {
         {(['monthly', 'annual'] as const).map((value) => <button key={value} type="button" className={interval === value ? 'on' : ''} aria-pressed={interval === value} onClick={() => setBillingInterval(value)}>{t(`billing.interval_${value}`)}</button>)}
       </div>
       <label>{t('billing.people')}
-        <input type="number" min={1} max={plan.terms.max_quantity * plan.terms.seats_per_unit} value={people} onChange={(e) => setPeople(Math.max(1, Math.floor(Number(e.target.value) || 1)))} />
+        <input type="number" min={1} max={plan.terms.max_quantity * plan.terms.seats_per_unit} value={people} disabled={flat} onChange={(e) => setPeople(Math.max(1, Math.floor(Number(e.target.value) || 1)))} />
       </label>
-      <p className="hint">{t(`billing.peopleHint_${tier}`)}</p>
+      <p className="hint">{flat ? t('billing.flatHint', { count: plan.terms.included_seats, cap: promotionSeatCap(tier) }) : t(`billing.peopleHint_${tier}`)}</p>
       {total && <p className="billing-total"><strong>{total}</strong>{promo && <span className="pricing-badge">{t('billing.promoApplied')}</span>}</p>}
       {!plan.available && <p className="warn-red">{t('billing.planUnavailable')}</p>}
       <p className="hint">{t('billing.consent')}</p>
@@ -109,11 +114,22 @@ function Subscription({ overview }: { overview: BillingOverview }) {
   const sub = overview.subscription!;
   const catalog = useBillingCatalog();
   const plan = planOf(catalog, sub.tier);
-  const [people, setPeople] = useState(seatsOf(plan.terms, sub.quantity));
+  const flat = onFlatOffer(sub);
+  const [people, setPeople] = useState(flat ? plan.terms.included_seats : seatsOf(plan.terms, sub.quantity));
+  const [accepted, setAccepted] = useState(false);
   const [saved, setSaved] = useState(false);
   const [refused, setRefused] = useState(false);
+  const inPromotion = !!sub.promo_ends_at && Date.parse(sub.promo_ends_at) > Date.now();
+  const cap = inPromotion ? promotionSeatCap(sub.tier) : 0;
+  // Adding people to a flat first-year offer moves the subscription to the
+  // regular annual plan: the regular price of everyone applies from the
+  // renewal, which the subscriber accepts first.
+  const adding = flat && people > plan.terms.included_seats;
+  const renewalQuantity = quantityFor(plan.terms, people);
+  const renewalPrice = plan.annual && renewalQuantity !== undefined ? usd(cycleTotal(plan.annual.regular, renewalQuantity)) : '';
+  const overCap = cap > 0 && people > cap;
   const seats = useMutation({
-    mutationFn: () => api.billingSeats(people),
+    mutationFn: () => api.billingSeats(people, adding && accepted),
     onSuccess: async (redirect) => {
       if (redirect.approve_url) { if (!goToPayPal(redirect.approve_url)) setRefused(true); return; }
       setSaved(true);
@@ -134,7 +150,12 @@ function Subscription({ overview }: { overview: BillingOverview }) {
           <input type="number" min={1} max={plan.terms.max_quantity * plan.terms.seats_per_unit} value={people} onChange={(e) => setPeople(Math.max(1, Math.floor(Number(e.target.value) || 1)))} />
         </label>
         <p className="hint">{t(`billing.peopleHint_${sub.tier}`)}</p>
-        <button type="submit" className="ghost" disabled={seats.isPending}>{t(seats.isPending ? 'billing.applyingSeats' : 'billing.applySeats')}</button>
+        {cap > 0 && <p className={overCap ? 'warn-red' : 'hint'}>{t('billing.promoCap', { cap })}</p>}
+        {adding && <label className="billing-consent">
+          <input type="checkbox" checked={accepted} onChange={(e) => setAccepted(e.target.checked)} />
+          <span>{t('billing.flatConsent', { date: overview.next_billing_at ? date(overview.next_billing_at) : '', price: renewalPrice })}</span>
+        </label>}
+        <button type="submit" className="ghost" disabled={seats.isPending || overCap || (adding && !accepted)}>{t(seats.isPending ? 'billing.applyingSeats' : 'billing.applySeats')}</button>
         <ErrorText error={seats.error} />
         {saved && <p role="status">{t('billing.seatsSaved')}</p>}
         {refused && <p className="err" role="alert">{t('billing.redirectRefused')}</p>}
