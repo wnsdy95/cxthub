@@ -23,12 +23,12 @@ var _ outbound.StorageWriteState = (*PostgresStore)(nil)
 // or one billing put there. team and enterprise are the operator's.
 var billingManagedPlans = map[string]bool{"": true, "free": true, string(domain.BillingTierBasic): true, string(domain.BillingTierPro): true, string(domain.BillingTierUnlimited): true}
 
-const billingSubscriptionColumns = `provider,subscription_id,account_id,plan_id,tier,billing_interval,quantity,status,current_period_end,promo,activated_at,created_at,updated_at`
+const billingSubscriptionColumns = `provider,subscription_id,account_id,plan_id,tier,billing_interval,quantity,status,current_period_end,promo,activated_at,promo_ends_at,created_at,updated_at`
 
 func scanBillingSubscription(row pgx.Row) (domain.BillingSubscription, error) {
 	var s domain.BillingSubscription
 	var tier, interval, status string
-	err := row.Scan(&s.Provider, &s.SubscriptionID, &s.AccountID, &s.PlanID, &tier, &interval, &s.Quantity, &status, &s.CurrentPeriodEnd, &s.Promo, &s.ActivatedAt, &s.CreatedAt, &s.UpdatedAt)
+	err := row.Scan(&s.Provider, &s.SubscriptionID, &s.AccountID, &s.PlanID, &tier, &interval, &s.Quantity, &status, &s.CurrentPeriodEnd, &s.Promo, &s.ActivatedAt, &s.PromoEndsAt, &s.CreatedAt, &s.UpdatedAt)
 	s.Tier, s.Interval, s.Status = domain.BillingTier(tier), domain.BillingInterval(interval), domain.BillingStatus(status)
 	return s, err
 }
@@ -68,15 +68,16 @@ func (s *PostgresStore) SaveBillingSubscription(ctx context.Context, sub domain.
 	// A stored subscription keeps the account it was created for: a save
 	// under another account changes nothing and answers a conflict.
 	out, err := scanBillingSubscription(s.db(ctx).QueryRow(ctx, `INSERT INTO billing_subscriptions(`+billingSubscriptionColumns+`)
-		VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)
+		VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)
 		ON CONFLICT (provider,subscription_id) DO UPDATE SET
 		  plan_id=excluded.plan_id, tier=excluded.tier, billing_interval=excluded.billing_interval, quantity=excluded.quantity,
 		  status=excluded.status, current_period_end=COALESCE(excluded.current_period_end, billing_subscriptions.current_period_end),
-		  promo=excluded.promo, activated_at=COALESCE(billing_subscriptions.activated_at, excluded.activated_at), updated_at=excluded.updated_at
+		  promo=excluded.promo, activated_at=COALESCE(billing_subscriptions.activated_at, excluded.activated_at),
+		  promo_ends_at=COALESCE(billing_subscriptions.promo_ends_at, excluded.promo_ends_at), updated_at=excluded.updated_at
 		WHERE billing_subscriptions.account_id=excluded.account_id
 		RETURNING `+billingSubscriptionColumns,
 		sub.Provider, sub.SubscriptionID, sub.AccountID, sub.PlanID, string(sub.Tier), string(sub.Interval), sub.Quantity, string(sub.Status),
-		sub.CurrentPeriodEnd, sub.Promo, sub.ActivatedAt, sub.CreatedAt, sub.UpdatedAt))
+		sub.CurrentPeriodEnd, sub.Promo, sub.ActivatedAt, sub.PromoEndsAt, sub.CreatedAt, sub.UpdatedAt))
 	if errors.Is(err, pgx.ErrNoRows) {
 		return domain.BillingSubscription{}, fmt.Errorf("%w: subscription belongs to another account", domain.ErrConflict)
 	}
@@ -91,7 +92,7 @@ func (s *PostgresStore) SaveBillingSubscription(ctx context.Context, sub domain.
 }
 
 func (s *PostgresStore) ClearBillingPeriod(ctx context.Context, provider, id string) error {
-	tag, err := s.db(ctx).Exec(ctx, `UPDATE billing_subscriptions SET current_period_end=NULL, activated_at=NULL WHERE provider=$1 AND subscription_id=$2 AND status<>'ACTIVE'`, provider, id)
+	tag, err := s.db(ctx).Exec(ctx, `UPDATE billing_subscriptions SET current_period_end=NULL, activated_at=NULL, promo_ends_at=NULL WHERE provider=$1 AND subscription_id=$2 AND status<>'ACTIVE'`, provider, id)
 	if err == nil && tag.RowsAffected() != 1 {
 		return domain.ErrNotFound
 	}

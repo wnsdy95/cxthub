@@ -205,19 +205,19 @@ func TestPGBillingSubscriptionLifecycle(t *testing.T) {
 	}
 
 	// A client cannot name an amount, only a tier, an interval and people.
-	if status, _ := f.call("POST", "/api/v1/billing/checkout", aliceToken, map[string]any{"tier": "pro", "interval": "annual", "seats": 4, "amount": "0.01"}, nil); status != http.StatusBadRequest {
+	if status, _ := f.call("POST", "/api/v1/billing/checkout", aliceToken, map[string]any{"tier": "pro", "interval": "monthly", "seats": 4, "amount": "0.01"}, nil); status != http.StatusBadRequest {
 		t.Fatalf("checkout with an amount: %d", status)
 	}
 	if status, out := f.call("POST", "/api/v1/billing/checkout", aliceToken, map[string]any{"tier": "basic", "interval": "monthly", "seats": 6}, nil); status != http.StatusUnprocessableEntity {
 		t.Fatalf("basic for six: %d %v", status, out)
 	}
-	status, out := f.call("POST", "/api/v1/billing/checkout", aliceToken, map[string]any{"tier": "pro", "interval": "annual", "seats": 4}, nil)
+	status, out := f.call("POST", "/api/v1/billing/checkout", aliceToken, map[string]any{"tier": "pro", "interval": "monthly", "seats": 4}, nil)
 	if status != 200 || !strings.HasPrefix(out["approve_url"].(string), "https://www.sandbox.paypal.com/") {
 		t.Fatalf("checkout %d %v", status, out)
 	}
 	id := out["subscription_id"].(string)
 	created := f.fake.Subscription(id)
-	if created.PlanID != paypaltest.PlanID(domain.BillingPlanKey{Tier: domain.BillingTierPro, Interval: domain.BillingAnnual, Promo: true}) || created.Quantity != 4 || created.CustomID != alice.ID {
+	if created.PlanID != paypaltest.PlanID(domain.BillingPlanKey{Tier: domain.BillingTierPro, Interval: domain.BillingMonthly, Promo: true}) || created.Quantity != 4 || created.CustomID != alice.ID {
 		t.Fatalf("PayPal subscription %+v", created)
 	}
 
@@ -348,6 +348,9 @@ func TestPGBillingSubscriptionLifecycle(t *testing.T) {
 	// More people: PayPal asks the subscriber to approve, then it lands.
 	if status, out := f.call("POST", "/api/v1/billing/seats", aliceToken, map[string]any{"seats": 2}, nil); status != http.StatusUnprocessableEntity {
 		t.Fatalf("fewer seats than writers: %d %v", status, out)
+	}
+	if status, out := f.call("POST", "/api/v1/billing/seats", aliceToken, map[string]any{"seats": 11}, nil); status != http.StatusUnprocessableEntity {
+		t.Fatalf("more than the launch offer's cap: %d %v", status, out)
 	}
 	status, out = f.call("POST", "/api/v1/billing/seats", aliceToken, map[string]any{"seats": 6}, nil)
 	if status != 200 || out["approve_url"] == "" {
@@ -669,5 +672,73 @@ func TestPGBillingCheckoutReadsAStaleSubscriptionAgain(t *testing.T) {
 	}
 	if stored, err := f.st.GetBillingSubscription(f.ctx, "paypal", id); err != nil || stored.Status != domain.BillingCancelled {
 		t.Fatalf("the stale subscription was not read again: %+v %v", stored, err)
+	}
+}
+
+// The Basic and Pro first-year offers are flat (PayPal takes no tiered price
+// in a trial cycle). Adding people needs consent, stays within the launch
+// offer's cap, moves the subscription to the regular annual plan with the new
+// quantity once PayPal's approval comes back, and keeps the promotion period.
+func TestPGBillingFirstYearOfferAddsPeopleAtTheRegularPrice(t *testing.T) {
+	f := newBillingPG(t, time.Now().Add(30*24*time.Hour))
+	alice, token := f.login("first-year")
+	if status, out := f.call("POST", "/api/v1/billing/checkout", token, map[string]any{"tier": "pro", "interval": "annual", "seats": 5}, nil); status != http.StatusUnprocessableEntity {
+		t.Fatalf("an offer for more people than it covers: %d %v", status, out)
+	}
+	status, out := f.call("POST", "/api/v1/billing/checkout", token, map[string]any{"tier": "pro", "interval": "annual", "seats": 3}, nil)
+	if status != 200 {
+		t.Fatalf("checkout %d %v", status, out)
+	}
+	id := out["subscription_id"].(string)
+	promo := paypaltest.PlanID(domain.BillingPlanKey{Tier: domain.BillingTierPro, Interval: domain.BillingAnnual, Promo: true})
+	regular := paypaltest.PlanID(domain.BillingPlanKey{Tier: domain.BillingTierPro, Interval: domain.BillingAnnual})
+	if sub := f.fake.Subscription(id); sub.PlanID != promo || strings.Contains(string(f.fake.Bodies["POST /v1/billing/subscriptions"]), "quantity") {
+		t.Fatalf("flat checkout %+v %s", sub, f.fake.Bodies["POST /v1/billing/subscriptions"])
+	}
+	f.fake.Approve(id, time.Now())
+	if status, _ := f.call("POST", "/api/v1/billing/confirm", token, map[string]any{"subscription_id": id}, nil); status != 200 {
+		t.Fatal("confirm", status)
+	}
+	o := f.overview(token)
+	if o.Entitlement.Tier != domain.BillingTierPro || o.Seats.Limit != 3 || o.Subscription == nil || !o.Subscription.Promo || o.Subscription.PromoEndsAt == nil {
+		t.Fatalf("first-year offer %+v %+v", o.Entitlement, o.Subscription)
+	}
+	ends := *o.Subscription.PromoEndsAt
+
+	if status, out := f.call("POST", "/api/v1/billing/seats", token, map[string]any{"seats": 4}, nil); status != http.StatusPreconditionRequired || errorCode(out) != "consent_required" {
+		t.Fatalf("adding people without consent: %d %v", status, out)
+	}
+	if status, out := f.call("POST", "/api/v1/billing/seats", token, map[string]any{"seats": 11, "accept_regular_price": true}, nil); status != http.StatusUnprocessableEntity {
+		t.Fatalf("past the launch offer's cap of ten: %d %v", status, out)
+	}
+	status, out = f.call("POST", "/api/v1/billing/seats", token, map[string]any{"seats": 4, "accept_regular_price": true}, nil)
+	if status != 200 || out["approve_url"] == "" {
+		t.Fatalf("adding a person %d %v", status, out)
+	}
+	if body := string(f.fake.Bodies["POST /v1/billing/subscriptions/"+id+"/revise"]); !strings.Contains(body, `"plan_id":"`+regular+`"`) || !strings.Contains(body, `"quantity":"4"`) {
+		t.Fatalf("revision %s", body)
+	}
+	// Nothing changes before PayPal's approval comes back.
+	if o := f.overview(token); o.Seats.Limit != 3 {
+		t.Fatalf("seats before the approval %+v", o.Seats)
+	}
+	f.fake.ApproveRevision(id)
+	if status, _ := f.call("POST", "/api/v1/billing/confirm", token, map[string]any{"subscription_id": id}, nil); status != 200 {
+		t.Fatal("confirm after the revision", status)
+	}
+	o = f.overview(token)
+	if o.Seats.Limit != 4 || o.Subscription.Promo || o.Subscription.Interval != domain.BillingAnnual || o.Subscription.PromoEndsAt == nil || !o.Subscription.PromoEndsAt.Equal(ends) {
+		t.Fatalf("after the revision %+v %+v", o.Seats, o.Subscription)
+	}
+	stored, err := f.st.GetBillingSubscription(f.ctx, "paypal", id)
+	if err != nil || stored.PlanID != regular || stored.Quantity != 4 || stored.AccountID != alice.ID {
+		t.Fatalf("stored after the revision %+v %v", stored, err)
+	}
+	// Still in the first year: the cap of ten holds on the regular plan too.
+	if status, out := f.call("POST", "/api/v1/billing/seats", token, map[string]any{"seats": 11}, nil); status != http.StatusUnprocessableEntity {
+		t.Fatalf("past the cap on the regular plan in the first year: %d %v", status, out)
+	}
+	if status, out := f.call("POST", "/api/v1/billing/seats", token, map[string]any{"seats": 10}, nil); status != 200 || out["approve_url"] == "" {
+		t.Fatalf("up to the cap: %d %v", status, out)
 	}
 }

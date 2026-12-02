@@ -13,7 +13,11 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   (one person, 1 GiB), Basic (up to five people, 10 GiB), Pro (three people
   or more, 100 GiB) and Unlimited (bundles of ten people, 1 TiB of fair use
   per bundle), monthly or annual, with a launch promotion until
-  `BILLING_PROMO_UNTIL`. The server creates the subscription at PayPal,
+  `BILLING_PROMO_UNTIL`: the first month of a monthly plan free, and a
+  first-year price on annual plans (Basic $84 for 1 person, Pro $144 for 3,
+  Unlimited $582 per bundle); people added to a Basic or Pro first-year
+  offer cost nothing more until the renewal, after which everyone is charged
+  the regular price. The server creates the subscription at PayPal,
   confirms it by reading it back, follows PayPal's verified webhook, and puts
   the plan's storage on every space the account owns. Prices are held by the
   PayPal plans, which the server checks against its own; a client never names

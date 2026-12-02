@@ -16,6 +16,10 @@
 -- time, so that a cancelled subscription keeps its tier until then.
 -- activated_at is when the server first saw the subscription active; an
 -- account that has had one never gets the launch promotion again.
+-- promo_ends_at is the first renewal of a subscription activated on a
+-- promotion plan: until then people added cost nothing more and the
+-- promotion's cap on people applies. It stays when the subscription moves to
+-- a regular plan.
 CREATE TABLE billing_subscriptions (
     provider           TEXT        NOT NULL CHECK (provider IN ('paypal')),
     subscription_id    TEXT        NOT NULL UNIQUE CHECK (subscription_id ~ '^[A-Za-z0-9-]{1,64}$'),
@@ -28,6 +32,7 @@ CREATE TABLE billing_subscriptions (
     current_period_end TIMESTAMPTZ,
     promo              BOOLEAN     NOT NULL,
     activated_at       TIMESTAMPTZ,
+    promo_ends_at      TIMESTAMPTZ,
     created_at         TIMESTAMPTZ NOT NULL,
     updated_at         TIMESTAMPTZ NOT NULL,
     PRIMARY KEY (provider, subscription_id)

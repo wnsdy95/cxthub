@@ -141,7 +141,10 @@ func billingPlanMismatch(key domain.BillingPlanKey, plan outbound.BillingProvide
 	if plan.Status != "ACTIVE" {
 		return "not active"
 	}
-	if !plan.QuantitySupported {
+	if plan.QuantitySupported == key.Flat() {
+		if key.Flat() {
+			return "quantity supported on a plan without one"
+		}
 		return "quantity not supported"
 	}
 	unit := "MONTH"
@@ -322,19 +325,30 @@ func (b *BillingService) Checkout(ctx context.Context, account string, checkout 
 			return domain.BillingRedirect{}, domain.ErrSubscriptionExists
 		}
 	}
-	holders, err := b.store.BillingSeatHolders(ctx, domain.BillingSeatPool{Account: account})
-	if err != nil {
-		return domain.BillingRedirect{}, err
-	}
-	if terms.Seats(quantity) < len(holders) {
-		return domain.BillingRedirect{}, fmt.Errorf("%w: %d people have write access in your spaces; choose a plan for at least %d", domain.ErrValidation, len(holders), len(holders))
-	}
 	key := domain.BillingPlanKey{Tier: checkout.Tier, Interval: checkout.Interval, Promo: b.config.Promotion.Active(now) && !everActivated(subs)}
+	sent := quantity
+	if key.Flat() {
+		// The first-year offer is for the people the tier includes. More are
+		// added after subscribing (ChangeSeats); people who already have
+		// write access keep it meanwhile.
+		if checkout.Seats > terms.IncludedSeats {
+			return domain.BillingRedirect{}, fmt.Errorf("%w: the first-year offer of %s covers %d people; subscribe, then add people in billing settings", domain.ErrValidation, checkout.Tier, terms.IncludedSeats)
+		}
+		quantity, sent = terms.MinQuantity, 0
+	} else {
+		holders, err := b.store.BillingSeatHolders(ctx, domain.BillingSeatPool{Account: account})
+		if err != nil {
+			return domain.BillingRedirect{}, err
+		}
+		if terms.Seats(quantity) < len(holders) {
+			return domain.BillingRedirect{}, fmt.Errorf("%w: %d people have write access in your spaces; choose a plan for at least %d", domain.ErrValidation, len(holders), len(holders))
+		}
+	}
 	if !b.planVerified(key) {
 		return domain.BillingRedirect{}, domain.ErrBillingPlanUnverified
 	}
 	returnURL, cancelURL := b.returnURLs()
-	created, err := b.provider.CreateSubscription(ctx, outbound.BillingSubscriptionRequest{PlanID: b.config.Plans[key], Quantity: quantity, CustomID: account,
+	created, err := b.provider.CreateSubscription(ctx, outbound.BillingSubscriptionRequest{PlanID: b.config.Plans[key], Quantity: sent, CustomID: account,
 		ReturnURL: returnURL, CancelURL: cancelURL, RequestID: domain.NewID("checkout-")})
 	if err != nil {
 		return domain.BillingRedirect{}, err
@@ -374,6 +388,11 @@ func (b *BillingService) sync(ctx context.Context, read outbound.BillingProvider
 		Tier: key.Tier, Interval: key.Interval, Promo: key.Promo, Quantity: read.Quantity, Status: read.Status, CurrentPeriodEnd: read.NextBillingTime, CreatedAt: now, UpdatedAt: now}
 	if read.Status == domain.BillingActive {
 		sub.ActivatedAt = &now
+		// The promotion period runs to the first renewal; the store keeps
+		// the first value it saw.
+		if key.Promo {
+			sub.PromoEndsAt = read.NextBillingTime
+		}
 	}
 	saved, fresh, err := b.save(ctx, sub, event, false)
 	if errors.Is(err, domain.ErrSubscriptionExists) {
@@ -534,20 +553,45 @@ func (b *BillingService) Cancel(ctx context.Context, account string) (domain.Bil
 
 // ChangeSeats asks the provider to change how many people the account's
 // active subscription covers. The answer carries an approval URL when the
-// subscriber must approve the change at the provider; the change then
-// lands when the browser comes back and confirms.
-func (b *BillingService) ChangeSeats(ctx context.Context, account string, seats int) (domain.BillingRedirect, error) {
+// subscriber must approve the change at the provider; the change then lands
+// when the browser comes back and confirms, never before.
+//
+// While a promotion period runs, people added cost nothing until the
+// renewal, so the tier's promotion cap applies (Basic 5, Pro 10). On a flat
+// first-year offer adding people moves the subscription to the tier's
+// regular annual plan with the new quantity, which ends the offer: from the
+// renewal everyone is charged at the regular price, whatever happens to the
+// number of people later. That needs acceptRegularPrice.
+func (b *BillingService) ChangeSeats(ctx context.Context, account string, seats int, acceptRegularPrice bool) (domain.BillingRedirect, error) {
 	sub, err := b.current(ctx, account, domain.BillingActive)
 	if err != nil {
 		return domain.BillingRedirect{}, err
 	}
 	terms, _ := domain.BillingTerms(sub.Tier)
+	if limit := domain.PromotionSeatCap(sub.Tier); limit > 0 && sub.InPromotion(b.now()) && seats > limit {
+		return domain.BillingRedirect{}, fmt.Errorf("%w: during the launch offer %s covers at most %d people; Unlimited covers more", domain.ErrValidation, sub.Tier, limit)
+	}
 	quantity, err := terms.QuantityForSeats(seats)
 	if err != nil {
 		return domain.BillingRedirect{}, err
 	}
-	if quantity == sub.Quantity {
-		return domain.BillingRedirect{SubscriptionID: sub.SubscriptionID}, nil
+	unchanged := domain.BillingRedirect{SubscriptionID: sub.SubscriptionID}
+	returnURL, cancelURL := b.returnURLs()
+	revision := outbound.BillingRevision{SubscriptionID: sub.SubscriptionID, Quantity: quantity, ReturnURL: returnURL, CancelURL: cancelURL}
+	if sub.Key().Flat() {
+		if seats <= terms.IncludedSeats {
+			return unchanged, nil
+		}
+		if !acceptRegularPrice {
+			return domain.BillingRedirect{}, domain.ErrBillingConsentRequired
+		}
+		regular := domain.BillingPlanKey{Tier: sub.Tier, Interval: domain.BillingAnnual}
+		if !b.planVerified(regular) {
+			return domain.BillingRedirect{}, domain.ErrBillingPlanUnverified
+		}
+		revision.PlanID = b.config.Plans[regular]
+	} else if quantity == sub.Quantity {
+		return unchanged, nil
 	}
 	holders, err := b.store.BillingSeatHolders(ctx, domain.BillingSeatPool{Account: account})
 	if err != nil {
@@ -556,13 +600,12 @@ func (b *BillingService) ChangeSeats(ctx context.Context, account string, seats 
 	if terms.Seats(quantity) < len(holders) {
 		return domain.BillingRedirect{}, fmt.Errorf("%w: %d people have write access in your spaces; remove access before choosing fewer people", domain.ErrValidation, len(holders))
 	}
-	returnURL, cancelURL := b.returnURLs()
-	revision, err := b.provider.ReviseQuantity(ctx, outbound.BillingRevision{SubscriptionID: sub.SubscriptionID, Quantity: quantity, ReturnURL: returnURL, CancelURL: cancelURL})
+	revised, err := b.provider.ReviseQuantity(ctx, revision)
 	if err != nil {
 		return domain.BillingRedirect{}, err
 	}
-	if revision.ApproveURL != "" {
-		return domain.BillingRedirect{SubscriptionID: sub.SubscriptionID, ApproveURL: revision.ApproveURL}, nil
+	if revised.ApproveURL != "" {
+		return domain.BillingRedirect{SubscriptionID: sub.SubscriptionID, ApproveURL: revised.ApproveURL}, nil
 	}
 	read, err := b.provider.GetSubscription(ctx, sub.SubscriptionID)
 	if err != nil {
@@ -573,7 +616,7 @@ func (b *BillingService) ChangeSeats(ctx context.Context, account string, seats 
 			return domain.BillingRedirect{}, err
 		}
 	}
-	return domain.BillingRedirect{SubscriptionID: sub.SubscriptionID}, nil
+	return unchanged, nil
 }
 
 type billingEvent struct {

@@ -30,7 +30,8 @@ type BillingProvider interface {
 }
 
 type BillingSubscriptionRequest struct {
-	PlanID    string
+	PlanID string
+	// Quantity is 0 for a plan without a quantity (a flat plan).
 	Quantity  int
 	CustomID  string
 	ReturnURL string
@@ -53,9 +54,12 @@ type BillingProviderSubscription struct {
 
 type BillingRevision struct {
 	SubscriptionID string
-	Quantity       int
-	ReturnURL      string
-	CancelURL      string
+	// PlanID, when set, moves the subscription to another plan with the
+	// quantity.
+	PlanID    string
+	Quantity  int
+	ReturnURL string
+	CancelURL string
 }
 
 type BillingProviderRevision struct {

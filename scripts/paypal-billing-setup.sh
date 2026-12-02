@@ -102,10 +102,11 @@ two_tiers() { # FIRST_END FIRST_AMOUNT SECOND_END(empty = open) SECOND_AMOUNT
 	   ({starting_quantity:(($e1|tonumber)+1|tostring),amount:{value:$a2,currency_code:"USD"}}
 	    + (if $e2=="" then {} else {ending_quantity:$e2} end))]'
 }
+flat_plan() { QUANTITY=false plan "$@"; }
 plan() { # KEY NAME CYCLES
 	local key=$1 name=$2 cycles=$3 body id
-	body=$(jq -cn --arg pid "$PRODUCT_ID" --arg name "$name" --argjson cycles "$cycles" '{
-	  product_id:$pid,name:$name,description:$name,status:"ACTIVE",quantity_supported:true,billing_cycles:$cycles,
+	body=$(jq -cn --arg pid "$PRODUCT_ID" --arg name "$name" --argjson cycles "$cycles" --argjson q "${QUANTITY:-true}" '{
+	  product_id:$pid,name:$name,description:$name,status:"ACTIVE",quantity_supported:$q,billing_cycles:$cycles,
 	  payment_preferences:{auto_bill_outstanding:true,setup_fee:{value:"0",currency_code:"USD"},
 	    setup_fee_failure_action:"CONTINUE",payment_failure_threshold:3}}')
 	pp POST /v1/billing/plans "$body" "cxthub-$ENVIRONMENT-$RUN_TAG-$key"
@@ -118,16 +119,21 @@ plan() { # KEY NAME CYCLES
 	log "plan $key $id"
 }
 
-# Basic: the first person $12, persons two to five $8 each; annual x10. The
-# server allows at most five people whatever the last tier says.
-plan BASIC_MONTHLY_PROMO "CXTHub Basic, monthly, first month free" "[$(free_trial MONTH),$(tiered REGULAR 2 MONTH 0 "$(two_tiers 1 12 5 8)")]"
-plan BASIC_MONTHLY_REGULAR "CXTHub Basic, monthly" "[$(tiered REGULAR 1 MONTH 0 "$(two_tiers 1 12 5 8)")]"
-plan BASIC_ANNUAL_PROMO "CXTHub Basic, annual, first year 30% off" "[$(tiered TRIAL 1 YEAR 1 "$(two_tiers 1 84 5 56)"),$(tiered REGULAR 2 YEAR 0 "$(two_tiers 1 120 5 80)")]"
-plan BASIC_ANNUAL_REGULAR "CXTHub Basic, annual" "[$(tiered REGULAR 1 YEAR 0 "$(two_tiers 1 120 5 80)")]"
+# Basic: the first person $12, persons two to five $8 each; annual x10.
+# PayPal refuses a last tier with an end ("Tier(s) are missing for some
+# quantities"), so the second tier is open and the server allows at most five
+# people.
+plan BASIC_MONTHLY_PROMO "CXTHub Basic, monthly, first month free" "[$(free_trial MONTH),$(tiered REGULAR 2 MONTH 0 "$(two_tiers 1 12 "" 8)")]"
+plan BASIC_MONTHLY_REGULAR "CXTHub Basic, monthly" "[$(tiered REGULAR 1 MONTH 0 "$(two_tiers 1 12 "" 8)")]"
+# PayPal takes no tiered price in a trial cycle, so the first-year offers of
+# Basic and Pro are flat: a fixed price for the people the tier includes, and
+# no quantity. Adding people moves a subscription to the regular annual plan.
+flat_plan BASIC_ANNUAL_PROMO "CXTHub Basic, annual, first year 30% off (1 person)" "[$(fixed TRIAL 1 YEAR 1 84),$(fixed REGULAR 2 YEAR 0 120)]"
+plan BASIC_ANNUAL_REGULAR "CXTHub Basic, annual" "[$(tiered REGULAR 1 YEAR 0 "$(two_tiers 1 120 "" 80)")]"
 # Pro: persons one to three $8 each ($24), from the fourth $12 each; annual x10.
 plan PRO_MONTHLY_PROMO "CXTHub Pro, monthly, first month free" "[$(free_trial MONTH),$(tiered REGULAR 2 MONTH 0 "$(two_tiers 3 8 "" 12)")]"
 plan PRO_MONTHLY_REGULAR "CXTHub Pro, monthly" "[$(tiered REGULAR 1 MONTH 0 "$(two_tiers 3 8 "" 12)")]"
-plan PRO_ANNUAL_PROMO "CXTHub Pro, annual, first year 40% off" "[$(tiered TRIAL 1 YEAR 1 "$(two_tiers 3 48 "" 72)"),$(tiered REGULAR 2 YEAR 0 "$(two_tiers 3 80 "" 120)")]"
+flat_plan PRO_ANNUAL_PROMO "CXTHub Pro, annual, first year 40% off (3 people)" "[$(fixed TRIAL 1 YEAR 1 144),$(fixed REGULAR 2 YEAR 0 240)]"
 plan PRO_ANNUAL_REGULAR "CXTHub Pro, annual" "[$(tiered REGULAR 1 YEAR 0 "$(two_tiers 3 80 "" 120)")]"
 # Unlimited: the quantity is the number of 10-person bundles.
 plan UNLIMITED_MONTHLY_PROMO "CXTHub Unlimited, monthly per 10 people, first month free" "[$(free_trial MONTH),$(fixed REGULAR 2 MONTH 0 97)]"

@@ -265,12 +265,11 @@ func (a subscriptionAnswer) subscription() (outbound.BillingProviderSubscription
 }
 
 func (c *Client) CreateSubscription(ctx context.Context, r outbound.BillingSubscriptionRequest) (outbound.BillingProviderSubscription, error) {
-	if !providerID.MatchString(r.PlanID) || r.Quantity < 1 || r.CustomID == "" || len(r.CustomID) > 127 {
+	if !providerID.MatchString(r.PlanID) || r.Quantity < 0 || r.CustomID == "" || len(r.CustomID) > 127 {
 		return outbound.BillingProviderSubscription{}, domain.ErrValidation
 	}
 	body := map[string]any{
 		"plan_id":   r.PlanID,
-		"quantity":  strconv.Itoa(r.Quantity),
 		"custom_id": r.CustomID,
 		"application_context": map[string]any{
 			"brand_name":          "CXTHub",
@@ -279,6 +278,10 @@ func (c *Client) CreateSubscription(ctx context.Context, r outbound.BillingSubsc
 			"return_url":          r.ReturnURL,
 			"cancel_url":          r.CancelURL,
 		},
+	}
+	// A plan without a quantity refuses one.
+	if r.Quantity > 0 {
+		body["quantity"] = strconv.Itoa(r.Quantity)
 	}
 	var answer subscriptionAnswer
 	status, _, err := c.call(ctx, http.MethodPost, "/v1/billing/subscriptions", body, r.RequestID, &answer)
@@ -342,7 +345,7 @@ type reviseAnswer struct {
 }
 
 func (c *Client) ReviseQuantity(ctx context.Context, r outbound.BillingRevision) (outbound.BillingProviderRevision, error) {
-	if !providerID.MatchString(r.SubscriptionID) || r.Quantity < 1 {
+	if !providerID.MatchString(r.SubscriptionID) || r.Quantity < 1 || (r.PlanID != "" && !providerID.MatchString(r.PlanID)) {
 		return outbound.BillingProviderRevision{}, domain.ErrValidation
 	}
 	body := map[string]any{
@@ -353,6 +356,9 @@ func (c *Client) ReviseQuantity(ctx context.Context, r outbound.BillingRevision)
 			"return_url":          r.ReturnURL,
 			"cancel_url":          r.CancelURL,
 		},
+	}
+	if r.PlanID != "" {
+		body["plan_id"] = r.PlanID
 	}
 	var answer reviseAnswer
 	status, _, err := c.call(ctx, http.MethodPost, "/v1/billing/subscriptions/"+r.SubscriptionID+"/revise", body, "", &answer)
@@ -369,6 +375,9 @@ func (c *Client) ReviseQuantity(ctx context.Context, r outbound.BillingRevision)
 		return outbound.BillingProviderRevision{}, failure("revision " + strconv.Itoa(status))
 	}
 	out := outbound.BillingProviderRevision{PlanID: answer.PlanID, Quantity: r.Quantity, ApproveURL: approveLink(answer.Links)}
+	if out.PlanID == "" {
+		out.PlanID = r.PlanID
+	}
 	if answer.Quantity != "" {
 		if q, err := strconv.Atoi(answer.Quantity); err == nil && q >= 1 {
 			out.Quantity = q

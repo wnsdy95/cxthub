@@ -1195,6 +1195,7 @@ components:
       properties:
         trial: { oneOf: [{ $ref: '#/components/schemas/BillingCyclePrice' }, { type: 'null' }], description: The launch promotion cycle, charged once before the regular cycle. }
         regular: { $ref: '#/components/schemas/BillingCyclePrice' }
+        flat: { type: boolean, description: 'A plan without a quantity: its prices are for the people the tier includes (the Basic and Pro first-year offers).' }
     BillingPlanTerms:
       type: object
       properties:
@@ -1235,6 +1236,7 @@ components:
         current_period_end: { type: [string, 'null'], format: date-time }
         promo: { type: boolean }
         activated_at: { type: [string, 'null'], format: date-time }
+        promo_ends_at: { type: [string, 'null'], format: date-time, description: 'First renewal of a subscription activated on a promotion plan; until then people added cost nothing more and the promotion cap applies.' }
         created_at: { type: string, format: date-time }
         updated_at: { type: string, format: date-time }
     BillingOverview:
@@ -4181,7 +4183,7 @@ paths:
     post:
       tags: [billing]
       summary: Change how many people the active subscription covers
-      description: 'Revises the subscription quantity at PayPal. When PayPal asks the subscriber to approve the change, the answer carries approve_url; the change lands when the browser returns and confirms. Fewer people than already have write access are refused. Rate limited to ten requests per minute.'
+      description: 'Revises the subscription quantity at PayPal. When PayPal asks the subscriber to approve the change, the answer carries approve_url; the change lands when the browser returns and confirms, never before. Fewer people than already have write access are refused. During a promotion period (until promo_ends_at) Basic covers at most 5 people and Pro at most 10. On a flat first-year offer, adding people moves the subscription to the regular annual plan with the new quantity: nothing more is charged for the rest of the first year, and from the renewal everyone is charged at the regular price, which needs accept_regular_price. Rate limited to ten requests per minute.'
       requestBody:
         required: true
         content:
@@ -4192,6 +4194,7 @@ paths:
               required: [seats]
               properties:
                 seats: { type: integer, minimum: 1 }
+                accept_regular_price: { type: boolean, description: 'The subscriber accepted, shown the price, that adding people ends a first-year offer at the renewal.' }
       responses:
         '200':
           description: The revision, with an approval URL when PayPal asks for one
@@ -4201,7 +4204,8 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '404': { description: No active subscription. }
         '409': { description: PayPal cannot change the subscription in its state. }
-        '422': { description: Too few or too many people. }
+        '422': { description: Too few or too many people, or more than the promotion cap. }
+        '428': { description: Adding people to a first-year offer needs accept_regular_price (consent_required). }
         '429': { description: Retry later. }
         '502': { description: PayPal did not answer. }
         '503': { $ref: '#/components/responses/BillingUnavailable' }

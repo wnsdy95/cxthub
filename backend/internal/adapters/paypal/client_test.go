@@ -87,19 +87,25 @@ func TestPlansAreReadInTheServersTerms(t *testing.T) {
 	fake := paypaltest.New()
 	defer fake.Close()
 	c := client(t, fake, paypaltest.ClientSecret)
-	key := domain.BillingPlanKey{Tier: domain.BillingTierBasic, Interval: domain.BillingAnnual, Promo: true}
-	plan, err := c.GetPlan(context.Background(), paypaltest.PlanID(key))
+	flat, err := c.GetPlan(context.Background(), paypaltest.PlanID(domain.BillingPlanKey{Tier: domain.BillingTierBasic, Interval: domain.BillingAnnual, Promo: true}))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !plan.QuantitySupported || plan.Status != "ACTIVE" || len(plan.Cycles) != 2 || !plan.Cycles[0].Trial || plan.Cycles[0].Unit != "YEAR" {
-		t.Fatalf("plan %+v", plan)
+	if flat.QuantitySupported || flat.Status != "ACTIVE" || len(flat.Cycles) != 2 || !flat.Cycles[0].Trial || flat.Cycles[0].Unit != "YEAR" {
+		t.Fatalf("flat plan %+v", flat)
 	}
-	if got := plan.Cycles[0].Price.Total(2); got != 8400+5600 {
-		t.Fatalf("first-year price of two people: %d", got)
+	if flat.Cycles[0].Price.Total(1) != 8400 || flat.Cycles[1].Price.Total(1) != 12000 {
+		t.Fatalf("flat prices %+v", flat.Cycles)
 	}
-	if got := plan.Cycles[1].Price.Total(1); got != 12000 {
-		t.Fatalf("regular price of one person: %d", got)
+	tiered, err := c.GetPlan(context.Background(), paypaltest.PlanID(domain.BillingPlanKey{Tier: domain.BillingTierPro, Interval: domain.BillingAnnual}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !tiered.QuantitySupported || len(tiered.Cycles) != 1 || tiered.Cycles[0].Trial {
+		t.Fatalf("tiered plan %+v", tiered)
+	}
+	if got := tiered.Cycles[0].Price.Total(4); got != 24000+12000 {
+		t.Fatalf("regular price of four people: %d", got)
 	}
 }
 

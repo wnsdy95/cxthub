@@ -21,7 +21,7 @@ type Billing interface {
 	Checkout(ctx context.Context, account string, checkout domain.BillingCheckout) (domain.BillingRedirect, error)
 	Confirm(ctx context.Context, account, subscriptionID string) (domain.BillingOverview, error)
 	Cancel(ctx context.Context, account string) (domain.BillingOverview, error)
-	ChangeSeats(ctx context.Context, account string, seats int) (domain.BillingRedirect, error)
+	ChangeSeats(ctx context.Context, account string, seats int, acceptRegularPrice bool) (domain.BillingRedirect, error)
 	HandleWebhook(ctx context.Context, delivery outbound.BillingWebhookDelivery) error
 }
 
@@ -111,12 +111,15 @@ func (s *Server) billingSeats(w http.ResponseWriter, r *http.Request) {
 	}
 	var body struct {
 		Seats int `json:"seats"`
+		// AcceptRegularPrice is the subscriber's consent, shown the price,
+		// that adding people to a first-year offer ends it at the renewal.
+		AcceptRegularPrice bool `json:"accept_regular_price"`
 	}
 	if !s.decodeBilling(w, r, &body) {
 		return
 	}
 	u, _ := userFrom(r.Context())
-	out, err := s.billing.ChangeSeats(r.Context(), u.ID, body.Seats)
+	out, err := s.billing.ChangeSeats(r.Context(), u.ID, body.Seats, body.AcceptRegularPrice)
 	s.respond(w, out, err)
 }
 

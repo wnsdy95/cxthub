@@ -51,6 +51,16 @@ type Subscription struct {
 	Status          domain.BillingStatus
 	NextBillingTime *time.Time
 	PendingQuantity int
+	PendingPlanID   string
+}
+
+func flatPlan(id string) bool {
+	for _, key := range domain.BillingPlanKeys() {
+		if PlanID(key) == id {
+			return key.Flat()
+		}
+	}
+	return false
 }
 
 type Server struct {
@@ -114,6 +124,11 @@ func (s *Server) ApproveRevision(id string) {
 	sub := s.subscriptions[id]
 	if sub.PendingQuantity > 0 {
 		sub.Quantity, sub.PendingQuantity = sub.PendingQuantity, 0
+	}
+	// A plan change keeps the paid period: the new plan's price applies from
+	// the next billing time.
+	if sub.PendingPlanID != "" {
+		sub.PlanID, sub.PendingPlanID = sub.PendingPlanID, ""
 	}
 }
 
@@ -249,10 +264,19 @@ func (s *Server) create(w http.ResponseWriter, raw []byte) {
 		writeJSON(w, http.StatusBadRequest, map[string]any{"name": "INVALID_REQUEST"})
 		return
 	}
-	q, err := strconv.Atoi(body.Quantity)
-	if err != nil || q < 1 {
-		writeJSON(w, http.StatusUnprocessableEntity, map[string]any{"name": "UNPROCESSABLE_ENTITY"})
-		return
+	q := 1
+	if flatPlan(body.PlanID) {
+		// A plan without quantity support refuses a quantity.
+		if body.Quantity != "" {
+			writeJSON(w, http.StatusUnprocessableEntity, map[string]any{"name": "UNPROCESSABLE_ENTITY", "details": []map[string]any{{"issue": "QUANTITY_NOT_SUPPORTED"}}})
+			return
+		}
+	} else {
+		var err error
+		if q, err = strconv.Atoi(body.Quantity); err != nil || q < 1 {
+			writeJSON(w, http.StatusUnprocessableEntity, map[string]any{"name": "UNPROCESSABLE_ENTITY"})
+			return
+		}
 	}
 	s.mu.Lock()
 	s.next++
@@ -295,6 +319,7 @@ func (s *Server) cancel(w http.ResponseWriter, id string) {
 func (s *Server) revise(w http.ResponseWriter, id string, raw []byte) {
 	var body struct {
 		Quantity string `json:"quantity"`
+		PlanID   string `json:"plan_id"`
 	}
 	_ = json.Unmarshal(raw, &body)
 	s.mu.Lock()
@@ -313,8 +338,16 @@ func (s *Server) revise(w http.ResponseWriter, id string, raw []byte) {
 		writeJSON(w, http.StatusUnprocessableEntity, map[string]any{"name": "UNPROCESSABLE_ENTITY"})
 		return
 	}
-	sub.PendingQuantity = q
-	writeJSON(w, http.StatusOK, map[string]any{"plan_id": sub.PlanID, "quantity": body.Quantity, "plan_overridden": false,
+	if flatPlan(sub.PlanID) && (body.PlanID == "" || flatPlan(body.PlanID)) {
+		writeJSON(w, http.StatusUnprocessableEntity, map[string]any{"name": "UNPROCESSABLE_ENTITY", "details": []map[string]any{{"issue": "QUANTITY_NOT_SUPPORTED"}}})
+		return
+	}
+	sub.PendingQuantity, sub.PendingPlanID = q, body.PlanID
+	plan := sub.PlanID
+	if body.PlanID != "" {
+		plan = body.PlanID
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"plan_id": plan, "quantity": body.Quantity, "plan_overridden": false,
 		"links": []map[string]any{{"rel": "approve", "href": "https://www.sandbox.paypal.com/webapps/billing/subscriptions/update?ba_token=BA-R-" + id, "method": "GET"}}})
 }
 
@@ -367,7 +400,7 @@ func (s *Server) plan(w http.ResponseWriter, id string) {
 			sequence = 2
 		}
 		cycles = append(cycles, cycleJSON(false, sequence, unit, 0, schedule.Regular))
-		writeJSON(w, http.StatusOK, map[string]any{"id": id, "product_id": "PROD-TEST", "status": "ACTIVE", "quantity_supported": true, "billing_cycles": cycles})
+		writeJSON(w, http.StatusOK, map[string]any{"id": id, "product_id": "PROD-TEST", "status": "ACTIVE", "quantity_supported": !schedule.Flat, "billing_cycles": cycles})
 		return
 	}
 	writeJSON(w, http.StatusNotFound, map[string]any{"name": "RESOURCE_NOT_FOUND"})

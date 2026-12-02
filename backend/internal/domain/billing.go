@@ -171,6 +171,9 @@ func (p BillingCyclePrice) scaled(numerator, denominator int64) BillingCyclePric
 type BillingSchedule struct {
 	Trial   *BillingCyclePrice `json:"trial,omitempty"`
 	Regular BillingCyclePrice  `json:"regular"`
+	// Flat is a plan without a quantity: its prices are for the people the
+	// tier includes (BillingPlanKey.Flat).
+	Flat bool `json:"flat,omitempty"`
 }
 
 var monthlyPrices = map[BillingTier]BillingCyclePrice{
@@ -189,6 +192,15 @@ var annualPromotionPercent = map[BillingTier]int64{BillingTierBasic: 30, Billing
 // AnnualPromotionPercent answers the first-year discount of a tier's annual
 // launch promotion.
 func AnnualPromotionPercent(tier BillingTier) int64 { return annualPromotionPercent[tier] }
+
+// promotionSeatCap is the most people a subscription may cover while its
+// promotion period runs (BillingSubscription.InPromotion): people added then
+// cost nothing until the renewal. Unlimited has no cap of its own.
+var promotionSeatCap = map[BillingTier]int{BillingTierBasic: 5, BillingTierPro: 10}
+
+// PromotionSeatCap answers the most people a tier covers during a promotion
+// period, 0 when only the tier's own maximum applies.
+func PromotionSeatCap(tier BillingTier) int { return promotionSeatCap[tier] }
 
 // BillingPlanKey names one of the provider plans: three paid tiers, monthly or
 // annual, with or without the launch promotion. The promotion is a first
@@ -225,11 +237,29 @@ func (k BillingPlanKey) EnvName() string {
 
 func (k BillingPlanKey) String() string { return k.EnvName() }
 
+// Flat says whether a plan is sold for the people its tier includes, without
+// a quantity: the first-year offers of Basic and Pro annual (one and three
+// people). PayPal takes no tiered price in a trial cycle, so these two hold a
+// fixed price for their included people. Adding people to a subscription on
+// one moves it to the tier's regular annual plan with the new quantity
+// (BillingService.ChangeSeats): the people are added at once, nothing more is
+// charged for the rest of the first year, and from the renewal everyone is
+// charged at the regular price.
+func (k BillingPlanKey) Flat() bool {
+	return k.Promo && k.Interval == BillingAnnual && (k.Tier == BillingTierBasic || k.Tier == BillingTierPro)
+}
+
 // Schedule answers the prices the provider plan must hold.
 func (k BillingPlanKey) Schedule() BillingSchedule {
 	regular := monthlyPrices[k.Tier]
 	if k.Interval == BillingAnnual {
 		regular = regular.scaled(10, 1)
+	}
+	if k.Flat() {
+		terms := billingTerms[k.Tier]
+		total := BillingCyclePrice{FixedCents: regular.Total(terms.IncludedSeats)}
+		trial := total.scaled(100-annualPromotionPercent[k.Tier], 100)
+		return BillingSchedule{Trial: &trial, Regular: total, Flat: true}
 	}
 	s := BillingSchedule{Regular: regular}
 	if k.Promo {
@@ -294,8 +324,32 @@ type BillingSubscription struct {
 	CurrentPeriodEnd *time.Time      `json:"current_period_end"`
 	Promo            bool            `json:"promo"`
 	ActivatedAt      *time.Time      `json:"activated_at"`
-	CreatedAt        time.Time       `json:"created_at"`
-	UpdatedAt        time.Time       `json:"updated_at"`
+	// PromoEndsAt is the end of the promotion period of a subscription that
+	// was activated on a promotion plan: its first renewal. It stays when the
+	// subscription moves to a regular plan.
+	PromoEndsAt *time.Time `json:"promo_ends_at"`
+	CreatedAt   time.Time  `json:"created_at"`
+	UpdatedAt   time.Time  `json:"updated_at"`
+}
+
+// Key answers the plan key the subscription is on.
+func (s BillingSubscription) Key() BillingPlanKey {
+	return BillingPlanKey{Tier: s.Tier, Interval: s.Interval, Promo: s.Promo}
+}
+
+// Seats is how many people the subscription covers: its tier's included
+// people on a flat plan, else what its quantity covers.
+func (s BillingSubscription) Seats() int {
+	terms := billingTerms[s.Tier]
+	if s.Key().Flat() {
+		return terms.IncludedSeats
+	}
+	return terms.Seats(s.Quantity)
+}
+
+// InPromotion says whether the subscription's promotion period runs at now.
+func (s BillingSubscription) InPromotion(now time.Time) bool {
+	return s.PromoEndsAt != nil && now.Before(*s.PromoEndsAt)
 }
 
 // Entitles says whether the subscription grants its tier now: while active,
@@ -348,7 +402,11 @@ func BestEntitlement(subscriptions []BillingSubscription, now time.Time) Billing
 		if !ok || !s.Entitles(now) || s.Quantity < 1 {
 			continue
 		}
-		e := BillingEntitlement{Tier: s.Tier, Quantity: s.Quantity, Seats: terms.Seats(s.Quantity), StorageBytes: terms.Storage(s.Quantity), SubscriptionID: s.SubscriptionID}
+		quantity := s.Quantity
+		if s.Key().Flat() {
+			quantity = terms.MinQuantity
+		}
+		e := BillingEntitlement{Tier: s.Tier, Quantity: quantity, Seats: s.Seats(), StorageBytes: terms.Storage(quantity), SubscriptionID: s.SubscriptionID}
 		if e.Better(best) {
 			best = e
 		}
@@ -423,6 +481,10 @@ var (
 	// ErrSubscriptionExists refuses a second checkout while one subscription
 	// is active (409 subscription_exists).
 	ErrSubscriptionExists = errors.New("this account already has an active subscription; change its people or cancel it first")
+	// ErrBillingConsentRequired refuses adding people to a subscription on a
+	// first-year offer until the subscriber has accepted that the regular
+	// price applies from the renewal (428 consent_required).
+	ErrBillingConsentRequired = errors.New("adding people ends the first-year offer: from the renewal every person is charged at the regular annual price; accept that to continue")
 	// ErrSeatLimit refuses giving write access to one more person than the
 	// owner's plan covers (402 seat_limit). People who already have access
 	// keep it.

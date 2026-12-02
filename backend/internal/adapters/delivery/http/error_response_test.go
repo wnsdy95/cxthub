@@ -40,6 +40,7 @@ func TestEveryErrorHasOneCodeAndOneStatus(t *testing.T) {
 		{domain.ErrBillingProvider, "billing_provider_unavailable", http.StatusBadGateway},
 		{domain.ErrBillingWebhookUnverified, "webhook_unverified", http.StatusBadRequest},
 		{domain.ErrSubscriptionExists, "subscription_exists", http.StatusConflict},
+		{domain.ErrBillingConsentRequired, "consent_required", http.StatusPreconditionRequired},
 		{domain.ErrUsageUnavailable, "usage_unavailable", http.StatusServiceUnavailable},
 		{domain.ErrNotFound, "not_found", http.StatusNotFound},
 		{domain.ErrIntegrity, "integrity_violation", http.StatusUnprocessableEntity},

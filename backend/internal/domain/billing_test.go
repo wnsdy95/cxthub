@@ -29,10 +29,12 @@ func TestBillingPricesMatchThePublishedPlans(t *testing.T) {
 		{"basic annual", year(BillingTierBasic, false).Regular, 2, 12000 + 8000},
 		{"pro annual", year(BillingTierPro, false).Regular, 3, 24000},
 		{"unlimited annual", year(BillingTierUnlimited, false).Regular, 1, 97000},
+		// The Basic and Pro first-year offers are flat: one price for the
+		// included people, charged with no quantity.
 		{"basic annual first year", *year(BillingTierBasic, true).Trial, 1, 8400},
-		{"basic annual first year, extra person", *year(BillingTierBasic, true).Trial, 2, 8400 + 5600},
-		{"pro annual first year", *year(BillingTierPro, true).Trial, 3, 14400},
-		{"pro annual first year, four people", *year(BillingTierPro, true).Trial, 4, 14400 + 7200},
+		{"basic annual after the first year", year(BillingTierBasic, true).Regular, 1, 12000},
+		{"pro annual first year", *year(BillingTierPro, true).Trial, 1, 14400},
+		{"pro annual after the first year", year(BillingTierPro, true).Regular, 1, 24000},
 		{"unlimited annual first year", *year(BillingTierUnlimited, true).Trial, 1, 58200},
 		{"monthly first month", *month(BillingTierPro, true).Trial, 7, 0},
 	} {
@@ -45,6 +47,35 @@ func TestBillingPricesMatchThePublishedPlans(t *testing.T) {
 	}
 	if got := month(BillingTierUnlimited, true).Regular.Total(1); got != 9700 {
 		t.Fatalf("promotion changed the regular price: %d", got)
+	}
+	for _, key := range BillingPlanKeys() {
+		want := key.Promo && key.Interval == BillingAnnual && key.Tier != BillingTierUnlimited
+		if key.Flat() != want || key.Schedule().Flat != want {
+			t.Errorf("%s flat %v", key, key.Flat())
+		}
+	}
+	if s := year(BillingTierPro, true); len(s.Regular.Tiers) != 0 || len(s.Trial.Tiers) != 0 {
+		t.Fatal("a flat plan has tiers, which PayPal refuses in a trial cycle")
+	}
+}
+
+func TestBillingFlatOfferCoversItsIncludedPeople(t *testing.T) {
+	now := time.Now()
+	end := now.Add(300 * 24 * time.Hour)
+	flat := BillingSubscription{Tier: BillingTierPro, Interval: BillingAnnual, Promo: true, Quantity: 1, Status: BillingActive, PromoEndsAt: &end}
+	if flat.Seats() != 3 || !flat.InPromotion(now) {
+		t.Fatalf("flat pro: %d seats, in promotion %v", flat.Seats(), flat.InPromotion(now))
+	}
+	if e := BestEntitlement([]BillingSubscription{flat}, now); e.Seats != 3 || e.Quantity != 3 || e.StorageBytes != 100*GiB {
+		t.Fatalf("flat pro entitlement %+v", e)
+	}
+	moved := flat
+	moved.Promo, moved.Quantity = false, 7
+	if moved.Seats() != 7 || !moved.InPromotion(now) {
+		t.Fatal("a subscription moved to the regular plan keeps its promotion period and counts its quantity")
+	}
+	if PromotionSeatCap(BillingTierPro) != 10 || PromotionSeatCap(BillingTierBasic) != 5 || PromotionSeatCap(BillingTierUnlimited) != 0 {
+		t.Fatal("promotion caps")
 	}
 }
 

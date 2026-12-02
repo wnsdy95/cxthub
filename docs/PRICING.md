@@ -19,11 +19,15 @@ Unlimited adds 1 TiB of fair use with every bundle of ten, and the operator is
 told about any space past 300 GiB.
 
 Launch promotion, for checkouts until `BILLING_PROMO_UNTIL`
-(2026-12-31T23:59:59Z): the first month of a monthly plan is free, and the
-first year of an annual plan is 30% off for Basic ($84) and 40% off for Pro
-($144) and Unlimited ($582 per bundle). It covers the whole subscription,
-extra people included, and an account's first paid subscription only. The
-annual prices and the discounts are defaults that can be changed.
+(2026-12-31T23:59:59Z), an account's first paid subscription only: the first
+month of a monthly plan is free, extra people included; the first year of an
+annual plan is 30% off for Basic ($84, 1 person) and 40% off for Pro ($144,
+3 people) and Unlimited ($582 per bundle). People added to a Basic or Pro
+first-year offer are covered at once at no further charge for the rest of
+the first year, up to 5 (Basic) or 10 (Pro) people; from the renewal everyone
+is charged at the regular price, and the discount does not come back (user
+decision, 2026-12-02). The annual prices and the discounts are defaults that
+can be changed.
 
 Comparison by people, monthly: Pro costs less than Unlimited up to 17 people
 (17: $192 against two bundles at $194); from 18 people Unlimited costs less
