@@ -12,10 +12,10 @@ import (
 
 // BillingGrant is a plan the operator gives without payment, with cxt-admin
 // billing-grant: the operator's own accounts before billing is turned on,
-// say, so that Free's 1 GiB does not stop their uploads. A grant follows the
-// billing units, as a checkout does: an organization is given Pro, an
-// enterprise account Enterprise (and, once repositories are billed, a
-// repository Basic); a personal space is given nothing. It is stored as a
+// say. A grant follows the billing units, as a checkout does: a repository is
+// given Basic, an organization Pro, an enterprise account Enterprise; a
+// personal space is given nothing, and neither is a subject a plan already
+// covers from above. It is stored as a
 // subscription of provider "operator" that the server never asks a provider
 // about. It counts as the subject's one active subscription: a checkout is
 // refused while it lasts.
@@ -53,6 +53,11 @@ func GrantBilling(ctx context.Context, store outbound.BillingStore, grant Billin
 	}
 	if grant.Tier != "" && grant.Tier != tier {
 		return domain.BillingSubscription{}, fmt.Errorf("%w: an %s is given %s, not %s", domain.ErrValidation, info.Kind, tier, grant.Tier)
+	}
+	if covered, err := store.BillingCoveredBy(ctx, grant.Subject, now); err != nil {
+		return domain.BillingSubscription{}, err
+	} else if covered != "" {
+		return domain.BillingSubscription{}, fmt.Errorf("%w: %s already covers this %s", domain.ErrConflict, covered, info.Kind)
 	}
 	grant.Tier = tier
 	terms, _ := domain.BillingTerms(grant.Tier)

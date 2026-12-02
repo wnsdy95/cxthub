@@ -210,6 +210,10 @@ func (s *PostgresStore) ApplyBillingPolicies(ctx context.Context, subject *domai
 	case subject.Kind == domain.BillingSubjectEnterprise:
 		query += ` WHERE eo.enterprise_id=$1`
 		args = append(args, subject.ID)
+	case subject.Kind == domain.BillingSubjectRepository:
+		// A repository's plan is not a policy of its space: storage is not
+		// counted by repository yet.
+		return 0, nil
 	default:
 		return 0, domain.ErrValidation
 	}
@@ -267,8 +271,11 @@ func billingPolicyFor(space billingSpaceRow, subs map[domain.BillingSubject][]do
 // operator's change is. It changes nothing on a space with the same policy,
 // or with a plan the operator provisioned.
 func (s *PostgresStore) putBillingPolicy(ctx context.Context, ns string, p domain.StoragePolicy) (bool, error) {
-	if err := p.Validate(); err != nil {
-		return false, err
+	// An empty plan is measurement only: no limit for the space.
+	if p.Plan != "" || p.IncludedBytes != 0 {
+		if err := p.Validate(); err != nil {
+			return false, err
+		}
 	}
 	changed := false
 	err := s.WithinBilling(ctx, func(ctx context.Context) error {
@@ -290,7 +297,7 @@ func (s *PostgresStore) putBillingPolicy(ctx context.Context, ns string, p domai
 		if plan == p.Plan && included == p.IncludedBytes && !payg && maxBytes == nil && grace == 0 && graceUntil == nil {
 			return nil
 		}
-		if _, err := db.Exec(ctx, `UPDATE storage_accounts SET plan=$2,included_bytes=$3,payg=false,max_bytes=NULL,grace_bytes=0,grace_until=NULL,policy_revision=policy_revision+1,changed_at=clock_timestamp() WHERE namespace_id=$1`, ns, p.Plan, p.IncludedBytes); err != nil {
+		if _, err := db.Exec(ctx, `UPDATE storage_accounts SET plan=NULLIF($2,''),included_bytes=$3,payg=false,max_bytes=NULL,grace_bytes=0,grace_until=NULL,policy_revision=policy_revision+1,changed_at=clock_timestamp() WHERE namespace_id=$1`, ns, p.Plan, p.IncludedBytes); err != nil {
 			return mapPGConstraint(err)
 		}
 		if _, err := db.Exec(ctx, `INSERT INTO storage_usage_ledger(namespace_id,delta_bytes,bytes_after,included_bytes,payg,plan,reason,occurred_at) SELECT namespace_id,0,current_bytes,included_bytes,payg,plan,'policy.billing',changed_at FROM storage_accounts WHERE namespace_id=$1`, ns); err != nil {
@@ -302,14 +309,20 @@ func (s *PostgresStore) putBillingPolicy(ctx context.Context, ns string, p domai
 	return changed, err
 }
 
-// billingManaged selects the subjects an account manages: its personal space,
-// the organizations it owns and the enterprises it owns.
-const billingManaged = `SELECT 'namespace', n.id, 'user', n.slug, coalesce(nullif(u.name,''), n.slug) FROM namespaces n JOIN users u ON u.id=n.user_id WHERE n.kind='user' AND n.user_id=$1
+// billingManaged selects the subjects an account manages: its personal
+// space, the organizations it owns, the repositories of both (Basic is
+// managed by the owners of the repository's space), and the enterprises it
+// owns. The last column is a repository's space.
+const billingManaged = `WITH spaces AS (
+	  SELECT n.id, 'user' AS kind, n.slug, coalesce(nullif(u.name,''), n.slug) AS name FROM namespaces n JOIN users u ON u.id=n.user_id WHERE n.kind='user' AND n.user_id=$1
+	  UNION ALL
+	  SELECT n.id, 'organization', n.slug, o.name FROM organization_memberships m JOIN organizations o ON o.id=m.organization_id JOIN namespaces n ON n.id=o.namespace_id
+	  WHERE m.user_id=$1 AND m.role='owner')
+	SELECT 'namespace', sp.id, sp.kind, sp.slug, sp.name, '' FROM spaces sp
 	UNION ALL
-	SELECT 'namespace', n.id, 'organization', n.slug, o.name FROM organization_memberships m JOIN organizations o ON o.id=m.organization_id JOIN namespaces n ON n.id=o.namespace_id
-	WHERE m.user_id=$1 AND m.role='owner'
+	SELECT 'repository', r.id, 'repository', sp.slug||'/'||r.slug, r.name, sp.id FROM repositories r JOIN spaces sp ON sp.id=r.owner_namespace_id
 	UNION ALL
-	SELECT 'enterprise', e.id, 'enterprise', e.slug, coalesce(e.record->>'name', e.slug) FROM enterprise_memberships em JOIN enterprises e ON e.id=em.enterprise_id
+	SELECT 'enterprise', e.id, 'enterprise', e.slug, coalesce(e.record->>'name', e.slug), '' FROM enterprise_memberships em JOIN enterprises e ON e.id=em.enterprise_id
 	WHERE em.user_id=$1 AND em.role='owner'`
 
 func (s *PostgresStore) BillingManagedSubjects(ctx context.Context, account string) ([]outbound.BillingSubjectInfo, error) {
@@ -321,18 +334,37 @@ func (s *PostgresStore) BillingManagedSubjects(ctx context.Context, account stri
 		return nil, err
 	}
 	defer rows.Close()
-	out := []outbound.BillingSubjectInfo{}
+	var spaces, repositories []outbound.BillingSubjectInfo
 	for rows.Next() {
 		var info outbound.BillingSubjectInfo
-		var kind string
-		if err := rows.Scan(&kind, &info.Subject.ID, &info.Kind, &info.Slug, &info.Name); err != nil {
+		var kind, parent string
+		if err := rows.Scan(&kind, &info.Subject.ID, &info.Kind, &info.Slug, &info.Name, &parent); err != nil {
 			return nil, err
 		}
 		info.Subject.Kind = domain.BillingSubjectKind(kind)
-		out = append(out, info)
+		if parent != "" {
+			info.Parent = &domain.BillingSubject{Kind: domain.BillingSubjectNamespace, ID: parent}
+			repositories = append(repositories, info)
+			continue
+		}
+		spaces = append(spaces, info)
 	}
-	sort.SliceStable(out, func(i, j int) bool { return billingKindOrder(out[i].Kind) < billingKindOrder(out[j].Kind) })
-	return out, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	// Each space is followed by its repositories: the personal space first,
+	// then the organizations, then the enterprises.
+	sort.SliceStable(spaces, func(i, j int) bool { return billingKindOrder(spaces[i].Kind) < billingKindOrder(spaces[j].Kind) })
+	out := []outbound.BillingSubjectInfo{}
+	for _, space := range spaces {
+		out = append(out, space)
+		for _, r := range repositories {
+			if r.Parent.ID == space.Subject.ID {
+				out = append(out, r)
+			}
+		}
+	}
+	return out, nil
 }
 
 func (s *PostgresStore) BillingFindSubject(ctx context.Context, kind domain.BillingSubjectKind, slug string) (outbound.BillingSubjectInfo, error) {
@@ -346,6 +378,16 @@ func (s *PostgresStore) BillingFindSubject(ctx context.Context, kind domain.Bill
 	case domain.BillingSubjectEnterprise:
 		info.Kind = "enterprise"
 		err = s.db(ctx).QueryRow(ctx, `SELECT e.id, e.slug, coalesce(e.record->>'name', e.slug) FROM enterprises e WHERE lower(e.slug)=lower($1)`, slug).Scan(&info.Subject.ID, &info.Slug, &info.Name)
+	case domain.BillingSubjectRepository:
+		owner, name, ok := strings.Cut(slug, "/")
+		if !ok || owner == "" || name == "" || strings.Contains(name, "/") {
+			return outbound.BillingSubjectInfo{}, domain.ErrNotFound
+		}
+		info.Kind = "repository"
+		var parent string
+		err = s.db(ctx).QueryRow(ctx, `SELECT r.id, n.slug||'/'||r.slug, r.name, n.id FROM repositories r JOIN namespaces n ON n.id=r.owner_namespace_id
+			WHERE lower(n.slug)=lower($1) AND lower(r.slug)=lower($2)`, owner, name).Scan(&info.Subject.ID, &info.Slug, &info.Name, &parent)
+		info.Parent = &domain.BillingSubject{Kind: domain.BillingSubjectNamespace, ID: parent}
 	default:
 		return outbound.BillingSubjectInfo{}, domain.ErrValidation
 	}
@@ -366,6 +408,11 @@ func (s *PostgresStore) BillingDescribeSubject(ctx context.Context, subject doma
 	case domain.BillingSubjectEnterprise:
 		info.Kind = "enterprise"
 		err = s.db(ctx).QueryRow(ctx, `SELECT e.slug, coalesce(e.record->>'name', e.slug) FROM enterprises e WHERE e.id=$1`, subject.ID).Scan(&info.Slug, &info.Name)
+	case domain.BillingSubjectRepository:
+		info.Kind = "repository"
+		var parent string
+		err = s.db(ctx).QueryRow(ctx, `SELECT n.slug||'/'||r.slug, r.name, n.id FROM repositories r JOIN namespaces n ON n.id=r.owner_namespace_id WHERE r.id=$1`, subject.ID).Scan(&info.Slug, &info.Name, &parent)
+		info.Parent = &domain.BillingSubject{Kind: domain.BillingSubjectNamespace, ID: parent}
 	default:
 		return outbound.BillingSubjectInfo{}, domain.ErrValidation
 	}
@@ -373,6 +420,46 @@ func (s *PostgresStore) BillingDescribeSubject(ctx context.Context, subject doma
 		return outbound.BillingSubjectInfo{}, domain.ErrNotFound
 	}
 	return info, err
+}
+
+func (s *PostgresStore) BillingCoveredBy(ctx context.Context, subject domain.BillingSubject, now time.Time) (domain.BillingTier, error) {
+	var ns, enterprise string
+	var err error
+	switch subject.Kind {
+	case domain.BillingSubjectRepository:
+		err = s.db(ctx).QueryRow(ctx, `SELECT r.owner_namespace_id, coalesce(eo.enterprise_id,'') FROM repositories r JOIN namespaces n ON n.id=r.owner_namespace_id
+			LEFT JOIN enterprise_organizations eo ON n.kind='organization' AND eo.organization_id=n.organization_id WHERE r.id=$1`, subject.ID).Scan(&ns, &enterprise)
+	case domain.BillingSubjectNamespace:
+		err = s.db(ctx).QueryRow(ctx, `SELECT n.id, coalesce(eo.enterprise_id,'') FROM namespaces n
+			LEFT JOIN enterprise_organizations eo ON n.kind='organization' AND eo.organization_id=n.organization_id WHERE n.id=$1`, subject.ID).Scan(&ns, &enterprise)
+	default:
+		return "", nil
+	}
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", domain.ErrNotFound
+	}
+	if err != nil {
+		return "", err
+	}
+	if enterprise != "" {
+		subs, err := s.ListBillingSubscriptions(ctx, domain.BillingSubject{Kind: domain.BillingSubjectEnterprise, ID: enterprise})
+		if err != nil {
+			return "", err
+		}
+		if domain.BestEntitlement(subs, now).Tier == domain.BillingTierEnterprise {
+			return domain.BillingTierEnterprise, nil
+		}
+	}
+	if subject.Kind == domain.BillingSubjectRepository {
+		subs, err := s.ListBillingSubscriptions(ctx, domain.BillingSubject{Kind: domain.BillingSubjectNamespace, ID: ns})
+		if err != nil {
+			return "", err
+		}
+		if domain.BestEntitlement(subs, now).Tier == domain.BillingTierPro {
+			return domain.BillingTierPro, nil
+		}
+	}
+	return "", nil
 }
 
 func billingKindOrder(kind string) int {
@@ -387,7 +474,7 @@ func billingKindOrder(kind string) int {
 
 func (s *PostgresStore) BillingCanManage(ctx context.Context, account string, subject domain.BillingSubject) (bool, error) {
 	var ok bool
-	err := s.db(ctx).QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM (`+billingManaged+`) m(kind,id,space_kind,slug,name) WHERE m.kind=$2 AND m.id=$3)`, account, string(subject.Kind), subject.ID).Scan(&ok)
+	err := s.db(ctx).QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM (`+billingManaged+`) m(kind,id,space_kind,slug,name,parent) WHERE m.kind=$2 AND m.id=$3)`, account, string(subject.Kind), subject.ID).Scan(&ok)
 	return ok, err
 }
 
@@ -439,11 +526,14 @@ func (s *PostgresStore) BillingSubjectStorage(ctx context.Context, subject domai
 		}
 		return billingStorageTotal(rows)
 	case domain.BillingSubjectEnterprise:
-		rows, err := s.db(ctx).Query(ctx, `SELECT `+billingStorageColumns+` FROM storage_accounts a WHERE a.namespace_id IN (`+billingEnterpriseSpaces+`) ORDER BY (a.plan=$2) DESC`, subject.ID, domain.StoragePlanEnterprisePool)
+		rows, err := s.db(ctx).Query(ctx, `SELECT `+billingStorageColumns+` FROM storage_accounts a WHERE a.namespace_id IN (`+billingEnterpriseSpaces+`)`, subject.ID)
 		if err != nil {
 			return domain.BillingStorage{}, err
 		}
 		return billingStorageTotal(rows)
+	case domain.BillingSubjectRepository:
+		// Storage is not counted by repository yet.
+		return domain.BillingStorage{State: "metering"}, nil
 	}
 	return domain.BillingStorage{}, domain.ErrValidation
 }
@@ -489,45 +579,79 @@ func (s *PostgresStore) BillingEnterpriseCreatedAt(ctx context.Context, enterpri
 	return at, nil
 }
 
-func (s *PostgresStore) BillingSpacesOver(ctx context.Context, bytes int64) ([]outbound.BillingStorageAlert, error) {
-	rows, err := s.db(ctx).Query(ctx, `SELECT n.id, n.kind, coalesce(a.plan,''), a.current_bytes FROM namespaces n JOIN storage_accounts a ON a.namespace_id=n.id
-		WHERE a.current_bytes>$1 ORDER BY a.current_bytes DESC, n.id`, bytes)
+func (s *PostgresStore) BillingOperatorAlerts(ctx context.Context, now time.Time) ([]outbound.BillingAlert, error) {
+	subs, err := s.billingEntitlingSubscriptions(ctx, now)
+	if err != nil {
+		return nil, err
+	}
+	entitled := func(subject domain.BillingSubject) domain.BillingEntitlement {
+		return domain.BestEntitlement(subs[subject], now)
+	}
+	var out []outbound.BillingAlert
+	// Spaces without a paid plan: neither Pro of their own nor in an
+	// enterprise on Enterprise.
+	rows, err := s.db(ctx).Query(ctx, `SELECT n.id, n.slug, a.current_bytes, coalesce(eo.enterprise_id,'') FROM namespaces n JOIN storage_accounts a ON a.namespace_id=n.id
+		LEFT JOIN enterprise_organizations eo ON n.kind='organization' AND eo.organization_id=n.organization_id
+		WHERE a.current_bytes>$1 ORDER BY a.current_bytes DESC, n.id`, domain.FreeSpaceAlertBytes)
+	if err != nil {
+		return nil, err
+	}
+	for rows.Next() {
+		var a outbound.BillingAlert
+		var enterprise string
+		if err := rows.Scan(&a.Subject.ID, &a.Slug, &a.CurrentBytes, &enterprise); err != nil {
+			rows.Close()
+			return nil, err
+		}
+		a.Subject.Kind, a.AlertBytes = domain.BillingSubjectNamespace, domain.FreeSpaceAlertBytes
+		if entitled(a.Subject).Tier != domain.BillingTierFree || (enterprise != "" && entitled(domain.BillingSubject{Kind: domain.BillingSubjectEnterprise, ID: enterprise}).Tier == domain.BillingTierEnterprise) {
+			continue
+		}
+		out = append(out, a)
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	// Enterprises on Enterprise past their bundles' alert size.
+	rows, err = s.db(ctx).Query(ctx, `SELECT e.id, e.slug, coalesce(sum(a.current_bytes),0) FROM enterprises e
+		JOIN enterprise_organizations eo ON eo.enterprise_id=e.id JOIN organizations o ON o.id=eo.organization_id
+		JOIN storage_accounts a ON a.namespace_id=o.namespace_id GROUP BY e.id, e.slug ORDER BY 3 DESC, e.id`)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	var out []outbound.BillingStorageAlert
 	for rows.Next() {
-		var a outbound.BillingStorageAlert
-		if err := rows.Scan(&a.NamespaceID, &a.Kind, &a.Plan, &a.CurrentBytes); err != nil {
+		var a outbound.BillingAlert
+		if err := rows.Scan(&a.Subject.ID, &a.Slug, &a.CurrentBytes); err != nil {
 			return nil, err
 		}
-		out = append(out, a)
+		a.Subject.Kind = domain.BillingSubjectEnterprise
+		e := entitled(a.Subject)
+		if e.Tier != domain.BillingTierEnterprise {
+			continue
+		}
+		a.AlertBytes = int64(e.Quantity) * domain.EnterpriseAlertBytesPerBundle
+		if a.CurrentBytes > a.AlertBytes {
+			out = append(out, a)
+		}
 	}
 	return out, rows.Err()
 }
 
 // StorageWriteState answers the storage of the space that owns a
-// repository; for an organization on its enterprise's pool, what all the
-// enterprise's organizations hold together against the pool.
+// repository.
 func (s *PostgresStore) StorageWriteState(ctx context.Context, repo domain.ContentHash) (domain.StorageUsage, bool, error) {
 	var u domain.StorageUsage
-	var enterprise string
-	err := s.db(ctx).QueryRow(ctx, `SELECT a.namespace_id, coalesce(a.plan,''), a.included_bytes, a.payg, a.max_bytes, a.grace_bytes, a.grace_until, a.current_bytes, coalesce(eo.enterprise_id,'')
+	err := s.db(ctx).QueryRow(ctx, `SELECT a.namespace_id, coalesce(a.plan,''), a.included_bytes, a.payg, a.max_bytes, a.grace_bytes, a.grace_until, a.current_bytes
 		FROM repos r JOIN repositories w ON w.id=r.repository_id JOIN storage_accounts a ON a.namespace_id=w.owner_namespace_id
-		JOIN namespaces n ON n.id=a.namespace_id LEFT JOIN enterprise_organizations eo ON n.kind='organization' AND eo.organization_id=n.organization_id
 		WHERE r.id=$1`, string(repo)).
-		Scan(&u.NamespaceID, &u.Policy.Plan, &u.Policy.IncludedBytes, &u.Policy.PayAsYouGo, &u.Policy.MaxBytes, &u.Policy.GraceBytes, &u.Policy.GraceUntil, &u.CurrentBytes, &enterprise)
+		Scan(&u.NamespaceID, &u.Policy.Plan, &u.Policy.IncludedBytes, &u.Policy.PayAsYouGo, &u.Policy.MaxBytes, &u.Policy.GraceBytes, &u.Policy.GraceUntil, &u.CurrentBytes)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return u, false, nil
 	}
 	if err != nil {
 		return u, false, err
-	}
-	if u.Policy.Plan == domain.StoragePlanEnterprisePool && enterprise != "" {
-		if err := s.db(ctx).QueryRow(ctx, `SELECT coalesce(sum(a.current_bytes),0) FROM storage_accounts a WHERE a.namespace_id IN (`+billingEnterpriseSpaces+`)`, enterprise).Scan(&u.CurrentBytes); err != nil {
-			return u, false, err
-		}
 	}
 	u.ProjectState(time.Now().UTC())
 	return u, true, nil

@@ -1,33 +1,44 @@
 # Pricing status and plans
 
-## Current decision — 2026-12-02
+## Current decision — 2026-12-02 (units)
 
 CXTHub sells its plans through PayPal subscriptions, in US dollars. No plan
-limits the people with write access.
+limits the people with write access. Each plan is bought for one unit, never
+for the person who pays:
 
-| Plan | Monthly | Annual | Storage | Bought for |
+| Plan | Monthly | Annual | Bought for | Storage |
 |---|---|---|---|---|
-| Free | $0 | – | 1 GiB | – |
-| Basic | $12 | $120 | 10 GiB | a personal space or an organization |
-| Pro | $24 | $240 | 100 GiB | a personal space or an organization |
-| Enterprise | $190 per 10 people ($19 a person) | $1,900 per 10 people | 1 TiB fair use per 10 people, shared by the enterprise's organizations | an enterprise account |
+| Free | $0 | – | – | 1 GiB for each repository; any number of repositories, private ones included; no limit for a space as a whole |
+| Basic | $12 | $120 | one repository | 10 GiB for that repository |
+| Pro | $24 | $240 | one organization | any number of repositories sharing 100 GiB |
+| Enterprise | $190 per 10 people ($19 a person) | $1,900 per 10 people | one enterprise account | several organizations (teams), any number of repositories, no storage limit |
 
-Past 1 TiB a bundle, or for invoices and contracts, a custom contract applies
-(contact).
+A personal space cannot buy Pro: the billing page points to creating an
+organization. Enterprise counts people once across the enterprise, however
+many of its organizations they belong to. For invoices and contracts, a
+custom contract applies (contact).
 
-**Plans belong to spaces, not to the person who pays.** A personal space and
-each organization have their own subscription; a personal subscription is not
-an organization's. Any owner of an organization manages its plan. If the
-owner who paid stops being an owner, the subscription stays with the
-organization and its other owners are told, on the billing page, to replace
-the payment (PayPal cannot move a subscription to another payer: a new
-checkout after the old one is cancelled does that). An Enterprise
-subscription belongs to the enterprise account; its organizations share
-bundles × 1 TiB.
+**Who manages a plan.** Basic: the owners of the repository's space (the
+user of a personal space). Pro: the organization's owners. Enterprise: the
+enterprise's owners. If the owner who paid stops being an owner, the
+subscription stays and the other owners are told, on the billing page, to
+replace the payment (PayPal cannot move a subscription to another payer: a
+new checkout after the old one is cancelled does that).
 
-**Storage.** A space past its plan takes no new uploads (402
-`storage_limit`); nothing is deleted and everything stays readable. The
-operator is told about any space past 300 GiB.
+**Coverage.** A plan covers what is below it: a repository of an
+organization on Pro, and an organization or repository of an enterprise on
+Enterprise, buy nothing of their own (409).
+
+**Storage.** Past its limit a unit takes no new uploads (402
+`storage_limit`); nothing is deleted and everything stays readable. This
+release enforces Pro's 100 GiB per organization. Free's 1 GiB and Basic's
+10 GiB are for one repository, which needs storage counted by repository: a
+later release. Until it is out, a space without Pro has no limit, and billing
+should stay off.
+
+**Operator alerts** (not limits; nothing is refused): a space without a paid
+plan past 10 GiB, and an enterprise past 1 TiB for each bundle (to offer a
+custom contract), are written to the API log as `billing: operator alert`.
 
 **Launch promotion**, for checkouts until `BILLING_PROMO_UNTIL`
 (default 2026-12-31T23:59:59Z), once a space: every monthly plan's first
@@ -57,16 +68,16 @@ the pricing page shows them as coming, and claims nothing the server does
 not enforce (see COMPLETION_PLAN.md).
 
 **Operator accounts.** Before billing is turned on, the operator gives its
-own organizations and enterprises a plan without payment, so that Free's
-1 GiB does not stop their uploads. A grant follows the billing units, as a
-checkout does (user decision, 2026-12-02): an organization is given Pro, an
-enterprise account Enterprise; a personal space is given nothing (Basic is
-for one of its repositories, Pro for an organization). Another tier, or a
-personal space, is refused already in the dry run.
+own units a plan without payment. A grant follows the billing units, as a
+checkout does: a repository is given Basic, an organization Pro, an
+enterprise account Enterprise; a personal space is given nothing, and
+neither is a unit a plan already covers. Another tier, a personal space or
+a covered unit is refused already in the dry run.
 
 ```bash
 cxt-admin billing-grant --space ORG_SLUG --actor NAME            # dry run
 cxt-admin billing-grant --space ORG_SLUG --actor NAME --apply    # Pro
+cxt-admin billing-grant --repository OWNER/SLUG --actor NAME --apply   # Basic
 cxt-admin billing-grant --enterprise SLUG --bundles 2 --actor NAME --apply
 cxt-admin billing-grant --space SLUG --list
 cxt-admin billing-grant --revoke GRANT_ID --actor NAME --apply
@@ -85,11 +96,14 @@ while it lasts, and it ends at `--until` or when revoked.
   which is why no plan is tiered.
 - The server reads every plan back and refuses checkout on a plan whose
   cycles or prices differ from `domain.BillingPlanKey.Schedule`. A checkout
-  takes a space, a tier, an interval and (Enterprise) bundles, never an
+  takes a subject, a tier, an interval and (Enterprise) bundles, never an
   amount.
 - `billing_subscriptions` holds what PayPal last said about each
-  subscription, by subject (`namespace:ID` or `enterprise:ID`, which is also
-  PayPal's `custom_id`); one active subscription per subject. A
+  subscription, by subject (`repository:ID`, `namespace:ID` or
+  `enterprise:ID`, which is also PayPal's `custom_id`); one active
+  subscription per subject. Since 0174 a live row follows the units in the
+  database too (Basic on a repository, Pro on a namespace, Enterprise on an
+  enterprise). A
   confirmation, a verified webhook and a periodic refresh read the
   subscription again from PayPal; a second subscription that activates for
   the same space, or a second use of the promotion, is cancelled at PayPal
@@ -108,9 +122,10 @@ while it lasts, and it ends at `--until` or when revoked.
   space about $3. A full Pro space (about $30) loses money on its own, which
   is accepted because most spaces hold a few GiB.
 - One Enterprise bundle leaves about $181 after fees. Held in the database,
-  1 TiB would lose money from about 300 GiB, hence the fair use and the
-  operator alert at 300 GiB until conversation documents move to object
-  storage (a later, separate change), where 1 TiB costs about $25 a month.
+  1 TiB would lose money from about 300 GiB; Enterprise has no limit, and
+  the operator is told past 1 TiB a bundle to offer a custom contract, until
+  conversation documents move to object storage (a later, separate change),
+  where 1 TiB costs about $25 a month.
 
 Namespaces of a server without billing stay in the **metering** state (empty
 `StoragePolicy.Plan`), as before.

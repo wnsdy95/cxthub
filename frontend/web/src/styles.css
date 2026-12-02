@@ -1227,3 +1227,4 @@ details.memory-box > summary { cursor: pointer; color: #8957e5; list-style: reve
   .anchor-search { flex: 1 1 0; min-width: 0; margin-left: 0; }
   .anchor-search input { flex: 1 1 0; width: 0; max-width: none; min-width: 0; }
 }
+.pricing-includes .pricing-unit { color: var(--ink); font-weight: 600; }
