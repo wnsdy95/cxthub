@@ -286,6 +286,9 @@ func (s *IdentityService) ConfigureAssurancePolicy(ctx context.Context, actor, e
 		if role, ok := s.EnterpriseRoleOf(ctx, ep, actor); !ok || role != domain.EnterpriseOwner {
 			return domain.ErrForbidden
 		}
+		if err := s.requireEnterpriseSettings(ctx, ep); err != nil {
+			return err
+		}
 		old, err := st.GetAssurancePolicy(ctx, ep)
 		if err != nil {
 			return err

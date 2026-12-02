@@ -136,6 +136,9 @@ func (s *IdentityService) ConfigureOIDC(ctx context.Context, actor, id string, i
 	if role, ok := s.EnterpriseRoleOf(ctx, id, actor); !ok || role != domain.EnterpriseOwner {
 		return OIDCView{}, domain.ErrForbidden
 	}
+	if err := s.requireEnterpriseSettings(ctx, id); err != nil {
+		return OIDCView{}, err
+	}
 	name, err := domain.NormalizeEnterpriseDomain(in.Domain)
 	if err != nil {
 		return OIDCView{}, err

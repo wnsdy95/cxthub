@@ -176,7 +176,7 @@ never guess ownership or silently select one repository. Historical SQL files,
 opaque `ws_`/`ent_` IDs, stored audit descriptions and explicit legacy JSON
 readers retain historical vocabulary. New upper Enterprises use `ep_` IDs.
 No migration creates billable accounts, charges customers, or enables SSO/SCIM.
-Pricing remains free; future pricing is documented separately in
+Pricing and billing are documented separately in
 [PRICING.md](PRICING.md).
 
 ## Delivery checklist

@@ -1171,12 +1171,127 @@ components:
     StoragePolicy:
       type: object
       properties:
-        plan: { type: string, enum: ['', free, team, enterprise] }
+        plan: { type: string, enum: ['', free, team, enterprise, basic, pro, enterprise_pool], description: 'free, basic, pro and enterprise_pool (an organization holding its enterprise''s Enterprise bundles) are put on a space by billing where it is configured; team and enterprise are provisioned by the operator.' }
         included_bytes: { type: integer, format: int64 }
         pay_as_you_go: { type: boolean }
         max_bytes: { type: [integer, 'null'], format: int64 }
         grace_bytes: { type: integer, format: int64 }
         grace_until: { type: [string, 'null'], format: date-time }
+    BillingPriceTier:
+      type: object
+      properties:
+        first: { type: integer, description: First unit the step prices. }
+        last: { type: integer, description: Last unit the step prices; 0 means no upper end. }
+        cents: { type: integer, format: int64, description: Price of each unit of the step, in US cents. }
+    BillingCyclePrice:
+      type: object
+      description: 'One billing cycle: free, or a fixed price for every unit (one for Basic and Pro, each bundle for Enterprise). tiers is only read from a provider plan; a plan with tiers fails the plan check.'
+      properties:
+        free: { type: boolean }
+        fixed_cents: { type: integer, format: int64 }
+        tiers: { type: array, items: { $ref: '#/components/schemas/BillingPriceTier' } }
+    BillingSchedule:
+      type: object
+      properties:
+        trial: { oneOf: [{ $ref: '#/components/schemas/BillingCyclePrice' }, { type: 'null' }], description: 'The launch promotion cycle, charged once before the regular cycle: the first month free on a monthly plan, the first year at a discount on an annual one.' }
+        regular: { $ref: '#/components/schemas/BillingCyclePrice' }
+        flat: { type: boolean, description: 'A plan without a quantity (Basic, Pro).' }
+    BillingPlanTerms:
+      type: object
+      properties:
+        tier: { type: string, enum: [free, basic, pro, enterprise] }
+        unit: { type: string, enum: [plan, bundle], description: 'What the subscription quantity counts: one plan (Basic, Pro), or bundles of ten people (Enterprise). No plan limits the people with write access.' }
+        seats_per_unit: { type: integer, description: People a bundle is priced for (Enterprise). }
+        min_quantity: { type: integer }
+        max_quantity: { type: integer }
+        storage_bytes: { type: integer, format: int64, description: 'Storage the subject may hold, per bundle when storage_per_unit (an enterprise''s organizations hold it together).' }
+        storage_per_unit: { type: boolean }
+    BillingSubject:
+      type: object
+      required: [kind, id]
+      properties:
+        kind: { type: string, enum: [namespace, enterprise], description: 'namespace: a personal space or an organization (Basic, Pro); enterprise: an enterprise account (Enterprise).' }
+        id: { type: string }
+    BillingCatalog:
+      type: object
+      properties:
+        promotion_until: { type: string, format: date-time, description: Last moment a checkout gets the launch promotion. }
+        promotion_active: { type: boolean }
+        plans:
+          type: array
+          items:
+            type: object
+            properties:
+              terms: { $ref: '#/components/schemas/BillingPlanTerms' }
+              monthly: { oneOf: [{ $ref: '#/components/schemas/BillingSchedule' }, { type: 'null' }] }
+              annual: { oneOf: [{ $ref: '#/components/schemas/BillingSchedule' }, { type: 'null' }] }
+              monthly_promotion: { oneOf: [{ $ref: '#/components/schemas/BillingSchedule' }, { type: 'null' }] }
+              annual_promotion: { oneOf: [{ $ref: '#/components/schemas/BillingSchedule' }, { type: 'null' }] }
+              annual_promotion_percent: { type: integer, format: int64 }
+              available: { type: boolean, description: Whether the provider confirmed the prices of every plan of the tier; a tier that is not available refuses checkout. }
+    BillingSubscription:
+      type: object
+      properties:
+        provider: { type: string, enum: [paypal, operator], description: 'operator: a plan the operator granted without payment.' }
+        subscription_id: { type: string }
+        subject: { $ref: '#/components/schemas/BillingSubject' }
+        created_by: { type: string, description: The account that bought it; it stays when that account stops managing the space. }
+        tier: { type: string, enum: [basic, pro, enterprise] }
+        interval: { type: string, enum: [monthly, annual] }
+        quantity: { type: integer, description: 1 (Basic, Pro) or bundles of ten people (Enterprise). }
+        status: { type: string, enum: [APPROVAL_PENDING, APPROVED, ACTIVE, SUSPENDED, CANCELLED, EXPIRED] }
+        current_period_end: { type: [string, 'null'], format: date-time }
+        promo: { type: boolean }
+        activated_at: { type: [string, 'null'], format: date-time }
+        shortfall_due_at: { type: [string, 'null'], format: date-time, description: 'Enterprise: the payment by which the bundles should cover the enterprise''s people. Past it, the enterprise''s settings stop changing until more bundles are approved.' }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+    BillingSpace:
+      type: object
+      properties:
+        subject: { $ref: '#/components/schemas/BillingSubject' }
+        kind: { type: string, enum: [user, organization, enterprise] }
+        slug: { type: string }
+        name: { type: string }
+        entitlement:
+          type: object
+          properties:
+            tier: { type: string, enum: [free, basic, pro, enterprise] }
+            quantity: { type: integer }
+            storage_bytes: { type: integer, format: int64 }
+            subscription_id: { type: string }
+        subscription: { oneOf: [{ $ref: '#/components/schemas/BillingSubscription' }, { type: 'null' }] }
+        next_billing_at: { type: [string, 'null'], format: date-time }
+        ends_at: { type: [string, 'null'], format: date-time, description: When a cancelled subscription stops entitling. }
+        pending_approval: { type: boolean }
+        payer_left: { type: boolean, description: The account that pays no longer manages the space; another owner should replace the payment. }
+        promotion_eligible: { type: boolean, description: The space never had an active subscription and the promotion runs. }
+        storage:
+          type: object
+          properties:
+            plan: { type: string }
+            current_bytes: { type: integer, format: int64 }
+            limit_bytes: { type: integer, format: int64 }
+            state: { type: string, enum: [metering, active, warning, overage, grace, read_only], description: 'read_only: new uploads are refused (402 storage_limit); nothing is deleted.' }
+        people: { type: integer, description: 'Enterprise: people with write access in its organizations.' }
+        required_bundles: { type: integer, description: 'Enterprise: bundles that cover its people.' }
+        enterprise_settings:
+          type: object
+          description: Enterprise only.
+          properties:
+            open: { type: boolean, description: Whether the enterprise's settings may be created or changed. Sign-ins with the settings in place never stop. }
+            grace_until: { type: [string, 'null'], format: date-time, description: 'An enterprise that existed before billing started: its settings stay open until then without a subscription.' }
+            reason: { type: string, enum: [no_subscription, bundles] }
+    BillingOverview:
+      type: object
+      properties:
+        spaces: { type: array, items: { $ref: '#/components/schemas/BillingSpace' }, description: 'Every space the account manages: its personal space, the organizations it owns, the enterprises it owns.' }
+        promotion_until: { type: string, format: date-time }
+    BillingRedirect:
+      type: object
+      properties:
+        subscription_id: { type: string }
+        approve_url: { type: string, description: Where the browser goes to approve at PayPal; empty when nothing waits for approval. }
     StorageUsage:
       type: object
       properties:
@@ -1842,6 +1957,20 @@ components:
           schema:
             $ref: "#/components/schemas/ErrorResponse"
 
+    StorageLimit:
+      description: "The repository's space is read-only, or this upload would take it past its plan (storage_limit). What the space holds stays readable; the upload is taken once the space holds less or its owner's plan includes more."
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorResponse"
+
+    BillingUnavailable:
+      description: "Billing is not configured on this server (billing_unavailable)."
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorResponse"
+
 # ---------------------------------------------------------------------------
 # Paths
 # ---------------------------------------------------------------------------
@@ -2377,6 +2506,7 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
+        '402': { $ref: '#/components/responses/StorageLimit' }
         '409': { description: 'The identifier is already reported by another account, the session was removed from the server and not allowed again, or storage is unavailable. A report of one or more records that names no document over a stored report that names some is not taken (code conversation_kept): the stored report and its conversation stay, and the client sends the report again once it can send the conversation too. A report that names a document in the earlier manifest-root format (a part whose identity is cxt-manifest-sha256-v1) is not taken (code unsupported_document_identity); the same report sent again unchanged is answered as stored.' }
         '413': { description: Report exceeds the 4 MiB transport limit }
         '415': { description: Content-Type must be application/json }
@@ -3491,6 +3621,7 @@ paths:
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
+        "402": { $ref: "#/components/responses/StorageLimit" }
         "409":
           description: Pending job capacity exhausted; retry later
         "413":
@@ -3588,6 +3719,8 @@ paths:
                     minimum: 0
         "401":
           $ref: "#/components/responses/Unauthorized"
+        "402":
+          $ref: "#/components/responses/StorageLimit"
         "403":
           $ref: "#/components/responses/Forbidden"
         "409":
@@ -3648,6 +3781,8 @@ paths:
                     minimum: 0
         "401":
           $ref: "#/components/responses/Unauthorized"
+        "402":
+          $ref: "#/components/responses/StorageLimit"
         "403":
           $ref: "#/components/responses/Forbidden"
         "413":
@@ -3956,6 +4091,177 @@ paths:
                   expires_at: { type: string, format: date-time }
         "404": { description: "Expired/Invalid pairing (including permission mismatch — Information not exposed)" }
 
+  /billing/plans:
+    get:
+      tags: [billing]
+      summary: Read the price list
+      description: 'The four tiers, what each sells, and the regular and launch promotion prices of each paid one, in US cents. Prices are those of the provider plans; a checkout never takes an amount.'
+      security: []
+      responses:
+        '200':
+          description: Price list
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/BillingCatalog' }
+        '503': { $ref: '#/components/responses/BillingUnavailable' }
+  /billing:
+    get:
+      tags: [billing]
+      summary: Read the plans and storage of the spaces the signed-in account manages
+      responses:
+        '200':
+          description: Billing overview
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/BillingOverview' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '503': { $ref: '#/components/responses/BillingUnavailable' }
+  /billing/checkout:
+    post:
+      tags: [billing]
+      summary: Create a subscription for a space at PayPal and answer where to approve it
+      description: 'A subscription belongs to the space, never to the payer: a personal space or an organization buys Basic or Pro, an enterprise account buys Enterprise. Only a manager of the space checks out (the user of a personal space, an owner of an organization or an enterprise). The server picks the PayPal plan from the tier and interval (the launch promotion plan while it runs, for a space that never had an active subscription). Basic and Pro have no quantity; Enterprise buys bundles of ten people, at least what its people need. No plan limits the people with write access. Rate limited to ten requests per minute.'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [subject, tier, interval]
+              properties:
+                subject: { $ref: '#/components/schemas/BillingSubject' }
+                tier: { type: string, enum: [basic, pro, enterprise] }
+                interval: { type: string, enum: [monthly, annual] }
+                bundles: { type: integer, minimum: 0, description: 'Enterprise only: bundles to buy; fewer than its people need buys what they need.' }
+      responses:
+        '200':
+          description: Where the browser approves the subscription
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/BillingRedirect' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { description: The account does not manage the space. }
+        '409': { description: The space already has an active subscription or an operator's grant (subscription_exists). }
+        '422': { description: 'No space, a tier the space does not buy, an unknown interval, or bundles on Basic or Pro (validation).' }
+        '429': { description: Retry later. }
+        '502': { description: PayPal did not answer (billing_provider_unavailable). }
+        '503': { description: 'Billing is not configured (billing_unavailable), or PayPal did not confirm the plan''s prices (billing_plan_unverified).' }
+  /billing/confirm:
+    post:
+      tags: [billing]
+      summary: Store a subscription the subscriber approved at PayPal
+      description: 'Called with the subscription_id PayPal appends to the return URL, after a checkout or an approved change of bundles. The server reads the subscription from PayPal and stores it only for a manager of the space PayPal says it was made for. Rate limited to twenty requests per minute.'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [subscription_id]
+              properties:
+                subscription_id: { type: string }
+      responses:
+        '200':
+          description: Billing overview after the subscription was stored
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/BillingOverview' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { description: The account does not manage the space the subscription was made for. }
+        '404': { description: PayPal does not know the subscription. }
+        '422': { description: The subscription is not on a plan of this server. }
+        '429': { description: Retry later. }
+        '502': { description: PayPal did not answer. }
+        '503': { $ref: '#/components/responses/BillingUnavailable' }
+  /billing/cancel:
+    post:
+      tags: [billing]
+      summary: Cancel a space's subscription at PayPal
+      description: Any manager of the space may cancel. The plan stays until the end of the period paid for. Rate limited to five requests per minute.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [subject]
+              properties:
+                subject: { $ref: '#/components/schemas/BillingSubject' }
+      responses:
+        '200':
+          description: Billing overview after the cancellation
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/BillingOverview' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { description: The account does not manage the space. }
+        '404': { description: No active subscription. }
+        '429': { description: Retry later. }
+        '502': { description: PayPal did not answer. }
+        '503': { $ref: '#/components/responses/BillingUnavailable' }
+  /billing/bundles:
+    post:
+      tags: [billing]
+      summary: Change how many bundles an enterprise's subscription holds
+      description: 'Enterprise only. Revises the subscription quantity at PayPal to the bundles asked for, or at least what the enterprise''s people need (0 asks for exactly that). PayPal asks the subscriber to approve the change: the answer carries approve_url, and the change lands when the browser returns and confirms, charged from the next payment. People past the bundles are let in at once; past the payment they were due by, the enterprise''s settings stop changing until the bundles are approved. Rate limited to ten requests per minute.'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [subject, bundles]
+              properties:
+                subject: { $ref: '#/components/schemas/BillingSubject' }
+                bundles: { type: integer, minimum: 0 }
+      responses:
+        '200':
+          description: The revision, with an approval URL when PayPal asks for one
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/BillingRedirect' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { description: The account does not manage the enterprise. }
+        '404': { description: No active subscription. }
+        '409': { description: PayPal cannot change the subscription in its state. }
+        '422': { description: Not an enterprise, or more bundles than a checkout sells. }
+        '429': { description: Retry later. }
+        '502': { description: PayPal did not answer. }
+        '503': { $ref: '#/components/responses/BillingUnavailable' }
+  /billing/paypal/webhook:
+    post:
+      tags: [billing]
+      summary: Receive PayPal subscription and payment events
+      description: 'No session: the server asks PayPal to verify the delivery''s signature over its exact bytes for the configured webhook. A verified event only names a subscription, which the server reads again from PayPal. An event ID already processed is answered without effect. Handled events are BILLING.SUBSCRIPTION.* and PAYMENT.SALE.*; others are acknowledged.'
+      security: []
+      parameters:
+        - { in: header, name: PAYPAL-AUTH-ALGO, required: true, schema: { type: string } }
+        - { in: header, name: PAYPAL-CERT-URL, required: true, schema: { type: string } }
+        - { in: header, name: PAYPAL-TRANSMISSION-ID, required: true, schema: { type: string } }
+        - { in: header, name: PAYPAL-TRANSMISSION-SIG, required: true, schema: { type: string } }
+        - { in: header, name: PAYPAL-TRANSMISSION-TIME, required: true, schema: { type: string } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object }
+      responses:
+        '200':
+          description: Processed, or already processed
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  accepted: { type: boolean }
+        '400': { description: PayPal did not verify the delivery (webhook_unverified). }
+        '413': { description: Payload exceeds 256 KiB. }
+        '502': { description: PayPal did not answer; PayPal delivers the event again. }
+        '503': { $ref: '#/components/responses/BillingUnavailable' }
   /me/storage:
     get:
       summary: Read namespace retained storage and monthly excess usage
@@ -5992,6 +6298,8 @@ paths:
 tags:
   - name: repos
     description: Repo registration and retrieval.
+  - name: billing
+    description: "Paid plans on a hosted CXTHub, bought at PayPal for a space or an enterprise: the price list, the plans of the spaces an account manages, checkout, confirmation, cancellation, Enterprise bundles, and PayPal's webhook. Without a payment configuration every billing route answers 503 and nothing else changes."
   - name: anchored-sessions
     description: "Reports a CLI computes for coding-agent sessions from the records the agents and Git left behind: where each session is cut at the commits it made. The uploading account reads its own reports; whoever may view the repository reads the parts that opened when what they explain was pushed."
   - name: branch-ledger

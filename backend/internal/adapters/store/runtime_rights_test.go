@@ -13,6 +13,7 @@ import (
 const (
 	runtimeRights0161 = "../../../../schemas/db/runtime_rights/0161_0170.sql"
 	runtimeRights0172 = "../../../../schemas/db/runtime_rights/0172.sql"
+	runtimeRights0173 = "../../../../schemas/db/runtime_rights/0173.sql"
 )
 
 var (
@@ -118,6 +119,21 @@ func TestRuntimeRightsDeleteWhereTheServerDeletes(t *testing.T) {
 
 func TestRuntimeRights0172DeleteWhereTheServerDeletes(t *testing.T) {
 	checkRuntimeRightsDeletes(t, runtimeRights0172)
+}
+
+// The rights script of migration 0173 names the tables 0173 creates, and no
+// other.
+func TestRuntimeRights0173NameTheTablesTheMigrationCreates(t *testing.T) {
+	want := migrationTables(t, 173, 173)
+	got := runtimeRightsTables(t, runtimeRights0173)
+	slices.Sort(got)
+	if !slices.Equal(want, []string{"billing_events", "billing_state", "billing_subscriptions"}) || !slices.Equal(got, want) {
+		t.Fatalf("the script gives rights on\n%v\nthe migration creates\n%v", got, want)
+	}
+}
+
+func TestRuntimeRights0173DeleteWhereTheServerDeletes(t *testing.T) {
+	checkRuntimeRightsDeletes(t, runtimeRights0173)
 }
 
 // Every rights script is in the image of the one-off rights job, and the job

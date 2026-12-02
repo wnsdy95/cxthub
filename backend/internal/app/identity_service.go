@@ -28,6 +28,7 @@ type IdentityService struct {
 	domainResolver           outbound.DomainTXTResolver
 	federation               *federationConfig
 	saml                     *samlConfig
+	enterpriseSettings       EnterpriseSettingsPolicy
 }
 
 // NewIdentityService creates an IdentityService.

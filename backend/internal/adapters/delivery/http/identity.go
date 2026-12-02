@@ -257,6 +257,7 @@ func (s *Server) registerIdentity(mux *http.ServeMux) {
 
 	s.registerTeamRoutes(mux)
 	s.registerGitHubRoutes(mux)
+	s.registerBillingRoutes(mux)
 	s.registerEnterpriseRoutes(mux)
 	mux.HandleFunc("GET /api/v1/repository-connections", s.optionalUser(s.resolveRepositoryConnection))
 

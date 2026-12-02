@@ -7,6 +7,45 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- Paid plans on a hosted CXTHub, bought through PayPal subscriptions, with
+  no limit on people in any plan: Free (1 GiB), Basic ($12 a month or $120 a
+  year, 10 GiB) and Pro ($24 or $240, 100 GiB) for a personal space or an
+  organization, and Enterprise for an enterprise account ($190 a month or
+  $1,900 a year per ten people, 1 TiB of fair use per ten people shared by
+  its organizations). A launch promotion until `BILLING_PROMO_UNTIL`, once a
+  space: the first month of a monthly plan free, and the first year of an
+  annual plan 30% off (Basic) or 40% off (Pro, Enterprise). A plan belongs to
+  its space, not to the person who paid: every owner manages it, and it stays
+  when the owner who paid leaves. Prices are held by the PayPal plans, which
+  the server checks against its own; a client never names an amount. A
+  server without the PayPal variables has no billing, and its billing routes
+  answer 503. See [docs/PRICING.md](docs/PRICING.md).
+- With billing on, creating or changing an enterprise's domain claims, OIDC
+  and SAML connections, SAML signing keys, access approval policy and owner
+  recovery needs an Enterprise subscription (`402
+  enterprise_subscription_required`); sign-ins and settings already in place
+  keep working, and an enterprise that existed before billing keeps them
+  open for `BILLING_ENTERPRISE_GRACE_DAYS` (30).
+- `cxt-admin billing-grant` gives a space or an enterprise a plan without
+  payment (the operator's own, before billing is turned on), lists a
+  subject's subscriptions, and revokes a grant.
+- Migration 0173 adds the tables `billing_subscriptions`, `billing_events`
+  and `billing_state` and the storage plans `basic`, `pro` and
+  `enterprise_pool`. Run `schemas/db/runtime_rights/0173.sql` as the
+  migration principal before the API starts. See "Upgrading to 0173" in
+  [docs/DATABASE_MIGRATIONS.md](docs/DATABASE_MIGRATIONS.md#upgrading-to-0173).
+
+### Changed
+
+- An upload refused because its space's plan holds no more answers
+  `402 storage_limit` instead of `409`, and an upload to a space that already
+  holds its plan or more is refused before it is read. cxt 0.3.4 took a 409
+  on a session report as that session refused for good; on a 402 it stops
+  the run with the server's message, and a later run uploads the sessions
+  once the space has room. What a space holds stays readable.
+
 ### Fixed
 
 - `cxt-admin publications --reopen` and `--refresh-usage` now write to a
