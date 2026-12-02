@@ -73,11 +73,14 @@ type BillingPlanTerms struct {
 	MaxQuantity    int    `json:"max_quantity"`
 	StorageBytes   int64  `json:"storage_bytes"`
 	StoragePerUnit bool   `json:"storage_per_unit"`
+	// UnlimitedSeats is a tier that gives write access to any number of
+	// people: Free (user decision, 2026-12-02).
+	UnlimitedSeats bool `json:"unlimited_seats,omitempty"`
 }
 
-// FreeTerms is what an account without an entitling subscription has: one
-// person and 1 GiB in each space it owns.
-var FreeTerms = BillingPlanTerms{Tier: BillingTierFree, Unit: "seat", SeatsPerUnit: 1, IncludedSeats: 1, MinQuantity: 1, MaxQuantity: 1, StorageBytes: GiB}
+// FreeTerms is what an account without an entitling subscription has: any
+// number of people with write access, and 1 GiB in each space it owns.
+var FreeTerms = BillingPlanTerms{Tier: BillingTierFree, Unit: "seat", SeatsPerUnit: 1, MinQuantity: 1, MaxQuantity: 1, StorageBytes: GiB, UnlimitedSeats: true}
 
 var billingTerms = map[BillingTier]BillingPlanTerms{
 	// Basic: one person included, up to five.
@@ -368,18 +371,25 @@ func (s BillingSubscription) Entitles(now time.Time) bool {
 // BillingEntitlement is what an account's best entitling subscription gives
 // each space the account owns.
 type BillingEntitlement struct {
-	Tier           BillingTier `json:"tier"`
-	Quantity       int         `json:"quantity"`
-	Seats          int         `json:"seats"`
-	StorageBytes   int64       `json:"storage_bytes"`
-	SubscriptionID string      `json:"subscription_id,omitempty"`
+	Tier     BillingTier `json:"tier"`
+	Quantity int         `json:"quantity"`
+	// Seats is how many people may have write access; with UnlimitedSeats
+	// (Free) it is 0 and there is no limit.
+	Seats          int    `json:"seats"`
+	UnlimitedSeats bool   `json:"unlimited_seats,omitempty"`
+	StorageBytes   int64  `json:"storage_bytes"`
+	SubscriptionID string `json:"subscription_id,omitempty"`
 }
 
 // FreeEntitlement is the entitlement of an account without an entitling
 // subscription.
 func FreeEntitlement() BillingEntitlement {
-	return BillingEntitlement{Tier: BillingTierFree, Quantity: 1, Seats: FreeTerms.IncludedSeats, StorageBytes: FreeTerms.StorageBytes}
+	return BillingEntitlement{Tier: BillingTierFree, Quantity: 1, UnlimitedSeats: true, StorageBytes: FreeTerms.StorageBytes}
 }
+
+// Covers says whether the entitlement gives write access to a number of
+// people.
+func (e BillingEntitlement) Covers(people int) bool { return e.UnlimitedSeats || people <= e.Seats }
 
 // Better says whether e gives more than o: a higher tier, then more
 // storage, then more people.
@@ -466,6 +476,8 @@ type BillingSeatPool struct {
 type BillingSeatUsage struct {
 	Used  int `json:"used"`
 	Limit int `json:"limit"`
+	// Unlimited is a plan without a limit on people (Free); Limit is 0.
+	Unlimited bool `json:"unlimited,omitempty"`
 }
 
 var (

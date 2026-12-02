@@ -10,7 +10,7 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ### Added
 
 - Paid plans on a hosted CXTHub, bought through PayPal subscriptions: Free
-  (one person, 1 GiB), Basic (up to five people, 10 GiB), Pro (three people
+  (any number of people, 1 GiB), Basic (up to five people, 10 GiB), Pro (three people
   or more, 100 GiB) and Unlimited (bundles of ten people, 1 TiB of fair use
   per bundle), monthly or annual, with a launch promotion until
   `BILLING_PROMO_UNTIL`: the first month of a monthly plan free, and a
@@ -23,9 +23,9 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   PayPal plans, which the server checks against its own; a client never names
   an amount. A server without the PayPal variables has no billing, and its
   billing routes answer 503. See [docs/BILLING.md](docs/BILLING.md).
-- With billing on, giving one more person write access than the plan of the
-  space's owner covers is refused with `402 seat_limit`; people who already
-  have access keep it.
+- With billing on, giving one more person write access than the paid plan of
+  the space's owner covers is refused with `402 seat_limit`; people who
+  already have access keep it. Free has no limit on people.
 - Migration 0173 adds the tables `billing_subscriptions` and
   `billing_events` and the storage plans `basic`, `pro` and `unlimited`. Run
   `schemas/db/runtime_rights/0173.sql` as the migration principal before the

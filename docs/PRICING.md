@@ -7,13 +7,15 @@ server keeps them is in [BILLING.md](BILLING.md).
 
 | Plan | Monthly | Annual | People | Storage |
 |---|---|---|---|---|
-| Free | $0 | – | 1 | 1 GiB |
+| Free | $0 | – | no limit | 1 GiB |
 | Basic | $12, each extra person $8 | $120, each extra person $80 | up to 5 | 10 GiB |
 | Pro | $24 for 3 people, each extra person $12 | $240, each extra person $120 | no limit | 100 GiB |
 | Unlimited | $97 per 10 people | $970 per 10 people | no limit | 1 TiB fair use per 10 people |
 
 A person counts when they can write to a repository of a space the account
 owns (its own, and the organizations it owns); people who only read do not.
+Free has no limit on people, only its 1 GiB a space (user decision,
+2026-12-02).
 Storage is the plan's for each owned space, whatever the number of people;
 Unlimited adds 1 TiB of fair use with every bundle of ten, and the operator is
 told about any space past 300 GiB.

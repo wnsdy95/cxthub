@@ -268,7 +268,7 @@ func (b *BillingService) Overview(ctx context.Context, account string) (domain.B
 	if err != nil {
 		return domain.BillingOverview{}, err
 	}
-	out.Seats = domain.BillingSeatUsage{Used: len(holders), Limit: out.Entitlement.Seats}
+	out.Seats = domain.BillingSeatUsage{Used: len(holders), Limit: out.Entitlement.Seats, Unlimited: out.Entitlement.UnlimitedSeats}
 	if out.Spaces, err = b.store.BillingSpaces(ctx, account); err != nil {
 		return domain.BillingOverview{}, err
 	}
@@ -783,9 +783,14 @@ func (b *BillingService) SeatGuard(ctx context.Context, namespaceID string) (fun
 	if err != nil || !ok {
 		return pass, err
 	}
-	before, err := b.store.BillingSeatHolders(ctx, pool)
-	if err != nil {
-		return pass, err
+	// A pool without a limit on people (Free) has nothing to measure; the
+	// check after the change still sees whether the space moved into a
+	// paid pool.
+	var before map[string]string
+	if !pool.Entitlement.UnlimitedSeats {
+		if before, err = b.store.BillingSeatHolders(ctx, pool); err != nil {
+			return pass, err
+		}
 	}
 	return func(ctx context.Context) error {
 		// The change may have moved the space into another account's pool
@@ -798,13 +803,19 @@ func (b *BillingService) SeatGuard(ctx context.Context, namespaceID string) (fun
 			return err
 		}
 		if ok && moved.Account != "" && moved.Account != pool.Account {
+			if moved.Entitlement.UnlimitedSeats {
+				return nil
+			}
 			joined, err := b.store.BillingSeatHolders(ctx, moved)
 			if err != nil {
 				return err
 			}
-			if len(joined) > moved.Entitlement.Seats {
+			if !moved.Entitlement.Covers(len(joined)) {
 				return seatLimitError(moved.Entitlement)
 			}
+			return nil
+		}
+		if pool.Entitlement.UnlimitedSeats {
 			return nil
 		}
 		after, err := b.store.BillingSeatHolders(ctx, pool)
@@ -817,7 +828,7 @@ func (b *BillingService) SeatGuard(ctx context.Context, namespaceID string) (fun
 				added++
 			}
 		}
-		if added > 0 && len(after) > pool.Entitlement.Seats {
+		if added > 0 && !pool.Entitlement.Covers(len(after)) {
 			return seatLimitError(pool.Entitlement)
 		}
 		return nil
@@ -838,7 +849,7 @@ func (b *BillingService) AdmitInvitation(ctx context.Context, namespaceID, email
 		return nil
 	}
 	pool, ok, err := b.store.BillingSeatPool(ctx, namespaceID, b.now())
-	if err != nil || !ok {
+	if err != nil || !ok || pool.Entitlement.UnlimitedSeats {
 		return err
 	}
 	holders, err := b.store.BillingSeatHolders(ctx, pool)
@@ -852,7 +863,7 @@ func (b *BillingService) AdmitInvitation(ctx context.Context, namespaceID, email
 			}
 		}
 	}
-	if len(holders) >= pool.Entitlement.Seats {
+	if !pool.Entitlement.Covers(len(holders) + 1) {
 		return seatLimitError(pool.Entitlement)
 	}
 	return nil

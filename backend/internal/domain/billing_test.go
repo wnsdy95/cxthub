@@ -161,6 +161,12 @@ func TestBillingEntitlementFollowsTheSubscriptionState(t *testing.T) {
 	if p := FreeEntitlement().StoragePolicy(); p.Validate() != nil || p.Plan != "free" || p.IncludedBytes != GiB {
 		t.Fatalf("free policy %+v", p)
 	}
+	if free := FreeEntitlement(); !free.Covers(1000) || !free.UnlimitedSeats {
+		t.Fatal("Free limits the people with write access")
+	}
+	if e := BestEntitlement([]BillingSubscription{pro}, now); e.Covers(5) || !e.Covers(4) {
+		t.Fatalf("pro for four covers %+v", e)
+	}
 }
 
 func TestBillingStoragePolicies(t *testing.T) {

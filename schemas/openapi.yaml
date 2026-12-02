@@ -1207,6 +1207,7 @@ components:
         max_quantity: { type: integer }
         storage_bytes: { type: integer, format: int64, description: Storage each space of the owner may hold, per unit when storage_per_unit. }
         storage_per_unit: { type: boolean }
+        unlimited_seats: { type: boolean, description: 'Any number of people may have write access (Free).' }
     BillingCatalog:
       type: object
       properties:
@@ -1247,7 +1248,8 @@ components:
           properties:
             tier: { type: string, enum: [free, basic, pro, unlimited] }
             quantity: { type: integer }
-            seats: { type: integer }
+            seats: { type: integer, description: 'People who may have write access; 0 with unlimited_seats.' }
+            unlimited_seats: { type: boolean }
             storage_bytes: { type: integer, format: int64 }
             subscription_id: { type: string }
         subscription: { oneOf: [{ $ref: '#/components/schemas/BillingSubscription' }, { type: 'null' }] }
@@ -1259,6 +1261,7 @@ components:
           properties:
             used: { type: integer, description: People with write access in the account's spaces, the account included. }
             limit: { type: integer }
+            unlimited: { type: boolean, description: 'No limit on people (Free); limit is 0.' }
         spaces:
           type: array
           items:

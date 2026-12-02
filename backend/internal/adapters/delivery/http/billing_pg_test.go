@@ -197,7 +197,7 @@ func TestPGBillingSubscriptionLifecycle(t *testing.T) {
 		t.Fatal(err)
 	}
 	o := f.overview(aliceToken)
-	if o.Entitlement.Tier != domain.BillingTierFree || o.Seats != (domain.BillingSeatUsage{Used: 1, Limit: 1}) || !o.PromotionEligible {
+	if o.Entitlement.Tier != domain.BillingTierFree || o.Seats != (domain.BillingSeatUsage{Used: 1, Unlimited: true}) || !o.PromotionEligible {
 		t.Fatalf("free overview %+v", o)
 	}
 	if s := personalSpace(t, o); s.Plan != "free" || s.LimitBytes != domain.GiB {
@@ -452,9 +452,11 @@ func TestPGBillingOrganizationSeatsAndPlans(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// Free has no limit on people: the default role may give every member
+	// write access.
 	policy.DefaultRepositoryRole = domain.RoleMember
-	if _, err := f.ids.UpdateOrganizationPolicy(f.ctx, owner.ID, policy); !errors.Is(err, domain.ErrSeatLimit) {
-		t.Fatalf("a default role past the free seat: %v", err)
+	if _, err := f.ids.UpdateOrganizationPolicy(f.ctx, owner.ID, policy); err != nil {
+		t.Fatalf("a default role on Free: %v", err)
 	}
 	status, out := f.call("POST", "/api/v1/billing/checkout", ownerToken, map[string]any{"tier": "basic", "interval": "monthly", "seats": 2}, nil)
 	if status != 200 {
@@ -465,9 +467,6 @@ func TestPGBillingOrganizationSeatsAndPlans(t *testing.T) {
 	if status, _ := f.call("POST", "/api/v1/billing/confirm", ownerToken, map[string]any{"subscription_id": id}, nil); status != 200 {
 		t.Fatal("confirm", status)
 	}
-	if _, err := f.ids.UpdateOrganizationPolicy(f.ctx, owner.ID, policy); err != nil {
-		t.Fatalf("a default role within the seats: %v", err)
-	}
 	o := f.overview(ownerToken)
 	var orgPlan string
 	for _, s := range o.Spaces {
@@ -477,6 +476,11 @@ func TestPGBillingOrganizationSeatsAndPlans(t *testing.T) {
 	}
 	if o.Seats != (domain.BillingSeatUsage{Used: 2, Limit: 2}) || orgPlan != "basic" {
 		t.Fatalf("organization overview %+v (organization plan %q)", o.Seats, orgPlan)
+	}
+	// A paid plan's people are its quantity: a third writer is refused.
+	third, _ := f.login("org-third")
+	if err := f.ids.UpdateOrganizationMember(f.ctx, owner.ID, org.ID, third.ID, domain.OrganizationMember); !errors.Is(err, domain.ErrSeatLimit) {
+		t.Fatalf("a third writer on Basic for two: %v", err)
 	}
 }
 
@@ -632,19 +636,17 @@ func TestPGBillingOrganizationIsBilledToItsCreator(t *testing.T) {
 			t.Fatal("the payer became billed for the organization its founder left")
 		}
 	}
+	// Billed to nobody it is on Free, which has no limit on people.
 	another, _ := f.login("another-owner")
-	if err := f.ids.UpdateOrganizationMember(f.ctx, payer.ID, org.ID, another.ID, domain.OrganizationOwner); !errors.Is(err, domain.ErrSeatLimit) {
+	if err := f.ids.UpdateOrganizationMember(f.ctx, payer.ID, org.ID, another.ID, domain.OrganizationOwner); err != nil {
 		t.Fatalf("a second writer in an organization billed to nobody: %v", err)
 	}
 	// Making the founder an owner again brings the organization's people
-	// into the founder's plan, which must hold them: not on Free.
-	if _, err := f.db.Exec(f.ctx, `UPDATE billing_subscriptions SET status='SUSPENDED' WHERE subscription_id=$1`, basic); err != nil {
-		t.Fatal(err)
-	}
+	// into the founder's Basic for two, which must hold them all.
 	if err := f.ids.UpdateOrganizationMember(f.ctx, payer.ID, org.ID, founder.ID, domain.OrganizationOwner); !errors.Is(err, domain.ErrSeatLimit) {
 		t.Fatalf("an organization joined a plan without seats for its people: %v", err)
 	}
-	if _, err := f.db.Exec(f.ctx, `UPDATE billing_subscriptions SET status='ACTIVE' WHERE subscription_id=$1`, basic); err != nil {
+	if err := f.ids.UpdateOrganizationMember(f.ctx, payer.ID, org.ID, another.ID, domain.OrganizationMember); err != nil {
 		t.Fatal(err)
 	}
 	if err := f.ids.UpdateOrganizationMember(f.ctx, payer.ID, org.ID, founder.ID, domain.OrganizationOwner); err != nil {
@@ -740,5 +742,36 @@ func TestPGBillingFirstYearOfferAddsPeopleAtTheRegularPrice(t *testing.T) {
 	}
 	if status, out := f.call("POST", "/api/v1/billing/seats", token, map[string]any{"seats": 10}, nil); status != 200 || out["approve_url"] == "" {
 		t.Fatalf("up to the cap: %d %v", status, out)
+	}
+}
+
+// Free has no limit on the people with write access (user decision,
+// 2026-12-02); its storage stays 1 GiB a space.
+func TestPGBillingFreeInvitesAnyNumberOfWriters(t *testing.T) {
+	f := newBillingPG(t, time.Now().Add(30*24*time.Hour))
+	owner, token := f.login("free-team")
+	repo, err := f.ids.CreateRepository(f.ctx, owner, "free-team-"+domain.NewID("")[:8])
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 8; i++ {
+		writer, _ := f.login("free-writer")
+		status, out := f.call("POST", "/api/v1/repositories/"+repo.ID+"/invites", token, map[string]any{"email": writer.Email, "role": "member"}, nil)
+		if status != 200 {
+			t.Fatalf("invitation %d on Free: %d %v", i, status, out)
+		}
+		if _, err := f.ids.AcceptInvite(f.ctx, writer, out["token"].(string)); err != nil {
+			t.Fatalf("acceptance %d on Free: %v", i, err)
+		}
+	}
+	if err := f.billing.Pass(f.ctx); err != nil {
+		t.Fatal(err)
+	}
+	o := f.overview(token)
+	if o.Seats != (domain.BillingSeatUsage{Used: 9, Unlimited: true}) {
+		t.Fatalf("free seats %+v", o.Seats)
+	}
+	if s := personalSpace(t, o); s.Plan != "free" || s.LimitBytes != domain.GiB {
+		t.Fatalf("free storage %+v", s)
 	}
 }
