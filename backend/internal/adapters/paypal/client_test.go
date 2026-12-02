@@ -22,6 +22,22 @@ func client(t *testing.T, fake *paypaltest.Server, secret string) *paypal.Client
 	return c
 }
 
+func TestAFlatPlanIsSubscribedWithoutAQuantity(t *testing.T) {
+	fake := paypaltest.New()
+	defer fake.Close()
+	c := client(t, fake, paypaltest.ClientSecret)
+	plan := paypaltest.PlanID(domain.BillingPlanKey{Tier: domain.BillingTierPro, Interval: domain.BillingAnnual, Promo: true})
+	request := outbound.BillingSubscriptionRequest{PlanID: plan, CustomID: "usr_1", ReturnURL: "https://cxthub.test/r", CancelURL: "https://cxthub.test/c", RequestID: "checkout-flat"}
+	created, err := c.CreateSubscription(context.Background(), request)
+	if err != nil || created.Quantity != 1 || strings.Contains(string(fake.Bodies["POST /v1/billing/subscriptions"]), "quantity") {
+		t.Fatalf("flat subscription %+v %v %s", created, err, fake.Bodies["POST /v1/billing/subscriptions"])
+	}
+	request.Quantity = 3
+	if _, err := c.CreateSubscription(context.Background(), request); err == nil {
+		t.Fatal("the stand-in took a quantity on a plan without one")
+	}
+}
+
 func TestNewRefusesIncompleteConfigurationWithoutEchoingValues(t *testing.T) {
 	for _, cfg := range []paypal.Config{
 		{Environment: "production", ClientID: "id", ClientSecret: "sekrit-value", WebhookID: "WH-1"},
@@ -45,7 +61,7 @@ func TestSubscriptionLifecycleAgainstTheStandIn(t *testing.T) {
 	defer fake.Close()
 	c := client(t, fake, paypaltest.ClientSecret)
 	ctx := context.Background()
-	plan := paypaltest.PlanID(domain.BillingPlanKey{Tier: domain.BillingTierPro, Interval: domain.BillingAnnual, Promo: true})
+	plan := paypaltest.PlanID(domain.BillingPlanKey{Tier: domain.BillingTierPro, Interval: domain.BillingMonthly, Promo: true})
 	created, err := c.CreateSubscription(ctx, outbound.BillingSubscriptionRequest{PlanID: plan, Quantity: 4, CustomID: "usr_1", ReturnURL: "https://cxthub.test/settings/billing?paypal=return", CancelURL: "https://cxthub.test/settings/billing?paypal=cancel", RequestID: "checkout-1"})
 	if err != nil {
 		t.Fatal(err)
@@ -62,7 +78,7 @@ func TestSubscriptionLifecycleAgainstTheStandIn(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if read.Status != domain.BillingActive || read.NextBillingTime == nil || !read.NextBillingTime.Equal(now.AddDate(1, 0, 0)) || read.ApproveURL != "" {
+	if read.Status != domain.BillingActive || read.NextBillingTime == nil || !read.NextBillingTime.Equal(now.AddDate(0, 1, 0)) || read.ApproveURL != "" {
 		t.Fatalf("read %+v", read)
 	}
 	revision, err := c.ReviseQuantity(ctx, outbound.BillingRevision{SubscriptionID: created.ID, Quantity: 5, ReturnURL: "https://cxthub.test/r", CancelURL: "https://cxthub.test/c"})
