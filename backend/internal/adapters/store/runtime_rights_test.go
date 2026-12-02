@@ -127,7 +127,7 @@ func TestRuntimeRights0173NameTheTablesTheMigrationCreates(t *testing.T) {
 	want := migrationTables(t, 173, 173)
 	got := runtimeRightsTables(t, runtimeRights0173)
 	slices.Sort(got)
-	if !slices.Equal(want, []string{"billing_events", "billing_subscriptions"}) || !slices.Equal(got, want) {
+	if !slices.Equal(want, []string{"billing_events", "billing_state", "billing_subscriptions"}) || !slices.Equal(got, want) {
 		t.Fatalf("the script gives rights on\n%v\nthe migration creates\n%v", got, want)
 	}
 }

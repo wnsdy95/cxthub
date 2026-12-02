@@ -40,7 +40,7 @@ var captureLeftoverChanged = []string{
 // columns they add to tables that stay, are left out of the image and checked
 // on their own.
 var (
-	captureLeftoverLaterTables  = []string{"anchored_session_usage", "billing_subscriptions", "billing_events"}
+	captureLeftoverLaterTables  = []string{"anchored_session_usage", "billing_subscriptions", "billing_events", "billing_state"}
 	captureLeftoverLaterColumns = map[string][]string{"users": {"show_token_activity"}}
 )
 

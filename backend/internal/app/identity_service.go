@@ -28,9 +28,7 @@ type IdentityService struct {
 	domainResolver           outbound.DomainTXTResolver
 	federation               *federationConfig
 	saml                     *samlConfig
-	// seats counts write access against the plan of a space's owner where
-	// billing is configured (SetSeatPolicy).
-	seats SeatPolicy
+	enterpriseSettings       EnterpriseSettingsPolicy
 }
 
 // NewIdentityService creates an IdentityService.
@@ -392,14 +390,11 @@ func (s *IdentityService) mutateTransferOwnership(ctx context.Context, actorID, 
 			}
 		}
 	}
-	// The repository's people count in the space it ends in.
-	if err := s.guardSeats(ctx, repositoryRecord.OwnerNamespaceID, func() error {
-		if err := s.repositories.CreateRepository(ctx, repositoryRecord); err != nil { // upsert
-			return err
-		}
-		// Promote the new creator to the owner role (the original creator's owner membership remains unchanged).
-		return s.repositories.AddMember(ctx, domain.Membership{RepositoryID: repositoryID, UserID: targetID, Role: domain.RoleOwner, CreatedAt: time.Now().UTC()})
-	}); err != nil {
+	if err := s.repositories.CreateRepository(ctx, repositoryRecord); err != nil { // upsert
+		return domain.Repository{}, err
+	}
+	// Promote the new creator to the owner role (the original creator's owner membership remains unchanged).
+	if err := s.repositories.AddMember(ctx, domain.Membership{RepositoryID: repositoryID, UserID: targetID, Role: domain.RoleOwner, CreatedAt: time.Now().UTC()}); err != nil {
 		return domain.Repository{}, err
 	}
 	return repositoryRecord, nil
@@ -459,9 +454,7 @@ func (s *IdentityService) mutateUpdateMemberRole(ctx context.Context, actorID, r
 	if err := s.checkRepositoryDocumentIdentities(ctx, repositoryID); err != nil {
 		return err
 	}
-	return s.guardSeats(ctx, repositoryRecord.OwnerNamespaceID, func() error {
-		return s.repositories.AddMember(ctx, domain.Membership{RepositoryID: repositoryID, UserID: targetID, Role: role, CreatedAt: time.Now().UTC()})
-	})
+	return s.repositories.AddMember(ctx, domain.Membership{RepositoryID: repositoryID, UserID: targetID, Role: role, CreatedAt: time.Now().UTC()})
 }
 
 // RemoveMember removes a member. Owner can remove anyone, members can remove themselves.
@@ -909,15 +902,6 @@ func (s *IdentityService) mutateInvite(ctx context.Context, userID, repositoryID
 	if err := s.checkRepositoryDocumentIdentities(ctx, repositoryID); err != nil {
 		return domain.Invite{}, err
 	}
-	if role.AtLeast(domain.RoleMember) && s.seats != nil {
-		repositoryRecord, err := s.repositories.GetRepository(ctx, repositoryID)
-		if err != nil {
-			return domain.Invite{}, err
-		}
-		if err := s.admitInvitation(ctx, repositoryRecord.OwnerNamespaceID, email); err != nil {
-			return domain.Invite{}, err
-		}
-	}
 	var expires *time.Time
 	if ttl > 0 {
 		t := time.Now().UTC().Add(ttl)
@@ -1031,13 +1015,11 @@ func (s *IdentityService) acceptRepositoryInvite(ctx context.Context, user domai
 	// Reinviting an old low role invite does not downgrade the current permissions. For existing members,
 	// an invite is upserted only if it explicitly promotes, and is a no-op if it is equal or lower.
 	if !wasMember || !existingRole.AtLeast(inv.Role) {
-		if err := s.guardSeats(ctx, repository.OwnerNamespaceID, func() error {
-			return s.repositories.AddMember(ctx, domain.Membership{
-				RepositoryID: repositoryID,
-				UserID:       user.ID,
-				Role:         inv.Role,
-				CreatedAt:    time.Now().UTC(),
-			})
+		if err := s.repositories.AddMember(ctx, domain.Membership{
+			RepositoryID: repositoryID,
+			UserID:       user.ID,
+			Role:         inv.Role,
+			CreatedAt:    time.Now().UTC(),
 		}); err != nil {
 			return domain.Repository{}, err
 		}

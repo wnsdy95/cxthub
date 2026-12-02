@@ -140,11 +140,7 @@ func (s *IdentityService) UpdateTeamMember(ctx context.Context, actor, org, id, 
 		if err := s.checkTeamDocumentIdentities(ctx, id); err != nil {
 			return err
 		}
-		namespace, err := s.organizationNamespace(ctx, org)
-		if err != nil {
-			return err
-		}
-		if err := s.guardSeats(ctx, namespace, func() error { return s.teams.PutTeamMember(ctx, m) }); err != nil {
+		if err := s.teams.PutTeamMember(ctx, m); err != nil {
 			return err
 		}
 		return s.organization.AppendOrganizationAudit(ctx, organizationAudit(ctx, org, actor, "team.member.updated", "team", id, target+":"+string(role), time.Now().UTC()))
@@ -211,7 +207,7 @@ func (s *IdentityService) SetTeamRepository(ctx context.Context, actor, org, id,
 		if err := s.checkRepositoryDocumentIdentities(ctx, repository); err != nil {
 			return err
 		}
-		if err := s.guardSeats(ctx, organization.NamespaceID, func() error { return s.teams.PutTeamRepositoryGrant(ctx, grant) }); err != nil {
+		if err := s.teams.PutTeamRepositoryGrant(ctx, grant); err != nil {
 			return err
 		}
 		return s.organization.AppendOrganizationAudit(ctx, organizationAudit(ctx, org, actor, "team.repository.updated", "team", id, repository+":"+string(role), time.Now().UTC()))

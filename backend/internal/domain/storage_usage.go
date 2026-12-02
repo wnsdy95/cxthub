@@ -19,12 +19,12 @@ type StoragePolicy struct {
 }
 
 // Validate checks a policy before it is stored. free, basic, pro and
-// unlimited are the plans billing puts on a space
+// enterprise_pool are the plans billing puts on a space
 // (BillingEntitlement.StoragePolicy); team and enterprise are provisioned by
 // the operator and never changed by billing.
 func (p StoragePolicy) Validate() error {
 	switch p.Plan {
-	case "free", "team", "enterprise", string(BillingTierBasic), string(BillingTierPro), string(BillingTierUnlimited):
+	case "free", "team", "enterprise", string(BillingTierBasic), string(BillingTierPro), StoragePlanEnterprisePool:
 	default:
 		return ErrValidation
 	}
@@ -37,7 +37,7 @@ func (p StoragePolicy) Validate() error {
 	if p.Plan == "free" && p.PayAsYouGo {
 		return ErrValidation
 	}
-	if terms, ok := BillingTerms(BillingTier(p.Plan)); ok {
+	if terms, ok := billingStorageTerms(p.Plan); ok {
 		if p.PayAsYouGo {
 			return fmt.Errorf("%w: %s caps storage and meters nothing", ErrValidation, p.Plan)
 		}
@@ -50,6 +50,18 @@ func (p StoragePolicy) Validate() error {
 		}
 	}
 	return nil
+}
+
+// billingStorageTerms answers the billing terms behind a storage plan that
+// billing puts on a space.
+func billingStorageTerms(plan string) (BillingPlanTerms, bool) {
+	switch plan {
+	case string(BillingTierBasic), string(BillingTierPro):
+		return BillingTerms(BillingTier(plan))
+	case StoragePlanEnterprisePool:
+		return BillingTerms(BillingTierEnterprise)
+	}
+	return BillingPlanTerms{}, false
 }
 
 type StorageUsage struct {

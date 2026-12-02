@@ -20,8 +20,8 @@ type Billing interface {
 	Overview(ctx context.Context, account string) (domain.BillingOverview, error)
 	Checkout(ctx context.Context, account string, checkout domain.BillingCheckout) (domain.BillingRedirect, error)
 	Confirm(ctx context.Context, account, subscriptionID string) (domain.BillingOverview, error)
-	Cancel(ctx context.Context, account string) (domain.BillingOverview, error)
-	ChangeSeats(ctx context.Context, account string, seats int, acceptRegularPrice bool) (domain.BillingRedirect, error)
+	Cancel(ctx context.Context, account string, subject domain.BillingSubject) (domain.BillingOverview, error)
+	ChangeBundles(ctx context.Context, account string, subject domain.BillingSubject, bundles int) (domain.BillingRedirect, error)
 	HandleWebhook(ctx context.Context, delivery outbound.BillingWebhookDelivery) error
 }
 
@@ -37,7 +37,7 @@ func (s *Server) registerBillingRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/v1/billing/checkout", s.requireUser(s.rateLimit(10, time.Minute, s.billingCheckout)))
 	mux.HandleFunc("POST /api/v1/billing/confirm", s.requireUser(s.rateLimit(20, time.Minute, s.billingConfirm)))
 	mux.HandleFunc("POST /api/v1/billing/cancel", s.requireUser(s.rateLimit(5, time.Minute, s.billingCancel)))
-	mux.HandleFunc("POST /api/v1/billing/seats", s.requireUser(s.rateLimit(10, time.Minute, s.billingSeats)))
+	mux.HandleFunc("POST /api/v1/billing/bundles", s.requireUser(s.rateLimit(10, time.Minute, s.billingBundles)))
 	mux.HandleFunc("POST /api/v1/billing/paypal/webhook", s.billingWebhook)
 }
 
@@ -66,8 +66,8 @@ func (s *Server) billingOverview(w http.ResponseWriter, r *http.Request) {
 	s.respond(w, out, err)
 }
 
-// billingCheckout takes a tier, an interval and a number of people, never an
-// amount: the price is the provider plan's.
+// billingCheckout takes a space, a tier, an interval and (for Enterprise) a
+// number of bundles, never an amount: the price is the provider plan's.
 func (s *Server) billingCheckout(w http.ResponseWriter, r *http.Request) {
 	if !s.billingAvailable(w) {
 		return
@@ -100,26 +100,33 @@ func (s *Server) billingCancel(w http.ResponseWriter, r *http.Request) {
 	if !s.billingAvailable(w) {
 		return
 	}
-	u, _ := userFrom(r.Context())
-	out, err := s.billing.Cancel(r.Context(), u.ID)
-	s.respond(w, out, err)
-}
-
-func (s *Server) billingSeats(w http.ResponseWriter, r *http.Request) {
-	if !s.billingAvailable(w) {
-		return
-	}
 	var body struct {
-		Seats int `json:"seats"`
-		// AcceptRegularPrice is the subscriber's consent, shown the price,
-		// that adding people to a first-year offer ends it at the renewal.
-		AcceptRegularPrice bool `json:"accept_regular_price"`
+		Subject domain.BillingSubject `json:"subject"`
 	}
 	if !s.decodeBilling(w, r, &body) {
 		return
 	}
 	u, _ := userFrom(r.Context())
-	out, err := s.billing.ChangeSeats(r.Context(), u.ID, body.Seats, body.AcceptRegularPrice)
+	out, err := s.billing.Cancel(r.Context(), u.ID, body.Subject)
+	s.respond(w, out, err)
+}
+
+// billingBundles asks to change how many ten-person bundles an enterprise's
+// subscription holds. PayPal asks the subscriber to approve it: the answer
+// carries the approval URL.
+func (s *Server) billingBundles(w http.ResponseWriter, r *http.Request) {
+	if !s.billingAvailable(w) {
+		return
+	}
+	var body struct {
+		Subject domain.BillingSubject `json:"subject"`
+		Bundles int                   `json:"bundles"`
+	}
+	if !s.decodeBilling(w, r, &body) {
+		return
+	}
+	u, _ := userFrom(r.Context())
+	out, err := s.billing.ChangeBundles(r.Context(), u.ID, body.Subject, body.Bundles)
 	s.respond(w, out, err)
 }
 

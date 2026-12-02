@@ -152,14 +152,16 @@ all three scripts). See
 
 Billing is configured on `cxthub-api` only, in the dashboard: `PAYPAL_ENV`,
 `PAYPAL_CLIENT_ID`, `PAYPAL_CLIENT_SECRET`, `PAYPAL_WEBHOOK_ID`, the twelve
-`PAYPAL_PLAN_{BASIC,PRO,UNLIMITED}_{MONTHLY,ANNUAL}_{PROMO,REGULAR}` and,
-optionally, `BILLING_PROMO_UNTIL`. `scripts/paypal-billing-setup.sh` creates
+`PAYPAL_PLAN_{BASIC,PRO,ENTERPRISE}_{MONTHLY,ANNUAL}_{PROMO,REGULAR}` and,
+optionally, `BILLING_PROMO_UNTIL` and `BILLING_ENTERPRISE_GRACE_DAYS`. Before
+setting them, give the operator's own spaces and enterprises Enterprise with
+`cxt-admin billing-grant`, so that Free's 1 GiB does not stop their uploads. `scripts/paypal-billing-setup.sh` creates
 the plans and the webhook and prints the values that are not secret. Without
 every variable the API logs `billing: off: set ...` and answers 503 on the
 billing routes; `cxthub-mcp` needs none of them. After a deploy, the API log
 shows `billing: on (PayPal live)`, and any plan whose prices differ from the
 server's in `billing: plans refused for checkout ...`. See
-[billing](../docs/BILLING.md).
+[pricing](../docs/PRICING.md).
 
 ### Deploying the release that stops opening by branch push
 

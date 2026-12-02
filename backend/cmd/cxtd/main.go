@@ -158,7 +158,7 @@ func serve(ctx context.Context, args []string) error {
 	billingService := configureBilling(st, publicURL)
 	if billingService != nil {
 		api.SetBilling(billingService)
-		idSvc.SetSeatPolicy(billingService)
+		idSvc.SetEnterpriseSettingsPolicy(billingService)
 	}
 	handler := api.Handler()
 	fmt.Fprintf(os.Stderr, "cxtd: listening on %s (auth=%s)\n", addr, runtime.AuthMode)

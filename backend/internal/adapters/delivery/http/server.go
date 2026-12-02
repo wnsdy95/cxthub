@@ -742,8 +742,10 @@ func mapError(err error) (code string, status int) {
 		// 402: the space's plan holds no more. Existing context stays
 		// readable, and the upload is taken once the plan includes more.
 		return "storage_limit", http.StatusPaymentRequired
-	case errors.Is(err, domain.ErrSeatLimit):
-		return "seat_limit", http.StatusPaymentRequired
+	case errors.Is(err, domain.ErrEnterpriseSubscriptionRequired):
+		// 402: the enterprise's settings change once it has Enterprise.
+		// Sign-ins with the settings in place are never refused.
+		return "enterprise_subscription_required", http.StatusPaymentRequired
 	case errors.Is(err, domain.ErrBillingUnavailable):
 		return "billing_unavailable", http.StatusServiceUnavailable
 	case errors.Is(err, domain.ErrBillingPlanUnverified):
@@ -754,8 +756,6 @@ func mapError(err error) (code string, status int) {
 		return "webhook_unverified", http.StatusBadRequest
 	case errors.Is(err, domain.ErrSubscriptionExists):
 		return "subscription_exists", http.StatusConflict
-	case errors.Is(err, domain.ErrBillingConsentRequired):
-		return "consent_required", http.StatusPreconditionRequired
 	case errors.Is(err, domain.ErrUsageUnavailable):
 		return "usage_unavailable", http.StatusServiceUnavailable
 	case errors.Is(err, domain.ErrNotFound):

@@ -54,13 +54,18 @@ func newBillingPG(t *testing.T, promotion time.Time) *billingPG {
 		t.Fatal(err)
 	}
 	t.Cleanup(db.Close)
+	// Billing started before every enterprise a test makes: none has the
+	// grace of an enterprise that existed before billing.
+	if _, err := db.Exec(ctx, `INSERT INTO billing_state(key,value) VALUES('started_at', now()-interval '1 hour') ON CONFLICT (key) DO UPDATE SET value=LEAST(billing_state.value, excluded.value)`); err != nil {
+		t.Fatal(err)
+	}
 	fake := paypaltest.New()
 	t.Cleanup(fake.Close)
 	client, err := paypal.New(paypal.Config{Environment: paypal.Sandbox, ClientID: paypaltest.ClientID, ClientSecret: paypaltest.ClientSecret, WebhookID: paypaltest.WebhookID, APIBase: fake.URL})
 	if err != nil {
 		t.Fatal(err)
 	}
-	billing, err := app.NewBillingService(client, st, app.BillingConfig{Plans: paypaltest.Plans(), Promotion: domain.BillingPromotion{Until: promotion}, ReturnURL: "https://cxthub.test/settings/billing"})
+	billing, err := app.NewBillingService(client, st, app.BillingConfig{Plans: paypaltest.Plans(), Promotion: domain.BillingPromotion{Until: promotion}, ReturnURL: "https://cxthub.test/settings/billing", EnterpriseGrace: app.DefaultEnterpriseGrace})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -70,7 +75,7 @@ func newBillingPG(t *testing.T, promotion time.Time) *billingPG {
 	ids := app.NewIdentityService(auth.NewDevVerifier(), st)
 	server := NewServer(app.NewService(st, st, st), ids)
 	server.SetBilling(billing)
-	ids.SetSeatPolicy(billing)
+	ids.SetEnterpriseSettingsPolicy(billing)
 	return &billingPG{t: t, ctx: ctx, st: st, db: db, ids: ids, fake: fake, billing: billing, handler: server.Handler()}
 }
 
@@ -134,6 +139,17 @@ func (f *billingPG) overview(token string) domain.BillingOverview {
 	return out
 }
 
+// space answers the overview's entry for a subject; ok false when the
+// account does not manage it.
+func space(o domain.BillingOverview, subject domain.BillingSubject) (domain.BillingSpace, bool) {
+	for _, s := range o.Spaces {
+		if s.Subject == subject {
+			return s, true
+		}
+	}
+	return domain.BillingSpace{}, false
+}
+
 func personalSpace(t *testing.T, o domain.BillingOverview) domain.BillingSpace {
 	t.Helper()
 	for _, s := range o.Spaces {
@@ -143,6 +159,40 @@ func personalSpace(t *testing.T, o domain.BillingOverview) domain.BillingSpace {
 	}
 	t.Fatalf("no personal space in %+v", o.Spaces)
 	return domain.BillingSpace{}
+}
+
+func (f *billingPG) mustSpace(token string, subject domain.BillingSubject) domain.BillingSpace {
+	f.t.Helper()
+	s, ok := space(f.overview(token), subject)
+	if !ok {
+		f.t.Fatalf("%v is not managed", subject)
+	}
+	return s
+}
+
+func (f *billingPG) checkout(token string, subject domain.BillingSubject, tier, interval string, bundles int) (int, map[string]any) {
+	f.t.Helper()
+	body := map[string]any{"subject": subject, "tier": tier, "interval": interval}
+	if bundles > 0 {
+		body["bundles"] = bundles
+	}
+	return f.call("POST", "/api/v1/billing/checkout", token, body, nil)
+}
+
+// subscribe checks out, approves at the stand-in and confirms; it answers the
+// subscription ID.
+func (f *billingPG) subscribe(token string, subject domain.BillingSubject, tier, interval string, bundles int) string {
+	f.t.Helper()
+	status, out := f.checkout(token, subject, tier, interval, bundles)
+	if status != 200 {
+		f.t.Fatalf("checkout %v %s %s: %d %v", subject, tier, interval, status, out)
+	}
+	id := out["subscription_id"].(string)
+	f.fake.Approve(id, time.Now())
+	if status, out := f.call("POST", "/api/v1/billing/confirm", token, map[string]any{"subscription_id": id}, nil); status != 200 {
+		f.t.Fatalf("confirm %d %v", status, out)
+	}
+	return id
 }
 
 func (f *billingPG) webhook(d paypaltest.Delivery) (int, map[string]any) {
@@ -156,6 +206,54 @@ func (f *billingPG) events(id string) int {
 		f.t.Fatal(err)
 	}
 	return n
+}
+
+func (f *billingPG) eventID(d paypaltest.Delivery) string {
+	var e struct {
+		ID string `json:"id"`
+	}
+	_ = json.Unmarshal(d.Body, &e)
+	return e.ID
+}
+
+func (f *billingPG) plan(ns string) (string, int64) {
+	f.t.Helper()
+	var plan string
+	var included int64
+	if err := f.db.QueryRow(f.ctx, `SELECT coalesce(plan,''), included_bytes FROM storage_accounts WHERE namespace_id=$1`, ns).Scan(&plan, &included); err != nil {
+		f.t.Fatal(err)
+	}
+	return plan, included
+}
+
+func namespaceOf(id string) domain.BillingSubject {
+	return domain.BillingSubject{Kind: domain.BillingSubjectNamespace, ID: id}
+}
+
+func enterpriseOf(id string) domain.BillingSubject {
+	return domain.BillingSubject{Kind: domain.BillingSubjectEnterprise, ID: id}
+}
+
+// addWriters makes n new people members of an organization whose default
+// repository role gives write access.
+func (f *billingPG) addWriters(owner domain.User, org domain.Organization, n int) {
+	f.t.Helper()
+	policy, err := f.ids.GetOrganizationPolicy(f.ctx, owner.ID, org.ID)
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	if policy.DefaultRepositoryRole != domain.RoleMember {
+		policy.DefaultRepositoryRole = domain.RoleMember
+		if _, err := f.ids.UpdateOrganizationPolicy(f.ctx, owner.ID, policy); err != nil {
+			f.t.Fatal(err)
+		}
+	}
+	for range n {
+		person, _ := f.login("writer")
+		if err := f.ids.UpdateOrganizationMember(f.ctx, owner.ID, org.ID, person.ID, domain.OrganizationMember); err != nil {
+			f.t.Fatalf("adding a writer: %v", err)
+		}
+	}
 }
 
 func TestPGBillingWithoutConfigurationAnswers503(t *testing.T) {
@@ -183,8 +281,9 @@ func TestPGBillingWithoutConfigurationAnswers503(t *testing.T) {
 	}
 }
 
-// A checkout, its confirmation, the webhook, cancellation, the end of a
-// cancelled period, and the storage and seats that follow from each.
+// A personal space on Pro monthly with the launch promotion: checkout,
+// confirmation, webhooks, cancellation, the end of the cancelled period, and
+// the storage that follows from each. Pro has no limit on people.
 func TestPGBillingSubscriptionLifecycle(t *testing.T) {
 	f := newBillingPG(t, time.Now().Add(30*24*time.Hour))
 	alice, aliceToken := f.login("alice")
@@ -193,32 +292,44 @@ func TestPGBillingSubscriptionLifecycle(t *testing.T) {
 	if status, out := f.call("GET", "/api/v1/billing/plans", "", nil, nil); status != 200 || out["promotion_active"] != true || len(out["plans"].([]any)) != 4 {
 		t.Fatalf("plans %d %v", status, out)
 	}
-	if _, err := f.st.ApplyBillingPolicies(f.ctx, alice.ID, time.Now()); err != nil {
+	if err := f.billing.Pass(f.ctx); err != nil {
 		t.Fatal(err)
 	}
 	o := f.overview(aliceToken)
-	if o.Entitlement.Tier != domain.BillingTierFree || o.Seats != (domain.BillingSeatUsage{Used: 1, Unlimited: true}) || !o.PromotionEligible {
+	personal := personalSpace(t, o)
+	subject := personal.Subject
+	if len(o.Spaces) != 1 || personal.Entitlement.Tier != domain.BillingTierFree || !personal.PromotionEligible || personal.Storage.Plan != "free" || personal.Storage.LimitBytes != domain.GiB {
 		t.Fatalf("free overview %+v", o)
 	}
-	if s := personalSpace(t, o); s.Plan != "free" || s.LimitBytes != domain.GiB {
-		t.Fatalf("free space %+v", s)
-	}
+	bobSpace := personalSpace(t, f.overview(bobToken)).Subject
 
-	// A client cannot name an amount, only a tier, an interval and people.
-	if status, _ := f.call("POST", "/api/v1/billing/checkout", aliceToken, map[string]any{"tier": "pro", "interval": "monthly", "seats": 4, "amount": "0.01"}, nil); status != http.StatusBadRequest {
+	// A client cannot name an amount, only a space, a tier and an interval.
+	if status, _ := f.call("POST", "/api/v1/billing/checkout", aliceToken, map[string]any{"subject": subject, "tier": "pro", "interval": "monthly", "amount": "0.01"}, nil); status != http.StatusBadRequest {
 		t.Fatalf("checkout with an amount: %d", status)
 	}
-	if status, out := f.call("POST", "/api/v1/billing/checkout", aliceToken, map[string]any{"tier": "basic", "interval": "monthly", "seats": 6}, nil); status != http.StatusUnprocessableEntity {
-		t.Fatalf("basic for six: %d %v", status, out)
+	if status, out := f.checkout(aliceToken, domain.BillingSubject{}, "pro", "monthly", 0); status != http.StatusUnprocessableEntity {
+		t.Fatalf("checkout without a space: %d %v", status, out)
 	}
-	status, out := f.call("POST", "/api/v1/billing/checkout", aliceToken, map[string]any{"tier": "pro", "interval": "monthly", "seats": 4}, nil)
+	if status, out := f.checkout(aliceToken, bobSpace, "pro", "monthly", 0); status != http.StatusForbidden {
+		t.Fatalf("checkout for another's space: %d %v", status, out)
+	}
+	if status, out := f.checkout(aliceToken, subject, "enterprise", "monthly", 0); status != http.StatusUnprocessableEntity {
+		t.Fatalf("enterprise for a personal space: %d %v", status, out)
+	}
+	if status, out := f.checkout(aliceToken, subject, "pro", "monthly", 3); status != http.StatusUnprocessableEntity {
+		t.Fatalf("pro in bundles: %d %v", status, out)
+	}
+	status, out := f.checkout(aliceToken, subject, "pro", "monthly", 0)
 	if status != 200 || !strings.HasPrefix(out["approve_url"].(string), "https://www.sandbox.paypal.com/") {
 		t.Fatalf("checkout %d %v", status, out)
 	}
 	id := out["subscription_id"].(string)
 	created := f.fake.Subscription(id)
-	if created.PlanID != paypaltest.PlanID(domain.BillingPlanKey{Tier: domain.BillingTierPro, Interval: domain.BillingMonthly, Promo: true}) || created.Quantity != 4 || created.CustomID != alice.ID {
+	if created.PlanID != paypaltest.PlanID(domain.BillingPlanKey{Tier: domain.BillingTierPro, Interval: domain.BillingMonthly, Promo: true}) || created.Quantity != 1 || created.CustomID != subject.String() {
 		t.Fatalf("PayPal subscription %+v", created)
+	}
+	if body := string(f.fake.Bodies["POST /v1/billing/subscriptions"]); strings.Contains(body, "quantity") {
+		t.Fatalf("a flat plan was sent a quantity: %s", body)
 	}
 
 	// Another account cannot take the subscription over.
@@ -227,21 +338,20 @@ func TestPGBillingSubscriptionLifecycle(t *testing.T) {
 		t.Fatalf("confirm by another account: %d %v", status, out)
 	}
 	stored, err := f.st.GetBillingSubscription(f.ctx, "paypal", id)
-	if err != nil || stored.AccountID != alice.ID || stored.Status != domain.BillingApprovalPending {
+	if err != nil || stored.CreatedBy != alice.ID || stored.Subject != subject || stored.Status != domain.BillingApprovalPending {
 		t.Fatalf("stored after the refused confirmation %+v %v", stored, err)
 	}
-
 	if status, out := f.call("POST", "/api/v1/billing/confirm", aliceToken, map[string]any{"subscription_id": id}, nil); status != 200 {
 		t.Fatalf("confirm %d %v", status, out)
 	}
-	o = f.overview(aliceToken)
-	if o.Entitlement.Tier != domain.BillingTierPro || o.Seats.Limit != 4 || o.NextBillingAt == nil || o.Subscription == nil || !o.Subscription.Promo || o.PromotionEligible {
-		t.Fatalf("pro overview %+v", o)
-	}
-	if s := personalSpace(t, o); s.Plan != "pro" || s.LimitBytes != 100*domain.GiB {
+	s := f.mustSpace(aliceToken, subject)
+	if s.Entitlement.Tier != domain.BillingTierPro || s.NextBillingAt == nil || s.Subscription == nil || !s.Subscription.Promo || s.PromotionEligible || s.PayerLeft {
 		t.Fatalf("pro space %+v", s)
 	}
-	if status, out := f.call("POST", "/api/v1/billing/checkout", aliceToken, map[string]any{"tier": "unlimited", "interval": "monthly", "seats": 10}, nil); status != http.StatusConflict || errorCode(out) != "subscription_exists" {
+	if s.Storage.Plan != "pro" || s.Storage.LimitBytes != 100*domain.GiB {
+		t.Fatalf("pro storage %+v", s.Storage)
+	}
+	if status, out := f.checkout(aliceToken, subject, "basic", "annual", 0); status != http.StatusConflict || errorCode(out) != "subscription_exists" {
 		t.Fatalf("second checkout %d %v", status, out)
 	}
 
@@ -252,134 +362,67 @@ func TestPGBillingSubscriptionLifecycle(t *testing.T) {
 	if status, out := f.webhook(forged); status != http.StatusBadRequest || errorCode(out) != "webhook_unverified" {
 		t.Fatalf("forged webhook %d %v", status, out)
 	}
-	if o := f.overview(aliceToken); o.Entitlement.Tier != domain.BillingTierPro {
-		t.Fatalf("a forged webhook changed the plan: %+v", o.Entitlement)
+	if s := f.mustSpace(aliceToken, subject); s.Entitlement.Tier != domain.BillingTierPro {
+		t.Fatalf("a forged webhook changed the plan: %+v", s.Entitlement)
 	}
 	suspended := paypaltest.Event(domain.NewID("WH-"), "BILLING.SUBSCRIPTION.SUSPENDED", id, true)
 	if status, out := f.webhook(suspended); status != 200 || out["accepted"] != true {
 		t.Fatalf("webhook %d %v", status, out)
 	}
-	o = f.overview(aliceToken)
-	if o.Entitlement.Tier != domain.BillingTierFree || personalSpace(t, o).Plan != "free" {
-		t.Fatalf("suspended subscription still entitles: %+v", o)
+	if s := f.mustSpace(aliceToken, subject); s.Entitlement.Tier != domain.BillingTierFree || s.Storage.Plan != "free" {
+		t.Fatalf("suspended subscription still entitles: %+v", s)
 	}
 	reads := f.fake.Requests["GET /v1/billing/subscriptions/"+id]
 	f.fake.SetStatus(id, domain.BillingActive)
 	if status, _ := f.webhook(suspended); status != 200 {
 		t.Fatalf("repeated webhook %d", status)
 	}
-	if f.fake.Requests["GET /v1/billing/subscriptions/"+id] != reads || f.events(f.eventID(suspended)) != 1 || f.overview(aliceToken).Entitlement.Tier != domain.BillingTierFree {
+	if f.fake.Requests["GET /v1/billing/subscriptions/"+id] != reads || f.events(f.eventID(suspended)) != 1 || f.mustSpace(aliceToken, subject).Entitlement.Tier != domain.BillingTierFree {
 		t.Fatal("a repeated event was processed again")
 	}
 	f.fake.Approve(id, time.Now())
 	if status, _ := f.webhook(paypaltest.Event(domain.NewID("WH-"), "PAYMENT.SALE.COMPLETED", id, true)); status != 200 {
 		t.Fatalf("payment webhook %d", status)
 	}
-	if o := f.overview(aliceToken); o.Entitlement.Tier != domain.BillingTierPro || o.NextBillingAt == nil {
-		t.Fatalf("payment webhook did not restore the plan: %+v", o)
+	if s := f.mustSpace(aliceToken, subject); s.Entitlement.Tier != domain.BillingTierPro || s.NextBillingAt == nil {
+		t.Fatalf("payment webhook did not restore the plan: %+v", s)
 	}
 
-	// Seats: four people with write access, then a fifth is refused.
-	repo, err := f.ids.CreateRepository(f.ctx, alice, "billing-seats-"+domain.NewID("")[:8])
+	// Pro has no limit on people with write access.
+	repo, err := f.ids.CreateRepository(f.ctx, alice, "billing-people-"+domain.NewID("")[:8])
 	if err != nil {
 		t.Fatal(err)
 	}
-	people := make([]domain.User, 4)
-	for i := range people {
-		people[i], _ = f.login("writer")
-	}
-	for _, p := range people[:3] {
-		invite, err := f.ids.Invite(f.ctx, alice.ID, repo.ID, p.Email, domain.RoleMember, 0)
+	for range 6 {
+		person, _ := f.login("writer")
+		invite, err := f.ids.Invite(f.ctx, alice.ID, repo.ID, person.Email, domain.RoleMember, 0)
 		if err != nil {
-			t.Fatal(err)
+			t.Fatalf("inviting a writer on Pro: %v", err)
 		}
-		if _, err := f.ids.AcceptInvite(f.ctx, p, invite.Token); err != nil {
-			t.Fatal(err)
+		if _, err := f.ids.AcceptInvite(f.ctx, person, invite.Token); err != nil {
+			t.Fatalf("accepting a writer on Pro: %v", err)
 		}
 	}
-	if o := f.overview(aliceToken); o.Seats != (domain.BillingSeatUsage{Used: 4, Limit: 4}) {
-		t.Fatalf("seats %+v", o.Seats)
-	}
-	if _, err := f.ids.Invite(f.ctx, alice.ID, repo.ID, people[3].Email, domain.RoleMember, 0); !errors.Is(err, domain.ErrSeatLimit) {
-		t.Fatalf("invitation past the seats: %v", err)
-	}
-	// A reader takes no seat.
-	readerInvite, err := f.ids.Invite(f.ctx, alice.ID, repo.ID, people[3].Email, domain.RoleViewer, 0)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := f.ids.AcceptInvite(f.ctx, people[3], readerInvite.Token); err != nil {
-		t.Fatal(err)
-	}
-	// Making the reader a writer is refused, and changes nothing.
-	if err := f.ids.UpdateMemberRole(f.ctx, alice.ID, repo.ID, people[3].ID, domain.RoleMember); !errors.Is(err, domain.ErrSeatLimit) {
-		t.Fatalf("promotion past the seats: %v", err)
-	}
-	if role, _ := f.ids.RoleOf(f.ctx, repo.ID, people[3].ID); role != domain.RoleViewer {
-		t.Fatalf("refused promotion left role %s", role)
-	}
-	// Existing writers keep writing; a writer who becomes a reader frees a seat.
-	if err := f.ids.UpdateMemberRole(f.ctx, alice.ID, repo.ID, people[0].ID, domain.RoleViewer); err != nil {
-		t.Fatal(err)
-	}
-	if err := f.ids.UpdateMemberRole(f.ctx, alice.ID, repo.ID, people[3].ID, domain.RoleMember); err != nil {
-		t.Fatalf("promotion into a freed seat: %v", err)
-	}
-	// The binding check is at acceptance: a link made while a seat was free
-	// is refused once the seats are taken.
-	if err := f.ids.UpdateMemberRole(f.ctx, alice.ID, repo.ID, people[3].ID, domain.RoleViewer); err != nil {
-		t.Fatal(err)
-	}
-	link, err := f.ids.Invite(f.ctx, alice.ID, repo.ID, "", domain.RoleMember, 0)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := f.ids.UpdateMemberRole(f.ctx, alice.ID, repo.ID, people[0].ID, domain.RoleMember); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := f.ids.AcceptInvite(f.ctx, people[3], link.Token); !errors.Is(err, domain.ErrSeatLimit) {
-		t.Fatalf("acceptance past the seats: %v", err)
-	}
-	inviteURL := "/api/v1/repositories/" + repo.ID + "/invites"
-	if status, out := f.call("POST", inviteURL, aliceToken, map[string]any{"email": "someone-" + domain.NewID("")[:8] + "@example.test", "role": "member"}, nil); status != http.StatusPaymentRequired || errorCode(out) != "seat_limit" {
-		t.Fatalf("HTTP invitation past the seats: %d %v", status, out)
+	if status, out := f.call("POST", "/api/v1/billing/bundles", aliceToken, map[string]any{"subject": subject, "bundles": 2}, nil); status != http.StatusUnprocessableEntity {
+		t.Fatalf("bundles for a personal space: %d %v", status, out)
 	}
 
-	// More people: PayPal asks the subscriber to approve, then it lands.
-	if status, out := f.call("POST", "/api/v1/billing/seats", aliceToken, map[string]any{"seats": 2}, nil); status != http.StatusUnprocessableEntity {
-		t.Fatalf("fewer seats than writers: %d %v", status, out)
+	// Cancellation, by space, keeps the plan until the end of the period paid
+	// for.
+	if status, out := f.call("POST", "/api/v1/billing/cancel", bobToken, map[string]any{"subject": subject}, nil); status != http.StatusForbidden {
+		t.Fatalf("cancel by another account: %d %v", status, out)
 	}
-	if status, out := f.call("POST", "/api/v1/billing/seats", aliceToken, map[string]any{"seats": 11}, nil); status != http.StatusUnprocessableEntity {
-		t.Fatalf("more than the launch offer's cap: %d %v", status, out)
-	}
-	status, out = f.call("POST", "/api/v1/billing/seats", aliceToken, map[string]any{"seats": 6}, nil)
-	if status != 200 || out["approve_url"] == "" {
-		t.Fatalf("seats %d %v", status, out)
-	}
-	f.fake.ApproveRevision(id)
-	if status, _ := f.call("POST", "/api/v1/billing/confirm", aliceToken, map[string]any{"subscription_id": id}, nil); status != 200 {
-		t.Fatal("confirm after the revision", status)
-	}
-	if o := f.overview(aliceToken); o.Seats.Limit != 6 {
-		t.Fatalf("seats after the revision %+v", o.Seats)
-	}
-	if _, err := f.ids.AcceptInvite(f.ctx, people[3], link.Token); err != nil {
-		t.Fatalf("acceptance into a bought seat: %v", err)
-	}
-
-	// Cancellation keeps the plan until the end of the period paid for.
-	if status, out := f.call("POST", "/api/v1/billing/cancel", aliceToken, map[string]any{}, nil); status != 200 {
+	if status, out := f.call("POST", "/api/v1/billing/cancel", aliceToken, map[string]any{"subject": subject}, nil); status != 200 {
 		t.Fatalf("cancel %d %v", status, out)
 	}
-	o = f.overview(aliceToken)
-	if o.Entitlement.Tier != domain.BillingTierPro || o.EndsAt == nil || o.NextBillingAt != nil || f.fake.Subscription(id).Status != domain.BillingCancelled {
-		t.Fatalf("cancelled overview %+v", o)
+	s = f.mustSpace(aliceToken, subject)
+	if s.Entitlement.Tier != domain.BillingTierPro || s.EndsAt == nil || s.NextBillingAt != nil || f.fake.Subscription(id).Status != domain.BillingCancelled {
+		t.Fatalf("cancelled space %+v", s)
 	}
 
-	// The space holds 2 GiB; when the period ends it falls back to Free and is
-	// read-only: uploads are refused, nothing is deleted.
-	space := personalSpace(t, o)
-	if _, err := f.db.Exec(f.ctx, `SELECT cxt_storage_apply($1,'blob:billing-test',2147483648,'test')`, space.NamespaceID); err != nil {
+	// The space holds 2 GiB; when the period ends it falls back to Free and
+	// takes no new uploads: nothing is deleted.
+	if _, err := f.db.Exec(f.ctx, `SELECT cxt_storage_apply($1,'blob:billing-test',2147483648,'test')`, subject.ID); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := f.db.Exec(f.ctx, `UPDATE billing_subscriptions SET current_period_end=now()-interval '1 minute' WHERE subscription_id=$1`, id); err != nil {
@@ -388,9 +431,9 @@ func TestPGBillingSubscriptionLifecycle(t *testing.T) {
 	if err := f.billing.Pass(f.ctx); err != nil {
 		t.Fatal(err)
 	}
-	o = f.overview(aliceToken)
-	if s := personalSpace(t, o); o.Entitlement.Tier != domain.BillingTierFree || s.Plan != "free" || s.State != "read_only" || s.CurrentBytes < 2*domain.GiB {
-		t.Fatalf("after the period %+v %+v", o.Entitlement, s)
+	s = f.mustSpace(aliceToken, subject)
+	if s.Entitlement.Tier != domain.BillingTierFree || s.Storage.Plan != "free" || s.Storage.State != "read_only" || s.Storage.CurrentBytes < 2*domain.GiB {
+		t.Fatalf("after the period %+v %+v", s.Entitlement, s.Storage)
 	}
 	contentRepo := domain.HashContent([]byte(repo.ID))
 	if _, err := f.st.PutRepo(f.ctx, domain.Repo{ID: contentRepo, RepositoryID: repo.ID, RemoteURL: "https://example.test/" + repo.ID, DefaultBranch: "main"}); err != nil {
@@ -400,87 +443,245 @@ func TestPGBillingSubscriptionLifecycle(t *testing.T) {
 		method, suffix, _ := strings.Cut(route, " ")
 		status, out := f.call(method, "/api/v1/repos/"+string(contentRepo)+suffix, aliceToken, map[string]any{}, nil)
 		message, _ := out["error"].(map[string]any)["message"].(string)
-		if status != http.StatusPaymentRequired || errorCode(out) != "storage_limit" || !strings.Contains(message, "free plan includes 1.0 GiB") {
-			t.Fatalf("%s on a read-only space: %d %v", route, status, out)
+		if status != http.StatusPaymentRequired || errorCode(out) != "storage_limit" || !strings.Contains(message, "plan includes 1.0 GiB") {
+			t.Fatalf("%s on a full space: %d %v", route, status, out)
 		}
 	}
 	var held int64
-	if err := f.db.QueryRow(f.ctx, `SELECT bytes FROM storage_usage_objects WHERE namespace_id=$1 AND object_key='blob:billing-test'`, space.NamespaceID).Scan(&held); err != nil || held != 2*domain.GiB {
+	if err := f.db.QueryRow(f.ctx, `SELECT bytes FROM storage_usage_objects WHERE namespace_id=$1 AND object_key='blob:billing-test'`, subject.ID).Scan(&held); err != nil || held != 2*domain.GiB {
 		t.Fatalf("what the space holds was changed: %d %v", held, err)
 	}
 
-	// A later checkout gets the regular plan: the promotion is once.
-	status, out = f.call("POST", "/api/v1/billing/checkout", aliceToken, map[string]any{"tier": "unlimited", "interval": "monthly", "seats": 12}, nil)
+	// A later checkout gets the regular plan: the promotion is once a space.
+	status, out = f.checkout(aliceToken, subject, "basic", "annual", 0)
 	if status != 200 {
 		t.Fatalf("second subscription %d %v", status, out)
 	}
-	again := f.fake.Subscription(out["subscription_id"].(string))
-	if again.PlanID != paypaltest.PlanID(domain.BillingPlanKey{Tier: domain.BillingTierUnlimited, Interval: domain.BillingMonthly}) || again.Quantity != 2 {
+	if again := f.fake.Subscription(out["subscription_id"].(string)); again.PlanID != paypaltest.PlanID(domain.BillingPlanKey{Tier: domain.BillingTierBasic, Interval: domain.BillingAnnual}) {
 		t.Fatalf("second subscription %+v", again)
 	}
-	if _, err := f.db.Exec(f.ctx, `SELECT cxt_storage_apply($1,'blob:billing-test',0,'test')`, space.NamespaceID); err != nil {
+	if _, err := f.db.Exec(f.ctx, `SELECT cxt_storage_apply($1,'blob:billing-test',0,'test')`, subject.ID); err != nil {
 		t.Fatal(err)
 	}
 }
 
-func (f *billingPG) eventID(d paypaltest.Delivery) string {
-	var e struct {
-		ID string `json:"id"`
-	}
-	_ = json.Unmarshal(d.Body, &e)
-	return e.ID
-}
-
-// An organization's spaces take the plan of its best entitled owner, and a
-// default role that would give every member write access is refused when
-// the plan has no seats for them.
-func TestPGBillingOrganizationSeatsAndPlans(t *testing.T) {
+// Plans belong to spaces, not to whoever pays: a personal subscription is not
+// an organization's; every owner of an organization manages its plan; an
+// organization keeps its subscription when the owner who paid leaves, and
+// its other owners are told to replace the payment; the promotion is once a
+// space.
+func TestPGBillingPlansAttachToSpaces(t *testing.T) {
 	f := newBillingPG(t, time.Now().Add(30*24*time.Hour))
-	owner, ownerToken := f.login("org-owner")
-	org, err := f.ids.CreateOrganization(f.ctx, owner, "Billing Org", "billing-org-"+domain.NewID("")[:10])
+	alice, aliceToken := f.login("payer")
+	bob, bobToken := f.login("co-owner")
+	personal := personalSpace(t, f.overview(aliceToken)).Subject
+	f.subscribe(aliceToken, personal, "pro", "monthly", 0)
+
+	org, err := f.ids.CreateOrganization(f.ctx, alice, "Spaces Org", "spaces-org-"+domain.NewID("")[:10])
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := f.ids.CreateOrganizationRepository(f.ctx, owner, org.ID, "org-repo"); err != nil {
+	orgSubject := namespaceOf(org.NamespaceID)
+	if err := f.billing.Pass(f.ctx); err != nil {
 		t.Fatal(err)
 	}
-	member, _ := f.login("org-member")
-	if err := f.ids.UpdateOrganizationMember(f.ctx, owner.ID, org.ID, member.ID, domain.OrganizationMember); err != nil {
-		t.Fatalf("a member without write access takes no seat: %v", err)
+	if plan, _ := f.plan(org.NamespaceID); plan != "free" {
+		t.Fatalf("the organization took its creator's personal Pro: %q", plan)
 	}
-	policy, err := f.ids.GetOrganizationPolicy(f.ctx, owner.ID, org.ID)
+	if _, ok := space(f.overview(bobToken), orgSubject); ok {
+		t.Fatal("a non-owner manages the organization's plan")
+	}
+	o := f.overview(aliceToken)
+	orgSpace, ok := space(o, orgSubject)
+	if !ok || orgSpace.Kind != "organization" || orgSpace.Entitlement.Tier != domain.BillingTierFree || !orgSpace.PromotionEligible {
+		t.Fatalf("organization space %+v", o.Spaces)
+	}
+	// The organization gets its own launch promotion.
+	id := f.subscribe(aliceToken, orgSubject, "basic", "annual", 0)
+	if sub := f.fake.Subscription(id); sub.PlanID != paypaltest.PlanID(domain.BillingPlanKey{Tier: domain.BillingTierBasic, Interval: domain.BillingAnnual, Promo: true}) || sub.CustomID != orgSubject.String() {
+		t.Fatalf("organization subscription %+v", sub)
+	}
+	if plan, included := f.plan(org.NamespaceID); plan != "basic" || included != 10*domain.GiB {
+		t.Fatalf("organization plan %q %d", plan, included)
+	}
+	if plan, _ := f.plan(personal.ID); plan != "pro" {
+		t.Fatalf("the personal plan changed: %q", plan)
+	}
+
+	// Any owner manages it; when the owner who paid leaves, the subscription
+	// stays with the organization.
+	if err := f.ids.UpdateOrganizationMember(f.ctx, alice.ID, org.ID, bob.ID, domain.OrganizationOwner); err != nil {
+		t.Fatal(err)
+	}
+	if s := f.mustSpace(bobToken, orgSubject); s.Entitlement.Tier != domain.BillingTierBasic || s.PayerLeft {
+		t.Fatalf("co-owner's view %+v", s)
+	}
+	if err := f.ids.UpdateOrganizationMember(f.ctx, bob.ID, org.ID, alice.ID, domain.OrganizationMember); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.billing.Pass(f.ctx); err != nil {
+		t.Fatal(err)
+	}
+	s := f.mustSpace(bobToken, orgSubject)
+	if s.Entitlement.Tier != domain.BillingTierBasic || !s.PayerLeft {
+		t.Fatalf("after the payer left %+v", s)
+	}
+	if plan, _ := f.plan(org.NamespaceID); plan != "basic" {
+		t.Fatalf("the organization lost its plan when its payer left: %q", plan)
+	}
+	if _, ok := space(f.overview(aliceToken), orgSubject); ok {
+		t.Fatal("the payer still manages an organization it no longer owns")
+	}
+	if status, out := f.call("POST", "/api/v1/billing/cancel", aliceToken, map[string]any{"subject": orgSubject}, nil); status != http.StatusForbidden {
+		t.Fatalf("cancel by the payer who left: %d %v", status, out)
+	}
+	if status, out := f.call("POST", "/api/v1/billing/cancel", bobToken, map[string]any{"subject": orgSubject}, nil); status != 200 {
+		t.Fatalf("cancel by the other owner: %d %v", status, out)
+	}
+}
+
+// Enterprise is bought in bundles of ten people for the enterprise account;
+// its organizations share the bundles' storage. People past the bundles are
+// let in at once; the owners are asked to approve more bundles before the
+// next payment, and until they do the enterprise's settings stop changing
+// once that payment is due. Nothing else stops.
+func TestPGBillingEnterpriseBundles(t *testing.T) {
+	f := newBillingPG(t, time.Now().Add(30*24*time.Hour))
+	owner, ownerToken := f.login("ent-owner")
+	_, strangerToken := f.login("stranger")
+	enterprise, err := f.ids.CreateEnterprise(f.ctx, owner, "Bundles Group", "bundles-"+domain.NewID("")[:10])
 	if err != nil {
 		t.Fatal(err)
 	}
-	// Free has no limit on people: the default role may give every member
-	// write access.
-	policy.DefaultRepositoryRole = domain.RoleMember
-	if _, err := f.ids.UpdateOrganizationPolicy(f.ctx, owner.ID, policy); err != nil {
-		t.Fatalf("a default role on Free: %v", err)
+	org, err := f.ids.CreateOrganization(f.ctx, owner, "Bundles Org", "bundles-org-"+domain.NewID("")[:10])
+	if err != nil {
+		t.Fatal(err)
 	}
-	status, out := f.call("POST", "/api/v1/billing/checkout", ownerToken, map[string]any{"tier": "basic", "interval": "monthly", "seats": 2}, nil)
-	if status != 200 {
-		t.Fatalf("checkout %d %v", status, out)
+	second, err := f.ids.CreateOrganization(f.ctx, owner, "Bundles Second", "bundles-second-"+domain.NewID("")[:10])
+	if err != nil {
+		t.Fatal(err)
 	}
-	id := out["subscription_id"].(string)
-	f.fake.Approve(id, time.Now())
-	if status, _ := f.call("POST", "/api/v1/billing/confirm", ownerToken, map[string]any{"subscription_id": id}, nil); status != 200 {
-		t.Fatal("confirm", status)
-	}
-	o := f.overview(ownerToken)
-	var orgPlan string
-	for _, s := range o.Spaces {
-		if s.Kind == "organization" && s.NamespaceID == org.NamespaceID {
-			orgPlan = s.Plan
+	for _, o := range []domain.Organization{org, second} {
+		if err := f.ids.LinkEnterpriseOrganization(f.ctx, owner.ID, enterprise.ID, o.ID, true); err != nil {
+			t.Fatal(err)
 		}
 	}
-	if o.Seats != (domain.BillingSeatUsage{Used: 2, Limit: 2}) || orgPlan != "basic" {
-		t.Fatalf("organization overview %+v (organization plan %q)", o.Seats, orgPlan)
+	f.addWriters(owner, org, 12)
+	subject := enterpriseOf(enterprise.ID)
+
+	// Without Enterprise the enterprise's settings do not change.
+	if err := f.billing.RequireEnterpriseSettings(f.ctx, enterprise.ID); !errors.Is(err, domain.ErrEnterpriseSubscriptionRequired) {
+		t.Fatalf("settings without Enterprise: %v", err)
 	}
-	// A paid plan's people are its quantity: a third writer is refused.
-	third, _ := f.login("org-third")
-	if err := f.ids.UpdateOrganizationMember(f.ctx, owner.ID, org.ID, third.ID, domain.OrganizationMember); !errors.Is(err, domain.ErrSeatLimit) {
-		t.Fatalf("a third writer on Basic for two: %v", err)
+	s := f.mustSpace(ownerToken, subject)
+	if s.People != 13 || s.RequiredBundles != 2 || s.EnterpriseSettings == nil || s.EnterpriseSettings.Open || s.EnterpriseSettings.Reason != "no_subscription" {
+		t.Fatalf("enterprise before checkout %+v %+v", s, s.EnterpriseSettings)
+	}
+	if status, out := f.checkout(strangerToken, subject, "enterprise", "monthly", 0); status != http.StatusForbidden {
+		t.Fatalf("checkout by a stranger: %d %v", status, out)
+	}
+	if status, out := f.checkout(ownerToken, subject, "pro", "monthly", 0); status != http.StatusUnprocessableEntity {
+		t.Fatalf("pro for an enterprise: %d %v", status, out)
+	}
+	// Fewer bundles than the people need buys what they need.
+	id := f.subscribe(ownerToken, subject, "enterprise", "monthly", 1)
+	sub := f.fake.Subscription(id)
+	if sub.PlanID != paypaltest.PlanID(domain.BillingPlanKey{Tier: domain.BillingTierEnterprise, Interval: domain.BillingMonthly, Promo: true}) || sub.Quantity != 2 || sub.CustomID != subject.String() {
+		t.Fatalf("enterprise subscription %+v", sub)
+	}
+	for _, o := range []domain.Organization{org, second} {
+		if plan, included := f.plan(o.NamespaceID); plan != domain.StoragePlanEnterprisePool || included != 2*domain.TiB {
+			t.Fatalf("organization of the enterprise: %q %d", plan, included)
+		}
+	}
+	if err := f.billing.RequireEnterpriseSettings(f.ctx, enterprise.ID); err != nil {
+		t.Fatalf("settings with Enterprise: %v", err)
+	}
+
+	// Ten more people are let in at once.
+	f.addWriters(owner, second, 10)
+	if err := f.billing.Pass(f.ctx); err != nil {
+		t.Fatal(err)
+	}
+	s = f.mustSpace(ownerToken, subject)
+	if s.People != 23 || s.RequiredBundles != 3 || s.Subscription == nil || s.Subscription.ShortfallDueAt == nil || s.NextBillingAt == nil || !s.Subscription.ShortfallDueAt.Equal(*s.NextBillingAt) {
+		t.Fatalf("short of bundles %+v %+v", s, s.Subscription)
+	}
+	if err := f.billing.RequireEnterpriseSettings(f.ctx, enterprise.ID); err != nil {
+		t.Fatalf("settings before the payment the bundles are due by: %v", err)
+	}
+	// Past that payment, settings stop changing until the bundles are
+	// approved; uploads and sign-ins go on.
+	if _, err := f.db.Exec(f.ctx, `UPDATE billing_subscriptions SET shortfall_due_at=now()-interval '1 minute' WHERE subscription_id=$1`, id); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.billing.RequireEnterpriseSettings(f.ctx, enterprise.ID); !errors.Is(err, domain.ErrEnterpriseSubscriptionRequired) {
+		t.Fatalf("settings past the due payment: %v", err)
+	}
+	if s := f.mustSpace(ownerToken, subject); s.EnterpriseSettings.Open || s.EnterpriseSettings.Reason != "bundles" {
+		t.Fatalf("settings past the due payment %+v", s.EnterpriseSettings)
+	}
+	if plan, included := f.plan(org.NamespaceID); plan != domain.StoragePlanEnterprisePool || included != 2*domain.TiB {
+		t.Fatalf("the shortfall changed storage: %q %d", plan, included)
+	}
+	status, out := f.call("POST", "/api/v1/billing/bundles", ownerToken, map[string]any{"subject": subject, "bundles": 0}, nil)
+	if status != 200 || !strings.HasPrefix(out["approve_url"].(string), "https://www.sandbox.paypal.com/") {
+		t.Fatalf("bundles %d %v", status, out)
+	}
+	if body := string(f.fake.Bodies["POST /v1/billing/subscriptions/"+id+"/revise"]); !strings.Contains(body, `"quantity":"3"`) || strings.Contains(body, "plan_id") {
+		t.Fatalf("revision sent %s", body)
+	}
+	f.fake.ApproveRevision(id)
+	if status, out := f.call("POST", "/api/v1/billing/confirm", ownerToken, map[string]any{"subscription_id": id}, nil); status != 200 {
+		t.Fatalf("confirm after the revision %d %v", status, out)
+	}
+	s = f.mustSpace(ownerToken, subject)
+	if s.Subscription == nil || s.Subscription.Quantity != 3 || s.Subscription.ShortfallDueAt != nil || !s.EnterpriseSettings.Open || s.Storage.LimitBytes != 3*domain.TiB {
+		t.Fatalf("after approving the bundles %+v %+v", s, s.Subscription)
+	}
+	if err := f.billing.RequireEnterpriseSettings(f.ctx, enterprise.ID); err != nil {
+		t.Fatalf("settings after approving the bundles: %v", err)
+	}
+	if plan, included := f.plan(second.NamespaceID); plan != domain.StoragePlanEnterprisePool || included != 3*domain.TiB {
+		t.Fatalf("storage after approving the bundles: %q %d", plan, included)
+	}
+}
+
+// An enterprise that existed before billing started keeps its settings open
+// for the grace period without a subscription; one made later has none.
+func TestPGBillingEnterpriseGrace(t *testing.T) {
+	f := newBillingPG(t, time.Now().Add(30*24*time.Hour))
+	owner, ownerToken := f.login("grace-owner")
+	old, err := f.ids.CreateEnterprise(f.ctx, owner, "Old Group", "old-group-"+domain.NewID("")[:10])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.db.Exec(f.ctx, `UPDATE enterprises SET record=jsonb_set(record,'{created_at}',to_jsonb('2020-01-01T00:00:00Z'::text)) WHERE id=$1`, old.ID); err != nil {
+		t.Fatal(err)
+	}
+	fresh, err := f.ids.CreateEnterprise(f.ctx, owner, "New Group", "new-group-"+domain.NewID("")[:10])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := f.billing.RequireEnterpriseSettings(f.ctx, old.ID); err != nil {
+		t.Fatalf("an enterprise from before billing: %v", err)
+	}
+	s := f.mustSpace(ownerToken, enterpriseOf(old.ID))
+	if !s.EnterpriseSettings.Open || s.EnterpriseSettings.GraceUntil == nil {
+		t.Fatalf("grace %+v", s.EnterpriseSettings)
+	}
+	if err := f.billing.RequireEnterpriseSettings(f.ctx, fresh.ID); !errors.Is(err, domain.ErrEnterpriseSubscriptionRequired) {
+		t.Fatalf("an enterprise made after billing: %v", err)
+	}
+	// After the grace the old one needs Enterprise too.
+	if _, err := f.db.Exec(f.ctx, `UPDATE billing_state SET value=now()-interval '31 days' WHERE key='started_at'`); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		_, _ = f.db.Exec(context.Background(), `UPDATE billing_state SET value=now()-interval '1 hour' WHERE key='started_at'`)
+	})
+	if err := f.billing.RequireEnterpriseSettings(f.ctx, old.ID); !errors.Is(err, domain.ErrEnterpriseSubscriptionRequired) {
+		t.Fatalf("after the grace: %v", err)
 	}
 }
 
@@ -499,12 +700,16 @@ func TestPGBillingRefusesAPlanWithOtherPrices(t *testing.T) {
 	if err != nil || len(mismatched) != 1 || !strings.HasPrefix(mismatched[0], key.EnvName()) {
 		t.Fatalf("mismatched %v %v", mismatched, err)
 	}
-	u, _ := f.login("priced")
-	if _, err := billing.Checkout(f.ctx, u.ID, domain.BillingCheckout{Tier: domain.BillingTierBasic, Interval: domain.BillingMonthly, Seats: 1}); !errors.Is(err, domain.ErrBillingPlanUnverified) {
+	u, token := f.login("priced")
+	subject := personalSpace(t, f.overview(token)).Subject
+	if _, err := billing.Checkout(f.ctx, u.ID, domain.BillingCheckout{Subject: subject, Tier: domain.BillingTierBasic, Interval: domain.BillingMonthly}); !errors.Is(err, domain.ErrBillingPlanUnverified) {
 		t.Fatalf("checkout on a plan with other prices: %v", err)
 	}
-	if _, err := billing.Checkout(f.ctx, u.ID, domain.BillingCheckout{Tier: domain.BillingTierPro, Interval: domain.BillingMonthly, Seats: 3}); err != nil {
+	if _, err := billing.Checkout(f.ctx, u.ID, domain.BillingCheckout{Subject: subject, Tier: domain.BillingTierPro, Interval: domain.BillingMonthly}); err != nil {
 		t.Fatalf("checkout on a verified plan: %v", err)
+	}
+	if catalog := billing.Catalog(); catalog.Plans[1].Available || !catalog.Plans[2].Available {
+		t.Fatalf("catalog availability %+v", catalog.Plans)
 	}
 }
 
@@ -514,9 +719,10 @@ func TestPGBillingRefusesAPlanWithOtherPrices(t *testing.T) {
 func TestPGBillingSupersededActivationGrantsNothing(t *testing.T) {
 	f := newBillingPG(t, time.Now().Add(30*24*time.Hour))
 	_, token := f.login("twice")
+	subject := personalSpace(t, f.overview(token)).Subject
 	checkout := func(tier string) string {
 		t.Helper()
-		status, out := f.call("POST", "/api/v1/billing/checkout", token, map[string]any{"tier": tier, "interval": "monthly", "seats": 3}, nil)
+		status, out := f.checkout(token, subject, tier, "monthly", 0)
 		if status != 200 {
 			t.Fatalf("checkout %d %v", status, out)
 		}
@@ -545,112 +751,13 @@ func TestPGBillingSupersededActivationGrantsNothing(t *testing.T) {
 	if f.fake.Subscription(second).Status != domain.BillingCancelled || f.fake.Subscription(first).Status != domain.BillingActive {
 		t.Fatalf("at PayPal: first %s, second %s", f.fake.Subscription(first).Status, f.fake.Subscription(second).Status)
 	}
-	o := f.overview(token)
-	if o.Entitlement.SubscriptionID != first || o.Entitlement.Tier != domain.BillingTierPro {
-		t.Fatalf("entitlement %+v", o.Entitlement)
+	s := f.mustSpace(token, subject)
+	if s.Entitlement.SubscriptionID != first || s.Entitlement.Tier != domain.BillingTierPro {
+		t.Fatalf("entitlement %+v", s.Entitlement)
 	}
 	stored, err := f.st.GetBillingSubscription(f.ctx, "paypal", second)
 	if err != nil || stored.Status != domain.BillingCancelled || stored.CurrentPeriodEnd != nil || stored.Entitles(time.Now()) {
 		t.Fatalf("superseded subscription %+v %v", stored, err)
-	}
-}
-
-// Making a paying account an owner of someone else's organization borrows
-// nothing from its plan and counts nobody against its seats; an
-// organization's repository made by a member takes a seat.
-func TestPGBillingOrganizationIsBilledToItsCreator(t *testing.T) {
-	f := newBillingPG(t, time.Now().Add(30*24*time.Hour))
-	payer, payerToken := f.login("payer")
-	status, out := f.call("POST", "/api/v1/billing/checkout", payerToken, map[string]any{"tier": "pro", "interval": "monthly", "seats": 3}, nil)
-	if status != 200 {
-		t.Fatalf("checkout %d %v", status, out)
-	}
-	id := out["subscription_id"].(string)
-	f.fake.Approve(id, time.Now())
-	if status, _ := f.call("POST", "/api/v1/billing/confirm", payerToken, map[string]any{"subscription_id": id}, nil); status != 200 {
-		t.Fatal("confirm", status)
-	}
-	founder, founderToken := f.login("founder")
-	status, out = f.call("POST", "/api/v1/billing/checkout", founderToken, map[string]any{"tier": "basic", "interval": "monthly", "seats": 2}, nil)
-	if status != 200 {
-		t.Fatalf("founder checkout %d %v", status, out)
-	}
-	basic := out["subscription_id"].(string)
-	f.fake.Approve(basic, time.Now())
-	if status, _ := f.call("POST", "/api/v1/billing/confirm", founderToken, map[string]any{"subscription_id": basic}, nil); status != 200 {
-		t.Fatal("founder confirm", status)
-	}
-	org, err := f.ids.CreateOrganization(f.ctx, founder, "Borrowing Org", "borrowing-org-"+domain.NewID("")[:10])
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := f.ids.UpdateOrganizationMember(f.ctx, founder.ID, org.ID, payer.ID, domain.OrganizationOwner); err != nil {
-		t.Fatal(err)
-	}
-	if err := f.billing.Pass(f.ctx); err != nil {
-		t.Fatal(err)
-	}
-	o := f.overview(payerToken)
-	for _, s := range o.Spaces {
-		if s.NamespaceID == org.NamespaceID {
-			t.Fatalf("the payer is billed for an organization it was made an owner of: %+v", o.Spaces)
-		}
-	}
-	if o.Seats.Used != 1 {
-		t.Fatalf("the payer's seats count another's organization: %+v", o.Seats)
-	}
-	var plan string
-	if err := f.db.QueryRow(f.ctx, `SELECT coalesce(plan,'') FROM storage_accounts WHERE namespace_id=$1`, org.NamespaceID).Scan(&plan); err != nil || plan != "basic" {
-		t.Fatalf("the organization has plan %q, not its founder's basic: %v", plan, err)
-	}
-	// The founder's two seats hold the two owners: a member who creates a
-	// repository would take a third.
-	policy, err := f.ids.GetOrganizationPolicy(f.ctx, founder.ID, org.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	policy.RepositoryCreation = "members"
-	if _, err := f.ids.UpdateOrganizationPolicy(f.ctx, founder.ID, policy); err != nil {
-		t.Fatal(err)
-	}
-	member, _ := f.login("org-creator")
-	if err := f.ids.UpdateOrganizationMember(f.ctx, founder.ID, org.ID, member.ID, domain.OrganizationMember); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := f.ids.CreateOrganizationRepository(f.ctx, member, org.ID, "members-repo"); !errors.Is(err, domain.ErrSeatLimit) {
-		t.Fatalf("a member's repository past the seats: %v", err)
-	}
-	// When the founder stops being an owner, the organization is billed to
-	// nobody: Free, counted on its own, and still not the payer's.
-	if err := f.ids.UpdateOrganizationMember(f.ctx, founder.ID, org.ID, founder.ID, domain.OrganizationMember); err != nil {
-		t.Fatal(err)
-	}
-	if err := f.billing.Pass(f.ctx); err != nil {
-		t.Fatal(err)
-	}
-	if err := f.db.QueryRow(f.ctx, `SELECT coalesce(plan,'') FROM storage_accounts WHERE namespace_id=$1`, org.NamespaceID).Scan(&plan); err != nil || plan != "free" {
-		t.Fatalf("an organization billed to nobody has plan %q: %v", plan, err)
-	}
-	for _, s := range f.overview(payerToken).Spaces {
-		if s.NamespaceID == org.NamespaceID {
-			t.Fatal("the payer became billed for the organization its founder left")
-		}
-	}
-	// Billed to nobody it is on Free, which has no limit on people.
-	another, _ := f.login("another-owner")
-	if err := f.ids.UpdateOrganizationMember(f.ctx, payer.ID, org.ID, another.ID, domain.OrganizationOwner); err != nil {
-		t.Fatalf("a second writer in an organization billed to nobody: %v", err)
-	}
-	// Making the founder an owner again brings the organization's people
-	// into the founder's Basic for two, which must hold them all.
-	if err := f.ids.UpdateOrganizationMember(f.ctx, payer.ID, org.ID, founder.ID, domain.OrganizationOwner); !errors.Is(err, domain.ErrSeatLimit) {
-		t.Fatalf("an organization joined a plan without seats for its people: %v", err)
-	}
-	if err := f.ids.UpdateOrganizationMember(f.ctx, payer.ID, org.ID, another.ID, domain.OrganizationMember); err != nil {
-		t.Fatal(err)
-	}
-	if err := f.ids.UpdateOrganizationMember(f.ctx, payer.ID, org.ID, founder.ID, domain.OrganizationOwner); err != nil {
-		t.Fatalf("an organization joining a plan with seats for its people: %v", err)
 	}
 }
 
@@ -659,17 +766,10 @@ func TestPGBillingOrganizationIsBilledToItsCreator(t *testing.T) {
 func TestPGBillingCheckoutReadsAStaleSubscriptionAgain(t *testing.T) {
 	f := newBillingPG(t, time.Now().Add(30*24*time.Hour))
 	_, token := f.login("stale")
-	status, out := f.call("POST", "/api/v1/billing/checkout", token, map[string]any{"tier": "basic", "interval": "monthly", "seats": 1}, nil)
-	if status != 200 {
-		t.Fatalf("checkout %d %v", status, out)
-	}
-	id := out["subscription_id"].(string)
-	f.fake.Approve(id, time.Now())
-	if status, _ := f.call("POST", "/api/v1/billing/confirm", token, map[string]any{"subscription_id": id}, nil); status != 200 {
-		t.Fatal("confirm", status)
-	}
+	subject := personalSpace(t, f.overview(token)).Subject
+	id := f.subscribe(token, subject, "basic", "monthly", 0)
 	f.fake.SetStatus(id, domain.BillingCancelled)
-	if status, out := f.call("POST", "/api/v1/billing/checkout", token, map[string]any{"tier": "pro", "interval": "annual", "seats": 3}, nil); status != 200 {
+	if status, out := f.checkout(token, subject, "pro", "annual", 0); status != 200 {
 		t.Fatalf("checkout after a lost cancellation webhook: %d %v", status, out)
 	}
 	if stored, err := f.st.GetBillingSubscription(f.ctx, "paypal", id); err != nil || stored.Status != domain.BillingCancelled {
@@ -677,101 +777,58 @@ func TestPGBillingCheckoutReadsAStaleSubscriptionAgain(t *testing.T) {
 	}
 }
 
-// The Basic and Pro first-year offers are flat (PayPal takes no tiered price
-// in a trial cycle). Adding people needs consent, stays within the launch
-// offer's cap, moves the subscription to the regular annual plan with the new
-// quantity once PayPal's approval comes back, and keeps the promotion period.
-func TestPGBillingFirstYearOfferAddsPeopleAtTheRegularPrice(t *testing.T) {
+// The annual first-year offers are a trial cycle at the discount, then the
+// regular annual price, with no quantity.
+func TestPGBillingAnnualPromotionIsActive(t *testing.T) {
 	f := newBillingPG(t, time.Now().Add(30*24*time.Hour))
-	alice, token := f.login("first-year")
-	if status, out := f.call("POST", "/api/v1/billing/checkout", token, map[string]any{"tier": "pro", "interval": "annual", "seats": 5}, nil); status != http.StatusUnprocessableEntity {
-		t.Fatalf("an offer for more people than it covers: %d %v", status, out)
+	_, token := f.login("annual")
+	subject := personalSpace(t, f.overview(token)).Subject
+	id := f.subscribe(token, subject, "pro", "annual", 0)
+	sub := f.fake.Subscription(id)
+	if sub.PlanID != paypaltest.PlanID(domain.BillingPlanKey{Tier: domain.BillingTierPro, Interval: domain.BillingAnnual, Promo: true}) || sub.Status != domain.BillingActive {
+		t.Fatalf("annual promotion %+v", sub)
 	}
-	status, out := f.call("POST", "/api/v1/billing/checkout", token, map[string]any{"tier": "pro", "interval": "annual", "seats": 3}, nil)
-	if status != 200 {
-		t.Fatalf("checkout %d %v", status, out)
-	}
-	id := out["subscription_id"].(string)
-	promo := paypaltest.PlanID(domain.BillingPlanKey{Tier: domain.BillingTierPro, Interval: domain.BillingAnnual, Promo: true})
-	regular := paypaltest.PlanID(domain.BillingPlanKey{Tier: domain.BillingTierPro, Interval: domain.BillingAnnual})
-	if sub := f.fake.Subscription(id); sub.PlanID != promo || strings.Contains(string(f.fake.Bodies["POST /v1/billing/subscriptions"]), "quantity") {
-		t.Fatalf("flat checkout %+v %s", sub, f.fake.Bodies["POST /v1/billing/subscriptions"])
-	}
-	f.fake.Approve(id, time.Now())
-	if status, _ := f.call("POST", "/api/v1/billing/confirm", token, map[string]any{"subscription_id": id}, nil); status != 200 {
-		t.Fatal("confirm", status)
-	}
-	o := f.overview(token)
-	if o.Entitlement.Tier != domain.BillingTierPro || o.Seats.Limit != 3 || o.Subscription == nil || !o.Subscription.Promo || o.Subscription.PromoEndsAt == nil {
-		t.Fatalf("first-year offer %+v %+v", o.Entitlement, o.Subscription)
-	}
-	ends := *o.Subscription.PromoEndsAt
-
-	if status, out := f.call("POST", "/api/v1/billing/seats", token, map[string]any{"seats": 4}, nil); status != http.StatusPreconditionRequired || errorCode(out) != "consent_required" {
-		t.Fatalf("adding people without consent: %d %v", status, out)
-	}
-	if status, out := f.call("POST", "/api/v1/billing/seats", token, map[string]any{"seats": 11, "accept_regular_price": true}, nil); status != http.StatusUnprocessableEntity {
-		t.Fatalf("past the launch offer's cap of ten: %d %v", status, out)
-	}
-	status, out = f.call("POST", "/api/v1/billing/seats", token, map[string]any{"seats": 4, "accept_regular_price": true}, nil)
-	if status != 200 || out["approve_url"] == "" {
-		t.Fatalf("adding a person %d %v", status, out)
-	}
-	if body := string(f.fake.Bodies["POST /v1/billing/subscriptions/"+id+"/revise"]); !strings.Contains(body, `"plan_id":"`+regular+`"`) || !strings.Contains(body, `"quantity":"4"`) {
-		t.Fatalf("revision %s", body)
-	}
-	// Nothing changes before PayPal's approval comes back.
-	if o := f.overview(token); o.Seats.Limit != 3 {
-		t.Fatalf("seats before the approval %+v", o.Seats)
-	}
-	f.fake.ApproveRevision(id)
-	if status, _ := f.call("POST", "/api/v1/billing/confirm", token, map[string]any{"subscription_id": id}, nil); status != 200 {
-		t.Fatal("confirm after the revision", status)
-	}
-	o = f.overview(token)
-	if o.Seats.Limit != 4 || o.Subscription.Promo || o.Subscription.Interval != domain.BillingAnnual || o.Subscription.PromoEndsAt == nil || !o.Subscription.PromoEndsAt.Equal(ends) {
-		t.Fatalf("after the revision %+v %+v", o.Seats, o.Subscription)
-	}
-	stored, err := f.st.GetBillingSubscription(f.ctx, "paypal", id)
-	if err != nil || stored.PlanID != regular || stored.Quantity != 4 || stored.AccountID != alice.ID {
-		t.Fatalf("stored after the revision %+v %v", stored, err)
-	}
-	// Still in the first year: the cap of ten holds on the regular plan too.
-	if status, out := f.call("POST", "/api/v1/billing/seats", token, map[string]any{"seats": 11}, nil); status != http.StatusUnprocessableEntity {
-		t.Fatalf("past the cap on the regular plan in the first year: %d %v", status, out)
-	}
-	if status, out := f.call("POST", "/api/v1/billing/seats", token, map[string]any{"seats": 10}, nil); status != 200 || out["approve_url"] == "" {
-		t.Fatalf("up to the cap: %d %v", status, out)
+	s := f.mustSpace(token, subject)
+	if s.Entitlement.Tier != domain.BillingTierPro || s.Subscription == nil || !s.Subscription.Promo || s.Subscription.Interval != domain.BillingAnnual || s.NextBillingAt == nil || s.NextBillingAt.Before(time.Now().AddDate(0, 11, 0)) {
+		t.Fatalf("annual space %+v", s)
 	}
 }
 
-// Free has no limit on the people with write access (user decision,
-// 2026-12-02); its storage stays 1 GiB a space.
-func TestPGBillingFreeInvitesAnyNumberOfWriters(t *testing.T) {
+// An operator's grant gives a space Enterprise without payment: its storage
+// follows, and a checkout is refused while the grant lasts.
+func TestPGBillingOperatorGrant(t *testing.T) {
 	f := newBillingPG(t, time.Now().Add(30*24*time.Hour))
-	owner, token := f.login("free-team")
-	repo, err := f.ids.CreateRepository(f.ctx, owner, "free-team-"+domain.NewID("")[:8])
+	_, token := f.login("operator-owned")
+	subject := personalSpace(t, f.overview(token)).Subject
+	grant, err := app.GrantBilling(f.ctx, f.st, app.BillingGrant{Subject: subject, Tier: domain.BillingTierEnterprise, Actor: "test-operator"}, time.Now().UTC())
 	if err != nil {
 		t.Fatal(err)
 	}
-	for i := 0; i < 8; i++ {
-		writer, _ := f.login("free-writer")
-		status, out := f.call("POST", "/api/v1/repositories/"+repo.ID+"/invites", token, map[string]any{"email": writer.Email, "role": "member"}, nil)
-		if status != 200 {
-			t.Fatalf("invitation %d on Free: %d %v", i, status, out)
-		}
-		if _, err := f.ids.AcceptInvite(f.ctx, writer, out["token"].(string)); err != nil {
-			t.Fatalf("acceptance %d on Free: %v", i, err)
-		}
+	if plan, included := f.plan(subject.ID); plan != domain.StoragePlanEnterprisePool || included != domain.TiB {
+		t.Fatalf("granted space %q %d", plan, included)
 	}
-	if err := f.billing.Pass(f.ctx); err != nil {
+	s := f.mustSpace(token, subject)
+	if s.Entitlement.Tier != domain.BillingTierEnterprise || s.PayerLeft || s.Subscription == nil || s.Subscription.Provider != domain.BillingProviderOperator {
+		t.Fatalf("granted overview %+v", s)
+	}
+	if status, out := f.checkout(token, subject, "pro", "monthly", 0); status != http.StatusConflict || errorCode(out) != "subscription_exists" {
+		t.Fatalf("checkout over a grant: %d %v", status, out)
+	}
+	if _, err := app.RevokeBillingGrant(f.ctx, f.st, grant.SubscriptionID, time.Now().UTC()); err != nil {
 		t.Fatal(err)
 	}
-	o := f.overview(token)
-	if o.Seats != (domain.BillingSeatUsage{Used: 9, Unlimited: true}) {
-		t.Fatalf("free seats %+v", o.Seats)
+	if plan, _ := f.plan(subject.ID); plan != "free" {
+		t.Fatalf("after the grant %q", plan)
 	}
-	if s := personalSpace(t, o); s.Plan != "free" || s.LimitBytes != domain.GiB {
-		t.Fatalf("free storage %+v", s)
+	// A grant that has ended no longer holds the space.
+	until := time.Now().UTC().Add(time.Second)
+	if _, err := app.GrantBilling(f.ctx, f.st, app.BillingGrant{Subject: subject, Tier: domain.BillingTierEnterprise, Until: &until, Actor: "test-operator"}, time.Now().UTC()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.db.Exec(f.ctx, `UPDATE billing_subscriptions SET current_period_end=now()-interval '1 minute' WHERE provider='operator' AND subject_id=$1 AND status='ACTIVE'`, subject.ID); err != nil {
+		t.Fatal(err)
+	}
+	if status, out := f.checkout(token, subject, "pro", "monthly", 0); status != 200 {
+		t.Fatalf("checkout after a grant ended: %d %v", status, out)
 	}
 }

@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"log"
 	"os"
+	"strconv"
 	"strings"
 	"time"
 
@@ -71,6 +72,14 @@ func newBilling(st store.Store, publicURL string, plans map[domain.BillingPlanKe
 		}
 		promotion.Until = until.UTC()
 	}
+	grace := app.DefaultEnterpriseGrace
+	if raw := strings.TrimSpace(os.Getenv("BILLING_ENTERPRISE_GRACE_DAYS")); raw != "" {
+		days, err := strconv.Atoi(raw)
+		if err != nil || days < 0 || days > 365 {
+			return nil, fmt.Errorf("BILLING_ENTERPRISE_GRACE_DAYS must be a number of days from 0 to 365")
+		}
+		grace = time.Duration(days) * 24 * time.Hour
+	}
 	client, err := paypal.New(paypal.Config{
 		Environment:  paypal.Environment(strings.TrimSpace(os.Getenv("PAYPAL_ENV"))),
 		ClientID:     os.Getenv("PAYPAL_CLIENT_ID"),
@@ -84,5 +93,5 @@ func newBilling(st store.Store, publicURL string, plans map[domain.BillingPlanKe
 	if origin == "" {
 		origin = publicURL
 	}
-	return app.NewBillingService(client, billingStore, app.BillingConfig{Plans: plans, Promotion: promotion, ReturnURL: origin + "/settings/billing"})
+	return app.NewBillingService(client, billingStore, app.BillingConfig{Plans: plans, Promotion: promotion, ReturnURL: origin + "/settings/billing", EnterpriseGrace: grace})
 }

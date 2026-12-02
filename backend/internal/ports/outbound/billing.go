@@ -99,24 +99,37 @@ type BillingWebhookDelivery struct {
 	Body             []byte
 }
 
-// BillingStore keeps subscriptions and processed provider events, and puts
-// the storage policy entitlements decide on the spaces. Only the PostgreSQL
-// store implements it; without it billing is unavailable.
+// BillingStore keeps subscriptions and processed provider events, answers
+// who manages a subject, and puts the storage policies entitlements decide
+// on the spaces. Only the PostgreSQL store implements it; without it billing
+// is unavailable.
 type BillingStore interface {
 	// SaveBillingSubscription inserts or replaces a subscription by its
-	// provider ID. A stored subscription keeps its account: saving one under
-	// another account answers domain.ErrConflict. A second active
-	// subscription of an account answers domain.ErrSubscriptionExists.
-	// ActivatedAt, once set, is kept; CurrentPeriodEnd is kept when the new
-	// value is nil.
+	// provider ID. A stored subscription keeps its subject and its buyer:
+	// saving one under another subject answers domain.ErrConflict. A second
+	// active subscription of a subject answers domain.ErrSubscriptionExists.
+	// ActivatedAt and ShortfallDueAt, once set, are kept;
+	// CurrentPeriodEnd is kept when the new value is nil.
 	SaveBillingSubscription(context.Context, domain.BillingSubscription) (domain.BillingSubscription, error)
 	GetBillingSubscription(ctx context.Context, provider, subscriptionID string) (domain.BillingSubscription, error)
-	ListBillingSubscriptions(ctx context.Context, accountID string) ([]domain.BillingSubscription, error)
-	// BillingSubscriptionsToRefresh lists, oldest read first, subscriptions
-	// whose state may have changed without a webhook reaching the server:
-	// approved, active or suspended ones last read before updatedBefore, and
-	// pending ones among them created after pendingSince. At most limit.
+	// ListBillingSubscriptions answers a subject's subscriptions, latest
+	// first.
+	ListBillingSubscriptions(ctx context.Context, subject domain.BillingSubject) ([]domain.BillingSubscription, error)
+	// BillingSubscriptionsToRefresh lists, oldest read first, PayPal
+	// subscriptions whose state may have changed without a webhook reaching
+	// the server: approved, active or suspended ones last read before
+	// updatedBefore, and pending ones among them created after
+	// pendingSince. At most limit.
 	BillingSubscriptionsToRefresh(ctx context.Context, updatedBefore, pendingSince time.Time, limit int) ([]domain.BillingSubscription, error)
+	// ActiveEnterpriseSubscriptions lists the active PayPal Enterprise
+	// subscriptions, whose bundles are compared with their people.
+	ActiveEnterpriseSubscriptions(ctx context.Context) ([]domain.BillingSubscription, error)
+	// SetBillingShortfall sets or clears (nil) when an Enterprise
+	// subscription's bundles were due to cover its people.
+	SetBillingShortfall(ctx context.Context, provider, subscriptionID string, due *time.Time) error
+	// ClearBillingPeriod forgets a subscription's paid period, for one the
+	// server refused, so that it never entitles.
+	ClearBillingPeriod(ctx context.Context, provider, subscriptionID string) error
 	// RecordBillingEvent stores a provider event ID and answers false when it
 	// was stored before.
 	RecordBillingEvent(ctx context.Context, provider, eventID, eventType, resourceID string) (bool, error)
@@ -124,34 +137,58 @@ type BillingStore interface {
 	// PruneBillingEvents deletes the events received before a time, which
 	// the provider no longer delivers again, and answers how many.
 	PruneBillingEvents(ctx context.Context, before time.Time) (int64, error)
+	// BillingStartedAt answers when billing first ran on this database,
+	// storing now the first time.
+	BillingStartedAt(ctx context.Context, now time.Time) (time.Time, error)
 	// WithinBilling runs fn in one transaction.
 	WithinBilling(context.Context, func(context.Context) error) error
 
-	// ApplyBillingPolicies puts on every space the storage policy of the best
-	// entitling subscription of the account it is billed to at now (a
-	// personal space's user, an organization's creator while the creator is
-	// an owner), Free when none, and answers how many spaces changed. A space whose plan the operator provisioned (team,
-	// enterprise) is left alone. accountID limits the work to the spaces
-	// billed to that account; empty means every space.
-	ApplyBillingPolicies(ctx context.Context, accountID string, now time.Time) (int, error)
-	// BillingSpaces answers the spaces billed to an account with their storage.
-	BillingSpaces(ctx context.Context, accountID string) ([]domain.BillingSpace, error)
+	// ApplyBillingPolicies puts on every space the storage policy of its
+	// entitlement at now and answers how many spaces changed: an
+	// organization of an enterprise with an entitling Enterprise
+	// subscription gets the enterprise's pool; any other space its own
+	// subscription, Free without one. A space whose plan the operator
+	// provisioned (team, enterprise) is left alone. subject limits the work
+	// to its spaces; nil means every space.
+	ApplyBillingPolicies(ctx context.Context, subject *domain.BillingSubject, now time.Time) (int, error)
+	// BillingManagedSubjects answers the subjects an account manages: its
+	// personal space, the organizations it owns and the enterprises it
+	// owns.
+	BillingManagedSubjects(ctx context.Context, account string) ([]BillingSubjectInfo, error)
+	// BillingFindSubject answers the space (a user's or an organization's
+	// namespace) or the enterprise with a slug, domain.ErrNotFound when
+	// there is none.
+	BillingFindSubject(ctx context.Context, kind domain.BillingSubjectKind, slug string) (BillingSubjectInfo, error)
+	// BillingCanManage says whether an account manages a subject.
+	BillingCanManage(ctx context.Context, account string, subject domain.BillingSubject) (bool, error)
+	// BillingSubjectStorage answers what a subject holds against its plan:
+	// a namespace its own storage, an enterprise its organizations together.
+	BillingSubjectStorage(ctx context.Context, subject domain.BillingSubject) (domain.BillingStorage, error)
+	// BillingEnterprisePeople answers the people with write access in an
+	// enterprise's organizations.
+	BillingEnterprisePeople(ctx context.Context, enterpriseID string) (int, error)
+	// BillingEnterpriseCreatedAt answers when an enterprise was created
+	// (domain.ErrNotFound for none).
+	BillingEnterpriseCreatedAt(ctx context.Context, enterpriseID string) (time.Time, error)
 	// BillingSpacesOver answers the spaces holding more than the given bytes.
-	BillingSpacesOver(ctx context.Context, bytes int64) ([]domain.BillingSpace, error)
+	BillingSpacesOver(ctx context.Context, bytes int64) ([]BillingStorageAlert, error)
+}
 
-	// BillingSeatPool answers the pool whose plan governs a space's seats:
-	// the account it is billed to with that account's entitlement at now,
-	// or, for an organization billed to nobody, the organization alone on
-	// Free. ok is false for a space that does not exist.
-	BillingSeatPool(ctx context.Context, namespaceID string, now time.Time) (pool domain.BillingSeatPool, ok bool, err error)
-	// BillingSeatHolders answers the people with write access in a pool's
-	// spaces, its account included, by user ID with each one's email in lower
-	// case. In a transaction it first takes the pool's seat lock, so two
-	// changes in one pool are counted one after the other.
-	BillingSeatHolders(ctx context.Context, pool domain.BillingSeatPool) (map[string]string, error)
-	// ClearBillingPeriod forgets a subscription's paid period, for one the
-	// server refused, so that it never entitles.
-	ClearBillingPeriod(ctx context.Context, provider, subscriptionID string) error
+// BillingSubjectInfo is a subject with what names it on the billing page.
+type BillingSubjectInfo struct {
+	Subject domain.BillingSubject
+	// Kind is user, organization or enterprise.
+	Kind string
+	Slug string
+	Name string
+}
+
+// BillingStorageAlert is a space past the operator's alert size.
+type BillingStorageAlert struct {
+	NamespaceID  string
+	Kind         string
+	Plan         string
+	CurrentBytes int64
 }
 
 // StorageWriteState answers the storage policy and bytes of the space that

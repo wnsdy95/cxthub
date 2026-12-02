@@ -17,7 +17,7 @@
 BEGIN;
 DO $grant$
 DECLARE
-  new_tables text[] := ARRAY['billing_subscriptions', 'billing_events'];
+  new_tables text[] := ARRAY['billing_subscriptions', 'billing_events', 'billing_state'];
   -- The tables the server deletes rows from.
   deleted_from text[] := ARRAY['billing_events'];
   account record;

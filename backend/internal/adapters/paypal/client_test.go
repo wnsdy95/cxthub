@@ -27,7 +27,7 @@ func TestAFlatPlanIsSubscribedWithoutAQuantity(t *testing.T) {
 	defer fake.Close()
 	c := client(t, fake, paypaltest.ClientSecret)
 	plan := paypaltest.PlanID(domain.BillingPlanKey{Tier: domain.BillingTierPro, Interval: domain.BillingAnnual, Promo: true})
-	request := outbound.BillingSubscriptionRequest{PlanID: plan, CustomID: "usr_1", ReturnURL: "https://cxthub.test/r", CancelURL: "https://cxthub.test/c", RequestID: "checkout-flat"}
+	request := outbound.BillingSubscriptionRequest{PlanID: plan, CustomID: "namespace:ns_1", ReturnURL: "https://cxthub.test/r", CancelURL: "https://cxthub.test/c", RequestID: "checkout-flat"}
 	created, err := c.CreateSubscription(context.Background(), request)
 	if err != nil || created.Quantity != 1 || strings.Contains(string(fake.Bodies["POST /v1/billing/subscriptions"]), "quantity") {
 		t.Fatalf("flat subscription %+v %v %s", created, err, fake.Bodies["POST /v1/billing/subscriptions"])
@@ -61,12 +61,12 @@ func TestSubscriptionLifecycleAgainstTheStandIn(t *testing.T) {
 	defer fake.Close()
 	c := client(t, fake, paypaltest.ClientSecret)
 	ctx := context.Background()
-	plan := paypaltest.PlanID(domain.BillingPlanKey{Tier: domain.BillingTierPro, Interval: domain.BillingMonthly, Promo: true})
-	created, err := c.CreateSubscription(ctx, outbound.BillingSubscriptionRequest{PlanID: plan, Quantity: 4, CustomID: "usr_1", ReturnURL: "https://cxthub.test/settings/billing?paypal=return", CancelURL: "https://cxthub.test/settings/billing?paypal=cancel", RequestID: "checkout-1"})
+	plan := paypaltest.PlanID(domain.BillingPlanKey{Tier: domain.BillingTierEnterprise, Interval: domain.BillingMonthly, Promo: true})
+	created, err := c.CreateSubscription(ctx, outbound.BillingSubscriptionRequest{PlanID: plan, Quantity: 4, CustomID: "enterprise:ep_1", ReturnURL: "https://cxthub.test/settings/billing?paypal=return", CancelURL: "https://cxthub.test/settings/billing?paypal=cancel", RequestID: "checkout-1"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if created.Status != domain.BillingApprovalPending || created.Quantity != 4 || created.CustomID != "usr_1" || !strings.HasPrefix(created.ApproveURL, "https://www.sandbox.paypal.com/") {
+	if created.Status != domain.BillingApprovalPending || created.Quantity != 4 || created.CustomID != "enterprise:ep_1" || !strings.HasPrefix(created.ApproveURL, "https://www.sandbox.paypal.com/") {
 		t.Fatalf("created %+v", created)
 	}
 	if body := string(fake.Bodies["POST /v1/billing/subscriptions"]); !strings.Contains(body, `"quantity":"4"`) || strings.Contains(body, "amount") || strings.Contains(body, "price") {
@@ -113,15 +113,15 @@ func TestPlansAreReadInTheServersTerms(t *testing.T) {
 	if flat.Cycles[0].Price.Total(1) != 8400 || flat.Cycles[1].Price.Total(1) != 12000 {
 		t.Fatalf("flat prices %+v", flat.Cycles)
 	}
-	tiered, err := c.GetPlan(context.Background(), paypaltest.PlanID(domain.BillingPlanKey{Tier: domain.BillingTierPro, Interval: domain.BillingAnnual}))
+	bundles, err := c.GetPlan(context.Background(), paypaltest.PlanID(domain.BillingPlanKey{Tier: domain.BillingTierEnterprise, Interval: domain.BillingAnnual}))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !tiered.QuantitySupported || len(tiered.Cycles) != 1 || tiered.Cycles[0].Trial {
-		t.Fatalf("tiered plan %+v", tiered)
+	if !bundles.QuantitySupported || len(bundles.Cycles) != 1 || bundles.Cycles[0].Trial {
+		t.Fatalf("enterprise plan %+v", bundles)
 	}
-	if got := tiered.Cycles[0].Price.Total(4); got != 24000+12000 {
-		t.Fatalf("regular price of four people: %d", got)
+	if got := bundles.Cycles[0].Price.Total(3); got != 3*190000 {
+		t.Fatalf("regular price of three bundles: %d", got)
 	}
 }
 

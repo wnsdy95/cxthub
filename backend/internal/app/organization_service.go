@@ -215,11 +215,7 @@ func (s *IdentityService) mutateUpdateOrganizationMember(ctx context.Context, ac
 	now := time.Now().UTC()
 	membership := domain.OrganizationMembership{OrganizationID: organizationID, UserID: targetID, Role: role, CreatedAt: now}
 	audit := organizationAudit(ctx, organizationID, actorID, "organization.member.updated", "user", targetID, string(role), now)
-	namespace, err := s.organizationNamespace(ctx, organizationID)
-	if err != nil {
-		return err
-	}
-	return s.guardSeats(ctx, namespace, func() error { return s.organization.AddOrganizationMemberWithAudit(ctx, membership, audit) })
+	return s.organization.AddOrganizationMemberWithAudit(ctx, membership, audit)
 }
 
 func (s *IdentityService) checkOrganizationRemoval(ctx context.Context, actorID, organizationID, targetID string) error {
@@ -288,12 +284,7 @@ func (s *IdentityService) mutateUpdateOrganizationPolicy(ctx context.Context, ac
 		return domain.OrganizationPolicy{}, err
 	}
 	audit := organizationAudit(ctx, policy.OrganizationID, actorID, "organization.policy.updated", "organization", policy.OrganizationID, "", policy.UpdatedAt)
-	namespace, err := s.organizationNamespace(ctx, policy.OrganizationID)
-	if err != nil {
-		return domain.OrganizationPolicy{}, err
-	}
-	// A default role of member or above gives every member write access.
-	if err := s.guardSeats(ctx, namespace, func() error { return s.organization.PutOrganizationPolicyWithAudit(ctx, policy, audit) }); err != nil {
+	if err := s.organization.PutOrganizationPolicyWithAudit(ctx, policy, audit); err != nil {
 		return domain.OrganizationPolicy{}, err
 	}
 	return policy, nil
@@ -343,11 +334,7 @@ func (s *IdentityService) mutateCreateOrganizationRepository(ctx context.Context
 	}
 	owner := domain.Membership{RepositoryID: repository.ID, UserID: actor.ID, Role: domain.RoleOwner, CreatedAt: now}
 	audit := organizationAudit(ctx, organizationID, actor.ID, "organization.repository.created", "repository", repository.ID, "", now)
-	// The creator becomes the repository's owner, which may give a member
-	// write access for the first time.
-	if err := s.guardSeats(ctx, organizationRecord.NamespaceID, func() error {
-		return s.organization.CreateOrganizationRepositoryWithAudit(ctx, repository, owner, audit)
-	}); err != nil {
+	if err := s.organization.CreateOrganizationRepositoryWithAudit(ctx, repository, owner, audit); err != nil {
 		return domain.Repository{}, err
 	}
 	return repository, nil

@@ -113,21 +113,6 @@ func (s *IdentityService) CreateCollaborationInvitation(ctx context.Context, act
 		if err != nil {
 			return CollaborationInvitation{}, err
 		}
-		if kind == "organization" && s.seats != nil {
-			writes, err := s.organizationGrantsWrite(ctx, space, role)
-			if err != nil {
-				return CollaborationInvitation{}, err
-			}
-			namespace, err := s.organizationNamespace(ctx, space)
-			if err != nil {
-				return CollaborationInvitation{}, err
-			}
-			if writes {
-				if err := s.admitInvitation(ctx, namespace, email); err != nil {
-					return CollaborationInvitation{}, err
-				}
-			}
-		}
 		invites, err := st.ListCollaborationInvites(ctx, kind, space, "")
 		if err != nil {
 			return CollaborationInvitation{}, err

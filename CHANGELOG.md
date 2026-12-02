@@ -9,27 +9,32 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
-- Paid plans on a hosted CXTHub, bought through PayPal subscriptions: Free
-  (any number of people, 1 GiB), Basic (up to five people, 10 GiB), Pro (three people
-  or more, 100 GiB) and Unlimited (bundles of ten people, 1 TiB of fair use
-  per bundle), monthly or annual, with a launch promotion until
-  `BILLING_PROMO_UNTIL`: the first month of a monthly plan free, and a
-  first-year price on annual plans (Basic $84 for 1 person, Pro $144 for 3,
-  Unlimited $582 per bundle); people added to a Basic or Pro first-year
-  offer cost nothing more until the renewal, after which everyone is charged
-  the regular price. The server creates the subscription at PayPal,
-  confirms it by reading it back, follows PayPal's verified webhook, and puts
-  the plan's storage on every space the account owns. Prices are held by the
-  PayPal plans, which the server checks against its own; a client never names
-  an amount. A server without the PayPal variables has no billing, and its
-  billing routes answer 503. See [docs/BILLING.md](docs/BILLING.md).
-- With billing on, giving one more person write access than the paid plan of
-  the space's owner covers is refused with `402 seat_limit`; people who
-  already have access keep it. Free has no limit on people.
-- Migration 0173 adds the tables `billing_subscriptions` and
-  `billing_events` and the storage plans `basic`, `pro` and `unlimited`. Run
-  `schemas/db/runtime_rights/0173.sql` as the migration principal before the
-  API starts. See "Upgrading to 0173" in
+- Paid plans on a hosted CXTHub, bought through PayPal subscriptions, with
+  no limit on people in any plan: Free (1 GiB), Basic ($12 a month or $120 a
+  year, 10 GiB) and Pro ($24 or $240, 100 GiB) for a personal space or an
+  organization, and Enterprise for an enterprise account ($190 a month or
+  $1,900 a year per ten people, 1 TiB of fair use per ten people shared by
+  its organizations). A launch promotion until `BILLING_PROMO_UNTIL`, once a
+  space: the first month of a monthly plan free, and the first year of an
+  annual plan 30% off (Basic) or 40% off (Pro, Enterprise). A plan belongs to
+  its space, not to the person who paid: every owner manages it, and it stays
+  when the owner who paid leaves. Prices are held by the PayPal plans, which
+  the server checks against its own; a client never names an amount. A
+  server without the PayPal variables has no billing, and its billing routes
+  answer 503. See [docs/PRICING.md](docs/PRICING.md).
+- With billing on, creating or changing an enterprise's domain claims, OIDC
+  and SAML connections, SAML signing keys, access approval policy and owner
+  recovery needs an Enterprise subscription (`402
+  enterprise_subscription_required`); sign-ins and settings already in place
+  keep working, and an enterprise that existed before billing keeps them
+  open for `BILLING_ENTERPRISE_GRACE_DAYS` (30).
+- `cxt-admin billing-grant` gives a space or an enterprise a plan without
+  payment (the operator's own, before billing is turned on), lists a
+  subject's subscriptions, and revokes a grant.
+- Migration 0173 adds the tables `billing_subscriptions`, `billing_events`
+  and `billing_state` and the storage plans `basic`, `pro` and
+  `enterprise_pool`. Run `schemas/db/runtime_rights/0173.sql` as the
+  migration principal before the API starts. See "Upgrading to 0173" in
   [docs/DATABASE_MIGRATIONS.md](docs/DATABASE_MIGRATIONS.md#upgrading-to-0173).
 
 ### Changed

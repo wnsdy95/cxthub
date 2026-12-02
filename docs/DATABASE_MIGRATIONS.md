@@ -58,7 +58,7 @@ and offline tooling; production roots do not receive its apply capability.
 This source release requires the complete 173-file SQL bundle, from
 `0001_init.sql` through `0173_billing.sql`. Its catalog
 digest is
-`811d0b6e990775d17da5c1ad0f7e41029b1c9d3acc4421e53bb8942b66653bd7`, matching
+`2418906ac0f09663b0bfa67a8955d7f9004bb5135e9cb5bc3ee9eb8c73951a09`, matching
 `releasedMigrationCatalogSHA256` in
 `backend/internal/adapters/store/migration_manifest.go`. Ship that exact bundle
 with the corresponding API, MCP, worker and operator artifacts. The current
@@ -281,10 +281,11 @@ updated with it) and every profile's token activity answers "internal server
 error", and the log says `permission denied for table anchored_session_usage`. Both runtime
 services need it: the API writes usage and publications, and the MCP service's
 principal is given the same rights so that what either may do stays the same.
-Migration 0173 creates two tables, `billing_subscriptions` and
-`billing_events`, with a script of its own that follows the same rule: a
-principal that reads `repos` reads them, and a principal that writes `repos`
-inserts and updates in both and deletes from `billing_events` (processed
+Migration 0173 creates three tables, `billing_subscriptions`,
+`billing_events` and `billing_state`, with a script of its own that follows
+the same rule: a principal that reads `repos` reads them, and a principal that
+writes `repos` inserts and updates in all three and deletes from
+`billing_events` (processed
 events are deleted once PayPal no longer delivers them again). Run it after
 `--apply`, as the migration principal:
 
@@ -509,9 +510,9 @@ when each cxt uploads its sessions again.
 
 ### Upgrading to 0173
 
-A database that holds 0172 needs only 0173. It adds the two billing tables
-(see [billing](BILLING.md)) and lets `storage_accounts.plan` hold `basic`,
-`pro` and `unlimited`; it changes no row and destroys nothing. The two releases
+A database that holds 0172 needs only 0173. It adds the three billing tables
+(see [pricing](PRICING.md)) and lets `storage_accounts.plan` hold `basic`,
+`pro` and `enterprise_pool`; it changes no row and destroys nothing. The two releases
 still do not share a database:
 
 - A server of the previous release does not start on a database with 0173:
@@ -535,11 +536,12 @@ So, in a window, as for [0172](#upgrading-to-0172):
    On Render, check that `cxthub-mcp` started a new deploy of this release
    after it was resumed, as for 0172.
 
-Billing stays off until its variables are set ([billing](BILLING.md#configuration)).
-Once it is on, every space without an operator-provisioned plan gets the plan
-of its owners' subscriptions, Free (1 GiB) without one, within five minutes:
-before turning billing on, check that no space you mean to keep writable holds
-more than its plan (`SELECT namespace_id, current_bytes FROM storage_accounts
+Billing stays off until its variables are set (`deploy/RENDER.md`). Once it
+is on, every space without an operator-provisioned plan gets the plan of its
+own subscription (or of its enterprise's Enterprise), Free (1 GiB) without
+one, within five minutes: before turning billing on, give the operator's own
+spaces and enterprises Enterprise with `cxt-admin billing-grant`, and check
+that no other space you mean to keep writable holds more than its plan (`SELECT namespace_id, current_bytes FROM storage_accounts
 ORDER BY current_bytes DESC`).
 
 To see that it worked, as the operator:
@@ -548,7 +550,7 @@ To see that it worked, as the operator:
 SELECT version FROM schema_migrations WHERE version = '0173_billing.sql';
 SELECT grantee, table_name, string_agg(privilege_type, ', ' ORDER BY privilege_type)
   FROM information_schema.role_table_grants
- WHERE table_name IN ('billing_subscriptions', 'billing_events') GROUP BY 1, 2;
+ WHERE table_name IN ('billing_subscriptions', 'billing_events', 'billing_state') GROUP BY 1, 2;
 ```
 
 0173 is fixed forward. If the previous release must run again, restore the

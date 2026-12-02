@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Create what CXTHub billing needs in one PayPal environment: the catalog
-# product, the twelve subscription plans and the webhook, and print the
+# product, the twelve subscription plans (Basic, Pro, Enterprise x monthly,
+# annual x launch promotion, regular) and the webhook, and print the
 # variables to set on the API service. See docs/BILLING.md.
 #
 #   scripts/paypal-billing-setup.sh sandbox|live OUT_DIR [WEBHOOK_URL]
@@ -92,16 +93,6 @@ fixed() { # TENURE SEQ UNIT TOTAL PRICE
 	jq -cn --arg t "$1" --argjson s "$2" --arg u "$3" --argjson n "$4" --arg p "$5" \
 		'{tenure_type:$t,sequence:$s,total_cycles:$n,frequency:{interval_unit:$u,interval_count:1},pricing_scheme:{fixed_price:{value:$p,currency_code:"USD"}}}'
 }
-tiered() { # TENURE SEQ UNIT TOTAL TIERS
-	jq -cn --arg t "$1" --argjson s "$2" --arg u "$3" --argjson n "$4" --argjson tiers "$5" \
-		'{tenure_type:$t,sequence:$s,total_cycles:$n,frequency:{interval_unit:$u,interval_count:1},pricing_scheme:{pricing_model:"TIERED",tiers:$tiers}}'
-}
-two_tiers() { # FIRST_END FIRST_AMOUNT SECOND_END(empty = open) SECOND_AMOUNT
-	jq -cn --arg e1 "$1" --arg a1 "$2" --arg e2 "$3" --arg a2 "$4" '
-	  [{starting_quantity:"1",ending_quantity:$e1,amount:{value:$a1,currency_code:"USD"}},
-	   ({starting_quantity:(($e1|tonumber)+1|tostring),amount:{value:$a2,currency_code:"USD"}}
-	    + (if $e2=="" then {} else {ending_quantity:$e2} end))]'
-}
 flat_plan() { QUANTITY=false plan "$@"; }
 plan() { # KEY NAME CYCLES
 	local key=$1 name=$2 cycles=$3 body id
@@ -119,27 +110,23 @@ plan() { # KEY NAME CYCLES
 	log "plan $key $id"
 }
 
-# Basic: the first person $12, persons two to five $8 each; annual x10.
-# PayPal refuses a last tier with an end ("Tier(s) are missing for some
-# quantities"), so the second tier is open and the server allows at most five
-# people.
-plan BASIC_MONTHLY_PROMO "CXTHub Basic, monthly, first month free" "[$(free_trial MONTH),$(tiered REGULAR 2 MONTH 0 "$(two_tiers 1 12 "" 8)")]"
-plan BASIC_MONTHLY_REGULAR "CXTHub Basic, monthly" "[$(tiered REGULAR 1 MONTH 0 "$(two_tiers 1 12 "" 8)")]"
-# PayPal takes no tiered price in a trial cycle, so the first-year offers of
-# Basic and Pro are flat: a fixed price for the people the tier includes, and
-# no quantity. Adding people moves a subscription to the regular annual plan.
-flat_plan BASIC_ANNUAL_PROMO "CXTHub Basic, annual, first year 30% off (1 person)" "[$(fixed TRIAL 1 YEAR 1 84),$(fixed REGULAR 2 YEAR 0 120)]"
-plan BASIC_ANNUAL_REGULAR "CXTHub Basic, annual" "[$(tiered REGULAR 1 YEAR 0 "$(two_tiers 1 120 "" 80)")]"
-# Pro: persons one to three $8 each ($24), from the fourth $12 each; annual x10.
-plan PRO_MONTHLY_PROMO "CXTHub Pro, monthly, first month free" "[$(free_trial MONTH),$(tiered REGULAR 2 MONTH 0 "$(two_tiers 3 8 "" 12)")]"
-plan PRO_MONTHLY_REGULAR "CXTHub Pro, monthly" "[$(tiered REGULAR 1 MONTH 0 "$(two_tiers 3 8 "" 12)")]"
-flat_plan PRO_ANNUAL_PROMO "CXTHub Pro, annual, first year 40% off (3 people)" "[$(fixed TRIAL 1 YEAR 1 144),$(fixed REGULAR 2 YEAR 0 240)]"
-plan PRO_ANNUAL_REGULAR "CXTHub Pro, annual" "[$(tiered REGULAR 1 YEAR 0 "$(two_tiers 3 80 "" 120)")]"
-# Unlimited: the quantity is the number of 10-person bundles.
-plan UNLIMITED_MONTHLY_PROMO "CXTHub Unlimited, monthly per 10 people, first month free" "[$(free_trial MONTH),$(fixed REGULAR 2 MONTH 0 97)]"
-plan UNLIMITED_MONTHLY_REGULAR "CXTHub Unlimited, monthly per 10 people" "[$(fixed REGULAR 1 MONTH 0 97)]"
-plan UNLIMITED_ANNUAL_PROMO "CXTHub Unlimited, annual per 10 people, first year 40% off" "[$(fixed TRIAL 1 YEAR 1 582),$(fixed REGULAR 2 YEAR 0 970)]"
-plan UNLIMITED_ANNUAL_REGULAR "CXTHub Unlimited, annual per 10 people" "[$(fixed REGULAR 1 YEAR 0 970)]"
+# Basic and Pro: a fixed price, any number of people, no quantity. Monthly
+# plans start with a free month during the launch promotion; annual ones with
+# a discounted first year.
+flat_plan BASIC_MONTHLY_PROMO "CXTHub Basic, monthly, first month free" "[$(free_trial MONTH),$(fixed REGULAR 2 MONTH 0 12)]"
+flat_plan BASIC_MONTHLY_REGULAR "CXTHub Basic, monthly" "[$(fixed REGULAR 1 MONTH 0 12)]"
+flat_plan BASIC_ANNUAL_PROMO "CXTHub Basic, annual, first year 30% off" "[$(fixed TRIAL 1 YEAR 1 84),$(fixed REGULAR 2 YEAR 0 120)]"
+flat_plan BASIC_ANNUAL_REGULAR "CXTHub Basic, annual" "[$(fixed REGULAR 1 YEAR 0 120)]"
+flat_plan PRO_MONTHLY_PROMO "CXTHub Pro, monthly, first month free" "[$(free_trial MONTH),$(fixed REGULAR 2 MONTH 0 24)]"
+flat_plan PRO_MONTHLY_REGULAR "CXTHub Pro, monthly" "[$(fixed REGULAR 1 MONTH 0 24)]"
+flat_plan PRO_ANNUAL_PROMO "CXTHub Pro, annual, first year 40% off" "[$(fixed TRIAL 1 YEAR 1 144),$(fixed REGULAR 2 YEAR 0 240)]"
+flat_plan PRO_ANNUAL_REGULAR "CXTHub Pro, annual" "[$(fixed REGULAR 1 YEAR 0 240)]"
+# Enterprise: the quantity is the number of 10-person bundles, a fixed price
+# for each ($19 a person a month).
+plan ENTERPRISE_MONTHLY_PROMO "CXTHub Enterprise, monthly per 10 people, first month free" "[$(free_trial MONTH),$(fixed REGULAR 2 MONTH 0 190)]"
+plan ENTERPRISE_MONTHLY_REGULAR "CXTHub Enterprise, monthly per 10 people" "[$(fixed REGULAR 1 MONTH 0 190)]"
+plan ENTERPRISE_ANNUAL_PROMO "CXTHub Enterprise, annual per 10 people, first year 40% off" "[$(fixed TRIAL 1 YEAR 1 1140),$(fixed REGULAR 2 YEAR 0 1900)]"
+plan ENTERPRISE_ANNUAL_REGULAR "CXTHub Enterprise, annual per 10 people" "[$(fixed REGULAR 1 YEAR 0 1900)]"
 
 # The webhook, or the one already registered for the URL.
 events='[{"name":"BILLING.SUBSCRIPTION.ACTIVATED"},{"name":"BILLING.SUBSCRIPTION.CANCELLED"},{"name":"BILLING.SUBSCRIPTION.SUSPENDED"},{"name":"BILLING.SUBSCRIPTION.EXPIRED"},{"name":"BILLING.SUBSCRIPTION.PAYMENT.FAILED"},{"name":"BILLING.SUBSCRIPTION.UPDATED"},{"name":"BILLING.SUBSCRIPTION.RE-ACTIVATED"},{"name":"PAYMENT.SALE.COMPLETED"}]'
