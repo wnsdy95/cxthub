@@ -48,6 +48,11 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Migration 0174 lets a subscription name a repository and makes a live
   subscription follow the units in the database. It needs no rights script.
   See "Upgrading to 0174".
+- Migration 0175 adds `cxt_billing_put_policy`, the one function through
+  which billing puts its policy on a space, since the server's runtime
+  account may not write a storage policy itself. Run
+  `schemas/db/runtime_rights/0175.sql` as the migration principal before
+  turning billing on. See "Upgrading to 0175".
 
 ### Changed
 

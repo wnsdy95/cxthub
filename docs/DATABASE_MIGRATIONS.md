@@ -55,10 +55,10 @@ and offline tooling; production roots do not receive its apply capability.
 
 ## Current release catalog
 
-This source release requires the complete 174-file SQL bundle, from
-`0001_init.sql` through `0174_billing_units.sql`. Its catalog
+This source release requires the complete 175-file SQL bundle, from
+`0001_init.sql` through `0175_billing_policy_function.sql`. Its catalog
 digest is
-`09f71e2fbe9358ee94e11fa05746a97927366f26738e8296bf00faa182e88e11`, matching
+`c88447a787b23807d853d955bfbb87a91d5ebf603f115b598e76341a7a0073af`, matching
 `releasedMigrationCatalogSHA256` in
 `backend/internal/adapters/store/migration_manifest.go`. Ship that exact bundle
 with the corresponding API, MCP, worker and operator artifacts. The current
@@ -295,8 +295,24 @@ psql "$CXT_POSTGRES_DSN" -v ON_ERROR_STOP=1 -f schemas/db/runtime_rights/0173.sq
 
 Without it every billing request answers "internal server error" (the log says
 `permission denied for table billing_subscriptions`), while the rest of the
-server keeps working. The one-off Render job (`deploy/render-runtime-rights.yaml`)
-runs the three scripts in order.
+server keeps working.
+
+Migration 0175 creates no table. It creates `cxt_billing_put_policy`, the one
+function through which billing puts its policy on a space: the runtime
+principals may change only what is measured in `storage_accounts`, never a
+policy, and the function runs with the rights of the migration principal and
+takes only billing's own policies (measured only, or Pro's 100 GiB). 0175 takes
+its execution away from `PUBLIC`; its script gives it to each principal that
+writes `repos`, and grants nothing else:
+
+```sh
+psql "$CXT_POSTGRES_DSN" -v ON_ERROR_STOP=1 -f schemas/db/runtime_rights/0175.sql
+```
+
+Without it, with billing on, billing's periodic pass, its confirmations and its
+webhooks fail (the log says `permission denied for function
+cxt_billing_put_policy`). The one-off Render job
+(`deploy/render-runtime-rights.yaml`) runs the four scripts in order.
 
 ## Operator image and invocation
 
@@ -507,6 +523,39 @@ with its owners and rights, rotate the epoch of every restored repository as
 for [Upgrading to 0171](#upgrading-to-0171), and start the previous release
 against it. What was written after the backup is lost; the usage comes back
 when each cxt uploads its sessions again.
+
+### Upgrading to 0175
+
+A database that holds 0174 needs only 0175. Before it, billing could not put
+its policies on a space in production: the runtime principal may not write
+the policy columns of `storage_accounts`, and with billing on every pass
+logged `billing: periodic pass: ERROR: permission denied for table
+storage_accounts (SQLSTATE 42501)`. 0175 adds the function
+`cxt_billing_put_policy` (see [separate database principals](#separate-database-principals)) and changes no
+row, table or constraint. It accepts only billing's own policies, leaves a
+plan the operator provisioned (`team`, `enterprise`) as it is, and writes each
+change to the storage ledger with reason `policy.billing`.
+
+The two releases do not share a database, so the window is the one for
+[0174](#upgrading-to-0174) with a rights step: stop the API and MCP of the
+previous release, take a schema-only backup with rights and check it reads
+back, apply with the operator image of this release (`{"mode":"apply",
+"applied":1,"verified":true}`), run `schemas/db/runtime_rights/0175.sql` as
+the migration principal (one `NOTICE` per principal that writes `repos`),
+check without `--apply`, and deploy both services of this release (each logs
+`schema: verified`). Billing may stay off throughout; once it is on, each
+space's policy follows the rules within five minutes.
+
+To see that it worked, as the operator:
+
+```sql
+SELECT version FROM schema_migrations WHERE version = '0175_billing_policy_function.sql';
+SELECT r.rolname, has_function_privilege(r.oid, 'public.cxt_billing_put_policy(text, text, bigint)', 'EXECUTE')
+  FROM pg_roles r
+ WHERE r.oid IN (SELECT (aclexplode(c.relacl)).grantee FROM pg_class c WHERE c.oid = 'public.repos'::regclass);
+```
+
+0175 is fixed forward.
 
 ### Upgrading to 0174
 

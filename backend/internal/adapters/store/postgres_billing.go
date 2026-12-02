@@ -19,10 +19,6 @@ import (
 var _ outbound.BillingStore = (*PostgresStore)(nil)
 var _ outbound.StorageWriteState = (*PostgresStore)(nil)
 
-// billingManagedPlans are the plans billing may replace on a space: none yet,
-// or one billing put there. team and enterprise are the operator's.
-var billingManagedPlans = map[string]bool{"": true, "free": true, string(domain.BillingTierBasic): true, string(domain.BillingTierPro): true, domain.StoragePlanEnterprisePool: true}
-
 const billingSubscriptionColumns = `provider,subscription_id,subject_kind,subject_id,created_by,plan_id,tier,billing_interval,quantity,status,current_period_end,promo,activated_at,shortfall_due_at,created_at,updated_at`
 
 func scanBillingSubscription(row pgx.Row) (domain.BillingSubscription, error) {
@@ -266,10 +262,12 @@ func billingPolicyFor(space billingSpaceRow, subs map[domain.BillingSubject][]do
 	return domain.BestEntitlement(subs[domain.BillingSubject{Kind: domain.BillingSubjectNamespace, ID: space.namespace}], now).StoragePolicy()
 }
 
-// putBillingPolicy puts a billing plan on one space in its own transaction
-// (or the caller's), recording the change in the storage ledger as an
-// operator's change is. It changes nothing on a space with the same policy,
-// or with a plan the operator provisioned.
+// putBillingPolicy puts a billing plan on one space (in the caller's
+// transaction, if any) through cxt_billing_put_policy (0175): the server's
+// runtime account may not write the policy columns of storage_accounts
+// itself. The function changes nothing on a space with the same policy or
+// with a plan the operator provisioned, records a change in the storage
+// ledger, and answers whether it changed the space.
 func (s *PostgresStore) putBillingPolicy(ctx context.Context, ns string, p domain.StoragePolicy) (bool, error) {
 	// An empty plan is measurement only: no limit for the space.
 	if p.Plan != "" || p.IncludedBytes != 0 {
@@ -277,36 +275,11 @@ func (s *PostgresStore) putBillingPolicy(ctx context.Context, ns string, p domai
 			return false, err
 		}
 	}
-	changed := false
-	err := s.WithinBilling(ctx, func(ctx context.Context) error {
-		db := s.db(ctx)
-		if _, err := db.Exec(ctx, `INSERT INTO storage_accounts(namespace_id) VALUES($1) ON CONFLICT DO NOTHING`, ns); err != nil {
-			return err
-		}
-		var plan string
-		var included, grace int64
-		var payg bool
-		var maxBytes *int64
-		var graceUntil *time.Time
-		if err := db.QueryRow(ctx, `SELECT coalesce(plan,''),included_bytes,payg,max_bytes,grace_bytes,grace_until FROM storage_accounts WHERE namespace_id=$1 FOR UPDATE`, ns).Scan(&plan, &included, &payg, &maxBytes, &grace, &graceUntil); err != nil {
-			return err
-		}
-		if !billingManagedPlans[plan] {
-			return nil
-		}
-		if plan == p.Plan && included == p.IncludedBytes && !payg && maxBytes == nil && grace == 0 && graceUntil == nil {
-			return nil
-		}
-		if _, err := db.Exec(ctx, `UPDATE storage_accounts SET plan=NULLIF($2,''),included_bytes=$3,payg=false,max_bytes=NULL,grace_bytes=0,grace_until=NULL,policy_revision=policy_revision+1,changed_at=clock_timestamp() WHERE namespace_id=$1`, ns, p.Plan, p.IncludedBytes); err != nil {
-			return mapPGConstraint(err)
-		}
-		if _, err := db.Exec(ctx, `INSERT INTO storage_usage_ledger(namespace_id,delta_bytes,bytes_after,included_bytes,payg,plan,reason,occurred_at) SELECT namespace_id,0,current_bytes,included_bytes,payg,plan,'policy.billing',changed_at FROM storage_accounts WHERE namespace_id=$1`, ns); err != nil {
-			return err
-		}
-		changed = true
-		return nil
-	})
-	return changed, err
+	var changed bool
+	if err := s.db(ctx).QueryRow(ctx, `SELECT cxt_billing_put_policy($1, NULLIF($2,''), $3)`, ns, p.Plan, p.IncludedBytes).Scan(&changed); err != nil {
+		return false, mapPGConstraint(err)
+	}
+	return changed, nil
 }
 
 // billingManaged selects the subjects an account manages: its personal
