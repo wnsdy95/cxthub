@@ -345,6 +345,11 @@ func (s *IdentityService) AcceptRepositoryTransfer(ctx context.Context, actor, i
 		if err := st.PutRepositoryTransfer(ctx, t); err != nil {
 			return domain.Repository{}, err
 		}
+		// Its limit follows its new space at once (a Pro organization covers
+		// it; a personal space puts Free on it).
+		if err := s.putRepositoryStoragePolicy(ctx, moved.ID); err != nil {
+			return domain.Repository{}, err
+		}
 		return moved, nil
 	})
 }

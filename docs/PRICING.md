@@ -46,6 +46,10 @@ Enterprise, buy nothing of their own (409).
 - A repository that held more than 1 GiB when the limits began may hold up to
   10 GiB for 7 days from the first billing pass that puts Free on it; then,
   past 1 GiB, it takes no new upload until it holds less or has Basic.
+- A repository has its limit from the moment it is created or moved to
+  another space (in the same transaction), not from billing's next pass.
+  When an organization joins or leaves an enterprise, or a subscription
+  ends, the limits of its repositories follow within five minutes.
 - One account creates at most 20 repositories an hour, personal and
   organization repositories together (429 past it), since Free includes
   1 GiB for each.

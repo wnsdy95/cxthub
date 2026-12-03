@@ -118,7 +118,11 @@ func (s *IdentityService) RemoveMember(ctx context.Context, actorID, repositoryI
 
 func (s *IdentityService) CreateRepository(ctx context.Context, owner domain.User, name string) (domain.Repository, error) {
 	return identityResult(ctx, s, func(ctx context.Context) (domain.Repository, error) {
-		return s.mutateCreateRepository(ctx, owner, name)
+		repository, err := s.mutateCreateRepository(ctx, owner, name)
+		if err != nil {
+			return repository, err
+		}
+		return repository, s.putRepositoryStoragePolicy(ctx, repository.ID)
 	})
 }
 
@@ -158,7 +162,11 @@ func (s *IdentityService) UpdateOrganizationPolicy(ctx context.Context, actorID 
 
 func (s *IdentityService) CreateOrganizationRepository(ctx context.Context, actor domain.User, organizationID, name string) (domain.Repository, error) {
 	return identityResult(ctx, s, func(ctx context.Context) (domain.Repository, error) {
-		return s.mutateCreateOrganizationRepository(ctx, actor, organizationID, name)
+		repository, err := s.mutateCreateOrganizationRepository(ctx, actor, organizationID, name)
+		if err != nil {
+			return repository, err
+		}
+		return repository, s.putRepositoryStoragePolicy(ctx, repository.ID)
 	})
 }
 

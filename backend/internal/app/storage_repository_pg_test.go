@@ -3,6 +3,7 @@
 package app
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
@@ -407,5 +408,63 @@ func TestPGRepositoryStorageAsTheRuntimeAccount(t *testing.T) {
 	}
 	if storage, err := runtime.BillingSubjectStorage(ctx, subject); err != nil || storage.Plan != "free" || storage.LimitBytes != domain.GiB {
 		t.Fatalf("the runtime account reads the repository's plan %+v %v", storage, err)
+	}
+}
+
+// storeRepositoryPolicy puts repository policies the way BillingService
+// does, straight through the store.
+type storeRepositoryPolicy struct{ st *store.PostgresStore }
+
+func (p storeRepositoryPolicy) PutRepositoryStoragePolicy(ctx context.Context, repositoryID string) error {
+	_, err := p.st.ApplyBillingPolicies(ctx, &domain.BillingSubject{Kind: domain.BillingSubjectRepository, ID: repositoryID}, time.Now().UTC())
+	return err
+}
+
+// With billing on, a repository has its limit from the moment it is created
+// or moved, not from billing's next pass: one made in a personal space has
+// Free at once, and one moved into a Pro organization loses it at once.
+func TestPGRepositoryHasItsLimitWhenCreatedOrMoved(t *testing.T) {
+	f := newRepositoryStorage(t)
+	ctx := systemTestContext()
+	f.ids.SetRepositoryStoragePolicy(storeRepositoryPolicy{f.st})
+	owner, _ := billingStoreUser(t, f.ids, "limit-at-once")
+	policy := func(id string) string {
+		t.Helper()
+		var plan string
+		if err := f.db.QueryRow(ctx, `SELECT coalesce((SELECT coalesce(plan,'none') FROM storage_repository_accounts WHERE repository_id=$1),'no account')`, id).Scan(&plan); err != nil {
+			t.Fatal(err)
+		}
+		return plan
+	}
+	personal, err := f.ids.CreateRepository(ctx, owner, "at-once-"+domain.NewID("")[:8])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := policy(personal.ID); got != "free" {
+		t.Fatalf("a new personal repository: %s", got)
+	}
+	org, err := f.ids.CreateOrganization(ctx, owner, "At Once", "at-once-"+domain.NewID("")[:10])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := GrantBilling(ctx, f.st, BillingGrant{Subject: namespaceSubject(org.NamespaceID), Actor: "test-operator"}, time.Now().UTC()); err != nil {
+		t.Fatal(err)
+	}
+	inPro, err := f.ids.CreateOrganizationRepository(ctx, owner, org.ID, "pro-"+domain.NewID("")[:8])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := policy(inPro.ID); got != "none" {
+		t.Fatalf("a new repository of a Pro organization: %s", got)
+	}
+	request, err := f.ids.RequestRepositoryTransfer(ctx, owner.ID, personal.ID, personal.OwnerNamespaceID, personal.Slug, org.Slug)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.ids.AcceptRepositoryTransfer(ctx, owner.ID, request.ID); err != nil {
+		t.Fatal(err)
+	}
+	if got := policy(personal.ID); got != "none" {
+		t.Fatalf("a repository moved into a Pro organization: %s", got)
 	}
 }
