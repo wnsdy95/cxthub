@@ -1,9 +1,10 @@
 // Canonical product routes are /{owner}/{repository}?tab=.... Exact legacy
 // connection paths are resolved by the server, never guessed from tab names.
 import type { Repo, Repository } from './types';
+import type { LegalDocument } from './legal';
 
 type RepositoryAddress = Pick<Repository, 'id' | 'owner_username' | 'slug'>;
-const RESERVED = new Set(['invite', 'w', 'login', 'settings', 'pricing', 'api', 'assets', 'public', 'admin', 'static', 'cxt', 'connect', 'oauth', 'mcp', 'enterprises']);
+const RESERVED = new Set(['invite', 'w', 'login', 'settings', 'pricing', 'legal', 'api', 'assets', 'public', 'admin', 'static', 'cxt', 'connect', 'oauth', 'mcp', 'enterprises']);
 /** The tabs of a repository. An address that names none shows the sessions tab. */
 type RepositoryTab = 'members' | 'connections' | 'sessions' | 'settings';
 export type AccountSection = 'organizations' | 'enterprises' | 'account' | 'billing';
@@ -36,6 +37,7 @@ export type Route =
  | { kind: 'device'; code: string }
  | { kind: 'mcpConsent'; request: string }
  | { kind: 'pricing' }
+ | { kind: 'legal'; doc: LegalDocument }
  | { kind: 'notFound' }
  | null;
 
@@ -127,6 +129,7 @@ export function parseRoute(pathname: string = location.pathname, search: string 
   return { kind: 'notFound' };
  }
  if (segments[0] === 'pricing' && segments.length === 1) return { kind: 'pricing' };
+ if (segments[0] === 'legal' && segments.length === 2 && (segments[1] === 'terms' || segments[1] === 'refund')) return { kind: 'legal', doc: segments[1] };
  if (segments[0] === 'enterprises' && segments.length === 2) return { kind: 'enterprise', slug: segments[1] };
  if (segments[0] === 'invite' && segments.length === 2) return { kind: 'invite', token: segments[1] };
  if (segments[0] === 'login' && segments[1] === 'device' && segments.length === 2) return { kind: 'device', code: query.get('code') ?? '' };

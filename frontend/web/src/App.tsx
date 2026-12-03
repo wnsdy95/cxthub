@@ -16,6 +16,7 @@ import { AccountPage } from './components/AccountPages';
 import { CreateRepositoryPage } from './components/CreateRepositoryPage';
 import { Landing } from './components/Landing';
 import { Pricing } from './components/Pricing';
+import { LegalPage } from './components/Legal';
 import { DeviceApprove } from './components/DeviceApprove';
 import { InvitationPage } from './components/CollaborationInvitations';
 import { MCPConsent } from './components/MCPConsent';
@@ -154,6 +155,9 @@ function Root() {
       if (!forceLogin && r?.kind === 'pricing') {
         return <Pricing onSignIn={openSignIn} />;
       }
+      if (!forceLogin && r?.kind === 'legal') {
+        return <LegalPage key={r.doc} doc={r.doc} onSignIn={openSignIn} />;
+      }
       if (!forceLogin && r === null) {
         // Home (/) — non-logged in: landing (CLI installation + Sign in/up + feature description). Click Login.
         return <Landing onSignIn={openSignIn} />;
@@ -167,6 +171,7 @@ function Root() {
     if (r?.kind === 'device') return <DeviceApprove code={r.code} />;
     if (r?.kind === 'mcpConsent') return <MCPConsent requestId={r.request} />;
     if (r?.kind === 'pricing') return <Pricing />;
+    if (r?.kind === 'legal') return <LegalPage key={r.doc} doc={r.doc} />;
     if (r?.kind === 'enterprise') return <EnterpriseProfile slug={r.slug} />;
     if (r?.kind === 'repository') return <AuthenticatedRepository route={r} />;
     // Home (/) shows landing even in login state — clicking logo does not redirect to repository. (Dashboard mounts only in repository paths, so automatic redirects do not occur)

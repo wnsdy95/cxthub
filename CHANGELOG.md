@@ -54,6 +54,13 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   `schemas/db/runtime_rights/0175.sql` as the migration principal before
   turning billing on. See "Upgrading to 0175".
 
+- The hosted service's terms of service and its refund and automatic renewal
+  policy, in Korean (the original) and English, at `/legal/terms` and
+  `/legal/refund`, with the operator's business details. Set
+  `VITE_BILLING_TERMS_URL` and `VITE_BILLING_REFUND_URL` to them to open
+  checkout and show them in the footer. `legal` is now a reserved name: no
+  user or organization can take it.
+
 ### Changed
 
 - An upload refused because its space's plan holds no more answers

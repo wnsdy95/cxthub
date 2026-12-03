@@ -7,6 +7,8 @@ import { LocaleSwitcher } from './LocaleSwitcher';
 import { HeaderActions } from './HeaderActions';
 import { AppLink } from './AppLink';
 import type { SignInMode } from '../signIn';
+import { LEGAL_LINKS, legalLinksReady } from '../billing';
+import { OPERATOR, ownTermsPage } from '../legal';
 
 export type { SignInMode };
 
@@ -57,14 +59,25 @@ export function MarketingHeader({ onSignIn, page }: { onSignIn?: (mode: SignInMo
   );
 }
 
+/**
+ * The footer of the marketing pages. With the terms and the refund policy
+ * published, it links to both; when they are this build's own pages, it also
+ * shows who operates the service, as the law asks a seller online to.
+ */
 export function MarketingFooter() {
   const t = useT();
+  const legal = legalLinksReady();
   return (
     <footer className="landing-footer">
       <span className="brand sm"><Logo /></span>
       <span>{t('landing.footerTagline')}</span>
       <MarketingLink to="/pricing">{t('landing.navPricing')}</MarketingLink>
+      {legal && <a href={LEGAL_LINKS.terms}>{t('pricing.legalTerms')}</a>}
+      {legal && <a href={LEGAL_LINKS.refund}>{t('pricing.legalRefund')}</a>}
       <a href="https://github.com/wnsdy95/cxthub" target="_blank" rel="noreferrer">GitHub ↗</a>
+      {legal && ownTermsPage(LEGAL_LINKS.terms) && <p className="landing-footer-operator">
+        {t('legal.footerOperator', { name: OPERATOR.name, registration: OPERATOR.registration, address: t('legal.address'), contact: OPERATOR.contact })}
+      </p>}
     </footer>
   );
 }

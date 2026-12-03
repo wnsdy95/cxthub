@@ -329,8 +329,8 @@ References: [Render free limits](https://render.com/docs/free),
    | `VITE_FIREBASE_API_KEY` | Firebase web application API key |
    | `VITE_FIREBASE_AUTH_DOMAIN` | Firebase authorized auth domain |
    | `VITE_FIREBASE_PROJECT_ID` | Same Firebase project as both servers |
-   | `VITE_BILLING_TERMS_URL` | Where the terms of service are published; with billing on, checkout is offered only when this and the next are set |
-   | `VITE_BILLING_REFUND_URL` | Where the refund and automatic renewal policy is published |
+   | `VITE_BILLING_TERMS_URL` | Where the terms of service are published; with billing on, checkout is offered only when this and the next are set. cxthub.io publishes its own at `https://cxthub.io/legal/terms`; when this names this build's `/legal/terms`, the marketing footer also shows the operator's business details |
+   | `VITE_BILLING_REFUND_URL` | Where the refund and automatic renewal policy is published; cxthub.io's is `https://cxthub.io/legal/refund` |
    | `VITE_BILLING_CONTACT_URL` | Where to ask for a custom contract (an `https:` or `mailto:` address); until it is set the pricing page names the enquiry without a link |
 
    Do not set `VITE_API_BASE` for this same-origin deployment. Vercel rejects
