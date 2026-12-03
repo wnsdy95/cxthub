@@ -53,6 +53,44 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   account may not write a storage policy itself. Run
   `schemas/db/runtime_rights/0175.sql` as the migration principal before
   turning billing on. See "Upgrading to 0175".
+- Repository transfer requests (migration 0176, `repository_transfers`, with
+  `schemas/db/runtime_rights/0176.sql`): moving a repository to another
+  creator, the account or organization whose name is in its address, is now
+  a request the creator side makes (the user of a personal repository, an
+  owner of the organization of an organization repository) and the
+  destination answers (the user, or any owner of the destination
+  organization). Only an acceptance moves the repository; it keeps its IDs,
+  direct collaborators and sessions, and its old address keeps working on
+  the web, the API, MCP and `cxt setup`. The creator side may cancel while
+  the request is open; a request expires after 7 days; a repository has one
+  open request at a time; and acceptance checks everything again (the
+  repository still at the address asked for, the person who asked still
+  speaking for its creator, the destination's public-repository policy, a
+  free address there). New routes: `POST
+  /api/v1/repositories/{id}/transfer-requests`, `GET
+  /api/v1/repositories/{id}/transfer-request`, `GET
+  /api/v1/me/repository-transfers`, and `POST
+  /api/v1/repository-transfers/{id}/accept|decline|cancel`. Requests,
+  declines, cancellations and moves are written to the audit log of the
+  organizations involved. In the web app, repository settings send and
+  withdraw a request, and the recipient answers it from their profile. See
+  "Upgrading to 0176". Asking checks only what the person asking may know
+  (the destination exists and is another user or organization); the
+  destination's policy and a clash with a repository already at the address
+  there, which may be private, are met only when it accepts, so a request
+  tells the person asking nothing about them. On acceptance the primary
+  owner (the one owner nobody can remove or demote) becomes somebody who
+  speaks for the destination: it stays when it already does, and otherwise
+  the person who accepted takes it, while the previous primary owner keeps an
+  ordinary owner membership the destination may change or remove. GitHub
+  bindings of the repository in other spaces' connections end on
+  acceptance, so the GitHub installation of the space it left stops reading
+  into it; whoever maintains it binds it again. A request past its expiry
+  leaves the lists 30 days after it expired, also when nobody marked it.
+- The billing page lists the repositories an account holds the owner role
+  on through its own membership in spaces it does not manage, under their
+  own heading, and every owner of a repository may buy and manage its
+  plan. A repository's plan stays with it when it moves to another creator.
 
 - The hosted service's terms of service and its refund and automatic renewal
   policy, in Korean (the original) and English, at `/legal/terms` and
@@ -62,6 +100,22 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   user or organization can take it.
 
 ### Changed
+
+- `POST /api/v1/repositories/{id}/transfer-namespace`, which moved a
+  repository at once and needed authority over both spaces, is removed; use
+  the transfer request routes.
+- The web app's words, in English and Korean, keep the creator (the name in a
+  repository's address) apart from the owner role: where a text called the
+  holder of an address its owner, it now says creator.
+- `POST /api/v1/repositories/{id}/transfer` (repository settings' "Change the
+  primary owner", formerly "Transfer ownership to a member") applies only to
+  organization repositories, where it changes the primary owner and leaves
+  the organization as the creator and the address as it is. For a personal
+  repository it answers `409`: changing who it belongs to moves it to another
+  address, which is a transfer request the destination accepts, and the
+  settings no longer offer it there. The member list calls the primary owner
+  of an organization repository "owner · primary"; "owner · creator" is
+  only the user of a personal repository.
 
 - An upload refused because its space's plan holds no more answers
   `402 storage_limit` instead of `409`, and an upload to a space that already

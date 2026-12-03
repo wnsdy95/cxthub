@@ -322,13 +322,19 @@ func (s *IdentityService) mutateUpdateRepositorySettings(ctx context.Context, us
 	return repositoryRecord, nil
 }
 
-// TransferOwnership transfers the repository creator (OwnerID) to an existing member, authorized by the current creator or Organization Owner.
+// TransferOwnership changes the primary owner (OwnerID) of an organization
+// repository to an existing member, authorized by the current primary owner
+// or an Organization Owner.
 //
-//   - The new owner is promoted to the owner role, and the original creator remains an owner member (GitHub style —
-//     you can later downgrade or leave).
-//   - Personal repositories move to the target's personal Namespace and may get a
-//     collision suffix. Organization repositories remain in their Organization
-//     Namespace; only the human permission anchor changes.
+//   - The organization stays the repository's creator, and its address does
+//     not change; only the primary owner, the owner nobody can remove or
+//     demote, changes.
+//   - The new primary owner is given the owner role, and the previous one
+//     keeps their owner membership, which can then be changed or removed.
+//   - A personal repository's primary owner is its creator, the user whose
+//     name is in its address. Changing it moves the repository to another
+//     address, which happens only by a transfer request the destination
+//     accepts (RequestRepositoryTransfer), never here.
 func (s *IdentityService) mutateTransferOwnership(ctx context.Context, actorID, repositoryID, targetID string) (domain.Repository, error) {
 	repositoryRecord, err := s.repositories.GetRepository(ctx, repositoryID)
 	if err != nil {
@@ -341,11 +347,13 @@ func (s *IdentityService) mutateTransferOwnership(ctx context.Context, actorID, 
 	if !domain.CanTransferRepository(repositoryRecord, actorID, organizationAccess) {
 		return domain.Repository{}, domain.ErrForbidden
 	}
+	if !s.organizationRepository(ctx, repositoryRecord) {
+		return domain.Repository{}, fmt.Errorf("%w: a personal repository changes its creator only by a transfer request the destination accepts", domain.ErrConflict)
+	}
 	if targetID == repositoryRecord.OwnerID {
 		return domain.Repository{}, domain.ErrValidation
 	}
-	target, err := s.repositories.GetUser(ctx, targetID)
-	if err != nil {
+	if _, err := s.repositories.GetUser(ctx, targetID); err != nil {
 		return domain.Repository{}, domain.ErrNotFound
 	}
 	if ok, err := s.repositories.IsMember(ctx, repositoryID, targetID); err != nil || !ok {
@@ -354,50 +362,25 @@ func (s *IdentityService) mutateTransferOwnership(ctx context.Context, actorID, 
 	if err := s.checkRepositoryDocumentIdentities(ctx, repositoryID); err != nil {
 		return domain.Repository{}, err
 	}
-	organizationOwned := false
-	if repositoryRecord.OwnerNamespaceID != "" && s.organization != nil {
-		namespace, nerr := s.organization.GetNamespace(ctx, repositoryRecord.OwnerNamespaceID)
-		if nerr != nil {
-			return domain.Repository{}, nerr
-		}
-		organizationOwned = namespace.Kind == domain.NamespaceOrganization
-	}
 	repositoryRecord.OwnerID = targetID
-	if !organizationOwned {
-		taken := map[string]bool{}
-		if list, lerr := s.repositories.ListRepositoriesForUser(ctx, targetID); lerr == nil {
-			for _, repository := range list {
-				if repository.OwnerID == targetID && repository.ID != repositoryRecord.ID {
-					taken[repository.Slug] = true
-				}
-			}
-		}
-		slug := repositoryRecord.Slug
-		for n := 2; taken[slug]; n++ {
-			slug = repositoryRecord.Slug + "-" + strconv.Itoa(n)
-		}
-		repositoryRecord.OwnerUsername = target.Username
-		repositoryRecord.Slug = slug
-		if s.organization != nil {
-			namespace, nerr := s.ensurePersonalNamespace(ctx, target)
-			if nerr != nil {
-				return domain.Repository{}, nerr
-			}
-			repositoryRecord.OwnerNamespaceID = namespace.ID
-			repositoryRecord.Slug, nerr = s.uniqueNamespaceRepositorySlug(ctx, namespace.ID, repositoryRecord.Slug, repositoryRecord.ID)
-			if nerr != nil {
-				return domain.Repository{}, nerr
-			}
-		}
-	}
 	if err := s.repositories.CreateRepository(ctx, repositoryRecord); err != nil { // upsert
 		return domain.Repository{}, err
 	}
-	// Promote the new creator to the owner role (the original creator's owner membership remains unchanged).
+	// Promote the new primary owner to the owner role (the previous one's owner membership remains unchanged).
 	if err := s.repositories.AddMember(ctx, domain.Membership{RepositoryID: repositoryID, UserID: targetID, Role: domain.RoleOwner, CreatedAt: time.Now().UTC()}); err != nil {
 		return domain.Repository{}, err
 	}
 	return repositoryRecord, nil
+}
+
+// organizationRepository says whether a repository is in an organization's
+// space. A store without organizations has only personal repositories.
+func (s *IdentityService) organizationRepository(ctx context.Context, repository domain.Repository) bool {
+	if repository.OwnerNamespaceID == "" || s.organization == nil {
+		return false
+	}
+	namespace, err := s.organization.GetNamespace(ctx, repository.OwnerNamespaceID)
+	return err == nil && namespace.Kind == domain.NamespaceOrganization
 }
 
 // GetRepository retrieves a repository (used in policy decisions etc. at the delivery boundary).
@@ -417,11 +400,13 @@ func (s *IdentityService) IsOwner(ctx context.Context, repositoryID, userID stri
 	return ok && role == domain.RoleOwner
 }
 
-// CanTransferOwnership preserves personal creator authority while allowing an
-// Organization Owner to change the human anchor of an organization repository.
+// CanTransferOwnership says whether an account may change the primary owner
+// of an organization repository: its current primary owner or an
+// Organization Owner. A personal repository has none to change; it moves to
+// another creator by a transfer request.
 func (s *IdentityService) CanTransferOwnership(ctx context.Context, repositoryID, actor string) bool {
 	repository, err := s.repositories.GetRepository(ctx, repositoryID)
-	if err != nil {
+	if err != nil || !s.organizationRepository(ctx, repository) {
 		return false
 	}
 	organization, err := repositoryOrganizationAccess(ctx, s.repositories, repositoryID, actor)

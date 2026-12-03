@@ -3,7 +3,11 @@ import { capturePageErrors, installApiFixture } from './api-fixture';
 
 const INSTALL = 'curl -fsSL https://raw.githubusercontent.com/wnsdy95/cxthub/main/distrib/install | sh';
 
-/** An owner with a public repository (nothing uploaded yet) and a private one, as the mock API answers them. */
+/**
+ * An owner with a public repository (nothing uploaded yet) and a private one, as the mock API answers them. They say
+ * can_transfer_ownership so that the danger zone draws every section on a phone; the real server says it only for
+ * organization repositories.
+ */
 async function ownerFixture(page: Page) {
   const user = { id: 'owner', username: 'alice', name: 'Alice', nickname: 'Alice', email: 'alice@example.test', locale: 'en' };
   const repositories = [
@@ -149,7 +153,7 @@ test('the visibility block names both choices, warns only when going public, and
   await expect(page.getByText('Going public lets anyone', { exact: false })).toHaveCount(0);
   await expect(page.getByText('● Unsaved changes')).toHaveCount(0);
   const danger = page.getByRole('region', { name: 'Danger zone' });
-  for (const title of ['Archive (read-only)', 'Change URL (slug)', 'Move repository', 'Transfer ownership to a member']) {
+  for (const title of ['Archive (read-only)', 'Change URL (slug)', 'Request a repository transfer', 'Change the primary owner']) {
     await expect(danger.getByText(title, { exact: true }).first()).toBeVisible();
   }
   // What to type to confirm the transfer is a label read whole above the field, not a placeholder a phone cuts.

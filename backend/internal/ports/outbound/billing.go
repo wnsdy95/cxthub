@@ -153,7 +153,9 @@ type BillingStore interface {
 	ApplyBillingPolicies(ctx context.Context, subject *domain.BillingSubject, now time.Time) (int, error)
 	// BillingManagedSubjects answers the subjects an account manages: its
 	// personal space and its repositories, the organizations it owns and
-	// their repositories, and the enterprises it owns.
+	// their repositories, the enterprises it owns, and last, marked
+	// Elsewhere, the repositories of other spaces it is a direct owner of.
+	// Each subject appears once.
 	BillingManagedSubjects(ctx context.Context, account string) ([]BillingSubjectInfo, error)
 	// BillingFindSubject answers the space (a user's or an organization's
 	// namespace), the enterprise, or the repository ("owner/slug") with a
@@ -162,7 +164,9 @@ type BillingStore interface {
 	// BillingDescribeSubject answers what a subject is (its kind, slug and
 	// name), domain.ErrNotFound when there is none.
 	BillingDescribeSubject(ctx context.Context, subject domain.BillingSubject) (BillingSubjectInfo, error)
-	// BillingCanManage says whether an account manages a subject.
+	// BillingCanManage says whether an account manages a subject: one
+	// BillingManagedSubjects answers. Every owner of a repository may pay
+	// for it.
 	BillingCanManage(ctx context.Context, account string, subject domain.BillingSubject) (bool, error)
 	// BillingSubjectStorage answers what a subject holds against its plan:
 	// a namespace its own storage, an enterprise its organizations together.
@@ -199,6 +203,9 @@ type BillingSubjectInfo struct {
 	Name string `json:"name"`
 	// Parent is the namespace a repository belongs to.
 	Parent *domain.BillingSubject `json:"parent,omitempty"`
+	// Elsewhere marks a repository the account owns through its own
+	// membership while its space is one the account does not manage.
+	Elsewhere bool `json:"elsewhere,omitempty"`
 }
 
 // BillingAlert is a space or an enterprise past the operator's alert size.

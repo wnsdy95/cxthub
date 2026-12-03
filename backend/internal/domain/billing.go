@@ -514,6 +514,9 @@ type BillingSpace struct {
 	Name string `json:"name"`
 	// Parent is the space a repository belongs to.
 	Parent *BillingSubject `json:"parent,omitempty"`
+	// Elsewhere marks a repository the account owns through its own
+	// membership in a space it does not manage. It is listed on its own.
+	Elsewhere bool `json:"elsewhere,omitempty"`
 	// CoveredBy names the plan that already covers the subject from above:
 	// "pro" for a repository of an organization on Pro, "enterprise" for an
 	// organization (or its repository) of an enterprise on Enterprise. Such a

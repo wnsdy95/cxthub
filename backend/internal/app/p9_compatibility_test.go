@@ -139,7 +139,7 @@ func TestP9IdentityAdminFencesBeforeEffects(t *testing.T) {
 			case "namespace-rename":
 				_, err = s.RenameCollaborationSpace(ctx, f.owner.ID, "organization", f.organization.ID, f.organization.Slug, "renamed-"+domain.NewID("")[:8])
 			case "namespace-transfer":
-				_, err = s.TransferRepositoryNamespace(ctx, f.owner.ID, f.repository.ID, f.repository.OwnerNamespaceID, f.repository.Slug, dest.Slug)
+				_, err = s.RequestRepositoryTransfer(ctx, f.owner.ID, f.repository.ID, f.repository.OwnerNamespaceID, f.repository.Slug, dest.Slug)
 			}
 			if !errors.Is(err, domain.ErrDocumentIdentityUpgradeRequired) {
 				t.Fatalf("admitted incompatible mutation: %v", err)

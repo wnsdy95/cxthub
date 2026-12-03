@@ -55,10 +55,10 @@ and offline tooling; production roots do not receive its apply capability.
 
 ## Current release catalog
 
-This source release requires the complete 175-file SQL bundle, from
-`0001_init.sql` through `0175_billing_policy_function.sql`. Its catalog
+This source release requires the complete 176-file SQL bundle, from
+`0001_init.sql` through `0176_repository_transfers.sql`. Its catalog
 digest is
-`c88447a787b23807d853d955bfbb87a91d5ebf603f115b598e76341a7a0073af`, matching
+`ee7498c21dcbbed4a0d119653e092c0196e60f46c683c6bbc624ee782123dd86`, matching
 `releasedMigrationCatalogSHA256` in
 `backend/internal/adapters/store/migration_manifest.go`. Ship that exact bundle
 with the corresponding API, MCP, worker and operator artifacts. The current
@@ -311,8 +311,22 @@ psql "$CXT_POSTGRES_DSN" -v ON_ERROR_STOP=1 -f schemas/db/runtime_rights/0175.sq
 
 Without it, with billing on, billing's periodic pass, its confirmations and its
 webhooks fail (the log says `permission denied for function
-cxt_billing_put_policy`). The one-off Render job
-(`deploy/render-runtime-rights.yaml`) runs the four scripts in order.
+cxt_billing_put_policy`).
+
+Migration 0176 creates one table, `repository_transfers`, the requests to move
+a repository to another creator. Its script follows the same rule: a
+principal that reads `repos` reads it, and a principal that writes `repos`
+inserts and updates in it. No principal may delete from it: the server keeps
+an answered request as the record of who asked and who answered.
+
+```sh
+psql "$CXT_POSTGRES_DSN" -v ON_ERROR_STOP=1 -f schemas/db/runtime_rights/0176.sql
+```
+
+Without it every transfer request, every list of requests and every
+repository settings page answers "internal server error" (the log says
+`permission denied for table repository_transfers`). The one-off Render job
+(`deploy/render-runtime-rights.yaml`) runs the five scripts in order.
 
 ## Operator image and invocation
 
@@ -523,6 +537,36 @@ with its owners and rights, rotate the epoch of every restored repository as
 for [Upgrading to 0171](#upgrading-to-0171), and start the previous release
 against it. What was written after the backup is lost; the usage comes back
 when each cxt uploads its sessions again.
+
+### Upgrading to 0176
+
+A database that holds 0175 needs only 0176. It adds the empty table
+`repository_transfers` and changes no row. Before it, moving a repository to
+another creator happened at once and needed authority over both spaces; from
+this release the creator side asks, the destination accepts or declines, and
+only an acceptance moves the repository (the old address keeps resolving).
+The previous release's immediate route
+(`POST /api/v1/repositories/{id}/transfer-namespace`) is gone.
+
+The window is the one for [0175](#upgrading-to-0175) with this release's
+rights step: stop the API and MCP of the previous release, take a schema-only
+backup with rights and check it reads back, apply with the operator image of
+this release (`{"mode":"apply","applied":1,"verified":true}`), run
+`schemas/db/runtime_rights/0176.sql` as the migration principal (one
+`NOTICE` per principal with rights on `repos`), check without `--apply`, and
+deploy both services of this release (each logs `schema: verified`).
+
+To see that it worked, as the operator:
+
+```sql
+SELECT version FROM schema_migrations WHERE version = '0176_repository_transfers.sql';
+SELECT r.rolname, has_table_privilege(r.oid, 'public.repository_transfers', 'INSERT'),
+       has_table_privilege(r.oid, 'public.repository_transfers', 'DELETE')
+  FROM pg_roles r
+ WHERE r.oid IN (SELECT (aclexplode(c.relacl)).grantee FROM pg_class c WHERE c.oid = 'public.repos'::regclass);
+```
+
+0176 is fixed forward: a previous release ignores the table.
 
 ### Upgrading to 0175
 

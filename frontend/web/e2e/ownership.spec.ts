@@ -26,7 +26,7 @@ test('organization owner administers an admin-created private repository and los
   expect(inherited.can_transfer_ownership).toBe(true);
   await page.goto(`/${org.slug}/${repo.slug}?tab=settings`);
   await expect(page.getByText('Change URL (slug)',{exact:true})).toBeVisible();
-  await expect(page.getByText('Transfer ownership to a member',{exact:true})).toBeVisible();
+  await expect(page.getByText('Change the primary owner',{exact:true})).toBeVisible();
   expect((await owner.patch(`/api/v1/repositories/${repo.id}`,{headers,data:{secrets_policy:'owner'}})).ok()).toBeTruthy();
   await page.screenshot({path:testInfo.outputPath('organization-owner-settings.png'),fullPage:true});
   // Give another person ownership first, then demote the original owner.

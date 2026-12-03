@@ -39,6 +39,7 @@ import { gitWebUrl, sanitizeRemoteUrl } from '../urls';
 import { AccessDenied } from './AccessDenied';
 import { RepositorySidebar, RepositorySidebarToggle } from './RepositorySidebar';
 import { CopyButton, CopyCommand } from './CopyCommand';
+import { primaryOwnerLabelKey } from '../accountText';
 
 /** Each role as the invite and role menus name it: the role and what it adds. */
 function useRoleLabels(): Record<Role, string> {
@@ -217,7 +218,7 @@ export function Dashboard() {
                     </div>
                     <ul className="members">
                       {members.map((m) => {
-                        const isCreator = m.user_id === selected.owner_id; // Creator — role fixed and removal not allowed
+                        const isPrimary = m.user_id === selected.owner_id; // Primary owner — role fixed and removal not allowed
                         const iAmOwner = role === 'owner';
                         const isSelf = m.user_id === user?.id;
                         return (
@@ -226,7 +227,7 @@ export function Dashboard() {
                               <span>{m.user?.nickname || m.user?.name || m.user_id}</span>
                               {m.user?.email && <em>{m.user.email}</em>}
                             </div>
-                            {iAmOwner && !isCreator ? (
+                            {iAmOwner && !isPrimary ? (
                               <select
                                 className="role-select"
                                 value={m.role}
@@ -243,9 +244,9 @@ export function Dashboard() {
                                 ))}
                               </select>
                             ) : (
-                              <span className={`role ${m.role}`}>{isCreator ? t('dashboard.ownerCreator') : roleLabel[m.role as Role] ?? m.role}</span>
+                              <span className={`role ${m.role}`}>{isPrimary ? t(primaryOwnerLabelKey(selected, m)) : roleLabel[m.role as Role] ?? m.role}</span>
                             )}
-                            {!isCreator && (iAmOwner || isSelf) && (
+                            {!isPrimary && (iAmOwner || isSelf) && (
                               <button
                                 className="ghost mini"
                                 onClick={() => removeMember.mutate({ repositoryId: selected.id, userId: m.user_id })}

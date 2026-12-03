@@ -43,7 +43,7 @@ func runtimeRight(t *testing.T, fixture *processAdmissionPGFixture, role, table,
 }
 
 // On a database the migrations made, an account of the server may not use the
-// tables of 0161 to 0170, the one of 0172 or the two of 0173, whatever it may
+// tables of 0161 to 0170, the one of 0172, the three of 0173 or the one of 0176, whatever it may
 // do on repos.
 // Each rights script lets the account that writes repos read, insert and
 // update on each of its tables and delete from the ones the server deletes
@@ -51,7 +51,7 @@ func runtimeRight(t *testing.T, fixture *processAdmissionPGFixture, role, table,
 // rights on repos gets nothing. It grants nothing else, and running it again
 // changes nothing.
 func TestPGRuntimeRightsGiveTheNewTablesTheRightsOfRepos(t *testing.T) {
-	for _, script := range []string{runtimeRights0161, runtimeRights0172, runtimeRights0173} {
+	for _, script := range []string{runtimeRights0161, runtimeRights0172, runtimeRights0173, runtimeRights0176} {
 		t.Run(filepath.Base(script), func(t *testing.T) { checkPGRuntimeRights(t, script) })
 	}
 }
@@ -174,7 +174,7 @@ func TestPGRuntimeRights0175GiveTheBillingFunctionToWriters(t *testing.T) {
 // or no account but the owner may use repos.
 func TestPGRuntimeRightsRefuseWhatTheyCannotDo(t *testing.T) {
 	fixture, storage := migrationVerificationStorePG(t)
-	scripts := map[string]string{runtimeRights0161: "apply migrations 0161 to 0170 first", runtimeRights0172: "apply migration 0172 first", runtimeRights0173: "apply migration 0173 first", runtimeRights0175: "apply migration 0175 first"}
+	scripts := map[string]string{runtimeRights0161: "apply migrations 0161 to 0170 first", runtimeRights0172: "apply migration 0172 first", runtimeRights0173: "apply migration 0173 first", runtimeRights0175: "apply migration 0175 first", runtimeRights0176: "apply migration 0176 first"}
 	for path, missing := range scripts {
 		script, err := os.ReadFile(path)
 		if err != nil {

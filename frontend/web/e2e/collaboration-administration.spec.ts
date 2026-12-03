@@ -46,15 +46,24 @@ test('base access, namespace rename, repository move and audit use the real serv
   await expect(page).toHaveURL(new RegExp(`/${next}$`));
   const old=await owner.get(`/api/v1/public/repositories/${source.slug}/${repo.slug}`);expect(old.ok(),await old.text()).toBeTruthy();
   await page.goto(`/${next}/${repo.slug}?tab=settings`);
-  await page.getByRole('combobox',{name:'Destination owner',exact:true}).selectOption(target.slug);
-  await page.getByLabel(`Move ${next}/${repo.slug} to the selected owner`,{exact:true}).check();
-  await page.getByRole('button',{name:'Move repository',exact:true}).click();
+  // The creator side asks; nothing moves until the destination accepts.
+  await page.getByLabel('Destination creator',{exact:true}).fill(target.slug);
+  await page.getByLabel(`Ask ${target.slug} to take ${next}/${repo.slug}. Its address changes when they accept`,{exact:true}).check();
+  await page.getByRole('button',{name:'Send transfer request',exact:true}).click();
+  await expect(page.getByText(`Waiting for ${target.slug} to accept`)).toBeVisible();
+  const waiting=(await(await owner.get(`/api/v1/repositories`)).json()).find((item:{id:string})=>item.id===repo.id);
+  expect(waiting.owner_namespace_id).toBe(source.namespace_id);
+  // An owner of the destination organization accepts from the list on their profile.
+  const me=await(await owner.get('/api/v1/me')).json();
+  await page.goto(`/${me.username}`);
+  page.once('dialog',dialog=>void dialog.accept());
+  await page.getByRole('button',{name:'Accept and move',exact:true}).click();
   await expect(page).toHaveURL(new RegExp(`/${target.slug}/${repo.slug}\\?tab=settings$`));
   const moved=(await(await owner.get(`/api/v1/repositories`)).json()).find((item:{id:string})=>item.id===repo.id);
   expect(moved.id).toBe(repo.id);expect(moved.owner_namespace_id).toBe(target.namespace_id);
   await page.goto(`/${target.slug}`);
   await page.getByRole('button',{name:'Audit log',exact:true}).click();
-  await expect(page.locator('.organization-audit-list')).toContainText('Moved a repository');
+  await expect(page.locator('.organization-audit-list')).toContainText('Moved a repository to another creator');
   await expect(page.locator('.organization-audit-list')).toContainText('req_');
   const [download]=await Promise.all([page.waitForEvent('download'),page.getByRole('button',{name:'Export loaded records (JSONL)',exact:true}).click()]);
   expect(download.suggestedFilename()).toBe('organization-audit.jsonl');

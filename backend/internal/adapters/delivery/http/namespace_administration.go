@@ -4,18 +4,29 @@ import (
 	"context"
 	"net/http"
 
+	"github.com/wnsdy95/cxthub/backend/internal/app"
 	"github.com/wnsdy95/cxthub/backend/internal/domain"
 )
 
 type NamespaceAdministration interface {
 	RenameCollaborationSpace(context.Context, string, string, string, string, string) (string, error)
-	TransferRepositoryNamespace(context.Context, string, string, string, string, string) (domain.Repository, error)
+	RequestRepositoryTransfer(context.Context, string, string, string, string, string) (app.RepositoryTransferView, error)
+	ListRepositoryTransfers(context.Context, string) (app.RepositoryTransfers, error)
+	RepositoryTransferRequest(context.Context, string, string) (*app.RepositoryTransferView, error)
+	AcceptRepositoryTransfer(context.Context, string, string) (domain.Repository, error)
+	DeclineRepositoryTransfer(context.Context, string, string) (app.RepositoryTransferView, error)
+	CancelRepositoryTransfer(context.Context, string, string) (app.RepositoryTransferView, error)
 }
 
 func (s *Server) registerNamespaceAdministration(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/v1/organizations/{organizationID}/rename", s.requireUser(s.renameCollaborationSpace))
 	mux.HandleFunc("POST /api/v1/enterprises/{enterpriseID}/rename", s.requireUser(s.renameCollaborationSpace))
-	mux.HandleFunc("POST /api/v1/repositories/{repositoryID}/transfer-namespace", s.requireUser(s.transferRepositoryNamespace))
+	mux.HandleFunc("POST /api/v1/repositories/{repositoryID}/transfer-requests", s.requireUser(s.requestRepositoryTransfer))
+	mux.HandleFunc("GET /api/v1/repositories/{repositoryID}/transfer-request", s.requireUser(s.repositoryTransferRequest))
+	mux.HandleFunc("GET /api/v1/me/repository-transfers", s.requireUser(s.listRepositoryTransfers))
+	mux.HandleFunc("POST /api/v1/repository-transfers/{transferID}/accept", s.requireUser(s.acceptRepositoryTransfer))
+	mux.HandleFunc("POST /api/v1/repository-transfers/{transferID}/decline", s.requireUser(s.declineRepositoryTransfer))
+	mux.HandleFunc("POST /api/v1/repository-transfers/{transferID}/cancel", s.requireUser(s.cancelRepositoryTransfer))
 }
 func (s *Server) renameCollaborationSpace(w http.ResponseWriter, r *http.Request) {
 	var body struct {
@@ -30,7 +41,7 @@ func (s *Server) renameCollaborationSpace(w http.ResponseWriter, r *http.Request
 	path, err := s.id.RenameCollaborationSpace(r.Context(), u.ID, kind, id, body.Expected, body.Slug)
 	s.respond(w, map[string]string{"path": path}, err)
 }
-func (s *Server) transferRepositoryNamespace(w http.ResponseWriter, r *http.Request) {
+func (s *Server) requestRepositoryTransfer(w http.ResponseWriter, r *http.Request) {
 	var body struct {
 		ExpectedNamespace string `json:"expected_namespace_id"`
 		ExpectedSlug      string `json:"expected_slug"`
@@ -40,6 +51,31 @@ func (s *Server) transferRepositoryNamespace(w http.ResponseWriter, r *http.Requ
 		return
 	}
 	u, _ := userFrom(r.Context())
-	out, err := s.id.TransferRepositoryNamespace(r.Context(), u.ID, r.PathValue("repositoryID"), body.ExpectedNamespace, body.ExpectedSlug, body.Destination)
+	out, err := s.id.RequestRepositoryTransfer(r.Context(), u.ID, r.PathValue("repositoryID"), body.ExpectedNamespace, body.ExpectedSlug, body.Destination)
+	s.respond(w, out, err)
+}
+func (s *Server) repositoryTransferRequest(w http.ResponseWriter, r *http.Request) {
+	u, _ := userFrom(r.Context())
+	out, err := s.id.RepositoryTransferRequest(r.Context(), u.ID, r.PathValue("repositoryID"))
+	s.respond(w, map[string]*app.RepositoryTransferView{"request": out}, err)
+}
+func (s *Server) listRepositoryTransfers(w http.ResponseWriter, r *http.Request) {
+	u, _ := userFrom(r.Context())
+	out, err := s.id.ListRepositoryTransfers(r.Context(), u.ID)
+	s.respond(w, out, err)
+}
+func (s *Server) acceptRepositoryTransfer(w http.ResponseWriter, r *http.Request) {
+	u, _ := userFrom(r.Context())
+	out, err := s.id.AcceptRepositoryTransfer(r.Context(), u.ID, r.PathValue("transferID"))
+	s.respond(w, out, err)
+}
+func (s *Server) declineRepositoryTransfer(w http.ResponseWriter, r *http.Request) {
+	u, _ := userFrom(r.Context())
+	out, err := s.id.DeclineRepositoryTransfer(r.Context(), u.ID, r.PathValue("transferID"))
+	s.respond(w, out, err)
+}
+func (s *Server) cancelRepositoryTransfer(w http.ResponseWriter, r *http.Request) {
+	u, _ := userFrom(r.Context())
+	out, err := s.id.CancelRepositoryTransfer(r.Context(), u.ID, r.PathValue("transferID"))
 	s.respond(w, out, err)
 }

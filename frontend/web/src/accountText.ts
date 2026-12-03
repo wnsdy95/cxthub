@@ -2,7 +2,7 @@
 // role names, audit actions, dates and error messages a person can act on.
 import { ApiError, ApiTransportError } from './api';
 import type { MsgKey, Vars } from './i18n';
-import type { CollaborationInvitation, Organization, OrganizationPolicy, User } from './types';
+import type { CollaborationInvitation, Membership, Organization, OrganizationPolicy, Repository, User } from './types';
 
 type Translate = (key: MsgKey, vars?: Vars) => string;
 
@@ -54,11 +54,21 @@ export function repositoryRoleLabel(t: Translate, role: string | undefined): str
   return (REPOSITORY_ROLES as readonly string[]).includes(role ?? '') ? t(`accountRoles.repository_${role as (typeof REPOSITORY_ROLES)[number]}`) : role ?? '';
 }
 
+/**
+ * The label of a repository's primary owner (owner_id: the owner nobody can remove or demote) in its member list. In a
+ * personal repository that person is its creator, the account whose name is in the address. In an organization
+ * repository the organization is the creator, and the person is only its primary owner.
+ */
+export function primaryOwnerLabelKey(repository: Pick<Repository, 'owner_username'>, member: Membership): MsgKey {
+  return member.user?.username === repository.owner_username ? 'dashboard.ownerCreator' : 'dashboard.ownerPrimary';
+}
+
 /** Every audit action the server records for organizations, teams, invitations and enterprises. */
 export const AUDIT_ACTIONS = [
   'organization.created', 'organization.profile.updated', 'organization.renamed', 'organization.policy.updated',
   'organization.member.updated', 'organization.member.removed', 'organization.repository.created',
   'organization.break_glass.created', 'organization.break_glass.used', 'repository.transferred',
+  'repository.transfer.requested', 'repository.transfer.declined', 'repository.transfer.cancelled',
   'team.created', 'team.deleted', 'team.profile.updated', 'team.member.updated', 'team.member.removed',
   'team.repository.updated', 'team.repository.removed',
   'invitation.created', 'invitation.accept', 'invitation.revoke',

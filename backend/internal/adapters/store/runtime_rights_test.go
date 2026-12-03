@@ -15,6 +15,7 @@ const (
 	runtimeRights0172 = "../../../../schemas/db/runtime_rights/0172.sql"
 	runtimeRights0173 = "../../../../schemas/db/runtime_rights/0173.sql"
 	runtimeRights0175 = "../../../../schemas/db/runtime_rights/0175.sql"
+	runtimeRights0176 = "../../../../schemas/db/runtime_rights/0176.sql"
 )
 
 var (
@@ -182,6 +183,35 @@ func TestRuntimeRights0175NameTheFunctionTheMigrationCreates(t *testing.T) {
 	}
 	if !slices.Equal(want, []string{"cxt_billing_put_policy(text, text, bigint)"}) || !slices.Equal(got, want) {
 		t.Fatalf("the script gives execution of\n%v\nthe migration creates\n%v", got, want)
+	}
+}
+
+// The rights script of migration 0176 names the table 0176 creates, and no
+// other, and lets no account delete from it: the server never deletes a
+// transfer request.
+func TestRuntimeRights0176NameTheTableTheMigrationCreates(t *testing.T) {
+	want := migrationTables(t, 176, 176)
+	got := runtimeRightsTables(t, runtimeRights0176)
+	slices.Sort(got)
+	if !slices.Equal(want, []string{"repository_transfers"}) || !slices.Equal(got, want) {
+		t.Fatalf("the script gives rights on\n%v\nthe migration creates\n%v", got, want)
+	}
+	if deleted := runtimeRightsDeleted(t, runtimeRights0176); len(deleted) != 0 {
+		t.Fatalf("the script lets writers delete from %v", deleted)
+	}
+	sources, err := filepath.Glob("postgres*.go")
+	if err != nil || len(sources) == 0 {
+		t.Fatalf("store sources: %v %v", sources, err)
+	}
+	deletes := regexp.MustCompile(`(?i)\b(?:DELETE\s+FROM|TRUNCATE(?:\s+TABLE)?)\s+(?:public\.)?repository_transfers\b`)
+	for _, source := range sources {
+		raw, err := os.ReadFile(source)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.HasSuffix(source, "_test.go") && deletes.Match(raw) {
+			t.Fatalf("%s deletes from repository_transfers, which the rights script does not allow", source)
+		}
 	}
 }
 

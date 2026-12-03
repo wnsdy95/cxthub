@@ -43,8 +43,9 @@ Before starting API, MCP, or worker processes, follow the
 release, review the backup and compatible image/schema pair, apply with the
 operator image using `--apply`, give the runtime accounts their rights on the
 tables of this release (`schemas/db/runtime_rights/0161_0170.sql`,
-`schemas/db/runtime_rights/0172.sql`, `schemas/db/runtime_rights/0173.sql` and
-`schemas/db/runtime_rights/0175.sql`), verify,
+`schemas/db/runtime_rights/0172.sql`, `schemas/db/runtime_rights/0173.sql`,
+`schemas/db/runtime_rights/0175.sql` and
+`schemas/db/runtime_rights/0176.sql`), verify,
 then start runtime services with their separate DML credentials. On Render,
 [`render-runtime-rights.yaml`](render-runtime-rights.yaml) gives those rights
 from inside the database's private network, with the IP allow list closed:
@@ -183,6 +184,14 @@ the migration principal (or the rights job, which runs every script). See
 [Upgrading to 0175](../docs/DATABASE_MIGRATIONS.md#upgrading-to-0175). Keep
 `PAYPAL_ENV` empty until both services of this release log `schema:
 verified`.
+
+### Upgrading a 0175 database to 0176
+
+Migration 0176 adds the table of repository transfer requests. The window is
+the one for 0175 with this release's rights step: after `--apply`, run
+`schemas/db/runtime_rights/0176.sql` as the migration principal (or the rights
+job, which runs every script). See
+[Upgrading to 0176](../docs/DATABASE_MIGRATIONS.md#upgrading-to-0176).
 
 ### Deploying the release that stops opening by branch push
 
