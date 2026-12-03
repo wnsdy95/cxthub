@@ -23,7 +23,8 @@ func (s *FSStore) enterpriseJoinsDir() string {
 }
 
 // PutEnterpriseJoinRequest keeps the rules of the PostgreSQL table: one
-// pending request per organization, and only a pending request changes.
+// pending request between an organization and an enterprise, and only a
+// pending request changes.
 func (s *FSStore) PutEnterpriseJoinRequest(ctx context.Context, r domain.EnterpriseJoinRequest) error {
 	if err := domain.ValidateEnterpriseJoinRequest(r); err != nil {
 		return err
@@ -46,7 +47,7 @@ func (s *FSStore) PutEnterpriseJoinRequest(ctx context.Context, r domain.Enterpr
 				return err
 			}
 			for _, other := range all {
-				if other.OrganizationID == r.OrganizationID && other.Status == domain.EnterpriseJoinPending {
+				if other.OrganizationID == r.OrganizationID && other.EnterpriseID == r.EnterpriseID && other.Status == domain.EnterpriseJoinPending {
 					return fmt.Errorf("%w: unique storage constraint", domain.ErrConflict)
 				}
 			}

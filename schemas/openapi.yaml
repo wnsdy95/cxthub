@@ -5706,7 +5706,7 @@ paths:
   /enterprises/{enterpriseID}/join-requests:
     post:
       summary: "Ask an organization to join the enterprise"
-      description: "An owner of the enterprise asks an organization, by its slug; an owner of the organization accepts or declines within seven days, and the enterprise may cancel. An organization has one open request. An owner of both sides joins at once."
+      description: "An owner of the enterprise asks an organization, by its slug; an owner of the organization accepts or declines within seven days, and the enterprise may cancel. An organization and an enterprise have one open request between them; nothing in the answer tells of the organization's other requests, and until it accepts the answer names it only by the slug given. An owner of both sides joins at once."
       parameters:
         - {"name": "enterpriseID", "in": "path", "required": true, "schema": {"type": "string"}}
       requestBody:

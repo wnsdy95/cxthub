@@ -3,6 +3,7 @@ package http
 import (
 	"context"
 	"net/http"
+	"time"
 
 	"github.com/wnsdy95/cxthub/backend/internal/app"
 	"github.com/wnsdy95/cxthub/backend/internal/domain"
@@ -31,6 +32,10 @@ type EnterpriseIdentity interface {
 	EffectiveOrganizationPolicy(context.Context, string, string) (domain.OrganizationPolicy, error)
 }
 
+// enterpriseJoinRequests is how many join requests one account sends in an
+// hour.
+const enterpriseJoinRequests = 20
+
 func (s *Server) registerEnterpriseRoutes(mux *http.ServeMux) {
 	s.registerEnterpriseDomainRoutes(mux)
 	s.registerFederationRoutes(mux)
@@ -48,8 +53,10 @@ func (s *Server) registerEnterpriseRoutes(mux *http.ServeMux) {
 	// An organization joins by request and acceptance; an owner or admin of the
 	// enterprise removes one (DELETE above), assigns its members to its
 	// organizations, and reads each organization's usage.
-	mux.HandleFunc("POST /api/v1/enterprises/{enterpriseID}/join-requests", s.requireUser(s.requestOrganizationJoin))
-	mux.HandleFunc("POST /api/v1/organizations/{organizationID}/join-requests", s.requireUser(s.requestEnterpriseJoin))
+	// One account sends at most enterpriseJoinRequests requests an hour, from
+	// either side: an organization's owners answer each one.
+	mux.HandleFunc("POST /api/v1/enterprises/{enterpriseID}/join-requests", s.requireUser(s.signedInRateLimit("enterprise-joins.request", enterpriseJoinRequests, time.Hour, s.requestOrganizationJoin)))
+	mux.HandleFunc("POST /api/v1/organizations/{organizationID}/join-requests", s.requireUser(s.signedInRateLimit("enterprise-joins.request", enterpriseJoinRequests, time.Hour, s.requestEnterpriseJoin)))
 	mux.HandleFunc("GET /api/v1/me/enterprise-join-requests", s.requireUser(s.listEnterpriseJoins))
 	mux.HandleFunc("POST /api/v1/enterprise-join-requests/{requestID}/accept", s.requireUser(s.answerEnterpriseJoin("accept")))
 	mux.HandleFunc("POST /api/v1/enterprise-join-requests/{requestID}/decline", s.requireUser(s.answerEnterpriseJoin("decline")))

@@ -12,7 +12,8 @@ import (
 type EnterpriseJoinStore interface {
 	// PutEnterpriseJoinRequest stores a new request, or the new state of a
 	// pending one. It refuses (domain.ErrConflict) a second pending request
-	// for an organization and a change to a request already answered.
+	// between an organization and an enterprise, and a change to a request
+	// already answered.
 	PutEnterpriseJoinRequest(context.Context, domain.EnterpriseJoinRequest) error
 	GetEnterpriseJoinRequest(context.Context, string) (domain.EnterpriseJoinRequest, error)
 	// ListEnterpriseJoinRequests answers, newest first, the requests of the

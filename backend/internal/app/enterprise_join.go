@@ -60,6 +60,22 @@ func (s *IdentityService) enterpriseJoinView(ctx context.Context, actor string, 
 		v.CanAnswer = s.speaksForJoinSide(ctx, actor, r, r.Answerer())
 		v.CanCancel = s.speaksForJoinSide(ctx, actor, r, r.AskedBy)
 	}
+	// An organization is shown only to its members, and an enterprise only to
+	// its people. The side that asked shows itself to the side it asks; the
+	// side asked stays hidden from the asker, who keeps only the slug it
+	// typed, until it accepts.
+	if v.Status != domain.EnterpriseJoinAccepted {
+		switch r.Answerer() {
+		case domain.EnterpriseJoinAskedByOrganization:
+			if _, member := s.OrganizationRoleOf(ctx, r.OrganizationID, actor); !member {
+				v.OrganizationID, v.OrganizationName = "", ""
+			}
+		default:
+			if !s.canReadEnterprise(ctx, r.EnterpriseID, actor) {
+				v.EnterpriseID, v.EnterpriseName = "", ""
+			}
+		}
+	}
 	return v
 }
 
@@ -114,10 +130,38 @@ func (s *IdentityService) requestEnterpriseJoin(ctx context.Context, actor strin
 	if err != nil {
 		return EnterpriseJoinView{}, err
 	}
-	if err := s.joinAdmits(ctx, enterprise, org); err != nil {
+	est, err := s.enterpriseStore()
+	if err != nil {
+		return EnterpriseJoinView{}, err
+	}
+	// Each side knows whether the organization is already in this
+	// enterprise. Whether it is in another one, and whether the enterprise's
+	// policy admits it, is checked when the other side accepts: a refusal
+	// here would tell the side that asked about the other.
+	if prior, err := est.OrganizationEnterprise(ctx, org.ID); err == nil && prior.ID == enterprise.ID {
+		return EnterpriseJoinView{}, fmt.Errorf("%w: the organization is already in this enterprise", domain.ErrConflict)
+	} else if err != nil && !errors.Is(err, domain.ErrNotFound) {
 		return EnterpriseJoinView{}, err
 	}
 	now := time.Now().UTC()
+	// A request past its expiry no longer holds the pair; it changed when it
+	// expired, which is what the lists count from.
+	earlier, err := st.ListEnterpriseJoinRequests(ctx, nil, []string{org.ID}, time.Time{})
+	if err != nil {
+		return EnterpriseJoinView{}, err
+	}
+	for _, e := range earlier {
+		if e.EnterpriseID != enterprise.ID || e.Status != domain.EnterpriseJoinPending {
+			continue
+		}
+		if e.Open(now) {
+			return EnterpriseJoinView{}, fmt.Errorf("%w: the organization and the enterprise already have an open join request", domain.ErrConflict)
+		}
+		e.Status, e.UpdatedAt = domain.EnterpriseJoinExpired, e.ExpiresAt
+		if err := st.PutEnterpriseJoinRequest(ctx, e); err != nil {
+			return EnterpriseJoinView{}, err
+		}
+	}
 	r := domain.EnterpriseJoinRequest{
 		ID: domain.NewID("ej_"), EnterpriseID: enterprise.ID, EnterpriseSlug: enterprise.Slug, EnterpriseName: enterprise.Name,
 		OrganizationID: org.ID, OrganizationSlug: org.Slug, OrganizationName: org.Name,

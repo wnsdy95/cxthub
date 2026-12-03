@@ -58,7 +58,7 @@ and offline tooling; production roots do not receive its apply capability.
 This source release requires the complete 178-file SQL bundle, from
 `0001_init.sql` through `0178_enterprise_join_requests.sql`. Its catalog
 digest is
-`3b1c1aeefa20ec0d723c46e2476e6273fba35d0edf6d094923ffafc15a74b527`, matching
+`b08e6b7c8d947582a184289b54e36abc8e13d8d41a434fc2d425d02374406a8e`, matching
 `releasedMigrationCatalogSHA256` in
 `backend/internal/adapters/store/migration_manifest.go`. Ship that exact bundle
 with the corresponding API, MCP, worker and operator artifacts. The current

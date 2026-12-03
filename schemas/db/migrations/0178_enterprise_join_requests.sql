@@ -10,9 +10,11 @@
 --
 -- A row is one request. status is pending until it is accepted, declined,
 -- cancelled by the side that asked, or found past expires_at (seven days
--- after created_at) and marked expired. An organization has at most one
--- pending request, which the partial unique index enforces however two
--- requests arrive. asked_by is the side that asked. resolved_by is the
+-- after created_at) and marked expired. An organization and an enterprise
+-- have at most one pending request between them, which the partial unique
+-- index enforces however two requests arrive; one enterprise's request does
+-- not keep another from asking, so that asking tells nothing of the
+-- organization's other requests. asked_by is the side that asked. resolved_by is the
 -- account that accepted, declined or cancelled it. record holds the whole
 -- request as the server reads it back.
 --
@@ -34,8 +36,8 @@ CREATE TABLE enterprise_join_requests (
     CHECK ((status IN ('accepted', 'declined', 'cancelled')) = (resolved_by <> ''))
 );
 
--- One open request per organization.
-CREATE UNIQUE INDEX enterprise_join_requests_one_pending ON enterprise_join_requests (organization_id) WHERE status = 'pending';
+-- One open request between an organization and an enterprise.
+CREATE UNIQUE INDEX enterprise_join_requests_one_pending ON enterprise_join_requests (organization_id, enterprise_id) WHERE status = 'pending';
 
 -- The requests an enterprise or an organization sent and received, read by
 -- the owners of either side.

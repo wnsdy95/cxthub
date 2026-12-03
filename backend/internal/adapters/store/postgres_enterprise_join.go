@@ -17,8 +17,8 @@ var _ outbound.NamespaceStorageReader = (*PostgresStore)(nil)
 
 // PutEnterpriseJoinRequest inserts a request or changes a pending one. The
 // update applies only while the stored request is pending, so two answers to
-// one request cannot both succeed. A second pending request for an
-// organization breaks enterprise_join_requests_one_pending.
+// one request cannot both succeed. A second pending request between an
+// organization and an enterprise breaks enterprise_join_requests_one_pending.
 func (s *PostgresStore) PutEnterpriseJoinRequest(ctx context.Context, r domain.EnterpriseJoinRequest) error {
 	if err := domain.ValidateEnterpriseJoinRequest(r); err != nil {
 		return err

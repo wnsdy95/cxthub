@@ -24,7 +24,9 @@ func TestEnterpriseJoinsAssignmentsAndVisibility(t *testing.T) {
 //   - An organization joins an enterprise only with both sides: one side's
 //     owner asks, an owner of the other side accepts or declines, the side
 //     that asked may cancel; an owner of both joins at once. A request is
-//     open for seven days, and an organization has one open request.
+//     open for seven days; an organization and an enterprise have one open
+//     request between them, and the side asked is hidden from the asker
+//     until it accepts.
 //   - Only an owner or admin of the enterprise removes an organization.
 //   - An organization is shown only to its members, and on the enterprise's
 //     pages to its owners and admins, who see each organization's name,
@@ -68,6 +70,20 @@ func runEnterpriseJoinContract(t *testing.T, st enterpriseJoinTestStore) {
 	if err != nil || asked.Status != domain.EnterpriseJoinPending || !asked.CanCancel || asked.CanAnswer || in(f.organization.ID) != "" {
 		t.Fatalf("the enterprise asked: %+v %v", asked, err)
 	}
+	// Until it accepts, the organization asked is only the slug the
+	// enterprise typed.
+	if asked.OrganizationID != "" || asked.OrganizationName != "" || asked.OrganizationSlug != f.organization.Slug {
+		t.Fatalf("the asker learned of the organization: %+v", asked)
+	}
+	// Another enterprise may ask too: asking tells nothing of other requests.
+	rival, err := s.CreateEnterprise(ctx, colleague, "Rival", "rival-"+suffix)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rivalAsked, err := s.RequestOrganizationJoin(ctx, colleague.ID, rival.ID, f.organization.Slug)
+	if err != nil || rivalAsked.Status != domain.EnterpriseJoinPending {
+		t.Fatalf("a second enterprise asked: %+v %v", rivalAsked, err)
+	}
 	if _, err := s.RequestEnterpriseJoin(ctx, f.owner.ID, f.organization.ID, enterprise.Slug); !errors.Is(err, domain.ErrConflict) {
 		t.Fatalf("a second open request for the organization: %v", err)
 	}
@@ -82,8 +98,14 @@ func runEnterpriseJoinContract(t *testing.T, st enterpriseJoinTestStore) {
 		}
 	}
 	incoming, err := s.ListEnterpriseJoins(ctx, f.owner.ID)
-	if err != nil || len(incoming.Incoming) != 1 || incoming.Incoming[0].ID != asked.ID || !incoming.Incoming[0].CanAnswer || len(incoming.Sent) != 0 {
+	if err != nil || len(incoming.Incoming) != 2 || len(incoming.Sent) != 0 {
 		t.Fatalf("the organization's list: %+v %v", incoming, err)
+	}
+	for _, r := range incoming.Incoming {
+		// The side asked sees who asked.
+		if !r.CanAnswer || r.EnterpriseName == "" {
+			t.Fatalf("an incoming request %+v", r)
+		}
 	}
 	sent, err := s.ListEnterpriseJoins(ctx, head.ID)
 	if err != nil || len(sent.Sent) != 1 || len(sent.Incoming) != 0 {
@@ -95,6 +117,14 @@ func runEnterpriseJoinContract(t *testing.T, st enterpriseJoinTestStore) {
 	}
 	if _, err := s.AcceptEnterpriseJoin(ctx, f.owner.ID, asked.ID); !errors.Is(err, domain.ErrConflict) {
 		t.Fatalf("a second answer: %v", err)
+	}
+	// The organization is in an enterprise now: the other one's request
+	// cannot be accepted.
+	if _, err := s.AcceptEnterpriseJoin(ctx, f.owner.ID, rivalAsked.ID); !errors.Is(err, domain.ErrConflict) || in(f.organization.ID) != enterprise.ID {
+		t.Fatalf("a second enterprise's request accepted: %v", err)
+	}
+	if sent, err := s.ListEnterpriseJoins(ctx, head.ID); err != nil || len(sent.Sent) != 1 || sent.Sent[0].OrganizationName != f.organization.Name {
+		t.Fatalf("an accepted request names the organization: %+v %v", sent, err)
 	}
 
 	// An owner of both sides joins at once; the organization's own side can ask too.
@@ -139,6 +169,13 @@ func runEnterpriseJoinContract(t *testing.T, st enterpriseJoinTestStore) {
 	}
 	if _, err := s.AcceptEnterpriseJoin(ctx, f.owner.ID, stale.ID); !errors.Is(err, domain.ErrConflict) || in(third.ID) != "" {
 		t.Fatalf("an expired request: %v", err)
+	}
+	// It does not keep the pair from asking again: it is marked expired.
+	if fresh, err := s.RequestEnterpriseJoin(ctx, f.owner.ID, third.ID, enterprise.Slug); err != nil || fresh.Status != domain.EnterpriseJoinPending {
+		t.Fatalf("asking again after an expired request: %+v %v", fresh, err)
+	}
+	if marked, err := st.GetEnterpriseJoinRequest(ctx, stale.ID); err != nil || marked.Status != domain.EnterpriseJoinExpired {
+		t.Fatalf("the expired request %+v %v", marked, err)
 	}
 
 	// An organization is shown only to its members, in the enterprise too;
