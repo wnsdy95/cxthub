@@ -1,0 +1,56 @@
+import { useEffect } from 'react';
+import { useT } from '../i18n';
+import { LEGAL_DOCUMENTS, LEGAL_PATHS, LEGAL_VARS, OPERATOR, legalBlocks, type LegalDocument } from '../legal';
+import { MarketingFooter, MarketingHeader, MarketingLink, type SignInMode } from './MarketingChrome';
+
+function Body({ text }: { text: string }) {
+  return <>{legalBlocks(text).map((block, index) => block.list
+    ? <ul key={index}>{block.lines.map((line) => <li key={line}>{line}</li>)}</ul>
+    : <p key={index}>{block.lines.join(' ')}</p>)}</>;
+}
+
+/** Who operates the hosted service, as the law asks a seller online to show. */
+export function OperatorDetails() {
+  const t = useT();
+  return <section className="legal-operator" aria-labelledby="legal-operator">
+    <h2 id="legal-operator">{t('legal.operatorTitle')}</h2>
+    <dl>
+      <dt>{t('legal.operatorName')}</dt><dd>{OPERATOR.name}</dd>
+      <dt>{t('legal.operatorAddress')}</dt><dd>{t('legal.address')}</dd>
+      <dt>{t('legal.operatorRegistration')}</dt><dd>{OPERATOR.registration}</dd>
+      <dt>{t('legal.operatorContact')}</dt><dd><a href={`mailto:${OPERATOR.contact}`}>{OPERATOR.contact}</a></dd>
+      <dt>{t('legal.operatorPrivacy')}</dt><dd><a href={`mailto:${OPERATOR.privacy}`}>{OPERATOR.privacy}</a></dd>
+    </dl>
+  </section>;
+}
+
+/** The terms of service, or the refund and automatic renewal policy, of the hosted service. */
+export function LegalPage({ doc, onSignIn }: { doc: LegalDocument; onSignIn?: (mode: SignInMode) => void }) {
+  const t = useT();
+  const document = LEGAL_DOCUMENTS[doc];
+  const other: LegalDocument = doc === 'terms' ? 'refund' : 'terms';
+  const note = t('legal.translationNote');
+  useEffect(() => { window.scrollTo({ top: 0, left: 0 }); }, [doc]);
+  return (
+    <div className="landing legal-page">
+      <MarketingHeader onSignIn={onSignIn} />
+      <main className="legal-main">
+        <article className="legal-document" aria-labelledby="legal-title">
+          <h1 id="legal-title">{t(document.title)}</h1>
+          <p className="legal-effective">{t('legal.effective', { date: t('legal.effectiveDate') })}</p>
+          {note && <p className="legal-note" role="note">{note}</p>}
+          <p>{t(document.intro, LEGAL_VARS)}</p>
+          {document.sections.map(([title, body]) => <section key={title}>
+            <h2>{t(title)}</h2>
+            <Body text={t(body, LEGAL_VARS)} />
+          </section>)}
+          <OperatorDetails />
+          <p className="legal-other">
+            <MarketingLink to={LEGAL_PATHS[other]}>{t(other === 'terms' ? 'pricing.legalTerms' : 'pricing.legalRefund')}</MarketingLink>
+          </p>
+        </article>
+      </main>
+      <MarketingFooter />
+    </div>
+  );
+}

@@ -264,7 +264,7 @@ func TestOrganizationNamespaceRejectsServerOwnedRouteSegments(t *testing.T) {
 	if err := st.UpsertUser(ctx, owner); err != nil {
 		t.Fatal(err)
 	}
-	for _, slug := range []string{"pricing", "connect", "oauth", "mcp"} {
+	for _, slug := range []string{"pricing", "legal", "connect", "oauth", "mcp"} {
 		if _, err := svc.CreateOrganization(ctx, owner, "Reserved "+slug, slug); !errors.Is(err, domain.ErrValidation) {
 			t.Fatalf("CreateOrganization slug %q error = %v, want validation", slug, err)
 		}
