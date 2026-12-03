@@ -1,0 +1,92 @@
+import type { MsgKey } from './i18n';
+
+/**
+ * The operator of the hosted service at cxthub.io, as the terms of service
+ * and the refund policy name it. The address is in the locale files, since it
+ * is written differently in each language.
+ */
+export const OPERATOR = {
+  name: 'DLYKS',
+  registration: '513-29-01826',
+  contact: 'contact@dlyks.io',
+  privacy: 'privacy@dlyks.io',
+} as const;
+
+export type LegalDocument = 'terms' | 'refund';
+
+/** Where each document is published. */
+export const LEGAL_PATHS: Record<LegalDocument, string> = {
+  terms: '/legal/terms',
+  refund: '/legal/refund',
+};
+
+/** The values the documents' text names. */
+export const LEGAL_VARS = { operator: OPERATOR.name, contact: OPERATOR.contact, privacy: OPERATOR.privacy };
+
+/** Each document's title, introduction and sections (heading, then body), in order. */
+export const LEGAL_DOCUMENTS: Record<LegalDocument, { title: MsgKey; intro: MsgKey; sections: readonly (readonly [MsgKey, MsgKey])[] }> = {
+  terms: {
+    title: 'legal.terms.title',
+    intro: 'legal.terms.intro',
+    sections: [
+      ['legal.terms.s1Title', 'legal.terms.s1Body'],
+      ['legal.terms.s2Title', 'legal.terms.s2Body'],
+      ['legal.terms.s3Title', 'legal.terms.s3Body'],
+      ['legal.terms.s4Title', 'legal.terms.s4Body'],
+      ['legal.terms.s5Title', 'legal.terms.s5Body'],
+      ['legal.terms.s6Title', 'legal.terms.s6Body'],
+      ['legal.terms.s7Title', 'legal.terms.s7Body'],
+      ['legal.terms.s8Title', 'legal.terms.s8Body'],
+      ['legal.terms.s9Title', 'legal.terms.s9Body'],
+      ['legal.terms.s10Title', 'legal.terms.s10Body'],
+      ['legal.terms.s11Title', 'legal.terms.s11Body'],
+      ['legal.terms.s12Title', 'legal.terms.s12Body'],
+      ['legal.terms.s13Title', 'legal.terms.s13Body'],
+      ['legal.terms.s14Title', 'legal.terms.s14Body'],
+      ['legal.terms.s15Title', 'legal.terms.s15Body'],
+      ['legal.terms.s16Title', 'legal.terms.s16Body'],
+      ['legal.terms.s17Title', 'legal.terms.s17Body'],
+    ],
+  },
+  refund: {
+    title: 'legal.refund.title',
+    intro: 'legal.refund.intro',
+    sections: [
+      ['legal.refund.s1Title', 'legal.refund.s1Body'],
+      ['legal.refund.s2Title', 'legal.refund.s2Body'],
+      ['legal.refund.s3Title', 'legal.refund.s3Body'],
+      ['legal.refund.s4Title', 'legal.refund.s4Body'],
+      ['legal.refund.s5Title', 'legal.refund.s5Body'],
+    ],
+  },
+};
+
+export interface LegalBlock { list: boolean; lines: string[] }
+
+/**
+ * A body's blocks: paragraphs are separated by an empty line, and a block whose
+ * every line starts with "- " is a list.
+ */
+export function legalBlocks(body: string): LegalBlock[] {
+  return body.split(/\n\s*\n/).map((block) => block.split('\n').map((line) => line.trim()).filter(Boolean))
+    .filter((lines) => lines.length > 0)
+    .map((lines) => lines.every((line) => line.startsWith('- '))
+      ? { list: true, lines: lines.map((line) => line.slice(2)) }
+      : { list: false, lines });
+}
+
+/**
+ * Whether a link points at this build's own terms page, which names this
+ * operator. A server that publishes its own terms elsewhere shows nothing of
+ * this operator.
+ */
+export function ownTermsPage(link: string, origin: string = typeof location === 'undefined' ? '' : location.origin): boolean {
+  if (!link) return false;
+  try {
+    const base = origin || 'https://origin.invalid';
+    const url = new URL(link, base);
+    return url.pathname === LEGAL_PATHS.terms && url.origin === new URL(base).origin;
+  } catch {
+    return false;
+  }
+}

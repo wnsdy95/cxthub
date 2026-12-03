@@ -93,7 +93,7 @@ func (service *IdentityService) authenticateVerified(ctx context.Context, verifi
 var reservedUsernames = map[string]bool{
 	"api": true, "invite": true, "w": true, "login": true, "settings": true,
 	"assets": true, "public": true, "admin": true, "static": true, "cxt": true,
-	"pricing": true, "connect": true, "oauth": true, "mcp": true, "enterprises": true,
+	"pricing": true, "legal": true, "connect": true, "oauth": true, "mcp": true, "enterprises": true,
 }
 
 // uniqueUsername creates a global unique handle from the email local part (or name if none) — collision handling (-2, -3, ...).

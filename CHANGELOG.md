@@ -92,6 +92,13 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   own heading, and every owner of a repository may buy and manage its
   plan. A repository's plan stays with it when it moves to another creator.
 
+- The hosted service's terms of service and its refund and automatic renewal
+  policy, in Korean (the original) and English, at `/legal/terms` and
+  `/legal/refund`, with the operator's business details. Set
+  `VITE_BILLING_TERMS_URL` and `VITE_BILLING_REFUND_URL` to them to open
+  checkout and show them in the footer. `legal` is now a reserved name: no
+  user or organization can take it.
+
 ### Changed
 
 - `POST /api/v1/repositories/{id}/transfer-namespace`, which moved a
