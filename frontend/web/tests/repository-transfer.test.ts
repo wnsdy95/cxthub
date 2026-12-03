@@ -12,6 +12,7 @@ import { en } from '../src/i18n/locales/en.ts';
 import { RepositoryTransferInbox, TransferNamespace } from '../src/components/NamespaceAdministration.tsx';
 import { BillingSettings } from '../src/components/BillingSettings.tsx';
 import type { BillingSpace } from '../src/billing.ts';
+import { primaryOwnerLabelKey } from '../src/accountText.ts';
 import type { Repository, RepositoryTransfer } from '../src/types.ts';
 
 const alice = { id: 'alice-id', username: 'alice', name: 'Alice', email: 'alice@example.com' };
@@ -77,9 +78,10 @@ test('the creator is the name in the address; the owner is a role', () => {
   assert.ok(ko.namespace.destination.includes(CREATOR) && !ko.namespace.destination.includes(OWNER));
   assert.ok(ko.createMenu.owner.includes(CREATOR));
   assert.ok(ko.github.allOwners.includes(CREATOR));
-  // In the transfer texts the only owner is the role of an organization's owners, who may accept.
+  // In the transfer texts an owner is only ever the role: the owners of an organization, who may accept, and the
+  // owners and primary owner of the repository, named where the acceptance says what becomes of them.
   for (const [key, value] of Object.entries(ko.namespace)) {
-    if (key !== 'transferHint') assert.ok(!String(value).includes(OWNER), `namespace.${key}: ${value}`);
+    if (key !== 'transferHint' && key !== 'acceptConfirm') assert.ok(!String(value).includes(OWNER), `namespace.${key}: ${value}`);
   }
   // Where a text named the holder of an address an owner, it now names the creator.
   for (const value of [ko.settings.transferWarn, ko.organization.removalHint, ko.github.repositoriesHint, ko.createMenu.notAllowed]) {
@@ -93,6 +95,30 @@ test('the creator is the name in the address; the owner is a role', () => {
   assert.equal(en.namespace.destination, 'Destination creator');
   assert.equal(en.createMenu.owner, 'Creator');
   assert.match(en.settings.transferWarn, /creator/);
+  // The person recorded on an organization repository is its primary owner, not its creator: the organization is.
+  const PRIMARY = '\uB300\uD45C';
+  assert.ok(ko.dashboard.ownerPrimary.includes(PRIMARY) && !ko.dashboard.ownerPrimary.includes(CREATOR));
+  assert.ok(ko.dashboard.ownerCreator.includes(CREATOR));
+  for (const value of [ko.settings.transferTitle, ko.settings.transfer]) {
+    assert.ok(value.includes(PRIMARY + ' ' + OWNER) && !value.includes('\uC18C\uC720\uAD8C'), value);
+  }
+  assert.equal(en.settings.transferTitle, 'Change the primary owner');
+  assert.doesNotMatch(en.settings.transferWarn, /moves at once/);
+});
+
+test('the member list calls the primary owner the creator only in a personal repository', () => {
+  const owner = (username: string) => ({ user_id: 'u1', role: 'owner', user: { id: 'u1', username, name: 'U', email: 'u@example.com' } });
+  assert.equal(primaryOwnerLabelKey({ owner_username: 'alice' }, owner('alice')), 'dashboard.ownerCreator');
+  assert.equal(primaryOwnerLabelKey({ owner_username: 'acme' }, owner('alice')), 'dashboard.ownerPrimary');
+  assert.equal(en.dashboard.ownerPrimary, 'owner · primary');
+});
+
+test('accepting says what becomes of the people, the primary owner and the GitHub connections', () => {
+  assert.match(en.namespace.acceptConfirm, /keep their roles, owners included, and you can change or remove them/);
+  assert.match(en.namespace.acceptConfirm, /If its primary owner is not one of yours, you become it/);
+  assert.match(en.namespace.acceptConfirm, /GitHub connections made elsewhere end/);
+  assert.match(en.namespace.transferHint, /GitHub connections made outside the new creator end/);
+  for (const value of [ko.namespace.acceptConfirm, ko.namespace.transferHint]) assert.ok(value.includes('GitHub'), value);
 });
 
 test('the billing page lists repositories owned in other spaces, once, under their own heading', () => {

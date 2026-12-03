@@ -65,8 +65,14 @@ repository/organization/enterprise restrictions. Organization Admin, Member, and
 Enterprise Owner roles alone do not grant private repository access. Public baseline
 access remains explicit. Removing or demoting an Organization Owner immediately
 removes inherited authority; independent direct/team grants still apply.
-Organization Owners can change the human ownership anchor without changing the
-Organization namespace. Personal ownership transfer remains creator-only.
+Organization Owners can change the primary owner (the human ownership anchor,
+the one owner nobody can remove or demote) without changing the Organization
+namespace. A personal repository's primary owner is its creator, the user whose
+name is in its address; it changes only when the repository moves to another
+creator, by a transfer request the destination accepts. When a repository
+moves, a primary owner who speaks for the destination stays; otherwise the
+person who accepted becomes it, and the previous one keeps an ordinary owner
+membership the destination may change or remove.
 
 Organization Owner demotion, membership removal, team deletion, and grant revocation must take effect on REST,
 MCP, lists, and repository writes through the same application policy. Writers lock

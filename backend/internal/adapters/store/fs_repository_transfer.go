@@ -108,7 +108,12 @@ func (s *FSStore) ListRepositoryTransfers(_ context.Context, repositoryID string
 		if repositoryID == "" {
 			match = slices.Contains(namespaces, t.SourceNamespaceID) || slices.Contains(namespaces, t.DestinationNamespaceID)
 		}
-		if match && (t.Status == domain.RepositoryTransferPending || !t.UpdatedAt.Before(since)) {
+		// A pending request past its expiry changed when it expired.
+		changed := t.UpdatedAt
+		if t.Status == domain.RepositoryTransferPending && t.ExpiresAt.After(changed) {
+			changed = t.ExpiresAt
+		}
+		if match && !changed.Before(since) {
 			out = append(out, t)
 		}
 	}

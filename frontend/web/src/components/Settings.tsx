@@ -300,8 +300,10 @@ function SlugSection({ repositoryMetadata }: { repositoryMetadata: Repository })
   );
 }
 
-// TransferSection — server-authorized ownership transfer with name confirmation.
-// Organization repositories keep their namespace; personal repositories move.
+// TransferSection — changes the primary owner of an organization repository (the owner nobody can remove or
+// demote), with name confirmation. The organization stays the creator and the address stays; the server offers it
+// (can_transfer_ownership) only for organization repositories, since a personal repository changes creator only by a
+// transfer request the destination accepts.
 function TransferSection({
   repositoryMetadata,
   members,

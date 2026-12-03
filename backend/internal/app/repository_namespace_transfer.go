@@ -29,7 +29,9 @@ import (
 //
 // The move keeps content IDs, bound sync IDs, direct collaborators and the
 // historical URL aliases (the old address keeps resolving); source
-// organization inheritance and team grants do not travel.
+// organization inheritance and team grants do not travel. The primary owner
+// becomes somebody who speaks for the destination, and the GitHub
+// installations of other spaces stop reading into the repository.
 
 // repositoryTransferHistory is how long an answered request stays in the
 // lists, so that the person who asked sees the answer.
@@ -73,7 +75,9 @@ func (s *IdentityService) speaksFor(ctx context.Context, actor string, ns domain
 }
 
 // transferDestinationAdmits checks what the destination decides about a
-// repository moving in: its policy, and that the address is free.
+// repository moving in: its policy, and that the address is free. It runs
+// when the destination accepts, for the destination: the answers name its
+// private repositories and its policy.
 func (s *IdentityService) transferDestinationAdmits(ctx context.Context, repo domain.Repository, next domain.Namespace) error {
 	if next.Kind == domain.NamespaceOrganization {
 		policy, err := s.effectiveOrganizationPolicy(ctx, next.OrganizationID)
@@ -175,11 +179,12 @@ func (s *IdentityService) RequestRepositoryTransfer(ctx context.Context, actor, 
 		if next.Kind != domain.NamespaceUser && next.Kind != domain.NamespaceOrganization {
 			return RepositoryTransferView{}, domain.ErrValidation
 		}
-		if err := s.transferDestinationAdmits(ctx, repo, next); err != nil {
-			return RepositoryTransferView{}, err
-		}
+		// What the destination decides (its policy, and whether the name is
+		// free there) is checked when it answers, not now: the person asking
+		// may not see the destination's private repositories or its
+		// policy, and a refusal here would tell them.
 		now := time.Now().UTC()
-		earlier, err := st.ListRepositoryTransfers(ctx, id, nil, now)
+		earlier, err := st.ListRepositoryTransfers(ctx, id, nil, time.Time{})
 		if err != nil {
 			return RepositoryTransferView{}, err
 		}
@@ -190,8 +195,9 @@ func (s *IdentityService) RequestRepositoryTransfer(ctx context.Context, actor, 
 			if t.Open(now) {
 				return RepositoryTransferView{}, fmt.Errorf("%w: the repository already has an open transfer request", domain.ErrConflict)
 			}
-			// A request past its expiry no longer holds the repository.
-			t.Status, t.UpdatedAt = domain.RepositoryTransferExpired, now
+			// A request past its expiry no longer holds the repository. It
+			// changed when it expired, which is what the lists count from.
+			t.Status, t.UpdatedAt = domain.RepositoryTransferExpired, t.ExpiresAt
 			if err := st.PutRepositoryTransfer(ctx, t); err != nil {
 				return RepositoryTransferView{}, err
 			}
@@ -214,7 +220,7 @@ func (s *IdentityService) RequestRepositoryTransfer(ctx context.Context, actor, 
 }
 
 // ListRepositoryTransfers answers the open requests an account may answer
-// or withdraw, with the ones answered in the last 30 days.
+// or withdraw, with the ones answered or expired in the last 30 days.
 func (s *IdentityService) ListRepositoryTransfers(ctx context.Context, actor string) (RepositoryTransfers, error) {
 	out := RepositoryTransfers{Incoming: []RepositoryTransferView{}, Outgoing: []RepositoryTransferView{}}
 	st, err := s.repositoryTransferStore()
@@ -263,7 +269,8 @@ func (s *IdentityService) ListRepositoryTransfers(ctx context.Context, actor str
 }
 
 // RepositoryTransferRequest answers the latest request for a repository
-// (open, or answered in the last 30 days) to its owners, nil for none.
+// (open, or answered or expired in the last 30 days) to its owners, nil for
+// none.
 func (s *IdentityService) RepositoryTransferRequest(ctx context.Context, actor, repositoryID string) (*RepositoryTransferView, error) {
 	st, err := s.repositoryTransferStore()
 	if err != nil {
@@ -385,6 +392,16 @@ func (s *IdentityService) closeRepositoryTransfer(ctx context.Context, actor, id
 // accepted request; actor is the account that accepted. Existing direct
 // collaborators stay; source-organization inheritance and team grants do not
 // travel. Content IDs, bound sync IDs, and historical URL aliases stay fixed.
+//
+// The primary owner (OwnerID) is an owner nobody can remove or demote, so
+// after the move it is somebody who speaks for the destination. A primary
+// owner who already does (the destination user, or an owner of the
+// destination organization) stays, and the person accepting gains nothing
+// beyond what the destination gives them. Otherwise the person who accepted
+// becomes the primary owner (for a personal destination, its user), with an
+// owner membership as the creator of an organization repository has, and the
+// previous primary owner stays a direct owner, which the destination may now
+// change or remove like any other membership.
 func (s *IdentityService) moveRepositoryNamespace(ctx context.Context, actor string, repo domain.Repository, old, next domain.Namespace) (domain.Repository, error) {
 	if err := s.transferDestinationAdmits(ctx, repo, next); err != nil {
 		return domain.Repository{}, err
@@ -392,19 +409,22 @@ func (s *IdentityService) moveRepositoryNamespace(ctx context.Context, actor str
 	if err := s.checkRepositoryDocumentIdentities(ctx, repo.ID); err != nil {
 		return domain.Repository{}, err
 	}
+	now := time.Now().UTC()
+	previous := repo.OwnerID
 	repo.OwnerNamespaceID, repo.OwnerUsername = next.ID, next.Slug
-	if next.Kind == domain.NamespaceUser {
-		repo.OwnerID = next.UserID
+	if !s.speaksFor(ctx, previous, next) {
+		// Only the destination user, or an owner of the destination
+		// organization, accepts.
+		repo.OwnerID = actor
 	}
 	if err := s.repositories.CreateRepository(ctx, repo); err != nil {
 		return domain.Repository{}, err
 	}
-	// Organization ownership stays inherited: a move must not convert an
-	// organization role into a direct grant. The user of a personal
-	// destination becomes a direct owner.
-	if next.Kind == domain.NamespaceUser {
-		if err := s.repositories.AddMember(ctx, domain.Membership{RepositoryID: repo.ID, UserID: next.UserID, Role: domain.RoleOwner, CreatedAt: time.Now().UTC()}); err != nil {
-			return domain.Repository{}, err
+	if repo.OwnerID != previous {
+		for _, id := range []string{repo.OwnerID, previous} {
+			if err := s.ensureDirectOwner(ctx, repo.ID, id, now); err != nil {
+				return domain.Repository{}, err
+			}
 		}
 	}
 	if old.Kind == domain.NamespaceOrganization {
@@ -421,12 +441,78 @@ func (s *IdentityService) moveRepositoryNamespace(ctx context.Context, actor str
 			}
 		}
 	}
+	if err := s.endForeignGitHubBindings(ctx, actor, repo, next, now); err != nil {
+		return domain.Repository{}, err
+	}
 	for _, ns := range []domain.Namespace{old, next} {
 		if ns.Kind == domain.NamespaceOrganization {
-			if err := s.organization.AppendOrganizationAudit(ctx, organizationAudit(ctx, ns.OrganizationID, actor, "repository.transferred", "repository", repo.ID, old.Slug+" -> "+next.Slug, time.Now().UTC())); err != nil {
+			if err := s.organization.AppendOrganizationAudit(ctx, organizationAudit(ctx, ns.OrganizationID, actor, "repository.transferred", "repository", repo.ID, old.Slug+" -> "+next.Slug, now)); err != nil {
 				return domain.Repository{}, err
 			}
 		}
 	}
 	return repo, nil
+}
+
+// ensureDirectOwner gives an account a direct owner membership unless it
+// has one.
+func (s *IdentityService) ensureDirectOwner(ctx context.Context, repositoryID, userID string, now time.Time) error {
+	if userID == "" {
+		return nil
+	}
+	members, err := s.repositories.ListMembers(ctx, repositoryID)
+	if err != nil {
+		return err
+	}
+	for _, m := range members {
+		if m.UserID == userID && m.Role == domain.RoleOwner {
+			return nil
+		}
+	}
+	return s.repositories.AddMember(ctx, domain.Membership{RepositoryID: repositoryID, UserID: userID, Role: domain.RoleOwner, CreatedAt: now})
+}
+
+// endForeignGitHubBindings stops every GitHub installation but the
+// destination's own from reading into a repository that changed creator. An
+// installation reads a repository because someone who managed it and
+// maintained the repository asked for it under the previous creator; after
+// the move its people may no longer decide about the repository, and could
+// not remove the binding. Whoever maintains the repository under its new
+// creator binds it again through an installation they manage.
+func (s *IdentityService) endForeignGitHubBindings(ctx context.Context, actor string, repo domain.Repository, next domain.Namespace, now time.Time) error {
+	github, ok := s.repositories.(outbound.GitHubStore)
+	if !ok {
+		return nil
+	}
+	connections, err := github.ListGitHubConnections(ctx)
+	if err != nil {
+		return err
+	}
+	for _, c := range connections {
+		if c.NamespaceID == next.ID {
+			continue
+		}
+		kept := make([]domain.GitHubBinding, 0, len(c.Bindings))
+		for _, b := range c.Bindings {
+			if b.RepositoryID != repo.ID {
+				kept = append(kept, b)
+			}
+		}
+		if len(kept) == len(c.Bindings) {
+			continue
+		}
+		c.Bindings = kept
+		c.Generation++
+		if err := github.PutGitHubConnection(ctx, c); err != nil {
+			return err
+		}
+		if ns, err := s.organization.GetNamespace(ctx, c.NamespaceID); err != nil {
+			return err
+		} else if ns.Kind == domain.NamespaceOrganization {
+			if err := s.organization.AppendOrganizationAudit(ctx, organizationAudit(ctx, ns.OrganizationID, actor, "github.unbind", "repository", repo.ID, "the repository moved to "+next.Slug, now)); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
 }

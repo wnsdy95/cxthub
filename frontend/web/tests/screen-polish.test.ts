@@ -102,13 +102,14 @@ test('an accepted invitation says what it became, not that you are invited', () 
 });
 
 test('repository settings say what each visibility means, and keep the actions that apply at once under one heading', () => {
-  const repository = (visibility: 'public' | 'private'): Repository => ({ id: 'rp-1', name: 'app', slug: 'app', owner_username: 'alice', owner_id: alice.id,
-    owner_namespace_id: 'ns-alice', visibility, created_at: '2026-11-01T09:00:00Z', can_transfer_ownership: true } as Repository);
+  // An organization repository: only there does the server offer to change the primary owner (can_transfer_ownership).
+  const repository = (visibility: 'public' | 'private'): Repository => ({ id: 'rp-1', name: 'app', slug: 'app', owner_username: 'acme', owner_id: alice.id,
+    owner_namespace_id: 'ns-acme', visibility, created_at: '2026-11-01T09:00:00Z', can_transfer_ownership: true } as Repository);
   const data: [unknown[], unknown][] = [
     [['members', 'rp-1'], [{ user_id: alice.id, role: 'owner', user: alice }, { user_id: 'bob-id', role: 'maintainer', user: { id: 'bob-id', username: 'bob', name: 'Bob Lee', nickname: 'Bob' } }]],
     [['repos', 'rp-1'], [{ id: 'repo-1', remote_url: 'https://hub.example.test/alice/app', default_branch: 'main' }]],
     [['secrets', 'repo-1'], { fingerprint: 'a1b2c3', updated_by: 'bob-id', updated_at: '2026-11-20T09:00:00Z' }],
-    [['organizations'], []],
+    [['organizations'], [{ id: 'org-acme', namespace_id: 'ns-acme', name: 'Acme', slug: 'acme', effective_role: 'owner', created_by: alice.id, created_at: '2026-11-01T09:00:00Z' }]],
   ];
   const shown = render(createElement(RepositorySettings, { repositoryMetadata: repository('public') }), data);
   const group = shown.match(/<div class="visibility-options" role="radiogroup" aria-labelledby="([^"]+)">/);
@@ -125,7 +126,8 @@ test('repository settings say what each visibility means, and keep the actions t
   // One heading over the archive, the address change, the move and the transfer.
   const danger = shown.slice(shown.indexOf('class="settings-danger"'));
   assert.match(danger, /<h3[^>]*class="settings-danger-title">Danger zone<\/h3>/);
-  for (const title of ['Archive (read-only)', 'Change URL (slug)', 'Transfer ownership to a member']) assert.ok(danger.includes(title), title);
+  for (const title of ['Archive (read-only)', 'Change URL (slug)', 'Request a repository transfer', 'Change the primary owner']) assert.ok(danger.includes(title), title);
+  assert.match(danger, /The organization stays this repository’s creator, and its address does not change/);
   // What to type to confirm the transfer is the label of its field, not a placeholder.
   const confirm = danger.match(/<label class="danger-confirm-label" for="([^"]+)">Type the repository name \(&quot;app&quot;\) to confirm<\/label>/);
   assert.ok(confirm, 'the confirmation field has a visible label');

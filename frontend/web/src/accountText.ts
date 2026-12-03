@@ -2,7 +2,7 @@
 // role names, audit actions, dates and error messages a person can act on.
 import { ApiError, ApiTransportError } from './api';
 import type { MsgKey, Vars } from './i18n';
-import type { CollaborationInvitation, Organization, OrganizationPolicy, User } from './types';
+import type { CollaborationInvitation, Membership, Organization, OrganizationPolicy, Repository, User } from './types';
 
 type Translate = (key: MsgKey, vars?: Vars) => string;
 
@@ -52,6 +52,15 @@ const REPOSITORY_ROLES = ['viewer', 'puller', 'member', 'maintainer', 'owner'] a
 /** A repository role as a short word. An unknown value is shown as it is. */
 export function repositoryRoleLabel(t: Translate, role: string | undefined): string {
   return (REPOSITORY_ROLES as readonly string[]).includes(role ?? '') ? t(`accountRoles.repository_${role as (typeof REPOSITORY_ROLES)[number]}`) : role ?? '';
+}
+
+/**
+ * The label of a repository's primary owner (owner_id: the owner nobody can remove or demote) in its member list. In a
+ * personal repository that person is its creator, the account whose name is in the address. In an organization
+ * repository the organization is the creator, and the person is only its primary owner.
+ */
+export function primaryOwnerLabelKey(repository: Pick<Repository, 'owner_username'>, member: Membership): MsgKey {
+  return member.user?.username === repository.owner_username ? 'dashboard.ownerCreator' : 'dashboard.ownerPrimary';
 }
 
 /** Every audit action the server records for organizations, teams, invitations and enterprises. */

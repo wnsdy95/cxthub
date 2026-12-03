@@ -74,7 +74,19 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   declines, cancellations and moves are written to the audit log of the
   organizations involved. In the web app, repository settings send and
   withdraw a request, and the recipient answers it from their profile. See
-  "Upgrading to 0176".
+  "Upgrading to 0176". Asking checks only what the person asking may know
+  (the destination exists and is another user or organization); the
+  destination's policy and a clash with a repository already at the address
+  there, which may be private, are met only when it accepts, so a request
+  tells the person asking nothing about them. On acceptance the primary
+  owner (the one owner nobody can remove or demote) becomes somebody who
+  speaks for the destination: it stays when it already does, and otherwise
+  the person who accepted takes it, while the previous primary owner keeps an
+  ordinary owner membership the destination may change or remove. GitHub
+  bindings of the repository in other spaces' connections end on
+  acceptance, so the GitHub installation of the space it left stops reading
+  into it; whoever maintains it binds it again. A request past its expiry
+  leaves the lists 30 days after it expired, also when nobody marked it.
 - The billing page lists the repositories an account holds the owner role
   on through its own membership in spaces it does not manage, under their
   own heading, and every owner of a repository may buy and manage its
@@ -88,6 +100,15 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - The web app's words, in English and Korean, keep the creator (the name in a
   repository's address) apart from the owner role: where a text called the
   holder of an address its owner, it now says creator.
+- `POST /api/v1/repositories/{id}/transfer` (repository settings' "Change the
+  primary owner", formerly "Transfer ownership to a member") applies only to
+  organization repositories, where it changes the primary owner and leaves
+  the organization as the creator and the address as it is. For a personal
+  repository it answers `409`: changing who it belongs to moves it to another
+  address, which is a transfer request the destination accepts, and the
+  settings no longer offer it there. The member list calls the primary owner
+  of an organization repository "owner · primary"; "owner · creator" is
+  only the user of a personal repository.
 
 - An upload refused because its space's plan holds no more answers
   `402 storage_limit` instead of `409`, and an upload to a space that already

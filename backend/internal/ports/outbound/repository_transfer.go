@@ -18,7 +18,9 @@ type RepositoryTransferStore interface {
 	GetRepositoryTransfer(context.Context, string) (domain.RepositoryTransfer, error)
 	// ListRepositoryTransfers answers, newest first, the requests of a
 	// repository (repositoryID set) or the requests whose source or
-	// destination is one of namespaces, that are pending or changed at or
-	// after since.
+	// destination is one of namespaces, that changed at or after since. A
+	// pending request changes when it expires: an open one is always
+	// listed, and one past its expiry only while since is not after
+	// ExpiresAt. The zero since lists every request.
 	ListRepositoryTransfers(ctx context.Context, repositoryID string, namespaces []string, since time.Time) ([]domain.RepositoryTransfer, error)
 }

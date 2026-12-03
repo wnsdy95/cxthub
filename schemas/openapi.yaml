@@ -4677,10 +4677,14 @@ paths:
     parameters: *wsIDParam
     post:
       operationId: transferRepository
-      summary: Ownership Transfer — Constructor's exclusive rights, only to existing members
+      summary: Change the primary owner of an organization repository to an existing member
       description: |
-        The new owner is promoted to owner role, while the original constructor remains as owner role (GitHub style).
-        URL changes with OwnerUsername change, appending -2, -3, ... on slug collision.
+        For the current primary owner (owner_id, the owner nobody can remove or demote) or an Organization Owner.
+        The organization stays the creator and the address does not change. The new primary owner is promoted to
+        the owner role; the previous one keeps their owner membership, which can then be changed or removed.
+        A personal repository has no primary owner to change apart from its creator: it moves to another creator
+        only by a transfer request the destination accepts (POST /repositories/{repositoryID}/transfer-requests),
+        and this answers 409 for it.
       tags: [repositories]
       requestBody:
         required: true
@@ -4697,8 +4701,9 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Repository" }
-        "403": { description: "Not the constructor" }
+        "403": { description: "Not the primary owner or an Organization Owner" }
         "404": { description: "Target is not a member" }
+        "409": { description: "A personal repository, which changes creator only by a transfer request" }
 
   /repositories/{wsID}/sync-visibility:
     parameters: *wsIDParam
@@ -6272,7 +6277,7 @@ paths:
         schema: {type: string}
     post:
       summary: Ask another creator to take a repository
-      description: The repository's creator side asks (the user of a personal repository, an owner of the organization of an organization repository). The destination (a user's or an organization's slug) accepts or declines; nothing moves until it accepts. A repository has at most one open request, which expires after seven days. Public repositories cannot be offered to organizations forbidding public repositories, nor to a space with a repository at the same address.
+      description: The repository's creator side asks (the user of a personal repository, an owner of the organization of an organization repository). The destination (a user's or an organization's slug) accepts or declines; nothing moves until it accepts. A repository has at most one open request, which expires after seven days. What the destination decides (an organization forbidding public repositories, a repository already at the same address there) is not checked here, so that the answer tells nothing about the destination's private repositories or policy; the acceptance checks it.
       requestBody:
         required: true
         content:
@@ -6293,7 +6298,7 @@ paths:
         "400": {description: The destination is the repository's own space}
         "403": {description: Caller is not the repository's creator side}
         "404": {description: No such destination}
-        "409": {description: Stale address, an open request already, destination policy, or URL conflict}
+        "409": {description: Stale address, or an open request already}
   /repositories/{repositoryID}/transfer-request:
     parameters:
       - name: repositoryID
@@ -6302,7 +6307,7 @@ paths:
         schema: {type: string}
     get:
       summary: The latest transfer request of a repository
-      description: For the repository's owners. The open request, or the latest one answered in the last 30 days; null for none.
+      description: For the repository's owners. The open request, or the latest one answered or expired in the last 30 days; null for none.
       responses:
         "200":
           description: The request, or null
@@ -6330,7 +6335,7 @@ paths:
         schema: {type: string}
     post:
       summary: Accept a transfer request and move the repository
-      description: The destination accepts (its user, or any owner of the destination organization). Everything is checked again first. The repository keeps its stable content and repository IDs, historical aliases (its old address keeps resolving) and direct members; source organization team grants are removed.
+      description: The destination accepts (its user, or any owner of the destination organization). Everything is checked again first. The repository keeps its stable content and repository IDs, historical aliases (its old address keeps resolving) and direct members; source organization team grants are removed. The primary owner (owner_id) stays if it speaks for the destination, and otherwise becomes the person who accepted, the previous one keeping an owner membership the destination may change or remove. GitHub bindings of the repository in connections other than the destination's end.
       responses:
         "200":
           description: The moved repository

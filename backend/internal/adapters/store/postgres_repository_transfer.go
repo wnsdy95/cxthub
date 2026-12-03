@@ -56,13 +56,15 @@ func (s *PostgresStore) GetRepositoryTransfer(ctx context.Context, id string) (d
 	return t, nil
 }
 
+// ListRepositoryTransfers counts a pending request past its expiry as
+// changed when it expired, whether or not it has been marked expired yet.
 func (s *PostgresStore) ListRepositoryTransfers(ctx context.Context, repositoryID string, namespaces []string, since time.Time) ([]domain.RepositoryTransfer, error) {
 	if namespaces == nil {
 		namespaces = []string{}
 	}
 	rows, err := s.db(ctx).Query(ctx, `SELECT record FROM repository_transfers
 		WHERE (($1<>'' AND repository_id=$1) OR ($1='' AND (source_namespace_id=ANY($2) OR destination_namespace_id=ANY($2))))
-		AND (status='pending' OR updated_at>=$3)
+		AND (updated_at>=$3 OR (status='pending' AND expires_at>=$3))
 		ORDER BY created_at DESC, id DESC`, repositoryID, namespaces, since)
 	if err != nil {
 		return nil, err
