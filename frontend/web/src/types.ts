@@ -318,6 +318,32 @@ export interface CollaborationInvitation {
  updated_at: string;
 }
 
+/** A request to move a repository to another creator (the account or organization whose name is in its address). Only an acceptance moves it. */
+export interface RepositoryTransfer {
+ id: string;
+ repository_id: string;
+ repository_name: string;
+ source_namespace_id: string;
+ /** The creator's slug when the request was made. */
+ source_slug: string;
+ repository_slug: string;
+ destination_namespace_id: string;
+ destination_slug: string;
+ destination_kind: 'user' | 'organization';
+ /** A pending request past expires_at reads as expired. */
+ status: 'pending' | 'accepted' | 'declined' | 'cancelled' | 'expired';
+ created_by: string;
+ resolved_by?: string;
+ created_at: string;
+ expires_at: string;
+ updated_at: string;
+ /** The viewer may accept or decline it. */
+ can_answer: boolean;
+ /** The viewer may withdraw it. */
+ can_cancel: boolean;
+}
+export interface RepositoryTransfers { incoming: RepositoryTransfer[]; outgoing: RepositoryTransfer[] }
+
 export interface MCPApplication { client_id:string; name:string; scope:string; created_at:string; expires_at:string }
 export interface AccountAuditEvent { grant_id?:string; id:string; user_id:string; client_id:string; action:string; created_at:string }
 

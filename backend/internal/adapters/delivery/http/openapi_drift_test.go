@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/wnsdy95/cxthub/backend/internal/app"
 	"github.com/wnsdy95/cxthub/backend/internal/domain"
 )
 
@@ -77,6 +78,9 @@ func TestOpenAPISchemaFieldDrift(t *testing.T) {
 		{"PublicOrganization", publicOrganizationResponse{}},
 		{"PublicNamespaceUser", publicNamespaceUserResponse{}},
 		{"PublicNamespaceOrganization", publicNamespaceOrganizationResponse{}},
+		// A repository transfer request, and the billing row of a space.
+		{"RepositoryTransfer", app.RepositoryTransferView{}},
+		{"BillingSpace", domain.BillingSpace{}},
 	} {
 		properties := specSchemaProperties(t, spec, c.schema)
 		fields := jsonFieldNames(reflect.TypeOf(c.value))

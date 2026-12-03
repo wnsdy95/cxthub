@@ -220,7 +220,8 @@ func everActivated(subs []domain.BillingSubscription) bool {
 }
 
 // manage refuses an account that does not manage a subject: a personal
-// space's user, an organization's owners, an enterprise's owners.
+// space's user, an organization's owners, an enterprise's owners, and for a
+// repository also every account with its owner role.
 func (b *BillingService) manage(ctx context.Context, account string, subject domain.BillingSubject) error {
 	if !subject.Valid() {
 		return fmt.Errorf("%w: choose a space", domain.ErrValidation)
@@ -230,7 +231,7 @@ func (b *BillingService) manage(ctx context.Context, account string, subject dom
 		return err
 	}
 	if !ok {
-		return fmt.Errorf("%w: only the owners of a space manage its plan", domain.ErrForbidden)
+		return fmt.Errorf("%w: only the owners of a space or repository manage its plan", domain.ErrForbidden)
 	}
 	return nil
 }
@@ -259,7 +260,7 @@ func (b *BillingService) space(ctx context.Context, info outbound.BillingSubject
 	if err != nil {
 		return domain.BillingSpace{}, err
 	}
-	out := domain.BillingSpace{Subject: info.Subject, Kind: info.Kind, Slug: info.Slug, Name: info.Name, Parent: info.Parent, Entitlement: domain.BestEntitlement(subs, now)}
+	out := domain.BillingSpace{Subject: info.Subject, Kind: info.Kind, Slug: info.Slug, Name: info.Name, Parent: info.Parent, Elsewhere: info.Elsewhere, Entitlement: domain.BestEntitlement(subs, now)}
 	if out.CoveredBy, err = b.store.BillingCoveredBy(ctx, info.Subject, now); err != nil {
 		return domain.BillingSpace{}, err
 	}

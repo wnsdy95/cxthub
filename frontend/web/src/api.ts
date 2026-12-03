@@ -130,7 +130,13 @@ export const api = {
  revokeMCPApplication: (id:string) => call('DELETE', `/me/mcp-applications/${encodeURIComponent(id)}`),
  accountAudit: () => call<import('./types').AccountAuditEvent[]>('GET', '/me/audit'),
  renameSpace: (kind: 'organization' | 'enterprise', id: string, expected_slug: string, slug: string) => call<{path:string}>('POST', `/${kind}s/${encodeURIComponent(id)}/rename`, {expected_slug,slug}),
- transferRepositoryNamespace: (repository: Repository, destination: string) => call<Repository>('POST', `/repositories/${encodeURIComponent(repository.id)}/transfer-namespace`, {destination,expected_namespace_id:repository.owner_namespace_id,expected_slug:repository.slug}),
+ /** Asks another creator to take a repository; nothing moves until it accepts. */
+ requestRepositoryTransfer: (repository: Repository, destination: string) => call<import('./types').RepositoryTransfer>('POST', `/repositories/${encodeURIComponent(repository.id)}/transfer-requests`, {destination,expected_namespace_id:repository.owner_namespace_id,expected_slug:repository.slug}),
+ /** The open (or latest recently answered) transfer request of a repository, for its owners. */
+ repositoryTransferRequest: (repositoryId: string) => call<{ request: import('./types').RepositoryTransfer | null }>('GET', `/repositories/${encodeURIComponent(repositoryId)}/transfer-request`),
+ repositoryTransfers: () => call<import('./types').RepositoryTransfers>('GET', '/me/repository-transfers'),
+ acceptRepositoryTransfer: (id: string) => call<Repository>('POST', `/repository-transfers/${encodeURIComponent(id)}/accept`, {}),
+ answerRepositoryTransfer: (id: string, action: 'decline' | 'cancel') => call<import('./types').RepositoryTransfer>('POST', `/repository-transfers/${encodeURIComponent(id)}/${action}`, {}),
  invitationInbox: () => call<import('./types').CollaborationInvitation[]>('GET', '/me/invitations'),
  getCollaborationInvitation: (id: string) => call<import('./types').CollaborationInvitation>('GET', `/invitations/${encodeURIComponent(id)}`),
  listCollaborationInvitations: (kind: 'organization' | 'enterprise', id: string) => call<import('./types').CollaborationInvitation[]>('GET', `/${kind}s/${encodeURIComponent(id)}/invitations`),

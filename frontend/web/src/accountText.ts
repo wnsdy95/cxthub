@@ -59,6 +59,7 @@ export const AUDIT_ACTIONS = [
   'organization.created', 'organization.profile.updated', 'organization.renamed', 'organization.policy.updated',
   'organization.member.updated', 'organization.member.removed', 'organization.repository.created',
   'organization.break_glass.created', 'organization.break_glass.used', 'repository.transferred',
+  'repository.transfer.requested', 'repository.transfer.declined', 'repository.transfer.cancelled',
   'team.created', 'team.deleted', 'team.profile.updated', 'team.member.updated', 'team.member.removed',
   'team.repository.updated', 'team.repository.removed',
   'invitation.created', 'invitation.accept', 'invitation.revoke',

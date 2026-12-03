@@ -1,5 +1,6 @@
 import { startTransition, useEffect, useState } from 'react';
 import { InvitationInbox, invitationInboxQuery } from './CollaborationInvitations';
+import { RepositoryTransferInbox, repositoryTransfersQuery } from './NamespaceAdministration';
 import { useQuery } from '@tanstack/react-query';
 import { api } from '../api';
 import { useMe, useRepositories } from '../hooks';
@@ -40,6 +41,7 @@ export function UserProfile({ username, onLogin }: { username: string; onLogin?:
   const own = Boolean(me && me.username === username);
   useRepositories(own);
   useQuery({ ...invitationInboxQuery, enabled: own });
+  useQuery({ ...repositoryTransfersQuery, enabled: own });
 
   if (namespace.isPending) return <div className="loading" role="status">{t('common.loadingLabel')}</div>;
 
@@ -176,6 +178,7 @@ function ProfileBody({
           </div>
         )}
 
+        {isSelf && <RepositoryTransferInbox />}
         {isSelf && <InvitationInbox />}
         {heatmapDrawn && <TokenActivity username={u.username} isSelf={isSelf} />}
       </main>

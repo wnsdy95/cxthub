@@ -284,8 +284,11 @@ func (s *PostgresStore) putBillingPolicy(ctx context.Context, ns string, p domai
 
 // billingManaged selects the subjects an account manages: its personal
 // space, the organizations it owns, the repositories of both (Basic is
-// managed by the owners of the repository's space), and the enterprises it
-// owns. The last column is a repository's space.
+// managed by the owners of the repository's space), the repositories of
+// other spaces it holds the owner role on through its own membership (every
+// owner of a repository may pay for it), and the enterprises it owns. The
+// last column is a repository's space. A repository appears once: one of a
+// space the account manages is not repeated for its membership.
 const billingManaged = `WITH spaces AS (
 	  SELECT n.id, 'user' AS kind, n.slug, coalesce(nullif(u.name,''), n.slug) AS name FROM namespaces n JOIN users u ON u.id=n.user_id WHERE n.kind='user' AND n.user_id=$1
 	  UNION ALL
@@ -294,6 +297,9 @@ const billingManaged = `WITH spaces AS (
 	SELECT 'namespace', sp.id, sp.kind, sp.slug, sp.name, '' FROM spaces sp
 	UNION ALL
 	SELECT 'repository', r.id, 'repository', sp.slug||'/'||r.slug, r.name, sp.id FROM repositories r JOIN spaces sp ON sp.id=r.owner_namespace_id
+	UNION ALL
+	SELECT 'repository', r.id, 'repository', n.slug||'/'||r.slug, r.name, n.id FROM memberships rm JOIN repositories r ON r.id=rm.repository_id JOIN namespaces n ON n.id=r.owner_namespace_id
+	WHERE rm.user_id=$1 AND rm.role='owner' AND NOT EXISTS (SELECT 1 FROM spaces sp WHERE sp.id=r.owner_namespace_id)
 	UNION ALL
 	SELECT 'enterprise', e.id, 'enterprise', e.slug, coalesce(e.record->>'name', e.slug), '' FROM enterprise_memberships em JOIN enterprises e ON e.id=em.enterprise_id
 	WHERE em.user_id=$1 AND em.role='owner'`
@@ -326,15 +332,26 @@ func (s *PostgresStore) BillingManagedSubjects(ctx context.Context, account stri
 		return nil, err
 	}
 	// Each space is followed by its repositories: the personal space first,
-	// then the organizations, then the enterprises.
+	// then the organizations, then the enterprises; last, the repositories
+	// the account owns in spaces it does not manage.
 	sort.SliceStable(spaces, func(i, j int) bool { return billingKindOrder(spaces[i].Kind) < billingKindOrder(spaces[j].Kind) })
 	out := []outbound.BillingSubjectInfo{}
+	managed := map[string]bool{}
 	for _, space := range spaces {
 		out = append(out, space)
+		if space.Subject.Kind == domain.BillingSubjectNamespace {
+			managed[space.Subject.ID] = true
+		}
 		for _, r := range repositories {
 			if r.Parent.ID == space.Subject.ID {
 				out = append(out, r)
 			}
+		}
+	}
+	for _, r := range repositories {
+		if !managed[r.Parent.ID] {
+			r.Elsewhere = true
+			out = append(out, r)
 		}
 	}
 	return out, nil

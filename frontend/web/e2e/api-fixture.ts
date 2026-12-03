@@ -80,6 +80,9 @@ function emptyAnswers(request: ApiRequest): ApiResponse | undefined {
   // A profile's token activity: none, as a visitor sees it, unless a test says otherwise.
   if (/^\/api\/v1\/public\/users\/[^/]+\/token-activity$/.test(request.pathname)) return tokenActivityAnswer(request);
   if (/^\/api\/v1\/repositories\/[^/]+\/notifications$/.test(request.pathname)) return { body: [] };
+  // Repository transfer requests: none, unless a test says otherwise.
+  if (/^\/api\/v1\/repositories\/[^/]+\/transfer-request$/.test(request.pathname)) return { body: { request: null } };
+  if (request.pathname === '/api/v1/me/repository-transfers') return { body: { incoming: [], outgoing: [] } };
   const resource = request.pathname.match(/^\/api\/v1\/repos\/[^/]+\/(.+)$/)?.[1];
   if (resource === 'remote-git') return { body: { commits: [] } };
   // The mark an open Sessions tab follows: it never moves unless a test moves it.

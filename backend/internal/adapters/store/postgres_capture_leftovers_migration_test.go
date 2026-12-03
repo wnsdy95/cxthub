@@ -40,7 +40,7 @@ var captureLeftoverChanged = []string{
 // columns they add to tables that stay, are left out of the image and checked
 // on their own.
 var (
-	captureLeftoverLaterTables  = []string{"anchored_session_usage", "billing_subscriptions", "billing_events", "billing_state"}
+	captureLeftoverLaterTables  = []string{"anchored_session_usage", "billing_subscriptions", "billing_events", "billing_state", "repository_transfers"}
 	captureLeftoverLaterColumns = map[string][]string{"users": {"show_token_activity"}}
 )
 
@@ -192,17 +192,21 @@ func TestPGDropCaptureLeftoversKeepsWhatStays(test *testing.T) {
 	before := captureLeftoverImage(test, ctx, storage)
 
 	users := captureLeftoverText(test, ctx, storage, `SELECT count(*)::text FROM users`)
-	if n, err := storage.ApplyPublicMigrations(ctx, bundle); err != nil || n != 5 {
-		test.Fatal("apply 0171 to 0175 with the operator path", n, err)
+	if n, err := storage.ApplyPublicMigrations(ctx, bundle); err != nil || n != 6 {
+		test.Fatal("apply 0171 to 0176 with the operator path", n, err)
 	}
 	// 0172 adds an empty table, and a column every user has at its default.
 	if added := captureLeftoverText(test, ctx, storage, `SELECT (SELECT count(*) FROM anchored_session_usage)||' '||(SELECT count(*) FROM users WHERE show_token_activity)`); added != "0 "+users {
 		test.Fatal("what 0172 added", added, users)
 	}
 	// 0173 adds three empty tables and changes no storage account; 0174
-	// changes only constraints; 0175 adds a function.
+	// changes only constraints; 0175 adds a function; 0176 adds an empty
+	// table.
 	if added := captureLeftoverText(test, ctx, storage, `SELECT (SELECT count(*) FROM billing_subscriptions)||' '||(SELECT count(*) FROM billing_events)||' '||(SELECT count(*) FROM billing_state)`); added != "0 0 0" {
 		test.Fatal("what 0173 and 0174 added", added)
+	}
+	if added := captureLeftoverText(test, ctx, storage, `SELECT count(*)::text FROM repository_transfers`); added != "0" {
+		test.Fatal("what 0176 added", added)
 	}
 	if err := storage.VerifyMigrations(ctx, bundle); err != nil {
 		test.Fatal("the migrated database must pass startup verification", err)

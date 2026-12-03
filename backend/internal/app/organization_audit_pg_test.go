@@ -5,6 +5,7 @@ package app
 import (
 	"context"
 	"testing"
+	"time"
 
 	"github.com/wnsdy95/cxthub/backend/internal/domain"
 	"github.com/wnsdy95/cxthub/backend/internal/ports/inbound"
@@ -38,12 +39,28 @@ func TestPGRepositoryWriteAndNamespaceTransferRequireAudit(t *testing.T) {
 		t.Fatal(err)
 	}
 	identity := NewIdentityService(nil, broken)
-	if _, err = identity.TransferRepositoryNamespace(ctx, f.owner.ID, f.repository.ID, f.repository.OwnerNamespaceID, f.repository.Slug, dest.Slug); err == nil {
+	if _, err = identity.RequestRepositoryTransfer(ctx, f.owner.ID, f.repository.ID, f.repository.OwnerNamespaceID, f.repository.Slug, dest.Slug); err == nil {
+		t.Fatal("transfer request accepted audit failure")
+	}
+	if left, err := st.ListRepositoryTransfers(ctx, f.repository.ID, nil, time.Time{}); err != nil || len(left) != 0 {
+		t.Fatalf("transfer request escaped rollback: %+v %v", left, err)
+	}
+	request, err := f.identity.RequestRepositoryTransfer(ctx, f.owner.ID, f.repository.ID, f.repository.OwnerNamespaceID, f.repository.Slug, dest.Slug)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = identity.AcceptRepositoryTransfer(ctx, f.owner.ID, request.ID); err == nil {
 		t.Fatal("transfer accepted audit failure")
 	}
 	currentRepo, err := st.GetRepository(ctx, f.repository.ID)
 	if err != nil || currentRepo.OwnerNamespaceID != f.repository.OwnerNamespaceID {
 		t.Fatal("transfer escaped rollback")
+	}
+	if still, err := st.GetRepositoryTransfer(ctx, request.ID); err != nil || still.Status != domain.RepositoryTransferPending {
+		t.Fatalf("the answer escaped rollback: %+v %v", still, err)
+	}
+	if _, err = f.identity.CancelRepositoryTransfer(ctx, f.owner.ID, request.ID); err != nil {
+		t.Fatal(err)
 	}
 	svc = NewService(st, st, st)
 	if _, err = svc.PatchRepoProfile(actor, repo.ID, inbound.RepoProfilePatch{Description: &next}); err != nil {

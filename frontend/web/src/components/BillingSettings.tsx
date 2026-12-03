@@ -212,6 +212,22 @@ function SpaceCard({ space, repositories, preset, target }: { space: BillingSpac
   </section>;
 }
 
+/** Repositories of other spaces the account is an owner of: each shows its space in its address. */
+function ElsewhereCard({ repositories, preset, target }: { repositories: BillingSpace[]; preset: Preset; target?: BillingSpace }) {
+  const t = useT();
+  return <section className="account-card billing-space-card" aria-labelledby="billing-space-elsewhere">
+    <div className="account-card-toolbar">
+      <div>
+        <h2 id="billing-space-elsewhere">{t('billing.elsewhereTitle')}</h2>
+        <p className="hint">{t('billing.elsewhereHint')}</p>
+      </div>
+    </div>
+    <div className="billing-repositories">
+      <ul>{repositories.map((r) => <RepositoryRow key={r.subject.id} space={r} preset={preset} open={r === target} />)}</ul>
+    </div>
+  </section>;
+}
+
 export function BillingSettings() {
   const t = useT();
   const qc = useQueryClient();
@@ -250,7 +266,10 @@ export function BillingSettings() {
   }
   const spaces = overview.data.spaces;
   const tops = spaces.filter((s) => s.kind !== 'repository');
-  const repositoriesOf = (space: BillingSpace) => spaces.filter((s) => s.kind === 'repository' && s.parent && sameSubject(s.parent, space.subject));
+  const repositoriesOf = (space: BillingSpace) => spaces.filter((s) => s.kind === 'repository' && !s.elsewhere && s.parent && sameSubject(s.parent, space.subject));
+  // Repositories the account owns as a member, in spaces it does not manage:
+  // every owner of a repository may pay for it.
+  const elsewhere = spaces.filter((s) => s.kind === 'repository' && (s.elsewhere || !tops.some((top) => s.parent && sameSubject(s.parent, top.subject))));
   // The plan chosen on the pricing page opens the checkout of the first
   // subject that can buy it.
   const target = preset.tier ? spaces.find((s) => s.entitlement.tier === 'free' && tierFor(s) === preset.tier) : undefined;
@@ -264,5 +283,6 @@ export function BillingSettings() {
     {missing === 'pro' && <p className="hint billing-notice">{t('billing.noOrganization')} <AppLink href={accountCreationPath('organizations')}>{t('billing.createOrganization')}</AppLink></p>}
     {missing === 'basic' && <p className="hint billing-notice">{t('billing.noRepository')}</p>}
     {tops.map((space) => <SpaceCard key={`${space.subject.kind}:${space.subject.id}`} space={space} repositories={repositoriesOf(space)} preset={preset} target={target} />)}
+    {elsewhere.length > 0 && <ElsewhereCard repositories={elsewhere} preset={preset} target={target} />}
   </div>;
 }

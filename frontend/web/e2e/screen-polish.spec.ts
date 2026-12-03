@@ -149,7 +149,7 @@ test('the visibility block names both choices, warns only when going public, and
   await expect(page.getByText('Going public lets anyone', { exact: false })).toHaveCount(0);
   await expect(page.getByText('● Unsaved changes')).toHaveCount(0);
   const danger = page.getByRole('region', { name: 'Danger zone' });
-  for (const title of ['Archive (read-only)', 'Change URL (slug)', 'Move repository', 'Transfer ownership to a member']) {
+  for (const title of ['Archive (read-only)', 'Change URL (slug)', 'Request a repository transfer', 'Transfer ownership to a member']) {
     await expect(danger.getByText(title, { exact: true }).first()).toBeVisible();
   }
   // What to type to confirm the transfer is a label read whole above the field, not a placeholder a phone cuts.

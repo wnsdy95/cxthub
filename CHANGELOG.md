@@ -53,8 +53,41 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   account may not write a storage policy itself. Run
   `schemas/db/runtime_rights/0175.sql` as the migration principal before
   turning billing on. See "Upgrading to 0175".
+- Repository transfer requests (migration 0176, `repository_transfers`, with
+  `schemas/db/runtime_rights/0176.sql`): moving a repository to another
+  creator, the account or organization whose name is in its address, is now
+  a request the creator side makes (the user of a personal repository, an
+  owner of the organization of an organization repository) and the
+  destination answers (the user, or any owner of the destination
+  organization). Only an acceptance moves the repository; it keeps its IDs,
+  direct collaborators and sessions, and its old address keeps working on
+  the web, the API, MCP and `cxt setup`. The creator side may cancel while
+  the request is open; a request expires after 7 days; a repository has one
+  open request at a time; and acceptance checks everything again (the
+  repository still at the address asked for, the person who asked still
+  speaking for its creator, the destination's public-repository policy, a
+  free address there). New routes: `POST
+  /api/v1/repositories/{id}/transfer-requests`, `GET
+  /api/v1/repositories/{id}/transfer-request`, `GET
+  /api/v1/me/repository-transfers`, and `POST
+  /api/v1/repository-transfers/{id}/accept|decline|cancel`. Requests,
+  declines, cancellations and moves are written to the audit log of the
+  organizations involved. In the web app, repository settings send and
+  withdraw a request, and the recipient answers it from their profile. See
+  "Upgrading to 0176".
+- The billing page lists the repositories an account holds the owner role
+  on through its own membership in spaces it does not manage, under their
+  own heading, and every owner of a repository may buy and manage its
+  plan. A repository's plan stays with it when it moves to another creator.
 
 ### Changed
+
+- `POST /api/v1/repositories/{id}/transfer-namespace`, which moved a
+  repository at once and needed authority over both spaces, is removed; use
+  the transfer request routes.
+- The web app's words, in English and Korean, keep the creator (the name in a
+  repository's address) apart from the owner role: where a text called the
+  holder of an address its owner, it now says creator.
 
 - An upload refused because its space's plan holds no more answers
   `402 storage_limit` instead of `409`, and an upload to a space that already

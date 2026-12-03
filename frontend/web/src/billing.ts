@@ -74,6 +74,8 @@ export interface BillingSpace {
   name: string;
   /** The space a repository belongs to. */
   parent?: BillingSubject | null;
+  /** A repository the account owns through its own membership in a space it does not manage. */
+  elsewhere?: boolean;
   /** The plan that already covers this subject from above; it buys nothing of its own. */
   covered_by?: 'pro' | 'enterprise';
   entitlement: { tier: BillingTier; quantity: number; storage_bytes: number; subscription_id?: string };

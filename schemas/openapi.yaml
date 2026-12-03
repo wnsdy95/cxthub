@@ -1256,6 +1256,7 @@ components:
         slug: { type: string }
         name: { type: string }
         parent: { oneOf: [{ $ref: '#/components/schemas/BillingSubject' }, { type: 'null' }], description: The space a repository belongs to. }
+        elsewhere: { type: boolean, description: 'A repository the account owns through its own membership (owner role) in a space it does not manage. Every owner of a repository may pay for it; such repositories are listed after the account''s spaces.' }
         covered_by: { type: string, enum: [pro, enterprise], description: 'The plan that already covers the subject from above (a repository of an organization on Pro; an organization or repository of an enterprise on Enterprise); such a subject buys nothing of its own.' }
         entitlement:
           type: object
@@ -1286,10 +1287,36 @@ components:
             open: { type: boolean, description: Whether the enterprise's settings may be created or changed. Sign-ins with the settings in place never stop. }
             grace_until: { type: [string, 'null'], format: date-time, description: 'An enterprise that existed before billing started: its settings stay open until then without a subscription.' }
             reason: { type: string, enum: [no_subscription, bundles] }
+    RepositoryTransfer:
+      type: object
+      description: A request to move a repository to another creator (the account or organization whose name is in its address). Only an acceptance moves it.
+      properties:
+        id: { type: string }
+        repository_id: { type: string }
+        repository_name: { type: string }
+        source_namespace_id: { type: string }
+        source_slug: { type: string, description: The creator's slug when the request was made. }
+        repository_slug: { type: string }
+        destination_namespace_id: { type: string }
+        destination_slug: { type: string }
+        destination_kind: { type: string, enum: [user, organization] }
+        status: { type: string, enum: [pending, accepted, declined, cancelled, expired], description: 'A pending request past expires_at is expired.' }
+        created_by: { type: string }
+        resolved_by: { type: string, description: Who accepted, declined or cancelled it. }
+        created_at: { type: string, format: date-time }
+        expires_at: { type: string, format: date-time, description: Seven days after created_at. }
+        updated_at: { type: string, format: date-time }
+        can_answer: { type: boolean, description: The caller may accept or decline it. }
+        can_cancel: { type: boolean, description: The caller may withdraw it. }
+    RepositoryTransfers:
+      type: object
+      properties:
+        incoming: { type: array, items: { $ref: '#/components/schemas/RepositoryTransfer' }, description: 'Requests to the caller''s personal space and the organizations it owns: open ones, and ones answered in the last 30 days.' }
+        outgoing: { type: array, items: { $ref: '#/components/schemas/RepositoryTransfer' }, description: Requests its spaces sent. }
     BillingOverview:
       type: object
       properties:
-        spaces: { type: array, items: { $ref: '#/components/schemas/BillingSpace' }, description: 'Every space the account manages: its personal space, the organizations it owns, the enterprises it owns.' }
+        spaces: { type: array, items: { $ref: '#/components/schemas/BillingSpace' }, description: 'Every space the account manages: its personal space, the organizations it owns and the repositories of both, the enterprises it owns, then the repositories of other spaces it is a direct owner of (elsewhere).' }
         promotion_until: { type: string, format: date-time }
     BillingRedirect:
       type: object
@@ -6237,15 +6264,15 @@ paths:
         "403": {description: Space owner required}
         "409": {description: Stale editing baseline or reserved URL}
 
-  /repositories/{repositoryID}/transfer-namespace:
+  /repositories/{repositoryID}/transfer-requests:
     parameters:
       - name: repositoryID
         in: path
         required: true
         schema: {type: string}
     post:
-      summary: Move a repository between spaces controlled by the caller
-      description: Requires personal ownership or Organization Owner on both sides. Retains stable content and repository IDs, historical aliases and direct members. Removes source organization team grants. Public repositories cannot move into organizations forbidding public repositories.
+      summary: Ask another creator to take a repository
+      description: The repository's creator side asks (the user of a personal repository, an owner of the organization of an organization repository). The destination (a user's or an organization's slug) accepts or declines; nothing moves until it accepts. A repository has at most one open request, which expires after seven days. Public repositories cannot be offered to organizations forbidding public repositories, nor to a space with a repository at the same address.
       requestBody:
         required: true
         content:
@@ -6259,12 +6286,91 @@ paths:
                 destination: {type: string, description: Destination personal or organization slug}
       responses:
         "200":
-          description: Transferred repository
+          description: The open request
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/RepositoryTransfer'}
+        "400": {description: The destination is the repository's own space}
+        "403": {description: Caller is not the repository's creator side}
+        "404": {description: No such destination}
+        "409": {description: Stale address, an open request already, destination policy, or URL conflict}
+  /repositories/{repositoryID}/transfer-request:
+    parameters:
+      - name: repositoryID
+        in: path
+        required: true
+        schema: {type: string}
+    get:
+      summary: The latest transfer request of a repository
+      description: For the repository's owners. The open request, or the latest one answered in the last 30 days; null for none.
+      responses:
+        "200":
+          description: The request, or null
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  request: { oneOf: [{ $ref: '#/components/schemas/RepositoryTransfer' }, { type: 'null' }] }
+        "403": {description: Caller is not an owner of the repository}
+  /me/repository-transfers:
+    get:
+      summary: Transfer requests the caller may answer or withdraw
+      responses:
+        "200":
+          description: Incoming and outgoing requests
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/RepositoryTransfers'}
+  /repository-transfers/{transferID}/accept:
+    parameters:
+      - name: transferID
+        in: path
+        required: true
+        schema: {type: string}
+    post:
+      summary: Accept a transfer request and move the repository
+      description: The destination accepts (its user, or any owner of the destination organization). Everything is checked again first. The repository keeps its stable content and repository IDs, historical aliases (its old address keeps resolving) and direct members; source organization team grants are removed.
+      responses:
+        "200":
+          description: The moved repository
           content:
             application/json:
               schema: {$ref: '#/components/schemas/Repository'}
-        "403": {description: Caller does not control both spaces}
-        "409": {description: Stale baseline, destination policy, or URL conflict}
+        "403": {description: Caller does not speak for the destination}
+        "409": {description: 'The request is no longer open (answered, cancelled or expired), the repository moved, the person who asked lost authority, destination policy, or URL conflict'}
+  /repository-transfers/{transferID}/decline:
+    parameters:
+      - name: transferID
+        in: path
+        required: true
+        schema: {type: string}
+    post:
+      summary: Decline a transfer request
+      responses:
+        "200":
+          description: The answered request
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/RepositoryTransfer'}
+        "403": {description: Caller does not speak for the destination}
+        "409": {description: The request is no longer open}
+  /repository-transfers/{transferID}/cancel:
+    parameters:
+      - name: transferID
+        in: path
+        required: true
+        schema: {type: string}
+    post:
+      summary: Withdraw a transfer request
+      responses:
+        "200":
+          description: The withdrawn request
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/RepositoryTransfer'}
+        "403": {description: Caller is not the repository's creator side}
+        "409": {description: The request is no longer open}
 
   /me/mcp-applications:
     get:

@@ -68,10 +68,10 @@ func runNamespaceAdministration(t *testing.T, st invitationTestStore) {
 	if err = s.SetTeamRepository(ctx, f.owner.ID, f.organization.ID, f.team.ID, f.repository.ID, domain.RoleMember); err != nil {
 		t.Fatal(err)
 	}
-	if _, err = s.TransferRepositoryNamespace(ctx, f.member.ID, f.repository.ID, f.repository.OwnerNamespaceID, f.repository.Slug, destination.Slug); !errors.Is(err, domain.ErrForbidden) {
-		t.Fatalf("member transferred: %v", err)
+	if _, err = s.RequestRepositoryTransfer(ctx, f.member.ID, f.repository.ID, f.repository.OwnerNamespaceID, f.repository.Slug, destination.Slug); !errors.Is(err, domain.ErrForbidden) {
+		t.Fatalf("member asked to transfer: %v", err)
 	}
-	moved, err := s.TransferRepositoryNamespace(ctx, f.owner.ID, f.repository.ID, f.repository.OwnerNamespaceID, f.repository.Slug, destination.Slug)
+	moved, err := transferRepository(t, s, f.owner.ID, f.owner.ID, f.repository, destination.Slug)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -85,7 +85,7 @@ func runNamespaceAdministration(t *testing.T, st invitationTestStore) {
 	if err != nil || old.ID != moved.ID || old.OwnerNamespaceID != destination.NamespaceID {
 		t.Fatalf("original alias lost after transfer: %+v %v", old, err)
 	}
-	restored, err := s.TransferRepositoryNamespace(ctx, f.owner.ID, moved.ID, moved.OwnerNamespaceID, moved.Slug, next)
+	restored, err := transferRepository(t, s, f.owner.ID, f.owner.ID, moved, next)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -99,7 +99,7 @@ func runNamespaceAdministration(t *testing.T, st invitationTestStore) {
 			t.Fatal(err)
 		}
 	}
-	moved, err = s.TransferRepositoryNamespace(ctx, f.member.ID, restored.ID, restored.OwnerNamespaceID, restored.Slug, destination.Slug)
+	moved, err = transferRepository(t, s, f.member.ID, f.member.ID, restored, destination.Slug)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -112,7 +112,7 @@ func runNamespaceAdministration(t *testing.T, st invitationTestStore) {
 	if _, ok := s.RoleOf(ctx, moved.ID, f.member.ID); ok {
 		t.Fatal("transfer converted inherited ownership into permanent direct access")
 	}
-	// Personal transfer requires the current namespace owner; preserves direct members.
+	// A personal repository's user asks; its direct members stay.
 	personal, err := s.CreateRepository(ctx, f.owner, "Personal")
 	if err != nil {
 		t.Fatal(err)
@@ -120,18 +120,29 @@ func runNamespaceAdministration(t *testing.T, st invitationTestStore) {
 	if err = st.AddMember(ctx, domain.Membership{RepositoryID: personal.ID, UserID: f.outsider.ID, Role: domain.RolePuller}); err != nil {
 		t.Fatal(err)
 	}
-	moved, err = s.TransferRepositoryNamespace(ctx, f.owner.ID, personal.ID, personal.OwnerNamespaceID, personal.Slug, destination.Slug)
+	moved, err = transferRepository(t, s, f.owner.ID, f.owner.ID, personal, destination.Slug)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if role, ok := s.RoleOf(ctx, moved.ID, f.outsider.ID); !ok || role != domain.RolePuller {
 		t.Fatal("direct access lost")
 	}
-	if _, err = s.TransferRepositoryNamespace(ctx, f.owner.ID, moved.ID, personal.OwnerNamespaceID, personal.Slug, next); !errors.Is(err, domain.ErrConflict) {
+	if _, err = s.RequestRepositoryTransfer(ctx, f.owner.ID, moved.ID, personal.OwnerNamespaceID, personal.Slug, next); !errors.Is(err, domain.ErrConflict) {
 		t.Fatalf("stale transfer: %v", err)
 	}
-	_, err = s.TransferRepositoryNamespace(ctx, f.owner.ID, moved.ID, moved.OwnerNamespaceID, moved.Slug, f.owner.Username)
+	_, err = transferRepository(t, s, f.owner.ID, f.owner.ID, moved, f.owner.Username)
 	if err != nil {
 		t.Fatal(err)
 	}
+}
+
+// transferRepository asks for a transfer as asker and accepts it as accepter.
+func transferRepository(t *testing.T, s *IdentityService, asker, accepter string, repo domain.Repository, destination string) (domain.Repository, error) {
+	t.Helper()
+	ctx := systemTestContext()
+	request, err := s.RequestRepositoryTransfer(ctx, asker, repo.ID, repo.OwnerNamespaceID, repo.Slug, destination)
+	if err != nil {
+		return domain.Repository{}, err
+	}
+	return s.AcceptRepositoryTransfer(ctx, accepter, request.ID)
 }
