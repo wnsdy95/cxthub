@@ -74,7 +74,7 @@ test('landing renders every captured product view without placeholders', async (
   // The setup command names this server and the address a repository page shows.
   const origin = new URL(page.url()).origin;
   await expect(page.locator('.get-started li')).toHaveCount(5);
-  await expect(page.locator('.get-started')).toContainText(`cxt setup ${origin}/<owner>/<repository>`);
+  await expect(page.locator('.get-started')).toContainText(`cxt setup ${origin}/<creator>/<repository>`);
   await expect(page.locator('.landing-hero')).not.toContainText('cxthub.com');
   await expect(page.locator('.install-box').first()).toContainText('macOS · Linux');
 
