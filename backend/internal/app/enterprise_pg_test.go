@@ -118,3 +118,8 @@ func TestPGEnterpriseConcurrentOwnersAndOrganizationLink(t *testing.T) {
 		t.Fatalf("organization acquired %d parent enterprises", success)
 	}
 }
+
+func TestPGEnterpriseJoinsAssignmentsAndVisibility(t *testing.T) {
+	_, st, _ := collaborationPG(t)
+	runEnterpriseJoinContract(t, st)
+}

@@ -57,7 +57,7 @@ type IdentityBackend interface {
 	ListOrganizations(ctx context.Context, userID string) ([]domain.Organization, error)
 	GetOrganization(ctx context.Context, organizationID string) (domain.Organization, error)
 	UpdateOrganizationProfile(ctx context.Context, actorID, organizationID string, name, logo *string) (domain.Organization, error)
-	PublicOrganization(ctx context.Context, slug string) (domain.Organization, []domain.Repository, error)
+	PublicOrganization(ctx context.Context, slug, viewerID string) (domain.Organization, []domain.Repository, error)
 	OrganizationRoleOf(ctx context.Context, organizationID, userID string) (domain.OrganizationRole, bool)
 	ListOrganizationMembers(ctx context.Context, actorID, organizationID string) ([]domain.OrganizationMembership, error)
 	UpdateOrganizationMember(ctx context.Context, actorID, organizationID, targetID string, role domain.OrganizationRole) error
@@ -267,7 +267,7 @@ func (s *Server) registerIdentity(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/v1/organizations", s.requireUser(s.listOrganizations))
 	mux.HandleFunc("GET /api/v1/organizations/{organizationID}", s.requireUser(s.getOrganization))
 	mux.HandleFunc("PATCH /api/v1/organizations/{organizationID}", s.requireUser(s.patchOrganization))
-	mux.HandleFunc("GET /api/v1/public/organizations/{slug}", s.publicOrganization)
+	mux.HandleFunc("GET /api/v1/public/organizations/{slug}", s.optionalUser(s.publicOrganization))
 	mux.HandleFunc("GET /api/v1/organizations/{organizationID}/members", s.requireUser(s.listOrganizationMembers))
 	mux.HandleFunc("PATCH /api/v1/organizations/{organizationID}/members/{userID}", s.requireUser(s.patchOrganizationMember))
 	mux.HandleFunc("DELETE /api/v1/organizations/{organizationID}/members/{userID}", s.requireUser(s.deleteOrganizationMember))
@@ -778,7 +778,8 @@ func (s *Server) patchOrganization(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) publicOrganization(w http.ResponseWriter, r *http.Request) {
-	organization, repositories, err := s.id.PublicOrganization(r.Context(), r.PathValue("slug"))
+	viewer, _ := userFrom(r.Context())
+	organization, repositories, err := s.id.PublicOrganization(r.Context(), r.PathValue("slug"), viewer.ID)
 	if err != nil {
 		s.respond(w, publicOrganizationResponse{}, err)
 		return

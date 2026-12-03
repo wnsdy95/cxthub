@@ -147,6 +147,11 @@ func (s *PostgresStore) ActiveEnterpriseSubscriptions(ctx context.Context) ([]do
 		WHERE provider='paypal' AND tier='enterprise' AND subject_kind='enterprise' AND status='ACTIVE' ORDER BY subscription_id`)
 }
 
+func (s *PostgresStore) RenewingSubscriptions(ctx context.Context) ([]domain.BillingSubscription, error) {
+	return s.queryBillingSubscriptions(ctx, `SELECT `+billingSubscriptionColumns+` FROM billing_subscriptions
+		WHERE provider='paypal' AND status IN ('ACTIVE','SUSPENDED','APPROVED') ORDER BY subscription_id`)
+}
+
 func (s *PostgresStore) RecordBillingEvent(ctx context.Context, provider, id, kind, resource string) (bool, error) {
 	tag, err := s.db(ctx).Exec(ctx, `INSERT INTO billing_events(provider,event_id,event_type,resource_id) VALUES($1,$2,$3,$4) ON CONFLICT DO NOTHING`, provider, id, kind, resource)
 	if err != nil {

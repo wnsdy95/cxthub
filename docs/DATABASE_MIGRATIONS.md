@@ -55,10 +55,10 @@ and offline tooling; production roots do not receive its apply capability.
 
 ## Current release catalog
 
-This source release requires the complete 177-file SQL bundle, from
-`0001_init.sql` through `0177_repository_storage.sql`. Its catalog
+This source release requires the complete 178-file SQL bundle, from
+`0001_init.sql` through `0178_enterprise_join_requests.sql`. Its catalog
 digest is
-`18388db94d9015b08d1e3821e1611a19043158b406cfe591aab96d48ef290405`, matching
+`3b1c1aeefa20ec0d723c46e2476e6273fba35d0edf6d094923ffafc15a74b527`, matching
 `releasedMigrationCatalogSHA256` in
 `backend/internal/adapters/store/migration_manifest.go`. Ship that exact bundle
 with the corresponding API, MCP, worker and operator artifacts. The current
@@ -345,7 +345,20 @@ psql "$CXT_POSTGRES_DSN" -v ON_ERROR_STOP=1 -f schemas/db/runtime_rights/0177.sq
 Without it every upload the storage triggers count (documents, settings,
 secrets, session reports and notes) fails (the log says `permission denied for
 table storage_repository_accounts`). The one-off Render job
-(`deploy/render-runtime-rights.yaml`) runs the six scripts in order.
+(`deploy/render-runtime-rights.yaml`) runs the seven scripts in order.
+
+Migration 0178 creates one table, `enterprise_join_requests`, the requests for
+an organization to join an enterprise. Its script is the one for 0176: a
+principal that reads `repos` reads it, a principal that writes `repos`
+inserts and updates in it, and none may delete from it (an answered request
+is the record of who asked and who answered).
+
+```sh
+psql "$CXT_POSTGRES_DSN" -v ON_ERROR_STOP=1 -f schemas/db/runtime_rights/0178.sql
+```
+
+Without it every join request and every list of them answers "internal server
+error" (the log says `permission denied for table enterprise_join_requests`).
 
 ## Operator image and invocation
 
@@ -556,6 +569,33 @@ with its owners and rights, rotate the epoch of every restored repository as
 for [Upgrading to 0171](#upgrading-to-0171), and start the previous release
 against it. What was written after the backup is lost; the usage comes back
 when each cxt uploads its sessions again.
+
+### Upgrading to 0178
+
+A database that holds 0177 needs only 0178. It adds the empty table
+`enterprise_join_requests` and changes no row. From this release an
+organization joins an enterprise by request and acceptance (an owner of both
+still joins at once), only the enterprise's owners and admins remove one, an
+organization is shown only to its members, and billing stops the renewal of a
+plan that a plan above it now covers.
+
+The window is the one for [0177](#upgrading-to-0177) with this release's
+rights step: run `schemas/db/runtime_rights/0178.sql` after `--apply` (one
+`NOTICE` per principal with rights on `repos`). When both releases ship
+together, apply both migrations in the same window and run both scripts in
+order.
+
+To see that it worked, as the operator:
+
+```sql
+SELECT version FROM schema_migrations WHERE version = '0178_enterprise_join_requests.sql';
+SELECT r.rolname, has_table_privilege(r.oid, 'public.enterprise_join_requests', 'INSERT'),
+       has_table_privilege(r.oid, 'public.enterprise_join_requests', 'DELETE')
+  FROM pg_roles r
+ WHERE r.oid IN (SELECT (aclexplode(c.relacl)).grantee FROM pg_class c WHERE c.oid = 'public.repos'::regclass);
+```
+
+0178 is fixed forward: a previous release ignores the table.
 
 ### Upgrading to 0177
 

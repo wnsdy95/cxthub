@@ -271,6 +271,11 @@ func (s *IdentityService) RemoveEnterpriseMember(ctx context.Context, user, id, 
 		return s.enterpriseAudit(ctx, id, user, "enterprise.member.removed", target)
 	})
 }
+
+// ListEnterpriseOrganizations lists an enterprise's organizations: all of
+// them for its owners and admins, and for anyone else only those they are a
+// member of. An organization is never shown to someone outside it, the
+// members of the enterprise's other organizations included.
 func (s *IdentityService) ListEnterpriseOrganizations(ctx context.Context, user, id string) ([]domain.Organization, error) {
 	if !s.canReadEnterprise(ctx, id, user) {
 		return nil, domain.ErrForbidden
@@ -279,7 +284,20 @@ func (s *IdentityService) ListEnterpriseOrganizations(ctx context.Context, user,
 	if err != nil {
 		return nil, err
 	}
-	return st.ListEnterpriseOrganizations(ctx, id)
+	orgs, err := st.ListEnterpriseOrganizations(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	if role, ok := s.EnterpriseRoleOf(ctx, id, user); ok && role.AtLeast(domain.EnterpriseAdmin) {
+		return orgs, nil
+	}
+	mine := []domain.Organization{}
+	for _, o := range orgs {
+		if _, ok := s.OrganizationRoleOf(ctx, o.ID, user); ok {
+			mine = append(mine, o)
+		}
+	}
+	return mine, nil
 }
 func (s *IdentityService) checkEnterpriseOrganizationPolicy(ctx context.Context, o domain.Organization, p domain.EnterprisePolicy) error {
 	if p.AllowPublicRepositories {
@@ -296,12 +314,17 @@ func (s *IdentityService) checkEnterpriseOrganizationPolicy(ctx context.Context,
 	}
 	return nil
 }
+
+// LinkEnterpriseOrganization joins an organization to an enterprise for an
+// account that owns both, which consents for both sides; anyone else asks
+// with a join request (enterprise_join.go). link false removes the
+// organization: an owner or admin of the enterprise does it alone.
 func (s *IdentityService) LinkEnterpriseOrganization(ctx context.Context, user, id, org string, link bool) error {
+	if !link {
+		return s.RemoveEnterpriseOrganization(ctx, user, id, org)
+	}
 	return s.withIdentity(ctx, func(ctx context.Context) error {
-		if role, ok := s.EnterpriseRoleOf(ctx, id, user); !ok || role != domain.EnterpriseOwner {
-			return domain.ErrForbidden
-		}
-		if role, ok := s.OrganizationRoleOf(ctx, org, user); !ok || role != domain.OrganizationOwner {
+		if !s.ownsEnterprise(ctx, user, id) || !s.ownsOrganization(ctx, user, org) {
 			return domain.ErrForbidden
 		}
 		st, _ := s.enterpriseStore()
@@ -309,31 +332,15 @@ func (s *IdentityService) LinkEnterpriseOrganization(ctx context.Context, user, 
 		if err != nil {
 			return err
 		}
-		prior, err := st.OrganizationEnterprise(ctx, org)
-		if err != nil && !errors.Is(err, domain.ErrNotFound) {
+		// Joining twice changes nothing.
+		if prior, err := st.OrganizationEnterprise(ctx, org); err == nil && prior.ID == id {
+			return nil
+		}
+		organization, err := s.organization.GetOrganization(ctx, org)
+		if err != nil {
 			return err
 		}
-		if err == nil && prior.ID != id {
-			return domain.ErrConflict
-		}
-		target, action := "", "enterprise.organization.removed"
-		if link {
-			organization, err := s.organization.GetOrganization(ctx, org)
-			if err != nil {
-				return err
-			}
-			if err = s.checkEnterpriseOrganizationPolicy(ctx, organization, enterprise.Policy); err != nil {
-				return err
-			}
-			target, action = id, "enterprise.organization.added"
-		}
-		if err := s.checkOrganizationDocumentIdentities(ctx, org); err != nil {
-			return err
-		}
-		if err = st.SetOrganizationEnterprise(ctx, org, target); err != nil {
-			return err
-		}
-		return s.enterpriseAudit(ctx, id, user, action, org)
+		return s.joinOrganization(ctx, user, enterprise, organization)
 	})
 }
 func (s *IdentityService) ListEnterpriseAudit(ctx context.Context, user, id string) ([]domain.EnterpriseAuditEvent, error) {

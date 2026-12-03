@@ -31,3 +31,10 @@ func (s *IdentityService) putRepositoryStoragePolicy(ctx context.Context, reposi
 	}
 	return s.repositoryStorage.PutRepositoryStoragePolicy(ctx, repositoryID)
 }
+
+func (s *IdentityService) putSpaceStoragePolicies(ctx context.Context, namespaceID string) error {
+	if s.repositoryStorage == nil {
+		return nil
+	}
+	return s.repositoryStorage.PutSpaceStoragePolicies(ctx, namespaceID)
+}

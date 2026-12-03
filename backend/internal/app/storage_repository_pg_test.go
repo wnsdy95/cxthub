@@ -415,6 +415,11 @@ func TestPGRepositoryStorageAsTheRuntimeAccount(t *testing.T) {
 // does, straight through the store.
 type storeRepositoryPolicy struct{ st *store.PostgresStore }
 
+func (p storeRepositoryPolicy) PutSpaceStoragePolicies(ctx context.Context, namespaceID string) error {
+	_, err := p.st.ApplyBillingPolicies(ctx, &domain.BillingSubject{Kind: domain.BillingSubjectNamespace, ID: namespaceID}, time.Now().UTC())
+	return err
+}
+
 func (p storeRepositoryPolicy) PutRepositoryStoragePolicy(ctx context.Context, repositoryID string) error {
 	_, err := p.st.ApplyBillingPolicies(ctx, &domain.BillingSubject{Kind: domain.BillingSubjectRepository, ID: repositoryID}, time.Now().UTC())
 	return err

@@ -124,6 +124,9 @@ type BillingStore interface {
 	// ActiveEnterpriseSubscriptions lists the active PayPal Enterprise
 	// subscriptions, whose bundles are compared with their people.
 	ActiveEnterpriseSubscriptions(ctx context.Context) ([]domain.BillingSubscription, error)
+	// RenewingSubscriptions answers the PayPal subscriptions that would renew:
+	// active, suspended, or approved and not yet active.
+	RenewingSubscriptions(ctx context.Context) ([]domain.BillingSubscription, error)
 	// SetBillingShortfall sets or clears (nil) when an Enterprise
 	// subscription's bundles were due to cover its people.
 	SetBillingShortfall(ctx context.Context, provider, subscriptionID string, due *time.Time) error

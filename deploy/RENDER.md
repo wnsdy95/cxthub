@@ -45,8 +45,9 @@ operator image using `--apply`, give the runtime accounts their rights on the
 tables of this release (`schemas/db/runtime_rights/0161_0170.sql`,
 `schemas/db/runtime_rights/0172.sql`, `schemas/db/runtime_rights/0173.sql`,
 `schemas/db/runtime_rights/0175.sql`,
-`schemas/db/runtime_rights/0176.sql` and
-`schemas/db/runtime_rights/0177.sql`), verify,
+`schemas/db/runtime_rights/0176.sql`,
+`schemas/db/runtime_rights/0177.sql` and
+`schemas/db/runtime_rights/0178.sql`), verify,
 then start runtime services with their separate DML credentials. On Render,
 [`render-runtime-rights.yaml`](render-runtime-rights.yaml) gives those rights
 from inside the database's private network, with the IP allow list closed:
@@ -55,7 +56,7 @@ lines, then delete the job. An unprepared or mismatched schema refuses startup.
 This is a release requirement, not an automatically provisioned Render service
 or pre-deploy hook. No new resources or credential grants are activated here.
 
-Use the complete **177-migration** bundle and digest in the
+Use the complete **178-migration** bundle and digest in the
 [current release catalog](../docs/DATABASE_MIGRATIONS.md#current-release-catalog).
 Bounded API, MCP, and worker roles use process admission **protocol 7**. The
 historical schema-152 and protocol-v2/v3 qualifications are not current release
@@ -203,6 +204,15 @@ and session reports and notes in every account. The window is the one for
 job, which runs every script). The migration measures every repository once,
 so allow for the time it takes to read what the database stores. See
 [Upgrading to 0177](../docs/DATABASE_MIGRATIONS.md#upgrading-to-0177).
+
+### Upgrading a 0177 database to 0178
+
+Migration 0178 adds the table of enterprise join requests. The window is the
+one for 0177 with this release's rights step: after `--apply`, run
+`schemas/db/runtime_rights/0178.sql` as the migration principal (or the rights
+job, which runs every script). When 0177 and 0178 ship together, one window
+applies both. See
+[Upgrading to 0178](../docs/DATABASE_MIGRATIONS.md#upgrading-to-0178).
 
 ### Deploying the release that stops opening by branch push
 

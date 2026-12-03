@@ -72,6 +72,18 @@ still do not cover the people when that payment is due, only the
 enterprise's settings stop changing; sign-ins, accounts and data are
 untouched.
 
+**Enterprise structure.** An organization joins an enterprise only with
+both sides' consent (one side's owner asks, an owner of the other accepts
+within seven days); only the enterprise's owners and admins remove one,
+which then has its own plan (Free without one). An organization is shown
+only to its members; the enterprise's owners and admins see each
+organization's name, members, repositories and storage (view only) and
+assign the enterprise's members to its organizations. A plan that a plan
+above it comes to cover stops renewing at PayPal and stays until the period
+paid for ends: Pro of an organization that joins an enterprise on
+Enterprise, and Basic of a repository moved into a Pro organization or an
+enterprise on Enterprise. Nothing is refunded.
+
 **Enterprise features** need an Enterprise subscription to be created or
 changed: domain verification, OIDC and SAML connections, SAML signing key
 rollovers, the CLI and MCP access approval policy, and owner recovery.
