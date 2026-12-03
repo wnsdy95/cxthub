@@ -204,3 +204,60 @@ func TestPGRepositoryTransferStoreRefusesASecondAnswer(t *testing.T) {
 		t.Fatal("an accepted request without who accepted it was stored")
 	}
 }
+
+// A repository's primary owner (owner_id) holds the owner role even without
+// a membership row, as domain.RepositoryRole has it. When the repository's
+// address is another account's space, as when a personal repository was
+// moved to another creator's address with its primary owner kept, that owner
+// still sees it once among the repositories of other creators and may manage
+// its plan; the creator of the space sees it with their own space.
+func TestPGBillingListsARepositoryWhosePrimaryOwnerIsElsewhere(t *testing.T) {
+	_, st, _ := collaborationPG(t)
+	ctx := systemTestContext()
+	ids := NewIdentityService(auth.NewDevVerifier(), st)
+	primary, primarySpace := billingStoreUser(t, ids, "primary")
+	creator, creatorSpace := billingStoreUser(t, ids, "addressed")
+	repo, err := ids.CreateRepository(ctx, primary, "moved-"+domain.NewID("")[:8])
+	if err != nil {
+		t.Fatal(err)
+	}
+	db, err := pgxpool.New(ctx, collaborationDSN(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if _, err := db.Exec(ctx, `UPDATE repositories SET owner_namespace_id=$2, owner_username=$3 WHERE id=$1`, repo.ID, creatorSpace.ID, creatorSpace.Slug); err != nil {
+		t.Fatal(err)
+	}
+	// Repositories made before creators got a membership row hold their
+	// primary owner in owner_id alone.
+	if _, err := db.Exec(ctx, `DELETE FROM memberships WHERE repository_id=$1 AND user_id=$2`, repo.ID, primary.ID); err != nil {
+		t.Fatal(err)
+	}
+	if role, ok := ids.RoleOf(ctx, repo.ID, primary.ID); !ok || role != domain.RoleOwner {
+		t.Fatalf("the primary owner without a membership row is not an owner: %q %v", role, ok)
+	}
+	subject := domain.BillingSubject{Kind: domain.BillingSubjectRepository, ID: repo.ID}
+
+	managed, err := st.BillingManagedSubjects(ctx, primary.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	n, info := billingSubjectCount(managed, repo.ID)
+	if n != 1 || !info.Elsewhere || info.Parent == nil || info.Parent.ID != creatorSpace.ID {
+		t.Fatalf("the primary owner does not see the repository at another creator's address: %d %+v", n, info)
+	}
+	if managed[0].Subject.ID != primarySpace.ID {
+		t.Fatalf("the primary owner's own space comes first: %+v", managed)
+	}
+	if ok, err := st.BillingCanManage(ctx, primary.ID, subject); err != nil || !ok {
+		t.Fatalf("the primary owner may not manage the plan: %v %v", ok, err)
+	}
+	theirs, err := st.BillingManagedSubjects(ctx, creator.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n, info := billingSubjectCount(theirs, repo.ID); n != 1 || info.Elsewhere {
+		t.Fatalf("the creator sees the repository once, with their space: %d %+v", n, info)
+	}
+}

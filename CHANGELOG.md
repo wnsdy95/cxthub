@@ -126,6 +126,12 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- The billing page lists a repository whose primary owner holds the owner
+  role without a membership row (as a repository made before creators got
+  one, or one whose address moved to another creator with its primary owner
+  kept) among the repositories of other creators, and that owner may manage
+  its plan, as every owner of a repository may.
+
 - `cxt-admin publications --reopen` and `--refresh-usage` now write to a
   repository whose documents were published as manifest roots. They stopped
   at the first such repository, in identifier order, with `document identity
