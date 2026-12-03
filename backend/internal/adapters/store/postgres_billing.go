@@ -285,8 +285,9 @@ func (s *PostgresStore) putBillingPolicy(ctx context.Context, ns string, p domai
 // billingManaged selects the subjects an account manages: its personal
 // space, the organizations it owns, the repositories of both (Basic is
 // managed by the owners of the repository's space), the repositories of
-// other spaces it holds the owner role on through its own membership (every
-// owner of a repository may pay for it), and the enterprises it owns. The
+// other spaces it holds the owner role on (every owner of a repository may
+// pay for it: its primary owner, owner_id, as domain.RepositoryRole has it,
+// or an owner through its own membership), and the enterprises it owns. The
 // last column is a repository's space. A repository appears once: one of a
 // space the account manages is not repeated for its membership.
 const billingManaged = `WITH spaces AS (
@@ -298,8 +299,9 @@ const billingManaged = `WITH spaces AS (
 	UNION ALL
 	SELECT 'repository', r.id, 'repository', sp.slug||'/'||r.slug, r.name, sp.id FROM repositories r JOIN spaces sp ON sp.id=r.owner_namespace_id
 	UNION ALL
-	SELECT 'repository', r.id, 'repository', n.slug||'/'||r.slug, r.name, n.id FROM memberships rm JOIN repositories r ON r.id=rm.repository_id JOIN namespaces n ON n.id=r.owner_namespace_id
-	WHERE rm.user_id=$1 AND rm.role='owner' AND NOT EXISTS (SELECT 1 FROM spaces sp WHERE sp.id=r.owner_namespace_id)
+	SELECT 'repository', r.id, 'repository', n.slug||'/'||r.slug, r.name, n.id FROM repositories r JOIN namespaces n ON n.id=r.owner_namespace_id
+	WHERE (r.owner_id=$1 OR EXISTS (SELECT 1 FROM memberships rm WHERE rm.repository_id=r.id AND rm.user_id=$1 AND rm.role='owner'))
+	  AND NOT EXISTS (SELECT 1 FROM spaces sp WHERE sp.id=r.owner_namespace_id)
 	UNION ALL
 	SELECT 'enterprise', e.id, 'enterprise', e.slug, coalesce(e.record->>'name', e.slug), '' FROM enterprise_memberships em JOIN enterprises e ON e.id=em.enterprise_id
 	WHERE em.user_id=$1 AND em.role='owner'`
