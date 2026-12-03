@@ -16,6 +16,7 @@ const (
 	runtimeRights0173 = "../../../../schemas/db/runtime_rights/0173.sql"
 	runtimeRights0175 = "../../../../schemas/db/runtime_rights/0175.sql"
 	runtimeRights0176 = "../../../../schemas/db/runtime_rights/0176.sql"
+	runtimeRights0177 = "../../../../schemas/db/runtime_rights/0177.sql"
 )
 
 var (
@@ -212,6 +213,17 @@ func TestRuntimeRights0176NameTheTableTheMigrationCreates(t *testing.T) {
 		if !strings.HasSuffix(source, "_test.go") && deletes.Match(raw) {
 			t.Fatalf("%s deletes from repository_transfers, which the rights script does not allow", source)
 		}
+	}
+}
+
+// The rights script of migration 0177 names the three tables 0177 creates,
+// and no other.
+func TestRuntimeRights0177NameTheTablesTheMigrationCreates(t *testing.T) {
+	want := migrationTables(t, 177, 177)
+	got := runtimeRightsTables(t, runtimeRights0177)
+	slices.Sort(got)
+	if !slices.Equal(want, []string{"storage_repository_accounts", "storage_repository_ledger", "storage_repository_objects"}) || !slices.Equal(got, want) {
+		t.Fatalf("the script gives rights on\n%v\nthe migration creates\n%v", got, want)
 	}
 }
 

@@ -1277,7 +1277,9 @@ components:
             plan: { type: string }
             current_bytes: { type: integer, format: int64 }
             limit_bytes: { type: integer, format: int64 }
-            state: { type: string, enum: [metering, active, warning, overage, grace, read_only], description: 'read_only: new uploads are refused (402 storage_limit); nothing is deleted.' }
+            state: { type: string, enum: [metering, active, warning, overage, grace, read_only], description: 'read_only: new uploads are refused (402 storage_limit); nothing is deleted. A repository counts against Free (1 GiB) or Basic (10 GiB); a space against Pro (100 GiB).' }
+            grace_until: { type: string, format: date-time, description: 'While a grace lets the subject hold more than its plan: until when. A repository that held more than Free includes when the limits began may hold up to 10 GiB for 7 days.' }
+            grace_limit_bytes: { type: integer, format: int64, description: 'While a grace lasts: how much the subject may hold in all.' }
         people: { type: integer, description: 'Enterprise: people with write access in its organizations.' }
         required_bundles: { type: integer, description: 'Enterprise: bundles that cover its people.' }
         enterprise_settings:
@@ -1327,6 +1329,7 @@ components:
       type: object
       properties:
         namespace_id: { type: string }
+        repository_id: { type: string, description: Set when the usage is a repository's own. }
         policy: { $ref: '#/components/schemas/StoragePolicy' }
         policy_revision: { type: integer, format: int64 }
         current_bytes: { type: integer, format: int64 }

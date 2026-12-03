@@ -24,9 +24,8 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   plan covers what is below it, which buys nothing of its own. Prices are
   held by the PayPal plans, which the server checks against its own; a client
   never names an amount. A server without the PayPal variables has no
-  billing, and its billing routes answer 503. This release enforces Pro's
-  100 GiB; the limits for one repository come with storage counted by
-  repository. The operator is told about a space without a paid plan past
+  billing, and its billing routes answer 503. Storage limits are enforced by
+  repository (Free, Basic) and by organization (Pro). The operator is told about a space without a paid plan past
   10 GiB and an enterprise past 1 TiB a bundle. See
   [docs/PRICING.md](docs/PRICING.md).
 - With billing on, creating or changing an enterprise's domain claims, OIDC
@@ -98,6 +97,17 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   `VITE_BILLING_TERMS_URL` and `VITE_BILLING_REFUND_URL` to them to open
   checkout and show them in the footer. `legal` is now a reserved name: no
   user or organization can take it.
+
+- Storage is counted by repository: Free's 1 GiB for each repository and
+  Basic's 10 GiB are enforced, and Pro's 100 GiB stays shared by an
+  organization. Session reports and notes now count, in every account; what
+  the server derives (the Git host's records, indexes, usage counters) does
+  not. A repository that held more than 1 GiB when the limits began may hold
+  up to 10 GiB for 7 days. The billing page shows each repository's storage
+  and its grace. One account creates at most 20 repositories an hour (429).
+  Migration 0177 adds the accounts; run `schemas/db/runtime_rights/0177.sql`
+  as the migration principal. See "Upgrading to 0177" in
+  [docs/DATABASE_MIGRATIONS.md](docs/DATABASE_MIGRATIONS.md#upgrading-to-0177).
 
 ### Changed
 

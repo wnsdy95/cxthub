@@ -55,10 +55,10 @@ and offline tooling; production roots do not receive its apply capability.
 
 ## Current release catalog
 
-This source release requires the complete 176-file SQL bundle, from
-`0001_init.sql` through `0176_repository_transfers.sql`. Its catalog
+This source release requires the complete 177-file SQL bundle, from
+`0001_init.sql` through `0177_repository_storage.sql`. Its catalog
 digest is
-`ee7498c21dcbbed4a0d119653e092c0196e60f46c683c6bbc624ee782123dd86`, matching
+`18388db94d9015b08d1e3821e1611a19043158b406cfe591aab96d48ef290405`, matching
 `releasedMigrationCatalogSHA256` in
 `backend/internal/adapters/store/migration_manifest.go`. Ship that exact bundle
 with the corresponding API, MCP, worker and operator artifacts. The current
@@ -325,8 +325,27 @@ psql "$CXT_POSTGRES_DSN" -v ON_ERROR_STOP=1 -f schemas/db/runtime_rights/0176.sq
 
 Without it every transfer request, every list of requests and every
 repository settings page answers "internal server error" (the log says
-`permission denied for table repository_transfers`). The one-off Render job
-(`deploy/render-runtime-rights.yaml`) runs the five scripts in order.
+`permission denied for table repository_transfers`).
+
+Migration 0177 creates three tables, `storage_repository_accounts`,
+`storage_repository_objects` and `storage_repository_ledger`: storage counted
+by repository (Free's 1 GiB and Basic's 10 GiB are a repository's limits). Its
+script follows the rule for `storage_accounts`: a principal that writes `repos`
+may change only what is measured in a repository's account (never the plan,
+the bytes included, the grace or the policy revision), writes its objects,
+appends to its ledger, reads the view `storage_repository_source_objects`, and
+may execute `cxt_billing_put_repository_policy`, through which billing puts a
+repository's policy. A principal that only reads `repos` reads the three
+tables and the view.
+
+```sh
+psql "$CXT_POSTGRES_DSN" -v ON_ERROR_STOP=1 -f schemas/db/runtime_rights/0177.sql
+```
+
+Without it every upload the storage triggers count (documents, settings,
+secrets, session reports and notes) fails (the log says `permission denied for
+table storage_repository_accounts`). The one-off Render job
+(`deploy/render-runtime-rights.yaml`) runs the six scripts in order.
 
 ## Operator image and invocation
 
@@ -537,6 +556,57 @@ with its owners and rights, rotate the epoch of every restored repository as
 for [Upgrading to 0171](#upgrading-to-0171), and start the previous release
 against it. What was written after the backup is lost; the usage comes back
 when each cxt uploads its sessions again.
+
+### Upgrading to 0177
+
+A database that holds 0176 needs only 0177. It counts storage by repository as
+well as by space:
+
+- Each repository gets a storage account that counts everything it holds,
+  including a document it shares with another repository of its space (Free
+  and Basic limit one repository). A space's account still counts what the
+  space holds once (Pro's 100 GiB is shared by an organization).
+- Both accounts now also count the bodies of session reports and of notes,
+  which users upload and can delete. What the server derives (the Git host's
+  records, read indexes, usage counters) is not counted.
+- Billing puts a repository's policy through `cxt_billing_put_repository_policy`
+  only: Free's 1 GiB, Basic's 10 GiB, or none where its organization's Pro,
+  its enterprise's Enterprise or a plan the operator provisioned covers it.
+  A repository that existed before 0177 and holds more than 1 GiB when billing
+  first puts Free on it may hold up to 10 GiB for 7 days; then, past 1 GiB,
+  it takes no new upload until it holds less or has Basic. Nothing is deleted,
+  and everything stays readable.
+- It corrects `cxt_billing_put_policy` (0175), which let a policy with no plan
+  but with bytes included through, and keeps the rights 0175.sql gave it.
+
+0177 measures every space and every repository once, in the migration, which
+reads every stored document, report and note: on a large database it takes as
+long as reading them. A previous release does not start on a database with
+0177, and this release does not start before 0177 is applied, so the window
+is the one for [0176](#upgrading-to-0176) with this release's rights step:
+stop the API and MCP of the previous release, take a schema-only backup with
+rights and check it reads back, apply with the operator image of this release
+(`{"mode":"apply","applied":1,"verified":true}`), run
+`schemas/db/runtime_rights/0177.sql` as the migration principal (one `NOTICE`
+per principal with rights on `repos`), check without `--apply`, and deploy
+both services of this release (each logs `schema: verified`). With billing on,
+the first pass after the deploy puts each repository's policy within five
+minutes.
+
+To see that it worked, as the operator:
+
+```sql
+SELECT version FROM schema_migrations WHERE version = '0177_repository_storage.sql';
+SELECT (SELECT count(*) FROM storage_repository_accounts) AS accounts, (SELECT count(*) FROM repositories) AS repositories,
+       (SELECT count(*) FROM storage_repository_accounts WHERE current_bytes > 1073741824) AS over_free;
+SELECT r.rolname, has_column_privilege(r.oid, 'public.storage_repository_accounts', 'current_bytes', 'UPDATE') AS measures,
+       has_column_privilege(r.oid, 'public.storage_repository_accounts', 'plan', 'UPDATE') AS writes_plan,
+       has_function_privilege(r.oid, 'public.cxt_billing_put_repository_policy(text, text, bigint)', 'EXECUTE') AS puts_policy
+  FROM pg_roles r
+ WHERE r.oid IN (SELECT (aclexplode(c.relacl)).grantee FROM pg_class c WHERE c.oid = 'public.repos'::regclass);
+```
+
+0177 is fixed forward.
 
 ### Upgrading to 0176
 

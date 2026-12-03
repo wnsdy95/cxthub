@@ -240,7 +240,7 @@ func (s *Server) registerIdentity(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/v1/public/users/{username}/token-activity", s.optionalUser(s.signedInRateLimit("token-activity", tokenActivityReads, time.Minute, s.tokenActivity)))
 	// A profile address (/<name>) in one read: the organization or the person, as their own public reads answer them.
 	mux.HandleFunc("GET /api/v1/public/namespaces/{slug}", s.optionalUser(s.publicNamespace))
-	mux.HandleFunc("POST /api/v1/repositories", s.requireUser(s.createRepository))
+	mux.HandleFunc("POST /api/v1/repositories", s.requireUser(s.signedInRateLimit(repositoryCreationRoute, repositoryCreations, time.Hour, s.createRepository)))
 	mux.HandleFunc("PATCH /api/v1/repositories/{repositoryID}", s.requireUser(s.patchRepository))
 	mux.HandleFunc("POST /api/v1/repositories/{repositoryID}/transfer", s.requireUser(s.transferRepository))
 	mux.HandleFunc("POST /api/v1/repositories/{repositoryID}/sync-visibility", s.requireUser(s.syncVisibility))
@@ -274,7 +274,7 @@ func (s *Server) registerIdentity(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/v1/organizations/{organizationID}/policy", s.requireUser(s.getOrganizationPolicy))
 	mux.HandleFunc("PATCH /api/v1/organizations/{organizationID}/policy", s.requireUser(s.patchOrganizationPolicy))
 	mux.HandleFunc("GET /api/v1/organizations/{organizationID}/repositories", s.requireUser(s.listOrganizationRepositories))
-	mux.HandleFunc("POST /api/v1/organizations/{organizationID}/repositories", s.requireUser(s.createOrganizationRepository))
+	mux.HandleFunc("POST /api/v1/organizations/{organizationID}/repositories", s.requireUser(s.signedInRateLimit(repositoryCreationRoute, repositoryCreations, time.Hour, s.createOrganizationRepository)))
 	mux.HandleFunc("GET /api/v1/organizations/{organizationID}/audit/page", s.requireUser(s.organizationAuditPage))
 	mux.HandleFunc("GET /api/v1/organizations/{organizationID}/audit/export", s.requireUser(s.exportOrganizationAudit))
 	mux.HandleFunc("GET /api/v1/organizations/{organizationID}/audit", s.requireUser(s.listOrganizationAudit))
@@ -294,6 +294,14 @@ func (s *Server) rateLimit(limit int, window time.Duration, fn http.HandlerFunc)
 
 // loginsPerAccount is the session-exchange allowance of one verified account.
 const loginsPerAccount = 20
+
+// repositoryCreations is how many repositories one account may create in an
+// hour, personal and organization repositories together: Free includes
+// 1 GiB for each repository, and repositories made in bulk would multiply it.
+const (
+	repositoryCreations     = 20
+	repositoryCreationRoute = "repositories.create"
+)
 
 // errLoginRateLimited and errLoginAllowanceUnavailable carry a refused login out
 // of IdentityBackend.LoginAdmitted, which returns admission errors unchanged.

@@ -22,6 +22,7 @@ var repoAddressHistory = map[string]bool{
 	"schema_migrations":         true,
 	"ownership_migrations":      true,
 	"storage_usage_ledger":      true,
+	"storage_repository_ledger": true,
 	"account_audit":             true,
 	"organization_audit_events": true,
 	"enterprise_audit_events":   true,
@@ -157,8 +158,10 @@ func repoAddressSearch(ctx context.Context, tx pgx.Tx, tables map[string][]repoA
 //   - Conversation content, content addressed by its own hash, and records
 //     of what happened are left as they are. The old identifier left in any
 //     other column, or in a column that cannot be rewritten, stops the move.
-//   - What is stored is counted by its owner's space and its content's hash,
-//     neither of which a move changes, so nothing is counted again.
+//   - What is stored is counted by its owner's space and repository and by
+//     its content's hash, none of which a move changes, so nothing is
+//     counted again. The keys that name the identifier are rewritten with
+//     every other column.
 //
 // Without request.Apply the transaction is rolled back at its end, and the
 // answer says what the move would change.

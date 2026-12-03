@@ -25,6 +25,7 @@ function goToPayPal(url: string): boolean {
 
 function StorageBar({ storage, label }: { storage: BillingStorage; label: string }) {
   const t = useT();
+  const { date } = useDateFormat();
   const limited = storage.limit_bytes > 0;
   const share = limited ? Math.min(1, storage.current_bytes / storage.limit_bytes) : 0;
   return <div className={`billing-space ${storage.state}`}>
@@ -35,6 +36,7 @@ function StorageBar({ storage, label }: { storage: BillingStorage; label: string
     {limited && <div className="billing-bar" role="meter" aria-valuemin={0} aria-valuemax={storage.limit_bytes} aria-valuenow={Math.min(storage.current_bytes, storage.limit_bytes)} aria-label={label}>
       <span style={{ width: `${(share * 100).toFixed(1)}%` }} />
     </div>}
+    {storage.grace_until && storage.grace_limit_bytes ? <p className="hint">{t('billing.grace', { date: date(storage.grace_until), limit: bytesLabel(storage.grace_limit_bytes) })}</p> : null}
     {storage.state === 'read_only' && <p className="warn-red">{t('billing.readOnly')}</p>}
   </div>;
 }
@@ -185,6 +187,7 @@ function RepositoryRow({ space, preset, open }: { space: BillingSpace; preset: P
   const id = `billing-space-${space.subject.kind}-${space.subject.id}`;
   return <li className="billing-repository" aria-labelledby={id}>
     <p className="billing-repository-head"><code id={id}>{space.slug}</code> <span>{t(`pricing.name_${space.covered_by ?? space.entitlement.tier}`)}</span></p>
+    {!space.covered_by && <StorageBar storage={space.storage} label={space.slug} />}
     <PlanControls space={space} preset={preset} open={open} />
   </li>;
 }

@@ -1025,6 +1025,7 @@ export const en: Messages = {
     storage: "Storage",
     storageValue: "{used} / {limit}",
     storageMetering: "{used} · no limit",
+    grace: "Until {date}, a grace takes uploads up to {limit} in all. After it, past the limit no new uploads are taken.",
     readOnly: "Past its storage limit, this takes no new uploads. Nothing stored is deleted, and everything stays readable.",
     interval: "Billing interval",
     bundles: "Bundles of 10 people",

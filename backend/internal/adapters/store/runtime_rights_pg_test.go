@@ -170,11 +170,93 @@ func TestPGRuntimeRights0175GiveTheBillingFunctionToWriters(t *testing.T) {
 	}
 }
 
+// The rights script of 0177 lets the account that writes repos change only
+// what is measured in a repository's storage account, write its objects,
+// append to its ledger and execute the policy function; the account that only
+// reads repos reads them; an account without rights on repos gets nothing.
+// Running it again changes nothing.
+func TestPGRuntimeRights0177CountStorageByRepository(t *testing.T) {
+	fixture, storage := migrationVerificationStorePG(t)
+	if _, err := storage.ApplyPublicMigrations(fixture.ctx, migrationVerificationBundlePG); err != nil {
+		t.Fatal(err)
+	}
+	writer := runtimeRightsAccount(t, fixture, "cxt_rights_writer_")
+	reader := runtimeRightsAccount(t, fixture, "cxt_rights_reader_")
+	other := runtimeRightsAccount(t, fixture, "cxt_rights_other_")
+	for _, statement := range []string{
+		"GRANT SELECT, INSERT, UPDATE ON public.repos TO " + pgx.Identifier{writer}.Sanitize(),
+		"GRANT SELECT ON public.repos TO " + pgx.Identifier{reader}.Sanitize(),
+	} {
+		if _, err := fixture.observer.Exec(fixture.ctx, statement); err != nil {
+			t.Fatal(err)
+		}
+	}
+	column := func(role, table, name, right string) bool {
+		t.Helper()
+		var may bool
+		if err := fixture.observer.QueryRow(fixture.ctx, `SELECT has_column_privilege($1, $2, $3, $4)`, role, "public."+table, name, right).Scan(&may); err != nil {
+			t.Fatal(err)
+		}
+		return may
+	}
+	execute := func(role string) bool {
+		t.Helper()
+		var may bool
+		if err := fixture.observer.QueryRow(fixture.ctx, `SELECT has_function_privilege($1, 'public.cxt_billing_put_repository_policy(text, text, bigint)', 'EXECUTE')`, role).Scan(&may); err != nil {
+			t.Fatal(err)
+		}
+		return may
+	}
+	script, err := os.ReadFile(runtimeRights0177)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for run := 1; run <= 2; run++ {
+		if _, err := fixture.observer.Exec(fixture.ctx, string(script)); err != nil {
+			t.Fatalf("run %d: %v", run, err)
+		}
+		for _, table := range []string{"storage_repository_accounts", "storage_repository_objects", "storage_repository_ledger", "storage_repository_source_objects"} {
+			if !runtimeRight(t, fixture, writer, table, "SELECT") || !runtimeRight(t, fixture, reader, table, "SELECT") || runtimeRight(t, fixture, other, table, "SELECT") {
+				t.Fatalf("run %d: who reads %s", run, table)
+			}
+		}
+		for _, measured := range []string{"current_bytes", "changed_at", "last_tx", "tx_start_bytes", "tx_reconcile", "reconciled_at"} {
+			if !column(writer, "storage_repository_accounts", measured, "UPDATE") || column(reader, "storage_repository_accounts", measured, "UPDATE") {
+				t.Fatalf("run %d: who updates %s", run, measured)
+			}
+		}
+		for _, policy := range []string{"plan", "included_bytes", "grace_bytes", "grace_until", "predates_limits", "policy_revision"} {
+			if column(writer, "storage_repository_accounts", policy, "UPDATE") {
+				t.Fatalf("run %d: the writer may write the policy column %s", run, policy)
+			}
+		}
+		if !column(writer, "storage_repository_accounts", "repository_id", "INSERT") || column(writer, "storage_repository_accounts", "plan", "INSERT") {
+			t.Fatalf("run %d: what the writer inserts in an account", run)
+		}
+		for _, right := range []string{"INSERT", "UPDATE", "DELETE"} {
+			if !runtimeRight(t, fixture, writer, "storage_repository_objects", right) || runtimeRight(t, fixture, reader, "storage_repository_objects", right) {
+				t.Fatalf("run %d: who may %s objects", run, right)
+			}
+		}
+		if !runtimeRight(t, fixture, writer, "storage_repository_ledger", "INSERT") || runtimeRight(t, fixture, writer, "storage_repository_ledger", "UPDATE") || runtimeRight(t, fixture, writer, "storage_repository_ledger", "DELETE") {
+			t.Fatalf("run %d: the writer may change the ledger", run)
+		}
+		if !execute(writer) || execute(reader) || execute(other) {
+			t.Fatalf("run %d: who executes the policy function", run)
+		}
+		for _, right := range []string{"TRUNCATE", "REFERENCES", "TRIGGER"} {
+			if runtimeRight(t, fixture, writer, "storage_repository_accounts", right) {
+				t.Fatalf("run %d: the writer was given %s", run, right)
+			}
+		}
+	}
+}
+
 // The scripts stop, and grant nothing, where the migrations were not applied
 // or no account but the owner may use repos.
 func TestPGRuntimeRightsRefuseWhatTheyCannotDo(t *testing.T) {
 	fixture, storage := migrationVerificationStorePG(t)
-	scripts := map[string]string{runtimeRights0161: "apply migrations 0161 to 0170 first", runtimeRights0172: "apply migration 0172 first", runtimeRights0173: "apply migration 0173 first", runtimeRights0175: "apply migration 0175 first", runtimeRights0176: "apply migration 0176 first"}
+	scripts := map[string]string{runtimeRights0161: "apply migrations 0161 to 0170 first", runtimeRights0172: "apply migration 0172 first", runtimeRights0173: "apply migration 0173 first", runtimeRights0175: "apply migration 0175 first", runtimeRights0176: "apply migration 0176 first", runtimeRights0177: "apply migration 0177 first"}
 	for path, missing := range scripts {
 		script, err := os.ReadFile(path)
 		if err != nil {

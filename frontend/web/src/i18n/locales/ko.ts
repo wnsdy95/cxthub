@@ -1028,6 +1028,7 @@ export const ko = {
     storage: "저장 사용량",
     storageValue: "{used} / {limit}",
     storageMetering: "{used} · 한도 없음",
+    grace: "{date}까지는 유예 기간이라 최대 {limit}까지 받습니다. 그 뒤에는 한도를 넘으면 새 업로드를 받지 않습니다.",
     readOnly: "저장 한도를 넘어 새 업로드를 받지 않습니다. 저장된 내용은 지우지 않고 그대로 읽을 수 있습니다.",
     interval: "결제 주기",
     bundles: "10명 묶음 수",
