@@ -14,6 +14,26 @@ import (
 
 var _ outbound.EnterpriseJoinStore = (*PostgresStore)(nil)
 var _ outbound.NamespaceStorageReader = (*PostgresStore)(nil)
+var _ outbound.StorageSizeReader = (*PostgresStore)(nil)
+
+// RepositoryStorageBytes answers what a repository's own storage account
+// counts: everything it holds.
+func (s *PostgresStore) RepositoryStorageBytes(ctx context.Context, repositoryID string) (int64, error) {
+	var bytes int64
+	err := s.db(ctx).QueryRow(ctx, `SELECT coalesce((SELECT current_bytes FROM storage_repository_accounts WHERE repository_id=$1),0)`, repositoryID).Scan(&bytes)
+	return bytes, err
+}
+
+// NamespaceStorageLimit answers what a space holds and the cap of its policy:
+// what it includes, at most its maximum; 0 for measurement only or for a
+// policy that meters its excess.
+func (s *PostgresStore) NamespaceStorageLimit(ctx context.Context, namespaceID string) (int64, int64, error) {
+	var current, limit int64
+	err := s.db(ctx).QueryRow(ctx, `SELECT coalesce(a.current_bytes,0),
+		CASE WHEN a.plan IS NULL OR a.payg THEN 0 ELSE least(a.included_bytes, coalesce(a.max_bytes, a.included_bytes)) END
+		FROM namespaces n LEFT JOIN storage_accounts a ON a.namespace_id=n.id WHERE n.id=$1`, namespaceID).Scan(&current, &limit)
+	return current, limit, mapNoRows(err)
+}
 
 // PutEnterpriseJoinRequest inserts a request or changes a pending one. The
 // update applies only while the stored request is pending, so two answers to

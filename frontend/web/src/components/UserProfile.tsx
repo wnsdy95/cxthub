@@ -4,7 +4,7 @@ import { RepositoryTransferInbox, repositoryTransfersQuery } from './NamespaceAd
 import { useQuery } from '@tanstack/react-query';
 import { api } from '../api';
 import { useMe, useRepositories } from '../hooks';
-import { accountPath, navigate, repositoryCreationPath, repositoryPath } from '../route';
+import { accountPath, navigate, replacePath, repositoryCreationPath, repositoryPath } from '../route';
 import { Logo } from './Logo';
 import { avatarColor } from './Avatar';
 import { useLocale, useT } from '../i18n';
@@ -42,6 +42,12 @@ export function UserProfile({ username, onLogin }: { username: string; onLogin?:
   useRepositories(own);
   useQuery({ ...invitationInboxQuery, enabled: own });
   useQuery({ ...repositoryTransfersQuery, enabled: own });
+  // A renamed organization's old name opens it; the address then shows its
+  // name now, as a repository's old address does.
+  const answeredSlug = namespace.data ? (namespace.data.kind === 'user' ? namespace.data.user.username : namespace.data.slug) : undefined;
+  useEffect(() => {
+    if (answeredSlug && answeredSlug !== username) replacePath(`/${encodeURIComponent(answeredSlug)}${location.search}`);
+  }, [answeredSlug, username]);
 
   if (namespace.isPending) return <div className="loading" role="status">{t('common.loadingLabel')}</div>;
 

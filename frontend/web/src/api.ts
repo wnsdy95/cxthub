@@ -133,7 +133,7 @@ export const api = {
  /** Asks another creator to take a repository; nothing moves until it accepts. */
  requestRepositoryTransfer: (repository: Repository, destination: string) => call<import('./types').RepositoryTransfer>('POST', `/repositories/${encodeURIComponent(repository.id)}/transfer-requests`, {destination,expected_namespace_id:repository.owner_namespace_id,expected_slug:repository.slug}),
  /** The open (or latest recently answered) transfer request of a repository, for its owners. */
- repositoryTransferRequest: (repositoryId: string) => call<{ request: import('./types').RepositoryTransfer | null }>('GET', `/repositories/${encodeURIComponent(repositoryId)}/transfer-request`),
+ repositoryTransferRequest: (repositoryId: string) => call<{ request: import('./types').RepositoryTransfer | null; repository_bytes?: number }>('GET', `/repositories/${encodeURIComponent(repositoryId)}/transfer-request`),
  repositoryTransfers: () => call<import('./types').RepositoryTransfers>('GET', '/me/repository-transfers'),
  acceptRepositoryTransfer: (id: string) => call<Repository>('POST', `/repository-transfers/${encodeURIComponent(id)}/accept`, {}),
  answerRepositoryTransfer: (id: string, action: 'decline' | 'cancel') => call<import('./types').RepositoryTransfer>('POST', `/repository-transfers/${encodeURIComponent(id)}/${action}`, {}),
