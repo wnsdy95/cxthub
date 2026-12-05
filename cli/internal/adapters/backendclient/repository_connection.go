@@ -19,8 +19,12 @@ func (c *BackendClient) ConfirmAuthenticatedConnection(ctx context.Context) erro
 	return nil
 }
 
+// ResolveRepositoryConnection asks the server which repository an address
+// names. This cxt keeps the content ID it is given (X-Cxt-Repo-Id-Source:
+// server), so it is given the repository's address now and its ID, which
+// never changes when the repository moves.
 func (c *BackendClient) ResolveRepositoryConnection(ctx context.Context, remote string) (domain.RepositoryConnection, error) {
 	var out domain.RepositoryConnection
-	err := c.do(ctx, "GET", "/repository-connections?remote_url="+url.QueryEscape(remote), nil, &out)
+	err := c.request(ctx, "GET", "/repository-connections?remote_url="+url.QueryEscape(remote), nil, &out, 0, map[string]string{"X-Cxt-Repo-Id-Source": "server"})
 	return out, err
 }

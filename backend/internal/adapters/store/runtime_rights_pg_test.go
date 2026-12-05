@@ -120,6 +120,19 @@ func checkPGRuntimeRights(t *testing.T, path string) {
 // one without rights on repos, and not PUBLIC. It grants nothing on
 // storage_accounts, and running it again changes nothing.
 func TestPGRuntimeRights0175GiveTheBillingFunctionToWriters(t *testing.T) {
+	checkPGRuntimeRightsFunction(t, runtimeRights0175, "public.cxt_billing_put_policy(text, text, bigint)", "storage_accounts", "INSERT", "UPDATE")
+}
+
+// The rights script of 0180 lets the account that writes repos execute the
+// function that releases an old repository address, and no other account. It
+// grants no deletion of reserved addresses, and running it again changes
+// nothing.
+func TestPGRuntimeRights0180GiveTheAddressFunctionToWriters(t *testing.T) {
+	checkPGRuntimeRightsFunction(t, runtimeRights0180, "public.cxt_release_repository_path(text[], text)", "repository_path_aliases", "DELETE")
+}
+
+func checkPGRuntimeRightsFunction(t *testing.T, path, function, table string, withheld ...string) {
+	t.Helper()
 	fixture, storage := migrationVerificationStorePG(t)
 	if _, err := storage.ApplyPublicMigrations(fixture.ctx, migrationVerificationBundlePG); err != nil {
 		t.Fatal(err)
@@ -135,7 +148,6 @@ func TestPGRuntimeRights0175GiveTheBillingFunctionToWriters(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	const function = "public.cxt_billing_put_policy(text, text, bigint)"
 	may := func(role string) bool {
 		t.Helper()
 		var may bool
@@ -146,12 +158,12 @@ func TestPGRuntimeRights0175GiveTheBillingFunctionToWriters(t *testing.T) {
 	}
 	var public bool
 	if err := fixture.observer.QueryRow(fixture.ctx, `SELECT EXISTS (SELECT 1 FROM pg_proc, aclexplode(coalesce(proacl, acldefault('f', proowner))) AS a WHERE oid = $1::regprocedure AND a.grantee = 0)`, function).Scan(&public); err != nil || public {
-		t.Fatalf("PUBLIC may execute the billing function: %v %v", public, err)
+		t.Fatalf("PUBLIC may execute %s: %v %v", function, public, err)
 	}
 	if may(writer) {
-		t.Fatal("before the script, the writer may execute the billing function")
+		t.Fatalf("before the script, the writer may execute %s", function)
 	}
-	script, err := os.ReadFile(runtimeRights0175)
+	script, err := os.ReadFile(path)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -162,9 +174,9 @@ func TestPGRuntimeRights0175GiveTheBillingFunctionToWriters(t *testing.T) {
 		if !may(writer) || may(reader) || may(other) {
 			t.Fatalf("run %d: writer %v, reader %v, other %v", run, may(writer), may(reader), may(other))
 		}
-		for _, right := range []string{"INSERT", "UPDATE"} {
-			if runtimeRight(t, fixture, writer, "storage_accounts", right) {
-				t.Fatalf("run %d: the writer was given %s on storage_accounts", run, right)
+		for _, right := range withheld {
+			if runtimeRight(t, fixture, writer, table, right) {
+				t.Fatalf("run %d: the writer was given %s on %s", run, right, table)
 			}
 		}
 	}
@@ -256,7 +268,7 @@ func TestPGRuntimeRights0178CountStorageByRepository(t *testing.T) {
 // or no account but the owner may use repos.
 func TestPGRuntimeRightsRefuseWhatTheyCannotDo(t *testing.T) {
 	fixture, storage := migrationVerificationStorePG(t)
-	scripts := map[string]string{runtimeRights0161: "apply migrations 0161 to 0170 first", runtimeRights0172: "apply migration 0172 first", runtimeRights0173: "apply migration 0173 first", runtimeRights0175: "apply migration 0175 first", runtimeRights0176: "apply migration 0176 first", runtimeRights0178: "apply migration 0178 first", runtimeRights0179: "apply migration 0179 first"}
+	scripts := map[string]string{runtimeRights0161: "apply migrations 0161 to 0170 first", runtimeRights0172: "apply migration 0172 first", runtimeRights0173: "apply migration 0173 first", runtimeRights0175: "apply migration 0175 first", runtimeRights0176: "apply migration 0176 first", runtimeRights0178: "apply migration 0178 first", runtimeRights0179: "apply migration 0179 first", runtimeRights0180: "apply migration 0180 first"}
 	for path, missing := range scripts {
 		script, err := os.ReadFile(path)
 		if err != nil {

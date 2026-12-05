@@ -192,8 +192,8 @@ func TestPGDropCaptureLeftoversKeepsWhatStays(test *testing.T) {
 	before := captureLeftoverImage(test, ctx, storage)
 
 	users := captureLeftoverText(test, ctx, storage, `SELECT count(*)::text FROM users`)
-	if n, err := storage.ApplyPublicMigrations(ctx, bundle); err != nil || n != 9 {
-		test.Fatal("apply 0171 to 0179 with the operator path", n, err)
+	if n, err := storage.ApplyPublicMigrations(ctx, bundle); err != nil || n != 10 {
+		test.Fatal("apply 0171 to 0180 with the operator path", n, err)
 	}
 	// 0172 adds an empty table, and a column every user has at its default.
 	if added := captureLeftoverText(test, ctx, storage, `SELECT (SELECT count(*) FROM anchored_session_usage)||' '||(SELECT count(*) FROM users WHERE show_token_activity)`); added != "0 "+users {
@@ -237,7 +237,7 @@ func TestPGDropCaptureLeftoversKeepsWhatStays(test *testing.T) {
  FROM pg_proc function WHERE pronamespace='public'::regnamespace
  AND NOT EXISTS(SELECT 1 FROM pg_depend WHERE classid='pg_proc'::regclass AND objid=function.oid AND deptype='e')
  AND NOT EXISTS(SELECT 1 FROM pg_trigger WHERE tgfoid=function.oid)
- AND proname NOT IN ('cxt_billing_put_policy','cxt_billing_put_repository_policy','cxt_reset_catalog','cxt_storage_apply','cxt_storage_reconcile','cxt_storage_refresh_key','cxt_storage_repository_apply','cxt_storage_repository_reconcile','cxt_storage_repository_refresh_key','prune_doc_read_block_hashes_v3')`); left != "" {
+ AND proname NOT IN ('cxt_billing_put_policy','cxt_billing_put_repository_policy','cxt_release_repository_path','cxt_reset_catalog','cxt_storage_apply','cxt_storage_reconcile','cxt_storage_refresh_key','cxt_storage_repository_apply','cxt_storage_repository_reconcile','cxt_storage_repository_refresh_key','prune_doc_read_block_hashes_v3')`); left != "" {
 		test.Fatal("functions that nothing calls are left", left)
 	}
 	after := captureLeftoverImage(test, ctx, storage)

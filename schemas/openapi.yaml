@@ -1965,7 +1965,19 @@ components:
       required: true
       schema:
         $ref: "#/components/schemas/ContentHash"
-      description: "Repo ID (sha256 hash)."
+      description: "Repo ID (sha256 hash). It never changes when the repository moves: the hash of the address it was first connected at, or an ID the server gave (the repository took over the old address of another). A request is held to the address the clone is connected through: the one in X-Cxt-Repo-Origin, or, without that header and X-Cxt-Repo-Id-Source, the repository's first address. Once that address names another repository, the request is refused with 409 repo_address_taken, told only to a caller who may see the repository, naming its address now."
+    RepoOrigin:
+      name: X-Cxt-Repo-Origin
+      in: header
+      required: false
+      description: "The connection address of the clone the request comes from. It has to name the repository of repoID; a cxt that keeps the ID the server gave it sends it on every request."
+      schema: { type: string, format: uri, maxLength: 2048 }
+    RepoIDSource:
+      name: X-Cxt-Repo-Id-Source
+      in: header
+      required: false
+      description: "server: the repoID is one the server gave (the web sends it). On GET /repository-connections, the caller keeps the ID it is given, and is answered with the repository's address now."
+      schema: { type: string, enum: [server] }
 
   responses:
     BadRequest:
@@ -2438,6 +2450,8 @@ paths:
     parameters:
       - $ref: "#/components/parameters/repoID"
       - $ref: "#/components/parameters/DocIdentities"
+      - $ref: "#/components/parameters/RepoOrigin"
+      - $ref: "#/components/parameters/RepoIDSource"
     get:
       operationId: getRepo
       summary: Single repo retrieval
@@ -4622,12 +4636,14 @@ paths:
               required: [name]
               properties:
                 name: { type: string }
+                take_over_address: { type: boolean, description: "Give the name to the new repository when it is the old address of a repository that moved away. The old address then leads here, and clones connected through it to the moved repository are refused (409 repo_address_taken)." }
       responses:
         "200":
           description: OK
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Repository" }
+        "409": { description: "repository_address_in_use: the name is the old address of a repository that moved away; send take_over_address to take it over" }
     get:
       operationId: listRepositories
       summary: List repositories I belong to
@@ -4669,6 +4685,7 @@ paths:
                 webhook_url: { type: string, description: "Slack incoming webhook compatible. Empty string = disable" }
                 slug: { type: string, description: "Manually change URL segment (unicode allowed, unique within owner 409)" }
                 public_role: { type: string, enum: ["", viewer, puller], description: "Public default role for non-members ('' | viewer | puller)" }
+                take_over_address: { type: boolean, description: "Give the new slug when it is the old address of a repository that moved away (409 repository_address_in_use without it)." }
       responses:
         "200":
           description: OK
@@ -4676,7 +4693,7 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/Repository" }
         "403": { $ref: "#/components/responses/Forbidden" }
-        "409": { description: "Manual visibility setting during sync" }
+        "409": { description: "Manual visibility setting during sync; a slug in use; repository_address_in_use for the old address of a repository that moved away" }
         "422": { description: "Invalid policy value (includes legacy 'list')" }
 
   /repositories/{wsID}/transfer:
@@ -5067,12 +5084,14 @@ paths:
               required: [name]
               properties:
                 name: { type: string }
+                take_over_address: { type: boolean, description: "As for POST /repositories." }
       responses:
         "200":
           description: OK
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Repository" }
+        "409": { description: "repository_address_in_use: the name is the old address of a repository that moved away" }
 
   /organizations/{organizationID}/audit/page:
     parameters: *organizationIDParam
@@ -5198,9 +5217,10 @@ paths:
   /repository-connections:
     get:
       summary: "Resolve a repository address to its stable CLI connection"
-      description: "Resolves canonical and exact legacy aliases without changing content IDs. Private repositories require puller or higher; unconnected repositories require member. Existing remotes remain valid. No credentials or connection metadata are returned below the repository read boundary."
+      description: "Resolves canonical and exact legacy aliases without changing content IDs. With X-Cxt-Repo-Id-Source: server the caller keeps the ID it is given: it is answered with the repository's address now and its ID. Without it the caller derives the ID from the address: it is answered with the address the ID was derived from, while that address still names the repository, and 409 client_update_required otherwise (a repository whose first address was taken over, or which took over another's). Private repositories require puller or higher; unconnected repositories require member. Existing remotes remain valid. No credentials or connection metadata are returned below the repository read boundary."
       parameters:
         - {"name": "remote_url", "in": "query", "required": true, "schema": {"type": "string", "format": "uri"}}
+        - $ref: "#/components/parameters/RepoIDSource"
       responses:
         "200":
           description: Successful operation

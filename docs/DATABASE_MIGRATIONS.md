@@ -55,10 +55,10 @@ and offline tooling; production roots do not receive its apply capability.
 
 ## Current release catalog
 
-This source release requires the complete 179-file SQL bundle, from
-`0001_init.sql` through `0179_enterprise_join_requests.sql`. Its catalog
+This source release requires the complete 180-file SQL bundle, from
+`0001_init.sql` through `0180_repository_path_release.sql`. Its catalog
 digest is
-`1648efca00acf89d55227de74ba25630bc1275fd8112ef82d18d46c385417ef1`, matching
+`3e649ebbd32b9f16e4df010a320444f99fac459a1c47b4de2a3fff85545d71b0`, matching
 `releasedMigrationCatalogSHA256` in
 `backend/internal/adapters/store/migration_manifest.go`. Ship that exact bundle
 with the corresponding API, MCP, worker and operator artifacts. The current
@@ -360,6 +360,22 @@ psql "$CXT_POSTGRES_DSN" -v ON_ERROR_STOP=1 -f schemas/db/runtime_rights/0179.sq
 Without it every join request and every list of them answers "internal server
 error" (the log says `permission denied for table enterprise_join_requests`).
 
+Migration 0180 creates one function, `cxt_release_repository_path`, through
+which the server releases the old address of a repository that moved away
+when another repository takes it over. It runs with the rights of the
+principal that applied the migration and deletes only old addresses, never the
+one a repository has now; its execution is revoked from `PUBLIC`. Its script
+gives a principal that writes `repos` the right to execute it, and nothing on
+`repository_path_aliases`:
+
+```sh
+psql "$CXT_POSTGRES_DSN" -v ON_ERROR_STOP=1 -f schemas/db/runtime_rights/0180.sql
+```
+
+Without it creating or renaming a repository at an old address of another
+answers "internal server error" (the log says `permission denied for function
+cxt_release_repository_path`); every other request works.
+
 ## Operator image and invocation
 
 `deploy/Dockerfile.migrate` builds only the PostgreSQL-tagged `cxt-admin` executable
@@ -569,6 +585,31 @@ with its owners and rights, rotate the epoch of every restored repository as
 for [Upgrading to 0171](#upgrading-to-0171), and start the previous release
 against it. What was written after the backup is lost; the usage comes back
 when each cxt uploads its sessions again.
+
+### Upgrading to 0180
+
+A database that holds 0179 needs only 0180. It adds the function
+`cxt_release_repository_path` and changes no row. From this release an owner
+of a namespace can give a repository's old address to another repository of
+the namespace, and cxt keeps the content ID the server gives it.
+
+The window is the one for [0178](#upgrading-to-0178) with this release's
+rights step: run `schemas/db/runtime_rights/0180.sql` after `--apply` (one
+`NOTICE` per principal with rights on `repos`). When 0177 to 0180 ship
+together, apply them in the same window and run their scripts in order.
+
+To see that it worked, as the operator:
+
+```sql
+SELECT version FROM schema_migrations WHERE version = '0180_repository_path_release.sql';
+SELECT r.rolname, has_function_privilege(r.oid, 'public.cxt_release_repository_path(text[], text)', 'EXECUTE'),
+       has_table_privilege(r.oid, 'public.repository_path_aliases', 'DELETE')
+  FROM pg_roles r
+ WHERE r.oid IN (SELECT (aclexplode(c.relacl)).grantee FROM pg_class c WHERE c.oid = 'public.repos'::regclass);
+```
+
+0180 is fixed forward: a previous release does not call the function, and a
+repository that took over an old address keeps it.
 
 ### Upgrading to 0179
 

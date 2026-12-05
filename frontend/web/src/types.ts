@@ -166,6 +166,8 @@ export interface RepositoryPatch {
   webhook_url?: string;
   slug?: string;
   public_role?: 'viewer' | 'puller';
+  /** Gives the new slug when it is the old address of a repository that moved away. */
+  take_over_address?: boolean;
 }
 
 export interface Membership {

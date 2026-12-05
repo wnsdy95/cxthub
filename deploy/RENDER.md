@@ -46,8 +46,9 @@ tables of this release (`schemas/db/runtime_rights/0161_0170.sql`,
 `schemas/db/runtime_rights/0172.sql`, `schemas/db/runtime_rights/0173.sql`,
 `schemas/db/runtime_rights/0175.sql`,
 `schemas/db/runtime_rights/0176.sql`,
-`schemas/db/runtime_rights/0178.sql` and
-`schemas/db/runtime_rights/0179.sql`), verify,
+`schemas/db/runtime_rights/0178.sql`,
+`schemas/db/runtime_rights/0179.sql` and
+`schemas/db/runtime_rights/0180.sql`), verify,
 then start runtime services with their separate DML credentials. On Render,
 [`render-runtime-rights.yaml`](render-runtime-rights.yaml) gives those rights
 from inside the database's private network, with the IP allow list closed:
@@ -56,7 +57,7 @@ lines, then delete the job. An unprepared or mismatched schema refuses startup.
 This is a release requirement, not an automatically provisioned Render service
 or pre-deploy hook. No new resources or credential grants are activated here.
 
-Use the complete **179-migration** bundle and digest in the
+Use the complete **180-migration** bundle and digest in the
 [current release catalog](../docs/DATABASE_MIGRATIONS.md#current-release-catalog).
 Bounded API, MCP, and worker roles use process admission **protocol 7**. The
 historical schema-152 and protocol-v2/v3 qualifications are not current release
@@ -194,6 +195,15 @@ the one for 0175 with this release's rights step: after `--apply`, run
 `schemas/db/runtime_rights/0176.sql` as the migration principal (or the rights
 job, which runs every script). See
 [Upgrading to 0176](../docs/DATABASE_MIGRATIONS.md#upgrading-to-0176).
+
+### Upgrading a 0179 database to 0180
+
+Migration 0180 adds the function through which a repository takes over the
+old address of another. The window is the one for 0178 with this release's
+rights step: after `--apply`, run `schemas/db/runtime_rights/0180.sql` as the
+migration principal (or the rights job, which runs every script). When 0177
+to 0180 ship together, one window applies them all. See
+[Upgrading to 0180](../docs/DATABASE_MIGRATIONS.md#upgrading-to-0180).
 
 ### Upgrading a 0178 database to 0179
 
