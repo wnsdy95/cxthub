@@ -9,6 +9,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"reflect"
+	"sort"
 	"strings"
 	"testing"
 
@@ -196,7 +197,19 @@ func TestReadGitRecordsFromARepositoryWithLinkedWorktrees(t *testing.T) {
 		t.Fatal(err)
 	}
 	if after := sessionGitSnapshot(t, base); !reflect.DeepEqual(before, after) {
-		t.Fatal("reading Git records changed the repository or its worktrees")
+		var changed []string
+		for path, was := range before {
+			if after[path] != was {
+				changed = append(changed, fmt.Sprintf("%s: %q -> %q", path, was, after[path]))
+			}
+		}
+		for path, is := range after {
+			if _, had := before[path]; !had {
+				changed = append(changed, fmt.Sprintf("%s: added %q", path, is))
+			}
+		}
+		sort.Strings(changed)
+		t.Fatalf("reading Git records changed the repository or its worktrees:\n%s", strings.Join(changed, "\n"))
 	}
 	if len(unread) != 0 {
 		t.Fatalf("unread = %+v", unread)

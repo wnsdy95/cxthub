@@ -13,8 +13,18 @@ import (
 
 // TestMain lets a test run this package's main as cxt itself, in a process
 // of its own, to see its exit status: CXT_TEST_RUN_MAIN=1 runs main with the
-// test binary's arguments.
+// test binary's arguments. A copy of the test binary also stands in for git.
 func TestMain(m *testing.M) {
+	// CXT_TEST_GIT_CALLS set makes a copy of the test binary stand in for git:
+	// it adds a line with its arguments to that file and fails.
+	if calls := os.Getenv("CXT_TEST_GIT_CALLS"); calls != "" {
+		f, err := os.OpenFile(calls, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
+		if err == nil {
+			_, _ = f.WriteString(strings.Join(os.Args[1:], " ") + "\n")
+			_ = f.Close()
+		}
+		os.Exit(1)
+	}
 	if os.Getenv("CXT_TEST_RUN_MAIN") == "1" {
 		if os.Getenv("CXT_TEST_HOOK_PANIC") == "1" {
 			hookEntry = func([]string) error { panic("synthetic hook panic\nsecond line") }
@@ -35,8 +45,11 @@ func runCxtProcess(t *testing.T, home string, env []string, stdin string, args .
 	t.Helper()
 	cmd := exec.Command(os.Args[0], args...)
 	cmd.Dir = t.TempDir()
-	cmd.Env = append(os.Environ(), append([]string{"CXT_TEST_RUN_MAIN=1", "HOME=" + home, "GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL=" + os.DevNull,
-		"GIT_CEILING_DIRECTORIES=" + filepath.Dir(cmd.Dir), "CXT_AUTO_UPDATE=off"}, env...)...)
+	// HOME is the home folder on Unix, USERPROFILE on Windows. A Windows
+	// build runs these commands only as a preview, which this test is not
+	// about: TestWindowsPreviewGuard is.
+	cmd.Env = append(os.Environ(), append([]string{"CXT_TEST_RUN_MAIN=1", "HOME=" + home, "USERPROFILE=" + home, "GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL=" + os.DevNull,
+		"GIT_CEILING_DIRECTORIES=" + filepath.Dir(cmd.Dir), "CXT_AUTO_UPDATE=off", "CXT_WINDOWS_PREVIEW=1"}, env...)...)
 	cmd.Stdin = strings.NewReader(stdin)
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr

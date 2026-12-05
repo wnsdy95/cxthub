@@ -36,7 +36,7 @@ func TestManagedHooksGiveTheUsersHookItsInputUnchanged(t *testing.T) {
 						writeHookTestFile(t, hook+".pre-cxt", recorder(userInput, userArgs, userStatus))
 					}
 					args := []string{"origin", "ssh://git@example.test/quote' space/$literal.git"}
-					cmd := exec.Command(hook, args...)
+					cmd := hookCommand(t, hook, args...)
 					cmd.Env = cleanHookTestEnv()
 					cmd.Stdin = strings.NewReader(input)
 					out, err := cmd.CombinedOutput()

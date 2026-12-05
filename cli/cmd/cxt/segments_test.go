@@ -190,8 +190,8 @@ func TestSegmentsCommandReadsRecordsAndWritesNothing(t *testing.T) {
 	first := segmentsTestRun(t, "segments", "--json")
 	second := segmentsTestRun(t, "segments", "--json")
 	text := segmentsTestRun(t, "segments")
-	if after := segmentsTestTree(t, base); !reflect.DeepEqual(before, after) {
-		t.Fatal("cxt segments changed a file in the repository or the home directory")
+	if diff := segmentsTestTreeDiff(before, segmentsTestTree(t, base)); diff != "" {
+		t.Fatalf("cxt segments changed a file in the repository or the home directory:\n%s", diff)
 	}
 	if first != second {
 		t.Fatalf("two runs over the same records differ:\n%s\n%s", first, second)
@@ -482,8 +482,8 @@ func TestSegmentsPushUploadsEachSessionAndWritesOnlyBranchIDs(t *testing.T) {
 
 	before := segmentsTestPushTree(t, base, repo)
 	out := segmentsTestRun(t, "segments", "push", "--json")
-	if after := segmentsTestPushTree(t, base, repo); !reflect.DeepEqual(before, after) {
-		t.Fatal("cxt segments push changed a file other than Git's branch configuration")
+	if diff := segmentsTestTreeDiff(before, segmentsTestPushTree(t, base, repo)); diff != "" {
+		t.Fatalf("cxt segments push changed a file other than Git's branch configuration:\n%s", diff)
 	}
 	var result domain.SegmentPushResult
 	if err := json.Unmarshal([]byte(out), &result); err != nil {
@@ -761,7 +761,7 @@ func TestSegmentCollectorUploadsOnlyWhatChanged(t *testing.T) {
 	}
 	for _, entry := range entries {
 		info, err := entry.Info()
-		if err != nil || info.Mode().Perm() != 0o600 {
+		if err != nil || (testenv.HasPermissionBits() && info.Mode().Perm() != 0o600) {
 			t.Fatalf("cache entry %s: %v %v", entry.Name(), info, err)
 		}
 		content := string(mustRead(t, filepath.Join(cacheDir, entry.Name())))
@@ -823,7 +823,7 @@ func TestSegmentsPushKeepsCopiesThatSegmentsLogReads(t *testing.T) {
 	dir := filepath.Join(repo, ".cxt", "sessions", "claude", "original")
 	for _, name := range []string{"report.json", "log.jsonl"} {
 		info, err := os.Stat(filepath.Join(dir, name))
-		if err != nil || info.Mode().Perm() != 0o600 {
+		if err != nil || (testenv.HasPermissionBits() && info.Mode().Perm() != 0o600) {
 			t.Fatalf("%s: %v %v", name, info, err)
 		}
 	}
@@ -833,7 +833,7 @@ func TestSegmentsPushKeepsCopiesThatSegmentsLogReads(t *testing.T) {
 	if err != nil || len(documents) != 1 || !strings.HasSuffix(documents[0].Name(), ".json.gz") {
 		t.Fatalf("conversation copies: %v %v", documents, err)
 	}
-	if info, err := documents[0].Info(); err != nil || info.Mode().Perm() != 0o600 {
+	if info, err := documents[0].Info(); err != nil || (testenv.HasPermissionBits() && info.Mode().Perm() != 0o600) {
 		t.Fatalf("%s: %v %v", documents[0].Name(), info, err)
 	}
 	// The copy of the report is the report that was sent: it names no folder

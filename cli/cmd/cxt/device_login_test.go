@@ -39,7 +39,7 @@ func TestDeviceLoginRootManualLoginBeforeRepositoryConnection(test *testing.T) {
 		test.Fatal("production login did not verify and store scoped token", requests.Load())
 	}
 	info, err := os.Stat(filepath.Join(os.Getenv("HOME"), ".cxt", "auth.json"))
-	if err != nil || info.Mode().Perm() != 0600 {
+	if err != nil || (testenv.HasPermissionBits() && info.Mode().Perm() != 0600) {
 		test.Fatal("credential permissions changed", err)
 	}
 	if _, err := os.Stat(filepath.Join(root, ".cxt")); !os.IsNotExist(err) {

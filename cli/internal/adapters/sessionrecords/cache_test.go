@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/wnsdy95/cxthub-cli/internal/domain"
+	"github.com/wnsdy95/cxthub-cli/internal/testenv"
 )
 
 // The cache is only a shortcut: with it a reader gives exactly what it gives
@@ -63,7 +64,7 @@ func TestClaudeRecordsWithCacheGiveTheSameAndReadOnlyWhatChanged(t *testing.T) {
 		t.Fatalf("cache entries: %v %v", entries, err)
 	}
 	for _, entry := range entries {
-		if info, err := entry.Info(); err != nil || info.Mode().Perm() != 0o600 {
+		if info, err := entry.Info(); err != nil || (testenv.HasPermissionBits() && info.Mode().Perm() != 0o600) {
 			t.Fatalf("cache entry %s: %v %v", entry.Name(), info, err)
 		}
 	}

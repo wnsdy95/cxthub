@@ -12,6 +12,7 @@ import (
 	delivcli "github.com/wnsdy95/cxthub-cli/internal/adapters/delivery/cli"
 	"github.com/wnsdy95/cxthub-cli/internal/app"
 	"github.com/wnsdy95/cxthub-cli/internal/domain"
+	"github.com/wnsdy95/cxthub-cli/internal/testenv"
 )
 
 // fixture is a computer with cxt 1.0.0 at <bin>/cxt and a local GitHub
@@ -116,7 +117,7 @@ func TestInstallEndToEnd(t *testing.T) {
 		t.Fatalf("%+v %v", report, err)
 	}
 	after, err := os.Stat(f.target)
-	if err != nil || os.SameFile(before, after) || after.Mode().Perm() != 0o755 || !bytes.Equal(f.targetBytes(), f.program) {
+	if err != nil || os.SameFile(before, after) || (testenv.HasPermissionBits() && after.Mode().Perm() != 0o755) || !bytes.Equal(f.targetBytes(), f.program) {
 		t.Fatalf("the target is not the new program in a new file with mode 0755: %v %v", after.Mode(), err)
 	}
 	kept, err := os.ReadFile(filepath.Join(f.store.Dir(), "previous", "cxt"))
@@ -132,7 +133,7 @@ func TestInstallEndToEnd(t *testing.T) {
 		t.Errorf("`cxt update` says what it did itself; it leaves no notice: %+v", state.Notice)
 	}
 	f.assertNoLeftovers()
-	if info, err := os.Stat(filepath.Join(f.store.Dir(), stateFile)); err != nil || info.Mode().Perm() != 0o600 {
+	if info, err := os.Stat(filepath.Join(f.store.Dir(), stateFile)); err != nil || (testenv.HasPermissionBits() && info.Mode().Perm() != 0o600) {
 		t.Errorf("update.json: %v %v", info, err)
 	}
 

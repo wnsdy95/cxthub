@@ -81,6 +81,7 @@ func TestReadRegularFileRefusesSymlink(t *testing.T) {
 }
 
 func TestEnsurePrivateDirTightensPermissions(t *testing.T) {
+	testenv.SkipWithoutPermissionBits(t)
 	dir := filepath.Join(t.TempDir(), ".cxt")
 	if err := os.Mkdir(dir, 0o755); err != nil {
 		t.Fatal(err)

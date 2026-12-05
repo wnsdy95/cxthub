@@ -57,9 +57,8 @@ func TestUpdateCheckHookReachesTheUpdaterAlone(t *testing.T) {
 	// Every git the command ran would be this one, which notes each call.
 	bin := t.TempDir()
 	calls := filepath.Join(t.TempDir(), "git-calls")
-	if err := os.WriteFile(filepath.Join(bin, "git"), []byte("#!/bin/sh\necho \"$*\" >> '"+calls+"'\nexit 1\n"), 0o755); err != nil {
-		t.Fatal(err)
-	}
+	testenv.StandIn(t, bin, "git")
+	t.Setenv("CXT_TEST_GIT_CALLS", calls)
 	t.Setenv("PATH", bin)
 	releases := &routeReleases{}
 	no := false
@@ -74,7 +73,7 @@ func TestUpdateCheckHookReachesTheUpdaterAlone(t *testing.T) {
 		t.Fatal(err)
 	}
 	if releases.calls != 1 {
-		t.Fatalf("the updater's check was not reached: %d requests", releases.calls)
+		t.Fatalf("the updater's check was not reached: %d requests; state %+v", releases.calls, store.Load())
 	}
 	if state := store.Load(); state.LastOutcome != domain.OutcomeUpToDate {
 		t.Fatalf("the check was not recorded: %+v", state)

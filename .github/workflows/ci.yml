@@ -337,7 +337,7 @@ jobs:
       - name: "TEMPORARY: the whole suite, to list what still fails on Windows"
         working-directory: cli
         run: |
-          go test -count=1 -timeout 20m ./... 2>&1 | tee "$RUNNER_TEMP/full.txt" || true
+          go test -count=1 -timeout 8m ./... 2>&1 | tee "$RUNNER_TEMP/full.txt" || true
           echo "===== SUMMARY ====="
           grep -E '^(--- FAIL|FAIL|ok |panic:)' "$RUNNER_TEMP/full.txt" || true
       - name: A Windows build ends hooks silently and refuses other commands
