@@ -94,7 +94,7 @@ test('the recipient sees incoming requests with accept and decline, and the send
 });
 
 // The words a pressed button changes to. Korean written as escapes, as above.
-const WAITING_KO = '대기 중…';
+const WAITING_KO = '\uB300\uAE30 \uC911\u2026';
 
 test('a pressed Accept says Waiting… and holds both buttons, from the query client, so a list drawn again still waits', () => {
   const list: [unknown[], unknown] = [['repository-transfers'], {
