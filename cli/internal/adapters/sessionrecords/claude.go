@@ -94,7 +94,13 @@ func cacheOfClaudeFile(file claudeFile, stamp sourceStamp) claudeFileCache {
 	for id, command := range file.end.pending {
 		pending[id] = claudeCachedCommand{StartedMs: command.StartedMs, Folder: command.Folder, Moved: command.Moved, Folders: command.Folders, Commits: command.Commits}
 	}
-	return claudeFileCache{Version: recordCacheVersion, Layout: claudeCacheLayout, Stamp: stamp, Session: file.session, Items: file.items, Calls: file.calls, Runs: file.runs,
+	// Where each record was written is kept beside the records, which gob
+	// writes without it (domain.RecordedItem.Origin).
+	origins := make([]domain.SessionOrigin, len(file.items))
+	for index, item := range file.items {
+		origins[index] = item.Origin()
+	}
+	return claudeFileCache{Version: recordCacheVersion, Layout: claudeCacheLayout, Stamp: stamp, Session: file.session, Items: file.items, Origins: origins, Calls: file.calls, Runs: file.runs,
 		BadLines: file.badLines, FirstBadLine: file.firstBadLine, BadEntries: file.badEntries,
 		Offset: file.end.offset, PrefixHash: file.end.hash, Lines: file.end.lines, Turn: file.end.turn, Pending: pending}
 }
@@ -105,7 +111,15 @@ func (c claudeFileCache) file(path string) claudeFile {
 	for id, command := range c.Pending {
 		pending[id] = claudePending{StartedMs: command.StartedMs, Folder: command.Folder, Moved: command.Moved, Folders: command.Folders, Commits: command.Commits}
 	}
-	return claudeFile{path: path, session: c.Session, items: c.Items, calls: c.Calls, runs: c.Runs,
+	items := c.Items
+	if len(c.Origins) == len(c.Items) {
+		items = make([]domain.RecordedItem, len(c.Items))
+		for index, item := range c.Items {
+			item.SetOrigin(c.Origins[index])
+			items[index] = item
+		}
+	}
+	return claudeFile{path: path, session: c.Session, items: items, calls: c.Calls, runs: c.Runs,
 		badLines: c.BadLines, firstBadLine: c.FirstBadLine, badEntries: c.BadEntries,
 		end: claudeEnd{offset: c.Offset, hash: c.PrefixHash, lines: c.Lines, turn: c.Turn, pending: pending}}
 }
@@ -769,7 +783,8 @@ func continueClaudeFile(earlier claudeFile, wanted map[string]struct{}, all bool
 			continue
 		}
 		seen[entry.UUID] = struct{}{}
-		item := domain.RecordedItem{ID: entry.UUID, Turn: turn, AtMs: at.UnixMilli(), Folder: entry.Cwd, Origin: claudeOrigin(entry.Entrypoint)}
+		item := domain.RecordedItem{ID: entry.UUID, Turn: turn, AtMs: at.UnixMilli(), Folder: entry.Cwd}
+		item.SetOrigin(claudeOrigin(entry.Entrypoint))
 		if entry.GitBranch == "HEAD" {
 			item.Detached = true
 		} else {

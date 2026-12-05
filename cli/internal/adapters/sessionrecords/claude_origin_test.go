@@ -1,6 +1,7 @@
 package sessionrecords
 
 import (
+	"context"
 	"path/filepath"
 	"testing"
 
@@ -37,8 +38,27 @@ func TestClaudeRecordsReadWhereEachRecordWasWritten(t *testing.T) {
 		t.Fatalf("items = %+v", session.Items)
 	}
 	for _, item := range session.Items {
-		if item.Origin != want[item.ID] {
-			t.Errorf("%s: %q, want %q", item.ID, item.Origin, want[item.ID])
+		if item.Origin() != want[item.ID] {
+			t.Errorf("%s: %q, want %q", item.ID, item.Origin(), want[item.ID])
+		}
+	}
+}
+
+// The read cache keeps where each record was written: a second read, from
+// the cache, gives the same.
+func TestClaudeRecordsKeepWhereEachRecordWasWrittenInTheCache(t *testing.T) {
+	projects, cache := t.TempDir(), t.TempDir()
+	user := claudeUser("u1", "s1", "p1", 0, "/work/app", "main", "start")
+	user["entrypoint"] = "remote"
+	writeClaudeFile(t, filepath.Join(projects, "-work-app", "s1.jsonl"), user, claudeAssistant("a1", "s1", 1, "/work/app", "main", "ok"))
+	for run := 0; run < 2; run++ {
+		batch, err := NewClaudeRecords(projects).WithCache(cache).ReadSessionRecords(context.Background(), testScope)
+		if err != nil {
+			t.Fatal(err)
+		}
+		items := sessionByID(t, batch, "s1").Items
+		if len(items) != 2 || items[0].Origin() != domain.SessionOriginCloud || items[1].Origin() != "" {
+			t.Fatalf("read %d: %+v", run+1, items)
 		}
 	}
 }

@@ -102,10 +102,12 @@ const claudeCacheLayout = 3
 type claudeFileCache struct {
 	Version int
 	// Layout is claudeCacheLayout; an entry from before it has none.
-	Layout       int
-	Stamp        sourceStamp
-	Session      string
-	Items        []domain.RecordedItem
+	Layout  int
+	Stamp   sourceStamp
+	Session string
+	Items   []domain.RecordedItem
+	// Origins is where each of Items was written, in the same order.
+	Origins      []domain.SessionOrigin
 	Calls        map[string]string
 	Runs         map[string]claudeRun
 	BadLines     int
