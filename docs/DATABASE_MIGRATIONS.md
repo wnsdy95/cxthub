@@ -55,10 +55,10 @@ and offline tooling; production roots do not receive its apply capability.
 
 ## Current release catalog
 
-This source release requires the complete 177-file SQL bundle, from
-`0001_init.sql` through `0177_repository_storage.sql`. Its catalog
+This source release requires the complete 178-file SQL bundle, from
+`0001_init.sql` through `0178_repository_storage.sql`. Its catalog
 digest is
-`18388db94d9015b08d1e3821e1611a19043158b406cfe591aab96d48ef290405`, matching
+`ddcf682f6dcdcd379a62cc38c8055588409b870a5ad64aae028c297f93f29520`, matching
 `releasedMigrationCatalogSHA256` in
 `backend/internal/adapters/store/migration_manifest.go`. Ship that exact bundle
 with the corresponding API, MCP, worker and operator artifacts. The current
@@ -327,7 +327,7 @@ Without it every transfer request, every list of requests and every
 repository settings page answers "internal server error" (the log says
 `permission denied for table repository_transfers`).
 
-Migration 0177 creates three tables, `storage_repository_accounts`,
+Migration 0178 creates three tables, `storage_repository_accounts`,
 `storage_repository_objects` and `storage_repository_ledger`: storage counted
 by repository (Free's 1 GiB and Basic's 10 GiB are a repository's limits). Its
 script follows the rule for `storage_accounts`: a principal that writes `repos`
@@ -339,7 +339,7 @@ repository's policy. A principal that only reads `repos` reads the three
 tables and the view.
 
 ```sh
-psql "$CXT_POSTGRES_DSN" -v ON_ERROR_STOP=1 -f schemas/db/runtime_rights/0177.sql
+psql "$CXT_POSTGRES_DSN" -v ON_ERROR_STOP=1 -f schemas/db/runtime_rights/0178.sql
 ```
 
 Without it every upload the storage triggers count (documents, settings,
@@ -557,9 +557,9 @@ for [Upgrading to 0171](#upgrading-to-0171), and start the previous release
 against it. What was written after the backup is lost; the usage comes back
 when each cxt uploads its sessions again.
 
-### Upgrading to 0177
+### Upgrading to 0178
 
-A database that holds 0176 needs only 0177. It counts storage by repository as
+A database that holds 0177 needs only 0178. It counts storage by repository as
 well as by space:
 
 - Each repository gets a storage account that counts everything it holds,
@@ -572,22 +572,22 @@ well as by space:
 - Billing puts a repository's policy through `cxt_billing_put_repository_policy`
   only: Free's 1 GiB, Basic's 10 GiB, or none where its organization's Pro,
   its enterprise's Enterprise or a plan the operator provisioned covers it.
-  A repository that existed before 0177 and holds more than 1 GiB when billing
+  A repository that existed before 0178 and holds more than 1 GiB when billing
   first puts Free on it may hold up to 10 GiB for 7 days; then, past 1 GiB,
   it takes no new upload until it holds less or has Basic. Nothing is deleted,
   and everything stays readable.
 - It corrects `cxt_billing_put_policy` (0175), which let a policy with no plan
   but with bytes included through, and keeps the rights 0175.sql gave it.
 
-0177 measures every space and every repository once, in the migration, which
+0178 measures every space and every repository once, in the migration, which
 reads every stored document, report and note: on a large database it takes as
 long as reading them. A previous release does not start on a database with
-0177, and this release does not start before 0177 is applied, so the window
+0178, and this release does not start before 0178 is applied, so the window
 is the one for [0176](#upgrading-to-0176) with this release's rights step:
 stop the API and MCP of the previous release, take a schema-only backup with
 rights and check it reads back, apply with the operator image of this release
 (`{"mode":"apply","applied":1,"verified":true}`), run
-`schemas/db/runtime_rights/0177.sql` as the migration principal (one `NOTICE`
+`schemas/db/runtime_rights/0178.sql` as the migration principal (one `NOTICE`
 per principal with rights on `repos`), check without `--apply`, and deploy
 both services of this release (each logs `schema: verified`). With billing on,
 the first pass after the deploy puts each repository's policy within five
@@ -596,7 +596,7 @@ minutes.
 To see that it worked, as the operator:
 
 ```sql
-SELECT version FROM schema_migrations WHERE version = '0177_repository_storage.sql';
+SELECT version FROM schema_migrations WHERE version = '0178_repository_storage.sql';
 SELECT (SELECT count(*) FROM storage_repository_accounts) AS accounts, (SELECT count(*) FROM repositories) AS repositories,
        (SELECT count(*) FROM storage_repository_accounts WHERE current_bytes > 1073741824) AS over_free;
 SELECT r.rolname, has_column_privilege(r.oid, 'public.storage_repository_accounts', 'current_bytes', 'UPDATE') AS measures,
@@ -606,7 +606,49 @@ SELECT r.rolname, has_column_privilege(r.oid, 'public.storage_repository_account
  WHERE r.oid IN (SELECT (aclexplode(c.relacl)).grantee FROM pg_class c WHERE c.oid = 'public.repos'::regclass);
 ```
 
-0177 is fixed forward.
+0178 is fixed forward.
+
+### Upgrading to 0177
+
+A database that holds 0176 needs only 0177. It gives every repository without
+a space (`owner_namespace_id` NULL, made before spaces existed) the personal
+space of the user its address names (`owner_username`). Such repositories
+were found by their address alone, and everything per space skipped them:
+storage accounting, the plan of the space and its limit, the billing page and
+repository transfers. The address stays and keeps resolving. The trigger of
+0044 reconciles each space a repository joins in the same transaction, so its
+storage counts from the commit.
+
+Before the window, look at what it will do, as the operator (read only):
+
+```sql
+SELECT r.owner_username || '/' || r.slug AS address, u.id AS user_id, n.id AS space,
+       (SELECT kind FROM namespaces WHERE slug = r.owner_username) AS name_held_by
+  FROM repositories r
+  LEFT JOIN users u ON u.username = r.owner_username
+  LEFT JOIN namespaces n ON n.kind = 'user' AND n.user_id = u.id
+ WHERE NULLIF(r.owner_namespace_id, '') IS NULL;
+```
+
+A user named so who has no personal space yet gets one, as 0037 gave every
+user of its time (`ns_` and the md5 of `user:` and the user id). A row whose
+address names no user, or a name another space already holds, stops 0177 with
+`repositories without a space name no user with a personal space`, and nothing
+changes: settle that address and run the window again. A repository that
+joins a Free space is held to Free's limit from the commit; give it a plan, or
+move it, in the same window if it holds more.
+
+The window is the one for [0176](#upgrading-to-0176) without a rights step (0177
+adds no table): stop the API and MCP, take a schema-only backup with rights,
+apply with the operator image of this release
+(`{"mode":"apply","applied":1,"verified":true}`), check without `--apply`, and
+deploy both services of this release. To see that it worked:
+
+```sql
+SELECT count(*) FROM repositories WHERE NULLIF(owner_namespace_id, '') IS NULL;  -- 0
+```
+
+0177 is fixed forward: a previous release reads the spaces it set.
 
 ### Upgrading to 0176
 

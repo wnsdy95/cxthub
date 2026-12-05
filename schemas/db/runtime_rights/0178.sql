@@ -1,4 +1,4 @@
--- Rights of the server's own database accounts on what migration 0177
+-- Rights of the server's own database accounts on what migration 0178
 -- creates: a storage account for each repository, its objects and its
 -- ledger, the view of what each repository holds, and the function through
 -- which billing puts a repository's policy. Until an account of the server
@@ -33,12 +33,12 @@ DECLARE
 BEGIN
   FOREACH name IN ARRAY new_tables || views LOOP
     IF to_regclass('public.' || name) IS NULL THEN
-      RAISE EXCEPTION 'relation public.% is missing: apply migration 0177 first', name;
+      RAISE EXCEPTION 'relation public.% is missing: apply migration 0178 first', name;
     END IF;
   END LOOP;
   FOREACH name IN ARRAY functions LOOP
     IF to_regprocedure('public.' || name) IS NULL THEN
-      RAISE EXCEPTION 'function public.% is missing: apply migration 0177 first', name;
+      RAISE EXCEPTION 'function public.% is missing: apply migration 0178 first', name;
     END IF;
   END LOOP;
   FOR account IN

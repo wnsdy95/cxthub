@@ -170,12 +170,12 @@ func TestPGRuntimeRights0175GiveTheBillingFunctionToWriters(t *testing.T) {
 	}
 }
 
-// The rights script of 0177 lets the account that writes repos change only
+// The rights script of 0178 lets the account that writes repos change only
 // what is measured in a repository's storage account, write its objects,
 // append to its ledger and execute the policy function; the account that only
 // reads repos reads them; an account without rights on repos gets nothing.
 // Running it again changes nothing.
-func TestPGRuntimeRights0177CountStorageByRepository(t *testing.T) {
+func TestPGRuntimeRights0178CountStorageByRepository(t *testing.T) {
 	fixture, storage := migrationVerificationStorePG(t)
 	if _, err := storage.ApplyPublicMigrations(fixture.ctx, migrationVerificationBundlePG); err != nil {
 		t.Fatal(err)
@@ -207,7 +207,7 @@ func TestPGRuntimeRights0177CountStorageByRepository(t *testing.T) {
 		}
 		return may
 	}
-	script, err := os.ReadFile(runtimeRights0177)
+	script, err := os.ReadFile(runtimeRights0178)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -256,7 +256,7 @@ func TestPGRuntimeRights0177CountStorageByRepository(t *testing.T) {
 // or no account but the owner may use repos.
 func TestPGRuntimeRightsRefuseWhatTheyCannotDo(t *testing.T) {
 	fixture, storage := migrationVerificationStorePG(t)
-	scripts := map[string]string{runtimeRights0161: "apply migrations 0161 to 0170 first", runtimeRights0172: "apply migration 0172 first", runtimeRights0173: "apply migration 0173 first", runtimeRights0175: "apply migration 0175 first", runtimeRights0176: "apply migration 0176 first", runtimeRights0177: "apply migration 0177 first"}
+	scripts := map[string]string{runtimeRights0161: "apply migrations 0161 to 0170 first", runtimeRights0172: "apply migration 0172 first", runtimeRights0173: "apply migration 0173 first", runtimeRights0175: "apply migration 0175 first", runtimeRights0176: "apply migration 0176 first", runtimeRights0178: "apply migration 0178 first"}
 	for path, missing := range scripts {
 		script, err := os.ReadFile(path)
 		if err != nil {

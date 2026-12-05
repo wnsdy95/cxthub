@@ -1,4 +1,4 @@
--- 0177: storage is counted by repository as well as by space.
+-- 0178: storage is counted by repository as well as by space.
 --
 -- Free includes 1 GiB for each repository and Basic 10 GiB for one
 -- repository; Pro's 100 GiB is shared by an organization and Enterprise has

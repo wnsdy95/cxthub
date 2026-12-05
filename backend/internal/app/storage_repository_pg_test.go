@@ -338,7 +338,7 @@ func TestPGBillingPutsRepositoryPolicies(t *testing.T) {
 }
 
 // The server's runtime account counts what a repository holds and has
-// billing put its policy once runtime_rights/0177.sql gave it the rights; it
+// billing put its policy once runtime_rights/0178.sql gave it the rights; it
 // may not write a repository's policy itself.
 func TestPGRepositoryStorageAsTheRuntimeAccount(t *testing.T) {
 	f := newRepositoryStorage(t)
@@ -388,7 +388,7 @@ func TestPGRepositoryStorageAsTheRuntimeAccount(t *testing.T) {
 	if err := note("d"); err == nil || !strings.Contains(err.Error(), "permission denied") {
 		t.Fatalf("an upload before the rights script: %v", err)
 	}
-	script, err := os.ReadFile("../../../schemas/db/runtime_rights/0177.sql")
+	script, err := os.ReadFile("../../../schemas/db/runtime_rights/0178.sql")
 	if err != nil {
 		t.Fatal(err)
 	}
