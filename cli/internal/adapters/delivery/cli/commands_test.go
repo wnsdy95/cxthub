@@ -240,6 +240,7 @@ var usageSamples = map[string]string{
 	"token": "token-value", "passphrase": "passphrase-value", "index": "0",
 	"key": "segments.auto", "value": "true",
 	"tool": "claude", "session": "session-1", "command": "push",
+	"owner": "acme", "repository": "app", "url": "https://example.test/acme/app",
 }
 
 var (

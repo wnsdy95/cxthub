@@ -98,6 +98,21 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   `VITE_BILLING_TERMS_URL` and `VITE_BILLING_REFUND_URL` to them to open
   checkout and show them in the footer. `legal` is now a reserved name: no
   user or organization can take it.
+- The first step toward keeping conversation document bodies in an S3
+  bucket: a document body port with a PostgreSQL reader, and an S3 client behind
+  `CXT_DOCUMENT_STORAGE=s3`. Unset or `postgres`, the default, changes
+  nothing and reads none of the `CXT_DOCUMENT_S3_*` settings. With `s3`, the
+  API, MCP and `cxt-worker` check the bucket settings at startup (an error
+  names the setting, never its value), refuse to start without PostgreSQL,
+  and log `document storage: s3 configured`; this release still reads and
+  writes every body in PostgreSQL and sends no request to S3. The client
+  signs its four calls itself, so the server takes no AWS SDK dependency,
+  and it reads credentials only from `CXT_DOCUMENT_S3_ACCESS_KEY_ID` and
+  `CXT_DOCUMENT_S3_SECRET_ACCESS_KEY`, never from the machine's AWS
+  configuration. `cxt-admin document-storage-check` writes, reads and deletes
+  a random probe in the configured bucket and reports its storage class,
+  encryption and versioning, so the owner can check a bucket and its
+  credentials before the next phase.
 - `cxt setup` adds the CXTHub MCP server of the repository's server
   (`https://mcp.cxthub.io/mcp` for `cxthub.io`, `<origin>/mcp` for a
   self-hosted one) under the name `cxt`: to the repository's `.mcp.json` for
@@ -149,9 +164,23 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   summary that says nothing takes no place, and Git is not asked about more
   summaries than it takes. The text stays at most 16 KiB for all of them: a
   short summary is given whole and the long ones share what it leaves.
+- The Windows preview of `cxt` (`CXT_WINDOWS_PREVIEW=1`) compares folders as
+  Windows does: `C:\repo`, `c:/repo`, `\\?\C:\repo` and names that differ
+  only in case are one folder, so sessions Claude Code and Codex record are
+  found in the repository Git names. It reads Codex's idle databases (the
+  sqlite3 program refused their URI), finds a linked worktree's HEAD log,
+  names itself in Git hook scripts with `/` so that Git for Windows' shell
+  runs it, and refuses settings whose file names differ only in case. Linux
+  and macOS are unchanged.
 
 ### Fixed
 
+- `cxt help` shows `cxt update auto` without a value, which says whether
+  automatic updates are on, says that `cxt secrets --rotate` is for a push
+  only, and names the placeholders of `cxt login`, `cxt secrets` and
+  `cxt hook` as their own usage does. New tests fail when `cxt help` and the
+  CLI reference show different commands or subcommands, or when a README shows
+  a command or flag cxt refuses.
 - A commit's summary says what was done in the segment of the session that
   ends at that commit. cxt wrote it from the whole conversation up to the
   commit, on the newest summary the coding tool had written when it compacted
