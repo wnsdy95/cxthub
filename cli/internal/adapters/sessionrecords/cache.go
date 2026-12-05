@@ -28,8 +28,11 @@ import (
 // outdated entry means reading the source again.
 
 // recordCacheVersion changes whenever a reader would make something else of
-// the same source.
-const recordCacheVersion = 3
+// the same source. On Windows it is apart from the Unix numbers
+// (windowsRecordCaches): a Windows preview before folders went through
+// platform.FolderKey kept them as Claude Code and Codex wrote them
+// (C:\...), and entries it wrote must be read again.
+const recordCacheVersion = 3 + windowsRecordCaches
 
 // sourceStamp is what a source looked like when it was read.
 type sourceStamp struct {
@@ -86,11 +89,11 @@ func storeCache(path string, value any) bool {
 // claudeCacheLayout changes whenever the Claude Code reader makes something
 // else of the same session file, as when it began reading each answer's
 // token usage (layout 1) and where each command's own text took it and what
-// it committed (layout 2). An entry of another layout, such as one an
+// it committed (layout 2), and where each record was written (layout 3). An entry of another layout, such as one an
 // earlier cxt wrote, is read again from the file and replaced. It is the
 // Claude reader's own, so that the Codex cache, which recordCacheVersion
 // also guards and which takes much longer to make again, is kept.
-const claudeCacheLayout = 2
+const claudeCacheLayout = 3
 
 // claudeFileCache is a parsed session file with the stamp it was parsed at.
 // Calls holds every tool call of the file, so that one entry answers a read
@@ -99,10 +102,12 @@ const claudeCacheLayout = 2
 type claudeFileCache struct {
 	Version int
 	// Layout is claudeCacheLayout; an entry from before it has none.
-	Layout       int
-	Stamp        sourceStamp
-	Session      string
-	Items        []domain.RecordedItem
+	Layout  int
+	Stamp   sourceStamp
+	Session string
+	Items   []domain.RecordedItem
+	// Origins is where each of Items was written, in the same order.
+	Origins      []domain.SessionOrigin
 	Calls        map[string]string
 	Runs         map[string]claudeRun
 	BadLines     int
@@ -190,8 +195,19 @@ const codexAnswerKind = "codexanswer"
 type codexAnswer struct {
 	Version int
 	Before  []sourceStamp
-	Scope   domain.SessionRecordScope
+	Scope   SessionRecordScope
 	Batch   domain.SessionRecordBatch
+}
+
+// SessionRecordScope is the scope a codexAnswer was said for, in the shape
+// the files have always had: gob writes each type's name and fields into the
+// file, so domain.SessionRecordScope, which gained CaseInsensitive, would
+// change the bytes of every answer written on Unix. Whether the scope
+// compares folders without case is part of the answer's name instead
+// (codexCacheKey). The name is the domain type's, as gob wrote it before.
+type SessionRecordScope struct {
+	Folders []string
+	Origin  string
 }
 
 // loadCodexAnswer reads what the reader without a cache said for scope from

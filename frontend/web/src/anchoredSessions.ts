@@ -2,7 +2,7 @@
 // reports into the lists the screen shows. Nothing here guesses: a list holds
 // only what a report or the branch ledger states.
 import type {
-  AnchoredAgentCall, AnchoredCommit, AnchoredLinkRule, AnchoredNote, AnchoredNoteTarget, AnchoredPlace, AnchoredProvider, AnchoredRange,
+  AnchoredAgentCall, AnchoredCommit, AnchoredLinkRule, AnchoredNote, AnchoredNoteTarget, AnchoredOrigin, AnchoredPlace, AnchoredProvider, AnchoredRange,
   AnchoredSessionBody, AnchoredSessionSummary, BranchLifetime, RemoteBranch, RemoteCommit, RemotePull, ReportedWorktree,
 } from './types';
 import { commitsNotOn, type GitNode } from './anchoredGraph';
@@ -78,7 +78,8 @@ export function anchoredSnippet(snippet: string, query: string): { text: string;
 }
 
 /** A segment that ends at a commit. `copyOf` is the commit the session made, when this row is a copy of it on the remote. */
-interface AnchoredCommitLink { provider: AnchoredProvider; session_id: string; segment_no: number; rule: AnchoredLinkRule; copyOf?: string }
+/** `origin`: where the segment was worked; `madeBy`: the cloud session the commit's Claude-Session trailer names. */
+interface AnchoredCommitLink { provider: AnchoredProvider; session_id: string; segment_no: number; rule: AnchoredLinkRule; copyOf?: string; origin?: AnchoredOrigin; madeBy?: string }
 export interface AnchoredCommitRow extends GitNode {
   subject: string;
   links: AnchoredCommitLink[];
@@ -439,7 +440,8 @@ export function buildAnchoredIndex(
   }
   for (const summary of summaries) {
     for (const commit of summary.commits) {
-      const link = { provider: summary.provider, session_id: summary.session_id, segment_no: commit.segment_no, rule: commit.rule };
+      const link = { provider: summary.provider, session_id: summary.session_id, segment_no: commit.segment_no, rule: commit.rule,
+        ...(commit.origin ? { origin: commit.origin } : {}), ...(commit.session ? { madeBy: commit.session } : {}) };
       // A commit that was rebased or cherry-picked is shown at its copies on the remote.
       const copies = commit.on_remote ? [] : (commit.copies ?? []).filter(copy => commitBySha.get(copy)?.remote);
       for (const copy of copies) commitBySha.get(copy)!.links.push({ ...link, copyOf: commit.sha });
@@ -591,16 +593,19 @@ export interface AnchoredPart {
   hidden: boolean;
   /** Another member's session: the part is open up to here and goes on. */
   partial: boolean;
+  /** Where the part was worked, when the report says. */
+  origin?: AnchoredOrigin;
 }
 export function anchoredParts(body: AnchoredSessionBody): AnchoredPart[] {
   const parts: AnchoredPart[] = body.segments.map((segment, index) => ({
     kind: 'segment', no: index + 1, range: segment, firstEvent: segment.first_event ?? 0, events: segment.events ?? 0,
     commits: segment.commits, places: [], unplaced: false, hidden: Boolean(segment.hidden), partial: false,
+    ...(segment.origin ? { origin: segment.origin } : {}),
   }));
   if (body.uncommitted) {
     const part = body.uncommitted;
     parts.push({ kind: 'uncommitted', no: 0, range: part, firstEvent: part.first_event ?? 0, events: part.events ?? 0,
-      commits: [], places: part.places, unplaced: part.unplaced, hidden: false, partial: Boolean(part.partial) });
+      commits: [], places: part.places, unplaced: part.unplaced, hidden: false, partial: Boolean(part.partial), ...(part.origin ? { origin: part.origin } : {}) });
   }
   return parts;
 }
@@ -679,4 +684,18 @@ export function anchoredPartners(sessionId: string, calls: AnchoredAgentCall[]):
     }
   }
   return [...partners.values()];
+}
+
+/**
+ * Where the segments that end at a commit were worked, each kind once in the order the links name them, and the cloud
+ * session the commit's Claude-Session trailer names, when one does.
+ */
+export function anchoredCommitWorkedIn(links: { origin?: AnchoredOrigin; madeBy?: string }[]): { kinds: AnchoredOrigin['kind'][]; madeBy?: string } {
+  const kinds: AnchoredOrigin['kind'][] = [];
+  let madeBy: string | undefined;
+  for (const link of links) {
+    if (link.origin && !kinds.includes(link.origin.kind)) kinds.push(link.origin.kind);
+    madeBy ??= link.madeBy;
+  }
+  return { kinds, ...(madeBy ? { madeBy } : {}) };
 }

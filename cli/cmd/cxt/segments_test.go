@@ -12,6 +12,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"sort"
 	"strings"
 	"sync"
@@ -19,6 +20,7 @@ import (
 
 	"github.com/wnsdy95/cxthub-cli/internal/adapters/gitctx"
 	"github.com/wnsdy95/cxthub-cli/internal/domain"
+	"github.com/wnsdy95/cxthub-cli/internal/testenv"
 )
 
 // segmentsTestTree records every path under root with its type, size and
@@ -34,6 +36,14 @@ func segmentsTestTree(t *testing.T, root string) map[string]string {
 		info, err := entry.Info()
 		if err != nil {
 			return err
+		}
+		// On Windows a folder's modification time moved in these tests while
+		// nothing in it was created, removed or written (seen on the
+		// windows-latest runner), so there a folder counts by its presence
+		// alone; its files still count by size and time.
+		if info.IsDir() && runtime.GOOS == "windows" {
+			tree[path] = info.Mode().String()
+			return nil
 		}
 		tree[path] = fmt.Sprintf("%v %d %d", info.Mode(), info.Size(), info.ModTime().UnixNano())
 		return nil
@@ -123,7 +133,7 @@ func segmentsTestFixture(t *testing.T) (base, repo, sha string) {
 			t.Fatal(err)
 		}
 	}
-	t.Setenv("HOME", home)
+	testenv.SetHome(t, home)
 	mainTestGit(t, repo, "init", "-b", "main")
 	for _, setting := range [][2]string{{"user.name", "cxt test"}, {"user.email", "cxt@example.test"}, {"core.hooksPath", hooks}, {"gc.auto", "0"}, {"commit.gpgsign", "false"}} {
 		mainTestGit(t, repo, "config", setting[0], setting[1])
@@ -189,8 +199,8 @@ func TestSegmentsCommandReadsRecordsAndWritesNothing(t *testing.T) {
 	first := segmentsTestRun(t, "segments", "--json")
 	second := segmentsTestRun(t, "segments", "--json")
 	text := segmentsTestRun(t, "segments")
-	if after := segmentsTestTree(t, base); !reflect.DeepEqual(before, after) {
-		t.Fatal("cxt segments changed a file in the repository or the home directory")
+	if diff := segmentsTestTreeDiff(before, segmentsTestTree(t, base)); diff != "" {
+		t.Fatalf("cxt segments changed a file in the repository or the home directory:\n%s", diff)
 	}
 	if first != second {
 		t.Fatalf("two runs over the same records differ:\n%s\n%s", first, second)
@@ -481,8 +491,8 @@ func TestSegmentsPushUploadsEachSessionAndWritesOnlyBranchIDs(t *testing.T) {
 
 	before := segmentsTestPushTree(t, base, repo)
 	out := segmentsTestRun(t, "segments", "push", "--json")
-	if after := segmentsTestPushTree(t, base, repo); !reflect.DeepEqual(before, after) {
-		t.Fatal("cxt segments push changed a file other than Git's branch configuration")
+	if diff := segmentsTestTreeDiff(before, segmentsTestPushTree(t, base, repo)); diff != "" {
+		t.Fatalf("cxt segments push changed a file other than Git's branch configuration:\n%s", diff)
 	}
 	var result domain.SegmentPushResult
 	if err := json.Unmarshal([]byte(out), &result); err != nil {
@@ -731,7 +741,12 @@ func TestSegmentCollectorUploadsOnlyWhatChanged(t *testing.T) {
 
 	// One session went on: its document grows by what was appended and its
 	// report is replaced. Nothing else is sent.
-	appended := `{"type":"user","uuid":"f2","sessionId":"fork","timestamp":"2031-01-02T03:00:50.000Z","cwd":"` + repo + `","gitBranch":"main","promptId":"p3","message":{"content":"and one more"}}` + "\n"
+	// The folder is a JSON string: a Windows path has backslashes to escape.
+	cwd, err := json.Marshal(repo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	appended := `{"type":"user","uuid":"f2","sessionId":"fork","timestamp":"2031-01-02T03:00:50.000Z","cwd":` + string(cwd) + `,"gitBranch":"main","promptId":"p3","message":{"content":"and one more"}}` + "\n"
 	forkFile := filepath.Join(base, "home", ".claude", "projects", "-synthetic", "fork.jsonl")
 	file, err := os.OpenFile(forkFile, os.O_APPEND|os.O_WRONLY, 0o600)
 	if err != nil {
@@ -744,7 +759,8 @@ func TestSegmentCollectorUploadsOnlyWhatChanged(t *testing.T) {
 	before = tree()
 	collect()
 	if len(fake.puts) != 1 || !strings.HasSuffix(fake.puts[0].path, "/anchored-sessions/claude/fork") || fake.uploaded == 0 {
-		t.Fatalf("after one session went on: reports=%+v chunks=%d", fake.puts, fake.uploaded)
+		state, _ := os.ReadFile(statePath)
+		t.Fatalf("after one session went on: reports=%+v chunks=%d\nstate: %s", fake.puts, fake.uploaded, state)
 	}
 	var body domain.AnchoredSessionBody
 	if err := json.Unmarshal([]byte(fake.puts[0].body), &body); err != nil || body.Records != 2 || body.Content == nil || body.Content.Events != 2 {
@@ -760,7 +776,7 @@ func TestSegmentCollectorUploadsOnlyWhatChanged(t *testing.T) {
 	}
 	for _, entry := range entries {
 		info, err := entry.Info()
-		if err != nil || info.Mode().Perm() != 0o600 {
+		if err != nil || (testenv.HasPermissionBits() && info.Mode().Perm() != 0o600) {
 			t.Fatalf("cache entry %s: %v %v", entry.Name(), info, err)
 		}
 		content := string(mustRead(t, filepath.Join(cacheDir, entry.Name())))
@@ -822,7 +838,7 @@ func TestSegmentsPushKeepsCopiesThatSegmentsLogReads(t *testing.T) {
 	dir := filepath.Join(repo, ".cxt", "sessions", "claude", "original")
 	for _, name := range []string{"report.json", "log.jsonl"} {
 		info, err := os.Stat(filepath.Join(dir, name))
-		if err != nil || info.Mode().Perm() != 0o600 {
+		if err != nil || (testenv.HasPermissionBits() && info.Mode().Perm() != 0o600) {
 			t.Fatalf("%s: %v %v", name, info, err)
 		}
 	}
@@ -832,7 +848,7 @@ func TestSegmentsPushKeepsCopiesThatSegmentsLogReads(t *testing.T) {
 	if err != nil || len(documents) != 1 || !strings.HasSuffix(documents[0].Name(), ".json.gz") {
 		t.Fatalf("conversation copies: %v %v", documents, err)
 	}
-	if info, err := documents[0].Info(); err != nil || info.Mode().Perm() != 0o600 {
+	if info, err := documents[0].Info(); err != nil || (testenv.HasPermissionBits() && info.Mode().Perm() != 0o600) {
 		t.Fatalf("%s: %v %v", documents[0].Name(), info, err)
 	}
 	// The copy of the report is the report that was sent: it names no folder
@@ -867,5 +883,38 @@ func TestSegmentsPushKeepsCopiesThatSegmentsLogReads(t *testing.T) {
 	}
 	if _, err := segmentsTestRunErr(t, "segments", "log", "claude", "never-uploaded"); err == nil || !strings.Contains(err.Error(), "no upload record is kept for claude never-uploaded") {
 		t.Fatalf("a session nothing is kept for: %v", err)
+	}
+}
+
+// A run knows it is part of a cloud session only from the three variables
+// Claude Code sets there, and gives the computer's name only when asked to.
+func TestUploadingPlaceReadsTheCloudSessionFromTheEnvironment(t *testing.T) {
+	env := func(values map[string]string) func(string) string {
+		return func(name string) string { return values[name] }
+	}
+	cloud := map[string]string{"CLAUDE_CODE_REMOTE": "true", "CLAUDE_CODE_REMOTE_SESSION_ID": "cse_01Synthetic", "CLAUDE_CODE_SESSION_ID": "3145f26e-0000-4000-8000-000000000000"}
+	got := uploadingPlace(env(cloud), false, "container")
+	if got != (domain.UploadingPlace{CloudSession: "https://claude.ai/code/session_01Synthetic", SessionID: cloud["CLAUDE_CODE_SESSION_ID"]}) {
+		t.Fatalf("a cloud session: %+v", got)
+	}
+	for name, change := range map[string][2]string{
+		"not remote":          {"CLAUDE_CODE_REMOTE", ""},
+		"remote false":        {"CLAUDE_CODE_REMOTE", "false"},
+		"no cloud session":    {"CLAUDE_CODE_REMOTE_SESSION_ID", ""},
+		"another identifier":  {"CLAUDE_CODE_REMOTE_SESSION_ID", "session_01Synthetic"},
+		"no local session":    {"CLAUDE_CODE_SESSION_ID", ""},
+		"a bad local session": {"CLAUDE_CODE_SESSION_ID", "../x y"},
+	} {
+		values := map[string]string{}
+		for key, value := range cloud {
+			values[key] = value
+		}
+		values[change[0]] = change[1]
+		if got := uploadingPlace(env(values), false, "container"); got != (domain.UploadingPlace{}) {
+			t.Errorf("%s: %+v", name, got)
+		}
+	}
+	if got := uploadingPlace(env(nil), true, "workstation"); got != (domain.UploadingPlace{Computer: "workstation"}) {
+		t.Errorf("a computer whose name is shared: %+v", got)
 	}
 }

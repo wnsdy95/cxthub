@@ -4,6 +4,8 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+
+	"github.com/wnsdy95/cxthub-cli/internal/testenv"
 )
 
 func TestWriteRepoFileAtomicRefusesSymlinkComponents(t *testing.T) {
@@ -79,6 +81,7 @@ func TestReadRegularFileRefusesSymlink(t *testing.T) {
 }
 
 func TestEnsurePrivateDirTightensPermissions(t *testing.T) {
+	testenv.SkipWithoutPermissionBits(t)
 	dir := filepath.Join(t.TempDir(), ".cxt")
 	if err := os.Mkdir(dir, 0o755); err != nil {
 		t.Fatal(err)
@@ -167,7 +170,7 @@ func TestSessionIDFromPath(t *testing.T) {
 
 func TestIsProviderSessionPath(t *testing.T) {
 	home := t.TempDir()
-	t.Setenv("HOME", home)
+	testenv.SetHome(t, home)
 	dir := filepath.Join(home, ".claude", "projects", "repo")
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		t.Fatal(err)

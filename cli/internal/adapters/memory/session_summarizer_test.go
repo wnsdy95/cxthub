@@ -9,6 +9,7 @@ import (
 
 	"github.com/wnsdy95/cxthub-cli/internal/domain"
 	"github.com/wnsdy95/cxthub-cli/internal/ports/outbound"
+	"github.com/wnsdy95/cxthub-cli/internal/testenv"
 )
 
 type summarizerSourceFake struct {
@@ -105,7 +106,7 @@ func TestSessionSummarizerMasksTheWritersHome(t *testing.T) {
 	}
 	// The summarizer knows the writer's home as each tool writes it: a home
 	// on a Windows drive also as Git Bash writes it.
-	t.Setenv("HOME", `D:\people\q`)
+	testenv.SetHome(t, `D:\people\q`)
 	if home, err := os.UserHomeDir(); err == nil && home == `D:\people\q` {
 		windows := NewSessionSummarizer(nil, summarizerDigestFake{digest: domain.MemoryDigest{Summary: `Ran go test in /d/people/q/app and D:\people\q\app.`}}, func(_ string, native domain.NativeMemory) domain.NativeMemory { return native })
 		if digests, err := windows.Summarize(context.Background(), "", domain.ProviderClaude, "session-1", summarizerConversation(1), []domain.EventSpan{{End: 1}}); err != nil || len(digests) != 1 || digests[0].Summary != `Ran go test in ~/app and ~\app.` {

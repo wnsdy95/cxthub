@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/wnsdy95/cxthub-cli/internal/adapters/authcfg"
+	"github.com/wnsdy95/cxthub-cli/internal/testenv"
 )
 
 func TestEndpointDeviceVerificationURL(t *testing.T) {
@@ -46,7 +47,7 @@ func (transport deviceEndpointTransport) RoundTrip(request *http.Request) (*http
 }
 
 func TestEndpointDeviceLoginSeparatesFrontendFromAPI(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
+	testenv.SetHome(t, t.TempDir())
 	t.Setenv("CXT_NO_BROWSER", "1")
 	previous := http.DefaultClient
 	t.Cleanup(func() { http.DefaultClient = previous })

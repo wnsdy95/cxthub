@@ -113,6 +113,11 @@ export interface PublicOrganization {
   logo?: string;
   created_at: string;
   repositories: PublicRepository[];
+  /**
+   * GET /public/namespaces/{slug} only: the viewer's role in the organization, '' when the viewer is
+   * signed out or not a member. Absent from older servers and from GET /public/organizations/{slug}.
+   */
+  viewer_role?: OrganizationRole | '';
 }
 
 /** A person's profile: GET /public/users/{username}. */
@@ -390,12 +395,19 @@ export interface AnchoredRange {
   first: string; last: string; first_ordinal: number; last_ordinal: number; commands: number;
   started_at?: string; ended_at?: string; first_event?: number; events?: number;
 }
-export interface AnchoredCommit { sha: string; rule: AnchoredLinkRule; created_at?: string; authored_at?: string; author_email?: string; subject?: string }
+/**
+ * Where a part of a session was worked: a cloud session (Claude Code on the web), Claude Code on a computer, Codex, or
+ * a place its records do not name. `session` is the cloud session's address, when its own session uploaded the report;
+ * `computer` is given only to the session's uploader, and only when they chose to send it.
+ */
+export interface AnchoredOrigin { kind: 'cloud' | 'local' | 'codex' | 'unknown'; session?: string; computer?: string }
+/** `session`: the cloud session the commit's Claude-Session trailer names, the session that made the commit. */
+export interface AnchoredCommit { sha: string; rule: AnchoredLinkRule; created_at?: string; authored_at?: string; author_email?: string; subject?: string; session?: string }
 /** `hidden` is set in what another member reads of a session: the segment is not open and keeps only its place. */
-interface AnchoredSegment extends AnchoredRange { closes_turn: boolean; commits: AnchoredCommit[]; hidden?: boolean }
+interface AnchoredSegment extends AnchoredRange { closes_turn: boolean; commits: AnchoredCommit[]; hidden?: boolean; origin?: AnchoredOrigin }
 export interface AnchoredPlace { worktree: string; branch?: string; removed?: boolean; rule: AnchoredPlaceRule }
 /** `partial` is set in what another member reads of a session: the part is open up to here and goes on. */
-interface AnchoredUncommitted extends AnchoredRange { places: AnchoredPlace[]; unplaced: boolean; partial?: boolean }
+interface AnchoredUncommitted extends AnchoredRange { places: AnchoredPlace[]; unplaced: boolean; partial?: boolean; origin?: AnchoredOrigin }
 /** `call_id`: the parent's tool call that spawned the session, as the parent's conversation names it. Only with rule tool-call. */
 interface AnchoredSpawn { at_record: string; at_ordinal: number; rule: AnchoredSpawnRule; call_id?: string }
 export interface AnchoredAgentCall { tool: string; from: string; to: string[]; status?: string; at?: string; record?: string }
@@ -418,6 +430,8 @@ interface AnchoredSummaryCommit {
   sha: string; segment_no: number; rule: AnchoredLinkRule; subject?: string; created_at?: string; authored_at?: string;
   /** True when the remote holds the commit; otherwise `copies` names the remote commits that are copies of it. */
   on_remote?: boolean; copies?: string[];
+  /** The cloud session the commit's Claude-Session trailer names, and where the segment the commit ends was worked. */
+  session?: string; origin?: AnchoredOrigin;
   /**
    * Given only in the caller's own summaries, by a server that tells them: whether the segment is open to the team;
    * when it is not, whether some of its records are, as a range stored while the session was cut another way opens
@@ -439,7 +453,7 @@ export interface AnchoredPublicationReason { kind: 'commit' | 'branch-push' | 's
  * of them began. A push of a branch the part passed through opens none of it.
  */
 interface AnchoredSummaryUncommitted {
-  commands: number; started_at?: string; ended_at?: string; places: AnchoredPlace[]; unplaced: boolean;
+  commands: number; started_at?: string; ended_at?: string; places: AnchoredPlace[]; unplaced: boolean; origin?: AnchoredOrigin;
   open?: 'whole' | 'partial' | 'none'; open_by?: AnchoredPublicationReason; held_turns?: number; held_from?: string; opens_unstored?: 'whole' | 'partial';
 }
 /**

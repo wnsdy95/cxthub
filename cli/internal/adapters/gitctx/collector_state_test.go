@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/wnsdy95/cxthub-cli/internal/domain"
+	"github.com/wnsdy95/cxthub-cli/internal/testenv"
 )
 
 func TestCollectorStateIsAMemoryThatMayBeLost(t *testing.T) {
@@ -38,7 +39,7 @@ func TestCollectorStateIsAMemoryThatMayBeLost(t *testing.T) {
 		t.Fatalf("the state shows in the working tree: %s", status)
 	}
 	path := filepath.Join(repo, ".git", "cxt", collectorStateFile)
-	if info, err := os.Stat(path); err != nil || info.Mode().Perm() != 0o600 {
+	if info, err := os.Stat(path); err != nil || (testenv.HasPermissionBits() && info.Mode().Perm() != 0o600) {
 		t.Fatalf("state file: %v %v", info, err)
 	}
 	// A state that cannot be read, or of another layout, is an empty one.

@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/wnsdy95/cxthub-cli/internal/domain"
+	"github.com/wnsdy95/cxthub-cli/internal/testenv"
 )
 
 func branchIDTestRepo(t *testing.T) string {
@@ -18,7 +19,7 @@ func branchIDTestRepo(t *testing.T) string {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Setenv("HOME", filepath.Join(base, "home"))
+	testenv.SetHome(t, filepath.Join(base, "home"))
 	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
 	repo := filepath.Join(base, "app")
 	if err := os.MkdirAll(repo, 0o755); err != nil {

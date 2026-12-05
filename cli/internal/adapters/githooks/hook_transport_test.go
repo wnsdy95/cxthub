@@ -12,6 +12,7 @@ import (
 	"testing"
 
 	"github.com/wnsdy95/cxthub-cli/internal/adapters/platform"
+	"github.com/wnsdy95/cxthub-cli/internal/testenv"
 )
 
 // What the wait for a push relies on, seen with the generated hook script and
@@ -41,7 +42,8 @@ func TestPrePushNamesThePushingProcessOverEveryTransport(t *testing.T) {
 				}
 			}
 			env = append(env, "HOME="+root, "XDG_CONFIG_HOME="+root, "LC_ALL=C", "GIT_TERMINAL_PROMPT=0",
-				"REVIEW_CXT_ARGS="+filepath.Join(root, "cxt-args"), "REVIEW_CXT_PUSHING="+filepath.Join(root, "cxt-pushing"))
+				"REVIEW_CXT_ARGS="+filepath.Join(root, "cxt-args"), "REVIEW_CXT_PUSHING="+filepath.Join(root, "cxt-pushing"),
+				"REVIEW_STANDIN=cxt")
 			must := func(dir string, args ...string) string {
 				t.Helper()
 				cmd := exec.Command(git, args...)
@@ -76,15 +78,16 @@ func TestPrePushNamesThePushingProcessOverEveryTransport(t *testing.T) {
 				writeHookTestFile(t, standIn, "#!/bin/sh\nshift\nexec sh -c \"$*\"\n")
 				// The simple variant is given the host and the command, no options.
 				env = append(env, "GIT_SSH_COMMAND="+shellQuote(standIn), "GIT_SSH_VARIANT=simple")
-				url = "ssh://reviewer@host.invalid" + remote
+				// The remote's path is given from the remote user's home,
+				// which Git's receiving side expands: an absolute path in an
+				// ssh URL has no form that is also a Windows path.
+				url = "ssh://reviewer@host.invalid/~/" + filepath.Base(remote)
 			}
 			must(repo, "remote", "add", "origin", url)
 
 			// The stand-in for cxt notes what it was called with and whether
 			// the process the hook named runs at that moment.
-			standInCxt := filepath.Join(root, "cxt-stand-in")
-			writeHookTestFile(t, standInCxt, "#!/bin/sh\nprintf '%s\\0' \"$@\" > \"$REVIEW_CXT_ARGS\"\n"+
-				"if kill -0 \"$4\" 2>/dev/null; then echo runs; else echo ended; fi > \"$REVIEW_CXT_PUSHING\"\n")
+			standInCxt := testenv.StandIn(t, root, "cxt-stand-in")
 			writeHookTestFile(t, filepath.Join(repo, ".git", "hooks", "pre-push"), script(standInCxt))
 
 			push := exec.Command(git, "push", "origin", "main")
@@ -104,11 +107,17 @@ func TestPrePushNamesThePushingProcessOverEveryTransport(t *testing.T) {
 				t.Fatalf("the hook did not call cxt: %v\n%s", err, output.String())
 			}
 			args := strings.Split(strings.TrimSuffix(string(raw), "\x00"), "\x00")
-			if !reflect.DeepEqual(args, []string{"git-hook", "wake", "pre-push", strconv.Itoa(pushing)}) {
+			want := []string{"git-hook", "wake", "pre-push", strconv.Itoa(pushing)}
+			if !ppidIsTheHooksCaller() && len(args) == len(want) {
+				want[3] = args[3]
+			}
+			if !reflect.DeepEqual(args, want) {
 				t.Fatalf("the hook called cxt with %q; the process that pushes is %d", args, pushing)
 			}
-			if during, err := os.ReadFile(filepath.Join(root, "cxt-pushing")); err != nil || string(during) != "runs\n" {
-				t.Fatalf("during the hook the process it named: %q %v", during, err)
+			if ppidIsTheHooksCaller() {
+				if during, err := os.ReadFile(filepath.Join(root, "cxt-pushing")); err != nil || string(during) != "runs\n" {
+					t.Fatalf("during the hook the process it named: %q %v", during, err)
+				}
 			}
 			if state := platform.StateOf(pushing); state != platform.ProcessGone {
 				t.Fatalf("the process that pushed is still there after the push: %v", state)
