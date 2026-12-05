@@ -143,6 +143,15 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   them. Each gets the personal space of the user its address names; the
   address keeps resolving, and its storage counts from the migration.
 
+- Reconciling a space's storage took time in proportion to the square of its
+  number of objects, because each object updated the space's account row in
+  the same transaction: well over an hour for 0177 on production (58,464
+  objects), and as long for a transfer of a large repository. Migration 0178
+  replaces `cxt_storage_reconcile` with a version that writes each changed
+  object by its key and updates the account row once, with the same objects,
+  ledger rows and totals as before (24,000 objects: 62 s before, 1 s after;
+  moving them to another space: 115 s before, 2 s after).
+
 - The billing page lists a repository whose primary owner holds the owner
   role without a membership row (as a repository made before creators got
   one, or one whose address moved to another creator with its primary owner
