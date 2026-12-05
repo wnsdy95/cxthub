@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	"time"
@@ -93,6 +94,10 @@ func newSegmentUploader(cfg config, cache string) (*app.SegmentUploadService, er
 	// A copy of what is sent for each session, and a log of the uploads, is
 	// kept in the repository's .cxt folder, where cxt is set up.
 	service.WithUploadRecords(storage.NewSessionUploadFiles(gitctx.ContextRoot), time.Now)
+	// A person's push and the automatic collector never compare, send or
+	// keep the same session at once, and the later of the two never replaces
+	// a newer report with the older records it read.
+	service.WithSessionLocks(gitctx.NewCollectorFiles(), func(message string) { fmt.Fprintln(os.Stderr, message) })
 	// Branch IDs live in Git's own branch configuration.
 	// The server is told the names of this computer's worktrees, never their
 	// paths, so that a worktree no session worked in is still listed.

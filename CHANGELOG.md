@@ -192,6 +192,17 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- A `cxt push` and the automatic collector no longer undo each other's
+  upload of a session. When the collector had read a session's records just
+  before a push sent more of them, it could send its older report over the
+  push's, or take the session as unchanged from its own memory and keep its
+  older report as the copy under `.cxt/sessions`. Each run now holds the
+  session's lock, shared by every worktree of the repository, while it
+  compares, sends and keeps one session, and a run that finds the session's
+  send counter moved since it read the records asks the server again and
+  keeps the newer report. A push or resend that finds a session busy says so
+  and waits at most three minutes for it; where the locks cannot be made it
+  says so and uploads without them.
 - An organization's page no longer logs a 404 in the browser console: the
   page asks for a person's token activity only once the name is known to be a
   person's. A member's organization page no longer waits for the list of
