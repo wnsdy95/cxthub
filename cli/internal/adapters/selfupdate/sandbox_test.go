@@ -25,6 +25,17 @@ func inASandbox(t *testing.T, errno syscall.Errno) {
 	t.Cleanup(func() { createTemp = real })
 }
 
+// stateSavedAt stamps update.json as saved at the fixture's time. The file
+// system stamps it with the real time, which the fixture's fixed clock does
+// not follow: once the real time passes that clock, a state saved "now"
+// would read as saved in the future, and so not recently.
+func (f *fixture) stateSavedAt(at time.Time) {
+	f.t.Helper()
+	if err := os.Chtimes(filepath.Join(f.store.Dir(), stateFile), at, at); err != nil {
+		f.t.Fatal(err)
+	}
+}
+
 // A coding agent runs `cxt doctor` in its sandbox, while the person's own
 // commands keep the update state: it was saved a minute ago. Doctor says
 // that this process cannot write ~/.cxt, as something to know, and not a
@@ -125,6 +136,7 @@ func TestDoctorInASandboxOffersNoInstallCommand(t *testing.T) {
 					t.Fatal(err)
 				}
 				f.svc.Automatic(ctx)
+				f.stateSavedAt(f.now)
 				if state := f.store.Load(); state.LastOutcome != c.outcome || state.Newest != "9.9.9" {
 					t.Fatalf("the check outside: %+v", state)
 				}
@@ -234,6 +246,7 @@ func TestInASandboxAFolderThePermissionsKeepFromWritingIsStillAProblem(t *testin
 		t.Fatal(err)
 	}
 	f.svc.Automatic(ctx)
+	f.stateSavedAt(f.now)
 	if err := os.Chmod(f.bin, 0o555); err != nil {
 		t.Fatal(err)
 	}
