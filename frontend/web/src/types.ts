@@ -113,6 +113,11 @@ export interface PublicOrganization {
   logo?: string;
   created_at: string;
   repositories: PublicRepository[];
+  /**
+   * GET /public/namespaces/{slug} only: the viewer's role in the organization, '' when the viewer is
+   * signed out or not a member. Absent from older servers and from GET /public/organizations/{slug}.
+   */
+  viewer_role?: OrganizationRole | '';
 }
 
 /** A person's profile: GET /public/users/{username}. */

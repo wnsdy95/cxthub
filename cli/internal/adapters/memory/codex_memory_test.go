@@ -11,6 +11,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/wnsdy95/cxthub-cli/internal/domain"
+	"github.com/wnsdy95/cxthub-cli/internal/testenv"
 )
 
 // TestCodexReadNative verifies the reading of memories_1.sqlite and rollout files from a fake HOME directory, matching cwd to thread_id, reading from SQLite, and assembling NativeMemory.
@@ -20,7 +21,7 @@ func TestCodexReadNative(t *testing.T) {
 	}
 	home := t.TempDir()
 	repo := t.TempDir()
-	t.Setenv("HOME", home)
+	testenv.SetHome(t, home)
 
 	// rollout file: one thread from this cwd and one thread from another cwd.
 	dateDir := filepath.Join(home, ".codex", "sessions", "2026", "07", "05")
@@ -99,7 +100,7 @@ func TestCodexReadNative(t *testing.T) {
 
 // TestCodexReadNativeAbsent ensures a silent fallback with found=false when the DB is absent.
 func TestCodexReadNativeAbsent(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
+	testenv.SetHome(t, t.TempDir())
 	_, found, err := NewCodexMemorySource().ReadNative(context.Background(), t.TempDir(), "")
 	if err != nil || found {
 		t.Fatalf("expected silent fallback, got found=%v err=%v", found, err)
@@ -112,7 +113,7 @@ func TestCodexReadNativeKeepsNewestRowFullAndSupportsExactSession(t *testing.T) 
 	}
 	home := t.TempDir()
 	repo := t.TempDir()
-	t.Setenv("HOME", home)
+	testenv.SetHome(t, home)
 	dateDir := filepath.Join(home, ".codex", "sessions", "2026", "08", "27")
 	if err := os.MkdirAll(dateDir, 0o755); err != nil {
 		t.Fatal(err)

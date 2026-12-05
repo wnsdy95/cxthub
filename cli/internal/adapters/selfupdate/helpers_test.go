@@ -12,6 +12,7 @@ import (
 	"encoding/hex"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -211,4 +212,16 @@ func rawSignature(t *testing.T, armored []byte) []byte {
 		t.Fatal(err)
 	}
 	return raw
+}
+
+// requireUpdateState skips a test of what cxt does when it keeps update
+// state, and checks and replaces its own program, on a system where it does
+// none of that yet: on Windows, until cxt replaces itself there, it keeps no
+// state under ~/.cxt and replaces nothing (sys_windows.go).
+// TestWindowsFailsClosed tests what it does there instead.
+func requireUpdateState(t testing.TB) {
+	t.Helper()
+	if runtime.GOOS == "windows" {
+		t.Skip("cxt keeps no update state and does not replace itself on Windows yet; TestWindowsFailsClosed covers what it does instead")
+	}
 }

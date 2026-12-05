@@ -9,6 +9,8 @@ import (
 	"os/exec"
 	"path/filepath"
 	"reflect"
+	"runtime"
+	"sort"
 	"strings"
 	"testing"
 
@@ -141,6 +143,14 @@ func sessionGitSnapshot(t *testing.T, root string) map[string]string {
 		if err != nil {
 			return err
 		}
+		// On Windows a folder's modification time moved in these tests while
+		// nothing in it was created, removed or written (seen on the
+		// windows-latest runner), so there a folder counts by its presence
+		// alone; its files still count by size and time.
+		if info.IsDir() && runtime.GOOS == "windows" {
+			snapshot[path] = info.Mode().String()
+			return nil
+		}
 		snapshot[path] = fmt.Sprintf("%v %d %d", info.Mode(), info.Size(), info.ModTime().UnixNano())
 		return nil
 	})
@@ -196,7 +206,19 @@ func TestReadGitRecordsFromARepositoryWithLinkedWorktrees(t *testing.T) {
 		t.Fatal(err)
 	}
 	if after := sessionGitSnapshot(t, base); !reflect.DeepEqual(before, after) {
-		t.Fatal("reading Git records changed the repository or its worktrees")
+		var changed []string
+		for path, was := range before {
+			if after[path] != was {
+				changed = append(changed, fmt.Sprintf("%s: %q -> %q", path, was, after[path]))
+			}
+		}
+		for path, is := range after {
+			if _, had := before[path]; !had {
+				changed = append(changed, fmt.Sprintf("%s: added %q", path, is))
+			}
+		}
+		sort.Strings(changed)
+		t.Fatalf("reading Git records changed the repository or its worktrees:\n%s", strings.Join(changed, "\n"))
 	}
 	if len(unread) != 0 {
 		t.Fatalf("unread = %+v", unread)

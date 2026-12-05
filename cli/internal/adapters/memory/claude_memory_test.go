@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/wnsdy95/cxthub-cli/internal/adapters/providerfs"
+	"github.com/wnsdy95/cxthub-cli/internal/testenv"
 )
 
 func gitFixture(t *testing.T, dir string, args ...string) string {
@@ -30,7 +31,7 @@ func gitFixture(t *testing.T, dir string, args ...string) string {
 func newClaudeMemoryRepo(t *testing.T) (home, repo, linked string) {
 	t.Helper()
 	home = t.TempDir()
-	t.Setenv("HOME", home)
+	testenv.SetHome(t, home)
 	t.Setenv("CLAUDE_CONFIG_DIR", "")
 	t.Setenv("CLAUDE_CODE_PROJECT_DIR_NAME", "")
 	t.Setenv("CLAUDE_CODE_DISABLE_AUTO_MEMORY", "")
@@ -350,7 +351,7 @@ func TestClaudeReadNativeFailsClosedWithoutLaunchProfile(t *testing.T) {
 
 func TestClaudeReadNativeFailsClosedWithoutConfigRoot(t *testing.T) {
 	_, repo, _ := newClaudeMemoryRepo(t)
-	t.Setenv("HOME", "")
+	testenv.SetHome(t, "")
 	t.Setenv("CLAUDE_CONFIG_DIR", "")
 	t.Setenv("CXT_CLAUDE_MEMORY_CONFIG_FINGERPRINT", ClaudeMemoryConfigFingerprint(context.Background(), repo))
 	resolution := resolveClaudeAutoMemory(context.Background(), repo)

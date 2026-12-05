@@ -139,16 +139,16 @@ test('the early read has a key no account ID can name', () => {
   assert.equal(typeof key[4], 'object');
 });
 
-test('once the early read failed, the section waits for the name and asks again only for a person', () => {
+test('the section asks only once the name is known to be a person\'s', () => {
   const failed = { isFetching: false, isError: true };
   const answered = { isFetching: false, isError: false };
-  // An organization's name and an unknown one answer the early read 404: that is their answer.
+  // While the name is still asked nothing is sent: an organization's name would answer 404.
+  assert.equal(sectionMayAsk('pending', false, answered), false);
   assert.equal(sectionMayAsk('pending', false, failed), false);
-  assert.equal(sectionMayAsk('other', false, failed), false);
-  assert.equal(sectionMayAsk('person', false, failed), true, "a person's page still gets its read");
-  // With the early read answered, or never sent because /me was known first, the section asks alongside the name.
-  assert.equal(sectionMayAsk('pending', false, answered), true);
-  assert.equal(sectionMayAsk('pending', true, answered), false, 'not before /me answers');
-  assert.equal(sectionMayAsk('person', false, { isFetching: true, isError: false }), false, 'not while the early read files its answer');
   assert.equal(sectionMayAsk('other', false, answered), false);
+  assert.equal(sectionMayAsk('other', false, failed), false);
+  assert.equal(sectionMayAsk('person', false, answered), true);
+  assert.equal(sectionMayAsk('person', false, failed), true, "a person's page still gets its read");
+  assert.equal(sectionMayAsk('person', true, answered), false, 'not before /me answers');
+  assert.equal(sectionMayAsk('person', false, { isFetching: true, isError: false }), false, 'not while the early read files its answer');
 });

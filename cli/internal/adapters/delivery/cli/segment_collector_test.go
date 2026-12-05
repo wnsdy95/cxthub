@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -13,6 +14,7 @@ import (
 	"time"
 
 	"github.com/wnsdy95/cxthub-cli/internal/domain"
+	"github.com/wnsdy95/cxthub-cli/internal/testenv"
 )
 
 type segmentCollectorFunc func(context.Context, string) (domain.SegmentPushResult, error)
@@ -237,7 +239,7 @@ func TestSegmentCollectorDoesNothingWithoutAServerOrItsParts(t *testing.T) {
 // A Git hook only wakes the collector, after its own work, in a repository
 // cxt is set up in.
 func TestGitHooksWakeTheSegmentCollector(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
+	testenv.SetHome(t, t.TempDir())
 	t.Setenv("CXT_REMOTE", "")
 	repo := t.TempDir()
 	activationTestGit(t, repo, "init", "-b", "main")
@@ -352,9 +354,16 @@ func TestWakeAfterPushWaitsForThePushingProcessToEnd(t *testing.T) {
 		}
 	})
 	process := push.Process.Pid
-	if !processRuns(process) || !processRuns(os.Getpid()) || !processRuns(1) {
-		t.Fatalf("processes that run are said not to: the push %v, this test %v, the first process %v",
-			processRuns(process), processRuns(os.Getpid()), processRuns(1))
+	// A process of the system's, which runs as another user: the first
+	// process on Unix, and on Windows the System process, which has the
+	// number 4.
+	system := 1
+	if runtime.GOOS == "windows" {
+		system = 4
+	}
+	if !processRuns(process) || !processRuns(os.Getpid()) || !processRuns(system) {
+		t.Fatalf("processes that run are said not to: the push %v, this test %v, the system's process %v",
+			processRuns(process), processRuns(os.Getpid()), processRuns(system))
 	}
 	done := make(chan error, 1)
 	go func() {
