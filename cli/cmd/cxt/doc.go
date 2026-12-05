@@ -21,7 +21,7 @@
 // The commands are:
 //
 //	Getting started:
-//	setup [remote-url]        set everything up in this folder: .cxt → login → repository connection → Git hooks → agent hooks → team settings
+//	setup [remote-url]        set everything up in this folder: .cxt → login → repository connection → Git hooks → agent hooks and MCP server → team settings
 //	                          (safe to rerun; use --no-login to skip login, --git-remote <name> when the Git remote to follow is not origin)
 //	init [--no-hooks] [--remote <url>]
 //	                          set up .cxt in this folder and install the Git hooks

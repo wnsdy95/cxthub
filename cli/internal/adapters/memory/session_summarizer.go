@@ -9,8 +9,8 @@ import (
 	"github.com/wnsdy95/cxthub-cli/internal/ports/outbound"
 )
 
-// SessionSummarizer writes a session down at points of its conversation with
-// the distiller and the memory sources a capture uses.
+// SessionSummarizer writes down what a session did in the segments that end
+// at its commits, with the distiller and the memory sources a capture uses.
 type SessionSummarizer struct {
 	sources   map[domain.ProviderKind]outbound.MemorySource
 	distiller outbound.MemoryDistiller
@@ -27,14 +27,21 @@ func NewSessionSummarizer(sources map[domain.ProviderKind]outbound.MemorySource,
 	return &SessionSummarizer{sources: sources, distiller: distiller, mask: mask, homes: domain.HomeSpellings(home)}
 }
 
-// Summarize distills the conversation up to each end. The tool's own memory
-// is read once, as it is now: cxt may run long after the commit, and the tool
-// keeps no earlier state of it. When it cannot be read, the conversation
-// alone is distilled, as a capture does. A summary is read by other people
-// and given to other sessions, so the writer's home folder, and the folder
-// names tools derive from a working folder, are masked in all it says
+// Summarize distills each segment's own conversation, as it was recorded
+// and without the summaries the tool wrote when it compacted the
+// conversation (domain.SegmentConversation): a commit's summary says what was
+// done in the segment that ends at it. Neither the conversation before the
+// segment nor the context the tool kept of it after a compaction is read: a
+// compaction summary, written perhaps days and commits earlier, would stand
+// as the baseline of every later commit's summary. A segment in which nothing
+// was said, such as a commit made right after another one, gives an empty
+// digest. The tool's own memory is read once, as it is now: cxt may run long
+// after the commit, and the tool keeps no earlier state of it. When it
+// cannot be read, the segment alone is distilled. A summary is read by other
+// people and given to other sessions, so the writer's home folder, and the
+// folder names tools derive from a working folder, are masked in all it says
 // (domain.WithoutLocalPaths).
-func (s *SessionSummarizer) Summarize(ctx context.Context, folder string, provider domain.ProviderKind, sessionID string, conversation domain.CIRDocument, ends []int) ([]domain.MemoryDigest, error) {
+func (s *SessionSummarizer) Summarize(ctx context.Context, folder string, provider domain.ProviderKind, sessionID string, conversation domain.CIRDocument, segments []domain.EventSpan) ([]domain.MemoryDigest, error) {
 	if s.distiller == nil || s.mask == nil {
 		return nil, fmt.Errorf("session summaries unavailable")
 	}
@@ -45,17 +52,21 @@ func (s *SessionSummarizer) Summarize(ctx context.Context, folder string, provid
 			native = &masked
 		}
 	}
-	digests := make([]domain.MemoryDigest, 0, len(ends))
-	for _, end := range ends {
+	digests := make([]domain.MemoryDigest, 0, len(segments))
+	for _, span := range segments {
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
-		if end < 1 || end > len(conversation.Events) {
+		if span.Start < 0 || span.End <= span.Start || span.End > len(conversation.Events) {
 			return nil, fmt.Errorf("session %s: a summary point lies outside the conversation", sessionID)
 		}
-		upTo := conversation
-		upTo.Events = conversation.Events[:end:end]
-		digest, err := s.distiller.Distill(ctx, upTo.EffectiveContext(), native)
+		segment := domain.SegmentConversation(conversation, span)
+		if extractiveConversationDigest(segment.Events, domain.ExtractiveFallbackHeader) == "" {
+			// The tool's memory alone tells nothing of the segment.
+			digests = append(digests, domain.MemoryDigest{})
+			continue
+		}
+		digest, err := s.distiller.Distill(ctx, segment, native)
 		if err != nil {
 			return nil, fmt.Errorf("session %s: %w", sessionID, err)
 		}

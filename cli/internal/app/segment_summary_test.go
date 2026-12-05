@@ -20,15 +20,15 @@ type segmentSummarizerFake struct {
 	silent bool
 }
 
-func (f *segmentSummarizerFake) Summarize(_ context.Context, folder string, provider domain.ProviderKind, session string, conversation domain.CIRDocument, ends []int) ([]domain.MemoryDigest, error) {
-	f.asked = append(f.asked, fmt.Sprintf("%s %s/%s %d events %v", folder, provider, session, len(conversation.Events), ends))
+func (f *segmentSummarizerFake) Summarize(_ context.Context, folder string, provider domain.ProviderKind, session string, conversation domain.CIRDocument, segments []domain.EventSpan) ([]domain.MemoryDigest, error) {
+	f.asked = append(f.asked, fmt.Sprintf("%s %s/%s %d events %v", folder, provider, session, len(conversation.Events), segments))
 	if f.err != nil {
 		return nil, f.err
 	}
-	digests := make([]domain.MemoryDigest, len(ends))
-	for index, end := range ends {
+	digests := make([]domain.MemoryDigest, len(segments))
+	for index, span := range segments {
 		if !f.silent {
-			digests[index] = domain.MemoryDigest{Summary: fmt.Sprintf("%s up to %d", session, end), KeyFacts: []string{"a fact", " "}}
+			digests[index] = domain.MemoryDigest{Summary: fmt.Sprintf("%s from %d to %d", session, span.Start, span.End), KeyFacts: []string{"a fact", " "}}
 		}
 	}
 	return digests, nil
@@ -62,13 +62,13 @@ func TestSegmentUploadWritesASummaryAtEachCommitAfterTheReport(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// Only the session that made a commit is written down, up to the end of
-	// the segment that ends at it, for the folder the repository is in when
-	// the tool recorded none.
-	if !reflect.DeepEqual(summarizer.asked, []string{"/work/app claude/with-commit 6 events [6]"}) {
+	// Only the session that made a commit is written down: the segment that
+	// ends at it, from its first event to its last, for the folder the
+	// repository is in when the tool recorded none.
+	if !reflect.DeepEqual(summarizer.asked, []string{"/work/app claude/with-commit 6 events [{0 6}]"}) {
 		t.Fatalf("asked of the summarizer: %v", summarizer.asked)
 	}
-	if !reflect.DeepEqual(summaries.stored, []string{"claude/with-commit@aaaaaaa: with-commit up to 6 [a fact]"}) || !reflect.DeepEqual(summaries.reports, []int{1}) {
+	if !reflect.DeepEqual(summaries.stored, []string{"claude/with-commit@aaaaaaa: with-commit from 0 to 6 [a fact]"}) || !reflect.DeepEqual(summaries.reports, []int{1}) {
 		t.Fatalf("summaries stored: %v after %v reports", summaries.stored, summaries.reports)
 	}
 	if result.Summaries != 1 || result.Sessions[0].Summaries != 1 || result.Sessions[0].SummaryReason != "" {
@@ -151,5 +151,49 @@ func TestCollectorTriesASummaryAgainThatWasNotStored(t *testing.T) {
 	}
 	if third := f.run(t); third.Summaries != 0 || len(summarizer.asked) != 2 || len(f.source.read) != 0 {
 		t.Fatalf("third run: %+v asked=%v", third, summarizer.asked)
+	}
+}
+
+// Each commit's summary is written from the segment that ends at it, not
+// from the conversation up to it: the second commit's segment starts where
+// the first one ended.
+func TestSegmentUploadWritesEachSummaryFromItsOwnSegment(t *testing.T) {
+	first, second := strings.Repeat("a", 40), strings.Repeat("b", 40)
+	git := &segmentGitFake{records: domain.GitRecords{Root: "/work/app", Worktrees: []domain.RecordedWorktree{{Root: "/work/app", Main: true, Current: "main",
+		Made: []domain.MadeCommit{{SHA: first, AtSec: 2}, {SHA: second, AtSec: 4}}}},
+		Commits: []domain.RecordedCommit{
+			{SHA: first, CreatedSec: 2, AuthoredSec: 2, AuthorEmail: "dev@example.test", Subject: "feat: first", OnBranch: true},
+			{SHA: second, CreatedSec: 4, AuthoredSec: 4, AuthorEmail: "dev@example.test", Subject: "feat: second", OnBranch: true},
+		}}}
+	item := func(id, turn string, atMs int64, commands ...domain.RecordedCommand) domain.RecordedItem {
+		return domain.RecordedItem{ID: id, Turn: turn, AtMs: atMs, Folder: "/work/app", Branch: "main", Commands: commands}
+	}
+	commit := func(sha string, endedMs int64) domain.RecordedCommand {
+		return domain.RecordedCommand{StartedMs: endedMs - 1000, EndedMs: endedMs, Folder: "/work/app", Tokens: []string{sha[:7]}}
+	}
+	claude := &segmentSourceFake{batch: domain.SessionRecordBatch{Sessions: []domain.RecordedSession{
+		{Provider: domain.ProviderClaude, ID: "two-commits", Scope: domain.SessionScopeFolder, Items: []domain.RecordedItem{
+			item("m1", "t1", 1000), item("m2", "t1", 2500, commit(first, 2500)),
+			item("m3", "t2", 3000), item("m4", "t2", 4500, commit(second, 4500)), item("m5", "t2", 5000)}},
+	}}}
+	repo := func(context.Context, string) (domain.Repo, error) {
+		return domain.Repo{ID: domain.HashContent([]byte("synthetic repository"))}, nil
+	}
+	remote, source, content := &segmentRemoteFake{}, &segmentContentSourceFake{}, &segmentContentRemoteFake{}
+	summarizer, summaries := &segmentSummarizerFake{}, &segmentSummaryRemoteFake{}
+	service := NewSegmentUploadService(NewSegmentReportService(git, claude), remote, repo, "laptop").
+		WithSessionContent(content, map[domain.ProviderKind]outbound.SessionContentSource{domain.ProviderClaude: source}).
+		WithSummaries(summaries, summarizer)
+	result, err := service.PushSegments(context.Background(), "/work/app")
+	if err != nil || result.Summaries != 2 {
+		t.Fatalf("result: %+v %v", result, err)
+	}
+	// Two events for each record: the first segment is m1 and m2, the second
+	// m3 to m5.
+	if !reflect.DeepEqual(summarizer.asked, []string{"/work/app claude/two-commits 10 events [{0 4} {4 10}]"}) {
+		t.Fatalf("asked of the summarizer: %v", summarizer.asked)
+	}
+	if !reflect.DeepEqual(summaries.stored, []string{"claude/two-commits@aaaaaaa: two-commits from 0 to 4 [a fact]", "claude/two-commits@bbbbbbb: two-commits from 4 to 10 [a fact]"}) {
+		t.Fatalf("summaries stored: %v", summaries.stored)
 	}
 }

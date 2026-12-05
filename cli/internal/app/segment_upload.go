@@ -1929,11 +1929,12 @@ func (s *SegmentUploadService) attachContent(ctx context.Context, repoID, repoRo
 	return out, nil
 }
 
-// pushSummaries writes the session down at each commit it made and stores the
-// summaries. An automatic run leaves out the commits it already summarized; a
-// run a person asked for writes every one again. A summary that could not be
-// made or stored is said in reason and tried again by the next run; an error
-// is returned only when the run was cancelled.
+// pushSummaries writes down, at each commit the session made, what the
+// segment that ends at it did, and stores the summaries. An automatic run
+// leaves out the commits it already summarized; a run a person asked for
+// writes every one again. A summary that could not be made or stored is said
+// in reason and tried again by the next run; an error is returned only when
+// the run was cancelled.
 func (s *SegmentUploadService) pushSummaries(ctx context.Context, repoID, folder string, upload domain.AnchoredSessionUpload, whole func() (domain.CIRDocument, error), remembered *domain.CollectorSessionState, automatic bool) (written int, reason string, err error) {
 	points := domain.AnchoredSummaryPoints(upload.Body)
 	done := map[string]struct{}{}
@@ -1943,11 +1944,11 @@ func (s *SegmentUploadService) pushSummaries(ctx context.Context, repoID, folder
 		}
 	}
 	var wanted []domain.AnchoredSummaryPoint
-	var ends []int
+	var spans []domain.EventSpan
 	for _, point := range points {
 		for _, commit := range point.Commits {
 			if _, ok := done[commit]; !ok {
-				wanted, ends = append(wanted, point), append(ends, point.End)
+				wanted, spans = append(wanted, point), append(spans, point.EventSpan)
 				break
 			}
 		}
@@ -1967,7 +1968,7 @@ func (s *SegmentUploadService) pushSummaries(ctx context.Context, repoID, folder
 		}
 		var digests []domain.MemoryDigest
 		if err == nil {
-			digests, err = s.summarizer.Summarize(ctx, folder, upload.Provider, upload.SessionID, conversation, ends)
+			digests, err = s.summarizer.Summarize(ctx, folder, upload.Provider, upload.SessionID, conversation, spans)
 		}
 		if ctxErr := ctx.Err(); ctxErr != nil {
 			return written, reason, ctxErr
