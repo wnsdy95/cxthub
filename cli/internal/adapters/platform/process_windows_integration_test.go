@@ -14,7 +14,6 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strconv"
-	"strings"
 	"syscall"
 	"testing"
 	"time"
@@ -220,32 +219,5 @@ func TestWindowsDetachedProgramOutlivesAKillOnCloseJob(t *testing.T) {
 			}
 			t.Logf("breakaway-ok=%v: the detached program is %s after the job closed", allows, map[ProcessState]string{ProcessRunning: "running", ProcessGone: "gone", ProcessUnknown: "unknown"}[state])
 		})
-	}
-}
-
-// A detached program started from a folder whose path is longer than 260
-// characters (design test 9) starts and runs there.
-func TestWindowsDetachedProgramStartsInALongPath(t *testing.T) {
-	dir := t.TempDir()
-	for len(dir) <= 300 {
-		dir = filepath.Join(dir, strings.TrimSpace(strings.Repeat("deep folder ", 4)))
-	}
-	if err := os.MkdirAll(dir, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	marker := filepath.Join(dir, "marker")
-	exe, err := os.Executable()
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Setenv("CXT_PLATFORM_HELPER", "report")
-	t.Setenv("CXT_PLATFORM_MARKER", marker)
-	t.Setenv("CXT_PLATFORM_SLEEP", "")
-	if err := SpawnDetached(dir, exe, "-test.run=^$"); err != nil {
-		t.Fatal(err)
-	}
-	got := readMarker(t, marker)
-	if len(got) != 2 || !strings.EqualFold(filepath.Clean(strings.TrimPrefix(got[1], `\\?\`)), filepath.Clean(dir)) {
-		t.Fatalf("the program reported %q, want its folder %q", got, dir)
 	}
 }

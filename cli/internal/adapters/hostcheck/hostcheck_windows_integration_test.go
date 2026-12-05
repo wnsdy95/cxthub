@@ -41,26 +41,27 @@ func windowsGit(t *testing.T, dir string, args ...string) string {
 }
 
 // trackedCRLFHooks makes a repository in repo whose core.hooksPath is the
-// tracked folder tools/hooks, with cxt's scripts committed and checked out
-// again with core.autocrlf=true, as a Windows teammate's clone has them.
-func trackedCRLFHooks(t *testing.T, repo string) string {
+// tracked folder hooksPath (relative, with '/'), with cxt's scripts
+// committed and checked out again with core.autocrlf=true, as a Windows
+// teammate's clone has them.
+func trackedCRLFHooks(t *testing.T, repo, hooksPath string) string {
 	t.Helper()
 	if err := os.MkdirAll(repo, 0o755); err != nil {
 		t.Fatal(err)
 	}
 	windowsGit(t, repo, "init", "-q", "-b", "main")
-	windowsGit(t, repo, "config", "core.hooksPath", "tools/hooks")
+	windowsGit(t, repo, "config", "core.hooksPath", hooksPath)
 	if _, err := githooks.Install(repo); err != nil {
 		t.Fatal(err)
 	}
-	hooks := filepath.Join(repo, "tools", "hooks")
-	windowsGit(t, repo, "add", "tools/hooks")
+	hooks := filepath.Join(repo, filepath.FromSlash(hooksPath))
+	windowsGit(t, repo, "add", hooksPath)
 	windowsGit(t, repo, "commit", "-q", "-m", "hooks")
 	windowsGit(t, repo, "config", "core.autocrlf", "true")
 	if err := os.RemoveAll(hooks); err != nil {
 		t.Fatal(err)
 	}
-	windowsGit(t, repo, "checkout", "--", "tools/hooks")
+	windowsGit(t, repo, "checkout", "--", hooksPath)
 	return hooks
 }
 
@@ -84,7 +85,7 @@ func crlfScripts(t *testing.T, hooks string) []string {
 // does the upgrade every hook runs, on Windows.
 func TestWindowsCRLFHooksFolderIsFoundAndRepaired(t *testing.T) {
 	repo := filepath.Join(t.TempDir(), "my repo")
-	hooks := trackedCRLFHooks(t, repo)
+	hooks := trackedCRLFHooks(t, repo, "tools/hooks")
 	if got := crlfScripts(t, hooks); len(got) != len(githooks.HookNames) {
 		t.Fatalf("Git did not check the scripts out with CRLF: %v", got)
 	}
@@ -119,16 +120,23 @@ func TestWindowsCRLFHooksFolderIsFoundAndRepaired(t *testing.T) {
 	}
 }
 
-// Test 9: a repository whose folder is longer than 260 characters. Hooks
-// are installed there and doctor reads it.
-func TestWindowsLongPathRepository(t *testing.T) {
-	repo := t.TempDir()
-	for len(repo) <= 280 {
-		repo = filepath.Join(repo, strings.TrimSpace(strings.Repeat("deep folder ", 4)))
+// Test 9: paths longer than 260 characters inside a repository: a tracked
+// hooks folder whose scripts' paths are that long. (The worktree's own folder
+// cannot be that long: CreateProcess refuses a current folder of MAX_PATH or
+// more, so neither Git nor any hook starts there.)
+func TestWindowsLongPathsInsideARepository(t *testing.T) {
+	repo := filepath.Join(t.TempDir(), "my repo")
+	deep := "tools"
+	for len(filepath.Join(repo, filepath.FromSlash(deep), "hooks", "post-checkout")) <= 280 {
+		deep += "/" + strings.TrimSpace(strings.Repeat("deep folder ", 4))
 	}
-	hooks := trackedCRLFHooks(t, repo)
+	hooksPath := deep + "/hooks"
+	hooks := trackedCRLFHooks(t, repo, hooksPath)
+	if len(filepath.Join(hooks, "post-checkout")) <= 260 {
+		t.Fatalf("the path is not long: %d", len(filepath.Join(hooks, "post-checkout")))
+	}
 	facts := Facts(repo)
-	if facts == nil || facts.HooksInWorktree != "tools/hooks" || len(facts.CRLFHooks) == 0 {
+	if facts == nil || facts.HooksInWorktree != hooksPath || len(facts.CRLFHooks) != len(githooks.HookNames) {
 		t.Fatalf("facts in a long path = %+v", facts)
 	}
 	if _, err := githooks.Install(repo); err != nil {
@@ -136,8 +144,5 @@ func TestWindowsLongPathRepository(t *testing.T) {
 	}
 	if got := crlfScripts(t, hooks); len(got) != 0 {
 		t.Fatalf("cxt setup left CRLF in %v", got)
-	}
-	if len(filepath.Join(hooks, "pre-push")) <= 260 {
-		t.Fatalf("the path is not long: %d", len(filepath.Join(hooks, "pre-push")))
 	}
 }
