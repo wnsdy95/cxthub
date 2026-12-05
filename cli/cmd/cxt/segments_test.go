@@ -12,6 +12,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"reflect"
+	"sort"
 	"strings"
 	"sync"
 	"testing"
@@ -41,6 +42,38 @@ func segmentsTestTree(t *testing.T, root string) map[string]string {
 		t.Fatal(err)
 	}
 	return tree
+}
+
+// segmentsTestTreeDiff lists, one per line, each path that two trees of
+// segmentsTestTree record differently: added, removed or changed, with what
+// each tree recorded. It is empty when the trees are equal.
+func segmentsTestTreeDiff(before, after map[string]string) string {
+	paths := map[string]bool{}
+	for path := range before {
+		paths[path] = true
+	}
+	for path := range after {
+		paths[path] = true
+	}
+	sorted := make([]string, 0, len(paths))
+	for path := range paths {
+		sorted = append(sorted, path)
+	}
+	sort.Strings(sorted)
+	var diff strings.Builder
+	for _, path := range sorted {
+		was, had := before[path]
+		is, has := after[path]
+		switch {
+		case !had:
+			fmt.Fprintf(&diff, "added   %s: %s\n", path, is)
+		case !has:
+			fmt.Fprintf(&diff, "removed %s: %s\n", path, was)
+		case was != is:
+			fmt.Fprintf(&diff, "changed %s: %s -> %s\n", path, was, is)
+		}
+	}
+	return diff.String()
 }
 
 func segmentsTestRun(t *testing.T, args ...string) string {
@@ -632,14 +665,23 @@ func TestSegmentCollectorUploadsOnlyWhatChanged(t *testing.T) {
 	}
 	// Beside Git's own directory the collector writes two more places: the
 	// user's cache of what it made of unchanged sources, and the copies of
-	// what it sent, kept under .cxt/sessions where cxt is set up.
-	cacheDir := filepath.Join(base, "home", ".cache", "cxthub", "session-records-v1")
+	// what it sent, kept under .cxt/sessions where cxt is set up. The cache is
+	// where os.UserCacheDir says, as for the collector: $XDG_CACHE_HOME on
+	// Linux, ~/Library/Caches on macOS, which reads no XDG variable.
 	t.Setenv("XDG_CACHE_HOME", filepath.Join(base, "home", ".cache"))
+	userCache, err := os.UserCacheDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.HasPrefix(userCache, filepath.Join(base, "home")+string(filepath.Separator)) {
+		t.Fatalf("the user's cache %s is outside the test's home directory", userCache)
+	}
+	cacheDir := filepath.Join(userCache, "cxthub", "session-records-v1")
 	tree := func() map[string]string {
 		t.Helper()
 		all := segmentsTestPushTree(t, base, repo)
 		for path := range all {
-			for _, own := range []string{filepath.Join(base, "home", ".cache"), filepath.Join(repo, ".cxt", "sessions")} {
+			for _, own := range []string{userCache, filepath.Join(repo, ".cxt", "sessions")} {
 				if path == own || strings.HasPrefix(path, own+string(filepath.Separator)) {
 					delete(all, path)
 				}
@@ -708,8 +750,8 @@ func TestSegmentCollectorUploadsOnlyWhatChanged(t *testing.T) {
 	if err := json.Unmarshal([]byte(fake.puts[0].body), &body); err != nil || body.Records != 2 || body.Content == nil || body.Content.Events != 2 {
 		t.Fatalf("the grown report: %v %+v", err, body)
 	}
-	if after := tree(); !reflect.DeepEqual(before, after) {
-		t.Fatal("the collector changed a file outside Git's own directory, its cache and .cxt/sessions")
+	if diff := segmentsTestTreeDiff(before, tree()); diff != "" {
+		t.Fatalf("the collector changed a file outside Git's own directory, its cache and .cxt/sessions:\n%s", diff)
 	}
 	// The cache is this user's alone and holds no conversation.
 	entries, err := os.ReadDir(cacheDir)
