@@ -44,6 +44,14 @@ type RepositoryTransferView struct {
 	// withdraw it.
 	CanAnswer bool `json:"can_answer"`
 	CanCancel bool `json:"can_cancel"`
+	// RepositoryBytes is what the repository holds now, for either side
+	// (where storage is counted). DestinationBytes and DestinationLimitBytes
+	// are what the destination holds and its policy's cap (0: none), for the
+	// side that answers only, so that it sees before accepting whether the
+	// repository fits; the side that asks learns nothing of the destination.
+	RepositoryBytes       *int64 `json:"repository_bytes,omitempty"`
+	DestinationBytes      *int64 `json:"destination_bytes,omitempty"`
+	DestinationLimitBytes *int64 `json:"destination_limit_bytes,omitempty"`
 }
 
 // RepositoryTransfers are the requests an account receives (for its personal
@@ -129,7 +137,34 @@ func (s *IdentityService) repositoryTransferView(ctx context.Context, actor stri
 	if source, err := s.organization.GetNamespace(ctx, t.SourceNamespaceID); err == nil {
 		v.CanCancel = s.speaksFor(ctx, actor, source)
 	}
+	if sizes, ok := s.repositories.(outbound.StorageSizeReader); ok {
+		if bytes, err := sizes.RepositoryStorageBytes(ctx, t.RepositoryID); err == nil {
+			v.RepositoryBytes = &bytes
+		}
+		if v.CanAnswer {
+			if current, limit, err := sizes.NamespaceStorageLimit(ctx, t.DestinationNamespaceID); err == nil {
+				v.DestinationBytes, v.DestinationLimitBytes = &current, &limit
+			}
+		}
+	}
 	return v
+}
+
+// RepositoryStorageBytes answers what a repository holds to its owners, nil
+// where storage is not counted: what a transfer would move.
+func (s *IdentityService) RepositoryStorageBytes(ctx context.Context, actor, repositoryID string) (*int64, error) {
+	if !s.IsOwner(ctx, repositoryID, actor) {
+		return nil, domain.ErrForbidden
+	}
+	sizes, ok := s.repositories.(outbound.StorageSizeReader)
+	if !ok {
+		return nil, nil
+	}
+	bytes, err := sizes.RepositoryStorageBytes(ctx, repositoryID)
+	if err != nil {
+		return nil, err
+	}
+	return &bytes, nil
 }
 
 // RequestRepositoryTransfer asks the destination (a user's or an

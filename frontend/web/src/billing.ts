@@ -97,7 +97,7 @@ export interface BillingSpace {
 export interface BillingOverview { spaces: BillingSpace[]; promotion_until: string }
 export interface BillingRedirect { subscription_id: string; approve_url: string }
 
-const GiB = 2 ** 30;
+export const GiB = 2 ** 30;
 const TiB = 2 ** 40;
 
 function schedules(monthlyCents: number, annualPercent: number, flat: boolean): Pick<CatalogPlan, 'monthly' | 'annual' | 'monthly_promotion' | 'annual_promotion'> {

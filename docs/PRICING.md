@@ -46,6 +46,9 @@ Enterprise, buy nothing of their own (409).
 - A repository that held more than 1 GiB when the limits began may hold up to
   10 GiB for 7 days from the first billing pass that puts Free on it; then,
   past 1 GiB, it takes no new upload until it holds less or has Basic.
+- Before a repository moves to another space, the request shows what it
+  holds; the side that answers sees whether it fits its space, and a move
+  past the destination's limit is refused (402).
 - A repository has its limit from the moment it is created or moved to
   another space (in the same transaction), not from billing's next pass.
   When an organization joins or leaves an enterprise, or a subscription

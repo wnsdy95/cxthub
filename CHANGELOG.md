@@ -124,6 +124,14 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   in a Pro organization or such an enterprise); the plan stays until the
   period paid for ends.
 
+- A repository transfer request shows what the repository holds, to both
+  sides, and to the side that answers what its space holds against its
+  limit, warning when accepting would pass it (refused with 402) or when the
+  repository holds more than Free's 1 GiB. The side that asks still learns
+  nothing of the destination.
+- A renamed organization's old address opens it with the address bar
+  showing its name now, as a repository's old address already did.
+
 ### Changed
 
 - An organization is shown only to its members. To anyone else its page,

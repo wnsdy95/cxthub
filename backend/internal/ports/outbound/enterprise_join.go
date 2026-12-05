@@ -26,3 +26,10 @@ type EnterpriseJoinStore interface {
 type NamespaceStorageReader interface {
 	NamespaceStorageBytes(ctx context.Context, namespaces []string) (map[string]int64, error)
 }
+
+// StorageSizeReader answers what one repository holds, and what one space
+// holds against the limit of its policy (0: none).
+type StorageSizeReader interface {
+	RepositoryStorageBytes(ctx context.Context, repositoryID string) (int64, error)
+	NamespaceStorageLimit(ctx context.Context, namespaceID string) (current, limit int64, err error)
+}

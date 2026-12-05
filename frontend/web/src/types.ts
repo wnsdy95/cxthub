@@ -366,6 +366,11 @@ export interface RepositoryTransfer {
  can_answer: boolean;
  /** The viewer may withdraw it. */
  can_cancel: boolean;
+ /** What the repository holds now, where storage is counted. */
+ repository_bytes?: number;
+ /** For the side that answers only: what the destination holds, and its policy's cap (0: none). */
+ destination_bytes?: number;
+ destination_limit_bytes?: number;
 }
 export interface RepositoryTransfers { incoming: RepositoryTransfer[]; outgoing: RepositoryTransfer[] }
 
