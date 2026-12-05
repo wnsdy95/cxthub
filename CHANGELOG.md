@@ -159,6 +159,14 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   summary that says nothing takes no place, and Git is not asked about more
   summaries than it takes. The text stays at most 16 KiB for all of them: a
   short summary is given whole and the long ones share what it leaves.
+- The Windows preview of `cxt` (`CXT_WINDOWS_PREVIEW=1`) compares folders as
+  Windows does: `C:\repo`, `c:/repo`, `\\?\C:\repo` and names that differ
+  only in case are one folder, so sessions Claude Code and Codex record are
+  found in the repository Git names. It reads Codex's idle databases (the
+  sqlite3 program refused their URI), finds a linked worktree's HEAD log,
+  names itself in Git hook scripts with `/` so that Git for Windows' shell
+  runs it, and refuses settings whose file names differ only in case. Linux
+  and macOS are unchanged.
 
 ### Fixed
 
