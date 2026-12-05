@@ -105,9 +105,9 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   not. A repository that held more than 1 GiB when the limits began may hold
   up to 10 GiB for 7 days. The billing page shows each repository's storage
   and its grace. One account creates at most 20 repositories an hour (429).
-  Migration 0177 adds the accounts; run `schemas/db/runtime_rights/0177.sql`
-  as the migration principal. See "Upgrading to 0177" in
-  [docs/DATABASE_MIGRATIONS.md](docs/DATABASE_MIGRATIONS.md#upgrading-to-0177).
+  Migration 0178 adds the accounts; run `schemas/db/runtime_rights/0178.sql`
+  as the migration principal. See "Upgrading to 0178" in
+  [docs/DATABASE_MIGRATIONS.md](docs/DATABASE_MIGRATIONS.md#upgrading-to-0178).
 
 - An organization joins an enterprise by request and acceptance: an owner of
   one side asks, an owner of the other accepts or declines within seven days,
@@ -117,8 +117,8 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   repositories and storage, and assign the enterprise's members to its
   organizations, never seeing their repositories or sessions; an owner of
   the enterprise may join any of its organizations as an owner or a member,
-  as on GitHub, which is recorded. Migration 0178
-  adds the requests; run `schemas/db/runtime_rights/0178.sql`.
+  as on GitHub, which is recorded. Migration 0179
+  adds the requests; run `schemas/db/runtime_rights/0179.sql`.
 - Billing stops the renewal of a plan that a plan above it now covers (Pro
   of an organization in an enterprise on Enterprise, Basic of a repository
   in a Pro organization or such an enterprise); the plan stays until the
@@ -162,6 +162,12 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   once the space has room. What a space holds stays readable.
 
 ### Fixed
+
+- Every repository now belongs to a space (migration 0177). Repositories made
+  before spaces existed kept no space and were found by their address alone,
+  so storage accounting, plan limits, the billing page and transfers skipped
+  them. Each gets the personal space of the user its address names; the
+  address keeps resolving, and its storage counts from the migration.
 
 - The billing page lists a repository whose primary owner holds the owner
   role without a membership row (as a repository made before creators got
