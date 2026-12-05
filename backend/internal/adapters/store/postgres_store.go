@@ -523,7 +523,7 @@ func (s *PostgresStore) GetDocManifest(ctx context.Context, repoID, hash domain.
 	manifest, err := rawRepresentationTransaction(ctx, s, func(tx pgx.Tx, attempt *rawRepresentationAttempt) (domain.DocChunkManifest, error) {
 		return s.getDocManifestInRawTransaction(ctx, tx, repoID, hash, current, plan, attempt)
 	})
-	if err == domain.ErrStorageLimit && ctx.Err() == nil && !s.InTransaction(ctx) {
+	if errors.Is(err, domain.ErrStorageLimit) && ctx.Err() == nil && !s.InTransaction(ctx) {
 		return domain.DocChunkManifest{}, domain.ErrNotFound
 	}
 	return manifest, err
