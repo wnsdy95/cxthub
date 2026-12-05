@@ -56,3 +56,18 @@ var ErrGitOriginMismatch = errors.New("git origin mismatch")
 var ErrStorageLimit = errors.New("storage limit reached; existing context remains readable")
 var ErrUsageUnavailable = errors.New("storage reporting is unavailable")
 var ErrDomainVerificationUnavailable = errors.New("domain verification requires transactional storage and a working DNS resolver")
+
+// ErrRepoAddressTaken refuses a clone whose connection address now names
+// another repository (409 repo_address_taken). The repository it uploaded to
+// keeps everything; the clone connects again at that repository's address.
+var ErrRepoAddressTaken = errors.New("this connection address now belongs to another repository")
+
+// ErrClientUpdateRequired refuses a connection only a newer cxt can keep (409
+// client_update_required): the repository's content ID is not the hash of its
+// address, and an older cxt derives the ID from the address.
+var ErrClientUpdateRequired = errors.New("connecting this repository needs a newer cxt")
+
+// ErrRepositoryAddressInUse refuses a repository name that is the old address
+// of a repository that moved away (409 repository_address_in_use). Taking the
+// address over, when asked, ends the old address's redirect.
+var ErrRepositoryAddressInUse = errors.New("this address is the old address of a repository that moved")

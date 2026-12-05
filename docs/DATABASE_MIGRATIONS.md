@@ -55,10 +55,10 @@ and offline tooling; production roots do not receive its apply capability.
 
 ## Current release catalog
 
-This source release requires the complete 178-file SQL bundle, from
-`0001_init.sql` through `0178_enterprise_join_requests.sql`. Its catalog
+This source release requires the complete 179-file SQL bundle, from
+`0001_init.sql` through `0179_repository_path_release.sql`. Its catalog
 digest is
-`b08e6b7c8d947582a184289b54e36abc8e13d8d41a434fc2d425d02374406a8e`, matching
+`360b5b1b578bd88d38655f2f54eae7718257a0cc40425be4c54a162e7f274efc`, matching
 `releasedMigrationCatalogSHA256` in
 `backend/internal/adapters/store/migration_manifest.go`. Ship that exact bundle
 with the corresponding API, MCP, worker and operator artifacts. The current
@@ -345,7 +345,7 @@ psql "$CXT_POSTGRES_DSN" -v ON_ERROR_STOP=1 -f schemas/db/runtime_rights/0177.sq
 Without it every upload the storage triggers count (documents, settings,
 secrets, session reports and notes) fails (the log says `permission denied for
 table storage_repository_accounts`). The one-off Render job
-(`deploy/render-runtime-rights.yaml`) runs the seven scripts in order.
+(`deploy/render-runtime-rights.yaml`) runs every script in order.
 
 Migration 0178 creates one table, `enterprise_join_requests`, the requests for
 an organization to join an enterprise. Its script is the one for 0176: a
@@ -359,6 +359,22 @@ psql "$CXT_POSTGRES_DSN" -v ON_ERROR_STOP=1 -f schemas/db/runtime_rights/0178.sq
 
 Without it every join request and every list of them answers "internal server
 error" (the log says `permission denied for table enterprise_join_requests`).
+
+Migration 0179 creates one function, `cxt_release_repository_path`, through
+which the server releases the old address of a repository that moved away
+when another repository takes it over. It runs with the rights of the
+principal that applied the migration and deletes only old addresses, never the
+one a repository has now; its execution is revoked from `PUBLIC`. Its script
+gives a principal that writes `repos` the right to execute it, and nothing on
+`repository_path_aliases`:
+
+```sh
+psql "$CXT_POSTGRES_DSN" -v ON_ERROR_STOP=1 -f schemas/db/runtime_rights/0179.sql
+```
+
+Without it creating or renaming a repository at an old address of another
+answers "internal server error" (the log says `permission denied for function
+cxt_release_repository_path`); every other request works.
 
 ## Operator image and invocation
 
@@ -569,6 +585,31 @@ with its owners and rights, rotate the epoch of every restored repository as
 for [Upgrading to 0171](#upgrading-to-0171), and start the previous release
 against it. What was written after the backup is lost; the usage comes back
 when each cxt uploads its sessions again.
+
+### Upgrading to 0179
+
+A database that holds 0178 needs only 0179. It adds the function
+`cxt_release_repository_path` and changes no row. From this release a
+repository's old address can be taken over by another repository of the
+namespace, and cxt keeps the content ID the server gives it.
+
+The window is the one for [0177](#upgrading-to-0177) with this release's
+rights step: run `schemas/db/runtime_rights/0179.sql` after `--apply` (one
+`NOTICE` per principal with rights on `repos`). When 0177, 0178 and 0179 ship
+together, apply them in the same window and run their scripts in order.
+
+To see that it worked, as the operator:
+
+```sql
+SELECT version FROM schema_migrations WHERE version = '0179_repository_path_release.sql';
+SELECT r.rolname, has_function_privilege(r.oid, 'public.cxt_release_repository_path(text[], text)', 'EXECUTE'),
+       has_table_privilege(r.oid, 'public.repository_path_aliases', 'DELETE')
+  FROM pg_roles r
+ WHERE r.oid IN (SELECT (aclexplode(c.relacl)).grantee FROM pg_class c WHERE c.oid = 'public.repos'::regclass);
+```
+
+0179 is fixed forward: a previous release does not call the function, and a
+repository that took over an old address keeps it.
 
 ### Upgrading to 0178
 

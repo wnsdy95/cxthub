@@ -31,6 +31,9 @@ export class ApiError extends Error {
   constructor(message: string, public readonly code: string, public readonly status: number, public readonly retryAfterMs?: number) { super(message); }
 }
 
+/** The name asked for is the old address of a repository that moved away: giving it takes the address over. */
+export const addressInUse = (error: unknown): boolean => error instanceof ApiError && error.code === 'repository_address_in_use';
+
 export class ApiTransportError extends Error {}
 
 export function parseRetryAfter(value: string | null, now = Date.now()): number | undefined {
@@ -55,7 +58,9 @@ async function readTransport<T>(read: () => Promise<T>): Promise<T> {
 
 async function call<T>(method: string, path: string, body?: unknown, idpToken?: string, signal?: AbortSignal, maxBytes?: number, additionalHeaders?: Record<string, string>): Promise<T> {
   // Compatibility declaration only; cookies continue to carry authentication.
-  const headers: Record<string, string> = {'X-Cxt-Doc-Identities': 'cxt-manifest-sha256-v1', ...additionalHeaders};
+  // Every repository ID the web sends is one the server gave it: a repository
+  // whose first address another repository took over is still reached by it.
+  const headers: Record<string, string> = {'X-Cxt-Doc-Identities': 'cxt-manifest-sha256-v1', 'X-Cxt-Repo-Id-Source': 'server', ...additionalHeaders};
   if (method !== 'GET' && method !== 'HEAD' && method !== 'OPTIONS') headers['X-Cxt-CSRF'] = '1';
   if (body !== undefined) headers['Content-Type'] = 'application/json';
   if (idpToken) headers['Authorization'] = `Bearer ${idpToken}`; // Only used for exchangeSession
@@ -315,7 +320,8 @@ export const api = {
     call<{ status: string }>('PATCH', `/repositories/${encodeURIComponent(repositoryId)}/members/${encodeURIComponent(userId)}`, { role }),
   removeMember: (repositoryId: string, userId: string) =>
     call<{ status: string }>('DELETE', `/repositories/${encodeURIComponent(repositoryId)}/members/${encodeURIComponent(userId)}`),
-  createRepository: (name: string) => call<Repository>('POST', '/repositories', { name }),
+  createRepository: (name: string, takeOverAddress = false) =>
+    call<Repository>('POST', '/repositories', takeOverAddress ? { name, take_over_address: true } : { name }),
   updateRepository: (repositoryId: string, patch: RepositoryPatch) =>
     call<Repository>('PATCH', `/repositories/${encodeURIComponent(repositoryId)}`, patch),
   transferRepository: (repositoryId: string, toUserId: string) =>
@@ -358,8 +364,8 @@ export const api = {
     call<OrganizationPolicy>('PATCH', `/organizations/${encodeURIComponent(organizationId)}/policy`, patch),
   listOrganizationRepositories: (organizationId: string) =>
     call<Repository[]>('GET', `/organizations/${encodeURIComponent(organizationId)}/repositories`),
-  createOrganizationRepository: (organizationId: string, name: string) =>
-    call<Repository>('POST', `/organizations/${encodeURIComponent(organizationId)}/repositories`, { name }),
+  createOrganizationRepository: (organizationId: string, name: string, takeOverAddress = false) =>
+    call<Repository>('POST', `/organizations/${encodeURIComponent(organizationId)}/repositories`, takeOverAddress ? { name, take_over_address: true } : { name }),
   organizationAuditPage: (organizationId: string, cursor = '') =>
     call<{ events: OrganizationAuditEvent[]; next_cursor?: string }>('GET', `/organizations/${encodeURIComponent(organizationId)}/audit/page?limit=100&cursor=${encodeURIComponent(cursor)}`),
 

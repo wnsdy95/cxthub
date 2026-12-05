@@ -132,6 +132,24 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - A renamed organization's old address opens it with the address bar
   showing its name now, as a repository's old address already did.
 
+- A repository's old address can be taken over, as on GitHub (migration 0179,
+  `cxt_release_repository_path`). Creating or renaming a repository to the
+  old address of a repository that moved away answers `409
+  repository_address_in_use`; the web warns and asks, and an owner of the
+  namespace sends `take_over_address`. The old address then leads to the new repository; the
+  moved repository keeps its content ID and everything it holds. Clones
+  connected through the taken address are refused (`409 repo_address_taken`,
+  naming the repository's address now to whoever may see it), and `cxt setup`
+  with that address moves them there. A new repository whose address hashes
+  to the moved repository's ID gets a content ID from the server.
+- cxt keeps the content ID the server gives it: `cxt setup` on a repository
+  that moved connects to its address now and keeps its ID in `.cxt/config`
+  (`repo_ids`), and every request says the clone's address
+  (`X-Cxt-Repo-Origin`). An earlier cxt keeps working with the address a
+  repository was first connected at, until another repository takes it over;
+  a repository only a newer cxt can connect answers `409
+  client_update_required`. A connection the server refuses saves no remote.
+
 ### Changed
 
 - An organization is shown only to its members. To anyone else its page,

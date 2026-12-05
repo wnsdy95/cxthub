@@ -46,8 +46,9 @@ tables of this release (`schemas/db/runtime_rights/0161_0170.sql`,
 `schemas/db/runtime_rights/0172.sql`, `schemas/db/runtime_rights/0173.sql`,
 `schemas/db/runtime_rights/0175.sql`,
 `schemas/db/runtime_rights/0176.sql`,
-`schemas/db/runtime_rights/0177.sql` and
-`schemas/db/runtime_rights/0178.sql`), verify,
+`schemas/db/runtime_rights/0177.sql`,
+`schemas/db/runtime_rights/0178.sql` and
+`schemas/db/runtime_rights/0179.sql`), verify,
 then start runtime services with their separate DML credentials. On Render,
 [`render-runtime-rights.yaml`](render-runtime-rights.yaml) gives those rights
 from inside the database's private network, with the IP allow list closed:
@@ -213,6 +214,15 @@ one for 0177 with this release's rights step: after `--apply`, run
 job, which runs every script). When 0177 and 0178 ship together, one window
 applies both. See
 [Upgrading to 0178](../docs/DATABASE_MIGRATIONS.md#upgrading-to-0178).
+
+### Upgrading a 0178 database to 0179
+
+Migration 0179 adds the function through which a repository takes over the
+old address of another. The window is the one for 0177 with this release's
+rights step: after `--apply`, run `schemas/db/runtime_rights/0179.sql` as the
+migration principal (or the rights job, which runs every script). When 0177,
+0178 and 0179 ship together, one window applies all three. See
+[Upgrading to 0179](../docs/DATABASE_MIGRATIONS.md#upgrading-to-0179).
 
 ### Deploying the release that stops opening by branch push
 

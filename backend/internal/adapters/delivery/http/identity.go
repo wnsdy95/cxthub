@@ -22,6 +22,8 @@ type IdentityBackend interface {
 	TeamIdentity
 	EnterpriseIdentity
 	ResolveRepositoryConnection(context.Context, string, string) (app.RepositoryConnection, error)
+	ResolveKeptRepositoryConnection(context.Context, string, string) (app.RepositoryConnection, error)
+	ConnectionAddressNames(context.Context, string, string) bool
 	// Session: IDP token exchange → server session issuance/revoke, Bearer interpretation.
 	// LoginAdmitted runs admit with the verified user ID before any write; its error is returned unchanged.
 	LoginAdmitted(ctx context.Context, idpToken, label string, admit func(context.Context, string) error) (domain.User, domain.Session, error)
@@ -31,6 +33,7 @@ type IdentityBackend interface {
 	UpdateAccount(ctx context.Context, u domain.User, username *string, patch domain.UserPreferencesPatch) (domain.User, error)
 	CreateCLIToken(ctx context.Context, userID, label string) (domain.Session, error)
 	CreateRepository(ctx context.Context, owner domain.User, name string) (domain.Repository, error)
+	CreateRepositoryTakingAddress(ctx context.Context, owner domain.User, name string) (domain.Repository, error)
 	UpdateRepositorySettings(ctx context.Context, userID, repositoryID string, p app.RepositoryPatch) (domain.Repository, error)
 	GetRepository(ctx context.Context, repositoryID string) (domain.Repository, error)
 	IsOwner(ctx context.Context, repositoryID, userID string) bool
@@ -65,6 +68,7 @@ type IdentityBackend interface {
 	GetOrganizationPolicy(ctx context.Context, actorID, organizationID string) (domain.OrganizationPolicy, error)
 	UpdateOrganizationPolicy(ctx context.Context, actorID string, policy domain.OrganizationPolicy) (domain.OrganizationPolicy, error)
 	CreateOrganizationRepository(ctx context.Context, actor domain.User, organizationID, name string) (domain.Repository, error)
+	CreateOrganizationRepositoryTakingAddress(ctx context.Context, actor domain.User, organizationID, name string) (domain.Repository, error)
 	ListOrganizationRepositories(ctx context.Context, actorID, organizationID string) ([]domain.Repository, error)
 	CreateBreakGlassGrant(ctx context.Context, actorID, organizationID, repositoryID, reason string, minutes int) (domain.BreakGlassGrant, error)
 	HasBreakGlassAccess(ctx context.Context, repositoryID, userID string) (bool, error)
@@ -414,6 +418,7 @@ func (s *Server) patchRepository(w http.ResponseWriter, r *http.Request) {
 		WebhookURL       *string `json:"webhook_url"`
 		Slug             *string `json:"slug"`
 		PublicRole       *string `json:"public_role"`
+		TakeOverAddress  bool    `json:"take_over_address"`
 	}
 	if !s.decode(w, r, &body) {
 		return
@@ -430,6 +435,7 @@ func (s *Server) patchRepository(w http.ResponseWriter, r *http.Request) {
 	patch.WebhookURL = body.WebhookURL
 	patch.Slug = body.Slug
 	patch.PublicRole = body.PublicRole
+	patch.TakeOverAddress = body.TakeOverAddress
 	u, _ := userFrom(r.Context())
 	out, err := s.id.UpdateRepositorySettings(r.Context(), u.ID, r.PathValue("repositoryID"), patch)
 	if err == nil && body.GHVisibilitySync != nil && *body.GHVisibilitySync {
@@ -648,12 +654,20 @@ func (s *Server) deleteMember(w http.ResponseWriter, r *http.Request) {
 func (s *Server) createRepository(w http.ResponseWriter, r *http.Request) {
 	var body struct {
 		Name string `json:"name"`
+		// TakeOverAddress gives the name to the new repository when it is
+		// the old address of a repository that moved away (409
+		// repository_address_in_use without it).
+		TakeOverAddress bool `json:"take_over_address"`
 	}
 	if !s.decode(w, r, &body) {
 		return
 	}
 	u, _ := userFrom(r.Context())
-	repositoryRecord, err := s.id.CreateRepository(r.Context(), u, body.Name)
+	create := s.id.CreateRepository
+	if body.TakeOverAddress {
+		create = s.id.CreateRepositoryTakingAddress
+	}
+	repositoryRecord, err := create(r.Context(), u, body.Name)
 	s.respond(w, s.repositoryAccess(r.Context(), u.ID, repositoryRecord), err)
 }
 
@@ -876,13 +890,18 @@ func (s *Server) listOrganizationRepositories(w http.ResponseWriter, r *http.Req
 
 func (s *Server) createOrganizationRepository(w http.ResponseWriter, r *http.Request) {
 	var body struct {
-		Name string `json:"name"`
+		Name            string `json:"name"`
+		TakeOverAddress bool   `json:"take_over_address"`
 	}
 	if !s.decode(w, r, &body) {
 		return
 	}
 	user, _ := userFrom(r.Context())
-	repository, err := s.id.CreateOrganizationRepository(r.Context(), user, r.PathValue("organizationID"), body.Name)
+	create := s.id.CreateOrganizationRepository
+	if body.TakeOverAddress {
+		create = s.id.CreateOrganizationRepositoryTakingAddress
+	}
+	repository, err := create(r.Context(), user, r.PathValue("organizationID"), body.Name)
 	s.respond(w, s.repositoryAccess(r.Context(), user.ID, repository), err)
 }
 
@@ -908,6 +927,12 @@ func (s *Server) createBreakGlassGrant(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) resolveRepositoryConnection(w http.ResponseWriter, r *http.Request) {
 	user, _ := userFrom(r.Context())
-	out, err := s.id.ResolveRepositoryConnection(r.Context(), user.ID, r.URL.Query().Get("remote_url"))
+	resolve := s.id.ResolveRepositoryConnection
+	if repoIDFromServer(r.Context()) {
+		// This cxt keeps the ID it is given: it gets the repository's
+		// address now, under the ID the repository always had.
+		resolve = s.id.ResolveKeptRepositoryConnection
+	}
+	out, err := resolve(r.Context(), user.ID, r.URL.Query().Get("remote_url"))
 	s.respond(w, out, err)
 }
