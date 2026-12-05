@@ -345,7 +345,10 @@ func seedReplacedSession(test *testing.T, ctx context.Context, storage *store.Po
 
 // replaceWithoutItsRecords stores the report that replaced the seeded one: a
 // later reading of the session that names another conversation, as on
-// 2026-12-01, after which the server deleted the documents it no longer names.
+// 2026-12-01. The server then deleted the documents it no longer names; it
+// now keeps them, with the report replaced, because the report replacing it
+// drops records (migration 0183). The point-in-time copy stays the way to
+// recover a report the server no longer keeps.
 func replaceWithoutItsRecords(test *testing.T, ctx context.Context, storage *store.PostgresStore, seed exportSeed) {
 	test.Helper()
 	service := app.NewService(storage, storage, storage)
@@ -370,12 +373,14 @@ func replaceWithoutItsRecords(test *testing.T, ctx context.Context, storage *sto
 	if err != nil || receipt.Revision != 2 {
 		test.Fatalf("the replacing report: %+v %v", receipt, err)
 	}
-	for doc := range seed.parts {
-		if doc == seed.original.Body.Content.Parts[0].Doc || doc == seed.original.Body.Content.Parts[1].Doc || doc == seed.original.Body.Content.Parts[2].Doc {
-			if have, err := storage.HasDocs(system, seed.repo, []domain.ContentHash{doc}); err != nil || len(have) != 0 {
-				test.Fatalf("the replaced document %s is still stored: %v %v", doc, have, err)
-			}
+	for _, part := range seed.original.Body.Content.Parts {
+		if have, err := storage.HasDocs(system, seed.repo, []domain.ContentHash{part.Doc}); err != nil || len(have) != 1 {
+			test.Fatalf("the replaced document %s was deleted: %v %v", part.Doc, have, err)
 		}
+	}
+	kept, err := storage.GetReplacedAnchoredReport(system, seed.repo, domain.ProviderClaude, seed.session, 1)
+	if err != nil || kept.Session.BodyHash != seed.original.BodyHash || kept.ReplacedBy != 2 {
+		test.Fatalf("the replaced report was not kept: %+v %v", kept, err)
 	}
 }
 
@@ -765,6 +770,81 @@ func TestExportAnchoredSessionPGRecoversAReplacedReportThroughResend(test *testi
 	// The session the server held is left as it was.
 	if live, err := storage.GetAnchoredSession(system, seed.repo, domain.ProviderClaude, seed.session); err != nil || live.Revision != 2 || live.Body.Records != 5 {
 		test.Fatalf("the live session after the recovery: %+v %v", live, err)
+	}
+}
+
+// A report the server kept after a replacement that dropped records is
+// exported from the live database by its revision, with the same checks and
+// files as a stored report, until its retention ends; a revision the server
+// does not keep names the query that lists what it keeps.
+func TestExportAnchoredSessionPGReadsAReportTheServerKept(test *testing.T) {
+	databases := newExportDatabases(test)
+	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Minute)
+	defer cancel()
+	suffix := strings.ToLower(domain.NewID("")[:10])
+	live := "cxt_export_kept_" + suffix
+	databases.create(ctx, live, "template0")
+	storage, err := store.NewPostgresStore(ctx, databases.dsn(live, "", ""))
+	if err != nil {
+		test.Fatal(err)
+	}
+	defer storage.Close()
+	if _, err := storage.ApplyMigrations(ctx, exportMigrations); err != nil {
+		test.Fatal(err)
+	}
+	seed := seedReplacedSession(test, ctx, storage, "https://github.com/example/kept-"+suffix+".git", suffix)
+	if _, err := app.NewService(storage, storage, storage).SetAnchoredSessionArchived(inbound.WithRepositoryActor(ctx, seed.owner.ID), seed.repo, domain.ProviderClaude, seed.session, true); err != nil {
+		test.Fatal(err)
+	}
+	system := inbound.WithSystemActor(ctx)
+	if seed.original, err = storage.GetAnchoredSession(system, seed.repo, domain.ProviderClaude, seed.session); err != nil || seed.original.ArchivedAt == nil {
+		test.Fatalf("the archived session: %+v %v", seed.original, err)
+	}
+	replaceWithoutItsRecords(test, ctx, storage, seed)
+	kept, err := storage.GetReplacedAnchoredReport(system, seed.repo, domain.ProviderClaude, seed.session, 1)
+	if err != nil {
+		test.Fatal(err)
+	}
+	reader, password := databases.readOnlyRole(ctx, live)
+	readerDSN := databases.dsn(live, reader, password)
+	out := test.TempDir()
+	recovered := seed.session + ".r1"
+	args := []string{"--repo", string(seed.repo), "--provider", "claude", "--session", seed.session, "--as", recovered, "--out", out}
+
+	// Without the option the stored report is read, as before.
+	if _, _, err := runExport(test, ctx, readerDSN, append(slices.Clone(args), "--expect-revision", "1")...); err == nil || !strings.Contains(err.Error(), "is revision 2, not 1") {
+		test.Fatalf("the stored report: %v", err)
+	}
+	// A revision the server does not keep.
+	if _, _, err := runExport(test, ctx, readerDSN, append(slices.Clone(args), "--replaced-revision", "2")...); err == nil ||
+		!strings.Contains(err.Error(), "the server keeps no revision 2 of claude "+seed.session) || !strings.Contains(err.Error(), "FROM anchored_session_replaced_reports WHERE repo_id='"+string(seed.repo)+"'") {
+		test.Fatalf("a revision the server does not keep: %v", err)
+	}
+	copyFolder := filepath.Join(out, ".cxt", "sessions", "claude", recovered)
+	if _, err := os.Lstat(copyFolder); !errors.Is(err, os.ErrNotExist) {
+		test.Fatalf("a refused export left %s: %v", copyFolder, err)
+	}
+
+	result, _, err := runExport(test, ctx, readerDSN, append(slices.Clone(args), "--replaced-revision", "1", "--expect-body-hash", string(seed.original.BodyHash))...)
+	if err != nil {
+		test.Fatal(err)
+	}
+	if !result.ReadOnly || result.Revision != 1 || result.BodyHash != seed.original.BodyHash || result.Uploader != seed.owner.ID ||
+		!result.Archived || result.Archive != "cxt segments archive claude "+recovered || result.Events != 100 || len(result.Parts) != 3 || result.Segments != 3 ||
+		result.ReplacedBy != 2 || result.ReplacedAt == nil || !result.ReplacedAt.Equal(kept.ReplacedAt) || result.DeleteAfter == nil || !result.DeleteAfter.Equal(kept.DeleteAfter) ||
+		len(result.Summaries) != 1 || result.Next != "cxt segments resend claude "+recovered {
+		test.Fatalf("what the export of the kept report says: %+v", result)
+	}
+	raw, err := os.ReadFile(filepath.Join(copyFolder, "report.json"))
+	if err != nil {
+		test.Fatal(err)
+	}
+	var written sessionCopyReport
+	if err := json.Unmarshal(raw, &written); err != nil || written.SessionID != recovered {
+		test.Fatalf("report.json: %v %s", err, raw)
+	}
+	if hash, err := written.Body.Canonical().Hash(); err != nil || hash != seed.original.BodyHash {
+		test.Fatalf("the copy is not the report replaced: %s %v", hash, err)
 	}
 }
 

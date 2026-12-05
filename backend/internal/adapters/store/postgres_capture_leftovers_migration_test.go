@@ -40,7 +40,7 @@ var captureLeftoverChanged = []string{
 // columns they add to tables that stay, are left out of the image and checked
 // on their own.
 var (
-	captureLeftoverLaterTables  = []string{"anchored_session_usage", "billing_subscriptions", "billing_events", "billing_state", "repository_transfers"}
+	captureLeftoverLaterTables  = []string{"anchored_session_usage", "billing_subscriptions", "billing_events", "billing_state", "repository_transfers", "anchored_session_replaced_reports"}
 	captureLeftoverLaterColumns = map[string][]string{"users": {"show_token_activity"}}
 )
 
@@ -192,8 +192,8 @@ func TestPGDropCaptureLeftoversKeepsWhatStays(test *testing.T) {
 	before := captureLeftoverImage(test, ctx, storage)
 
 	users := captureLeftoverText(test, ctx, storage, `SELECT count(*)::text FROM users`)
-	if n, err := storage.ApplyPublicMigrations(ctx, bundle); err != nil || n != 7 {
-		test.Fatal("apply 0171 to 0177 with the operator path", n, err)
+	if n, err := storage.ApplyPublicMigrations(ctx, bundle); err != nil || n != 8 {
+		test.Fatal("apply 0171 to 0177 and 0183 with the operator path", n, err)
 	}
 	// 0172 adds an empty table, and a column every user has at its default.
 	if added := captureLeftoverText(test, ctx, storage, `SELECT (SELECT count(*) FROM anchored_session_usage)||' '||(SELECT count(*) FROM users WHERE show_token_activity)`); added != "0 "+users {
@@ -212,6 +212,10 @@ func TestPGDropCaptureLeftoversKeepsWhatStays(test *testing.T) {
 	// every repository of the fixture has one already.
 	if spaceless := captureLeftoverText(test, ctx, storage, `SELECT count(*)::text FROM repositories WHERE NULLIF(owner_namespace_id,'') IS NULL`); spaceless != "0" {
 		test.Fatal("what 0177 left", spaceless)
+	}
+	// 0183 adds an empty table.
+	if added := captureLeftoverText(test, ctx, storage, `SELECT count(*)::text FROM anchored_session_replaced_reports`); added != "0" {
+		test.Fatal("what 0183 added", added)
 	}
 	if err := storage.VerifyMigrations(ctx, bundle); err != nil {
 		test.Fatal("the migrated database must pass startup verification", err)

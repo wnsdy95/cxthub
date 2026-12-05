@@ -592,7 +592,7 @@ func TestPGWave41MaintenanceFactoryPrunesAndReconcilesDurableState(test *testing
 	}
 	storage := &wave41MaintenancePGStore{PostgresStore: postgres, test: test, actor: record.OwnerID}
 	workers, err := NewMaintenanceWorkers(MaintenanceWorkersConfig{Profile: systemmaintenance.Complete, Repositories: storage, ChunkCleanup: domain.DocChunkCleanupDelete})
-	if err != nil || workers == nil || workers.Runtime == nil || workers.Storage == nil || workers.Chunks == nil {
+	if err != nil || workers == nil || workers.Runtime == nil || workers.Storage == nil || workers.Chunks == nil || workers.Replaced == nil {
 		test.Fatal("public maintenance factory did not assemble every complete PostgreSQL owner", err)
 	}
 	if err := workers.Runtime.Process(ctx); err != nil {
@@ -631,6 +631,11 @@ func TestPGWave41MaintenanceFactoryPrunesAndReconcilesDurableState(test *testing
 	}
 	if swept := readUsage(postgres); !reflect.DeepEqual(swept.Entries, fixed.Entries) || swept.CurrentBytes != fixed.CurrentBytes {
 		test.Fatal("chunk cleanup inside the grace period changed the storage account", swept)
+	}
+	// No session report was replaced: the replaced report cleanup finds
+	// nothing to delete.
+	if visited, err := workers.Replaced.Process(ctx); err != nil || visited != 0 {
+		test.Fatal("replaced report cleanup visited a repository that keeps nothing", visited, err)
 	}
 	postgres.Close()
 	restarted, err := store.NewPostgresStore(ctx, collaborationDSN(test))
@@ -700,14 +705,20 @@ func TestPGWave41AuxiliaryFactoriesValidateCompleteAndKeepUnsupportedCompatibili
 		outbound.RuntimeStore
 		wave41NextStorageUsage
 	}{postgres, postgres, postgres}
-	for _, repositories := range []outbound.RepositoryStore{withoutMaintenance, runtimeOnly, storageOnly, withoutChunks} {
+	withoutReplaced := struct {
+		outbound.RepositoryStore
+		outbound.RuntimeStore
+		wave41NextStorageUsage
+		wave41ChunkSweeper
+	}{postgres, postgres, postgres, postgres}
+	for _, repositories := range []outbound.RepositoryStore{withoutMaintenance, runtimeOnly, storageOnly, withoutChunks, withoutReplaced} {
 		workers, err := NewMaintenanceWorkers(MaintenanceWorkersConfig{Profile: systemmaintenance.Complete, Repositories: repositories})
 		if err == nil || workers != nil {
 			test.Fatal("complete maintenance factory did not require every owner's support", err)
 		}
 	}
 	workers, err := NewMaintenanceWorkers(MaintenanceWorkersConfig{Profile: systemmaintenance.Compatibility, Repositories: withoutMaintenance})
-	if err != nil || workers == nil || workers.Runtime == nil || workers.Storage == nil || workers.Chunks == nil {
+	if err != nil || workers == nil || workers.Runtime == nil || workers.Storage == nil || workers.Chunks == nil || workers.Replaced == nil {
 		test.Fatal("unsupported compatibility maintenance lost nonnil disabled owners", err)
 	}
 	if err := workers.Runtime.Process(context.Background()); err != nil {
@@ -718,5 +729,8 @@ func TestPGWave41AuxiliaryFactoriesValidateCompleteAndKeepUnsupportedCompatibili
 	}
 	if visited, err := workers.Chunks.Process(context.Background()); err != nil || visited != 0 {
 		test.Fatal("unsupported compatibility chunk cleanup owner was not a no-op", visited, err)
+	}
+	if visited, err := workers.Replaced.Process(context.Background()); err != nil || visited != 0 {
+		test.Fatal("unsupported compatibility replaced report cleanup owner was not a no-op", visited, err)
 	}
 }

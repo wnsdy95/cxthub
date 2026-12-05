@@ -58,6 +58,9 @@ func anchoredOwn(reader, account string) bool { return reader != "" && reader ==
 // PutAnchoredSession stores the report a member's CLI computed for one
 // session, replacing that session's earlier report. A session belongs to the
 // account that first reported it. The same content again changes nothing.
+// When the new report drops records the earlier one held, the earlier one is
+// kept for recovery, with its conversation, for
+// domain.AnchoredReplacedReportRetention.
 //
 // A report that is stored moves the repository revision: the Sessions tab
 // shows it, and an open page follows the revision to know when to read again.
@@ -135,7 +138,8 @@ func (s *Service) PutAnchoredSession(ctx context.Context, repo domain.ContentHas
 			// the report would delete the conversation the server holds. The
 			// stored report and its conversation stay until a run sends the
 			// report with the conversation. A report of no records at all
-			// says the session holds nothing any more, and is taken.
+			// says the session holds nothing any more, and is taken; it drops
+			// records, so the report it replaces is kept (below).
 			return domain.AnchoredSessionReceipt{}, fmt.Errorf("%w: %w; the stored report stays until one with the conversation is sent", domain.ErrConflict, domain.ErrConversationKept)
 		default:
 			next.Revision, next.CreatedAt, replaces = existing.Revision+1, existing.CreatedAt, true
@@ -155,6 +159,24 @@ func (s *Service) PutAnchoredSession(ctx context.Context, repo domain.ContentHas
 		}
 		if err := store.PutAnchoredSession(bound, next); err != nil {
 			return domain.AnchoredSessionReceipt{}, err
+		}
+		// A report that leaves out records the earlier one held is what a CLI
+		// that read the session's records only in part sends. It is taken,
+		// and the earlier report is kept as it was, with every document it
+		// names, for an operator to recover the session from until its
+		// retention ends (domain.AnchoredReplacedReport). The documents it
+		// names then count as in use, so the loop below deletes none of them.
+		// A store that keeps nothing deletes them below, as before.
+		if replaces && domain.AnchoredRecordsDropped(existing.Body, body) {
+			if keeper, ok := s.meta.(outbound.AnchoredReplacedReportStore); ok {
+				replaced := domain.AnchoredReplacedReport{Session: existing, ReplacedAt: now, ReplacedBy: next.Revision, DeleteAfter: now.Add(domain.AnchoredReplacedReportRetention)}
+				if err := keeper.KeepReplacedAnchoredReport(bound, replaced); err != nil {
+					return domain.AnchoredSessionReceipt{}, err
+				}
+				log.Printf("session report %s %s %s: revision %d (%d records) replaces revision %d (%d records) and drops records; revision %d is kept with its %d conversation document(s) until %s",
+					repo, provider, sessionID, next.Revision, body.Records, existing.Revision, existing.Body.Records, existing.Revision, len(existing.Body.Content.Docs()),
+					replaced.DeleteAfter.Format(time.RFC3339))
+			}
 		}
 		// A document the earlier report named and this one does not is no
 		// longer part of the session's conversation: a session that grew has
@@ -636,9 +658,11 @@ func (s *Service) anchoredRemovalStore() (outbound.AnchoredRemovalStore, error) 
 }
 
 // RemoveAnchoredSession removes a session from the server: its report with
-// its commit links, its summaries and its open ranges, and its conversation
-// document when nothing else in the repository uses it. The sessions it
-// spawned, as far as they belong to the same account, are removed with it.
+// its commit links, its summaries and its open ranges, the earlier reports of
+// it the server kept after a replacement that dropped records, and its
+// conversation documents when nothing else in the repository uses them. The
+// sessions it spawned, as far as they belong to the same account, are
+// removed with it.
 // A session of another account that it spawned stays, but its spawn point
 // is gone, so what opened with that point no longer counts: the publication
 // rule runs again at once, so that such a session keeps what its own commits
@@ -709,9 +733,20 @@ func (s *Service) RemoveAnchoredSession(ctx context.Context, repo domain.Content
 		}
 		now := time.Now().UTC()
 		receipt := domain.AnchoredSessionRemovalReceipt{Removed: make([]domain.AnchoredSessionRemovalView, 0, len(doomed))}
+		// The reports of a removed session kept after a replacement go with
+		// it, and so does every document only they named.
+		keeper, keeps := s.meta.(outbound.AnchoredReplacedReportStore)
+		var replaced []domain.ContentHash
 		for _, each := range doomed {
 			if err := store.DeleteAnchoredSession(bound, repo, each.Provider, each.SessionID); err != nil {
 				return none, err
+			}
+			if keeps {
+				docs, err := keeper.ForgetReplacedAnchoredReports(bound, repo, each.Provider, each.SessionID)
+				if err != nil {
+					return none, err
+				}
+				replaced = append(replaced, docs...)
 			}
 			removal := domain.AnchoredSessionRemoval{RepoID: repo, Provider: each.Provider, SessionID: each.SessionID, Uploader: each.Uploader, RemovedBy: actor, RemovedAt: now}
 			if err := removals.PutAnchoredSessionRemoval(bound, removal); err != nil {
@@ -728,6 +763,11 @@ func (s *Service) RemoveAnchoredSession(ctx context.Context, repo domain.Content
 				if err := s.dropAnchoredContent(bound, store, repo, doc); err != nil {
 					return none, err
 				}
+			}
+		}
+		for _, doc := range replaced {
+			if err := s.dropAnchoredContent(bound, store, repo, doc); err != nil {
+				return none, err
 			}
 		}
 		// What another account spawned in a removed session, and what that

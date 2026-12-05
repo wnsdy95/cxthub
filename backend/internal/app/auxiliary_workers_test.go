@@ -472,6 +472,15 @@ func (storage *wave41MaintenanceStore) SweepNextDocChunks(_ context.Context, cle
 	return domain.DocChunkSweep{}, nil
 }
 
+func (storage *wave41MaintenanceStore) PurgeNextReplacedAnchoredReports(context.Context, time.Time, domain.ContentHash) (domain.AnchoredReplacedPurge, error) {
+	storage.calls = append(storage.calls, "replaced")
+	return domain.AnchoredReplacedPurge{}, nil
+}
+
+type wave41ChunkSweeper interface {
+	SweepNextDocChunks(context.Context, domain.DocChunkCleanup) (domain.DocChunkSweep, error)
+}
+
 // The factory hands the chunk cleanup its setting, reports when none is set,
 // and refuses a setting that is not a mode.
 func TestWave41MaintenanceFactoryPassesTheChunkCleanupSetting(test *testing.T) {
@@ -510,7 +519,7 @@ func TestWave41MaintenanceFactoryProfilesAndRequiredRepositoryAdapter(test *test
 			capabilities := &wave41MaintenanceStore{RepositoryStore: storage, RuntimeStore: storage}
 			config := MaintenanceWorkersConfig{Profile: profile, Repositories: capabilities}
 			workers, err := NewMaintenanceWorkers(config)
-			if err != nil || workers == nil || workers.Runtime == nil || workers.Storage == nil || workers.Chunks == nil {
+			if err != nil || workers == nil || workers.Runtime == nil || workers.Storage == nil || workers.Chunks == nil || workers.Replaced == nil {
 				test.Fatal("complete maintenance capabilities rejected", err)
 			}
 			if len(capabilities.calls) != 0 {
@@ -562,11 +571,17 @@ func TestWave41MaintenanceCompatibilityKeepsUnsupportedOwnersAndCompleteRejectsF
 			outbound.RuntimeStore
 			wave41StorageReconciler
 		}{RepositoryStore: storage, RuntimeStore: storage, wave41StorageReconciler: complete}},
+		{name: "everything-but-replaced-reports", repositories: struct {
+			outbound.RepositoryStore
+			outbound.RuntimeStore
+			wave41StorageReconciler
+			wave41ChunkSweeper
+		}{RepositoryStore: storage, RuntimeStore: storage, wave41StorageReconciler: complete, wave41ChunkSweeper: complete}},
 	} {
 		test.Run(capabilities.name, func(test *testing.T) {
 			config := MaintenanceWorkersConfig{Profile: systemmaintenance.Compatibility, Repositories: capabilities.repositories}
 			workers, err := NewMaintenanceWorkers(config)
-			if err != nil || workers == nil || workers.Runtime == nil || workers.Storage == nil || workers.Chunks == nil {
+			if err != nil || workers == nil || workers.Runtime == nil || workers.Storage == nil || workers.Chunks == nil || workers.Replaced == nil {
 				test.Fatal("compatibility lost unsupported maintenance owner no-op", err)
 			}
 			unsupportedStorage := capabilities.name == "FS-runtime-without-storage" || capabilities.name == "no-runtime-or-storage"
@@ -576,10 +591,17 @@ func TestWave41MaintenanceCompatibilityKeepsUnsupportedOwnersAndCompleteRejectsF
 			if capabilities.name == "no-runtime-or-storage" || capabilities.name == "storage-without-runtime" {
 				workers.Runtime.Run(context.Background())
 			}
-			// No fixture here can clean up chunks: the owner must be a no-op.
-			workers.Chunks.Run(context.Background())
-			if visited, err := workers.Chunks.Process(context.Background()); visited != 0 || err != nil {
-				test.Fatal("unsupported chunk cleanup performed work", visited, err)
+			// No fixture here can delete replaced reports, and only the last
+			// can clean up chunks: such an owner must be a no-op.
+			workers.Replaced.Run(context.Background())
+			if visited, err := workers.Replaced.Process(context.Background()); visited != 0 || err != nil {
+				test.Fatal("unsupported replaced report cleanup performed work", visited, err)
+			}
+			if capabilities.name != "everything-but-replaced-reports" {
+				workers.Chunks.Run(context.Background())
+				if visited, err := workers.Chunks.Process(context.Background()); visited != 0 || err != nil {
+					test.Fatal("unsupported chunk cleanup performed work", visited, err)
+				}
 			}
 			config.Profile = systemmaintenance.Complete
 			if workers, err := NewMaintenanceWorkers(config); workers != nil || !errors.Is(err, domain.ErrCatalogUnsupported) {

@@ -216,6 +216,7 @@ func serve(ctx context.Context, args []string) error {
 		lifecycle.start(maintenanceWorkers.Runtime.Run)
 		lifecycle.start(maintenanceWorkers.Storage.Run)
 		lifecycle.start(maintenanceWorkers.Chunks.Run)
+		lifecycle.start(maintenanceWorkers.Replaced.Run)
 	}
 	if billingService != nil {
 		lifecycle.start(billingService.Run)

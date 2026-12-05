@@ -31,8 +31,29 @@ type AnchoredSessionStore interface {
 	// that is not stored is ErrNotFound.
 	DeleteAnchoredSession(ctx context.Context, repo domain.ContentHash, provider domain.ProviderKind, sessionID string) error
 	// AnchoredContentInUse reports whether the document is still needed in
-	// the repository: a stored report names it as its content.
+	// the repository: a stored report names it as its content, or, in a store
+	// that is an AnchoredReplacedReportStore, a replaced report it keeps does.
 	AnchoredContentInUse(ctx context.Context, repo, doc domain.ContentHash) (bool, error)
+}
+
+// AnchoredReplacedReportStore keeps a session report that a report dropping
+// records replaced, for an operator to recover the session from, until its
+// retention ends (domain.AnchoredReplacedReport). While a report is kept, the
+// store's AnchoredContentInUse counts the documents it names as in use. A
+// store without it keeps nothing, and a replacement deletes the documents
+// the earlier report alone named at once.
+type AnchoredReplacedReportStore interface {
+	// KeepReplacedAnchoredReport keeps a replaced report. One kept already for
+	// the same revision of the session is replaced.
+	KeepReplacedAnchoredReport(ctx context.Context, kept domain.AnchoredReplacedReport) error
+	// GetReplacedAnchoredReport returns the kept report of that revision of
+	// the session, or ErrNotFound.
+	GetReplacedAnchoredReport(ctx context.Context, repo domain.ContentHash, provider domain.ProviderKind, sessionID string, revision int64) (domain.AnchoredReplacedReport, error)
+	// ForgetReplacedAnchoredReports deletes every kept report of the session
+	// and returns the documents they named, each once, for the caller to
+	// delete when nothing else names them. A session that was removed from
+	// the server keeps nothing.
+	ForgetReplacedAnchoredReports(ctx context.Context, repo domain.ContentHash, provider domain.ProviderKind, sessionID string) ([]domain.ContentHash, error)
 }
 
 // AnchoredRemovalStore remembers which sessions were removed from the server.
