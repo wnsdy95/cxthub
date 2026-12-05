@@ -1022,7 +1022,11 @@ said. `checked` lists what was looked at, so that no finding means something.
 | `collector-never-ran` | the collector has not run here yet | `cxt segments push` |
 | `collector-failing` | its last run failed, with the error | `cxt login` for a missing login, else `cxt segments push` |
 | `collector-behind` | sessions have records newer than its last run, more than 10 minutes old | `cxt segments push` |
-| `unread-records` | records exist that were not read, with the reason | install `sqlite3`, or update cxt, when that is the reason |
+| `unread-records` | records exist that were not read, with the reason | install `sqlite3` (on Windows `winget install SQLite.SQLite`), or update cxt, when that is the reason |
+| `hooks-in-worktree` | the Git hooks run from a folder the worktree tracks (core.hooksPath), so Git checks the scripts out like any file, with CRLF under `core.autocrlf=true`; a problem when cxt's scripts there hold CRLF now (Windows) | `cxt setup` to write them again with LF, and `<folder>/* text eol=lf` in .gitattributes or a hooks folder outside the worktree |
+| `hooks-crlf` | cxt's hook scripts hold CRLF line endings, which stops every push (Windows) | `cxt setup` |
+| `onedrive-folder` | the repository is in a OneDrive folder, which is not supported yet (Windows) | clone it into a folder OneDrive does not sync |
+| `wsl-shared-clone` | the clone is in a folder both Windows and WSL open, and cxt on each side does not see the other's locks (something to know) | use it from one side, or keep a clone on each |
 | `weak-link` | a commit is linked to a session by the fallback rule, not by a printed commit number | none: it is something to check |
 | `not-on-server` | a session of this computer is not on the server, and the refusal when the server refused its last upload from here | `cxt segments push <tool> <session>`; none when that refusal is one another upload meets again |
 | `server-behind` | the server holds fewer records of a session than this computer | `cxt segments push <tool> <session>` |

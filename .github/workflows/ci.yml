@@ -368,7 +368,8 @@ jobs:
   # Tests of the Windows port that need Windows itself with the programs cxt
   # works with there: Git for Windows running the hook scripts cxt installs,
   # Git's worktrees and the folders Claude Code and Codex record in every
-  # spelling Windows allows, and Codex's databases read through the sqlite3
+  # spelling Windows allows, the shells agents run their hook commands in,
+  # job objects and consoles, and Codex's databases read through the sqlite3
   # program. They carry the windowsintegration build tag, so that no other
   # job builds them, and are named TestWindows*.
   #
@@ -404,7 +405,8 @@ jobs:
           git --version
           sqlite3 -version
           go test -tags windowsintegration -count=1 -timeout 15m -v -run '^TestWindows' \
-            ./internal/adapters/githooks ./internal/adapters/sessionrecords
+            ./cmd/cxt ./internal/adapters/githooks ./internal/adapters/hostcheck \
+            ./internal/adapters/platform ./internal/adapters/sessionrecords
 
   # The owner signs a release only when a rebuild of its tag on the owner's own
   # computer is byte-identical to the Release workflow's draft

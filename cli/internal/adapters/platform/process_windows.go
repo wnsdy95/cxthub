@@ -35,15 +35,21 @@ const (
 // CreateProcess a PROC_THREAD_ATTRIBUTE_HANDLE_LIST of the three standard
 // handles only (here the null device), so no other inheritable handle that
 // this process holds reaches the program (Go 1.26 syscall/exec_windows.go).
+//
+// What build sets in SysProcAttr, such as handles to inherit, is kept.
 func startDetached(build func() *exec.Cmd) (*exec.Cmd, error) {
 	const flags = createNoWindow | syscall.CREATE_NEW_PROCESS_GROUP
-	cmd := build()
-	cmd.SysProcAttr = &syscall.SysProcAttr{CreationFlags: flags | createBreakawayFromJob}
-	err := cmd.Start()
+	start := func(creation uint32) (*exec.Cmd, error) {
+		cmd := build()
+		if cmd.SysProcAttr == nil {
+			cmd.SysProcAttr = &syscall.SysProcAttr{}
+		}
+		cmd.SysProcAttr.CreationFlags = creation
+		return cmd, cmd.Start()
+	}
+	cmd, err := start(flags | createBreakawayFromJob)
 	if errors.Is(err, syscall.ERROR_ACCESS_DENIED) {
-		cmd = build()
-		cmd.SysProcAttr = &syscall.SysProcAttr{CreationFlags: flags}
-		err = cmd.Start()
+		cmd, err = start(flags)
 	}
 	return cmd, err
 }

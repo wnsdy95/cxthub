@@ -14,10 +14,12 @@
 package githooks
 
 import (
+	"bytes"
 	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 
 	"github.com/wnsdy95/cxthub-cli/internal/adapters/platform"
@@ -141,11 +143,22 @@ func Install(repoRoot string) ([]string, error) {
 	return installed, nil
 }
 
-// Upgrade replaces hook scripts an earlier version installed, and a script
-// of this version that names the program otherwise than HookProgramPath
-// does: on Windows, one a preview wrote with '\' before it named the program
-// with '/'. It does nothing in a repository where cxt installed no hook, and
-// nothing when every script is already this version's.
+// rewritesCRLF is whether a script of this version that holds a carriage
+// return is written again: on Windows, where Git checks a hooks folder that
+// is tracked in the repository out with CRLF line endings when
+// core.autocrlf is true (the Git for Windows installer's default), and sh
+// then fails on every line, which stops every push.
+const rewritesCRLF = runtime.GOOS == "windows"
+
+// HasCarriageReturn reports whether a hook script holds a carriage return.
+func HasCarriageReturn(script []byte) bool { return bytes.IndexByte(script, '\r') >= 0 }
+
+// Upgrade replaces hook scripts an earlier version installed, a script of
+// this version that names the program otherwise than HookProgramPath does
+// (on Windows, one a preview wrote with '\' before it named the program with
+// '/'), and on Windows a script of cxt's that holds a carriage return. It
+// does nothing in a repository where cxt installed no hook, and nothing when
+// every script is already this version's.
 func Upgrade(repoRoot string) error {
 	dir, err := hooksDir(repoRoot)
 	if err != nil {
@@ -153,7 +166,7 @@ func Upgrade(repoRoot string) error {
 	}
 	for _, name := range append(append([]string{}, HookNames...), earlierHookNames...) {
 		b, err := providerfs.ReadRegularFile(filepath.Join(dir, name))
-		if err == nil && strings.Contains(string(b), Marker) && (!strings.Contains(string(b), version+" ") || !namesProgramAsHooksDo(string(b))) {
+		if err == nil && strings.Contains(string(b), Marker) && (!strings.Contains(string(b), version+" ") || !namesProgramAsHooksDo(string(b)) || rewritesCRLF && HasCarriageReturn(b)) {
 			_, err := Install(repoRoot)
 			return err
 		}
@@ -301,3 +314,7 @@ func shellUnquote(value string) string {
 	}
 	return strings.ReplaceAll(value[1:len(value)-1], `'"'"'`, "'")
 }
+
+// HooksDir is the folder Git runs repoRoot's hooks from: core.hooksPath, or
+// the hooks folder of the repository's Git directory.
+func HooksDir(repoRoot string) (string, error) { return hooksDir(repoRoot) }

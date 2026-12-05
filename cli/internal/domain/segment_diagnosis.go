@@ -90,6 +90,9 @@ type SegmentDiagnosisInput struct {
 	// Update is what this computer says about updating cxt; nil when it was
 	// not read.
 	Update *UpdateFacts
+	// Host is what this computer says about the repository's folder and the
+	// programs cxt needs; nil where nothing of it is read (HostFacts).
+	Host *HostFacts
 }
 
 // segmentDiagnosisListLimit bounds how many sessions one kind of finding
@@ -164,11 +167,21 @@ func DiagnoseSegments(in SegmentDiagnosisInput) SegmentDiagnosis {
 		}
 	}
 
+	// 1c. The folder the repository is in, where that stops cxt.
+	if in.Host != nil {
+		out.Checked = append(out.Checked, "host")
+		for _, finding := range HostFindings(*in.Host) {
+			add(finding)
+		}
+	}
+
 	// 2. What could not be read.
 	out.Checked = append(out.Checked, "unread-records")
 	for _, unread := range in.Report.Unread {
 		fix := ""
 		switch {
+		case strings.Contains(unread.Reason, "sqlite3 program is not installed") && in.Host != nil && in.Host.SQLiteInstall != "":
+			fix = in.Host.SQLiteInstall
 		case strings.Contains(unread.Reason, "sqlite3 program is not installed"):
 			fix = "install the sqlite3 program"
 		case strings.Contains(unread.Reason, "A newer cxt is needed"):
