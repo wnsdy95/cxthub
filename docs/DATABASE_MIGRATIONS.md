@@ -55,10 +55,10 @@ and offline tooling; production roots do not receive its apply capability.
 
 ## Current release catalog
 
-This source release requires the complete 180-file SQL bundle, from
-`0001_init.sql` through `0180_repository_path_release.sql`. Its catalog
+This source release requires the complete 181-file SQL bundle, from
+`0001_init.sql` through `0181_billing_coverage_refunds.sql`. Its catalog
 digest is
-`3e649ebbd32b9f16e4df010a320444f99fac459a1c47b4de2a3fff85545d71b0`, matching
+`2dad804a29df3a0acb96c4d2d0dba6b8c5dc3e61064337c039e9b097c8979a9b`, matching
 `releasedMigrationCatalogSHA256` in
 `backend/internal/adapters/store/migration_manifest.go`. Ship that exact bundle
 with the corresponding API, MCP, worker and operator artifacts. The current
@@ -376,6 +376,21 @@ Without it creating or renaming a repository at an old address of another
 answers "internal server error" (the log says `permission denied for function
 cxt_release_repository_path`); every other request works.
 
+Migration 0181 creates one table, `billing_coverage_refunds`, the refunds of
+organizations' own plans that ended when their enterprise's Enterprise plan
+began to cover them. Its script is the one for 0176: a principal that reads
+`repos` reads it, a principal that writes `repos` inserts and updates in it,
+and none may delete from it. The column it adds to `billing_subscriptions`
+needs no script: the principals that write that table update all its columns.
+
+```sh
+psql "$CXT_POSTGRES_DSN" -v ON_ERROR_STOP=1 -f schemas/db/runtime_rights/0181.sql
+```
+
+Without it an organization cannot join an enterprise on Enterprise and the
+billing pass fails (the log says `permission denied for table
+billing_coverage_refunds`).
+
 ## Operator image and invocation
 
 `deploy/Dockerfile.migrate` builds only the PostgreSQL-tagged `cxt-admin` executable
@@ -585,6 +600,34 @@ with its owners and rights, rotate the epoch of every restored repository as
 for [Upgrading to 0171](#upgrading-to-0171), and start the previous release
 against it. What was written after the backup is lost; the usage comes back
 when each cxt uploads its sessions again.
+
+### Upgrading to 0181
+
+A database that holds 0180 needs only 0181. It adds the column `ended_at` to
+`billing_subscriptions` and the empty table `billing_coverage_refunds`, and
+changes no row. From this release an organization that joins an enterprise
+on Enterprise is on Enterprise at once: its own plan ends there and then, the
+days of its period left are refunded from its last payment, and it is on Free
+should it leave the enterprise.
+
+The window is the one for [0178](#upgrading-to-0178) with this release's
+rights step: run `schemas/db/runtime_rights/0181.sql` after `--apply` (one
+`NOTICE` per principal with rights on `repos`). When 0177 to 0181 ship
+together, apply them in the same window and run their scripts in order. With
+billing on, the first pass after the deploy ends the own plans of
+organizations their enterprises already cover, and refunds them; the log says
+`billing: refunded` for each, and `billing: operator alert: refund by hand` for
+a payment PayPal no longer refunds.
+
+To see that it worked, as the operator:
+
+```sql
+SELECT version FROM schema_migrations WHERE version = '0181_billing_coverage_refunds.sql';
+SELECT state, count(*), sum(refund_cents) FROM billing_coverage_refunds GROUP BY state;
+```
+
+0181 is fixed forward: a previous release ignores the column and the table,
+and would let an ended plan entitle again until its period ends.
 
 ### Upgrading to 0180
 

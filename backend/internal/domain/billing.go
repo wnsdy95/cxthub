@@ -395,8 +395,12 @@ type BillingSubscription struct {
 	// changes to the enterprise settings are refused until the bundles
 	// cover them again.
 	ShortfallDueAt *time.Time `json:"shortfall_due_at"`
-	CreatedAt      time.Time  `json:"created_at"`
-	UpdatedAt      time.Time  `json:"updated_at"`
+	// EndedAt is when the subscription stopped entitling before its period
+	// ended: an organization's own plan ends when its enterprise's plan
+	// covers it. Once set it stays, whatever the provider says afterwards.
+	EndedAt   *time.Time `json:"ended_at,omitempty"`
+	CreatedAt time.Time  `json:"created_at"`
+	UpdatedAt time.Time  `json:"updated_at"`
 }
 
 // Key answers the plan key the subscription is on.
@@ -409,6 +413,9 @@ func (s BillingSubscription) Key() BillingPlanKey {
 // operator's grant until it ends. A suspended (payment failed) or expired
 // subscription grants nothing.
 func (s BillingSubscription) Entitles(now time.Time) bool {
+	if s.EndedAt != nil && !now.Before(*s.EndedAt) {
+		return false
+	}
 	switch s.Status {
 	case BillingActive:
 		return s.Provider != BillingProviderOperator || s.CurrentPeriodEnd == nil || now.Before(*s.CurrentPeriodEnd)
@@ -590,6 +597,9 @@ type BillingSpace struct {
 	// changed now, and until when a grace keeps them open without a
 	// subscription.
 	EnterpriseSettings *BillingEnterpriseSettings `json:"enterprise_settings,omitempty"`
+	// CoverageRefund is the latest refund of an organization's own plan,
+	// ended when its enterprise's Enterprise plan began to cover it.
+	CoverageRefund *BillingCoverageRefund `json:"coverage_refund,omitempty"`
 }
 
 // BillingEnterpriseSettings is whether an enterprise's settings may be

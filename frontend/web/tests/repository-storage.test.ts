@@ -58,3 +58,15 @@ test('a repository its space covers shows no limit of its own', () => {
   assert.ok(start > 0);
   assert.doesNotMatch(shown.slice(start), /role="meter"/, 'the organization holds the limit');
 });
+
+test('an organization its enterprise covers shows the Enterprise plan and how the rest of its own plan was refunded', () => {
+  const org = (state: 'pending' | 'refunded' | 'none' | 'manual') => space({ subject: { kind: 'namespace', id: `ns_${state}` }, kind: 'organization', slug: state, name: state,
+    covered_by: 'enterprise', entitlement: { tier: 'enterprise', quantity: 1, storage_bytes: 0 },
+    coverage_refund: { subscription_id: `I-${state}`, ended_at: '2026-12-05T09:00:00Z', state, currency: 'USD', paid_cents: 2400, refund_cents: 1600 } });
+  const shown = render([org('pending'), org('refunded'), org('none'), org('manual')]);
+  for (const state of ['pending', 'refunded', 'none', 'manual'] as const) {
+    const said = (['en', 'ko'] as const).some((locale) => shown.includes(translate(locale, `billing.coverageRefund_${state}`, { date: '', amount: '$16.00' }).split('{date}').join('').slice(-30)));
+    assert.ok(said, `the ${state} refund is told`);
+  }
+  assert.match(shown, /\$16\.00/, 'the amount refunded is shown');
+});

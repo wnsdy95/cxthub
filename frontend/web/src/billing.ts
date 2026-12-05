@@ -93,6 +93,16 @@ export interface BillingSpace {
   people?: number;
   required_bundles?: number;
   enterprise_settings?: EnterpriseSettingsState;
+  /** The latest refund of an organization's own plan, ended when its enterprise's Enterprise plan began to cover it. */
+  coverage_refund?: CoverageRefund | null;
+}
+export interface CoverageRefund {
+  subscription_id: string;
+  ended_at: string;
+  state: 'pending' | 'refunded' | 'none' | 'manual';
+  currency?: string;
+  paid_cents?: number;
+  refund_cents?: number;
 }
 export interface BillingOverview { spaces: BillingSpace[]; promotion_until: string }
 export interface BillingRedirect { subscription_id: string; approve_url: string }

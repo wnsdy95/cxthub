@@ -19,13 +19,13 @@ import (
 var _ outbound.BillingStore = (*PostgresStore)(nil)
 var _ outbound.StorageWriteState = (*PostgresStore)(nil)
 
-const billingSubscriptionColumns = `provider,subscription_id,subject_kind,subject_id,created_by,plan_id,tier,billing_interval,quantity,status,current_period_end,promo,activated_at,shortfall_due_at,created_at,updated_at`
+const billingSubscriptionColumns = `provider,subscription_id,subject_kind,subject_id,created_by,plan_id,tier,billing_interval,quantity,status,current_period_end,promo,activated_at,shortfall_due_at,created_at,updated_at,ended_at`
 
 func scanBillingSubscription(row pgx.Row) (domain.BillingSubscription, error) {
 	var s domain.BillingSubscription
 	var kind, tier, interval, status string
 	err := row.Scan(&s.Provider, &s.SubscriptionID, &kind, &s.Subject.ID, &s.CreatedBy, &s.PlanID, &tier, &interval, &s.Quantity, &status,
-		&s.CurrentPeriodEnd, &s.Promo, &s.ActivatedAt, &s.ShortfallDueAt, &s.CreatedAt, &s.UpdatedAt)
+		&s.CurrentPeriodEnd, &s.Promo, &s.ActivatedAt, &s.ShortfallDueAt, &s.CreatedAt, &s.UpdatedAt, &s.EndedAt)
 	s.Subject.Kind, s.Tier, s.Interval, s.Status = domain.BillingSubjectKind(kind), domain.BillingTier(tier), domain.BillingInterval(interval), domain.BillingStatus(status)
 	return s, err
 }
@@ -65,16 +65,17 @@ func (s *PostgresStore) SaveBillingSubscription(ctx context.Context, sub domain.
 	// A stored subscription keeps its subject and its buyer: a save under
 	// another subject changes nothing and answers a conflict.
 	out, err := scanBillingSubscription(s.db(ctx).QueryRow(ctx, `INSERT INTO billing_subscriptions(`+billingSubscriptionColumns+`)
-		VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16)
+		VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17)
 		ON CONFLICT (provider,subscription_id) DO UPDATE SET
 		  plan_id=excluded.plan_id, tier=excluded.tier, billing_interval=excluded.billing_interval, quantity=excluded.quantity,
 		  status=excluded.status, current_period_end=COALESCE(excluded.current_period_end, billing_subscriptions.current_period_end),
 		  promo=excluded.promo, activated_at=COALESCE(billing_subscriptions.activated_at, excluded.activated_at),
-		  shortfall_due_at=COALESCE(billing_subscriptions.shortfall_due_at, excluded.shortfall_due_at), updated_at=excluded.updated_at
+		  shortfall_due_at=COALESCE(billing_subscriptions.shortfall_due_at, excluded.shortfall_due_at), updated_at=excluded.updated_at,
+		  ended_at=COALESCE(billing_subscriptions.ended_at, excluded.ended_at)
 		WHERE billing_subscriptions.subject_kind=excluded.subject_kind AND billing_subscriptions.subject_id=excluded.subject_id
 		RETURNING `+billingSubscriptionColumns,
 		sub.Provider, sub.SubscriptionID, string(sub.Subject.Kind), sub.Subject.ID, sub.CreatedBy, sub.PlanID, string(sub.Tier), string(sub.Interval), sub.Quantity, string(sub.Status),
-		sub.CurrentPeriodEnd, sub.Promo, sub.ActivatedAt, sub.ShortfallDueAt, sub.CreatedAt, sub.UpdatedAt))
+		sub.CurrentPeriodEnd, sub.Promo, sub.ActivatedAt, sub.ShortfallDueAt, sub.CreatedAt, sub.UpdatedAt, sub.EndedAt))
 	if errors.Is(err, pgx.ErrNoRows) {
 		return domain.BillingSubscription{}, fmt.Errorf("%w: subscription belongs to another space", domain.ErrConflict)
 	}

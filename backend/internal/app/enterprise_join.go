@@ -382,6 +382,11 @@ func (s *IdentityService) RemoveEnterpriseOrganization(ctx context.Context, acto
 		if err := s.checkOrganizationDocumentIdentities(ctx, organizationID); err != nil {
 			return err
 		}
+		// An own plan the enterprise's plan covers ends here, if it has
+		// not yet: a removed organization is on Free at once.
+		if err := s.endSpaceCoveredPlans(ctx, org.NamespaceID); err != nil {
+			return err
+		}
 		if err := est.SetOrganizationEnterprise(ctx, organizationID, ""); err != nil {
 			return err
 		}

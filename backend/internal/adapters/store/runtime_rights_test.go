@@ -19,6 +19,7 @@ const (
 	runtimeRights0178 = "../../../../schemas/db/runtime_rights/0178.sql"
 	runtimeRights0179 = "../../../../schemas/db/runtime_rights/0179.sql"
 	runtimeRights0180 = "../../../../schemas/db/runtime_rights/0180.sql"
+	runtimeRights0181 = "../../../../schemas/db/runtime_rights/0181.sql"
 )
 
 var (
@@ -250,6 +251,19 @@ func TestRuntimeRights0179NameTheTableTheMigrationCreates(t *testing.T) {
 		t.Fatalf("the script gives rights on\n%v\nthe migration creates\n%v", got, want)
 	}
 	if deleted := runtimeRightsDeleted(t, runtimeRights0179); len(deleted) != 0 {
+		t.Fatalf("the script lets writers delete from %v", deleted)
+	}
+}
+
+// The rights script of migration 0181 names the table 0181 creates, and lets
+// no account delete from it: a refund is the record of what was paid back.
+func TestRuntimeRights0181NameTheTableTheMigrationCreates(t *testing.T) {
+	want := migrationTables(t, 181, 181)
+	got := runtimeRightsTables(t, runtimeRights0181)
+	if !slices.Equal(want, []string{"billing_coverage_refunds"}) || !slices.Equal(got, want) {
+		t.Fatalf("the script gives rights on\n%v\nthe migration creates\n%v", got, want)
+	}
+	if deleted := runtimeRightsDeleted(t, runtimeRights0181); len(deleted) != 0 {
 		t.Fatalf("the script lets writers delete from %v", deleted)
 	}
 }

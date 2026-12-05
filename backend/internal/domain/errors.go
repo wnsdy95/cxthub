@@ -71,3 +71,7 @@ var ErrClientUpdateRequired = errors.New("connecting this repository needs a new
 // of a repository that moved away (409 repository_address_in_use). Taking the
 // address over, when asked, ends the old address's redirect.
 var ErrRepositoryAddressInUse = errors.New("this address is the old address of a repository that moved")
+
+// ErrBillingRefundUnavailable is a payment the provider no longer refunds (it
+// is too old, or was refunded already): the operator refunds it by hand.
+var ErrBillingRefundUnavailable = errors.New("the payment provider no longer refunds this payment")
