@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/wnsdy95/cxthub-cli/internal/domain"
+	"github.com/wnsdy95/cxthub-cli/internal/testenv"
 )
 
 type segmentCollectorFunc func(context.Context, string) (domain.SegmentPushResult, error)
@@ -237,7 +238,7 @@ func TestSegmentCollectorDoesNothingWithoutAServerOrItsParts(t *testing.T) {
 // A Git hook only wakes the collector, after its own work, in a repository
 // cxt is set up in.
 func TestGitHooksWakeTheSegmentCollector(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
+	testenv.SetHome(t, t.TempDir())
 	t.Setenv("CXT_REMOTE", "")
 	repo := t.TempDir()
 	activationTestGit(t, repo, "init", "-b", "main")

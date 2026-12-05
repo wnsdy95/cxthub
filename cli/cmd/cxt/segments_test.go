@@ -19,6 +19,7 @@ import (
 
 	"github.com/wnsdy95/cxthub-cli/internal/adapters/gitctx"
 	"github.com/wnsdy95/cxthub-cli/internal/domain"
+	"github.com/wnsdy95/cxthub-cli/internal/testenv"
 )
 
 // segmentsTestTree records every path under root with its type, size and
@@ -123,7 +124,7 @@ func segmentsTestFixture(t *testing.T) (base, repo, sha string) {
 			t.Fatal(err)
 		}
 	}
-	t.Setenv("HOME", home)
+	testenv.SetHome(t, home)
 	mainTestGit(t, repo, "init", "-b", "main")
 	for _, setting := range [][2]string{{"user.name", "cxt test"}, {"user.email", "cxt@example.test"}, {"core.hooksPath", hooks}, {"gc.auto", "0"}, {"commit.gpgsign", "false"}} {
 		mainTestGit(t, repo, "config", setting[0], setting[1])

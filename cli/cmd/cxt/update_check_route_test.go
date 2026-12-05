@@ -12,6 +12,7 @@ import (
 	"github.com/wnsdy95/cxthub-cli/internal/adapters/selfupdate"
 	"github.com/wnsdy95/cxthub-cli/internal/app"
 	"github.com/wnsdy95/cxthub-cli/internal/domain"
+	"github.com/wnsdy95/cxthub-cli/internal/testenv"
 )
 
 // routeReleases counts the update check's requests, and finds the running
@@ -50,7 +51,7 @@ func (routeInstaller) Restore(context.Context, domain.ProgramTarget, domain.Upda
 // repository on the way: no configuration, no container, no git.
 func TestUpdateCheckHookReachesTheUpdaterAlone(t *testing.T) {
 	home := t.TempDir()
-	t.Setenv("HOME", home)
+	testenv.SetHome(t, home)
 	cwd := t.TempDir()
 	t.Chdir(cwd)
 	// Every git the command ran would be this one, which notes each call.

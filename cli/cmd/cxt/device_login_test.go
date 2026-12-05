@@ -10,12 +10,13 @@ import (
 	"testing"
 
 	"github.com/wnsdy95/cxthub-cli/internal/adapters/authcfg"
+	"github.com/wnsdy95/cxthub-cli/internal/testenv"
 )
 
 func TestDeviceLoginRootManualLoginBeforeRepositoryConnection(test *testing.T) {
 	root := test.TempDir()
 	test.Chdir(root)
-	test.Setenv("HOME", test.TempDir())
+	testenv.SetHome(test, test.TempDir())
 	test.Setenv("CXT_TOKEN", "")
 	test.Setenv("CXT_REMOTE", "")
 	test.Setenv("CXT_NO_BROWSER", "1")
