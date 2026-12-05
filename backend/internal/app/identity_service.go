@@ -29,6 +29,7 @@ type IdentityService struct {
 	federation               *federationConfig
 	saml                     *samlConfig
 	enterpriseSettings       EnterpriseSettingsPolicy
+	repositoryStorage        RepositoryStoragePolicy
 }
 
 // NewIdentityService creates an IdentityService.

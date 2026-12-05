@@ -62,6 +62,22 @@ type EnterpriseSettingsPolicy interface {
 	RequireEnterpriseSettings(ctx context.Context, enterpriseID string) error
 }
 
+// RepositoryStoragePolicy puts a repository's storage limit at once, in the
+// caller's transaction: a repository just created, or just moved to another
+// space, is never without its limit until billing's next pass.
+type RepositoryStoragePolicy interface {
+	PutRepositoryStoragePolicy(ctx context.Context, repositoryID string) error
+}
+
+var _ RepositoryStoragePolicy = (*BillingService)(nil)
+
+// PutRepositoryStoragePolicy puts one repository's storage policy (Free,
+// Basic, or none where its space covers it).
+func (b *BillingService) PutRepositoryStoragePolicy(ctx context.Context, repositoryID string) error {
+	_, err := b.store.ApplyBillingPolicies(ctx, &domain.BillingSubject{Kind: domain.BillingSubjectRepository, ID: repositoryID}, b.now())
+	return err
+}
+
 type BillingService struct {
 	provider outbound.BillingProvider
 	store    outbound.BillingStore

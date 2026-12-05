@@ -64,6 +64,9 @@ export interface BillingStorage {
   current_bytes: number;
   limit_bytes: number;
   state: 'metering' | 'active' | 'warning' | 'overage' | 'grace' | 'read_only';
+  /** While a grace lets the subject hold more than its plan: until when, and how much in all. */
+  grace_until?: string | null;
+  grace_limit_bytes?: number;
 }
 export interface EnterpriseSettingsState { open: boolean; grace_until: string | null; reason?: 'no_subscription' | 'bundles' }
 export interface BillingSpace {

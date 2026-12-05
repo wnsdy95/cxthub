@@ -30,11 +30,29 @@ organization on Pro, and an organization or repository of an enterprise on
 Enterprise, buy nothing of their own (409).
 
 **Storage.** Past its limit a unit takes no new uploads (402
-`storage_limit`); nothing is deleted and everything stays readable. This
-release enforces Pro's 100 GiB per organization. Free's 1 GiB and Basic's
-10 GiB are for one repository, which needs storage counted by repository: a
-later release. Until it is out, a space without Pro has no limit, and billing
-should stay off.
+`storage_limit`); nothing is deleted and everything stays readable.
+
+- Free (1 GiB) and Basic (10 GiB) limit one repository. A repository counts
+  everything it holds, a document it shares with another repository of its
+  space included.
+- Pro's 100 GiB is shared by an organization's repositories, and a document
+  they share counts once. A repository of a Pro organization, of an
+  enterprise on Enterprise, or of a space with a plan the operator
+  provisioned has no limit of its own.
+- Counted: conversation documents, secrets and settings, session reports and
+  notes, which users upload and can delete. Not counted: what the server
+  derives, such as the Git host's commits, branches and pull requests, read
+  indexes and usage counters.
+- A repository that held more than 1 GiB when the limits began may hold up to
+  10 GiB for 7 days from the first billing pass that puts Free on it; then,
+  past 1 GiB, it takes no new upload until it holds less or has Basic.
+- A repository has its limit from the moment it is created or moved to
+  another space (in the same transaction), not from billing's next pass.
+  When an organization joins or leaves an enterprise, or a subscription
+  ends, the limits of its repositories follow within five minutes.
+- One account creates at most 20 repositories an hour, personal and
+  organization repositories together (429 past it), since Free includes
+  1 GiB for each.
 
 **Operator alerts** (not limits; nothing is refused): a space without a paid
 plan past 10 GiB, and an enterprise past 1 TiB for each bundle (to offer a

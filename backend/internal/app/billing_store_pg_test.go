@@ -271,8 +271,8 @@ func TestPGBillingPlansBelongToSpaces(t *testing.T) {
 		t.Fatalf("find a malformed repository: %v", err)
 	}
 
-	// A repository's Basic changes no policy of its space (storage is not
-	// counted by repository yet).
+	// A repository's Basic changes no policy of its space: it is a policy of
+	// the repository (storage_repository_pg_test.go).
 	basic := domain.BillingSubscription{Provider: domain.BillingProviderPayPal, SubscriptionID: domain.NewID("I-"), Subject: repoSubject(personalRepo.ID), CreatedBy: owner.ID, PlanID: "P-TEST",
 		Tier: domain.BillingTierBasic, Interval: domain.BillingMonthly, Quantity: 1, Status: domain.BillingActive, ActivatedAt: &now}
 	if _, err := st.SaveBillingSubscription(ctx, basic); err != nil {
