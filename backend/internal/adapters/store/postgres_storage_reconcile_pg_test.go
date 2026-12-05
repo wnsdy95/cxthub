@@ -14,8 +14,8 @@ import (
 )
 
 // storageReconcilePerObjectPG is cxt_storage_reconcile as 0044 defined it: one
-// cxt_storage_apply per differing object. It is the reference the set-based
-// version must match.
+// cxt_storage_apply per differing object. It is the reference 0178's version
+// must match.
 const storageReconcilePerObjectPG = `CREATE OR REPLACE FUNCTION cxt_storage_reconcile(ns text, corrective boolean DEFAULT true) RETURNS void LANGUAGE plpgsql AS $$
 DECLARE row record; a storage_accounts; actual bigint; stamp timestamptz;
 BEGIN
@@ -39,8 +39,8 @@ BEGIN
  UPDATE storage_accounts SET reconciled_at=clock_timestamp(),reconcile_after=clock_timestamp()+interval '24 hours' WHERE namespace_id=ns;
 END $$`
 
-// The set-based reconciliation leaves exactly what the per-object one of 0044
-// left: the same objects, the same ledger rows in the same order with the same
+// 0178's reconciliation, which updates the account once, leaves exactly what
+// the per-object one of 0044 left: the same objects, the same ledger rows in the same order with the same
 // running totals, one stamp per transaction, and the same account totals and
 // transaction markers. It covers a space gaining a repository (0177's
 // backfill), a repository moving between two spaces (a transfer), and a
@@ -133,9 +133,9 @@ func TestPGStorageReconcileMatchesThePerObjectVersion(test *testing.T) {
 		got, fast := run(false)
 		want, slow := run(true)
 		if got != want {
-			test.Fatalf("%s: the set-based reconciliation differs from the per-object one\nset-based:\n%.2000s\nper-object:\n%.2000s", name, got, want)
+			test.Fatalf("%s: 0178's reconciliation differs from 0044's\n0178:\n%.2000s\n0044:\n%.2000s", name, got, want)
 		}
-		test.Logf("%s, %d objects: set-based %v, per-object %v", name, objects, fast, slow)
+		test.Logf("%s, %d objects: 0178 %v, 0044 %v", name, objects, fast, slow)
 	}
 
 	compare("a space gains a repository", fmt.Sprintf(`UPDATE repositories SET owner_namespace_id='%s' WHERE id='%s'`, home, repository), home)

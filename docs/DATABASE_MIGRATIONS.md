@@ -56,9 +56,9 @@ and offline tooling; production roots do not receive its apply capability.
 ## Current release catalog
 
 This source release requires the complete 178-file SQL bundle, from
-`0001_init.sql` through `0178_storage_reconcile_set_based.sql`. Its catalog
+`0001_init.sql` through `0178_storage_reconcile_single_pass.sql`. Its catalog
 digest is
-`806db06564df453d83e3e72ed9690476069e8052051fc0dd55c51c313f724091`, matching
+`92720d2149ac9c17d68ef80d6bd78e6908255a7df13d0b75c6534c11c4da6f3e`, matching
 `releasedMigrationCatalogSHA256` in
 `backend/internal/adapters/store/migration_manifest.go`. Ship that exact bundle
 with the corresponding API, MCP, worker and operator artifacts. The current
@@ -548,9 +548,10 @@ reconciling N objects took time in proportion to N squared, and the deferred
 quota check ran once per object at commit. 0177 ran for well over an hour on
 production for 58,464 objects, and a transfer of a large repository would take
 as long (both its spaces are reconciled), longer than a web request lasts. The
-new version computes the differences once and writes them in single
-statements, with the same objects, ledger rows and totals (24,000 objects: 63 s
-before, 1 s after, on one CPU).
+new version walks the differences once, writes each object by its key, and
+updates the account row once at the end, with the same objects, ledger rows
+and totals. On one CPU, a space gaining 24,000 objects took 62 s before and 1 s
+after, and moving them to another space 115 s before and 2 s after.
 
 Apply it before moving a large repository to another space. `CREATE OR
 REPLACE` keeps the function's owner and grants, so there is no rights step.
@@ -560,7 +561,7 @@ release (`{"mode":"apply","applied":1,"verified":true}`), check without
 `--apply`, and deploy both services of this release. To see that it worked:
 
 ```sql
-SELECT pg_get_functiondef('cxt_storage_reconcile(text,boolean)'::regprocedure) LIKE '%MATERIALIZED%';  -- true
+SELECT pg_get_functiondef('cxt_storage_reconcile(text,boolean)'::regprocedure) NOT LIKE '%cxt_storage_apply%';  -- true
 ```
 
 0178 is fixed forward: a previous release calls the function the same way.
