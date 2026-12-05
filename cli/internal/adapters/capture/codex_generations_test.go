@@ -7,6 +7,8 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+
+	"github.com/wnsdy95/cxthub-cli/internal/testenv"
 )
 
 const rolloverSession = "11111111-1111-4111-8111-111111111111"
@@ -35,7 +37,7 @@ func TestCodexCurrentGenerationRejectsInvalidFilenameBinding(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			home := t.TempDir()
-			t.Setenv("HOME", home)
+			testenv.SetHome(t, home)
 			cwd := stagingSourceRepo(t)
 			path := writeRollover(t, home, cwd, name, "2026-10-09T23:19:52.995Z")
 			if err := NewCodexCapture().ValidateCurrentSession(context.Background(), path); !errors.Is(err, ErrSessionIdentityMismatch) {

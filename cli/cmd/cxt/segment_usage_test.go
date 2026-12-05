@@ -173,8 +173,8 @@ func TestSegmentsPushUsageSendsOnlyTokenUsage(t *testing.T) {
 	if err := json.Unmarshal([]byte(out), &result); err != nil {
 		t.Fatalf("output is not a result: %v\n%s", err, out)
 	}
-	if len(fake.puts) != reports || fake.uploaded != chunks || len(fake.summaries) != summaries || !reflect.DeepEqual(before, segmentsTestTree(t, filepath.Dir(repo))) {
-		t.Fatal("a usage-only run sent a report, a conversation or a summary, or wrote a file")
+	if diff := segmentsTestTreeDiff(before, segmentsTestTree(t, filepath.Dir(repo))); len(fake.puts) != reports || fake.uploaded != chunks || len(fake.summaries) != summaries || diff != "" {
+		t.Fatalf("a usage-only run sent a report, a conversation or a summary, or wrote a file:\n%s", diff)
 	}
 	if got := sessionsOf(usageSent(t, fake)); !reflect.DeepEqual(got, []string{"counted", "fork", "original"}) || result.Stored != 3 || result.NotOnServer != 1 || result.NotSent != "" {
 		t.Fatalf("usage sent for %v: %+v", got, result)

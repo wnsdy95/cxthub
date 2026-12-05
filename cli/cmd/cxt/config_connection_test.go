@@ -17,10 +17,11 @@ import (
 	"github.com/wnsdy95/cxthub-cli/internal/adapters/authcfg"
 	"github.com/wnsdy95/cxthub-cli/internal/adapters/remotecfg"
 	"github.com/wnsdy95/cxthub-cli/internal/domain"
+	"github.com/wnsdy95/cxthub-cli/internal/testenv"
 )
 
 func TestConfigCoordinationFrozenHTTPDestinationAndCredentials(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
+	testenv.SetHome(t, t.TempDir())
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
 	t.Setenv("GIT_CONFIG_GLOBAL", os.DevNull)
 	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
@@ -103,7 +104,7 @@ func TestConfigCoordinationFrozenHTTPDestinationAndCredentials(t *testing.T) {
 }
 
 func TestConfigCoordinationCredentialBoundary(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
+	testenv.SetHome(t, t.TempDir())
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
 	cfg := config{RemoteEndpoint: "https://origin.test/api/v1", RemoteToken: "origin-fixture"}
 	if err := authcfg.Save("other.test", "other-fixture"); err != nil {

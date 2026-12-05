@@ -14,6 +14,7 @@ import (
 	"testing"
 
 	"github.com/wnsdy95/cxthub-cli/internal/domain"
+	"github.com/wnsdy95/cxthub-cli/internal/testenv"
 )
 
 // sessionUploadDoc is the hash a synthetic document is known by.
@@ -69,7 +70,7 @@ func sessionUploadKept(t *testing.T, dir string) map[string]int64 {
 	kept := map[string]int64{}
 	for _, entry := range entries {
 		info, err := entry.Info()
-		if err != nil || info.Mode().Perm() != 0o600 {
+		if err != nil || (testenv.HasPermissionBits() && info.Mode().Perm() != 0o600) {
 			t.Fatalf("%s: %v %v", entry.Name(), info, err)
 		}
 		kept[strings.TrimSuffix(entry.Name(), ".json.gz")[:1]] = info.ModTime().UnixNano()
@@ -90,7 +91,7 @@ func TestSessionUploadFilesKeepWhatWasSent(t *testing.T) {
 	first := filepath.Join("conversation", strings.Repeat("a", 64)+".json.gz")
 	for _, name := range []string{"report.json", first, "log.jsonl"} {
 		info, err := os.Stat(filepath.Join(dir, name))
-		if err != nil || info.Mode().Perm() != 0o600 {
+		if err != nil || (testenv.HasPermissionBits() && info.Mode().Perm() != 0o600) {
 			t.Fatalf("%s: %v %v", name, info, err)
 		}
 	}
