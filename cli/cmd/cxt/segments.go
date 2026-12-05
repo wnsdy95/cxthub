@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"time"
 
 	"github.com/wnsdy95/cxthub-cli/internal/adapters/backendclient"
@@ -47,7 +48,7 @@ func newSegmentReporter(cache string) (*app.SegmentReportService, error) {
 
 // newSegmentUploader adds the repository's server to the same readers. It
 // builds no local store.
-func newSegmentUploader(cfg config, cache string) (*app.SegmentUploadService, error) {
+func newSegmentUploader(cfg config, cache string, background bool) (*app.SegmentUploadService, error) {
 	reports, err := newSegmentReporter(cache)
 	if err != nil {
 		return nil, err
@@ -71,9 +72,15 @@ func newSegmentUploader(cfg config, cache string) (*app.SegmentUploadService, er
 	if err != nil {
 		return nil, err
 	}
+	// The collector runs while the person works: it masks a conversation
+	// with half of the computer at most. A push someone waits for uses all.
+	scrubWorkers := 0
+	if background {
+		scrubWorkers = max(1, runtime.GOMAXPROCS(0)/2)
+	}
 	service.WithSessionContent(content, map[domain.ProviderKind]outbound.SessionContentSource{
-		domain.ProviderClaude: sessionrecords.NewClaudeContent(),
-		domain.ProviderCodex:  sessionrecords.NewCodexContent(filepath.Dir(codexSessions)),
+		domain.ProviderClaude: sessionrecords.NewClaudeContent().WithScrubWorkers(scrubWorkers),
+		domain.ProviderCodex:  sessionrecords.NewCodexContent(filepath.Dir(codexSessions)).WithScrubWorkers(scrubWorkers),
 	})
 	// A session is written down at each commit it made, by the rules a
 	// capture's memory is made by: from the segment that ends at the commit,
@@ -121,7 +128,7 @@ func newSegmentCollector(cfg config) (inbound.SegmentCollector, *gitctx.Collecto
 	if dir, err := os.UserCacheDir(); err == nil {
 		cache = filepath.Join(dir, "cxthub", "session-records-v1")
 	}
-	service, err := newSegmentUploader(cfg, cache)
+	service, err := newSegmentUploader(cfg, cache, true)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -158,7 +165,7 @@ func newSegmentCare() *app.SegmentCareService {
 // newSegmentCareWithServer adds the repository's server and the uploader,
 // for what changes a session there.
 func newSegmentCareWithServer(cfg config) (*app.SegmentCareService, error) {
-	uploader, err := newSegmentUploader(cfg, "")
+	uploader, err := newSegmentUploader(cfg, "", false)
 	if err != nil {
 		return nil, err
 	}
