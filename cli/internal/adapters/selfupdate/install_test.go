@@ -41,7 +41,16 @@ func newFixture(t *testing.T, change func(*fixture)) *fixture {
 	t.Helper()
 	f := &fixture{t: t, key: newTestKey(t), program: fakeProgram("9.9.9"), env: map[string]string{}, now: time.Date(2026, 12, 5, 9, 0, 0, 0, time.UTC),
 		goos: "linux", goarch: "amd64", autoAfterFromNowDiff: -time.Hour}
-	f.home, f.bin = t.TempDir(), t.TempDir()
+	f.home = t.TempDir()
+	// The program's folder is named as the installer names it: Inspect
+	// reports the file itself, its symbolic links resolved, and refuses or
+	// allows a write by its folder. On macOS t.TempDir is under /var, a link
+	// to /private/var.
+	bin, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.bin = bin
 	f.target = filepath.Join(f.bin, "cxt")
 	if change != nil {
 		change(f)
