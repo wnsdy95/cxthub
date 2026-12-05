@@ -170,6 +170,12 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- `cxt help` shows `cxt update auto` without a value, which says whether
+  automatic updates are on, says that `cxt secrets --rotate` is for a push
+  only, and names the placeholders of `cxt login`, `cxt secrets` and
+  `cxt hook` as their own usage does. New tests fail when `cxt help` and the
+  CLI reference show different commands or subcommands, or when a README shows
+  a command or flag cxt refuses.
 - A commit's summary says what was done in the segment of the session that
   ends at that commit. cxt wrote it from the whole conversation up to the
   commit, on the newest summary the coding tool had written when it compacted
