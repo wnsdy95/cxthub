@@ -87,14 +87,3 @@ func keepRepoID(fields map[string]json.RawMessage, remote string, id domain.Cont
 	return nil
 }
 
-// ForgetRepoID drops the content ID kept for a remote address: the address
-// derives the repository's ID again.
-func ForgetRepoID(ctx context.Context, expected Observation, remote string) error {
-	canonical, err := CanonicalURL(remote)
-	if err != nil {
-		return err
-	}
-	return mutate(ctx, expected.root, &expected, func(fields map[string]json.RawMessage, _ Observation) error {
-		return keepRepoID(fields, canonical, "")
-	})
-}

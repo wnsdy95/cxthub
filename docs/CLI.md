@@ -79,7 +79,9 @@ working until another repository takes that address over; its uploads are then
 refused with the repository's address now, and setup with that address moves
 the clone there. To connect the clone to the repository that took the address
 instead, remove `origin` first (`cxt remote remove origin`) and run setup with
-the address.
+the address. After an operator gives a repository a new ID
+(`cxt-admin repo-address`), a clone that kept its old ID is connected again the
+same way: setup with an unchanged address does not change a kept ID.
 
 A clone that reaches its
 server through a [transport endpoint](https://github.com/wnsdy95/cxthub/blob/main/cli/TRANSPORT_MIGRATION.md) keeps the
