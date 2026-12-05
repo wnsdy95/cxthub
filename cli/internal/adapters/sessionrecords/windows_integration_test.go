@@ -233,6 +233,27 @@ func TestWindowsCodexDatabasesAreReadIdleWhileWrittenAndWithoutSQLite(t *testing
 		t.Fatalf("command folder = %q", command.Folder)
 	}
 
+	// With the cache: the first read fills it through the cache's own
+	// statements (codexRowOf), the second is answered from it. Both give
+	// what the reader without a cache gave.
+	cacheDir := filepath.Join(t.TempDir(), "cache")
+	cached := NewCodexRecords(home, gitctx.NormalizeRemoteURL).WithCache(cacheDir)
+	for round := 1; round <= 2; round++ {
+		batch, err := cached.ReadSessionRecords(context.Background(), scope)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(batch.Unread) != 0 || ids(batch) != "by-command,by-start" {
+			t.Fatalf("cached read %d: sessions %s, unread %+v", round, ids(batch), batch.Unread)
+		}
+		if got := sessionByID(t, batch, "by-command").Items[0].Commands[0].Folder; got != command.Folder {
+			t.Fatalf("cached read %d: command folder = %q, want %q", round, got, command.Folder)
+		}
+	}
+	if entries, err := os.ReadDir(cacheDir); err != nil || len(entries) == 0 {
+		t.Fatalf("the cache kept nothing: %v", err)
+	}
+
 	// While a writer keeps the log: its newest item, still only in the log,
 	// is read.
 	writer := exec.Command("sqlite3", history)

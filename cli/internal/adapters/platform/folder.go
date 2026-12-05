@@ -44,11 +44,15 @@ func windowsFolderKey(folder string) string {
 	if folder == "" {
 		return folder
 	}
-	switch {
-	case strings.HasPrefix(folder, `\\?\UNC\`), strings.HasPrefix(folder, `//?/UNC/`):
-		folder = `//` + folder[len(`\\?\UNC\`):]
-	case strings.HasPrefix(folder, `\\?\`), strings.HasPrefix(folder, `//?/`):
-		folder = folder[len(`\\?\`):]
+	// The long-path (\\?\) and device (\\.\) prefixes, in either separator,
+	// and UNC in any case: \\?\UNC\server\share is \\server\share.
+	if len(folder) >= 4 && isSeparator(folder[0]) && isSeparator(folder[1]) && (folder[2] == '?' || folder[2] == '.') && isSeparator(folder[3]) {
+		rest := folder[4:]
+		if len(rest) >= 4 && strings.EqualFold(rest[:3], "UNC") && isSeparator(rest[3]) {
+			folder = `//` + rest[4:]
+		} else {
+			folder = rest
+		}
 	}
 	folder = strings.ReplaceAll(folder, `\`, "/")
 	unc := strings.HasPrefix(folder, "//")
@@ -77,6 +81,8 @@ func windowsFolderKey(folder string) string {
 	}
 	return folder
 }
+
+func isSeparator(b byte) bool { return b == '\\' || b == '/' }
 
 func isDriveRoot(folder string) bool {
 	return len(folder) == 3 && folder[1] == ':' && folder[2] == '/' && isASCIILetter(folder[0])

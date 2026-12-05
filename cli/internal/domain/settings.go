@@ -76,18 +76,24 @@ func ValidateSettingsBundle(expectedKind string, expectedHash ContentHash, bundl
 	return nil
 }
 
-// SettingsNamesClashWithoutCase returns two paths of the bundle that name
-// the same file where file names are compared without regard to case, as on
-// Windows, or ok false. Such a bundle is valid, and is written as it is where
-// case matters; where it does not, one file would take the other's place.
+// SettingsNamesClashWithoutCase returns two names in the bundle, of files or
+// of the folders that hold them, that name one file or folder where names
+// are compared without regard to case, as on Windows, or ok false: Agents/a.md
+// and agents/b.md would land in one folder there. Such a bundle is valid, and
+// is written as it is where case matters; where it does not, one name would
+// take the other's place.
 func SettingsNamesClashWithoutCase(bundle SettingsBundle) (first, second string, ok bool) {
-	seen := make(map[string]string, len(bundle.Files))
+	seen := map[string]string{}
 	for _, file := range bundle.Files {
-		key := strings.ToLower(path.Clean(file.Path))
-		if earlier, dup := seen[key]; dup {
-			return earlier, file.Path, true
+		parts := strings.Split(path.Clean(file.Path), "/")
+		for end := 1; end <= len(parts); end++ {
+			name := strings.Join(parts[:end], "/")
+			key := strings.ToUpper(name)
+			if earlier, dup := seen[key]; dup && earlier != name {
+				return earlier, name, true
+			}
+			seen[key] = name
 		}
-		seen[key] = file.Path
 	}
 	return "", "", false
 }

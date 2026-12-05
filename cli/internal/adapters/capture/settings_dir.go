@@ -68,7 +68,7 @@ func WriteSettingsDir(repoRoot, expectedKind string, expectedHash domain.Content
 		return 0, err
 	}
 	if first, second, clash := domain.SettingsNamesClashWithoutCase(bundle); clash && platform.FoldersIgnoreCase {
-		return 0, fmt.Errorf("the settings name %q and %q, which this system's file names cannot tell apart; nothing was written", first, second)
+		return 0, fmt.Errorf("the settings names %q and %q differ only in case, which this system's file names cannot tell apart; nothing was written", first, second)
 	}
 	absRepo, err := filepath.Abs(repoRoot)
 	if err != nil {

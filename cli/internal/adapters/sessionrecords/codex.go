@@ -271,7 +271,13 @@ func codexCacheKey(home string, scope domain.SessionRecordScope) string {
 	if len(scope.Folders) > 0 {
 		clone = scope.Folders[0]
 	}
-	return home + "\x00" + clone + "\x00" + scope.Origin
+	key := home + "\x00" + clone + "\x00" + scope.Origin
+	if scope.CaseInsensitive {
+		// An answer kept for a scope compared with case is not one for the
+		// same folders compared without (codexAnswer keeps no flag).
+		key += "\x00case-insensitive"
+	}
+	return key
 }
 
 // What the readers say of what they could not read.

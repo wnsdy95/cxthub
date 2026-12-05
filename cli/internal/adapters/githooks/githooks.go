@@ -86,6 +86,21 @@ exit "$user_status"
 `, version, shellQuote(platform.HookProgramPath(cxtBin)))
 }
 
+// namesProgramAsHooksDo reports whether the program a script names on its
+// CXT= line is written as platform.HookProgramPath writes it. On Unix that
+// is the path unchanged, so every script does.
+func namesProgramAsHooksDo(text string) bool {
+	for _, line := range strings.Split(text, "\n") {
+		quoted, ok := strings.CutPrefix(strings.TrimRight(line, "\r"), "CXT='")
+		if !ok || !strings.HasSuffix(quoted, "'") {
+			continue
+		}
+		program := strings.ReplaceAll(strings.TrimSuffix(quoted, "'"), `'"'"'`, "'")
+		return platform.HookProgramPath(program) == program
+	}
+	return true
+}
+
 // Install installs the Git hooks and returns a list of installed hook names.
 // Existing user hooks are preserved as <name>.pre-cxt for chaining. Hooks of
 // an earlier version that this one does not install are removed.
@@ -126,9 +141,11 @@ func Install(repoRoot string) ([]string, error) {
 	return installed, nil
 }
 
-// Upgrade replaces hook scripts an earlier version installed. It does nothing
-// in a repository where cxt installed no hook, and nothing when every script
-// is already this version's.
+// Upgrade replaces hook scripts an earlier version installed, and a script
+// of this version that names the program otherwise than HookProgramPath
+// does: on Windows, one a preview wrote with '\' before it named the program
+// with '/'. It does nothing in a repository where cxt installed no hook, and
+// nothing when every script is already this version's.
 func Upgrade(repoRoot string) error {
 	dir, err := hooksDir(repoRoot)
 	if err != nil {
@@ -136,7 +153,7 @@ func Upgrade(repoRoot string) error {
 	}
 	for _, name := range append(append([]string{}, HookNames...), earlierHookNames...) {
 		b, err := providerfs.ReadRegularFile(filepath.Join(dir, name))
-		if err == nil && strings.Contains(string(b), Marker) && !strings.Contains(string(b), version+" ") {
+		if err == nil && strings.Contains(string(b), Marker) && (!strings.Contains(string(b), version+" ") || !namesProgramAsHooksDo(string(b))) {
 			_, err := Install(repoRoot)
 			return err
 		}

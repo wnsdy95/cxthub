@@ -45,3 +45,11 @@ func containsLine(text, line string) bool {
 	}
 	return false
 }
+
+func TestEveryUnixScriptNamesTheProgramAsHooksDo(t *testing.T) {
+	for _, program := range []string{"/usr/local/bin/cxt", `/home/o'brien/my tools\bin/cxt`, "cxt"} {
+		if !namesProgramAsHooksDo(script(program)) {
+			t.Errorf("the script for %q would be rewritten at every hook", program)
+		}
+	}
+}

@@ -26,3 +26,4 @@
 
 # Folders and the SQLite URI as Windows names them.
 ./internal/adapters/sessionrecords TestSQLiteImmutableURINamesWindowsPathsAsSQLiteReadsThem
+./internal/adapters/githooks TestWindowsScriptsWithBackslashesAreRewritten

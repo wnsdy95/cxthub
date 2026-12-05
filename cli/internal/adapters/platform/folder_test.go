@@ -15,7 +15,8 @@ func TestWindowsFolderKeyGivesEverySpellingOfAFolderOneKey(t *testing.T) {
 			`C:\Users\Jane Doe\repo`, `C:/Users/Jane Doe/repo`, `c:\Users\Jane Doe\repo\`,
 			`\\?\C:\Users\Jane Doe\repo`, `//?/C:/Users/Jane Doe/repo`, `C:\Users\\Jane Doe\.\repo`,
 		}},
-		{"//server/share/repo", []string{`\\server\share\repo`, `//server/share/repo/`, `\\?\UNC\server\share\repo`}},
+		{"//server/share/repo", []string{`\\server\share\repo`, `//server/share/repo/`, `\\?\UNC\server\share\repo`, `\\?\unc\server\share\repo`, `//?/UNC/server/share/repo`}},
+		{"C:/repo", []string{`\\.\C:\repo`, `//./C:/repo`, `\\?\c:\repo`}},
 		{"C:/", []string{`C:\`, `c:/`, `\\?\C:\`}},
 		{"", []string{""}},
 	}

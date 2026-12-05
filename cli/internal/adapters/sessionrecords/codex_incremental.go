@@ -166,7 +166,7 @@ func (r *CodexRecords) giveWay(ctx context.Context, scope domain.SessionRecordSc
 		return batch, err
 	}
 	if sameStamps(databaseStamps(latestVersionedFile(r.home, "state_", ".sqlite"), latestVersionedFile(r.home, "thread_history_", ".sqlite")), before) {
-		storeCache(answer, codexAnswer{Version: recordCacheVersion, Before: before, Scope: scope, Batch: batch})
+		storeCache(answer, codexAnswer{Version: recordCacheVersion, Before: before, Scope: SessionRecordScope{Folders: scope.Folders, Origin: scope.Origin}, Batch: batch})
 	}
 	return batch, nil
 }

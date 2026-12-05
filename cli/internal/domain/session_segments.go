@@ -6,6 +6,7 @@ import (
 	"strings"
 	"time"
 	"unicode"
+	"unicode/utf8"
 )
 
 // Session segments cut a recorded AI session at the commits it made.
@@ -765,14 +766,20 @@ func (r worktreeRoots) of(folder string) int {
 	return best
 }
 
+// deepest returns the worktree of the deepest root holding folder, or -1,
+// and where that root ends in folder: its length in bytes of folder, which
+// without regard to case can differ from the root's own.
 func (r worktreeRoots) deepest(folder string) (int, int) {
-	best, length := -1, -1
+	best, rootLength, end := -1, -1, -1
 	for index, root := range r.paths {
-		if len(root) > length && folderWithin(folder, root, r.caseInsensitive) {
-			best, length = r.index[index], len(root)
+		if len(root) <= rootLength {
+			continue
+		}
+		if at, ok := folderWithinAt(folder, root, r.caseInsensitive); ok {
+			best, rootLength, end = r.index[index], len(root), at
 		}
 	}
-	return best, length
+	return best, end
 }
 
 // nestedWorktreeFolders are where tools keep worktrees inside another
@@ -826,10 +833,17 @@ func (s SessionRecordScope) Holds(folder string) bool {
 // folderWithin reports whether folder is root or inside it. Both are in the
 // form the adapters give folders: separated by '/', without a trailing one.
 func folderWithin(folder, root string, caseInsensitive bool) bool {
+	_, ok := folderWithinAt(folder, root, caseInsensitive)
+	return ok
+}
+
+// folderWithinAt is folderWithin, and also where root ends in folder.
+func folderWithinAt(folder, root string, caseInsensitive bool) (int, bool) {
 	if !caseInsensitive {
-		return folder == root || strings.HasPrefix(folder, root+"/")
+		return len(root), folder == root || strings.HasPrefix(folder, root+"/")
 	}
-	return strings.EqualFold(folder, root) || hasFolderPrefix(folder, root+"/", true)
+	end, ok := upperCasePrefix(folder, root)
+	return end, ok && (end == len(folder) || folder[end] == '/')
 }
 
 // hasFolderPrefix is strings.HasPrefix, without regard to case when
@@ -838,7 +852,36 @@ func hasFolderPrefix(folder, prefix string, caseInsensitive bool) bool {
 	if !caseInsensitive {
 		return strings.HasPrefix(folder, prefix)
 	}
-	return len(folder) >= len(prefix) && strings.EqualFold(folder[:len(prefix)], prefix)
+	_, ok := upperCasePrefix(folder, prefix)
+	return ok
+}
+
+// upperCasePrefix reports whether s begins with prefix when each character
+// of both is taken in its simple upper case, as NTFS compares names (one
+// character at a time, by a table of upper cases), and returns the length
+// in bytes of that beginning of s. strings.EqualFold is not used: it takes
+// as equal names NTFS keeps apart, such as the Kelvin sign and k, and its
+// matches can differ in length in bytes. A byte that is not UTF-8 matches
+// only itself.
+func upperCasePrefix(s, prefix string) (int, bool) {
+	at := 0
+	for index := 0; index < len(prefix); {
+		if at >= len(s) {
+			return 0, false
+		}
+		want, wantSize := utf8.DecodeRuneInString(prefix[index:])
+		got, gotSize := utf8.DecodeRuneInString(s[at:])
+		switch {
+		case want == utf8.RuneError && wantSize == 1, got == utf8.RuneError && gotSize == 1:
+			if wantSize != gotSize || prefix[index] != s[at] {
+				return 0, false
+			}
+		case want != got && unicode.ToUpper(want) != unicode.ToUpper(got):
+			return 0, false
+		}
+		index, at = index+wantSize, at+gotSize
+	}
+	return at, true
 }
 
 type commitIndex struct {
