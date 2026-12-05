@@ -21,6 +21,12 @@ func openNoFollow(name string, flag int, perm os.FileMode) (*os.File, error) {
 	if err != nil {
 		return nil, err
 	}
+	return refuseReparsePoint(f, name)
+}
+
+// refuseReparsePoint closes f and fails with ELOOP when f, opened with
+// FILE_FLAG_OPEN_REPARSE_POINT, is a reparse point that is not a plain file.
+func refuseReparsePoint(f *os.File, name string) (*os.File, error) {
 	info, err := f.Stat()
 	if err != nil {
 		_ = f.Close()
@@ -37,8 +43,25 @@ func openNoFollow(name string, flag int, perm os.FileMode) (*os.File, error) {
 // FILE_SHARE_READ and FILE_SHARE_WRITE that os.Open passes, so that another
 // process may rename or delete the file meanwhile, as on Unix. The handle is
 // not inheritable (no SECURITY_ATTRIBUTES), as os.Open's is not, and it is
-// opened for synchronous I/O, as os.Open opens it.
-func openShared(name string) (*os.File, error) {
+// opened for synchronous I/O, as os.Open opens it. Like os.Open it passes
+// FILE_FLAG_BACKUP_SEMANTICS, which a folder needs to be opened at all, so
+// that a link to a folder reaches the reparse point check of
+// openSharedNoFollow and is refused with ELOOP, not ERROR_ACCESS_DENIED.
+func openShared(name string) (*os.File, error) { return createShared(name, 0) }
+
+// openSharedNoFollow is openShared with FILE_FLAG_OPEN_REPARSE_POINT, and
+// refuses what openNoFollow refuses, with ELOOP.
+func openSharedNoFollow(name string) (*os.File, error) {
+	f, err := createShared(name, syscall.FILE_FLAG_OPEN_REPARSE_POINT)
+	if err != nil {
+		return nil, err
+	}
+	return refuseReparsePoint(f, name)
+}
+
+// createShared opens name for reading with every share mode, and with the
+// CreateFile flags given.
+func createShared(name string, flags uint32) (*os.File, error) {
 	if name == "" {
 		return nil, &os.PathError{Op: "open", Path: name, Err: syscall.ERROR_FILE_NOT_FOUND}
 	}
@@ -47,7 +70,7 @@ func openShared(name string) (*os.File, error) {
 		return nil, &os.PathError{Op: "open", Path: name, Err: err}
 	}
 	h, err := syscall.CreateFile(path, syscall.GENERIC_READ, syscall.FILE_SHARE_READ|syscall.FILE_SHARE_WRITE|syscall.FILE_SHARE_DELETE,
-		nil, syscall.OPEN_EXISTING, syscall.FILE_ATTRIBUTE_NORMAL, 0)
+		nil, syscall.OPEN_EXISTING, syscall.FILE_ATTRIBUTE_NORMAL|syscall.FILE_FLAG_BACKUP_SEMANTICS|flags, 0)
 	if err != nil {
 		return nil, &os.PathError{Op: "open", Path: name, Err: err}
 	}

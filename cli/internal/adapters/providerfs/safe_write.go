@@ -6,6 +6,8 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+
+	"github.com/wnsdy95/cxthub-cli/internal/adapters/platform"
 )
 
 // EnsureRealDir creates path and rejects a symlink or non-directory at the
@@ -52,7 +54,7 @@ func OpenRegularFile(path string) (*os.File, error) {
 	if dirInfo.Mode()&os.ModeSymlink != 0 || !dirInfo.IsDir() {
 		return nil, fmt.Errorf("unsafe input directory %q: real directory required", dir)
 	}
-	return os.Open(path)
+	return platform.OpenShared(path)
 }
 
 func ReadRegularFile(path string) ([]byte, error) {
@@ -104,7 +106,7 @@ func OpenRepoFile(repoRoot, relative string) (*os.File, error) {
 			return nil, fmt.Errorf("unsafe repository file %q: regular file required", current)
 		}
 	}
-	return os.Open(current)
+	return platform.OpenShared(current)
 }
 
 func ReadRepoFile(repoRoot, relative string) ([]byte, error) {
@@ -214,13 +216,7 @@ func WriteRepoFileDurable(repoRoot, relative string, data []byte, perm os.FileMo
 		return err
 	}
 	for dir := filepath.Dir(filepath.Join(root, relative)); ; dir = filepath.Dir(dir) {
-		f, err := os.Open(dir)
-		if err != nil {
-			return err
-		}
-		err = f.Sync()
-		_ = f.Close()
-		if err != nil {
+		if err := platform.SyncDir(dir); err != nil {
 			return err
 		}
 		if dir == root {
@@ -269,5 +265,5 @@ func WriteRegularFileAtomic(path string, data []byte, perm os.FileMode) error {
 	if err := tmp.Close(); err != nil {
 		return err
 	}
-	return os.Rename(tmpName, path)
+	return platform.Rename(tmpName, path)
 }
