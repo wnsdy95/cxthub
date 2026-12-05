@@ -141,7 +141,6 @@ type BillingService struct {
 
 	mu       sync.Mutex
 	verified map[domain.BillingPlanKey]bool
-	alerted  map[string]time.Time
 }
 
 var _ EnterpriseSettingsPolicy = (*BillingService)(nil)
@@ -170,7 +169,7 @@ func NewBillingService(provider outbound.BillingProvider, store outbound.Billing
 		byPlanID[id] = key
 	}
 	return &BillingService{provider: provider, store: store, config: config, byPlanID: byPlanID, now: func() time.Time { return time.Now().UTC() },
-		verified: map[domain.BillingPlanKey]bool{}, alerted: map[string]time.Time{}}, nil
+		verified: map[domain.BillingPlanKey]bool{}}, nil
 }
 
 var billingProviderID = regexp.MustCompile(`^[A-Za-z0-9-]{1,64}$`)
@@ -634,6 +633,12 @@ func (b *BillingService) activationRefusal(ctx context.Context, read outbound.Bi
 			return "", err
 		}
 	}
+	// A promotion's price is had only by a subscription that activates
+	// while the promotion runs, or shortly after: an approval link opened
+	// at the end of the promotion still works.
+	if key.Promo && b.now().After(b.config.Promotion.Until.Add(domain.BillingPromotionActivationGrace)) {
+		return "the launch promotion had ended", nil
+	}
 	reason := ""
 	for _, other := range others {
 		switch {
@@ -1005,7 +1010,12 @@ func (b *BillingService) StopCoveredRenewals(ctx context.Context) error {
 		if covered == "" {
 			continue
 		}
-		if err := b.provider.CancelSubscription(ctx, sub.SubscriptionID, "Covered by the "+string(covered)+" plan of the space it is in on CXTHub"); err != nil && !errors.Is(err, domain.ErrConflict) {
+		if err := b.provider.CancelSubscription(ctx, sub.SubscriptionID, "Covered by the "+string(covered)+" plan of the space it is in on CXTHub"); errors.Is(err, domain.ErrNotFound) {
+			// As Refresh: a subscription the provider does not know (a
+			// sandbox one after the switch to live) has nothing to stop.
+			log.Printf("billing: subscription %s is unknown to the provider; no renewal to stop", sub.SubscriptionID)
+			continue
+		} else if err != nil && !errors.Is(err, domain.ErrConflict) {
 			errs = append(errs, err)
 			continue
 		}
@@ -1059,21 +1069,21 @@ func (b *BillingService) Pass(ctx context.Context) error {
 	alerts, err := b.store.BillingOperatorAlerts(ctx, b.now())
 	errs = append(errs, err)
 	for _, alert := range alerts {
-		key := alert.Subject.String()
-		b.mu.Lock()
-		last, told := b.alerted[key]
-		due := !told || b.now().Sub(last) >= 24*time.Hour
-		if due {
-			b.alerted[key] = b.now()
+		// At most once a subject a day, across restarts and processes.
+		due, err := b.store.ClaimBillingAlert(ctx, alert.Subject, b.now())
+		if err != nil {
+			errs = append(errs, err)
+			continue
 		}
-		b.mu.Unlock()
 		if !due {
 			continue
 		}
 		if alert.Subject.Kind == domain.BillingSubjectEnterprise {
-			log.Printf("billing: operator alert: enterprise %s holds %d bytes, over the %d bytes of its bundles; offer a custom contract", alert.Slug, alert.CurrentBytes, alert.AlertBytes)
+			log.Printf("billing: operator alert: enterprise %s (%s) holds %d bytes, over the %d bytes of its bundles; offer a custom contract", alert.Subject.ID, alert.Slug, alert.CurrentBytes, alert.AlertBytes)
+		} else if alert.Slug != "" {
+			log.Printf("billing: operator alert: space %s (organization %s) without a paid plan holds %d bytes, over %d bytes", alert.Subject.ID, alert.Slug, alert.CurrentBytes, alert.AlertBytes)
 		} else {
-			log.Printf("billing: operator alert: space %s without a paid plan holds %d bytes, over %d bytes", alert.Slug, alert.CurrentBytes, alert.AlertBytes)
+			log.Printf("billing: operator alert: space %s (personal) without a paid plan holds %d bytes, over %d bytes", alert.Subject.ID, alert.CurrentBytes, alert.AlertBytes)
 		}
 	}
 	return errors.Join(errs...)

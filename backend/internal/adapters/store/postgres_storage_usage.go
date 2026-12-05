@@ -19,12 +19,77 @@ func storageWriteError(err error) error {
 	}
 	return err
 }
+
+// ReconcileStorageUsage reconciles a space's account, then each of its
+// repositories' accounts, each in its own transaction, so that no lock is
+// held for longer than one account takes.
 func (s *PostgresStore) ReconcileStorageUsage(ctx context.Context, ns string) error {
 	if domain.ValidateNamespaceID(ns) != nil {
 		return domain.ErrValidation
 	}
-	_, err := s.db(ctx).Exec(ctx, `SELECT cxt_storage_reconcile($1)`, ns)
-	return err
+	if _, err := s.db(ctx).Exec(ctx, `SELECT cxt_storage_reconcile($1)`, ns); err != nil {
+		return err
+	}
+	rows, err := s.db(ctx).Query(ctx, `SELECT id FROM repositories WHERE owner_namespace_id=$1 ORDER BY id`, ns)
+	if err != nil {
+		return err
+	}
+	repositories, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		return err
+	}
+	for _, repository := range repositories {
+		if _, err := s.db(ctx).Exec(ctx, `SELECT cxt_storage_repository_reconcile($1)`, repository); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// MeasureNextStorage measures one space or repository that migration 0179
+// left unmeasured, in one short transaction, spaces first. It reports what
+// it measured ("space" or "repository"), or "" when none is left.
+func (s *PostgresStore) MeasureNextStorage(ctx context.Context) (string, error) {
+	for _, step := range []struct{ kind, pick, measure string }{
+		{"space", `SELECT namespace_id FROM storage_accounts WHERE NOT measured ORDER BY namespace_id LIMIT 1 FOR UPDATE SKIP LOCKED`, `SELECT cxt_storage_reconcile($1)`},
+		{"repository", `SELECT repository_id FROM storage_repository_accounts WHERE NOT measured ORDER BY repository_id LIMIT 1 FOR UPDATE SKIP LOCKED`, `SELECT cxt_storage_repository_reconcile($1)`},
+	} {
+		measured, err := s.measureOne(ctx, step.pick, step.measure)
+		if err != nil || measured {
+			if measured {
+				return step.kind, err
+			}
+			return "", err
+		}
+	}
+	return "", nil
+}
+
+func (s *PostgresStore) measureOne(ctx context.Context, pick, measure string) (bool, error) {
+	tx, err := s.db(ctx).Begin(ctx)
+	if err != nil {
+		return false, err
+	}
+	defer tx.Rollback(ctx)
+	var id string
+	err = tx.QueryRow(ctx, pick).Scan(&id)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	if _, err = tx.Exec(ctx, measure, id); err != nil {
+		return false, err
+	}
+	return true, tx.Commit(ctx)
+}
+
+// UnmeasuredStorage counts the spaces and repositories not yet measured.
+func (s *PostgresStore) UnmeasuredStorage(ctx context.Context) (int64, error) {
+	var n int64
+	err := s.db(ctx).QueryRow(ctx, `SELECT (SELECT count(*) FROM storage_accounts WHERE NOT measured)+(SELECT count(*) FROM storage_repository_accounts WHERE NOT measured)`).Scan(&n)
+	return n, err
 }
 func (s *PostgresStore) ReadStorageUsage(ctx context.Context, ns string, start, end time.Time) (domain.StorageUsage, error) {
 	u := domain.StorageUsage{NamespaceID: ns, PeriodStart: start, PeriodEnd: end, Entries: []domain.StorageUsageEntry{}, OverageByteHours: "0"}
@@ -36,7 +101,7 @@ func (s *PostgresStore) ReadStorageUsage(ctx context.Context, ns string, start, 
 		return u, err
 	}
 	defer tx.Rollback(ctx)
-	err = tx.QueryRow(ctx, `SELECT coalesce(plan,''),included_bytes,payg,max_bytes,grace_bytes,grace_until,current_bytes,policy_revision FROM storage_accounts WHERE namespace_id=$1`, ns).Scan(&u.Policy.Plan, &u.Policy.IncludedBytes, &u.Policy.PayAsYouGo, &u.Policy.MaxBytes, &u.Policy.GraceBytes, &u.Policy.GraceUntil, &u.CurrentBytes, &u.PolicyRevision)
+	err = tx.QueryRow(ctx, `SELECT coalesce(plan,''),included_bytes,payg,max_bytes,grace_bytes,grace_until,current_bytes,policy_revision,NOT measured FROM storage_accounts WHERE namespace_id=$1`, ns).Scan(&u.Policy.Plan, &u.Policy.IncludedBytes, &u.Policy.PayAsYouGo, &u.Policy.MaxBytes, &u.Policy.GraceBytes, &u.Policy.GraceUntil, &u.CurrentBytes, &u.PolicyRevision, &u.Unmeasured)
 	if errors.Is(err, pgx.ErrNoRows) {
 		err = nil
 	}

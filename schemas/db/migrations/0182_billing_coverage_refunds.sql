@@ -14,6 +14,10 @@
 -- period, or a grant), or as manual (the provider no longer refunds the
 -- payment, 180 days after it, or refused; the operator refunds by hand).
 --
+-- billing_state also keeps when the operator was last told about each
+-- subject ('alerted:' and the subject), so that billing tells about one at
+-- most once a day, across restarts and processes.
+--
 -- It changes no row: no subscription has ended_at, and the table is empty.
 ALTER TABLE billing_subscriptions ADD COLUMN ended_at TIMESTAMPTZ;
 
@@ -45,3 +49,8 @@ CREATE TABLE billing_coverage_refunds (
 CREATE INDEX billing_coverage_refunds_pending ON billing_coverage_refunds (updated_at) WHERE state = 'pending';
 -- The billing page shows a space its latest one.
 CREATE INDEX billing_coverage_refunds_subject ON billing_coverage_refunds (subject_kind, subject_id, created_at DESC);
+
+-- The operator's alerts, once a day a subject (see above). The table holds
+-- one row when this runs; its check is replaced in place.
+ALTER TABLE billing_state DROP CONSTRAINT billing_state_key_check,
+  ADD CONSTRAINT billing_state_key_check CHECK (key = 'started_at' OR key ~ '^alerted:[a-z]+:[A-Za-z0-9_.:-]+$');

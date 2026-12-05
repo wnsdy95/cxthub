@@ -58,7 +58,7 @@ and offline tooling; production roots do not receive its apply capability.
 This source release requires the complete 182-file SQL bundle, from
 `0001_init.sql` through `0182_billing_coverage_refunds.sql`. Its catalog
 digest is
-`999fdb215b01224db3b38393e8cb585ac03a09b6d3af204f7cb3e1d6771364b9`, matching
+`9572f960beca52ffc96cef5e713b73501f65f2105d06928c0f3f258cf4a37bfd`, matching
 `releasedMigrationCatalogSHA256` in
 `backend/internal/adapters/store/migration_manifest.go`. Ship that exact bundle
 with the corresponding API, MCP, worker and operator artifacts. The current
@@ -604,8 +604,10 @@ when each cxt uploads its sessions again.
 ### Upgrading to 0182
 
 A database that holds 0181 needs only 0182. It adds the column `ended_at` to
-`billing_subscriptions` and the empty table `billing_coverage_refunds`, and
-changes no row. From this release an organization that joins an enterprise
+`billing_subscriptions` and the empty table `billing_coverage_refunds`, lets
+`billing_state` also keep when the operator was last told about each space or
+enterprise (so an operator alert repeats at most once a day, across restarts),
+and changes no row. From this release an organization that joins an enterprise
 on Enterprise is on Enterprise at once: its own plan ends there and then, the
 days of its period left are refunded from its last payment, and it is on Free
 should it leave the enterprise.
@@ -702,11 +704,35 @@ well as by space:
 - It corrects `cxt_billing_put_policy` (0175), which let a policy with no plan
   but with bytes included through, and keeps the rights 0175.sql gave it.
 
-0179 measures every space and every repository once, in the migration, which
-reads every stored document, report and note: on a large database it takes as
-long as reading them. A previous release does not start on a database with
-0179, and this release does not start before 0179 is applied, so the window
-is the one for [0176](#upgrading-to-0176) with this release's rights step:
+0179 measures nothing itself: it creates the tables, views, functions and
+triggers, adds the column `measured` to `storage_accounts`, and gives every
+space and every repository that exists an unmeasured account, one row each.
+It takes well under a second whatever the database holds (47 ms on 58,464
+objects in one space) and holds its locks only that long: `ACCESS EXCLUSIVE`
+on `storage_accounts` for the new column and its default (both change only
+the catalog), `SHARE ROW EXCLUSIVE` on `anchored_sessions` and
+`anchored_notes` for their new triggers, and the replaced views.
+
+The storage worker (in `cxt-worker`, or in the API without external workers)
+then measures each space and repository once, in the background, with the
+single-pass reconcile of 0178: one at a time, each in its own transaction,
+with a pause between them and at most 20 s of each minute, spaces first. The
+flag `measured` is its progress, so a restart resumes where it stopped. It
+logs `storage: first measurement: N spaces and repositories to measure`, then
+what each minute measured and how many are left, and
+`storage: first measurement done: every space and repository is measured`.
+The daily reconciliation waits until then. Until a space or repository is
+measured no limit refuses its uploads, and the billing page shows it as
+metering; a repository that predates the limits gets its 7 days' grace when
+it is measured, if billing put Free on it before. A space or repository made
+after 0179 starts measured. While the worker measures a space or repository,
+an upload to it waits for that transaction: on 58,464 objects in one space
+on one CPU, 0.4 s for the space and 1.8 s for its repository, which holds
+every object anew; the other 600 took 1.2 s in all.
+
+A previous release does not start on a database with 0179, and this release
+does not start before 0179 is applied, so the window is the one for
+[0176](#upgrading-to-0176) with this release's rights step:
 stop the API and MCP of the previous release, take a schema-only backup with
 rights and check it reads back, apply with the operator image of this release
 (`{"mode":"apply","applied":1,"verified":true}`), run
@@ -722,6 +748,9 @@ To see that it worked, as the operator:
 SELECT version FROM schema_migrations WHERE version = '0179_repository_storage.sql';
 SELECT (SELECT count(*) FROM storage_repository_accounts) AS accounts, (SELECT count(*) FROM repositories) AS repositories,
        (SELECT count(*) FROM storage_repository_accounts WHERE current_bytes > 1073741824) AS over_free;
+-- What the worker has left to measure: 0 once it logs that it is done.
+SELECT (SELECT count(*) FROM storage_accounts WHERE NOT measured) AS spaces,
+       (SELECT count(*) FROM storage_repository_accounts WHERE NOT measured) AS repositories;
 SELECT r.rolname, has_column_privilege(r.oid, 'public.storage_repository_accounts', 'current_bytes', 'UPDATE') AS measures,
        has_column_privilege(r.oid, 'public.storage_repository_accounts', 'plan', 'UPDATE') AS writes_plan,
        has_function_privilege(r.oid, 'public.cxt_billing_put_repository_policy(text, text, bigint)', 'EXECUTE') AS puts_policy

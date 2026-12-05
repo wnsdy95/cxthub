@@ -34,11 +34,11 @@ func (s *IdentityService) ChangeSAMLSigning(ctx context.Context, actor, id strin
 	if !owner(ctx) {
 		return SAMLView{}, domain.ErrForbidden
 	}
-	// A new signing key is a change of settings; stepping back from one
-	// (cancel, rollback, retire) is not, so that a lapsed enterprise can
-	// always return to the key its identity provider trusts.
+	// A new signing key replaces a credential of the same identity
+	// provider (its issuer is checked below), which a lapsed enterprise may
+	// still do, as it may step back from one (cancel, rollback, retire).
 	if in.Action == "prepare" || in.Action == "activate" {
-		if err := s.requireEnterpriseSettings(ctx, id); err != nil {
+		if _, err := s.enterpriseCredentialRefresh(ctx, id); err != nil {
 			return SAMLView{}, err
 		}
 	}

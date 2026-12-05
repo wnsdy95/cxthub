@@ -128,6 +128,18 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   repository has a server, also when the server does not answer, and not at
   a prompt.
 
+- Billing: a launch promotion checkout that activates more than 6 hours
+  after the promotion ended is refused and cancelled at PayPal; a
+  subscription that was never active holds no paid period, whatever PayPal
+  says its next billing would be; a subscription PayPal does not know (a
+  sandbox one after the switch to live) ends with nothing to refund instead
+  of being retried and left to the operator; while an enterprise's plan has
+  lapsed, the owner may still replace the credentials of its identity
+  provider (new SAML metadata of the same issuer, a new OIDC client secret,
+  the SAML signing key's rollover); and an operator storage alert repeats at
+  most once a day for a space or enterprise, across restarts, naming a
+  personal space by its id.
+
 - Storage is counted by repository: Free's 1 GiB for each repository and
   Basic's 10 GiB are enforced, and Pro's 100 GiB stays shared by an
   organization. Session reports and notes now count, in every account; what
@@ -135,8 +147,13 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   not. A repository that held more than 1 GiB when the limits began may hold
   up to 10 GiB for 7 days. The billing page shows each repository's storage
   and its grace. One account creates at most 20 repositories an hour (429).
-  Migration 0179 adds the accounts; run `schemas/db/runtime_rights/0179.sql`
-  as the migration principal. See "Upgrading to 0179" in
+  Migration 0179 adds the accounts and measures nothing, so it takes under a
+  second; the storage worker then measures every space and repository once
+  in the background, one per short transaction, resuming after a restart,
+  and logs `storage: first measurement done`. Until a space or repository is
+  measured, no limit refuses its uploads. Run
+  `schemas/db/runtime_rights/0179.sql` as the migration principal. See
+  "Upgrading to 0179" in
   [docs/DATABASE_MIGRATIONS.md](docs/DATABASE_MIGRATIONS.md#upgrading-to-0179).
 
 - An organization joins an enterprise by request and acceptance: an owner of

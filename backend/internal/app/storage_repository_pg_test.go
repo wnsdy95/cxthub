@@ -475,3 +475,103 @@ func TestPGRepositoryHasItsLimitWhenCreatedOrMoved(t *testing.T) {
 		t.Fatalf("a repository moved into a Pro organization: %s", got)
 	}
 }
+
+// Migration 0179 measures nothing: what existed waits, unmeasured, for the
+// storage worker. Until a space or repository is measured no limit refuses
+// its uploads, and billing's first Free on a repository that predates the
+// limits is settled when it is measured. Measuring takes one subject per
+// call and leaves every account as a reconciliation would.
+func TestPGFirstMeasurementHoldsNoLimitUntilMeasured(t *testing.T) {
+	f := newRepositoryStorage(t)
+	ctx := systemTestContext()
+	now := time.Now().UTC()
+	owner, _ := billingStoreUser(t, f.ids, "first-measure")
+	old, err := f.ids.CreateRepository(ctx, owner, "unmeasured-"+domain.NewID("")[:8])
+	if err != nil {
+		t.Fatal(err)
+	}
+	pro, err := f.ids.CreateOrganization(ctx, owner, "Unmeasured Pro", "unmeasured-pro-"+domain.NewID("")[:10])
+	if err != nil {
+		t.Fatal(err)
+	}
+	proRepo, err := f.ids.CreateOrganizationRepository(ctx, owner, pro.ID, "pro-"+domain.NewID("")[:8])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := GrantBilling(ctx, f.st, BillingGrant{Subject: namespaceSubject(pro.NamespaceID), Actor: "test-operator"}, now); err != nil {
+		t.Fatal(err)
+	}
+	ctxOld, ctxPro := f.bind(old.ID), f.bind(proRepo.ID)
+	note := func(repo domain.ContentHash) error {
+		return f.exec(`INSERT INTO anchored_notes(repo_id,id,author,target_kind,created_at,body) VALUES ($1,$2,$3,'commit',now(),$4::jsonb)`,
+			string(repo), "note_"+noteID(), owner.ID, `{"text":"`+strings.Repeat("x", 200)+`"}`)
+	}
+	f.blob("what the old repository held", ctxOld)
+	// As 0179 leaves what existed: unmeasured, the repository predating the
+	// limits.
+	f.must(`UPDATE storage_repository_accounts SET measured=false, predates_limits=true WHERE repository_id=$1`, old.ID)
+	f.must(`UPDATE storage_accounts SET measured=false WHERE namespace_id=$1`, pro.NamespaceID)
+	if _, err := f.st.ApplyBillingPolicies(ctx, &domain.BillingSubject{Kind: domain.BillingSubjectRepository, ID: old.ID}, now); err != nil {
+		t.Fatal(err)
+	}
+	if v := f.bytes(`SELECT count(*) FROM storage_repository_accounts WHERE repository_id=$1 AND plan='free' AND predates_limits AND NOT measured`, old.ID); v != 1 {
+		t.Fatal("billing settled an unmeasured repository's first policy")
+	}
+	// Over their limits as far as anything counted, neither refuses an upload.
+	f.must(`SELECT cxt_storage_repository_apply($1,'blob:fill',$2,'test',true)`, old.ID, 2*domain.GiB)
+	f.must(`SELECT cxt_storage_apply($1,'blob:fill',$2,'test',true)`, pro.NamespaceID, 200*domain.GiB)
+	for _, repo := range []domain.ContentHash{ctxOld, ctxPro} {
+		if err := f.ids.RequireStorageWritable(ctx, repo); err != nil {
+			t.Fatalf("an unmeasured subject refused an upload before reading it: %v", err)
+		}
+		if err := note(repo); err != nil {
+			t.Fatalf("an unmeasured subject refused an upload: %v", err)
+		}
+	}
+	if storage, err := f.st.BillingSubjectStorage(ctx, domain.BillingSubject{Kind: domain.BillingSubjectRepository, ID: old.ID}); err != nil || storage.State != "metering" {
+		t.Fatalf("the billing page's unmeasured repository %+v %v", storage, err)
+	}
+	// The worker measures one subject a call, spaces first, until none is left.
+	kinds := map[string]int{}
+	for range 10000 {
+		kind, err := f.st.MeasureNextStorage(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if kind == "" {
+			break
+		}
+		kinds[kind]++
+	}
+	if kinds["space"] == 0 || kinds["repository"] == 0 {
+		t.Fatalf("measured %v", kinds)
+	}
+	if left, err := f.st.UnmeasuredStorage(ctx); err != nil || left != 0 {
+		t.Fatalf("left unmeasured: %d %v", left, err)
+	}
+	// Measured, each holds what it holds, the fill is gone, and the first
+	// policy is settled: it held less than Free includes, so no grace.
+	if got, want := f.repository(old.ID), f.bytes(`SELECT coalesce(sum(bytes),0) FROM storage_repository_source_objects WHERE repository_id=$1`, old.ID); got != want || got >= domain.GiB {
+		t.Fatalf("the measured repository holds %d, its objects %d", got, want)
+	}
+	if got, want := f.space(pro.NamespaceID), f.bytes(`SELECT coalesce(sum(bytes),0) FROM storage_source_objects WHERE namespace_id=$1`, pro.NamespaceID); got != want {
+		t.Fatalf("the measured space holds %d, its objects %d", got, want)
+	}
+	if v := f.bytes(`SELECT count(*) FROM storage_repository_accounts WHERE repository_id=$1 AND measured AND NOT predates_limits AND grace_until IS NULL AND reconciled_at IS NOT NULL`, old.ID); v != 1 {
+		t.Fatal("the first measurement did not settle the repository")
+	}
+	// From now on the limits hold.
+	f.must(`SELECT cxt_storage_repository_apply($1,'blob:fill',$2,'test',true)`, old.ID, domain.GiB)
+	if err := f.ids.RequireStorageWritable(ctx, ctxOld); !errors.Is(err, domain.ErrStorageLimit) {
+		t.Fatalf("a measured full Free repository: %v", err)
+	}
+	f.must(`SELECT cxt_storage_repository_apply($1,'blob:fill',$2,'test',true)`, old.ID, domain.GiB-64)
+	if err := note(ctxOld); err == nil || !strings.Contains(err.Error(), "repository storage limit reached") {
+		t.Fatalf("an upload past Free once measured: %v", err)
+	}
+}
+
+func noteID() string {
+	sum := sha256.Sum256([]byte(domain.NewID("note-")))
+	return hex.EncodeToString(sum[:])[:32]
+}

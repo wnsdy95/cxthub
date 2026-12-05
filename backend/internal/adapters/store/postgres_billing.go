@@ -62,13 +62,22 @@ func (s *PostgresStore) SaveBillingSubscription(ctx context.Context, sub domain.
 	if sub.UpdatedAt.IsZero() {
 		sub.UpdatedAt = now
 	}
+	// A subscription that is not active and was never activated holds no
+	// paid period, whatever the provider says its next billing would be: a
+	// subscription refused at activation, then cancelled, must not entitle
+	// until that date.
+	if sub.Status != domain.BillingActive && sub.ActivatedAt == nil {
+		sub.CurrentPeriodEnd = nil
+	}
 	// A stored subscription keeps its subject and its buyer: a save under
 	// another subject changes nothing and answers a conflict.
 	out, err := scanBillingSubscription(s.db(ctx).QueryRow(ctx, `INSERT INTO billing_subscriptions(`+billingSubscriptionColumns+`)
 		VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17)
 		ON CONFLICT (provider,subscription_id) DO UPDATE SET
 		  plan_id=excluded.plan_id, tier=excluded.tier, billing_interval=excluded.billing_interval, quantity=excluded.quantity,
-		  status=excluded.status, current_period_end=COALESCE(excluded.current_period_end, billing_subscriptions.current_period_end),
+		  status=excluded.status,
+		  current_period_end=CASE WHEN excluded.status<>'ACTIVE' AND billing_subscriptions.activated_at IS NULL AND excluded.activated_at IS NULL THEN NULL
+		    ELSE COALESCE(excluded.current_period_end, billing_subscriptions.current_period_end) END,
 		  promo=excluded.promo, activated_at=COALESCE(billing_subscriptions.activated_at, excluded.activated_at),
 		  shortfall_due_at=COALESCE(billing_subscriptions.shortfall_due_at, excluded.shortfall_due_at), updated_at=excluded.updated_at,
 		  ended_at=COALESCE(billing_subscriptions.ended_at, excluded.ended_at)
@@ -693,6 +702,20 @@ func (s *PostgresStore) BillingEnterpriseCreatedAt(ctx context.Context, enterpri
 	return at, nil
 }
 
+func (s *PostgresStore) ClaimBillingAlert(ctx context.Context, subject domain.BillingSubject, now time.Time) (bool, error) {
+	if !subject.Valid() {
+		return false, domain.ErrValidation
+	}
+	var claimed bool
+	err := s.db(ctx).QueryRow(ctx, `INSERT INTO billing_state(key,value) VALUES('alerted:'||$1,$2)
+		ON CONFLICT (key) DO UPDATE SET value=excluded.value WHERE billing_state.value<=excluded.value-interval '24 hours'
+		RETURNING true`, subject.String(), now).Scan(&claimed)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return false, nil
+	}
+	return claimed, err
+}
+
 func (s *PostgresStore) BillingOperatorAlerts(ctx context.Context, now time.Time) ([]outbound.BillingAlert, error) {
 	subs, err := s.billingEntitlingSubscriptions(ctx, now)
 	if err != nil {
@@ -704,7 +727,7 @@ func (s *PostgresStore) BillingOperatorAlerts(ctx context.Context, now time.Time
 	var out []outbound.BillingAlert
 	// Spaces without a paid plan: neither Pro of their own nor in an
 	// enterprise on Enterprise.
-	rows, err := s.db(ctx).Query(ctx, `SELECT n.id, n.slug, a.current_bytes, coalesce(eo.enterprise_id,'') FROM namespaces n JOIN storage_accounts a ON a.namespace_id=n.id
+	rows, err := s.db(ctx).Query(ctx, `SELECT n.id, CASE WHEN n.kind='organization' THEN n.slug ELSE '' END, a.current_bytes, coalesce(eo.enterprise_id,'') FROM namespaces n JOIN storage_accounts a ON a.namespace_id=n.id
 		LEFT JOIN enterprise_organizations eo ON n.kind='organization' AND eo.organization_id=n.organization_id
 		WHERE a.current_bytes>$1 ORDER BY a.current_bytes DESC, n.id`, domain.FreeSpaceAlertBytes)
 	if err != nil {
@@ -770,10 +793,10 @@ func (s *PostgresStore) StorageWriteState(ctx context.Context, repo domain.Conte
 		}
 	}
 	var u domain.StorageUsage
-	err = s.db(ctx).QueryRow(ctx, `SELECT a.namespace_id, coalesce(a.plan,''), a.included_bytes, a.payg, a.max_bytes, a.grace_bytes, a.grace_until, a.current_bytes
+	err = s.db(ctx).QueryRow(ctx, `SELECT a.namespace_id, coalesce(a.plan,''), a.included_bytes, a.payg, a.max_bytes, a.grace_bytes, a.grace_until, a.current_bytes, NOT a.measured
 		FROM repos r JOIN repositories w ON w.id=r.repository_id JOIN storage_accounts a ON a.namespace_id=w.owner_namespace_id
 		WHERE r.id=$1`, string(repo)).
-		Scan(&u.NamespaceID, &u.Policy.Plan, &u.Policy.IncludedBytes, &u.Policy.PayAsYouGo, &u.Policy.MaxBytes, &u.Policy.GraceBytes, &u.Policy.GraceUntil, &u.CurrentBytes)
+		Scan(&u.NamespaceID, &u.Policy.Plan, &u.Policy.IncludedBytes, &u.Policy.PayAsYouGo, &u.Policy.MaxBytes, &u.Policy.GraceBytes, &u.Policy.GraceUntil, &u.CurrentBytes, &u.Unmeasured)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return own, ownFound, nil
 	}
@@ -788,9 +811,9 @@ func (s *PostgresStore) StorageWriteState(ctx context.Context, repo domain.Conte
 // repository chosen by where (over repositories w, with one argument).
 func (s *PostgresStore) repositoryStorageUsage(ctx context.Context, where string, arg string) (domain.StorageUsage, bool, error) {
 	var u domain.StorageUsage
-	err := s.db(ctx).QueryRow(ctx, `SELECT w.id, coalesce(w.owner_namespace_id,''), coalesce(ra.plan,''), coalesce(ra.included_bytes,0), coalesce(ra.grace_bytes,0), ra.grace_until, coalesce(ra.current_bytes,0), coalesce(ra.policy_revision,0)
+	err := s.db(ctx).QueryRow(ctx, `SELECT w.id, coalesce(w.owner_namespace_id,''), coalesce(ra.plan,''), coalesce(ra.included_bytes,0), coalesce(ra.grace_bytes,0), ra.grace_until, coalesce(ra.current_bytes,0), coalesce(ra.policy_revision,0), NOT coalesce(ra.measured,true)
 		FROM repositories w LEFT JOIN storage_repository_accounts ra ON ra.repository_id=w.id WHERE `+where, arg).
-		Scan(&u.RepositoryID, &u.NamespaceID, &u.Policy.Plan, &u.Policy.IncludedBytes, &u.Policy.GraceBytes, &u.Policy.GraceUntil, &u.CurrentBytes, &u.PolicyRevision)
+		Scan(&u.RepositoryID, &u.NamespaceID, &u.Policy.Plan, &u.Policy.IncludedBytes, &u.Policy.GraceBytes, &u.Policy.GraceUntil, &u.CurrentBytes, &u.PolicyRevision, &u.Unmeasured)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return u, false, nil
 	}

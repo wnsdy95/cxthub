@@ -46,7 +46,19 @@ func (b *BillingService) settleCoverageRefund(ctx context.Context, r domain.Bill
 	// No payment follows: the renewal stops at PayPal first.
 	switch sub.Status {
 	case domain.BillingActive, domain.BillingSuspended, domain.BillingApproved:
-		if err := b.provider.CancelSubscription(ctx, sub.SubscriptionID, "Covered by the Enterprise plan of its enterprise on CXTHub; the rest of the period is refunded"); err != nil && !errors.Is(err, domain.ErrConflict) {
+		err := b.provider.CancelSubscription(ctx, sub.SubscriptionID, "Covered by the Enterprise plan of its enterprise on CXTHub; the rest of the period is refunded")
+		if errors.Is(err, domain.ErrNotFound) {
+			// PayPal does not know it (a sandbox subscription after the
+			// switch to live): it has ended, and nothing paid there can be
+			// refunded here.
+			r.State, r.LastError = domain.BillingRefundNone, "the subscription is unknown to PayPal: already ended"
+			if err := b.store.SaveCoverageRefund(ctx, r); err != nil {
+				return err
+			}
+			log.Printf("billing: subscription %s is unknown to the provider; its coverage ends it with nothing to refund", sub.SubscriptionID)
+			return nil
+		}
+		if err != nil && !errors.Is(err, domain.ErrConflict) {
 			return b.retryCoverageRefund(ctx, r, err)
 		}
 		if read, err := b.provider.GetSubscription(ctx, sub.SubscriptionID); err == nil && read.CustomID == sub.Subject.String() {

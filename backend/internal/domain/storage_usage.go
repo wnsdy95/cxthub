@@ -80,6 +80,10 @@ type StorageUsage struct {
 	PeriodEnd        time.Time           `json:"period_end"`
 	OverageByteHours string              `json:"overage_byte_hours"`
 	Entries          []StorageUsageEntry `json:"entries"`
+	// Unmeasured is set while the storage worker has not yet measured the
+	// account with what migration 0179 counts. No limit is held then, and
+	// the state reads as metering.
+	Unmeasured bool `json:"-"`
 }
 type StorageUsageEntry struct {
 	Sequence   int64     `json:"sequence"`
@@ -91,7 +95,7 @@ type StorageUsageEntry struct {
 
 func (u *StorageUsage) ProjectState(now time.Time) {
 	p := u.Policy
-	if p.Plan == "" {
+	if p.Plan == "" || u.Unmeasured {
 		u.State = "metering"
 		return
 	}

@@ -86,4 +86,3 @@ func keepRepoID(fields map[string]json.RawMessage, remote string, id domain.Cont
 	fields["repo_ids"], _ = json.Marshal(ids)
 	return nil
 }
-

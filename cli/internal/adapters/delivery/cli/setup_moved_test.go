@@ -232,4 +232,3 @@ func storeEarlierRootPreference(t *testing.T, root, origin, endpoint string) {
 		t.Fatalf("the earlier preference does not read as one: %v %v", identity, err)
 	}
 }
-

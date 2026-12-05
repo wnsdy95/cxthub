@@ -213,10 +213,29 @@ func TestPGDropCaptureLeftoversKeepsWhatStays(test *testing.T) {
 	if spaceless := captureLeftoverText(test, ctx, storage, `SELECT count(*)::text FROM repositories WHERE NULLIF(owner_namespace_id,'') IS NULL`); spaceless != "0" {
 		test.Fatal("what 0177 left", spaceless)
 	}
-	// 0179 gives every repository a storage account and counts what each
-	// holds; it puts no policy on any.
-	if added := captureLeftoverText(test, ctx, storage, `SELECT (SELECT count(*) FROM storage_repository_accounts)||' '||(SELECT count(*) FROM repositories)||' '||(SELECT count(*) FROM storage_repository_accounts WHERE plan IS NOT NULL OR NOT predates_limits)`); added != captureLeftoverText(test, ctx, storage, `SELECT count(*)||' '||count(*)||' 0' FROM repositories`) {
+	// 0179 gives every repository a storage account and puts no policy on
+	// any; it measures nothing: every space and repository waits for the
+	// storage worker.
+	if added := captureLeftoverText(test, ctx, storage, `SELECT (SELECT count(*) FROM storage_repository_accounts)||' '||(SELECT count(*) FROM repositories)||' '||(SELECT count(*) FROM storage_repository_accounts WHERE plan IS NOT NULL OR NOT predates_limits OR measured OR current_bytes<>0)`); added != captureLeftoverText(test, ctx, storage, `SELECT count(*)||' '||count(*)||' 0' FROM repositories`) {
 		test.Fatal("what 0179 added", added)
+	}
+	if measured := captureLeftoverText(test, ctx, storage, `SELECT (SELECT count(*) FROM storage_accounts WHERE measured)||' '||(SELECT count(*) FROM storage_accounts)||' '||(SELECT count(*) FROM namespaces)`); measured != captureLeftoverText(test, ctx, storage, `SELECT '0 '||count(*)||' '||count(*) FROM namespaces`) {
+		test.Fatal("0179 measured spaces", measured)
+	}
+	// The storage worker then measures each, and each account holds what its
+	// objects hold.
+	for {
+		kind, err := storage.MeasureNextStorage(ctx)
+		if err != nil {
+			test.Fatal("measure", err)
+		}
+		if kind == "" {
+			break
+		}
+	}
+	if wrong := captureLeftoverText(test, ctx, storage, `SELECT (SELECT count(*) FROM storage_accounts a WHERE NOT measured OR current_bytes<>(SELECT coalesce(sum(bytes),0) FROM storage_source_objects s WHERE s.namespace_id=a.namespace_id))
+		+(SELECT count(*) FROM storage_repository_accounts a WHERE NOT measured OR current_bytes<>(SELECT coalesce(sum(bytes),0) FROM storage_repository_source_objects s WHERE s.repository_id=a.repository_id))`); wrong != "0" {
+		test.Fatal("accounts the first measurement left wrong", wrong)
 	}
 	if err := storage.VerifyMigrations(ctx, bundle); err != nil {
 		test.Fatal("the migrated database must pass startup verification", err)

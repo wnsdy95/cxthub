@@ -184,6 +184,14 @@ func (s *Server) SetStatus(id string, status domain.BillingStatus) {
 	}
 }
 
+// Forget removes a subscription, as the live API does not know one made in
+// the sandbox: every call about it answers 404.
+func (s *Server) Forget(id string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	delete(s.subscriptions, id)
+}
+
 // Put stores a subscription as if it had been made at PayPal by someone.
 func (s *Server) Put(sub Subscription) {
 	s.mu.Lock()

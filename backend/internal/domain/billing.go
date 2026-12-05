@@ -342,6 +342,10 @@ var DefaultBillingPromotionUntil = time.Date(2026, 12, 31, 23, 59, 59, 0, time.U
 
 func (p BillingPromotion) Active(now time.Time) bool { return !now.After(p.Until) }
 
+// BillingPromotionActivationGrace is how long after the promotion ends a
+// promotion checkout started before its end may still activate.
+const BillingPromotionActivationGrace = 6 * time.Hour
+
 // BillingStatus is a provider subscription status, as PayPal names them.
 type BillingStatus string
 

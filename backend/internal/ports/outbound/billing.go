@@ -219,6 +219,10 @@ type BillingStore interface {
 	// than domain.EnterpriseAlertBytesPerBundle for each bundle. Nothing is
 	// refused for either.
 	BillingOperatorAlerts(ctx context.Context, now time.Time) ([]BillingAlert, error)
+	// ClaimBillingAlert records that the operator is told about a subject
+	// at now, and answers false when it was told in the 24 hours before:
+	// whichever process asks, a subject is told about at most once a day.
+	ClaimBillingAlert(ctx context.Context, subject domain.BillingSubject, now time.Time) (bool, error)
 
 	// BillingCoveredPlans answers the organizations' own subscriptions that
 	// entitle at now while the Enterprise plan of their enterprise covers
@@ -257,7 +261,9 @@ type BillingSubjectInfo struct {
 
 // BillingAlert is a space or an enterprise past the operator's alert size.
 type BillingAlert struct {
-	Subject      domain.BillingSubject
+	Subject domain.BillingSubject
+	// Slug names an organization or an enterprise; it is empty for a
+	// personal space, whose slug is its user's name and is not logged.
 	Slug         string
 	CurrentBytes int64
 	AlertBytes   int64

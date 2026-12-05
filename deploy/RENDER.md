@@ -231,8 +231,10 @@ Migration 0179 counts storage by repository (Free's 1 GiB and Basic's 10 GiB),
 and session reports and notes in every account. The window is the one for
 0177 with this release's rights step: after `--apply`, run
 `schemas/db/runtime_rights/0179.sql` as the migration principal (or the rights
-job, which runs every script). The migration measures every repository once,
-so allow for the time it takes to read what the database stores. See
+job, which runs every script). The migration measures nothing and takes under
+a second; the storage worker then measures every space and repository in the
+background, one per short transaction, and logs `storage: first measurement
+done` when it has. Until then no limit refuses an upload. See
 [Upgrading to 0179](../docs/DATABASE_MIGRATIONS.md#upgrading-to-0179).
 
 ### Upgrading a 0176 database to 0177
