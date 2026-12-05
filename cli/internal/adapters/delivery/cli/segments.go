@@ -240,6 +240,12 @@ func finishSegmentsPush(result domain.SegmentPushResult, asJSON bool, w io.Write
 	if result.Refused > 0 {
 		return fmt.Errorf("%d of %d session reports were refused", result.Refused, len(result.Sessions))
 	}
+	if result.Busy > 0 {
+		// A kept report is no failure: the next automatic run sends it. A
+		// session left because another cxt held it was not sent at all, and
+		// only running the command again sends it.
+		return fmt.Errorf("%d of %d sessions were not sent because another cxt on this computer was uploading them; run the command again", result.Busy, len(result.Sessions))
+	}
 	if len(result.NotFound) > 0 {
 		return fmt.Errorf("%s %s is not among the sessions the tools recorded for this repository on this computer", result.NotFound[0].Provider, result.NotFound[0].SessionID)
 	}
@@ -400,10 +406,20 @@ func writeSegmentPushResult(w io.Writer, result domain.SegmentPushResult) {
 		}
 	}
 	if result.Kept > 0 {
-		fmt.Fprintf(w, "\nKept as they were (%d) — the server keeps the earlier report and conversation of these sessions, because this run could not upload the conversation; the next run tries again\n", result.Kept)
+		why := "because this run could not upload the conversation; the next run tries again"
+		if result.Busy > 0 {
+			why = "because this run could not upload the conversation, or another cxt on this computer was uploading the session; each line says which"
+		}
+		fmt.Fprintf(w, "\nKept as they were (%d) — the server keeps the earlier report and conversation of these sessions, %s\n", result.Kept, why)
 		for _, session := range result.Sessions {
 			if session.State == domain.SegmentPushKept {
-				fmt.Fprintf(w, "  %s %s: %s\n", session.Provider, session.ID, session.ContentReason)
+				// A session left because another cxt held it has no
+				// conversation reason; its own reason says why.
+				reason := session.ContentReason
+				if reason == "" {
+					reason = session.Reason
+				}
+				fmt.Fprintf(w, "  %s %s: %s\n", session.Provider, session.ID, reason)
 			}
 		}
 	}
@@ -697,6 +713,12 @@ func RunSegmentsResend(ctx context.Context, uploader inbound.SegmentUploader, cw
 		if err := json.NewEncoder(w).Encode(result); err != nil {
 			return err
 		}
+	}
+	if result.Busy > 0 {
+		if !asJSON && len(result.Sessions) > 0 {
+			fmt.Fprintf(w, "Nothing was sent: %s\n", result.Sessions[0].Reason)
+		}
+		return fmt.Errorf("%s %s was not sent again because another cxt on this computer was uploading it; run the command again", key.Provider, key.SessionID)
 	}
 	for _, sent := range result.Sessions {
 		switch sent.State {
