@@ -192,8 +192,8 @@ func TestPGDropCaptureLeftoversKeepsWhatStays(test *testing.T) {
 	before := captureLeftoverImage(test, ctx, storage)
 
 	users := captureLeftoverText(test, ctx, storage, `SELECT count(*)::text FROM users`)
-	if n, err := storage.ApplyPublicMigrations(ctx, bundle); err != nil || n != 12 {
-		test.Fatal("apply 0171 to 0182 with the operator path", n, err)
+	if n, err := storage.ApplyPublicMigrations(ctx, bundle); err != nil || n != 13 {
+		test.Fatal("apply 0171 to 0183 with the operator path", n, err)
 	}
 	// 0172 adds an empty table, and a column every user has at its default.
 	if added := captureLeftoverText(test, ctx, storage, `SELECT (SELECT count(*) FROM anchored_session_usage)||' '||(SELECT count(*) FROM users WHERE show_token_activity)`); added != "0 "+users {
@@ -237,6 +237,8 @@ func TestPGDropCaptureLeftoversKeepsWhatStays(test *testing.T) {
 		+(SELECT count(*) FROM storage_repository_accounts a WHERE NOT measured OR current_bytes<>(SELECT coalesce(sum(bytes),0) FROM storage_repository_source_objects s WHERE s.repository_id=a.repository_id))`); wrong != "0" {
 		test.Fatal("accounts the first measurement left wrong", wrong)
 	}
+	// 0183 replaces a function and finds no subscription at the earlier
+	// prices.
 	if err := storage.VerifyMigrations(ctx, bundle); err != nil {
 		test.Fatal("the migrated database must pass startup verification", err)
 	}

@@ -9,24 +9,29 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
-- Paid plans on a hosted CXTHub, bought through PayPal subscriptions, with
-  no limit on people in any plan, each for one unit: Free (1 GiB for each
-  repository, any number of repositories), Basic for one repository ($12 a
-  month or $120 a year, 10 GiB), Pro for one organization ($24 or $240, any
-  number of repositories sharing 100 GiB; a personal space cannot buy it),
-  and Enterprise for an enterprise account ($190 a month or $1,900 a year per
-  ten people, counted once across the enterprise; its organizations, any
-  number of repositories, no storage limit). A launch promotion until
-  `BILLING_PROMO_UNTIL`, once a subject: the first month of a monthly plan
-  free, and the first year of an annual plan 30% off (Basic) or 40% off
-  (Pro, Enterprise). A plan belongs to its unit, not to the person who paid:
-  every owner manages it, and it stays when the owner who paid leaves. A
-  plan covers what is below it, which buys nothing of its own. Prices are
-  held by the PayPal plans, which the server checks against its own; a client
-  never names an amount. A server without the PayPal variables has no
-  billing, and its billing routes answer 503. Storage limits are enforced by
-  repository (Free, Basic) and by organization (Pro). The operator is told about a space without a paid plan past
-  10 GiB and an enterprise past 1 TiB a bundle. See
+- Paid plans on a hosted CXTHub, bought through PayPal subscriptions in US
+  dollars, priced by the people with write access (reading is free), with no
+  limit on people in any plan: Free (1 GiB for each repository, any number
+  of repositories), Pro for a personal space or an organization ($8 a seat a
+  month or $80 a year, one seat for each writer, 10 GiB for each seat shared
+  by the space's repositories), and Enterprise for an enterprise account
+  ($190 a month or $1,900 a year per ten people, counted once across the
+  enterprise; its organizations, any number of repositories, no storage
+  limit). A checkout buys at least the seats or bundles the people need;
+  people past them are let in, and the owners are asked to approve more,
+  charged from the next payment (`POST /api/v1/billing/quantity`). A launch
+  promotion until `BILLING_PROMO_UNTIL`, for a subject's first subscription
+  and once for each account that pays, CXTHub and PayPal alike (migration
+  0183 keeps a subscription's PayPal payer for it): the first month of a monthly plan
+  free, and the first year of an annual plan 30% off (Pro) or 40% off
+  (Enterprise). A plan belongs to its space, not to the person who paid:
+  every owner manages it, and it stays when the owner who paid leaves. An
+  organization of an enterprise on Enterprise buys nothing of its own.
+  Prices are held by the PayPal plans, which the server checks against its
+  own; a client never names an amount. A server without the PayPal
+  variables has no billing, and its billing routes answer 503. Storage limits are
+  enforced by repository (Free's 1 GiB) and by space (Pro). The operator is told about a space without a paid
+  plan past 10 GiB and an enterprise past 400 GiB a bundle. See
   [docs/PRICING.md](docs/PRICING.md).
 - With billing on, creating or changing an enterprise's domain claims, OIDC
   and SAML connections, SAML signing keys, access approval policy and owner
@@ -34,11 +39,12 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   enterprise_subscription_required`); sign-ins and settings already in place
   keep working, and an enterprise that existed before billing keeps them
   open for `BILLING_ENTERPRISE_GRACE_DAYS` (30).
-- `cxt-admin billing-grant` gives a repository Basic, an organization Pro or
-  an enterprise Enterprise without payment (the operator's own, before
-  billing is turned on), lists a subject's subscriptions, and revokes a
-  grant. It follows the billing units: a personal space is given nothing,
-  and neither is a unit a plan already covers.
+- `cxt-admin billing-grant` gives a personal space or an organization Pro
+  (`--seats`) or an enterprise Enterprise (`--bundles`) without payment (the
+  operator's own, before billing is turned on), at least what its people
+  need, lists a subject's subscriptions, and revokes a grant. It follows the
+  billing units: an organization an enterprise on Enterprise covers is given
+  nothing.
 - Migration 0173 adds the tables `billing_subscriptions`, `billing_events`
   and `billing_state` and the storage plans `basic`, `pro` and
   `enterprise_pool`. Run `schemas/db/runtime_rights/0173.sql` as the
@@ -52,6 +58,14 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   account may not write a storage policy itself. Run
   `schemas/db/runtime_rights/0175.sql` as the migration principal before
   turning billing on. See "Upgrading to 0175".
+- Migration 0183 lets `cxt_billing_put_policy` put Pro on a space for 1 to
+  1,000 seats (10 GiB each) and no longer Basic, the earlier plan for one
+  repository, which is sold no more. It stops, changing nothing, while a
+  Basic or Pro subscription at the earlier prices is live, and needs no
+  rights script. The PayPal plans are now eight
+  (`PAYPAL_PLAN_{PRO,ENTERPRISE}_{MONTHLY,ANNUAL}_{PROMO,REGULAR}`); create
+  the four Pro ones with `TIERS=PRO scripts/paypal-billing-setup.sh`. See
+  "Upgrading to 0183".
 - Repository transfer requests (migration 0176, `repository_transfers`, with
   `schemas/db/runtime_rights/0176.sql`): moving a repository to another
   creator, the account or organization whose name is in its address, is now
@@ -86,11 +100,6 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   acceptance, so the GitHub installation of the space it left stops reading
   into it; whoever maintains it binds it again. A request past its expiry
   leaves the lists 30 days after it expired, also when nobody marked it.
-- The billing page lists the repositories an account holds the owner role
-  on through its own membership in spaces it does not manage, under their
-  own heading, and every owner of a repository may buy and manage its
-  plan. A repository's plan stays with it when it moves to another creator.
-
 - The hosted service's terms of service and its refund and automatic renewal
   policy, in Korean (the original) and English, at `/legal/terms` and
   `/legal/refund`, with the operator's business details. Set
@@ -140,13 +149,11 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   most once a day for a space or enterprise, across restarts, naming a
   personal space by its id.
 
-- Storage is counted by repository: Free's 1 GiB for each repository and
-  Basic's 10 GiB are enforced, and Pro's 100 GiB stays shared by an
-  organization. Session reports and notes now count, in every account; what
+- Storage is counted by repository: Free's 1 GiB for each repository is
+  enforced, and Pro's storage stays shared by its space's repositories. Session reports and notes now count, in every account; what
   the server derives (the Git host's records, indexes, usage counters) does
   not. A repository that held more than 1 GiB when the limits began may hold
-  up to 10 GiB for 7 days. The billing page shows each repository's storage
-  and its grace. One account creates at most 20 repositories an hour (429).
+  up to 10 GiB for 7 days. One account creates at most 20 repositories an hour (429).
   Migration 0179 adds the accounts and measures nothing, so it takes under a
   second; the storage worker then measures every space and repository once
   in the background, one per short transaction, resuming after a restart,
@@ -174,9 +181,6 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   Migration 0182 adds `billing_subscriptions.ended_at` and
   `billing_coverage_refunds`; run `schemas/db/runtime_rights/0182.sql`. The
   refund policy and the cancellation terms say so.
-- Billing stops the renewal of Basic of a repository that a Pro organization
-  or an enterprise on Enterprise now covers; the plan stays until the period
-  paid for ends.
 
 - A repository transfer request shows what the repository holds, to both
   sides, and to the side that answers what its space holds against its
@@ -210,6 +214,12 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   `GET /api/v1/public/organizations/{slug}` and its profile address answer
   404, and in an enterprise the members of one organization do not see the
   others. Its public repositories stay readable at their own addresses.
+- The hosted service's terms of service and refund policy (Korean and
+  English) describe the plans on sale: Pro for a personal space or an
+  organization by seat, and Enterprise; Basic is gone. The launch discount
+  applies to a space's first subscription and once for each person who pays,
+  and added Pro seats, like Enterprise bundles, are charged from the next
+  payment.
 - `POST /api/v1/repositories/{id}/transfer-namespace`, which moved a
   repository at once and needed authority over both spaces, is removed; use
   the transfer request routes.

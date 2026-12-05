@@ -12,10 +12,9 @@ import (
 
 // BillingGrant is a plan the operator gives without payment, with cxt-admin
 // billing-grant: the operator's own accounts before billing is turned on,
-// say. A grant follows the billing units, as a checkout does: a repository is
-// given Basic, an organization Pro, an enterprise account Enterprise; a
-// personal space is given nothing, and neither is a subject a plan already
-// covers from above. It is stored as a
+// say. A grant follows the rules of a checkout: a personal space or an
+// organization is given Pro, an enterprise account Enterprise, and a subject
+// a plan already covers from above is given nothing. It is stored as a
 // subscription of provider "operator" that the server never asks a provider
 // about. It counts as the subject's one active subscription: a checkout is
 // refused while it lasts.
@@ -23,9 +22,9 @@ type BillingGrant struct {
 	Subject domain.BillingSubject
 	// Tier is the unit's tier; empty means that one. Another is refused.
 	Tier domain.BillingTier
-	// Bundles is the number of Enterprise bundles (1 TiB each); other
-	// tiers hold one.
-	Bundles int
+	// Quantity is Pro's seats or Enterprise's bundles; at least what the
+	// subject's people need, so 0 means that.
+	Quantity int
 	// Until is when the grant ends; nil: no end.
 	Until *time.Time
 	// Actor is the operator who granted it.
@@ -37,7 +36,7 @@ type BillingGrant struct {
 func GrantBilling(ctx context.Context, store outbound.BillingStore, grant BillingGrant, now time.Time) (domain.BillingSubscription, error) {
 	switch {
 	case !grant.Subject.Valid():
-		return domain.BillingSubscription{}, fmt.Errorf("%w: name an organization or an enterprise", domain.ErrValidation)
+		return domain.BillingSubscription{}, fmt.Errorf("%w: name a space or an enterprise", domain.ErrValidation)
 	case strings.TrimSpace(grant.Actor) == "":
 		return domain.BillingSubscription{}, fmt.Errorf("%w: name the operator who grants it", domain.ErrValidation)
 	case grant.Until != nil && !grant.Until.After(now):
@@ -47,12 +46,12 @@ func GrantBilling(ctx context.Context, store outbound.BillingStore, grant Billin
 	if err != nil {
 		return domain.BillingSubscription{}, err
 	}
-	tier, ok := domain.BillingUnitTier(info.Kind)
+	tier, ok := domain.BillingKindTier(info.Kind)
 	if !ok {
-		return domain.BillingSubscription{}, fmt.Errorf("%w: a personal space is given no plan: Basic is for one of its repositories, Pro for an organization", domain.ErrValidation)
+		return domain.BillingSubscription{}, fmt.Errorf("%w: %s is given no plan", domain.ErrValidation, billingKindName(info.Kind))
 	}
 	if grant.Tier != "" && grant.Tier != tier {
-		return domain.BillingSubscription{}, fmt.Errorf("%w: an %s is given %s, not %s", domain.ErrValidation, info.Kind, tier, grant.Tier)
+		return domain.BillingSubscription{}, fmt.Errorf("%w: %s is given %s, not %s", domain.ErrValidation, billingKindName(info.Kind), tier, grant.Tier)
 	}
 	if covered, err := store.BillingCoveredBy(ctx, grant.Subject, now); err != nil {
 		return domain.BillingSubscription{}, err
@@ -61,14 +60,16 @@ func GrantBilling(ctx context.Context, store outbound.BillingStore, grant Billin
 	}
 	grant.Tier = tier
 	terms, _ := domain.BillingTerms(grant.Tier)
-	quantity := 1
-	if terms.Unit == "bundle" {
-		quantity = max(grant.Bundles, 1)
-		if quantity > terms.MaxQuantity {
-			return domain.BillingSubscription{}, fmt.Errorf("%w: at most %d bundles", domain.ErrValidation, terms.MaxQuantity)
-		}
-	} else if grant.Bundles > 1 {
-		return domain.BillingSubscription{}, fmt.Errorf("%w: only Enterprise is granted in bundles", domain.ErrValidation)
+	if grant.Quantity < 0 {
+		return domain.BillingSubscription{}, fmt.Errorf("%w: the quantity cannot be negative", domain.ErrValidation)
+	}
+	people, err := store.BillingPeople(ctx, grant.Subject)
+	if err != nil {
+		return domain.BillingSubscription{}, err
+	}
+	quantity := max(terms.QuantityFor(people), grant.Quantity)
+	if quantity > terms.MaxQuantity {
+		return domain.BillingSubscription{}, fmt.Errorf("%w: at most %d %ss", domain.ErrValidation, terms.MaxQuantity, terms.Unit)
 	}
 	sub := domain.BillingSubscription{Provider: domain.BillingProviderOperator, SubscriptionID: domain.NewID("grant-"), Subject: grant.Subject, CreatedBy: grant.Actor,
 		PlanID: "operator", Tier: grant.Tier, Interval: domain.BillingMonthly, Quantity: quantity, Status: domain.BillingActive,

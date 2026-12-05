@@ -34,8 +34,9 @@ var runtimeStorageRights = []string{
 
 // Billing puts its policies on spaces as the server's runtime account, which
 // may not write a policy itself: through cxt_billing_put_policy, once
-// runtime_rights/0175.sql gave it the function. The function takes only
-// billing's own policies and leaves an operator's plan alone.
+// runtime_rights/0175.sql gave it the function (0183 replaced its body and
+// kept that right). The function takes only billing's own policies, Pro at
+// 10 GiB for each of 1 to 1,000 seats, and leaves an operator's plan alone.
 func TestPGBillingPoliciesAsTheRuntimeAccount(t *testing.T) {
 	_, st, _ := collaborationPG(t)
 	ctx := systemTestContext()
@@ -86,7 +87,7 @@ func TestPGBillingPoliciesAsTheRuntimeAccount(t *testing.T) {
 	now := time.Now().UTC()
 	for _, ns := range []string{org.NamespaceID, operated.NamespaceID} {
 		pro := domain.BillingSubscription{Provider: domain.BillingProviderPayPal, SubscriptionID: domain.NewID("I-"), Subject: namespaceSubject(ns), CreatedBy: owner.ID, PlanID: "P-TEST",
-			Tier: domain.BillingTierPro, Interval: domain.BillingMonthly, Quantity: 1, Status: domain.BillingActive, ActivatedAt: &now}
+			Tier: domain.BillingTierPro, Interval: domain.BillingMonthly, Quantity: 3, Status: domain.BillingActive, ActivatedAt: &now}
 		if _, err := st.SaveBillingSubscription(ctx, pro); err != nil {
 			t.Fatal(err)
 		}
@@ -125,7 +126,7 @@ func TestPGBillingPoliciesAsTheRuntimeAccount(t *testing.T) {
 	if changed, err := runtime.ApplyBillingPolicies(ctx, &subject, now); err != nil || changed != 1 {
 		t.Fatalf("billing as the runtime account: %d %v", changed, err)
 	}
-	if p := plan(org.NamespaceID); p.Plan != "pro" || p.IncludedBytes != 100*domain.GiB {
+	if p := plan(org.NamespaceID); p.Plan != "pro" || p.IncludedBytes != 30*domain.GiB {
 		t.Fatalf("organization on Pro %+v", p)
 	}
 	if changed, err := runtime.ApplyBillingPolicies(ctx, &subject, now); err != nil || changed != 0 {
@@ -143,7 +144,8 @@ func TestPGBillingPoliciesAsTheRuntimeAccount(t *testing.T) {
 	for _, bad := range []struct {
 		plan     any
 		included int64
-	}{{"team", 5 * domain.GiB}, {"pro", 500 * domain.GiB}, {nil, domain.GiB}, {nil, 100 * domain.GiB}, {"enterprise", 50 * domain.GiB}} {
+	}{{"team", 5 * domain.GiB}, {"pro", 15 * domain.GiB}, {"pro", 0}, {"pro", 1001 * 10 * domain.GiB}, {"basic", 10 * domain.GiB},
+		{nil, domain.GiB}, {nil, 100 * domain.GiB}, {"enterprise", 50 * domain.GiB}} {
 		var changed bool
 		err := conn.QueryRow(ctx, `SELECT cxt_billing_put_policy($1, $2, $3)`, org.NamespaceID, bad.plan, bad.included).Scan(&changed)
 		if err == nil || !strings.Contains(err.Error(), "no such storage policy") {

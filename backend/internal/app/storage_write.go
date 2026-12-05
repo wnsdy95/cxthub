@@ -9,8 +9,8 @@ import (
 )
 
 // RequireStorageWritable refuses an upload to a repository that is
-// read-only, or whose space is: it holds what its plan includes (Free's or
-// Basic's for the repository, Pro's for an organization), or more after a
+// read-only, or whose space is: it holds what its plan includes (Free's for
+// the repository, Pro's for its space), or more after a
 // plan was lowered, past any grace. What it holds stays readable. Growth past the plan within one upload is
 // refused by the storage quota when the upload commits.
 func (s *IdentityService) RequireStorageWritable(ctx context.Context, repo domain.ContentHash) error {

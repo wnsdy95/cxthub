@@ -21,7 +21,7 @@ type Billing interface {
 	Checkout(ctx context.Context, account string, checkout domain.BillingCheckout) (domain.BillingRedirect, error)
 	Confirm(ctx context.Context, account, subscriptionID string) (domain.BillingOverview, error)
 	Cancel(ctx context.Context, account string, subject domain.BillingSubject) (domain.BillingOverview, error)
-	ChangeBundles(ctx context.Context, account string, subject domain.BillingSubject, bundles int) (domain.BillingRedirect, error)
+	ChangeQuantity(ctx context.Context, account string, subject domain.BillingSubject, quantity int) (domain.BillingRedirect, error)
 	HandleWebhook(ctx context.Context, delivery outbound.BillingWebhookDelivery) error
 }
 
@@ -37,7 +37,7 @@ func (s *Server) registerBillingRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/v1/billing/checkout", s.requireUser(s.rateLimit(10, time.Minute, s.billingCheckout)))
 	mux.HandleFunc("POST /api/v1/billing/confirm", s.requireUser(s.rateLimit(20, time.Minute, s.billingConfirm)))
 	mux.HandleFunc("POST /api/v1/billing/cancel", s.requireUser(s.rateLimit(5, time.Minute, s.billingCancel)))
-	mux.HandleFunc("POST /api/v1/billing/bundles", s.requireUser(s.rateLimit(10, time.Minute, s.billingBundles)))
+	mux.HandleFunc("POST /api/v1/billing/quantity", s.requireUser(s.rateLimit(10, time.Minute, s.billingQuantity)))
 	mux.HandleFunc("POST /api/v1/billing/paypal/webhook", s.billingWebhook)
 }
 
@@ -66,8 +66,9 @@ func (s *Server) billingOverview(w http.ResponseWriter, r *http.Request) {
 	s.respond(w, out, err)
 }
 
-// billingCheckout takes a space, a tier, an interval and (for Enterprise) a
-// number of bundles, never an amount: the price is the provider plan's.
+// billingCheckout takes a space, a tier, an interval and a quantity (seats for
+// Pro, bundles for Enterprise), never an amount: the price is the provider
+// plan's.
 func (s *Server) billingCheckout(w http.ResponseWriter, r *http.Request) {
 	if !s.billingAvailable(w) {
 		return
@@ -111,22 +112,22 @@ func (s *Server) billingCancel(w http.ResponseWriter, r *http.Request) {
 	s.respond(w, out, err)
 }
 
-// billingBundles asks to change how many ten-person bundles an enterprise's
-// subscription holds. PayPal asks the subscriber to approve it: the answer
-// carries the approval URL.
-func (s *Server) billingBundles(w http.ResponseWriter, r *http.Request) {
+// billingQuantity asks to change how many seats (Pro) or ten-person bundles
+// (Enterprise) a subscription holds. PayPal asks the subscriber to approve it:
+// the answer carries the approval URL.
+func (s *Server) billingQuantity(w http.ResponseWriter, r *http.Request) {
 	if !s.billingAvailable(w) {
 		return
 	}
 	var body struct {
-		Subject domain.BillingSubject `json:"subject"`
-		Bundles int                   `json:"bundles"`
+		Subject  domain.BillingSubject `json:"subject"`
+		Quantity int                   `json:"quantity"`
 	}
 	if !s.decodeBilling(w, r, &body) {
 		return
 	}
 	u, _ := userFrom(r.Context())
-	out, err := s.billing.ChangeBundles(r.Context(), u.ID, body.Subject, body.Bundles)
+	out, err := s.billing.ChangeQuantity(r.Context(), u.ID, body.Subject, body.Quantity)
 	s.respond(w, out, err)
 }
 

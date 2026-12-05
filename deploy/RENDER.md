@@ -157,11 +157,12 @@ every script). See
 [Upgrading to 0173](../docs/DATABASE_MIGRATIONS.md#upgrading-to-0173).
 
 Billing is configured on `cxthub-api` only, in the dashboard: `PAYPAL_ENV`,
-`PAYPAL_CLIENT_ID`, `PAYPAL_CLIENT_SECRET`, `PAYPAL_WEBHOOK_ID`, the twelve
-`PAYPAL_PLAN_{BASIC,PRO,ENTERPRISE}_{MONTHLY,ANNUAL}_{PROMO,REGULAR}` and,
+`PAYPAL_CLIENT_ID`, `PAYPAL_CLIENT_SECRET`, `PAYPAL_WEBHOOK_ID`, the eight
+`PAYPAL_PLAN_{PRO,ENTERPRISE}_{MONTHLY,ANNUAL}_{PROMO,REGULAR}` and,
 optionally, `BILLING_PROMO_UNTIL` and `BILLING_ENTERPRISE_GRACE_DAYS`. Before
-setting them, give the operator's own spaces and enterprises Enterprise with
-`cxt-admin billing-grant`, so that Free's 1 GiB does not stop their uploads. `scripts/paypal-billing-setup.sh` creates
+setting them, give the operator's own spaces Pro and enterprises Enterprise
+with `cxt-admin billing-grant`, so that Free's 1 GiB does not stop their
+uploads. `scripts/paypal-billing-setup.sh` creates
 the plans and the webhook and prints the values that are not secret. Without
 every variable the API logs `billing: off: set ...` and answers 503 on the
 billing routes; `cxthub-mcp` needs none of them. After a deploy, the API log
@@ -197,6 +198,18 @@ the one for 0175 with this release's rights step: after `--apply`, run
 job, which runs every script). See
 [Upgrading to 0176](../docs/DATABASE_MIGRATIONS.md#upgrading-to-0176).
 
+### Upgrading a 0182 database to 0183
+
+Migration 0183 lets billing put Pro on a space for each seat (10 GiB a seat)
+and no longer Basic; it stops, changing nothing, while a Basic or Pro
+subscription at the earlier prices is live (one an enterprise's Enterprise
+plan ended does not count). Run the read-only check in
+[Upgrading to 0183](../docs/DATABASE_MIGRATIONS.md#upgrading-to-0183) first,
+end what it finds, and set the four `PAYPAL_PLAN_PRO_*` variables of
+`cxthub-api` to the new Pro plans (`TIERS=PRO
+scripts/paypal-billing-setup.sh`). It needs no rights script; 0179 to 0183
+ship in one window.
+
 ### Upgrading a 0181 database to 0182
 
 Migration 0182 ends an organization's own plan when its enterprise's
@@ -227,7 +240,7 @@ window applies them all. See
 
 ### Upgrading a 0178 database to 0179
 
-Migration 0179 counts storage by repository (Free's 1 GiB and Basic's 10 GiB),
+Migration 0179 counts storage by repository (Free's 1 GiB),
 and session reports and notes in every account. The window is the one for
 0177 with this release's rights step: after `--apply`, run
 `schemas/db/runtime_rights/0179.sql` as the migration principal (or the rights

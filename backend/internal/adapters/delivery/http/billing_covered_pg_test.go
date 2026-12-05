@@ -10,74 +10,6 @@ import (
 	"github.com/wnsdy95/cxthub/backend/internal/domain"
 )
 
-// Basic of a repository that moves into a Pro organization stops renewing at
-// PayPal and stays until the period paid for ends. A plan nothing covers
-// keeps renewing.
-func TestPGCoveredSubscriptionsStopRenewing(t *testing.T) {
-	f := newBillingPG(t, time.Now().Add(30*24*time.Hour))
-	f.ids.SetRepositoryStoragePolicy(f.billing)
-	alice, aliceToken := f.login("covered")
-	now := time.Now().UTC()
-
-	repo, err := f.ids.CreateRepository(f.ctx, alice, "covered-"+domain.NewID("")[:8])
-	if err != nil {
-		t.Fatal(err)
-	}
-	basic := f.subscribe(aliceToken, repositoryOf(repo.ID), "basic", "monthly", 0)
-	proOrg, proSubject := f.organization(alice, "Pro Home")
-	if _, err := app.GrantBilling(f.ctx, f.st, app.BillingGrant{Subject: proSubject, Actor: "test-operator"}, now); err != nil {
-		t.Fatal(err)
-	}
-	request, err := f.ids.RequestRepositoryTransfer(f.ctx, alice.ID, repo.ID, repo.OwnerNamespaceID, repo.Slug, proOrg.Slug)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := f.ids.AcceptRepositoryTransfer(f.ctx, alice.ID, request.ID); err != nil {
-		t.Fatal(err)
-	}
-	// A covered repository whose subscription PayPal does not know (a
-	// sandbox one after the switch to live) has no renewal to stop, and does
-	// not fail the pass.
-	sandboxRepo, err := f.ids.CreateRepository(f.ctx, alice, "sandbox-"+domain.NewID("")[:8])
-	if err != nil {
-		t.Fatal(err)
-	}
-	sandbox := f.subscribe(aliceToken, repositoryOf(sandboxRepo.ID), "basic", "monthly", 0)
-	moved, err := f.ids.RequestRepositoryTransfer(f.ctx, alice.ID, sandboxRepo.ID, sandboxRepo.OwnerNamespaceID, sandboxRepo.Slug, proOrg.Slug)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := f.ids.AcceptRepositoryTransfer(f.ctx, alice.ID, moved.ID); err != nil {
-		t.Fatal(err)
-	}
-	f.fake.Forget(sandbox)
-	_, freeSubject := f.organization(alice, "Uncovered Org")
-	alone := f.subscribe(aliceToken, freeSubject, "pro", "monthly", 0)
-
-	if err := f.billing.StopCoveredRenewals(f.ctx); err != nil {
-		t.Fatal(err)
-	}
-	for id, want := range map[string]domain.BillingStatus{basic: domain.BillingCancelled, alone: domain.BillingActive} {
-		if got := f.fake.Subscription(id).Status; got != want {
-			t.Fatalf("subscription %s at PayPal: %s, want %s", id, got, want)
-		}
-		stored, err := f.st.GetBillingSubscription(f.ctx, "paypal", id)
-		if err != nil || stored.Status != want {
-			t.Fatalf("subscription %s stored %+v %v", id, stored, err)
-		}
-	}
-	if stored, err := f.st.GetBillingSubscription(f.ctx, "paypal", sandbox); err != nil || stored.Status != domain.BillingActive {
-		t.Fatalf("the unknown subscription %+v %v", stored, err)
-	}
-	// A cancelled plan still entitles its unit until its period ends.
-	if space := f.mustSpace(aliceToken, repositoryOf(repo.ID)); space.Entitlement.Tier != domain.BillingTierBasic || space.EndsAt == nil {
-		t.Fatalf("the covered repository's plan %+v", space)
-	}
-	if err := f.billing.StopCoveredRenewals(f.ctx); err != nil {
-		t.Fatal(err)
-	}
-}
-
 // An organization on Pro that joins an enterprise on Enterprise is on
 // Enterprise at once: its own plan ends there and then, and the days of its
 // period left are refunded from its last payment (ten days used of a month,
@@ -98,7 +30,7 @@ func TestPGEnterpriseCoverEndsAnOrganizationsPlanAndRefundsTheRest(t *testing.T)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := app.GrantBilling(f.ctx, f.st, app.BillingGrant{Subject: domain.BillingSubject{Kind: domain.BillingSubjectEnterprise, ID: enterprise.ID}, Bundles: 1, Actor: "test-operator"}, now); err != nil {
+	if _, err := app.GrantBilling(f.ctx, f.st, app.BillingGrant{Subject: domain.BillingSubject{Kind: domain.BillingSubjectEnterprise, ID: enterprise.ID}, Quantity: 1, Actor: "test-operator"}, now); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := f.ids.RequestOrganizationJoin(f.ctx, alice.ID, enterprise.ID, org.Slug); err != nil {
@@ -162,7 +94,7 @@ func TestPGEnterpriseCoverEndsAnOrganizationsPlanAndRefundsTheRest(t *testing.T)
 
 // After the switch to live, a sandbox subscription is unknown to PayPal: its
 // cancellation answers 404. It has ended; nothing is refunded, retried or
-// left to the operator, and the renewal pass does not fail on it.
+// left to the operator.
 func TestPGEnterpriseCoverOfASubscriptionPayPalDoesNotKnow(t *testing.T) {
 	f := newBillingPG(t, time.Time{})
 	f.ids.SetRepositoryStoragePolicy(f.billing)
@@ -171,21 +103,15 @@ func TestPGEnterpriseCoverOfASubscriptionPayPalDoesNotKnow(t *testing.T) {
 	org, orgSubject := f.organization(alice, "Sandbox Org")
 	pro := f.subscribe(token, orgSubject, "pro", "monthly", 0)
 	f.fake.Forget(pro)
-	if err := f.billing.StopCoveredRenewals(f.ctx); err != nil {
-		t.Fatalf("the renewal pass with an unknown subscription: %v", err)
-	}
 	enterprise, err := f.ids.CreateEnterprise(f.ctx, alice, "Live Group", "live-"+domain.NewID("")[:10])
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := app.GrantBilling(f.ctx, f.st, app.BillingGrant{Subject: domain.BillingSubject{Kind: domain.BillingSubjectEnterprise, ID: enterprise.ID}, Bundles: 1, Actor: "test-operator"}, now); err != nil {
+	if _, err := app.GrantBilling(f.ctx, f.st, app.BillingGrant{Subject: domain.BillingSubject{Kind: domain.BillingSubjectEnterprise, ID: enterprise.ID}, Quantity: 1, Actor: "test-operator"}, now); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := f.ids.RequestOrganizationJoin(f.ctx, alice.ID, enterprise.ID, org.Slug); err != nil {
 		t.Fatal(err)
-	}
-	if err := f.billing.StopCoveredRenewals(f.ctx); err != nil {
-		t.Fatalf("the renewal pass with an unknown subscription: %v", err)
 	}
 	if err := f.billing.SettleCoverageRefunds(f.ctx); err != nil {
 		t.Fatalf("the refund pass with an unknown subscription: %v", err)
@@ -223,7 +149,7 @@ func TestPGEnterpriseCoverRefundsWhatPayPalCan(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := app.GrantBilling(f.ctx, f.st, app.BillingGrant{Subject: domain.BillingSubject{Kind: domain.BillingSubjectEnterprise, ID: enterprise.ID}, Bundles: 1, Actor: "test-operator"}, now); err != nil {
+	if _, err := app.GrantBilling(f.ctx, f.st, app.BillingGrant{Subject: domain.BillingSubject{Kind: domain.BillingSubjectEnterprise, ID: enterprise.ID}, Quantity: 1, Actor: "test-operator"}, now); err != nil {
 		t.Fatal(err)
 	}
 	join := func(name, interval string, pay func(string)) (domain.Organization, domain.BillingSubject) {
