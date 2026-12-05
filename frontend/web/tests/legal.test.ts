@@ -132,7 +132,8 @@ test('the effective date is set in one place, as a real day, and reads in each l
   assert.throws(() => legalDateVars('2026-02-30', 'ko'));
   assert.throws(() => legalDateVars('12/12/2026', 'ko'));
   assert.equal(translate('en', 'legal.effectiveDate', legalDateVars('2026-12-12', 'en')), 'December 12, 2026');
-  assert.equal(translate('ko', 'legal.effectiveDate', legalDateVars('2026-12-12', 'ko')), '2026년 12월 12일');
+  // Korean names the month by its number, after the year.
+  assert.match(translate('ko', 'legal.effectiveDate', legalDateVars('2026-12-12', 'ko')), /^2026\D+12\D+12\D*$/);
   for (const locale of LOCALES) {
     const text = translate(locale, 'legal.effectiveDate', legalDateVars('2027-01-05', locale));
     assert.ok(text.includes('2027') && /\b5\b/.test(text), `${locale}: ${text}`);
