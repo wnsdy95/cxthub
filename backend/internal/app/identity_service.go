@@ -233,6 +233,10 @@ type RepositoryPatch struct {
 	WebhookURL       *string            // Alert webhook (empty string = disabled)
 	Slug             *string            // URL segment manual change (heavy — owner unique slug validation)
 	PublicRole       *string            // Public role for non-members ("", viewer, puller)
+	// ReplacedReportRetentionDays is how many days the server keeps a session
+	// report that a report dropping records replaced: 0 keeps them with no
+	// time limit, otherwise 1 to domain.MaxReplacedReportRetentionDays.
+	ReplacedReportRetentionDays *int
 	// TakeOverAddress gives the new Slug to this repository when it is the old
 	// address of a repository that moved away; without it that is refused.
 	TakeOverAddress bool
@@ -294,6 +298,12 @@ func (s *IdentityService) mutateUpdateRepositorySettings(ctx context.Context, us
 	}
 	if p.WebhookURL != nil {
 		repositoryRecord.WebhookURL = strings.TrimSpace(*p.WebhookURL)
+	}
+	if p.ReplacedReportRetentionDays != nil {
+		if !domain.ValidReplacedReportRetentionDays(*p.ReplacedReportRetentionDays) {
+			return domain.Repository{}, domain.ErrValidation
+		}
+		repositoryRecord.ReplacedReportRetentionDays = *p.ReplacedReportRetentionDays
 	}
 	if p.Slug != nil {
 		next := strings.ToLower(strings.TrimSpace(*p.Slug))

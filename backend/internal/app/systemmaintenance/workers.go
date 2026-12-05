@@ -44,6 +44,18 @@ type ChunkStore interface {
 	SweepNextDocChunks(context.Context, domain.DocChunkCleanup) (domain.DocChunkSweep, error)
 }
 
+// ReplacedStore deletes the session reports kept after a replacement that
+// dropped records (domain.AnchoredReplacedReport) once the retention period
+// of their repository has ended, with every conversation document only they
+// named; a repository with no period keeps every report. One call handles
+// the first repository after the one given, in identifier order, that holds a
+// kept report past its repository's retention period at that time; a result
+// without a repository means there is none. A call that fails names the repository it failed in
+// when it got as far as choosing one.
+type ReplacedStore interface {
+	PurgeNextReplacedAnchoredReports(ctx context.Context, now time.Time, after domain.ContentHash) (domain.AnchoredReplacedPurge, error)
+}
+
 type RuntimeConfig struct {
 	Profile Profile
 	Store   RuntimeStore
@@ -62,6 +74,11 @@ type ChunksConfig struct {
 	Cleanup domain.DocChunkCleanup
 }
 
+type ReplacedConfig struct {
+	Profile Profile
+	Store   ReplacedStore
+}
+
 type Runtime struct {
 	store RuntimeStore
 }
@@ -77,6 +94,11 @@ type Storage struct {
 type Chunks struct {
 	store   ChunkStore
 	cleanup domain.DocChunkCleanup
+}
+
+// Replaced deletes the replaced session reports past their retention.
+type Replaced struct {
+	store ReplacedStore
 }
 
 func NewRuntime(config RuntimeConfig) (*Runtime, error) {
@@ -103,6 +125,13 @@ func NewChunks(config ChunksConfig) (*Chunks, error) {
 		return nil, err
 	}
 	return &Chunks{store: config.Store, cleanup: cleanup}, nil
+}
+
+func NewReplaced(config ReplacedConfig) (*Replaced, error) {
+	if !validProfile(config.Profile) || ((config.Store != nil || config.Profile == Complete) && !present(config.Store)) {
+		return nil, domain.ErrValidation
+	}
+	return &Replaced{store: config.Store}, nil
 }
 
 func validProfile(profile Profile) bool {
@@ -370,6 +399,73 @@ func (worker *Chunks) Run(ctx context.Context) {
 		case <-ticker.C:
 			if _, err := worker.Process(ctx); err != nil && ctx.Err() == nil {
 				log.Printf("chunk cleanup failed: %v", err)
+			}
+		}
+	}
+}
+
+// One tick of the replaced report cleanup visits at most replacedVisits
+// repositories and ends when replacedBudget is spent; one repository gets at
+// most replacedVisit.
+const (
+	replacedVisits = 16
+	replacedBudget = 45 * time.Second
+	replacedVisit  = 20 * time.Second
+)
+
+// Process deletes, repository by repository in identifier order, the
+// replaced session reports past their retention and the documents only they
+// named, until none is left for now, the visit limit is reached or the budget
+// is spent. A repository with more than one call deletes is visited again;
+// one that fails does not stop the ones after it, and its error is returned
+// with the count of repositories visited. The time it gives the store is the
+// current UTC time.
+func (worker *Replaced) Process(ctx context.Context) (int, error) {
+	if worker.store == nil {
+		return 0, nil
+	}
+	tick, cancel := context.WithTimeout(ctx, replacedBudget)
+	defer cancel()
+	var failures []error
+	var after domain.ContentHash
+	for visited := 0; visited < replacedVisits; visited++ {
+		visit, done := context.WithTimeout(tick, replacedVisit)
+		purge, err := worker.store.PurgeNextReplacedAnchoredReports(visit, time.Now().UTC(), after)
+		done()
+		if err != nil {
+			failures = append(failures, err)
+			if tick.Err() != nil || purge.Repo == "" || purge.Repo <= after {
+				return visited, errors.Join(failures...)
+			}
+			after = purge.Repo
+			continue
+		}
+		if purge.Repo == "" {
+			return visited, errors.Join(failures...)
+		}
+		log.Printf("replaced session reports: repository %s: deleted %d kept report(s) past their retention and %d conversation document(s) only they named",
+			purge.Repo, purge.Reports, purge.Documents)
+		if !purge.Left {
+			after = purge.Repo
+		}
+	}
+	return replacedVisits, errors.Join(failures...)
+}
+
+// Run deletes what is past its retention once a minute.
+func (worker *Replaced) Run(ctx context.Context) {
+	if worker.store == nil {
+		return
+	}
+	ticker := time.NewTicker(time.Minute)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			if _, err := worker.Process(ctx); err != nil && ctx.Err() == nil {
+				log.Printf("replaced session report cleanup failed: %v", err)
 			}
 		}
 	}

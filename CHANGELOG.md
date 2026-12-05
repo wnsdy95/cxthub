@@ -145,6 +145,15 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   branch with `session_summaries`. It is given only in a folder whose
   repository has a server, also when the server does not answer, and not at
   a prompt.
+- Migration 0184 adds `anchored_session_replaced_reports`, where the server
+  keeps a session report that a report dropping records replaced. Run
+  `schemas/db/runtime_rights/0184.sql` as the migration principal before the
+  API starts (the rights job runs it). It also adds
+  `repositories.replaced_report_retention_days`, NULL (no time limit) in
+  every row. `cxt-admin export-anchored-session
+  --replaced-revision N` exports such a kept report as it exports a stored
+  one. See "Upgrading to 0184" and "Recovering a replaced session report" in
+  [docs/DATABASE_MIGRATIONS.md](docs/DATABASE_MIGRATIONS.md#recovering-a-replaced-session-report).
 
 - Billing: a launch promotion checkout that activates more than 6 hours
   after the promotion ended is refused and cancelled at PayPal; a
@@ -245,6 +254,20 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   next document is encoded, chunked and hashed while the server takes the one
   before, one document ahead at most. On a synthetic 119 MB transcript against
   a local server the upload took 7 s instead of 12.6 s.
+- A session report that leaves out records the stored report held (fewer
+  records, or a record that began or ended a range of the stored report now
+  at an earlier position or replaced by another record, as after a tool began
+  a session's file anew) no longer deletes at once the conversation documents
+  only the stored report named. The report is still taken; the one it replaces is kept with
+  its documents, readable by nobody but an operator, with no time limit by
+  default. A manager of the repository can set a retention period, a whole
+  number of days from 1 to 3650, in the repository's settings ("Keep replaced
+  session reports"); the API's maintenance then deletes kept reports older
+  than it at its next run, and a change is audited. Their bytes count toward
+  the space's storage while they are kept. Removing the session deletes them
+  at once. A
+  replacement that drops nothing deletes what it no longer names, as before.
+
 - `POST /api/v1/repositories/{id}/transfer-namespace`, which moved a
   repository at once and needed authority over both spaces, is removed; use
   the transfer request routes.

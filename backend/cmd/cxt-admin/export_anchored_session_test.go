@@ -28,6 +28,12 @@ func TestParseExportAnchoredSessionOptions(test *testing.T) {
 		options.as != "99baa3ae-cf55.r59" || options.out != "/tmp/out" || options.expectRevision != 59 || options.expectBodyHash != domain.ContentHash(repo) || !options.json {
 		test.Fatalf("valid options: %+v %v", options, err)
 	}
+	if options.replaced != 0 {
+		test.Fatalf("a stored report is read unless a kept revision is asked for: %+v", options)
+	}
+	if options, err := parseExportAnchoredSessionOptions(append(valid, "--replaced-revision", "58")); err != nil || options.replaced != 58 {
+		test.Fatalf("a kept revision: %+v %v", options, err)
+	}
 	with := func(name, value string) []string {
 		args := append([]string(nil), valid...)
 		for index := 0; index < len(args); index += 2 {
@@ -49,6 +55,8 @@ func TestParseExportAnchoredSessionOptions(test *testing.T) {
 		"an argument that is no option":       append(append([]string(nil), valid...), "extra"),
 		"an option the command does not know": append(append([]string(nil), valid...), "--apply"),
 		"a revision that is not a number":     append(append([]string(nil), valid...), "--expect-revision", "latest"),
+		"a negative kept revision":            append(append([]string(nil), valid...), "--replaced-revision", "-2"),
+		"a kept revision that is no number":   append(append([]string(nil), valid...), "--replaced-revision", "last"),
 	} {
 		if _, err := parseExportAnchoredSessionOptions(args); err == nil {
 			test.Errorf("%s was taken", name)
@@ -260,6 +268,16 @@ func TestExportedSessionIsPrintedForAReader(test *testing.T) {
 	}
 	if strings.Contains(out, "archive") {
 		test.Errorf("a session that was not archived is said to be:\n%s", out)
+	}
+	if strings.Contains(out, "kept after") {
+		test.Errorf("a stored report is said to be kept:\n%s", out)
+	}
+	// A report the server kept after a replacement says so.
+	replacedAt := time.Date(2026, 11, 28, 21, 0, 0, 0, time.UTC)
+	keptCopy := exported
+	keptCopy.ReplacedBy, keptCopy.ReplacedAt = 60, &replacedAt
+	if out := printed(keptCopy); !strings.Contains(out, "  kept after revision 60 replaced it on 2026-11-28T21:00:00Z; the server keeps it with no time limit unless the repository has a retention period\n") {
+		test.Errorf("the output of a kept report lacks how long it is kept:\n%s", out)
 	}
 
 	// An archived session, of an account without a username.

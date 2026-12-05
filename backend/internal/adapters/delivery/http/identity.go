@@ -418,7 +418,10 @@ func (s *Server) patchRepository(w http.ResponseWriter, r *http.Request) {
 		WebhookURL       *string `json:"webhook_url"`
 		Slug             *string `json:"slug"`
 		PublicRole       *string `json:"public_role"`
-		TakeOverAddress  bool    `json:"take_over_address"`
+		// ReplacedReportRetentionDays is the retention period of replaced
+		// session reports in days; 0 keeps them with no time limit.
+		ReplacedReportRetentionDays *int `json:"replaced_report_retention_days"`
+		TakeOverAddress             bool `json:"take_over_address"`
 	}
 	if !s.decode(w, r, &body) {
 		return
@@ -435,6 +438,7 @@ func (s *Server) patchRepository(w http.ResponseWriter, r *http.Request) {
 	patch.WebhookURL = body.WebhookURL
 	patch.Slug = body.Slug
 	patch.PublicRole = body.PublicRole
+	patch.ReplacedReportRetentionDays = body.ReplacedReportRetentionDays
 	patch.TakeOverAddress = body.TakeOverAddress
 	u, _ := userFrom(r.Context())
 	out, err := s.id.UpdateRepositorySettings(r.Context(), u.ID, r.PathValue("repositoryID"), patch)

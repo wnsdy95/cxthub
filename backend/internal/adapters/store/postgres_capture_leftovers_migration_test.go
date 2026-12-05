@@ -40,8 +40,8 @@ var captureLeftoverChanged = []string{
 // columns they add to tables that stay, are left out of the image and checked
 // on their own.
 var (
-	captureLeftoverLaterTables  = []string{"anchored_session_usage", "billing_subscriptions", "billing_events", "billing_state", "repository_transfers", "storage_repository_accounts", "storage_repository_objects", "storage_repository_ledger", "enterprise_join_requests", "billing_coverage_refunds"}
-	captureLeftoverLaterColumns = map[string][]string{"users": {"show_token_activity"}}
+	captureLeftoverLaterTables  = []string{"anchored_session_usage", "billing_subscriptions", "billing_events", "billing_state", "repository_transfers", "storage_repository_accounts", "storage_repository_objects", "storage_repository_ledger", "enterprise_join_requests", "billing_coverage_refunds", "anchored_session_replaced_reports"}
+	captureLeftoverLaterColumns = map[string][]string{"users": {"show_token_activity"}, "repositories": {"replaced_report_retention_days"}}
 )
 
 // The rows of every table that stays and that 0171 must not change.
@@ -192,8 +192,12 @@ func TestPGDropCaptureLeftoversKeepsWhatStays(test *testing.T) {
 	before := captureLeftoverImage(test, ctx, storage)
 
 	users := captureLeftoverText(test, ctx, storage, `SELECT count(*)::text FROM users`)
-	if n, err := storage.ApplyPublicMigrations(ctx, bundle); err != nil || n != 13 {
-		test.Fatal("apply 0171 to 0183 with the operator path", n, err)
+	if n, err := storage.ApplyPublicMigrations(ctx, bundle); err != nil || n != 14 {
+		test.Fatal("apply 0171 to 0184 with the operator path", n, err)
+	}
+	// 0184 adds a column no repository has a value in: no retention period.
+	if set := captureLeftoverText(test, ctx, storage, `SELECT count(*)::text FROM repositories WHERE replaced_report_retention_days IS NOT NULL`); set != "0" {
+		test.Fatal("0184 gave repositories a retention period", set)
 	}
 	// 0172 adds an empty table, and a column every user has at its default.
 	if added := captureLeftoverText(test, ctx, storage, `SELECT (SELECT count(*) FROM anchored_session_usage)||' '||(SELECT count(*) FROM users WHERE show_token_activity)`); added != "0 "+users {
@@ -239,6 +243,10 @@ func TestPGDropCaptureLeftoversKeepsWhatStays(test *testing.T) {
 	}
 	// 0183 replaces a function and finds no subscription at the earlier
 	// prices.
+	// 0184 adds an empty table.
+	if added := captureLeftoverText(test, ctx, storage, `SELECT count(*)::text FROM anchored_session_replaced_reports`); added != "0" {
+		test.Fatal("what 0184 added", added)
+	}
 	if err := storage.VerifyMigrations(ctx, bundle); err != nil {
 		test.Fatal("the migrated database must pass startup verification", err)
 	}

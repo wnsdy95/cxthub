@@ -28,8 +28,15 @@ func TestPGBillingSeatsMigrationWaitsForEarlierSubscriptions(test *testing.T) {
 	if err != nil {
 		test.Fatal(err)
 	}
+	// pending counts the migrations from 0183 on, which the bundle applies
+	// once 0183 may run: 0183 and every later one.
+	pending := 0
 	for _, entry := range entries {
-		if entry.IsDir() || filepath.Ext(entry.Name()) != ".sql" || entry.Name() >= "0183" {
+		if entry.IsDir() || filepath.Ext(entry.Name()) != ".sql" {
+			continue
+		}
+		if entry.Name() >= "0183" {
+			pending++
 			continue
 		}
 		raw, err := os.ReadFile(filepath.Join(bundle, entry.Name()))
@@ -88,8 +95,8 @@ func TestPGBillingSeatsMigrationWaitsForEarlierSubscriptions(test *testing.T) {
 			test.Fatal(err)
 		}
 	}
-	if n, err := storage.ApplyPublicMigrations(ctx, bundle); err != nil || n != 1 {
-		test.Fatal("apply 0183 once the earlier subscriptions ended", n, err)
+	if n, err := storage.ApplyPublicMigrations(ctx, bundle); err != nil || n != pending {
+		test.Fatal("apply 0183 and the later migrations once the earlier subscriptions ended", n, pending, err)
 	}
 	if err := storage.VerifyMigrations(ctx, bundle); err != nil {
 		test.Fatal("the migrated database must pass startup verification", err)

@@ -48,8 +48,9 @@ tables of this release (`schemas/db/runtime_rights/0161_0170.sql`,
 `schemas/db/runtime_rights/0176.sql`,
 `schemas/db/runtime_rights/0179.sql`,
 `schemas/db/runtime_rights/0180.sql`,
-`schemas/db/runtime_rights/0181.sql` and
-`schemas/db/runtime_rights/0182.sql`), verify,
+`schemas/db/runtime_rights/0181.sql`,
+`schemas/db/runtime_rights/0182.sql` and
+`schemas/db/runtime_rights/0184.sql`), verify,
 then start runtime services with their separate DML credentials. On Render,
 [`render-runtime-rights.yaml`](render-runtime-rights.yaml) gives those rights
 from inside the database's private network, with the IP allow list closed:
@@ -257,6 +258,17 @@ the user its address names, so storage, plans and billing count it. Run the
 read-only check in
 [Upgrading to 0177](../docs/DATABASE_MIGRATIONS.md#upgrading-to-0177) first.
 The window is the one for 0176 without a rights step.
+
+### Upgrading a 0183 database to 0184
+
+Migration 0184 adds the table where the server keeps a session report that a
+report dropping records replaced, with its conversation, and the column
+`repositories.replaced_report_retention_days`. Kept reports stay with no time
+limit unless a manager of the repository sets a retention period in days in
+its settings. The window is the one for 0176 with this release's rights step: after `--apply`,
+run `schemas/db/runtime_rights/0184.sql` as the migration principal (or the
+rights job, which runs every script). See
+[Upgrading to 0184](../docs/DATABASE_MIGRATIONS.md#upgrading-to-0184).
 
 ### Deploying the release that stops opening by branch push
 
@@ -636,7 +648,11 @@ recovery window, as a new database that allows connections only from the IP
 address of the computer that runs the export. `cxt-admin
 export-anchored-session` reads it from there as an account that may only
 read, and `cxt segments resend` sends it to the API as a new session. Delete
-the copy afterwards. See
+the copy afterwards. A report replaced by one that dropped records is kept by
+`cxthub-db` itself, with no time limit unless a manager of the repository set
+a retention period in days (the API logs `... drops records; revision N is
+kept ...`): a copy made at any time while it is kept holds it, and the export reads it with `--replaced-revision N`.
+See
 [Recovering a replaced session report](../docs/DATABASE_MIGRATIONS.md#recovering-a-replaced-session-report).
 
 ## Before provisioning

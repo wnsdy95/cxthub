@@ -80,9 +80,17 @@ func (service *IdentityService) UpdateAccount(ctx context.Context, user domain.U
 
 func (s *IdentityService) UpdateRepositorySettings(ctx context.Context, userID, repositoryID string, p RepositoryPatch) (domain.Repository, error) {
 	return repositoryIdentityResult(ctx, s, repositoryID, func(ctx context.Context) (domain.Repository, error) {
+		before, err := s.repositories.GetRepository(ctx, repositoryID)
+		if err != nil {
+			return domain.Repository{}, err
+		}
 		result, err := s.mutateUpdateRepositorySettings(ctx, userID, repositoryID, p)
 		if err == nil {
 			err = appendRepositoryAudit(ctx, s.repositories, userID, repositoryID, "repository.access_settings.updated")
+		}
+		if err == nil && result.ReplacedReportRetentionDays != before.ReplacedReportRetentionDays {
+			err = appendRepositoryAuditReason(ctx, s.repositories, userID, repositoryID, "repository.replaced_report_retention.updated",
+				replacedReportRetentionAuditReason(before.ReplacedReportRetentionDays, result.ReplacedReportRetentionDays))
 		}
 		return result, err
 	})

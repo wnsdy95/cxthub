@@ -20,6 +20,7 @@ const (
 	runtimeRights0180 = "../../../../schemas/db/runtime_rights/0180.sql"
 	runtimeRights0181 = "../../../../schemas/db/runtime_rights/0181.sql"
 	runtimeRights0182 = "../../../../schemas/db/runtime_rights/0182.sql"
+	runtimeRights0184 = "../../../../schemas/db/runtime_rights/0184.sql"
 )
 
 var (
@@ -266,6 +267,23 @@ func TestRuntimeRights0182NameTheTableTheMigrationCreates(t *testing.T) {
 	if deleted := runtimeRightsDeleted(t, runtimeRights0182); len(deleted) != 0 {
 		t.Fatalf("the script lets writers delete from %v", deleted)
 	}
+}
+
+// The rights script of migration 0184 names the table 0184 creates, and no
+// other, and lets writers delete from it: a kept report is deleted when its
+// repository's retention period ends or its session is removed. 0183
+// creates no table.
+func TestRuntimeRights0184NameTheTableTheMigrationCreates(t *testing.T) {
+	if created := migrationTables(t, 183, 183); len(created) != 0 {
+		t.Fatalf("0183 creates %v, which no rights script names", created)
+	}
+	want := migrationTables(t, 184, 184)
+	got := runtimeRightsTables(t, runtimeRights0184)
+	slices.Sort(got)
+	if !slices.Equal(want, []string{"anchored_session_replaced_reports"}) || !slices.Equal(got, want) {
+		t.Fatalf("the script gives rights on\n%v\nthe migration creates\n%v", got, want)
+	}
+	checkRuntimeRightsDeletes(t, runtimeRights0184)
 }
 
 // Every rights script is in the image of the one-off rights job, and the job
