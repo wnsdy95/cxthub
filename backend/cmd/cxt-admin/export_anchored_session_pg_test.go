@@ -347,7 +347,7 @@ func seedReplacedSession(test *testing.T, ctx context.Context, storage *store.Po
 // later reading of the session that names another conversation, as on
 // 2026-12-01. The server then deleted the documents it no longer names; it
 // now keeps them, with the report replaced, because the report replacing it
-// drops records (migration 0183). The point-in-time copy stays the way to
+// drops records (migration 0184). The point-in-time copy stays the way to
 // recover a report the server no longer keeps.
 func replaceWithoutItsRecords(test *testing.T, ctx context.Context, storage *store.PostgresStore, seed exportSeed) {
 	test.Helper()

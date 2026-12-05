@@ -12,6 +12,14 @@ export function parseRetentionDays(text: string): number | null {
   return days >= 1 && days <= MAX_RETENTION_DAYS ? days : null;
 }
 
+/**
+ * Whether saving next in place of current (days, 0 for no time limit) can delete kept reports at the next maintenance
+ * run, within a minute, for good: a period set where there was none, or a shorter one.
+ */
+export function retentionShortens(current: number, next: number): boolean {
+  return next > 0 && (current === 0 || next < current);
+}
+
 /** The field's text for a stored period: empty for none. */
 export function retentionDaysText(days: number | undefined): string {
   return days && days > 0 ? String(days) : '';

@@ -128,14 +128,14 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   branch with `session_summaries`. It is given only in a folder whose
   repository has a server, also when the server does not answer, and not at
   a prompt.
-- Migration 0183 adds `anchored_session_replaced_reports`, where the server
+- Migration 0184 adds `anchored_session_replaced_reports`, where the server
   keeps a session report that a report dropping records replaced. Run
-  `schemas/db/runtime_rights/0183.sql` as the migration principal before the
+  `schemas/db/runtime_rights/0184.sql` as the migration principal before the
   API starts (the rights job runs it). It also adds
   `repositories.replaced_report_retention_days`, NULL (no time limit) in
   every row. `cxt-admin export-anchored-session
   --replaced-revision N` exports such a kept report as it exports a stored
-  one. See "Upgrading to 0183" and "Recovering a replaced session report" in
+  one. See "Upgrading to 0184" and "Recovering a replaced session report" in
   [docs/DATABASE_MIGRATIONS.md](docs/DATABASE_MIGRATIONS.md#recovering-a-replaced-session-report).
 
 ### Changed

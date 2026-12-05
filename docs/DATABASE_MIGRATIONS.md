@@ -57,8 +57,8 @@ and offline tooling; production roots do not receive its apply capability.
 
 This source release requires the complete 179-file SQL bundle, from
 `0001_init.sql` through `0178_storage_reconcile_single_pass.sql`, and
-`0183_anchored_session_replaced_reports.sql`. Its catalog digest is
-`b244a654492937e72dee06f1109dcf9228e571151823c1760e6e2e05db9d6267`, matching
+`0184_anchored_session_replaced_reports.sql`. Its catalog digest is
+`705493214f93491c6401034f33333c6050e2453edf92146349fcf2df0e1fc9f8`, matching
 `releasedMigrationCatalogSHA256` in
 `backend/internal/adapters/store/migration_manifest.go`. Ship that exact bundle
 with the corresponding API, MCP, worker and operator artifacts. The current
@@ -135,7 +135,7 @@ migration is released. The new table needs runtime rights of its own:
 describes. The new column needs none, because the rights on `users` are given
 on the whole table. Follow [Upgrading to 0172](#upgrading-to-0172) below.
 
-**`0183_anchored_session_replaced_reports.sql` only adds; it destroys
+**`0184_anchored_session_replaced_reports.sql` only adds; it destroys
 nothing.** It creates `anchored_session_replaced_reports`, where the server
 keeps a session report that a report dropping records replaced, with the
 revision that replaced it and when, with an index on `(repo_id, replaced_at)`.
@@ -147,9 +147,9 @@ is kept with no time limit unless its repository has a period; then the API's
 maintenance deletes the row once it was replaced longer ago than the period,
 and then each document only it named. Rows go with their repository through
 the foreign key. The table needs runtime rights of its own:
-`schemas/db/runtime_rights/0183.sql` gives them; the new column needs none,
+`schemas/db/runtime_rights/0184.sql` gives them; the new column needs none,
 because the rights on `repositories` are given on the whole table. Follow
-[Upgrading to 0183](#upgrading-to-0183) below, and see
+[Upgrading to 0184](#upgrading-to-0184) below, and see
 [Recovering a replaced session report](#recovering-a-replaced-session-report)
 for what it keeps and how to read it.
 
@@ -345,15 +345,17 @@ Without it every transfer request, every list of requests and every
 repository settings page answers "internal server error" (the log says
 `permission denied for table repository_transfers`).
 
-Migration 0183 creates one table, `anchored_session_replaced_reports`, the
+Migration 0184 creates one table, `anchored_session_replaced_reports`, the
 session reports kept after a replacement that dropped records. Its script
-follows the same rule: a principal that reads `repos` reads it, and a
-principal that writes `repos` inserts, updates and deletes in it (a kept
-report is deleted when its repository's retention period ends or its session
-is removed). The column 0183 adds to `repositories` needs nothing.
+gives rights only to a principal that writes `repos`: it reads, inserts,
+updates and deletes in it (a kept report is deleted when its repository's
+retention period ends or its session is removed). A principal that only reads
+`repos`, such as a read-only MCP account, gets nothing and loses any right it
+had on the table, since no reader is given a kept report. The column 0184
+adds to `repositories` needs nothing.
 
 ```sh
-psql "$CXT_POSTGRES_DSN" -v ON_ERROR_STOP=1 -f schemas/db/runtime_rights/0183.sql
+psql "$CXT_POSTGRES_DSN" -v ON_ERROR_STOP=1 -f schemas/db/runtime_rights/0184.sql
 ```
 
 Without it every session report that replaces another, every removal of a
@@ -600,15 +602,16 @@ SELECT pg_get_functiondef('cxt_storage_reconcile(text,boolean)'::regprocedure) N
 
 0178 is fixed forward: a previous release calls the function the same way.
 
-### Upgrading to 0183
+### Upgrading to 0184
 
-A database that holds 0178 needs only 0183. It adds the empty table
+A database that holds 0178 needs only 0184. It adds the empty table
 `anchored_session_replaced_reports` and the column
 `repositories.replaced_report_retention_days`, NULL in every row, and changes
-no row. Adding a column with no default writes nothing, so it takes the
-exclusive lock on `repositories` only for the moment the catalog changes; it
-runs in well under a second on a large table, and the API is stopped during
-the window anyway. From this release a session report that leaves out records
+no row. Adding a column with no default rewrites no row, but it holds the
+`ACCESS EXCLUSIVE` lock on `repositories` until the migration commits, and
+its `CHECK` reads every row of the table under that lock (about 15 ms for
+400,000 rows). The API and MCP are stopped during the window anyway, so no
+request waits on it. From this release a session report that leaves out records
 the stored one held is still taken, but the report it replaces is kept with
 its conversation, with no time limit unless a manager of the repository sets
 a retention period, instead of the conversation being deleted at once; see
@@ -618,21 +621,21 @@ The window is the one for [0176](#upgrading-to-0176) with this release's
 rights step: stop the API and MCP of the previous release, take a schema-only
 backup with rights and check it reads back, apply with the operator image of
 this release (`{"mode":"apply","applied":1,"verified":true}`), run
-`schemas/db/runtime_rights/0183.sql` as the migration principal (one `NOTICE`
+`schemas/db/runtime_rights/0184.sql` as the migration principal (one `NOTICE`
 per principal with rights on `repos`), check without `--apply`, and deploy
 both services of this release (each logs `schema: verified`).
 
 To see that it worked, as the operator:
 
 ```sql
-SELECT version FROM schema_migrations WHERE version = '0183_anchored_session_replaced_reports.sql';
+SELECT version FROM schema_migrations WHERE version = '0184_anchored_session_replaced_reports.sql';
 SELECT r.rolname, has_table_privilege(r.oid, 'public.anchored_session_replaced_reports', 'INSERT'),
        has_table_privilege(r.oid, 'public.anchored_session_replaced_reports', 'DELETE')
   FROM pg_roles r
  WHERE r.oid IN (SELECT (aclexplode(c.relacl)).grantee FROM pg_class c WHERE c.oid = 'public.repos'::regclass);
 ```
 
-0183 is fixed forward.
+0184 is fixed forward.
 
 ### Upgrading to 0177
 
@@ -972,7 +975,7 @@ the audit command run after them:
 A session report replaced by one that no longer names the earlier
 conversation (a reading of the tool's records that lacked them) takes that
 conversation out of the session: the uploader's own copy under
-`.cxt/sessions` is replaced too, and before migration 0183 the documents the
+`.cxt/sessions` is replaced too, and before migration 0184 the documents the
 earlier report named were deleted with the replacement when no other report
 named them. A point-in-time copy of the database from before the replacement
 still holds both.
@@ -983,7 +986,7 @@ session of its own, beside the one the server holds, which is left as it is.
 
 ### What the server keeps after a replacement that drops records
 
-From migration 0183, when a report replaces one whose records it does not
+From migration 0184, when a report replaces one whose records it does not
 all hold, the server still stores the new report, but keeps the one it
 replaces as it was stored (archive mark included), with every conversation
 document it names. It keeps them with no time limit by default. A manager of
@@ -1018,7 +1021,9 @@ that belongs to no CXTHub repository, keep their reports until the session is
 removed. A change of the period applies at the next run: shortening it
 deletes, within a minute, the kept reports already older than the new period.
 
-To find what the server keeps, as an account that may read:
+To find what the server keeps, as the account that applied the migrations
+(no account that only reads `repos` may read the table) or the server's
+writing account:
 
 ```sql
 SELECT k.repo_id, k.provider, k.session_id, k.revision, k.replaced_by, k.replaced_at,

@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"reflect"
+	"slices"
 	"testing"
 	"time"
 
@@ -480,5 +481,95 @@ func TestPGAnchoredReplacedReportTableConstraints(t *testing.T) {
 	var left int
 	if err := st.pool.QueryRow(ctx, `SELECT count(*) FROM anchored_session_replaced_reports WHERE repo_id=$1`, gone.ID).Scan(&left); err != nil || left != 0 {
 		t.Fatal("kept reports outlived their repository", left, err)
+	}
+}
+
+// In a large repository the purge goes on within the time a visit has: it
+// reads every report of the repository once per kept report rather than
+// once per document, and one call deletes at most
+// anchoredReplacedPurgeDocuments documents and commits, so a kept report
+// that names more is finished by the next calls. The repository holds 1,000
+// stored reports of 120 parts each (about 13 KB of JSON) and a kept report
+// of 600 documents, 40 of which a stored report still names.
+func TestPGAnchoredReplacedReportPurgeOfALargeRepository(t *testing.T) {
+	st, ctx, _ := sessionArchivePG(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
+	t.Cleanup(cancel)
+	record, repo := replacedRetentionPG(t, ctx, st)
+	removeAnchoredSessionsPG(t, st, repo)
+	const keptDocs, sharedDocs, storedReports, partsEach = 600, 40, 1000, 120
+	var docs []domain.ContentHash
+	for index := range keptDocs {
+		docs = append(docs, replacedTestDoc(t, ctx, st, repo, fmt.Sprintf("kept document %d of %s", index, repo)))
+	}
+	// The stored reports name documents the repository does not hold, 120
+	// each; the first also names 40 of the kept report's documents.
+	for index := range storedReports {
+		named := make([]domain.ContentHash, 0, partsEach)
+		if index == 0 {
+			named = append(named, docs[:sharedDocs]...)
+		}
+		for part := len(named); part < partsEach; part++ {
+			named = append(named, domain.HashContent([]byte(fmt.Sprintf("stored %d part %d", index, part))))
+		}
+		if err := st.PutAnchoredSession(ctx, replacedTestSession(t, repo, fmt.Sprintf("stored-%d", index), named...)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var bodyBytes int
+	if err := st.pool.QueryRow(ctx, `SELECT avg(pg_column_size(body))::int FROM anchored_sessions WHERE repo_id=$1`, repo).Scan(&bodyBytes); err != nil {
+		t.Fatal(err)
+	}
+	if bodyBytes < 4_000 {
+		t.Fatal("the stored reports are smaller than meant", bodyBytes)
+	}
+	kept := replacedTestReport(t, repo, "session-large", 1, docs...)
+	if err := st.KeepReplacedAnchoredReport(ctx, kept); err != nil {
+		t.Fatal(err)
+	}
+	setReplacedRetentionPG(t, ctx, st, record, 1)
+	now := kept.ReplacedAt.Add(2 * 24 * time.Hour)
+
+	deleted, calls := 0, 0
+	for {
+		calls++
+		started := time.Now()
+		purge, reached := purgeReplacedPG(t, ctx, st, now, repo)
+		took := time.Since(started)
+		t.Logf("call %d: %d report(s), %d document(s), more due: %v, in %s (stored bodies average %d bytes)", calls, purge.Reports, purge.Documents, purge.Left, took, bodyBytes)
+		if took > 20*time.Second {
+			t.Fatal("one call took longer than a visit may", took)
+		}
+		if !reached {
+			break
+		}
+		if purge.Documents > anchoredReplacedPurgeDocuments {
+			t.Fatal("one call deleted more documents than its budget", purge.Documents)
+		}
+		deleted += purge.Documents
+		if calls > 10 {
+			t.Fatal("the purge does not end")
+		}
+		if purge.Reports == 0 && !purge.Left {
+			t.Fatal("a call that left the report did not say more is due", purge)
+		}
+	}
+	if calls != 4 || deleted != keptDocs-sharedDocs {
+		t.Fatal("the calls and documents of the purge", calls, deleted)
+	}
+	if _, err := st.GetReplacedAnchoredReport(ctx, repo, domain.ProviderClaude, "session-large", 1); !errors.Is(err, domain.ErrNotFound) {
+		t.Fatal("the kept report is still kept", err)
+	}
+	held, err := st.HasDocs(ctx, repo, docs)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(held) != sharedDocs {
+		t.Fatal("the documents left are not those a stored report names", len(held))
+	}
+	for _, doc := range held {
+		if !slices.Contains(docs[:sharedDocs], doc) {
+			t.Fatal("a document no stored report names was left", doc)
+		}
 	}
 }

@@ -1,4 +1,4 @@
--- 0183: a session report that a report dropping records replaced is kept,
+-- 0184: a session report that a report dropping records replaced is kept,
 -- with the conversation it named, for a while, so that an operator can
 -- recover the session.
 --
@@ -59,7 +59,8 @@ CREATE INDEX anchored_session_replaced_reports_replaced ON anchored_session_repl
 
 -- How long the server keeps the replaced reports of a CXTHub repository's
 -- sessions, in days; NULL keeps them with no time limit. Adding a column
--- with no default writes no row, but it takes the table's exclusive lock for
--- the moment it takes to change the catalog.
+-- with no default rewrites no row, but it takes the table's ACCESS EXCLUSIVE
+-- lock until the migration commits, and the CHECK makes it read every row of
+-- repositories under that lock to check it (about 15 ms for 400,000 rows).
 ALTER TABLE repositories ADD COLUMN replaced_report_retention_days INTEGER
     CONSTRAINT repositories_replaced_report_retention_days CHECK (replaced_report_retention_days BETWEEN 1 AND 3650);

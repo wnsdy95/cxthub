@@ -46,7 +46,7 @@ tables of this release (`schemas/db/runtime_rights/0161_0170.sql`,
 `schemas/db/runtime_rights/0172.sql`, `schemas/db/runtime_rights/0173.sql`,
 `schemas/db/runtime_rights/0175.sql`,
 `schemas/db/runtime_rights/0176.sql` and
-`schemas/db/runtime_rights/0183.sql`), verify,
+`schemas/db/runtime_rights/0184.sql`), verify,
 then start runtime services with their separate DML credentials. On Render,
 [`render-runtime-rights.yaml`](render-runtime-rights.yaml) gives those rights
 from inside the database's private network, with the IP allow list closed:
@@ -202,16 +202,16 @@ read-only check in
 [Upgrading to 0177](../docs/DATABASE_MIGRATIONS.md#upgrading-to-0177) first.
 The window is the one for 0176 without a rights step.
 
-### Upgrading a 0178 database to 0183
+### Upgrading a 0178 database to 0184
 
-Migration 0183 adds the table where the server keeps a session report that a
+Migration 0184 adds the table where the server keeps a session report that a
 report dropping records replaced, with its conversation, and the column
 `repositories.replaced_report_retention_days`. Kept reports stay with no time
 limit unless a manager of the repository sets a retention period in days in
 its settings. The window is the one for 0176 with this release's rights step: after `--apply`,
-run `schemas/db/runtime_rights/0183.sql` as the migration principal (or the
+run `schemas/db/runtime_rights/0184.sql` as the migration principal (or the
 rights job, which runs every script). See
-[Upgrading to 0183](../docs/DATABASE_MIGRATIONS.md#upgrading-to-0183).
+[Upgrading to 0184](../docs/DATABASE_MIGRATIONS.md#upgrading-to-0184).
 
 ### Deploying the release that stops opening by branch push
 

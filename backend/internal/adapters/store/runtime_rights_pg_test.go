@@ -52,11 +52,20 @@ func runtimeRight(t *testing.T, fixture *processAdmissionPGFixture, role, table,
 // changes nothing.
 func TestPGRuntimeRightsGiveTheNewTablesTheRightsOfRepos(t *testing.T) {
 	for _, script := range []string{runtimeRights0161, runtimeRights0172, runtimeRights0173, runtimeRights0176} {
-		t.Run(filepath.Base(script), func(t *testing.T) { checkPGRuntimeRights(t, script) })
+		t.Run(filepath.Base(script), func(t *testing.T) { checkPGRuntimeRights(t, script, true) })
 	}
 }
 
-func checkPGRuntimeRights(t *testing.T, path string) {
+// The script of 0184 gives the kept session reports only to the account that
+// writes repos: no account that only reads, such as a read-only MCP account,
+// may read a kept report.
+func TestPGRuntimeRights0184GiveTheKeptReportsOnlyToWriters(t *testing.T) {
+	checkPGRuntimeRights(t, runtimeRights0184, false)
+}
+
+// checkPGRuntimeRights runs the script twice; readersRead says whether an
+// account that only reads repos is to read the script's tables.
+func checkPGRuntimeRights(t *testing.T, path string, readersRead bool) {
 	fixture, storage := migrationVerificationStorePG(t)
 	if _, err := storage.ApplyPublicMigrations(fixture.ctx, migrationVerificationBundlePG); err != nil {
 		t.Fatal(err)
@@ -96,7 +105,7 @@ func checkPGRuntimeRights(t *testing.T, path string) {
 				if got, want := runtimeRight(t, fixture, writer, table, right), right != "DELETE" || deleted[table]; got != want {
 					t.Fatalf("run %d: the writer may %s on %s: %v", run, right, table, got)
 				}
-				if got := runtimeRight(t, fixture, reader, table, right); got != (right == "SELECT") {
+				if got := runtimeRight(t, fixture, reader, table, right); got != (readersRead && right == "SELECT") {
 					t.Fatalf("run %d: the reader may %s on %s: %v", run, right, table, got)
 				}
 				if runtimeRight(t, fixture, other, table, right) {

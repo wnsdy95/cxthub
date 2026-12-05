@@ -866,6 +866,7 @@ export const ko = {
     replacedRetention: '대체된 세션 보고 보관',
     replacedRetentionHint: 'CLI가 저장된 보고에 있던 기록을 빠뜨린 세션 보고를 보내면, 운영자가 세션을 되살릴 수 있도록 서버가 이전 보고와 그 대화를 보관합니다. 보관한 것도 공간의 저장 용량에 포함됩니다. 비워 두면 기한 없이 보관하고, 일수를 넣으면 그보다 오래된 보관 보고를 서버가 지웁니다. 이 레포지토리의 세션에 적용됩니다.',
     replacedRetentionNone: '기한 없음',
+    replacedRetentionConfirm: '저장하면 1분 안에 {days}일보다 오래된 보관 보고와, 그 보고에만 있는 대화가 영구히 지워집니다. 지운 뒤에는 되살릴 수 없습니다. 저장할까요?',
     replacedRetentionInvalid: '1부터 {max}까지의 정수 일수를 넣거나, 기한 없이 보관하려면 비워 두세요.',
     saved: '저장됨',
     unsaved: '● 저장되지 않은 변경',

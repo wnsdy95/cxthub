@@ -18,8 +18,37 @@ import (
 var _ outbound.AnchoredReplacedReportStore = (*PostgresStore)(nil)
 
 // anchoredReplacedPurgeLimit bounds the kept reports one call of
-// PurgeNextReplacedAnchoredReports deletes in its repository.
-const anchoredReplacedPurgeLimit = 64
+// PurgeNextReplacedAnchoredReports deletes in its repository, and
+// anchoredReplacedPurgeDocuments the conversation documents it deletes: each
+// removed document updates the space's storage row in the same transaction,
+// so the call stops at that many and the next one goes on, rather than
+// holding the repository's lock for long.
+const (
+	anchoredReplacedPurgeLimit     = 64
+	anchoredReplacedPurgeDocuments = 256
+)
+
+// anchoredReplacedUnused lists, at most $6 of them in hash order, the
+// documents the kept report ($1,$2,$3,$4) names that the repository holds
+// and that no stored report and no other kept report of the repository
+// names. It reads every report of the repository once, as sets, so its cost
+// grows with the repository and not with the documents times the reports.
+const anchoredReplacedUnused = `WITH mine AS (
+  SELECT DISTINCT part->>'doc' AS doc FROM anchored_session_replaced_reports k,
+   jsonb_array_elements(COALESCE(k.body->'content'->'parts','[]'::jsonb)) part
+  WHERE k.repo_id=$1 AND k.provider=$2 AND k.session_id=$3 AND k.revision=$4),
+used AS (
+  SELECT part->>'doc' AS doc FROM anchored_sessions s,
+   jsonb_array_elements(COALESCE(s.body->'content'->'parts','[]'::jsonb)) part
+  WHERE s.repo_id=$1
+  UNION
+  SELECT part->>'doc' FROM anchored_session_replaced_reports k,
+   jsonb_array_elements(COALESCE(k.body->'content'->'parts','[]'::jsonb)) part
+  WHERE k.repo_id=$1 AND NOT (k.provider=$2 AND k.session_id=$3 AND k.revision=$4))
+SELECT rb.hash FROM repo_blobs rb JOIN mine ON rb.hash=mine.doc
+ WHERE rb.repo_id=$1 AND rb.kind='doc'
+   AND NOT EXISTS (SELECT 1 FROM used WHERE used.doc=mine.doc)
+ ORDER BY rb.hash LIMIT $5`
 
 // KeepReplacedAnchoredReport keeps a replaced report as it was stored, in the
 // caller's repository transaction, so that the replacement and what it keeps
@@ -153,10 +182,12 @@ const anchoredReplacedExpired = `w.replaced_report_retention_days IS NOT NULL
 
 // PurgeNextReplacedAnchoredReports deletes, in the first repository after
 // after, in identifier order, that holds kept reports replaced longer ago at
-// now than the retention period of its CXTHub repository, up to
-// anchoredReplacedPurgeLimit of them, oldest first, and then each document
-// they named that the repository holds and that no stored report and no
-// other kept report names. The period is read at each call, so a manager's
+// now than the retention period of its CXTHub repository, those reports,
+// oldest first, each after every document it named that the repository holds
+// and that no stored report and no other kept report names. One call deletes
+// at most anchoredReplacedPurgeLimit reports and
+// anchoredReplacedPurgeDocuments documents, and says with Left that more is
+// due. The period is read at each call, so a manager's
 // change applies at the next pass; a repository with no period keeps every
 // report. It runs in one repository transaction, which serializes it with
 // the report uploads and removals of that repository: a report that names a
@@ -182,38 +213,49 @@ func (s *PostgresStore) PurgeNextReplacedAnchoredReports(ctx context.Context, no
 	purge := domain.AnchoredReplacedPurge{Repo: repo}
 	err = s.WithinRepository(ctx, repo, func(bound context.Context) error {
 		purge = domain.AnchoredReplacedPurge{Repo: repo}
-		reports, docs, err := s.deleteAnchoredReplaced(bound, `DELETE FROM anchored_session_replaced_reports WHERE (repo_id,provider,session_id,revision) IN
- (SELECT k.repo_id,k.provider,k.session_id,k.revision FROM `+anchoredReplacedJoin+` WHERE k.repo_id=$1 AND `+anchoredReplacedExpired+`
-  ORDER BY k.replaced_at,k.provider,k.session_id,k.revision LIMIT $3)
- RETURNING COALESCE(body->'content'->'parts','[]'::jsonb)`, repo, now, anchoredReplacedPurgeLimit)
-		if err != nil {
-			return err
-		}
-		purge.Reports = reports
-		if err := s.db(bound).QueryRow(bound, `SELECT EXISTS (SELECT 1 FROM `+anchoredReplacedJoin+` WHERE k.repo_id=$1 AND `+anchoredReplacedExpired+`)`, repo, now).Scan(&purge.Left); err != nil {
-			return err
-		}
-		if len(docs) == 0 {
-			return nil
-		}
-		held, err := s.HasDocs(bound, repo, docs)
-		if err != nil {
-			return err
-		}
-		for _, doc := range held {
-			used, err := s.AnchoredContentInUse(bound, repo, doc)
+		// One kept report at a time, oldest first: its documents nothing
+		// else names go first, at most what is left of the budget, and the
+		// report goes once none is left. A report that names more documents
+		// than one call deletes is finished by the next calls.
+		for purge.Reports < anchoredReplacedPurgeLimit && purge.Documents < anchoredReplacedPurgeDocuments {
+			var provider, sessionID string
+			var revision int64
+			err := s.db(bound).QueryRow(bound, `SELECT k.provider,k.session_id,k.revision FROM `+anchoredReplacedJoin+` WHERE k.repo_id=$1 AND `+anchoredReplacedExpired+`
+ ORDER BY k.replaced_at,k.provider,k.session_id,k.revision LIMIT 1`, repo, now).Scan(&provider, &sessionID, &revision)
+			if errors.Is(err, pgx.ErrNoRows) {
+				return nil
+			}
 			if err != nil {
 				return err
 			}
-			if used {
-				continue
-			}
-			if err := s.DeleteDoc(bound, repo, doc); err != nil {
+			room := anchoredReplacedPurgeDocuments - purge.Documents
+			rows, err := s.db(bound).Query(bound, anchoredReplacedUnused, repo, provider, sessionID, revision, room+1)
+			if err != nil {
 				return err
 			}
-			purge.Documents++
+			unused, err := pgx.CollectRows(rows, pgx.RowTo[domain.ContentHash])
+			if err != nil {
+				return err
+			}
+			more := len(unused) > room
+			if more {
+				unused = unused[:room]
+			}
+			if err := s.deleteDocs(bound, repo, unused); err != nil {
+				return err
+			}
+			purge.Documents += len(unused)
+			if more {
+				break
+			}
+			// The report's parts must still decode, as when it was read.
+			if _, _, err := s.deleteAnchoredReplaced(bound, `DELETE FROM anchored_session_replaced_reports WHERE repo_id=$1 AND provider=$2 AND session_id=$3 AND revision=$4
+ RETURNING COALESCE(body->'content'->'parts','[]'::jsonb)`, repo, provider, sessionID, revision); err != nil {
+				return err
+			}
+			purge.Reports++
 		}
-		return nil
+		return s.db(bound).QueryRow(bound, `SELECT EXISTS (SELECT 1 FROM `+anchoredReplacedJoin+` WHERE k.repo_id=$1 AND `+anchoredReplacedExpired+`)`, repo, now).Scan(&purge.Left)
 	})
 	if err != nil {
 		return domain.AnchoredReplacedPurge{Repo: repo}, err

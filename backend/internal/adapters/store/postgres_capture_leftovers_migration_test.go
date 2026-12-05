@@ -193,11 +193,11 @@ func TestPGDropCaptureLeftoversKeepsWhatStays(test *testing.T) {
 
 	users := captureLeftoverText(test, ctx, storage, `SELECT count(*)::text FROM users`)
 	if n, err := storage.ApplyPublicMigrations(ctx, bundle); err != nil || n != 9 {
-		test.Fatal("apply 0171 to 0178 and 0183 with the operator path", n, err)
+		test.Fatal("apply 0171 to 0178 and 0184 with the operator path", n, err)
 	}
-	// 0183 adds a column no repository has a value in: no retention period.
+	// 0184 adds a column no repository has a value in: no retention period.
 	if set := captureLeftoverText(test, ctx, storage, `SELECT count(*)::text FROM repositories WHERE replaced_report_retention_days IS NOT NULL`); set != "0" {
-		test.Fatal("0183 gave repositories a retention period", set)
+		test.Fatal("0184 gave repositories a retention period", set)
 	}
 	// 0172 adds an empty table, and a column every user has at its default.
 	if added := captureLeftoverText(test, ctx, storage, `SELECT (SELECT count(*) FROM anchored_session_usage)||' '||(SELECT count(*) FROM users WHERE show_token_activity)`); added != "0 "+users {
@@ -217,9 +217,9 @@ func TestPGDropCaptureLeftoversKeepsWhatStays(test *testing.T) {
 	if spaceless := captureLeftoverText(test, ctx, storage, `SELECT count(*)::text FROM repositories WHERE NULLIF(owner_namespace_id,'') IS NULL`); spaceless != "0" {
 		test.Fatal("what 0177 left", spaceless)
 	}
-	// 0183 adds an empty table.
+	// 0184 adds an empty table.
 	if added := captureLeftoverText(test, ctx, storage, `SELECT count(*)::text FROM anchored_session_replaced_reports`); added != "0" {
-		test.Fatal("what 0183 added", added)
+		test.Fatal("what 0184 added", added)
 	}
 	if err := storage.VerifyMigrations(ctx, bundle); err != nil {
 		test.Fatal("the migrated database must pass startup verification", err)

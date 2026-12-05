@@ -863,6 +863,7 @@ export const en: Messages = {
     replacedRetention: 'Keep replaced session reports',
     replacedRetentionHint: 'When a CLI sends a session report that leaves out records the stored one held, the server keeps the earlier report and its conversation so that an operator can recover the session. They count toward the space\'s storage. Leave this empty to keep them with no time limit, or enter a number of days: the server deletes kept reports older than that.',
     replacedRetentionNone: 'No time limit',
+    replacedRetentionConfirm: 'Kept replaced session reports older than {days} days, and the conversations only they hold, will be deleted for good within a minute of saving. They cannot be recovered afterwards. Save?',
     replacedRetentionInvalid: 'Enter a whole number of days from 1 to {max}, or leave it empty to keep them with no time limit.',
     saved: 'Saved',
     unsaved: '● Unsaved changes',

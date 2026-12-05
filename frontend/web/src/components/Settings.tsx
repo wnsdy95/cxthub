@@ -26,7 +26,7 @@ import { safeAvatarUrl, sanitizeRemoteUrl } from '../urls';
 import { avatarColor } from './Avatar';
 import { ErrorText, useDateFormat } from './SpaceParts';
 import { CopyCommand } from './CopyCommand';
-import { MAX_RETENTION_DAYS, parseRetentionDays, retentionDaysText } from '../retention';
+import { MAX_RETENTION_DAYS, parseRetentionDays, retentionDaysText, retentionShortens } from '../retention';
 
 // resizeToDataURL reduces uploaded images to a 256px square JPEG data URL (center crop).
 // Stores the record as is, keeping it small (server limit ~700KB).
@@ -544,6 +544,9 @@ export function RepositorySettings({ repositoryMetadata }: { repositoryMetadata:
     e.preventDefault();
     const patch = buildPatch();
     if (Object.keys(patch).length === 0 || retentionDays === null) return;
+    const days = patch.replaced_report_retention_days;
+    if (days !== undefined && retentionShortens(repositoryMetadata.replaced_report_retention_days ?? 0, days)
+      && !window.confirm(t('settings.replacedRetentionConfirm', { days }))) return;
     save.mutate({ repositoryId: repositoryMetadata.id, patch });
   }
 

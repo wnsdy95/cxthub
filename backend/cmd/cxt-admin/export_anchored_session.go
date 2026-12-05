@@ -34,7 +34,7 @@ folder that is, cxt segments resend <tool> NEW_ID then sends it to the server
 as a session of its own, beside the one stored as ID. It recovers a session
 report that was replaced, from a point-in-time copy of the database.
 --replaced-revision N reads instead revision N of the session as the server
-kept it when a report that dropped records replaced it (migration 0183), for
+kept it when a report that dropped records replaced it (migration 0184), for
 the retention after that replacement; the live database holds it then, and
 no copy is needed. Nothing is written to the database: every query runs in one read-only
 transaction, on connections that are read-only by default, and the schema is
