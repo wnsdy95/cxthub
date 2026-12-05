@@ -17,8 +17,8 @@ import (
 )
 
 // Billing on a hosted CXTHub. A space (a personal space or an organization)
-// buys Basic or Pro, and an enterprise account buys Enterprise, at the payment
-// provider (PayPal); the server keeps what the provider last said about each
+// buys Pro for its writers, and an enterprise account buys Enterprise for its
+// people, at the payment provider (PayPal); the server keeps what the provider last said about each
 // subscription and turns it into what the space may hold (its storage
 // policy) and, for an enterprise, whether its settings may be changed.
 //
@@ -29,14 +29,14 @@ import (
 // once its signature is verified by the provider, only names a subscription
 // for the server to read again; and a periodic pass reads again those a
 // webhook may have missed. Prices are held by the provider plans: the server
-// maps each of its twelve configured plan IDs to a tier, an interval and the
+// maps each of its eight configured plan IDs to a tier, an interval and the
 // promotion, and reads each plan back to check its prices against
 // domain.BillingPlanKey.Schedule. A checkout on a plan that has not been
 // checked is refused.
 
 // BillingConfig is a complete billing configuration.
 type BillingConfig struct {
-	// Plans maps each of the twelve plan keys to its provider plan ID.
+	// Plans maps each of the eight plan keys to its provider plan ID.
 	Plans     map[domain.BillingPlanKey]string
 	Promotion domain.BillingPromotion
 	// ReturnURL is the billing settings page the provider sends the
@@ -141,10 +141,7 @@ func billingPlanMismatch(key domain.BillingPlanKey, plan outbound.BillingProvide
 	if plan.Status != "ACTIVE" {
 		return "not active"
 	}
-	if plan.QuantitySupported == key.Flat() {
-		if key.Flat() {
-			return "quantity supported on a plan without one"
-		}
+	if !plan.QuantitySupported {
 		return "quantity not supported"
 	}
 	unit := "MONTH"
@@ -190,7 +187,7 @@ func (b *BillingService) Catalog() domain.BillingCatalog {
 	now := b.now()
 	out := domain.BillingCatalog{PromotionUntil: b.config.Promotion.Until, PromotionActive: b.config.Promotion.Active(now)}
 	out.Plans = append(out.Plans, domain.BillingCatalogPlan{Terms: domain.FreeTerms, Available: true})
-	for _, tier := range []domain.BillingTier{domain.BillingTierBasic, domain.BillingTierPro, domain.BillingTierEnterprise} {
+	for _, tier := range []domain.BillingTier{domain.BillingTierPro, domain.BillingTierEnterprise} {
 		terms, _ := domain.BillingTerms(tier)
 		schedule := func(interval domain.BillingInterval, promo bool) *domain.BillingSchedule {
 			s := domain.BillingPlanKey{Tier: tier, Interval: interval, Promo: promo}.Schedule()
@@ -219,9 +216,19 @@ func everActivated(subs []domain.BillingSubscription) bool {
 	return false
 }
 
+// promotionFor says whether a checkout by an account for a subject gets the
+// launch promotion: while it runs, for the subject's first subscription that
+// becomes active, once for each account that pays.
+func (b *BillingService) promotionFor(ctx context.Context, account string, subs []domain.BillingSubscription) (bool, error) {
+	if !b.config.Promotion.Active(b.now()) || everActivated(subs) {
+		return false, nil
+	}
+	used, err := b.store.BillingPromotionUsed(ctx, account, "")
+	return !used, err
+}
+
 // manage refuses an account that does not manage a subject: a personal
-// space's user, an organization's owners, an enterprise's owners, and for a
-// repository also every account with its owner role.
+// space's user, an organization's owners, an enterprise's owners.
 func (b *BillingService) manage(ctx context.Context, account string, subject domain.BillingSubject) error {
 	if !subject.Valid() {
 		return fmt.Errorf("%w: choose a space", domain.ErrValidation)
@@ -231,7 +238,7 @@ func (b *BillingService) manage(ctx context.Context, account string, subject dom
 		return err
 	}
 	if !ok {
-		return fmt.Errorf("%w: only the owners of a space or repository manage its plan", domain.ErrForbidden)
+		return fmt.Errorf("%w: only the owners of a space manage its plan", domain.ErrForbidden)
 	}
 	return nil
 }
@@ -244,8 +251,12 @@ func (b *BillingService) Overview(ctx context.Context, account string) (domain.B
 		return domain.BillingOverview{}, err
 	}
 	out := domain.BillingOverview{Spaces: []domain.BillingSpace{}, PromotionUntil: b.config.Promotion.Until}
+	promotionUsed, err := b.store.BillingPromotionUsed(ctx, account, "")
+	if err != nil {
+		return domain.BillingOverview{}, err
+	}
 	for _, info := range subjects {
-		space, err := b.space(ctx, info)
+		space, err := b.space(ctx, info, promotionUsed)
 		if err != nil {
 			return domain.BillingOverview{}, err
 		}
@@ -254,17 +265,17 @@ func (b *BillingService) Overview(ctx context.Context, account string) (domain.B
 	return out, nil
 }
 
-func (b *BillingService) space(ctx context.Context, info outbound.BillingSubjectInfo) (domain.BillingSpace, error) {
+func (b *BillingService) space(ctx context.Context, info outbound.BillingSubjectInfo, promotionUsed bool) (domain.BillingSpace, error) {
 	now := b.now()
 	subs, err := b.store.ListBillingSubscriptions(ctx, info.Subject)
 	if err != nil {
 		return domain.BillingSpace{}, err
 	}
-	out := domain.BillingSpace{Subject: info.Subject, Kind: info.Kind, Slug: info.Slug, Name: info.Name, Parent: info.Parent, Elsewhere: info.Elsewhere, Entitlement: domain.BestEntitlement(subs, now)}
+	out := domain.BillingSpace{Subject: info.Subject, Kind: info.Kind, Slug: info.Slug, Name: info.Name, Entitlement: domain.BestEntitlement(subs, now)}
 	if out.CoveredBy, err = b.store.BillingCoveredBy(ctx, info.Subject, now); err != nil {
 		return domain.BillingSpace{}, err
 	}
-	out.PromotionEligible = b.config.Promotion.Active(now) && !everActivated(subs)
+	out.PromotionEligible = b.config.Promotion.Active(now) && !everActivated(subs) && !promotionUsed
 	for i := range subs {
 		s := subs[i]
 		if s.Status == domain.BillingApprovalPending || s.Status == domain.BillingApproved {
@@ -291,12 +302,14 @@ func (b *BillingService) space(ctx context.Context, info outbound.BillingSubject
 	if out.Storage, err = b.store.BillingSubjectStorage(ctx, info.Subject); err != nil {
 		return domain.BillingSpace{}, err
 	}
-	if info.Subject.Kind == domain.BillingSubjectEnterprise {
-		if out.People, err = b.store.BillingEnterprisePeople(ctx, info.Subject.ID); err != nil {
+	if tier, ok := domain.BillingKindTier(info.Kind); ok && out.CoveredBy == "" {
+		if out.People, err = b.store.BillingPeople(ctx, info.Subject); err != nil {
 			return domain.BillingSpace{}, err
 		}
-		terms, _ := domain.BillingTerms(domain.BillingTierEnterprise)
-		out.RequiredBundles = terms.QuantityFor(out.People)
+		terms, _ := domain.BillingTerms(tier)
+		out.RequiredQuantity = terms.QuantityFor(out.People)
+	}
+	if info.Subject.Kind == domain.BillingSubjectEnterprise {
 		settings, err := b.enterpriseSettings(ctx, info.Subject.ID)
 		if err != nil {
 			return domain.BillingSpace{}, err
@@ -315,13 +328,12 @@ func (b *BillingService) returnURLs() (string, string) {
 }
 
 // Checkout creates a subscription at the provider and answers where the
-// subscriber approves it: Basic for a repository, Pro for an organization,
-// Enterprise for an enterprise account. A personal space buys no plan of its
-// own, and a subject already covered from above (a repository of an
-// organization on Pro, anything of an enterprise on Enterprise) buys
-// nothing. The promotion plan is used while the promotion runs, for a
-// subject that never had an active subscription. An enterprise buys at least
-// the bundles its people need.
+// subscriber approves it: Pro for a personal space or an organization,
+// Enterprise for an enterprise account. An organization of an enterprise on
+// Enterprise buys nothing. The promotion plan is used while the promotion
+// runs, for a subject that never had an active subscription and an account
+// that never had the promotion. A checkout buys at least the seats or bundles
+// the subject's people need.
 func (b *BillingService) Checkout(ctx context.Context, account string, checkout domain.BillingCheckout) (domain.BillingRedirect, error) {
 	if err := checkout.Validate(); err != nil {
 		return domain.BillingRedirect{}, err
@@ -334,11 +346,8 @@ func (b *BillingService) Checkout(ctx context.Context, account string, checkout 
 	if err != nil {
 		return domain.BillingRedirect{}, err
 	}
-	if tier, ok := domain.BillingUnitTier(info.Kind); !ok || tier != checkout.Tier {
-		if info.Kind == "user" {
-			return domain.BillingRedirect{}, fmt.Errorf("%w: a personal space buys no plan of its own: Basic is for one of its repositories, and Pro for an organization (create one)", domain.ErrValidation)
-		}
-		return domain.BillingRedirect{}, fmt.Errorf("%w: a %s buys %s", domain.ErrValidation, info.Kind, tier)
+	if tier, ok := domain.BillingKindTier(info.Kind); !ok || tier != checkout.Tier {
+		return domain.BillingRedirect{}, fmt.Errorf("%w: %s buys %s", domain.ErrValidation, billingKindName(info.Kind), tier)
 	}
 	covered, err := b.store.BillingCoveredBy(ctx, checkout.Subject, now)
 	if err != nil {
@@ -357,24 +366,24 @@ func (b *BillingService) Checkout(ctx context.Context, account string, checkout 
 			return domain.BillingRedirect{}, domain.ErrSubscriptionExists
 		}
 	}
-	key := domain.BillingPlanKey{Tier: checkout.Tier, Interval: checkout.Interval, Promo: b.config.Promotion.Active(now) && !everActivated(subs)}
-	quantity, sent := 1, 0
-	if !key.Flat() {
-		people, err := b.store.BillingEnterprisePeople(ctx, checkout.Subject.ID)
-		if err != nil {
-			return domain.BillingRedirect{}, err
-		}
-		quantity = max(terms.QuantityFor(people), checkout.Bundles)
-		if quantity > terms.MaxQuantity {
-			return domain.BillingRedirect{}, fmt.Errorf("%w: more than %d bundles is a custom contract", domain.ErrValidation, terms.MaxQuantity)
-		}
-		sent = quantity
+	promo, err := b.promotionFor(ctx, account, subs)
+	if err != nil {
+		return domain.BillingRedirect{}, err
+	}
+	key := domain.BillingPlanKey{Tier: checkout.Tier, Interval: checkout.Interval, Promo: promo}
+	people, err := b.store.BillingPeople(ctx, checkout.Subject)
+	if err != nil {
+		return domain.BillingRedirect{}, err
+	}
+	quantity := max(terms.QuantityFor(people), checkout.Quantity)
+	if quantity > terms.MaxQuantity {
+		return domain.BillingRedirect{}, fmt.Errorf("%w: more than %d %ss is a custom contract", domain.ErrValidation, terms.MaxQuantity, terms.Unit)
 	}
 	if !b.planVerified(key) {
 		return domain.BillingRedirect{}, domain.ErrBillingPlanUnverified
 	}
 	returnURL, cancelURL := b.returnURLs()
-	created, err := b.provider.CreateSubscription(ctx, outbound.BillingSubscriptionRequest{PlanID: b.config.Plans[key], Quantity: sent, CustomID: checkout.Subject.String(),
+	created, err := b.provider.CreateSubscription(ctx, outbound.BillingSubscriptionRequest{PlanID: b.config.Plans[key], Quantity: quantity, CustomID: checkout.Subject.String(),
 		ReturnURL: returnURL, CancelURL: cancelURL, RequestID: domain.NewID("checkout-")})
 	if err != nil {
 		return domain.BillingRedirect{}, err
@@ -388,6 +397,19 @@ func (b *BillingService) Checkout(ctx context.Context, account string, checkout 
 		return domain.BillingRedirect{}, err
 	}
 	return domain.BillingRedirect{SubscriptionID: created.ID, ApproveURL: created.ApproveURL}, nil
+}
+
+// billingKindName names a kind of subject in an answer.
+func billingKindName(kind string) string {
+	switch kind {
+	case "user":
+		return "a personal space"
+	case "organization":
+		return "an organization"
+	case "enterprise":
+		return "an enterprise"
+	}
+	return "this space"
 }
 
 // currentSubscriptions answers a subject's subscriptions after reading again
@@ -517,12 +539,13 @@ func (b *BillingService) save(ctx context.Context, sub domain.BillingSubscriptio
 }
 
 // activationRefusal keeps a space to one active subscription, and the launch
-// promotion to its first. A checkout refuses to start while a subscription
-// is active, but two checkouts started before either was approved can both
-// be approved, and an old approval link can be used after the promotion was
-// had. It answers why a subscription activating for the first time breaks
-// either rule, empty when it does not. Two activations at the same moment
-// are told apart by the unique index on active subscriptions (sync).
+// promotion to a space's first and to once for each account that pays. A
+// checkout refuses to start while a subscription is active, but two checkouts
+// started before either was approved can both be approved, and an old
+// approval link can be used after the promotion was had. It answers why a
+// subscription activating for the first time breaks either rule, empty when
+// it does not. Two activations at the same moment are told apart by the
+// unique index on active subscriptions (sync).
 func (b *BillingService) activationRefusal(ctx context.Context, read outbound.BillingProviderSubscription, subject domain.BillingSubject, key domain.BillingPlanKey) (string, error) {
 	stored, err := b.store.GetBillingSubscription(ctx, domain.BillingProviderPayPal, read.ID)
 	if err == nil && stored.ActivatedAt != nil {
@@ -530,6 +553,11 @@ func (b *BillingService) activationRefusal(ctx context.Context, read outbound.Bi
 	}
 	if err != nil && !errors.Is(err, domain.ErrNotFound) {
 		return "", err
+	}
+	// A subscription the server never stored has no buyer it knows.
+	buyer := ""
+	if err == nil {
+		buyer = stored.CreatedBy
 	}
 	others, err := b.store.ListBillingSubscriptions(ctx, subject)
 	if err != nil {
@@ -550,6 +578,15 @@ func (b *BillingService) activationRefusal(ctx context.Context, read outbound.Bi
 			return "another subscription of the space is active", nil
 		case key.Promo && other.ActivatedAt != nil:
 			reason = "the space already had the launch promotion"
+		}
+	}
+	if reason == "" && key.Promo && buyer != "" {
+		used, err := b.store.BillingPromotionUsed(ctx, buyer, read.ID)
+		if err != nil {
+			return "", err
+		}
+		if used {
+			reason = "the account that paid already had the launch promotion"
 		}
 	}
 	return reason, nil
@@ -604,11 +641,10 @@ func (b *BillingService) Confirm(ctx context.Context, account, subscriptionID st
 	if _, _, err := b.sync(ctx, read, nil); err != nil {
 		return domain.BillingOverview{}, err
 	}
-	if subject.Kind == domain.BillingSubjectEnterprise {
-		// Approved bundles open the enterprise's settings at once.
-		if err := b.CheckBundles(ctx); err != nil {
-			return domain.BillingOverview{}, err
-		}
+	// Approved seats or bundles clear a shortfall at once (and open an
+	// enterprise's settings).
+	if err := b.checkSubjectQuantity(ctx, subject); err != nil {
+		return domain.BillingOverview{}, err
 	}
 	return b.Overview(ctx, account)
 }
@@ -657,15 +693,12 @@ func (b *BillingService) Cancel(ctx context.Context, account string, subject dom
 	return b.Overview(ctx, account)
 }
 
-// ChangeBundles asks PayPal to change how many bundles an enterprise's active
-// subscription holds: at least what its people need. PayPal asks the
-// subscriber to approve the change; the answer carries the approval URL, and
-// the new quantity lands when the browser comes back and confirms. PayPal
-// charges it from the next payment.
-func (b *BillingService) ChangeBundles(ctx context.Context, account string, subject domain.BillingSubject, bundles int) (domain.BillingRedirect, error) {
-	if subject.Kind != domain.BillingSubjectEnterprise {
-		return domain.BillingRedirect{}, fmt.Errorf("%w: only Enterprise is bought in bundles", domain.ErrValidation)
-	}
+// ChangeQuantity asks PayPal to change how many seats (Pro) or bundles
+// (Enterprise) a subject's active subscription holds: at least what its
+// people need. PayPal asks the subscriber to approve the change; the answer
+// carries the approval URL, and the new quantity lands when the browser comes
+// back and confirms. PayPal charges it from the next payment.
+func (b *BillingService) ChangeQuantity(ctx context.Context, account string, subject domain.BillingSubject, quantity int) (domain.BillingRedirect, error) {
 	if err := b.manage(ctx, account, subject); err != nil {
 		return domain.BillingRedirect{}, err
 	}
@@ -673,14 +706,17 @@ func (b *BillingService) ChangeBundles(ctx context.Context, account string, subj
 	if err != nil {
 		return domain.BillingRedirect{}, err
 	}
-	terms, _ := domain.BillingTerms(domain.BillingTierEnterprise)
-	people, err := b.store.BillingEnterprisePeople(ctx, subject.ID)
+	terms, ok := domain.BillingTerms(sub.Tier)
+	if !ok {
+		return domain.BillingRedirect{}, fmt.Errorf("%w: the subscription's plan is sold no more", domain.ErrConflict)
+	}
+	people, err := b.store.BillingPeople(ctx, subject)
 	if err != nil {
 		return domain.BillingRedirect{}, err
 	}
-	target := max(terms.QuantityFor(people), bundles)
+	target := max(terms.QuantityFor(people), quantity)
 	if target > terms.MaxQuantity {
-		return domain.BillingRedirect{}, fmt.Errorf("%w: more than %d bundles is a custom contract", domain.ErrValidation, terms.MaxQuantity)
+		return domain.BillingRedirect{}, fmt.Errorf("%w: more than %d %ss is a custom contract", domain.ErrValidation, terms.MaxQuantity, terms.Unit)
 	}
 	unchanged := domain.BillingRedirect{SubscriptionID: sub.SubscriptionID}
 	if target == sub.Quantity {
@@ -700,6 +736,9 @@ func (b *BillingService) ChangeBundles(ctx context.Context, account string, subj
 	}
 	if read.CustomID == subject.String() {
 		if _, _, err := b.sync(ctx, read, nil); err != nil {
+			return domain.BillingRedirect{}, err
+		}
+		if err := b.checkSubjectQuantity(ctx, subject); err != nil {
 			return domain.BillingRedirect{}, err
 		}
 	}
@@ -851,34 +890,34 @@ func (b *BillingService) Refresh(ctx context.Context, limit int) (int, error) {
 	return read, nil
 }
 
-// CheckBundles compares each active Enterprise subscription's bundles with
-// its enterprise's people. A subscription short of bundles is marked due at
-// its next payment (the owners are asked, on the billing page, to approve
-// the bundles); one that covers its people again is cleared.
-func (b *BillingService) CheckBundles(ctx context.Context) error {
-	subs, err := b.store.ActiveEnterpriseSubscriptions(ctx)
+// CheckQuantities compares each active Pro and Enterprise subscription's
+// seats or bundles with its subject's people. A subscription short of them is
+// marked due at its next payment (the owners are asked, on the billing page,
+// to approve the quantity that covers them); one that covers its people
+// again is cleared.
+func (b *BillingService) CheckQuantities(ctx context.Context) error {
+	subs, err := b.store.ActiveCountedSubscriptions(ctx)
 	if err != nil {
 		return err
 	}
-	terms, _ := domain.BillingTerms(domain.BillingTierEnterprise)
-	now := b.now()
 	for _, s := range subs {
-		people, err := b.store.BillingEnterprisePeople(ctx, s.Subject.ID)
-		if err != nil {
+		if err := b.checkQuantity(ctx, s); err != nil {
 			return err
 		}
-		short := terms.QuantityFor(people) > s.Quantity
-		switch {
-		case short && s.ShortfallDueAt == nil:
-			due := now
-			if s.CurrentPeriodEnd != nil {
-				due = *s.CurrentPeriodEnd
-			}
-			if err := b.store.SetBillingShortfall(ctx, s.Provider, s.SubscriptionID, &due); err != nil {
-				return err
-			}
-		case !short && s.ShortfallDueAt != nil:
-			if err := b.store.SetBillingShortfall(ctx, s.Provider, s.SubscriptionID, nil); err != nil {
+	}
+	return nil
+}
+
+// checkSubjectQuantity is CheckQuantities for one subject's active PayPal
+// subscription.
+func (b *BillingService) checkSubjectQuantity(ctx context.Context, subject domain.BillingSubject) error {
+	subs, err := b.store.ListBillingSubscriptions(ctx, subject)
+	if err != nil {
+		return err
+	}
+	for _, s := range subs {
+		if s.Provider == domain.BillingProviderPayPal && s.Status == domain.BillingActive {
+			if err := b.checkQuantity(ctx, s); err != nil {
 				return err
 			}
 		}
@@ -886,10 +925,33 @@ func (b *BillingService) CheckBundles(ctx context.Context) error {
 	return nil
 }
 
+func (b *BillingService) checkQuantity(ctx context.Context, s domain.BillingSubscription) error {
+	terms, ok := domain.BillingTerms(s.Tier)
+	if !ok {
+		return nil
+	}
+	people, err := b.store.BillingPeople(ctx, s.Subject)
+	if err != nil {
+		return err
+	}
+	short := terms.QuantityFor(people) > s.Quantity
+	switch {
+	case short && s.ShortfallDueAt == nil:
+		due := b.now()
+		if s.CurrentPeriodEnd != nil {
+			due = *s.CurrentPeriodEnd
+		}
+		return b.store.SetBillingShortfall(ctx, s.Provider, s.SubscriptionID, &due)
+	case !short && s.ShortfallDueAt != nil:
+		return b.store.SetBillingShortfall(ctx, s.Provider, s.SubscriptionID, nil)
+	}
+	return nil
+}
+
 // Pass is one run of billing's periodic work: check plans not yet checked,
 // note when billing started, put each space's plan on it (a new space, an
 // organization joining an enterprise, a cancelled subscription's period
-// ending), read again what a webhook may have missed, compare Enterprise
+// ending), read again what a webhook may have missed, compare seats and
 // bundles with people, forget events the provider no longer delivers again,
 // and tell the operator about spaces past the fair-use alert.
 func (b *BillingService) Pass(ctx context.Context) error {
@@ -908,7 +970,7 @@ func (b *BillingService) Pass(ctx context.Context) error {
 	if _, err := b.Refresh(ctx, 20); err != nil {
 		errs = append(errs, err)
 	}
-	errs = append(errs, b.CheckBundles(ctx))
+	errs = append(errs, b.CheckQuantities(ctx))
 	if _, err := b.store.PruneBillingEvents(ctx, b.now().Add(-30*24*time.Hour)); err != nil {
 		errs = append(errs, err)
 	}

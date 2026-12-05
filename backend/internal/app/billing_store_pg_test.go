@@ -189,15 +189,18 @@ func TestPGBillingSubscriptionsAndEvents(t *testing.T) {
 	}
 }
 
-// Plans belong to units: a repository (Basic), an organization (Pro), an
-// enterprise (Enterprise). Pro caps its organization; Enterprise and Free
-// only measure. A plan from above covers what is below it. Grants follow
-// the same units. Enterprise people count once across its organizations.
+// Plans belong to spaces and enterprises: a personal space or an
+// organization buys Pro, an enterprise Enterprise. Pro caps its space at
+// 10 GiB a seat; Enterprise and Free only measure. Enterprise covers its
+// organizations. Grants follow the rules of a checkout and hold at least the
+// seats or bundles the people need. Enterprise people count once across its
+// organizations.
 func TestPGBillingPlansBelongToSpaces(t *testing.T) {
 	_, st, _ := collaborationPG(t)
 	ctx := systemTestContext()
 	ids := NewIdentityService(auth.NewDevVerifier(), st)
 	owner, personal := billingStoreUser(t, ids, "spaces")
+	writer, _ := billingStoreUser(t, ids, "writer")
 	org, err := ids.CreateOrganization(ctx, owner, "Spaces Org", "spaces-org-"+domain.NewID("")[:10])
 	if err != nil {
 		t.Fatal(err)
@@ -217,12 +220,7 @@ func TestPGBillingPlansBelongToSpaces(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	otherRepo, err := ids.CreateOrganizationRepository(ctx, owner, other.ID, "other-"+domain.NewID("")[:8])
-	if err != nil {
-		t.Fatal(err)
-	}
-	orgRepo, err := ids.CreateOrganizationRepository(ctx, owner, org.ID, "org-"+domain.NewID("")[:8])
-	if err != nil {
+	if err := st.AddMember(ctx, domain.Membership{RepositoryID: personalRepo.ID, UserID: writer.ID, Role: domain.RoleMember, CreatedAt: time.Now().UTC()}); err != nil {
 		t.Fatal(err)
 	}
 	plan := func(ns string) domain.StoragePolicy {
@@ -233,12 +231,10 @@ func TestPGBillingPlansBelongToSpaces(t *testing.T) {
 		}
 		return usage.Policy
 	}
-	repoSubject := func(id string) domain.BillingSubject {
-		return domain.BillingSubject{Kind: domain.BillingSubjectRepository, ID: id}
-	}
 	now := time.Now().UTC()
 
-	// What an owner manages: each space followed by its repositories.
+	// What an owner manages: the personal space, the organizations, the
+	// enterprises.
 	managed, err := st.BillingManagedSubjects(ctx, owner.ID)
 	if err != nil {
 		t.Fatal(err)
@@ -246,42 +242,23 @@ func TestPGBillingPlansBelongToSpaces(t *testing.T) {
 	var kinds []string
 	for _, m := range managed {
 		kinds = append(kinds, m.Kind)
-		if m.Kind == "repository" && (m.Parent == nil || !strings.Contains(m.Slug, "/")) {
-			t.Fatalf("repository without its space %+v", m)
-		}
 	}
-	if strings.Join(kinds, ",") != "user,repository,organization,repository,organization,repository,enterprise" {
+	if strings.Join(kinds, ",") != "user,organization,organization,enterprise" {
 		t.Fatalf("managed order %v", kinds)
 	}
-	if ok, err := st.BillingCanManage(ctx, owner.ID, repoSubject(personalRepo.ID)); err != nil || !ok {
-		t.Fatalf("the owner manages a repository of its space: %v %v", ok, err)
-	}
 	stranger, _ := billingStoreUser(t, ids, "stranger")
-	if ok, err := st.BillingCanManage(ctx, stranger.ID, repoSubject(personalRepo.ID)); err != nil || ok {
-		t.Fatalf("a stranger manages a repository: %v %v", ok, err)
+	if ok, err := st.BillingCanManage(ctx, stranger.ID, namespaceSubject(personal.ID)); err != nil || ok {
+		t.Fatalf("a stranger manages a personal space: %v %v", ok, err)
 	}
-	described, err := st.BillingDescribeSubject(ctx, repoSubject(otherRepo.ID))
-	if err != nil || described.Kind != "repository" || described.Slug != other.Slug+"/"+otherRepo.Slug || described.Parent == nil || described.Parent.ID != other.NamespaceID {
-		t.Fatalf("describe repository %+v %v", described, err)
-	}
-	if found, err := st.BillingFindSubject(ctx, domain.BillingSubjectRepository, other.Slug+"/"+otherRepo.Slug); err != nil || found.Subject.ID != otherRepo.ID {
-		t.Fatalf("find repository %+v %v", found, err)
-	}
-	if _, err := st.BillingFindSubject(ctx, domain.BillingSubjectRepository, "no-slash"); !errors.Is(err, domain.ErrNotFound) {
-		t.Fatalf("find a malformed repository: %v", err)
+	if found, err := st.BillingFindSubject(ctx, domain.BillingSubjectNamespace, personal.Slug); err != nil || found.Subject.ID != personal.ID || found.Kind != "user" {
+		t.Fatalf("find a personal space %+v %v", found, err)
 	}
 
-	// A repository's Basic changes no policy of its space (storage is not
-	// counted by repository yet).
-	basic := domain.BillingSubscription{Provider: domain.BillingProviderPayPal, SubscriptionID: domain.NewID("I-"), Subject: repoSubject(personalRepo.ID), CreatedBy: owner.ID, PlanID: "P-TEST",
+	// Basic is sold no more: a subscription to it is not stored.
+	basic := domain.BillingSubscription{Provider: domain.BillingProviderPayPal, SubscriptionID: domain.NewID("I-"), Subject: namespaceSubject(personal.ID), CreatedBy: owner.ID, PlanID: "P-TEST",
 		Tier: domain.BillingTierBasic, Interval: domain.BillingMonthly, Quantity: 1, Status: domain.BillingActive, ActivatedAt: &now}
-	if _, err := st.SaveBillingSubscription(ctx, basic); err != nil {
-		t.Fatal(err)
-	}
-	wrongUnit := basic
-	wrongUnit.SubscriptionID, wrongUnit.Subject = domain.NewID("I-"), namespaceSubject(other.NamespaceID)
-	if _, err := st.SaveBillingSubscription(ctx, wrongUnit); err == nil {
-		t.Fatal("a live Basic on a namespace was stored")
+	if _, err := st.SaveBillingSubscription(ctx, basic); !errors.Is(err, domain.ErrValidation) {
+		t.Fatalf("a Basic subscription was stored: %v", err)
 	}
 	if _, err := st.ApplyBillingPolicies(ctx, nil, now); err != nil {
 		t.Fatal(err)
@@ -292,41 +269,40 @@ func TestPGBillingPlansBelongToSpaces(t *testing.T) {
 		}
 	}
 
-	// Pro caps its organization and covers its repositories.
-	proGrant, err := GrantBilling(ctx, st, BillingGrant{Subject: namespaceSubject(other.NamespaceID), Actor: "test-operator"}, now)
-	if err != nil || proGrant.Tier != domain.BillingTierPro {
-		t.Fatalf("Pro for an organization %+v %v", proGrant, err)
+	// Pro caps a personal space at 10 GiB a seat; a grant holds at least
+	// the seats its writers need (the owner and the writer), or more.
+	proGrant, err := GrantBilling(ctx, st, BillingGrant{Subject: namespaceSubject(personal.ID), Actor: "test-operator"}, now)
+	if err != nil || proGrant.Tier != domain.BillingTierPro || proGrant.Quantity != 2 {
+		t.Fatalf("Pro for a personal space %+v %v", proGrant, err)
 	}
-	if p := plan(other.NamespaceID); p.Plan != "pro" || p.IncludedBytes != 100*domain.GiB {
+	if p := plan(personal.ID); p.Plan != "pro" || p.IncludedBytes != 20*domain.GiB {
+		t.Fatalf("personal space on Pro %+v", p)
+	}
+	otherGrant, err := GrantBilling(ctx, st, BillingGrant{Subject: namespaceSubject(other.NamespaceID), Quantity: 5, Actor: "test-operator"}, now)
+	if err != nil || otherGrant.Quantity != 5 {
+		t.Fatalf("Pro for an organization %+v %v", otherGrant, err)
+	}
+	if p := plan(other.NamespaceID); p.Plan != "pro" || p.IncludedBytes != 50*domain.GiB {
 		t.Fatalf("organization on Pro %+v", p)
 	}
-	if covered, err := st.BillingCoveredBy(ctx, repoSubject(otherRepo.ID), now); err != nil || covered != domain.BillingTierPro {
-		t.Fatalf("a repository of a Pro organization covered by %q %v", covered, err)
-	}
-	if _, err := GrantBilling(ctx, st, BillingGrant{Subject: repoSubject(otherRepo.ID), Actor: "test-operator"}, now); !errors.Is(err, domain.ErrConflict) {
-		t.Fatalf("Basic granted to a repository Pro covers: %v", err)
-	}
-	if covered, err := st.BillingCoveredBy(ctx, repoSubject(personalRepo.ID), now); err != nil || covered != "" {
-		t.Fatalf("a personal repository covered by %q %v", covered, err)
-	}
 
-	// Enterprise covers its organizations and their repositories, and limits
-	// nothing.
+	// Enterprise covers its organizations, and limits nothing.
 	found, err := st.BillingFindSubject(ctx, domain.BillingSubjectEnterprise, enterprise.Slug)
 	if err != nil || found.Subject.ID != enterprise.ID || found.Name != "Spaces Group" {
 		t.Fatalf("find enterprise %+v %v", found, err)
 	}
-	grant, err := GrantBilling(ctx, st, BillingGrant{Subject: found.Subject, Bundles: 2, Actor: "test-operator"}, now)
-	if err != nil {
-		t.Fatal(err)
+	grant, err := GrantBilling(ctx, st, BillingGrant{Subject: found.Subject, Quantity: 2, Actor: "test-operator"}, now)
+	if err != nil || grant.Quantity != 2 {
+		t.Fatal(grant, err)
 	}
 	if p := plan(org.NamespaceID); p.Plan != "" {
 		t.Fatalf("organization of the enterprise %+v", p)
 	}
-	for _, subject := range []domain.BillingSubject{namespaceSubject(org.NamespaceID), repoSubject(orgRepo.ID)} {
-		if covered, err := st.BillingCoveredBy(ctx, subject, now); err != nil || covered != domain.BillingTierEnterprise {
-			t.Fatalf("%v covered by %q %v", subject, covered, err)
-		}
+	if covered, err := st.BillingCoveredBy(ctx, namespaceSubject(org.NamespaceID), now); err != nil || covered != domain.BillingTierEnterprise {
+		t.Fatalf("organization covered by %q %v", covered, err)
+	}
+	if _, err := GrantBilling(ctx, st, BillingGrant{Subject: namespaceSubject(org.NamespaceID), Actor: "test-operator"}, now); !errors.Is(err, domain.ErrConflict) {
+		t.Fatalf("Pro granted to an organization Enterprise covers: %v", err)
 	}
 	storage, err := st.BillingSubjectStorage(ctx, found.Subject)
 	if err != nil || storage.LimitBytes != 0 || storage.State != "metering" {
@@ -348,24 +324,29 @@ func TestPGBillingPlansBelongToSpaces(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if people, err := st.BillingEnterprisePeople(ctx, enterprise.ID); err != nil || people != 2 {
+	if people, err := st.BillingPeople(ctx, found.Subject); err != nil || people != 2 {
 		t.Fatalf("enterprise people %d %v, want 2", people, err)
 	}
 
 	// The operator is told about a space without a paid plan past 10 GiB and
-	// an enterprise past 1 TiB a bundle; nothing is refused.
+	// an enterprise past 400 GiB a bundle; nothing is refused.
+	freeUser, freeSpace := billingStoreUser(t, ids, "free-alert")
+	freeRepo, err := ids.CreateRepository(ctx, freeUser, "free-"+domain.NewID("")[:8])
+	if err != nil {
+		t.Fatal(err)
+	}
 	db, err := pgxpool.New(ctx, collaborationDSN(t))
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer db.Close()
-	if _, err := st.PutRepo(ctx, domain.Repo{ID: domain.HashContent([]byte(personalRepo.ID)), RepositoryID: personalRepo.ID, RemoteURL: "https://example.test/" + personalRepo.ID, DefaultBranch: "main"}); err != nil {
+	if _, err := st.PutRepo(ctx, domain.Repo{ID: domain.HashContent([]byte(freeRepo.ID)), RepositoryID: freeRepo.ID, RemoteURL: "https://example.test/" + freeRepo.ID, DefaultBranch: "main"}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := db.Exec(ctx, `SELECT cxt_storage_apply($1,'blob:alert-test',$2,'test')`, personal.ID, 11*domain.GiB); err != nil {
+	if _, err := db.Exec(ctx, `SELECT cxt_storage_apply($1,'blob:alert-test',$2,'test')`, freeSpace.ID, 11*domain.GiB); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := db.Exec(ctx, `SELECT cxt_storage_apply($1,'blob:alert-test',$2,'test')`, second.NamespaceID, 2*domain.TiB+1); err != nil {
+	if _, err := db.Exec(ctx, `SELECT cxt_storage_apply($1,'blob:alert-test',$2,'test')`, second.NamespaceID, 800*domain.GiB+1); err != nil {
 		t.Fatal(err)
 	}
 	alerts, err := st.BillingOperatorAlerts(ctx, now)
@@ -376,13 +357,13 @@ func TestPGBillingPlansBelongToSpaces(t *testing.T) {
 	for _, a := range alerts {
 		seen[a.Subject] = a.AlertBytes
 	}
-	if seen[namespaceSubject(personal.ID)] != domain.FreeSpaceAlertBytes || seen[found.Subject] != 2*domain.TiB {
+	if seen[namespaceSubject(freeSpace.ID)] != domain.FreeSpaceAlertBytes || seen[found.Subject] != 800*domain.GiB {
 		t.Fatalf("alerts %+v", alerts)
 	}
 	if _, ok := seen[namespaceSubject(second.NamespaceID)]; ok {
 		t.Fatal("an organization of an enterprise on Enterprise was told as a free space")
 	}
-	for _, ns := range []string{personal.ID, second.NamespaceID} {
+	for _, ns := range []string{freeSpace.ID, second.NamespaceID} {
 		if _, err := db.Exec(ctx, `SELECT cxt_storage_apply($1,'blob:alert-test',0,'test')`, ns); err != nil {
 			t.Fatal(err)
 		}
@@ -397,15 +378,19 @@ func TestPGBillingPlansBelongToSpaces(t *testing.T) {
 	if _, err := RevokeBillingGrant(ctx, st, grant.SubscriptionID, now.Add(2*time.Second)); !errors.Is(err, domain.ErrConflict) {
 		t.Fatalf("revoked twice: %v", err)
 	}
-	// Grants follow the units.
-	if _, err := GrantBilling(ctx, st, BillingGrant{Subject: namespaceSubject(org.NamespaceID), Tier: domain.BillingTierEnterprise, Actor: "test-operator"}, now); !errors.Is(err, domain.ErrValidation) {
-		t.Fatalf("Enterprise granted to an organization: %v", err)
+	// Grants follow the rules of a checkout.
+	for _, bad := range []BillingGrant{
+		{Subject: namespaceSubject(org.NamespaceID), Tier: domain.BillingTierEnterprise, Actor: "test-operator"},
+		{Subject: namespaceSubject(org.NamespaceID), Quantity: -1, Actor: "test-operator"},
+		{Subject: namespaceSubject(org.NamespaceID), Quantity: 1001, Actor: "test-operator"},
+		{Subject: found.Subject, Quantity: 101, Actor: "test-operator"},
+	} {
+		if _, err := GrantBilling(ctx, st, bad, now.Add(3*time.Second)); !errors.Is(err, domain.ErrValidation) {
+			t.Fatalf("granted %+v: %v", bad, err)
+		}
 	}
-	if _, err := GrantBilling(ctx, st, BillingGrant{Subject: namespaceSubject(personal.ID), Actor: "test-operator"}, now); !errors.Is(err, domain.ErrValidation) {
-		t.Fatalf("a plan granted to a personal space: %v", err)
-	}
-	if g, err := GrantBilling(ctx, st, BillingGrant{Subject: repoSubject(orgRepo.ID), Actor: "test-operator"}, now.Add(3*time.Second)); err != nil || g.Tier != domain.BillingTierBasic {
-		t.Fatalf("Basic for a repository %+v %v", g, err)
+	if g, err := GrantBilling(ctx, st, BillingGrant{Subject: namespaceSubject(org.NamespaceID), Actor: "test-operator"}, now.Add(3*time.Second)); err != nil || g.Tier != domain.BillingTierPro || g.Quantity != 2 {
+		t.Fatalf("Pro for the organization once Enterprise ended %+v %v", g, err)
 	}
 	created, err := st.BillingEnterpriseCreatedAt(ctx, enterprise.ID)
 	if err != nil || created.Sub(enterprise.CreatedAt).Abs() > time.Second {

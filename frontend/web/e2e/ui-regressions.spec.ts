@@ -260,7 +260,7 @@ test('signed in, the landing and pricing lead to my repositories', async ({ page
   await expect(page).toHaveURL(/\/alice$/);
 });
 
-test('pricing shows four plans with unlimited teammates, the launch offer and Enterprise bundles', async ({ page }) => {
+test('pricing shows Free, Pro per writer and Enterprise bundles, with the launch offer', async ({ page }) => {
   const pageErrors = capturePageErrors(page);
   const unexpected = await installApiFixture(page, ({ method, pathname }) => {
     if (method === 'GET' && pathname === '/api/v1/me') {
@@ -272,19 +272,22 @@ test('pricing shows four plans with unlimited teammates, the launch offer and En
 
   await page.goto('/pricing');
   await expect(page).toHaveURL(/\/pricing$/);
-  await expect(page.locator('.pricing-hero h1')).toHaveText('Any number of teammates. Pay for the storage you use.');
-  await expect(page.locator('article.pricing-card')).toHaveCount(4);
-  for (const tier of ['free', 'basic', 'pro', 'enterprise']) {
+  await expect(page.locator('.pricing-hero h1')).toHaveText('Start free. Pay only for the people who write.');
+  await expect(page.locator('article.pricing-card')).toHaveCount(3);
+  await expect(page.locator('.pricing-tier-basic')).toHaveCount(0);
+  await expect(page.getByText(/Basic/)).toHaveCount(0);
+  for (const tier of ['free', 'pro', 'enterprise']) {
     await expect(page.locator(`.pricing-tier-${tier} .pricing-includes`)).toContainText('Unlimited teammates');
   }
   await expect(page.locator('#pricing-pro-title')).toHaveText('Pro');
-  await expect(page.locator('.pricing-tier-pro .pricing-price')).toContainText('$24');
+  await expect(page.locator('.pricing-tier-pro .pricing-price')).toHaveText('$8/writer/mo');
   await expect(page.locator('.pricing-tier-pro .pricing-badge')).toHaveText('First month free');
+  await expect(page.locator('.pricing-tier-pro .pricing-first')).toHaveText('First month $0, then $8/writer/mo');
+  await expect(page.locator('.pricing-tier-pro .pricing-includes')).toContainText('People who only read are free');
   await expect(page.locator('.pricing-tier-enterprise .pricing-price')).toContainText('$190');
   // Each card names its unit.
   await expect(page.locator('.pricing-tier-free .pricing-unit')).toHaveText('1 GiB for each repository');
-  await expect(page.locator('.pricing-tier-basic .pricing-unit')).toHaveText('One repository, 10 GiB');
-  await expect(page.locator('.pricing-tier-pro .pricing-unit')).toHaveText('One organization, unlimited repositories, 100 GiB shared');
+  await expect(page.locator('.pricing-tier-pro .pricing-unit')).toHaveText('A personal space or an organization, 10 GiB per writer, shared by all its repositories');
   await expect(page.locator('.pricing-tier-enterprise .pricing-unit')).toHaveText('Several teams, no storage limit, $190/mo per 10 people');
   await expect(page.locator('.pricing-tier-enterprise .pricing-includes')).toContainText('$19/mo per person');
   await expect(page.locator('.pricing-tier-enterprise .pricing-features li.soon')).toHaveCount(5);
@@ -292,11 +295,13 @@ test('pricing shows four plans with unlimited teammates, the launch offer and En
   await expect(page.locator('.pricing-tier-enterprise .pricing-features li', { hasText: 'OIDC and SAML sign-in' }).locator('.pricing-soon')).toHaveCount(0);
   await expect(page.locator('.pricing-tier-enterprise .pricing-contact')).toContainText('custom contract');
   await expect(page.locator('.pricing-compare')).toHaveCount(0);
+  await expect(page.locator('.pricing-explainer')).toContainText('10 GiB for each seat, shared by all the space\'s repositories: 3 seats give 30 GiB');
+  await expect(page.locator('.pricing-notice')).toContainText('once for each person who pays');
   await page.getByRole('button', { name: 'Annual', exact: true }).click();
-  await expect(page.locator('.pricing-tier-pro .pricing-price')).toContainText('$240');
-  await expect(page.locator('.pricing-tier-pro .pricing-badge')).toHaveText('First year 40% off');
-  await expect(page.locator('.pricing-tier-pro .pricing-first')).toContainText('First year $144');
-  await expect(page.locator('.pricing-tier-basic .pricing-badge')).toHaveText('First year 30% off');
+  await expect(page.locator('.pricing-tier-pro .pricing-price')).toHaveText('$80/writer/yr');
+  await expect(page.locator('.pricing-tier-pro .pricing-badge')).toHaveText('First year 30% off');
+  await expect(page.locator('.pricing-tier-pro .pricing-first')).toHaveText('First year $56, then $80/writer/yr');
+  await expect(page.locator('.pricing-tier-enterprise .pricing-badge')).toHaveText('First year 40% off');
   await expect(page.locator('.pricing-tier-enterprise .pricing-first')).toContainText('First year $1,140');
   await page.locator('.pricing-tier-pro').getByRole('button').click();
   await expect(page.locator('.auth-card')).toBeVisible();

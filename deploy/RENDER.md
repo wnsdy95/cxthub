@@ -153,11 +153,12 @@ every script). See
 [Upgrading to 0173](../docs/DATABASE_MIGRATIONS.md#upgrading-to-0173).
 
 Billing is configured on `cxthub-api` only, in the dashboard: `PAYPAL_ENV`,
-`PAYPAL_CLIENT_ID`, `PAYPAL_CLIENT_SECRET`, `PAYPAL_WEBHOOK_ID`, the twelve
-`PAYPAL_PLAN_{BASIC,PRO,ENTERPRISE}_{MONTHLY,ANNUAL}_{PROMO,REGULAR}` and,
+`PAYPAL_CLIENT_ID`, `PAYPAL_CLIENT_SECRET`, `PAYPAL_WEBHOOK_ID`, the eight
+`PAYPAL_PLAN_{PRO,ENTERPRISE}_{MONTHLY,ANNUAL}_{PROMO,REGULAR}` and,
 optionally, `BILLING_PROMO_UNTIL` and `BILLING_ENTERPRISE_GRACE_DAYS`. Before
-setting them, give the operator's own spaces and enterprises Enterprise with
-`cxt-admin billing-grant`, so that Free's 1 GiB does not stop their uploads. `scripts/paypal-billing-setup.sh` creates
+setting them, give the operator's own spaces Pro and enterprises Enterprise
+with `cxt-admin billing-grant`, so that Free's 1 GiB does not stop their
+uploads. `scripts/paypal-billing-setup.sh` creates
 the plans and the webhook and prints the values that are not secret. Without
 every variable the API logs `billing: off: set ...` and answers 503 on the
 billing routes; `cxthub-mcp` needs none of them. After a deploy, the API log
@@ -200,6 +201,17 @@ the user its address names, so storage, plans and billing count it. Run the
 read-only check in
 [Upgrading to 0177](../docs/DATABASE_MIGRATIONS.md#upgrading-to-0177) first.
 The window is the one for 0176 without a rights step.
+
+### Upgrading a 0177 database to 0178
+
+Migration 0178 lets billing put Pro on a space for each seat (10 GiB a seat)
+and no longer Basic; it stops, changing nothing, while a Basic or Pro
+subscription at the earlier prices is live. Run the read-only check in
+[Upgrading to 0178](../docs/DATABASE_MIGRATIONS.md#upgrading-to-0178) first,
+end what it finds, and set the four `PAYPAL_PLAN_PRO_*` variables of
+`cxthub-api` to the new Pro plans (`TIERS=PRO
+scripts/paypal-billing-setup.sh`). The window is the one for 0177 without a
+rights step.
 
 ### Deploying the release that stops opening by branch push
 

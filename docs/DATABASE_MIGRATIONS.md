@@ -55,10 +55,10 @@ and offline tooling; production roots do not receive its apply capability.
 
 ## Current release catalog
 
-This source release requires the complete 177-file SQL bundle, from
-`0001_init.sql` through `0177_repository_namespace_backfill.sql`. Its catalog
+This source release requires the complete 178-file SQL bundle, from
+`0001_init.sql` through `0178_billing_pro_seats.sql`. Its catalog
 digest is
-`a44e92650dd56da987707e51c3f5938e27ee858f46fe84f22edb4cc93dc7d69d`, matching
+`6a280e866e538b378bc247f3d9d85a572d907b08ae580c2842e1dff1f1920da6`, matching
 `releasedMigrationCatalogSHA256` in
 `backend/internal/adapters/store/migration_manifest.go`. Ship that exact bundle
 with the corresponding API, MCP, worker and operator artifacts. The current
@@ -301,7 +301,8 @@ Migration 0175 creates no table. It creates `cxt_billing_put_policy`, the one
 function through which billing puts its policy on a space: the runtime
 principals may change only what is measured in `storage_accounts`, never a
 policy, and the function runs with the rights of the migration principal and
-takes only billing's own policies (measured only, or Pro's 100 GiB). 0175 takes
+takes only billing's own policies (measured only, or Pro's storage: 100 GiB
+in 0175, 10 GiB for each of 1 to 1,000 seats since 0178). 0175 takes
 its execution away from `PUBLIC`; its script gives it to each principal that
 writes `repos`, and grants nothing else:
 
@@ -537,6 +538,58 @@ with its owners and rights, rotate the epoch of every restored repository as
 for [Upgrading to 0171](#upgrading-to-0171), and start the previous release
 against it. What was written after the backup is lost; the usage comes back
 when each cxt uploads its sessions again.
+
+### Upgrading to 0178
+
+A database that holds 0177 needs only 0178. Pro is now sold for each writer
+of a space, with 10 GiB for each seat, and Basic is sold no more (see
+[pricing](PRICING.md)). 0178 replaces `cxt_billing_put_policy` so that it
+puts Pro on a space for any whole number of seats from 1 to 1,000, and no
+longer Basic. `CREATE OR REPLACE` keeps the function's owner and the rights
+`schemas/db/runtime_rights/0175.sql` gave, so there is no rights step. It
+changes no row.
+
+A Basic or Pro subscription bought at the earlier prices would no longer be
+followed by this release: its PayPal plan is none of the new ones, and the
+space would keep storage nobody pays for. 0178 stops, changing nothing, with
+`a Basic or Pro subscription at the earlier prices is still live: end it
+before 0178`, while one is active, approved, suspended, cancelled with paid
+time left, or awaiting approval since less than three days. Before the
+window, look, as the operator (read only):
+
+```sql
+SELECT provider, tier, status, count(*), max(current_period_end) AS paid_until, max(created_at) AS latest
+  FROM billing_subscriptions
+ GROUP BY provider, tier, status
+ ORDER BY provider, tier, status;
+```
+
+Only `enterprise` rows, or `basic` and `pro` rows that ended, may remain. End
+an operator grant with `cxt-admin billing-grant --revoke GRANT_ID --actor NAME
+--apply` and give it again with this release (`--space SLUG`, at least the
+seats its writers need). Cancel a PayPal one at PayPal and refund what is
+owed; with billing off, as before this release, there is none.
+
+Create the four Pro plans at PayPal before the window (`TIERS=PRO
+scripts/paypal-billing-setup.sh sandbox|live OUT_DIR`, with `PRODUCT_ID` of
+the existing product) and set the four `PAYPAL_PLAN_PRO_*` variables of
+`cxthub-api` to them; the `PAYPAL_PLAN_BASIC_*` variables are read no more
+and may be deleted. A plan the server does not find at PayPal at the new
+prices refuses checkout and is logged (`billing: plans refused for checkout
+...`); billing stays off while `PAYPAL_ENV` is empty.
+
+The window is the one for [0177](#upgrading-to-0177): stop the API and MCP,
+take a schema-only backup with rights, apply with the operator image of this
+release (`{"mode":"apply","applied":1,"verified":true}`), check without
+`--apply`, and deploy both services of this release (each logs `schema:
+verified`). To see that it worked:
+
+```sql
+SELECT version FROM schema_migrations WHERE version = '0178_billing_pro_seats.sql';
+SELECT pg_get_functiondef('public.cxt_billing_put_policy(text, text, bigint)'::regprocedure) LIKE '%10737418240000%';  -- true
+```
+
+0178 is fixed forward.
 
 ### Upgrading to 0177
 
