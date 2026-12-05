@@ -124,7 +124,7 @@ func TestWindowsCRLFHooksFolderIsFoundAndRepaired(t *testing.T) {
 func TestWindowsLongPathRepository(t *testing.T) {
 	repo := t.TempDir()
 	for len(repo) <= 280 {
-		repo = filepath.Join(repo, strings.Repeat("deep folder ", 4))
+		repo = filepath.Join(repo, strings.TrimSpace(strings.Repeat("deep folder ", 4)))
 	}
 	hooks := trackedCRLFHooks(t, repo)
 	facts := Facts(repo)

@@ -85,6 +85,14 @@ func init() {
 		if err := SpawnDetached(os.TempDir(), exe, "-test.run=^$"); err != nil {
 			fail("SpawnDetached", err)
 		}
+		// The job ends the program with it unless the program left it, so
+		// the job is closed only once the program has said who it is.
+		child := os.Getenv("CXT_PLATFORM_CHILD_MARKER")
+		for deadline := time.Now().Add(10 * time.Second); time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
+			if _, err := os.Stat(child); err == nil {
+				break
+			}
+		}
 		_ = os.Setenv("CXT_PLATFORM_MARKER", os.Getenv("CXT_PLATFORM_PARENT_MARKER"))
 		writeMarker("spawned\n")
 		os.Exit(0)
@@ -220,7 +228,7 @@ func TestWindowsDetachedProgramOutlivesAKillOnCloseJob(t *testing.T) {
 func TestWindowsDetachedProgramStartsInALongPath(t *testing.T) {
 	dir := t.TempDir()
 	for len(dir) <= 300 {
-		dir = filepath.Join(dir, strings.Repeat("deep folder ", 4))
+		dir = filepath.Join(dir, strings.TrimSpace(strings.Repeat("deep folder ", 4)))
 	}
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		t.Fatal(err)
