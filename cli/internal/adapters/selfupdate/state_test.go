@@ -14,9 +14,17 @@ import (
 	"github.com/wnsdy95/cxthub-cli/internal/app"
 	"github.com/wnsdy95/cxthub-cli/internal/domain"
 	"github.com/wnsdy95/cxthub-cli/internal/ports/outbound"
+	"github.com/wnsdy95/cxthub-cli/internal/testenv"
 )
 
 func testStore(t *testing.T, env map[string]string) (*Store, string) {
+	t.Helper()
+	requireUpdateState(t)
+	return newTestStore(t, env)
+}
+
+// newTestStore is testStore on every system.
+func newTestStore(t *testing.T, env map[string]string) (*Store, string) {
 	t.Helper()
 	home := t.TempDir()
 	return NewStore(StoreOptions{Home: home, SystemFile: filepath.Join(home, "system-update.json"), Getenv: func(k string) string { return env[k] }, Root: boolPtr(false)}), home
@@ -36,7 +44,7 @@ func TestConsentStates(t *testing.T) {
 		}
 	}
 	info, err := os.Stat(filepath.Join(home, ".cxt", consentFile))
-	if err != nil || info.Mode().Perm() != 0o600 {
+	if err != nil || (testenv.HasPermissionBits() && info.Mode().Perm() != 0o600) {
 		t.Fatalf("%v %v", info, err)
 	}
 	// A damaged answer counts as off, and says so.
@@ -172,10 +180,10 @@ func TestStateIsWrittenWholeUnderTheLock(t *testing.T) {
 	if err := <-waited; err != nil {
 		t.Fatalf("the waiting updater: %v", err)
 	}
-	if info, err := os.Lstat(filepath.Join(home, ".cxt", "update", lockFile)); err != nil || info.Mode().Perm() != 0o600 {
+	if info, err := os.Lstat(filepath.Join(home, ".cxt", "update", lockFile)); err != nil || (testenv.HasPermissionBits() && info.Mode().Perm() != 0o600) {
 		t.Fatalf("lock: %v %v", info, err)
 	}
-	if info, err := os.Lstat(filepath.Join(home, ".cxt", "update")); err != nil || info.Mode().Perm() != 0o700 {
+	if info, err := os.Lstat(filepath.Join(home, ".cxt", "update")); err != nil || (testenv.HasPermissionBits() && info.Mode().Perm() != 0o700) {
 		t.Fatalf("state folder: %v %v", info, err)
 	}
 }

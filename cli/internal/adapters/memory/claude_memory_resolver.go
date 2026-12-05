@@ -605,6 +605,13 @@ func validateClaudeMemoryFieldIsolation(raw map[string]json.RawMessage, managed 
 	return nil
 }
 
+// knownClaudeManagedSettingsPath is the managed settings file Claude Code
+// reads on this system, as its documentation names it
+// (code.claude.com/docs/en/managed-settings): on Windows
+// C:\Program Files\ClaudeCode\managed-settings.json. Claude Code does not read
+// the earlier Windows path under C:\ProgramData any more, and neither does
+// cxt. The policy Claude Code also reads from the Windows registry
+// (HKLM\SOFTWARE\Policies\ClaudeCode) is not read here.
 func knownClaudeManagedSettingsPath() string {
 	if path := strings.TrimSpace(os.Getenv("CLAUDE_CODE_MANAGED_SETTINGS_PATH")); path != "" {
 		return path
@@ -614,6 +621,8 @@ func knownClaudeManagedSettingsPath() string {
 		return "/Library/Application Support/ClaudeCode/managed-settings.json"
 	case "linux":
 		return "/etc/claude-code/managed-settings.json"
+	case "windows":
+		return `C:\Program Files\ClaudeCode\managed-settings.json`
 	default:
 		return ""
 	}

@@ -1022,7 +1022,11 @@ said. `checked` lists what was looked at, so that no finding means something.
 | `collector-never-ran` | the collector has not run here yet | `cxt segments push` |
 | `collector-failing` | its last run failed, with the error | `cxt login` for a missing login, else `cxt segments push` |
 | `collector-behind` | sessions have records newer than its last run, more than 10 minutes old | `cxt segments push` |
-| `unread-records` | records exist that were not read, with the reason | install `sqlite3`, or update cxt, when that is the reason |
+| `unread-records` | records exist that were not read, with the reason | install `sqlite3` (on Windows `winget install SQLite.SQLite`), or update cxt, when that is the reason |
+| `hooks-in-worktree` | the Git hooks run from a folder the worktree tracks (core.hooksPath), so Git checks the scripts out like any file, with CRLF under `core.autocrlf=true`; a problem when cxt's scripts there hold CRLF now (Windows) | `cxt setup` to write them again with LF, and `<folder>/* text eol=lf` in .gitattributes or a hooks folder outside the worktree |
+| `hooks-crlf` | cxt's hook scripts hold CRLF line endings, which stops every push (Windows) | `cxt setup` |
+| `onedrive-folder` | the repository is in a OneDrive folder, which is not supported yet (Windows) | clone it into a folder OneDrive does not sync |
+| `wsl-shared-clone` | the clone is in a folder both Windows and WSL open, and cxt on each side does not see the other's locks (something to know) | use it from one side, or keep a clone on each |
 | `weak-link` | a commit is linked to a session by the fallback rule, not by a printed commit number | none: it is something to check |
 | `not-on-server` | a session of this computer is not on the server, and the refusal when the server refused its last upload from here | `cxt segments push <tool> <session>`; none when that refusal is one another upload meets again |
 | `server-behind` | the server holds fewer records of a session than this computer | `cxt segments push <tool> <session>` |
@@ -1340,6 +1344,47 @@ and write no cache.
 
 Turn automatic upload off with `cxt config segments.auto off`.
 
+### Where each segment was worked
+
+Each segment of a report, and the part after the last commit, says where it
+was worked, from what the session's own records say:
+
+- `cloud`: a Claude Code session on the web. Claude Code writes
+  `"entrypoint": "remote"` on its records there, or `remote_` and what
+  started it, such as `remote_desktop` for one started from the desktop app.
+- `local`: Claude Code in a terminal, the desktop app or an editor
+  (`"entrypoint"` `cli`, `claude-desktop` or `claude-vscode`).
+- `codex`: a Codex session.
+- `unknown`: none of the part's records says, as with records an older
+  Claude Code wrote, or an entrypoint cxt does not know. cxt does not guess.
+
+A part whose records name more than one place is where its last record that
+names one was written, the record nearest its commit.
+
+When cxt runs inside a cloud session, the report also names that session's
+address (`https://claude.ai/code/session_...`) for the session and the
+sessions it spawned. cxt reads it from the variables Claude Code sets there:
+`CLAUDE_CODE_REMOTE`, `CLAUDE_CODE_REMOTE_SESSION_ID` and
+`CLAUDE_CODE_SESSION_ID`. Elsewhere no address is sent.
+
+A commit whose message carries a `Claude-Session:` trailer with such an
+address is sent with it, so the commit is linked to the cloud session that
+made it even when another computer uploads the session that names it.
+
+Another member, and a reader without an account, read the kind of each part
+open to them, and the cloud session's address only where the part's own
+commit already names it in its `Claude-Session:` trailer; of a part after the
+last commit that is open only in part they read nothing of where it was
+worked. Only the uploader reads the address otherwise.
+
+Where a part was worked names the computer only after
+`cxt config segments.computer on`, and only for local and Codex parts; it is
+off by default. (The report's machine label, which tells the uploader's own
+computers apart and which only the uploader reads, is sent as before.) A
+server from before these fields is sent the report again without them; the
+run then sends every report without them, and for a day later runs send and
+compare them so, before offering the fields again.
+
 ## Hooks
 
 ### `cxt hook`
@@ -1543,6 +1588,7 @@ Reading a key prints its effective local value. Supported keys are:
 | Key | Values | Default | Effect |
 |---|---|---|---|
 | `segments.auto` | `on`, `off`, `default` | `on` | Whether hooks wake the collector. `off` leaves uploads to `cxt push`. |
+| `segments.computer` | `on`, `off`, `default` | `off` | Whether session reports name this computer as where a local or Codex segment was worked. Only the session's uploader reads the name. |
 | `secrets.scrub` | `off`, `standard`, `strict`, `default` | `standard` | Pattern-based scrub tier for uploaded conversations |
 | `secrets.redact` | replacement text, `default` | built-in redaction token | Exact-secret replacement text |
 | `secrets.minlen` | `0` through `64` | `4` | Minimum exact-secret length; `0` restores the default |

@@ -5,6 +5,7 @@ import (
 	"context"
 	"io"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -50,6 +51,9 @@ func (yesInstaller) Restore(context.Context, domain.ProgramTarget, domain.Update
 // store are the program's; only the start of the background check is
 // counted instead of made.
 func TestAYesStartsTheCheckAtTheEndOfThatCommand(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("cxt keeps no update state on Windows yet (selfupdate's TestWindowsFailsClosed)")
+	}
 	ctx := context.Background()
 	now := time.Now()
 	// The service of a release build that looked an hour ago, before

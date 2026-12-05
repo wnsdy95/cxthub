@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/wnsdy95/cxthub-cli/internal/adapters/platform"
+	"github.com/wnsdy95/cxthub-cli/internal/testenv"
 )
 
 // The only remote is an owned local bare repository. Every git push executes
@@ -41,7 +42,8 @@ func TestManagedPrePushWithLocalGit(t *testing.T) {
 		"REVIEW_CXT_INPUT="+filepath.Join(root, "cxt-input"),
 		"REVIEW_CXT_ARGS="+filepath.Join(root, "cxt-args"),
 		"REVIEW_CXT_PUSHING="+filepath.Join(root, "cxt-pushing"),
-		"REVIEW_CXT_CALLS="+filepath.Join(root, "cxt-calls"))
+		"REVIEW_CXT_CALLS="+filepath.Join(root, "cxt-calls"),
+		"REVIEW_STANDIN=cxt", "REVIEW_CXT_STATUS=23")
 	run := func(dir string, args ...string) ([]byte, error) {
 		cmd := exec.Command(git, args...)
 		cmd.Dir, cmd.Env = dir, env
@@ -83,10 +85,9 @@ func TestManagedPrePushWithLocalGit(t *testing.T) {
 	must(repo, "tag", "review-tag")
 	must(repo, "remote", "add", "origin", remote)
 
-	mockCxt := filepath.Join(root, "mock cxt ' executable")
-	// The stand-in for cxt also notes whether the process the hook named runs.
-	write(mockCxt, "#!/bin/sh\ncat > \"$REVIEW_CXT_INPUT\"\nprintf '%s\\0' \"$@\" > \"$REVIEW_CXT_ARGS\"\nprintf 'called\\n' >> \"$REVIEW_CXT_CALLS\"\n"+
-		"if kill -0 \"$4\" 2>/dev/null; then echo runs; else echo ended; fi > \"$REVIEW_CXT_PUSHING\"\nexit 23\n", 0700)
+	// The stand-in for cxt also notes whether the process the hook named
+	// runs, and fails: the variables of REVIEW_CXT_ say where it writes.
+	mockCxt := testenv.StandIn(t, root, "mock cxt ' executable")
 	hook := filepath.Join(repo, ".git", "hooks", "pre-push")
 	write(hook, script(mockCxt), 0700)
 	write(hook+".pre-cxt", "#!/bin/sh\ncat > \"$REVIEW_USER_INPUT\"\nprintf '%s\\0' \"$@\" > \"$REVIEW_USER_ARGS\"\nexit \"$(cat \"$REVIEW_STATUS_FILE\")\"\n", 0700)
@@ -105,6 +106,9 @@ func TestManagedPrePushWithLocalGit(t *testing.T) {
 		got := argv("cxt-args")
 		if len(got) != 4 || !reflect.DeepEqual(got[:3], []string{"git-hook", "wake", "pre-push"}) {
 			t.Fatalf("cxt args=%q", got)
+		}
+		if !ppidIsTheHooksCaller() {
+			return
 		}
 		pushing, err := strconv.Atoi(got[3])
 		if err != nil || pushing <= 1 || pushing == os.Getpid() {

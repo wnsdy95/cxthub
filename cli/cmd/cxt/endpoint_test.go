@@ -14,6 +14,7 @@ import (
 	delivcli "github.com/wnsdy95/cxthub-cli/internal/adapters/delivery/cli"
 	"github.com/wnsdy95/cxthub-cli/internal/adapters/remotecfg"
 	"github.com/wnsdy95/cxthub-cli/internal/domain"
+	"github.com/wnsdy95/cxthub-cli/internal/testenv"
 )
 
 const endpointTestIdentity = "http://localhost:5173/acme/project"
@@ -30,7 +31,7 @@ type endpointFixture struct {
 func newEndpointFixture(t *testing.T) *endpointFixture {
 	t.Helper()
 	root := t.TempDir()
-	t.Setenv("HOME", t.TempDir())
+	testenv.SetHome(t, t.TempDir())
 	t.Setenv("XDG_CACHE_HOME", t.TempDir())
 	t.Setenv("GIT_CONFIG_GLOBAL", os.DevNull)
 	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")

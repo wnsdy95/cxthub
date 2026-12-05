@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/wnsdy95/cxthub-cli/internal/domain"
+	"github.com/wnsdy95/cxthub-cli/internal/testenv"
 )
 
 // The cache is only a shortcut: with it a reader gives exactly what it gives
@@ -63,7 +64,7 @@ func TestClaudeRecordsWithCacheGiveTheSameAndReadOnlyWhatChanged(t *testing.T) {
 		t.Fatalf("cache entries: %v %v", entries, err)
 	}
 	for _, entry := range entries {
-		if info, err := entry.Info(); err != nil || info.Mode().Perm() != 0o600 {
+		if info, err := entry.Info(); err != nil || (testenv.HasPermissionBits() && info.Mode().Perm() != 0o600) {
 			t.Fatalf("cache entry %s: %v %v", entry.Name(), info, err)
 		}
 	}
@@ -71,7 +72,7 @@ func TestClaudeRecordsWithCacheGiveTheSameAndReadOnlyWhatChanged(t *testing.T) {
 	// command's text says of where it ran and with which message; one of an
 	// earlier layout holds neither and is read again.
 	var kept claudeFileCache
-	if !loadCache(cacheFile(cache, "claude", parent), &kept) || kept.Layout != 2 || claudeCacheLayout != 2 || kept.Version != recordCacheVersion ||
+	if !loadCache(cacheFile(cache, "claude", parent), &kept) || kept.Layout != 3 || claudeCacheLayout != 3 || kept.Version != recordCacheVersion ||
 		!reflect.DeepEqual(kept.Runs, map[string]claudeRun{"wf_1": {Call: "wf-call", Record: "a3"}}) {
 		t.Fatalf("the parent's cache entry: version %d, layout %d, runs %v", kept.Version, kept.Layout, kept.Runs)
 	}
