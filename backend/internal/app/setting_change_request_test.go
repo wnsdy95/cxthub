@@ -2,6 +2,7 @@ package app
 
 import (
 	"errors"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -92,8 +93,8 @@ func runSettingChangeRequests(t *testing.T, st settingChangeTestStore) {
 	}{
 		"an outsider, of a repository":       {f.outsider, repositoryAsk, domain.ErrForbidden},
 		"an outsider, of an organization":    {f.outsider, organizationAsk, domain.ErrForbidden},
-		"a repository owner":                 {repositoryOwner, repositoryAsk, domain.ErrConflict},
-		"an organization admin":              {admin, organizationAsk, domain.ErrConflict},
+		"a repository owner":                 {repositoryOwner, repositoryAsk, domain.ErrSettingChangeAllowed},
+		"an organization admin":              {admin, organizationAsk, domain.ErrSettingChangeAllowed},
 		"an unknown setting":                 {maintainer, SettingChangeRequestInput{Kind: "repository", TargetID: f.repository.ID, Setting: "webhook_url", Value: "https://x.test"}, domain.ErrValidation},
 		"a value the setting cannot take":    {maintainer, SettingChangeRequestInput{Kind: "repository", TargetID: f.repository.ID, Setting: "visibility", Value: "internal"}, domain.ErrValidation},
 		"a message that is too long":         {maintainer, SettingChangeRequestInput{Kind: "repository", TargetID: f.repository.ID, Setting: "visibility", Value: "public", Message: strings.Repeat("a", domain.SettingChangeMessageLimit+1)}, domain.ErrValidation},
@@ -131,13 +132,16 @@ func runSettingChangeRequests(t *testing.T, st settingChangeTestStore) {
 	got := []string{}
 	for _, message := range sentFor(request.ID) {
 		got = append(got, message.To[0])
-		if !strings.Contains(message.Text, "Maintainer (@"+maintainer.Username+")") || !strings.Contains(message.Text, "Setting: visibility") ||
-			!strings.Contains(message.Text, "Requested value: public") || !strings.Contains(message.Text, request.CreatedAt.UTC().Format(time.RFC3339)) ||
-			!strings.Contains(message.Text, "https://example.test/acme-") || !strings.Contains(message.Text, "<b>publish</b>") {
+		// Nothing the requester typed: the handle, the address, the setting
+		// and value from the closed list, the time, and a link to sign in.
+		if !strings.Contains(message.Text, "@"+maintainer.Username+" asked to change the setting visibility of the repository "+f.repository.OwnerUsername+"/"+f.repository.Slug+" to public, at "+request.CreatedAt.UTC().Format(time.RFC3339)) ||
+			!strings.Contains(message.Text, "https://example.test/settings/requests/"+request.ID) {
 			t.Fatalf("text:\n%s", message.Text)
 		}
-		if strings.Contains(message.HTML, "<b>publish</b>") || !strings.Contains(message.HTML, "&lt;b&gt;publish&lt;/b&gt;") {
-			t.Fatalf("the note is not escaped:\n%s", message.HTML)
+		for _, typed := range []string{"publish", "Maintainer"} {
+			if strings.Contains(message.Text, typed) || strings.Contains(message.HTML, typed) {
+				t.Fatalf("the e-mail carries %q:\n%s\n%s", typed, message.Text, message.HTML)
+			}
 		}
 		if message.Subject != "CXTHub setting change request" {
 			t.Fatal(message.Subject)
@@ -159,6 +163,20 @@ func runSettingChangeRequests(t *testing.T, st settingChangeTestStore) {
 		t.Fatalf("idempotency keys %v", keys)
 	}
 
+	// The note is read in the app, by the requester and by those who may
+	// change the setting; to anyone else the request does not exist.
+	for _, reader := range []string{maintainer.ID, f.owner.ID, repositoryOwner.ID} {
+		view, err := s.SettingChangeRequestView(ctx, reader, request.ID)
+		if err != nil || view.Message != request.Message || view.RequesterUsername != maintainer.Username || view.TargetPath != "/"+f.repository.OwnerUsername+"/"+f.repository.Slug+"?tab=settings" {
+			t.Fatalf("view for %s: %+v %v", reader, view, err)
+		}
+	}
+	for _, reader := range []string{f.member.ID, admin.ID, f.outsider.ID, ""} {
+		if _, err := s.SettingChangeRequestView(ctx, reader, request.ID); !errors.Is(err, domain.ErrNotFound) {
+			t.Fatalf("view for %q: %v", reader, err)
+		}
+	}
+
 	// An organization member asks its admins and owners; the address is
 	// normalized as an invitation's is.
 	request, err = s.RequestSettingChange(ctx, f.member, organizationAsk)
@@ -169,7 +187,7 @@ func runSettingChangeRequests(t *testing.T, st settingChangeTestStore) {
 	got = got[:0]
 	for _, message := range sentFor(request.ID) {
 		got = append(got, message.To[0])
-		if !strings.Contains(message.Text, "https://example.test/"+f.organization.Slug+"?tab=policies") {
+		if !strings.Contains(message.Text, "of the organization "+f.organization.Slug+" to members") {
 			t.Fatalf("text:\n%s", message.Text)
 		}
 	}
@@ -206,6 +224,25 @@ func runSettingChangeRequests(t *testing.T, st settingChangeTestStore) {
 		t.Fatalf("e-mail to the former admin: %+v %v", j, err)
 	}
 
+	// A requester who is no longer a member when the e-mail is due tells no one.
+	request, err = s.RequestSettingChange(ctx, maintainer, SettingChangeRequestInput{Kind: "repository", TargetID: f.repository.ID, Setting: "public_role", Value: "puller"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.RemoveMember(ctx, f.owner.ID, f.repository.ID, maintainer.ID); err != nil {
+		t.Fatal(err)
+	}
+	sendAllSettingChangeEmails(t, worker)
+	if told := sentFor(request.ID); len(told) != 0 {
+		t.Fatalf("told %+v after the requester left", told)
+	}
+	if j, err := st.GetSettingChangeEmail(ctx, request.ID, f.owner.ID); err != nil || j.State != "cancelled" || j.Reason != "requester_not_member" {
+		t.Fatalf("e-mail after the requester left: %+v %v", j, err)
+	}
+	if err := st.AddMember(ctx, domain.Membership{RepositoryID: f.repository.ID, UserID: maintainer.ID, Role: domain.RoleMaintainer, CreatedAt: time.Now().UTC()}); err != nil {
+		t.Fatal(err)
+	}
+
 	// A failed send is retried later.
 	mailer.err = &outbound.EmailDeliveryError{Reason: "transport_failed", Retryable: true}
 	request, err = s.RequestSettingChange(ctx, maintainer, repositoryAsk)
@@ -226,7 +263,7 @@ func runSettingChangeRequests(t *testing.T, st settingChangeTestStore) {
 	for _, event := range events {
 		switch event.Action {
 		case "repository.setting_change.requested":
-			if event.ActorID != maintainer.ID || event.TargetID != f.repository.ID || event.Reason != "visibility -> public" {
+			if event.ActorID != maintainer.ID || event.TargetID != f.repository.ID || event.Reason != "visibility -> public" && event.Reason != "public_role -> puller" {
 				t.Fatalf("audit %+v", event)
 			}
 		case "organization.setting_change.requested":
@@ -238,23 +275,133 @@ func runSettingChangeRequests(t *testing.T, st settingChangeTestStore) {
 		}
 		seen[event.Action]++
 	}
-	if seen["repository.setting_change.requested"] != 2 || seen["organization.setting_change.requested"] != 3 {
+	if seen["repository.setting_change.requested"] != 3 || seen["organization.setting_change.requested"] != 3 {
 		t.Fatalf("audit counts %v", seen)
 	}
 }
 
 func TestSettingChangeMessageNormalization(t *testing.T) {
-	for in, want := range map[string]string{"  hi  ": "hi", "a\r\nb\rc": "a\nb\nc", "": ""} {
+	for in, want := range map[string]string{
+		"  hi  ": "hi", "a\r\nb\rc": "a\nb\nc", "": "",
+		"a\tb": "a\tb", "👩\u200d💻": "👩\u200d💻", "می\u200cخواهم": "می\u200cخواهم", "co\u00adoperate": "co\u00adoperate",
+	} {
 		if got, err := domain.NormalizeSettingChangeMessage(in); err != nil || got != want {
 			t.Fatalf("%q = %q %v, want %q", in, got, err, want)
 		}
 	}
-	for _, in := range []string{"a\tb", "a‮b", strings.Repeat("é", domain.SettingChangeMessageLimit+1)} {
+	for _, in := range []string{"a\x1bb", "a\u202eb", "a\u2066b", "a\u200fb", strings.Repeat("é", domain.SettingChangeMessageLimit+1)} {
 		if _, err := domain.NormalizeSettingChangeMessage(in); !errors.Is(err, domain.ErrValidation) {
 			t.Fatalf("%q accepted", in)
 		}
 	}
 	if _, err := domain.NormalizeSettingChangeMessage(strings.Repeat("é", domain.SettingChangeMessageLimit)); err != nil {
 		t.Fatal("a note of exactly the limit was refused", err)
+	}
+}
+
+func TestSettingChangeLimits(t *testing.T) {
+	runSettingChangeLimits(t, store.NewFSStore(t.TempDir()))
+}
+
+// runSettingChangeLimits checks what keeps a request from becoming a way to
+// mail many people: at most five recipients, owners first and oldest first;
+// at most five request e-mails an hour to one person; and at most twenty
+// accepted requests an hour to an organization with its repositories, which
+// refused requests never use up.
+func runSettingChangeLimits(t *testing.T, st settingChangeTestStore) {
+	ctx := systemTestContext()
+	f := makeTeamFixture(t, st)
+	s := f.identity
+	if err := s.ConfigureInvitationEmail(&fakeInvitationMailer{}, "CXTHub <from@example.test>", "https://example.test"); err != nil {
+		t.Fatal(err)
+	}
+	suffix := domain.NewID("")[:10]
+	var admins []domain.User
+	for i := range 7 {
+		admin := domain.User{ID: domain.NewID("u_"), Username: "adm" + string(rune('a'+i)) + "-" + suffix, Email: "adm" + string(rune('a'+i)) + "-" + suffix + "@example.test", Name: "Admin"}
+		if err := st.UpsertUser(ctx, admin); err != nil {
+			t.Fatal(err)
+		}
+		if err := s.UpdateOrganizationMember(ctx, f.owner.ID, f.organization.ID, admin.ID, domain.OrganizationAdmin); err != nil {
+			t.Fatal(err)
+		}
+		admins = append(admins, admin)
+		time.Sleep(2 * time.Millisecond) // a distinct membership time each
+	}
+	maintainer := domain.User{ID: domain.NewID("u_"), Username: "maint-" + suffix, Email: "maint-" + suffix + "@example.test", Name: "Maintainer"}
+	if err := st.UpsertUser(ctx, maintainer); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.AddMember(ctx, domain.Membership{RepositoryID: f.repository.ID, UserID: maintainer.ID, Role: domain.RoleMaintainer, CreatedAt: time.Now().UTC()}); err != nil {
+		t.Fatal(err)
+	}
+	ask := func(who domain.User, kind, target string) (domain.SettingChangeRequest, error) {
+		in := SettingChangeRequestInput{Kind: kind, TargetID: target, Setting: "repository_creation", Value: "members"}
+		if kind == "repository" {
+			in.Setting, in.Value = "visibility", "public"
+		}
+		return s.RequestSettingChange(ctx, who, in)
+	}
+	recipients := func(request domain.SettingChangeRequest) map[string]string {
+		out := map[string]string{}
+		for _, user := range append([]domain.User{f.owner, f.member, maintainer}, admins...) {
+			if j, err := st.GetSettingChangeEmail(ctx, request.ID, user.ID); err == nil {
+				out[user.ID] = j.State + "/" + j.Reason
+			} else if !errors.Is(err, domain.ErrNotFound) {
+				t.Fatal(err)
+			}
+		}
+		return out
+	}
+
+	// Five recipients: the owner, then the four admins who joined first.
+	request, err := ask(f.member, "organization", f.organization.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]string{f.owner.ID: "queued/"}
+	for _, admin := range admins[:4] {
+		want[admin.ID] = "queued/"
+	}
+	if got := recipients(request); !reflect.DeepEqual(got, want) {
+		t.Fatalf("recipients %v, want the owner and the four oldest admins %v", got, want)
+	}
+
+	// Refused requests use up nothing of the organization's hour.
+	for range domain.SettingChangeTargetHourly + 5 {
+		if _, err := ask(f.outsider, "organization", f.organization.ID); !errors.Is(err, domain.ErrForbidden) {
+			t.Fatalf("an outsider asked: %v", err)
+		}
+	}
+
+	// One person gets at most five request e-mails an hour: the sixth is kept,
+	// cancelled with the reason, and never sent.
+	for n := 2; n <= domain.SettingChangeRecipientHourly; n++ {
+		if request, err = ask(f.member, "organization", f.organization.ID); err != nil {
+			t.Fatal(n, err)
+		}
+	}
+	if got := recipients(request)[f.owner.ID]; got != "queued/" {
+		t.Fatalf("the fifth e-mail to the owner: %s", got)
+	}
+	if request, err = ask(f.member, "organization", f.organization.ID); err != nil {
+		t.Fatal(err)
+	}
+	if got := recipients(request)[f.owner.ID]; got != "cancelled/recipient_rate_limited" {
+		t.Fatalf("the sixth e-mail to the owner: %s", got)
+	}
+
+	// The organization, with its repositories, accepts twenty an hour.
+	accepted := domain.SettingChangeRecipientHourly + 1
+	for ; accepted < domain.SettingChangeTargetHourly; accepted++ {
+		if _, err := ask(f.member, "organization", f.organization.ID); err != nil {
+			t.Fatal(accepted, err)
+		}
+	}
+	if _, err := ask(f.member, "organization", f.organization.ID); !errors.Is(err, domain.ErrSettingChangeRateLimited) {
+		t.Fatalf("the 21st request to the organization: %v", err)
+	}
+	if _, err := ask(maintainer, "repository", f.repository.ID); !errors.Is(err, domain.ErrSettingChangeRateLimited) {
+		t.Fatalf("a request to a repository of the organization past its hour: %v", err)
 	}
 }

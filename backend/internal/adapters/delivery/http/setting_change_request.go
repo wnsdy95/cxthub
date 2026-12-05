@@ -2,6 +2,7 @@ package http
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"time"
 
@@ -13,20 +14,18 @@ import (
 // people who may, by e-mail.
 type SettingChangeRequests interface {
 	RequestSettingChange(context.Context, domain.User, app.SettingChangeRequestInput) (domain.SettingChangeRequest, error)
+	SettingChangeRequestView(context.Context, string, string) (app.SettingChangeRequestView, error)
 }
 
-const (
-	// A person may send this many requests an hour, across every target.
-	settingChangeRequestsPerPerson = 10
-	// A repository or an organization may be asked this many times an hour,
-	// by everyone together, so its managers are never flooded.
-	settingChangeRequestsPerTarget = 20
-	settingChangeRequestWindow     = time.Hour
-)
+// A person may send this many requests an hour, across every target. What a
+// target accepts an hour is counted by the service, from the requests it
+// accepted, so that refused requests never use it up.
+const settingChangeRequestsPerPerson = 10
 
 func (s *Server) registerSettingChangeRequests(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/v1/repositories/{repositoryID}/setting-requests", s.requireUser(s.requestSettingChange("repository", "repositoryID")))
 	mux.HandleFunc("POST /api/v1/organizations/{organizationID}/setting-requests", s.requireUser(s.requestSettingChange("organization", "organizationID")))
+	mux.HandleFunc("GET /api/v1/setting-requests/{requestID}", s.requireUser(s.settingChangeRequest))
 }
 
 // settingChangeRequestResponse is what the requester is told: never who was
@@ -53,15 +52,24 @@ func (s *Server) requestSettingChange(kind, idParameter string) http.HandlerFunc
 		}
 		u, _ := userFrom(r.Context())
 		target := r.PathValue(idParameter)
-		if !s.writeAllowance(w, r.Context(), "http:setting-request:person:"+allowanceSubject(r), settingChangeRequestsPerPerson, settingChangeRequestWindow) ||
-			!s.writeAllowance(w, r.Context(), "http:setting-request:target:"+kind+":"+domain.HashToken(target), settingChangeRequestsPerTarget, settingChangeRequestWindow) {
+		if !s.writeAllowance(w, r.Context(), "http:setting-request:person:"+allowanceSubject(r), settingChangeRequestsPerPerson, domain.SettingChangeWindow) {
 			return
 		}
 		request, err := s.id.RequestSettingChange(r.Context(), u, app.SettingChangeRequestInput{Kind: kind, TargetID: target, Setting: body.Setting, Value: body.Value, Message: body.Message})
+		if errors.Is(err, domain.ErrSettingChangeRateLimited) {
+			writeRateLimited(s, w, domain.SettingChangeWindow)
+			return
+		}
 		if err != nil {
 			s.respond(w, nil, err)
 			return
 		}
 		s.respond(w, settingChangeRequestResponse{ID: request.ID, Kind: request.Kind, TargetID: request.TargetID, Setting: request.Setting, Value: request.Value, Message: request.Message, CreatedAt: request.CreatedAt}, nil)
 	}
+}
+
+func (s *Server) settingChangeRequest(w http.ResponseWriter, r *http.Request) {
+	u, _ := userFrom(r.Context())
+	view, err := s.id.SettingChangeRequestView(r.Context(), u.ID, r.PathValue("requestID"))
+	s.respond(w, view, err)
 }

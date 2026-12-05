@@ -11,7 +11,8 @@ import (
 
 // SettingChangeEmailWorker sends the e-mail of setting change requests, with
 // the retry rules of invitation e-mail. Before each attempt it checks that the
-// recipient may still change the setting: one who no longer may is not told.
+// recipient may still change the setting and the requester is still a
+// member: otherwise the e-mail is not sent.
 type SettingChangeEmailWorker struct {
 	identity     *IdentityService
 	queue        outbound.SettingChangeRequestStore
@@ -63,15 +64,6 @@ func (worker *SettingChangeEmailWorker) Run(ctx context.Context) {
 	}
 }
 
-// mayStillChange says whether the recipient may change the requested setting now.
-func (worker *SettingChangeEmailWorker) mayStillChange(ctx context.Context, request domain.SettingChangeRequest, recipient string) bool {
-	if request.Kind == "organization" {
-		role, ok := worker.identity.OrganizationRoleOf(ctx, request.TargetID, recipient)
-		return ok && role.AtLeast(domain.SettingChangeRole(request.Setting))
-	}
-	return worker.identity.IsOwner(ctx, request.TargetID, recipient)
-}
-
 func (worker *SettingChangeEmailWorker) claim(ctx context.Context) (domain.SettingChangeEmail, error) {
 	return identityResultWithTransactions(ctx, worker.transactions, func(ctx context.Context) (domain.SettingChangeEmail, error) {
 		j, now, err := worker.queue.NextSettingChangeEmail(ctx)
@@ -82,8 +74,21 @@ func (worker *SettingChangeEmailWorker) claim(ctx context.Context) (domain.Setti
 		if err != nil {
 			return j, err
 		}
+		// Who asked must still be a member, and who is told must still be
+		// able to change the setting. A lookup that fails is retried later,
+		// never taken as a lost role.
+		member, err := worker.identity.settingChangeMember(ctx, request, request.RequesterID)
+		if err != nil {
+			return j, err
+		}
+		may, err := worker.identity.mayChangeSetting(ctx, request, j.RecipientID)
+		if err != nil {
+			return j, err
+		}
 		switch {
-		case !worker.mayStillChange(ctx, request, j.RecipientID):
+		case !member:
+			j.State, j.Reason = "cancelled", "requester_not_member"
+		case !may:
 			j.State, j.Reason = "cancelled", "recipient_not_authorized"
 		case !j.FirstAttempt.IsZero() && !now.Before(j.FirstAttempt.Add(23*time.Hour)):
 			j.State, j.Reason = "attention", "retry_window_expired"

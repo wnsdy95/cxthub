@@ -34,6 +34,7 @@ export type Route =
  | { kind: 'user'; username: string }
  | { kind: 'enterprise'; slug: string }
  | { kind: 'invite'; token: string }
+ | { kind: 'settingRequest'; id: string }
  | { kind: 'device'; code: string }
  | { kind: 'mcpConsent'; request: string }
  | { kind: 'pricing' }
@@ -124,6 +125,7 @@ export function parseRoute(pathname: string = location.pathname, search: string 
  if (segments[0] === 'settings') {
   const section = segments[1];
   if (segments.length === 3 && section === 'repositories' && segments[2] === 'new') return { kind: 'repositoryCreate' };
+  if (segments.length === 3 && section === 'requests') return { kind: 'settingRequest', id: segments[2] };
   if (segments.length === 2 && (section === 'account' || section === 'organizations' || section === 'enterprises' || section === 'billing')) return { kind: 'account', section };
   if (segments.length === 3 && segments[2] === 'new' && (section === 'organizations' || section === 'enterprises')) return { kind: 'account', section, create: true };
   return { kind: 'notFound' };

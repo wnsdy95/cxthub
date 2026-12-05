@@ -114,3 +114,62 @@ func (s *FSStore) NextSettingChangeEmail(_ context.Context) (domain.SettingChang
 	}
 	return next, now, nil
 }
+
+func (s *FSStore) CountSettingChangeRequests(ctx context.Context, kind, id string, since time.Time) (int, error) {
+	entries, err := os.ReadDir(filepath.Join(s.dataDir, "setting-change-requests"))
+	if errors.Is(err, os.ErrNotExist) {
+		return 0, nil
+	}
+	if err != nil {
+		return 0, err
+	}
+	n := 0
+	for _, e := range entries {
+		if e.IsDir() || !strings.HasSuffix(e.Name(), ".json") {
+			continue
+		}
+		r, err := s.GetSettingChangeRequest(ctx, strings.TrimSuffix(e.Name(), ".json"))
+		if err != nil {
+			return 0, err
+		}
+		if r.CreatedAt.Before(since) {
+			continue
+		}
+		if (kind == "" && r.OrganizationID == id) || (kind != "" && r.Kind == kind && r.TargetID == id) {
+			n++
+		}
+	}
+	return n, nil
+}
+
+func (s *FSStore) CountSettingChangeEmailsTo(ctx context.Context, recipientID string, since time.Time) (int, error) {
+	directory := filepath.Join(s.dataDir, "setting-change-emails")
+	entries, err := os.ReadDir(directory)
+	if errors.Is(err, os.ErrNotExist) {
+		return 0, nil
+	}
+	if err != nil {
+		return 0, err
+	}
+	n := 0
+	for _, e := range entries {
+		if e.IsDir() || !strings.HasSuffix(e.Name(), ".json") {
+			continue
+		}
+		j, err := s.readSettingChangeEmail(filepath.Join(directory, e.Name()), "", "")
+		if err != nil {
+			return 0, err
+		}
+		if j.RecipientID != recipientID || j.State == "cancelled" {
+			continue
+		}
+		r, err := s.GetSettingChangeRequest(ctx, j.RequestID)
+		if err != nil {
+			return 0, err
+		}
+		if !r.CreatedAt.Before(since) {
+			n++
+		}
+	}
+	return n, nil
+}

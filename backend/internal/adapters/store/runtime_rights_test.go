@@ -22,6 +22,7 @@ const (
 var (
 	runtimeRightsList    = regexp.MustCompile(`(?s)new_tables text\[\] := ARRAY\[(.*?)\];`)
 	runtimeRightsDeletes = regexp.MustCompile(`(?s)deleted_from text\[\] := ARRAY\[(.*?)\];`)
+	runtimeRightsWriters = regexp.MustCompile(`(?s)writers_only text\[\] := ARRAY\[(.*?)\];`)
 	runtimeRightsFuncs   = regexp.MustCompile(`(?s)functions text\[\] := ARRAY\[(.*?)\];`)
 	runtimeRightsFunc    = regexp.MustCompile(`'([a-z_][a-z0-9_]*\([a-z, ]*\))'`)
 	migrationCreatesFunc = regexp.MustCompile(`(?im)^\s*CREATE\s+(?:OR\s+REPLACE\s+)?FUNCTION\s+(?:public\.)?([a-z_][a-z0-9_]*)\(([^)]*)\)`)
@@ -34,6 +35,25 @@ var (
 func runtimeRightsTables(t *testing.T, path string) []string {
 	t.Helper()
 	return runtimeRightsNames(t, path, runtimeRightsList)
+}
+
+// runtimeRightsWritersOnly reads the tables an account that only reads repos
+// gets nothing on; most scripts name none.
+func runtimeRightsWritersOnly(t *testing.T, path string) []string {
+	t.Helper()
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	list := runtimeRightsWriters.FindSubmatch(raw)
+	if list == nil {
+		return nil
+	}
+	var names []string
+	for _, name := range runtimeRightsName.FindAllSubmatch(list[1], -1) {
+		names = append(names, string(name[1]))
+	}
+	return names
 }
 
 // runtimeRightsDeleted reads the tables a rights script lets writers delete from.
@@ -228,6 +248,11 @@ func TestRuntimeRights0187NameTheTablesTheMigrationCreates(t *testing.T) {
 	}
 	if deleted := runtimeRightsDeleted(t, runtimeRights0187); len(deleted) != 0 {
 		t.Fatalf("the script lets writers delete from %v", deleted)
+	}
+	// The MCP server's account only reads repos: it gets nothing on the
+	// requesters' notes and the recipients' addresses.
+	if writersOnly := runtimeRightsWritersOnly(t, runtimeRights0187); !slices.Equal(slices.Sorted(slices.Values(writersOnly)), want) {
+		t.Fatalf("the script lets readers read %v of %v", writersOnly, want)
 	}
 	sources, err := filepath.Glob("postgres*.go")
 	if err != nil || len(sources) == 0 {

@@ -6,9 +6,11 @@
 -- setting_change_requests").
 --
 -- The rights follow what each account may do on public.repos, as for the
--- scripts of migrations 0161 to 0176: an account that reads repos reads the
--- new tables; an account that writes repos (INSERT) inserts and updates rows
--- in them. The server never deletes a request or its e-mail (a request stays
+-- scripts of migrations 0161 to 0176, with one difference: an account that
+-- writes repos (INSERT) reads, inserts and updates rows in the new tables,
+-- and an account that only reads repos (the MCP server's) gets nothing on
+-- them. The tables hold the requesters' notes and the recipients' addresses,
+-- and nothing that reads only needs them. The server never deletes a request or its e-mail (a request stays
 -- as the record of who asked what), so no account may delete from them.
 -- Nothing else is granted: no ownership and no DDL. Run it once, after migrate
 -- --apply, as the account that applied the migrations, with psql -v
@@ -20,6 +22,8 @@ DECLARE
   new_tables text[] := ARRAY['setting_change_requests', 'setting_change_emails'];
   -- The tables the server deletes rows from: none.
   deleted_from text[] := ARRAY[]::text[];
+  -- The tables an account that only reads repos gets nothing on: all of them.
+  writers_only text[] := ARRAY['setting_change_requests', 'setting_change_emails'];
   account record;
   name text;
   rights text;
@@ -44,6 +48,7 @@ BEGIN
     ORDER BY 1
   LOOP
     FOREACH name IN ARRAY new_tables LOOP
+      CONTINUE WHEN NOT account.writes AND name = ANY (writers_only);
       rights := concat_ws(', ',
         CASE WHEN account.reads THEN 'SELECT' END,
         CASE WHEN account.writes THEN 'INSERT, UPDATE' END,
@@ -53,7 +58,7 @@ BEGIN
     IF account.writes THEN
       RAISE NOTICE 'account % now reads and writes the % new table(s)', account.role, array_length(new_tables, 1);
     ELSE
-      RAISE NOTICE 'account % now reads the % new table(s)', account.role, array_length(new_tables, 1);
+      RAISE NOTICE 'account % only reads repos and gets nothing on the new tables', account.role;
     END IF;
     accounts := accounts + 1;
   END LOOP;

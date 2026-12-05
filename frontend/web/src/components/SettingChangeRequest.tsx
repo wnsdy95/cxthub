@@ -1,11 +1,13 @@
 // A request, from someone who may not change a setting, that the people who may change it.
 // The server e-mails them; this form never learns who they are.
 import { useId, useState, type FormEvent } from 'react';
-import { useMutation } from '@tanstack/react-query';
+import { useMutation, useQuery } from '@tanstack/react-query';
 import { ApiError, api } from '../api';
 import { repositoryRoleLabel } from '../accountText';
 import { useT } from '../i18n';
 import type { SettingChangeKind } from '../types';
+import { AppLink } from './AppLink';
+import { LoadingNote, useDateFormat } from './SpaceParts';
 
 /** The most characters a note may hold; the server refuses more. */
 export const SETTING_CHANGE_MESSAGE_LIMIT = 500;
@@ -48,13 +50,51 @@ export function organizationSettingChoices(t: Translate, adminCanChange: boolean
   ];
 }
 
-/** What to tell the requester when the server refuses. */
+/** What to tell the requester when the server refuses, in the UI's language: never the server's English. */
 export function settingChangeErrorText(t: Translate, error: unknown): string {
-  if (error instanceof ApiError) {
-    if (error.status === 429) return t('settingRequest.rateLimited');
-    if (error.code === 'email_unavailable') return t('settingRequest.emailUnavailable');
-  }
-  return error instanceof Error ? error.message : String(error);
+  if (!(error instanceof ApiError)) return t('settingRequest.failed');
+  if (error.status === 429) return t('settingRequest.rateLimited');
+  if (error.code === 'email_unavailable') return t('settingRequest.emailUnavailable');
+  if (error.code === 'setting_change_allowed') return t('settingRequest.allowed');
+  if (error.code === 'setting_change_no_recipient') return t('settingRequest.noRecipient');
+  if (error.status === 403) return t('settingRequest.forbidden');
+  if (error.status === 400) return t('settingRequest.invalid');
+  return t('settingRequest.failed');
+}
+
+/** The words a request's setting and value are shown with, from the choices the form offers. */
+export function settingChangeLabels(t: Translate, kind: SettingChangeKind, setting: string, value: string): { setting: string; value: string } {
+  const choice = (kind === 'repository' ? repositorySettingChoices(t) : organizationSettingChoices(t, false)).find((entry) => entry.setting === setting);
+  return { setting: choice?.label ?? setting, value: choice?.values.find((entry) => entry.value === value)?.label ?? value };
+}
+
+/**
+ * A request as its recipient reads it, from the e-mail's link (/settings/requests/{id}): who asked, what, when,
+ * and the note, which the e-mail does not carry. To anyone but the requester and those who may change the setting,
+ * the server answers that it does not exist.
+ */
+export function SettingChangeRequestPage({ id }: { id: string }) {
+  const t = useT();
+  const { dateTime } = useDateFormat();
+  const query = useQuery({ queryKey: ['settingChangeRequest', id], queryFn: () => api.getSettingChangeRequest(id), retry: false });
+  const request = query.data;
+  const labels = request ? settingChangeLabels(t, request.kind, request.setting, request.value) : null;
+  return (
+    <main className="invitation-page setting-change-page">
+      <h1>{t('settingRequest.pageTitle')}</h1>
+      {query.isLoading && <LoadingNote />}
+      {query.error && <p className="err" role="alert">{query.error instanceof ApiError && query.error.status === 404 ? t('settingRequest.pageMissing') : t('settingRequest.failed')}</p>}
+      {request && labels && (
+        <>
+          <p>{t('settingRequest.pageAsked', { who: request.requester_username, setting: labels.setting, target: request.target_name, value: labels.value })}</p>
+          <p className="hint">{t('settingRequest.pageAt', { when: dateTime(request.created_at) })}</p>
+          <h2 className="profile-section">{t('settingRequest.pageNote')}</h2>
+          {request.message ? <blockquote className="setting-change-note">{request.message}</blockquote> : <p className="hint">{t('settingRequest.pageNoNote')}</p>}
+          <p><AppLink className="account-secondary-button" href={request.target_path}>{t('settingRequest.pageOpen')}</AppLink></p>
+        </>
+      )}
+    </main>
+  );
 }
 
 export function SettingChangeRequest({ kind, targetId, choices }: { kind: SettingChangeKind; targetId: string; choices: SettingChoice[] }) {

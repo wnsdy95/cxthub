@@ -58,7 +58,7 @@ and offline tooling; production roots do not receive its apply capability.
 This source release requires the complete 179-file SQL bundle, from
 `0001_init.sql` through `0187_setting_change_requests.sql`. Its catalog
 digest is
-`ae75d40b780807bb9b5d7d6009d83953b753dfe8ccb5f7e24be8fb0ca04fea4d`, matching
+`9df539c2c66bdbe5f33188e09d21ee0125b66f9d6e0b91b62e2b6403d90ed76b`, matching
 `releasedMigrationCatalogSHA256` in
 `backend/internal/adapters/store/migration_manifest.go`. Ship that exact bundle
 with the corresponding API, MCP, worker and operator artifacts. The current
@@ -329,13 +329,19 @@ repository settings page answers "internal server error" (the log says
 
 Migration 0187 creates two tables, `setting_change_requests` and
 `setting_change_emails`, the requests to change a setting and the e-mail that
-tells each recipient. Its script follows the same rule, and no principal may
-delete from them: a request stays as the record of who asked what.
+tells each recipient. Its script gives a principal that writes `repos` the
+same rights as the earlier scripts, and a principal that only reads `repos`
+(the MCP server's) nothing: the tables hold the requesters' notes and the
+recipients' addresses. No principal may delete from them: a request stays as
+the record of who asked what. Nothing removes old rows yet; the migration
+principal can delete them by hand (`setting_change_emails` first).
 
 ```sh
 psql "$CXT_POSTGRES_DSN" -v ON_ERROR_STOP=1 -f schemas/db/runtime_rights/0187.sql
-``` The one-off Render job
-(`deploy/render-runtime-rights.yaml`) runs the six scripts in order.
+```
+
+The one-off Render job (`deploy/render-runtime-rights.yaml`) runs the six
+scripts in order.
 
 ## Operator image and invocation
 
@@ -578,7 +584,10 @@ SELECT r.rolname, has_table_privilege(r.oid, 'public.setting_change_requests', '
  WHERE r.oid IN (SELECT (aclexplode(c.relacl)).grantee FROM pg_class c WHERE c.oid = 'public.repos'::regclass);
 ```
 
-0187 is fixed forward: a previous release ignores the tables.
+0187 cannot be rolled back by deploying the previous release: its API, MCP and
+`cxt-admin migrate` verify the migration catalog at start and refuse a
+database that holds 0187 (`schema mismatch`). Going back means restoring the
+backup taken before `--apply`.
 
 ### Upgrading to 0178
 
@@ -678,7 +687,10 @@ SELECT r.rolname, has_table_privilege(r.oid, 'public.repository_transfers', 'INS
  WHERE r.oid IN (SELECT (aclexplode(c.relacl)).grantee FROM pg_class c WHERE c.oid = 'public.repos'::regclass);
 ```
 
-0176 is fixed forward: a previous release ignores the table.
+0176 cannot be rolled back by deploying the previous release: its API, MCP and
+`cxt-admin migrate` verify the migration catalog at start and refuse a
+database that holds 0176 (`schema mismatch`). Going back means restoring the
+backup taken before `--apply`.
 
 ### Upgrading to 0175
 

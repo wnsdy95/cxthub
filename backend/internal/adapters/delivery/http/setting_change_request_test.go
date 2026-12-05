@@ -94,37 +94,60 @@ func TestSettingChangeRequestsOverHTTP(t *testing.T) {
 	if err := json.Unmarshal([]byte(body), &answer); err != nil || !strings.HasPrefix(answer.ID, "scr_") || answer.Setting != "repository_creation" || answer.Value != "members" || answer.Message != "Please" {
 		t.Fatalf("answer %s %v", body, err)
 	}
-	if code, _ := postRaw(t, ownerToken, url, ask); code != http.StatusConflict {
-		t.Fatalf("the owner asked: %d", code)
+	if code, body := postRaw(t, ownerToken, url, ask); code != http.StatusConflict || !strings.Contains(body, "setting_change_allowed") {
+		t.Fatalf("the owner asked: %d %s", code, body)
 	}
 
-	// One person: ten an hour, across every target. The owner's refused ask
-	// above spent nothing of the members' allowances.
+	// The request is read in the app by the requester and by those who may
+	// change the setting; to other members it does not exist.
+	view := ts.URL + "/api/v1/setting-requests/" + answer.ID
+	var read struct {
+		Message           string `json:"message"`
+		RequesterUsername string `json:"requester_username"`
+	}
+	for _, token := range []string{members[0], ownerToken} {
+		if code := doJSONAs(t, token, http.MethodGet, view, nil, &read); code != http.StatusOK || read.Message != "Please" || read.RequesterUsername == "" {
+			t.Fatalf("read: %d %+v", code, read)
+		}
+	}
+	if code := doJSONAs(t, members[1], http.MethodGet, view, nil, nil); code != http.StatusNotFound {
+		t.Fatalf("another member read the request: %d", code)
+	}
+	if code := doJSONAs(t, "", http.MethodGet, view, nil, nil); code != http.StatusUnauthorized {
+		t.Fatalf("signed out read the request: %d", code)
+	}
+
+	// Refused requests never use up the organization's hour: outsiders
+	// sending more than its allowance, all refused, do not block a member.
+	for n := range 3 {
+		outsider := "dev:scr-outsider-" + string(rune('a'+n)) + "@t.io:Outsider"
+		for range 10 {
+			if code, _ := postRaw(t, outsider, url, ask); code != http.StatusForbidden {
+				t.Fatalf("an outsider asked: %d", code)
+			}
+		}
+	}
+	if code, body := postRaw(t, members[1], url, ask); code != http.StatusOK {
+		t.Fatalf("a member after 30 refused requests: %d %s", code, body)
+	}
+
+	// One person: ten an hour, across every target.
 	for n := 2; n <= 10; n++ {
 		if code, body := postRaw(t, members[1], url, ask); code != http.StatusOK {
 			t.Fatalf("request %d: %d %s", n, code, body)
 		}
 	}
-	if code, _ := postRaw(t, members[1], url, ask); code != http.StatusOK {
-		t.Fatalf("the tenth of member b: %d", code)
-	}
 	if code, _ := postRaw(t, members[1], url, ask); code != http.StatusTooManyRequests {
 		t.Fatalf("the eleventh of member b: %d", code)
 	}
-	// One target: twenty an hour, from everyone together. Every request that
-	// passed the person's limit counts: member a's two (one answered 503), the
-	// owner's and member b's ten, 13 so far, so member c reaches the limit
-	// after 7. Member b's refused eleventh spent nothing of the target's.
-	sent := 0
-	for ; sent < 20; sent++ {
-		if code, _ := postRaw(t, members[2], url, ask); code == http.StatusTooManyRequests {
-			break
+	// The organization: twenty accepted an hour. Member a's one and member
+	// b's ten so far; member c's tenth is the twenty-first.
+	for n := 1; n <= 9; n++ {
+		if code, body := postRaw(t, members[2], url, ask); code != http.StatusOK {
+			t.Fatalf("request %d of member c: %d %s", n, code, body)
 		}
 	}
-	if sent != 7 {
-		t.Fatalf("member c sent %d before the target's limit, want 7", sent)
-	}
-	if code, _ := postRaw(t, members[0], url, ask); code != http.StatusTooManyRequests {
-		t.Fatalf("after the target's limit: %d", code)
+	if code, body := postRaw(t, members[2], url, ask); code != http.StatusTooManyRequests || !strings.Contains(body, "rate_limited") {
+		t.Fatalf("the organization's 21st request: %d %s", code, body)
 	}
 }

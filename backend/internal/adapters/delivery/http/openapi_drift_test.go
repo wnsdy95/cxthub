@@ -81,6 +81,7 @@ func TestOpenAPISchemaFieldDrift(t *testing.T) {
 		// A repository transfer request, and the billing row of a space.
 		{"RepositoryTransfer", app.RepositoryTransferView{}},
 		{"SettingChangeRequest", settingChangeRequestResponse{}},
+		{"SettingChangeRequestView", app.SettingChangeRequestView{}},
 		{"BillingSpace", domain.BillingSpace{}},
 	} {
 		properties := specSchemaProperties(t, spec, c.schema)

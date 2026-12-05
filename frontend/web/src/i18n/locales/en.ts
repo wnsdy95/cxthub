@@ -5,7 +5,7 @@ import type { Messages } from './ko';
 export const en: Messages = {
  settingRequest: {
   title: 'Ask for a change',
-  hint: 'You can’t change these settings. Ask the people who can: they get an e-mail saying who asked, which setting, the value you want, and when. You don’t see their addresses.',
+  hint: 'You don’t have permission to change these settings. Ask the people who can: they get an e-mail with your handle, the setting, the value you want and when you asked, and read your note after signing in. You don’t see who they are.',
   setting: 'Setting',
   value: 'Value you want',
   message: 'Message (optional)',
@@ -18,6 +18,18 @@ export const en: Messages = {
   emailUnavailable: 'This server doesn’t send e-mail, so requests can’t be sent.',
   on: 'On',
   off: 'Off',
+  invalid: 'This setting or value can’t be requested, or the message has characters that aren’t allowed.',
+  forbidden: 'Only members can ask for a change.',
+  allowed: 'You can change this setting yourself.',
+  noRecipient: 'No one who can change this setting can be reached by e-mail.',
+  failed: 'The request couldn’t be sent. Try again.',
+  pageTitle: 'Setting change request',
+  pageAsked: '@{who} asked to change “{setting}” of {target} to “{value}”.',
+  pageAt: 'Asked at {when}',
+  pageNote: 'Their message',
+  pageNoNote: 'No message.',
+  pageOpen: 'Open the settings',
+  pageMissing: 'This request doesn’t exist, or you can’t change its setting.',
  },
  createMenu: {
   personalAccount: 'Personal account',

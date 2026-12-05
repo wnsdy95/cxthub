@@ -47,7 +47,8 @@ func runtimeRight(t *testing.T, fixture *processAdmissionPGFixture, role, table,
 // do on repos.
 // Each rights script lets the account that writes repos read, insert and
 // update on each of its tables and delete from the ones the server deletes
-// from; the account that only reads repos reads them; an account without
+// from; the account that only reads repos reads them, but for the ones the
+// script keeps for writers; an account without
 // rights on repos gets nothing. It grants nothing else, and running it again
 // changes nothing.
 func TestPGRuntimeRightsGiveTheNewTablesTheRightsOfRepos(t *testing.T) {
@@ -78,6 +79,10 @@ func checkPGRuntimeRights(t *testing.T, path string) {
 	for _, table := range runtimeRightsDeleted(t, path) {
 		deleted[table] = true
 	}
+	writersOnly := map[string]bool{}
+	for _, table := range runtimeRightsWritersOnly(t, path) {
+		writersOnly[table] = true
+	}
 	for _, table := range tables {
 		if runtimeRight(t, fixture, writer, table, "SELECT") {
 			t.Fatalf("before the script, the writer may read %s", table)
@@ -96,7 +101,7 @@ func checkPGRuntimeRights(t *testing.T, path string) {
 				if got, want := runtimeRight(t, fixture, writer, table, right), right != "DELETE" || deleted[table]; got != want {
 					t.Fatalf("run %d: the writer may %s on %s: %v", run, right, table, got)
 				}
-				if got := runtimeRight(t, fixture, reader, table, right); got != (right == "SELECT") {
+				if got := runtimeRight(t, fixture, reader, table, right); got != (right == "SELECT" && !writersOnly[table]) {
 					t.Fatalf("run %d: the reader may %s on %s: %v", run, right, table, got)
 				}
 				if runtimeRight(t, fixture, other, table, right) {

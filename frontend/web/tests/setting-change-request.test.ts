@@ -9,7 +9,7 @@ import { I18nProvider } from '../src/i18n/index.tsx';
 import { en } from '../src/i18n/locales/en.ts';
 import { ko } from '../src/i18n/locales/ko.ts';
 import { ApiError } from '../src/api.ts';
-import { organizationSettingChoices, repositorySettingChoices, SettingChangeRequest, settingChangeErrorText } from '../src/components/SettingChangeRequest.tsx';
+import { organizationSettingChoices, repositorySettingChoices, SettingChangeRequest, settingChangeErrorText, settingChangeLabels } from '../src/components/SettingChangeRequest.tsx';
 
 // What the server accepts (backend/internal/domain/setting_change_request.go).
 const server = {
@@ -28,10 +28,23 @@ test('an admin may change every organization setting but the default repository 
   assert.deepEqual(shape(organizationSettingChoices(t, true)), { default_repository_role: server.organization.default_repository_role });
 });
 
-test('a refusal reads as words', () => {
-  assert.equal(settingChangeErrorText(t, new ApiError('Too many requests', 'rate_limited', 429)), 'settingRequest.rateLimited');
-  assert.equal(settingChangeErrorText(t, new ApiError('no e-mail', 'email_unavailable', 503)), 'settingRequest.emailUnavailable');
-  assert.equal(settingChangeErrorText(t, new ApiError('you can change this setting yourself', 'conflict', 409)), 'you can change this setting yourself');
+test('a refusal reads as words in the UI language, never as the server\'s English', () => {
+  const cases: Array<[ApiError | Error, string]> = [
+    [new ApiError('Too many requests', 'rate_limited', 429), 'settingRequest.rateLimited'],
+    [new ApiError('no e-mail', 'email_unavailable', 503), 'settingRequest.emailUnavailable'],
+    [new ApiError('you can change this setting yourself', 'setting_change_allowed', 409), 'settingRequest.allowed'],
+    [new ApiError('no one', 'setting_change_no_recipient', 409), 'settingRequest.noRecipient'],
+    [new ApiError('forbidden', 'forbidden', 403), 'settingRequest.forbidden'],
+    [new ApiError('validation: unknown setting or value', 'bad_request', 400), 'settingRequest.invalid'],
+    [new ApiError('internal', 'internal', 500), 'settingRequest.failed'],
+    [new Error('network down'), 'settingRequest.failed'],
+  ];
+  for (const [error, key] of cases) assert.equal(settingChangeErrorText(t, error), key, error.message);
+});
+
+test('a request is shown with the words of its setting and value', () => {
+  assert.deepEqual(settingChangeLabels(t, 'organization', 'default_repository_role', 'none'), { setting: 'organization.baseAccess', value: 'organization.noBaseAccess' });
+  assert.deepEqual(settingChangeLabels(t, 'repository', 'visibility', 'public'), { setting: 'settings.visibility', value: 'common.public' });
 });
 
 test('the form names what is sent and how long the note may be', () => {
@@ -41,4 +54,10 @@ test('the form names what is sent and how long the note may be', () => {
   assert.ok(html.includes(en.settingRequest.title) || html.includes(ko.settingRequest.title), html);
   assert.match(html, /<textarea/);
   assert.match(html, /500/);
+});
+
+test('the e-mail\'s link opens the request page, which only a signed-in reader sees', async () => {
+  const { parseRoute } = await import('../src/route.ts');
+  assert.deepEqual(parseRoute('/settings/requests/scr_0123456789abcdef0123456789abcdef', ''), { kind: 'settingRequest', id: 'scr_0123456789abcdef0123456789abcdef' });
+  assert.deepEqual(parseRoute('/settings/requests', ''), { kind: 'notFound' });
 });

@@ -1,3 +1,4 @@
+import { SettingChangeRequestPage } from './components/SettingChangeRequest';
 import { GitHubConnectionsPage } from './components/GitHubConnections';
 import './account.css';
 import './activity-heatmap.css';
@@ -167,6 +168,7 @@ function Root() {
     if (r?.kind === 'account') return <AccountPage user={me.data!} section={r.section} create={r.create} />;
     if (r?.kind === 'repositoryCreate') return <CreateRepositoryPage user={me.data!} />;
     if (r?.kind === 'invite' && r.token.startsWith('ci_')) return <InvitationPage key={r.token} id={r.token} />;
+    if (r?.kind === 'settingRequest') return <SettingChangeRequestPage key={r.id} id={r.id} />;
     if (r?.kind === 'githubConnections') return <GitHubConnectionsPage />;
     if (r?.kind === 'device') return <DeviceApprove code={r.code} />;
     if (r?.kind === 'mcpConsent') return <MCPConsent requestId={r.request} />;

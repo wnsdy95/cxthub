@@ -758,6 +758,12 @@ func mapError(err error) (code string, status int) {
 		return "subscription_exists", http.StatusConflict
 	case errors.Is(err, domain.ErrEmailUnavailable):
 		return "email_unavailable", http.StatusServiceUnavailable
+	case errors.Is(err, domain.ErrSettingChangeAllowed):
+		return "setting_change_allowed", http.StatusConflict
+	case errors.Is(err, domain.ErrSettingChangeNoRecipient):
+		return "setting_change_no_recipient", http.StatusConflict
+	case errors.Is(err, domain.ErrSettingChangeRateLimited):
+		return "rate_limited", http.StatusTooManyRequests
 	case errors.Is(err, domain.ErrUsageUnavailable):
 		return "usage_unavailable", http.StatusServiceUnavailable
 	case errors.Is(err, domain.ErrNotFound):

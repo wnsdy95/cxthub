@@ -17,4 +17,11 @@ type SettingChangeRequestStore interface {
 	PutSettingChangeEmail(context.Context, domain.SettingChangeEmail) error
 	GetSettingChangeEmail(ctx context.Context, requestID, recipientID string) (domain.SettingChangeEmail, error)
 	NextSettingChangeEmail(context.Context) (domain.SettingChangeEmail, time.Time, error)
+	// CountSettingChangeRequests counts the requests made since a time about
+	// one target (kind and ID), or, with kind "", about anything of one
+	// organization (OrganizationID).
+	CountSettingChangeRequests(ctx context.Context, kind, id string, since time.Time) (int, error)
+	// CountSettingChangeEmailsTo counts the e-mails, not cancelled, of
+	// requests made since a time, to one recipient.
+	CountSettingChangeEmailsTo(ctx context.Context, recipientID string, since time.Time) (int, error)
 }

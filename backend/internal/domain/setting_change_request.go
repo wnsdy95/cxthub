@@ -13,21 +13,47 @@ import (
 // that exists only to reach people by e-mail is then refused, not kept unsent.
 var ErrEmailUnavailable = errors.New("this server does not send e-mail")
 
-// SettingChangeMessageLimit is the most characters a requester's note may hold.
-const SettingChangeMessageLimit = 500
+var (
+	// ErrSettingChangeAllowed: the requester may change the setting themselves.
+	ErrSettingChangeAllowed = errors.New("you can change this setting yourself")
+	// ErrSettingChangeNoRecipient: no one who may change the setting can be told.
+	ErrSettingChangeNoRecipient = errors.New("no one who may change this setting can be reached")
+	// ErrSettingChangeRateLimited: the target, or its organization, was asked
+	// too often in the last hour.
+	ErrSettingChangeRateLimited = errors.New("this was asked too often; try again later")
+)
+
+const (
+	// SettingChangeMessageLimit is the most characters a requester's note may hold.
+	SettingChangeMessageLimit = 500
+	// SettingChangeRecipientLimit is the most people one request tells.
+	SettingChangeRecipientLimit = 5
+	// SettingChangeRecipientHourly is the most request e-mails one person is
+	// sent in an hour, across every request; past it an e-mail is not sent.
+	SettingChangeRecipientHourly = 5
+	// SettingChangeTargetHourly is the most requests a repository, or an
+	// organization with its repositories, accepts in an hour.
+	SettingChangeTargetHourly = 20
+	// SettingChangeWindow is the window of the hourly limits.
+	SettingChangeWindow = time.Hour
+)
 
 // SettingChangeRequest is one ask, by a person who may not change a setting of
 // a repository or an organization, that the people who may change it do so.
 // It changes nothing by itself: it is the record of who asked what, and when.
 type SettingChangeRequest struct {
-	ID          string    `json:"id"`
-	Kind        string    `json:"kind"` // "repository" or "organization"
-	TargetID    string    `json:"target_id"`
-	RequesterID string    `json:"requester_id"`
-	Setting     string    `json:"setting"`
-	Value       string    `json:"value"`
-	Message     string    `json:"message,omitempty"`
-	CreatedAt   time.Time `json:"created_at"`
+	ID          string `json:"id"`
+	Kind        string `json:"kind"` // "repository" or "organization"
+	TargetID    string `json:"target_id"`
+	RequesterID string `json:"requester_id"`
+	// OrganizationID is the organization of the target: the organization
+	// itself, or the organization of an organization repository; empty for a
+	// personal repository. Requests are limited per organization too.
+	OrganizationID string    `json:"organization_id,omitempty"`
+	Setting        string    `json:"setting"`
+	Value          string    `json:"value"`
+	Message        string    `json:"message,omitempty"`
+	CreatedAt      time.Time `json:"created_at"`
 }
 
 // settingChangeValues lists, per kind, the settings a request may name and
@@ -62,15 +88,19 @@ func SettingChangeRole(setting string) OrganizationRole {
 func ValidateSettingChangeRequestID(id string) error { return validatePrefixedHexID(id, "scr_", 32) }
 
 // NormalizeSettingChangeMessage trims a requester's note and folds its line
-// breaks to "\n". It refuses other control characters and a note longer than
-// SettingChangeMessageLimit characters.
+// breaks to "\n". It keeps tabs and the joiners and soft hyphen that ordinary
+// text needs (U+200C, U+200D, U+00AD), and refuses other control characters,
+// the characters that reorder text (bidirectional controls), and a note longer
+// than SettingChangeMessageLimit characters.
 func NormalizeSettingChangeMessage(message string) (string, error) {
 	message = strings.TrimSpace(strings.ReplaceAll(strings.ReplaceAll(message, "\r\n", "\n"), "\r", "\n"))
 	if !utf8.ValidString(message) || utf8.RuneCountInString(message) > SettingChangeMessageLimit {
 		return "", ErrValidation
 	}
 	for _, r := range message {
-		if r != '\n' && (unicode.IsControl(r) || unicode.In(r, unicode.Cf)) {
+		switch {
+		case r == '\n' || r == '\t':
+		case unicode.IsControl(r), unicode.Is(unicode.Bidi_Control, r):
 			return "", ErrValidation
 		}
 	}
@@ -89,11 +119,11 @@ func ValidateSettingChangeRequest(r SettingChangeRequest) error {
 	}
 	switch r.Kind {
 	case "repository":
-		if ValidateRepositoryID(r.TargetID) != nil {
+		if ValidateRepositoryID(r.TargetID) != nil || (r.OrganizationID != "" && ValidateOrganizationID(r.OrganizationID) != nil) {
 			return ErrValidation
 		}
 	case "organization":
-		if ValidateOrganizationID(r.TargetID) != nil {
+		if ValidateOrganizationID(r.TargetID) != nil || r.OrganizationID != r.TargetID {
 			return ErrValidation
 		}
 	default:

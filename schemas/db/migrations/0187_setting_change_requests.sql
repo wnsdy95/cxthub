@@ -3,7 +3,9 @@
 --
 -- A setting_change_requests row is one ask: who asked (requester_id), which
 -- setting of which repository or organization (kind, target_id, setting), the
--- value asked for, and when. record holds the whole request, the requester's
+-- value asked for, and when. organization_id is the organization of the
+-- target (empty for a personal repository): requests are counted per target
+-- and per organization to limit them. record holds the whole request, the requester's
 -- note included, as the server reads it back. A request changes nothing; it
 -- stays as the record of the ask, so no account deletes from the table.
 --
@@ -19,6 +21,7 @@ CREATE TABLE setting_change_requests (
     id           TEXT        PRIMARY KEY CHECK (id ~ '^scr_[0-9a-f]{32}$'),
     kind         TEXT        NOT NULL CHECK (kind IN ('repository', 'organization')),
     target_id    TEXT        NOT NULL CHECK (btrim(target_id) <> ''),
+    organization_id TEXT     NOT NULL DEFAULT '',
     requester_id TEXT        NOT NULL CHECK (btrim(requester_id) <> ''),
     setting      TEXT        NOT NULL CHECK (btrim(setting) <> ''),
     value        TEXT        NOT NULL CHECK (btrim(value) <> ''),
@@ -26,6 +29,8 @@ CREATE TABLE setting_change_requests (
     record       JSONB       NOT NULL
 );
 CREATE INDEX setting_change_requests_target ON setting_change_requests (kind, target_id, created_at);
+CREATE INDEX setting_change_requests_organization ON setting_change_requests (organization_id, created_at)
+    WHERE organization_id <> '';
 
 CREATE TABLE setting_change_emails (
     request_id   TEXT        NOT NULL REFERENCES setting_change_requests (id),
@@ -35,5 +40,6 @@ CREATE TABLE setting_change_emails (
     record       JSONB       NOT NULL,
     PRIMARY KEY (request_id, recipient_id)
 );
+CREATE INDEX setting_change_emails_recipient ON setting_change_emails (recipient_id);
 CREATE INDEX setting_change_emails_due ON setting_change_emails (next_attempt, request_id, recipient_id)
     WHERE state IN ('queued', 'retrying', 'sending');

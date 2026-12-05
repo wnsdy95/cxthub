@@ -509,3 +509,17 @@ export interface SettingChangeRequest {
   message?: string;
   created_at: string;
 }
+
+/** A setting change request as its recipient reads it: GET /setting-requests/{id}. */
+export interface SettingChangeRequestView {
+  id: string;
+  kind: SettingChangeKind;
+  target_id: string;
+  target_name: string;
+  target_path: string;
+  setting: string;
+  value: string;
+  message?: string;
+  requester_username: string;
+  created_at: string;
+}

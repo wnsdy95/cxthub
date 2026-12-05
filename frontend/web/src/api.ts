@@ -326,6 +326,7 @@ export const api = {
   /** Ask the people who may change a setting to change it; the server e-mails them. */
   requestSettingChange: (kind: import('./types').SettingChangeKind, id: string, body: { setting: string; value: string; message: string }) =>
     call<import('./types').SettingChangeRequest>('POST', `/${kind === 'repository' ? 'repositories' : 'organizations'}/${encodeURIComponent(id)}/setting-requests`, body),
+  getSettingChangeRequest: (id: string) => call<import('./types').SettingChangeRequestView>('GET', `/setting-requests/${encodeURIComponent(id)}`),
   listOrganizations: () => call<Organization[]>('GET', '/organizations'),
   publicOrganization: (slug: string) =>
     call<PublicOrganization>('GET', `/public/organizations/${encodeURIComponent(slug)}`),

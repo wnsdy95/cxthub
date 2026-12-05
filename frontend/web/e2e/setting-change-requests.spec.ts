@@ -59,3 +59,31 @@ for (const role of ['member', 'owner'] as const) {
     expect(unexpected).toEqual([]);
   });
 }
+
+// The e-mail carries no note: its link opens the request in the app, where a recipient reads it after signing in.
+test('a recipient reads the request, with its note, from the e-mail\'s link', async ({ page }) => {
+  const errors = capturePageErrors(page);
+  const id = 'scr_0123456789abcdef0123456789abcdef';
+  let found = true;
+  const unexpected = await installApiFixture(page, (request) => {
+    if (request.pathname === '/api/v1/me') return { body: member };
+    if (request.pathname === `/api/v1/setting-requests/${id}`) {
+      return found
+        ? { body: { id, kind: 'organization', target_id: organization.id, target_name: 'acme', target_path: '/acme?tab=policies', setting: 'allow_public_repositories', value: 'true', message: 'We want to <b>publish</b> the docs.\nThanks', requester_username: 'mia', created_at: '2026-12-05T10:00:00Z' } }
+        : { status: 404, body: { error: { code: 'not_found', message: 'not found' } } };
+    }
+    return undefined;
+  });
+  await page.goto(`/settings/requests/${id}`);
+  await expect(page.getByRole('heading', { name: en.settingRequest.pageTitle })).toBeVisible();
+  await expect(page.locator('main')).toContainText('@mia asked to change “Allow public repositories” of acme to “Yes”.');
+  // The note is text, shown as written.
+  await expect(page.locator('.setting-change-note')).toHaveText('We want to <b>publish</b> the docs.\nThanks');
+  await expect(page.getByRole('link', { name: en.settingRequest.pageOpen })).toHaveAttribute('href', '/acme?tab=policies');
+
+  found = false;
+  await page.reload();
+  await expect(page.getByRole('alert')).toHaveText(en.settingRequest.pageMissing);
+  expect(errors).toEqual([]);
+  expect(unexpected).toEqual([]);
+});

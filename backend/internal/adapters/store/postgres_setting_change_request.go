@@ -21,8 +21,8 @@ func (s *PostgresStore) PutSettingChangeRequest(ctx context.Context, r domain.Se
 	if err != nil {
 		return err
 	}
-	_, err = s.db(ctx).Exec(ctx, `INSERT INTO setting_change_requests(id,kind,target_id,requester_id,setting,value,created_at,record) VALUES($1,$2,$3,$4,$5,$6,$7,$8)`,
-		r.ID, r.Kind, r.TargetID, r.RequesterID, r.Setting, r.Value, r.CreatedAt, raw)
+	_, err = s.db(ctx).Exec(ctx, `INSERT INTO setting_change_requests(id,kind,target_id,organization_id,requester_id,setting,value,created_at,record) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9)`,
+		r.ID, r.Kind, r.TargetID, r.OrganizationID, r.RequesterID, r.Setting, r.Value, r.CreatedAt, raw)
 	return mapPGConstraint(err)
 }
 
@@ -86,4 +86,22 @@ func (s *PostgresStore) NextSettingChangeEmail(ctx context.Context) (domain.Sett
 	}
 	j, err := decodeSettingChangeEmail(raw)
 	return j, now, err
+}
+
+func (s *PostgresStore) CountSettingChangeRequests(ctx context.Context, kind, id string, since time.Time) (int, error) {
+	var n int
+	var err error
+	if kind == "" {
+		err = s.db(ctx).QueryRow(ctx, `SELECT count(*) FROM setting_change_requests WHERE organization_id=$1 AND created_at>=$2`, id, since).Scan(&n)
+	} else {
+		err = s.db(ctx).QueryRow(ctx, `SELECT count(*) FROM setting_change_requests WHERE kind=$1 AND target_id=$2 AND created_at>=$3`, kind, id, since).Scan(&n)
+	}
+	return n, err
+}
+
+func (s *PostgresStore) CountSettingChangeEmailsTo(ctx context.Context, recipientID string, since time.Time) (int, error) {
+	var n int
+	err := s.db(ctx).QueryRow(ctx, `SELECT count(*) FROM setting_change_emails e JOIN setting_change_requests r ON r.id=e.request_id
+ WHERE e.recipient_id=$1 AND e.state<>'cancelled' AND r.created_at>=$2`, recipientID, since).Scan(&n)
+	return n, err
 }
