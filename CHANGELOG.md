@@ -98,6 +98,21 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   `VITE_BILLING_TERMS_URL` and `VITE_BILLING_REFUND_URL` to them to open
   checkout and show them in the footer. `legal` is now a reserved name: no
   user or organization can take it.
+- `cxt setup` adds the CXTHub MCP server of the repository's server
+  (`https://mcp.cxthub.io/mcp` for `cxthub.io`, `<origin>/mcp` for a
+  self-hosted one) under the name `cxt`: to the repository's `.mcp.json` for
+  Claude Code, and as a table of its own at the end of `~/.codex/config.toml`
+  for Codex when `~/.codex` exists. Every other entry is kept, and a file that
+  already names that server, or another server named `cxt`, is left as it is;
+  setup says which, and how to sign in (`/mcp`, `codex mcp login cxt`). To
+  remove the server, delete the entry setup added.
+- At the start of a session, the agent hook gives a short note on the CXTHub
+  MCP tools: when they are available, read the session of the commit that
+  last changed the lines about to change with `session_commit`, search
+  earlier decisions with `session_search`, and read recent work along a
+  branch with `session_summaries`. It is given only in a folder whose
+  repository has a server, also when the server does not answer, and not at
+  a prompt.
 
 ### Changed
 
@@ -123,6 +138,12 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   on a session report as that session refused for good; on a 402 it stops
   the run with the server's message, and a later run uploads the sessions
   once the space has room. What a space holds stays readable.
+- A session is given the newest three summaries other sessions wrote along its
+  branch at commits its folder has, the newest first, instead of the newest
+  one. cxt asks the server for ten (`limit=10`, up from 5) to find them; a
+  summary that says nothing takes no place, and Git is not asked about more
+  summaries than it takes. The text stays at most 16 KiB for all of them: a
+  short summary is given whole and the long ones share what it leaves.
 
 ### Fixed
 

@@ -3,7 +3,8 @@
 //	cxt setup [remote-url] [--no-login] [--git-remote <name>]
 //
 // It sets up .cxt, logs in, connects the repository on the server, installs
-// the Git hooks and the agent hooks, and pulls the team settings. Each step is
+// the Git hooks and the agent hooks, connects the agent tools to the CXTHub
+// MCP server, and pulls the team settings. Each step is
 // reported as done, failed or a warning, and a step that is already done is
 // left as it is, so running it again is a status check.
 
@@ -241,7 +242,16 @@ func runSetup(ctx context.Context, c *Container, cwd string, rest []string) erro
 
 	// 5) Agent hooks — the same events exist in the Claude Code/Codex
 	// desktop clients as well as their CLIs. Claude settings are project-scoped;
-	// Codex performs a global merge shared by its app and CLI clients.
+	// Codex performs a global merge shared by its app and CLI clients. The
+	// CXTHub MCP server goes beside them (setup_mcp.go): the hook at the start
+	// of a session tells the session how its tools help.
+	mcpURL, mcpErr := "", errors.New("no repository is connected yet")
+	if hasOrigin {
+		mcpURL, mcpErr = mcpServerURL(origin)
+	}
+	if mcpErr != nil {
+		warn("CXTHub MCP server not added: %v", mcpErr)
+	}
 	claudePath := filepath.Join(cwd, ".claude", "settings.json")
 	if changed, merr := mergeAgentHooks(claudePath, "claude"); merr != nil {
 		bad("claude hook(%s): %v", claudePath, merr)
@@ -250,19 +260,31 @@ func runSetup(ctx context.Context, c *Container, cwd string, rest []string) erro
 	} else {
 		ok("claude hook (.claude/settings.json — already registered)")
 	}
+	if mcpErr == nil {
+		outcome, merr := mergeClaudeMCP(filepath.Join(cwd, ".mcp.json"), mcpURL)
+		mark, line := setupMCPLine("Claude Code", ".mcp.json", "git commit to share it with the team; Claude Code asks once before using it, and /mcp signs in", mcpURL, outcome, merr)
+		fmt.Printf("  %s %s\n", mark, line)
+	}
 	if home, herr := os.UserHomeDir(); herr == nil {
 		codexPath := filepath.Join(home, ".codex", "hooks.json")
 		if _, serr := os.Stat(filepath.Join(home, ".codex")); serr != nil {
 			warn("codex not installed (~/.codex missing) — run cxt setup again if using codex")
-		} else if changed, merr := mergeAgentHooks(codexPath, "codex"); merr != nil {
-			bad("codex hook(%s): %v", codexPath, merr)
 		} else {
-			if changed {
-				ok("codex hook registered (~/.codex/hooks.json — existing hooks merged)")
+			if changed, merr := mergeAgentHooks(codexPath, "codex"); merr != nil {
+				bad("codex hook(%s): %v", codexPath, merr)
 			} else {
-				ok("codex hook (~/.codex/hooks.json — already registered)")
+				if changed {
+					ok("codex hook registered (~/.codex/hooks.json — existing hooks merged)")
+				} else {
+					ok("codex hook (~/.codex/hooks.json — already registered)")
+				}
+				warn("codex requires one-time approval: codex run → /hooks → cxt item approval")
 			}
-			warn("codex requires one-time approval: codex run → /hooks → cxt item approval")
+			if mcpErr == nil {
+				outcome, merr := mergeCodexMCP(filepath.Join(home, ".codex", "config.toml"), mcpURL)
+				mark, line := setupMCPLine("Codex", "~/.codex/config.toml", "sign in once: codex mcp login "+cxtMCPServerName, mcpURL, outcome, merr)
+				fmt.Printf("  %s %s\n", mark, line)
+			}
 		}
 	}
 

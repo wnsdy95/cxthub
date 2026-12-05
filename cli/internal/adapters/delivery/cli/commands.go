@@ -38,7 +38,7 @@ const sessionsTitle = "Sessions"
 var commandCatalog = []commandGroup{
 	{title: "Getting started", entries: []commandEntry{
 		{names: []string{"setup"}, usage: "setup [remote-url]", reference: "`cxt setup`",
-			summary: "set everything up in this folder: .cxt → login → repository connection → Git hooks → agent hooks → team settings",
+			summary: "set everything up in this folder: .cxt → login → repository connection → Git hooks → agent hooks and MCP server → team settings",
 			notes:   []string{"(safe to rerun; use `--no-login` to skip login, `--git-remote <name>` when the Git remote to follow is not origin)"}},
 		{names: []string{"init"}, usage: "init [--no-hooks] [--remote <url>]", reference: "`cxt init`",
 			summary: "set up .cxt in this folder and install the Git hooks"},

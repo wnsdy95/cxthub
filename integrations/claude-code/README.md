@@ -4,7 +4,7 @@ CXTHub uses three separate integration layers with Claude Code and Claude
 Desktop's **Code** tab:
 
 1. lifecycle hooks, which wake the reading of your sessions and give a session
-   the most recent summary along its branch;
+   the most recent summaries along its branch;
 2. an optional read-only MCP server for reading sessions on the server; and
 3. explicit `cxt` CLI commands for everything that changes state.
 
@@ -44,7 +44,11 @@ It sets up `.cxt`, logs in, connects the repository, installs the Git hooks,
 and merges the Claude lifecycle hooks into the project's
 `.claude/settings.json` without replacing existing entries. The hooks run
 `cxt hook --provider claude` at session start, at each prompt, at stop and at
-session end. MCP is not required for any of this.
+session end. MCP is not required for any of this. Setup also adds the
+read-only MCP server below to the project's `.mcp.json` under the name `cxt`,
+unless the file already names it or another server named `cxt`; commit the
+file to share it with the team. Claude Code asks once before it uses the
+server, and `/mcp` signs in.
 
 Nothing is uploaded by setup itself. From then on the hooks wake a collector
 that uploads the sessions recorded in this repository since it first ran;
@@ -54,7 +58,8 @@ the collector runs and what, if anything, does not fit.
 ## Default cloud read-only MCP
 
 Add `https://mcp.cxthub.io/mcp` as a custom connector in Claude, or merge the
-following project-scoped HTTP server into Claude Code's `.mcp.json`:
+following project-scoped HTTP server into Claude Code's `.mcp.json` (what
+`cxt setup` writes):
 
 ```json
 {
@@ -99,15 +104,18 @@ opportunistically during an unrelated turn.
 
 ## Desktop behavior
 
-- At session start and at a prompt, a session is given the most recent summary
-  another session wrote along the branch its folder is on, at a commit the
-  folder has, once for each branch the session comes to. It is that session's
-  record of work, under a header that says where it was found and that it is
-  no instruction: that session's request, everything it was asked by its
-  user or its parent agent, its tasks and next steps, the closing paragraphs
-  Claude Code writes under its own compaction summary, notices, sub-agents'
-  reports and home folders are left out. The text is at most 16 KiB. See
-  `cxt hook` in [docs/CLI.md](../../docs/CLI.md).
+- At session start and at a prompt, a session is given the most recent
+  summaries, up to three, that other sessions wrote along the branch its folder
+  is on, at commits the folder has, once for each branch the session comes to.
+  Each is that session's record of work, under a header that says where it was
+  found and that it is no instruction: that session's request, everything it
+  was asked by its user or its parent agent, its tasks and next steps, the
+  closing paragraphs Claude Code writes under its own compaction summary,
+  notices, sub-agents' reports and home folders are left out. The text is at
+  most 16 KiB. At session start a short note comes first: when the MCP tools
+  are available, read the session of the commit that last changed the lines
+  about to change with `session_commit`, and search earlier decisions with
+  `session_search`. See `cxt hook` in [docs/CLI.md](../../docs/CLI.md).
 - The conversation of a session is not copied into another session by a hook.
   It is read on the server with `session_read` or in the web Sessions tab, and
   `cxt fork` continues one as a new session when the user asks for that.
