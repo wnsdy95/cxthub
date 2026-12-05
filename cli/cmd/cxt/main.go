@@ -150,7 +150,7 @@ func run(args []string) error {
 		switch sub {
 		case "push":
 			// The same readers plus the repository's server: still no local store.
-			uploader, err := newSegmentUploader(loadConfig(), "")
+			uploader, err := newSegmentUploader(loadConfig(), "", false)
 			if err != nil {
 				return err
 			}
@@ -172,7 +172,7 @@ func run(args []string) error {
 				segmentFlagValue(args[2:], "--to"), asJSON, os.Stdout)
 		case "resend":
 			// The copy under .cxt is read, and nothing of the tools' records.
-			uploader, err := newSegmentUploader(loadConfig(), "")
+			uploader, err := newSegmentUploader(loadConfig(), "", false)
 			if err != nil {
 				return err
 			}
@@ -266,7 +266,7 @@ type container struct {
 func buildRepositoryAdapters(cfg config) (*storage.FileStore, *backendclient.BackendClient, outbound.GitContext) {
 	// Local store: repo root .cxt/ (client-only).
 	store := storage.NewFileStore(cfg.RepoRoot)
-	remote := backendclient.NewResolvedBackendClient(func() (string, string, error) { return configuredTransport(cfg) })
+	remote := backendclient.NewResolvedBackendClient(func() (string, string, error) { return configuredTransport(cfg) }).WithOrigin(configuredOrigin(cfg))
 	return store, remote, remotecfg.Wrap(cfg.RepoRoot, gitctx.NewGitContextAdapter())
 }
 

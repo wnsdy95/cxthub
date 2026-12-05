@@ -523,7 +523,7 @@ func (s *PostgresStore) GetDocManifest(ctx context.Context, repoID, hash domain.
 	manifest, err := rawRepresentationTransaction(ctx, s, func(tx pgx.Tx, attempt *rawRepresentationAttempt) (domain.DocChunkManifest, error) {
 		return s.getDocManifestInRawTransaction(ctx, tx, repoID, hash, current, plan, attempt)
 	})
-	if err == domain.ErrStorageLimit && ctx.Err() == nil && !s.InTransaction(ctx) {
+	if errors.Is(err, domain.ErrStorageLimit) && ctx.Err() == nil && !s.InTransaction(ctx) {
 		return domain.DocChunkManifest{}, domain.ErrNotFound
 	}
 	return manifest, err
@@ -718,6 +718,49 @@ func (s *PostgresStore) DeleteDoc(ctx context.Context, repoID domain.ContentHash
 		`DELETE FROM blobs b WHERE b.hash=$1
 		   AND NOT EXISTS (SELECT 1 FROM repo_blobs rb WHERE rb.hash=b.hash)`,
 		string(hash)); err != nil {
+		return err
+	}
+	return storageWriteError(tx.Commit(ctx))
+}
+
+// deleteDocs is DeleteDoc for several documents of one repository in one
+// statement each: it takes the same exclusive lock on every hash, removes the
+// repository's references, and removes each blob no repository references
+// any more. The caller bounds how many it passes, since every removed
+// reference updates the space's storage row in the same transaction.
+func (s *PostgresStore) deleteDocs(ctx context.Context, repoID domain.ContentHash, hashes []domain.ContentHash) error {
+	if len(hashes) == 0 {
+		return nil
+	}
+	if err := validateHash(repoID); err != nil {
+		return err
+	}
+	exclusive := make(map[domain.ContentHash]bool, len(hashes))
+	keys := make([]string, 0, len(hashes))
+	for _, hash := range hashes {
+		if err := validateHash(hash); err != nil {
+			return err
+		}
+		exclusive[hash] = true
+		keys = append(keys, string(hash))
+	}
+	tx, err := s.db(ctx).BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.ReadCommitted})
+	if err != nil {
+		return err
+	}
+	defer rollbackPG(tx)
+	attempt := &rawRepresentationAttempt{exclusive: exclusive}
+	if err := attempt.lock(ctx, tx, "", attempt.order(hashes)); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(ctx, `SELECT 1 FROM blobs WHERE hash = ANY($1::text[]) ORDER BY hash FOR UPDATE`, keys); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(ctx, `DELETE FROM repo_blobs WHERE repo_id=$1 AND kind='doc' AND hash = ANY($2::text[])`, string(repoID), keys); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(ctx, `DELETE FROM blobs b WHERE b.hash = ANY($1::text[])
+	   AND NOT EXISTS (SELECT 1 FROM repo_blobs rb WHERE rb.hash=b.hash)`, keys); err != nil {
 		return err
 	}
 	return storageWriteError(tx.Commit(ctx))

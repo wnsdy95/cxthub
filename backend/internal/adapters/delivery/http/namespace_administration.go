@@ -13,6 +13,7 @@ type NamespaceAdministration interface {
 	RequestRepositoryTransfer(context.Context, string, string, string, string, string) (app.RepositoryTransferView, error)
 	ListRepositoryTransfers(context.Context, string) (app.RepositoryTransfers, error)
 	RepositoryTransferRequest(context.Context, string, string) (*app.RepositoryTransferView, error)
+	RepositoryStorageBytes(context.Context, string, string) (*int64, error)
 	AcceptRepositoryTransfer(context.Context, string, string) (domain.Repository, error)
 	DeclineRepositoryTransfer(context.Context, string, string) (app.RepositoryTransferView, error)
 	CancelRepositoryTransfer(context.Context, string, string) (app.RepositoryTransferView, error)
@@ -57,7 +58,17 @@ func (s *Server) requestRepositoryTransfer(w http.ResponseWriter, r *http.Reques
 func (s *Server) repositoryTransferRequest(w http.ResponseWriter, r *http.Request) {
 	u, _ := userFrom(r.Context())
 	out, err := s.id.RepositoryTransferRequest(r.Context(), u.ID, r.PathValue("repositoryID"))
-	s.respond(w, map[string]*app.RepositoryTransferView{"request": out}, err)
+	if err != nil {
+		s.respond(w, nil, err)
+		return
+	}
+	// What the repository holds, so that the creator side is warned before
+	// asking what a transfer moves.
+	bytes, err := s.id.RepositoryStorageBytes(r.Context(), u.ID, r.PathValue("repositoryID"))
+	s.respond(w, struct {
+		Request         *app.RepositoryTransferView `json:"request"`
+		RepositoryBytes *int64                      `json:"repository_bytes,omitempty"`
+	}{out, bytes}, err)
 }
 func (s *Server) listRepositoryTransfers(w http.ResponseWriter, r *http.Request) {
 	u, _ := userFrom(r.Context())

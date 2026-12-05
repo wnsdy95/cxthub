@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log"
 	"reflect"
+	"strings"
 	"time"
 
 	"github.com/wnsdy95/cxthub/backend/internal/domain"
@@ -26,12 +27,33 @@ type StorageStore interface {
 	ReconcileNextStorageUsage(context.Context) (bool, error)
 }
 
+// StorageMeasureStore measures, once, the spaces and repositories that
+// migration 0179 left unmeasured. MeasureNextStorage measures one in its own
+// transaction and says which kind it was ("space" or "repository"), or ""
+// when none is left; the store records the progress, so a restart resumes.
+type StorageMeasureStore interface {
+	MeasureNextStorage(context.Context) (string, error)
+	UnmeasuredStorage(context.Context) (int64, error)
+}
+
 // ChunkStore removes document chunks no stored manifest or pending
 // finalization job names, or with domain.DocChunkCleanupReport only reports
 // what it would remove. One call visits at most one repository; a result
 // without a repository means nothing is left to visit for now.
 type ChunkStore interface {
 	SweepNextDocChunks(context.Context, domain.DocChunkCleanup) (domain.DocChunkSweep, error)
+}
+
+// ReplacedStore deletes the session reports kept after a replacement that
+// dropped records (domain.AnchoredReplacedReport) once the retention period
+// of their repository has ended, with every conversation document only they
+// named; a repository with no period keeps every report. One call handles
+// the first repository after the one given, in identifier order, that holds a
+// kept report past its repository's retention period at that time; a result
+// without a repository means there is none. A call that fails names the repository it failed in
+// when it got as far as choosing one.
+type ReplacedStore interface {
+	PurgeNextReplacedAnchoredReports(ctx context.Context, now time.Time, after domain.ContentHash) (domain.AnchoredReplacedPurge, error)
 }
 
 type RuntimeConfig struct {
@@ -52,17 +74,31 @@ type ChunksConfig struct {
 	Cleanup domain.DocChunkCleanup
 }
 
+type ReplacedConfig struct {
+	Profile Profile
+	Store   ReplacedStore
+}
+
 type Runtime struct {
 	store RuntimeStore
 }
 
 type Storage struct {
-	store StorageStore
+	store   StorageStore
+	measure StorageMeasureStore
+	// pending is what the first measurement had left at the last look, or -1
+	// before the first look.
+	pending int64
 }
 
 type Chunks struct {
 	store   ChunkStore
 	cleanup domain.DocChunkCleanup
+}
+
+// Replaced deletes the replaced session reports past their retention.
+type Replaced struct {
+	store ReplacedStore
 }
 
 func NewRuntime(config RuntimeConfig) (*Runtime, error) {
@@ -76,7 +112,8 @@ func NewStorage(config StorageConfig) (*Storage, error) {
 	if !validProfile(config.Profile) || ((config.Store != nil || config.Profile == Complete) && !present(config.Store)) {
 		return nil, domain.ErrValidation
 	}
-	return &Storage{store: config.Store}, nil
+	measure, _ := config.Store.(StorageMeasureStore)
+	return &Storage{store: config.Store, measure: measure, pending: -1}, nil
 }
 
 func NewChunks(config ChunksConfig) (*Chunks, error) {
@@ -88,6 +125,13 @@ func NewChunks(config ChunksConfig) (*Chunks, error) {
 		return nil, err
 	}
 	return &Chunks{store: config.Store, cleanup: cleanup}, nil
+}
+
+func NewReplaced(config ReplacedConfig) (*Replaced, error) {
+	if !validProfile(config.Profile) || ((config.Store != nil || config.Profile == Complete) && !present(config.Store)) {
+		return nil, domain.ErrValidation
+	}
+	return &Replaced{store: config.Store}, nil
 }
 
 func validProfile(profile Profile) bool {
@@ -132,9 +176,114 @@ func (worker *Runtime) Run(ctx context.Context) {
 	}
 }
 
+// The first measurement runs slowly, so that a small database keeps serving
+// the API: one space or repository per transaction, a pause between them,
+// and at most measureBudget of each minute's tick.
+const (
+	measureBudget = 20 * time.Second
+	measureCall   = 5 * time.Minute
+	measurePause  = 250 * time.Millisecond
+)
+
+// measureAlertFailures is how many failed first measurements of one space
+// or repository the operator is told about, once.
+const measureAlertFailures = 5
+
+// Measure measures spaces and repositories that migration 0179 left
+// unmeasured, until none is due, or the tick's budget is spent, and logs its
+// progress and when it is done. A space or repository whose measurement
+// fails waits before it is tried again, and the others go on; past
+// measureAlertFailures failures the operator is told. It reports how many it
+// measured in this tick.
+func (worker *Storage) Measure(ctx context.Context) (int, error) {
+	if worker.measure == nil || worker.pending == 0 {
+		return 0, nil
+	}
+	if worker.pending < 0 {
+		left, err := worker.measure.UnmeasuredStorage(ctx)
+		if err != nil {
+			return 0, err
+		}
+		if left == 0 {
+			worker.pending = 0
+			return 0, nil
+		}
+		log.Printf("storage: first measurement: %d spaces and repositories to measure", left)
+		worker.pending = left
+	}
+	started := time.Now()
+	spaces, repositories := 0, 0
+	var failures []error
+	var alerts []string
+	pause := func() {
+		select {
+		case <-ctx.Done():
+		case <-time.After(measurePause):
+		}
+	}
+	for time.Since(started) < measureBudget && ctx.Err() == nil {
+		call, cancel := context.WithTimeout(ctx, measureCall)
+		kind, err := worker.measure.MeasureNextStorage(call)
+		cancel()
+		var failed *domain.StorageMeasureError
+		if errors.As(err, &failed) {
+			// That one waits; the others go on, as slowly as after a
+			// measurement.
+			if failed.Failures == measureAlertFailures {
+				alerts = append(alerts, failed.Kind+" "+failed.ID)
+			}
+			failures = append(failures, err)
+			pause()
+			continue
+		}
+		if err != nil {
+			failures = append(failures, err)
+			break
+		}
+		if kind == "" {
+			break
+		}
+		if kind == "space" {
+			spaces++
+		} else {
+			repositories++
+		}
+		pause()
+	}
+	// One line for the tick's failures, and one alert.
+	if len(failures) > 0 {
+		log.Printf("storage: first measurement: %d failed in this tick, each tried again later; the first: %v", len(failures), failures[0])
+	}
+	if len(alerts) > 0 {
+		log.Printf("storage: operator alert: the first measurement failed %d times of %s; each is tried again at most every six hours", measureAlertFailures, strings.Join(alerts, ", "))
+	}
+	left, err := worker.measure.UnmeasuredStorage(ctx)
+	if err != nil {
+		return spaces + repositories, errors.Join(append(failures, err)...)
+	}
+	worker.pending = left
+	if spaces+repositories > 0 {
+		log.Printf("storage: first measurement: measured %d spaces and %d repositories, %d left", spaces, repositories, left)
+	}
+	if left == 0 {
+		log.Printf("storage: first measurement done: every space and repository is measured")
+	}
+	return spaces + repositories, errors.Join(failures...)
+}
+
 func (worker *Storage) Process(ctx context.Context) (int, error) {
 	if worker.store == nil {
 		return 0, nil
+	}
+	// The daily reconciliation waits while the first measurement has work
+	// to do; once what is left is only waiting after failures, or none is
+	// left, it goes on.
+	measured, err := worker.Measure(ctx)
+	if measured > 0 {
+		return 0, err
+	}
+	if err != nil {
+		log.Printf("storage reconciliation: first measurement: %v", err)
 	}
 	for processed := 0; processed < 8; processed++ {
 		call, cancel := context.WithTimeout(ctx, 30*time.Second)
@@ -250,6 +399,73 @@ func (worker *Chunks) Run(ctx context.Context) {
 		case <-ticker.C:
 			if _, err := worker.Process(ctx); err != nil && ctx.Err() == nil {
 				log.Printf("chunk cleanup failed: %v", err)
+			}
+		}
+	}
+}
+
+// One tick of the replaced report cleanup visits at most replacedVisits
+// repositories and ends when replacedBudget is spent; one repository gets at
+// most replacedVisit.
+const (
+	replacedVisits = 16
+	replacedBudget = 45 * time.Second
+	replacedVisit  = 20 * time.Second
+)
+
+// Process deletes, repository by repository in identifier order, the
+// replaced session reports past their retention and the documents only they
+// named, until none is left for now, the visit limit is reached or the budget
+// is spent. A repository with more than one call deletes is visited again;
+// one that fails does not stop the ones after it, and its error is returned
+// with the count of repositories visited. The time it gives the store is the
+// current UTC time.
+func (worker *Replaced) Process(ctx context.Context) (int, error) {
+	if worker.store == nil {
+		return 0, nil
+	}
+	tick, cancel := context.WithTimeout(ctx, replacedBudget)
+	defer cancel()
+	var failures []error
+	var after domain.ContentHash
+	for visited := 0; visited < replacedVisits; visited++ {
+		visit, done := context.WithTimeout(tick, replacedVisit)
+		purge, err := worker.store.PurgeNextReplacedAnchoredReports(visit, time.Now().UTC(), after)
+		done()
+		if err != nil {
+			failures = append(failures, err)
+			if tick.Err() != nil || purge.Repo == "" || purge.Repo <= after {
+				return visited, errors.Join(failures...)
+			}
+			after = purge.Repo
+			continue
+		}
+		if purge.Repo == "" {
+			return visited, errors.Join(failures...)
+		}
+		log.Printf("replaced session reports: repository %s: deleted %d kept report(s) past their retention and %d conversation document(s) only they named",
+			purge.Repo, purge.Reports, purge.Documents)
+		if !purge.Left {
+			after = purge.Repo
+		}
+	}
+	return replacedVisits, errors.Join(failures...)
+}
+
+// Run deletes what is past its retention once a minute.
+func (worker *Replaced) Run(ctx context.Context) {
+	if worker.store == nil {
+		return
+	}
+	ticker := time.NewTicker(time.Minute)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			if _, err := worker.Process(ctx); err != nil && ctx.Err() == nil {
+				log.Printf("replaced session report cleanup failed: %v", err)
 			}
 		}
 	}

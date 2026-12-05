@@ -413,7 +413,7 @@ func TestPushUsageSendsOnlyTheCountsOfSessionsOnTheServer(t *testing.T) {
 	report, _ := f.service.reports.read(context.Background(), "/work/app")
 	segments, _ := domain.BuildSegmentReportWithRecords(report)
 	bodies := map[string]domain.AnchoredSessionBody{}
-	for _, upload := range domain.BuildAnchoredUploadPlan(segments, report.Git.Commits, "laptop").Uploads {
+	for _, upload := range domain.BuildAnchoredUploadPlan(segments, report.Git.Commits, "laptop", domain.UploadingPlace{}).Uploads {
 		bodies[upload.SessionID] = upload.Body
 	}
 	other := bodies["without-commit"]

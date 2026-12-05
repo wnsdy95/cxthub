@@ -31,6 +31,9 @@ export class ApiError extends Error {
   constructor(message: string, public readonly code: string, public readonly status: number, public readonly retryAfterMs?: number) { super(message); }
 }
 
+/** The name asked for is the old address of a repository that moved away: giving it takes the address over. */
+export const addressInUse = (error: unknown): boolean => error instanceof ApiError && error.code === 'repository_address_in_use';
+
 export class ApiTransportError extends Error {}
 
 export function parseRetryAfter(value: string | null, now = Date.now()): number | undefined {
@@ -55,7 +58,9 @@ async function readTransport<T>(read: () => Promise<T>): Promise<T> {
 
 async function call<T>(method: string, path: string, body?: unknown, idpToken?: string, signal?: AbortSignal, maxBytes?: number, additionalHeaders?: Record<string, string>): Promise<T> {
   // Compatibility declaration only; cookies continue to carry authentication.
-  const headers: Record<string, string> = {'X-Cxt-Doc-Identities': 'cxt-manifest-sha256-v1', ...additionalHeaders};
+  // Every repository ID the web sends is one the server gave it: a repository
+  // whose first address another repository took over is still reached by it.
+  const headers: Record<string, string> = {'X-Cxt-Doc-Identities': 'cxt-manifest-sha256-v1', 'X-Cxt-Repo-Id-Source': 'server', ...additionalHeaders};
   if (method !== 'GET' && method !== 'HEAD' && method !== 'OPTIONS') headers['X-Cxt-CSRF'] = '1';
   if (body !== undefined) headers['Content-Type'] = 'application/json';
   if (idpToken) headers['Authorization'] = `Bearer ${idpToken}`; // Only used for exchangeSession
@@ -133,7 +138,7 @@ export const api = {
  /** Asks another creator to take a repository; nothing moves until it accepts. */
  requestRepositoryTransfer: (repository: Repository, destination: string) => call<import('./types').RepositoryTransfer>('POST', `/repositories/${encodeURIComponent(repository.id)}/transfer-requests`, {destination,expected_namespace_id:repository.owner_namespace_id,expected_slug:repository.slug}),
  /** The open (or latest recently answered) transfer request of a repository, for its owners. */
- repositoryTransferRequest: (repositoryId: string) => call<{ request: import('./types').RepositoryTransfer | null }>('GET', `/repositories/${encodeURIComponent(repositoryId)}/transfer-request`),
+ repositoryTransferRequest: (repositoryId: string) => call<{ request: import('./types').RepositoryTransfer | null; repository_bytes?: number }>('GET', `/repositories/${encodeURIComponent(repositoryId)}/transfer-request`),
  repositoryTransfers: () => call<import('./types').RepositoryTransfers>('GET', '/me/repository-transfers'),
  acceptRepositoryTransfer: (id: string) => call<Repository>('POST', `/repository-transfers/${encodeURIComponent(id)}/accept`, {}),
  answerRepositoryTransfer: (id: string, action: 'decline' | 'cancel') => call<import('./types').RepositoryTransfer>('POST', `/repository-transfers/${encodeURIComponent(id)}/${action}`, {}),
@@ -149,13 +154,16 @@ export const api = {
   /** The public price list. A server without billing answers 503 billing_unavailable. */
   billingPlans: (signal?: AbortSignal) => call<import('./billing').BillingCatalog>('GET', '/billing/plans', undefined, undefined, signal),
   billing: (signal?: AbortSignal) => call<import('./billing').BillingOverview>('GET', '/billing', undefined, undefined, signal),
-  /** Creates a space's subscription at PayPal; the browser then goes to approve_url. No amount is sent: the server's plan holds the price. */
-  billingCheckout: (subject: import('./billing').BillingSubject, tier: import('./billing').PaidTier, interval: import('./billing').BillingInterval, bundles = 0) =>
-    call<import('./billing').BillingRedirect>('POST', '/billing/checkout', bundles > 0 ? { subject, tier, interval, bundles } : { subject, tier, interval }),
+  /**
+   * Creates a space's subscription at PayPal; the browser then goes to approve_url. No amount is sent: the server's plan holds the price.
+   * quantity is Pro's seats or Enterprise's bundles; 0 leaves it to what the space's people need (the server buys at least that).
+   */
+  billingCheckout: (subject: import('./billing').BillingSubject, tier: import('./billing').PaidTier, interval: import('./billing').BillingInterval, quantity = 0) =>
+    call<import('./billing').BillingRedirect>('POST', '/billing/checkout', quantity > 0 ? { subject, tier, interval, quantity } : { subject, tier, interval }),
   billingConfirm: (subscription_id: string) => call<import('./billing').BillingOverview>('POST', '/billing/confirm', { subscription_id }),
   billingCancel: (subject: import('./billing').BillingSubject) => call<import('./billing').BillingOverview>('POST', '/billing/cancel', { subject }),
-  /** Enterprise: asks PayPal to change the bundles (0: what its people need); the subscriber approves at approve_url. */
-  billingBundles: (subject: import('./billing').BillingSubject, bundles = 0) => call<import('./billing').BillingRedirect>('POST', '/billing/bundles', { subject, bundles }),
+  /** Pro or Enterprise: asks PayPal to change the seats or bundles (at least what the people need); the subscriber approves at approve_url when set. */
+  billingQuantity: (subject: import('./billing').BillingSubject, quantity: number) => call<import('./billing').BillingRedirect>('POST', '/billing/quantity', { subject, quantity }),
   anchoredSessions: (repoId: string, signal?: AbortSignal) =>
     call<import('./types').AnchoredSessionSummary[]>('GET', `/repos/${encodeURIComponent(repoId)}/anchored-sessions`, undefined, undefined, signal),
   anchoredSession: (repoId: string, provider: string, sessionId: string, signal?: AbortSignal) =>
@@ -268,6 +276,14 @@ export const api = {
   listEnterpriseOrganizations: (id: string) => call<Organization[]>('GET', `/enterprises/${encodeURIComponent(id)}/organizations`),
   linkEnterpriseOrganization: (id: string, organization: string) => call('PUT', `/enterprises/${encodeURIComponent(id)}/organizations/${encodeURIComponent(organization)}`, {}),
   unlinkEnterpriseOrganization: (id: string, organization: string) => call('DELETE', `/enterprises/${encodeURIComponent(id)}/organizations/${encodeURIComponent(organization)}`),
+  requestOrganizationJoin: (id: string, organization: string) => call<import('./types').EnterpriseJoinRequest>('POST', `/enterprises/${encodeURIComponent(id)}/join-requests`, { organization }),
+  requestEnterpriseJoin: (organizationId: string, enterprise: string) => call<import('./types').EnterpriseJoinRequest>('POST', `/organizations/${encodeURIComponent(organizationId)}/join-requests`, { enterprise }),
+  listEnterpriseJoins: () => call<import('./types').EnterpriseJoins>('GET', '/me/enterprise-join-requests'),
+  answerEnterpriseJoin: (requestId: string, action: 'accept' | 'decline' | 'cancel') => call<import('./types').EnterpriseJoinRequest>('POST', `/enterprise-join-requests/${encodeURIComponent(requestId)}/${action}`),
+  enterpriseOrganizationUsage: (id: string) => call<import('./types').EnterpriseOrganizationUsage[]>('GET', `/enterprises/${encodeURIComponent(id)}/organization-usage`),
+  listEnterpriseAssignments: (id: string) => call<import('./types').EnterpriseAssignment[]>('GET', `/enterprises/${encodeURIComponent(id)}/assignments`),
+  joinEnterpriseOrganization: (id: string, organization: string, role: 'owner' | 'member') => call('POST', `/enterprises/${encodeURIComponent(id)}/organizations/${encodeURIComponent(organization)}/join`, { role }),
+  assignEnterpriseMember: (id: string, organization: string, user: string, assign: boolean) => call(assign ? 'PUT' : 'DELETE', `/enterprises/${encodeURIComponent(id)}/organizations/${encodeURIComponent(organization)}/members/${encodeURIComponent(user)}`),
   listEnterpriseAudit: (id: string) => call<import('./types').EnterpriseAuditEvent[]>('GET', `/enterprises/${encodeURIComponent(id)}/audit`),
   // Repository · Member · Invite
   listRepositories: () => call<Repository[]>('GET', '/repositories'),
@@ -307,7 +323,8 @@ export const api = {
     call<{ status: string }>('PATCH', `/repositories/${encodeURIComponent(repositoryId)}/members/${encodeURIComponent(userId)}`, { role }),
   removeMember: (repositoryId: string, userId: string) =>
     call<{ status: string }>('DELETE', `/repositories/${encodeURIComponent(repositoryId)}/members/${encodeURIComponent(userId)}`),
-  createRepository: (name: string) => call<Repository>('POST', '/repositories', { name }),
+  createRepository: (name: string, takeOverAddress = false) =>
+    call<Repository>('POST', '/repositories', takeOverAddress ? { name, take_over_address: true } : { name }),
   updateRepository: (repositoryId: string, patch: RepositoryPatch) =>
     call<Repository>('PATCH', `/repositories/${encodeURIComponent(repositoryId)}`, patch),
   transferRepository: (repositoryId: string, toUserId: string) =>
@@ -354,8 +371,8 @@ export const api = {
     call<OrganizationPolicy>('PATCH', `/organizations/${encodeURIComponent(organizationId)}/policy`, patch),
   listOrganizationRepositories: (organizationId: string) =>
     call<Repository[]>('GET', `/organizations/${encodeURIComponent(organizationId)}/repositories`),
-  createOrganizationRepository: (organizationId: string, name: string) =>
-    call<Repository>('POST', `/organizations/${encodeURIComponent(organizationId)}/repositories`, { name }),
+  createOrganizationRepository: (organizationId: string, name: string, takeOverAddress = false) =>
+    call<Repository>('POST', `/organizations/${encodeURIComponent(organizationId)}/repositories`, takeOverAddress ? { name, take_over_address: true } : { name }),
   organizationAuditPage: (organizationId: string, cursor = '') =>
     call<{ events: OrganizationAuditEvent[]; next_cursor?: string }>('GET', `/organizations/${encodeURIComponent(organizationId)}/audit/page?limit=100&cursor=${encodeURIComponent(cursor)}`),
 

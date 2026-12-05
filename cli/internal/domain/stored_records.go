@@ -741,3 +741,12 @@ func LeftOut(read []SessionRecordRead, ids []string) []SessionRecordRead {
 	}
 	return cleared
 }
+
+// NewerReportReason says why a session was not sent: another run on this
+// computer, a person's push or the automatic collector, sent the session
+// after this run read its records, and the server's report holds records
+// this run did not read. Nothing is lost: the next run reads them.
+func NewerReportReason(lacking RecordsLacking) string {
+	return "another upload from this computer sent a newer report of this session while this run was reading it; the server's report holds " +
+		lacking.Says() + ", and it was kept. Nothing of the session was sent; the next run reads the session again"
+}

@@ -1,8 +1,8 @@
 import { useState, type FormEvent } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { api } from '../api';
+import { addressInUse, api } from '../api';
 import { useCreateOrganizationRepository, useCreateRepository, useOrganizations } from '../hooks';
-import { useT } from '../i18n';
+import { Rich, useT } from '../i18n';
 import { navigate, repositoryPath } from '../route';
 import type { User } from '../types';
 import { AppLink } from './AppLink';
@@ -34,16 +34,27 @@ export function CreateRepositoryPage({ user }: { user: User }) {
   const error = organization ? createInOrganization.error : createPersonal.error;
   const profilePath = `/${encodeURIComponent(organization ? organization.slug : user.username)}`;
   const visibility = organization ? newRepositoryVisibility(policy.data) : 'private';
-  function submit(event: FormEvent) {
-    event.preventDefault();
+  // The name is the old address of a repository that moved away: it is given
+  // only when the address is taken over, after this warning.
+  const oldAddress = addressInUse(error);
+  function create(takeOverAddress: boolean) {
     if (!valid || busy || !allowed) return;
     // Read the repository list again first, so the new repository's page finds it there.
     const open = { onSuccess: async (repository: Parameters<typeof repositoryPath>[0]) => {
       await qc.invalidateQueries({ queryKey: ['repositories'], refetchType: 'all' });
       navigate(repositoryPath(repository));
     } };
-    if (organization) createInOrganization.mutate({ organizationId: organization.id, name: trimmedName }, open);
-    else createPersonal.mutate(trimmedName, open);
+    if (organization) createInOrganization.mutate({ organizationId: organization.id, name: trimmedName, takeOverAddress }, open);
+    else createPersonal.mutate({ name: trimmedName, takeOverAddress }, open);
+  }
+  function submit(event: FormEvent) {
+    event.preventDefault();
+    create(false);
+  }
+  function rename(next: string) {
+    setName(next);
+    createPersonal.reset();
+    createInOrganization.reset();
   }
   return <div className="app">
     <header className="topbar">
@@ -55,18 +66,21 @@ export function CreateRepositoryPage({ user }: { user: User }) {
       <p className="repository-create-intro">{t('createMenu.repositoryHint')}</p>
       <form className="form account-create-form" onSubmit={submit}>
         {(organizations.data ?? []).length > 0 ? <label>{t('createMenu.owner')}
-          <select className="settings-select" value={owner} onChange={(event) => setChosen(event.target.value)} disabled={busy}>
+          <select className="settings-select" value={owner} onChange={(event) => { setChosen(event.target.value); createPersonal.reset(); createInOrganization.reset(); }} disabled={busy}>
             <option value={user.username}>{t('createMenu.personalOwner', { username: user.username })}</option>
             {(organizations.data ?? []).map((item) => <option key={item.id} value={item.slug}>{t('createMenu.organizationOwner', { name: item.name, slug: item.slug })}</option>)}
           </select>
         </label> : <div className="repository-create-owner"><span>{t('createMenu.personalAccount')}</span><strong>@{user.username}</strong></div>}
         {!allowed && policy.data && <p className="warn-red">{t('createMenu.notAllowed', { name: organization!.name })}</p>}
         <label>{t('dashboard.newWsAria')}
-          <input autoFocus required maxLength={64} value={name} onChange={(event) => setName(event.target.value)} placeholder="my-project" spellCheck={false} autoComplete="off" disabled={busy} aria-describedby="repository-name-rule" aria-invalid={Boolean(trimmedName && !valid)} />
+          <input autoFocus required maxLength={64} value={name} onChange={(event) => rename(event.target.value)} placeholder="my-project" spellCheck={false} autoComplete="off" disabled={busy} aria-describedby="repository-name-rule" aria-invalid={Boolean(trimmedName && !valid)} />
         </label>
         <p className={`hint${trimmedName && !valid ? ' err' : ''}`} id="repository-name-rule">{t('dashboard.nameRule')}</p>
         <p className="hint">{t(visibility === 'public' ? 'createMenu.publicByPolicy' : visibility === 'privateOnly' ? 'createMenu.privateOnly' : 'createMenu.privateNote')}</p>
-        <ErrorText error={error} />
+        {oldAddress ? <div className="warn-red repository-address-in-use" role="alert">
+          <p><Rich>{t('createMenu.addressInUse', { owner: organization ? organization.slug : user.username, name: trimmedName })}</Rich></p>
+          <button type="button" className="danger-btn" disabled={busy} onClick={() => create(true)}>{t('createMenu.takeOverAddress')}</button>
+        </div> : <ErrorText error={error} />}
         <div className="account-form-actions">
           <AppLink href={profilePath}>{t('common.cancel')}</AppLink>
           <button type="submit" disabled={!valid || busy || !allowed}>{t(busy ? 'common.creating' : 'common.create')}</button>

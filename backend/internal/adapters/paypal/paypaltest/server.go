@@ -1,5 +1,5 @@
 // Package paypaltest is a PayPal REST API stand-in for tests: OAuth client
-// credentials, the twelve billing plans, subscriptions with their approval,
+// credentials, the eight billing plans, subscriptions with their approval,
 // cancellation and revision, and webhook signature verification. Tests drive
 // what a subscriber does at PayPal (approve, a failed payment) through its
 // methods, and build signed webhook deliveries with Event.
@@ -52,15 +52,11 @@ type Subscription struct {
 	NextBillingTime *time.Time
 	PendingQuantity int
 	PendingPlanID   string
-}
-
-func flatPlan(id string) bool {
-	for _, key := range domain.BillingPlanKeys() {
-		if PlanID(key) == id {
-			return key.Flat()
-		}
-	}
-	return false
+	// Payer is the PayPal account that approved it; empty, each
+	// subscription has a payer of its own.
+	Payer string
+	// StatusTime is when it took its status (status_update_time).
+	StatusTime *time.Time
 }
 
 type Server struct {
@@ -83,12 +79,53 @@ type Server struct {
 	Down bool
 	// IgnoreCancel makes a cancellation answer 204 and change nothing.
 	IgnoreCancel bool
+	// payments are the completed payments of each subscription (Pay).
+	payments map[string][]Payment
+	// Refunds are the refunds made, by payment ID.
+	Refunds map[string][]Refund
+	// refundsByRequest answers a retried refund with the first one.
+	refundsByRequest map[string]Refund
+	// RefuseRefunds makes a refund of these payment IDs answer that PayPal
+	// no longer refunds them.
+	RefuseRefunds map[string]bool
+}
+
+// Payment is a completed payment of a subscription.
+type Payment struct {
+	ID    string
+	Cents int64
+	Time  time.Time
+}
+
+// Refund is a refund of part of a payment.
+type Refund struct {
+	ID    string
+	Cents int64
+}
+
+// Pay records a completed payment of a subscription, as PayPal does when it
+// charges the subscriber, and answers its ID.
+func (s *Server) Pay(subscriptionID string, cents int64, at time.Time) string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.next++
+	id := fmt.Sprintf("CAP-%s-%d", s.prefix, s.next)
+	s.payments[subscriptionID] = append(s.payments[subscriptionID], Payment{ID: id, Cents: cents, Time: at.UTC().Truncate(time.Second)})
+	return id
+}
+
+// RefundsOf answers the refunds made of a payment.
+func (s *Server) RefundsOf(paymentID string) []Refund {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return append([]Refund(nil), s.Refunds[paymentID]...)
 }
 
 func New() *Server {
 	random := make([]byte, 4)
 	_, _ = rand.Read(random)
-	s := &Server{subscriptions: map[string]*Subscription{}, Requests: map[string]int{}, Bodies: map[string][]byte{}, PlanPrices: map[string]domain.BillingCyclePrice{}, prefix: strings.ToUpper(hex.EncodeToString(random))}
+	s := &Server{subscriptions: map[string]*Subscription{}, Requests: map[string]int{}, Bodies: map[string][]byte{}, PlanPrices: map[string]domain.BillingCyclePrice{}, prefix: strings.ToUpper(hex.EncodeToString(random)),
+		payments: map[string][]Payment{}, Refunds: map[string][]Refund{}, refundsByRequest: map[string]Refund{}, RefuseRefunds: map[string]bool{}}
 	s.Server = httptest.NewServer(http.HandlerFunc(s.serve))
 	return s
 }
@@ -109,6 +146,8 @@ func (s *Server) Approve(id string, now time.Time) {
 	defer s.mu.Unlock()
 	sub := s.subscriptions[id]
 	sub.Status = domain.BillingActive
+	at := now.UTC().Truncate(time.Second)
+	sub.StatusTime = &at
 	next := now.AddDate(0, 1, 0)
 	if strings.Contains(sub.PlanID, "ANNUAL") {
 		next = now.AddDate(1, 0, 0)
@@ -132,6 +171,14 @@ func (s *Server) ApproveRevision(id string) {
 	}
 }
 
+// SetPayer makes one PayPal account the payer of a subscription, as when one
+// person approves the checkouts of several spaces.
+func (s *Server) SetPayer(id, payer string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.subscriptions[id].Payer = payer
+}
+
 // SetStatus changes a subscription at PayPal without the server knowing,
 // as a failed payment or an expiry does.
 func (s *Server) SetStatus(id string, status domain.BillingStatus) {
@@ -141,6 +188,14 @@ func (s *Server) SetStatus(id string, status domain.BillingStatus) {
 	if status != domain.BillingActive {
 		s.subscriptions[id].NextBillingTime = nil
 	}
+}
+
+// Forget removes a subscription, as the live API does not know one made in
+// the sandbox: every call about it answers 404.
+func (s *Server) Forget(id string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	delete(s.subscriptions, id)
 }
 
 // Put stores a subscription as if it had been made at PayPal by someone.
@@ -211,8 +266,14 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusServiceUnavailable, map[string]any{"name": "SERVICE_UNAVAILABLE"})
 		return
 	}
+	if r.Method == http.MethodPost && strings.HasPrefix(r.URL.Path, "/v2/payments/captures/") && strings.HasSuffix(r.URL.Path, "/refund") {
+		s.refund(w, strings.TrimSuffix(strings.TrimPrefix(r.URL.Path, "/v2/payments/captures/"), "/refund"), r.Header.Get("PayPal-Request-Id"), raw)
+		return
+	}
 	path := strings.TrimPrefix(r.URL.Path, "/v1/")
 	switch {
+	case r.Method == http.MethodGet && strings.HasPrefix(path, "billing/subscriptions/") && strings.HasSuffix(path, "/transactions"):
+		s.transactions(w, strings.TrimSuffix(strings.TrimPrefix(path, "billing/subscriptions/"), "/transactions"), r.URL.Query())
 	case r.Method == http.MethodPost && path == "billing/subscriptions":
 		s.create(w, raw)
 	case r.Method == http.MethodGet && strings.HasPrefix(path, "billing/subscriptions/"):
@@ -241,6 +302,16 @@ func (s *Server) view(sub *Subscription) map[string]any {
 		// Subscriber details are part of PayPal's answer; the server must
 		// drop them.
 		"subscriber": map[string]any{"email_address": "buyer@example.test", "name": map[string]any{"given_name": "Test", "surname": "Buyer"}}}
+	if sub.Status != domain.BillingApprovalPending {
+		payer := sub.Payer
+		if payer == "" {
+			payer = "PAYER" + strings.ReplaceAll(sub.ID, "-", "")
+		}
+		out["subscriber"].(map[string]any)["payer_id"] = payer
+	}
+	if sub.StatusTime != nil {
+		out["status_update_time"] = sub.StatusTime.Format(time.RFC3339)
+	}
 	info := map[string]any{"failed_payments_count": 0}
 	if sub.NextBillingTime != nil {
 		info["next_billing_time"] = sub.NextBillingTime.Format(time.RFC3339)
@@ -264,14 +335,9 @@ func (s *Server) create(w http.ResponseWriter, raw []byte) {
 		writeJSON(w, http.StatusBadRequest, map[string]any{"name": "INVALID_REQUEST"})
 		return
 	}
+	// Every plan supports a quantity; PayPal takes 1 when none is sent.
 	q := 1
-	if flatPlan(body.PlanID) {
-		// A plan without quantity support refuses a quantity.
-		if body.Quantity != "" {
-			writeJSON(w, http.StatusUnprocessableEntity, map[string]any{"name": "UNPROCESSABLE_ENTITY", "details": []map[string]any{{"issue": "QUANTITY_NOT_SUPPORTED"}}})
-			return
-		}
-	} else {
+	if body.Quantity != "" {
 		var err error
 		if q, err = strconv.Atoi(body.Quantity); err != nil || q < 1 {
 			writeJSON(w, http.StatusUnprocessableEntity, map[string]any{"name": "UNPROCESSABLE_ENTITY"})
@@ -338,10 +404,6 @@ func (s *Server) revise(w http.ResponseWriter, id string, raw []byte) {
 		writeJSON(w, http.StatusUnprocessableEntity, map[string]any{"name": "UNPROCESSABLE_ENTITY"})
 		return
 	}
-	if flatPlan(sub.PlanID) && (body.PlanID == "" || flatPlan(body.PlanID)) {
-		writeJSON(w, http.StatusUnprocessableEntity, map[string]any{"name": "UNPROCESSABLE_ENTITY", "details": []map[string]any{{"issue": "QUANTITY_NOT_SUPPORTED"}}})
-		return
-	}
 	sub.PendingQuantity, sub.PendingPlanID = q, body.PlanID
 	plan := sub.PlanID
 	if body.PlanID != "" {
@@ -400,7 +462,7 @@ func (s *Server) plan(w http.ResponseWriter, id string) {
 			sequence = 2
 		}
 		cycles = append(cycles, cycleJSON(false, sequence, unit, 0, schedule.Regular))
-		writeJSON(w, http.StatusOK, map[string]any{"id": id, "product_id": "PROD-TEST", "status": "ACTIVE", "quantity_supported": !schedule.Flat, "billing_cycles": cycles})
+		writeJSON(w, http.StatusOK, map[string]any{"id": id, "product_id": "PROD-TEST", "status": "ACTIVE", "quantity_supported": true, "billing_cycles": cycles})
 		return
 	}
 	writeJSON(w, http.StatusNotFound, map[string]any{"name": "RESOURCE_NOT_FOUND"})
@@ -422,4 +484,90 @@ func (s *Server) verify(w http.ResponseWriter, raw []byte) {
 		status = "SUCCESS"
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"verification_status": status})
+}
+
+func (s *Server) transactions(w http.ResponseWriter, id string, query map[string][]string) {
+	start, err1 := time.Parse(time.RFC3339, first(query["start_time"]))
+	end, err2 := time.Parse(time.RFC3339, first(query["end_time"]))
+	if err1 != nil || err2 != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"name": "INVALID_REQUEST"})
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if _, ok := s.subscriptions[id]; !ok {
+		writeJSON(w, http.StatusNotFound, map[string]any{"name": "RESOURCE_NOT_FOUND"})
+		return
+	}
+	list := []map[string]any{}
+	for _, p := range s.payments[id] {
+		if p.Time.Before(start) || p.Time.After(end) {
+			continue
+		}
+		list = append(list, map[string]any{"id": p.ID, "status": "COMPLETED", "time": p.Time.Format(time.RFC3339),
+			"amount_with_breakdown": map[string]any{"gross_amount": map[string]string{"currency_code": "USD", "value": fmt.Sprintf("%d.%02d", p.Cents/100, p.Cents%100)}},
+			// Payer details are part of PayPal's answer; the server must
+			// drop them.
+			"payer_email": "buyer@example.test"})
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"transactions": list})
+}
+
+func first(values []string) string {
+	if len(values) == 0 {
+		return ""
+	}
+	return values[0]
+}
+
+func (s *Server) refund(w http.ResponseWriter, paymentID, requestID string, raw []byte) {
+	var body struct {
+		Amount struct {
+			Value        string `json:"value"`
+			CurrencyCode string `json:"currency_code"`
+		} `json:"amount"`
+	}
+	if err := json.Unmarshal(raw, &body); err != nil || body.Amount.CurrencyCode != "USD" || requestID == "" {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"name": "INVALID_REQUEST"})
+		return
+	}
+	whole, frac, _ := strings.Cut(body.Amount.Value, ".")
+	w64, err1 := strconv.ParseInt(whole, 10, 64)
+	f64, err2 := strconv.ParseInt((frac + "00")[:2], 10, 64)
+	if err1 != nil || err2 != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"name": "INVALID_REQUEST"})
+		return
+	}
+	cents := w64*100 + f64
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if done, ok := s.refundsByRequest[requestID]; ok {
+		writeJSON(w, http.StatusCreated, map[string]any{"id": done.ID, "status": "COMPLETED"})
+		return
+	}
+	var paid int64 = -1
+	for _, list := range s.payments {
+		for _, p := range list {
+			if p.ID == paymentID {
+				paid = p.Cents
+			}
+		}
+	}
+	if paid < 0 {
+		writeJSON(w, http.StatusNotFound, map[string]any{"name": "RESOURCE_NOT_FOUND"})
+		return
+	}
+	refunded := int64(0)
+	for _, r := range s.Refunds[paymentID] {
+		refunded += r.Cents
+	}
+	if s.RefuseRefunds[paymentID] || refunded+cents > paid {
+		writeJSON(w, http.StatusUnprocessableEntity, map[string]any{"name": "UNPROCESSABLE_ENTITY", "details": []map[string]string{{"issue": "REFUND_TIME_LIMIT_EXCEEDED"}}})
+		return
+	}
+	s.next++
+	done := Refund{ID: fmt.Sprintf("REF-%s-%d", s.prefix, s.next), Cents: cents}
+	s.Refunds[paymentID] = append(s.Refunds[paymentID], done)
+	s.refundsByRequest[requestID] = done
+	writeJSON(w, http.StatusCreated, map[string]any{"id": done.ID, "status": "COMPLETED"})
 }

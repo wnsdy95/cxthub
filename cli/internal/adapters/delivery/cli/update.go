@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/wnsdy95/cxthub-cli/internal/adapters/platform"
 	"github.com/wnsdy95/cxthub-cli/internal/domain"
 	"github.com/wnsdy95/cxthub-cli/internal/ports/inbound"
 )
@@ -28,11 +29,8 @@ type UpdateIO struct {
 	HookScript string
 }
 
-// IsTerminal reports whether f is a terminal.
-func IsTerminal(f *os.File) bool {
-	info, err := f.Stat()
-	return err == nil && info.Mode()&os.ModeCharDevice != 0
-}
+// IsTerminal reports whether f is a terminal; see platform.IsTerminal.
+func IsTerminal(f *os.File) bool { return platform.IsTerminal(f) }
 
 // RunUpdate is `cxt update`, `cxt update --check`, `cxt update --undo` and
 // `cxt update auto [on|off|ask]`. It needs no repository.
@@ -224,9 +222,10 @@ func InteractiveCommand(args []string) bool {
 const UpdateCheckHook = "update-check"
 
 // updateCheckDir is where the update check a command starts runs: the root
-// folder, which always exists and holds no mount open. The check needs no
-// folder of its own; it keeps what it downloads under ~/.cxt/update.
-const updateCheckDir = "/"
+// folder of the system's volume ("/" on Unix, C:\ on Windows), which always
+// exists and holds no mount open. The check needs no folder of its own; it
+// keeps what it downloads under ~/.cxt/update.
+var updateCheckDir = platform.RootFolder()
 
 // startUpdateCheck starts `cxt git-hook update-check` detached, in a session
 // of its own, and does not wait for it; a test replaces it.

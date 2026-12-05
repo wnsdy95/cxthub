@@ -217,7 +217,7 @@ func (s *Server) Handler() http.Handler {
 	// Authentication · Repository · Invite (all Firebase/dev tokens required — requireUser middleware).
 	s.registerIdentity(mux)
 
-	return s.withSecurityHeaders(s.withCORS(s.withCSRF(s.withCorrelation(s.withDocumentIdentityPeer(mux)))))
+	return s.withSecurityHeaders(s.withCORS(s.withCSRF(s.withCorrelation(s.withDocumentIdentityPeer(withRepoIDSource(mux))))))
 }
 
 func (s *Server) withSecurityHeaders(next http.Handler) http.Handler {
@@ -395,35 +395,83 @@ func (err *httpAccessError) Error() string { return err.message }
 func (err *httpAccessError) Unwrap() error { return err.cause }
 
 func (s *Server) checkRepoRole(ctx context.Context, repoID domain.ContentHash, min domain.MemberRole) error {
+	repo, repositoryRecord, err := s.authorizeRepoRole(ctx, repoID, min)
+	if err != nil {
+		return err
+	}
+	return s.checkConnectionAddress(ctx, repo, repositoryRecord)
+}
+
+// checkConnectionAddress refuses a clone whose repository's first address
+// was taken over by another repository. A cxt that derives a repository's
+// content ID from its address sends no X-Cxt-Repo-Id-Source header: the address
+// it derived the ID from is the repository's first one, and once another
+// repository takes that address over the clone's origin names the other
+// repository, so its uploads stop here instead of going on under an address
+// that now means something else. The web, and a cxt that keeps the ID the
+// server gave it, send the header. It runs after authorization: the address it
+// names is told only to whoever may see the repository.
+func (s *Server) checkConnectionAddress(ctx context.Context, repo domain.Repo, repositoryRecord domain.Repository) error {
+	if repoIDFromServer(ctx) || repositoryRecord.OwnerUsername == "" || repositoryRecord.Slug == "" {
+		return nil
+	}
+	// The address the clone is connected through: the one it said, or the
+	// first address of the repository, from which a cxt that says none
+	// derived the ID.
+	address := requestOrigin(ctx)
+	if address == "" {
+		if domain.HashContent([]byte(domain.NormalizeGitRemoteURL(repo.RemoteURL))) != repo.ID {
+			// No cxt derives this ID from an address.
+			return nil
+		}
+		address = repo.RemoteURL
+	}
+	connected, err := url.Parse(address)
+	if err != nil || connected.Host == "" || connected.Scheme != "http" && connected.Scheme != "https" {
+		return &httpAccessError{status: http.StatusBadRequest, code: "bad_request", cause: domain.ErrValidation, message: "the clone's connection address is not an absolute URL"}
+	}
+	if strings.EqualFold(strings.Trim(connected.Path, "/"), repositoryRecord.OwnerUsername+"/"+repositoryRecord.Slug) {
+		// The repository's own address now.
+		return nil
+	}
+	if s.id.ConnectionAddressNames(ctx, address, repositoryRecord.ID) {
+		return nil
+	}
+	current := (&url.URL{Scheme: connected.Scheme, Host: connected.Host, Path: "/" + repositoryRecord.OwnerUsername + "/" + repositoryRecord.Slug}).String()
+	return &httpAccessError{status: http.StatusConflict, code: "repo_address_taken", cause: domain.ErrRepoAddressTaken,
+		message: fmt.Sprintf("%s now belongs to another repository; the repository this clone uploads to is at %s — run cxt update, then cxt setup %s (to connect this clone to the repository now at %s instead: cxt remote remove origin, then cxt setup %s)", address, current, current, address, address)}
+}
+
+func (s *Server) authorizeRepoRole(ctx context.Context, repoID domain.ContentHash, min domain.MemberRole) (domain.Repo, domain.Repository, error) {
 	repo, err := s.b.GetRepo(ctx, repoID)
 	if err != nil {
 		code, status := mapError(err)
-		return &httpAccessError{status: status, code: code, message: err.Error(), cause: err}
+		return domain.Repo{}, domain.Repository{}, &httpAccessError{status: status, code: code, message: err.Error(), cause: err}
 	}
 	u, authed := userFrom(ctx)
 	if repo.RepositoryID == "" {
-		return &httpAccessError{status: http.StatusForbidden, code: "repo_unbound", cause: domain.ErrForbidden,
+		return domain.Repo{}, domain.Repository{}, &httpAccessError{status: http.StatusForbidden, code: "repo_unbound", cause: domain.ErrForbidden,
 			message: "repository is not bound to a repository — verify that <namespace>/<repository>/<repository> in the remote URL matches an existing repository, then reconnect with cxt setup <url>"}
 	}
 	repositoryRecord, werr := s.id.GetRepository(ctx, repo.RepositoryID)
 	if werr != nil {
 		code, status := mapError(werr)
-		return &httpAccessError{status: status, code: code, message: werr.Error(), cause: werr}
+		return domain.Repo{}, domain.Repository{}, &httpAccessError{status: status, code: code, message: werr.Error(), cause: werr}
 	}
 	// Public repository: non-members (including anonymous) receive the default role set by the repository (viewer by default, owner can go up to puller). Members are determined by their actual role below.
 	if repositoryRecord.IsPublic() {
 		if repositoryRecord.PublicBaseRole().AtLeast(min) && (min == domain.RoleViewer || !repositoryRecord.Archived) {
-			return nil
+			return repo, repositoryRecord, nil
 		}
 	}
 	if !authed {
-		return &httpAccessError{status: http.StatusUnauthorized, code: "unauthenticated", cause: domain.ErrUnauthorized,
+		return domain.Repo{}, domain.Repository{}, &httpAccessError{status: http.StatusUnauthorized, code: "unauthenticated", cause: domain.ErrUnauthorized,
 			message: "Login required — cxt login <token> (generate from Account Settings ⚙)"}
 	}
 	// The archived repository is read-only — deny actions beyond viewer (check after authentication —
 	// does not leak repository status to anonymous users).
 	if min != domain.RoleViewer && repositoryRecord.Archived {
-		return &httpAccessError{status: http.StatusForbidden, code: "forbidden", cause: domain.ErrForbidden,
+		return domain.Repo{}, domain.Repository{}, &httpAccessError{status: http.StatusForbidden, code: "forbidden", cause: domain.ErrForbidden,
 			message: "archived repository (read-only) — owner can disable in settings"}
 	}
 	role, ok := s.id.RoleOf(ctx, repo.RepositoryID, u.ID)
@@ -433,17 +481,17 @@ func (s *Server) checkRepoRole(ctx context.Context, repoID domain.ContentHash, m
 		if min == domain.RoleViewer {
 			allowed, accessErr := s.id.HasBreakGlassAccess(ctx, repo.RepositoryID, u.ID)
 			if accessErr != nil {
-				return &httpAccessError{status: http.StatusServiceUnavailable, code: "audit_unavailable", cause: accessErr,
+				return domain.Repo{}, domain.Repository{}, &httpAccessError{status: http.StatusServiceUnavailable, code: "audit_unavailable", cause: accessErr,
 					message: "break-glass audit unavailable"}
 			}
 			if allowed {
-				return nil
+				return repo, repositoryRecord, nil
 			}
 		}
-		return &httpAccessError{status: http.StatusForbidden, code: "forbidden", cause: domain.ErrForbidden,
+		return domain.Repo{}, domain.Repository{}, &httpAccessError{status: http.StatusForbidden, code: "forbidden", cause: domain.ErrForbidden,
 			message: "insufficient role permissions — at least " + string(min) + " required"}
 	}
-	return nil
+	return repo, repositoryRecord, nil
 }
 
 // requireRepoAction narrows down policy by action after role gate (maintainer and above).
@@ -547,6 +595,14 @@ func (s *Server) putSecrets(w http.ResponseWriter, r *http.Request) {
 	}
 	if len(raw) > 512<<10 {
 		s.writeError(w, http.StatusRequestEntityTooLarge, "payload_too_large", "Encrypted envelope too large")
+		return
+	}
+	// Secrets are authorized inside the application transaction; a clone
+	// whose address another repository took over is stopped here as on every
+	// other repository route, once it may write the repository (a member:
+	// break-glass, which is recorded when used, never reaches this level).
+	if err := s.checkRepoRole(r.Context(), s.repoID(r), domain.RoleMember); errors.Is(err, domain.ErrRepoAddressTaken) {
+		s.respond(w, nil, err)
 		return
 	}
 	actor, _ := userFrom(r.Context())
@@ -780,6 +836,12 @@ func mapError(err error) (code string, status int) {
 		return "forbidden", http.StatusForbidden
 	case errors.Is(err, domain.ErrGitOriginMismatch):
 		return "git_origin_mismatch", http.StatusConflict
+	case errors.Is(err, domain.ErrRepoAddressTaken):
+		return "repo_address_taken", http.StatusConflict
+	case errors.Is(err, domain.ErrClientUpdateRequired):
+		return "client_update_required", http.StatusConflict
+	case errors.Is(err, domain.ErrRepositoryAddressInUse):
+		return "repository_address_in_use", http.StatusConflict
 	case errors.Is(err, domain.ErrUnsupportedCIRVersion):
 		return "unsupported_cir_version", http.StatusConflict
 	case errors.Is(err, domain.ErrDocumentIdentityUpgradeRequired):
@@ -881,7 +943,7 @@ func (s *Server) withCORS(next http.Handler) http.Handler {
 			h.Set("Access-Control-Expose-Headers", "Retry-After")
 			h.Add("Vary", "Origin")
 			h.Set("Access-Control-Allow-Methods", "GET, POST, PUT, PATCH, DELETE, OPTIONS")
-			h.Set("Access-Control-Allow-Headers", "Authorization, Content-Type, X-Cxt-CSRF, X-Cxt-Doc-Identities")
+			h.Set("Access-Control-Allow-Headers", "Authorization, Content-Type, X-Cxt-CSRF, X-Cxt-Doc-Identities, X-Cxt-Repo-Id-Source, X-Cxt-Repo-Origin")
 		}
 		if r.Method == http.MethodOptions {
 			w.WriteHeader(http.StatusNoContent)

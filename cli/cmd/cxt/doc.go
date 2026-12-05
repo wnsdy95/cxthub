@@ -26,7 +26,7 @@
 //	init [--no-hooks] [--remote <url>]
 //	                          set up .cxt in this folder and install the Git hooks
 //	repo create <url>         set up .cxt and connect a server repository
-//	login [token|-t <token>] [--server <url>]
+//	login [token|-t <token>] [--server <server-url>]
 //	                          authenticate before connecting, or with origin
 //	logout                    remove the saved origin credential
 //	remote add origin <url>   connect the server repository URL
@@ -66,13 +66,13 @@
 //	Configuration:
 //	settings pull|list|restore [n]
 //	                          apply team defaults, list backups, or restore a backup
-//	secrets push|pull [-p <pw>] [--remember] [--rotate] [--force (pull only)]
+//	secrets push|pull [-p <passphrase>] [--remember] [--rotate (push only)] [--force (pull only)]
 //	                          share .cxtsecrets with end-to-end encryption
 //	hooks install|uninstall   manage Git hooks manually
 //	config <key> [value]      inspect or set segments.auto, capture.identity, secrets.scrub, secrets.redact, secrets.minlen
 //	update [--check|--undo]   install the newest signed release now; --check shows what automatic updates found, --undo puts the previous program back
-//	update auto on|off|ask    turn automatic updates on or off; ask asks once, in a terminal
-//	hook --provider P --event E
+//	update auto [on|off|ask]  say whether automatic updates are on, or turn them on or off; ask asks once, in a terminal
+//	hook --provider claude|codex --event <event>
 //	                          what the agent hooks run (integration use)
 //	version | --version       print the cxt version
 //	help | -h | --help        show this help

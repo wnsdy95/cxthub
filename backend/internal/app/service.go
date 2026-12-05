@@ -175,9 +175,8 @@ func (s *Service) resolveRepoRegistrationIdentity(ctx context.Context, actorID s
 	repo.RepositoryID = repositoryID
 
 	// The authenticity of RepoID is not the Git origin but the cxthub destination URL. Connecting the same Git repo to multiple users' repositories results in different RemoteURLs, thus different RepoIDs.
-	expectedID := domain.HashContent([]byte(normalizeGitURL(repo.RemoteURL)))
-	if repo.ID != expectedID {
-		return domain.Repo{}, fmt.Errorf("%w: repo id does not match cxthub remote URL", domain.ErrIntegrity)
+	if err := s.checkConnectionID(ctx, actorID, repo.ID, repositoryID, repo.RemoteURL); err != nil {
+		return domain.Repo{}, err
 	}
 	if _, transactional := s.meta.(outbound.RepositoryTransactions); transactional {
 		locker, ok := s.repositories.(outbound.RepositoryAccessLocker)
@@ -210,6 +209,81 @@ func (s *Service) resolveRepoRegistrationIdentity(ctx context.Context, actorID s
 	}
 
 	return repo, nil
+}
+
+// checkConnectionID says whether a clone may register under id for the
+// repository its address names now. A repository's content ID never changes:
+// it is the hash of the address the repository was first connected at, or an
+// ID the server gave when that hash was already another repository's. A clone
+// registers under the ID its repository has, at any address that names the
+// repository now. A new connection registers under its address's hash, or
+// under the given ID when the hash is taken.
+func (s *Service) checkConnectionID(ctx context.Context, actorID string, id domain.ContentHash, repositoryID, remoteURL string) error {
+	stored, err := s.meta.GetRepo(ctx, id)
+	switch {
+	case err == nil && stored.RepositoryID == repositoryID:
+		return nil
+	case err == nil && stored.RepositoryID == "":
+		// A connection that belongs to no repository yet gets its binding
+		// from the address it was derived from.
+		if id == domain.HashContent([]byte(normalizeGitURL(remoteURL))) {
+			return nil
+		}
+		return fmt.Errorf("%w: repo id does not match cxthub remote URL", domain.ErrIntegrity)
+	case err == nil:
+		// The ID is another repository's. A caller who may see that one is
+		// told that its clone's address now names this repository; anyone
+		// else learns nothing of it.
+		if role, ok := s.repositoryRole(ctx, stored.RepositoryID, actorID); ok && role.AtLeast(domain.RoleViewer) {
+			return fmt.Errorf("%w: the repository this clone uploaded to is no longer at %s — run cxt update, then cxt setup with that repository's address as it shows on the web", domain.ErrRepoAddressTaken, remoteURL)
+		}
+		return fmt.Errorf("%w: repo id does not match cxthub remote URL", domain.ErrIntegrity)
+	case !errors.Is(err, domain.ErrNotFound):
+		return err
+	}
+	// A repository has one content ID: a repository already connected is
+	// not given a second.
+	if bindings, ok := s.repositories.(outbound.RepositoryBindings); ok {
+		if bound, err := bindings.GetBoundRepo(ctx, repositoryID); err == nil && bound.ID != id {
+			return fmt.Errorf("%w: repo id does not match cxthub remote URL", domain.ErrIntegrity)
+		} else if err != nil && !errors.Is(err, domain.ErrNotFound) {
+			return err
+		}
+	}
+	expected, _, err := repoIDForNewConnection(ctx, s.meta, repositoryID, remoteURL)
+	if err != nil {
+		return err
+	}
+	if id != expected {
+		return fmt.Errorf("%w: repo id does not match cxthub remote URL", domain.ErrIntegrity)
+	}
+	return nil
+}
+
+// storedRepos reads a stored repository by its content ID.
+type storedRepos interface {
+	GetRepo(context.Context, domain.ContentHash) (domain.Repo, error)
+}
+
+// repoIDForNewConnection is the content ID a repository that has none yet
+// gets at remoteURL: the address's hash, which every cxt derives from the
+// address, unless a repository stored under that hash belongs to another
+// repository. The address then was that repository's before it moved, and
+// was taken over; this repository gets an ID of its own (assigned is true),
+// which only a cxt that keeps the ID the server gives it can use.
+func repoIDForNewConnection(ctx context.Context, repos storedRepos, repositoryID, remoteURL string) (id domain.ContentHash, assigned bool, err error) {
+	normalized := normalizeGitURL(remoteURL)
+	addressID := domain.HashContent([]byte(normalized))
+	stored, err := repos.GetRepo(ctx, addressID)
+	switch {
+	case errors.Is(err, domain.ErrNotFound):
+		return addressID, false, nil
+	case err != nil:
+		return "", false, err
+	case stored.RepositoryID == "" || stored.RepositoryID == repositoryID:
+		return addressID, false, nil
+	}
+	return domain.AssignedRepoID(repositoryID, normalized), true, nil
 }
 
 func (s *Service) repositoryRole(ctx context.Context, repositoryID, userID string) (domain.MemberRole, bool) {

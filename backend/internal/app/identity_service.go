@@ -29,6 +29,7 @@ type IdentityService struct {
 	federation               *federationConfig
 	saml                     *samlConfig
 	enterpriseSettings       EnterpriseSettingsPolicy
+	repositoryStorage        RepositoryStoragePolicy
 }
 
 // NewIdentityService creates an IdentityService.
@@ -232,6 +233,13 @@ type RepositoryPatch struct {
 	WebhookURL       *string            // Alert webhook (empty string = disabled)
 	Slug             *string            // URL segment manual change (heavy — owner unique slug validation)
 	PublicRole       *string            // Public role for non-members ("", viewer, puller)
+	// ReplacedReportRetentionDays is how many days the server keeps a session
+	// report that a report dropping records replaced: 0 keeps them with no
+	// time limit, otherwise 1 to domain.MaxReplacedReportRetentionDays.
+	ReplacedReportRetentionDays *int
+	// TakeOverAddress gives the new Slug to this repository when it is the old
+	// address of a repository that moved away; without it that is refused.
+	TakeOverAddress bool
 }
 
 // UpdateRepositorySettings updates repository settings (public scope, permission policy) — only owner can do this.
@@ -291,6 +299,12 @@ func (s *IdentityService) mutateUpdateRepositorySettings(ctx context.Context, us
 	if p.WebhookURL != nil {
 		repositoryRecord.WebhookURL = strings.TrimSpace(*p.WebhookURL)
 	}
+	if p.ReplacedReportRetentionDays != nil {
+		if !domain.ValidReplacedReportRetentionDays(*p.ReplacedReportRetentionDays) {
+			return domain.Repository{}, domain.ErrValidation
+		}
+		repositoryRecord.ReplacedReportRetentionDays = *p.ReplacedReportRetentionDays
+	}
 	if p.Slug != nil {
 		next := strings.ToLower(strings.TrimSpace(*p.Slug))
 		if !domain.ValidRepositorySlug(next) {
@@ -311,6 +325,18 @@ func (s *IdentityService) mutateUpdateRepositorySettings(ctx context.Context, us
 					if w.ID != repositoryRecord.ID && w.Slug == next {
 						return domain.Repository{}, domain.ErrConflict
 					}
+				}
+			}
+			// The old address of a repository that moved away is given only
+			// when the owner takes it over.
+			if repositoryRecord.OwnerNamespaceID != "" {
+				existing, err := s.repositories.GetRepositoryByNamespacePath(ctx, repositoryRecord.OwnerNamespaceID, next)
+				if err == nil && existing.ID != repositoryRecord.ID {
+					if err := s.takeOldAddress(ctx, userID, repositoryRecord.OwnerNamespaceID, repositoryRecord.OwnerUsername, next, existing, p.TakeOverAddress); err != nil {
+						return domain.Repository{}, err
+					}
+				} else if err != nil && !errors.Is(err, domain.ErrNotFound) {
+					return domain.Repository{}, err
 				}
 			}
 			repositoryRecord.Slug = next
@@ -508,6 +534,11 @@ type PublicNamespace struct {
 	Organization *domain.Organization
 	User         *domain.User
 	Repositories []domain.Repository
+	// ViewerRole is the viewer's role in the organization, empty when the
+	// viewer is not a member or the name is a person's. It lets a member's
+	// page ask the organization's own reads at once, not after listing every
+	// organization the viewer belongs to.
+	ViewerRole domain.OrganizationRole
 }
 
 // PublicNamespace resolves a profile address in one read, so a page need not
@@ -521,9 +552,10 @@ type PublicNamespace struct {
 // a handle; any other failure of the organization read is returned rather
 // than taken for its absence.
 func (s *IdentityService) PublicNamespace(ctx context.Context, name, viewerID string) (PublicNamespace, error) {
-	organization, repositories, err := s.PublicOrganization(ctx, name)
+	organization, repositories, err := s.PublicOrganization(ctx, name, viewerID)
 	if err == nil {
-		return PublicNamespace{Organization: &organization, Repositories: repositories}, nil
+		role, _ := s.OrganizationRoleOf(ctx, organization.ID, viewerID)
+		return PublicNamespace{Organization: &organization, Repositories: repositories, ViewerRole: role}, nil
 	}
 	if !errors.Is(err, domain.ErrNotFound) && !errors.Is(err, domain.ErrValidation) {
 		return PublicNamespace{}, err
@@ -735,7 +767,7 @@ func (s *IdentityService) issueGrantedSession(ctx context.Context, userID, prefi
 
 // CreateRepository creates a repository and registers its creator as an owner member.
 // It derives the URL slug from the name, making it unique within the owner via -2, -3, and so on.
-func (s *IdentityService) mutateCreateRepository(ctx context.Context, owner domain.User, name string) (domain.Repository, error) {
+func (s *IdentityService) mutateCreateRepository(ctx context.Context, owner domain.User, name string, takeOver bool) (domain.Repository, error) {
 	name = strings.TrimSpace(name)
 	// Naming rules (enforced in English): starts with a letter, ends with a letter or number, middle can only contain [A-Za-z0-9_-].
 	if !domain.ValidRepositoryName(name) {
@@ -753,7 +785,7 @@ func (s *IdentityService) mutateCreateRepository(ctx context.Context, owner doma
 	slug := s.uniqueSlug(ctx, owner.ID, name, "")
 	if namespaceID != "" {
 		var err error
-		slug, err = s.uniqueNamespaceRepositorySlug(ctx, namespaceID, name, "")
+		slug, _, err = s.uniqueNamespaceRepositorySlug(ctx, owner.ID, namespaceID, owner.Username, name, "", takeOver)
 		if err != nil {
 			return domain.Repository{}, err
 		}

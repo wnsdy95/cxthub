@@ -286,12 +286,14 @@ continues with the next repository.
 
 ### Storage accounting
 
-Chunk bytes are counted per owning namespace, not per repository: one
-`blob:<hash>` entry for each distinct stored body the namespace's repositories
-own. The cleanup deletes ownership rows through ordinary statements, so the
+Chunk bytes are counted twice over, by owning namespace and by repository
+(0179). A namespace has one `blob:<hash>` entry for each distinct stored body
+its repositories own, for Pro's shared limit; a repository has one for each
+body it owns, a body shared with another repository of the namespace included,
+for Free's and Basic's limits of one repository. The cleanup deletes ownership rows through ordinary statements, so the
 metering trigger adjusts the account in the same transaction and appends a
 ledger entry with reason `payload.delete`. A body another repository of the same
-namespace still owns stays charged. Reconciliation has nothing to correct
+namespace still owns stays charged to the namespace (and to that repository). Reconciliation has nothing to correct
 afterwards.
 
 ### What an operator sees

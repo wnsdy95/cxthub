@@ -101,6 +101,9 @@ func New(cfg Config) (*Client, error) {
 // IDs; nothing else is put into a request path.
 var providerID = regexp.MustCompile(`^[A-Za-z0-9-]{1,64}$`)
 
+// payerID is a PayPal payer ID (13 characters in practice).
+var payerID = regexp.MustCompile(`^[A-Za-z0-9]{1,64}$`)
+
 // failure is a provider failure with a fixed reason; it wraps
 // domain.ErrBillingProvider and carries nothing PayPal answered.
 func failure(reason string) error {
@@ -233,10 +236,15 @@ type subscriptionAnswer struct {
 	PlanID      string `json:"plan_id"`
 	CustomID    string `json:"custom_id"`
 	Status      string `json:"status"`
+	StatusTime  string `json:"status_update_time"`
 	Quantity    string `json:"quantity"`
 	BillingInfo *struct {
 		NextBillingTime string `json:"next_billing_time"`
 	} `json:"billing_info"`
+	// Only the payer's ID is read of the subscriber's details.
+	Subscriber *struct {
+		PayerID string `json:"payer_id"`
+	} `json:"subscriber"`
 	Links []link `json:"links"`
 }
 
@@ -253,6 +261,20 @@ func (a subscriptionAnswer) subscription() (outbound.BillingProviderSubscription
 		}
 		s.Quantity = q
 	}
+	if a.Subscriber != nil && a.Subscriber.PayerID != "" {
+		if !payerID.MatchString(a.Subscriber.PayerID) {
+			return s, failure("answered a malformed payer")
+		}
+		s.PayerID = a.Subscriber.PayerID
+	}
+	if a.StatusTime != "" {
+		t, err := time.Parse(time.RFC3339, a.StatusTime)
+		if err != nil {
+			return s, failure("answered a malformed status time")
+		}
+		t = t.UTC()
+		s.StatusUpdateTime = &t
+	}
 	if a.BillingInfo != nil && a.BillingInfo.NextBillingTime != "" {
 		t, err := time.Parse(time.RFC3339, a.BillingInfo.NextBillingTime)
 		if err != nil {
@@ -265,11 +287,12 @@ func (a subscriptionAnswer) subscription() (outbound.BillingProviderSubscription
 }
 
 func (c *Client) CreateSubscription(ctx context.Context, r outbound.BillingSubscriptionRequest) (outbound.BillingProviderSubscription, error) {
-	if !providerID.MatchString(r.PlanID) || r.Quantity < 0 || r.CustomID == "" || len(r.CustomID) > 127 {
+	if !providerID.MatchString(r.PlanID) || r.Quantity < 1 || r.CustomID == "" || len(r.CustomID) > 127 {
 		return outbound.BillingProviderSubscription{}, domain.ErrValidation
 	}
 	body := map[string]any{
 		"plan_id":   r.PlanID,
+		"quantity":  strconv.Itoa(r.Quantity),
 		"custom_id": r.CustomID,
 		"application_context": map[string]any{
 			"brand_name":          "CXTHub",
@@ -278,10 +301,6 @@ func (c *Client) CreateSubscription(ctx context.Context, r outbound.BillingSubsc
 			"return_url":          r.ReturnURL,
 			"cancel_url":          r.CancelURL,
 		},
-	}
-	// A plan without a quantity refuses one.
-	if r.Quantity > 0 {
-		body["quantity"] = strconv.Itoa(r.Quantity)
 	}
 	var answer subscriptionAnswer
 	status, _, err := c.call(ctx, http.MethodPost, "/v1/billing/subscriptions", body, r.RequestID, &answer)

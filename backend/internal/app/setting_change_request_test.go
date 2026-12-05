@@ -22,10 +22,11 @@ func TestSettingChangeRequests(t *testing.T) {
 	runSettingChangeRequests(t, store.NewFSStore(t.TempDir()))
 }
 
-// sendAllSettingChangeEmails runs the worker until nothing is due.
+// sendAllSettingChangeEmails runs the worker until nothing is due. A shared
+// database can hold e-mail of earlier runs that falls due too.
 func sendAllSettingChangeEmails(t *testing.T, worker *SettingChangeEmailWorker) {
 	t.Helper()
-	for range 20 {
+	for range 5000 {
 		worked, err := worker.Process(systemTestContext())
 		if err != nil {
 			t.Fatal(err)
@@ -404,4 +405,6 @@ func runSettingChangeLimits(t *testing.T, st settingChangeTestStore) {
 	if _, err := ask(maintainer, "repository", f.repository.ID); !errors.Is(err, domain.ErrSettingChangeRateLimited) {
 		t.Fatalf("a request to a repository of the organization past its hour: %v", err)
 	}
+	// Leave nothing due for a later test on the same database.
+	sendAllSettingChangeEmails(t, s.SettingChangeEmailWorker())
 }

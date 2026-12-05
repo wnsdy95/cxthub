@@ -45,6 +45,9 @@ type fileConfig struct {
 	// SegmentsAuto is "off" when session reports are uploaded only on request.
 	// Absent (default) = hooks wake the collector.
 	SegmentsAuto string `json:"segments_auto,omitempty"`
+	// SegmentsComputer is "on" when session reports say which computer a
+	// segment was worked on. Absent (default) = the name is never sent.
+	SegmentsComputer string `json:"segments_computer,omitempty"`
 }
 
 // sharedConfigRoot makes remotes and capture policy repository-wide even when
@@ -155,6 +158,27 @@ func SetSegmentsAuto(ctx context.Context, repoRoot, value string) error {
 		return fmt.Errorf("segments.auto must be on|off: %q", value)
 	}
 	return setField(ctx, repoRoot, "segments_auto", value)
+}
+
+// SegmentsComputer reports whether session reports name the computer a
+// segment was worked on (default false). A repository whose settings cannot
+// be read keeps the default, so the name is never sent by mistake.
+func SegmentsComputer(repoRoot string) bool {
+	fc, err := loadFile(repoRoot)
+	return err == nil && fc.SegmentsComputer == "on"
+}
+
+// SetSegmentsComputer turns naming the computer in session reports on or off
+// ("" = default off).
+func SetSegmentsComputer(ctx context.Context, repoRoot, value string) error {
+	switch value {
+	case "", "off":
+		value = ""
+	case "on":
+	default:
+		return fmt.Errorf("segments.computer must be on|off: %q", value)
+	}
+	return setField(ctx, repoRoot, "segments_computer", value)
 }
 
 // Origin returns the origin remote URL. Returns ("", false) if not set.
@@ -282,19 +306,26 @@ func Wrap(repoRoot string, inner outbound.GitContext) *GitContextWithRemote {
 	return &GitContextWithRemote{repoRoot: repoRoot, inner: inner}
 }
 
-// CurrentRepo returns the URL-derived integrity (RepoID/RemoteURL) if origin exists.
+// CurrentRepo returns origin's RemoteURL and content ID (the one kept from the
+// server, or else the one the address derives) if origin exists.
 // Branches and local paths use the raw results from the internal adapter.
 func (g *GitContextWithRemote) CurrentRepo(ctx context.Context, cwd string) (domain.Repo, error) {
 	repo, err := g.inner.CurrentRepo(ctx, cwd)
 	if err != nil {
 		return domain.Repo{}, err
 	}
-	remotes, err := Load(g.repoRoot)
+	observed, err := observeAtRoot(sharedConfigRoot(g.repoRoot))
+	if err != nil {
+		return domain.Repo{}, err
+	}
+	remotes, err := observed.Remotes()
 	if err != nil {
 		return domain.Repo{}, err
 	}
 	if origin, ok := remotes["origin"]; ok && origin != "" {
-		repo.ID = RepoIDFor(origin)
+		if repo.ID, err = observed.RepoID(origin); err != nil {
+			return domain.Repo{}, err
+		}
 		repo.RemoteURL = origin
 	}
 	return repo, nil

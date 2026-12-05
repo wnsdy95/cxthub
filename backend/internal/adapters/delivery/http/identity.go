@@ -23,6 +23,8 @@ type IdentityBackend interface {
 	TeamIdentity
 	EnterpriseIdentity
 	ResolveRepositoryConnection(context.Context, string, string) (app.RepositoryConnection, error)
+	ResolveKeptRepositoryConnection(context.Context, string, string) (app.RepositoryConnection, error)
+	ConnectionAddressNames(context.Context, string, string) bool
 	// Session: IDP token exchange → server session issuance/revoke, Bearer interpretation.
 	// LoginAdmitted runs admit with the verified user ID before any write; its error is returned unchanged.
 	LoginAdmitted(ctx context.Context, idpToken, label string, admit func(context.Context, string) error) (domain.User, domain.Session, error)
@@ -32,6 +34,7 @@ type IdentityBackend interface {
 	UpdateAccount(ctx context.Context, u domain.User, username *string, patch domain.UserPreferencesPatch) (domain.User, error)
 	CreateCLIToken(ctx context.Context, userID, label string) (domain.Session, error)
 	CreateRepository(ctx context.Context, owner domain.User, name string) (domain.Repository, error)
+	CreateRepositoryTakingAddress(ctx context.Context, owner domain.User, name string) (domain.Repository, error)
 	UpdateRepositorySettings(ctx context.Context, userID, repositoryID string, p app.RepositoryPatch) (domain.Repository, error)
 	GetRepository(ctx context.Context, repositoryID string) (domain.Repository, error)
 	IsOwner(ctx context.Context, repositoryID, userID string) bool
@@ -58,7 +61,7 @@ type IdentityBackend interface {
 	ListOrganizations(ctx context.Context, userID string) ([]domain.Organization, error)
 	GetOrganization(ctx context.Context, organizationID string) (domain.Organization, error)
 	UpdateOrganizationProfile(ctx context.Context, actorID, organizationID string, name, logo *string) (domain.Organization, error)
-	PublicOrganization(ctx context.Context, slug string) (domain.Organization, []domain.Repository, error)
+	PublicOrganization(ctx context.Context, slug, viewerID string) (domain.Organization, []domain.Repository, error)
 	OrganizationRoleOf(ctx context.Context, organizationID, userID string) (domain.OrganizationRole, bool)
 	ListOrganizationMembers(ctx context.Context, actorID, organizationID string) ([]domain.OrganizationMembership, error)
 	UpdateOrganizationMember(ctx context.Context, actorID, organizationID, targetID string, role domain.OrganizationRole) error
@@ -66,6 +69,7 @@ type IdentityBackend interface {
 	GetOrganizationPolicy(ctx context.Context, actorID, organizationID string) (domain.OrganizationPolicy, error)
 	UpdateOrganizationPolicy(ctx context.Context, actorID string, policy domain.OrganizationPolicy) (domain.OrganizationPolicy, error)
 	CreateOrganizationRepository(ctx context.Context, actor domain.User, organizationID, name string) (domain.Repository, error)
+	CreateOrganizationRepositoryTakingAddress(ctx context.Context, actor domain.User, organizationID, name string) (domain.Repository, error)
 	ListOrganizationRepositories(ctx context.Context, actorID, organizationID string) ([]domain.Repository, error)
 	CreateBreakGlassGrant(ctx context.Context, actorID, organizationID, repositoryID, reason string, minutes int) (domain.BreakGlassGrant, error)
 	HasBreakGlassAccess(ctx context.Context, repositoryID, userID string) (bool, error)
@@ -242,7 +246,7 @@ func (s *Server) registerIdentity(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/v1/public/users/{username}/token-activity", s.optionalUser(s.signedInRateLimit("token-activity", tokenActivityReads, time.Minute, s.tokenActivity)))
 	// A profile address (/<name>) in one read: the organization or the person, as their own public reads answer them.
 	mux.HandleFunc("GET /api/v1/public/namespaces/{slug}", s.optionalUser(s.publicNamespace))
-	mux.HandleFunc("POST /api/v1/repositories", s.requireUser(s.createRepository))
+	mux.HandleFunc("POST /api/v1/repositories", s.requireUser(s.signedInRateLimit(repositoryCreationRoute, repositoryCreations, time.Hour, s.createRepository)))
 	mux.HandleFunc("PATCH /api/v1/repositories/{repositoryID}", s.requireUser(s.patchRepository))
 	mux.HandleFunc("POST /api/v1/repositories/{repositoryID}/transfer", s.requireUser(s.transferRepository))
 	mux.HandleFunc("POST /api/v1/repositories/{repositoryID}/sync-visibility", s.requireUser(s.syncVisibility))
@@ -269,14 +273,14 @@ func (s *Server) registerIdentity(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/v1/organizations", s.requireUser(s.listOrganizations))
 	mux.HandleFunc("GET /api/v1/organizations/{organizationID}", s.requireUser(s.getOrganization))
 	mux.HandleFunc("PATCH /api/v1/organizations/{organizationID}", s.requireUser(s.patchOrganization))
-	mux.HandleFunc("GET /api/v1/public/organizations/{slug}", s.publicOrganization)
+	mux.HandleFunc("GET /api/v1/public/organizations/{slug}", s.optionalUser(s.publicOrganization))
 	mux.HandleFunc("GET /api/v1/organizations/{organizationID}/members", s.requireUser(s.listOrganizationMembers))
 	mux.HandleFunc("PATCH /api/v1/organizations/{organizationID}/members/{userID}", s.requireUser(s.patchOrganizationMember))
 	mux.HandleFunc("DELETE /api/v1/organizations/{organizationID}/members/{userID}", s.requireUser(s.deleteOrganizationMember))
 	mux.HandleFunc("GET /api/v1/organizations/{organizationID}/policy", s.requireUser(s.getOrganizationPolicy))
 	mux.HandleFunc("PATCH /api/v1/organizations/{organizationID}/policy", s.requireUser(s.patchOrganizationPolicy))
 	mux.HandleFunc("GET /api/v1/organizations/{organizationID}/repositories", s.requireUser(s.listOrganizationRepositories))
-	mux.HandleFunc("POST /api/v1/organizations/{organizationID}/repositories", s.requireUser(s.createOrganizationRepository))
+	mux.HandleFunc("POST /api/v1/organizations/{organizationID}/repositories", s.requireUser(s.signedInRateLimit(repositoryCreationRoute, repositoryCreations, time.Hour, s.createOrganizationRepository)))
 	mux.HandleFunc("GET /api/v1/organizations/{organizationID}/audit/page", s.requireUser(s.organizationAuditPage))
 	mux.HandleFunc("GET /api/v1/organizations/{organizationID}/audit/export", s.requireUser(s.exportOrganizationAudit))
 	mux.HandleFunc("GET /api/v1/organizations/{organizationID}/audit", s.requireUser(s.listOrganizationAudit))
@@ -296,6 +300,14 @@ func (s *Server) rateLimit(limit int, window time.Duration, fn http.HandlerFunc)
 
 // loginsPerAccount is the session-exchange allowance of one verified account.
 const loginsPerAccount = 20
+
+// repositoryCreations is how many repositories one account may create in an
+// hour, personal and organization repositories together: Free includes
+// 1 GiB for each repository, and repositories made in bulk would multiply it.
+const (
+	repositoryCreations     = 20
+	repositoryCreationRoute = "repositories.create"
+)
 
 // errLoginRateLimited and errLoginAllowanceUnavailable carry a refused login out
 // of IdentityBackend.LoginAdmitted, which returns admission errors unchanged.
@@ -408,6 +420,10 @@ func (s *Server) patchRepository(w http.ResponseWriter, r *http.Request) {
 		WebhookURL       *string `json:"webhook_url"`
 		Slug             *string `json:"slug"`
 		PublicRole       *string `json:"public_role"`
+		// ReplacedReportRetentionDays is the retention period of replaced
+		// session reports in days; 0 keeps them with no time limit.
+		ReplacedReportRetentionDays *int `json:"replaced_report_retention_days"`
+		TakeOverAddress             bool `json:"take_over_address"`
 	}
 	if !s.decode(w, r, &body) {
 		return
@@ -424,6 +440,8 @@ func (s *Server) patchRepository(w http.ResponseWriter, r *http.Request) {
 	patch.WebhookURL = body.WebhookURL
 	patch.Slug = body.Slug
 	patch.PublicRole = body.PublicRole
+	patch.ReplacedReportRetentionDays = body.ReplacedReportRetentionDays
+	patch.TakeOverAddress = body.TakeOverAddress
 	u, _ := userFrom(r.Context())
 	out, err := s.id.UpdateRepositorySettings(r.Context(), u.ID, r.PathValue("repositoryID"), patch)
 	if err == nil && body.GHVisibilitySync != nil && *body.GHVisibilitySync {
@@ -600,6 +618,10 @@ type publicNamespaceUserResponse struct {
 type publicNamespaceOrganizationResponse struct {
 	Kind string `json:"kind"` // "organization"
 	publicOrganizationResponse
+	// ViewerRole is always sent: the caller's role in the organization, or ""
+	// when the caller is signed out or not a member. Its presence tells a
+	// client that it need not list the caller's organizations to learn it.
+	ViewerRole string `json:"viewer_role"`
 }
 
 // publicNamespace answers a profile address in one request, so the page asks
@@ -611,7 +633,7 @@ func (s *Server) publicNamespace(w http.ResponseWriter, r *http.Request) {
 	case err != nil:
 		s.respond(w, nil, err)
 	case namespace.Organization != nil:
-		s.respond(w, publicNamespaceOrganizationResponse{Kind: "organization", publicOrganizationResponse: publicOrganizationResponseOf(*namespace.Organization, namespace.Repositories)}, nil)
+		s.respond(w, publicNamespaceOrganizationResponse{Kind: "organization", publicOrganizationResponse: publicOrganizationResponseOf(*namespace.Organization, namespace.Repositories), ViewerRole: string(namespace.ViewerRole)}, nil)
 	case namespace.User != nil:
 		s.respond(w, publicNamespaceUserResponse{Kind: "user", publicUserResponse: publicUserResponseOf(*namespace.User, namespace.Repositories)}, nil)
 	default:
@@ -642,12 +664,20 @@ func (s *Server) deleteMember(w http.ResponseWriter, r *http.Request) {
 func (s *Server) createRepository(w http.ResponseWriter, r *http.Request) {
 	var body struct {
 		Name string `json:"name"`
+		// TakeOverAddress gives the name to the new repository when it is
+		// the old address of a repository that moved away (409
+		// repository_address_in_use without it).
+		TakeOverAddress bool `json:"take_over_address"`
 	}
 	if !s.decode(w, r, &body) {
 		return
 	}
 	u, _ := userFrom(r.Context())
-	repositoryRecord, err := s.id.CreateRepository(r.Context(), u, body.Name)
+	create := s.id.CreateRepository
+	if body.TakeOverAddress {
+		create = s.id.CreateRepositoryTakingAddress
+	}
+	repositoryRecord, err := create(r.Context(), u, body.Name)
 	s.respond(w, s.repositoryAccess(r.Context(), u.ID, repositoryRecord), err)
 }
 
@@ -772,7 +802,8 @@ func (s *Server) patchOrganization(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) publicOrganization(w http.ResponseWriter, r *http.Request) {
-	organization, repositories, err := s.id.PublicOrganization(r.Context(), r.PathValue("slug"))
+	viewer, _ := userFrom(r.Context())
+	organization, repositories, err := s.id.PublicOrganization(r.Context(), r.PathValue("slug"), viewer.ID)
 	if err != nil {
 		s.respond(w, publicOrganizationResponse{}, err)
 		return
@@ -869,13 +900,18 @@ func (s *Server) listOrganizationRepositories(w http.ResponseWriter, r *http.Req
 
 func (s *Server) createOrganizationRepository(w http.ResponseWriter, r *http.Request) {
 	var body struct {
-		Name string `json:"name"`
+		Name            string `json:"name"`
+		TakeOverAddress bool   `json:"take_over_address"`
 	}
 	if !s.decode(w, r, &body) {
 		return
 	}
 	user, _ := userFrom(r.Context())
-	repository, err := s.id.CreateOrganizationRepository(r.Context(), user, r.PathValue("organizationID"), body.Name)
+	create := s.id.CreateOrganizationRepository
+	if body.TakeOverAddress {
+		create = s.id.CreateOrganizationRepositoryTakingAddress
+	}
+	repository, err := create(r.Context(), user, r.PathValue("organizationID"), body.Name)
 	s.respond(w, s.repositoryAccess(r.Context(), user.ID, repository), err)
 }
 
@@ -901,6 +937,12 @@ func (s *Server) createBreakGlassGrant(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) resolveRepositoryConnection(w http.ResponseWriter, r *http.Request) {
 	user, _ := userFrom(r.Context())
-	out, err := s.id.ResolveRepositoryConnection(r.Context(), user.ID, r.URL.Query().Get("remote_url"))
+	resolve := s.id.ResolveRepositoryConnection
+	if repoIDFromServer(r.Context()) {
+		// This cxt keeps the ID it is given: it gets the repository's
+		// address now, under the ID the repository always had.
+		resolve = s.id.ResolveKeptRepositoryConnection
+	}
+	out, err := resolve(r.Context(), user.ID, r.URL.Query().Get("remote_url"))
 	s.respond(w, out, err)
 }

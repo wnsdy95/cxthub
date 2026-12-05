@@ -6,25 +6,143 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"github.com/jackc/pgx/v5"
 	"github.com/wnsdy95/cxthub/backend/internal/domain"
 	"strings"
 	"time"
 )
 
+// storageWriteError answers the storage quota's refusal (CXT01) when an
+// upload commits as domain.ErrStorageLimit, saying which limit and how to
+// get under it.
 func storageWriteError(err error) error {
-	var state interface{ SQLState() string }
+	var state interface {
+		SQLState() string
+		Error() string
+	}
 	if errors.As(err, &state) && state.SQLState() == "CXT01" {
-		return domain.ErrStorageLimit
+		if strings.Contains(state.Error(), "repository storage limit") {
+			return fmt.Errorf("%w: this upload would take the repository past Free's 1 GiB for each repository; upload less, remove sessions, notes or documents it no longer needs, or put its space on Pro (Settings > Billing)", domain.ErrStorageLimit)
+		}
+		return fmt.Errorf("%w: this upload would take the space past what its plan includes; upload less, remove what it no longer needs, or have its plan include more, such as more Pro seats (Settings > Billing)", domain.ErrStorageLimit)
 	}
 	return err
 }
+
+// ReconcileStorageUsage reconciles a space's account, then each of its
+// repositories' accounts, each in its own transaction, so that no lock is
+// held for longer than one account takes.
 func (s *PostgresStore) ReconcileStorageUsage(ctx context.Context, ns string) error {
 	if domain.ValidateNamespaceID(ns) != nil {
 		return domain.ErrValidation
 	}
-	_, err := s.db(ctx).Exec(ctx, `SELECT cxt_storage_reconcile($1)`, ns)
-	return err
+	if _, err := s.db(ctx).Exec(ctx, `SELECT cxt_storage_reconcile($1)`, ns); err != nil {
+		return err
+	}
+	rows, err := s.db(ctx).Query(ctx, `SELECT id FROM repositories WHERE owner_namespace_id=$1 ORDER BY id`, ns)
+	if err != nil {
+		return err
+	}
+	repositories, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		return err
+	}
+	for _, repository := range repositories {
+		if _, err := s.db(ctx).Exec(ctx, `SELECT cxt_storage_repository_reconcile($1)`, repository); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// MeasureNextStorage measures one space or repository that migration 0179
+// left unmeasured, in one short transaction, spaces first, and among each
+// the one due longest. It reports what it measured ("space" or
+// "repository"), or "" when none is due now. One that fails waits before it
+// is tried again (measure_after, doubling from a minute up to six hours) and
+// the others go on; the error is a *domain.StorageMeasureError with its
+// failures so far. A subject the server's uploads keep locked is not passed
+// over for good: when every due subject is locked, the oldest is waited for,
+// at most two seconds.
+func (s *PostgresStore) MeasureNextStorage(ctx context.Context) (string, error) {
+	for _, step := range []struct{ kind, table, key, measure string }{
+		{"space", "storage_accounts", "namespace_id", `SELECT cxt_storage_reconcile($1)`},
+		{"repository", "storage_repository_accounts", "repository_id", `SELECT cxt_storage_repository_reconcile($1)`},
+	} {
+		due := `SELECT ` + step.key + ` FROM ` + step.table + ` WHERE NOT measured AND (measure_after IS NULL OR measure_after<=clock_timestamp())
+			ORDER BY measure_after NULLS FIRST, ` + step.key + ` LIMIT 1`
+		id, measured, err := s.measureOne(ctx, due+` FOR UPDATE SKIP LOCKED`, step.measure, false)
+		if err == nil && id == "" {
+			id, measured, err = s.measureOne(ctx, due+` FOR UPDATE`, step.measure, true)
+		}
+		if err != nil && id != "" {
+			return step.kind, s.measureFailed(ctx, step.kind, step.table, step.key, id, err)
+		}
+		if err != nil || measured {
+			return step.kind, err
+		}
+	}
+	return "", nil
+}
+
+// measureOne picks one subject and measures it in one transaction. A
+// blocking pick waits at most two seconds for the subject's lock; a subject
+// it could not lock counts as none due.
+func (s *PostgresStore) measureOne(ctx context.Context, pick, measure string, blocking bool) (string, bool, error) {
+	tx, err := s.db(ctx).Begin(ctx)
+	if err != nil {
+		return "", false, err
+	}
+	defer tx.Rollback(ctx)
+	if blocking {
+		if _, err = tx.Exec(ctx, `SET LOCAL lock_timeout = '2s'`); err != nil {
+			return "", false, err
+		}
+	}
+	var id string
+	err = tx.QueryRow(ctx, pick).Scan(&id)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", false, nil
+	}
+	var state interface{ SQLState() string }
+	if blocking && errors.As(err, &state) && state.SQLState() == "55P03" {
+		return "", false, nil
+	}
+	if err != nil {
+		return "", false, err
+	}
+	if _, err = tx.Exec(ctx, measure, id); err != nil {
+		return id, false, err
+	}
+	if err = tx.Commit(ctx); err != nil {
+		return id, false, err
+	}
+	return id, true, nil
+}
+
+// measureFailed records a failed first measurement, in a transaction of its
+// own, and answers the error with the subject's failures so far.
+func (s *PostgresStore) measureFailed(ctx context.Context, kind, table, key, id string, cause error) error {
+	// The measurement's own context may have run out (that may be why it
+	// failed): the backoff is recorded all the same, briefly.
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+	defer cancel()
+	var failures int
+	err := s.db(ctx).QueryRow(ctx, `UPDATE `+table+` SET measure_failures=measure_failures+1,
+		measure_after=clock_timestamp()+least(interval '1 minute'*power(2,least(measure_failures,9)), interval '6 hours')
+		WHERE `+key+`=$1 RETURNING measure_failures`, id).Scan(&failures)
+	if err != nil {
+		return errors.Join(cause, err)
+	}
+	return &domain.StorageMeasureError{Kind: kind, ID: id, Failures: failures, Err: cause}
+}
+
+// UnmeasuredStorage counts the spaces and repositories not yet measured.
+func (s *PostgresStore) UnmeasuredStorage(ctx context.Context) (int64, error) {
+	var n int64
+	err := s.db(ctx).QueryRow(ctx, `SELECT (SELECT count(*) FROM storage_accounts WHERE NOT measured)+(SELECT count(*) FROM storage_repository_accounts WHERE NOT measured)`).Scan(&n)
+	return n, err
 }
 func (s *PostgresStore) ReadStorageUsage(ctx context.Context, ns string, start, end time.Time) (domain.StorageUsage, error) {
 	u := domain.StorageUsage{NamespaceID: ns, PeriodStart: start, PeriodEnd: end, Entries: []domain.StorageUsageEntry{}, OverageByteHours: "0"}
@@ -36,7 +154,7 @@ func (s *PostgresStore) ReadStorageUsage(ctx context.Context, ns string, start, 
 		return u, err
 	}
 	defer tx.Rollback(ctx)
-	err = tx.QueryRow(ctx, `SELECT coalesce(plan,''),included_bytes,payg,max_bytes,grace_bytes,grace_until,current_bytes,policy_revision FROM storage_accounts WHERE namespace_id=$1`, ns).Scan(&u.Policy.Plan, &u.Policy.IncludedBytes, &u.Policy.PayAsYouGo, &u.Policy.MaxBytes, &u.Policy.GraceBytes, &u.Policy.GraceUntil, &u.CurrentBytes, &u.PolicyRevision)
+	err = tx.QueryRow(ctx, `SELECT coalesce(plan,''),included_bytes,payg,max_bytes,grace_bytes,grace_until,current_bytes,policy_revision,NOT measured FROM storage_accounts WHERE namespace_id=$1`, ns).Scan(&u.Policy.Plan, &u.Policy.IncludedBytes, &u.Policy.PayAsYouGo, &u.Policy.MaxBytes, &u.Policy.GraceBytes, &u.Policy.GraceUntil, &u.CurrentBytes, &u.PolicyRevision, &u.Unmeasured)
 	if errors.Is(err, pgx.ErrNoRows) {
 		err = nil
 	}

@@ -128,10 +128,10 @@ func (authority *RepositoryAuthority) AuditWrite(ctx context.Context, repo domai
 	if action == "" {
 		action = "context.updated"
 	}
-	return appendRepositoryAuditFromSources(ctx, authority.repositories, authority.audit, actor, metadata.RepositoryID, action)
+	return appendRepositoryAuditFromSources(ctx, authority.repositories, authority.audit, actor, metadata.RepositoryID, action, "")
 }
 
-func appendRepositoryAuditFromSources(ctx context.Context, repositories RepositoryAuthorityRepositories, audit RepositoryAuthorityAudit, actor, repositoryID, action string) error {
+func appendRepositoryAuditFromSources(ctx context.Context, repositories RepositoryAuthorityRepositories, audit RepositoryAuthorityAudit, actor, repositoryID, action, reason string) error {
 	if repositories == nil {
 		return domain.ErrForbidden
 	}
@@ -152,5 +152,5 @@ func appendRepositoryAuditFromSources(ctx context.Context, repositories Reposito
 	if namespace.Kind != domain.NamespaceOrganization {
 		return nil
 	}
-	return audit.AppendOrganizationAudit(ctx, organizationAudit(ctx, namespace.OrganizationID, actor, action, "repository", repositoryID, "", time.Now().UTC()))
+	return audit.AppendOrganizationAudit(ctx, organizationAudit(ctx, namespace.OrganizationID, actor, action, "repository", repositoryID, reason, time.Now().UTC()))
 }

@@ -41,7 +41,8 @@ func prepareRemoteConnection(cfg config) func(context.Context, string, string, s
 		}
 		base := binding.Endpoint
 		token := tokenForObservedDestination(cfg, base, configuredOrigin)
-		client := backendclient.NewBackendClient(func() string { return base }, func() string { return token })
+		var connected string
+		client := backendclient.NewBackendClient(func() string { return base }, func() string { return token }).WithOrigin(func() string { return connected })
 		git := gitctx.NewGitContextAdapter()
 		before, err := git.CurrentRepo(ctx, cwd)
 		if err != nil {
@@ -57,8 +58,9 @@ func prepareRemoteConnection(cfg config) func(context.Context, string, string, s
 		}
 		repo := before
 		repo.ID, repo.RemoteURL = connection.RepoID, stable
+		connected = stable
 		service := app.NewRepositoryConnectService(client, nil)
-		out.URL = stable
+		out.URL, out.RepoID = stable, connection.RepoID
 		out.Connect = func(ctx context.Context) (inbound.ConnectOutput, error) { return service.ConnectRepository(ctx, repo) }
 		out.ValidateLocal = func(ctx context.Context) error {
 			current, err := git.CurrentRepo(ctx, cwd)
