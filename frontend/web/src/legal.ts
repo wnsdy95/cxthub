@@ -22,14 +22,18 @@ export const LEGAL_EFFECTIVE_DATE = '2026-12-12';
 
 const MONTH_NAMES = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
 
-/** The parts of an ISO date (YYYY-MM-DD) the locales' effectiveDate pattern names. */
-export function legalDateVars(iso: string): { year: number; month: number; day: number; monthName: string } {
+/**
+ * The parts of an ISO date (YYYY-MM-DD) the locales' effectiveDate pattern
+ * names, each locale's pattern naming the same three: in English the month
+ * is its name, elsewhere its number.
+ */
+export function legalDateVars(iso: string, locale: string): { year: number; month: number | string; day: number } {
   const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(iso);
   if (!match) throw new Error(`not an ISO date: ${iso}`);
   const [year, month, day] = [Number(match[1]), Number(match[2]), Number(match[3])];
   const date = new Date(Date.UTC(year, month - 1, day));
   if (date.getUTCFullYear() !== year || date.getUTCMonth() !== month - 1 || date.getUTCDate() !== day) throw new Error(`not a day: ${iso}`);
-  return { year, month, day, monthName: MONTH_NAMES[month - 1] };
+  return { year, month: locale === 'en' ? MONTH_NAMES[month - 1] : month, day };
 }
 
 export type LegalDocument = 'terms' | 'refund';

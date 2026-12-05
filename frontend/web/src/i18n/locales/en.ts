@@ -1416,7 +1416,7 @@ export const en: Messages = {
   },
   legal: {
     effective: "Effective {date}",
-    effectiveDate: "{monthName} {day}, {year}",
+    effectiveDate: "{month} {day}, {year}",
     translationNote: "This English version is a translation. The Korean version is the original and governs if the two differ.",
     operatorTitle: "Operator",
     operatorName: "Business name",

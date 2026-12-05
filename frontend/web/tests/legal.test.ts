@@ -108,7 +108,7 @@ test('each page shows its sections, the operator, and the other document', () =>
     const other = doc === 'terms' ? 'refund' : 'terms';
     assert.ok(page.includes(`href="${LEGAL_PATHS[other]}"`), `${doc} links to ${other}`);
     // The effective date comes from the one constant.
-    const effective = translate(locale, 'legal.effective', { date: translate(locale, 'legal.effectiveDate', legalDateVars(LEGAL_EFFECTIVE_DATE)) });
+    const effective = translate(locale, 'legal.effective', { date: translate(locale, 'legal.effectiveDate', legalDateVars(LEGAL_EFFECTIVE_DATE, locale)) });
     assert.ok(page.includes(html(effective)), `${doc} shows the effective date`);
   }
 });
@@ -127,12 +127,14 @@ test('the footer names the operator only for this build’s own terms page', () 
 
 test('the effective date is set in one place, as a real day, and reads in each language', () => {
   assert.match(LEGAL_EFFECTIVE_DATE, /^\d{4}-\d{2}-\d{2}$/);
-  assert.deepEqual(legalDateVars('2026-12-12'), { year: 2026, month: 12, day: 12, monthName: 'December' });
-  assert.throws(() => legalDateVars('2026-02-30'));
-  assert.throws(() => legalDateVars('12/12/2026'));
-  assert.equal(translate('en', 'legal.effectiveDate', legalDateVars('2026-12-12')), 'December 12, 2026');
+  assert.deepEqual(legalDateVars('2026-12-12', 'ko'), { year: 2026, month: 12, day: 12 });
+  assert.deepEqual(legalDateVars('2026-12-12', 'en'), { year: 2026, month: 'December', day: 12 });
+  assert.throws(() => legalDateVars('2026-02-30', 'ko'));
+  assert.throws(() => legalDateVars('12/12/2026', 'ko'));
+  assert.equal(translate('en', 'legal.effectiveDate', legalDateVars('2026-12-12', 'en')), 'December 12, 2026');
+  assert.equal(translate('ko', 'legal.effectiveDate', legalDateVars('2026-12-12', 'ko')), '2026년 12월 12일');
   for (const locale of LOCALES) {
-    const text = translate(locale, 'legal.effectiveDate', legalDateVars('2027-01-05'));
+    const text = translate(locale, 'legal.effectiveDate', legalDateVars('2027-01-05', locale));
     assert.ok(text.includes('2027') && /\b5\b/.test(text), `${locale}: ${text}`);
     assert.doesNotMatch(text, /\{/, `${locale} fills every part of the date`);
   }
