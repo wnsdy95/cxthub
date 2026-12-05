@@ -4,7 +4,7 @@ import { RepositoryTransferInbox, repositoryTransfersQuery } from './NamespaceAd
 import { useQuery } from '@tanstack/react-query';
 import { api } from '../api';
 import { useMe, useRepositories } from '../hooks';
-import { accountPath, navigate, repositoryCreationPath, repositoryPath } from '../route';
+import { accountPath, navigate, replacePath, repositoryCreationPath, repositoryPath } from '../route';
 import { Logo } from './Logo';
 import { avatarColor } from './Avatar';
 import { useLocale, useT } from '../i18n';
@@ -35,13 +35,19 @@ export function UserProfile({ username, onLogin }: { username: string; onLogin?:
     retry: false,
   });
   // Hooks here, not in the parts drawn later, so that no read is dropped and sent
-  // again when the page goes from loading to drawn. The heatmap is asked while the
-  // name may still be a person's, and not again once it is known to be no person's.
+  // again when the page goes from loading to drawn. The heatmap is asked once the
+  // name is known to be a person's: an organization's name would answer it 404.
   useTokenActivity(username, namespace.isPending ? 'pending' : namespace.data?.kind === 'user' ? 'person' : 'other');
   const own = Boolean(me && me.username === username);
   useRepositories(own);
   useQuery({ ...invitationInboxQuery, enabled: own });
   useQuery({ ...repositoryTransfersQuery, enabled: own });
+  // A renamed organization's old name opens it; the address then shows its
+  // name now, as a repository's old address does.
+  const answeredSlug = namespace.data ? (namespace.data.kind === 'user' ? namespace.data.user.username : namespace.data.slug) : undefined;
+  useEffect(() => {
+    if (answeredSlug && answeredSlug !== username) replacePath(`/${encodeURIComponent(answeredSlug)}${location.search}`);
+  }, [answeredSlug, username]);
 
   if (namespace.isPending) return <div className="loading" role="status">{t('common.loadingLabel')}</div>;
 

@@ -501,7 +501,7 @@ func (s *PostgresStore) ListRepositoriesForNamespace(ctx context.Context, namesp
 		return nil, err
 	}
 	rows, err := s.db(ctx).Query(ctx,
-		`SELECT id,name,owner_id,COALESCE(slug,''),COALESCE(owner_username,''),COALESCE(owner_namespace_id,''),COALESCE(visibility,''),COALESCE(secrets_policy,''),COALESCE(settings_policy,''),COALESCE(gh_visibility_sync,false),gh_synced_at,COALESCE(archived,false),COALESCE(webhook_url,''),COALESCE(public_role,''),created_at
+		`SELECT id,name,owner_id,COALESCE(slug,''),COALESCE(owner_username,''),COALESCE(owner_namespace_id,''),COALESCE(visibility,''),COALESCE(secrets_policy,''),COALESCE(settings_policy,''),COALESCE(gh_visibility_sync,false),gh_synced_at,COALESCE(archived,false),COALESCE(webhook_url,''),COALESCE(public_role,''),COALESCE(replaced_report_retention_days,0),created_at
 		 FROM repositories WHERE owner_namespace_id=$1 ORDER BY created_at`, namespaceID)
 	if err != nil {
 		return nil, err
@@ -513,7 +513,7 @@ func (s *PostgresStore) ListRepositoriesForNamespace(ctx context.Context, namesp
 		if err := rows.Scan(&repository.ID, &repository.Name, &repository.OwnerID, &repository.Slug, &repository.OwnerUsername,
 			&repository.OwnerNamespaceID, &repository.Visibility, &repository.SecretsPolicy, &repository.SettingsPolicy,
 			&repository.GHVisibilitySync, &repository.GHSyncedAt, &repository.Archived, &repository.WebhookURL,
-			&repository.PublicRole, &repository.CreatedAt); err != nil {
+			&repository.PublicRole, &repository.ReplacedReportRetentionDays, &repository.CreatedAt); err != nil {
 			return nil, err
 		}
 		if err := domain.ValidateRepositoryRecord(repository); err != nil {
@@ -543,11 +543,11 @@ func (s *PostgresStore) CreateOrganizationRepositoryWithAudit(ctx context.Contex
 		return domain.ErrValidation
 	}
 	if _, err := tx.Exec(ctx,
-		`INSERT INTO repositories (id,name,owner_id,slug,owner_username,owner_namespace_id,visibility,secrets_policy,settings_policy,gh_visibility_sync,gh_synced_at,archived,webhook_url,public_role,created_at)
-		 VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15)`,
+		`INSERT INTO repositories (id,name,owner_id,slug,owner_username,owner_namespace_id,visibility,secrets_policy,settings_policy,gh_visibility_sync,gh_synced_at,archived,webhook_url,public_role,created_at,replaced_report_retention_days)
+		 VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,NULLIF($16::integer,0))`,
 		repository.ID, repository.Name, repository.OwnerID, repository.Slug, repository.OwnerUsername, repository.OwnerNamespaceID,
 		string(repository.Visibility), repository.SecretsPolicy, repository.SettingsPolicy, repository.GHVisibilitySync,
-		repository.GHSyncedAt, repository.Archived, repository.WebhookURL, repository.PublicRole, repository.CreatedAt); err != nil {
+		repository.GHSyncedAt, repository.Archived, repository.WebhookURL, repository.PublicRole, repository.CreatedAt, repository.ReplacedReportRetentionDays); err != nil {
 		return mapPGConstraint(err)
 	}
 	if _, err := tx.Exec(ctx,

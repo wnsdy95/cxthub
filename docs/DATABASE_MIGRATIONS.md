@@ -55,10 +55,10 @@ and offline tooling; production roots do not receive its apply capability.
 
 ## Current release catalog
 
-This source release requires the complete 179-file SQL bundle, from
-`0001_init.sql` through `0185_storage_move_summary.sql`. Its catalog
-digest is
-`33167dd2be1458e62c964f8a3f004d474948ed1a055da16f8cef3a8bbe3a1367`, matching
+This source release requires the complete 185-file SQL bundle, from
+`0001_init.sql` through `0185_storage_move_summary.sql`. Its
+catalog digest is
+`6d223b122c705024248b57c568c55d925633bf52b28743cd9b37a15bf0536692`, matching
 `releasedMigrationCatalogSHA256` in
 `backend/internal/adapters/store/migration_manifest.go`. Ship that exact bundle
 with the corresponding API, MCP, worker and operator artifacts. The current
@@ -134,6 +134,24 @@ migration is released. The new table needs runtime rights of its own:
 [Rights on the tables of this release](#rights-on-the-tables-of-this-release)
 describes. The new column needs none, because the rights on `users` are given
 on the whole table. Follow [Upgrading to 0172](#upgrading-to-0172) below.
+
+**`0184_anchored_session_replaced_reports.sql` only adds; it destroys
+nothing.** It creates `anchored_session_replaced_reports`, where the server
+keeps a session report that a report dropping records replaced, with the
+revision that replaced it and when, with an index on `(repo_id, replaced_at)`.
+It also adds `repositories.replaced_report_retention_days`, NULL in every
+row: the retention period a manager of the CXTHub repository may set in its
+settings, a whole number of days from 1 to 3650. While a row names a
+conversation document, no replacement or removal deletes that document. A row
+is kept with no time limit unless its repository has a period; then the API's
+maintenance deletes the row once it was replaced longer ago than the period,
+and then each document only it named. Rows go with their repository through
+the foreign key. The table needs runtime rights of its own:
+`schemas/db/runtime_rights/0184.sql` gives them; the new column needs none,
+because the rights on `repositories` are given on the whole table. Follow
+[Upgrading to 0184](#upgrading-to-0184) below, and see
+[Recovering a replaced session report](#recovering-a-replaced-session-report)
+for what it keeps and how to read it.
 
 There is no automatic destructive schema downgrade. Do not remove Codex
 settings, edit migration receipts, rewrite historical SQL, or point an old
@@ -301,7 +319,8 @@ Migration 0175 creates no table. It creates `cxt_billing_put_policy`, the one
 function through which billing puts its policy on a space: the runtime
 principals may change only what is measured in `storage_accounts`, never a
 policy, and the function runs with the rights of the migration principal and
-takes only billing's own policies (measured only, or Pro's 100 GiB). 0175 takes
+takes only billing's own policies (measured only, or Pro's storage: 100 GiB
+in 0175, 10 GiB for each of 1 to 1,000 seats since 0178). 0175 takes
 its execution away from `PUBLIC`; its script gives it to each principal that
 writes `repos`, and grants nothing else:
 
@@ -325,8 +344,94 @@ psql "$CXT_POSTGRES_DSN" -v ON_ERROR_STOP=1 -f schemas/db/runtime_rights/0176.sq
 
 Without it every transfer request, every list of requests and every
 repository settings page answers "internal server error" (the log says
-`permission denied for table repository_transfers`). The one-off Render job
-(`deploy/render-runtime-rights.yaml`) runs the five scripts in order.
+`permission denied for table repository_transfers`).
+
+Migration 0179 creates three tables, `storage_repository_accounts`,
+`storage_repository_objects` and `storage_repository_ledger`: storage counted
+by repository (Free's 1 GiB is a repository's limit). Its
+script follows the rule for `storage_accounts`: a principal that writes `repos`
+may change only what is measured in a repository's account (never the plan,
+the bytes included, the grace or the policy revision), writes its objects,
+appends to its ledger, reads the view `storage_repository_source_objects`, and
+may execute `cxt_billing_put_repository_policy`, through which billing puts a
+repository's policy, and the two functions that settle a first measurement
+(`cxt_storage_settle_space_measure`, `cxt_storage_settle_repository_measure`,
+which mark an account measured: the principal may not write `measured`
+itself), and records the storage worker's backoff after a failed first
+measurement (`measure_after`, `measure_failures` on both accounts). A
+principal that only reads `repos` reads the three tables and the view.
+
+```sh
+psql "$CXT_POSTGRES_DSN" -v ON_ERROR_STOP=1 -f schemas/db/runtime_rights/0179.sql
+```
+
+Without it every upload the storage triggers count (documents, settings,
+secrets, session reports and notes) fails (the log says `permission denied for
+table storage_repository_accounts`). The one-off Render job
+(`deploy/render-runtime-rights.yaml`) runs every script in order.
+
+Migration 0180 creates one table, `enterprise_join_requests`, the requests for
+an organization to join an enterprise. Its script is the one for 0176: a
+principal that reads `repos` reads it, a principal that writes `repos`
+inserts and updates in it, and none may delete from it (an answered request
+is the record of who asked and who answered).
+
+```sh
+psql "$CXT_POSTGRES_DSN" -v ON_ERROR_STOP=1 -f schemas/db/runtime_rights/0180.sql
+```
+
+Without it every join request and every list of them answers "internal server
+error" (the log says `permission denied for table enterprise_join_requests`).
+
+Migration 0181 creates one function, `cxt_release_repository_path`, through
+which the server releases the old address of a repository that moved away
+when another repository takes it over. It runs with the rights of the
+principal that applied the migration and deletes only old addresses, never the
+one a repository has now; its execution is revoked from `PUBLIC`. Its script
+gives a principal that writes `repos` the right to execute it, and nothing on
+`repository_path_aliases`:
+
+```sh
+psql "$CXT_POSTGRES_DSN" -v ON_ERROR_STOP=1 -f schemas/db/runtime_rights/0181.sql
+```
+
+Without it creating or renaming a repository at an old address of another
+answers "internal server error" (the log says `permission denied for function
+cxt_release_repository_path`); every other request works.
+
+Migration 0182 creates one table, `billing_coverage_refunds`, the refunds of
+organizations' own plans that ended when their enterprise's Enterprise plan
+began to cover them. Its script is the one for 0176: a principal that reads
+`repos` reads it, a principal that writes `repos` inserts and updates in it,
+and none may delete from it. The column it adds to `billing_subscriptions`
+needs no script: the principals that write that table update all its columns.
+
+```sh
+psql "$CXT_POSTGRES_DSN" -v ON_ERROR_STOP=1 -f schemas/db/runtime_rights/0182.sql
+```
+
+Without it an organization cannot join an enterprise on Enterprise and the
+billing pass fails (the log says `permission denied for table
+billing_coverage_refunds`).
+
+Migration 0184 creates one table, `anchored_session_replaced_reports`, the
+session reports kept after a replacement that dropped records. Its script
+gives rights only to a principal that writes `repos`: it reads, inserts,
+updates and deletes in it (a kept report is deleted when its repository's
+retention period ends or its session is removed). A principal that only reads
+`repos`, such as a read-only MCP account, gets nothing and loses any right it
+had on the table, since no reader is given a kept report. The column 0184
+adds to `repositories` needs nothing.
+
+```sh
+psql "$CXT_POSTGRES_DSN" -v ON_ERROR_STOP=1 -f schemas/db/runtime_rights/0184.sql
+```
+
+Without it every session report that replaces another, every removal of a
+session and every pass of the replaced report cleanup answers "internal
+server error" or logs the error (the log says `permission denied for table
+anchored_session_replaced_reports`). The one-off Render job
+(`deploy/render-runtime-rights.yaml`) runs every script in order.
 
 ## Operator image and invocation
 
@@ -540,18 +645,38 @@ when each cxt uploads its sessions again.
 
 ### Upgrading to 0185
 
-A database that holds 0178 needs only 0185. It adds the function
-`cxt_storage_move` and points the trigger function
-`cxt_storage_ownership_change` at it; it changes no row and adds no table.
+A database that holds 0184 needs only 0185. It adds the function
+`cxt_storage_move`, points the trigger function
+`cxt_storage_ownership_change` at it, and rewrites the blob part of the views
+`storage_source_objects` and `storage_repository_source_objects` (0179); it
+changes no row and adds no table.
+
 When a repository changes space (a transfer, or a repo that joins a
 repository of another space), each space's storage is reconciled as before,
 but the space gets one `ownership.changed` ledger row instead of one per
 object. Its `delta_bytes` is the sum of the changes and its `bytes_after` the
 new total. Its `object_key` names what moved and how many objects changed:
 `repository:<repository id>;objects=<n>`, or `repo:<repo id>;objects=<n>`.
-The objects are written with one `DELETE` and one `INSERT` per space, and
-the blob part of the view `storage_source_objects` measures each document
-once instead of sorting the documents' bodies (same rows).
+The objects are written with one `DELETE` and one `INSERT` per space.
+
+- The row covers every difference the space has at that moment: an object
+  that had drifted from its source before the move is corrected by it and
+  counted in its row, as 0178 counted it in an `ownership.changed` row of its
+  own.
+- If one statement moves several repositories, the row names the first
+  repository whose trigger ran; the others find nothing left to change and
+  write no row.
+- A space that 0179 has not measured yet is reconciled as before 0185: its
+  first reconciliation is corrective, writes a row per object and measures
+  it.
+- The repository accounts of 0179 are reconciled as 0179 does it. A transfer
+  does not change them; a repo that joins another repository moves what it
+  holds between the two repositories' accounts.
+
+The two views measured each document once per repository row that names it
+and sorted the joined rows, bodies included: 33 MB spilled to disk for
+58,470 documents. They now pick the distinct documents first and measure each
+once. Their rows are the same.
 
 With 0178 the first transfer on production (58,470 objects, 0.1 CPU) took
 about two minutes and wrote 58,471 ledger rows to each space; uploads and
@@ -567,23 +692,313 @@ shows the move as one change of the summed size, and the byte-hours of a
 pay-as-you-go space are the same, since all rows of one transaction share one
 time and only the last running total of a transaction counts. Uploads,
 deletions and a corrective reconciliation (`cxt_storage_reconcile`, the
-"reconcile" button and the daily pass) still write one row per object. Rows
-written before 0185 stay as they are.
+"reconcile" button and the storage worker) still write one row per object.
+Rows written before 0185 stay as they are.
 
 The function runs with the caller's rights, as 0044's storage functions do,
-and writes only columns the runtime role may already write, so there is no
-rights step. The window is the one for [0178](#upgrading-to-0178): stop the
-API and MCP, take a schema-only backup with rights, apply with the operator
-image of this release (`{"mode":"apply","applied":1,"verified":true}`), check
-without `--apply`, and deploy both services of this release. It takes the
-locks of `CREATE FUNCTION` and `CREATE OR REPLACE FUNCTION` only and runs in
-well under a second, whatever the size of the tables. To see that it worked:
+and writes only columns the runtime role may already write, and `CREATE OR
+REPLACE` keeps owners and grants, so there is no rights step. The window is
+the one for [0179](#upgrading-to-0179), and 0185 needs nothing after
+`--apply`. When it ships with 0179 to 0184, apply them in the same window; the
+rights scripts of those migrations run as their sections say.
+
+Locks: `CREATE OR REPLACE VIEW` takes an `ACCESS EXCLUSIVE` lock on each of
+the two views until the migration commits, so any reconciliation or upload
+trigger that reads them waits for it; the function changes take the locks of
+`CREATE FUNCTION` only. The migration runs in well under a second whatever the
+size of the tables. It sets `lock_timeout` to 5 s, so it fails, changing
+nothing, rather than queue behind a long reader; with the services stopped
+nothing should be reading. To see that it worked:
 
 ```sql
 SELECT pg_get_functiondef('cxt_storage_ownership_change()'::regprocedure) LIKE '%cxt_storage_move%';  -- true
 ```
 
 0185 is fixed forward: a previous release reads the ledger the same way.
+
+### Upgrading to 0184
+
+A database that holds 0183 needs only 0184. It adds the empty table
+`anchored_session_replaced_reports` and the column
+`repositories.replaced_report_retention_days`, NULL in every row, and changes
+no row. Adding a column with no default rewrites no row, but it holds the
+`ACCESS EXCLUSIVE` lock on `repositories` until the migration commits, and
+its `CHECK` reads every row of the table under that lock (about 15 ms for
+400,000 rows). The API and MCP are stopped during the window anyway, so no
+request waits on it. From this release a session report that leaves out records
+the stored one held is still taken, but the report it replaces is kept with
+its conversation, with no time limit unless a manager of the repository sets
+a retention period, instead of the conversation being deleted at once; see
+[Recovering a replaced session report](#recovering-a-replaced-session-report).
+
+The window is the one for [0176](#upgrading-to-0176) with this release's
+rights step: stop the API and MCP of the previous release, take a schema-only
+backup with rights and check it reads back, apply with the operator image of
+this release (`{"mode":"apply","applied":1,"verified":true}`), run
+`schemas/db/runtime_rights/0184.sql` as the migration principal (one `NOTICE`
+per principal with rights on `repos`), check without `--apply`, and deploy
+both services of this release (each logs `schema: verified`).
+
+To see that it worked, as the operator:
+
+```sql
+SELECT version FROM schema_migrations WHERE version = '0184_anchored_session_replaced_reports.sql';
+SELECT r.rolname, has_table_privilege(r.oid, 'public.anchored_session_replaced_reports', 'INSERT'),
+       has_table_privilege(r.oid, 'public.anchored_session_replaced_reports', 'DELETE')
+  FROM pg_roles r
+ WHERE r.oid IN (SELECT (aclexplode(c.relacl)).grantee FROM pg_class c WHERE c.oid = 'public.repos'::regclass);
+```
+
+0184 is fixed forward.
+
+### Upgrading to 0183
+
+A database that holds 0182 needs only 0183. Pro is now sold for each writer
+of a space, with 10 GiB for each seat, and Basic is sold no more (see
+[pricing](PRICING.md)). 0183 replaces `cxt_billing_put_policy` so that it
+puts Pro on a space for any whole number of seats from 1 to 1,000, and no
+longer Basic, and makes a repository's plan Free's 1 GiB or none
+(`storage_repository_accounts` and `cxt_billing_put_repository_policy` no
+longer take Basic; a repository account on Basic, which no release put there,
+is put back on Free). It also keeps each subscription's PayPal payer, with a
+unique index that lets one payer have the launch promotion once. `CREATE OR
+REPLACE` keeps the functions' owners and the rights
+`schemas/db/runtime_rights/0175.sql` and `0179.sql` gave, so there is no
+rights step. It changes no other row.
+
+A Basic or Pro subscription bought at the earlier prices would no longer be
+followed by this release: its PayPal plan is none of the new ones, and the
+space would keep storage nobody pays for. 0183 stops, changing nothing, with
+`a Basic or Pro subscription at the earlier prices is still live: end it
+before 0183`, while one is active, approved, suspended, cancelled with paid
+time left, or awaiting approval since less than three days. A subscription
+an enterprise's Enterprise plan ended (`ended_at`, 0182) is not live, whatever
+PayPal says, and does not stop it. Before the
+window, look, as the operator (read only):
+
+```sql
+SELECT provider, tier, status, count(*), max(current_period_end) AS paid_until, max(created_at) AS latest
+  FROM billing_subscriptions
+ GROUP BY provider, tier, status
+ ORDER BY provider, tier, status;
+```
+
+Only `enterprise` rows, or `basic` and `pro` rows that ended, may remain. End
+an operator grant with `cxt-admin billing-grant --revoke GRANT_ID --actor NAME
+--apply` and give it again with this release (`--space SLUG`, at least the
+seats its writers need). Cancel a PayPal one at PayPal and refund what is
+owed; with billing off, as before this release, there is none.
+
+Create the four Pro plans at PayPal before the window (`TIERS=PRO
+scripts/paypal-billing-setup.sh sandbox|live OUT_DIR`, with `PRODUCT_ID` of
+the existing product) and set the four `PAYPAL_PLAN_PRO_*` variables of
+`cxthub-api` to them; the `PAYPAL_PLAN_BASIC_*` variables are read no more
+and may be deleted. A plan the server does not find at PayPal at the new
+prices refuses checkout and is logged (`billing: plans refused for checkout
+...`); billing stays off while `PAYPAL_ENV` is empty.
+
+The window is the one for [0182](#upgrading-to-0182), and 0179 to 0183 ship
+together in one: stop the API and MCP,
+take a schema-only backup with rights, apply with the operator image of this
+release (`{"mode":"apply","applied":1,"verified":true}`), check without
+`--apply`, and deploy both services of this release (each logs `schema:
+verified`). To see that it worked:
+
+```sql
+SELECT version FROM schema_migrations WHERE version = '0183_billing_pro_seats.sql';
+SELECT pg_get_functiondef('public.cxt_billing_put_policy(text, text, bigint)'::regprocedure) LIKE '%10737418240000%';  -- true
+```
+
+0183 is fixed forward.
+
+### Upgrading to 0182
+
+A database that holds 0181 needs only 0182. It adds the column `ended_at` to
+`billing_subscriptions` and the empty table `billing_coverage_refunds`, lets
+`billing_state` also keep when the operator was last told about each space or
+enterprise (so an operator alert repeats at most once a day, across restarts),
+adds `billing_subscriptions.paypal_env` (the PayPal environment a subscription
+was made in) and `billing_coverage_refunds.claimed_until` (a pass claims a
+refund before settling it, so two processes never settle one), and changes no
+row. Billing records the environment of each subscription it stores from
+then on. The subscriptions stored before have none, and nothing guesses it:
+before switching to live, in the window, record them as the sandbox ones they
+are, once, as the operator:
+
+```sql
+UPDATE billing_subscriptions SET paypal_env = 'sandbox' WHERE provider = 'paypal' AND paypal_env IS NULL;
+```
+
+Billing that runs in live then ends a subscription recorded as made in the
+sandbox, but only once live PayPal answers that it does not know it (it no
+longer entitles; there is nothing to cancel or refund), and settles its
+coverage refund with nothing to refund. Billing that runs in sandbox never
+ends a subscription or gives up a refund for its environment, so a server set
+to sandbox by mistake changes no live subscription: a refund PayPal does not
+know then goes to the operator (`billing: operator alert: refund by hand`). A
+subscription with no recorded environment is never ended for it. From this release an organization that joins an enterprise
+on Enterprise is on Enterprise at once: its own plan ends there and then, the
+days of its period left are refunded from its last payment, and it is on Free
+should it leave the enterprise.
+
+The window is the one for [0179](#upgrading-to-0179) with this release's
+rights step: run `schemas/db/runtime_rights/0182.sql` after `--apply` (one
+`NOTICE` per principal with rights on `repos`). When 0177 to 0182 ship
+together, apply them in the same window and run their scripts in order. With
+billing on, the first pass after the deploy ends the own plans of
+organizations their enterprises already cover, and refunds them; the log says
+`billing: refunded` for each, and `billing: operator alert: refund by hand` for
+a payment PayPal no longer refunds.
+
+To see that it worked, as the operator:
+
+```sql
+SELECT version FROM schema_migrations WHERE version = '0182_billing_coverage_refunds.sql';
+SELECT state, count(*), sum(refund_cents) FROM billing_coverage_refunds GROUP BY state;
+```
+
+0182 is fixed forward: a previous release ignores the column and the table,
+and would let an ended plan entitle again until its period ends.
+
+### Upgrading to 0181
+
+A database that holds 0180 needs only 0181. It adds the function
+`cxt_release_repository_path` and changes no row. From this release an owner
+of a namespace can give a repository's old address to another repository of
+the namespace, and cxt keeps the content ID the server gives it.
+
+The window is the one for [0179](#upgrading-to-0179) with this release's
+rights step: run `schemas/db/runtime_rights/0181.sql` after `--apply` (one
+`NOTICE` per principal with rights on `repos`). When 0177 to 0181 ship
+together, apply them in the same window and run their scripts in order.
+
+To see that it worked, as the operator:
+
+```sql
+SELECT version FROM schema_migrations WHERE version = '0181_repository_path_release.sql';
+SELECT r.rolname, has_function_privilege(r.oid, 'public.cxt_release_repository_path(text[], text)', 'EXECUTE'),
+       has_table_privilege(r.oid, 'public.repository_path_aliases', 'DELETE')
+  FROM pg_roles r
+ WHERE r.oid IN (SELECT (aclexplode(c.relacl)).grantee FROM pg_class c WHERE c.oid = 'public.repos'::regclass);
+```
+
+0181 is fixed forward: a previous release does not call the function, and a
+repository that took over an old address keeps it.
+
+### Upgrading to 0180
+
+A database that holds 0179 needs only 0180. It adds the empty table
+`enterprise_join_requests` and changes no row. From this release an
+organization joins an enterprise by request and acceptance (an owner of both
+still joins at once), only the enterprise's owners and admins remove one, an
+organization is shown only to its members.
+
+The window is the one for [0179](#upgrading-to-0179) with this release's
+rights step: run `schemas/db/runtime_rights/0180.sql` after `--apply` (one
+`NOTICE` per principal with rights on `repos`). When 0177 to 0180 ship
+together, apply them in the same window and run the scripts in order.
+
+To see that it worked, as the operator:
+
+```sql
+SELECT version FROM schema_migrations WHERE version = '0180_enterprise_join_requests.sql';
+SELECT r.rolname, has_table_privilege(r.oid, 'public.enterprise_join_requests', 'INSERT'),
+       has_table_privilege(r.oid, 'public.enterprise_join_requests', 'DELETE')
+  FROM pg_roles r
+ WHERE r.oid IN (SELECT (aclexplode(c.relacl)).grantee FROM pg_class c WHERE c.oid = 'public.repos'::regclass);
+```
+
+0180 is fixed forward: a previous release ignores the table.
+
+### Upgrading to 0179
+
+A database that holds 0178 needs only 0179. It counts storage by repository as
+well as by space:
+
+- Each repository gets a storage account that counts everything it holds,
+  including a document it shares with another repository of its space
+  (Free's 1 GiB limits one repository). A space's account still counts what
+  the space holds once (Pro's storage is shared by the space's
+  repositories).
+- Both accounts now also count the bodies of session reports and of notes,
+  which users upload and can delete. What the server derives (the Git host's
+  records, read indexes, usage counters) is not counted.
+- Billing puts a repository's policy through `cxt_billing_put_repository_policy`
+  only: Free's 1 GiB, or none where its space's Pro, its enterprise's
+  Enterprise or a plan the operator provisioned covers it. A repository that
+  existed before 0179 and holds more than 1 GiB when billing first puts Free
+  on it may hold up to 10 GiB for 7 days; then, past 1 GiB, it takes no new
+  upload until it holds less or its space has Pro. Nothing is deleted, and
+  everything stays readable.
+- It corrects `cxt_billing_put_policy` (0175), which let a policy with no plan
+  but with bytes included through, and keeps the rights 0175.sql gave it.
+  0183 then puts Pro by seat and takes Basic away, from spaces and from
+  repositories.
+
+0179 measures nothing itself: it creates the tables, views, functions and
+triggers, adds the column `measured` to `storage_accounts`, and gives every
+space and every repository that exists an unmeasured account, one row each.
+It takes well under a second whatever the database holds (47 ms on 58,464
+objects in one space) and holds its locks only that long: `ACCESS EXCLUSIVE`
+on `storage_accounts` for the new column and its default (both change only
+the catalog), `SHARE ROW EXCLUSIVE` on `anchored_sessions` and
+`anchored_notes` for their new triggers, and the replaced views.
+
+The storage worker (in `cxt-worker`, or in the API without external workers)
+then measures each space and repository once, in the background, with the
+single-pass reconcile of 0178: one at a time, each in its own transaction,
+with a pause between them and at most 20 s of each minute, spaces first. The
+flag `measured` is its progress, so a restart resumes where it stopped. It
+logs `storage: first measurement: N spaces and repositories to measure`, then
+what each minute measured and how many are left, and
+`storage: first measurement done: every space and repository is measured`.
+A space or repository whose measurement fails waits before it is tried
+again (from a minute, doubling, up to six hours, in `measure_after`), and the
+others go on; at five failures the log says `storage: operator alert: the
+first measurement of ... failed 5 times`. When every space or repository due
+is locked by uploads, the worker waits for the oldest, at most two seconds,
+so none is passed over for good. The daily reconciliation waits while the
+first measurement has work to do, and goes on once what is left only waits
+after failures. Until a space or repository is measured no limit refuses its uploads, and the billing page shows it as
+metering; a repository that predates the limits gets its 7 days' grace when
+it is measured, if billing put Free on it before. A space or repository made
+after 0179 starts measured. While the worker measures a space or repository,
+an upload to it waits for that transaction: on 58,464 objects in one space
+on one CPU, 0.4 s for the space and 1.8 s for its repository, which holds
+every object anew (a review measured 0.9 s and 2.8 s on one core); the other
+600 took 1.2 s in all. On production's 0.1-CPU database expect roughly ten
+times that: an upload to the space or repository being measured may wait
+20 to 30 seconds, once, while its first measurement runs.
+
+A previous release does not start on a database with 0179, and this release
+does not start before 0179 is applied, so the window is the one for
+[0176](#upgrading-to-0176) with this release's rights step:
+stop the API and MCP of the previous release, take a schema-only backup with
+rights and check it reads back, apply with the operator image of this release
+(`{"mode":"apply","applied":1,"verified":true}`), run
+`schemas/db/runtime_rights/0179.sql` as the migration principal (one `NOTICE`
+per principal with rights on `repos`), check without `--apply`, and deploy
+both services of this release (each logs `schema: verified`). With billing on,
+the first pass after the deploy puts each repository's policy within five
+minutes.
+
+To see that it worked, as the operator:
+
+```sql
+SELECT version FROM schema_migrations WHERE version = '0179_repository_storage.sql';
+SELECT (SELECT count(*) FROM storage_repository_accounts) AS accounts, (SELECT count(*) FROM repositories) AS repositories,
+       (SELECT count(*) FROM storage_repository_accounts WHERE current_bytes > 1073741824) AS over_free;
+-- What the worker has left to measure: 0 once it logs that it is done.
+SELECT (SELECT count(*) FROM storage_accounts WHERE NOT measured) AS spaces,
+       (SELECT count(*) FROM storage_repository_accounts WHERE NOT measured) AS repositories;
+SELECT r.rolname, has_column_privilege(r.oid, 'public.storage_repository_accounts', 'current_bytes', 'UPDATE') AS measures,
+       has_column_privilege(r.oid, 'public.storage_repository_accounts', 'plan', 'UPDATE') AS writes_plan,
+       has_function_privilege(r.oid, 'public.cxt_billing_put_repository_policy(text, text, bigint)', 'EXECUTE') AS puts_policy
+  FROM pg_roles r
+ WHERE r.oid IN (SELECT (aclexplode(c.relacl)).grantee FROM pg_class c WHERE c.oid = 'public.repos'::regclass);
+```
+
+0179 is fixed forward.
 
 ### Upgrading to 0178
 
@@ -950,14 +1365,82 @@ the audit command run after them:
 
 A session report replaced by one that no longer names the earlier
 conversation (a reading of the tool's records that lacked them) takes that
-conversation off the server: the documents the earlier report named are
-deleted with the replacement when no other report names them, and the
-uploader's own copy under `.cxt/sessions` is replaced too. A point-in-time copy
-of the database from before the replacement still holds both.
+conversation out of the session: the uploader's own copy under
+`.cxt/sessions` is replaced too, and before migration 0184 the documents the
+earlier report named were deleted with the replacement when no other report
+named them. A point-in-time copy of the database from before the replacement
+still holds both.
 `cxt-admin export-anchored-session` reads the report and its conversation from
 that copy and writes them as cxt keeps a session it sent, under a new session
 identifier; `cxt segments resend` then sends that copy to the server as a
 session of its own, beside the one the server holds, which is left as it is.
+
+### What the server keeps after a replacement that drops records
+
+From migration 0184, when a report replaces one whose records it does not
+all hold, the server still stores the new report, but keeps the one it
+replaces as it was stored (archive mark included), with every conversation
+document it names. It keeps them with no time limit by default. A manager of
+the CXTHub repository may set a retention period on the repository's settings
+page ("Keep replaced session reports"), a whole number of days from 1 to
+3650; it is stored in `repositories.replaced_report_retention_days`, and each
+change writes the audit entry `repository.replaced_report_retention.updated`
+in an organization's repository. A report drops records when it holds fewer
+records than the stored one, or when a record that ends one of the stored
+report's ranges is named at an earlier position, or another record is named
+in its place (`domain.AnchoredRecordsDropped`; a tool that began the
+session's file anew sends such a report even when it is longer). A
+replacement that drops nothing deletes, as before, the documents it no longer
+names. The API logs each report it keeps:
+
+```text
+session report <repo> claude <id>: revision 60 (5 records) replaces revision 59 (100 records) and drops records; revision 59 is kept with its 3 conversation document(s) for the repository's retention period, with no time limit unless one is set
+```
+
+Nothing reads a kept report: the Sessions tab, the session's conversation,
+search and MCP read the stored report, and no route serves a
+document by its hash. Its documents stay in `repo_blobs`, so they keep
+counting toward the space's storage until they are deleted, as they did
+before the replacement. Once a minute the API's `replaced-report-maintenance`
+worker reads each repository's period and deletes each kept report replaced
+longer ago than it, then each document it named that no stored report and no
+other kept report names, and logs
+`replaced session reports: repository <repo>: deleted ...`. Removing the
+session from the server deletes its kept reports, and the documents only they
+named, at once. A repository with no period, and a session of a `repos` row
+that belongs to no CXTHub repository, keep their reports until the session is
+removed. A change of the period applies at the next run: shortening it
+deletes, within a minute, the kept reports already older than the new period.
+
+To find what the server keeps, as the account that applied the migrations
+(no account that only reads `repos` may read the table) or the server's
+writing account:
+
+```sql
+SELECT k.repo_id, k.provider, k.session_id, k.revision, k.replaced_by, k.replaced_at,
+       w.replaced_report_retention_days AS retention_days, (k.body->>'records')::int AS records, k.body_hash, k.archived_at,
+       k.uploader, s.revision AS stored_revision, (s.body->>'records')::int AS stored_records
+  FROM anchored_session_replaced_reports k
+  JOIN repos r ON r.id = k.repo_id
+  LEFT JOIN repositories w ON w.id = r.repository_id
+  LEFT JOIN anchored_sessions s USING (repo_id, provider, session_id)
+ WHERE k.provider = 'claude' AND k.session_id = '<id>'
+ ORDER BY k.revision;
+```
+
+To keep one longer while it is looked at, ask a manager of the repository to
+clear the retention period (empty field) or set a longer one before the next
+run; the period applies to every kept report of the repository's sessions.
+
+A kept report is recovered with the steps below, with two differences. The
+copy of step 1 may be made at any moment while the server keeps it, also
+after the replacement, which extends recovery past the plan's point-in-time
+window. Step 3 adds `--replaced-revision <revision>`: the export then reads
+that kept revision instead of the stored report, with the same checks, and
+its output adds `replaced_by` and `replaced_at`. A revision
+the server does not keep is refused, with the query that lists what it keeps.
+
+### Recovering from a point-in-time copy
 
 1. Make the copy: on Render, the production database's point-in-time
    recovery, to a moment before the replacement, as a new database. The

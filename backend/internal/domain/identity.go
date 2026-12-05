@@ -165,6 +165,12 @@ type Repository struct {
 	// Archived makes the repository read-only. Because P1 never deletes history, archival is the terminal state.
 	// Every operation above viewer returns 403; the owner can unarchive the repository in settings.
 	Archived bool `json:"archived,omitempty"`
+	// ReplacedReportRetentionDays is how many days the server keeps a session
+	// report that a report dropping records replaced, with the conversation
+	// documents only it names (AnchoredReplacedReport). Zero, the default,
+	// keeps them with no time limit; otherwise it is 1 to
+	// MaxReplacedReportRetentionDays. Only a manager of the repository sets it.
+	ReplacedReportRetentionDays int `json:"replaced_report_retention_days,omitempty"`
 	// WebhookURL is an alert webhook (Slack incoming webhook compatible — {"text": ...} POST). Secrets changes and member joins enqueue durable delivery jobs; credentials are excluded from job status.
 	WebhookURL string    `json:"webhook_url,omitempty"`
 	CreatedAt  time.Time `json:"created_at"`
@@ -438,7 +444,17 @@ func ValidateRepositoryRecord(repositoryRecord Repository) error {
 	if !validPolicy(repositoryRecord.SecretsPolicy) || !validPolicy(repositoryRecord.SettingsPolicy) {
 		return fmt.Errorf("%w: invalid repository policy", ErrValidation)
 	}
+	if !ValidReplacedReportRetentionDays(repositoryRecord.ReplacedReportRetentionDays) {
+		return fmt.Errorf("%w: the retention period of replaced session reports is a whole number of days from 1 to %d, or none", ErrValidation, MaxReplacedReportRetentionDays)
+	}
 	return nil
+}
+
+// ValidReplacedReportRetentionDays reports whether days is a retention period
+// a repository can have: 0 (no time limit) or 1 to
+// MaxReplacedReportRetentionDays.
+func ValidReplacedReportRetentionDays(days int) bool {
+	return days >= 0 && days <= MaxReplacedReportRetentionDays
 }
 
 // ValidateMembershipRecord validates the identifiers and role of the membership at the storage boundary.

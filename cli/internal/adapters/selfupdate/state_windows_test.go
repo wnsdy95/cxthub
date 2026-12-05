@@ -17,7 +17,7 @@ import (
 // another user's file and another program.
 func TestWindowsFailsClosed(t *testing.T) {
 	ctx := context.Background()
-	store, home := testStore(t, nil)
+	store, home := newTestStore(t, nil)
 	if err := os.WriteFile(filepath.Join(home, "system-update.json"), []byte(`{"auto":"off"}`), 0o644); err != nil {
 		t.Fatal(err)
 	}

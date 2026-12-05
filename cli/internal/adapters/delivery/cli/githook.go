@@ -16,6 +16,7 @@ package cli
 
 import (
 	"context"
+	"runtime"
 	"strconv"
 
 	"github.com/wnsdy95/cxthub-cli/internal/adapters/gitctx"
@@ -29,16 +30,36 @@ func cxtRepoRoot(ctx context.Context, cwd string) string {
 	return cwd
 }
 
+// hookParentIsNotGit is whether the parent a hook script names is no Git
+// process: on Windows, where Git for Windows' MSYS sh runs the scripts.
+const hookParentIsNotGit = runtime.GOOS == "windows"
+
 // pushingProcess reads what the pre-push hook script says of itself: `wake
 // pre-push <the process that runs the hook>`. Any other words, those of
 // another hook or of a script an earlier version installed, name no push.
+// On Windows the number the script passes names no Windows process (see
+// platform.HookGitProcess), and any number is taken: the push is found
+// among this process's ancestors instead.
 func pushingProcess(rest []string) (int, bool) {
 	if len(rest) != 3 || rest[0] != "wake" || rest[1] != "pre-push" {
 		return 0, false
 	}
 	// The first process of a system is no Git, and nothing below it is a process.
 	process, err := strconv.Atoi(rest[2])
-	return process, err == nil && process > 1
+	return process, err == nil && (process > 1 || hookParentIsNotGit)
+}
+
+// runningHook is the hook whose script called cxt, by the name it gives:
+// `wake <name> ...` from this version's scripts, and the name alone from an
+// earlier version's.
+func runningHook(rest []string) string {
+	switch {
+	case len(rest) >= 2 && rest[0] == "wake":
+		return rest[1]
+	case len(rest) >= 1:
+		return rest[0]
+	}
+	return ""
 }
 
 // runGitHook handles `cxt git-hook <name>`. A Git hook only wakes the session
@@ -61,8 +82,9 @@ func runGitHook(ctx context.Context, c *Container, cwd string, rest []string) er
 	if !state.GitRepository || !state.Initialized {
 		return nil
 	}
-	// Scripts of an earlier version are replaced by the ones that only wake.
-	_ = githooks.Upgrade(state.WorktreeRoot)
+	// Scripts of an earlier version are replaced by the ones that only wake;
+	// on Windows the one running now is left for a later hook.
+	_ = githooks.Upgrade(state.WorktreeRoot, runningHook(rest))
 	if c == nil {
 		return nil
 	}

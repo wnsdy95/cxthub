@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/wnsdy95/cxthub-cli/internal/adapters/platform"
 	"github.com/wnsdy95/cxthub-cli/internal/domain"
 )
 
@@ -74,7 +75,7 @@ func (*BranchSummaryGiven) SetGivenBranch(ctx context.Context, cwd string, provi
 		err = closeErr
 	}
 	if err == nil {
-		err = os.Rename(pending.Name(), file)
+		err = platform.Rename(pending.Name(), file)
 	}
 	if err != nil {
 		_ = os.Remove(pending.Name())

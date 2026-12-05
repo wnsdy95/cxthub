@@ -114,15 +114,16 @@ func (s *PostgresStore) CreateRepository(ctx context.Context, repositoryRecord d
 		return storageWriteError(err)
 	}
 	_, err := s.db(ctx).Exec(ctx,
-		`INSERT INTO repositories (id, name, owner_id, slug, owner_username, owner_namespace_id, visibility, secrets_policy, settings_policy, gh_visibility_sync, gh_synced_at, archived, webhook_url, public_role)
-		 VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)
+		`INSERT INTO repositories (id, name, owner_id, slug, owner_username, owner_namespace_id, visibility, secrets_policy, settings_policy, gh_visibility_sync, gh_synced_at, archived, webhook_url, public_role, replaced_report_retention_days)
+		 VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,NULLIF($15::integer,0))
 		 ON CONFLICT (id) DO UPDATE SET name=EXCLUDED.name, slug=EXCLUDED.slug, owner_username=EXCLUDED.owner_username,
 		 owner_namespace_id=EXCLUDED.owner_namespace_id,
 		 visibility=EXCLUDED.visibility, secrets_policy=EXCLUDED.secrets_policy, settings_policy=EXCLUDED.settings_policy,
 		 owner_id=EXCLUDED.owner_id,
 		 gh_visibility_sync=EXCLUDED.gh_visibility_sync, gh_synced_at=EXCLUDED.gh_synced_at,
-		 archived=EXCLUDED.archived, webhook_url=EXCLUDED.webhook_url, public_role=EXCLUDED.public_role`,
-		repositoryRecord.ID, repositoryRecord.Name, repositoryRecord.OwnerID, repositoryRecord.Slug, repositoryRecord.OwnerUsername, pgNullableString(repositoryRecord.OwnerNamespaceID), string(repositoryRecord.Visibility), repositoryRecord.SecretsPolicy, repositoryRecord.SettingsPolicy, repositoryRecord.GHVisibilitySync, repositoryRecord.GHSyncedAt, repositoryRecord.Archived, repositoryRecord.WebhookURL, repositoryRecord.PublicRole)
+		 archived=EXCLUDED.archived, webhook_url=EXCLUDED.webhook_url, public_role=EXCLUDED.public_role,
+		 replaced_report_retention_days=EXCLUDED.replaced_report_retention_days`,
+		repositoryRecord.ID, repositoryRecord.Name, repositoryRecord.OwnerID, repositoryRecord.Slug, repositoryRecord.OwnerUsername, pgNullableString(repositoryRecord.OwnerNamespaceID), string(repositoryRecord.Visibility), repositoryRecord.SecretsPolicy, repositoryRecord.SettingsPolicy, repositoryRecord.GHVisibilitySync, repositoryRecord.GHSyncedAt, repositoryRecord.Archived, repositoryRecord.WebhookURL, repositoryRecord.PublicRole, repositoryRecord.ReplacedReportRetentionDays)
 	return storageWriteError(mapPGConstraint(err))
 }
 
@@ -131,8 +132,8 @@ func (s *PostgresStore) GetRepository(ctx context.Context, id string) (domain.Re
 		return domain.Repository{}, err
 	}
 	var repositoryRecord domain.Repository
-	err := s.db(ctx).QueryRow(ctx, `SELECT id, name, owner_id, COALESCE(slug,''), COALESCE(owner_username,''), COALESCE(owner_namespace_id,''), COALESCE(visibility,''), COALESCE(secrets_policy,''), COALESCE(settings_policy,''), COALESCE(gh_visibility_sync,false), gh_synced_at, COALESCE(archived,false), COALESCE(webhook_url,''), COALESCE(public_role,''), created_at FROM repositories WHERE id=$1`, id).
-		Scan(&repositoryRecord.ID, &repositoryRecord.Name, &repositoryRecord.OwnerID, &repositoryRecord.Slug, &repositoryRecord.OwnerUsername, &repositoryRecord.OwnerNamespaceID, &repositoryRecord.Visibility, &repositoryRecord.SecretsPolicy, &repositoryRecord.SettingsPolicy, &repositoryRecord.GHVisibilitySync, &repositoryRecord.GHSyncedAt, &repositoryRecord.Archived, &repositoryRecord.WebhookURL, &repositoryRecord.PublicRole, &repositoryRecord.CreatedAt)
+	err := s.db(ctx).QueryRow(ctx, `SELECT id, name, owner_id, COALESCE(slug,''), COALESCE(owner_username,''), COALESCE(owner_namespace_id,''), COALESCE(visibility,''), COALESCE(secrets_policy,''), COALESCE(settings_policy,''), COALESCE(gh_visibility_sync,false), gh_synced_at, COALESCE(archived,false), COALESCE(webhook_url,''), COALESCE(public_role,''), COALESCE(replaced_report_retention_days,0), created_at FROM repositories WHERE id=$1`, id).
+		Scan(&repositoryRecord.ID, &repositoryRecord.Name, &repositoryRecord.OwnerID, &repositoryRecord.Slug, &repositoryRecord.OwnerUsername, &repositoryRecord.OwnerNamespaceID, &repositoryRecord.Visibility, &repositoryRecord.SecretsPolicy, &repositoryRecord.SettingsPolicy, &repositoryRecord.GHVisibilitySync, &repositoryRecord.GHSyncedAt, &repositoryRecord.Archived, &repositoryRecord.WebhookURL, &repositoryRecord.PublicRole, &repositoryRecord.ReplacedReportRetentionDays, &repositoryRecord.CreatedAt)
 	if err != nil {
 		return domain.Repository{}, mapNoRows(err)
 	}
@@ -149,9 +150,9 @@ func (s *PostgresStore) GetRepository(ctx context.Context, id string) (domain.Re
 func (s *PostgresStore) GetRepositoryByPath(ctx context.Context, ownerUsername, slug string) (domain.Repository, error) {
 	var repositoryRecord domain.Repository
 	err := s.db(ctx).QueryRow(ctx,
-		`SELECT id, name, owner_id, COALESCE(slug,''), COALESCE(owner_username,''), COALESCE(owner_namespace_id,''), COALESCE(visibility,''), COALESCE(secrets_policy,''), COALESCE(settings_policy,''), COALESCE(gh_visibility_sync,false), gh_synced_at, COALESCE(archived,false), COALESCE(webhook_url,''), COALESCE(public_role,''), created_at
+		`SELECT id, name, owner_id, COALESCE(slug,''), COALESCE(owner_username,''), COALESCE(owner_namespace_id,''), COALESCE(visibility,''), COALESCE(secrets_policy,''), COALESCE(settings_policy,''), COALESCE(gh_visibility_sync,false), gh_synced_at, COALESCE(archived,false), COALESCE(webhook_url,''), COALESCE(public_role,''), COALESCE(replaced_report_retention_days,0), created_at
 		 FROM repositories WHERE owner_username=$1 AND slug=$2`, ownerUsername, slug).
-		Scan(&repositoryRecord.ID, &repositoryRecord.Name, &repositoryRecord.OwnerID, &repositoryRecord.Slug, &repositoryRecord.OwnerUsername, &repositoryRecord.OwnerNamespaceID, &repositoryRecord.Visibility, &repositoryRecord.SecretsPolicy, &repositoryRecord.SettingsPolicy, &repositoryRecord.GHVisibilitySync, &repositoryRecord.GHSyncedAt, &repositoryRecord.Archived, &repositoryRecord.WebhookURL, &repositoryRecord.PublicRole, &repositoryRecord.CreatedAt)
+		Scan(&repositoryRecord.ID, &repositoryRecord.Name, &repositoryRecord.OwnerID, &repositoryRecord.Slug, &repositoryRecord.OwnerUsername, &repositoryRecord.OwnerNamespaceID, &repositoryRecord.Visibility, &repositoryRecord.SecretsPolicy, &repositoryRecord.SettingsPolicy, &repositoryRecord.GHVisibilitySync, &repositoryRecord.GHSyncedAt, &repositoryRecord.Archived, &repositoryRecord.WebhookURL, &repositoryRecord.PublicRole, &repositoryRecord.ReplacedReportRetentionDays, &repositoryRecord.CreatedAt)
 	if errors.Is(mapNoRows(err), domain.ErrNotFound) {
 		if alias, aliasErr := s.repositoryAlias(ctx, "handle:"+ownerUsername, slug); aliasErr == nil {
 			return s.GetRepository(ctx, alias.RepositoryID)
@@ -174,9 +175,9 @@ func (s *PostgresStore) GetRepositoryByNamespacePath(ctx context.Context, namesp
 	}
 	var repositoryRecord domain.Repository
 	err := s.db(ctx).QueryRow(ctx,
-		`SELECT id, name, owner_id, COALESCE(slug,''), COALESCE(owner_username,''), COALESCE(owner_namespace_id,''), COALESCE(visibility,''), COALESCE(secrets_policy,''), COALESCE(settings_policy,''), COALESCE(gh_visibility_sync,false), gh_synced_at, COALESCE(archived,false), COALESCE(webhook_url,''), COALESCE(public_role,''), created_at
+		`SELECT id, name, owner_id, COALESCE(slug,''), COALESCE(owner_username,''), COALESCE(owner_namespace_id,''), COALESCE(visibility,''), COALESCE(secrets_policy,''), COALESCE(settings_policy,''), COALESCE(gh_visibility_sync,false), gh_synced_at, COALESCE(archived,false), COALESCE(webhook_url,''), COALESCE(public_role,''), COALESCE(replaced_report_retention_days,0), created_at
 		 FROM repositories WHERE owner_namespace_id=$1 AND slug=$2`, namespaceID, slug).
-		Scan(&repositoryRecord.ID, &repositoryRecord.Name, &repositoryRecord.OwnerID, &repositoryRecord.Slug, &repositoryRecord.OwnerUsername, &repositoryRecord.OwnerNamespaceID, &repositoryRecord.Visibility, &repositoryRecord.SecretsPolicy, &repositoryRecord.SettingsPolicy, &repositoryRecord.GHVisibilitySync, &repositoryRecord.GHSyncedAt, &repositoryRecord.Archived, &repositoryRecord.WebhookURL, &repositoryRecord.PublicRole, &repositoryRecord.CreatedAt)
+		Scan(&repositoryRecord.ID, &repositoryRecord.Name, &repositoryRecord.OwnerID, &repositoryRecord.Slug, &repositoryRecord.OwnerUsername, &repositoryRecord.OwnerNamespaceID, &repositoryRecord.Visibility, &repositoryRecord.SecretsPolicy, &repositoryRecord.SettingsPolicy, &repositoryRecord.GHVisibilitySync, &repositoryRecord.GHSyncedAt, &repositoryRecord.Archived, &repositoryRecord.WebhookURL, &repositoryRecord.PublicRole, &repositoryRecord.ReplacedReportRetentionDays, &repositoryRecord.CreatedAt)
 	if errors.Is(mapNoRows(err), domain.ErrNotFound) {
 		if alias, aliasErr := s.repositoryAlias(ctx, namespaceID, slug); aliasErr == nil {
 			return s.GetRepository(ctx, alias.RepositoryID)
@@ -198,7 +199,7 @@ func (s *PostgresStore) ListRepositoriesForUser(ctx context.Context, userID stri
 		return nil, err
 	}
 	rows, err := s.db(ctx).Query(ctx,
-		`SELECT w.id, w.name, w.owner_id, COALESCE(w.slug,''), COALESCE(w.owner_username,''), COALESCE(w.owner_namespace_id,''), COALESCE(w.visibility,''), COALESCE(w.secrets_policy,''), COALESCE(w.settings_policy,''), COALESCE(w.gh_visibility_sync,false), w.gh_synced_at, COALESCE(w.archived,false), COALESCE(w.webhook_url,''), COALESCE(w.public_role,''), w.created_at FROM repositories w
+		`SELECT w.id, w.name, w.owner_id, COALESCE(w.slug,''), COALESCE(w.owner_username,''), COALESCE(w.owner_namespace_id,''), COALESCE(w.visibility,''), COALESCE(w.secrets_policy,''), COALESCE(w.settings_policy,''), COALESCE(w.gh_visibility_sync,false), w.gh_synced_at, COALESCE(w.archived,false), COALESCE(w.webhook_url,''), COALESCE(w.public_role,''), COALESCE(w.replaced_report_retention_days,0), w.created_at FROM repositories w
 		 WHERE w.owner_id=$1 OR EXISTS (SELECT 1 FROM memberships m WHERE m.repository_id=w.id AND m.user_id=$1)
  OR EXISTS (SELECT 1 FROM team_repository_grants g
  JOIN organizations o ON o.id=g.organization_id AND o.namespace_id=w.owner_namespace_id
@@ -218,7 +219,7 @@ func (s *PostgresStore) ListRepositoriesForUser(ctx context.Context, userID stri
 	var out []domain.Repository
 	for rows.Next() {
 		var repositoryRecord domain.Repository
-		if err := rows.Scan(&repositoryRecord.ID, &repositoryRecord.Name, &repositoryRecord.OwnerID, &repositoryRecord.Slug, &repositoryRecord.OwnerUsername, &repositoryRecord.OwnerNamespaceID, &repositoryRecord.Visibility, &repositoryRecord.SecretsPolicy, &repositoryRecord.SettingsPolicy, &repositoryRecord.GHVisibilitySync, &repositoryRecord.GHSyncedAt, &repositoryRecord.Archived, &repositoryRecord.WebhookURL, &repositoryRecord.PublicRole, &repositoryRecord.CreatedAt); err != nil {
+		if err := rows.Scan(&repositoryRecord.ID, &repositoryRecord.Name, &repositoryRecord.OwnerID, &repositoryRecord.Slug, &repositoryRecord.OwnerUsername, &repositoryRecord.OwnerNamespaceID, &repositoryRecord.Visibility, &repositoryRecord.SecretsPolicy, &repositoryRecord.SettingsPolicy, &repositoryRecord.GHVisibilitySync, &repositoryRecord.GHSyncedAt, &repositoryRecord.Archived, &repositoryRecord.WebhookURL, &repositoryRecord.PublicRole, &repositoryRecord.ReplacedReportRetentionDays, &repositoryRecord.CreatedAt); err != nil {
 			return nil, err
 		}
 		if err := domain.ValidateRepositoryRecord(repositoryRecord); err != nil {

@@ -80,9 +80,17 @@ func (service *IdentityService) UpdateAccount(ctx context.Context, user domain.U
 
 func (s *IdentityService) UpdateRepositorySettings(ctx context.Context, userID, repositoryID string, p RepositoryPatch) (domain.Repository, error) {
 	return repositoryIdentityResult(ctx, s, repositoryID, func(ctx context.Context) (domain.Repository, error) {
+		before, err := s.repositories.GetRepository(ctx, repositoryID)
+		if err != nil {
+			return domain.Repository{}, err
+		}
 		result, err := s.mutateUpdateRepositorySettings(ctx, userID, repositoryID, p)
 		if err == nil {
 			err = appendRepositoryAudit(ctx, s.repositories, userID, repositoryID, "repository.access_settings.updated")
+		}
+		if err == nil && result.ReplacedReportRetentionDays != before.ReplacedReportRetentionDays {
+			err = appendRepositoryAuditReason(ctx, s.repositories, userID, repositoryID, "repository.replaced_report_retention.updated",
+				replacedReportRetentionAuditReason(before.ReplacedReportRetentionDays, result.ReplacedReportRetentionDays))
 		}
 		return result, err
 	})
@@ -117,8 +125,23 @@ func (s *IdentityService) RemoveMember(ctx context.Context, actorID, repositoryI
 }
 
 func (s *IdentityService) CreateRepository(ctx context.Context, owner domain.User, name string) (domain.Repository, error) {
+	return s.createRepository(ctx, owner, name, false)
+}
+
+// CreateRepositoryTakingAddress creates a repository whose name may be the old
+// address of a repository that moved away: the address is taken over, and
+// leads to the new repository from then on.
+func (s *IdentityService) CreateRepositoryTakingAddress(ctx context.Context, owner domain.User, name string) (domain.Repository, error) {
+	return s.createRepository(ctx, owner, name, true)
+}
+
+func (s *IdentityService) createRepository(ctx context.Context, owner domain.User, name string, takeOver bool) (domain.Repository, error) {
 	return identityResult(ctx, s, func(ctx context.Context) (domain.Repository, error) {
-		return s.mutateCreateRepository(ctx, owner, name)
+		repository, err := s.mutateCreateRepository(ctx, owner, name, takeOver)
+		if err != nil {
+			return repository, err
+		}
+		return repository, s.putRepositoryStoragePolicy(ctx, repository.ID)
 	})
 }
 
@@ -157,8 +180,22 @@ func (s *IdentityService) UpdateOrganizationPolicy(ctx context.Context, actorID 
 }
 
 func (s *IdentityService) CreateOrganizationRepository(ctx context.Context, actor domain.User, organizationID, name string) (domain.Repository, error) {
+	return s.createOrganizationRepository(ctx, actor, organizationID, name, false)
+}
+
+// CreateOrganizationRepositoryTakingAddress is CreateRepositoryTakingAddress
+// in an organization.
+func (s *IdentityService) CreateOrganizationRepositoryTakingAddress(ctx context.Context, actor domain.User, organizationID, name string) (domain.Repository, error) {
+	return s.createOrganizationRepository(ctx, actor, organizationID, name, true)
+}
+
+func (s *IdentityService) createOrganizationRepository(ctx context.Context, actor domain.User, organizationID, name string, takeOver bool) (domain.Repository, error) {
 	return identityResult(ctx, s, func(ctx context.Context) (domain.Repository, error) {
-		return s.mutateCreateOrganizationRepository(ctx, actor, organizationID, name)
+		repository, err := s.mutateCreateOrganizationRepository(ctx, actor, organizationID, name, takeOver)
+		if err != nil {
+			return repository, err
+		}
+		return repository, s.putRepositoryStoragePolicy(ctx, repository.ID)
 	})
 }
 

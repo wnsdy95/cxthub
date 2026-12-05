@@ -12,7 +12,7 @@ import (
 func TestRemoteResolvesDisplayAddressBeforePersistingStableIdentity(t *testing.T) {
 	const display = "https://cxthub.example/acme/backend"
 	const original = "https://cxthub.example/acme/platform/backend"
-	for _, scenario := range []string{"success", "offline", "bad-hash", "other-host", "missing-boundary"} {
+	for _, scenario := range []string{"success", "kept", "offline", "bad-hash", "other-host", "missing-boundary"} {
 		t.Run(scenario, func(t *testing.T) {
 			cwd := t.TempDir()
 			c := &Container{ResolveConnection: func(_ context.Context, requested string) (domain.RepositoryConnection, error) {
@@ -23,8 +23,12 @@ func TestRemoteResolvesDisplayAddressBeforePersistingStableIdentity(t *testing.T
 				switch scenario {
 				case "offline":
 					return result, errors.New("server unavailable")
-				case "bad-hash":
+				case "kept":
+					// The repository's ID is the server's: not the one its
+					// address derives once it moved.
 					result.RepoID = remotecfg.RepoIDFor(display)
+				case "bad-hash":
+					result.RepoID = "not-a-content-hash"
 				case "other-host":
 					result.RemoteURL = "https://other.example/acme/backend"
 					result.RepoID = remotecfg.RepoIDFor(result.RemoteURL)
@@ -38,9 +42,16 @@ func TestRemoteResolvesDisplayAddressBeforePersistingStableIdentity(t *testing.T
 			if readErr != nil {
 				t.Fatal(readErr)
 			}
-			if scenario == "success" {
+			if scenario == "success" || scenario == "kept" {
 				if err != nil || remotes["review"] != original {
 					t.Fatalf("stable remote = %v, error %v", remotes, err)
+				}
+				want := remotecfg.RepoIDFor(original)
+				if scenario == "kept" {
+					want = remotecfg.RepoIDFor(display)
+				}
+				if id, err := remotecfg.RepoIDOf(context.Background(), cwd, original); err != nil || id != want {
+					t.Fatalf("the remote's repository ID = %s, error %v", id, err)
 				}
 			} else if err == nil || len(remotes) != 0 {
 				t.Fatalf("unverified connection persisted: %v, error %v", remotes, err)
@@ -95,6 +106,7 @@ func TestSetupRecognizesMigratedDisplayAddress(t *testing.T) {
 	const original = "https://cxthub.example/acme/platform/backend"
 	const display = "https://cxthub.example/acme/backend"
 	calls := 0
+	root := t.TempDir()
 	c := &Container{ResolveConnection: func(_ context.Context, address string) (domain.RepositoryConnection, error) {
 		calls++
 		if address != display {
@@ -102,19 +114,19 @@ func TestSetupRecognizesMigratedDisplayAddress(t *testing.T) {
 		}
 		return domain.RepositoryConnection{RepositoryID: "ws_0123456789abcdef0123456789abcdef", RemoteURL: original, RepoID: remotecfg.RepoIDFor(original)}, nil
 	}}
-	if same, err := setupRemoteMatches(context.Background(), c, original, display); err != nil || !same || calls != 1 {
+	if same, err := setupRemoteMatches(context.Background(), c, root, original, display); err != nil || !same || calls != 1 {
 		t.Fatalf("migrated connection same=%v calls=%d err=%v", same, calls, err)
 	}
-	if same, err := setupRemoteMatches(context.Background(), c, original, original); err != nil || !same || calls != 1 {
+	if same, err := setupRemoteMatches(context.Background(), c, root, original, original); err != nil || !same || calls != 1 {
 		t.Fatalf("unchanged connection should not need the server: same=%v calls=%d err=%v", same, calls, err)
 	}
-	if same, err := setupRemoteMatches(context.Background(), c, "https://cxthub.example/acme/other", display); err != nil || same {
+	if same, err := setupRemoteMatches(context.Background(), c, root, "https://cxthub.example/acme/other", display); err != nil || same {
 		t.Fatalf("distinct repository matched: same=%v err=%v", same, err)
 	}
 	c.ResolveConnection = func(context.Context, string) (domain.RepositoryConnection, error) {
 		return domain.RepositoryConnection{}, errors.New("offline")
 	}
-	if same, err := setupRemoteMatches(context.Background(), c, original, display); err == nil || same {
+	if same, err := setupRemoteMatches(context.Background(), c, root, original, display); err == nil || same {
 		t.Fatalf("unverified alias matched: same=%v err=%v", same, err)
 	}
 }

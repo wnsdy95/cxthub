@@ -193,6 +193,13 @@ func setField(ctx context.Context, root, key string, value any) error {
 // Add publishes only after connection work has completed. validateLocal may
 // reread local Git evidence but must not perform network or acquire store locks.
 func Add(ctx context.Context, expected Observation, name, url string, validateLocal func(context.Context) error) error {
+	return AddConnected(ctx, expected, name, url, "", validateLocal)
+}
+
+// AddConnected adds a remote with the content ID the server gave for its
+// address; an empty repoID, or the one the address derives, keeps nothing
+// (and forgets an ID kept for the address before).
+func AddConnected(ctx context.Context, expected Observation, name, url string, repoID domain.ContentHash, validateLocal func(context.Context) error) error {
 	canonical, err := canonicalRemotes(Remotes{name: url})
 	if err != nil {
 		return err
@@ -210,6 +217,11 @@ func Add(ctx context.Context, expected Observation, name, url string, validateLo
 				return err
 			}
 		}
+		// The ID is kept by address: another remote at the same address takes
+		// the one the server gave now, which this remote was registered under.
+		if err := keepRepoID(fields, canonical[name], repoID); err != nil {
+			return err
+		}
 		remotes[name] = canonical[name]
 		fields["remotes"], _ = json.Marshal(remotes)
 		return nil
@@ -225,10 +237,20 @@ func Remove(ctx context.Context, expected Observation, name string) error {
 		if err != nil {
 			return err
 		}
-		if _, ok := remotes[name]; !ok {
+		address, ok := remotes[name]
+		if !ok {
 			return fmt.Errorf("remote %q not found", name)
 		}
 		delete(remotes, name)
+		shared := false
+		for _, other := range remotes {
+			shared = shared || other == address
+		}
+		if !shared {
+			if err := keepRepoID(fields, address, ""); err != nil {
+				return err
+			}
+		}
 		fields["remotes"], _ = json.Marshal(remotes)
 		return nil
 	})

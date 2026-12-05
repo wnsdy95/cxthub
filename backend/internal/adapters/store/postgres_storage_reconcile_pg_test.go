@@ -39,15 +39,17 @@ BEGIN
  UPDATE storage_accounts SET reconciled_at=clock_timestamp(),reconcile_after=clock_timestamp()+interval '24 hours' WHERE namespace_id=ns;
 END $$`
 
-// storageOwnershipChangeReconcilePG is the ownership trigger function as it
-// was before 0185: it reconciled both spaces with cxt_storage_reconcile, which
-// writes one 'ownership.changed' ledger row per object.
+// storageOwnershipChangeReconcilePG is the ownership trigger function as 0179
+// left it, before 0185: it reconciled both spaces with cxt_storage_reconcile,
+// which writes one 'ownership.changed' ledger row per object.
 const storageOwnershipChangeReconcilePG = `CREATE OR REPLACE FUNCTION cxt_storage_ownership_change() RETURNS trigger LANGUAGE plpgsql AS $$
-DECLARE ns text;
+DECLARE ns text; repository text;
 BEGIN
  IF TG_TABLE_NAME='repos' THEN
  FOR ns IN SELECT DISTINCT owner_namespace_id FROM repositories WHERE id IN (OLD.repository_id,NEW.repository_id) AND owner_namespace_id IS NOT NULL ORDER BY owner_namespace_id LOOP
  PERFORM cxt_storage_reconcile(ns,false); END LOOP;
+ FOR repository IN SELECT id FROM repositories WHERE id IN (OLD.repository_id,NEW.repository_id) ORDER BY id LOOP
+ PERFORM cxt_storage_repository_reconcile(repository,false); END LOOP;
  ELSE
  FOR ns IN SELECT DISTINCT unnest(ARRAY[OLD.owner_namespace_id,NEW.owner_namespace_id]) AS id ORDER BY id LOOP
  IF ns IS NOT NULL THEN PERFORM cxt_storage_reconcile(ns,false); END IF; END LOOP;

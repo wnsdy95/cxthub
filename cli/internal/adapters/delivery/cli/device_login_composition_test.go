@@ -11,6 +11,7 @@ import (
 	"github.com/wnsdy95/cxthub-cli/internal/adapters/backendclient"
 	"github.com/wnsdy95/cxthub-cli/internal/domain"
 	"github.com/wnsdy95/cxthub-cli/internal/ports/outbound"
+	"github.com/wnsdy95/cxthub-cli/internal/testenv"
 )
 
 func testDeviceLoginContainer() *Container {
@@ -38,7 +39,7 @@ func (client *deviceLoginCompositionClient) VerifyToken(ctx context.Context, tok
 }
 
 func TestDeviceLoginRequiresCompositionBeforeSideEffects(test *testing.T) {
-	test.Setenv("HOME", test.TempDir())
+	testenv.SetHome(test, test.TempDir())
 	for _, container := range []*Container{nil, {}, {DeviceLoginClient: func(string) (outbound.DeviceLoginClient, error) { return nil, nil }}, {DeviceLoginClient: func(string) (outbound.DeviceLoginClient, error) {
 		var client *deviceLoginCompositionClient
 		return client, nil
@@ -56,7 +57,7 @@ func TestDeviceLoginRequiresCompositionBeforeSideEffects(test *testing.T) {
 }
 
 func TestDeviceLoginInjectedClientStaysBoundAcrossApproval(test *testing.T) {
-	test.Setenv("HOME", test.TempDir())
+	testenv.SetHome(test, test.TempDir())
 	test.Setenv("CXT_NO_BROWSER", "0")
 	ctx := context.WithValue(context.Background(), struct{}{}, "request-scope")
 	var calls []string
@@ -103,7 +104,7 @@ func TestDeviceLoginInjectedClientStaysBoundAcrossApproval(test *testing.T) {
 }
 
 func TestDeviceLoginFailedVerificationDoesNotStoreToken(test *testing.T) {
-	test.Setenv("HOME", test.TempDir())
+	testenv.SetHome(test, test.TempDir())
 	failure := errors.New("verification unavailable")
 	container := &Container{DeviceLoginClient: func(string) (outbound.DeviceLoginClient, error) {
 		return &deviceLoginCompositionClient{verify: func(context.Context, string) (string, error) { return "", failure }}, nil

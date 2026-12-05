@@ -22,19 +22,21 @@ func client(t *testing.T, fake *paypaltest.Server, secret string) *paypal.Client
 	return c
 }
 
-func TestAFlatPlanIsSubscribedWithoutAQuantity(t *testing.T) {
+// Every plan is sold by quantity: Pro by the seat, Enterprise by the bundle.
+// A subscription is created with the quantity bought, and never without one.
+func TestEverySubscriptionIsCreatedWithItsQuantity(t *testing.T) {
 	fake := paypaltest.New()
 	defer fake.Close()
 	c := client(t, fake, paypaltest.ClientSecret)
 	plan := paypaltest.PlanID(domain.BillingPlanKey{Tier: domain.BillingTierPro, Interval: domain.BillingAnnual, Promo: true})
-	request := outbound.BillingSubscriptionRequest{PlanID: plan, CustomID: "namespace:ns_1", ReturnURL: "https://cxthub.test/r", CancelURL: "https://cxthub.test/c", RequestID: "checkout-flat"}
+	request := outbound.BillingSubscriptionRequest{PlanID: plan, Quantity: 3, CustomID: "namespace:ns_1", ReturnURL: "https://cxthub.test/r", CancelURL: "https://cxthub.test/c", RequestID: "checkout-seats"}
 	created, err := c.CreateSubscription(context.Background(), request)
-	if err != nil || created.Quantity != 1 || strings.Contains(string(fake.Bodies["POST /v1/billing/subscriptions"]), "quantity") {
-		t.Fatalf("flat subscription %+v %v %s", created, err, fake.Bodies["POST /v1/billing/subscriptions"])
+	if err != nil || created.Quantity != 3 || !strings.Contains(string(fake.Bodies["POST /v1/billing/subscriptions"]), `"quantity":"3"`) {
+		t.Fatalf("Pro subscription %+v %v %s", created, err, fake.Bodies["POST /v1/billing/subscriptions"])
 	}
-	request.Quantity = 3
-	if _, err := c.CreateSubscription(context.Background(), request); err == nil {
-		t.Fatal("the stand-in took a quantity on a plan without one")
+	request.Quantity = 0
+	if _, err := c.CreateSubscription(context.Background(), request); !errors.Is(err, domain.ErrValidation) {
+		t.Fatalf("a subscription without a quantity: %v", err)
 	}
 }
 
@@ -103,15 +105,15 @@ func TestPlansAreReadInTheServersTerms(t *testing.T) {
 	fake := paypaltest.New()
 	defer fake.Close()
 	c := client(t, fake, paypaltest.ClientSecret)
-	flat, err := c.GetPlan(context.Background(), paypaltest.PlanID(domain.BillingPlanKey{Tier: domain.BillingTierBasic, Interval: domain.BillingAnnual, Promo: true}))
+	seats, err := c.GetPlan(context.Background(), paypaltest.PlanID(domain.BillingPlanKey{Tier: domain.BillingTierPro, Interval: domain.BillingAnnual, Promo: true}))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if flat.QuantitySupported || flat.Status != "ACTIVE" || len(flat.Cycles) != 2 || !flat.Cycles[0].Trial || flat.Cycles[0].Unit != "YEAR" {
-		t.Fatalf("flat plan %+v", flat)
+	if !seats.QuantitySupported || seats.Status != "ACTIVE" || len(seats.Cycles) != 2 || !seats.Cycles[0].Trial || seats.Cycles[0].Unit != "YEAR" {
+		t.Fatalf("seat plan %+v", seats)
 	}
-	if flat.Cycles[0].Price.Total(1) != 8400 || flat.Cycles[1].Price.Total(1) != 12000 {
-		t.Fatalf("flat prices %+v", flat.Cycles)
+	if seats.Cycles[0].Price.Total(2) != 2*5600 || seats.Cycles[1].Price.Total(2) != 2*8000 {
+		t.Fatalf("seat prices %+v", seats.Cycles)
 	}
 	bundles, err := c.GetPlan(context.Background(), paypaltest.PlanID(domain.BillingPlanKey{Tier: domain.BillingTierEnterprise, Interval: domain.BillingAnnual}))
 	if err != nil {

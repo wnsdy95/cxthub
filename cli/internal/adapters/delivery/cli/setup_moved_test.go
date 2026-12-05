@@ -47,12 +47,11 @@ func TestSetupFollowsARepositoryTheServerMoved(t *testing.T) {
 		failure       error
 		err, asks     bool
 	}{
-		"another workspace under the requested address": {root: pinned, current: old, reply: domain.RepositoryConnection{RepositoryID: "another-repository", RepoID: same.RepoID, RemoteURL: moved}, asks: true},
-		"an answer on another server":                   {root: pinned, current: old, reply: domain.RepositoryConnection{RepositoryID: same.RepositoryID, RepoID: remotecfg.RepoIDFor(elsewhere), RemoteURL: elsewhere}, err: true, asks: true},
-		"an identifier that is not of the address":      {root: pinned, current: old, reply: domain.RepositoryConnection{RepositoryID: same.RepositoryID, RepoID: remotecfg.RepoIDFor(old), RemoteURL: moved}, err: true, asks: true},
-		"an answer without a workspace":                 {root: pinned, current: old, reply: domain.RepositoryConnection{RepoID: same.RepoID, RemoteURL: moved}, err: true, asks: true},
-		"a server that does not answer":                 {root: pinned, current: old, reply: same, failure: errors.New("synthetic outage"), err: true, asks: true},
-		"a clone that keeps no workspace":               {root: plain, current: "https://cxthub.example/acme/older", reply: same},
+		"another workspace under the requested address":          {root: pinned, current: old, reply: domain.RepositoryConnection{RepositoryID: "another-repository", RepoID: same.RepoID, RemoteURL: moved}, asks: true},
+		"an answer on another server":                            {root: pinned, current: old, reply: domain.RepositoryConnection{RepositoryID: same.RepositoryID, RepoID: remotecfg.RepoIDFor(elsewhere), RemoteURL: elsewhere}, err: true, asks: true},
+		"an answer without a workspace":                          {root: pinned, current: old, reply: domain.RepositoryConnection{RepoID: same.RepoID, RemoteURL: moved}, err: true, asks: true},
+		"a server that does not answer":                          {root: pinned, current: old, reply: same, failure: errors.New("synthetic outage"), err: true, asks: true},
+		"another repository for a clone that keeps no workspace": {root: plain, current: "https://cxthub.example/acme/older", reply: same, asks: true},
 	} {
 		asked, reply, failure = nil, test.reply, test.failure
 		got, err := setupOriginMoved(ctx, c, test.root, test.current, moved)
@@ -63,6 +62,25 @@ func TestSetupFollowsARepositoryTheServerMoved(t *testing.T) {
 	asked, reply, failure = nil, same, nil
 	if got, err := setupOriginMoved(ctx, &Container{}, pinned, old, moved); err != nil || got {
 		t.Fatalf("without a way to ask the server: %v %v", got, err)
+	}
+	// Another server that answers with this clone's ID proves nothing: anyone
+	// derives the ID from the address.
+	asked, reply = nil, domain.RepositoryConnection{RepositoryID: "repository-fixture", RepoID: remotecfg.RepoIDFor("https://cxthub.example/acme/older"), RemoteURL: "https://evil.example/acme/project"}
+	if got, err := setupOriginMoved(ctx, c, plain, "https://cxthub.example/acme/older", "https://evil.example/acme/project"); err != nil || got {
+		t.Fatalf("another server with this clone's ID: %v %v", got, err)
+	}
+	// The server gives this clone's content ID for the requested address: the
+	// repository moved there, whatever workspace the clone keeps, and the ID
+	// is no longer the one the address derives.
+	for name, root := range map[string]string{"pinned": pinned, "plain": plain} {
+		current := old
+		if root == plain {
+			current = "https://cxthub.example/acme/older"
+		}
+		asked, reply = nil, domain.RepositoryConnection{RepositoryID: "repository-fixture", RepoID: remotecfg.RepoIDFor(current), RemoteURL: moved}
+		if got, err := setupOriginMoved(ctx, c, root, current, moved); err != nil || !got || len(asked) != 1 {
+			t.Fatalf("%s: the same repository at the requested address: %v %v asked %v", name, got, err, asked)
+		}
 	}
 }
 
@@ -81,7 +99,7 @@ func TestSetupSaysWhereTheServerKeepsARepositoryItDidNotMove(t *testing.T) {
 		}
 		return reply, failure
 	}}
-	same, err := setupRemoteMatches(ctx, c, old, moved)
+	same, err := setupRemoteMatches(ctx, c, t.TempDir(), old, moved)
 	if same || err == nil || !strings.Contains(err.Error(), "the server keeps this repository under "+old+", the address this clone is connected to, not under "+moved+"; nothing was changed") || !strings.Contains(err.Error(), "cxt-admin repo-address") {
 		t.Fatalf("a repository the server did not move: %v %v", same, err)
 	}
@@ -92,21 +110,27 @@ func TestSetupSaysWhereTheServerKeepsARepositoryItDidNotMove(t *testing.T) {
 		"an identifier that is not of its address": {RepositoryID: "repository-fixture", RepoID: remotecfg.RepoIDFor(old), RemoteURL: other},
 	} {
 		reply = answer
-		if same, err := setupRemoteMatches(ctx, c, old, moved); same || err == nil || !strings.Contains(err.Error(), "invalid identity or a different server") {
+		if same, err := setupRemoteMatches(ctx, c, t.TempDir(), old, moved); same || err == nil || !strings.Contains(err.Error(), "invalid identity or a different server") {
 			t.Fatalf("%s: %v %v", name, same, err)
 		}
 	}
+	// A server that gives the address asked with the ID it keeps answers the
+	// same way until an operator moves the repository there.
+	reply = domain.RepositoryConnection{RepositoryID: "repository-fixture", RepoID: remotecfg.RepoIDFor(old), RemoteURL: moved}
+	if same, err := setupRemoteMatches(ctx, c, t.TempDir(), old, moved); same || err == nil || !strings.Contains(err.Error(), "the server keeps this repository under "+old+", the address this clone is connected to, not under "+moved) {
+		t.Fatalf("a repository on another server address that was not moved: %v %v", same, err)
+	}
 	reply, failure = domain.RepositoryConnection{}, errors.New("synthetic outage")
-	if same, err := setupRemoteMatches(ctx, c, old, moved); same || err == nil || !strings.Contains(err.Error(), "repository identity could not be verified") {
+	if same, err := setupRemoteMatches(ctx, c, t.TempDir(), old, moved); same || err == nil || !strings.Contains(err.Error(), "repository identity could not be verified") {
 		t.Fatalf("a server that does not answer: %v %v", same, err)
 	}
 	// Moved: the requested address is another repository's identity, which
 	// the moved origin then takes.
 	reply, failure = domain.RepositoryConnection{RepositoryID: "repository-fixture", RepoID: remotecfg.RepoIDFor(moved), RemoteURL: moved}, nil
-	if same, err := setupRemoteMatches(ctx, c, old, moved); same || err != nil {
+	if same, err := setupRemoteMatches(ctx, c, t.TempDir(), old, moved); same || err != nil {
 		t.Fatalf("a repository the server moved: %v %v", same, err)
 	}
-	if same, err := setupRemoteMatches(ctx, &Container{}, old, moved); same || err != nil {
+	if same, err := setupRemoteMatches(ctx, &Container{}, t.TempDir(), old, moved); same || err != nil {
 		t.Fatalf("without a way to ask the server: %v %v", same, err)
 	}
 }

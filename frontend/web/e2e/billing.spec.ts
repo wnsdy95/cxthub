@@ -9,37 +9,30 @@ const metering = { plan: '', current_bytes: 0.25 * GiB, limit_bytes: 0, state: '
 const personal: BillingSpace = {
   subject: { kind: 'namespace', id: 'ns-user' }, kind: 'user', slug: 'alice', name: 'Alice',
   entitlement: { tier: 'free', quantity: 1, storage_bytes: GiB }, subscription: null, next_billing_at: null, ends_at: null,
-  pending_approval: false, payer_left: false, promotion_eligible: true, storage: metering,
-};
-const personalRepo: BillingSpace = {
-  ...personal, subject: { kind: 'repository', id: 'ws-personal' }, kind: 'repository', slug: 'alice/notes', name: 'notes', parent: personal.subject,
-  storage: { plan: '', current_bytes: 0, limit_bytes: 0, state: 'metering' },
+  pending_approval: false, payer_left: false, promotion_eligible: true, storage: metering, people: 1, required_quantity: 1,
 };
 const org: BillingSpace = {
-  ...personal, subject: { kind: 'namespace', id: 'ns-org' }, kind: 'organization', slug: 'acme', name: 'Acme', storage: metering,
+  ...personal, subject: { kind: 'namespace', id: 'ns-org' }, kind: 'organization', slug: 'acme', name: 'Acme', people: 3, required_quantity: 3,
 };
-const orgRepo: BillingSpace = { ...personalRepo, subject: { kind: 'repository', id: 'ws-org' }, slug: 'acme/app', name: 'app', parent: org.subject };
 const enterprise: BillingSpace = {
-  ...personal, subject: { kind: 'enterprise', id: 'ep-1' }, kind: 'enterprise', slug: 'acme-group', name: 'Acme Group', storage: metering,
-  people: 23, required_bundles: 3, enterprise_settings: { open: false, grace_until: null, reason: 'no_subscription' },
+  ...personal, subject: { kind: 'enterprise', id: 'ep-1' }, kind: 'enterprise', slug: 'acme-group', name: 'Acme Group',
+  people: 23, required_quantity: 3, enterprise_settings: { open: false, grace_until: null, reason: 'no_subscription' },
 };
-const free: BillingOverview = { spaces: [personal, personalRepo, org, orgRepo, enterprise], promotion_until: '2099-12-31T23:59:59Z' };
+const free: BillingOverview = { spaces: [personal, org, enterprise], promotion_until: '2099-12-31T23:59:59Z' };
 
 const subscription = (over: Partial<BillingSubscription>): BillingSubscription => ({
-  provider: 'paypal', subscription_id: 'I-TEST1', subject: org.subject, created_by: 'billing-user', tier: 'pro', interval: 'monthly', quantity: 1, status: 'ACTIVE',
-  current_period_end: '2099-01-02T00:00:00Z', promo: true, activated_at: '2026-12-02T00:00:00Z', shortfall_due_at: null, created_at: '2026-12-02T00:00:00Z', updated_at: '2026-12-02T00:00:00Z', ...over,
+  provider: 'paypal', subscription_id: 'I-TEST1', subject: org.subject, created_by: 'billing-user', tier: 'pro', interval: 'monthly', quantity: 3, status: 'ACTIVE',
+  current_period_end: '2099-01-02T00:00:00Z', promo: true, activated_at: '2026-12-05T00:00:00Z', shortfall_due_at: null, created_at: '2026-12-05T00:00:00Z', updated_at: '2026-12-05T00:00:00Z', ...over,
 });
 
-const pro: BillingOverview = {
-  ...free,
-  spaces: [
-    personal, personalRepo,
-    { ...org, entitlement: { tier: 'pro', quantity: 1, storage_bytes: 100 * GiB, subscription_id: 'I-TEST1' }, subscription: subscription({}), next_billing_at: '2099-01-02T00:00:00Z',
-      promotion_eligible: false, storage: { plan: 'pro', current_bytes: 1.5 * GiB, limit_bytes: 100 * GiB, state: 'active' } },
-    { ...orgRepo, covered_by: 'pro' },
-    enterprise,
-  ],
-};
+/** A space on Pro with as many seats as `quantity`: 10 GiB for each. */
+const onPro = (space: BillingSpace, quantity: number, over: Partial<BillingSpace> = {}): BillingSpace => ({
+  ...space, entitlement: { tier: 'pro', quantity, storage_bytes: quantity * 10 * GiB, subscription_id: 'I-TEST1' },
+  subscription: subscription({ subject: space.subject, quantity }), next_billing_at: '2099-01-02T00:00:00Z', promotion_eligible: false,
+  storage: { plan: 'pro', current_bytes: 1.5 * GiB, limit_bytes: quantity * 10 * GiB, state: 'active' }, ...over,
+});
+
+const pro: BillingOverview = { ...free, spaces: [personal, onPro(org, 3), enterprise] };
 
 type Call = { method: string; pathname: string; body: unknown };
 
@@ -63,7 +56,12 @@ async function billingFixture(page: Page, overview: BillingOverview, answer: (ca
 }
 
 const card = (page: Page, space: BillingSpace) => page.locator('section.billing-space-card', { has: page.locator(`#billing-space-${space.subject.kind}-${space.subject.id}`) });
-const row = (page: Page, space: BillingSpace) => page.locator('li.billing-repository', { has: page.locator(`#billing-space-${space.subject.kind}-${space.subject.id}`) });
+
+/** Basic is sold no more, and no repository is billed on its own. */
+async function expectNoBasic(page: Page) {
+  await expect(page.getByText(/Basic/)).toHaveCount(0);
+  await expect(page.locator('.billing-repository, .billing-repositories')).toHaveCount(0);
+}
 
 test('coming back from PayPal confirms the subscription once and cleans the address', async ({ page }) => {
   const errors = capturePageErrors(page);
@@ -73,47 +71,82 @@ test('coming back from PayPal confirms the subscription once and cleans the addr
   await expect(page).toHaveURL(/\/settings\/billing$/);
   await expect(page.locator('#billing-space-namespace-ns-org')).toHaveText('Acme: Pro');
   await expect(card(page, org).getByText('Next payment')).toBeVisible();
+  await expect(card(page, org).locator('.billing-quantity')).toContainText('People with write access: 3 · seats needed: 3 · seats subscribed: 3');
+  await expect(card(page, org).locator('[role="meter"]')).toHaveAttribute('aria-valuemax', String(30 * GiB));
   await expect(card(page, org).getByRole('button', { name: 'Cancel subscription' }).first()).toBeVisible();
-  // Pro covers the organization's repositories; the personal space is not the organization's.
-  await expect(row(page, orgRepo)).toContainText("Included in the organization's Pro");
-  await expect(row(page, orgRepo).getByRole('button', { name: 'Subscribe to Basic' })).toHaveCount(0);
+  // The personal space is not the organization's; it can buy Pro of its own.
   await expect(page.locator('#billing-space-namespace-ns-user')).toHaveText('Alice: Free');
+  await expect(card(page, personal).getByRole('button', { name: 'Subscribe to Pro' })).toBeVisible();
+  await expectNoBasic(page);
   expect(fixture.calls).toEqual([{ method: 'POST', pathname: '/api/v1/billing/confirm', body: { subscription_id: 'I-TEST1' } }]);
   expect(errors).toEqual([]);
   expect(fixture.unexpected).toEqual([]);
 });
 
-test('each unit buys its own plan: Basic for a repository, Pro for an organization, Enterprise for an enterprise', async ({ page }) => {
+test('a personal space and an organization buy Pro per writer, and an enterprise buys Enterprise in bundles', async ({ page }) => {
   const errors = capturePageErrors(page);
   const fixture = await billingFixture(page, free);
   await page.goto('/settings/billing?tier=pro&interval=annual');
   await expect(page).toHaveURL(/\/settings\/billing$/);
   await expect(page.locator('section.billing-space-card')).toHaveCount(3);
-  // A personal space buys no plan of its own.
-  await expect(card(page, personal)).toContainText('A personal space buys no plan of its own');
-  await expect(card(page, personal).getByRole('button', { name: 'Subscribe to Pro' })).toHaveCount(0);
+  // The plan chosen on the pricing page opens the checkout of the first space that can buy it: the personal space.
+  const own = card(page, personal).locator('form.billing-checkout');
+  await expect(own.locator('h3')).toHaveText('Subscribe to Pro');
+  await expect(own.getByRole('button', { name: 'Annual' })).toHaveAttribute('aria-pressed', 'true');
+  await expect(own.getByLabel('Seats')).toHaveValue('1');
+  await expect(own.getByText('People with write access: 1. You need at least 1 seat, and you may buy more.')).toBeVisible();
+  await expect(own.getByText('Writers are you, the creators of this space')).toBeVisible();
+  await expect(own.locator('.billing-total')).toContainText('First year $56, then $80/yr');
+  await expect(own.locator('.billing-total')).toContainText('1 seat × $80/yr');
+  await expect(own.getByText('Includes 10 GiB of storage (10 GiB for each seat)')).toBeVisible();
+  await expect(own.getByText('Checkout opens once the terms of service and the refund policy are published.')).toBeVisible();
+  await expect(own.getByRole('button', { name: 'Pay with PayPal' })).toBeDisabled();
   await expect(card(page, personal).locator('.billing-space')).toContainText('no limit');
-  // The plan chosen on the pricing page opens the organization's checkout.
-  const proCheckout = card(page, org).locator('form.billing-checkout').first();
-  await expect(proCheckout.locator('h3')).toHaveText('Subscribe to Pro');
-  await expect(proCheckout.getByRole('button', { name: 'Annual' })).toHaveAttribute('aria-pressed', 'true');
-  await expect(proCheckout.locator('.billing-total')).toContainText('First year $144, then $240/yr');
-  await expect(proCheckout.getByText("Includes 100 GiB of storage shared by the organization's repositories")).toBeVisible();
-  await expect(proCheckout.getByText('Checkout opens once the terms of service and the refund policy are published.')).toBeVisible();
-  await expect(proCheckout.getByRole('button', { name: 'Pay with PayPal' })).toBeDisabled();
-  // A repository buys Basic.
-  await row(page, personalRepo).getByRole('button', { name: 'Subscribe to Basic' }).click();
-  const basicCheckout = row(page, personalRepo).locator('form.billing-checkout');
-  await expect(basicCheckout.locator('.billing-total')).toContainText('First month $0, then $12/mo');
-  await expect(basicCheckout.getByText('Includes 10 GiB of storage for this repository')).toBeVisible();
+
+  // An organization buys a seat for each of its writers, at least.
+  await card(page, org).getByRole('button', { name: 'Subscribe to Pro' }).click();
+  const team = card(page, org).locator('form.billing-checkout');
+  const seats = team.getByLabel('Seats');
+  await expect(seats).toHaveValue('3');
+  await expect(seats).toHaveAttribute('min', '3');
+  await expect(team.getByText('base repository permission is member or above')).toBeVisible();
+  await expect(team.locator('.billing-total')).toContainText('First month $0, then $24/mo');
+  await expect(team.locator('.billing-total')).toContainText('3 seats × $8/mo');
+  await expect(team.getByText('Includes 30 GiB of storage (10 GiB for each seat)')).toBeVisible();
+  // Fewer seats than its writers cannot be chosen.
+  await seats.fill('1');
+  await expect(team.locator('.billing-total')).toContainText('then $24/mo');
+  await seats.blur();
+  await expect(seats).toHaveValue('3');
+  // More can.
+  await seats.fill('5');
+  await expect(team.locator('.billing-total')).toContainText('First month $0, then $40/mo');
+  await expect(team.getByText('Includes 50 GiB of storage (10 GiB for each seat)')).toBeVisible();
+  await team.getByRole('button', { name: 'Annual' }).click();
+  await expect(team.locator('.billing-total')).toContainText('First year $280, then $400/yr');
+
   // An enterprise buys Enterprise in bundles for its people, with no storage limit.
   await card(page, enterprise).getByRole('button', { name: 'Subscribe to Enterprise' }).click();
   const bundles = card(page, enterprise).locator('form.billing-checkout');
-  await expect(bundles.locator('input[type="number"]')).toHaveValue('3');
+  await expect(bundles.getByLabel('Bundles of 10 people')).toHaveValue('3');
   await expect(bundles.getByText('23 people with write access need 3 bundles')).toBeVisible();
   await expect(bundles.locator('.billing-total')).toContainText('First month $0, then $570/mo');
   await expect(bundles.getByText('No storage limit')).toBeVisible();
   await expect(card(page, enterprise).getByText('Subscribe to Enterprise to create or change')).toBeVisible();
+  await expectNoBasic(page);
+  expect(fixture.calls).toEqual([]);
+  expect(errors).toEqual([]);
+  expect(fixture.unexpected).toEqual([]);
+});
+
+test('an old link to Basic opens no checkout', async ({ page }) => {
+  const errors = capturePageErrors(page);
+  const fixture = await billingFixture(page, free);
+  await page.goto('/settings/billing?tier=basic&interval=monthly');
+  await expect(page).toHaveURL(/\/settings\/billing$/);
+  await expect(page.locator('section.billing-space-card')).toHaveCount(3);
+  await expect(page.locator('form.billing-checkout')).toHaveCount(0);
+  await expectNoBasic(page);
   expect(fixture.calls).toEqual([]);
   expect(errors).toEqual([]);
   expect(fixture.unexpected).toEqual([]);
@@ -125,6 +158,55 @@ test('a checkout cancelled at PayPal says nothing was charged', async ({ page })
   await expect(page.getByText('You cancelled at PayPal. Nothing was charged.')).toBeVisible();
   await expect(page).toHaveURL(/\/settings\/billing$/);
   expect(fixture.calls).toEqual([]);
+  expect(fixture.unexpected).toEqual([]);
+});
+
+test('a personal space on Pro changes its seats at PayPal, never below its writers', async ({ page }) => {
+  const errors = capturePageErrors(page);
+  const own: BillingOverview = { ...free, spaces: [onPro(personal, 1), org] };
+  const fixture = await billingFixture(page, own, ({ pathname }) => pathname === '/api/v1/billing/quantity' ? { subscription_id: 'I-TEST1', approve_url: '' } : undefined);
+  await page.goto('/settings/billing');
+  const mine = card(page, personal);
+  await expect(mine.locator('h2')).toHaveText('Alice: Pro');
+  await expect(mine.locator('.billing-quantity')).toContainText('People with write access: 1 · seats needed: 1 · seats subscribed: 1');
+  await expect(mine.locator('.billing-shortfall')).toHaveCount(0);
+  const seats = mine.getByLabel('Seats');
+  const apply = mine.getByRole('button', { name: 'Change seats at PayPal' });
+  await expect(seats).toHaveValue('1');
+  await expect(apply).toBeDisabled();
+  await seats.fill('0');
+  await seats.blur();
+  await expect(seats).toHaveValue('1');
+  await expect(apply).toBeDisabled();
+  await seats.fill('2');
+  await apply.click();
+  await expect.poll(() => fixture.calls.length).toBe(1);
+  expect(fixture.calls).toEqual([{ method: 'POST', pathname: '/api/v1/billing/quantity', body: { subject: personal.subject, quantity: 2 } }]);
+  expect(errors).toEqual([]);
+  expect(fixture.unexpected).toEqual([]);
+});
+
+test('an organization with more writers than seats is asked to approve seats at PayPal, and nothing is locked', async ({ page }) => {
+  const errors = capturePageErrors(page);
+  const short: BillingOverview = {
+    ...free,
+    spaces: [personal, onPro(org, 3, { people: 5, required_quantity: 5, subscription: subscription({ quantity: 3, shortfall_due_at: '2099-01-02T00:00:00Z' }) })],
+  };
+  const fixture = await billingFixture(page, short, ({ pathname }) => pathname === '/api/v1/billing/quantity'
+    ? { subscription_id: 'I-TEST1', approve_url: 'https://www.sandbox.paypal.com/webapps/billing/subscriptions/update?ba_token=BA-S-1' } : undefined);
+  let paypal = '';
+  await page.route('https://www.sandbox.paypal.com/**', async (route) => { paypal = route.request().url(); await route.fulfill({ status: 200, contentType: 'text/html', body: '<title>PayPal</title>' }); });
+  await page.goto('/settings/billing');
+  const team = card(page, org);
+  await expect(team.locator('.billing-quantity')).toContainText('People with write access: 5 · seats needed: 5 · seats subscribed: 3');
+  await expect(team.locator('.billing-shortfall')).toContainText('Approve 5 seats at PayPal before the next payment');
+  await expect(team.locator('.billing-shortfall')).toContainText('Nothing is locked meanwhile');
+  await expect(team.locator('.billing-shortfall')).not.toContainText('settings');
+  await expect(team.getByLabel('Seats')).toHaveValue('5');
+  await team.getByRole('button', { name: 'Approve 5 seats at PayPal' }).click();
+  await expect.poll(() => paypal).toContain('ba_token=BA-S-1');
+  expect(fixture.calls).toEqual([{ method: 'POST', pathname: '/api/v1/billing/quantity', body: { subject: org.subject, quantity: 0 } }]);
+  expect(errors).toEqual([]);
   expect(fixture.unexpected).toEqual([]);
 });
 
@@ -141,18 +223,18 @@ test('an enterprise short of bundles is asked to approve them at PayPal before t
       enterprise_settings: { open: true, grace_until: null },
     }],
   };
-  const fixture = await billingFixture(page, short, ({ pathname }) => pathname === '/api/v1/billing/bundles'
+  const fixture = await billingFixture(page, short, ({ pathname }) => pathname === '/api/v1/billing/quantity'
     ? { subscription_id: 'I-ENT', approve_url: 'https://www.sandbox.paypal.com/webapps/billing/subscriptions/update?ba_token=BA-R-1' } : undefined);
   let paypal = '';
   await page.route('https://www.sandbox.paypal.com/**', async (route) => { paypal = route.request().url(); await route.fulfill({ status: 200, contentType: 'text/html', body: '<title>PayPal</title>' }); });
   await page.goto('/settings/billing');
   const ent = card(page, enterprise);
-  await expect(ent.locator('.billing-bundles')).toContainText('23 people with write access · 3 bundles needed · 2 bundles subscribed');
+  await expect(ent.locator('.billing-quantity')).toContainText('23 people with write access · 3 bundles needed · 2 bundles subscribed');
   await expect(ent.locator('.billing-shortfall')).toContainText('only the enterprise\'s settings stop changing');
-  await expect(ent.locator('.billing-space')).toContainText('no limit');
+  await expect(ent.locator(':scope > .billing-space')).toContainText('no limit');
   await ent.getByRole('button', { name: 'Approve 3 bundles at PayPal' }).click();
   await expect.poll(() => paypal).toContain('ba_token=BA-R-1');
-  expect(fixture.calls).toEqual([{ method: 'POST', pathname: '/api/v1/billing/bundles', body: { subject: enterprise.subject, bundles: 0 } }]);
+  expect(fixture.calls).toEqual([{ method: 'POST', pathname: '/api/v1/billing/quantity', body: { subject: enterprise.subject, quantity: 0 } }]);
   expect(errors).toEqual([]);
   expect(fixture.unexpected).toEqual([]);
 });
@@ -160,18 +242,14 @@ test('an enterprise short of bundles is asked to approve them at PayPal before t
 test('an organization whose payer left keeps its plan and asks another owner to take over', async ({ page }) => {
   const left: BillingOverview = {
     ...free,
-    spaces: [personal, {
-      ...org, entitlement: { tier: 'pro', quantity: 1, storage_bytes: 100 * GiB, subscription_id: 'I-ORG' }, payer_left: true,
-      subscription: subscription({ subscription_id: 'I-ORG', created_by: 'someone-else' }), next_billing_at: '2099-01-02T00:00:00Z',
-      storage: { plan: 'pro', current_bytes: GiB, limit_bytes: 100 * GiB, state: 'active' },
-    }],
+    spaces: [personal, onPro(org, 3, { payer_left: true, subscription: subscription({ subscription_id: 'I-ORG', created_by: 'someone-else' }) })],
   };
   const fixture = await billingFixture(page, left, ({ pathname }) => pathname === '/api/v1/billing/cancel' ? left : undefined);
   await page.goto('/settings/billing');
   const orgCard = card(page, org);
   await expect(orgCard.locator('h2')).toHaveText('Acme: Pro');
   await expect(orgCard.getByText('no longer an owner')).toBeVisible();
-  await expect(orgCard.locator('[role="meter"]')).toHaveAttribute('aria-valuemax', String(100 * GiB));
+  await expect(orgCard.locator('[role="meter"]')).toHaveAttribute('aria-valuemax', String(30 * GiB));
   page.once('dialog', (dialog) => void dialog.accept());
   await orgCard.getByRole('button', { name: 'Cancel subscription' }).click();
   await expect.poll(() => fixture.calls.length).toBe(1);

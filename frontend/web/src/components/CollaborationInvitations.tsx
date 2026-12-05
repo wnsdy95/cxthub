@@ -13,7 +13,7 @@ import { ErrorText, LoadingNote, useDateFormat } from './SpaceParts';
 function useInvitationAction() {
  const qc = useQueryClient();
  return useMutation({ mutationFn: ({ id, action }: { id: string; action: 'accept' | 'decline' | 'revoke' | 'resend' }) => api.actOnCollaborationInvitation(id, action),
-  onSuccess: async () => { await Promise.all(['invitations', 'invitation', 'organizations', 'enterprises', 'repositories', 'organization-members', 'enterpriseMembers', 'organization-audit', 'enterpriseAudit'].map(key => qc.invalidateQueries({queryKey:[key]}))); },
+  onSuccess: async () => { await Promise.all(['invitations', 'invitation', 'organizations', 'enterprises', 'repositories', 'organization-members', 'enterpriseMembers', 'organization-audit', 'enterpriseAudit', 'publicNamespace'].map(key => qc.invalidateQueries({queryKey:[key]}))); },
   // A 409: the invitation was answered, cancelled or expired meanwhile. Read it again, so what is shown is what it is now.
   onError: async (error) => { if (isClosed(error)) await Promise.all(['invitations', 'invitation'].map(key => qc.invalidateQueries({queryKey:[key]}))); },
  });

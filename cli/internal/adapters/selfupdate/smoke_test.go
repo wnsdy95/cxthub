@@ -11,9 +11,11 @@ import (
 	"github.com/wnsdy95/cxthub-cli/internal/domain"
 )
 
-// stub writes a candidate program whose cases are shell lines.
+// stub writes a candidate program whose cases are shell lines. A Windows
+// cxt runs no candidate: it does not replace itself.
 func stub(t *testing.T, body string) string {
 	t.Helper()
+	requireUpdateState(t)
 	path := filepath.Join(t.TempDir(), "cxt")
 	writeProgram(t, path, []byte("#!/bin/sh\n"+body+"\n"))
 	return path

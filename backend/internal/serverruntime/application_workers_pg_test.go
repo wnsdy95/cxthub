@@ -171,8 +171,8 @@ func wave48PGAssertFullRoot(test *testing.T, worker *WorkerRuntime) {
 
 func wave48PGAssertBindings(test *testing.T, bindings []workerBinding) {
 	test.Helper()
-	if len(bindings) != 6 {
-		test.Fatal("full worker root must add six owners to the retained document owners", len(bindings))
+	if len(bindings) != 7 {
+		test.Fatal("full worker root must add seven owners to the retained document owners", len(bindings))
 	}
 	seen := make(map[string]bool, len(bindings))
 	for _, binding := range bindings {
@@ -283,7 +283,7 @@ func TestWave48PGFullRootOptionalGitHubUsesOneExplicitOwner(test *testing.T) {
 	}
 	test.Cleanup(func() { _ = worker.Close() })
 	bindings := worker.bindings()
-	if len(bindings) != 8 || worker.Store != worker.infrastructure.Store {
+	if len(bindings) != 9 || worker.Store != worker.infrastructure.Store {
 		test.Fatal("optional full root lost one-store ownership or the existing worker set", len(bindings))
 	}
 	github := 0

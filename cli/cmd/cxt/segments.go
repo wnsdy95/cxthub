@@ -2,14 +2,17 @@ package main
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"time"
 
 	"github.com/wnsdy95/cxthub-cli/internal/adapters/backendclient"
 	"github.com/wnsdy95/cxthub-cli/internal/adapters/capture"
 	"github.com/wnsdy95/cxthub-cli/internal/adapters/codec"
 	"github.com/wnsdy95/cxthub-cli/internal/adapters/gitctx"
+	"github.com/wnsdy95/cxthub-cli/internal/adapters/hostcheck"
 	"github.com/wnsdy95/cxthub-cli/internal/adapters/memory"
 	"github.com/wnsdy95/cxthub-cli/internal/adapters/providerfs"
 	"github.com/wnsdy95/cxthub-cli/internal/adapters/remotecfg"
@@ -45,15 +48,16 @@ func newSegmentReporter(cache string) (*app.SegmentReportService, error) {
 
 // newSegmentUploader adds the repository's server to the same readers. It
 // builds no local store.
-func newSegmentUploader(cfg config, cache string) (*app.SegmentUploadService, error) {
+func newSegmentUploader(cfg config, cache string, background bool) (*app.SegmentUploadService, error) {
 	reports, err := newSegmentReporter(cache)
 	if err != nil {
 		return nil, err
 	}
-	remote := backendclient.NewResolvedBackendClient(func() (string, string, error) { return configuredTransport(cfg) })
+	remote := backendclient.NewResolvedBackendClient(func() (string, string, error) { return configuredTransport(cfg) }).WithOrigin(configuredOrigin(cfg))
 	// The label tells the uploader's own computers apart, like a device login's.
 	machine, _ := os.Hostname()
 	service := app.NewSegmentUploadService(reports, remote, remotecfg.Wrap(cfg.RepoRoot, gitctx.NewGitContextAdapter()).CurrentRepo, machine)
+	service.WithPlace(uploadingPlace(os.Getenv, remotecfg.SegmentsComputer(cfg.RepoRoot), machine))
 	// Content is masked with the repository's policy, exactly as capture
 	// does, and always sent as the whole document: the one format the server
 	// reads. A preference for root documents that an earlier version kept in
@@ -68,9 +72,15 @@ func newSegmentUploader(cfg config, cache string) (*app.SegmentUploadService, er
 	if err != nil {
 		return nil, err
 	}
+	// The collector runs while the person works: it masks a conversation
+	// with half of the computer at most. A push someone waits for uses all.
+	scrubWorkers := 0
+	if background {
+		scrubWorkers = max(1, runtime.GOMAXPROCS(0)/2)
+	}
 	service.WithSessionContent(content, map[domain.ProviderKind]outbound.SessionContentSource{
-		domain.ProviderClaude: sessionrecords.NewClaudeContent(),
-		domain.ProviderCodex:  sessionrecords.NewCodexContent(filepath.Dir(codexSessions)),
+		domain.ProviderClaude: sessionrecords.NewClaudeContent().WithScrubWorkers(scrubWorkers),
+		domain.ProviderCodex:  sessionrecords.NewCodexContent(filepath.Dir(codexSessions)).WithScrubWorkers(scrubWorkers),
 	})
 	// A session is written down at each commit it made, by the rules a
 	// capture's memory is made by: from the segment that ends at the commit,
@@ -91,6 +101,10 @@ func newSegmentUploader(cfg config, cache string) (*app.SegmentUploadService, er
 	// A copy of what is sent for each session, and a log of the uploads, is
 	// kept in the repository's .cxt folder, where cxt is set up.
 	service.WithUploadRecords(storage.NewSessionUploadFiles(gitctx.ContextRoot), time.Now)
+	// A person's push and the automatic collector never compare, send or
+	// keep the same session at once, and the later of the two never replaces
+	// a newer report with the older records it read.
+	service.WithSessionLocks(gitctx.NewCollectorFiles(), func(message string) { fmt.Fprintln(os.Stderr, message) })
 	// Branch IDs live in Git's own branch configuration.
 	// The server is told the names of this computer's worktrees, never their
 	// paths, so that a worktree no session worked in is still listed.
@@ -114,7 +128,7 @@ func newSegmentCollector(cfg config) (inbound.SegmentCollector, *gitctx.Collecto
 	if dir, err := os.UserCacheDir(); err == nil {
 		cache = filepath.Join(dir, "cxthub", "session-records-v1")
 	}
-	service, err := newSegmentUploader(cfg, cache)
+	service, err := newSegmentUploader(cfg, cache, true)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -151,7 +165,7 @@ func newSegmentCare() *app.SegmentCareService {
 // newSegmentCareWithServer adds the repository's server and the uploader,
 // for what changes a session there.
 func newSegmentCareWithServer(cfg config) (*app.SegmentCareService, error) {
-	uploader, err := newSegmentUploader(cfg, "")
+	uploader, err := newSegmentUploader(cfg, "", false)
 	if err != nil {
 		return nil, err
 	}
@@ -159,7 +173,7 @@ func newSegmentCareWithServer(cfg config) (*app.SegmentCareService, error) {
 	if err != nil {
 		return nil, err
 	}
-	remote := backendclient.NewResolvedBackendClient(func() (string, string, error) { return configuredTransport(cfg) })
+	remote := backendclient.NewResolvedBackendClient(func() (string, string, error) { return configuredTransport(cfg) }).WithOrigin(configuredOrigin(cfg))
 	return newSegmentCare().WithServer(remote, remotecfg.Wrap(cfg.RepoRoot, gitctx.NewGitContextAdapter()).CurrentRepo, uploader, time.Now).
 		WithLocalFacts(reporter, segmentLocalFacts, gitctx.CommitsOnOrigin), nil
 }
@@ -179,6 +193,8 @@ func segmentLocalFacts(ctx context.Context, cwd string) app.SegmentLocalFacts {
 	}
 	// What this computer says about updating cxt itself, without the network.
 	facts.Update = updateFacts(ctx, root, facts.Collector)
+	// The folder the repository is in, on Windows and in WSL.
+	facts.Host = hostcheck.Facts(root)
 	return facts
 }
 
@@ -220,8 +236,28 @@ func segmentFlagValue(args []string, name string) string {
 // continued conversation the repository's server and the writers of each
 // tool's session files.
 func newSessionFork(cfg config) *app.SessionForkService {
-	remote := backendclient.NewResolvedBackendClient(func() (string, string, error) { return configuredTransport(cfg) })
+	remote := backendclient.NewResolvedBackendClient(func() (string, string, error) { return configuredTransport(cfg) }).WithOrigin(configuredOrigin(cfg))
 	return app.NewSessionForkService(gitctx.NewForkBranches(), remote, remotecfg.Wrap(cfg.RepoRoot, gitctx.NewGitContextAdapter()).CurrentRepo,
 		map[domain.ProviderKind]outbound.ProviderCodec{domain.ProviderClaude: codec.NewClaudeCodec(), domain.ProviderCodex: codec.NewCodexCodec()},
 		map[domain.ProviderKind]outbound.SessionMaterializer{domain.ProviderClaude: adaptersession.NewClaudeMaterializer(), domain.ProviderCodex: adaptersession.NewCodexMaterializer()})
+}
+
+// uploadingPlace reads where this run is from the environment Claude Code
+// gives the commands of a cloud session: CLAUDE_CODE_REMOTE is "true" there,
+// CLAUDE_CODE_REMOTE_SESSION_ID names the cloud session and
+// CLAUDE_CODE_SESSION_ID the session's records on this computer. Without all
+// three it says nothing of a cloud session. The computer's name is given only
+// when the user turned segments.computer on.
+func uploadingPlace(getenv func(string) string, shareComputer bool, machine string) domain.UploadingPlace {
+	var place domain.UploadingPlace
+	if getenv("CLAUDE_CODE_REMOTE") == "true" {
+		link := domain.CloudSessionLinkFromRemoteID(getenv("CLAUDE_CODE_REMOTE_SESSION_ID"))
+		if id := getenv("CLAUDE_CODE_SESSION_ID"); link != "" && domain.ValidAnchoredSessionID(id) {
+			place.CloudSession, place.SessionID = link, id
+		}
+	}
+	if shareComputer {
+		place.Computer = machine
+	}
+	return place
 }

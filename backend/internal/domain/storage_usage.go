@@ -43,7 +43,7 @@ func (p StoragePolicy) Validate() error {
 		}
 		if terms.StoragePerUnit {
 			if p.IncludedBytes <= 0 || p.IncludedBytes%terms.StorageBytes != 0 {
-				return fmt.Errorf("%w: %s includes %d bytes for each bundle", ErrValidation, p.Plan, terms.StorageBytes)
+				return fmt.Errorf("%w: %s includes %d bytes for each unit", ErrValidation, p.Plan, terms.StorageBytes)
 			}
 		} else if p.IncludedBytes != terms.StorageBytes {
 			return fmt.Errorf("%w: %s includes %d bytes", ErrValidation, p.Plan, terms.StorageBytes)
@@ -53,12 +53,15 @@ func (p StoragePolicy) Validate() error {
 }
 
 // billingStorageTerms answers the billing terms behind a storage plan that
-// billing puts on a space. enterprise_pool, which billing writes no more,
-// keeps the terms it was written with: 1 TiB for each bundle.
+// billing puts on a space: Pro's 10 GiB for each seat. basic and
+// enterprise_pool, which billing writes no more, keep the terms they were
+// written with: 10 GiB, and 1 TiB for each bundle.
 func billingStorageTerms(plan string) (BillingPlanTerms, bool) {
 	switch plan {
-	case string(BillingTierBasic), string(BillingTierPro):
-		return BillingTerms(BillingTier(plan))
+	case string(BillingTierPro):
+		return BillingTerms(BillingTierPro)
+	case string(BillingTierBasic):
+		return BillingPlanTerms{Tier: BillingTierBasic, StorageBytes: 10 * GiB, StorageLimited: true}, true
 	case StoragePlanEnterprisePool:
 		return BillingPlanTerms{Tier: BillingTierEnterprise, StorageBytes: TiB, StoragePerUnit: true, StorageLimited: true}, true
 	}
@@ -66,7 +69,10 @@ func billingStorageTerms(plan string) (BillingPlanTerms, bool) {
 }
 
 type StorageUsage struct {
-	NamespaceID      string              `json:"namespace_id"`
+	NamespaceID string `json:"namespace_id"`
+	// RepositoryID is set when the usage is a repository's own (Free
+	// counts by repository).
+	RepositoryID     string              `json:"repository_id,omitempty"`
 	Policy           StoragePolicy       `json:"policy"`
 	PolicyRevision   int64               `json:"policy_revision"`
 	CurrentBytes     int64               `json:"current_bytes"`
@@ -77,6 +83,10 @@ type StorageUsage struct {
 	PeriodEnd        time.Time           `json:"period_end"`
 	OverageByteHours string              `json:"overage_byte_hours"`
 	Entries          []StorageUsageEntry `json:"entries"`
+	// Unmeasured is set while the storage worker has not yet measured the
+	// account with what migration 0179 counts. No limit is held then, and
+	// the state reads as metering.
+	Unmeasured bool `json:"-"`
 }
 type StorageUsageEntry struct {
 	Sequence   int64     `json:"sequence"`
@@ -88,7 +98,7 @@ type StorageUsageEntry struct {
 
 func (u *StorageUsage) ProjectState(now time.Time) {
 	p := u.Policy
-	if p.Plan == "" {
+	if p.Plan == "" || u.Unmeasured {
 		u.State = "metering"
 		return
 	}
@@ -118,3 +128,17 @@ func (u *StorageUsage) ProjectState(now time.Time) {
 		u.State = "active"
 	}
 }
+
+// StorageMeasureError is a first measurement (after migration 0179) that
+// failed: of which space or repository, and how often it has failed.
+type StorageMeasureError struct {
+	Kind, ID string
+	Failures int
+	Err      error
+}
+
+func (e *StorageMeasureError) Error() string {
+	return fmt.Sprintf("first measurement of %s %s failed (%d times): %v", e.Kind, e.ID, e.Failures, e.Err)
+}
+
+func (e *StorageMeasureError) Unwrap() error { return e.Err }
