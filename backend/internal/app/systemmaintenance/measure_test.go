@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/wnsdy95/cxthub/backend/internal/app/systemmaintenance"
+	"github.com/wnsdy95/cxthub/backend/internal/domain"
 )
 
 // measuringStore is a storage store that also measures: left spaces and
@@ -82,19 +83,48 @@ func TestStorageWorkerMeasuresFirstWithinItsBudget(test *testing.T) {
 	})
 }
 
-// A failed measurement is reported and holds back the reconciliation; the
-// next tick tries again.
-func TestStorageWorkerReportsAFailedMeasurement(test *testing.T) {
+// failingStore has one space whose measurement keeps failing, and whose
+// retry is not due within a tick, as the store's backoff decides.
+type failingStore struct {
+	measuringStore
+	failures int
+	due      bool
+}
+
+func (store *failingStore) MeasureNextStorage(ctx context.Context) (string, error) {
+	if store.due {
+		store.due = false
+		store.failures++
+		return "space", &domain.StorageMeasureError{Kind: "space", ID: "ns_broken", Failures: store.failures, Err: errors.New("measure failed")}
+	}
+	return store.measuringStore.MeasureNextStorage(ctx)
+}
+
+func (store *failingStore) UnmeasuredStorage(ctx context.Context) (int64, error) {
+	left, err := store.measuringStore.UnmeasuredStorage(ctx)
+	return left + 1, err
+}
+
+// A space whose measurement fails waits while the others are measured; once
+// only it is left, the daily reconciliation goes on.
+func TestStorageWorkerGoesOnPastAFailedMeasurement(test *testing.T) {
 	synctest.Test(test, func(test *testing.T) {
-		failure := errors.New("measure failed")
-		store := &measuringStore{spaces: 1, fail: failure}
+		store := &failingStore{measuringStore: measuringStore{repositories: 3}, due: true}
 		worker := requireStorage(test, store)
-		if _, err := worker.Process(context.Background()); !errors.Is(err, failure) || store.reconciled != 0 {
-			test.Fatal("a failed measurement", err, store.reconciled)
+		var failed *domain.StorageMeasureError
+		if _, err := worker.Process(context.Background()); !errors.As(err, &failed) || failed.ID != "ns_broken" {
+			test.Fatal("the failed measurement was not reported", err)
 		}
-		store.fail = nil
-		if _, err := worker.Process(context.Background()); err != nil || store.spaces != 0 {
-			test.Fatal("the retry", err, store.spaces)
+		if store.failures != 1 || store.repositories != 0 || store.reconciled != 0 {
+			test.Fatal("the failed space held back the others", store.failures, store.repositories, store.reconciled)
+		}
+		// Only the failing space is left, and its retry is not due: the
+		// reconciliation goes on.
+		if _, err := worker.Process(context.Background()); err != nil {
+			test.Fatal(err)
+		}
+		if store.reconciled == 0 {
+			test.Fatal("the reconciliation waited on a space that is not due")
 		}
 	})
 }

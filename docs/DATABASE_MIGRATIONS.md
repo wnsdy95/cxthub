@@ -58,7 +58,7 @@ and offline tooling; production roots do not receive its apply capability.
 This source release requires the complete 183-file SQL bundle, from
 `0001_init.sql` through `0183_billing_pro_seats.sql`. Its catalog
 digest is
-`c42973f4f5f0321de2e9da3624d29b939342d1c057a2ed33acf9f87646180603`, matching
+`0b1f45b4d5e9de31462b377768c1aa79471d05b556cb46adac7e57c31177f1aa`, matching
 `releasedMigrationCatalogSHA256` in
 `backend/internal/adapters/store/migration_manifest.go`. Ship that exact bundle
 with the corresponding API, MCP, worker and operator artifacts. The current
@@ -336,8 +336,12 @@ may change only what is measured in a repository's account (never the plan,
 the bytes included, the grace or the policy revision), writes its objects,
 appends to its ledger, reads the view `storage_repository_source_objects`, and
 may execute `cxt_billing_put_repository_policy`, through which billing puts a
-repository's policy. A principal that only reads `repos` reads the three
-tables and the view.
+repository's policy, and the two functions that settle a first measurement
+(`cxt_storage_settle_space_measure`, `cxt_storage_settle_repository_measure`,
+which mark an account measured: the principal may not write `measured`
+itself), and records the storage worker's backoff after a failed first
+measurement (`measure_after`, `measure_failures` on both accounts). A
+principal that only reads `repos` reads the three tables and the view.
 
 ```sh
 psql "$CXT_POSTGRES_DSN" -v ON_ERROR_STOP=1 -f schemas/db/runtime_rights/0179.sql
@@ -346,7 +350,7 @@ psql "$CXT_POSTGRES_DSN" -v ON_ERROR_STOP=1 -f schemas/db/runtime_rights/0179.sq
 Without it every upload the storage triggers count (documents, settings,
 secrets, session reports and notes) fails (the log says `permission denied for
 table storage_repository_accounts`). The one-off Render job
-(`deploy/render-runtime-rights.yaml`) runs the six scripts in order.
+(`deploy/render-runtime-rights.yaml`) runs every script in order.
 
 Migration 0180 creates one table, `enterprise_join_requests`, the requests for
 an organization to join an enterprise. Its script is the one for 0176: a
@@ -663,7 +667,13 @@ A database that holds 0181 needs only 0182. It adds the column `ended_at` to
 `billing_subscriptions` and the empty table `billing_coverage_refunds`, lets
 `billing_state` also keep when the operator was last told about each space or
 enterprise (so an operator alert repeats at most once a day, across restarts),
-and changes no row. From this release an organization that joins an enterprise
+adds `billing_subscriptions.paypal_env` (the PayPal environment a subscription
+was made in) and `billing_coverage_refunds.claimed_until` (a pass claims a
+refund before settling it, so two processes never settle one), and changes no
+row. Deploy it with `PAYPAL_ENV=sandbox` before switching to live: billing
+then records sandbox on the subscriptions stored before, and once it runs in
+live, ends them (they no longer entitle) and settles their coverage refunds
+with nothing to refund, rather than asking the operator about each. From this release an organization that joins an enterprise
 on Enterprise is on Enterprise at once: its own plan ends there and then, the
 days of its period left are refunded from its last payment, and it is on Free
 should it leave the enterprise.
@@ -778,14 +788,23 @@ flag `measured` is its progress, so a restart resumes where it stopped. It
 logs `storage: first measurement: N spaces and repositories to measure`, then
 what each minute measured and how many are left, and
 `storage: first measurement done: every space and repository is measured`.
-The daily reconciliation waits until then. Until a space or repository is
-measured no limit refuses its uploads, and the billing page shows it as
+A space or repository whose measurement fails waits before it is tried
+again (from a minute, doubling, up to six hours, in `measure_after`), and the
+others go on; at five failures the log says `storage: operator alert: the
+first measurement of ... failed 5 times`. When every space or repository due
+is locked by uploads, the worker waits for the oldest, at most two seconds,
+so none is passed over for good. The daily reconciliation waits while the
+first measurement has work to do, and goes on once what is left only waits
+after failures. Until a space or repository is measured no limit refuses its uploads, and the billing page shows it as
 metering; a repository that predates the limits gets its 7 days' grace when
 it is measured, if billing put Free on it before. A space or repository made
 after 0179 starts measured. While the worker measures a space or repository,
 an upload to it waits for that transaction: on 58,464 objects in one space
 on one CPU, 0.4 s for the space and 1.8 s for its repository, which holds
-every object anew; the other 600 took 1.2 s in all.
+every object anew (a review measured 0.9 s and 2.8 s on one core); the other
+600 took 1.2 s in all. On production's 0.1-CPU database expect roughly ten
+times that: an upload to the space or repository being measured may wait
+20 to 30 seconds, once, while its first measurement runs.
 
 A previous release does not start on a database with 0179, and this release
 does not start before 0179 is applied, so the window is the one for

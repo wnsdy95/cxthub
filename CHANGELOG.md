@@ -147,7 +147,13 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   provider (new SAML metadata of the same issuer, a new OIDC client secret,
   the SAML signing key's rollover); and an operator storage alert repeats at
   most once a day for a space or enterprise, across restarts, naming a
-  personal space by its id.
+  personal space by its id. Each PayPal subscription records the
+  environment it was made in: once billing runs in live, one made in the
+  sandbox stops entitling and its coverage refund ends with nothing to
+  refund; PayPal not knowing one of its own environment is left to the
+  operator, once. Two processes never settle one coverage refund at once.
+  The promotion's grace is measured from when PayPal says the subscription
+  activated.
 
 - Storage is counted by repository: Free's 1 GiB for each repository is
   enforced, and Pro's storage stays shared by its space's repositories. Session reports and notes now count, in every account; what
@@ -158,7 +164,10 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   second; the storage worker then measures every space and repository once
   in the background, one per short transaction, resuming after a restart,
   and logs `storage: first measurement done`. Until a space or repository is
-  measured, no limit refuses its uploads. Run
+  measured, no limit refuses its uploads; one whose measurement fails waits
+  (up to six hours) while the others go on, and the operator is told after
+  five failures. The runtime account settles a first measurement through
+  two SECURITY DEFINER functions, as it may not mark an account measured. Run
   `schemas/db/runtime_rights/0179.sql` as the migration principal. See
   "Upgrading to 0179" in
   [docs/DATABASE_MIGRATIONS.md](docs/DATABASE_MIGRATIONS.md#upgrading-to-0179).

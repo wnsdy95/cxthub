@@ -19,14 +19,17 @@ import (
 var _ outbound.BillingStore = (*PostgresStore)(nil)
 var _ outbound.StorageWriteState = (*PostgresStore)(nil)
 
-const billingSubscriptionColumns = `provider,subscription_id,subject_kind,subject_id,created_by,plan_id,tier,billing_interval,quantity,status,current_period_end,promo,activated_at,shortfall_due_at,created_at,updated_at,ended_at,payer_id`
+const billingSubscriptionColumns = `provider,subscription_id,subject_kind,subject_id,created_by,plan_id,tier,billing_interval,quantity,status,current_period_end,promo,activated_at,shortfall_due_at,created_at,updated_at,ended_at,payer_id,paypal_env`
 
 func scanBillingSubscription(row pgx.Row) (domain.BillingSubscription, error) {
 	var s domain.BillingSubscription
 	var kind, tier, interval, status string
-	var payer *string
+	var payer, env *string
 	err := row.Scan(&s.Provider, &s.SubscriptionID, &kind, &s.Subject.ID, &s.CreatedBy, &s.PlanID, &tier, &interval, &s.Quantity, &status,
-		&s.CurrentPeriodEnd, &s.Promo, &s.ActivatedAt, &s.ShortfallDueAt, &s.CreatedAt, &s.UpdatedAt, &s.EndedAt, &payer)
+		&s.CurrentPeriodEnd, &s.Promo, &s.ActivatedAt, &s.ShortfallDueAt, &s.CreatedAt, &s.UpdatedAt, &s.EndedAt, &payer, &env)
+	if env != nil {
+		s.Environment = *env
+	}
 	if payer != nil {
 		s.PayerID = *payer
 	}
@@ -76,7 +79,7 @@ func (s *PostgresStore) SaveBillingSubscription(ctx context.Context, sub domain.
 	// A stored subscription keeps its subject and its buyer: a save under
 	// another subject changes nothing and answers a conflict.
 	out, err := scanBillingSubscription(s.db(ctx).QueryRow(ctx, `INSERT INTO billing_subscriptions(`+billingSubscriptionColumns+`)
-		VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,NULLIF($18,''))
+		VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,NULLIF($18,''),NULLIF($19,''))
 		ON CONFLICT (provider,subscription_id) DO UPDATE SET
 		  plan_id=excluded.plan_id, tier=excluded.tier, billing_interval=excluded.billing_interval, quantity=excluded.quantity,
 		  status=excluded.status,
@@ -85,11 +88,12 @@ func (s *PostgresStore) SaveBillingSubscription(ctx context.Context, sub domain.
 		  promo=excluded.promo, activated_at=COALESCE(billing_subscriptions.activated_at, excluded.activated_at),
 		  shortfall_due_at=COALESCE(billing_subscriptions.shortfall_due_at, excluded.shortfall_due_at), updated_at=excluded.updated_at,
 		  ended_at=COALESCE(billing_subscriptions.ended_at, excluded.ended_at),
-		  payer_id=COALESCE(billing_subscriptions.payer_id, excluded.payer_id)
+		  payer_id=COALESCE(billing_subscriptions.payer_id, excluded.payer_id),
+		  paypal_env=COALESCE(billing_subscriptions.paypal_env, excluded.paypal_env)
 		WHERE billing_subscriptions.subject_kind=excluded.subject_kind AND billing_subscriptions.subject_id=excluded.subject_id
 		RETURNING `+billingSubscriptionColumns,
 		sub.Provider, sub.SubscriptionID, string(sub.Subject.Kind), sub.Subject.ID, sub.CreatedBy, sub.PlanID, string(sub.Tier), string(sub.Interval), sub.Quantity, string(sub.Status),
-		sub.CurrentPeriodEnd, sub.Promo, sub.ActivatedAt, sub.ShortfallDueAt, sub.CreatedAt, sub.UpdatedAt, sub.EndedAt, sub.PayerID))
+		sub.CurrentPeriodEnd, sub.Promo, sub.ActivatedAt, sub.ShortfallDueAt, sub.CreatedAt, sub.UpdatedAt, sub.EndedAt, sub.PayerID, sub.Environment))
 	if errors.Is(err, pgx.ErrNoRows) {
 		return domain.BillingSubscription{}, fmt.Errorf("%w: subscription belongs to another space", domain.ErrConflict)
 	}
@@ -149,6 +153,31 @@ func (s *PostgresStore) queryBillingSubscriptions(ctx context.Context, sql strin
 
 func (s *PostgresStore) ListBillingSubscriptions(ctx context.Context, subject domain.BillingSubject) ([]domain.BillingSubscription, error) {
 	return s.queryBillingSubscriptions(ctx, `SELECT `+billingSubscriptionColumns+` FROM billing_subscriptions WHERE subject_kind=$1 AND subject_id=$2 ORDER BY created_at DESC, subscription_id`, string(subject.Kind), subject.ID)
+}
+
+// StampBillingEnvironment gives the PayPal subscriptions stored before the
+// environment was recorded the one billing runs in.
+func (s *PostgresStore) StampBillingEnvironment(ctx context.Context, env string) (int, error) {
+	tag, err := s.db(ctx).Exec(ctx, `UPDATE billing_subscriptions SET paypal_env=$1 WHERE provider='paypal' AND paypal_env IS NULL`, env)
+	return int(tag.RowsAffected()), err
+}
+
+// EndOtherEnvironmentSubscriptions ends, at now, every PayPal subscription
+// made in another environment than env that would still entitle or renew,
+// and answers them.
+func (s *PostgresStore) EndOtherEnvironmentSubscriptions(ctx context.Context, env string, now time.Time) ([]domain.BillingSubscription, error) {
+	return s.queryBillingSubscriptions(ctx, `UPDATE billing_subscriptions SET ended_at=$2
+		WHERE provider='paypal' AND paypal_env IS NOT NULL AND paypal_env<>$1 AND ended_at IS NULL
+		  AND (status IN ('ACTIVE','SUSPENDED','APPROVED') OR (status='CANCELLED' AND current_period_end>$2))
+		RETURNING `+billingSubscriptionColumns, env, now)
+}
+
+// TouchBillingSubscription records that a subscription was read at, as a
+// read that found nothing to change does, so that the refresh goes on to
+// the others.
+func (s *PostgresStore) TouchBillingSubscription(ctx context.Context, provider, id string, at time.Time) error {
+	_, err := s.db(ctx).Exec(ctx, `UPDATE billing_subscriptions SET updated_at=$3 WHERE provider=$1 AND subscription_id=$2`, provider, id, at)
+	return err
 }
 
 func (s *PostgresStore) BillingSubscriptionsToRefresh(ctx context.Context, updatedBefore, pendingSince time.Time, limit int) ([]domain.BillingSubscription, error) {

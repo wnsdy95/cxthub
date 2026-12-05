@@ -44,6 +44,8 @@ CREATE TABLE storage_repository_accounts (
  grace_until timestamptz,
  predates_limits boolean NOT NULL DEFAULT false,
  measured boolean NOT NULL DEFAULT true,
+ measure_after timestamptz,
+ measure_failures integer NOT NULL DEFAULT 0 CHECK (measure_failures >= 0),
  reconciled_at timestamptz,
  current_bytes bigint NOT NULL DEFAULT 0 CHECK (current_bytes >= 0),
  policy_revision bigint NOT NULL DEFAULT 0,
@@ -85,7 +87,9 @@ CREATE INDEX storage_repository_accounts_unmeasured ON storage_repository_accoun
 -- so every space that exists is unmeasured until the worker measures it.
 -- Adding the column with the default false and then changing the default
 -- changes only the catalog: existing rows read false, new rows get true.
-ALTER TABLE storage_accounts ADD COLUMN measured boolean NOT NULL DEFAULT false;
+ALTER TABLE storage_accounts ADD COLUMN measured boolean NOT NULL DEFAULT false,
+ ADD COLUMN measure_after timestamptz,
+ ADD COLUMN measure_failures integer NOT NULL DEFAULT 0 CHECK (measure_failures >= 0);
 ALTER TABLE storage_accounts ALTER COLUMN measured SET DEFAULT true;
 CREATE INDEX storage_accounts_unmeasured ON storage_accounts(namespace_id) WHERE NOT measured;
 
@@ -241,18 +245,65 @@ END $$;
 CREATE TRIGGER meter_anchored_sessions AFTER INSERT OR UPDATE OF body OR DELETE ON anchored_sessions FOR EACH ROW EXECUTE FUNCTION cxt_storage_document_change();
 CREATE TRIGGER meter_anchored_notes AFTER INSERT OR UPDATE OF body OR DELETE ON anchored_notes FOR EACH ROW EXECUTE FUNCTION cxt_storage_document_change();
 
+-- The first measurement of an account is settled by these two functions,
+-- which run with the rights of the account that applied the migrations:
+-- the server's runtime account may change only what is measured, never
+-- measured itself or a repository's policy (predates_limits, the grace).
+-- Each settles an account once, when it is still unmeasured, from what the
+-- account holds; the reconciliations below call them right after they
+-- measured it, in the same transaction. Only the accounts that
+-- runtime_rights/0179.sql names may execute them.
+CREATE FUNCTION cxt_storage_settle_space_measure(ns text) RETURNS boolean
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = public, pg_temp AS $$
+BEGIN
+  UPDATE storage_accounts SET measured = true, measure_after = NULL, measure_failures = 0
+   WHERE namespace_id = ns AND NOT measured;
+  RETURN FOUND;
+END
+$$;
+REVOKE ALL ON FUNCTION cxt_storage_settle_space_measure(text) FROM PUBLIC;
+
+-- A repository that predates the limits and has a policy is settled as
+-- billing's first policy would have been: one holding more than Free
+-- includes may grow to 10 GiB for 7 days from now.
+CREATE FUNCTION cxt_storage_settle_repository_measure(repository text) RETURNS boolean
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = public, pg_temp AS $$
+DECLARE
+  a storage_repository_accounts;
+  grace bigint := 0;
+  grace_end timestamptz;
+BEGIN
+  SELECT * INTO a FROM storage_repository_accounts WHERE repository_id = repository FOR UPDATE;
+  IF NOT FOUND OR a.measured THEN
+    RETURN false;
+  END IF;
+  IF a.predates_limits AND a.plan IS NOT NULL THEN
+    IF a.plan = 'free' AND a.current_bytes > a.included_bytes THEN
+      grace := 10737418240 - a.included_bytes;
+      grace_end := clock_timestamp() + interval '7 days';
+    END IF;
+    UPDATE storage_repository_accounts SET predates_limits = false, grace_bytes = grace, grace_until = grace_end
+     WHERE repository_id = repository;
+  END IF;
+  UPDATE storage_repository_accounts SET measured = true, measure_after = NULL, measure_failures = 0
+   WHERE repository_id = repository;
+  RETURN true;
+END
+$$;
+REVOKE ALL ON FUNCTION cxt_storage_settle_repository_measure(text) FROM PUBLIC;
+
 -- cxt_storage_reconcile (0178) for a repository's account: one pass over the
 -- differences in object-key order, each object written by its key with its
 -- ledger row, and the account row updated once at the end, so the time is in
 -- proportion to the objects and the quota trigger checks once.
 --
--- The first reconciliation of an account measures it (measured true). It is
--- always corrective, so no limit refuses it, and it settles what billing
--- left for it: a repository that predates the limits and holds more than
--- Free includes may grow to 10 GiB for 7 days from then.
+-- The first reconciliation of an account measures it. It is always
+-- corrective, so no limit refuses it, and cxt_storage_settle_repository_measure
+-- then marks the account measured and settles what billing left for it. An
+-- account already measured writes only what the runtime account may.
 CREATE FUNCTION cxt_storage_repository_reconcile(repository text, corrective boolean DEFAULT true) RETURNS void LANGUAGE plpgsql AS $$
 DECLARE row record; a storage_repository_accounts; actual bigint; stamp timestamptz; why text; total bigint:=0; changed bigint:=0;
- first boolean; grace bigint:=0; grace_end timestamptz;
+ first boolean;
 BEGIN
  INSERT INTO storage_repository_accounts(repository_id) VALUES(repository) ON CONFLICT DO NOTHING;
  SELECT * INTO a FROM storage_repository_accounts WHERE repository_id=repository FOR UPDATE;
@@ -290,26 +341,22 @@ BEGIN
  INSERT INTO storage_repository_ledger(repository_id,delta_bytes,bytes_after,included_bytes,plan,reason,occurred_at)
  VALUES(repository,actual-a.current_bytes,actual,a.included_bytes,a.plan,'reconcile.balance',stamp);
  END IF;
- IF first AND a.predates_limits AND a.plan IS NOT NULL THEN
- IF a.plan='free' AND actual>a.included_bytes THEN
- grace:=10737418240-a.included_bytes;
- grace_end:=clock_timestamp()+interval '7 days';
- END IF;
- UPDATE storage_repository_accounts SET predates_limits=false,grace_bytes=grace,grace_until=grace_end WHERE repository_id=repository;
- END IF;
- UPDATE storage_repository_accounts SET reconciled_at=clock_timestamp(),measured=true WHERE repository_id=repository;
+ UPDATE storage_repository_accounts SET reconciled_at=clock_timestamp() WHERE repository_id=repository;
+ IF first THEN PERFORM cxt_storage_settle_repository_measure(repository); END IF;
 END $$;
 
 -- cxt_storage_reconcile as 0178 wrote it, and the first reconciliation of a
--- space measures it (measured true) and is always corrective. It reconciles
+-- space measures it, is always corrective, and has
+-- cxt_storage_settle_space_measure mark the space measured. It reconciles
 -- the space only: a repository's account does not depend on its space, and
 -- the storage worker reconciles each repository in its own transaction.
 CREATE OR REPLACE FUNCTION cxt_storage_reconcile(ns text, corrective boolean DEFAULT true) RETURNS void LANGUAGE plpgsql AS $$
-DECLARE row record; a storage_accounts; actual bigint; stamp timestamptz; why text; total bigint:=0; changed bigint:=0;
+DECLARE row record; a storage_accounts; actual bigint; stamp timestamptz; why text; total bigint:=0; changed bigint:=0; first boolean;
 BEGIN
  INSERT INTO storage_accounts(namespace_id) VALUES(ns) ON CONFLICT DO NOTHING;
  SELECT * INTO a FROM storage_accounts WHERE namespace_id=ns FOR UPDATE;
- corrective:=corrective OR NOT a.measured;
+ first:=NOT a.measured;
+ corrective:=corrective OR first;
  stamp:=CASE WHEN a.last_tx=txid_current() THEN a.changed_at ELSE clock_timestamp() END;
  why:=CASE WHEN corrective THEN 'reconcile' ELSE 'ownership.changed' END;
  FOR row IN SELECT coalesce(src.object_key,old.object_key) AS key,coalesce(src.bytes,0) AS bytes,
@@ -342,7 +389,8 @@ BEGIN
  INSERT INTO storage_usage_ledger(namespace_id,delta_bytes,bytes_after,included_bytes,payg,plan,reason,occurred_at)
  VALUES(ns,actual-a.current_bytes,actual,a.included_bytes,a.payg,a.plan,'reconcile.balance',stamp);
  END IF;
- UPDATE storage_accounts SET reconciled_at=clock_timestamp(),reconcile_after=clock_timestamp()+interval '24 hours',measured=true WHERE namespace_id=ns;
+ UPDATE storage_accounts SET reconciled_at=clock_timestamp(),reconcile_after=clock_timestamp()+interval '24 hours' WHERE namespace_id=ns;
+ IF first THEN PERFORM cxt_storage_settle_space_measure(ns); END IF;
 END $$;
 
 -- A context repository attached to another repository moves what it holds

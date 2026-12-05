@@ -45,6 +45,10 @@ type BillingConfig struct {
 	// EnterpriseGrace is how long an enterprise created before billing
 	// started keeps its settings open without an Enterprise subscription.
 	EnterpriseGrace time.Duration
+	// Environment is the PayPal environment billing runs in (sandbox or
+	// live, PAYPAL_ENV), recorded on each subscription. Empty: not known,
+	// and no subscription is ended for being of another.
+	Environment string
 }
 
 // DefaultEnterpriseGrace is the grace of enterprises that existed before
@@ -568,7 +572,8 @@ func (b *BillingService) sync(ctx context.Context, read outbound.BillingProvider
 	}
 	now := b.now()
 	sub := domain.BillingSubscription{Provider: domain.BillingProviderPayPal, SubscriptionID: read.ID, Subject: subject, CreatedBy: b.buyer(ctx, read.ID), PlanID: read.PlanID,
-		Tier: key.Tier, Interval: key.Interval, Promo: key.Promo, Quantity: read.Quantity, Status: read.Status, CurrentPeriodEnd: read.NextBillingTime, PayerID: read.PayerID, CreatedAt: now, UpdatedAt: now}
+		Tier: key.Tier, Interval: key.Interval, Promo: key.Promo, Quantity: read.Quantity, Status: read.Status, CurrentPeriodEnd: read.NextBillingTime, PayerID: read.PayerID,
+		Environment: b.config.Environment, CreatedAt: now, UpdatedAt: now}
 	if read.Status == domain.BillingActive {
 		sub.ActivatedAt = &now
 	}
@@ -669,7 +674,13 @@ func (b *BillingService) activationRefusal(ctx context.Context, read outbound.Bi
 	// A promotion's price is had only by a subscription that activates
 	// while the promotion runs, or shortly after: an approval link opened
 	// at the end of the promotion still works.
-	if key.Promo && b.now().After(b.config.Promotion.Until.Add(domain.BillingPromotionActivationGrace)) {
+	// When it activated is PayPal's word, not when the server first read it
+	// (a webhook or a refresh may come hours later).
+	activated := b.now()
+	if read.StatusUpdateTime != nil && read.StatusUpdateTime.Before(activated) {
+		activated = *read.StatusUpdateTime
+	}
+	if key.Promo && activated.After(b.config.Promotion.Until.Add(domain.BillingPromotionActivationGrace)) {
 		return "the launch promotion had ended", nil
 	}
 	reason := ""
@@ -723,7 +734,7 @@ func (b *BillingService) refuseActivation(ctx context.Context, read outbound.Bil
 	}
 	now := b.now()
 	sub := domain.BillingSubscription{Provider: domain.BillingProviderPayPal, SubscriptionID: read.ID, Subject: subject, CreatedBy: b.buyer(ctx, read.ID), PlanID: read.PlanID,
-		Tier: key.Tier, Interval: key.Interval, Promo: key.Promo, Quantity: again.Quantity, Status: again.Status, PayerID: again.PayerID, CreatedAt: now, UpdatedAt: now}
+		Tier: key.Tier, Interval: key.Interval, Promo: key.Promo, Quantity: again.Quantity, Status: again.Status, PayerID: again.PayerID, Environment: b.config.Environment, CreatedAt: now, UpdatedAt: now}
 	saved, fresh, err := b.save(ctx, sub, event, true)
 	if err == nil && fresh {
 		log.Printf("billing: operator alert: subscription %s was cancelled when it activated, because %s; refund its first payment if PayPal charged one", read.ID, reason)
@@ -985,7 +996,12 @@ func (b *BillingService) Refresh(ctx context.Context, limit int) (int, error) {
 	for _, s := range subs {
 		answer, err := b.provider.GetSubscription(ctx, s.SubscriptionID)
 		if errors.Is(err, domain.ErrNotFound) {
+			// Read and found unknown: the refresh goes on to the others
+			// next time rather than read this one first again.
 			log.Printf("billing: subscription %s is unknown to the provider; not refreshed", s.SubscriptionID)
+			if err := b.store.TouchBillingSubscription(ctx, s.Provider, s.SubscriptionID, now); err != nil {
+				return read, err
+			}
 			continue
 		}
 		if err != nil {
@@ -1067,6 +1083,37 @@ func (b *BillingService) checkQuantity(ctx context.Context, s domain.BillingSubs
 // ending), read again what a webhook may have missed, compare seats and
 // bundles with people, forget events the provider no longer delivers again,
 // and tell the operator about spaces past the fair-use alert.
+// EndOtherEnvironments ends the subscriptions made in another PayPal
+// environment than billing runs in (sandbox ones after the switch to live),
+// which that PayPal does not know: they stop entitling at once, nothing is
+// refunded or renewed, and the refresh and the coverage refunds pass them
+// by. While billing runs in sandbox, it first gives the subscriptions stored
+// before environments were recorded its own.
+func (b *BillingService) EndOtherEnvironments(ctx context.Context) error {
+	env := b.config.Environment
+	if env == "" {
+		return nil
+	}
+	if env == "sandbox" {
+		if _, err := b.store.StampBillingEnvironment(ctx, env); err != nil {
+			return err
+		}
+	}
+	ended, err := b.store.EndOtherEnvironmentSubscriptions(ctx, env, b.now())
+	if err != nil {
+		return err
+	}
+	var errs []error
+	for _, sub := range ended {
+		subject := sub.Subject
+		if _, err := b.store.ApplyBillingPolicies(ctx, &subject, b.now()); err != nil {
+			errs = append(errs, err)
+		}
+		log.Printf("billing: subscription %s was made in PayPal %s, not %s: it no longer entitles", sub.SubscriptionID, sub.Environment, env)
+	}
+	return errors.Join(errs...)
+}
+
 func (b *BillingService) Pass(ctx context.Context) error {
 	var errs []error
 	mismatched, err := b.VerifyPlans(ctx)
@@ -1077,6 +1124,7 @@ func (b *BillingService) Pass(ctx context.Context) error {
 	if _, err := b.store.BillingStartedAt(ctx, b.now()); err != nil {
 		errs = append(errs, err)
 	}
+	errs = append(errs, b.EndOtherEnvironments(ctx))
 	errs = append(errs, b.EndCoveredPlans(ctx, nil))
 	if _, err := b.store.ApplyBillingPolicies(ctx, nil, b.now()); err != nil {
 		errs = append(errs, err)

@@ -398,9 +398,12 @@ type BillingSubscription struct {
 	EndedAt *time.Time `json:"ended_at,omitempty"`
 	// PayerID is the PayPal account that pays, as PayPal names it: the
 	// launch promotion is once for each. It is never shown or logged.
-	PayerID   string    `json:"-"`
-	CreatedAt time.Time `json:"created_at"`
-	UpdatedAt time.Time `json:"updated_at"`
+	PayerID string `json:"-"`
+	// Environment is the PayPal environment it was made in (sandbox or
+	// live); empty for a grant or one stored before it was recorded.
+	Environment string    `json:"-"`
+	CreatedAt   time.Time `json:"created_at"`
+	UpdatedAt   time.Time `json:"updated_at"`
 }
 
 // Key answers the plan key the subscription is on.

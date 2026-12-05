@@ -21,6 +21,14 @@
 -- It changes no row: no subscription has ended_at, and the table is empty.
 ALTER TABLE billing_subscriptions ADD COLUMN ended_at TIMESTAMPTZ;
 
+-- The PayPal environment a subscription was made in (sandbox or live), so
+-- that one made in the other environment, which the configured PayPal no
+-- longer knows (a sandbox subscription after the switch to live), is ended
+-- with nothing to refund rather than kept entitling and asked about. Rows
+-- made before it have none; billing gives them its environment while it
+-- runs in sandbox.
+ALTER TABLE billing_subscriptions ADD COLUMN paypal_env TEXT CHECK (paypal_env IN ('sandbox', 'live'));
+
 CREATE TABLE billing_coverage_refunds (
     provider        TEXT        NOT NULL,
     subscription_id TEXT        NOT NULL,
@@ -37,6 +45,9 @@ CREATE TABLE billing_coverage_refunds (
     period_start    TIMESTAMPTZ,
     period_end      TIMESTAMPTZ,
     attempts        INTEGER     NOT NULL DEFAULT 0 CHECK (attempts >= 0),
+    -- A pass that settles a refund claims it until then, so that two
+    -- processes never settle one refund at once.
+    claimed_until   TIMESTAMPTZ,
     last_error      TEXT,
     created_at      TIMESTAMPTZ NOT NULL,
     updated_at      TIMESTAMPTZ NOT NULL,

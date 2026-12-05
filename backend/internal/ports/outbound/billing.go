@@ -79,6 +79,9 @@ type BillingProviderSubscription struct {
 	// PayerID is the PayPal account that pays (subscriber.payer_id), once
 	// the subscriber approved; empty before. It is never logged.
 	PayerID string
+	// StatusUpdateTime is when the subscription took its status at the
+	// provider (when it activated, for an active one); nil when not said.
+	StatusUpdateTime *time.Time
 }
 
 type BillingRevision struct {
@@ -153,6 +156,14 @@ type BillingStore interface {
 	// ActiveCountedSubscriptions lists the active PayPal Pro and Enterprise
 	// subscriptions, whose seats or bundles are compared with their people.
 	ActiveCountedSubscriptions(ctx context.Context) ([]domain.BillingSubscription, error)
+	// StampBillingEnvironment gives the PayPal subscriptions stored before
+	// their environment was recorded the one billing runs in.
+	StampBillingEnvironment(ctx context.Context, env string) (int, error)
+	// EndOtherEnvironmentSubscriptions ends at now the PayPal subscriptions
+	// of another environment than env that would still entitle or renew.
+	EndOtherEnvironmentSubscriptions(ctx context.Context, env string, now time.Time) ([]domain.BillingSubscription, error)
+	// TouchBillingSubscription records that a subscription was read at.
+	TouchBillingSubscription(ctx context.Context, provider, id string, at time.Time) error
 	// SetBillingShortfall sets or clears (nil) when a subscription's seats
 	// or bundles were due to cover its people.
 	SetBillingShortfall(ctx context.Context, provider, subscriptionID string, due *time.Time) error
@@ -239,7 +250,8 @@ type BillingStore interface {
 	// records the refund, in one transaction; a subscription already ended
 	// changes nothing and answers false.
 	EndBillingSubscription(ctx context.Context, refund domain.BillingCoverageRefund) (bool, error)
-	// PendingCoverageRefunds answers at most limit refunds still to settle,
+	// PendingCoverageRefunds claims and answers at most limit refunds still
+	// to settle, none another process claimed in the last five minutes,
 	// oldest first.
 	PendingCoverageRefunds(ctx context.Context, limit int) ([]domain.BillingCoverageRefund, error)
 	// SaveCoverageRefund records how a refund was settled.

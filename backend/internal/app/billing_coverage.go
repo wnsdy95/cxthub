@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log"
 
 	"github.com/wnsdy95/cxthub/backend/internal/domain"
@@ -48,15 +49,7 @@ func (b *BillingService) settleCoverageRefund(ctx context.Context, r domain.Bill
 	case domain.BillingActive, domain.BillingSuspended, domain.BillingApproved:
 		err := b.provider.CancelSubscription(ctx, sub.SubscriptionID, "Covered by the Enterprise plan of its enterprise on CXTHub; the rest of the period is refunded")
 		if errors.Is(err, domain.ErrNotFound) {
-			// PayPal does not know it (a sandbox subscription after the
-			// switch to live): it has ended, and nothing paid there can be
-			// refunded here.
-			r.State, r.LastError = domain.BillingRefundNone, "the subscription is unknown to PayPal: already ended"
-			if err := b.store.SaveCoverageRefund(ctx, r); err != nil {
-				return err
-			}
-			log.Printf("billing: subscription %s is unknown to the provider; its coverage ends it with nothing to refund", sub.SubscriptionID)
-			return nil
+			return b.unknownCoverageRefund(ctx, r, sub)
 		}
 		if err != nil && !errors.Is(err, domain.ErrConflict) {
 			return b.retryCoverageRefund(ctx, r, err)
@@ -130,4 +123,30 @@ func (b *BillingService) manualCoverageRefund(ctx context.Context, r domain.Bill
 	log.Printf("billing: operator alert: refund by hand %d cents %s of PayPal subscription %s (%s), ended by its enterprise's Enterprise plan: %s",
 		r.RefundCents, r.Currency, r.SubscriptionID, r.Subject.String(), reason)
 	return nil
+}
+
+// unknownCoverageRefund settles the refund of a subscription whose
+// cancellation PayPal answered 404. A read that finds it after all is a
+// passing failure, tried again. One made in another PayPal environment than
+// billing runs in (a sandbox subscription after the switch to live) has
+// ended there, with nothing to refund here. Anything else (the credentials
+// or the environment not what they should be) may still be charging the
+// subscriber: the operator is told, once, to look and refund by hand.
+func (b *BillingService) unknownCoverageRefund(ctx context.Context, r domain.BillingCoverageRefund, sub domain.BillingSubscription) error {
+	if _, err := b.provider.GetSubscription(ctx, sub.SubscriptionID); !errors.Is(err, domain.ErrNotFound) {
+		if err == nil {
+			err = fmt.Errorf("%w: paypal refused to cancel subscription %s it knows", domain.ErrBillingProvider, sub.SubscriptionID)
+		}
+		return b.retryCoverageRefund(ctx, r, err)
+	}
+	env := b.config.Environment
+	if sub.Environment != "" && env != "" && sub.Environment != env {
+		r.State, r.LastError = domain.BillingRefundNone, "made in PayPal "+sub.Environment+", which billing no longer uses: ended there, nothing to refund"
+		if err := b.store.SaveCoverageRefund(ctx, r); err != nil {
+			return err
+		}
+		log.Printf("billing: subscription %s was made in PayPal %s, not %s; its coverage ends it with nothing to refund", sub.SubscriptionID, sub.Environment, env)
+		return nil
+	}
+	return b.manualCoverageRefund(ctx, r, "PayPal does not know the subscription in the environment billing runs in: check that it is not charged, and refund by hand what is owed")
 }

@@ -405,6 +405,74 @@ func TestPGRepositoryStorageAsTheRuntimeAccount(t *testing.T) {
 	if storage, err := runtime.RepositoryBillingStorage(ctx, repository.ID); err != nil || storage.Plan != "free" || storage.LimitBytes != domain.GiB {
 		t.Fatalf("the runtime account reads the repository's plan %+v %v", storage, err)
 	}
+
+	// The first measurement, the daily reconciliation, a transfer to
+	// another space and a context repository attached to another repository
+	// all run as the runtime account, which may not mark an account measured
+	// itself: 0179's settle functions do.
+	if _, err := conn.Exec(ctx, `UPDATE storage_repository_accounts SET measured=true WHERE repository_id=$1`, repository.ID); err == nil || !strings.Contains(err.Error(), "permission denied") {
+		t.Fatalf("the runtime account marked an account measured: %v", err)
+	}
+	other, err := f.ids.CreateRepository(ctx, owner, "runtime-other-"+domain.NewID("")[:8])
+	if err != nil {
+		t.Fatal(err)
+	}
+	org, err := f.ids.CreateOrganization(ctx, owner, "Runtime Org", "runtime-org-"+domain.NewID("")[:10])
+	if err != nil {
+		t.Fatal(err)
+	}
+	unmeasure := func() {
+		t.Helper()
+		f.must(`UPDATE storage_repository_accounts SET measured=false, predates_limits=true WHERE repository_id IN ($1,$2)`, repository.ID, other.ID)
+		f.must(`UPDATE storage_accounts SET measured=false WHERE namespace_id IN ($1,$2)`, repository.OwnerNamespaceID, org.NamespaceID)
+	}
+	unmeasured := func() int64 {
+		return f.bytes(`SELECT (SELECT count(*) FROM storage_repository_accounts WHERE NOT measured AND repository_id IN ($1,$2))
+			+(SELECT count(*) FROM storage_accounts WHERE NOT measured AND namespace_id IN ($3,$4))`, repository.ID, other.ID, repository.OwnerNamespaceID, org.NamespaceID)
+	}
+	unmeasure()
+	for range 1000 {
+		kind, err := runtime.MeasureNextStorage(ctx)
+		if err != nil {
+			t.Fatalf("the first measurement as the runtime account: %v", err)
+		}
+		if kind == "" {
+			break
+		}
+	}
+	if n := unmeasured(); n != 0 {
+		t.Fatalf("%d left unmeasured by the runtime account", n)
+	}
+	if v := f.bytes(`SELECT count(*) FROM storage_repository_accounts WHERE repository_id=$1 AND plan='free' AND NOT predates_limits AND grace_until IS NULL`, repository.ID); v != 1 {
+		t.Fatal("the first measurement did not settle the repository's first policy")
+	}
+	if err := runtime.ReconcileStorageUsage(ctx, repository.OwnerNamespaceID); err != nil {
+		t.Fatalf("the daily reconciliation as the runtime account: %v", err)
+	}
+	// A transfer to an unmeasured space, and an attachment to an unmeasured
+	// repository, measure them as they go. (Outside storage, the runtime
+	// account writes what the earlier rights scripts gave it; here, every
+	// other table a transfer writes.)
+	f.must(`GRANT INSERT, UPDATE, DELETE ON repository_path_aliases TO ` + quoted)
+	unmeasure()
+	if _, err := conn.Exec(ctx, `UPDATE repositories SET owner_namespace_id=$2 WHERE id=$1`, other.ID, org.NamespaceID); err != nil {
+		t.Fatalf("a transfer as the runtime account: %v", err)
+	}
+	if _, err := conn.Exec(ctx, `UPDATE repos SET repository_id=$2 WHERE id=$1`, string(repo), other.ID); err != nil {
+		t.Fatalf("an attachment as the runtime account: %v", err)
+	}
+	if v := f.bytes(`SELECT count(*) FROM storage_repository_accounts WHERE measured AND repository_id IN ($1,$2)`, repository.ID, other.ID); v != 2 {
+		t.Fatal("the attachment did not measure both repositories")
+	}
+	// A failed first measurement waits, recorded by the runtime account.
+	f.must(`UPDATE storage_repository_accounts SET measured=false WHERE repository_id=$1`, repository.ID)
+	if _, err := conn.Exec(ctx, `UPDATE storage_repository_accounts SET measure_failures=measure_failures+1, measure_after=now()+interval '1 minute' WHERE repository_id=$1`, repository.ID); err != nil {
+		t.Fatalf("the runtime account recorded a failure: %v", err)
+	}
+	if kind, err := runtime.MeasureNextStorage(ctx); err != nil || kind == "repository" && f.bytes(`SELECT count(*) FROM storage_repository_accounts WHERE repository_id=$1 AND measured`, repository.ID) == 1 {
+		t.Fatalf("a repository in its backoff was measured: %q %v", kind, err)
+	}
+	f.must(`UPDATE storage_repository_accounts SET measured=true, measure_after=NULL, measure_failures=0 WHERE repository_id=$1`, repository.ID)
 }
 
 // storeRepositoryPolicy puts repository policies the way BillingService

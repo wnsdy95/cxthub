@@ -55,6 +55,8 @@ type Subscription struct {
 	// Payer is the PayPal account that approved it; empty, each
 	// subscription has a payer of its own.
 	Payer string
+	// StatusTime is when it took its status (status_update_time).
+	StatusTime *time.Time
 }
 
 type Server struct {
@@ -144,6 +146,8 @@ func (s *Server) Approve(id string, now time.Time) {
 	defer s.mu.Unlock()
 	sub := s.subscriptions[id]
 	sub.Status = domain.BillingActive
+	at := now.UTC().Truncate(time.Second)
+	sub.StatusTime = &at
 	next := now.AddDate(0, 1, 0)
 	if strings.Contains(sub.PlanID, "ANNUAL") {
 		next = now.AddDate(1, 0, 0)
@@ -304,6 +308,9 @@ func (s *Server) view(sub *Subscription) map[string]any {
 			payer = "PAYER" + strings.ReplaceAll(sub.ID, "-", "")
 		}
 		out["subscriber"].(map[string]any)["payer_id"] = payer
+	}
+	if sub.StatusTime != nil {
+		out["status_update_time"] = sub.StatusTime.Format(time.RFC3339)
 	}
 	info := map[string]any{"failed_payments_count": 0}
 	if sub.NextBillingTime != nil {
