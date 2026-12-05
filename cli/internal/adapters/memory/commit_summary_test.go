@@ -15,7 +15,7 @@ import (
 )
 
 // compactedSessionSegments are the records of each segment of
-// testdata/claude-compacted-session.jsonl, a Claude Code session that made
+// testdata/claude-compacted-session.jsonl.txt, a Claude Code session that made
 // three commits: 1111111, then, after Claude Code compacted the conversation,
 // 2222222 and, days later on another branch, a587b91. Each segment runs to
 // the end of the turn that holds its commit. The compaction boundary is no
@@ -32,7 +32,7 @@ var compactedSessionSegments = [][]string{
 func readCompactedSession(t *testing.T) (domain.CIRDocument, []domain.EventSpan) {
 	t.Helper()
 	records := domain.SessionRecordRanges{Provider: domain.ProviderClaude, ID: "5d1e7c3a-8f2b-4a6d-9c0e-1b7f3a2d4e68",
-		Source: filepath.Join("testdata", "claude-compacted-session.jsonl")}
+		Source: filepath.Join("testdata", "claude-compacted-session.jsonl.txt")}
 	var ids []string
 	for _, segment := range compactedSessionSegments {
 		ids = append(ids, segment...)
