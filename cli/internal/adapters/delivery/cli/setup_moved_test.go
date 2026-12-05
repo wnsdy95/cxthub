@@ -114,6 +114,12 @@ func TestSetupSaysWhereTheServerKeepsARepositoryItDidNotMove(t *testing.T) {
 			t.Fatalf("%s: %v %v", name, same, err)
 		}
 	}
+	// A server that gives the address asked with the ID it keeps answers the
+	// same way until an operator moves the repository there.
+	reply = domain.RepositoryConnection{RepositoryID: "repository-fixture", RepoID: remotecfg.RepoIDFor(old), RemoteURL: moved}
+	if same, err := setupRemoteMatches(ctx, c, t.TempDir(), old, moved); same || err == nil || !strings.Contains(err.Error(), "the server keeps this repository under "+old+", the address this clone is connected to, not under "+moved) {
+		t.Fatalf("a repository on another server address that was not moved: %v %v", same, err)
+	}
 	reply, failure = domain.RepositoryConnection{}, errors.New("synthetic outage")
 	if same, err := setupRemoteMatches(ctx, c, t.TempDir(), old, moved); same || err == nil || !strings.Contains(err.Error(), "repository identity could not be verified") {
 		t.Fatalf("a server that does not answer: %v %v", same, err)
@@ -224,5 +230,41 @@ func storeEarlierRootPreference(t *testing.T, root, origin, endpoint string) {
 	}
 	if identity, err := remotecfg.CaptureIdentity(context.Background(), root); err != nil || identity != domain.DocumentIdentityRootV1 {
 		t.Fatalf("the earlier preference does not read as one: %v %v", identity, err)
+	}
+}
+
+// A clone that keeps an ID for its address drops it once the server keeps
+// the repository under the ID the address derives (an operator moved it
+// there); setup with the same address finds that out, and changes nothing
+// while the server keeps the kept ID or cannot be asked.
+func TestSetupDropsAKeptIDTheServerReplaced(t *testing.T) {
+	ctx := context.Background()
+	const address = "https://cxthub.example/acme/platform"
+	root := t.TempDir()
+	kept := remotecfg.RepoIDFor("https://cxthub.example/acme/api")
+	observed, err := remotecfg.Observe(ctx, root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := remotecfg.AddConnected(ctx, observed, "origin", address, kept, nil); err != nil {
+		t.Fatal(err)
+	}
+	reply := domain.RepositoryConnection{RepositoryID: "repository-fixture", RepoID: kept, RemoteURL: address}
+	c := &Container{ResolveConnection: func(context.Context, string) (domain.RepositoryConnection, error) { return reply, nil }}
+	if same, err := setupRemoteMatches(ctx, c, root, address, address); err != nil || !same {
+		t.Fatalf("the same address: %v %v", same, err)
+	}
+	if id, err := remotecfg.RepoIDOf(ctx, root, address); err != nil || id != kept {
+		t.Fatalf("an ID the server still keeps was dropped: %s %v", id, err)
+	}
+	if same, err := setupRemoteMatches(ctx, &Container{}, root, address, address); err != nil || !same {
+		t.Fatalf("offline: %v %v", same, err)
+	}
+	reply.RepoID = remotecfg.RepoIDFor(address)
+	if same, err := setupRemoteMatches(ctx, c, root, address, address); err != nil || !same {
+		t.Fatalf("after the operator's move: %v %v", same, err)
+	}
+	if id, err := remotecfg.RepoIDOf(ctx, root, address); err != nil || id != remotecfg.RepoIDFor(address) {
+		t.Fatalf("the replaced ID is still kept: %s %v", id, err)
 	}
 }

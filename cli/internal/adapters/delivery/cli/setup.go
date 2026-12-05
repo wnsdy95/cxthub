@@ -358,7 +358,8 @@ func setupRemoteMatches(ctx context.Context, c *Container, cwd, existing, reques
 		return false, err
 	}
 	if remotecfg.RepoIDFor(existing) == remotecfg.RepoIDFor(canonical) {
-		return true, nil // An unchanged connection also works offline.
+		// An unchanged connection also works offline.
+		return true, setupForgetReplacedID(ctx, c, cwd, existing)
 	}
 	if c.ResolveConnection == nil {
 		return false, nil
@@ -381,8 +382,41 @@ func setupRemoteMatches(ctx context.Context, c *Container, cwd, existing, reques
 	if err != nil {
 		return false, err
 	}
+	if current == resolved.RepoID && !sameServer(existing, canonical) && remotecfg.RepoIDFor(resolved.RemoteURL) != resolved.RepoID {
+		// Another server address answers with the repository this clone is
+		// connected to, which the server keeps under the clone's address: an
+		// operator has not moved it to the requested one.
+		return false, fmt.Errorf("the server keeps this repository under %s, the address this clone is connected to, not under %s; nothing was changed — once an operator of the server moves it there (cxt-admin repo-address), cxt setup %s moves this clone", existing, canonical, canonical)
+	}
 	// The same repository, under the address this clone is connected to.
 	return current == resolved.RepoID && remotecfg.RepoIDFor(existing) == remotecfg.RepoIDFor(stable), nil
+}
+
+// setupForgetReplacedID drops the content ID this clone keeps for its
+// address once the server keeps the repository under the ID the address
+// itself derives, as after an operator moved it there (cxt-admin
+// repo-address). Offline, or without a kept ID, nothing changes.
+func setupForgetReplacedID(ctx context.Context, c *Container, cwd, existing string) error {
+	if c.ResolveConnection == nil {
+		return nil
+	}
+	observed, err := remotecfg.Observe(ctx, cwd)
+	if err != nil {
+		return err
+	}
+	kept, err := observed.RepoID(existing)
+	if err != nil || kept == remotecfg.RepoIDFor(existing) {
+		return err
+	}
+	resolved, err := c.ResolveConnection(ctx, existing)
+	if err != nil || resolved.RepositoryID == "" || resolved.RepoID != remotecfg.RepoIDFor(existing) {
+		return nil
+	}
+	if err := remotecfg.ForgetRepoID(ctx, observed, existing); err != nil {
+		return err
+	}
+	fmt.Printf("  ✓ the server keeps this repository under the ID %s derives now (repo %s)\n", existing, shortHash(resolved.RepoID))
+	return nil
 }
 
 // setupOriginMoved says whether the repository this clone is connected to is
