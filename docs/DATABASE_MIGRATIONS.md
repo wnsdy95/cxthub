@@ -55,10 +55,10 @@ and offline tooling; production roots do not receive its apply capability.
 
 ## Current release catalog
 
-This source release requires the complete 178-file SQL bundle, from
-`0001_init.sql` through `0178_storage_reconcile_single_pass.sql`. Its catalog
+This source release requires the complete 179-file SQL bundle, from
+`0001_init.sql` through `0185_storage_move_summary.sql`. Its catalog
 digest is
-`92720d2149ac9c17d68ef80d6bd78e6908255a7df13d0b75c6534c11c4da6f3e`, matching
+`33167dd2be1458e62c964f8a3f004d474948ed1a055da16f8cef3a8bbe3a1367`, matching
 `releasedMigrationCatalogSHA256` in
 `backend/internal/adapters/store/migration_manifest.go`. Ship that exact bundle
 with the corresponding API, MCP, worker and operator artifacts. The current
@@ -537,6 +537,53 @@ with its owners and rights, rotate the epoch of every restored repository as
 for [Upgrading to 0171](#upgrading-to-0171), and start the previous release
 against it. What was written after the backup is lost; the usage comes back
 when each cxt uploads its sessions again.
+
+### Upgrading to 0185
+
+A database that holds 0178 needs only 0185. It adds the function
+`cxt_storage_move` and points the trigger function
+`cxt_storage_ownership_change` at it; it changes no row and adds no table.
+When a repository changes space (a transfer, or a repo that joins a
+repository of another space), each space's storage is reconciled as before,
+but the space gets one `ownership.changed` ledger row instead of one per
+object. Its `delta_bytes` is the sum of the changes and its `bytes_after` the
+new total. Its `object_key` names what moved and how many objects changed:
+`repository:<repository id>;objects=<n>`, or `repo:<repo id>;objects=<n>`.
+The objects are written with one `DELETE` and one `INSERT` per space, and
+the blob part of the view `storage_source_objects` measures each document
+once instead of sorting the documents' bodies (same rows).
+
+With 0178 the first transfer on production (58,470 objects, 0.1 CPU) took
+about two minutes and wrote 58,471 ledger rows to each space; uploads and
+cleanups of both spaces waited for it. Measured locally on one core limited
+to 0.1 CPU, the same move of 58,470 documents took 23 to 28 s with 0178 and
+wrote 116,942 ledger rows, and took 8 to 9 s with 0185 and wrote 2. Most of
+what is left is inserting the objects into the new space (each insert checks
+the space's account row through its foreign key) and reading the space's
+documents once.
+
+The ledger rows the product reads are unchanged in meaning: the usage report
+shows the move as one change of the summed size, and the byte-hours of a
+pay-as-you-go space are the same, since all rows of one transaction share one
+time and only the last running total of a transaction counts. Uploads,
+deletions and a corrective reconciliation (`cxt_storage_reconcile`, the
+"reconcile" button and the daily pass) still write one row per object. Rows
+written before 0185 stay as they are.
+
+The function runs with the caller's rights, as 0044's storage functions do,
+and writes only columns the runtime role may already write, so there is no
+rights step. The window is the one for [0178](#upgrading-to-0178): stop the
+API and MCP, take a schema-only backup with rights, apply with the operator
+image of this release (`{"mode":"apply","applied":1,"verified":true}`), check
+without `--apply`, and deploy both services of this release. It takes the
+locks of `CREATE FUNCTION` and `CREATE OR REPLACE FUNCTION` only and runs in
+well under a second, whatever the size of the tables. To see that it worked:
+
+```sql
+SELECT pg_get_functiondef('cxt_storage_ownership_change()'::regprocedure) LIKE '%cxt_storage_move%';  -- true
+```
+
+0185 is fixed forward: a previous release reads the ledger the same way.
 
 ### Upgrading to 0178
 

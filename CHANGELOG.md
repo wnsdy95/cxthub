@@ -173,6 +173,16 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   ledger rows and totals as before (24,000 objects: 62 s before, 1 s after;
   moving them to another space: 115 s before, 2 s after).
 
+- A repository that changes space (a transfer) now writes one storage ledger
+  row per space, naming the repository, the number of objects and the byte
+  delta, instead of one row per object, and writes the objects with one
+  statement each way (migration 0185). The first transfer on production
+  (58,470 objects, 0.1 CPU) took about two minutes with 0178, wrote 58,471
+  ledger rows to each space and held up uploads and cleanups of both spaces.
+  Locally on 0.1 CPU the same move took 23 to 28 s before and 8 to 9 s
+  after. Uploads, deletions and corrective reconciliations
+  keep one row per object.
+
 - The billing page lists a repository whose primary owner holds the owner
   role without a membership row (as a repository made before creators got
   one, or one whose address moved to another creator with its primary owner
