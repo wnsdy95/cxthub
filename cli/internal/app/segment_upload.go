@@ -41,6 +41,8 @@ type SegmentUploadService struct {
 	// uploadRecords and clock are set by WithUploadRecords.
 	uploadRecords outbound.SessionUploadRecords
 	clock         func() time.Time
+	// sessionLock is set by WithSessionLocks.
+	sessionLock func(ctx context.Context, cwd string, key domain.SessionUploadKey) (unlock func(), err error)
 	// originBranches and requestRemoteRead are set together by
 	// WithRemoteReadRequests.
 	originBranches    func(ctx context.Context, cwd string) (string, error)
@@ -123,6 +125,47 @@ func (s *SegmentUploadService) WithRecordGuard(remote outbound.AnchoredStoredRem
 func (s *SegmentUploadService) WithUploadRecords(records outbound.SessionUploadRecords, clock func() time.Time) *SegmentUploadService {
 	s.uploadRecords, s.clock = records, clock
 	return s
+}
+
+// WithSessionLocks makes every run hold the session's lock while it
+// compares, sends and keeps the copy of one session, so that two runs on this
+// computer, a person's push and the automatic collector, never interleave on
+// the same session. The lock alone does not order them: a run that read the
+// tools' records before another run sent the session may hold records older
+// than the report the server took since. Once it holds the lock, a run that
+// finds a line in the session's log written after it read the records
+// therefore trusts nothing it learned of the session before: neither its
+// memory of what it sent, nor a report of the server's it read, nor the copy.
+// It reads the server's report again, and the record guard (WithRecordGuard)
+// keeps the newer report when this run's records lack some of it. The log is
+// the one WithUploadRecords keeps; without it, the lock only keeps the runs
+// apart.
+func (s *SegmentUploadService) WithSessionLocks(lock func(ctx context.Context, cwd string, key domain.SessionUploadKey) (unlock func(), err error)) *SegmentUploadService {
+	s.sessionLock = lock
+	return s
+}
+
+// lockSession takes the session's lock, when there is one, and says whether
+// another run logged something of the session after readAt (WithSessionLocks).
+// unlock is never nil.
+func (s *SegmentUploadService) lockSession(ctx context.Context, cwd string, key domain.SessionUploadKey, readAt time.Time) (unlock func(), since bool, err error) {
+	if s.sessionLock == nil {
+		return func() {}, false, nil
+	}
+	unlock, err = s.sessionLock(ctx, cwd, key)
+	if err != nil {
+		return func() {}, false, err
+	}
+	if s.uploadRecords == nil || readAt.IsZero() {
+		return unlock, false, nil
+	}
+	record, err := s.uploadRecords.ReadSessionUpload(ctx, cwd, key, false)
+	if err != nil {
+		// Nothing is kept of the session, or nothing can be read of it: no
+		// line says another run sent it.
+		return unlock, false, nil
+	}
+	return unlock, domain.LoggedAfter(record.Log, readAt), nil
 }
 
 // WithWorktreeList also tells the server which worktrees the repository has
@@ -481,6 +524,13 @@ func (s *SegmentUploadService) push(ctx context.Context, cwd string, auto *colle
 			return result, err
 		}
 	}
+	// readAt is when the run began to read the tools' records: a line of a
+	// session's log written after it was written by another run, which may
+	// have sent records this run did not read (WithSessionLocks).
+	var readAt time.Time
+	if s.sessionLock != nil && s.clock != nil {
+		readAt = s.clock().UTC()
+	}
 	inputs, err := s.reports.read(ctx, cwd)
 	if err != nil {
 		return result, err
@@ -829,6 +879,9 @@ func (s *SegmentUploadService) push(ctx context.Context, cwd string, auto *colle
 		lacking := lack.lacking
 		session.State, session.Revision, session.Lacking = domain.SegmentPushProtected, lack.revision, &lacking
 		session.Reason = domain.RecordsLackingReason(domain.SessionUploadKey{Provider: session.Provider, SessionID: session.ID}, lacking)
+		if lack.newer {
+			session.Reason = domain.NewerReportReason(lacking)
+		}
 		if session.Content == domain.SegmentContentNotUploaded {
 			result.ContentNotUploaded--
 		}
@@ -841,8 +894,14 @@ func (s *SegmentUploadService) push(ctx context.Context, cwd string, auto *colle
 		}
 		result.Sessions = append(result.Sessions, session)
 	}
+	// release lets go of the lock of the session the run is on: at the end of
+	// that session, however it ends, and when the run stops.
+	release := func() {}
+	defer func() { release() }()
 	// The plan holds one upload per session of the report, in the same order.
 	for index := 0; index < len(plan.Uploads); index++ {
+		release()
+		release = func() {}
 		upload := plan.Uploads[index]
 		if err := ctx.Err(); err != nil {
 			return result, err
@@ -863,14 +922,30 @@ func (s *SegmentUploadService) push(ctx context.Context, cwd string, auto *colle
 			result.Sessions = append(result.Sessions, session)
 			continue
 		}
+		// Nothing of the session is compared, sent or kept while another run
+		// of this computer is on it. One that sent it after this run read the
+		// records makes all this run learned of it before stale: the server
+		// is asked again.
+		unlock, newer, err := s.lockSession(ctx, cwd, domain.SessionUploadKey{Provider: upload.Provider, SessionID: upload.SessionID}, readAt)
+		if err != nil {
+			return result, stopped(err)
+		}
+		release = unlock
+		if newer {
+			reports.forget(domain.SessionUploadKey{Provider: upload.Provider, SessionID: upload.SessionID})
+		}
 		var remembered domain.CollectorSessionState
 		if auto != nil {
 			remembered = auto.state.Sessions[key]
 		}
 		// Whether the last run held the session back is for the guard only:
-		// a run that does not hold it back forgets it.
+		// a run that does not hold it back forgets it. After another run sent
+		// the session it says nothing.
 		heldBack := remembered.HeldBack
 		remembered.HeldBack = ""
+		if newer {
+			heldBack = ""
+		}
 		// The report the server holds of the session is compared with the
 		// records read now once, before the first thing of the session is
 		// sent: its conversation, or else its report.
@@ -885,6 +960,7 @@ func (s *SegmentUploadService) push(ctx context.Context, cwd string, auto *colle
 				if err != nil {
 					return lack, err
 				}
+				lack.newer = newer
 				compared = &lack
 			}
 			return *compared, nil
@@ -920,7 +996,7 @@ func (s *SegmentUploadService) push(ctx context.Context, cwd string, auto *colle
 				contentKey = domain.SessionContentKey(records[index], auto.epoch)
 			}
 			state, reason, reused := domain.SegmentContentState(""), "", false
-			if auto != nil && remembered.ContentKey == contentKey {
+			if auto != nil && remembered.ContentKey == contentKey && !newer {
 				// The same records in the same epoch: the same document.
 				switch {
 				case remembered.Content == nil:
@@ -986,7 +1062,9 @@ func (s *SegmentUploadService) push(ctx context.Context, cwd string, auto *colle
 		if auto != nil {
 			sent = domain.Fingerprint(upload.Body)
 		}
-		known := auto != nil && sent != "" && remembered.Sent == sent
+		// The memory of what was sent says nothing once another run sent the
+		// session: the server may hold that run's report by now.
+		known := auto != nil && sent != "" && remembered.Sent == sent && !newer
 		if known && remembered.BodyHash == "" && usage.wants(records[index]) {
 			// The usage is pinned to the server's hash of the report, which an
 			// earlier cxt did not keep: the report is sent again, unchanged,
@@ -1267,6 +1345,10 @@ type storedLack struct {
 	hash     domain.ContentHash
 	// fingerprint names the records compared, in an automatic run.
 	fingerprint string
+	// newer says that another run of this computer logged the session after
+	// this run read its records (WithSessionLocks): what the server's report
+	// holds that this run lacks is most likely what that run read since.
+	newer bool
 }
 
 // guardListingAfter is how many sessions a run compares with the server's
@@ -1287,6 +1369,9 @@ type serverReports struct {
 	compared int
 	read     bool
 	hashes   map[domain.SessionUploadKey]domain.ContentHash
+	// stale names the sessions another run sent after this run read the
+	// records (forget): the listing says nothing of them.
+	stale map[domain.SessionUploadKey]bool
 	// bodies holds the reports read in the run; found is false for a
 	// session the server holds no report of.
 	bodies map[domain.SessionUploadKey]storedReport
@@ -1327,6 +1412,17 @@ func (r *serverReports) get(ctx context.Context, key domain.SessionUploadKey) (d
 	return stored, err == nil, nil
 }
 
+// forget drops what the run read of the report the server holds of a
+// session: another run sent the session since (WithSessionLocks). The report
+// is read again when it is next asked for.
+func (r *serverReports) forget(key domain.SessionUploadKey) {
+	delete(r.bodies, key)
+	if r.stale == nil {
+		r.stale = map[domain.SessionUploadKey]bool{}
+	}
+	r.stale[key] = true
+}
+
 // hash counts one more session compared and answers the server's hash of
 // its report from the listing. ok is false while the run has no listing: it
 // has compared too few sessions for one, or the listing could not be read,
@@ -1345,7 +1441,7 @@ func (r *serverReports) hash(ctx context.Context, key domain.SessionUploadKey) (
 			}
 		}
 	}
-	if r.hashes == nil {
+	if r.hashes == nil || r.stale[key] {
 		return "", false, false
 	}
 	hash, listed = r.hashes[key]
@@ -2041,6 +2137,13 @@ func (s *SegmentUploadService) resend(ctx context.Context, cwd string, key domai
 		return result, fmt.Errorf("session report upload unavailable")
 	}
 	name := string(key.Provider) + " " + key.SessionID
+	// The copy is read, compared with the server's report and sent while no
+	// other run of this computer is on the session (WithSessionLocks).
+	unlock, _, err := s.lockSession(ctx, cwd, key, time.Time{})
+	if err != nil {
+		return result, err
+	}
+	defer unlock()
 	record, err := s.uploadRecords.ReadSessionUpload(ctx, cwd, key, true)
 	if err != nil {
 		return result, fmt.Errorf("no copy of %s is kept under .cxt/sessions: %w", name, err)
