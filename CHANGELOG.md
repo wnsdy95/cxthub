@@ -98,6 +98,21 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   `VITE_BILLING_TERMS_URL` and `VITE_BILLING_REFUND_URL` to them to open
   checkout and show them in the footer. `legal` is now a reserved name: no
   user or organization can take it.
+- The first step toward keeping conversation document bodies in an S3
+  bucket: a document body port with a PostgreSQL reader, and an S3 client behind
+  `CXT_DOCUMENT_STORAGE=s3`. Unset or `postgres`, the default, changes
+  nothing and reads none of the `CXT_DOCUMENT_S3_*` settings. With `s3`, the
+  API, MCP and `cxt-worker` check the bucket settings at startup (an error
+  names the setting, never its value), refuse to start without PostgreSQL,
+  and log `document storage: s3 configured`; this release still reads and
+  writes every body in PostgreSQL and sends no request to S3. The client
+  signs its four calls itself, so the server takes no AWS SDK dependency,
+  and it reads credentials only from `CXT_DOCUMENT_S3_ACCESS_KEY_ID` and
+  `CXT_DOCUMENT_S3_SECRET_ACCESS_KEY`, never from the machine's AWS
+  configuration. `cxt-admin document-storage-check` writes, reads and deletes
+  a random probe in the configured bucket and reports its storage class,
+  encryption and versioning, so the owner can check a bucket and its
+  credentials before the next phase.
 
 ### Changed
 

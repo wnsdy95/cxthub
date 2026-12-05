@@ -125,11 +125,16 @@ func openRuntime(ctx context.Context, addr, dataDir string, requirePostgres, que
 	if err != nil {
 		return nil, err
 	}
+	documentStorage, err := DocumentStorageFromEnvironment()
+	if err != nil {
+		return nil, err
+	}
 	infrastructure, err := OpenInfrastructure(ctx, InfrastructureConfig{
 		DSN:                 os.Getenv("CXT_POSTGRES_DSN"),
 		DataDir:             dataDir,
 		RequirePostgres:     requirePostgres,
 		MigrationsDirectory: os.Getenv("CXT_MIGRATIONS_DIR"),
+		DocumentStorage:     documentStorage,
 		execution:           execution,
 	})
 	if err != nil {
