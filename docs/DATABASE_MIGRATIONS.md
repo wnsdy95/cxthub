@@ -55,10 +55,10 @@ and offline tooling; production roots do not receive its apply capability.
 
 ## Current release catalog
 
-This source release requires the complete 178-file SQL bundle, from
-`0001_init.sql` through `0177_repository_namespace_backfill.sql`, and
+This source release requires the complete 179-file SQL bundle, from
+`0001_init.sql` through `0178_storage_reconcile_single_pass.sql`, and
 `0183_anchored_session_replaced_reports.sql`. Its catalog digest is
-`bb4ecddb75ab8c7ef9f2d38ac2dc687cd03236e9e48b6349cf0bd918581adfe4`, matching
+`0e04a5758a79e6b9d2cc319438663b6c98d7550483569c7465039e12c911331f`, matching
 `releasedMigrationCatalogSHA256` in
 `backend/internal/adapters/store/migration_manifest.go`. Ship that exact bundle
 with the corresponding API, MCP, worker and operator artifacts. The current
@@ -566,9 +566,37 @@ for [Upgrading to 0171](#upgrading-to-0171), and start the previous release
 against it. What was written after the backup is lost; the usage comes back
 when each cxt uploads its sessions again.
 
+### Upgrading to 0178
+
+A database that holds 0177 needs only 0178. It replaces the function
+`cxt_storage_reconcile` and changes no row. The version of 0044 applied each
+object of a space with its own update of the space's `storage_accounts` row;
+within one transaction every update leaves the earlier row version behind, so
+reconciling N objects took time in proportion to N squared, and the deferred
+quota check ran once per object at commit. 0177 ran for well over an hour on
+production for 58,464 objects, and a transfer of a large repository would take
+as long (both its spaces are reconciled), longer than a web request lasts. The
+new version walks the differences once, writes each object by its key, and
+updates the account row once at the end, with the same objects, ledger rows
+and totals. On one CPU, a space gaining 24,000 objects took 62 s before and 1 s
+after, and moving them to another space 115 s before and 2 s after.
+
+Apply it before moving a large repository to another space. `CREATE OR
+REPLACE` keeps the function's owner and grants, so there is no rights step.
+The window is the one for [0177](#upgrading-to-0177): stop the API and MCP,
+take a schema-only backup with rights, apply with the operator image of this
+release (`{"mode":"apply","applied":1,"verified":true}`), check without
+`--apply`, and deploy both services of this release. To see that it worked:
+
+```sql
+SELECT pg_get_functiondef('cxt_storage_reconcile(text,boolean)'::regprocedure) NOT LIKE '%cxt_storage_apply%';  -- true
+```
+
+0178 is fixed forward: a previous release calls the function the same way.
+
 ### Upgrading to 0183
 
-A database that holds 0177 needs only 0183. It adds the empty table
+A database that holds 0178 needs only 0183. It adds the empty table
 `anchored_session_replaced_reports` and changes no row. From this release a
 session report that leaves out records the stored one held is still taken,
 but the report it replaces is kept with its conversation for 30 days instead

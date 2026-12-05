@@ -106,7 +106,9 @@ func TestHandlerGivesTheBranchSummary(t *testing.T) {
 				if text := givenContext(t, output.Bytes(), event); text != "SUMMARY ALONG THE BRANCH" {
 					t.Fatalf("what the tool was given: %s", text)
 				}
-				want := []inbound.BranchSummaryInput{{Cwd: cwd, Provider: provider, SessionID: session}}
+				// The service is told whether the session starts: only then
+				// does it give the note on the CXTHub MCP tools.
+				want := []inbound.BranchSummaryInput{{Cwd: cwd, Provider: provider, SessionID: session, SessionStart: event == "SessionStart"}}
 				if !reflect.DeepEqual(summaries.inputs, want) || !summaries.deadline || !reflect.DeepEqual(summaries.emitted, []error{nil}) {
 					t.Fatalf("what was asked: %+v deadline=%v emitted=%v", summaries.inputs, summaries.deadline, summaries.emitted)
 				}

@@ -31,6 +31,9 @@ func NewRuleDistiller() *RuleDistiller { return &RuleDistiller{} }
 // Baselines do not replace later conversation. A bounded extractive delta is
 // appended after the latest valid compaction summary, or after native memory
 // when no valid provider summary exists.
+//
+// SessionSummarizer gives it a segment without compaction summaries
+// (domain.SegmentConversation), so a commit's summary never stands on one.
 func (d *RuleDistiller) Distill(_ context.Context, cir domain.CIRDocument, native *domain.NativeMemory) (domain.MemoryDigest, error) {
 	compactSummary := ""
 	compactSummaryAt := -1

@@ -30,28 +30,77 @@ func TestAnchoredSummaryOfKeepsWhatADigestSaysWithinTheServersLimits(t *testing.
 	}
 }
 
-func TestAnchoredSummaryPointsAreTheEndsOfSegmentsThatEndAtACommit(t *testing.T) {
+func TestAnchoredSummaryPointsAreTheSegmentsThatEndAtACommit(t *testing.T) {
 	a, b, c := strings.Repeat("a", 40), strings.Repeat("b", 40), strings.Repeat("c", 40)
 	body := AnchoredSessionBody{Content: &AnchoredContent{Events: 9}, Segments: []AnchoredSegment{
 		{AnchoredRange: AnchoredRange{FirstEvent: 0, Events: 4}, Commits: []AnchoredCommit{{SHA: a}}},
 		{AnchoredRange: AnchoredRange{FirstEvent: 4, Events: 3}, Commits: []AnchoredCommit{{SHA: b}, {SHA: c}}},
 	}}
-	want := []AnchoredSummaryPoint{{Commits: []string{a}, End: 4}, {Commits: []string{b, c}, End: 7}}
+	want := []AnchoredSummaryPoint{{Commits: []string{a}, EventSpan: EventSpan{Start: 0, End: 4}}, {Commits: []string{b, c}, EventSpan: EventSpan{Start: 4, End: 7}}}
 	if got := AnchoredSummaryPoints(body); !reflect.DeepEqual(got, want) {
 		t.Fatalf("points: %+v", got)
 	}
-	// A report without its conversation, and a segment before any event, have no point.
+	// A report without its conversation, and a segment with no event of its
+	// own, have no point.
 	if got := AnchoredSummaryPoints(AnchoredSessionBody{Segments: body.Segments}); len(got) != 0 {
 		t.Fatalf("points without content: %+v", got)
 	}
-	empty := AnchoredSessionBody{Content: &AnchoredContent{Events: 2}, Segments: []AnchoredSegment{{Commits: []AnchoredCommit{{SHA: a}}}}}
+	empty := AnchoredSessionBody{Content: &AnchoredContent{Events: 2}, Segments: []AnchoredSegment{
+		{Commits: []AnchoredCommit{{SHA: a}}},
+		{AnchoredRange: AnchoredRange{FirstEvent: 2}, Commits: []AnchoredCommit{{SHA: b}}},
+	}}
 	if got := AnchoredSummaryPoints(empty); len(got) != 0 {
-		t.Fatalf("points of a segment with no event before its end: %+v", got)
+		t.Fatalf("points of segments with no event of their own: %+v", got)
 	}
 	// What is remembered is what was done among the commits still named.
 	done := map[string]struct{}{c: {}, a: {}, strings.Repeat("d", 40): {}}
 	if got := AnchoredSummaryRemembered(want, done); !reflect.DeepEqual(got, []string{a, c}) {
 		t.Fatalf("remembered: %v", got)
+	}
+}
+
+// A commit's summary is written from the segment that ends at it, as it was
+// recorded: neither a summary the tool wrote when it compacted the
+// conversation nor the context a compaction kept is read.
+func TestSegmentConversationLeavesOutWhatACompactionWrote(t *testing.T) {
+	text := func(role, said string) Event {
+		return Event{Kind: EventMessage, Role: role, Blocks: []ContentBlock{{Type: "text", Text: said}}}
+	}
+	flagged := text("user", "Summary:\n1. Primary Request and Intent:\n   Ship PR 617.")
+	flagged.CompactSummary = true
+	boundary := Event{Kind: EventCompaction, Replacement: []Event{text("user", "kept from before")}, ReplacementComplete: true}
+	conversation := CIRDocument{Envelope: Envelope{SessionOriginID: "s"}, Events: []Event{
+		text("user", "before the segment"),
+		boundary,
+		flagged,
+		text("user", "  This session is being continued from a previous conversation that ran out of context."),
+		text("user", "Fix the flaky test."),
+		{Kind: EventToolCall, CallID: "c1", ToolName: "Bash"},
+		text("assistant", "This session is being continued from a previous conversation, as the log says."),
+		text("user", "after the segment"),
+	}}
+	got := SegmentConversation(conversation, EventSpan{Start: 1, End: 7})
+	var said []string
+	for _, event := range got.Events {
+		if event.Kind == EventMessage {
+			said = append(said, event.Blocks[0].Text)
+		} else {
+			said = append(said, event.Kind)
+		}
+	}
+	want := []string{"Fix the flaky test.", EventToolCall, "This session is being continued from a previous conversation, as the log says."}
+	if !reflect.DeepEqual(said, want) || got.Envelope.SessionOriginID != "s" || len(conversation.Events) != 8 || !conversation.Events[2].CompactSummary {
+		t.Fatalf("segment: %q", said)
+	}
+	for _, event := range []Event{flagged, conversation.Events[3]} {
+		if !CompactionSummaryMessage(event) {
+			t.Fatalf("not a compaction summary: %+v", event)
+		}
+	}
+	for _, event := range []Event{conversation.Events[4], conversation.Events[6], boundary, {Kind: EventMessage, Role: "user"}} {
+		if CompactionSummaryMessage(event) {
+			t.Fatalf("taken for a compaction summary: %+v", event)
+		}
 	}
 }
 
@@ -142,6 +191,52 @@ func TestBranchSummaryForGivesOnlyWhatTheFolderHas(t *testing.T) {
 		if _, ok, err := BranchSummaryFor(memory, ProviderClaude, "s1", inHistory()); ok || err != nil {
 			t.Fatalf("%s, none the folder has: %v %v", name, ok, err)
 		}
+	}
+}
+
+// A session is given the newest few summaries other sessions wrote at
+// commits its folder has, the newest first, and Git is asked about no more
+// summaries than it takes to find them.
+func TestBranchSummariesForGivesTheNewestFew(t *testing.T) {
+	var asked []string
+	lacks := map[string]bool{"c5": true}
+	inHistory := func(commit string) (bool, error) {
+		asked = append(asked, commit)
+		return !lacks[commit], nil
+	}
+	memory := AnchoredMemory{Summaries: []AnchoredSummary{
+		{Provider: ProviderClaude, SessionID: "s1", Commit: "c6"},
+		{Provider: ProviderClaude, SessionID: "s2", Commit: "c5"},
+		{Provider: ProviderCodex, SessionID: "s3", Commit: "c4"},
+		{Provider: ProviderClaude, SessionID: "s2", Commit: "c3"},
+		{Provider: ProviderClaude, SessionID: "s4", Commit: "c2"},
+		{Provider: ProviderClaude, SessionID: "s4", Commit: "c1"},
+	}}
+	commits := func(summaries []AnchoredSummary) string {
+		out := []string{}
+		for _, summary := range summaries {
+			out = append(out, summary.Commit)
+		}
+		return strings.Join(out, ",")
+	}
+	got, err := BranchSummariesFor(memory, ProviderClaude, "s1", 3, inHistory)
+	if err != nil || commits(got) != "c4,c3,c2" || strings.Join(asked, ",") != "c5,c4,c3,c2" {
+		t.Fatalf("the newest three: %v %v, asked %v", commits(got), err, asked)
+	}
+	asked = nil
+	if got, err := BranchSummariesFor(memory, ProviderClaude, "s1", 10, inHistory); err != nil || commits(got) != "c4,c3,c2,c1" || len(asked) != 5 {
+		t.Fatalf("fewer than asked for: %v %v, asked %v", commits(got), err, asked)
+	}
+	if got, err := BranchSummariesFor(memory, ProviderClaude, "s1", 0, inHistory); err != nil || len(got) != 0 {
+		t.Fatalf("none asked for: %v %v", commits(got), err)
+	}
+	failing := errors.New("git failed")
+	if got, err := BranchSummariesFor(memory, ProviderClaude, "s1", 3, func(string) (bool, error) { return false, failing }); len(got) != 0 || !errors.Is(err, failing) {
+		t.Fatalf("a Git that cannot answer: %v %v", commits(got), err)
+	}
+	// The one BranchSummaryFor gives is the first of them.
+	if one, ok, err := BranchSummaryFor(memory, ProviderClaude, "s1", inHistory); err != nil || !ok || one.Commit != "c4" {
+		t.Fatalf("the newest: %+v %v %v", one, ok, err)
 	}
 }
 

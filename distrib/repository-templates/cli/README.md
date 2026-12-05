@@ -46,7 +46,7 @@ than the latest version tag.
 
 ### Getting started
 
-- [`cxt setup [remote-url]`](docs/CLI.md#cxt-setup): set everything up in this folder: .cxt → login → repository connection → Git hooks → agent hooks → team settings (safe to rerun; use `--no-login` to skip login, `--git-remote <name>` when the Git remote to follow is not origin)
+- [`cxt setup [remote-url]`](docs/CLI.md#cxt-setup): set everything up in this folder: .cxt → login → repository connection → Git hooks → agent hooks and MCP server → team settings (safe to rerun; use `--no-login` to skip login, `--git-remote <name>` when the Git remote to follow is not origin)
 - [`cxt init [--no-hooks] [--remote <url>]`](docs/CLI.md#cxt-init): set up .cxt in this folder and install the Git hooks
 - [`cxt repo create <url>`](docs/CLI.md#cxt-repo-create): set up .cxt and connect a server repository
 - [`cxt login [token|-t <token>] [--server <url>]`](docs/CLI.md#cxt-login): authenticate before connecting, or with origin

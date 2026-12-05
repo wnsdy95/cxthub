@@ -507,6 +507,16 @@ References: [Render Blueprint specification](https://render.com/docs/blueprint-s
 [Render health checks](https://render.com/docs/health-checks),
 [Vercel external rewrites](https://vercel.com/docs/routing/rewrites).
 
+### Conversation documents in S3
+
+The server can be given an S3 bucket for conversation document bodies, and
+this release only reads its settings:
+`CXT_DOCUMENT_STORAGE` unset or `postgres` keeps every body in PostgreSQL;
+`s3` checks the `CXT_DOCUMENT_S3_*` settings at startup and logs
+`document storage: s3 configured`, and still reads and writes every body in
+PostgreSQL. `cxt-admin document-storage-check` checks a bucket and its
+credentials from the operator's machine.
+
 ### Measuring what conversation content takes
 
 When a session's conversation is uploaded again, the server keeps the new
