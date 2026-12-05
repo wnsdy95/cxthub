@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -353,9 +354,16 @@ func TestWakeAfterPushWaitsForThePushingProcessToEnd(t *testing.T) {
 		}
 	})
 	process := push.Process.Pid
-	if !processRuns(process) || !processRuns(os.Getpid()) || !processRuns(1) {
-		t.Fatalf("processes that run are said not to: the push %v, this test %v, the first process %v",
-			processRuns(process), processRuns(os.Getpid()), processRuns(1))
+	// A process of the system's, which runs as another user: the first
+	// process on Unix, and on Windows the System process, which has the
+	// number 4.
+	system := 1
+	if runtime.GOOS == "windows" {
+		system = 4
+	}
+	if !processRuns(process) || !processRuns(os.Getpid()) || !processRuns(system) {
+		t.Fatalf("processes that run are said not to: the push %v, this test %v, the system's process %v",
+			processRuns(process), processRuns(os.Getpid()), processRuns(system))
 	}
 	done := make(chan error, 1)
 	go func() {

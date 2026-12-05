@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -98,8 +99,10 @@ func TestHookAlwaysExitsZero(t *testing.T) {
 	if run.code != 0 || run.stdout != "" || run.stderr != "cxt hook: recovered from a panic: synthetic hook panic\n" {
 		t.Fatalf("panic: exit %d, stdout %q, stderr %q", run.code, run.stdout, run.stderr)
 	}
+	// The crash note is update state, which cxt keeps nowhere on Windows yet
+	// (selfupdate's TestWindowsFailsClosed).
 	crashes, err := os.ReadFile(filepath.Join(home, ".cxt", "update", "crashes"))
-	if err != nil || !strings.HasPrefix(string(crashes), "hook dev ") {
+	if runtime.GOOS != "windows" && (err != nil || !strings.HasPrefix(string(crashes), "hook dev ")) {
 		t.Fatalf("crash note: %q %v", crashes, err)
 	}
 	// A home folder cxt cannot write to changes nothing of that.

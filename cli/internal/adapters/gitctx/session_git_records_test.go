@@ -9,6 +9,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"sort"
 	"strings"
 	"testing"
@@ -141,6 +142,14 @@ func sessionGitSnapshot(t *testing.T, root string) map[string]string {
 		info, err := entry.Info()
 		if err != nil {
 			return err
+		}
+		// On Windows a folder's modification time moved in these tests while
+		// nothing in it was created, removed or written (seen on the
+		// windows-latest runner), so there a folder counts by its presence
+		// alone; its files still count by size and time.
+		if info.IsDir() && runtime.GOOS == "windows" {
+			snapshot[path] = info.Mode().String()
+			return nil
 		}
 		snapshot[path] = fmt.Sprintf("%v %d %d", info.Mode(), info.Size(), info.ModTime().UnixNano())
 		return nil

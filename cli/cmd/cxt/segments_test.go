@@ -12,6 +12,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"sort"
 	"strings"
 	"sync"
@@ -35,6 +36,14 @@ func segmentsTestTree(t *testing.T, root string) map[string]string {
 		info, err := entry.Info()
 		if err != nil {
 			return err
+		}
+		// On Windows a folder's modification time moved in these tests while
+		// nothing in it was created, removed or written (seen on the
+		// windows-latest runner), so there a folder counts by its presence
+		// alone; its files still count by size and time.
+		if info.IsDir() && runtime.GOOS == "windows" {
+			tree[path] = info.Mode().String()
+			return nil
 		}
 		tree[path] = fmt.Sprintf("%v %d %d", info.Mode(), info.Size(), info.ModTime().UnixNano())
 		return nil
@@ -745,7 +754,8 @@ func TestSegmentCollectorUploadsOnlyWhatChanged(t *testing.T) {
 	before = tree()
 	collect()
 	if len(fake.puts) != 1 || !strings.HasSuffix(fake.puts[0].path, "/anchored-sessions/claude/fork") || fake.uploaded == 0 {
-		t.Fatalf("after one session went on: reports=%+v chunks=%d", fake.puts, fake.uploaded)
+		state, _ := os.ReadFile(statePath)
+		t.Fatalf("after one session went on: reports=%+v chunks=%d\nstate: %s", fake.puts, fake.uploaded, state)
 	}
 	var body domain.AnchoredSessionBody
 	if err := json.Unmarshal([]byte(fake.puts[0].body), &body); err != nil || body.Records != 2 || body.Content == nil || body.Content.Events != 2 {

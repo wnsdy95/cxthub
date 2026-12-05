@@ -107,6 +107,9 @@ func TestManagedPrePushWithLocalGit(t *testing.T) {
 		if len(got) != 4 || !reflect.DeepEqual(got[:3], []string{"git-hook", "wake", "pre-push"}) {
 			t.Fatalf("cxt args=%q", got)
 		}
+		if !ppidIsTheHooksCaller() {
+			return
+		}
 		pushing, err := strconv.Atoi(got[3])
 		if err != nil || pushing <= 1 || pushing == os.Getpid() {
 			t.Fatalf("the hook named the process %q", got[3])

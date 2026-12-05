@@ -97,3 +97,9 @@ func shellProgram(t *testing.T) string {
 	}
 	return sh
 }
+
+// ppidIsTheHooksCaller reports whether a hook script's $PPID is the number
+// of the process that ran it, as on Unix. Git for Windows' sh numbers its own
+// processes, and a shell a Windows program started says 1, so there cxt
+// finds the pushing git another way and the fourth argument says nothing.
+func ppidIsTheHooksCaller() bool { return runtime.GOOS != "windows" }
