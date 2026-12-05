@@ -1,4 +1,4 @@
--- 0180: a repository can take over the old address of a repository that
+-- 0181: a repository can take over the old address of a repository that
 -- moved away.
 --
 -- When a repository is renamed or moved, its old address stays reserved for it
@@ -16,7 +16,7 @@
 -- repository has another address now. The address a repository has now is
 -- never released: the function refuses it. It answers how many rows it
 -- deleted. No other caller is allowed: execution is revoked from PUBLIC, and
--- schemas/db/runtime_rights/0180.sql grants it to the accounts that write repos.
+-- schemas/db/runtime_rights/0181.sql grants it to the accounts that write repos.
 --
 -- It changes no row and destroys nothing.
 CREATE FUNCTION cxt_release_repository_path(release_keys text[], release_path text) RETURNS integer

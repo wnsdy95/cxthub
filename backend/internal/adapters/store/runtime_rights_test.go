@@ -16,10 +16,10 @@ const (
 	runtimeRights0173 = "../../../../schemas/db/runtime_rights/0173.sql"
 	runtimeRights0175 = "../../../../schemas/db/runtime_rights/0175.sql"
 	runtimeRights0176 = "../../../../schemas/db/runtime_rights/0176.sql"
-	runtimeRights0178 = "../../../../schemas/db/runtime_rights/0178.sql"
 	runtimeRights0179 = "../../../../schemas/db/runtime_rights/0179.sql"
 	runtimeRights0180 = "../../../../schemas/db/runtime_rights/0180.sql"
 	runtimeRights0181 = "../../../../schemas/db/runtime_rights/0181.sql"
+	runtimeRights0182 = "../../../../schemas/db/runtime_rights/0182.sql"
 )
 
 var (
@@ -152,11 +152,11 @@ func TestRuntimeRights0175NameTheFunctionTheMigrationCreates(t *testing.T) {
 	checkRuntimeRightsFunctions(t, 175, runtimeRights0175, []string{"cxt_billing_put_policy(text, text, bigint)"})
 }
 
-// The rights script of migration 0180 names the function 0180 creates, which
-// releases an old repository address, and no other; 0180 creates no table and
+// The rights script of migration 0181 names the function 0181 creates, which
+// releases an old repository address, and no other; 0181 creates no table and
 // takes the function's execution away from PUBLIC.
-func TestRuntimeRights0180NameTheFunctionTheMigrationCreates(t *testing.T) {
-	checkRuntimeRightsFunctions(t, 180, runtimeRights0180, []string{"cxt_release_repository_path(text[], text)"})
+func TestRuntimeRights0181NameTheFunctionTheMigrationCreates(t *testing.T) {
+	checkRuntimeRightsFunctions(t, 181, runtimeRights0181, []string{"cxt_release_repository_path(text[], text)"})
 }
 
 func checkRuntimeRightsFunctions(t *testing.T, migration int, rights string, functions []string) {
@@ -231,39 +231,39 @@ func TestRuntimeRights0176NameTheTableTheMigrationCreates(t *testing.T) {
 	}
 }
 
-// The rights script of migration 0178 names the three tables 0178 creates,
+// The rights script of migration 0179 names the three tables 0179 creates,
 // and no other.
-func TestRuntimeRights0178NameTheTablesTheMigrationCreates(t *testing.T) {
-	want := migrationTables(t, 178, 178)
-	got := runtimeRightsTables(t, runtimeRights0178)
+func TestRuntimeRights0179NameTheTablesTheMigrationCreates(t *testing.T) {
+	want := migrationTables(t, 179, 179)
+	got := runtimeRightsTables(t, runtimeRights0179)
 	slices.Sort(got)
 	if !slices.Equal(want, []string{"storage_repository_accounts", "storage_repository_ledger", "storage_repository_objects"}) || !slices.Equal(got, want) {
 		t.Fatalf("the script gives rights on\n%v\nthe migration creates\n%v", got, want)
 	}
 }
 
-// The rights script of migration 0179 names the table 0179 creates, and lets
+// The rights script of migration 0180 names the table 0180 creates, and lets
 // no account delete from it: the server never deletes a join request.
-func TestRuntimeRights0179NameTheTableTheMigrationCreates(t *testing.T) {
-	want := migrationTables(t, 179, 179)
-	got := runtimeRightsTables(t, runtimeRights0179)
+func TestRuntimeRights0180NameTheTableTheMigrationCreates(t *testing.T) {
+	want := migrationTables(t, 180, 180)
+	got := runtimeRightsTables(t, runtimeRights0180)
 	if !slices.Equal(want, []string{"enterprise_join_requests"}) || !slices.Equal(got, want) {
 		t.Fatalf("the script gives rights on\n%v\nthe migration creates\n%v", got, want)
 	}
-	if deleted := runtimeRightsDeleted(t, runtimeRights0179); len(deleted) != 0 {
+	if deleted := runtimeRightsDeleted(t, runtimeRights0180); len(deleted) != 0 {
 		t.Fatalf("the script lets writers delete from %v", deleted)
 	}
 }
 
-// The rights script of migration 0181 names the table 0181 creates, and lets
+// The rights script of migration 0182 names the table 0182 creates, and lets
 // no account delete from it: a refund is the record of what was paid back.
-func TestRuntimeRights0181NameTheTableTheMigrationCreates(t *testing.T) {
-	want := migrationTables(t, 181, 181)
-	got := runtimeRightsTables(t, runtimeRights0181)
+func TestRuntimeRights0182NameTheTableTheMigrationCreates(t *testing.T) {
+	want := migrationTables(t, 182, 182)
+	got := runtimeRightsTables(t, runtimeRights0182)
 	if !slices.Equal(want, []string{"billing_coverage_refunds"}) || !slices.Equal(got, want) {
 		t.Fatalf("the script gives rights on\n%v\nthe migration creates\n%v", got, want)
 	}
-	if deleted := runtimeRightsDeleted(t, runtimeRights0181); len(deleted) != 0 {
+	if deleted := runtimeRightsDeleted(t, runtimeRights0182); len(deleted) != 0 {
 		t.Fatalf("the script lets writers delete from %v", deleted)
 	}
 }

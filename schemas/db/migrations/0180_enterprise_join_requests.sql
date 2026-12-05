@@ -1,4 +1,4 @@
--- 0179: an organization joins an enterprise by request and acceptance.
+-- 0180: an organization joins an enterprise by request and acceptance.
 --
 -- Joining used to need one account that owned both the enterprise and the
 -- organization. Now either side asks (an owner of the enterprise, or an owner

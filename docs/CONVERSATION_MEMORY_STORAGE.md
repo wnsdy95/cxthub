@@ -287,7 +287,7 @@ continues with the next repository.
 ### Storage accounting
 
 Chunk bytes are counted twice over, by owning namespace and by repository
-(0178). A namespace has one `blob:<hash>` entry for each distinct stored body
+(0179). A namespace has one `blob:<hash>` entry for each distinct stored body
 its repositories own, for Pro's shared limit; a repository has one for each
 body it owns, a body shared with another repository of the namespace included,
 for Free's and Basic's limits of one repository. The cleanup deletes ownership rows through ordinary statements, so the

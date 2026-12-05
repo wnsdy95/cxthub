@@ -46,10 +46,10 @@ tables of this release (`schemas/db/runtime_rights/0161_0170.sql`,
 `schemas/db/runtime_rights/0172.sql`, `schemas/db/runtime_rights/0173.sql`,
 `schemas/db/runtime_rights/0175.sql`,
 `schemas/db/runtime_rights/0176.sql`,
-`schemas/db/runtime_rights/0178.sql`,
 `schemas/db/runtime_rights/0179.sql`,
-`schemas/db/runtime_rights/0180.sql` and
-`schemas/db/runtime_rights/0181.sql`), verify,
+`schemas/db/runtime_rights/0180.sql`,
+`schemas/db/runtime_rights/0181.sql` and
+`schemas/db/runtime_rights/0182.sql`), verify,
 then start runtime services with their separate DML credentials. On Render,
 [`render-runtime-rights.yaml`](render-runtime-rights.yaml) gives those rights
 from inside the database's private network, with the IP allow list closed:
@@ -197,43 +197,43 @@ the one for 0175 with this release's rights step: after `--apply`, run
 job, which runs every script). See
 [Upgrading to 0176](../docs/DATABASE_MIGRATIONS.md#upgrading-to-0176).
 
+### Upgrading a 0181 database to 0182
+
+Migration 0182 ends an organization's own plan when its enterprise's
+Enterprise plan covers it, and keeps the refunds of the rest of its period. The
+window is the one for 0179 with this release's rights step: after `--apply`,
+run `schemas/db/runtime_rights/0182.sql` as the migration principal (or the
+rights job, which runs every script). When 0177 to 0182 ship together, one
+window applies them all. See
+[Upgrading to 0182](../docs/DATABASE_MIGRATIONS.md#upgrading-to-0182).
+
 ### Upgrading a 0180 database to 0181
 
-Migration 0181 ends an organization's own plan when its enterprise's
-Enterprise plan covers it, and keeps the refunds of the rest of its period. The
-window is the one for 0178 with this release's rights step: after `--apply`,
-run `schemas/db/runtime_rights/0181.sql` as the migration principal (or the
-rights job, which runs every script). When 0177 to 0181 ship together, one
-window applies them all. See
+Migration 0181 adds the function through which a repository takes over the
+old address of another. The window is the one for 0179 with this release's
+rights step: after `--apply`, run `schemas/db/runtime_rights/0181.sql` as the
+migration principal (or the rights job, which runs every script). When 0177
+to 0181 ship together, one window applies them all. See
 [Upgrading to 0181](../docs/DATABASE_MIGRATIONS.md#upgrading-to-0181).
 
 ### Upgrading a 0179 database to 0180
 
-Migration 0180 adds the function through which a repository takes over the
-old address of another. The window is the one for 0178 with this release's
-rights step: after `--apply`, run `schemas/db/runtime_rights/0180.sql` as the
-migration principal (or the rights job, which runs every script). When 0177
-to 0180 ship together, one window applies them all. See
+Migration 0180 adds the table of enterprise join requests. The window is the
+one for 0179 with this release's rights step: after `--apply`, run
+`schemas/db/runtime_rights/0180.sql` as the migration principal (or the rights
+job, which runs every script). When 0177 to 0180 ship together, one
+window applies them all. See
 [Upgrading to 0180](../docs/DATABASE_MIGRATIONS.md#upgrading-to-0180).
 
 ### Upgrading a 0178 database to 0179
 
-Migration 0179 adds the table of enterprise join requests. The window is the
-one for 0178 with this release's rights step: after `--apply`, run
-`schemas/db/runtime_rights/0179.sql` as the migration principal (or the rights
-job, which runs every script). When 0177, 0178 and 0179 ship together, one
-window applies them all. See
-[Upgrading to 0179](../docs/DATABASE_MIGRATIONS.md#upgrading-to-0179).
-
-### Upgrading a 0177 database to 0178
-
-Migration 0178 counts storage by repository (Free's 1 GiB and Basic's 10 GiB),
+Migration 0179 counts storage by repository (Free's 1 GiB and Basic's 10 GiB),
 and session reports and notes in every account. The window is the one for
 0177 with this release's rights step: after `--apply`, run
-`schemas/db/runtime_rights/0178.sql` as the migration principal (or the rights
+`schemas/db/runtime_rights/0179.sql` as the migration principal (or the rights
 job, which runs every script). The migration measures every repository once,
 so allow for the time it takes to read what the database stores. See
-[Upgrading to 0178](../docs/DATABASE_MIGRATIONS.md#upgrading-to-0178).
+[Upgrading to 0179](../docs/DATABASE_MIGRATIONS.md#upgrading-to-0179).
 
 ### Upgrading a 0176 database to 0177
 

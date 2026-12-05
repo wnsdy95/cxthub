@@ -14,7 +14,7 @@ import (
 
 var _ outbound.RepositoryPathReleaser = (*FSStore)(nil)
 
-// ReleaseRepositoryPath keeps the rule of cxt_release_repository_path (0180):
+// ReleaseRepositoryPath keeps the rule of cxt_release_repository_path (0181):
 // only an old address is released, never the one a repository has now.
 func (s *FSStore) ReleaseRepositoryPath(ctx context.Context, keys []string, path string) (int, error) {
 	if len(keys) == 0 || path == "" {

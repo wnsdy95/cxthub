@@ -1,39 +1,48 @@
--- Rights of the server's own database accounts on the table that migration
--- 0179 creates. The migration makes the account that applies it the owner of
--- the table; the API, MCP and worker accounts may not use it until they are
--- given rights on it, and without them every request to join an enterprise and
--- every enterprise page answers "internal server error" (the
--- server's log says "permission denied for table enterprise_join_requests").
+-- Rights of the server's own database accounts on what migration 0179
+-- creates: a storage account for each repository, its objects and its
+-- ledger, the view of what each repository holds, and the function through
+-- which billing puts a repository's policy. Until an account of the server
+-- has them, every upload that the storage triggers count fails with
+-- "permission denied for table storage_repository_accounts", and billing's
+-- pass with "permission denied for function cxt_billing_put_repository_policy".
 --
 -- The rights follow what each account may do on public.repos, as for the
--- scripts of migrations 0161 to 0173: an account that reads repos reads the
--- new table; an account that writes repos (INSERT) inserts and updates rows in
--- it. The server never deletes a request (an answered one stays as the record
--- of who asked and who answered), so no account may delete from it. Nothing
--- else is granted: no ownership and no DDL. Run it once, after migrate
--- --apply, as the account that applied the migrations, with psql -v
--- ON_ERROR_STOP=1 -f. Running it again changes nothing. See
--- docs/DATABASE_MIGRATIONS.md.
+-- scripts of migrations 0161 to 0176:
+--
+--   - An account that writes repos (INSERT) may change only what is measured
+--     in a repository's account (never its policy: plan, included bytes,
+--     grace, predates_limits, policy revision), may write its objects and
+--     append to its ledger, may read the view, and may execute the policy
+--     function.
+--   - An account that only reads repos may read the three tables and the
+--     view.
+--
+-- Nothing else is granted: no ownership, no DDL, no delete from the ledger.
+-- Run it once, after migrate --apply, as the account that applied the
+-- migrations, with psql -v ON_ERROR_STOP=1 -f. Running it again changes
+-- nothing. See docs/DATABASE_MIGRATIONS.md.
 BEGIN;
 DO $grant$
 DECLARE
-  new_tables text[] := ARRAY['enterprise_join_requests'];
-  -- The tables the server deletes rows from: none.
-  deleted_from text[] := ARRAY[]::text[];
+  new_tables text[] := ARRAY['storage_repository_accounts', 'storage_repository_objects', 'storage_repository_ledger'];
+  views text[] := ARRAY['storage_repository_source_objects'];
+  functions text[] := ARRAY['cxt_billing_put_repository_policy(text, text, bigint)'];
   account record;
   name text;
-  rights text;
   accounts int := 0;
 BEGIN
-  FOREACH name IN ARRAY new_tables LOOP
-    IF to_regclass('public.' || quote_ident(name)) IS NULL THEN
-      RAISE EXCEPTION 'table public.% is missing: apply migration 0179 first', name;
+  FOREACH name IN ARRAY new_tables || views LOOP
+    IF to_regclass('public.' || name) IS NULL THEN
+      RAISE EXCEPTION 'relation public.% is missing: apply migration 0179 first', name;
+    END IF;
+  END LOOP;
+  FOREACH name IN ARRAY functions LOOP
+    IF to_regprocedure('public.' || name) IS NULL THEN
+      RAISE EXCEPTION 'function public.% is missing: apply migration 0179 first', name;
     END IF;
   END LOOP;
   FOR account IN
-    SELECT grant_entry.grantee::regrole AS role,
-           bool_or(grant_entry.privilege_type = 'SELECT') AS reads,
-           bool_or(grant_entry.privilege_type = 'INSERT') AS writes
+    SELECT grant_entry.grantee::regrole AS role, bool_or(grant_entry.privilege_type = 'INSERT') AS writes
     FROM pg_class AS repos
     CROSS JOIN LATERAL aclexplode(repos.relacl) AS grant_entry
     WHERE repos.oid = 'public.repos'::regclass
@@ -43,22 +52,25 @@ BEGIN
     GROUP BY grant_entry.grantee
     ORDER BY 1
   LOOP
-    FOREACH name IN ARRAY new_tables LOOP
-      rights := concat_ws(', ',
-        CASE WHEN account.reads THEN 'SELECT' END,
-        CASE WHEN account.writes THEN 'INSERT, UPDATE' END,
-        CASE WHEN account.writes AND name = ANY (deleted_from) THEN 'DELETE' END);
-      EXECUTE format('GRANT %s ON TABLE public.%I TO %s', rights, name, account.role);
+    FOREACH name IN ARRAY new_tables || views LOOP
+      EXECUTE format('GRANT SELECT ON public.%I TO %s', name, account.role);
     END LOOP;
     IF account.writes THEN
-      RAISE NOTICE 'account % now reads and writes the % new table(s)', account.role, array_length(new_tables, 1);
+      EXECUTE format('GRANT INSERT (repository_id), UPDATE (current_bytes, changed_at, last_tx, tx_start_bytes, tx_reconcile, reconciled_at) ON public.storage_repository_accounts TO %s', account.role);
+      EXECUTE format('GRANT INSERT, UPDATE, DELETE ON public.storage_repository_objects TO %s', account.role);
+      EXECUTE format('GRANT INSERT ON public.storage_repository_ledger TO %s', account.role);
+      EXECUTE format('GRANT USAGE ON SEQUENCE public.storage_repository_ledger_seq_seq TO %s', account.role);
+      FOREACH name IN ARRAY functions LOOP
+        EXECUTE format('GRANT EXECUTE ON FUNCTION public.%s TO %s', name, account.role);
+      END LOOP;
+      RAISE NOTICE 'account % may now count storage by repository and put repository policies', account.role;
     ELSE
-      RAISE NOTICE 'account % now reads the % new table(s)', account.role, array_length(new_tables, 1);
+      RAISE NOTICE 'account % may now read storage by repository', account.role;
     END IF;
     accounts := accounts + 1;
   END LOOP;
   IF accounts = 0 THEN
-    RAISE EXCEPTION 'no account other than the owner has rights on public.repos: nothing was granted';
+    RAISE EXCEPTION 'no account other than the owner uses public.repos: nothing was granted';
   END IF;
 END
 $grant$;

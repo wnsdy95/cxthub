@@ -135,9 +135,9 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   not. A repository that held more than 1 GiB when the limits began may hold
   up to 10 GiB for 7 days. The billing page shows each repository's storage
   and its grace. One account creates at most 20 repositories an hour (429).
-  Migration 0178 adds the accounts; run `schemas/db/runtime_rights/0178.sql`
-  as the migration principal. See "Upgrading to 0178" in
-  [docs/DATABASE_MIGRATIONS.md](docs/DATABASE_MIGRATIONS.md#upgrading-to-0178).
+  Migration 0179 adds the accounts; run `schemas/db/runtime_rights/0179.sql`
+  as the migration principal. See "Upgrading to 0179" in
+  [docs/DATABASE_MIGRATIONS.md](docs/DATABASE_MIGRATIONS.md#upgrading-to-0179).
 
 - An organization joins an enterprise by request and acceptance: an owner of
   one side asks, an owner of the other accepts or declines within seven days,
@@ -147,15 +147,15 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   repositories and storage, and assign the enterprise's members to its
   organizations, never seeing their repositories or sessions; an owner of
   the enterprise may join any of its organizations as an owner or a member,
-  as on GitHub, which is recorded. Migration 0179
-  adds the requests; run `schemas/db/runtime_rights/0179.sql`.
+  as on GitHub, which is recorded. Migration 0180
+  adds the requests; run `schemas/db/runtime_rights/0180.sql`.
 - An organization on Pro that joins an enterprise on Enterprise is on
   Enterprise at once: its own plan ends there and then, and the share of its
   last payment for the days left is refunded through PayPal by the billing
   pass (a day begun counts as used; past PayPal's 180 days the operator is
   told to refund by hand). Removed from the enterprise, it is on Free.
-  Migration 0181 adds `billing_subscriptions.ended_at` and
-  `billing_coverage_refunds`; run `schemas/db/runtime_rights/0181.sql`. The
+  Migration 0182 adds `billing_subscriptions.ended_at` and
+  `billing_coverage_refunds`; run `schemas/db/runtime_rights/0182.sql`. The
   refund policy and the cancellation terms say so.
 - Billing stops the renewal of Basic of a repository that a Pro organization
   or an enterprise on Enterprise now covers; the plan stays until the period
@@ -169,7 +169,7 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - A renamed organization's old address opens it with the address bar
   showing its name now, as a repository's old address already did.
 
-- A repository's old address can be taken over, as on GitHub (migration 0180,
+- A repository's old address can be taken over, as on GitHub (migration 0181,
   `cxt_release_repository_path`). Creating or renaming a repository to the
   old address of a repository that moved away answers `409
   repository_address_in_use`; the web warns and asks, and an owner of the

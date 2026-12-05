@@ -1,4 +1,4 @@
--- 0181: an organization's own plan ends when its enterprise's plan covers it,
+-- 0182: an organization's own plan ends when its enterprise's plan covers it,
 -- and what is left of it is refunded.
 --
 -- An organization that joins an enterprise on Enterprise is on Enterprise at
