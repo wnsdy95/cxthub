@@ -14,8 +14,9 @@ import (
 
 // 0177 gives every repository without a space the personal space of the user
 // its address names, keeps the address resolving, and counts its storage in
-// that space at once (the trigger of 0044 reconciles the space). A repository whose address names a
-// user without a personal space stops it before anything changes.
+// that space at once (the trigger of 0044 reconciles the space). A user named
+// so who has no personal space gets one. A repository whose address names no
+// user stops it before anything changes.
 func TestPGRepositoryNamespaceBackfillGivesEveryRepositoryASpace(test *testing.T) {
 	fixture, storage := settingsCodexCurrentPG(test)
 	ctx := fixture.ctx
@@ -77,8 +78,24 @@ func TestPGRepositoryNamespaceBackfillGivesEveryRepositoryASpace(test *testing.T
 		test.Fatal("0177 again on a database where every repository has a space", err)
 	}
 
-	// An address that names no user with a personal space stops it, and
-	// nothing changes.
+	// A user without a personal space gets one, as 0037 made them.
+	late := domain.User{ID: domain.NewID("user_"), Username: domain.NewID("late"), Name: "Late owner", Email: "late@example.test"}
+	if err := storage.UpsertUser(ctx, late); err != nil {
+		test.Fatal(err)
+	}
+	unspaced := domain.Repository{ID: domain.NewID("ws_"), OwnerID: late.ID, OwnerUsername: late.Username, Name: "Late", Slug: "late", Visibility: domain.VisibilityPrivate}
+	if err := storage.CreateRepository(ctx, unspaced); err != nil {
+		test.Fatal(err)
+	}
+	if err := apply(); err != nil {
+		test.Fatal("0177 on a repository whose user has no personal space yet", err)
+	}
+	var lateSpace, lateKind, lateSlug string
+	if err := storage.pool.QueryRow(ctx, `SELECT n.id, n.kind, n.slug FROM repositories r JOIN namespaces n ON n.id=r.owner_namespace_id WHERE r.id=$1 AND n.user_id=$2`, unspaced.ID, late.ID).Scan(&lateSpace, &lateKind, &lateSlug); err != nil || lateKind != "user" || lateSlug != late.Username || !strings.HasPrefix(lateSpace, "ns_") {
+		test.Fatal("the user without a space did not get a personal space", lateSpace, lateKind, lateSlug, err)
+	}
+
+	// An address that names no user stops it, and nothing changes.
 	stray := domain.Repository{ID: domain.NewID("ws_"), OwnerID: owner.ID, OwnerUsername: domain.NewID("nobody"), Name: "Stray", Slug: "stray", Visibility: domain.VisibilityPrivate}
 	if err := storage.CreateRepository(ctx, stray); err != nil {
 		test.Fatal(err)

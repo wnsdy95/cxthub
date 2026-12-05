@@ -58,7 +58,7 @@ and offline tooling; production roots do not receive its apply capability.
 This source release requires the complete 177-file SQL bundle, from
 `0001_init.sql` through `0177_repository_namespace_backfill.sql`. Its catalog
 digest is
-`76bbb49c481605de57d7b24c38fbb2cc04ac20e9633a3b83129736d4bf3b8ea9`, matching
+`a44e92650dd56da987707e51c3f5938e27ee858f46fe84f22edb4cc93dc7d69d`, matching
 `releasedMigrationCatalogSHA256` in
 `backend/internal/adapters/store/migration_manifest.go`. Ship that exact bundle
 with the corresponding API, MCP, worker and operator artifacts. The current
@@ -552,16 +552,19 @@ storage counts from the commit.
 Before the window, look at what it will do, as the operator (read only):
 
 ```sql
-SELECT r.owner_username || '/' || r.slug AS address, n.id AS space
+SELECT r.owner_username || '/' || r.slug AS address, u.id AS user_id, n.id AS space,
+       (SELECT kind FROM namespaces WHERE slug = r.owner_username) AS name_held_by
   FROM repositories r
   LEFT JOIN users u ON u.username = r.owner_username
   LEFT JOIN namespaces n ON n.kind = 'user' AND n.user_id = u.id
  WHERE NULLIF(r.owner_namespace_id, '') IS NULL;
 ```
 
-A row whose space is NULL stops 0177 with `repositories without a space name
-users without a personal space`, and nothing changes: that user signs in, or
-the operator makes the space, and the window is run again. A repository that
+A user named so who has no personal space yet gets one, as 0037 gave every
+user of its time (`ns_` and the md5 of `user:` and the user id). A row whose
+address names no user, or a name another space already holds, stops 0177 with
+`repositories without a space name no user with a personal space`, and nothing
+changes: settle that address and run the window again. A repository that
 joins a Free space is held to Free's limit from the commit; give it a plan, or
 move it, in the same window if it holds more.
 
