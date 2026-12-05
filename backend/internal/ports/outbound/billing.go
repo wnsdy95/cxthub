@@ -153,12 +153,12 @@ type BillingStore interface {
 	// ActiveEnterpriseSubscriptions lists the active PayPal Enterprise
 	// subscriptions, whose bundles are compared with their people.
 	ActiveEnterpriseSubscriptions(ctx context.Context) ([]domain.BillingSubscription, error)
-	// StampBillingEnvironment gives the PayPal subscriptions stored before
-	// their environment was recorded the one billing runs in.
-	StampBillingEnvironment(ctx context.Context, env string) (int, error)
-	// EndOtherEnvironmentSubscriptions ends at now the PayPal subscriptions
-	// of another environment than env that would still entitle or renew.
-	EndOtherEnvironmentSubscriptions(ctx context.Context, env string, now time.Time) ([]domain.BillingSubscription, error)
+	// SandboxSubscriptionsToEnd answers the PayPal subscriptions recorded
+	// as made in the sandbox that would still entitle or renew at now.
+	SandboxSubscriptionsToEnd(ctx context.Context, now time.Time) ([]domain.BillingSubscription, error)
+	// EndSandboxSubscription ends at now a subscription recorded as made in
+	// the sandbox, and answers false when it is not one or already ended.
+	EndSandboxSubscription(ctx context.Context, provider, id string, now time.Time) (bool, error)
 	// TouchBillingSubscription records that a subscription was read at.
 	TouchBillingSubscription(ctx context.Context, provider, id string, at time.Time) error
 	// RenewingSubscriptions answers the PayPal subscriptions that would renew:

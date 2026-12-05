@@ -114,6 +114,10 @@ func (s *PostgresStore) measureOne(ctx context.Context, pick, measure string, bl
 // measureFailed records a failed first measurement, in a transaction of its
 // own, and answers the error with the subject's failures so far.
 func (s *PostgresStore) measureFailed(ctx context.Context, kind, table, key, id string, cause error) error {
+	// The measurement's own context may have run out (that may be why it
+	// failed): the backoff is recorded all the same, briefly.
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+	defer cancel()
 	var failures int
 	err := s.db(ctx).QueryRow(ctx, `UPDATE `+table+` SET measure_failures=measure_failures+1,
 		measure_after=clock_timestamp()+least(interval '1 minute'*power(2,least(measure_failures,9)), interval '6 hours')

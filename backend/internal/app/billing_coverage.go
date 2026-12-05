@@ -127,9 +127,8 @@ func (b *BillingService) manualCoverageRefund(ctx context.Context, r domain.Bill
 
 // unknownCoverageRefund settles the refund of a subscription whose
 // cancellation PayPal answered 404. A read that finds it after all is a
-// passing failure, tried again. One made in another PayPal environment than
-// billing runs in (a sandbox subscription after the switch to live) has
-// ended there, with nothing to refund here. Anything else (the credentials
+// passing failure, tried again. One recorded as made in the sandbox, while
+// billing runs in live, has ended there, with nothing to refund here. Anything else (the credentials
 // or the environment not what they should be) may still be charging the
 // subscriber: the operator is told, once, to look and refund by hand.
 func (b *BillingService) unknownCoverageRefund(ctx context.Context, r domain.BillingCoverageRefund, sub domain.BillingSubscription) error {
@@ -139,13 +138,14 @@ func (b *BillingService) unknownCoverageRefund(ctx context.Context, r domain.Bil
 		}
 		return b.retryCoverageRefund(ctx, r, err)
 	}
-	env := b.config.Environment
-	if sub.Environment != "" && env != "" && sub.Environment != env {
-		r.State, r.LastError = domain.BillingRefundNone, "made in PayPal "+sub.Environment+", which billing no longer uses: ended there, nothing to refund"
+	// Only billing that runs in live settles a sandbox subscription so:
+	// billing set to sandbox by mistake never gives up a live refund.
+	if b.config.Environment == "live" && sub.Environment == "sandbox" {
+		r.State, r.LastError = domain.BillingRefundNone, "made in the PayPal sandbox, which live PayPal does not know: nothing to refund"
 		if err := b.store.SaveCoverageRefund(ctx, r); err != nil {
 			return err
 		}
-		log.Printf("billing: subscription %s was made in PayPal %s, not %s; its coverage ends it with nothing to refund", sub.SubscriptionID, sub.Environment, env)
+		log.Printf("billing: subscription %s was made in the PayPal sandbox; its coverage ends it with nothing to refund", sub.SubscriptionID)
 		return nil
 	}
 	return b.manualCoverageRefund(ctx, r, "PayPal does not know the subscription in the environment billing runs in: check that it is not charged, and refund by hand what is owed")
