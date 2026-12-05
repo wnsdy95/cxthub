@@ -4,7 +4,7 @@ import { InvitationManager } from './CollaborationInvitations';
 import { OrganizationTeams } from './OrganizationTeams';
 import { StorageUsage } from './StorageUsage';
 import { useEffect, useMemo, useRef, useState, type ChangeEvent, type ReactNode } from 'react';
-import { useInfiniteQuery, useQuery } from '@tanstack/react-query';
+import { useInfiniteQuery, useIsFetching, useQuery } from '@tanstack/react-query';
 import { api } from '../api';
 import {
   useOrganizationMembers,
@@ -77,7 +77,10 @@ export function OrganizationProfile({ data }: { data: PublicOrganization }) {
   // A tab the viewer may not open falls back to the repositories tab, once the viewer's role is known.
   // A signed-out visitor has no organizations to wait for: their list query never runs. The page is
   // drawn before /me answers, and whether the viewer is signed in is not known until then.
-  const leave = !account.isPending && leaveOrganizationTab(tab, { signedIn: Boolean(me), organizationsLoaded: roleFromName || !organizations.isPending, joined: Boolean(joinedId), roleLoaded: roleFromName || !members.isPending, canAdmin });
+  // After signing in or accepting an invitation the name is read again for the new role: until it answers,
+  // the role the page holds may be the signed-out one, and no tab is left on its account.
+  const nameRefreshing = useIsFetching({ queryKey: ['publicNamespace'] }) > 0;
+  const leave = !account.isPending && leaveOrganizationTab(tab, { signedIn: Boolean(me), organizationsLoaded: roleFromName ? !nameRefreshing : !organizations.isPending, joined: Boolean(joinedId), roleLoaded: roleFromName || !members.isPending, canAdmin });
   useEffect(() => {
     if (leave) select('repositories');
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -150,9 +153,9 @@ export function OrganizationProfile({ data }: { data: PublicOrganization }) {
           )}
           {tab === 'teams' && joinedId && <OrganizationTeams organizationId={joinedId} canCreate={canAdmin} />}
           {joinedId && !joined && (tab === 'people' || tab === 'storage' || tab === 'settings') && (privateOrganization.isError ? <ErrorText error={privateOrganization.error} /> : <LoadingNote />)}
-          {tab === 'people' && joined && (
+          {tab === 'people' && joined && (members.isError ? <ErrorText error={members.error} /> : members.isPending ? <LoadingNote /> : (
             <OrganizationPeople organization={organization as Organization} members={members.data ?? []} role={role} />
-          )}
+          ))}
           {tab === 'policies' && joinedId && <OrganizationPolicies organizationId={joinedId} canAdmin={canAdmin} canOwner={role === 'owner'} />}
           {tab === 'audit' && joinedId && canAdmin && <OrganizationAudit organizationId={joinedId} organizationName={organization.name} members={members.data ?? []} />}
           {tab === 'storage' && joined && canAdmin && <StorageUsage namespace={joined.namespace_id} canReconcile={role === 'owner'} />}

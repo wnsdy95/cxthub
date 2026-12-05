@@ -568,7 +568,11 @@ export function useLogin() {
       return api.exchangeSession(idp); // Server sets session cookie via Set-Cookie
     },
     // Immediately fill me cache to transition gate to logged-in state (cookie is already set).
-    onSuccess: (res) => qc.setQueryData<User>(['me'], res.user),
+    // A profile's answer depends on who reads it: an organization's tells the viewer's role.
+    onSuccess: (res) => {
+      qc.setQueryData<User>(['me'], res.user);
+      void qc.invalidateQueries({ queryKey: ['publicNamespace'] });
+    },
   });
 }
 
