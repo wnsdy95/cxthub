@@ -1361,7 +1361,7 @@ export const ko = {
   },
   legal: {
     effective: "시행일: {date}",
-    effectiveDate: "2026년 12월 3일",
+    effectiveDate: "{year}년 {month}월 {day}일",
     translationNote: "",
     operatorTitle: "운영자 정보",
     operatorName: "상호",

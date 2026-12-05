@@ -1,6 +1,6 @@
 import { useEffect } from 'react';
 import { useT } from '../i18n';
-import { LEGAL_DOCUMENTS, LEGAL_PATHS, LEGAL_VARS, OPERATOR, legalBlocks, type LegalDocument } from '../legal';
+import { LEGAL_DOCUMENTS, LEGAL_EFFECTIVE_DATE, LEGAL_PATHS, LEGAL_VARS, OPERATOR, legalBlocks, legalDateVars, type LegalDocument } from '../legal';
 import { MarketingFooter, MarketingHeader, MarketingLink, type SignInMode } from './MarketingChrome';
 
 function Body({ text }: { text: string }) {
@@ -37,7 +37,7 @@ export function LegalPage({ doc, onSignIn }: { doc: LegalDocument; onSignIn?: (m
       <main className="legal-main">
         <article className="legal-document" aria-labelledby="legal-title">
           <h1 id="legal-title">{t(document.title)}</h1>
-          <p className="legal-effective">{t('legal.effective', { date: t('legal.effectiveDate') })}</p>
+          <p className="legal-effective">{t('legal.effective', { date: t('legal.effectiveDate', legalDateVars(LEGAL_EFFECTIVE_DATE)) })}</p>
           {note && <p className="legal-note" role="note">{note}</p>}
           <p>{t(document.intro, LEGAL_VARS)}</p>
           {document.sections.map(([title, body]) => <section key={title}>

@@ -4,7 +4,7 @@ import { createElement, type ReactElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { I18nProvider, translate, type Locale } from '../src/i18n/index.tsx';
-import { LEGAL_DOCUMENTS, LEGAL_PATHS, LEGAL_VARS, OPERATOR, legalBlocks, ownTermsPage, type LegalDocument } from '../src/legal.ts';
+import { LEGAL_DOCUMENTS, LEGAL_EFFECTIVE_DATE, LEGAL_PATHS, LEGAL_VARS, OPERATOR, legalBlocks, legalDateVars, ownTermsPage, type LegalDocument } from '../src/legal.ts';
 import { parseRoute } from '../src/route.ts';
 import { LegalPage } from '../src/components/Legal.tsx';
 import { MarketingFooter } from '../src/components/MarketingChrome.tsx';
@@ -107,6 +107,9 @@ test('each page shows its sections, the operator, and the other document', () =>
     }
     const other = doc === 'terms' ? 'refund' : 'terms';
     assert.ok(page.includes(`href="${LEGAL_PATHS[other]}"`), `${doc} links to ${other}`);
+    // The effective date comes from the one constant.
+    const effective = translate(locale, 'legal.effective', { date: translate(locale, 'legal.effectiveDate', legalDateVars(LEGAL_EFFECTIVE_DATE)) });
+    assert.ok(page.includes(html(effective)), `${doc} shows the effective date`);
   }
 });
 
@@ -120,4 +123,17 @@ test('the footer names the operator only for this build’s own terms page', () 
   const footer = render(createElement(MarketingFooter));
   assert.doesNotMatch(footer, /legal\/terms|legal\/refund/);
   assert.ok(!footer.includes(OPERATOR.registration));
+});
+
+test('the effective date is set in one place, as a real day, and reads in each language', () => {
+  assert.match(LEGAL_EFFECTIVE_DATE, /^\d{4}-\d{2}-\d{2}$/);
+  assert.deepEqual(legalDateVars('2026-12-12'), { year: 2026, month: 12, day: 12, monthName: 'December' });
+  assert.throws(() => legalDateVars('2026-02-30'));
+  assert.throws(() => legalDateVars('12/12/2026'));
+  assert.equal(translate('en', 'legal.effectiveDate', legalDateVars('2026-12-12')), 'December 12, 2026');
+  for (const locale of LOCALES) {
+    const text = translate(locale, 'legal.effectiveDate', legalDateVars('2027-01-05'));
+    assert.ok(text.includes('2027') && /\b5\b/.test(text), `${locale}: ${text}`);
+    assert.doesNotMatch(text, /\{/, `${locale} fills every part of the date`);
+  }
 });
