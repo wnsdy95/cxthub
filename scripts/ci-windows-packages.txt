@@ -1,8 +1,17 @@
 # CLI tests that pass on Windows: the cli-windows job of .github/workflows/ci.yml
-# runs them on windows-latest, from cli/. Every other package's tests still
-# assume Unix (shell scripts as stand-in programs, HOME, symbolic links,
-# permission bits), so only these run there until the whole suite is portable
-# and this file is removed.
+# runs them on windows-latest, from cli/. The tests themselves no longer assume
+# Unix: stand-in programs are copies of the test binary (testenv.StandIn), hook
+# scripts run through Git for Windows' sh, the home folder is set with
+# testenv.SetHome, and permission-bit checks apply only where files have them.
+# What still fails on Windows is cxt itself, and the native Windows plan fixes
+# it in later changes:
+#   - every write that syncs its folder fails ("Access is denied"): cmd/cxt,
+#     delivery/cli, remotecfg and storage;
+#   - a full disk is not told from other write failures: selfupdate;
+#   - git worktree folders keep their backslashes: gitctx;
+#   - the background update check starts in the current drive's root:
+#     delivery/cli.
+# Each package joins this list when it passes; the file goes once all do.
 #
 # Format: <package> [<TestName>]. A package alone runs all of its tests; with a
 # test name, only that test, and the job fails when the package has no test of
@@ -19,6 +28,16 @@
 ./internal/adapters/secretscrypto
 ./internal/adapters/session
 ./internal/testutil
+
+# Packages that read and write files, run git and hook scripts, and start
+# stand-in programs.
+./internal/app
+./internal/adapters/capture
+./internal/adapters/delivery/hook
+./internal/adapters/githooks
+./internal/adapters/memory
+./internal/adapters/providerfs
+./internal/adapters/sessionrecords
 
 # The Windows build's guard, and self-update failing closed on Windows.
 ./cmd/cxt TestWindowsPreviewGuard
