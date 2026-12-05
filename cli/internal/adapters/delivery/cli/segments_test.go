@@ -919,3 +919,24 @@ func TestSegmentLogLineSaysWhatTheServersReportHeld(t *testing.T) {
 		t.Fatalf("set aside: %q", line)
 	}
 }
+
+// A session left because another cxt was uploading it was not sent: unlike
+// a kept report, which the next automatic run sends, it fails the command,
+// so that a script knows to run it again.
+func TestRunSegmentsPushFailsForASessionAnotherCxtHeld(t *testing.T) {
+	result := domain.SegmentPushResult{Version: 1, Stored: 1, Kept: 1, Busy: 1,
+		Sessions: []domain.SegmentPushSession{
+			{Provider: domain.ProviderClaude, ID: "stored", State: domain.SegmentPushStored, Revision: 1},
+			{Provider: domain.ProviderClaude, ID: "busy", State: domain.SegmentPushKept, Reason: "another cxt on this computer was uploading this session"},
+		},
+	}
+	uploader := segmentUploaderFunc(func(context.Context, string) (domain.SegmentPushResult, error) { return result, nil })
+	var out bytes.Buffer
+	err := RunSegmentsPush(context.Background(), uploader, "/work/app", nil, false, &out)
+	if err == nil || !strings.Contains(err.Error(), "1 of 2 sessions were not sent because another cxt on this computer was uploading them; run the command again") {
+		t.Fatalf("err = %v\n%s", err, out.String())
+	}
+	if !strings.Contains(out.String(), "claude busy: another cxt on this computer was uploading this session") || !strings.Contains(out.String(), "each line says which") {
+		t.Fatalf("output:\n%s", out.String())
+	}
+}

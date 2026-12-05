@@ -185,6 +185,8 @@ func (s *SegmentUploadService) notice(message string) {
 }
 
 // runLocks is the session locks of one run: nil fields when there are none.
+// A lock that cannot be taken for a reason other than the run's end turns
+// the locks off for the rest of the run, said once.
 type runLocks struct {
 	place outbound.SessionLockPlace
 	// sends is every session's send counter as it was before the run read
@@ -194,19 +196,19 @@ type runLocks struct {
 
 // openLocks opens the run's session locks and reads the send counters. It
 // is called before the records are read.
-func (s *SegmentUploadService) openLocks(ctx context.Context, cwd string) runLocks {
+func (s *SegmentUploadService) openLocks(ctx context.Context, cwd string) *runLocks {
 	if s.locks == nil {
-		return runLocks{}
+		return &runLocks{}
 	}
 	place, err := s.locks.OpenSessionLocks(ctx, cwd)
 	if err == nil {
 		var sends func(domain.SessionUploadKey) uint64
 		if sends, err = place.Sends(); err == nil {
-			return runLocks{place: place, sends: sends}
+			return &runLocks{place: place, sends: sends}
 		}
 	}
 	s.notice(fmt.Sprintf("cxt: the session locks cannot be used here (%v); uploading without them, so a run started at the same time may send an older report of a session", err))
-	return runLocks{}
+	return &runLocks{}
 }
 
 // heldSession is the outcome of taking one session's lock.
@@ -239,7 +241,7 @@ func (s *SegmentUploadService) sending(h heldSession, key domain.SessionUploadKe
 // lockSession takes a session's lock. Only the end of ctx is an error. A
 // run a person started (manual) waits at most sessionLockWait; a lock that
 // cannot be made is said and the run goes on without it.
-func (s *SegmentUploadService) lockSession(ctx context.Context, locks runLocks, key domain.SessionUploadKey, manual bool) (heldSession, error) {
+func (s *SegmentUploadService) lockSession(ctx context.Context, locks *runLocks, key domain.SessionUploadKey, manual bool) (heldSession, error) {
 	if locks.place == nil {
 		return heldSession{}, nil
 	}
@@ -259,7 +261,10 @@ func (s *SegmentUploadService) lockSession(ctx context.Context, locks runLocks, 
 	case wait.Err() != nil:
 		return heldSession{waited: true}, nil
 	}
-	s.notice(fmt.Sprintf("cxt: the lock of %s %s cannot be taken (%v); uploading it without the lock", key.Provider, key.SessionID, err))
+	// What keeps one lock from being taken keeps the others: the run goes on
+	// without locks, and says so once.
+	locks.place, locks.sends = nil, nil
+	s.notice(fmt.Sprintf("cxt: the lock of %s %s cannot be taken (%v); uploading without the session locks for the rest of this run, so a run started at the same time may send an older report of a session", key.Provider, key.SessionID, err))
 	return heldSession{}, nil
 }
 
@@ -1034,6 +1039,7 @@ func (s *SegmentUploadService) push(ctx context.Context, cwd string, auto *colle
 		if held.waited {
 			session.State, session.Reason = domain.SegmentPushKept, lockWaitReason()
 			result.Kept++
+			result.Busy++
 			result.Sessions = append(result.Sessions, session)
 			continue
 		}
@@ -2271,7 +2277,7 @@ func (s *SegmentUploadService) resend(ctx context.Context, cwd string, key domai
 	defer held.unlock()
 	if held.waited {
 		session := domain.SegmentPushSession{Provider: key.Provider, ID: key.SessionID, State: domain.SegmentPushKept, Reason: lockWaitReason()}
-		result.Kept, result.Sessions = 1, append(result.Sessions, session)
+		result.Kept, result.Busy, result.Sessions = 1, 1, append(result.Sessions, session)
 		return result, nil
 	}
 	record, err := s.uploadRecords.ReadSessionUpload(ctx, cwd, key, true)
