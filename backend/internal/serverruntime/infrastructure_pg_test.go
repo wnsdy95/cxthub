@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/wnsdy95/cxthub/backend/internal/adapters/objectstore"
 	"github.com/wnsdy95/cxthub/backend/internal/adapters/store"
 	"github.com/wnsdy95/cxthub/backend/internal/app"
 	"github.com/wnsdy95/cxthub/backend/internal/app/documentquery"
@@ -120,6 +121,45 @@ func TestInfrastructurePostgresProfileAndPublicationPolicy(test *testing.T) {
 			}
 			if err := infrastructure.Close(); err != nil {
 				test.Fatal(err)
+			}
+		})
+	}
+}
+
+// With s3 configured, PostgreSQL infrastructure builds the S3 tier without
+// sending anything: this release uses it for no document body.
+func TestInfrastructurePostgresBuildsTheS3TierOnlyWhenConfigured(test *testing.T) {
+	dsn := infrastructurePostgresDSN(test)
+	executionRootPostgresApplyMigrations(test, dsn)
+	setS3Environment(test)
+	test.Setenv("CXT_DOCUMENT_STORAGE", "s3")
+	storage, err := DocumentStorageFromEnvironment()
+	if err != nil {
+		test.Fatal(err)
+	}
+	for _, scenario := range []struct {
+		name    string
+		storage DocumentStorageConfig
+		s3      bool
+	}{
+		{name: "postgres"},
+		{name: "s3", storage: storage, s3: true},
+	} {
+		test.Run(scenario.name, func(test *testing.T) {
+			infrastructure, err := OpenInfrastructure(context.Background(), InfrastructureConfig{
+				DSN:                 dsn,
+				RequirePostgres:     true,
+				MigrationsDirectory: "../../../schemas/db/migrations",
+				DocumentStorage:     scenario.storage,
+			})
+			if err != nil {
+				test.Fatal(err)
+			}
+			test.Cleanup(func() { _ = infrastructure.Close() })
+			bodies, isS3 := infrastructure.DocumentBodies.(*objectstore.S3)
+			if isS3 != scenario.s3 || (scenario.s3 && bodies.String() != "s3://cxthub-documents/documents/ in us-east-1") ||
+				(!scenario.s3 && infrastructure.DocumentBodies != nil) {
+				test.Fatalf("document bodies %v", infrastructure.DocumentBodies)
 			}
 		})
 	}

@@ -8,10 +8,13 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/wnsdy95/cxthub/backend/internal/adapters/objectstore"
 	"github.com/wnsdy95/cxthub/backend/internal/adapters/store"
 	"github.com/wnsdy95/cxthub/backend/internal/app"
 	"github.com/wnsdy95/cxthub/backend/internal/app/documentquery"
+	"github.com/wnsdy95/cxthub/backend/internal/domain"
 	"github.com/wnsdy95/cxthub/backend/internal/ports/inbound"
+	"github.com/wnsdy95/cxthub/backend/internal/ports/outbound"
 )
 
 type InfrastructureConfig struct {
@@ -19,16 +22,23 @@ type InfrastructureConfig struct {
 	DataDir             string
 	RequirePostgres     bool
 	MigrationsDirectory string
-	execution           *executionProfile
+	// DocumentStorage comes from DocumentStorageFromEnvironment; the zero
+	// value keeps every document body in PostgreSQL.
+	DocumentStorage DocumentStorageConfig
+	execution       *executionProfile
 }
 
 type Infrastructure struct {
 	Store           store.Store
 	DocumentProfile inbound.DocumentQueryProfile
-	ownedStore      store.Store
-	closeOnce       sync.Once
-	closeErr        error
-	execution       *executionProfile
+	// DocumentBodies is the S3 tier when CXT_DOCUMENT_STORAGE=s3, and nil
+	// otherwise. This release only builds it: no read or write of a
+	// document body uses it yet.
+	DocumentBodies outbound.DocumentBodyStore
+	ownedStore     store.Store
+	closeOnce      sync.Once
+	closeErr       error
+	execution      *executionProfile
 }
 
 func OpenInfrastructure(ctx context.Context, config InfrastructureConfig) (_ *Infrastructure, err error) {
@@ -42,6 +52,9 @@ func OpenInfrastructure(ctx context.Context, config InfrastructureConfig) (_ *In
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
+	}
+	if config.DocumentStorage.S3Enabled() && !config.RequirePostgres && dsn == "" {
+		return nil, fmt.Errorf("%w: CXT_DOCUMENT_STORAGE=s3 needs PostgreSQL storage (CXT_POSTGRES_DSN)", domain.ErrValidation)
 	}
 	storage, err := store.Open(config.DataDir, dsn, config.RequirePostgres)
 	if err != nil {
@@ -78,6 +91,14 @@ func OpenInfrastructure(ctx context.Context, config InfrastructureConfig) (_ *In
 		}
 		log.Print("schema: verified")
 		infrastructure.DocumentProfile = documentquery.VerifiedRoots
+	}
+	if config.DocumentStorage.S3Enabled() {
+		bodies, err := objectstore.NewS3(config.DocumentStorage.S3, nil)
+		if err != nil {
+			return nil, err
+		}
+		infrastructure.DocumentBodies = bodies
+		log.Printf("document storage: s3 configured (%s); this release still reads and writes every document body in PostgreSQL", bodies)
 	}
 	if config.execution != nil {
 		if err = config.execution.configure(ctx, storage); err != nil {
