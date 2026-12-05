@@ -623,7 +623,7 @@ same content changes nothing. Reports do not advance the repository revision.
 When the new report leaves out records the stored one held, the server keeps
 the stored one, with its conversation, for 30 days where only an operator can
 read it (see "Recovering a replaced session report" in
-[DATABASE_MIGRATIONS.md](DATABASE_MIGRATIONS.md#recovering-a-replaced-session-report)).
+[DATABASE_MIGRATIONS.md](https://github.com/wnsdy95/cxthub/blob/main/docs/DATABASE_MIGRATIONS.md#recovering-a-replaced-session-report)).
 
 Branch IDs. Before the sessions, every branch of the repository that has no ID
 gets a random one, stored by Git with the branch itself:
