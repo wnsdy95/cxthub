@@ -126,6 +126,17 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- A commit's summary says what was done in the segment of the session that
+  ends at that commit. cxt wrote it from the whole conversation up to the
+  commit, on the newest summary the coding tool had written when it compacted
+  the conversation, so every commit after a compaction, days later and on
+  another branch too, was summarized by that old text, with its key facts and
+  open tasks, and not by its own work. A compaction summary (Claude Code's,
+  flagged or opening with its usual line) and the context Codex keeps after a
+  compaction are no longer read into a commit's summary, and a segment in
+  which nothing was said has none. Summaries already stored keep their text
+  until `cxt segments push` writes them again.
+
 - Every repository now belongs to a space (migration 0177). Repositories made
   before spaces existed kept no space and were found by their address alone,
   so storage accounting, plan limits, the billing page and transfers skipped

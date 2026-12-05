@@ -53,11 +53,11 @@ branch. A hook that did not run is made up for by the next one that does.
   to run at the right moment for a session to be kept.
 - **Segments** — a session is cut at every commit it made. Each part is linked
   to its commit, and every link names the rule that made it.
-- **Summaries** — at each commit a session made: what was done, what is worth
-  keeping, and what is left to do. `cxt` writes them on your computer by fixed
-  rules, without calling a model, from the conversation (which includes the
-  coding tool's own compaction summary) and, when it can read it, the tool's
-  own memory.
+- **Summaries** — at each commit a session made: what was done in the part of
+  the session that ends at that commit. `cxt` writes them on your computer by
+  fixed rules, without calling a model, from that part's conversation and,
+  when it can read it, the tool's own memory. A summary the coding tool wrote
+  when it compacted the conversation is never taken for a commit's summary.
 - **Branch handoff** — a new session is given the most recent summary another
   session wrote along the branch its folder is on, at a commit that folder has.
   It records that session's work; that session's own requests, tasks and plans

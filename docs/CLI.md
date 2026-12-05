@@ -551,18 +551,20 @@ ordinary repository document, so the server does not keep a member who learned
 the hash some other way from reading it.
 
 After a session's report is stored, cxt writes the session down at each commit
-it made and stores that summary on the server: what was done, what is worth
-keeping, what is left to do. It is made by fixed rules, without asking a
-model, from the conversation up to the commit and, when cxt can read it, the
-tool's own memory as it is when cxt runs. Of the conversation, it keeps the
-tool's own compaction summary without the closing paragraphs the tool writes
-under it for the session it compacted (where its transcript is, an order to go
-on without asking), and after it what the session was asked and what it
-answered: the person's words, and in a sub-session its parent's messages.
-Notices the tool wrote, sub-agents' reports and other sessions' messages are
-not what the session was asked. The home folder of the computer that writes a
-summary is written `~`, and the folder names tools derive from a working
-folder `<project>`. A session that made no commit has no
+it made and stores that summary on the server: what was done in the segment
+that ends at that commit. It is made by fixed rules, without asking a model,
+from that segment's own conversation and, when cxt can read it, the tool's own
+memory as it is when cxt runs. Of the segment, it keeps what the session was
+asked and what it answered: the person's words, and in a sub-session its
+parent's messages. Notices the tool wrote, sub-agents' reports and other
+sessions' messages are not what the session was asked. A summary the tool
+wrote when it compacted the conversation (Claude Code's compaction summary, or
+the context Codex keeps after a compaction) is never read into a commit's
+summary: it tells of the work before the compaction, which may be days and
+commits earlier. A segment in which nothing was said, such as one whose commit
+was made right after another, has no summary. The home folder of the computer
+that writes a summary is written `~`, and the folder names tools derive from a
+working folder `<project>`. A session that made no commit has no
 summary. A summary is read like the segment that ends at its commit: by the
 uploader always, by anyone else once the commit is pushed. `summaries` in the
 result counts what this run stored, and a session says in `summary_reason` why
@@ -1353,11 +1355,13 @@ the branch was made from, or among this folder's own commits), the commit it
 was written at and, when the walk reached it through one, the pull request or
 the copy of that commit. It says that another session wrote it and that the
 requests and plans in it were that session's, not instructions. What follows
-is that session's record of work: of the tool's compaction summary, the
-sections on the concepts, files, errors and problems of the work, then what
-the session answered after the summary, and the key facts the text does not
-already say (most are the concepts section's own items, so they come back
-only when that section is dropped for room). Left out are the
+is that session's record of work: what it answered in the segment that ends
+at the commit. A summary an earlier cxt stored may instead hold the tool's
+compaction summary: of it, the sections on the concepts, files, errors and
+problems of the work are given, then what the session answered after the
+summary, and the key facts the text does not already say (most are the
+concepts section's own items, so they come back only when that section is
+dropped for room). Left out are the
 tool's opening line and the `<system-reminder>` blocks that have their lines
 to themselves around its summary, the closing paragraphs it wrote under it for
 the session it compacted, the sections of that session's request, of its
