@@ -1246,6 +1246,7 @@ components:
         promo: { type: boolean }
         activated_at: { type: [string, 'null'], format: date-time }
         shortfall_due_at: { type: [string, 'null'], format: date-time, description: 'Enterprise: the payment by which the bundles should cover the enterprise''s people. Past it, the enterprise''s settings stop changing until more bundles are approved.' }
+        ended_at: { type: string, format: date-time, description: 'When the subscription stopped entitling before its period ended: an organization''s own plan ends when its enterprise''s Enterprise plan covers it.' }
         created_at: { type: string, format: date-time }
         updated_at: { type: string, format: date-time }
     BillingSpace:
@@ -1271,6 +1272,21 @@ components:
         pending_approval: { type: boolean }
         payer_left: { type: boolean, description: The account that pays no longer manages the space; another owner should replace the payment. }
         promotion_eligible: { type: boolean, description: The space never had an active subscription and the promotion runs. }
+        coverage_refund:
+          type: object
+          description: "An organization: the latest refund of its own plan, ended when its enterprise's Enterprise plan began to cover it. Its entitlement is then the enterprise's, and no subscription of its own is shown."
+          properties:
+            subscription_id: { type: string }
+            subject: { $ref: '#/components/schemas/BillingSubject' }
+            ended_at: { type: string, format: date-time }
+            state: { type: string, enum: [pending, refunded, none, manual], description: 'pending: the billing pass refunds it; refunded: through PayPal; none: nothing paid was left of the period; manual: PayPal no longer refunds the payment (180 days), and the operator refunds it.' }
+            currency: { type: string }
+            paid_cents: { type: integer, format: int64 }
+            refund_cents: { type: integer, format: int64 }
+            period_start: { type: string, format: date-time }
+            period_end: { type: string, format: date-time }
+            created_at: { type: string, format: date-time }
+            updated_at: { type: string, format: date-time }
         storage:
           type: object
           properties:

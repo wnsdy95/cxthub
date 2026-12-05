@@ -169,6 +169,10 @@ function PlanControls({ space, preset, open: openFirst }: { space: BillingSpace;
     {space.ends_at && <p>{t('billing.endsAt', { date: date(space.ends_at) })}</p>}
     {space.pending_approval && <p className="hint">{t('billing.pending')}</p>}
     {space.covered_by && <p className="hint">{t(`billing.coveredBy_${space.covered_by}`)}</p>}
+    {space.coverage_refund && space.kind === 'organization' && <p className="hint" role="status">{t(`billing.coverageRefund_${space.coverage_refund.state}`, {
+      date: date(space.coverage_refund.ended_at),
+      amount: refundAmount(space.coverage_refund.refund_cents),
+    })}</p>}
     {space.payer_left && <p className="warn-red" role="status">{t('billing.payerLeft')}</p>}
     {space.kind === 'enterprise' && <EnterpriseSettingsNote space={space} />}
     {space.kind === 'enterprise' && active && sub.tier === 'enterprise' && <Bundles space={space} />}
@@ -180,6 +184,11 @@ function PlanControls({ space, preset, open: openFirst }: { space: BillingSpace;
       ? <Checkout space={space} tier={buys} preset={openFirst ? preset : {}} />
       : <button type="button" className="btn-secondary" onClick={() => setChoosing(true)}>{t('billing.chooseTier', { plan: t(`pricing.name_${buys}`) })}</button>)}
   </>;
+}
+
+/** A refund in dollars, as PayPal shows it. */
+export function refundAmount(cents: number | undefined): string {
+  return '$' + ((cents ?? 0) / 100).toFixed(2);
 }
 
 function RepositoryRow({ space, preset, open }: { space: BillingSpace; preset: Preset; open: boolean }) {

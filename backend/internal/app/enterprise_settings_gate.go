@@ -32,6 +32,15 @@ func (s *IdentityService) putRepositoryStoragePolicy(ctx context.Context, reposi
 	return s.repositoryStorage.PutRepositoryStoragePolicy(ctx, repositoryID)
 }
 
+// endSpaceCoveredPlans ends an organization's own plan that its enterprise's
+// Enterprise plan covers, before it leaves the enterprise.
+func (s *IdentityService) endSpaceCoveredPlans(ctx context.Context, namespaceID string) error {
+	if s.repositoryStorage == nil {
+		return nil
+	}
+	return s.repositoryStorage.EndSpaceCoveredPlans(ctx, namespaceID)
+}
+
 func (s *IdentityService) putSpaceStoragePolicies(ctx context.Context, namespaceID string) error {
 	if s.repositoryStorage == nil {
 		return nil

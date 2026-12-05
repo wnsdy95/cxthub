@@ -82,11 +82,22 @@ which then has its own plan (Free without one). An organization is shown
 only to its members; the enterprise's owners and admins see each
 organization's name, members, repositories and storage (view only) and
 assign the enterprise's members to its organizations; an owner of the
-enterprise may join any of them, which is recorded. A plan that a plan
-above it comes to cover stops renewing at PayPal and stays until the period
-paid for ends: Pro of an organization that joins an enterprise on
-Enterprise, and Basic of a repository moved into a Pro organization or an
-enterprise on Enterprise. Nothing is refunded.
+enterprise may join any of them, which is recorded.
+
+An organization on Pro that joins an enterprise on Enterprise (or whose
+enterprise starts Enterprise) is on Enterprise at once: its own plan ends
+there and then, and is never brought back by PayPal's later answers. Billing's
+periodic pass cancels it at PayPal and refunds the share of its last payment
+for the days left: a day begun counts as used, the payment is divided by the
+days of its actual billing period (28 to 31, or 365 and 366), and fractions of
+a cent are dropped (ten days used of thirty, twenty refunded). A free first
+month, or a grant, has nothing to refund. PayPal refunds a payment for 180
+days; past that, or when it refuses, the operator is told (`billing: operator
+alert: refund by hand`) and refunds directly. An organization removed from the
+enterprise is on Free at once. The billing page shows the organization the
+refund. Basic of a repository that a Pro organization or an enterprise on
+Enterprise comes to cover stops renewing at PayPal instead, and stays until
+the period paid for ends; nothing of it is refunded.
 
 **Enterprise features** need an Enterprise subscription to be created or
 changed: domain verification, OIDC and SAML connections, SAML signing key

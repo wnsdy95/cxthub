@@ -119,10 +119,17 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   the enterprise may join any of its organizations as an owner or a member,
   as on GitHub, which is recorded. Migration 0179
   adds the requests; run `schemas/db/runtime_rights/0179.sql`.
-- Billing stops the renewal of a plan that a plan above it now covers (Pro
-  of an organization in an enterprise on Enterprise, Basic of a repository
-  in a Pro organization or such an enterprise); the plan stays until the
-  period paid for ends.
+- An organization on Pro that joins an enterprise on Enterprise is on
+  Enterprise at once: its own plan ends there and then, and the share of its
+  last payment for the days left is refunded through PayPal by the billing
+  pass (a day begun counts as used; past PayPal's 180 days the operator is
+  told to refund by hand). Removed from the enterprise, it is on Free.
+  Migration 0181 adds `billing_subscriptions.ended_at` and
+  `billing_coverage_refunds`; run `schemas/db/runtime_rights/0181.sql`. The
+  refund policy and the cancellation terms say so.
+- Billing stops the renewal of Basic of a repository that a Pro organization
+  or an enterprise on Enterprise now covers; the plan stays until the period
+  paid for ends.
 
 - A repository transfer request shows what the repository holds, to both
   sides, and to the side that answers what its space holds against its
