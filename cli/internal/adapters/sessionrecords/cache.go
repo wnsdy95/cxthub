@@ -13,6 +13,7 @@ import (
 	"slices"
 	"sort"
 
+	"github.com/wnsdy95/cxthub-cli/internal/adapters/platform"
 	"github.com/wnsdy95/cxthub-cli/internal/domain"
 )
 
@@ -55,7 +56,7 @@ func cacheFile(dir, kind, key string) string {
 }
 
 func loadCache(path string, into any) bool {
-	file, err := os.Open(path)
+	file, err := platform.OpenShared(path)
 	if err != nil {
 		return false
 	}
@@ -83,7 +84,7 @@ func storeCache(path string, value any) bool {
 	if temp.Close() != nil || encodeErr != nil || flushErr != nil || chmodErr != nil {
 		return false
 	}
-	return os.Rename(temp.Name(), path) == nil
+	return platform.Rename(temp.Name(), path) == nil
 }
 
 // claudeCacheLayout changes whenever the Claude Code reader makes something
@@ -579,7 +580,7 @@ func (c *countingReader) Read(p []byte) (int, error) {
 // loadCodexCache reads the Codex entry at path, or nothing when there is none
 // that can be read.
 func loadCodexCache(path string) *codexStored {
-	file, err := os.Open(path)
+	file, err := platform.OpenShared(path)
 	if err != nil {
 		return nil
 	}

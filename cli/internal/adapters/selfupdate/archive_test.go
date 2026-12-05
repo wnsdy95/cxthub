@@ -67,18 +67,20 @@ func gzipOf(t *testing.T, b []byte) []byte {
 // A write the permissions allow but the system refuses (a sandbox, a
 // read-only mount) and a full disk are temporary: a later run may succeed.
 func TestSandboxedWriteAndFullDiskAreTemporary(t *testing.T) {
-	for _, errno := range []syscall.Errno{syscall.EACCES, syscall.EPERM, syscall.EROFS, syscall.ENOSPC, syscall.EIO} {
+	for _, errno := range append(append(append([]error{}, writeRefusedErrors...), diskFullErrors...), syscall.EIO) {
 		err := writeFailure(&wrapped{errno})
 		if outcomeOf(err) != domain.OutcomeTemporary {
 			t.Errorf("%v: %v", errno, err)
 		}
 	}
-	var sink bytes.Buffer
 	archive := makeArchive(t, tarEntry{name: "cxt", body: fakeProgram("9.9.9")})
-	_, err := extractProgram(bytes.NewReader(archive), failingWriter{syscall.ENOSPC, &sink})
-	var f *domain.UpdateFailure
-	if !errors.As(err, &f) || f.Outcome != domain.OutcomeTemporary || f.Reason != "the disk is full" {
-		t.Fatalf("a full disk while extracting: %v", err)
+	for _, full := range diskFullErrors {
+		var sink bytes.Buffer
+		_, err := extractProgram(bytes.NewReader(archive), failingWriter{full, &sink})
+		var f *domain.UpdateFailure
+		if !errors.As(err, &f) || f.Outcome != domain.OutcomeTemporary || f.Reason != "the disk is full" {
+			t.Fatalf("a full disk (%v) while extracting: %v", full, err)
+		}
 	}
 }
 
