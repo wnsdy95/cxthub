@@ -63,6 +63,25 @@ test('both documents are complete in both languages, with every name filled in',
   }
 });
 
+test('the documents describe the plans on sale: Pro for a space by seat, Enterprise, and no Basic', () => {
+  for (const locale of LOCALES) {
+    for (const doc of DOCUMENTS) {
+      const { intro, sections } = LEGAL_DOCUMENTS[doc];
+      for (const key of [intro, ...sections.flat()]) {
+        assert.doesNotMatch(translate(locale, key, LEGAL_VARS), /Basic/, `${locale} ${key} names no Basic`);
+      }
+    }
+    assert.match(translate(locale, 'legal.refund.intro', LEGAL_VARS), /\(Pro, Enterprise\)/, `${locale} refund policy names the plans on sale`);
+    // Pro is named for a personal space too, and seats as well as bundles grow a plan.
+    for (const key of ['legal.terms.s2Body', 'legal.terms.s6Body', 'legal.refund.s1Body'] as const) {
+      assert.match(translate(locale, key, LEGAL_VARS), /Pro/, `${locale} ${key} names Pro`);
+    }
+  }
+  assert.match(translate('en', 'legal.terms.s2Body'), /Pro \(one personal space or organization, one seat for each person with write access\)/);
+  assert.doesNotMatch(translate('en', 'legal.terms.s6Body'), /cannot buy Pro/, 'a personal space may buy Pro');
+  assert.match(translate('en', 'legal.refund.s1Body'), /Seats added to a Pro plan/);
+});
+
 test('a body reads as paragraphs and lists', () => {
   assert.deepEqual(legalBlocks('One.\nStill one.\n\n- a\n- b\n\nTwo.'), [
     { list: false, lines: ['One.', 'Still one.'] },

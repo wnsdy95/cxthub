@@ -109,6 +109,12 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- The hosted service's terms of service and refund policy (Korean and
+  English) describe the plans on sale: Pro for a personal space or an
+  organization by seat, and Enterprise; Basic is gone. The launch discount
+  applies to a space's first subscription and once for each person who pays,
+  and added Pro seats, like Enterprise bundles, are charged from the next
+  payment.
 - `POST /api/v1/repositories/{id}/transfer-namespace`, which moved a
   repository at once and needed authority over both spaces, is removed; use
   the transfer request routes.
