@@ -11,9 +11,12 @@
 --
 --   - An account that writes repos (INSERT) may change only what is measured
 --     in a repository's account (never its policy: plan, included bytes,
---     grace, predates_limits, policy revision), may write its objects and
---     append to its ledger, may read the view, and may execute the policy
---     function.
+--     grace, predates_limits, policy revision, measured), may write its
+--     objects and append to its ledger, may read the view, and may execute
+--     the policy function and the two functions that settle a first
+--     measurement (which mark an account measured). It may also record the
+--     storage worker's backoff after a failed first measurement
+--     (measure_after, measure_failures) on both accounts.
 --   - An account that only reads repos may read the three tables and the
 --     view.
 --
@@ -26,7 +29,8 @@ DO $grant$
 DECLARE
   new_tables text[] := ARRAY['storage_repository_accounts', 'storage_repository_objects', 'storage_repository_ledger'];
   views text[] := ARRAY['storage_repository_source_objects'];
-  functions text[] := ARRAY['cxt_billing_put_repository_policy(text, text, bigint)'];
+  functions text[] := ARRAY['cxt_billing_put_repository_policy(text, text, bigint)',
+    'cxt_storage_settle_space_measure(text)', 'cxt_storage_settle_repository_measure(text)'];
   account record;
   name text;
   accounts int := 0;
@@ -56,7 +60,9 @@ BEGIN
       EXECUTE format('GRANT SELECT ON public.%I TO %s', name, account.role);
     END LOOP;
     IF account.writes THEN
-      EXECUTE format('GRANT INSERT (repository_id), UPDATE (current_bytes, changed_at, last_tx, tx_start_bytes, tx_reconcile, reconciled_at) ON public.storage_repository_accounts TO %s', account.role);
+      EXECUTE format('GRANT INSERT (repository_id), UPDATE (current_bytes, changed_at, last_tx, tx_start_bytes, tx_reconcile, reconciled_at, measure_after, measure_failures) ON public.storage_repository_accounts TO %s', account.role);
+      -- The storage worker's backoff after a failed first measurement.
+      EXECUTE format('GRANT UPDATE (measure_after, measure_failures) ON public.storage_accounts TO %s', account.role);
       EXECUTE format('GRANT INSERT, UPDATE, DELETE ON public.storage_repository_objects TO %s', account.role);
       EXECUTE format('GRANT INSERT ON public.storage_repository_ledger TO %s', account.role);
       EXECUTE format('GRANT USAGE ON SEQUENCE public.storage_repository_ledger_seq_seq TO %s', account.role);

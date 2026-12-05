@@ -101,7 +101,13 @@ func (s *PostgresStore) EndBillingSubscription(ctx context.Context, r domain.Bil
 }
 
 func (s *PostgresStore) PendingCoverageRefunds(ctx context.Context, limit int) ([]domain.BillingCoverageRefund, error) {
-	rows, err := s.db(ctx).Query(ctx, `SELECT `+billingRefundColumns+` FROM billing_coverage_refunds WHERE state='pending' ORDER BY updated_at, subscription_id LIMIT $1`, limit)
+	// Each refund answered is claimed for five minutes: another process's
+	// pass does not settle it at the same time.
+	rows, err := s.db(ctx).Query(ctx, `UPDATE billing_coverage_refunds SET claimed_until=clock_timestamp()+interval '5 minutes'
+		WHERE (provider, subscription_id) IN (SELECT provider, subscription_id FROM billing_coverage_refunds
+		  WHERE state='pending' AND (claimed_until IS NULL OR claimed_until<=clock_timestamp())
+		  ORDER BY updated_at, subscription_id LIMIT $1 FOR UPDATE SKIP LOCKED)
+		RETURNING `+billingRefundColumns, limit)
 	if err != nil {
 		return nil, err
 	}

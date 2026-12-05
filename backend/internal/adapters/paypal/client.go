@@ -233,6 +233,7 @@ type subscriptionAnswer struct {
 	PlanID      string `json:"plan_id"`
 	CustomID    string `json:"custom_id"`
 	Status      string `json:"status"`
+	StatusTime  string `json:"status_update_time"`
 	Quantity    string `json:"quantity"`
 	BillingInfo *struct {
 		NextBillingTime string `json:"next_billing_time"`
@@ -252,6 +253,14 @@ func (a subscriptionAnswer) subscription() (outbound.BillingProviderSubscription
 			return s, failure("answered a malformed quantity")
 		}
 		s.Quantity = q
+	}
+	if a.StatusTime != "" {
+		t, err := time.Parse(time.RFC3339, a.StatusTime)
+		if err != nil {
+			return s, failure("answered a malformed status time")
+		}
+		t = t.UTC()
+		s.StatusUpdateTime = &t
 	}
 	if a.BillingInfo != nil && a.BillingInfo.NextBillingTime != "" {
 		t, err := time.Parse(time.RFC3339, a.BillingInfo.NextBillingTime)

@@ -125,3 +125,17 @@ func (u *StorageUsage) ProjectState(now time.Time) {
 		u.State = "active"
 	}
 }
+
+// StorageMeasureError is a first measurement (after migration 0179) that
+// failed: of which space or repository, and how often it has failed.
+type StorageMeasureError struct {
+	Kind, ID string
+	Failures int
+	Err      error
+}
+
+func (e *StorageMeasureError) Error() string {
+	return fmt.Sprintf("first measurement of %s %s failed (%d times): %v", e.Kind, e.ID, e.Failures, e.Err)
+}
+
+func (e *StorageMeasureError) Unwrap() error { return e.Err }

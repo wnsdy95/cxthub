@@ -155,34 +155,51 @@ const (
 	measurePause  = 250 * time.Millisecond
 )
 
+// measureAlertFailures is how many failed first measurements of one space
+// or repository the operator is told about, once.
+const measureAlertFailures = 5
+
 // Measure measures spaces and repositories that migration 0179 left
-// unmeasured, until none is left or the tick's budget is spent, and logs its
-// progress and when it is done. It reports whether any is left.
-func (worker *Storage) Measure(ctx context.Context) (bool, error) {
+// unmeasured, until none is due, or the tick's budget is spent, and logs its
+// progress and when it is done. A space or repository whose measurement
+// fails waits before it is tried again, and the others go on; past
+// measureAlertFailures failures the operator is told. It reports how many it
+// measured in this tick.
+func (worker *Storage) Measure(ctx context.Context) (int, error) {
 	if worker.measure == nil || worker.pending == 0 {
-		return false, nil
+		return 0, nil
 	}
 	if worker.pending < 0 {
 		left, err := worker.measure.UnmeasuredStorage(ctx)
 		if err != nil {
-			return true, err
+			return 0, err
 		}
 		if left == 0 {
 			worker.pending = 0
-			return false, nil
+			return 0, nil
 		}
 		log.Printf("storage: first measurement: %d spaces and repositories to measure", left)
 		worker.pending = left
 	}
 	started := time.Now()
 	spaces, repositories := 0, 0
-	var failure error
+	var failures []error
 	for time.Since(started) < measureBudget && ctx.Err() == nil {
 		call, cancel := context.WithTimeout(ctx, measureCall)
 		kind, err := worker.measure.MeasureNextStorage(call)
 		cancel()
+		var failed *domain.StorageMeasureError
+		if errors.As(err, &failed) {
+			// That one waits; the others go on.
+			log.Printf("storage: %v", failed)
+			if failed.Failures == measureAlertFailures {
+				log.Printf("storage: operator alert: the first measurement of %s %s failed %d times; it is tried again at most every six hours", failed.Kind, failed.ID, failed.Failures)
+			}
+			failures = append(failures, err)
+			continue
+		}
 		if err != nil {
-			failure = err
+			failures = append(failures, err)
 			break
 		}
 		if kind == "" {
@@ -200,7 +217,7 @@ func (worker *Storage) Measure(ctx context.Context) (bool, error) {
 	}
 	left, err := worker.measure.UnmeasuredStorage(ctx)
 	if err != nil {
-		return true, errors.Join(failure, err)
+		return spaces + repositories, errors.Join(append(failures, err)...)
 	}
 	worker.pending = left
 	if spaces+repositories > 0 {
@@ -209,16 +226,22 @@ func (worker *Storage) Measure(ctx context.Context) (bool, error) {
 	if left == 0 {
 		log.Printf("storage: first measurement done: every space and repository is measured")
 	}
-	return left > 0, failure
+	return spaces + repositories, errors.Join(failures...)
 }
 
 func (worker *Storage) Process(ctx context.Context) (int, error) {
 	if worker.store == nil {
 		return 0, nil
 	}
-	// The daily reconciliation waits until the first measurement is done.
-	if left, err := worker.Measure(ctx); left || err != nil {
+	// The daily reconciliation waits while the first measurement has work
+	// to do; once what is left is only waiting after failures, or none is
+	// left, it goes on.
+	measured, err := worker.Measure(ctx)
+	if measured > 0 {
 		return 0, err
+	}
+	if err != nil {
+		log.Printf("storage reconciliation: first measurement: %v", err)
 	}
 	for processed := 0; processed < 8; processed++ {
 		call, cancel := context.WithTimeout(ctx, 30*time.Second)

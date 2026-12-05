@@ -402,9 +402,12 @@ type BillingSubscription struct {
 	// EndedAt is when the subscription stopped entitling before its period
 	// ended: an organization's own plan ends when its enterprise's plan
 	// covers it. Once set it stays, whatever the provider says afterwards.
-	EndedAt   *time.Time `json:"ended_at,omitempty"`
-	CreatedAt time.Time  `json:"created_at"`
-	UpdatedAt time.Time  `json:"updated_at"`
+	EndedAt *time.Time `json:"ended_at,omitempty"`
+	// Environment is the PayPal environment it was made in (sandbox or
+	// live); empty for a grant or one stored before it was recorded.
+	Environment string    `json:"-"`
+	CreatedAt   time.Time `json:"created_at"`
+	UpdatedAt   time.Time `json:"updated_at"`
 }
 
 // Key answers the plan key the subscription is on.
