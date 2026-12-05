@@ -28,8 +28,11 @@ import (
 // outdated entry means reading the source again.
 
 // recordCacheVersion changes whenever a reader would make something else of
-// the same source.
-const recordCacheVersion = 3
+// the same source. On Windows it is apart from the Unix numbers
+// (windowsRecordCaches): a Windows preview before folders went through
+// platform.FolderKey kept them as Claude Code and Codex wrote them
+// (C:\...), and entries it wrote must be read again.
+const recordCacheVersion = 3 + windowsRecordCaches
 
 // sourceStamp is what a source looked like when it was read.
 type sourceStamp struct {
@@ -190,8 +193,19 @@ const codexAnswerKind = "codexanswer"
 type codexAnswer struct {
 	Version int
 	Before  []sourceStamp
-	Scope   domain.SessionRecordScope
+	Scope   SessionRecordScope
 	Batch   domain.SessionRecordBatch
+}
+
+// SessionRecordScope is the scope a codexAnswer was said for, in the shape
+// the files have always had: gob writes each type's name and fields into the
+// file, so domain.SessionRecordScope, which gained CaseInsensitive, would
+// change the bytes of every answer written on Unix. Whether the scope
+// compares folders without case is part of the answer's name instead
+// (codexCacheKey). The name is the domain type's, as gob wrote it before.
+type SessionRecordScope struct {
+	Folders []string
+	Origin  string
 }
 
 // loadCodexAnswer reads what the reader without a cache said for scope from
