@@ -26,6 +26,16 @@ type BackendClient struct {
 	token            func() string
 	httpc            *http.Client
 	resolveTransport func() (string, string, error)
+	// origin is the connection address of the clone this client sends for,
+	// told to the server in X-Cxt-Repo-Origin: the server stops a clone whose
+	// address names another repository than the one it uploads to.
+	origin func() string
+}
+
+// WithOrigin makes every request say the clone's connection address.
+func (c *BackendClient) WithOrigin(origin func() string) *BackendClient {
+	c.origin = origin
+	return c
 }
 
 // NewBackendClient creates a BackendClient.
@@ -56,6 +66,7 @@ func (c *BackendClient) frozenRequestClient(endpoint, token string) *BackendClie
 		baseURL: func() string { return endpoint },
 		token:   func() string { return token },
 		httpc:   c.httpc,
+		origin:  c.origin,
 	}
 }
 
@@ -117,6 +128,10 @@ func (c *BackendClient) do(ctx context.Context, method, path string, body, out a
 // doLimited decodes bounded endpoint responses only below an explicit upper limit. max=0 is
 // the existing general JSON path.
 func (c *BackendClient) doLimited(ctx context.Context, method, path string, body, out any, max int64) error {
+	return c.request(ctx, method, path, body, out, max, nil)
+}
+
+func (c *BackendClient) request(ctx context.Context, method, path string, body, out any, max int64, headers map[string]string) error {
 	endpoint, token, err := c.transport()
 	if err != nil {
 		return err
@@ -151,6 +166,14 @@ func (c *BackendClient) doLimited(ctx context.Context, method, path string, body
 	// current authorization and every referenced document's actual bytes.
 	req.Header.Set("X-Cxt-Doc-Identities", string(domain.DocumentIdentityRootV1))
 	setClientHeaders(req)
+	if c.origin != nil {
+		if origin := c.origin(); origin != "" {
+			req.Header.Set("X-Cxt-Repo-Origin", origin)
+		}
+	}
+	for name, value := range headers {
+		req.Header.Set(name, value)
+	}
 	if token != "" {
 		req.Header.Set("Authorization", "Bearer "+token)
 	}

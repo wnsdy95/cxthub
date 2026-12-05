@@ -22,6 +22,7 @@ import {
   useSecretsEnvelope,
 } from '../hooks';
 import { useT, Rich } from '../i18n';
+import { addressInUse } from '../api';
 import { safeAvatarUrl, sanitizeRemoteUrl } from '../urls';
 import { avatarColor } from './Avatar';
 import { ErrorText, useDateFormat } from './SpaceParts';
@@ -284,7 +285,7 @@ function SlugSection({ repositoryMetadata }: { repositoryMetadata: Repository })
         <Rich>{t('settings.slugWarn', { owner: repositoryMetadata.owner_username, slug: repositoryMetadata.slug })}</Rich>
       </p>
       <div className="settings-row">
-        <input value={slug} onChange={(e) => setSlug(e.target.value)} spellCheck={false} />
+        <input value={slug} onChange={(e) => { setSlug(e.target.value); save.reset(); }} spellCheck={false} />
         <button
           type="button"
           className="danger-btn"
@@ -294,7 +295,19 @@ function SlugSection({ repositoryMetadata }: { repositoryMetadata: Repository })
           {save.isPending ? '…' : t('settings.change')}
         </button>
       </div>
-      {save.error && (
+      {addressInUse(save.error) ? (
+        <div className="warn-red repository-address-in-use" role="alert">
+          <p><Rich>{t('settings.slugOldAddress', { owner: repositoryMetadata.owner_username, slug: slug.trim() })}</Rich></p>
+          <button
+            type="button"
+            className="danger-btn"
+            disabled={save.isPending}
+            onClick={() => save.mutate({ repositoryId: repositoryMetadata.id, patch: { slug: slug.trim(), take_over_address: true } })}
+          >
+            {t('settings.slugTakeOver')}
+          </button>
+        </div>
+      ) : save.error && (
         <p className="err">{save.error.message.includes('conflict') ? t('settings.slugTaken') : save.error.message}</p>
       )}
     </div>

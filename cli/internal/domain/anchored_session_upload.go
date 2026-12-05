@@ -53,12 +53,17 @@ type AnchoredCommit struct {
 	AuthoredAt  string          `json:"authored_at,omitempty"`
 	AuthorEmail string          `json:"author_email,omitempty"`
 	Subject     string          `json:"subject,omitempty"`
+	// Session is the cloud session the commit's Claude-Session trailer
+	// names: the session that made it, wherever the segment was worked.
+	Session string `json:"session,omitempty"`
 }
 
 type AnchoredSegment struct {
 	AnchoredRange
 	ClosesTurn bool             `json:"closes_turn"`
 	Commits    []AnchoredCommit `json:"commits"`
+	// Origin is where the segment was worked.
+	Origin *AnchoredOrigin `json:"origin,omitempty"`
 }
 
 // AnchoredPlace names a worktree by its folder name only. The full path stays
@@ -77,6 +82,8 @@ type AnchoredUncommitted struct {
 	Turns    []AnchoredTurnMark `json:"turns,omitempty"`
 	Places   []AnchoredPlace    `json:"places"`
 	Unplaced bool               `json:"unplaced"`
+	// Origin is where the part was worked.
+	Origin *AnchoredOrigin `json:"origin,omitempty"`
 }
 
 // AnchoredTurnMark is where one turn of the uncommitted part begins. The
@@ -123,6 +130,52 @@ func (b AnchoredSessionBody) WithoutSpawnCall() AnchoredSessionBody {
 		spawn := *b.Spawn
 		spawn.CallID = ""
 		b.Spawn = &spawn
+	}
+	return b
+}
+
+// NamesOrigin reports whether the report says where any of it was worked or
+// which session made a commit: what a server from before those fields
+// refuses.
+func (b AnchoredSessionBody) NamesOrigin() bool {
+	if b.Uncommitted != nil && b.Uncommitted.Origin != nil {
+		return true
+	}
+	for _, segment := range b.Segments {
+		if segment.Origin != nil {
+			return true
+		}
+		for _, commit := range segment.Commits {
+			if commit.Session != "" {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// WithoutOrigin is the body without where it was worked: what a server from
+// before those fields takes.
+func (b AnchoredSessionBody) WithoutOrigin() AnchoredSessionBody {
+	if !b.NamesOrigin() {
+		return b
+	}
+	segments := make([]AnchoredSegment, len(b.Segments))
+	for index, segment := range b.Segments {
+		segment.Origin = nil
+		commits := make([]AnchoredCommit, len(segment.Commits))
+		for at, commit := range segment.Commits {
+			commit.Session = ""
+			commits[at] = commit
+		}
+		segment.Commits = commits
+		segments[index] = segment
+	}
+	b.Segments = segments
+	if b.Uncommitted != nil {
+		part := *b.Uncommitted
+		part.Origin = nil
+		b.Uncommitted = &part
 	}
 	return b
 }
@@ -220,6 +273,21 @@ type AnchoredSessionReceipt struct {
 	// when the server took the report only without the spawning call's
 	// identifier: what it stored is Body.WithoutSpawnCall().
 	WithoutSpawnCall bool `json:"-"`
+	// WithoutOrigin is set, by this computer and never by the server, when
+	// the server took the report only without where it was worked: what it
+	// stored is Body.WithoutOrigin().
+	WithoutOrigin bool `json:"-"`
+}
+
+// Sent is the body the server stored when it took upload with this receipt.
+func (r AnchoredSessionReceipt) Sent(body AnchoredSessionBody) AnchoredSessionBody {
+	if r.WithoutSpawnCall {
+		body = body.WithoutSpawnCall()
+	}
+	if r.WithoutOrigin {
+		body = body.WithoutOrigin()
+	}
+	return body
 }
 
 // AnchoredUploadPlan is everything one run uploads, and what it leaves out.
@@ -242,7 +310,10 @@ func anchoredCommitTime(sec int64) string {
 // It adds nothing to the report: ranges get the ordinals their record counts
 // imply, commits get the facts Git recorded for them, and worktrees are
 // reduced to their folder names.
-func BuildAnchoredUploadPlan(report SegmentReport, commits []RecordedCommit, machine string) AnchoredUploadPlan {
+//
+// place is what the run knows of where it runs: each range is sent with where
+// it was worked (anchoredOrigin).
+func BuildAnchoredUploadPlan(report SegmentReport, commits []RecordedCommit, machine string, place UploadingPlace) AnchoredUploadPlan {
 	facts := make(map[string]RecordedCommit, len(commits))
 	for _, commit := range commits {
 		facts[commit.SHA] = commit
@@ -289,19 +360,22 @@ func BuildAnchoredUploadPlan(report SegmentReport, commits []RecordedCommit, mac
 			return out
 		}
 		for _, segment := range session.Segments {
-			out := AnchoredSegment{AnchoredRange: span(segment.SegmentRange), ClosesTurn: segment.ClosesTurn, Commits: make([]AnchoredCommit, 0, len(segment.Commits))}
+			out := AnchoredSegment{AnchoredRange: span(segment.SegmentRange), ClosesTurn: segment.ClosesTurn, Commits: make([]AnchoredCommit, 0, len(segment.Commits)),
+				Origin: anchoredOrigin(segment.Origin, session.ID, session.Parent, place)}
 			for _, link := range segment.Commits {
 				commit := AnchoredCommit{SHA: link.SHA, Rule: link.Rule}
 				if fact, ok := facts[link.SHA]; ok {
 					commit.CreatedAt, commit.AuthoredAt = anchoredCommitTime(fact.CreatedSec), anchoredCommitTime(fact.AuthoredSec)
 					commit.AuthorEmail, commit.Subject = fact.AuthorEmail, AnchoredCommitSubject(fact.Subject)
+					commit.Session = fact.Session
 				}
 				out.Commits = append(out.Commits, commit)
 			}
 			body.Segments = append(body.Segments, out)
 		}
 		if part := session.Uncommitted; part != nil {
-			out := AnchoredUncommitted{AnchoredRange: span(part.SegmentRange), Places: make([]AnchoredPlace, 0, len(part.Places)), Unplaced: part.Unplaced}
+			out := AnchoredUncommitted{AnchoredRange: span(part.SegmentRange), Places: make([]AnchoredPlace, 0, len(part.Places)), Unplaced: part.Unplaced,
+				Origin: anchoredOrigin(part.Origin, session.ID, session.Parent, place)}
 			for _, turn := range part.Turns {
 				out.Turns = append(out.Turns, AnchoredTurnMark{FirstOrdinal: turn.Ordinal, StartedAt: turn.StartedAt})
 			}

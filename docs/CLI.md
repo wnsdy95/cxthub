@@ -71,7 +71,20 @@ Rerunning the command reports and repairs missing setup steps without replacing
 an existing remote that points somewhere else. An explicitly requested
 different repository is rejected while the existing connection is preserved.
 
-The one exception is a repository the server moved. A clone that reaches its
+The one exception is a repository that moved. The server names a repository
+by its content ID, which never changes when the repository is renamed or moved
+to another account or organization. When it gives this clone's ID for the
+requested address, the repository is there now: setup replaces `origin` with
+that address and keeps the ID. A clone connected through an old address keeps
+working until another repository takes that address over; its uploads are then
+refused with the repository's address now, and setup with that address moves
+the clone there. To connect the clone to the repository that took the address
+instead, remove `origin` first (`cxt remote remove origin`) and run setup with
+the address. After an operator gives a repository a new ID
+(`cxt-admin repo-address`), a clone that kept its old ID is connected again the
+same way: setup with an unchanged address does not change a kept ID.
+
+A clone that reaches its
 server through a [transport endpoint](https://github.com/wnsdy95/cxthub/blob/main/cli/TRANSPORT_MIGRATION.md) keeps the
 workspace the endpoint was verified for. When the server keeps that workspace's
 repository under the requested address, because an operator moved it there
@@ -165,9 +178,14 @@ cxt remote remove <name>
 cxt remote set-endpoint <name> <https-api-endpoint>
 ```
 
-The server resolves the display URL to its stable connection identity before
-registration. The saved `origin` determines the API endpoint and the
-repository's identity; renaming a repository on the server does not change it.
+The server resolves the URL to the repository's address now and its content
+ID before registration. The saved `origin` determines the API endpoint; the
+content ID is the server's, kept in `.cxt/config` (`repo_ids`) when the address
+does not derive it, as for a repository that moved. Renaming or moving a
+repository on the server does not change its ID. Every request says the
+clone's `origin` (`X-Cxt-Repo-Origin`), and the server refuses a clone whose
+address now names another repository. A connection the server refuses saves
+no remote.
 
 ```bash
 cxt login --server https://cxthub.example
@@ -1349,6 +1367,47 @@ and write no cache.
 
 Turn automatic upload off with `cxt config segments.auto off`.
 
+### Where each segment was worked
+
+Each segment of a report, and the part after the last commit, says where it
+was worked, from what the session's own records say:
+
+- `cloud`: a Claude Code session on the web. Claude Code writes
+  `"entrypoint": "remote"` on its records there, or `remote_` and what
+  started it, such as `remote_desktop` for one started from the desktop app.
+- `local`: Claude Code in a terminal, the desktop app or an editor
+  (`"entrypoint"` `cli`, `claude-desktop` or `claude-vscode`).
+- `codex`: a Codex session.
+- `unknown`: none of the part's records says, as with records an older
+  Claude Code wrote, or an entrypoint cxt does not know. cxt does not guess.
+
+A part whose records name more than one place is where its last record that
+names one was written, the record nearest its commit.
+
+When cxt runs inside a cloud session, the report also names that session's
+address (`https://claude.ai/code/session_...`) for the session and the
+sessions it spawned. cxt reads it from the variables Claude Code sets there:
+`CLAUDE_CODE_REMOTE`, `CLAUDE_CODE_REMOTE_SESSION_ID` and
+`CLAUDE_CODE_SESSION_ID`. Elsewhere no address is sent.
+
+A commit whose message carries a `Claude-Session:` trailer with such an
+address is sent with it, so the commit is linked to the cloud session that
+made it even when another computer uploads the session that names it.
+
+Another member, and a reader without an account, read the kind of each part
+open to them, and the cloud session's address only where the part's own
+commit already names it in its `Claude-Session:` trailer; of a part after the
+last commit that is open only in part they read nothing of where it was
+worked. Only the uploader reads the address otherwise.
+
+Where a part was worked names the computer only after
+`cxt config segments.computer on`, and only for local and Codex parts; it is
+off by default. (The report's machine label, which tells the uploader's own
+computers apart and which only the uploader reads, is sent as before.) A
+server from before these fields is sent the report again without them; the
+run then sends every report without them, and for a day later runs send and
+compare them so, before offering the fields again.
+
 ## Hooks
 
 ### `cxt hook`
@@ -1552,6 +1611,7 @@ Reading a key prints its effective local value. Supported keys are:
 | Key | Values | Default | Effect |
 |---|---|---|---|
 | `segments.auto` | `on`, `off`, `default` | `on` | Whether hooks wake the collector. `off` leaves uploads to `cxt push`. |
+| `segments.computer` | `on`, `off`, `default` | `off` | Whether session reports name this computer as where a local or Codex segment was worked. Only the session's uploader reads the name. |
 | `secrets.scrub` | `off`, `standard`, `strict`, `default` | `standard` | Pattern-based scrub tier for uploaded conversations |
 | `secrets.redact` | replacement text, `default` | built-in redaction token | Exact-secret replacement text |
 | `secrets.minlen` | `0` through `64` | `4` | Minimum exact-secret length; `0` restores the default |

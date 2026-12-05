@@ -4,7 +4,7 @@ import { createElement, type ReactElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { I18nProvider, translate, type Locale } from '../src/i18n/index.tsx';
-import { LEGAL_DOCUMENTS, LEGAL_PATHS, LEGAL_VARS, OPERATOR, legalBlocks, ownTermsPage, type LegalDocument } from '../src/legal.ts';
+import { LEGAL_DOCUMENTS, LEGAL_EFFECTIVE_DATE, LEGAL_PATHS, LEGAL_VARS, OPERATOR, legalBlocks, legalDateVars, ownTermsPage, type LegalDocument } from '../src/legal.ts';
 import { parseRoute } from '../src/route.ts';
 import { LegalPage } from '../src/components/Legal.tsx';
 import { MarketingFooter } from '../src/components/MarketingChrome.tsx';
@@ -63,6 +63,25 @@ test('both documents are complete in both languages, with every name filled in',
   }
 });
 
+test('the documents describe the plans on sale: Pro for a space by seat, Enterprise, and no Basic', () => {
+  for (const locale of LOCALES) {
+    for (const doc of DOCUMENTS) {
+      const { intro, sections } = LEGAL_DOCUMENTS[doc];
+      for (const key of [intro, ...sections.flat()]) {
+        assert.doesNotMatch(translate(locale, key, LEGAL_VARS), /Basic/, `${locale} ${key} names no Basic`);
+      }
+    }
+    assert.match(translate(locale, 'legal.refund.intro', LEGAL_VARS), /\(Pro, Enterprise\)/, `${locale} refund policy names the plans on sale`);
+    // Pro is named for a personal space too, and seats as well as bundles grow a plan.
+    for (const key of ['legal.terms.s2Body', 'legal.terms.s6Body', 'legal.refund.s1Body'] as const) {
+      assert.match(translate(locale, key, LEGAL_VARS), /Pro/, `${locale} ${key} names Pro`);
+    }
+  }
+  assert.match(translate('en', 'legal.terms.s2Body'), /Pro \(one personal space or organization, one seat for each person with write access\)/);
+  assert.doesNotMatch(translate('en', 'legal.terms.s6Body'), /cannot buy Pro/, 'a personal space may buy Pro');
+  assert.match(translate('en', 'legal.refund.s1Body'), /Seats added to a Pro plan/);
+});
+
 test('a body reads as paragraphs and lists', () => {
   assert.deepEqual(legalBlocks('One.\nStill one.\n\n- a\n- b\n\nTwo.'), [
     { list: false, lines: ['One.', 'Still one.'] },
@@ -88,6 +107,9 @@ test('each page shows its sections, the operator, and the other document', () =>
     }
     const other = doc === 'terms' ? 'refund' : 'terms';
     assert.ok(page.includes(`href="${LEGAL_PATHS[other]}"`), `${doc} links to ${other}`);
+    // The effective date comes from the one constant.
+    const effective = translate(locale, 'legal.effective', { date: translate(locale, 'legal.effectiveDate', legalDateVars(LEGAL_EFFECTIVE_DATE, locale)) });
+    assert.ok(page.includes(html(effective)), `${doc} shows the effective date`);
   }
 });
 
@@ -101,4 +123,20 @@ test('the footer names the operator only for this build’s own terms page', () 
   const footer = render(createElement(MarketingFooter));
   assert.doesNotMatch(footer, /legal\/terms|legal\/refund/);
   assert.ok(!footer.includes(OPERATOR.registration));
+});
+
+test('the effective date is set in one place, as a real day, and reads in each language', () => {
+  assert.match(LEGAL_EFFECTIVE_DATE, /^\d{4}-\d{2}-\d{2}$/);
+  assert.deepEqual(legalDateVars('2026-12-12', 'ko'), { year: 2026, month: 12, day: 12 });
+  assert.deepEqual(legalDateVars('2026-12-12', 'en'), { year: 2026, month: 'December', day: 12 });
+  assert.throws(() => legalDateVars('2026-02-30', 'ko'));
+  assert.throws(() => legalDateVars('12/12/2026', 'ko'));
+  assert.equal(translate('en', 'legal.effectiveDate', legalDateVars('2026-12-12', 'en')), 'December 12, 2026');
+  // Korean names the month by its number, after the year.
+  assert.match(translate('ko', 'legal.effectiveDate', legalDateVars('2026-12-12', 'ko')), /^2026\D+12\D+12\D*$/);
+  for (const locale of LOCALES) {
+    const text = translate(locale, 'legal.effectiveDate', legalDateVars('2027-01-05', locale));
+    assert.ok(text.includes('2027') && /\b5\b/.test(text), `${locale}: ${text}`);
+    assert.doesNotMatch(text, /\{/, `${locale} fills every part of the date`);
+  }
 });

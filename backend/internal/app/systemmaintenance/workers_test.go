@@ -121,7 +121,9 @@ func TestOwnersContainOnlyTheirNarrowStore(test *testing.T) {
 		values map[string]reflect.Type
 	}{
 		{owner: reflect.TypeOf(systemmaintenance.Runtime{}), store: reflect.TypeOf((*systemmaintenance.RuntimeStore)(nil)).Elem()},
-		{owner: reflect.TypeOf(systemmaintenance.Storage{}), store: reflect.TypeOf((*systemmaintenance.StorageStore)(nil)).Elem()},
+		// The storage worker also keeps the first measurement's narrow store
+		// (the same store, when it measures) and what it had left.
+		{owner: reflect.TypeOf(systemmaintenance.Storage{}), store: reflect.TypeOf((*systemmaintenance.StorageStore)(nil)).Elem(), values: map[string]reflect.Type{"measure": reflect.TypeOf((*systemmaintenance.StorageMeasureStore)(nil)).Elem(), "pending": reflect.TypeOf(int64(0))}},
 		{owner: reflect.TypeOf(systemmaintenance.Chunks{}), store: reflect.TypeOf((*systemmaintenance.ChunkStore)(nil)).Elem(), values: map[string]reflect.Type{"cleanup": cleanup}},
 		{owner: reflect.TypeOf(systemmaintenance.Replaced{}), store: reflect.TypeOf((*systemmaintenance.ReplacedStore)(nil)).Elem()},
 	} {

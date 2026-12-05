@@ -23,11 +23,22 @@ type CodexContent struct {
 	rows SQLiteRows
 	// partBytes is where a part of a conversation is sealed.
 	partBytes int
+	// scrubWorkers bounds the workers that scrub parts; zero is as many as
+	// Go runs threads (WithScrubWorkers).
+	scrubWorkers int
 }
 
 // NewCodexContent reads the databases under the Codex home directory.
 func NewCodexContent(home string) *CodexContent {
 	return &CodexContent{home: home, rows: sqliteProgramRows, partBytes: domain.SessionPartBytes}
+}
+
+// WithScrubWorkers bounds how many workers scrub the parts of one read: the
+// collector, which runs while the person works, leaves them part of the
+// computer. Zero, the default, uses as many as Go runs threads.
+func (c *CodexContent) WithScrubWorkers(n int) *CodexContent {
+	c.scrubWorkers = n
+	return c
 }
 
 // ReadSessionParts converts the records named by ids, in order, into the
@@ -69,6 +80,15 @@ func (c *CodexContent) ReadSessionParts(ctx context.Context, repoRoot string, re
 	envelope, events, at := from.Envelope, from.Events, 0
 	// The thread is named by the report's own identifier.
 	envelope.SessionOriginID = records.ID
+	// The pattern scrub of each part runs beside the conversion of the parts
+	// after it; the parts are returned once every one is scrubbed.
+	parts := make([]domain.SessionPartRead, len(cut))
+	scrubber := newPartScrubber(parts, repoRoot, scrubWorkers(c.scrubWorkers, len(cut)))
+	defer func() {
+		if scrubber != nil {
+			scrubber.wait()
+		}
+	}()
 	for index, held := range cut {
 		if err := ctx.Err(); err != nil {
 			return domain.SessionPartsRead{}, err
@@ -86,12 +106,16 @@ func (c *CodexContent) ReadSessionParts(ctx context.Context, repoRoot string, re
 		if err != nil {
 			return domain.SessionPartsRead{}, fmt.Errorf("session %s: %w", records.ID, err)
 		}
-		doc = capture.ScrubDoc(doc, repoRoot)
 		envelope = doc.Envelope
 		events += len(doc.Events)
-		out.Parts = append(out.Parts, domain.SessionPartRead{Counts: counts, Events: doc.Events, Envelope: envelope, Sealed: sealed || index < len(cut)-1})
+		parts[index] = domain.SessionPartRead{Counts: counts, Events: doc.Events, Envelope: envelope, Sealed: sealed || index < len(cut)-1}
+		scrubber.scrub(index)
 		at += held
 	}
+	done := scrubber
+	scrubber = nil
+	done.wait()
+	out.Parts = parts
 	return out, nil
 }
 

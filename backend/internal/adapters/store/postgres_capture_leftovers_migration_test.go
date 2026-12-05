@@ -40,7 +40,7 @@ var captureLeftoverChanged = []string{
 // columns they add to tables that stay, are left out of the image and checked
 // on their own.
 var (
-	captureLeftoverLaterTables  = []string{"anchored_session_usage", "billing_subscriptions", "billing_events", "billing_state", "repository_transfers", "anchored_session_replaced_reports"}
+	captureLeftoverLaterTables  = []string{"anchored_session_usage", "billing_subscriptions", "billing_events", "billing_state", "repository_transfers", "storage_repository_accounts", "storage_repository_objects", "storage_repository_ledger", "enterprise_join_requests", "billing_coverage_refunds", "anchored_session_replaced_reports"}
 	captureLeftoverLaterColumns = map[string][]string{"users": {"show_token_activity"}, "repositories": {"replaced_report_retention_days"}}
 )
 
@@ -192,8 +192,8 @@ func TestPGDropCaptureLeftoversKeepsWhatStays(test *testing.T) {
 	before := captureLeftoverImage(test, ctx, storage)
 
 	users := captureLeftoverText(test, ctx, storage, `SELECT count(*)::text FROM users`)
-	if n, err := storage.ApplyPublicMigrations(ctx, bundle); err != nil || n != 9 {
-		test.Fatal("apply 0171 to 0178 and 0184 with the operator path", n, err)
+	if n, err := storage.ApplyPublicMigrations(ctx, bundle); err != nil || n != 14 {
+		test.Fatal("apply 0171 to 0184 with the operator path", n, err)
 	}
 	// 0184 adds a column no repository has a value in: no retention period.
 	if set := captureLeftoverText(test, ctx, storage, `SELECT count(*)::text FROM repositories WHERE replaced_report_retention_days IS NOT NULL`); set != "0" {
@@ -217,6 +217,32 @@ func TestPGDropCaptureLeftoversKeepsWhatStays(test *testing.T) {
 	if spaceless := captureLeftoverText(test, ctx, storage, `SELECT count(*)::text FROM repositories WHERE NULLIF(owner_namespace_id,'') IS NULL`); spaceless != "0" {
 		test.Fatal("what 0177 left", spaceless)
 	}
+	// 0179 gives every repository a storage account and puts no policy on
+	// any; it measures nothing: every space and repository waits for the
+	// storage worker.
+	if added := captureLeftoverText(test, ctx, storage, `SELECT (SELECT count(*) FROM storage_repository_accounts)||' '||(SELECT count(*) FROM repositories)||' '||(SELECT count(*) FROM storage_repository_accounts WHERE plan IS NOT NULL OR NOT predates_limits OR measured OR current_bytes<>0)`); added != captureLeftoverText(test, ctx, storage, `SELECT count(*)||' '||count(*)||' 0' FROM repositories`) {
+		test.Fatal("what 0179 added", added)
+	}
+	if measured := captureLeftoverText(test, ctx, storage, `SELECT (SELECT count(*) FROM storage_accounts WHERE measured)||' '||(SELECT count(*) FROM storage_accounts)||' '||(SELECT count(*) FROM namespaces)`); measured != captureLeftoverText(test, ctx, storage, `SELECT '0 '||count(*)||' '||count(*) FROM namespaces`) {
+		test.Fatal("0179 measured spaces", measured)
+	}
+	// The storage worker then measures each, and each account holds what its
+	// objects hold.
+	for {
+		kind, err := storage.MeasureNextStorage(ctx)
+		if err != nil {
+			test.Fatal("measure", err)
+		}
+		if kind == "" {
+			break
+		}
+	}
+	if wrong := captureLeftoverText(test, ctx, storage, `SELECT (SELECT count(*) FROM storage_accounts a WHERE NOT measured OR current_bytes<>(SELECT coalesce(sum(bytes),0) FROM storage_source_objects s WHERE s.namespace_id=a.namespace_id))
+		+(SELECT count(*) FROM storage_repository_accounts a WHERE NOT measured OR current_bytes<>(SELECT coalesce(sum(bytes),0) FROM storage_repository_source_objects s WHERE s.repository_id=a.repository_id))`); wrong != "0" {
+		test.Fatal("accounts the first measurement left wrong", wrong)
+	}
+	// 0183 replaces a function and finds no subscription at the earlier
+	// prices.
 	// 0184 adds an empty table.
 	if added := captureLeftoverText(test, ctx, storage, `SELECT count(*)::text FROM anchored_session_replaced_reports`); added != "0" {
 		test.Fatal("what 0184 added", added)
@@ -240,7 +266,7 @@ func TestPGDropCaptureLeftoversKeepsWhatStays(test *testing.T) {
  FROM pg_proc function WHERE pronamespace='public'::regnamespace
  AND NOT EXISTS(SELECT 1 FROM pg_depend WHERE classid='pg_proc'::regclass AND objid=function.oid AND deptype='e')
  AND NOT EXISTS(SELECT 1 FROM pg_trigger WHERE tgfoid=function.oid)
- AND proname NOT IN ('cxt_billing_put_policy','cxt_reset_catalog','cxt_storage_apply','cxt_storage_reconcile','cxt_storage_refresh_key','prune_doc_read_block_hashes_v3')`); left != "" {
+ AND proname NOT IN ('cxt_billing_put_policy','cxt_billing_put_repository_policy','cxt_release_repository_path','cxt_reset_catalog','cxt_storage_apply','cxt_storage_reconcile','cxt_storage_refresh_key','cxt_storage_repository_apply','cxt_storage_repository_reconcile','cxt_storage_repository_refresh_key','cxt_storage_settle_repository_measure','cxt_storage_settle_space_measure','prune_doc_read_block_hashes_v3')`); left != "" {
 		test.Fatal("functions that nothing calls are left", left)
 	}
 	after := captureLeftoverImage(test, ctx, storage)

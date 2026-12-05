@@ -136,7 +136,10 @@ func (s *IdentityService) ConfigureOIDC(ctx context.Context, actor, id string, i
 	if role, ok := s.EnterpriseRoleOf(ctx, id, actor); !ok || role != domain.EnterpriseOwner {
 		return OIDCView{}, domain.ErrForbidden
 	}
-	if err := s.requireEnterpriseSettings(ctx, id); err != nil {
+	// While the plan has lapsed, only a new client secret of the same
+	// identity provider is taken: same domain, issuer, client and method.
+	lapsed, err := s.enterpriseCredentialRefresh(ctx, id)
+	if err != nil {
 		return OIDCView{}, err
 	}
 	name, err := domain.NormalizeEnterpriseDomain(in.Domain)
@@ -147,6 +150,17 @@ func (s *IdentityService) ConfigureOIDC(ctx context.Context, actor, id string, i
 		in.AuthMethod = "client_secret_basic"
 	}
 	c := domain.OIDCConnection{EnterpriseID: id, Domain: name, Issuer: strings.TrimSpace(in.Issuer), ClientID: strings.TrimSpace(in.ClientID), AuthMethod: in.AuthMethod, Revision: domain.NewID("oc_")}
+	if lapsed != nil {
+		old, err := st.GetOIDCConnection(ctx, id)
+		if err != nil && !errors.Is(err, domain.ErrNotFound) {
+			return OIDCView{}, err
+		}
+		// The revision is checked again when the change is stored, so the
+		// connection compared here is the one replaced.
+		if old.Revision == "" || old.Revision != in.Revision || old.Domain != c.Domain || old.Issuer != c.Issuer || old.ClientID != c.ClientID || old.AuthMethod != c.AuthMethod {
+			return OIDCView{}, lapsed
+		}
+	}
 	if err = s.verifiedConnectionDomain(ctx, c); err != nil {
 		return OIDCView{}, err
 	}

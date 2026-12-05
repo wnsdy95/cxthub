@@ -23,6 +23,8 @@ func syncDir(dir string) error {
 
 func rename(oldpath, newpath string) error { return os.Rename(oldpath, newpath) }
 
+func renameNoReplace(oldpath, newpath string) error { return os.Rename(oldpath, newpath) }
+
 func isWriteRefused(err error) bool {
 	return errors.Is(err, syscall.EROFS) || errors.Is(err, syscall.EPERM) || errors.Is(err, syscall.EACCES)
 }

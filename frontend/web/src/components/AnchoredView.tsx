@@ -15,7 +15,7 @@ import {
   useGitHubConnection, useMe, usePushOrigins, useRemoteGit, useReportedWorktrees, useSaveAnchoredNote,
 } from '../hooks';
 import {
-  ANCHORED_PROVIDERS, anchoredBranchCommits, anchoredCompare, anchoredHeldClock, anchoredKey, anchoredNotesFor, anchoredSegmentCommits, anchoredSessionName, anchoredShortId, anchoredSnippet,
+  ANCHORED_PROVIDERS, anchoredBranchCommits, anchoredCommitWorkedIn, anchoredCompare, anchoredHeldClock, anchoredKey, anchoredNotesFor, anchoredSegmentCommits, anchoredSessionName, anchoredShortId, anchoredSnippet,
   anchoredShortSha, buildAnchoredIndex,
   type AnchoredBranchUse, type AnchoredCommitRow, type AnchoredHeldEntry, type AnchoredHeldGroup, type AnchoredIndex, type AnchoredRemote,
 } from '../anchoredSessions';
@@ -26,6 +26,7 @@ import { when } from '../timeFormat';
 import { NARROW_REPOSITORY } from '../store';
 import { Rich, useT } from '../i18n';
 import { AppLink } from './AppLink';
+import { MadeBySession, WorkedIn } from './WorkedIn';
 import { CopyCommand } from './CopyCommand';
 import { AnchoredSessionView } from './AnchoredSessionView';
 import { Markdown } from './Markdown';
@@ -395,6 +396,8 @@ function AnchoredCommits({ index, origins, selected, base, highlighted, marked, 
           const none = commit.links.length === 0 && through === 0;
           // A commit without a session says where it was pushed from, when that is known.
           const origin = none && sessionsRead ? commitOrigin(origins, commit.pushHead) : undefined;
+          // Where its segments were worked, kind by kind; the row is a link, so the session's address is on the commit's page.
+          const worked = anchoredCommitWorkedIn(commit.links);
           return (
             <li key={commit.sha}>
               <AppLink className={`anchor-commit${on ? ' on' : ''}${highlighted.includes(commit.sha) ? ' hl' : ''}${marked.includes(commit.sha) ? ' in' : ''}`}
@@ -411,6 +414,7 @@ function AnchoredCommits({ index, origins, selected, base, highlighted, marked, 
                     <code>{anchoredShortSha(commit.sha)}</code>
                     {commit.at && <time dateTime={commit.at}>{when(commit.at, true)}</time>}
                     {commit.links.length > 0 && <span className="count-badge">{t('anchored.segmentCount', { count: commit.links.length })}</span>}
+                    {worked.kinds.map(kind => <WorkedIn key={kind} origin={{ kind }} link={false} />)}
                     {through > 0 && commit.merged !== undefined && (
                       <span className="count-badge anchor-through" data-through={commit.merged} title={t('anchored.throughPullHint', { number: commit.merged })}>
                         <span className="anchor-through-count">{t('anchored.throughCount', { count: through })}</span>{' '}
@@ -707,7 +711,9 @@ function CommitDetail({ repo, index, notes, sha, base, href, onHighlight, origin
                   {range && <> · {t('anchored.commandCount', { count: range.commands })}</>}
                   {range?.started_at && <> · <time dateTime={range.started_at}>{when(range.started_at, true)}</time></>}
                   {range?.ended_at && <> – <time dateTime={range.ended_at}>{when(range.ended_at, true)}</time></>}
+                  {link.origin && <> · <WorkedIn origin={link.origin} /></>}
                 </p>
+                {link.madeBy && link.madeBy !== link.origin?.session && <p className="anchor-card-meta"><MadeBySession session={link.madeBy} /></p>}
                 {shared.length > 1 && (
                   <p className="anchor-card-meta">
                     {t('anchored.sharedCommits')}{' '}

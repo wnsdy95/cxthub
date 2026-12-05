@@ -112,7 +112,7 @@ func TestWindowsCRLFHooksFolderIsFoundAndRepaired(t *testing.T) {
 	if got := crlfScripts(t, hooks); len(got) == 0 {
 		t.Fatal("the scripts were not checked out with CRLF again")
 	}
-	if err := githooks.Upgrade(repo); err != nil {
+	if err := githooks.Upgrade(repo, ""); err != nil {
 		t.Fatal(err)
 	}
 	if got := crlfScripts(t, hooks); len(got) != 0 {

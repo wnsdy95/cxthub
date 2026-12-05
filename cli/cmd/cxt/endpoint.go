@@ -24,11 +24,16 @@ func verifyEndpointRepository(ctx context.Context, client *backendclient.Backend
 	if err != nil {
 		return binding, fmt.Errorf("destination existing repository verification failed: %w", endpointVerificationCause(err))
 	}
-	if repo.ID != binding.RepoID || repo.RemoteURL != binding.RemoteURL || repo.RepositoryID != connection.RepositoryID {
+	// A repository stores the address it was first connected at; an ID kept
+	// from the server is reached at the address the repository has now.
+	derived := string(remotecfg.RepoIDFor(binding.RemoteURL)) == binding.RepoID
+	if repo.ID != binding.RepoID || derived && repo.RemoteURL != binding.RemoteURL || repo.RepositoryID != connection.RepositoryID {
 		return binding, fmt.Errorf("%w: destination existing repository binding does not match", remotecfg.ErrEndpointBindingMismatch)
 	}
 	binding.Version, binding.RepositoryID = 1, connection.RepositoryID
-	return binding, binding.Validate()
+	stored := binding
+	stored.RepoID = string(remotecfg.RepoIDFor(binding.RemoteURL))
+	return binding, stored.Validate()
 }
 
 // endpointVerificationCause keeps the classifiable cause (HTTP status/code,
@@ -75,7 +80,7 @@ func setRemoteEndpoint(cfg config) func(context.Context, remotecfg.Observation, 
 		if token == "" {
 			return fmt.Errorf("destination login required: cxt login --server %s://%s; config unchanged", server.Scheme, server.Host)
 		}
-		client := backendclient.NewBackendClient(func() string { return endpoint }, func() string { return token })
+		client := backendclient.NewBackendClient(func() string { return endpoint }, func() string { return token }).WithOrigin(func() string { return binding.RemoteURL })
 		if err := client.ConfirmAuthenticatedConnection(ctx); err != nil {
 			return err
 		}
@@ -84,6 +89,15 @@ func setRemoteEndpoint(cfg config) func(context.Context, remotecfg.Observation, 
 			return err
 		}
 		return remotecfg.SetEndpoint(ctx, observed, name, binding)
+	}
+}
+
+// configuredOrigin is the connection address of the clone at cfg.RepoRoot,
+// read at each request as the transport is.
+func configuredOrigin(cfg config) func() string {
+	return func() string {
+		origin, _ := remotecfg.Origin(cfg.RepoRoot)
+		return origin
 	}
 }
 
