@@ -31,11 +31,22 @@ type ClaudeContent struct {
 	codec *codec.ClaudeCodec
 	// partBytes is where a part of a conversation is sealed.
 	partBytes int
+	// scrubWorkers bounds the workers that scrub parts; zero is as many as
+	// Go runs threads (WithScrubWorkers).
+	scrubWorkers int
 }
 
 // NewClaudeContent creates the reader.
 func NewClaudeContent() *ClaudeContent {
 	return &ClaudeContent{codec: codec.NewClaudeCodec(), partBytes: domain.SessionPartBytes}
+}
+
+// WithScrubWorkers bounds how many workers scrub the parts of one read: the
+// collector, which runs while the person works, leaves them part of the
+// computer. Zero, the default, uses as many as Go runs threads.
+func (c *ClaudeContent) WithScrubWorkers(n int) *ClaudeContent {
+	c.scrubWorkers = n
+	return c
 }
 
 // claudeResume is where the records after a sealed part are looked for: the
@@ -149,6 +160,15 @@ func (c *ClaudeContent) ReadSessionParts(ctx context.Context, repoRoot string, r
 	}
 	cut, sealed := domain.CutSessionParts(sizes, c.partBytes)
 	envelope, events, at := from.Envelope, from.Events, 0
+	// The pattern scrub of each part runs beside the conversion of the parts
+	// after it; the parts are returned once every one is scrubbed.
+	parts := make([]domain.SessionPartRead, len(cut))
+	scrubber := newPartScrubber(parts, repoRoot, scrubWorkers(c.scrubWorkers, len(cut)))
+	defer func() {
+		if scrubber != nil {
+			scrubber.wait()
+		}
+	}()
 	for index, held := range cut {
 		if err := ctx.Err(); err != nil {
 			return domain.SessionPartsRead{}, err
@@ -171,7 +191,6 @@ func (c *ClaudeContent) ReadSessionParts(ctx context.Context, repoRoot string, r
 		if !counted {
 			return domain.SessionPartsRead{}, fmt.Errorf("session %s: the records were not converted line by line", records.ID)
 		}
-		doc = capture.ScrubDoc(doc, repoRoot)
 		envelope = doc.Envelope
 		events += len(doc.Events)
 		part := domain.SessionPartRead{Counts: counts, Events: doc.Events, Envelope: envelope, Sealed: sealed || index < len(cut)-1}
@@ -181,9 +200,14 @@ func (c *ClaudeContent) ReadSessionParts(ctx context.Context, repoRoot string, r
 			token, _ := json.Marshal(claudeResume{File: last.at.file, Offset: last.at.offset, Length: len(last.raw), ID: ids[at+held-1]})
 			part.Token = string(token)
 		}
-		out.Parts = append(out.Parts, part)
+		parts[index] = part
+		scrubber.scrub(index)
 		at += held
 	}
+	done := scrubber
+	scrubber = nil
+	done.wait()
+	out.Parts = parts
 	return out, nil
 }
 

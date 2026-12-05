@@ -150,7 +150,7 @@ func run(args []string) error {
 		switch sub {
 		case "push":
 			// The same readers plus the repository's server: still no local store.
-			uploader, err := newSegmentUploader(loadConfig(), "")
+			uploader, err := newSegmentUploader(loadConfig(), "", false)
 			if err != nil {
 				return err
 			}
@@ -172,7 +172,7 @@ func run(args []string) error {
 				segmentFlagValue(args[2:], "--to"), asJSON, os.Stdout)
 		case "resend":
 			// The copy under .cxt is read, and nothing of the tools' records.
-			uploader, err := newSegmentUploader(loadConfig(), "")
+			uploader, err := newSegmentUploader(loadConfig(), "", false)
 			if err != nil {
 				return err
 			}

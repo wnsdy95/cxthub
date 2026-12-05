@@ -1053,12 +1053,6 @@ func (b *BillingService) StopCoveredRenewals(ctx context.Context) error {
 	return errors.Join(errs...)
 }
 
-// Pass is one run of billing's periodic work: check plans not yet checked,
-// note when billing started, put each space's plan on it (a new space, an
-// organization joining an enterprise, a cancelled subscription's period
-// ending), read again what a webhook may have missed, compare Enterprise
-// bundles with people, forget events the provider no longer delivers again,
-// and tell the operator about spaces past the fair-use alert.
 // EndOtherEnvironments ends, while billing runs in live, the subscriptions
 // recorded as made in the sandbox that live PayPal does not know (a read
 // answers 404): they stop entitling, with nothing to cancel or refund. It
@@ -1101,6 +1095,12 @@ func (b *BillingService) EndOtherEnvironments(ctx context.Context) error {
 	return errors.Join(errs...)
 }
 
+// Pass is one run of billing's periodic work: check plans not yet checked,
+// note when billing started, put each space's plan on it (a new space, an
+// organization joining an enterprise, a cancelled subscription's period
+// ending), read again what a webhook may have missed, compare Enterprise
+// bundles with people, forget events the provider no longer delivers again,
+// and tell the operator about spaces past the fair-use alert.
 func (b *BillingService) Pass(ctx context.Context) error {
 	var errs []error
 	mismatched, err := b.VerifyPlans(ctx)

@@ -3,6 +3,7 @@ package sessionrecords
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -146,5 +147,53 @@ func TestCodexContentNamesWhatItCannotReadBack(t *testing.T) {
 	missing.rows = func(context.Context, string, string, func(json.RawMessage) error) error { return errSQLiteMissing }
 	if _, err := missing.ReadSessionParts(ctx, t.TempDir(), domain.SessionRecordRanges{Provider: domain.ProviderCodex, ID: "lead"}, []string{"t1/u"}, domain.SessionPartResume{}); err == nil || !strings.Contains(err.Error(), "sqlite3 program is not installed") {
 		t.Fatalf("no sqlite3 program: %v", err)
+	}
+}
+
+// A Codex thread read in many parts is masked in every part, keeps its
+// order, and going on after any sealed part gives the rest of the read.
+func TestCodexContentReadsAndMasksManyParts(t *testing.T) {
+	var script string
+	var ids, want []string
+	for index := range 30 {
+		id := fmt.Sprintf("u%d", index)
+		script += codexContentInsert("lead", "t1", id, index+1, map[string]any{"type": "userMessage", "content": []any{map[string]any{"type": "text", "text": fmt.Sprintf("record %d uses sk-%024d", index, index)}}})
+		ids = append(ids, "t1/"+id)
+		want = append(want, fmt.Sprintf("record %d uses «redacted:api-key»", index))
+	}
+	home := codexContentHome(t, script)
+	reader := NewCodexContent(home)
+	reader.partBytes = 300
+	records := domain.SessionRecordRanges{Provider: domain.ProviderCodex, ID: "lead"}
+	read, err := reader.ReadSessionParts(context.Background(), t.TempDir(), records, ids, domain.SessionPartResume{})
+	if err != nil || len(read.Parts) < 5 {
+		t.Fatalf("read: %d parts %v", len(read.Parts), err)
+	}
+	var texts []string
+	for _, part := range read.Parts {
+		for _, event := range part.Events {
+			texts = append(texts, event.Blocks[0].Text)
+		}
+	}
+	if !reflect.DeepEqual(texts, want) {
+		t.Fatalf("messages:\n%s", strings.Join(texts, "\n"))
+	}
+	for kept := 1; kept < len(read.Parts); kept++ {
+		if !read.Parts[kept-1].Sealed {
+			continue
+		}
+		held := 0
+		for _, part := range read.Parts[:kept] {
+			held += part.Records()
+		}
+		last := read.Parts[kept-1]
+		from := domain.SessionPartResume{Envelope: last.Envelope, Token: last.Token}
+		for _, part := range read.Parts[:kept] {
+			from.Events += len(part.Events)
+		}
+		rest, err := reader.ReadSessionParts(context.Background(), t.TempDir(), records, ids[held:], from)
+		if err != nil || !reflect.DeepEqual(rest.Parts, read.Parts[kept:]) {
+			t.Fatalf("after %d parts: %v", kept, err)
+		}
 	}
 }

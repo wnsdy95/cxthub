@@ -317,7 +317,7 @@ func earlierCollector(t *testing.T, identity domain.DocumentIdentity) *app.Segme
 	if err != nil {
 		t.Fatal(err)
 	}
-	service, err := newSegmentUploader(cfg, filepath.Join(dir, "cxthub", "session-records-v1"))
+	service, err := newSegmentUploader(cfg, filepath.Join(dir, "cxthub", "session-records-v1"), true)
 	if err != nil {
 		t.Fatal(err)
 	}
