@@ -69,6 +69,15 @@ func (c *CodexContent) ReadSessionParts(ctx context.Context, repoRoot string, re
 	envelope, events, at := from.Envelope, from.Events, 0
 	// The thread is named by the report's own identifier.
 	envelope.SessionOriginID = records.ID
+	// The pattern scrub of each part runs beside the conversion of the parts
+	// after it; the parts are returned once every one is scrubbed.
+	parts := make([]domain.SessionPartRead, len(cut))
+	scrubber := newPartScrubber(parts, repoRoot)
+	defer func() {
+		if scrubber != nil {
+			scrubber.wait()
+		}
+	}()
 	for index, held := range cut {
 		if err := ctx.Err(); err != nil {
 			return domain.SessionPartsRead{}, err
@@ -86,12 +95,15 @@ func (c *CodexContent) ReadSessionParts(ctx context.Context, repoRoot string, re
 		if err != nil {
 			return domain.SessionPartsRead{}, fmt.Errorf("session %s: %w", records.ID, err)
 		}
-		doc = capture.ScrubDoc(doc, repoRoot)
 		envelope = doc.Envelope
 		events += len(doc.Events)
-		out.Parts = append(out.Parts, domain.SessionPartRead{Counts: counts, Events: doc.Events, Envelope: envelope, Sealed: sealed || index < len(cut)-1})
+		parts[index] = domain.SessionPartRead{Counts: counts, Events: doc.Events, Envelope: envelope, Sealed: sealed || index < len(cut)-1}
+		scrubber.scrub(index)
 		at += held
 	}
+	scrubber.wait()
+	scrubber = nil
+	out.Parts = parts
 	return out, nil
 }
 

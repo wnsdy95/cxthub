@@ -1876,13 +1876,15 @@ func (s *SegmentUploadService) attachContent(ctx context.Context, repoID, repoRo
 	}
 	out := attachedContent{sealed: append([]domain.SessionPartState(nil), sealed...)}
 	events := from.Events
-	for _, part := range read.Parts {
+	documents := newPartDocuments(ctx, s.contentRemote, repoID, read.Parts)
+	defer documents.stop()
+	for index, part := range read.Parts {
 		// A part whose records gave no event is no document; its records
 		// still have their place among the others.
 		named := domain.AnchoredContentPart{}
 		if len(part.Events) > 0 {
 			doc := part.Document()
-			ref, err := s.contentRemote.PutSessionContent(ctx, repoID, doc)
+			ref, err := documents.put(index)
 			if ctxErr := ctx.Err(); ctxErr != nil {
 				return attachedContent{}, ctxErr
 			}
@@ -2304,4 +2306,88 @@ func (s *SegmentUploadService) copyHoldsRemoved(ctx context.Context, cwd string,
 		}
 	}
 	return names
+}
+
+// partDocuments sends the documents of a run's parts in their order. When the
+// remote can prepare a document apart from sending it, the document of the
+// next part is prepared while the server takes the one before: encoded, cut
+// into chunks, hashed and compressed. At most that one document is prepared
+// ahead, and a document counts as sent only once put answered for it.
+type partDocuments struct {
+	remote   outbound.SessionContentRemote
+	preparer outbound.SessionContentPreparer
+	ctx      context.Context
+	repoID   string
+	parts    []domain.SessionPartRead
+	// cancel stops a preparation nobody will send; ahead is the one under
+	// way, for the part at aheadOf.
+	cancel  context.CancelFunc
+	ahead   chan preparedPart
+	aheadOf int
+}
+
+// preparedPart is the outcome of preparing one part's document.
+type preparedPart struct {
+	prepared outbound.PreparedSessionContent
+	err      error
+}
+
+func newPartDocuments(ctx context.Context, remote outbound.SessionContentRemote, repoID string, parts []domain.SessionPartRead) *partDocuments {
+	documents := &partDocuments{remote: remote, ctx: ctx, repoID: repoID, parts: parts, aheadOf: -1}
+	if preparer, ok := remote.(outbound.SessionContentPreparer); ok {
+		documents.preparer = preparer
+		documents.ctx, documents.cancel = context.WithCancel(ctx)
+	}
+	return documents
+}
+
+// prepare starts preparing the document of the part at index.
+func (d *partDocuments) prepare(index int) {
+	done := make(chan preparedPart, 1)
+	go func(doc domain.CIRDocument) {
+		prepared, err := d.preparer.PrepareSessionContent(d.ctx, doc)
+		done <- preparedPart{prepared: prepared, err: err}
+	}(d.parts[index].Document())
+	d.ahead, d.aheadOf = done, index
+}
+
+// put sends the document of the part at index, which has events, and
+// answers what the remote answered. Parts are put in their order.
+func (d *partDocuments) put(index int) (domain.DocumentRef, error) {
+	if d.preparer == nil {
+		return d.remote.PutSessionContent(d.ctx, d.repoID, d.parts[index].Document())
+	}
+	if d.aheadOf != index {
+		d.drop()
+		d.prepare(index)
+	}
+	got := <-d.ahead
+	d.ahead, d.aheadOf = nil, -1
+	if got.err != nil {
+		return domain.DocumentRef{}, got.err
+	}
+	for next := index + 1; next < len(d.parts); next++ {
+		if len(d.parts[next].Events) > 0 {
+			d.prepare(next)
+			break
+		}
+	}
+	return d.preparer.PutPreparedSessionContent(d.ctx, d.repoID, got.prepared)
+}
+
+// drop waits for a preparation under way and forgets it.
+func (d *partDocuments) drop() {
+	if d.ahead != nil {
+		<-d.ahead
+		d.ahead, d.aheadOf = nil, -1
+	}
+}
+
+// stop ends a preparation nobody will send, and returns once it ended: no
+// preparation outlives the run that started it.
+func (d *partDocuments) stop() {
+	if d.cancel != nil {
+		d.cancel()
+	}
+	d.drop()
 }

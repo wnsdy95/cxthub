@@ -149,6 +149,15 @@ func (c *ClaudeContent) ReadSessionParts(ctx context.Context, repoRoot string, r
 	}
 	cut, sealed := domain.CutSessionParts(sizes, c.partBytes)
 	envelope, events, at := from.Envelope, from.Events, 0
+	// The pattern scrub of each part runs beside the conversion of the parts
+	// after it; the parts are returned once every one is scrubbed.
+	parts := make([]domain.SessionPartRead, len(cut))
+	scrubber := newPartScrubber(parts, repoRoot)
+	defer func() {
+		if scrubber != nil {
+			scrubber.wait()
+		}
+	}()
 	for index, held := range cut {
 		if err := ctx.Err(); err != nil {
 			return domain.SessionPartsRead{}, err
@@ -171,7 +180,6 @@ func (c *ClaudeContent) ReadSessionParts(ctx context.Context, repoRoot string, r
 		if !counted {
 			return domain.SessionPartsRead{}, fmt.Errorf("session %s: the records were not converted line by line", records.ID)
 		}
-		doc = capture.ScrubDoc(doc, repoRoot)
 		envelope = doc.Envelope
 		events += len(doc.Events)
 		part := domain.SessionPartRead{Counts: counts, Events: doc.Events, Envelope: envelope, Sealed: sealed || index < len(cut)-1}
@@ -181,9 +189,13 @@ func (c *ClaudeContent) ReadSessionParts(ctx context.Context, repoRoot string, r
 			token, _ := json.Marshal(claudeResume{File: last.at.file, Offset: last.at.offset, Length: len(last.raw), ID: ids[at+held-1]})
 			part.Token = string(token)
 		}
-		out.Parts = append(out.Parts, part)
+		parts[index] = part
+		scrubber.scrub(index)
 		at += held
 	}
+	scrubber.wait()
+	scrubber = nil
+	out.Parts = parts
 	return out, nil
 }
 
