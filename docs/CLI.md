@@ -1340,6 +1340,38 @@ and write no cache.
 
 Turn automatic upload off with `cxt config segments.auto off`.
 
+### Where each segment was worked
+
+Each segment of a report, and the part after the last commit, says where it
+was worked, from what the session's own records say:
+
+- `cloud`: a Claude Code session on the web. Claude Code writes
+  `"entrypoint": "remote"` on its records there.
+- `local`: Claude Code in a terminal, the desktop app or an editor
+  (`"entrypoint"` `cli`, `claude-desktop` or `claude-vscode`).
+- `codex`: a Codex session.
+- `unknown`: none of the part's records says, as with records an older
+  Claude Code wrote, or an entrypoint cxt does not know. cxt does not guess.
+
+A part whose records name more than one place is where its last record that
+names one was written, the record nearest its commit.
+
+When cxt runs inside a cloud session, the report also names that session's
+address (`https://claude.ai/code/session_...`) for the session and the
+sessions it spawned. cxt reads it from the variables Claude Code sets there:
+`CLAUDE_CODE_REMOTE`, `CLAUDE_CODE_REMOTE_SESSION_ID` and
+`CLAUDE_CODE_SESSION_ID`. Elsewhere no address is sent.
+
+A commit whose message carries a `Claude-Session:` trailer with such an
+address is sent with it, so the commit is linked to the cloud session that
+made it even when another computer uploads the session that names it.
+
+Where a part was worked names the computer only after
+`cxt config segments.computer on`, and only for local and Codex parts; it is
+off by default. (The report's machine label, which tells the uploader's own
+computers apart and which only the uploader reads, is sent as before.) A
+server from before these fields is sent the report again without them.
+
 ## Hooks
 
 ### `cxt hook`
@@ -1543,6 +1575,7 @@ Reading a key prints its effective local value. Supported keys are:
 | Key | Values | Default | Effect |
 |---|---|---|---|
 | `segments.auto` | `on`, `off`, `default` | `on` | Whether hooks wake the collector. `off` leaves uploads to `cxt push`. |
+| `segments.computer` | `on`, `off`, `default` | `off` | Whether session reports name this computer as where a local or Codex segment was worked. Only the session's uploader reads the name. |
 | `secrets.scrub` | `off`, `standard`, `strict`, `default` | `standard` | Pattern-based scrub tier for uploaded conversations |
 | `secrets.redact` | replacement text, `default` | built-in redaction token | Exact-secret replacement text |
 | `secrets.minlen` | `0` through `64` | `4` | Minimum exact-secret length; `0` restores the default |

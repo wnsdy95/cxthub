@@ -116,6 +116,17 @@ session, false for another account's, which then carries the uploader's public
 handle. Each listed commit carries its segment number and, once the server has
 read the remote, whether the commit is on it.
 
+Where a part of a session was worked is `worked_in`: on each commit of
+`session_list` (with `uncommitted_worked_in` for the part after the last
+commit), on each segment of `session_commit`, and in `session_read` for the
+segment read or, on the first page of a whole session, for each part as
+`{segment, worked_in}`. It holds `kind` (`cloud`, `local`, `codex` or
+`unknown`), `session_url` when the report names the cloud session, and
+`computer` only in the caller's own sessions and only when its CLI was told
+to send it (`cxt config segments.computer on`). `made_by_session` is the cloud
+session a commit's `Claude-Session:` trailer names. A report from before these
+fields carries none of them. See [the CLI guide](https://github.com/wnsdy95/cxthub/blob/main/docs/CLI.md#where-each-segment-was-worked).
+
 `session_summaries` walks back from the branch's newest commit through the
 commits the server read from GitHub. A merged pull request's commits stand at
 the commit it became: such a row names that commit as `at` and the pull

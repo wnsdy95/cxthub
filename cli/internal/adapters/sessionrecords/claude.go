@@ -122,14 +122,17 @@ func wantedCalls(file claudeFile, wanted map[string]struct{}) claudeFile {
 }
 
 type claudeEntry struct {
-	Type      string          `json:"type"`
-	UUID      string          `json:"uuid"`
-	SessionID string          `json:"sessionId"`
-	Timestamp string          `json:"timestamp"`
-	Cwd       string          `json:"cwd"`
-	GitBranch string          `json:"gitBranch"`
-	PromptID  string          `json:"promptId"`
-	Message   json.RawMessage `json:"message"`
+	Type      string `json:"type"`
+	UUID      string `json:"uuid"`
+	SessionID string `json:"sessionId"`
+	Timestamp string `json:"timestamp"`
+	Cwd       string `json:"cwd"`
+	GitBranch string `json:"gitBranch"`
+	// Entrypoint is how the tool was started: "remote" in a cloud session,
+	// "cli" in a terminal. Only its kind is kept (claudeOrigin).
+	Entrypoint string          `json:"entrypoint"`
+	PromptID   string          `json:"promptId"`
+	Message    json.RawMessage `json:"message"`
 	// A tool result's record names the record of its call, and what the
 	// tool returned besides the result: for a workflow, the run it started.
 	// Neither makes a record unreadable.
@@ -764,7 +767,7 @@ func continueClaudeFile(earlier claudeFile, wanted map[string]struct{}, all bool
 			continue
 		}
 		seen[entry.UUID] = struct{}{}
-		item := domain.RecordedItem{ID: entry.UUID, Turn: turn, AtMs: at.UnixMilli(), Folder: entry.Cwd}
+		item := domain.RecordedItem{ID: entry.UUID, Turn: turn, AtMs: at.UnixMilli(), Folder: entry.Cwd, Origin: claudeOrigin(entry.Entrypoint)}
 		if entry.GitBranch == "HEAD" {
 			item.Detached = true
 		} else {
@@ -932,4 +935,18 @@ func (m *scopeMemo) holds(folder string) bool {
 		m.known[folder] = held
 	}
 	return held
+}
+
+// claudeOrigin reads where a record was written from the entrypoint Claude
+// Code wrote on it. Only values that say so are read: "remote" is a cloud
+// session, "cli" and the desktop and editor apps are Claude Code on a
+// computer of the user's. Any other value, or none, says nothing.
+func claudeOrigin(entrypoint string) domain.SessionOrigin {
+	switch entrypoint {
+	case "remote":
+		return domain.SessionOriginCloud
+	case "cli", "claude-desktop", "claude-vscode":
+		return domain.SessionOriginLocal
+	}
+	return ""
 }

@@ -1,0 +1,40 @@
+package sessionrecords
+
+import (
+	"path/filepath"
+	"testing"
+
+	"github.com/wnsdy95/cxthub-cli/internal/domain"
+)
+
+// Each record keeps where Claude Code says it was written: "remote" is a
+// cloud session, the terminal and the apps are a computer of the user's, and
+// any other entrypoint, or none, says nothing.
+func TestClaudeRecordsReadWhereEachRecordWasWritten(t *testing.T) {
+	projects := t.TempDir()
+	with := func(line claudeLine, entrypoint string) claudeLine {
+		line["entrypoint"] = entrypoint
+		return line
+	}
+	writeClaudeFile(t, filepath.Join(projects, "-work-app", "s1.jsonl"),
+		with(claudeUser("u1", "s1", "p1", 0, "/work/app", "main", "start"), "remote"),
+		with(claudeAssistant("a1", "s1", 1, "/work/app", "main", "ok"), "cli"),
+		with(claudeUser("u2", "s1", "p2", 2, "/work/app", "main", "again"), "claude-desktop"),
+		with(claudeAssistant("a2", "s1", 3, "/work/app", "main", "ok"), "claude-vscode"),
+		with(claudeUser("u3", "s1", "p3", 4, "/work/app", "main", "more"), "sdk-ts"),
+		claudeAssistant("a3", "s1", 5, "/work/app", "main", "ok"),
+	)
+	session := sessionByID(t, readClaude(t, projects), "s1")
+	want := map[string]domain.SessionOrigin{
+		"u1": domain.SessionOriginCloud, "a1": domain.SessionOriginLocal, "u2": domain.SessionOriginLocal,
+		"a2": domain.SessionOriginLocal, "u3": "", "a3": "",
+	}
+	if len(session.Items) != len(want) {
+		t.Fatalf("items = %+v", session.Items)
+	}
+	for _, item := range session.Items {
+		if item.Origin != want[item.ID] {
+			t.Errorf("%s: %q, want %q", item.ID, item.Origin, want[item.ID])
+		}
+	}
+}
