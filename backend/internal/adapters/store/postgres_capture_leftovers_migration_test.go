@@ -192,8 +192,8 @@ func TestPGDropCaptureLeftoversKeepsWhatStays(test *testing.T) {
 	before := captureLeftoverImage(test, ctx, storage)
 
 	users := captureLeftoverText(test, ctx, storage, `SELECT count(*)::text FROM users`)
-	if n, err := storage.ApplyPublicMigrations(ctx, bundle); err != nil || n != 14 {
-		test.Fatal("apply 0171 to 0184 with the operator path", n, err)
+	if n, err := storage.ApplyPublicMigrations(ctx, bundle); err != nil || n != 15 {
+		test.Fatal("apply 0171 to 0185 with the operator path", n, err)
 	}
 	// 0184 adds a column no repository has a value in: no retention period.
 	if set := captureLeftoverText(test, ctx, storage, `SELECT count(*)::text FROM repositories WHERE replaced_report_retention_days IS NOT NULL`); set != "0" {
@@ -266,7 +266,7 @@ func TestPGDropCaptureLeftoversKeepsWhatStays(test *testing.T) {
  FROM pg_proc function WHERE pronamespace='public'::regnamespace
  AND NOT EXISTS(SELECT 1 FROM pg_depend WHERE classid='pg_proc'::regclass AND objid=function.oid AND deptype='e')
  AND NOT EXISTS(SELECT 1 FROM pg_trigger WHERE tgfoid=function.oid)
- AND proname NOT IN ('cxt_billing_put_policy','cxt_billing_put_repository_policy','cxt_release_repository_path','cxt_reset_catalog','cxt_storage_apply','cxt_storage_reconcile','cxt_storage_refresh_key','cxt_storage_repository_apply','cxt_storage_repository_reconcile','cxt_storage_repository_refresh_key','cxt_storage_settle_repository_measure','cxt_storage_settle_space_measure','prune_doc_read_block_hashes_v3')`); left != "" {
+ AND proname NOT IN ('cxt_billing_put_policy','cxt_billing_put_repository_policy','cxt_release_repository_path','cxt_reset_catalog','cxt_storage_apply','cxt_storage_move','cxt_storage_reconcile','cxt_storage_refresh_key','cxt_storage_repository_apply','cxt_storage_repository_reconcile','cxt_storage_repository_refresh_key','cxt_storage_settle_repository_measure','cxt_storage_settle_space_measure','prune_doc_read_block_hashes_v3')`); left != "" {
 		test.Fatal("functions that nothing calls are left", left)
 	}
 	after := captureLeftoverImage(test, ctx, storage)
