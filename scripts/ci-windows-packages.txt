@@ -3,14 +3,10 @@
 # Unix: stand-in programs are copies of the test binary (testenv.StandIn), hook
 # scripts run through Git for Windows' sh, the home folder is set with
 # testenv.SetHome, and permission-bit checks apply only where files have them.
-# What still fails on Windows is cxt itself, and the native Windows plan fixes
-# it in later changes:
-#   - every write that syncs its folder fails ("Access is denied"): cmd/cxt,
-#     delivery/cli, remotecfg and storage;
-#   - a full disk is not told from other write failures: selfupdate;
-#   - git worktree folders keep their backslashes: gitctx;
-#   - the background update check starts in the current drive's root:
-#     delivery/cli.
+# What still failed on Windows was cxt itself: folder syncs (fixed by the
+# durability change, which adds remotecfg and storage here), git worktree
+# folders and the folder the update check starts in (the folder and process
+# changes). cmd/cxt, delivery/cli, gitctx and selfupdate are not run whole yet.
 # Each package joins this list when it passes; the file goes once all do.
 #
 # Format: <package> [<TestName>]. A package alone runs all of its tests; with a
@@ -39,9 +35,16 @@
 ./internal/adapters/providerfs
 ./internal/adapters/sessionrecords
 
+# .cxt/config and the local store, written through a folder sync that does
+# nothing on Windows.
+./internal/adapters/remotecfg
+./internal/adapters/storage
+
 # The Windows build's guard, and self-update failing closed on Windows.
 ./cmd/cxt TestWindowsPreviewGuard
 ./internal/adapters/selfupdate TestWindowsFailsClosed
+# Windows' own errors for a refused write and a full disk.
+./internal/adapters/selfupdate TestSandboxedWriteAndFullDiskAreTemporary
 
 # Folders and the SQLite URI as Windows names them.
 ./internal/adapters/sessionrecords TestSQLiteImmutableURINamesWindowsPathsAsSQLiteReadsThem

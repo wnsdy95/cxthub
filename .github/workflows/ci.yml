@@ -370,9 +370,11 @@ jobs:
   # works with there: Git for Windows running the hook scripts cxt installs,
   # Git's worktrees and the folders Claude Code and Codex record in every
   # spelling Windows allows, the shells agents run their hook commands in,
-  # job objects and consoles, and Codex's databases read through the sqlite3
-  # program. They carry the windowsintegration build tag, so that no other
-  # job builds them, and are named TestWindows*.
+  # job objects and consoles, Codex's databases read through the sqlite3
+  # program, locks between processes, renaming a file another process holds
+  # or reads, folder sync and the writes of .cxt/config and the local store.
+  # They carry the windowsintegration build tag, so that no other job builds
+  # them, and are named TestWindows*.
   #
   # Like cli-windows, a failure here shows on the job but does not fail the
   # run until these tests have passed on main several times in a row.
@@ -405,9 +407,13 @@ jobs:
         run: |
           git --version
           sqlite3 -version
-          go test -tags windowsintegration -count=1 -timeout 15m -v -run '^TestWindows' \
-            ./cmd/cxt ./internal/adapters/githooks ./internal/adapters/hostcheck \
-            ./internal/adapters/platform ./internal/adapters/sessionrecords
+          go vet -tags windowsintegration ./...
+          go test -tags windowsintegration -count=1 -timeout 15m -v -run '^TestWindows' ./... | tee "$RUNNER_TEMP/integration.txt"
+          # A tag or a name that matched nothing would pass silently.
+          if ! grep -q -- '--- PASS: TestWindows' "$RUNNER_TEMP/integration.txt"; then
+            echo "::error::no Windows integration test ran"
+            exit 1
+          fi
 
   # The owner signs a release only when a rebuild of its tag on the owner's own
   # computer is byte-identical to the Release workflow's draft

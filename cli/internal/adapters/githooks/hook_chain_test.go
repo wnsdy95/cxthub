@@ -78,7 +78,7 @@ func TestUpgradeReplacesTheHooksOfAnEarlierVersion(t *testing.T) {
 		t.Fatal(err)
 	}
 	// Nothing of cxt's is installed: upgrading writes nothing.
-	if err := Upgrade(repo); err != nil {
+	if err := Upgrade(repo, ""); err != nil {
 		t.Fatal(err)
 	}
 	if entries, _ := os.ReadDir(dir); len(entriesNamed(entries, HookNames)) != 0 {
@@ -90,7 +90,7 @@ func TestUpgradeReplacesTheHooksOfAnEarlierVersion(t *testing.T) {
 	}
 	writeHookTestFile(t, filepath.Join(dir, "reference-transaction.pre-cxt"), "#!/bin/sh\nexit 0\n")
 	writeHookTestFile(t, filepath.Join(dir, "pre-push"), "#!/bin/sh\n# the user's own\nexit 0\n")
-	if err := Upgrade(repo); err != nil {
+	if err := Upgrade(repo, ""); err != nil {
 		t.Fatal(err)
 	}
 	for _, name := range HookNames {
@@ -117,7 +117,7 @@ func TestUpgradeReplacesTheHooksOfAnEarlierVersion(t *testing.T) {
 	}
 	// A second upgrade changes nothing.
 	before, _ := os.Stat(filepath.Join(dir, "post-commit"))
-	if err := Upgrade(repo); err != nil {
+	if err := Upgrade(repo, ""); err != nil {
 		t.Fatal(err)
 	}
 	if after, _ := os.Stat(filepath.Join(dir, "post-commit")); !after.ModTime().Equal(before.ModTime()) {
@@ -195,7 +195,7 @@ func TestUpgradeReplacesTheScriptsOfTheVersionBefore(t *testing.T) {
 	for _, name := range HookNames {
 		writeHookTestFile(t, filepath.Join(dir, name), before)
 	}
-	if err := Upgrade(repo); err != nil {
+	if err := Upgrade(repo, ""); err != nil {
 		t.Fatal(err)
 	}
 	for _, name := range HookNames {
@@ -203,5 +203,74 @@ func TestUpgradeReplacesTheScriptsOfTheVersionBefore(t *testing.T) {
 		if err != nil || !strings.Contains(string(got), version+" ") || !strings.Contains(string(got), `git-hook wake "${0##*/}" "$PPID" </dev/null`) {
 			t.Fatalf("%s is still the script of the version before: %v\n%s", name, err, got)
 		}
+	}
+}
+
+// A script that already is this version's is not written again, so that a
+// Git command that runs a hook while another cxt installs finds it in place.
+// Where a running hook cannot be replaced (Windows), an upgrade from that
+// hook leaves its script for a later hook's upgrade and replaces the others.
+func TestInstallWritesOnlyWhatDiffersAndLeavesTheRunningHook(t *testing.T) {
+	standIn(t)
+	repo := t.TempDir()
+	cmd := exec.Command("git", "-C", repo, "init", "-q", "-b", "main")
+	cmd.Env = cleanHookTestEnv()
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("git init: %v %s", err, out)
+	}
+	if _, err := Install(repo); err != nil {
+		t.Fatal(err)
+	}
+	dir, err := hooksDir(repo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	stat := func(name string) os.FileInfo {
+		t.Helper()
+		info, err := os.Stat(filepath.Join(dir, name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return info
+	}
+	before := map[string]os.FileInfo{}
+	for _, name := range HookNames {
+		before[name] = stat(name)
+	}
+	if installed, err := Install(repo); err != nil || len(installed) != len(HookNames) {
+		t.Fatalf("installed %v: %v", installed, err)
+	}
+	for _, name := range HookNames {
+		if !os.SameFile(before[name], stat(name)) {
+			t.Fatalf("%s was written again although it was this version's", name)
+		}
+	}
+
+	saved := runningHookStays
+	runningHookStays = true
+	t.Cleanup(func() { runningHookStays = saved })
+	earlier := "#!/bin/sh\n" + Marker + "3 (managed by cxt — 'cxt hooks uninstall' to remove)\n" +
+		"cxt git-hook wake \"${0##*/}\" </dev/null >/dev/null 2>&1 || true\n"
+	for _, name := range HookNames {
+		writeHookTestFile(t, filepath.Join(dir, name), earlier)
+	}
+	if err := Upgrade(repo, "post-commit"); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range HookNames {
+		got, err := os.ReadFile(filepath.Join(dir, name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if upgraded := strings.Contains(string(got), version+" "); upgraded == (name == "post-commit") {
+			t.Fatalf("%s upgraded %v while post-commit runs:\n%s", name, upgraded, got)
+		}
+	}
+	// The next hook's upgrade replaces it.
+	if err := Upgrade(repo, "post-checkout"); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := os.ReadFile(filepath.Join(dir, "post-commit")); !strings.Contains(string(got), version+" ") {
+		t.Fatalf("post-commit was not upgraded by the next hook:\n%s", got)
 	}
 }

@@ -130,3 +130,37 @@ func TestOpenSharedLetsOthersRenameAndRemove(t *testing.T) {
 		t.Fatalf("no name: %v", err)
 	}
 }
+
+// OpenSharedNoFollow reads a file others may rename while it is open, as
+// OpenShared does, and refuses a link at the last component with ELOOP, as
+// OpenNoFollow does.
+func TestOpenSharedNoFollow(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "update.json")
+	if err := os.WriteFile(path, []byte("{}\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	f, err := OpenSharedNoFollow(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	if err := os.Rename(path, filepath.Join(dir, "moved.json")); err != nil {
+		t.Fatalf("a file open with OpenSharedNoFollow could not be renamed: %v", err)
+	}
+	buf := make([]byte, 8)
+	if n, err := f.Read(buf); err != nil || string(buf[:n]) != "{}\n" {
+		t.Fatalf("read %q, %v", buf[:n], err)
+	}
+	if _, err := OpenSharedNoFollow(path); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("a missing file: %v", err)
+	}
+	link := filepath.Join(dir, "link")
+	symlinkOrSkip(t, filepath.Join(dir, "moved.json"), link)
+	if f, err := OpenSharedNoFollow(link); !errors.Is(err, syscall.ELOOP) {
+		if f != nil {
+			_ = f.Close()
+		}
+		t.Fatalf("a symbolic link was opened, or refused otherwise: %v", err)
+	}
+}

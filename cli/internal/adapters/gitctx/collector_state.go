@@ -87,7 +87,7 @@ func (*CollectorFiles) SaveCollectorState(ctx context.Context, cwd string, state
 	if err := temp.Close(); err != nil {
 		return err
 	}
-	return os.Rename(temp.Name(), filepath.Join(dir, collectorStateFile))
+	return platform.Rename(temp.Name(), filepath.Join(dir, collectorStateFile))
 }
 
 // WithCollectorLock runs use as the repository's one running collector and
