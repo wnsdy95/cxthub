@@ -741,7 +741,12 @@ func TestSegmentCollectorUploadsOnlyWhatChanged(t *testing.T) {
 
 	// One session went on: its document grows by what was appended and its
 	// report is replaced. Nothing else is sent.
-	appended := `{"type":"user","uuid":"f2","sessionId":"fork","timestamp":"2031-01-02T03:00:50.000Z","cwd":"` + repo + `","gitBranch":"main","promptId":"p3","message":{"content":"and one more"}}` + "\n"
+	// The folder is a JSON string: a Windows path has backslashes to escape.
+	cwd, err := json.Marshal(repo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	appended := `{"type":"user","uuid":"f2","sessionId":"fork","timestamp":"2031-01-02T03:00:50.000Z","cwd":` + string(cwd) + `,"gitBranch":"main","promptId":"p3","message":{"content":"and one more"}}` + "\n"
 	forkFile := filepath.Join(base, "home", ".claude", "projects", "-synthetic", "fork.jsonl")
 	file, err := os.OpenFile(forkFile, os.O_APPEND|os.O_WRONLY, 0o600)
 	if err != nil {
