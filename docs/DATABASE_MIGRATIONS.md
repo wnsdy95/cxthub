@@ -55,10 +55,10 @@ and offline tooling; production roots do not receive its apply capability.
 
 ## Current release catalog
 
-This source release requires the complete 177-file SQL bundle, from
-`0001_init.sql` through `0177_repository_namespace_backfill.sql`. Its catalog
+This source release requires the complete 178-file SQL bundle, from
+`0001_init.sql` through `0178_storage_reconcile_set_based.sql`. Its catalog
 digest is
-`a44e92650dd56da987707e51c3f5938e27ee858f46fe84f22edb4cc93dc7d69d`, matching
+`806db06564df453d83e3e72ed9690476069e8052051fc0dd55c51c313f724091`, matching
 `releasedMigrationCatalogSHA256` in
 `backend/internal/adapters/store/migration_manifest.go`. Ship that exact bundle
 with the corresponding API, MCP, worker and operator artifacts. The current
@@ -537,6 +537,33 @@ with its owners and rights, rotate the epoch of every restored repository as
 for [Upgrading to 0171](#upgrading-to-0171), and start the previous release
 against it. What was written after the backup is lost; the usage comes back
 when each cxt uploads its sessions again.
+
+### Upgrading to 0178
+
+A database that holds 0177 needs only 0178. It replaces the function
+`cxt_storage_reconcile` and changes no row. The version of 0044 applied each
+object of a space with its own update of the space's `storage_accounts` row;
+within one transaction every update leaves the earlier row version behind, so
+reconciling N objects took time in proportion to N squared, and the deferred
+quota check ran once per object at commit. 0177 ran for well over an hour on
+production for 58,464 objects, and a transfer of a large repository would take
+as long (both its spaces are reconciled), longer than a web request lasts. The
+new version computes the differences once and writes them in single
+statements, with the same objects, ledger rows and totals (24,000 objects: 63 s
+before, 1 s after, on one CPU).
+
+Apply it before moving a large repository to another space. `CREATE OR
+REPLACE` keeps the function's owner and grants, so there is no rights step.
+The window is the one for [0177](#upgrading-to-0177): stop the API and MCP,
+take a schema-only backup with rights, apply with the operator image of this
+release (`{"mode":"apply","applied":1,"verified":true}`), check without
+`--apply`, and deploy both services of this release. To see that it worked:
+
+```sql
+SELECT pg_get_functiondef('cxt_storage_reconcile(text,boolean)'::regprocedure) LIKE '%MATERIALIZED%';  -- true
+```
+
+0178 is fixed forward: a previous release calls the function the same way.
 
 ### Upgrading to 0177
 
