@@ -116,7 +116,19 @@ type RecordedItem struct {
 	// Usage is the token usage the tool recorded on this item for a model
 	// answer; nil when it recorded none, or when its reader reads none.
 	Usage *RecordedUsage
+	// origin is where the tool says the item was written, when it says so:
+	// a cloud session or a computer of the user's; empty when the record
+	// does not say. It is unexported so that gob, which writes every
+	// exported field's name into a read cache, leaves it out: the Codex
+	// cache stays the bytes it was, and the Claude cache keeps it apart.
+	origin SessionOrigin
 }
+
+// Origin is where the tool says the item was written (SetOrigin).
+func (i RecordedItem) Origin() SessionOrigin { return i.origin }
+
+// SetOrigin records where the tool says the item was written.
+func (i *RecordedItem) SetOrigin(origin SessionOrigin) { i.origin = origin }
 
 // RecordedSession is one session as a tool recorded it. A session spawned by
 // another session is a session of its own.
@@ -205,6 +217,9 @@ type RecordedCommit struct {
 	Parents int
 	// OnBranch reports reachability from a local or remote-tracking branch.
 	OnBranch bool
+	// Session is the cloud session the commit's Claude-Session trailer
+	// names (CommitSessionLink); empty when it names none.
+	Session string
 }
 
 // GitRecords is what Git recorded about the repository.
@@ -267,6 +282,8 @@ type SegmentRange struct {
 	Commands  int    `json:"commands"`
 	StartedAt string `json:"started_at,omitempty"`
 	EndedAt   string `json:"ended_at,omitempty"`
+	// Origin is where the range was worked (SessionOriginOf).
+	Origin SessionOrigin `json:"origin,omitempty"`
 }
 
 // SegmentCommitLink links a segment to a commit and names the rule used.
@@ -1258,6 +1275,11 @@ func (s *segmentSessionState) span(first, last int) SegmentRange {
 		}
 	}
 	out.StartedAt, out.EndedAt = segmentTime(startedMs), segmentTime(endedMs)
+	origins := make([]SessionOrigin, 0, last-first+1)
+	for position := first; position <= last; position++ {
+		origins = append(origins, items[s.own[position]].Origin())
+	}
+	out.Origin = SessionOriginOf(s.record.Provider, origins)
 	return out
 }
 

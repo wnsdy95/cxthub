@@ -166,7 +166,90 @@ func TestPutAnchoredSessionSendsAgainWithoutTheCallAServerDoesNotKnow(t *testing
 	}
 	decoder := json.NewDecoder(strings.NewReader(`{"spawn":{"at_record":"a1","call_id":"toolu_1"}}`))
 	decoder.DisallowUnknownFields()
-	if err := decoder.Decode(&before); err == nil || err.Error() != spawnCallUnknown {
+	if err := decoder.Decode(&before); err == nil || err.Error() != `json: unknown field "call_id"` {
 		t.Fatalf("the decoder says %v", err)
+	}
+}
+
+// A server from before where a segment was worked refuses a body that says
+// it, as it refuses any field it does not know, whichever of the fields it
+// meets first. The report is sent again without them, once, and the receipt
+// says so; with the spawning call refused as well, each is dropped once.
+func TestPutAnchoredSessionSendsAgainWithoutTheOriginAServerDoesNotKnow(t *testing.T) {
+	repo := string(domain.HashContent([]byte("synthetic repository")))
+	var bodies []string
+	refuse := func(string) (int, string) { return http.StatusOK, "" }
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		raw, _ := io.ReadAll(r.Body)
+		bodies = append(bodies, string(raw))
+		w.Header().Set("Content-Type", "application/json")
+		status, answer := refuse(string(raw))
+		if status == http.StatusOK {
+			answer = `{"revision":3,"body_hash":"` + string(domain.HashContent([]byte("stored"))) + `","changed":true}`
+		}
+		w.WriteHeader(status)
+		_, _ = w.Write([]byte(answer))
+	}))
+	defer server.Close()
+	client := NewBackendClient(func() string { return server.URL + "/api/v1" }, func() string { return "synthetic-token" })
+	upload := domain.AnchoredSessionUpload{Provider: domain.ProviderClaude, SessionID: "child", Body: domain.AnchoredSessionBody{
+		RuleVersion: domain.AnchoredSessionRuleVersion, Sub: true, Parent: "parent", Scope: domain.SessionScopeFolder,
+		Spawn: &domain.AnchoredSpawn{AtRecord: "a1", AtOrdinal: 1, Rule: domain.SpawnPointToolCall, CallID: "toolu_1"},
+		Segments: []domain.AnchoredSegment{{
+			AnchoredRange: domain.AnchoredRange{First: "a2", Last: "a3", LastOrdinal: 1},
+			Commits:       []domain.AnchoredCommit{{SHA: strings.Repeat("a", 40), Rule: domain.SegmentLinkPrintedNumber, Session: "https://claude.ai/code/session_01Synthetic"}},
+			Origin:        &domain.AnchoredOrigin{Kind: domain.SessionOriginCloud, Session: "https://claude.ai/code/session_01Synthetic"},
+		}},
+		Uncommitted: &domain.AnchoredUncommitted{AnchoredRange: domain.AnchoredRange{First: "a4", Last: "a4", FirstOrdinal: 2, LastOrdinal: 2},
+			Places: []domain.AnchoredPlace{}, Origin: &domain.AnchoredOrigin{Kind: domain.SessionOriginCloud}},
+	}}
+	unknown := func(field string) string {
+		return `{"error":{"code":"bad_request","message":"json: unknown field \"` + field + `\""}}`
+	}
+	// A server from before both fields: the first one it meets is named.
+	refuse = func(body string) (int, string) {
+		switch {
+		case strings.Contains(body, `"session":`):
+			return http.StatusBadRequest, unknown("session")
+		case strings.Contains(body, `"call_id":`):
+			return http.StatusBadRequest, unknown("call_id")
+		case strings.Contains(body, `"origin":`):
+			return http.StatusBadRequest, unknown("origin")
+		}
+		return http.StatusOK, ""
+	}
+	receipt, err := client.PutAnchoredSession(context.Background(), repo, upload)
+	if err != nil || !receipt.WithoutOrigin || !receipt.WithoutSpawnCall || receipt.Revision != 3 || len(bodies) != 3 {
+		t.Fatalf("an older server: %+v %v, %d requests", receipt, err, len(bodies))
+	}
+	if last := bodies[2]; strings.Contains(last, `"origin"`) || strings.Contains(last, `"session"`) || strings.Contains(last, `"call_id"`) || !strings.Contains(last, `"at_record":"a1"`) {
+		t.Fatalf("the last body: %s", last)
+	}
+	sent := receipt.Sent(upload.Body)
+	if sent.NamesOrigin() || sent.Spawn.CallID != "" || len(sent.Segments[0].Commits) != 1 || sent.Uncommitted.Places == nil {
+		t.Fatalf("what was stored: %+v", sent)
+	}
+	if upload.Body.Segments[0].Origin == nil || upload.Body.Segments[0].Commits[0].Session == "" || upload.Body.Uncommitted.Origin == nil {
+		t.Fatal("the caller's body lost where it was worked")
+	}
+	// A server that knows only the call refuses the origin alone.
+	bodies, refuse = nil, func(body string) (int, string) {
+		if strings.Contains(body, `"origin":`) {
+			return http.StatusBadRequest, unknown("origin")
+		}
+		return http.StatusOK, ""
+	}
+	if receipt, err := client.PutAnchoredSession(context.Background(), repo, upload); err != nil || !receipt.WithoutOrigin || receipt.WithoutSpawnCall || len(bodies) != 2 {
+		t.Fatalf("a server that knows the call: %+v %v, %d requests", receipt, err, len(bodies))
+	}
+	// A body that says nothing of where it was worked is not sent again for
+	// those fields.
+	bare := upload
+	bare.Body = upload.Body.WithoutOrigin()
+	bare.Body.Spawn = nil
+	bare.Body.Sub, bare.Body.Parent = false, ""
+	bodies, refuse = nil, func(string) (int, string) { return http.StatusBadRequest, unknown("origin") }
+	if _, err := client.PutAnchoredSession(context.Background(), repo, bare); err == nil || len(bodies) != 1 {
+		t.Fatalf("a body without the origin: %v after %d requests", err, len(bodies))
 	}
 }

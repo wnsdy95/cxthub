@@ -16,38 +16,46 @@ import (
 // takes the uploader from the signed-in account and replaces the session's
 // earlier report as a whole.
 //
-// A server from before the spawning call's identifier refuses a body that
-// names it, because it refuses every field it does not know. Only that
-// refusal is answered by sending the report once more without the field; the
-// receipt then says so, and the caller remembers what was really sent.
+// A server from before the spawning call's identifier, or from before where
+// a segment was worked, refuses a body that names them, because it refuses
+// every field it does not know. Only that refusal is answered by sending the
+// report once more without the field it named; the receipt then says so, and
+// the caller remembers what was really sent.
 func (c *BackendClient) PutAnchoredSession(ctx context.Context, repoID string, upload domain.AnchoredSessionUpload) (domain.AnchoredSessionReceipt, error) {
 	var receipt domain.AnchoredSessionReceipt
 	if err := domain.ValidateContentHash(domain.ContentHash(repoID)); err != nil {
 		return receipt, err
 	}
 	path := c.reposPath(repoID) + "/anchored-sessions/" + url.PathEscape(string(upload.Provider)) + "/" + url.PathEscape(upload.SessionID)
-	err := c.doLimited(ctx, http.MethodPut, path, upload.Body, &receipt, 1<<20)
-	if err != nil && upload.Body.Spawn != nil && upload.Body.Spawn.CallID != "" && refusesSpawnCall(err) {
+	body := upload.Body
+	withoutSpawnCall, withoutOrigin := false, false
+	err := c.doLimited(ctx, http.MethodPut, path, body, &receipt, 1<<20)
+	// Each field is dropped at most once, so at most two more tries.
+	for attempt := 0; err != nil && attempt < 2; attempt++ {
+		switch {
+		case !withoutSpawnCall && body.Spawn != nil && body.Spawn.CallID != "" && refusesField(err, "call_id"):
+			body, withoutSpawnCall = body.WithoutSpawnCall(), true
+		case !withoutOrigin && body.NamesOrigin() && (refusesField(err, "origin") || refusesField(err, "session")):
+			body, withoutOrigin = body.WithoutOrigin(), true
+		default:
+			return domain.AnchoredSessionReceipt{}, err
+		}
 		receipt = domain.AnchoredSessionReceipt{}
-		err = c.doLimited(ctx, http.MethodPut, path, upload.Body.WithoutSpawnCall(), &receipt, 1<<20)
-		receipt.WithoutSpawnCall = err == nil
+		err = c.doLimited(ctx, http.MethodPut, path, body, &receipt, 1<<20)
 	}
 	if err != nil {
 		return domain.AnchoredSessionReceipt{}, err
 	}
+	receipt.WithoutSpawnCall, receipt.WithoutOrigin = withoutSpawnCall, withoutOrigin
 	return receipt, nil
 }
 
-// spawnCallUnknown is what a server's JSON decoder answers for a body field
-// it does not know, here the spawning call's identifier.
-const spawnCallUnknown = `json: unknown field "call_id"`
-
-// refusesSpawnCall reports whether the server refused a report only because
-// it does not know the spawning call's identifier.
-func refusesSpawnCall(err error) bool {
+// refusesField reports whether the server refused a report only because its
+// JSON decoder does not know the named body field.
+func refusesField(err error, field string) bool {
 	var rejection *HTTPError
 	return errors.As(err, &rejection) && rejection.Status == http.StatusBadRequest &&
-		rejection.Code == "bad_request" && rejection.Message == spawnCallUnknown
+		rejection.Code == "bad_request" && rejection.Message == `json: unknown field "`+field+`"`
 }
 
 func anchoredSessionPath(c *BackendClient, repoID string, provider domain.ProviderKind, sessionID string) (string, error) {

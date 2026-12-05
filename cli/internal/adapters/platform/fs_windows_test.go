@@ -1,6 +1,7 @@
 package platform
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"syscall"
@@ -83,4 +84,29 @@ func TestRenameWaitsForAHeldFile(t *testing.T) {
 		t.Errorf("Rename gave up after %v", took)
 	}
 	t.Logf("gave up after %v: %v", took, err)
+}
+
+// RenameNoReplace leaves a file at the new name as it is, and a rename whose
+// source is not there fails at once instead of waiting for one to appear.
+func TestRenameNoReplaceKeepsWhatIsThere(t *testing.T) {
+	dir := t.TempDir()
+	from, to := filepath.Join(dir, "post-commit"), filepath.Join(dir, "post-commit.pre-cxt")
+	for name, body := range map[string]string{from: "cxt's hook", to: "the user's hook"} {
+		if err := os.WriteFile(name, []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := RenameNoReplace(from, to); !errors.Is(err, os.ErrExist) {
+		t.Fatalf("a taken name: %v", err)
+	}
+	if raw, err := os.ReadFile(to); err != nil || string(raw) != "the user's hook" {
+		t.Fatalf("%q, %v", raw, err)
+	}
+	start := time.Now()
+	if err := Rename(filepath.Join(dir, "missing"), to); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("a source that is not there: %v", err)
+	}
+	if took := time.Since(start); took > 500*time.Millisecond {
+		t.Errorf("a rename of a source that is not there took %v", took)
+	}
 }

@@ -12,6 +12,8 @@ import unittest
 CHECKER = Path(__file__).resolve().with_name("check-public-git-metadata.py")
 APPROVED_COMMIT = b"9fe43f1dee4c296b844b9576269f1bf32645a47e"
 APPROVED_LINE = b"- live signed-in inspection of /jy" b"min/cxthub/settings"
+SQUASH_COMMIT = b"e1680464d08264f5e067ba11c86378883a66e5e7"
+SQUASH_LINE = b"On 2026-12-05, accepting the move of jy" b"min/cxthub (58,471 storage"
 FORBIDDEN_TERMS = (b"s" b"wyg", b"rii" b"do", b"team-context-save-" b"fork", b"jy" b"min")
 FAKE_GIT = '''
 import json
@@ -91,6 +93,27 @@ class PublicGitMetadataTest(unittest.TestCase):
         ):
             with self.subTest(line=line):
                 self.assert_rejected(self.run_check(record(APPROVED_COMMIT, line + b"\n")))
+
+    def test_squash_merge_line_is_allowed_only_on_its_commit(self):
+        message = b"fix(web): a change (#651)\n\n## Why\n\n" + SQUASH_LINE + b"\nobjects, 3.28 GB)\n"
+        result = self.run_check(record(SQUASH_COMMIT, message))
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assert_rejected(self.run_check(record(b"2" * 40, message)))
+
+    def test_approved_lines_do_not_cross_commits(self):
+        self.assert_rejected(self.run_check(record(SQUASH_COMMIT, APPROVED_LINE + b"\n")))
+        self.assert_rejected(self.run_check(record(APPROVED_COMMIT, SQUASH_LINE + b"\n")))
+
+    def test_squash_merge_nonexact_or_extra_identifier_is_rejected(self):
+        for message in (
+            SQUASH_LINE + b" more",
+            b" " + SQUASH_LINE,
+            SQUASH_LINE.upper(),
+            SQUASH_LINE + b"\n" + SQUASH_LINE,
+            SQUASH_LINE + b"\nmoved from jy" b"min",
+        ):
+            with self.subTest(message=message):
+                self.assert_rejected(self.run_check(record(SQUASH_COMMIT, message + b"\n")))
 
     def test_duplicate_approved_line_is_rejected(self):
         self.assert_rejected(self.run_check(record(APPROVED_COMMIT, (APPROVED_LINE + b"\n") * 2)))

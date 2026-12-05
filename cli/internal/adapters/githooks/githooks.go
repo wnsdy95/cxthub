@@ -14,10 +14,12 @@
 package githooks
 
 import (
+	"bytes"
 	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 
 	"github.com/wnsdy95/cxthub-cli/internal/adapters/platform"
@@ -104,7 +106,18 @@ func namesProgramAsHooksDo(text string) bool {
 // Install installs the Git hooks and returns a list of installed hook names.
 // Existing user hooks are preserved as <name>.pre-cxt for chaining. Hooks of
 // an earlier version that this one does not install are removed.
-func Install(repoRoot string) ([]string, error) {
+func Install(repoRoot string) ([]string, error) { return install(repoRoot, "") }
+
+// runningHookStays says whether a hook script that is running cannot be
+// replaced. On Windows the sh that runs it holds it open, and a file that is
+// open cannot be renamed over; trying would only wait out platform.Rename's
+// retry and fail, on every Git command that runs the hook. Unix replaces it.
+var runningHookStays = runtime.GOOS == "windows"
+
+// install is Install that leaves the script of the hook named running as it
+// is where runningHookStays: a later hook's upgrade replaces it. A script
+// that already is this version's, for this program, is not written again.
+func install(repoRoot, running string) ([]string, error) {
 	dir, err := hooksDir(repoRoot)
 	if err != nil {
 		return nil, err
@@ -119,18 +132,29 @@ func Install(repoRoot string) ([]string, error) {
 	if err != nil {
 		cxtBin = "cxt"
 	}
+	want := []byte(script(cxtBin))
 	var installed []string
 	for _, name := range HookNames {
 		path := filepath.Join(dir, name)
-		if b, err := providerfs.ReadRegularFile(path); err == nil && !strings.Contains(string(b), Marker) {
-			// User hooks → moved to chaining target (preserving .pre-cxt if it exists).
+		b, readErr := providerfs.ReadRegularFile(path)
+		if readErr == nil && bytes.Equal(b, want) {
+			installed = append(installed, name)
+			continue
+		}
+		if readErr == nil && !strings.Contains(string(b), Marker) {
+			// User hooks → moved to chaining target (preserving .pre-cxt if it
+			// exists). The move never replaces a .pre-cxt that appeared
+			// meanwhile, as another cxt installing at the same time puts one.
 			if _, err := os.Stat(path + ".pre-cxt"); os.IsNotExist(err) {
-				if err := os.Rename(path, path+".pre-cxt"); err != nil {
+				if err := platform.RenameNoReplace(path, path+".pre-cxt"); err != nil {
 					return installed, err
 				}
 			}
 		}
-		if err := providerfs.WriteRegularFileAtomic(path, []byte(script(cxtBin)), 0o755); err != nil {
+		if name == running && runningHookStays {
+			continue
+		}
+		if err := providerfs.WriteRegularFileAtomic(path, want, 0o755); err != nil {
 			return installed, err
 		}
 		installed = append(installed, name)
@@ -141,20 +165,33 @@ func Install(repoRoot string) ([]string, error) {
 	return installed, nil
 }
 
-// Upgrade replaces hook scripts an earlier version installed, and a script
-// of this version that names the program otherwise than HookProgramPath
-// does: on Windows, one a preview wrote with '\' before it named the program
-// with '/'. It does nothing in a repository where cxt installed no hook, and
-// nothing when every script is already this version's.
-func Upgrade(repoRoot string) error {
+// rewritesCRLF is whether a script of this version that holds a carriage
+// return is written again: on Windows, where Git checks a hooks folder that
+// is tracked in the repository out with CRLF line endings when
+// core.autocrlf is true (the Git for Windows installer's default), and sh
+// then fails on every line, which stops every push.
+const rewritesCRLF = runtime.GOOS == "windows"
+
+// HasCarriageReturn reports whether a hook script holds a carriage return.
+func HasCarriageReturn(script []byte) bool { return bytes.IndexByte(script, '\r') >= 0 }
+
+// Upgrade replaces hook scripts an earlier version installed, a script of
+// this version that names the program otherwise than HookProgramPath does
+// (on Windows, one a preview wrote with '\' before it named the program with
+// '/'), and on Windows a script of cxt's that holds a carriage return. It
+// does nothing in a repository where cxt installed no hook, and nothing when
+// every script is already this version's. running is the hook whose
+// script runs now, or empty: on Windows that script is left for a later
+// hook's upgrade.
+func Upgrade(repoRoot, running string) error {
 	dir, err := hooksDir(repoRoot)
 	if err != nil {
 		return err
 	}
 	for _, name := range append(append([]string{}, HookNames...), earlierHookNames...) {
 		b, err := providerfs.ReadRegularFile(filepath.Join(dir, name))
-		if err == nil && strings.Contains(string(b), Marker) && (!strings.Contains(string(b), version+" ") || !namesProgramAsHooksDo(string(b))) {
-			_, err := Install(repoRoot)
+		if err == nil && strings.Contains(string(b), Marker) && (!strings.Contains(string(b), version+" ") || !namesProgramAsHooksDo(string(b)) || rewritesCRLF && HasCarriageReturn(b)) {
+			_, err := install(repoRoot, running)
 			return err
 		}
 	}
@@ -182,7 +219,7 @@ func remove(dir string, names []string) error {
 			return err
 		}
 		if _, err := os.Stat(path + ".pre-cxt"); err == nil {
-			if err := os.Rename(path+".pre-cxt", path); err != nil {
+			if err := platform.Rename(path+".pre-cxt", path); err != nil {
 				return err
 			}
 		}
@@ -301,3 +338,7 @@ func shellUnquote(value string) string {
 	}
 	return strings.ReplaceAll(value[1:len(value)-1], `'"'"'`, "'")
 }
+
+// HooksDir is the folder Git runs repoRoot's hooks from: core.hooksPath, or
+// the hooks folder of the repository's Git directory.
+func HooksDir(repoRoot string) (string, error) { return hooksDir(repoRoot) }

@@ -304,7 +304,7 @@ func validateCommand(cmd string, p *parsedCommand, spec commandArgSpec) error {
 		}
 	case "config":
 		valid = false
-		for _, key := range []string{"capture.identity", "secrets.scrub", "secrets.redact", "secrets.minlen", "segments.auto"} {
+		for _, key := range []string{"capture.identity", "secrets.scrub", "secrets.redact", "secrets.minlen", "segments.auto", "segments.computer"} {
 			if sub == key {
 				valid = true
 			}

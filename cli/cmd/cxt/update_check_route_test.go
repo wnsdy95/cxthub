@@ -5,6 +5,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 	"time"
 
@@ -12,6 +13,7 @@ import (
 	"github.com/wnsdy95/cxthub-cli/internal/adapters/selfupdate"
 	"github.com/wnsdy95/cxthub-cli/internal/app"
 	"github.com/wnsdy95/cxthub-cli/internal/domain"
+	"github.com/wnsdy95/cxthub-cli/internal/testenv"
 )
 
 // routeReleases counts the update check's requests, and finds the running
@@ -49,16 +51,18 @@ func (routeInstaller) Restore(context.Context, domain.ProgramTarget, domain.Upda
 // where no collector runs, reaches the updater's check, and reads no
 // repository on the way: no configuration, no container, no git.
 func TestUpdateCheckHookReachesTheUpdaterAlone(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("cxt keeps no update state on Windows yet, so the check records nothing there (selfupdate's TestWindowsFailsClosed)")
+	}
 	home := t.TempDir()
-	t.Setenv("HOME", home)
+	testenv.SetHome(t, home)
 	cwd := t.TempDir()
 	t.Chdir(cwd)
 	// Every git the command ran would be this one, which notes each call.
 	bin := t.TempDir()
 	calls := filepath.Join(t.TempDir(), "git-calls")
-	if err := os.WriteFile(filepath.Join(bin, "git"), []byte("#!/bin/sh\necho \"$*\" >> '"+calls+"'\nexit 1\n"), 0o755); err != nil {
-		t.Fatal(err)
-	}
+	testenv.StandIn(t, bin, "git")
+	t.Setenv("CXT_TEST_GIT_CALLS", calls)
 	t.Setenv("PATH", bin)
 	releases := &routeReleases{}
 	no := false
@@ -73,7 +77,7 @@ func TestUpdateCheckHookReachesTheUpdaterAlone(t *testing.T) {
 		t.Fatal(err)
 	}
 	if releases.calls != 1 {
-		t.Fatalf("the updater's check was not reached: %d requests", releases.calls)
+		t.Fatalf("the updater's check was not reached: %d requests; state %+v", releases.calls, store.Load())
 	}
 	if state := store.Load(); state.LastOutcome != domain.OutcomeUpToDate {
 		t.Fatalf("the check was not recorded: %+v", state)
