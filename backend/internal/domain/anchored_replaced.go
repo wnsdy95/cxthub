@@ -5,12 +5,21 @@ import (
 	"time"
 )
 
-// AnchoredReplacedReportRetention is how long the server keeps a session
-// report that a report dropping records replaced, with the conversation
-// documents only it names, before its maintenance deletes them. It is the
-// one setting of this safety net; 30 days is a proposal the owner has not
-// confirmed yet.
-const AnchoredReplacedReportRetention = 30 * 24 * time.Hour
+// MaxReplacedReportRetentionDays is the longest retention period a manager
+// can set for the replaced reports of a repository's sessions
+// (Repository.ReplacedReportRetentionDays): ten years.
+const MaxReplacedReportRetentionDays = 3650
+
+// ReplacedReportRetention is how long the server keeps a session report that
+// a report dropping records replaced, with the conversation documents only it
+// names, in a repository whose retention period is days. It is zero, and the
+// server keeps them with no time limit, when days is zero: the default.
+func ReplacedReportRetention(days int) time.Duration {
+	if days <= 0 {
+		return 0
+	}
+	return time.Duration(days) * 24 * time.Hour
+}
 
 // AnchoredRecordsDropped reports whether next, replacing before, leaves out
 // records before holds. A CLI that read the session's records only in part
@@ -36,7 +45,8 @@ const AnchoredReplacedReportRetention = 30 * 24 * time.Hour
 // adds as many elsewhere is not found by this, and a report that adds
 // records before an end that no longer is one is taken for one that drops
 // records. The first costs what the server did before; the second only keeps
-// the earlier report and its documents for AnchoredReplacedReportRetention.
+// the earlier report and its documents, for the repository's retention
+// period or with no time limit.
 func AnchoredRecordsDropped(before, next AnchoredSessionBody) bool {
 	if next.Records < before.Records {
 		return true
@@ -80,33 +90,34 @@ func AnchoredRecordsDropped(before, next AnchoredSessionBody) bool {
 // replaced (AnchoredRecordsDropped), kept as it was stored so that an
 // operator can recover the session from it. No reader is given it. While it
 // is kept, the conversation documents it names count as in use: neither a
-// replacement nor a removal of another session deletes them. After
-// DeleteAfter the server's maintenance deletes it, and then each of its
-// documents that nothing else names.
+// replacement nor a removal of another session deletes them. It is kept with
+// no time limit, unless a manager of the repository set a retention period
+// (Repository.ReplacedReportRetentionDays): then the server's maintenance
+// deletes it once it was replaced longer ago than that period, and then each
+// of its documents that nothing else names.
 type AnchoredReplacedReport struct {
 	// Session is the replaced report with what the server attached to it,
 	// its archive mark included.
 	Session AnchoredSession `json:"session"`
 	// ReplacedAt is when the report replacing it was stored, and ReplacedBy
 	// that report's revision.
-	ReplacedAt  time.Time `json:"replaced_at"`
-	ReplacedBy  int64     `json:"replaced_by"`
-	DeleteAfter time.Time `json:"delete_after"`
+	ReplacedAt time.Time `json:"replaced_at"`
+	ReplacedBy int64     `json:"replaced_by"`
 }
 
 // Validate checks what a kept report must hold besides the stored report
 // itself, which the store checks as it checks a stored one.
 func (r AnchoredReplacedReport) Validate() error {
-	if r.ReplacedAt.IsZero() || r.ReplacedBy <= r.Session.Revision || !r.DeleteAfter.After(r.ReplacedAt) {
-		return fmt.Errorf("%w: replaced report: a later revision replaces it, and it is deleted after it was replaced", ErrValidation)
+	if r.ReplacedAt.IsZero() || r.ReplacedBy <= r.Session.Revision {
+		return fmt.Errorf("%w: replaced report: a later revision replaces it at a known time", ErrValidation)
 	}
 	return nil
 }
 
 // AnchoredReplacedPurge says what one pass of the maintenance deleted in one
-// repository: the kept reports past their retention, and the conversation
-// documents only they named. Repo is empty when no kept report was past its
-// retention. Left says that the repository holds more of them than one pass
+// repository: the kept reports past its retention period, and the
+// conversation documents only they named. Repo is empty when no kept report
+// was past the period of its repository. Left says that the repository holds more of them than one pass
 // deletes.
 type AnchoredReplacedPurge struct {
 	Repo      ContentHash

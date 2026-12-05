@@ -131,7 +131,9 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Migration 0183 adds `anchored_session_replaced_reports`, where the server
   keeps a session report that a report dropping records replaced. Run
   `schemas/db/runtime_rights/0183.sql` as the migration principal before the
-  API starts (the rights job runs it). `cxt-admin export-anchored-session
+  API starts (the rights job runs it). It also adds
+  `repositories.replaced_report_retention_days`, NULL (no time limit) in
+  every row. `cxt-admin export-anchored-session
   --replaced-revision N` exports such a kept report as it exports a stored
   one. See "Upgrading to 0183" and "Recovering a replaced session report" in
   [docs/DATABASE_MIGRATIONS.md](docs/DATABASE_MIGRATIONS.md#recovering-a-replaced-session-report).
@@ -143,9 +145,13 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   at an earlier position or replaced by another record, as after a tool began
   a session's file anew) no longer deletes at once the conversation documents
   only the stored report named. The report is still taken; the one it replaces is kept with
-  its documents for 30 days, readable by nobody but an operator, and the
-  API's maintenance then deletes them. Their bytes count toward the space's
-  storage until then. Removing the session deletes them at once. A
+  its documents, readable by nobody but an operator, with no time limit by
+  default. A manager of the repository can set a retention period, a whole
+  number of days from 1 to 3650, in the repository's settings ("Keep replaced
+  session reports"); the API's maintenance then deletes kept reports older
+  than it at its next run, and a change is audited. Their bytes count toward
+  the space's storage while they are kept. Removing the session deletes them
+  at once. A
   replacement that drops nothing deletes what it no longer names, as before.
 
 - `POST /api/v1/repositories/{id}/transfer-namespace`, which moved a

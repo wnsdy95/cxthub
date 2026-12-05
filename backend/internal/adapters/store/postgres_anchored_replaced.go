@@ -37,15 +37,14 @@ func (s *PostgresStore) KeepReplacedAnchoredReport(ctx context.Context, kept dom
 		return err
 	}
 	_, err = s.db(ctx).Exec(ctx, `INSERT INTO anchored_session_replaced_reports(repo_id,provider,session_id,revision,uploader,body,body_hash,created_at,updated_at,
- archived_at,archived_by,replaced_at,replaced_by,delete_after)
- VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)
+ archived_at,archived_by,replaced_at,replaced_by)
+ VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)
  ON CONFLICT (repo_id,provider,session_id,revision) DO UPDATE SET
   uploader=EXCLUDED.uploader, body=EXCLUDED.body, body_hash=EXCLUDED.body_hash, created_at=EXCLUDED.created_at, updated_at=EXCLUDED.updated_at,
-  archived_at=EXCLUDED.archived_at, archived_by=EXCLUDED.archived_by, replaced_at=EXCLUDED.replaced_at, replaced_by=EXCLUDED.replaced_by,
-  delete_after=EXCLUDED.delete_after`,
+  archived_at=EXCLUDED.archived_at, archived_by=EXCLUDED.archived_by, replaced_at=EXCLUDED.replaced_at, replaced_by=EXCLUDED.replaced_by`,
 		session.RepoID, session.Provider, session.SessionID, session.Revision, session.Uploader, body, session.BodyHash,
 		session.CreatedAt.UTC(), session.UpdatedAt.UTC(), session.ArchivedAt, session.ArchivedBy,
-		kept.ReplacedAt.UTC(), kept.ReplacedBy, kept.DeleteAfter.UTC())
+		kept.ReplacedAt.UTC(), kept.ReplacedBy)
 	return err
 }
 
@@ -62,10 +61,10 @@ func (s *PostgresStore) GetReplacedAnchoredReport(ctx context.Context, repo doma
 	session := &kept.Session
 	var body []byte
 	err := s.db(ctx).QueryRow(ctx, `SELECT repo_id,provider,session_id,uploader,body,body_hash,revision,created_at,updated_at,archived_at,archived_by,
- replaced_at,replaced_by,delete_after
+ replaced_at,replaced_by
  FROM anchored_session_replaced_reports WHERE repo_id=$1 AND provider=$2 AND session_id=$3 AND revision=$4`, repo, provider, sessionID, revision).Scan(
 		&session.RepoID, &session.Provider, &session.SessionID, &session.Uploader, &body, &session.BodyHash, &session.Revision,
-		&session.CreatedAt, &session.UpdatedAt, &session.ArchivedAt, &session.ArchivedBy, &kept.ReplacedAt, &kept.ReplacedBy, &kept.DeleteAfter)
+		&session.CreatedAt, &session.UpdatedAt, &session.ArchivedAt, &session.ArchivedBy, &kept.ReplacedAt, &kept.ReplacedBy)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return domain.AnchoredReplacedReport{}, domain.ErrNotFound
 	}
@@ -77,7 +76,7 @@ func (s *PostgresStore) GetReplacedAnchoredReport(ctx context.Context, repo doma
 		at := session.ArchivedAt.UTC()
 		session.ArchivedAt = &at
 	}
-	kept.ReplacedAt, kept.DeleteAfter = kept.ReplacedAt.UTC(), kept.DeleteAfter.UTC()
+	kept.ReplacedAt = kept.ReplacedAt.UTC()
 	if err := json.Unmarshal(body, &session.Body); err != nil {
 		return domain.AnchoredReplacedReport{}, fmt.Errorf("%w: invalid kept report body: %v", domain.ErrIntegrity, err)
 	}
@@ -141,14 +140,27 @@ func (s *PostgresStore) deleteAnchoredReplaced(ctx context.Context, statement st
 	return reports, docs, rows.Err()
 }
 
+// anchoredReplacedJoin joins a kept report k with its repos row r and the
+// CXTHub repository w whose retention period applies to it.
+const anchoredReplacedJoin = `anchored_session_replaced_reports k JOIN repos r ON r.id=k.repo_id JOIN repositories w ON w.id=r.repository_id`
+
+// anchoredReplacedExpired is the condition, on anchoredReplacedJoin, that the
+// report was replaced longer ago at $2 than the retention period of w. A
+// repository with no period, and a repos row with no CXTHub repository, keep
+// their reports with no time limit.
+const anchoredReplacedExpired = `w.replaced_report_retention_days IS NOT NULL
+ AND k.replaced_at <= $2::timestamptz - make_interval(days => w.replaced_report_retention_days)`
+
 // PurgeNextReplacedAnchoredReports deletes, in the first repository after
-// after, in identifier order, that holds kept reports past their retention at
-// now, up to anchoredReplacedPurgeLimit of them, oldest first, and then each
-// document they named that the repository holds and that no stored report
-// and no other kept report names. It runs in one repository transaction,
-// which serializes it with the report uploads and removals of that
-// repository: a report that names a document again before it is deleted
-// keeps it.
+// after, in identifier order, that holds kept reports replaced longer ago at
+// now than the retention period of its CXTHub repository, up to
+// anchoredReplacedPurgeLimit of them, oldest first, and then each document
+// they named that the repository holds and that no stored report and no
+// other kept report names. The period is read at each call, so a manager's
+// change applies at the next pass; a repository with no period keeps every
+// report. It runs in one repository transaction, which serializes it with
+// the report uploads and removals of that repository: a report that names a
+// document again before it is deleted keeps it.
 func (s *PostgresStore) PurgeNextReplacedAnchoredReports(ctx context.Context, now time.Time, after domain.ContentHash) (domain.AnchoredReplacedPurge, error) {
 	if after != "" {
 		if err := validateHash(after); err != nil {
@@ -156,7 +168,8 @@ func (s *PostgresStore) PurgeNextReplacedAnchoredReports(ctx context.Context, no
 		}
 	}
 	var repo domain.ContentHash
-	err := s.db(ctx).QueryRow(ctx, `SELECT repo_id FROM anchored_session_replaced_reports WHERE delete_after<=$1 AND repo_id>$2 ORDER BY repo_id LIMIT 1`, now, after).Scan(&repo)
+	err := s.db(ctx).QueryRow(ctx, `SELECT k.repo_id FROM `+anchoredReplacedJoin+` WHERE k.repo_id>$1 AND `+anchoredReplacedExpired+`
+ ORDER BY k.repo_id LIMIT 1`, after, now).Scan(&repo)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return domain.AnchoredReplacedPurge{}, nil
 	}
@@ -170,14 +183,14 @@ func (s *PostgresStore) PurgeNextReplacedAnchoredReports(ctx context.Context, no
 	err = s.WithinRepository(ctx, repo, func(bound context.Context) error {
 		purge = domain.AnchoredReplacedPurge{Repo: repo}
 		reports, docs, err := s.deleteAnchoredReplaced(bound, `DELETE FROM anchored_session_replaced_reports WHERE (repo_id,provider,session_id,revision) IN
- (SELECT repo_id,provider,session_id,revision FROM anchored_session_replaced_reports WHERE repo_id=$1 AND delete_after<=$2
-  ORDER BY delete_after,provider,session_id,revision LIMIT $3)
+ (SELECT k.repo_id,k.provider,k.session_id,k.revision FROM `+anchoredReplacedJoin+` WHERE k.repo_id=$1 AND `+anchoredReplacedExpired+`
+  ORDER BY k.replaced_at,k.provider,k.session_id,k.revision LIMIT $3)
  RETURNING COALESCE(body->'content'->'parts','[]'::jsonb)`, repo, now, anchoredReplacedPurgeLimit)
 		if err != nil {
 			return err
 		}
 		purge.Reports = reports
-		if err := s.db(bound).QueryRow(bound, `SELECT EXISTS (SELECT 1 FROM anchored_session_replaced_reports WHERE repo_id=$1 AND delete_after<=$2)`, repo, now).Scan(&purge.Left); err != nil {
+		if err := s.db(bound).QueryRow(bound, `SELECT EXISTS (SELECT 1 FROM `+anchoredReplacedJoin+` WHERE k.repo_id=$1 AND `+anchoredReplacedExpired+`)`, repo, now).Scan(&purge.Left); err != nil {
 			return err
 		}
 		if len(docs) == 0 {

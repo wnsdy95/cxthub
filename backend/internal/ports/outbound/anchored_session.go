@@ -37,8 +37,9 @@ type AnchoredSessionStore interface {
 }
 
 // AnchoredReplacedReportStore keeps a session report that a report dropping
-// records replaced, for an operator to recover the session from, until its
-// retention ends (domain.AnchoredReplacedReport). While a report is kept, the
+// records replaced, for an operator to recover the session from, with no
+// time limit unless its repository has a retention period
+// (domain.AnchoredReplacedReport). While a report is kept, the
 // store's AnchoredContentInUse counts the documents it names as in use. A
 // store without it keeps nothing, and a replacement deletes the documents
 // the earlier report alone named at once.

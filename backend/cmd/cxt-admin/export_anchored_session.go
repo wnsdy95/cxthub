@@ -199,12 +199,12 @@ type exportedSession struct {
 	// command that archives it again after the resend.
 	Archived   bool       `json:"archived"`
 	ArchivedAt *time.Time `json:"archived_at,omitempty"`
-	// ReplacedBy, ReplacedAt and DeleteAfter are set for a report read with
-	// --replaced-revision: the revision that replaced it, when, and when the
-	// server deletes what it kept.
+	// ReplacedBy and ReplacedAt are set for a report read with
+	// --replaced-revision: the revision that replaced it, and when. The
+	// server keeps it with no time limit unless the repository has a
+	// retention period.
 	ReplacedBy  int64                    `json:"replaced_by,omitempty"`
 	ReplacedAt  *time.Time               `json:"replaced_at,omitempty"`
-	DeleteAfter *time.Time               `json:"delete_after,omitempty"`
 	Records     int                      `json:"records"`
 	Events      int                      `json:"events"`
 	Segments    int                      `json:"segments"`
@@ -288,7 +288,7 @@ func runExportAnchoredSession(ctx context.Context, args []string, stdout, stderr
 			// records, by its revision.
 			replaced, err := storage.GetReplacedAnchoredReport(ctx, options.repo, options.provider, options.session, options.replaced)
 			if errors.Is(err, domain.ErrNotFound) {
-				return fmt.Errorf("the server keeps no revision %d of %s %s; list what it keeps with: SELECT revision, replaced_by, replaced_at, delete_after FROM anchored_session_replaced_reports WHERE repo_id='%s' AND provider='%s' AND session_id='%s'",
+				return fmt.Errorf("the server keeps no revision %d of %s %s; list what it keeps with: SELECT revision, replaced_by, replaced_at FROM anchored_session_replaced_reports WHERE repo_id='%s' AND provider='%s' AND session_id='%s'",
 					options.replaced, options.provider, options.session, options.repo, options.provider, options.session)
 			}
 			if err != nil {
@@ -382,7 +382,7 @@ func runExportAnchoredSession(ctx context.Context, args []string, stdout, stderr
 		result.Archive = fmt.Sprintf("cxt segments archive %s %s", options.provider, options.as)
 	}
 	if kept != nil {
-		result.ReplacedBy, result.ReplacedAt, result.DeleteAfter = kept.ReplacedBy, &kept.ReplacedAt, &kept.DeleteAfter
+		result.ReplacedBy, result.ReplacedAt = kept.ReplacedBy, &kept.ReplacedAt
 	}
 	if body.Content != nil {
 		result.Events = body.Content.Events
@@ -623,9 +623,9 @@ func writeExportedSession(w io.Writer, result exportedSession) error {
 		}
 		fmt.Fprintf(&out, "  %s; the archive mark is not part of the report, so the copy is sent unarchived: archive it again after the resend\n", at)
 	}
-	if result.ReplacedAt != nil && result.DeleteAfter != nil {
-		fmt.Fprintf(&out, "  kept after revision %d replaced it on %s; the server deletes it after %s\n", result.ReplacedBy,
-			result.ReplacedAt.UTC().Format(time.RFC3339), result.DeleteAfter.UTC().Format(time.RFC3339))
+	if result.ReplacedAt != nil {
+		fmt.Fprintf(&out, "  kept after revision %d replaced it on %s; the server keeps it with no time limit unless the repository has a retention period\n", result.ReplacedBy,
+			result.ReplacedAt.UTC().Format(time.RFC3339))
 	}
 	fmt.Fprintf(&out, "  %d records, %d events in %d documents, %d segments, %d commit links\n", result.Records, result.Events, len(result.Parts), result.Segments, result.CommitLinks)
 	if result.Parent != "" {

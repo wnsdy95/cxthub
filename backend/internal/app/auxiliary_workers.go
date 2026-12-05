@@ -50,7 +50,7 @@ type MaintenanceWorkers struct {
 	Storage *systemmaintenance.Storage
 	Chunks  *systemmaintenance.Chunks
 	// Replaced deletes the session reports kept after a replacement that
-	// dropped records once their retention has ended.
+	// dropped records once their repository's retention period has ended.
 	Replaced *systemmaintenance.Replaced
 }
 

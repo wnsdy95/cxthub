@@ -44,7 +44,11 @@ func rootPGRepo(t *testing.T, ctx context.Context, st *PostgresStore) (domain.Co
 		t.Fatal(err)
 	}
 	record := domain.Repository{ID: domain.NewID("ws_"), OwnerID: user.ID, OwnerUsername: name, OwnerNamespaceID: ns.ID, Name: name, Slug: "roots", CreatedAt: time.Now().UTC()}
-	if err := st.CreateRepository(ctx, record); err != nil {
+	// Written by its columns rather than with CreateRepository: some tests
+	// call this on a database migrated only part of the way, whose
+	// repositories table lacks the columns later migrations add.
+	if _, err := st.db(ctx).Exec(ctx, `INSERT INTO repositories (id, name, owner_id, slug, owner_username, owner_namespace_id, created_at) VALUES ($1,$2,$3,$4,$5,$6,$7)`,
+		record.ID, record.Name, record.OwnerID, record.Slug, record.OwnerUsername, record.OwnerNamespaceID, record.CreatedAt); err != nil {
 		t.Fatal(err)
 	}
 	repo := domain.HashContent([]byte(record.ID))

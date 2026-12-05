@@ -58,7 +58,7 @@ and offline tooling; production roots do not receive its apply capability.
 This source release requires the complete 179-file SQL bundle, from
 `0001_init.sql` through `0178_storage_reconcile_single_pass.sql`, and
 `0183_anchored_session_replaced_reports.sql`. Its catalog digest is
-`0e04a5758a79e6b9d2cc319438663b6c98d7550483569c7465039e12c911331f`, matching
+`b244a654492937e72dee06f1109dcf9228e571151823c1760e6e2e05db9d6267`, matching
 `releasedMigrationCatalogSHA256` in
 `backend/internal/adapters/store/migration_manifest.go`. Ship that exact bundle
 with the corresponding API, MCP, worker and operator artifacts. The current
@@ -138,12 +138,17 @@ on the whole table. Follow [Upgrading to 0172](#upgrading-to-0172) below.
 **`0183_anchored_session_replaced_reports.sql` only adds; it destroys
 nothing.** It creates `anchored_session_replaced_reports`, where the server
 keeps a session report that a report dropping records replaced, with the
-revision that replaced it, when, and `delete_after`, 30 days later, with an
-index on `delete_after`. While a row names a conversation document, no
-replacement or removal deletes that document; the API's maintenance deletes
-the row after `delete_after`, and then each document only it named. Rows go
-with their repository through the foreign key. The table needs runtime rights
-of its own: `schemas/db/runtime_rights/0183.sql` gives them. Follow
+revision that replaced it and when, with an index on `(repo_id, replaced_at)`.
+It also adds `repositories.replaced_report_retention_days`, NULL in every
+row: the retention period a manager of the CXTHub repository may set in its
+settings, a whole number of days from 1 to 3650. While a row names a
+conversation document, no replacement or removal deletes that document. A row
+is kept with no time limit unless its repository has a period; then the API's
+maintenance deletes the row once it was replaced longer ago than the period,
+and then each document only it named. Rows go with their repository through
+the foreign key. The table needs runtime rights of its own:
+`schemas/db/runtime_rights/0183.sql` gives them; the new column needs none,
+because the rights on `repositories` are given on the whole table. Follow
 [Upgrading to 0183](#upgrading-to-0183) below, and see
 [Recovering a replaced session report](#recovering-a-replaced-session-report)
 for what it keeps and how to read it.
@@ -344,7 +349,8 @@ Migration 0183 creates one table, `anchored_session_replaced_reports`, the
 session reports kept after a replacement that dropped records. Its script
 follows the same rule: a principal that reads `repos` reads it, and a
 principal that writes `repos` inserts, updates and deletes in it (a kept
-report is deleted when its retention ends or its session is removed).
+report is deleted when its repository's retention period ends or its session
+is removed). The column 0183 adds to `repositories` needs nothing.
 
 ```sh
 psql "$CXT_POSTGRES_DSN" -v ON_ERROR_STOP=1 -f schemas/db/runtime_rights/0183.sql
@@ -597,10 +603,15 @@ SELECT pg_get_functiondef('cxt_storage_reconcile(text,boolean)'::regprocedure) N
 ### Upgrading to 0183
 
 A database that holds 0178 needs only 0183. It adds the empty table
-`anchored_session_replaced_reports` and changes no row. From this release a
-session report that leaves out records the stored one held is still taken,
-but the report it replaces is kept with its conversation for 30 days instead
-of the conversation being deleted at once; see
+`anchored_session_replaced_reports` and the column
+`repositories.replaced_report_retention_days`, NULL in every row, and changes
+no row. Adding a column with no default writes nothing, so it takes the
+exclusive lock on `repositories` only for the moment the catalog changes; it
+runs in well under a second on a large table, and the API is stopped during
+the window anyway. From this release a session report that leaves out records
+the stored one held is still taken, but the report it replaces is kept with
+its conversation, with no time limit unless a manager of the repository sets
+a retention period, instead of the conversation being deleted at once; see
 [Recovering a replaced session report](#recovering-a-replaced-session-report).
 
 The window is the one for [0176](#upgrading-to-0176) with this release's
@@ -975,8 +986,12 @@ session of its own, beside the one the server holds, which is left as it is.
 From migration 0183, when a report replaces one whose records it does not
 all hold, the server still stores the new report, but keeps the one it
 replaces as it was stored (archive mark included), with every conversation
-document it names, for 30 days (`domain.AnchoredReplacedReportRetention`, a
-constant in the server's source). A report drops records when it holds fewer
+document it names. It keeps them with no time limit by default. A manager of
+the CXTHub repository may set a retention period on the repository's settings
+page ("Keep replaced session reports"), a whole number of days from 1 to
+3650; it is stored in `repositories.replaced_report_retention_days`, and each
+change writes the audit entry `repository.replaced_report_retention.updated`
+in an organization's repository. A report drops records when it holds fewer
 records than the stored one, or when a record that ends one of the stored
 report's ranges is named at an earlier position, or another record is named
 in its place (`domain.AnchoredRecordsDropped`; a tool that began the
@@ -985,7 +1000,7 @@ replacement that drops nothing deletes, as before, the documents it no longer
 names. The API logs each report it keeps:
 
 ```text
-session report <repo> claude <id>: revision 60 (5 records) replaces revision 59 (100 records) and drops records; revision 59 is kept with its 3 conversation document(s) until <delete_after>
+session report <repo> claude <id>: revision 60 (5 records) replaces revision 59 (100 records) and drops records; revision 59 is kept with its 3 conversation document(s) for the repository's retention period, with no time limit unless one is set
 ```
 
 Nothing reads a kept report: the Sessions tab, the session's conversation,
@@ -993,38 +1008,40 @@ search and MCP read the stored report, and no route serves a
 document by its hash. Its documents stay in `repo_blobs`, so they keep
 counting toward the space's storage until they are deleted, as they did
 before the replacement. Once a minute the API's `replaced-report-maintenance`
-worker deletes each kept report past its `delete_after`, then each document it
-named that no stored report and no other kept report names, and logs
+worker reads each repository's period and deletes each kept report replaced
+longer ago than it, then each document it named that no stored report and no
+other kept report names, and logs
 `replaced session reports: repository <repo>: deleted ...`. Removing the
 session from the server deletes its kept reports, and the documents only they
-named, at once.
+named, at once. A repository with no period, and a session of a `repos` row
+that belongs to no CXTHub repository, keep their reports until the session is
+removed. A change of the period applies at the next run: shortening it
+deletes, within a minute, the kept reports already older than the new period.
 
 To find what the server keeps, as an account that may read:
 
 ```sql
 SELECT k.repo_id, k.provider, k.session_id, k.revision, k.replaced_by, k.replaced_at,
-       k.delete_after, (k.body->>'records')::int AS records, k.body_hash, k.archived_at,
+       w.replaced_report_retention_days AS retention_days, (k.body->>'records')::int AS records, k.body_hash, k.archived_at,
        k.uploader, s.revision AS stored_revision, (s.body->>'records')::int AS stored_records
   FROM anchored_session_replaced_reports k
+  JOIN repos r ON r.id = k.repo_id
+  LEFT JOIN repositories w ON w.id = r.repository_id
   LEFT JOIN anchored_sessions s USING (repo_id, provider, session_id)
  WHERE k.provider = 'claude' AND k.session_id = '<id>'
  ORDER BY k.revision;
 ```
 
-To keep one longer while it is looked at, move its `delete_after` (the
-runtime principals may update the table):
-
-```sql
-UPDATE anchored_session_replaced_reports SET delete_after = now() + interval '30 days'
- WHERE repo_id = '<repo_id>' AND provider = 'claude' AND session_id = '<id>' AND revision = <revision>;
-```
+To keep one longer while it is looked at, ask a manager of the repository to
+clear the retention period (empty field) or set a longer one before the next
+run; the period applies to every kept report of the repository's sessions.
 
 A kept report is recovered with the steps below, with two differences. The
-copy of step 1 may be made at any moment before its `delete_after`, also
+copy of step 1 may be made at any moment while the server keeps it, also
 after the replacement, which extends recovery past the plan's point-in-time
 window. Step 3 adds `--replaced-revision <revision>`: the export then reads
 that kept revision instead of the stored report, with the same checks, and
-its output adds `replaced_by`, `replaced_at` and `delete_after`. A revision
+its output adds `replaced_by` and `replaced_at`. A revision
 the server does not keep is refused, with the query that lists what it keeps.
 
 ### Recovering from a point-in-time copy

@@ -202,11 +202,13 @@ read-only check in
 [Upgrading to 0177](../docs/DATABASE_MIGRATIONS.md#upgrading-to-0177) first.
 The window is the one for 0176 without a rights step.
 
-### Upgrading a 0177 database to 0183
+### Upgrading a 0178 database to 0183
 
-Migration 0183 adds the table where the server keeps, for 30 days, a session
-report that a report dropping records replaced, with its conversation. The
-window is the one for 0176 with this release's rights step: after `--apply`,
+Migration 0183 adds the table where the server keeps a session report that a
+report dropping records replaced, with its conversation, and the column
+`repositories.replaced_report_retention_days`. Kept reports stay with no time
+limit unless a manager of the repository sets a retention period in days in
+its settings. The window is the one for 0176 with this release's rights step: after `--apply`,
 run `schemas/db/runtime_rights/0183.sql` as the migration principal (or the
 rights job, which runs every script). See
 [Upgrading to 0183](../docs/DATABASE_MIGRATIONS.md#upgrading-to-0183).
@@ -590,9 +592,9 @@ address of the computer that runs the export. `cxt-admin
 export-anchored-session` reads it from there as an account that may only
 read, and `cxt segments resend` sends it to the API as a new session. Delete
 the copy afterwards. A report replaced by one that dropped records is kept by
-`cxthub-db` itself for 30 days after the replacement (the API logs `...
-drops records; revision N is kept ... until <time>`): a copy made at any time
-before then holds it, and the export reads it with `--replaced-revision N`.
+`cxthub-db` itself, with no time limit unless a manager of the repository set
+a retention period in days (the API logs `... drops records; revision N is
+kept ...`): a copy made at any time while it is kept holds it, and the export reads it with `--replaced-revision N`.
 See
 [Recovering a replaced session report](../docs/DATABASE_MIGRATIONS.md#recovering-a-replaced-session-report).
 

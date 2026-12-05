@@ -69,7 +69,7 @@ func TestAnchoredRecordsDropped(test *testing.T) {
 
 func TestAnchoredReplacedReportValidate(test *testing.T) {
 	at := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
-	valid := AnchoredReplacedReport{Session: AnchoredSession{Revision: 4}, ReplacedAt: at, ReplacedBy: 5, DeleteAfter: at.Add(AnchoredReplacedReportRetention)}
+	valid := AnchoredReplacedReport{Session: AnchoredSession{Revision: 4}, ReplacedAt: at, ReplacedBy: 5}
 	if err := valid.Validate(); err != nil {
 		test.Fatal(err)
 	}
@@ -77,8 +77,6 @@ func TestAnchoredReplacedReportValidate(test *testing.T) {
 		"no replacement time":        func(r *AnchoredReplacedReport) { r.ReplacedAt = time.Time{} },
 		"replaced by itself":         func(r *AnchoredReplacedReport) { r.ReplacedBy = 4 },
 		"replaced by an earlier one": func(r *AnchoredReplacedReport) { r.ReplacedBy = 3 },
-		"deleted when replaced":      func(r *AnchoredReplacedReport) { r.DeleteAfter = r.ReplacedAt },
-		"deleted before replaced":    func(r *AnchoredReplacedReport) { r.DeleteAfter = r.ReplacedAt.Add(-time.Hour) },
 	} {
 		invalid := valid
 		change(&invalid)
@@ -86,7 +84,24 @@ func TestAnchoredReplacedReportValidate(test *testing.T) {
 			test.Fatal(name, err)
 		}
 	}
-	if AnchoredReplacedReportRetention != 30*24*time.Hour {
-		test.Fatal("the retention is the 30 days proposed", AnchoredReplacedReportRetention)
+}
+
+// No period keeps a replaced report with no time limit, the default; a period
+// is a whole number of days up to ten years.
+func TestReplacedReportRetention(test *testing.T) {
+	if ReplacedReportRetention(0) != 0 || ReplacedReportRetention(-3) != 0 {
+		test.Fatal("no period is no time limit")
+	}
+	if ReplacedReportRetention(30) != 30*24*time.Hour {
+		test.Fatal("a period of 30 days", ReplacedReportRetention(30))
+	}
+	for days, valid := range map[int]bool{0: true, 1: true, 3650: true, -1: false, 3651: false} {
+		if ValidReplacedReportRetentionDays(days) != valid {
+			test.Error("retention period", days, valid)
+		}
+		record := Repository{ID: NewID("ws_"), OwnerID: NewID("user_"), ReplacedReportRetentionDays: days}
+		if err := ValidateRepositoryRecord(record); (err == nil) != valid || (!valid && !errors.Is(err, ErrValidation)) {
+			test.Error("a repository with a retention period of", days, err)
+		}
 	}
 }

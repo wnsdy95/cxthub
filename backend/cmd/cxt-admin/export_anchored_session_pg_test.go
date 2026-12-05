@@ -775,7 +775,7 @@ func TestExportAnchoredSessionPGRecoversAReplacedReportThroughResend(test *testi
 
 // A report the server kept after a replacement that dropped records is
 // exported from the live database by its revision, with the same checks and
-// files as a stored report, until its retention ends; a revision the server
+// files as a stored report, while the server keeps it; a revision the server
 // does not keep names the query that lists what it keeps.
 func TestExportAnchoredSessionPGReadsAReportTheServerKept(test *testing.T) {
 	databases := newExportDatabases(test)
@@ -831,7 +831,7 @@ func TestExportAnchoredSessionPGReadsAReportTheServerKept(test *testing.T) {
 	}
 	if !result.ReadOnly || result.Revision != 1 || result.BodyHash != seed.original.BodyHash || result.Uploader != seed.owner.ID ||
 		!result.Archived || result.Archive != "cxt segments archive claude "+recovered || result.Events != 100 || len(result.Parts) != 3 || result.Segments != 3 ||
-		result.ReplacedBy != 2 || result.ReplacedAt == nil || !result.ReplacedAt.Equal(kept.ReplacedAt) || result.DeleteAfter == nil || !result.DeleteAfter.Equal(kept.DeleteAfter) ||
+		result.ReplacedBy != 2 || result.ReplacedAt == nil || !result.ReplacedAt.Equal(kept.ReplacedAt) ||
 		len(result.Summaries) != 1 || result.Next != "cxt segments resend claude "+recovered {
 		test.Fatalf("what the export of the kept report says: %+v", result)
 	}

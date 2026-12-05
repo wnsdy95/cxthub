@@ -35,11 +35,12 @@ type ChunkStore interface {
 }
 
 // ReplacedStore deletes the session reports kept after a replacement that
-// dropped records (domain.AnchoredReplacedReport) once their retention has
-// ended, with every conversation document only they named. One call handles
+// dropped records (domain.AnchoredReplacedReport) once the retention period
+// of their repository has ended, with every conversation document only they
+// named; a repository with no period keeps every report. One call handles
 // the first repository after the one given, in identifier order, that holds a
-// kept report past its retention at that time; a result without a repository
-// means there is none. A call that fails names the repository it failed in
+// kept report past its repository's retention period at that time; a result
+// without a repository means there is none. A call that fails names the repository it failed in
 // when it got as far as choosing one.
 type ReplacedStore interface {
 	PurgeNextReplacedAnchoredReports(ctx context.Context, now time.Time, after domain.ContentHash) (domain.AnchoredReplacedPurge, error)

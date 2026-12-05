@@ -26,6 +26,7 @@ import { safeAvatarUrl, sanitizeRemoteUrl } from '../urls';
 import { avatarColor } from './Avatar';
 import { ErrorText, useDateFormat } from './SpaceParts';
 import { CopyCommand } from './CopyCommand';
+import { MAX_RETENTION_DAYS, parseRetentionDays, retentionDaysText } from '../retention';
 
 // resizeToDataURL reduces uploaded images to a 256px square JPEG data URL (center crop).
 // Stores the record as is, keeping it small (server limit ~700KB).
@@ -488,6 +489,9 @@ export function RepositorySettings({ repositoryMetadata }: { repositoryMetadata:
   const [settingsPolicy, setSettingsPolicy] = useState<Policy>(asPolicy(repositoryMetadata.settings_policy));
   const [webhook, setWebhook] = useState(repositoryMetadata.webhook_url ?? '');
   const [publicRole, setPublicRole] = useState<'viewer' | 'puller'>(repositoryMetadata.public_role === 'puller' ? 'puller' : 'viewer');
+  const [retention, setRetention] = useState(retentionDaysText(repositoryMetadata.replaced_report_retention_days));
+  const retentionDays = parseRetentionDays(retention);
+  const retentionLabel = useId();
   const save = useUpdateRepository();
   const syncNow = useSyncVisibility();
   const members = useMembers(repositoryMetadata.id).data ?? [];
@@ -512,6 +516,7 @@ export function RepositorySettings({ repositoryMetadata }: { repositoryMetadata:
     setSettingsPolicy(asPolicy(repositoryMetadata.settings_policy));
     setWebhook(repositoryMetadata.webhook_url ?? '');
     setPublicRole(repositoryMetadata.public_role === 'puller' ? 'puller' : 'viewer');
+    setRetention(retentionDaysText(repositoryMetadata.replaced_report_retention_days));
     save.reset();
     syncNow.reset();
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -528,6 +533,9 @@ export function RepositorySettings({ repositoryMetadata }: { repositoryMetadata:
     if (settingsPolicy !== asPolicy(repositoryMetadata.settings_policy)) patch.settings_policy = settingsPolicy;
     if (webhook.trim() !== (repositoryMetadata.webhook_url ?? '')) patch.webhook_url = webhook.trim();
     if (publicRole !== (repositoryMetadata.public_role === 'puller' ? 'puller' : 'viewer')) patch.public_role = publicRole;
+    if (retentionDays !== null && retentionDays !== (repositoryMetadata.replaced_report_retention_days ?? 0)) {
+      patch.replaced_report_retention_days = retentionDays;
+    }
     return patch;
   }
   const dirty = Object.keys(buildPatch()).length > 0; // Check if there are any unsaved changes.
@@ -535,7 +543,7 @@ export function RepositorySettings({ repositoryMetadata }: { repositoryMetadata:
   function submit(e: FormEvent) {
     e.preventDefault();
     const patch = buildPatch();
-    if (Object.keys(patch).length === 0) return;
+    if (Object.keys(patch).length === 0 || retentionDays === null) return;
     save.mutate({ repositoryId: repositoryMetadata.id, patch });
   }
 
@@ -630,12 +638,28 @@ export function RepositorySettings({ repositoryMetadata }: { repositoryMetadata:
                 />
               </div>
 
+              <div className="settings-upload">
+                <label className="label" htmlFor={retentionLabel}>{t('settings.replacedRetention')}</label>
+                <p className="hint">{t('settings.replacedRetentionHint')}</p>
+                <input
+                  id={retentionLabel}
+                  className="retention-days"
+                  value={retention}
+                  onChange={(e) => setRetention(e.target.value)}
+                  inputMode="numeric"
+                  placeholder={t('settings.replacedRetentionNone')}
+                  aria-invalid={retentionDays === null}
+                  spellCheck={false}
+                />
+                {retentionDays === null && <p className="err">{t('settings.replacedRetentionInvalid', { max: MAX_RETENTION_DAYS })}</p>}
+              </div>
+
               {/* The save button is placed immediately below the main form it applies to — the Danger Zone below
                   is clearly positioned to indicate that this save is independent of the button. */}
               <div className="modal-actions">
                 {dirty && <span className="unsaved-note">{t('settings.unsaved')}</span>}
                 {save.isSuccess && !dirty && <span className="ok-msg">{t('settings.saved')}</span>}
-                <button type="submit" disabled={save.isPending || !dirty}>
+                <button type="submit" disabled={save.isPending || !dirty || retentionDays === null}>
                   {save.isPending ? t('common.saving') : t('common.save')}
                 </button>
               </div>

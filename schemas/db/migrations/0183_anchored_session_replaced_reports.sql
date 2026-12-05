@@ -18,10 +18,14 @@
 -- While a row names a document, the document counts as in use: no
 -- replacement or removal of another session deletes it. No reader is given a
 -- kept report or a document only it names; the stored report says what the
--- session is. After delete_after (30 days after the replacement,
--- domain.AnchoredReplacedReportRetention) the server's maintenance deletes
--- the row, and then each document it named that no stored report and no
--- other kept report names. Removing the session from the server deletes its
+-- session is. A row is kept with no time limit unless the CXTHub repository
+-- the session belongs to (repos.repository_id) has a retention period:
+-- repositories.replaced_report_retention_days, a whole number of days from 1
+-- to 3650 that a manager of the repository sets, NULL by default. With a
+-- period, the server's maintenance deletes each row replaced longer ago than
+-- that period, and then each document it named that no stored report and no
+-- other kept report names; the period is read at each run, so a change
+-- applies at the next one. Removing the session from the server deletes its
 -- rows at once, with the documents only they named, and the rows go with
 -- their repository through the foreign key.
 --
@@ -30,7 +34,7 @@
 --
 -- The columns are those of anchored_sessions that the export reads, the
 -- revision of the replacing report and when it replaced this one. It only
--- adds; it changes no row.
+-- adds a table and a column that is NULL in every row; it changes no row.
 CREATE TABLE anchored_session_replaced_reports (
     repo_id      TEXT        NOT NULL REFERENCES repos(id) ON DELETE CASCADE,
     provider     TEXT        NOT NULL CHECK (provider IN ('claude', 'codex')),
@@ -45,11 +49,17 @@ CREATE TABLE anchored_session_replaced_reports (
     archived_by  TEXT        NOT NULL DEFAULT '',
     replaced_at  TIMESTAMPTZ NOT NULL,
     replaced_by  BIGINT      NOT NULL,
-    delete_after TIMESTAMPTZ NOT NULL,
     PRIMARY KEY (repo_id, provider, session_id, revision),
     CONSTRAINT anchored_session_replaced_reports_archive_mark CHECK ((archived_at IS NULL) = (archived_by = '')),
-    CONSTRAINT anchored_session_replaced_reports_replacement CHECK (replaced_by > revision AND delete_after > replaced_at)
+    CONSTRAINT anchored_session_replaced_reports_replacement CHECK (replaced_by > revision)
 );
 
--- The maintenance finds what is past its retention.
-CREATE INDEX anchored_session_replaced_reports_expiry ON anchored_session_replaced_reports (delete_after);
+-- The maintenance finds, in each repository, what was replaced longest ago.
+CREATE INDEX anchored_session_replaced_reports_replaced ON anchored_session_replaced_reports (repo_id, replaced_at);
+
+-- How long the server keeps the replaced reports of a CXTHub repository's
+-- sessions, in days; NULL keeps them with no time limit. Adding a column
+-- with no default writes no row, but it takes the table's exclusive lock for
+-- the moment it takes to change the catalog.
+ALTER TABLE repositories ADD COLUMN replaced_report_retention_days INTEGER
+    CONSTRAINT repositories_replaced_report_retention_days CHECK (replaced_report_retention_days BETWEEN 1 AND 3650);

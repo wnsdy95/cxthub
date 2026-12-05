@@ -273,11 +273,11 @@ func TestExportedSessionIsPrintedForAReader(test *testing.T) {
 		test.Errorf("a stored report is said to be kept:\n%s", out)
 	}
 	// A report the server kept after a replacement says so.
-	replacedAt, deleteAfter := time.Date(2026, 11, 28, 21, 0, 0, 0, time.UTC), time.Date(2026, 12, 28, 21, 0, 0, 0, time.UTC)
+	replacedAt := time.Date(2026, 11, 28, 21, 0, 0, 0, time.UTC)
 	keptCopy := exported
-	keptCopy.ReplacedBy, keptCopy.ReplacedAt, keptCopy.DeleteAfter = 60, &replacedAt, &deleteAfter
-	if out := printed(keptCopy); !strings.Contains(out, "  kept after revision 60 replaced it on 2026-11-28T21:00:00Z; the server deletes it after 2026-12-28T21:00:00Z\n") {
-		test.Errorf("the output of a kept report lacks when it goes:\n%s", out)
+	keptCopy.ReplacedBy, keptCopy.ReplacedAt = 60, &replacedAt
+	if out := printed(keptCopy); !strings.Contains(out, "  kept after revision 60 replaced it on 2026-11-28T21:00:00Z; the server keeps it with no time limit unless the repository has a retention period\n") {
+		test.Errorf("the output of a kept report lacks how long it is kept:\n%s", out)
 	}
 
 	// An archived session, of an account without a username.

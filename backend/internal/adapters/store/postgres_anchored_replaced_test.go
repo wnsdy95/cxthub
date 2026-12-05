@@ -32,13 +32,12 @@ func replacedTestDoc(t *testing.T, ctx context.Context, st *PostgresStore, repo 
 }
 
 // replacedTestReport is a kept report of the session at the revision given,
-// naming the documents given, replaced at replacedTestAt and kept for the
-// retention.
+// naming the documents given, replaced at replacedTestAt.
 func replacedTestReport(t *testing.T, repo domain.ContentHash, id string, revision int64, docs ...domain.ContentHash) domain.AnchoredReplacedReport {
 	t.Helper()
 	session := replacedTestSession(t, repo, id, docs...)
 	session.Revision = revision
-	return domain.AnchoredReplacedReport{Session: session, ReplacedAt: replacedTestAt, ReplacedBy: revision + 1, DeleteAfter: replacedTestAt.Add(domain.AnchoredReplacedReportRetention)}
+	return domain.AnchoredReplacedReport{Session: session, ReplacedAt: replacedTestAt, ReplacedBy: revision + 1}
 }
 
 // replacedTestSession is a report of one segment whose conversation is one
@@ -124,12 +123,12 @@ func TestPGAnchoredReplacedReportKeepReadAndForget(t *testing.T) {
 		t.Fatalf("kept report read back otherwise:\n got %+v\nwant %+v", got, kept)
 	}
 	// Keeping the same revision again replaces what was kept of it.
-	kept.DeleteAfter = kept.DeleteAfter.Add(time.Hour)
+	kept.ReplacedAt, kept.ReplacedBy = kept.ReplacedAt.Add(time.Hour), kept.ReplacedBy+1
 	if err := st.KeepReplacedAnchoredReport(ctx, kept); err != nil {
 		t.Fatal(err)
 	}
-	if got, err := st.GetReplacedAnchoredReport(ctx, repo, domain.ProviderClaude, "session-1", 3); err != nil || !got.DeleteAfter.Equal(kept.DeleteAfter) {
-		t.Fatal("keeping a revision again did not replace it", got.DeleteAfter, err)
+	if got, err := st.GetReplacedAnchoredReport(ctx, repo, domain.ProviderClaude, "session-1", 3); err != nil || !got.ReplacedAt.Equal(kept.ReplacedAt) || got.ReplacedBy != kept.ReplacedBy {
+		t.Fatal("keeping a revision again did not replace it", got.ReplacedAt, got.ReplacedBy, err)
 	}
 	for name, read := range map[string]func() error{
 		"another revision": func() error {
@@ -221,10 +220,60 @@ func TestPGAnchoredReplacedReportKeepReadAndForget(t *testing.T) {
 	}
 }
 
-func TestPGAnchoredReplacedReportPurge(t *testing.T) {
-	st, ctx, repo := sessionArchivePG(t)
+// replacedRetentionPG is a repository of the test's own that belongs to a
+// CXTHub repository with no retention period, as a new one has.
+func replacedRetentionPG(t *testing.T, ctx context.Context, st *PostgresStore) (domain.Repository, domain.ContentHash) {
+	t.Helper()
+	owner := domain.User{ID: domain.NewID("user_"), Email: "retention@example.test", Name: "Synthetic retention owner", Username: domain.NewID("retention")}
+	if err := st.UpsertUser(ctx, owner); err != nil {
+		t.Fatal(err)
+	}
+	record := domain.Repository{ID: domain.NewID("ws_"), OwnerID: owner.ID, OwnerUsername: owner.Username, Name: "Synthetic retention", Slug: "retention", Visibility: domain.VisibilityPrivate}
+	if err := st.CreateRepository(ctx, record); err != nil {
+		t.Fatal(err)
+	}
+	repo := domain.HashContent([]byte(record.ID))
+	if _, err := st.PutRepo(ctx, domain.Repo{ID: repo, RepositoryID: record.ID}); err != nil {
+		t.Fatal(err)
+	}
+	record, err := st.GetRepository(ctx, record.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if record.ReplacedReportRetentionDays != 0 {
+		t.Fatal("a new repository has a retention period", record.ReplacedReportRetentionDays)
+	}
 	forgetReplacedPG(t, st, repo)
+	return record, repo
+}
+
+// setReplacedRetentionPG sets the retention period of the repository, in
+// days; 0 removes it.
+func setReplacedRetentionPG(t *testing.T, ctx context.Context, st *PostgresStore, record domain.Repository, days int) domain.Repository {
+	t.Helper()
+	record.ReplacedReportRetentionDays = days
+	if err := st.CreateRepository(ctx, record); err != nil {
+		t.Fatal(err)
+	}
+	got, err := st.GetRepository(ctx, record.ID)
+	if err != nil || got.ReplacedReportRetentionDays != days {
+		t.Fatal("the retention period read back", got.ReplacedReportRetentionDays, days, err)
+	}
+	var stored *int
+	if err := st.pool.QueryRow(ctx, `SELECT replaced_report_retention_days FROM repositories WHERE id=$1`, record.ID).Scan(&stored); err != nil {
+		t.Fatal(err)
+	}
+	if (days == 0) != (stored == nil) || (stored != nil && *stored != days) {
+		t.Fatal("no retention period is not stored as NULL", stored, days)
+	}
+	return got
+}
+
+func TestPGAnchoredReplacedReportPurge(t *testing.T) {
+	st, ctx, _ := sessionArchivePG(t)
+	record, repo := replacedRetentionPG(t, ctx, st)
 	removeAnchoredSessionsPG(t, st, repo)
+	day := 24 * time.Hour
 	onlyKept := replacedTestDoc(t, ctx, st, repo, "only the expired kept report names this")
 	stored := replacedTestDoc(t, ctx, st, repo, "a stored report names this too")
 	later := replacedTestDoc(t, ctx, st, repo, "a kept report that expires later names this too")
@@ -235,7 +284,7 @@ func TestPGAnchoredReplacedReportPurge(t *testing.T) {
 	}
 	first := replacedTestReport(t, repo, "session-1", 1, onlyKept, stored, later)
 	second := replacedTestReport(t, repo, "session-2", 1, later)
-	second.DeleteAfter = first.DeleteAfter.Add(30 * 24 * time.Hour)
+	second.ReplacedAt = first.ReplacedAt.Add(30 * day)
 	for _, kept := range []domain.AnchoredReplacedReport{first, second} {
 		if err := st.KeepReplacedAnchoredReport(ctx, kept); err != nil {
 			t.Fatal(err)
@@ -254,19 +303,29 @@ func TestPGAnchoredReplacedReportPurge(t *testing.T) {
 		return out
 	}
 
-	// Before the retention ends nothing is deleted.
-	if purge, reached := purgeReplacedPG(t, ctx, st, first.DeleteAfter.Add(-time.Second), repo); reached {
-		t.Fatal("a kept report was purged before its retention ended", purge)
+	// With no retention period, the default, nothing is ever deleted.
+	if purge, reached := purgeReplacedPG(t, ctx, st, first.ReplacedAt.Add(100*365*day), repo); reached {
+		t.Fatal("a kept report was purged in a repository with no retention period", purge)
 	}
 	if docs := held(); len(docs) != 3 {
-		t.Fatal("a document was deleted before the retention ended", docs)
+		t.Fatal("a document was deleted with no retention period", docs)
 	}
 
-	// Once it ends, the report goes, and of its documents the one nothing
-	// else names.
-	purge, reached := purgeReplacedPG(t, ctx, st, first.DeleteAfter, repo)
+	// With a period of 10 days, before it ends nothing is deleted.
+	record = setReplacedRetentionPG(t, ctx, st, record, 10)
+	if purge, reached := purgeReplacedPG(t, ctx, st, first.ReplacedAt.Add(10*day-time.Second), repo); reached {
+		t.Fatal("a kept report was purged before the retention period ended", purge)
+	}
+	if docs := held(); len(docs) != 3 {
+		t.Fatal("a document was deleted before the retention period ended", docs)
+	}
+
+	// Once it ends, only the older report goes, and of its documents the one
+	// nothing else names.
+	now := second.ReplacedAt.Add(day)
+	purge, reached := purgeReplacedPG(t, ctx, st, now, repo)
 	if !reached || purge.Reports != 1 || purge.Documents != 1 || purge.Left {
-		t.Fatal("the purge at the end of the retention", purge, reached)
+		t.Fatal("the purge at the end of the retention period", purge, reached)
 	}
 	if _, err := st.GetReplacedAnchoredReport(ctx, repo, domain.ProviderClaude, "session-1", 1); !errors.Is(err, domain.ErrNotFound) {
 		t.Fatal("the expired report is still kept", err)
@@ -275,18 +334,26 @@ func TestPGAnchoredReplacedReportPurge(t *testing.T) {
 		t.Fatal("the purge deleted a document still named, or kept one nothing names", docs)
 	}
 	if _, err := st.GetReplacedAnchoredReport(ctx, repo, domain.ProviderClaude, "session-2", 1); err != nil {
-		t.Fatal("a report not yet expired was purged", err)
+		t.Fatal("a report within the retention period was purged", err)
 	}
 	if got, err := st.GetAnchoredSession(ctx, repo, domain.ProviderClaude, "session-current"); err != nil || got.BodyHash != current.BodyHash {
 		t.Fatal("the purge touched a stored report", err)
 	}
-	if purge, reached := purgeReplacedPG(t, ctx, st, first.DeleteAfter, repo); reached {
+	if purge, reached := purgeReplacedPG(t, ctx, st, now, repo); reached {
 		t.Fatal("a repository with nothing expired was visited", purge)
 	}
 
-	// The later one ends in turn and takes its document with it.
-	if purge, reached := purgeReplacedPG(t, ctx, st, second.DeleteAfter, repo); !reached || purge.Reports != 1 || purge.Documents != 1 || purge.Left {
-		t.Fatal("the purge of the later report", purge, reached)
+	// Removing the period keeps the later report however late it is.
+	record = setReplacedRetentionPG(t, ctx, st, record, 0)
+	if purge, reached := purgeReplacedPG(t, ctx, st, now.Add(365*day), repo); reached {
+		t.Fatal("the purge went on after the retention period was removed", purge)
+	}
+
+	// A shorter period applies at the next pass: the later report, replaced
+	// one day ago, goes with a period of one day and takes its document.
+	record = setReplacedRetentionPG(t, ctx, st, record, 1)
+	if purge, reached := purgeReplacedPG(t, ctx, st, now, repo); !reached || purge.Reports != 1 || purge.Documents != 1 || purge.Left {
+		t.Fatal("the purge after the period was shortened", purge, reached)
 	}
 	if docs := held(); len(docs) != 1 || !docs[stored] {
 		t.Fatal("the documents left after both reports", docs)
@@ -297,7 +364,7 @@ func TestPGAnchoredReplacedReportPurge(t *testing.T) {
 	if err := st.KeepReplacedAnchoredReport(ctx, replacedTestReport(t, repo, "session-3", 1, gone)); err != nil {
 		t.Fatal(err)
 	}
-	if purge, reached := purgeReplacedPG(t, ctx, st, first.DeleteAfter, repo); !reached || purge.Reports != 1 || purge.Documents != 0 {
+	if purge, reached := purgeReplacedPG(t, ctx, st, now, repo); !reached || purge.Reports != 1 || purge.Documents != 0 {
 		t.Fatal("a document the repository does not hold was counted", purge, reached)
 	}
 
@@ -309,13 +376,13 @@ func TestPGAnchoredReplacedReportPurge(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if purge, reached := purgeReplacedPG(t, ctx, st, first.DeleteAfter, repo); !reached || purge.Reports != anchoredReplacedPurgeLimit || !purge.Left {
+	if purge, reached := purgeReplacedPG(t, ctx, st, now, repo); !reached || purge.Reports != anchoredReplacedPurgeLimit || !purge.Left {
 		t.Fatal("the first call of a full repository", purge, reached)
 	}
-	if purge, reached := purgeReplacedPG(t, ctx, st, first.DeleteAfter, repo); !reached || purge.Reports != 3 || purge.Left {
+	if purge, reached := purgeReplacedPG(t, ctx, st, now, repo); !reached || purge.Reports != 3 || purge.Left {
 		t.Fatal("the next call did not delete the rest", purge, reached)
 	}
-	if purge, reached := purgeReplacedPG(t, ctx, st, first.DeleteAfter, repo); reached {
+	if purge, reached := purgeReplacedPG(t, ctx, st, now, repo); reached {
 		t.Fatal("a repository with nothing left was visited", purge)
 	}
 
@@ -323,12 +390,45 @@ func TestPGAnchoredReplacedReportPurge(t *testing.T) {
 	if err := st.KeepReplacedAnchoredReport(ctx, replacedTestReport(t, repo, "session-4", 1)); err != nil {
 		t.Fatal(err)
 	}
-	if purge, err := st.PurgeNextReplacedAnchoredReports(ctx, first.DeleteAfter, repo); err != nil || purge.Repo == repo || (purge.Repo != "" && purge.Repo <= repo) {
+	if purge, err := st.PurgeNextReplacedAnchoredReports(ctx, now, repo); err != nil || purge.Repo == repo || (purge.Repo != "" && purge.Repo <= repo) {
 		t.Fatal("the purge visited a repository the cursor had passed", purge, err)
 	}
-	if purge, err := st.PurgeNextReplacedAnchoredReports(ctx, first.DeleteAfter, "not a hash"); err == nil || purge.Repo != "" {
+	if purge, err := st.PurgeNextReplacedAnchoredReports(ctx, now, "not a hash"); err == nil || purge.Repo != "" {
 		t.Fatal("a cursor that is not a repository", purge, err)
 	}
+}
+
+// A repository that belongs to no CXTHub repository has no retention period:
+// its kept reports stay.
+func TestPGAnchoredReplacedReportPurgeKeepsWithoutARepository(t *testing.T) {
+	st, ctx, repo := sessionArchivePG(t)
+	forgetReplacedPG(t, st, repo)
+	if err := st.KeepReplacedAnchoredReport(ctx, replacedTestReport(t, repo, "session-1", 1)); err != nil {
+		t.Fatal(err)
+	}
+	if purge, reached := purgeReplacedPG(t, ctx, st, replacedTestAt.Add(100*365*24*time.Hour), repo); reached {
+		t.Fatal("a kept report of a repository with no CXTHub repository was purged", purge)
+	}
+}
+
+// The column takes no period out of range, for a writer that skips the
+// application as for one that does not.
+func TestPGReplacedReportRetentionColumn(t *testing.T) {
+	st, ctx, _ := sessionArchivePG(t)
+	record, _ := replacedRetentionPG(t, ctx, st)
+	for _, days := range []int{0, -1, domain.MaxReplacedReportRetentionDays + 1} {
+		if _, err := st.pool.Exec(ctx, `UPDATE repositories SET replaced_report_retention_days=$2 WHERE id=$1`, record.ID, days); err == nil {
+			t.Errorf("the table took a period of %d days", days)
+		}
+	}
+	for _, days := range []int{-1, domain.MaxReplacedReportRetentionDays + 1} {
+		invalid := record
+		invalid.ReplacedReportRetentionDays = days
+		if err := st.CreateRepository(ctx, invalid); !errors.Is(err, domain.ErrValidation) {
+			t.Errorf("the store took a period of %d days: %v", days, err)
+		}
+	}
+	setReplacedRetentionPG(t, ctx, st, record, domain.MaxReplacedReportRetentionDays)
 }
 
 // The table keeps the promises for a writer that skips the application, and
@@ -337,11 +437,11 @@ func TestPGAnchoredReplacedReportTableConstraints(t *testing.T) {
 	st, ctx, repo := sessionArchivePG(t)
 	forgetReplacedPG(t, st, repo)
 	insert := `INSERT INTO anchored_session_replaced_reports(repo_id,provider,session_id,revision,uploader,body,body_hash,created_at,updated_at,
- archived_at,archived_by,replaced_at,replaced_by,delete_after) VALUES($1,$2,$3,$4,$5,'{}',$6,now(),now(),$7,$8,$9,$10,$11)`
+ archived_at,archived_by,replaced_at,replaced_by) VALUES($1,$2,$3,$4,$5,'{}',$6,now(),now(),$7,$8,$9,$10)`
 	hash := string(domain.HashContent([]byte("body")))
 	at := replacedTestAt
 	row := func(change func([]any)) []any {
-		args := []any{repo, "claude", "session-1", 2, "uploader-1", hash, nil, "", at, 3, at.Add(time.Hour)}
+		args := []any{repo, "claude", "session-1", 2, "uploader-1", hash, nil, "", at, 3}
 		if change != nil {
 			change(args)
 		}
@@ -361,7 +461,6 @@ func TestPGAnchoredReplacedReportTableConstraints(t *testing.T) {
 		"an archive account without the time": row(func(a []any) { a[3], a[7] = 8, "maintainer-1" }),
 		"replaced by itself":                  row(func(a []any) { a[3], a[9] = 9, 9 }),
 		"replaced by an earlier revision":     row(func(a []any) { a[3], a[9] = 10, 4 }),
-		"deleted as it is replaced":           row(func(a []any) { a[3], a[10] = 11, at }),
 		"a repository that does not exist":    row(func(a []any) { a[0] = domain.HashContent([]byte("no such repository")) }),
 	} {
 		if _, err := st.pool.Exec(ctx, insert, args...); err == nil {

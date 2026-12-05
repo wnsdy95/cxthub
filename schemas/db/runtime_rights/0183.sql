@@ -9,8 +9,10 @@
 -- The rights follow what each account may do on public.repos, as for the
 -- scripts of migrations 0161 to 0176: an account that reads repos reads the
 -- new table; an account that writes repos (INSERT) inserts, updates and
--- deletes rows in it (a kept report is deleted when its retention ends or its
--- session is removed). Nothing else is granted: no ownership and no DDL. Run
+-- deletes rows in it (a kept report is deleted when its repository's
+-- retention period ends or its session is removed). The column 0183 adds to
+-- repositories needs nothing: rights on repositories are given on the whole
+-- table. Nothing else is granted: no ownership and no DDL. Run
 -- it once, after migrate --apply, as the account that applied the
 -- migrations, with psql -v ON_ERROR_STOP=1 -f. Running it again changes
 -- nothing. See docs/DATABASE_MIGRATIONS.md.

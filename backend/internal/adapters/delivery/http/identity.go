@@ -406,6 +406,9 @@ func (s *Server) patchRepository(w http.ResponseWriter, r *http.Request) {
 		WebhookURL       *string `json:"webhook_url"`
 		Slug             *string `json:"slug"`
 		PublicRole       *string `json:"public_role"`
+		// ReplacedReportRetentionDays is the retention period of replaced
+		// session reports in days; 0 keeps them with no time limit.
+		ReplacedReportRetentionDays *int `json:"replaced_report_retention_days"`
 	}
 	if !s.decode(w, r, &body) {
 		return
@@ -422,6 +425,7 @@ func (s *Server) patchRepository(w http.ResponseWriter, r *http.Request) {
 	patch.WebhookURL = body.WebhookURL
 	patch.Slug = body.Slug
 	patch.PublicRole = body.PublicRole
+	patch.ReplacedReportRetentionDays = body.ReplacedReportRetentionDays
 	u, _ := userFrom(r.Context())
 	out, err := s.id.UpdateRepositorySettings(r.Context(), u.ID, r.PathValue("repositoryID"), patch)
 	if err == nil && body.GHVisibilitySync != nil && *body.GHVisibilitySync {

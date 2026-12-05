@@ -5,6 +5,7 @@ package app
 import (
 	"context"
 	"errors"
+	"slices"
 	"testing"
 	"time"
 
@@ -22,6 +23,12 @@ type replacedPG struct {
 	repo    domain.ContentHash
 	member  context.Context
 	suffix  string
+	// identity changes the repository's settings; owner manages the
+	// repository, memberID only reports sessions in it.
+	identity   *IdentityService
+	repository string
+	owner      string
+	memberID   string
 }
 
 func newReplacedPG(t *testing.T) *replacedPG {
@@ -52,7 +59,8 @@ func newReplacedPG(t *testing.T) *replacedPG {
 	if _, err := storage.PutRepo(ctx, current); err != nil {
 		t.Fatal(err)
 	}
-	return &replacedPG{t: t, service: service, storage: storage, repo: repo, member: anchoredActor(users["member"]), suffix: suffix}
+	return &replacedPG{t: t, service: service, storage: storage, repo: repo, member: anchoredActor(users["member"]), suffix: suffix,
+		identity: NewIdentityService(nil, storage), repository: repository.ID, owner: users["owner"], memberID: users["member"]}
 }
 
 // document stores a conversation of one event per text.
@@ -164,8 +172,8 @@ func TestPGReplacementThatDropsRecordsKeepsTheEarlierReport(t *testing.T) {
 	if !ok {
 		t.Fatal("the report that was replaced is not kept")
 	}
-	if kept.ReplacedBy != 3 || kept.ReplacedAt.Before(before.Add(-time.Second)) || !kept.DeleteAfter.Equal(kept.ReplacedAt.Add(domain.AnchoredReplacedReportRetention)) {
-		t.Fatal("what the kept report says", kept.ReplacedBy, kept.ReplacedAt, kept.DeleteAfter)
+	if kept.ReplacedBy != 3 || kept.ReplacedAt.Before(before.Add(-time.Second)) || kept.ReplacedAt.After(time.Now().Add(time.Second)) {
+		t.Fatal("what the kept report says", kept.ReplacedBy, kept.ReplacedAt)
 	}
 	if docs := kept.Session.Body.Content.Docs(); kept.Session.Revision != 2 || kept.Session.Body.Records != 3 || len(docs) != 1 || docs[0] != full {
 		t.Fatal("the kept report is not the one replaced", kept.Session.Revision, kept.Session.Body.Records, docs)
@@ -239,10 +247,43 @@ func (shifted shiftedReplacedStore) PurgeNextReplacedAnchoredReports(ctx context
 	return shifted.PostgresStore.PurgeNextReplacedAnchoredReports(ctx, now.Add(shifted.by), after)
 }
 
-// The maintenance deletes a kept report once its retention ends, and its
-// documents nothing else names; not before.
-func TestPGMaintenanceDeletesAKeptReportAfterItsRetention(t *testing.T) {
+// setRetention sets the repository's retention period as the actor given.
+func (f *replacedPG) setRetention(actor string, days int) error {
+	f.t.Helper()
+	record, err := f.identity.UpdateRepositorySettings(systemTestContext(), actor, f.repository, RepositoryPatch{ReplacedReportRetentionDays: &days})
+	if err == nil && record.ReplacedReportRetentionDays != days {
+		f.t.Fatal("the retention period the update returned", record.ReplacedReportRetentionDays, days)
+	}
+	return err
+}
+
+// purge runs the maintenance as if the time were by later, until it has
+// visited every repository due.
+func (f *replacedPG) purge(by time.Duration) {
+	f.t.Helper()
+	worker, err := systemmaintenance.NewReplaced(systemmaintenance.ReplacedConfig{Profile: systemmaintenance.Complete, Store: shiftedReplacedStore{PostgresStore: f.storage, by: by}})
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	// Other tests' repositories may be due too; a tick visits sixteen.
+	for range 20 {
+		visited, err := worker.Process(systemTestContext())
+		if err != nil {
+			f.t.Fatal(err)
+		}
+		if visited == 0 {
+			return
+		}
+	}
+}
+
+// By default the server keeps a replaced report with no time limit. Once a
+// manager sets a retention period, the next maintenance run deletes the kept
+// reports older than it, and the documents nothing else names; a change of
+// the period applies at the next run.
+func TestPGMaintenanceDeletesAKeptReportAfterTheRetentionPeriod(t *testing.T) {
 	f := newReplacedPG(t)
+	day := 24 * time.Hour
 	partial := f.document("Plan the parser.")
 	only := f.document("Plan the parser.", "Planned.", "Write it.")
 	f.put(f.report(only, "m1", "m3", 3))
@@ -251,35 +292,104 @@ func TestPGMaintenanceDeletesAKeptReportAfterItsRetention(t *testing.T) {
 	if _, ok := f.kept(1); !ok {
 		t.Fatal("the replaced report was not kept")
 	}
-	purge := func(by time.Duration) {
-		t.Helper()
-		worker, err := systemmaintenance.NewReplaced(systemmaintenance.ReplacedConfig{Profile: systemmaintenance.Complete, Store: shiftedReplacedStore{PostgresStore: f.storage, by: by}})
-		if err != nil {
-			t.Fatal(err)
-		}
-		// Other tests' repositories may be due too; a tick visits sixteen.
-		for range 20 {
-			visited, err := worker.Process(systemTestContext())
-			if err != nil {
-				t.Fatal(err)
-			}
-			if visited == 0 {
-				return
-			}
-		}
-	}
-	purge(domain.AnchoredReplacedReportRetention - time.Hour)
+
+	// No period: kept however late it is.
+	f.purge(100 * 365 * day)
 	if _, ok := f.kept(1); !ok || !f.stored(only) {
-		t.Fatal("the kept report or its document went before the retention ended")
+		t.Fatal("the kept report or its document went with no retention period")
 	}
-	purge(domain.AnchoredReplacedReportRetention + time.Hour)
+
+	// A period of 30 days: kept before it ends.
+	if err := f.setRetention(f.owner, 30); err != nil {
+		t.Fatal(err)
+	}
+	f.purge(30*day - time.Hour)
+	if _, ok := f.kept(1); !ok || !f.stored(only) {
+		t.Fatal("the kept report or its document went before the retention period ended")
+	}
+
+	// Shortened to 10 days, the next run deletes it, with the document only
+	// it named.
+	if err := f.setRetention(f.owner, 10); err != nil {
+		t.Fatal(err)
+	}
+	f.purge(10*day + time.Hour)
 	if _, ok := f.kept(1); ok {
-		t.Fatal("the kept report outlived its retention")
+		t.Fatal("the kept report outlived the retention period")
 	}
 	if f.stored(only) || !f.stored(partial) {
-		t.Fatal("after the retention", f.stored(only), f.stored(partial))
+		t.Fatal("after the retention period", f.stored(only), f.stored(partial))
 	}
 	if session, err := f.service.GetAnchoredSession(f.member, f.repo, domain.ProviderClaude, "session-1"); err != nil || session.Revision != 2 {
 		t.Fatal("the purge touched the stored report", session.Revision, err)
+	}
+}
+
+// Only a manager of the repository sets the period, and only to a whole
+// number of days from 1 to 3650, or 0 for no time limit.
+func TestPGOnlyManagersSetTheReplacedReportRetention(t *testing.T) {
+	f := newReplacedPG(t)
+	if err := f.setRetention(f.memberID, 7); !errors.Is(err, domain.ErrForbidden) {
+		t.Fatal("a member set the retention period", err)
+	}
+	for _, days := range []int{-1, domain.MaxReplacedReportRetentionDays + 1} {
+		if err := f.setRetention(f.owner, days); !errors.Is(err, domain.ErrValidation) {
+			t.Fatal("a period of", days, err)
+		}
+	}
+	record, err := f.storage.GetRepository(systemTestContext(), f.repository)
+	if err != nil || record.ReplacedReportRetentionDays != 0 {
+		t.Fatal("a refused change was stored", record.ReplacedReportRetentionDays, err)
+	}
+	for _, days := range []int{domain.MaxReplacedReportRetentionDays, 1, 0} {
+		if err := f.setRetention(f.owner, days); err != nil {
+			t.Fatal("a manager could not set", days, err)
+		}
+	}
+}
+
+// A change of the period in an organization's repository writes an audit
+// entry that says what it changed from and to; an update that leaves it as
+// it was writes none for it.
+func TestPGReplacedReportRetentionChangeIsAudited(t *testing.T) {
+	_, storage, _ := collaborationPG(t)
+	fixture := makeTeamFixture(t, storage)
+	ctx := systemTestContext()
+	set := func(actor string, days int) error {
+		_, err := fixture.identity.UpdateRepositorySettings(ctx, actor, fixture.repository.ID, RepositoryPatch{ReplacedReportRetentionDays: &days})
+		return err
+	}
+	reasons := func() []string {
+		t.Helper()
+		events, err := storage.ListOrganizationAudit(ctx, fixture.organization.ID, 100)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var out []string
+		for _, event := range events {
+			if event.Action == "repository.replaced_report_retention.updated" {
+				if event.TargetType != "repository" || event.TargetID != fixture.repository.ID || event.ActorID != fixture.owner.ID {
+					t.Fatalf("the audit entry names another change: %+v", event)
+				}
+				out = append(out, event.Reason)
+			}
+		}
+		slices.Sort(out)
+		return out
+	}
+	if err := set(fixture.member.ID, 30); !errors.Is(err, domain.ErrForbidden) {
+		t.Fatal("an organization member who does not manage the repository set the period", err)
+	}
+	if err := set(fixture.owner.ID, 30); err != nil {
+		t.Fatal(err)
+	}
+	if err := set(fixture.owner.ID, 30); err != nil {
+		t.Fatal(err)
+	}
+	if err := set(fixture.owner.ID, 0); err != nil {
+		t.Fatal(err)
+	}
+	if got, want := reasons(), []string{"retention days: 30 -> none", "retention days: none -> 30"}; !slices.Equal(got, want) {
+		t.Fatalf("the audit entries of the retention period\n got %q\nwant %q", got, want)
 	}
 }

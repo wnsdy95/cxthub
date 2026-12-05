@@ -218,7 +218,7 @@ func TestRuntimeRights0176NameTheTableTheMigrationCreates(t *testing.T) {
 
 // The rights script of migration 0183 names the table 0183 creates, and no
 // other, and lets writers delete from it: a kept report is deleted when its
-// retention ends or its session is removed. 0177 creates no table.
+// repository's retention period ends or its session is removed. 0177 creates no table.
 func TestRuntimeRights0183NameTheTableTheMigrationCreates(t *testing.T) {
 	if created := migrationTables(t, 177, 177); len(created) != 0 {
 		t.Fatalf("0177 creates %v, which no rights script names", created)

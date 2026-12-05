@@ -1603,6 +1603,7 @@ components:
         archived: { type: boolean, description: "Archived (read-only) — actions beyond viewer result in 403" }
         webhook_url: { type: string, description: "Notification webhook (compatible with Slack incoming webhook)" }
         public_role: { type: string, enum: ["", viewer, puller], description: "Public role for non-members (including anonymous, '' = viewer)" }
+        replaced_report_retention_days: { type: integer, minimum: 1, maximum: 3650, description: "Days the server keeps a session report that a report dropping records replaced, with the conversation only it names. Absent = kept with no time limit (the default)." }
         created_at: { type: string, format: date-time }
 
     Membership:
@@ -4646,7 +4647,7 @@ paths:
       summary: Update repository settings section — owner only
       description: |
         visibility(gh_visibility_sync on = 409 lock), secrets_policy/settings_policy,
-        gh_visibility_sync(on = immediate 1-time sync run).
+        gh_visibility_sync(on = immediate 1-time sync run), replaced_report_retention_days.
       tags: [repositories]
       requestBody:
         required: true
@@ -4663,6 +4664,7 @@ paths:
                 webhook_url: { type: string, description: "Slack incoming webhook compatible. Empty string = disable" }
                 slug: { type: string, description: "Manually change URL segment (unicode allowed, unique within owner 409)" }
                 public_role: { type: string, enum: ["", viewer, puller], description: "Public default role for non-members ('' | viewer | puller)" }
+                replaced_report_retention_days: { type: integer, minimum: 0, maximum: 3650, description: "Days to keep replaced session reports before the maintenance deletes them. 0 = keep with no time limit (the default). The change applies at the next maintenance run and writes an audit entry." }
       responses:
         "200":
           description: OK

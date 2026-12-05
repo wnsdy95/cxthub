@@ -78,6 +78,8 @@ export interface Repository {
   webhook_url?: string;
 /** Default role for public members (including anonymous) — '' (viewer) | 'viewer' | 'puller' */
   public_role?: string;
+/** Days the server keeps a replaced session report; absent = kept with no time limit. */
+  replaced_report_retention_days?: number;
   created_at: string;
 }
 
@@ -166,6 +168,8 @@ export interface RepositoryPatch {
   webhook_url?: string;
   slug?: string;
   public_role?: 'viewer' | 'puller';
+  /** Days to keep replaced session reports; 0 = keep with no time limit. */
+  replaced_report_retention_days?: number;
 }
 
 export interface Membership {

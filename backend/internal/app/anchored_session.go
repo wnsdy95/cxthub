@@ -59,8 +59,9 @@ func anchoredOwn(reader, account string) bool { return reader != "" && reader ==
 // session, replacing that session's earlier report. A session belongs to the
 // account that first reported it. The same content again changes nothing.
 // When the new report drops records the earlier one held, the earlier one is
-// kept for recovery, with its conversation, for
-// domain.AnchoredReplacedReportRetention.
+// kept for recovery, with its conversation, with no time limit or for the
+// retention period a manager set for the repository
+// (domain.Repository.ReplacedReportRetentionDays).
 //
 // A report that is stored moves the repository revision: the Sessions tab
 // shows it, and an open page follows the revision to know when to read again.
@@ -163,19 +164,19 @@ func (s *Service) PutAnchoredSession(ctx context.Context, repo domain.ContentHas
 		// A report that leaves out records the earlier one held is what a CLI
 		// that read the session's records only in part sends. It is taken,
 		// and the earlier report is kept as it was, with every document it
-		// names, for an operator to recover the session from until its
-		// retention ends (domain.AnchoredReplacedReport). The documents it
+		// names, for an operator to recover the session from, until the
+		// repository's retention period ends if it has one
+		// (domain.AnchoredReplacedReport). The documents it
 		// names then count as in use, so the loop below deletes none of them.
 		// A store that keeps nothing deletes them below, as before.
 		if replaces && domain.AnchoredRecordsDropped(existing.Body, body) {
 			if keeper, ok := s.meta.(outbound.AnchoredReplacedReportStore); ok {
-				replaced := domain.AnchoredReplacedReport{Session: existing, ReplacedAt: now, ReplacedBy: next.Revision, DeleteAfter: now.Add(domain.AnchoredReplacedReportRetention)}
+				replaced := domain.AnchoredReplacedReport{Session: existing, ReplacedAt: now, ReplacedBy: next.Revision}
 				if err := keeper.KeepReplacedAnchoredReport(bound, replaced); err != nil {
 					return domain.AnchoredSessionReceipt{}, err
 				}
-				log.Printf("session report %s %s %s: revision %d (%d records) replaces revision %d (%d records) and drops records; revision %d is kept with its %d conversation document(s) until %s",
-					repo, provider, sessionID, next.Revision, body.Records, existing.Revision, existing.Body.Records, existing.Revision, len(existing.Body.Content.Docs()),
-					replaced.DeleteAfter.Format(time.RFC3339))
+				log.Printf("session report %s %s %s: revision %d (%d records) replaces revision %d (%d records) and drops records; revision %d is kept with its %d conversation document(s) for the repository's retention period, with no time limit unless one is set",
+					repo, provider, sessionID, next.Revision, body.Records, existing.Revision, existing.Body.Records, existing.Revision, len(existing.Body.Content.Docs()))
 			}
 		}
 		// A document the earlier report named and this one does not is no

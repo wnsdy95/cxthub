@@ -41,7 +41,7 @@ var captureLeftoverChanged = []string{
 // on their own.
 var (
 	captureLeftoverLaterTables  = []string{"anchored_session_usage", "billing_subscriptions", "billing_events", "billing_state", "repository_transfers", "anchored_session_replaced_reports"}
-	captureLeftoverLaterColumns = map[string][]string{"users": {"show_token_activity"}}
+	captureLeftoverLaterColumns = map[string][]string{"users": {"show_token_activity"}, "repositories": {"replaced_report_retention_days"}}
 )
 
 // The rows of every table that stays and that 0171 must not change.
@@ -194,6 +194,10 @@ func TestPGDropCaptureLeftoversKeepsWhatStays(test *testing.T) {
 	users := captureLeftoverText(test, ctx, storage, `SELECT count(*)::text FROM users`)
 	if n, err := storage.ApplyPublicMigrations(ctx, bundle); err != nil || n != 9 {
 		test.Fatal("apply 0171 to 0178 and 0183 with the operator path", n, err)
+	}
+	// 0183 adds a column no repository has a value in: no retention period.
+	if set := captureLeftoverText(test, ctx, storage, `SELECT count(*)::text FROM repositories WHERE replaced_report_retention_days IS NOT NULL`); set != "0" {
+		test.Fatal("0183 gave repositories a retention period", set)
 	}
 	// 0172 adds an empty table, and a column every user has at its default.
 	if added := captureLeftoverText(test, ctx, storage, `SELECT (SELECT count(*) FROM anchored_session_usage)||' '||(SELECT count(*) FROM users WHERE show_token_activity)`); added != "0 "+users {
