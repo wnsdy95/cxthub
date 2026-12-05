@@ -934,11 +934,26 @@ var (
 // Git runs that hook before the push and has no hook after it, and what a
 // push changes in this clone, origin's branches, is there to read only when
 // that process has ended.
+//
+// pushing is the number the hook script passes; platform.HookGitProcess
+// turns it into the process to wait for. Where none is found, as on Windows
+// when no git.exe is among this process's ancestors, the collector is woken
+// at once, as by any other hook.
 func SpawnWakeAfterPush(cwd string, pushing int) {
 	if !segmentCollectorWanted(cwd) {
 		return
 	}
-	spawnDetached(cwd, "git-hook", wakeAfterPush, strconv.Itoa(pushing))
+	git, found := platform.HookGitProcess(pushing)
+	if !found {
+		SpawnSegmentCollector(cwd)
+		return
+	}
+	defer git.Close()
+	exe, err := os.Executable()
+	if err != nil {
+		return
+	}
+	_ = platform.SpawnDetachedWaitingFor(git, cwd, exe, "git-hook", wakeAfterPush)
 }
 
 // processRuns reports whether a process with this number exists. A process
@@ -950,17 +965,26 @@ func processRuns(process int) bool { return platform.StateOf(process) == platfor
 // nothing and decides nothing, and whether the push changed anything is for
 // the collector to find. It holds no lock, so collectors other hooks wake run
 // while it waits.
+//
+// On Windows pushing names a handle of the Git process that this process
+// inherited, which is waited on (platform.WaitForInherited); elsewhere it is
+// the process number.
 func runWakeAfterPush(ctx context.Context, c *Container, cwd, pushing string) error {
-	process, err := strconv.Atoi(pushing)
-	if err != nil || process <= 1 || c == nil || c.WakeSegmentCollector == nil {
+	if c == nil || c.WakeSegmentCollector == nil {
 		return nil
 	}
 	ctx, cancel := context.WithTimeout(ctx, wakeAfterPushLimit)
 	defer cancel()
-	for processRuns(process) && ctx.Err() == nil {
-		select {
-		case <-ctx.Done():
-		case <-time.After(wakeAfterPushPoll):
+	if !platform.WaitForInherited(ctx, pushing, wakeAfterPushPoll) {
+		process, err := strconv.Atoi(pushing)
+		if err != nil || process <= 1 {
+			return nil
+		}
+		for processRuns(process) && ctx.Err() == nil {
+			select {
+			case <-ctx.Done():
+			case <-time.After(wakeAfterPushPoll):
+			}
 		}
 	}
 	// The push is noted before the collector is woken, so that the run this

@@ -168,6 +168,19 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   runs it, and refuses settings whose file names differ only in case. Linux
   and macOS are unchanged.
 
+- The Windows preview of `cxt` (`CXT_WINDOWS_PREVIEW=1`) waits for the Git
+  process that pushes by a handle of it found among the pre-push hook's
+  ancestors (Git for Windows' sh passes no Windows process number), asks the
+  update question in Windows terminals and Git Bash, runs the background
+  update check from the system drive, reads Claude Code's managed settings
+  at `C:\Program Files\ClaudeCode\managed-settings.json`, and rewrites
+  cxt's hook scripts that a CRLF checkout broke. `cxt doctor` warns about a
+  hooks folder inside the worktree, a repository in a OneDrive folder and a
+  clone shared between Windows and WSL (also from the Linux build in WSL,
+  for a clone under `/mnt/<drive>`), and names `winget install SQLite.SQLite`
+  for Codex records that need sqlite3. macOS, and Linux outside WSL, are
+  unchanged.
+
 ### Fixed
 
 - `cxt help` shows `cxt update auto` without a value, which says whether
