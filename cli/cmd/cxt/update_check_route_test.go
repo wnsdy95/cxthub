@@ -5,6 +5,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 	"time"
 
@@ -50,6 +51,9 @@ func (routeInstaller) Restore(context.Context, domain.ProgramTarget, domain.Upda
 // where no collector runs, reaches the updater's check, and reads no
 // repository on the way: no configuration, no container, no git.
 func TestUpdateCheckHookReachesTheUpdaterAlone(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("cxt keeps no update state on Windows yet, so the check records nothing there (selfupdate's TestWindowsFailsClosed)")
+	}
 	home := t.TempDir()
 	testenv.SetHome(t, home)
 	cwd := t.TempDir()

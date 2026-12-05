@@ -40,6 +40,7 @@ type fixture struct {
 
 func newFixture(t *testing.T, change func(*fixture)) *fixture {
 	t.Helper()
+	requireUpdateState(t)
 	f := &fixture{t: t, key: newTestKey(t), program: fakeProgram("9.9.9"), env: map[string]string{}, now: time.Date(2026, 12, 5, 9, 0, 0, 0, time.UTC),
 		goos: "linux", goarch: "amd64", autoAfterFromNowDiff: -time.Hour}
 	f.home = t.TempDir()

@@ -19,6 +19,13 @@ import (
 
 func testStore(t *testing.T, env map[string]string) (*Store, string) {
 	t.Helper()
+	requireUpdateState(t)
+	return newTestStore(t, env)
+}
+
+// newTestStore is testStore on every system.
+func newTestStore(t *testing.T, env map[string]string) (*Store, string) {
+	t.Helper()
 	home := t.TempDir()
 	return NewStore(StoreOptions{Home: home, SystemFile: filepath.Join(home, "system-update.json"), Getenv: func(k string) string { return env[k] }, Root: boolPtr(false)}), home
 }
