@@ -43,7 +43,7 @@ func (p StoragePolicy) Validate() error {
 		}
 		if terms.StoragePerUnit {
 			if p.IncludedBytes <= 0 || p.IncludedBytes%terms.StorageBytes != 0 {
-				return fmt.Errorf("%w: %s includes %d bytes for each bundle", ErrValidation, p.Plan, terms.StorageBytes)
+				return fmt.Errorf("%w: %s includes %d bytes for each unit", ErrValidation, p.Plan, terms.StorageBytes)
 			}
 		} else if p.IncludedBytes != terms.StorageBytes {
 			return fmt.Errorf("%w: %s includes %d bytes", ErrValidation, p.Plan, terms.StorageBytes)
@@ -53,12 +53,15 @@ func (p StoragePolicy) Validate() error {
 }
 
 // billingStorageTerms answers the billing terms behind a storage plan that
-// billing puts on a space. enterprise_pool, which billing writes no more,
-// keeps the terms it was written with: 1 TiB for each bundle.
+// billing puts on a space: Pro's 10 GiB for each seat. basic and
+// enterprise_pool, which billing writes no more, keep the terms they were
+// written with: 10 GiB, and 1 TiB for each bundle.
 func billingStorageTerms(plan string) (BillingPlanTerms, bool) {
 	switch plan {
-	case string(BillingTierBasic), string(BillingTierPro):
-		return BillingTerms(BillingTier(plan))
+	case string(BillingTierPro):
+		return BillingTerms(BillingTierPro)
+	case string(BillingTierBasic):
+		return BillingPlanTerms{Tier: BillingTierBasic, StorageBytes: 10 * GiB, StorageLimited: true}, true
 	case StoragePlanEnterprisePool:
 		return BillingPlanTerms{Tier: BillingTierEnterprise, StorageBytes: TiB, StoragePerUnit: true, StorageLimited: true}, true
 	}

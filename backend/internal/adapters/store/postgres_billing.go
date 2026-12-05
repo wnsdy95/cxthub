@@ -142,9 +142,17 @@ func (s *PostgresStore) BillingSubscriptionsToRefresh(ctx context.Context, updat
 		ORDER BY updated_at, subscription_id LIMIT $3`, updatedBefore, pendingSince, limit)
 }
 
-func (s *PostgresStore) ActiveEnterpriseSubscriptions(ctx context.Context) ([]domain.BillingSubscription, error) {
+func (s *PostgresStore) ActiveCountedSubscriptions(ctx context.Context) ([]domain.BillingSubscription, error) {
 	return s.queryBillingSubscriptions(ctx, `SELECT `+billingSubscriptionColumns+` FROM billing_subscriptions
-		WHERE provider='paypal' AND tier='enterprise' AND subject_kind='enterprise' AND status='ACTIVE' ORDER BY subscription_id`)
+		WHERE provider='paypal' AND status='ACTIVE'
+		  AND ((tier='pro' AND subject_kind='namespace') OR (tier='enterprise' AND subject_kind='enterprise')) ORDER BY subscription_id`)
+}
+
+func (s *PostgresStore) BillingPromotionUsed(ctx context.Context, account, except string) (bool, error) {
+	var used bool
+	err := s.db(ctx).QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM billing_subscriptions
+		WHERE provider='paypal' AND created_by=$1 AND subscription_id<>$2 AND promo AND activated_at IS NOT NULL)`, account, except).Scan(&used)
+	return used, err
 }
 
 func (s *PostgresStore) RecordBillingEvent(ctx context.Context, provider, id, kind, resource string) (bool, error) {
@@ -206,10 +214,6 @@ func (s *PostgresStore) ApplyBillingPolicies(ctx context.Context, subject *domai
 	case subject.Kind == domain.BillingSubjectEnterprise:
 		query += ` WHERE eo.enterprise_id=$1`
 		args = append(args, subject.ID)
-	case subject.Kind == domain.BillingSubjectRepository:
-		// A repository's plan is not a policy of its space: storage is not
-		// counted by repository yet.
-		return 0, nil
 	default:
 		return 0, domain.ErrValidation
 	}
@@ -250,8 +254,8 @@ func (s *PostgresStore) ApplyBillingPolicies(ctx context.Context, subject *domai
 	return changed, nil
 }
 
-// billingPolicyFor decides a space's storage policy: the pool of its
-// enterprise while the enterprise is on Enterprise, else its own plan.
+// billingPolicyFor decides a space's storage policy: its enterprise's while
+// the enterprise is on Enterprise (measurement only), else its own plan's.
 func billingPolicyFor(space billingSpaceRow, subs map[domain.BillingSubject][]domain.BillingSubscription, now time.Time) domain.StoragePolicy {
 	if space.enterprise != "" {
 		e := domain.BestEntitlement(subs[domain.BillingSubject{Kind: domain.BillingSubjectEnterprise, ID: space.enterprise}], now)
@@ -263,7 +267,7 @@ func billingPolicyFor(space billingSpaceRow, subs map[domain.BillingSubject][]do
 }
 
 // putBillingPolicy puts a billing plan on one space (in the caller's
-// transaction, if any) through cxt_billing_put_policy (0175): the server's
+// transaction, if any) through cxt_billing_put_policy (0175, 0178): the server's
 // runtime account may not write the policy columns of storage_accounts
 // itself. The function changes nothing on a space with the same policy or
 // with a plan the operator provisioned, records a change in the storage
@@ -283,27 +287,14 @@ func (s *PostgresStore) putBillingPolicy(ctx context.Context, ns string, p domai
 }
 
 // billingManaged selects the subjects an account manages: its personal
-// space, the organizations it owns, the repositories of both (Basic is
-// managed by the owners of the repository's space), the repositories of
-// other spaces it holds the owner role on (every owner of a repository may
-// pay for it: its primary owner, owner_id, as domain.RepositoryRole has it,
-// or an owner through its own membership), and the enterprises it owns. The
-// last column is a repository's space. A repository appears once: one of a
-// space the account manages is not repeated for its membership.
-const billingManaged = `WITH spaces AS (
-	  SELECT n.id, 'user' AS kind, n.slug, coalesce(nullif(u.name,''), n.slug) AS name FROM namespaces n JOIN users u ON u.id=n.user_id WHERE n.kind='user' AND n.user_id=$1
-	  UNION ALL
-	  SELECT n.id, 'organization', n.slug, o.name FROM organization_memberships m JOIN organizations o ON o.id=m.organization_id JOIN namespaces n ON n.id=o.namespace_id
-	  WHERE m.user_id=$1 AND m.role='owner')
-	SELECT 'namespace', sp.id, sp.kind, sp.slug, sp.name, '' FROM spaces sp
+// space, the organizations it owns, and the enterprises it owns.
+const billingManaged = `SELECT 'namespace', n.id, 'user', n.slug, coalesce(nullif(u.name,''), n.slug) FROM namespaces n JOIN users u ON u.id=n.user_id
+	WHERE n.kind='user' AND n.user_id=$1
 	UNION ALL
-	SELECT 'repository', r.id, 'repository', sp.slug||'/'||r.slug, r.name, sp.id FROM repositories r JOIN spaces sp ON sp.id=r.owner_namespace_id
+	SELECT 'namespace', n.id, 'organization', n.slug, o.name FROM organization_memberships m JOIN organizations o ON o.id=m.organization_id JOIN namespaces n ON n.id=o.namespace_id
+	WHERE m.user_id=$1 AND m.role='owner'
 	UNION ALL
-	SELECT 'repository', r.id, 'repository', n.slug||'/'||r.slug, r.name, n.id FROM repositories r JOIN namespaces n ON n.id=r.owner_namespace_id
-	WHERE (r.owner_id=$1 OR EXISTS (SELECT 1 FROM memberships rm WHERE rm.repository_id=r.id AND rm.user_id=$1 AND rm.role='owner'))
-	  AND NOT EXISTS (SELECT 1 FROM spaces sp WHERE sp.id=r.owner_namespace_id)
-	UNION ALL
-	SELECT 'enterprise', e.id, 'enterprise', e.slug, coalesce(e.record->>'name', e.slug), '' FROM enterprise_memberships em JOIN enterprises e ON e.id=em.enterprise_id
+	SELECT 'enterprise', e.id, 'enterprise', e.slug, coalesce(e.record->>'name', e.slug) FROM enterprise_memberships em JOIN enterprises e ON e.id=em.enterprise_id
 	WHERE em.user_id=$1 AND em.role='owner'`
 
 func (s *PostgresStore) BillingManagedSubjects(ctx context.Context, account string) ([]outbound.BillingSubjectInfo, error) {
@@ -315,47 +306,22 @@ func (s *PostgresStore) BillingManagedSubjects(ctx context.Context, account stri
 		return nil, err
 	}
 	defer rows.Close()
-	var spaces, repositories []outbound.BillingSubjectInfo
+	out := []outbound.BillingSubjectInfo{}
 	for rows.Next() {
 		var info outbound.BillingSubjectInfo
-		var kind, parent string
-		if err := rows.Scan(&kind, &info.Subject.ID, &info.Kind, &info.Slug, &info.Name, &parent); err != nil {
+		var kind string
+		if err := rows.Scan(&kind, &info.Subject.ID, &info.Kind, &info.Slug, &info.Name); err != nil {
 			return nil, err
 		}
 		info.Subject.Kind = domain.BillingSubjectKind(kind)
-		if parent != "" {
-			info.Parent = &domain.BillingSubject{Kind: domain.BillingSubjectNamespace, ID: parent}
-			repositories = append(repositories, info)
-			continue
-		}
-		spaces = append(spaces, info)
+		out = append(out, info)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err
 	}
-	// Each space is followed by its repositories: the personal space first,
-	// then the organizations, then the enterprises; last, the repositories
-	// the account owns in spaces it does not manage.
-	sort.SliceStable(spaces, func(i, j int) bool { return billingKindOrder(spaces[i].Kind) < billingKindOrder(spaces[j].Kind) })
-	out := []outbound.BillingSubjectInfo{}
-	managed := map[string]bool{}
-	for _, space := range spaces {
-		out = append(out, space)
-		if space.Subject.Kind == domain.BillingSubjectNamespace {
-			managed[space.Subject.ID] = true
-		}
-		for _, r := range repositories {
-			if r.Parent.ID == space.Subject.ID {
-				out = append(out, r)
-			}
-		}
-	}
-	for _, r := range repositories {
-		if !managed[r.Parent.ID] {
-			r.Elsewhere = true
-			out = append(out, r)
-		}
-	}
+	// The personal space first, then the organizations, then the
+	// enterprises, each by slug.
+	sort.SliceStable(out, func(i, j int) bool { return billingKindOrder(out[i].Kind) < billingKindOrder(out[j].Kind) })
 	return out, nil
 }
 
@@ -370,16 +336,6 @@ func (s *PostgresStore) BillingFindSubject(ctx context.Context, kind domain.Bill
 	case domain.BillingSubjectEnterprise:
 		info.Kind = "enterprise"
 		err = s.db(ctx).QueryRow(ctx, `SELECT e.id, e.slug, coalesce(e.record->>'name', e.slug) FROM enterprises e WHERE lower(e.slug)=lower($1)`, slug).Scan(&info.Subject.ID, &info.Slug, &info.Name)
-	case domain.BillingSubjectRepository:
-		owner, name, ok := strings.Cut(slug, "/")
-		if !ok || owner == "" || name == "" || strings.Contains(name, "/") {
-			return outbound.BillingSubjectInfo{}, domain.ErrNotFound
-		}
-		info.Kind = "repository"
-		var parent string
-		err = s.db(ctx).QueryRow(ctx, `SELECT r.id, n.slug||'/'||r.slug, r.name, n.id FROM repositories r JOIN namespaces n ON n.id=r.owner_namespace_id
-			WHERE lower(n.slug)=lower($1) AND lower(r.slug)=lower($2)`, owner, name).Scan(&info.Subject.ID, &info.Slug, &info.Name, &parent)
-		info.Parent = &domain.BillingSubject{Kind: domain.BillingSubjectNamespace, ID: parent}
 	default:
 		return outbound.BillingSubjectInfo{}, domain.ErrValidation
 	}
@@ -400,11 +356,6 @@ func (s *PostgresStore) BillingDescribeSubject(ctx context.Context, subject doma
 	case domain.BillingSubjectEnterprise:
 		info.Kind = "enterprise"
 		err = s.db(ctx).QueryRow(ctx, `SELECT e.slug, coalesce(e.record->>'name', e.slug) FROM enterprises e WHERE e.id=$1`, subject.ID).Scan(&info.Slug, &info.Name)
-	case domain.BillingSubjectRepository:
-		info.Kind = "repository"
-		var parent string
-		err = s.db(ctx).QueryRow(ctx, `SELECT n.slug||'/'||r.slug, r.name, n.id FROM repositories r JOIN namespaces n ON n.id=r.owner_namespace_id WHERE r.id=$1`, subject.ID).Scan(&info.Slug, &info.Name, &parent)
-		info.Parent = &domain.BillingSubject{Kind: domain.BillingSubjectNamespace, ID: parent}
 	default:
 		return outbound.BillingSubjectInfo{}, domain.ErrValidation
 	}
@@ -415,41 +366,24 @@ func (s *PostgresStore) BillingDescribeSubject(ctx context.Context, subject doma
 }
 
 func (s *PostgresStore) BillingCoveredBy(ctx context.Context, subject domain.BillingSubject, now time.Time) (domain.BillingTier, error) {
-	var ns, enterprise string
-	var err error
-	switch subject.Kind {
-	case domain.BillingSubjectRepository:
-		err = s.db(ctx).QueryRow(ctx, `SELECT r.owner_namespace_id, coalesce(eo.enterprise_id,'') FROM repositories r JOIN namespaces n ON n.id=r.owner_namespace_id
-			LEFT JOIN enterprise_organizations eo ON n.kind='organization' AND eo.organization_id=n.organization_id WHERE r.id=$1`, subject.ID).Scan(&ns, &enterprise)
-	case domain.BillingSubjectNamespace:
-		err = s.db(ctx).QueryRow(ctx, `SELECT n.id, coalesce(eo.enterprise_id,'') FROM namespaces n
-			LEFT JOIN enterprise_organizations eo ON n.kind='organization' AND eo.organization_id=n.organization_id WHERE n.id=$1`, subject.ID).Scan(&ns, &enterprise)
-	default:
+	if subject.Kind != domain.BillingSubjectNamespace {
 		return "", nil
 	}
+	var enterprise string
+	err := s.db(ctx).QueryRow(ctx, `SELECT coalesce(eo.enterprise_id,'') FROM namespaces n
+		LEFT JOIN enterprise_organizations eo ON n.kind='organization' AND eo.organization_id=n.organization_id WHERE n.id=$1`, subject.ID).Scan(&enterprise)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return "", domain.ErrNotFound
 	}
+	if err != nil || enterprise == "" {
+		return "", err
+	}
+	subs, err := s.ListBillingSubscriptions(ctx, domain.BillingSubject{Kind: domain.BillingSubjectEnterprise, ID: enterprise})
 	if err != nil {
 		return "", err
 	}
-	if enterprise != "" {
-		subs, err := s.ListBillingSubscriptions(ctx, domain.BillingSubject{Kind: domain.BillingSubjectEnterprise, ID: enterprise})
-		if err != nil {
-			return "", err
-		}
-		if domain.BestEntitlement(subs, now).Tier == domain.BillingTierEnterprise {
-			return domain.BillingTierEnterprise, nil
-		}
-	}
-	if subject.Kind == domain.BillingSubjectRepository {
-		subs, err := s.ListBillingSubscriptions(ctx, domain.BillingSubject{Kind: domain.BillingSubjectNamespace, ID: ns})
-		if err != nil {
-			return "", err
-		}
-		if domain.BestEntitlement(subs, now).Tier == domain.BillingTierPro {
-			return domain.BillingTierPro, nil
-		}
+	if domain.BestEntitlement(subs, now).Tier == domain.BillingTierEnterprise {
+		return domain.BillingTierEnterprise, nil
 	}
 	return "", nil
 }
@@ -466,7 +400,7 @@ func billingKindOrder(kind string) int {
 
 func (s *PostgresStore) BillingCanManage(ctx context.Context, account string, subject domain.BillingSubject) (bool, error) {
 	var ok bool
-	err := s.db(ctx).QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM (`+billingManaged+`) m(kind,id,space_kind,slug,name,parent) WHERE m.kind=$2 AND m.id=$3)`, account, string(subject.Kind), subject.ID).Scan(&ok)
+	err := s.db(ctx).QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM (`+billingManaged+`) m(kind,id,space_kind,slug,name) WHERE m.kind=$2 AND m.id=$3)`, account, string(subject.Kind), subject.ID).Scan(&ok)
 	return ok, err
 }
 
@@ -523,22 +457,26 @@ func (s *PostgresStore) BillingSubjectStorage(ctx context.Context, subject domai
 			return domain.BillingStorage{}, err
 		}
 		return billingStorageTotal(rows)
-	case domain.BillingSubjectRepository:
-		// Storage is not counted by repository yet.
-		return domain.BillingStorage{State: "metering"}, nil
 	}
 	return domain.BillingStorage{}, domain.ErrValidation
 }
 
 // billingPeople counts write access the way the server grants it
-// (domain.EffectiveRepositoryRole) in an enterprise's organizations: a
-// repository's creator; a direct member at member or above; every owner of
-// the organization, and every member when its default role is member or
-// above; and the members of a team granted member or above.
-const billingPeople = `WITH orgs AS (SELECT eo.organization_id AS org, o.namespace_id AS ns FROM enterprise_organizations eo JOIN organizations o ON o.id=eo.organization_id WHERE eo.enterprise_id=$1),
-	r AS (SELECT w.id, w.owner_id, orgs.org FROM repositories w JOIN orgs ON orgs.ns=w.owner_namespace_id),
+// (domain.EffectiveRepositoryRole) in a set of spaces: a repository's
+// creator; a direct member at member or above; every owner of an
+// organization, and every member when its default role is member or above;
+// and the members of a team granted member or above. The spaces are one
+// namespace ($2 'namespace', with the user of a personal space, who always
+// counts) or an enterprise's organizations ($2 'enterprise').
+const billingPeople = `WITH orgs AS (
+	  SELECT o.id AS org, o.namespace_id AS ns FROM organizations o
+	  WHERE ($2='enterprise' AND o.id IN (SELECT organization_id FROM enterprise_organizations WHERE enterprise_id=$1))
+	     OR ($2='namespace' AND o.namespace_id=$1)),
+	spaces AS (SELECT ns FROM orgs UNION SELECT id FROM namespaces WHERE $2='namespace' AND id=$1),
+	r AS (SELECT w.id, w.owner_id, orgs.org FROM repositories w JOIN spaces ON spaces.ns=w.owner_namespace_id LEFT JOIN orgs ON orgs.ns=w.owner_namespace_id),
 	writers AS (
-	  SELECT owner_id AS u FROM r
+	  SELECT n.user_id AS u FROM namespaces n WHERE $2='namespace' AND n.id=$1 AND n.kind='user'
+	  UNION SELECT owner_id FROM r
 	  UNION SELECT m.user_id FROM memberships m JOIN r ON r.id=m.repository_id WHERE m.role IN ('member','maintainer','owner')
 	  UNION SELECT om.user_id FROM organization_memberships om LEFT JOIN organization_policies p ON p.organization_id=om.organization_id
 	        WHERE om.organization_id IN (SELECT org FROM orgs) AND (om.role='owner' OR coalesce(p.default_repository_role,'') IN ('member','maintainer','owner'))
@@ -547,11 +485,14 @@ const billingPeople = `WITH orgs AS (SELECT eo.organization_id AS org, o.namespa
 	        JOIN effective_team_memberships tm ON tm.team_id=g.team_id AND tm.organization_id=g.organization_id
 	        JOIN organization_memberships om ON om.organization_id=g.organization_id AND om.user_id=tm.user_id
 	        WHERE g.role IN ('member','maintainer','owner'))
-	SELECT count(*) FROM writers`
+	SELECT count(*) FROM writers WHERE nullif(u,'') IS NOT NULL`
 
-func (s *PostgresStore) BillingEnterprisePeople(ctx context.Context, enterprise string) (int, error) {
+func (s *PostgresStore) BillingPeople(ctx context.Context, subject domain.BillingSubject) (int, error) {
+	if subject.Kind != domain.BillingSubjectNamespace && subject.Kind != domain.BillingSubjectEnterprise {
+		return 0, domain.ErrValidation
+	}
 	var n int
-	err := s.db(ctx).QueryRow(ctx, billingPeople, enterprise).Scan(&n)
+	err := s.db(ctx).QueryRow(ctx, billingPeople, subject.ID, string(subject.Kind)).Scan(&n)
 	return n, err
 }
 

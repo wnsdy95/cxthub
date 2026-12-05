@@ -1,5 +1,5 @@
 // Package paypaltest is a PayPal REST API stand-in for tests: OAuth client
-// credentials, the twelve billing plans, subscriptions with their approval,
+// credentials, the eight billing plans, subscriptions with their approval,
 // cancellation and revision, and webhook signature verification. Tests drive
 // what a subscriber does at PayPal (approve, a failed payment) through its
 // methods, and build signed webhook deliveries with Event.
@@ -52,15 +52,6 @@ type Subscription struct {
 	NextBillingTime *time.Time
 	PendingQuantity int
 	PendingPlanID   string
-}
-
-func flatPlan(id string) bool {
-	for _, key := range domain.BillingPlanKeys() {
-		if PlanID(key) == id {
-			return key.Flat()
-		}
-	}
-	return false
 }
 
 type Server struct {
@@ -264,14 +255,9 @@ func (s *Server) create(w http.ResponseWriter, raw []byte) {
 		writeJSON(w, http.StatusBadRequest, map[string]any{"name": "INVALID_REQUEST"})
 		return
 	}
+	// Every plan supports a quantity; PayPal takes 1 when none is sent.
 	q := 1
-	if flatPlan(body.PlanID) {
-		// A plan without quantity support refuses a quantity.
-		if body.Quantity != "" {
-			writeJSON(w, http.StatusUnprocessableEntity, map[string]any{"name": "UNPROCESSABLE_ENTITY", "details": []map[string]any{{"issue": "QUANTITY_NOT_SUPPORTED"}}})
-			return
-		}
-	} else {
+	if body.Quantity != "" {
 		var err error
 		if q, err = strconv.Atoi(body.Quantity); err != nil || q < 1 {
 			writeJSON(w, http.StatusUnprocessableEntity, map[string]any{"name": "UNPROCESSABLE_ENTITY"})
@@ -338,10 +324,6 @@ func (s *Server) revise(w http.ResponseWriter, id string, raw []byte) {
 		writeJSON(w, http.StatusUnprocessableEntity, map[string]any{"name": "UNPROCESSABLE_ENTITY"})
 		return
 	}
-	if flatPlan(sub.PlanID) && (body.PlanID == "" || flatPlan(body.PlanID)) {
-		writeJSON(w, http.StatusUnprocessableEntity, map[string]any{"name": "UNPROCESSABLE_ENTITY", "details": []map[string]any{{"issue": "QUANTITY_NOT_SUPPORTED"}}})
-		return
-	}
 	sub.PendingQuantity, sub.PendingPlanID = q, body.PlanID
 	plan := sub.PlanID
 	if body.PlanID != "" {
@@ -400,7 +382,7 @@ func (s *Server) plan(w http.ResponseWriter, id string) {
 			sequence = 2
 		}
 		cycles = append(cycles, cycleJSON(false, sequence, unit, 0, schedule.Regular))
-		writeJSON(w, http.StatusOK, map[string]any{"id": id, "product_id": "PROD-TEST", "status": "ACTIVE", "quantity_supported": !schedule.Flat, "billing_cycles": cycles})
+		writeJSON(w, http.StatusOK, map[string]any{"id": id, "product_id": "PROD-TEST", "status": "ACTIVE", "quantity_supported": true, "billing_cycles": cycles})
 		return
 	}
 	writeJSON(w, http.StatusNotFound, map[string]any{"name": "RESOURCE_NOT_FOUND"})

@@ -149,13 +149,16 @@ export const api = {
   /** The public price list. A server without billing answers 503 billing_unavailable. */
   billingPlans: (signal?: AbortSignal) => call<import('./billing').BillingCatalog>('GET', '/billing/plans', undefined, undefined, signal),
   billing: (signal?: AbortSignal) => call<import('./billing').BillingOverview>('GET', '/billing', undefined, undefined, signal),
-  /** Creates a space's subscription at PayPal; the browser then goes to approve_url. No amount is sent: the server's plan holds the price. */
-  billingCheckout: (subject: import('./billing').BillingSubject, tier: import('./billing').PaidTier, interval: import('./billing').BillingInterval, bundles = 0) =>
-    call<import('./billing').BillingRedirect>('POST', '/billing/checkout', bundles > 0 ? { subject, tier, interval, bundles } : { subject, tier, interval }),
+  /**
+   * Creates a space's subscription at PayPal; the browser then goes to approve_url. No amount is sent: the server's plan holds the price.
+   * quantity is Pro's seats or Enterprise's bundles; 0 leaves it to what the space's people need (the server buys at least that).
+   */
+  billingCheckout: (subject: import('./billing').BillingSubject, tier: import('./billing').PaidTier, interval: import('./billing').BillingInterval, quantity = 0) =>
+    call<import('./billing').BillingRedirect>('POST', '/billing/checkout', quantity > 0 ? { subject, tier, interval, quantity } : { subject, tier, interval }),
   billingConfirm: (subscription_id: string) => call<import('./billing').BillingOverview>('POST', '/billing/confirm', { subscription_id }),
   billingCancel: (subject: import('./billing').BillingSubject) => call<import('./billing').BillingOverview>('POST', '/billing/cancel', { subject }),
-  /** Enterprise: asks PayPal to change the bundles (0: what its people need); the subscriber approves at approve_url. */
-  billingBundles: (subject: import('./billing').BillingSubject, bundles = 0) => call<import('./billing').BillingRedirect>('POST', '/billing/bundles', { subject, bundles }),
+  /** Pro or Enterprise: asks PayPal to change the seats or bundles (at least what the people need); the subscriber approves at approve_url when set. */
+  billingQuantity: (subject: import('./billing').BillingSubject, quantity: number) => call<import('./billing').BillingRedirect>('POST', '/billing/quantity', { subject, quantity }),
   anchoredSessions: (repoId: string, signal?: AbortSignal) =>
     call<import('./types').AnchoredSessionSummary[]>('GET', `/repos/${encodeURIComponent(repoId)}/anchored-sessions`, undefined, undefined, signal),
   anchoredSession: (repoId: string, provider: string, sessionId: string, signal?: AbortSignal) =>
