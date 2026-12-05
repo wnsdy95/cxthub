@@ -15,6 +15,7 @@ import { DocumentEventReaderContext, type DocumentEventReader } from '../documen
 import { when } from '../timeFormat';
 import { useT } from '../i18n';
 import { AppLink } from './AppLink';
+import { WorkedIn } from './WorkedIn';
 import { EventStream } from './EventStream';
 import { AgentExchangeContext, type AgentExchangeLinks } from './AgentExchangeRow';
 import { CONVERSATION_MODES, DEFAULT_CONVERSATION_MODE, conversationItems, type ConversationMode } from '../conversationView';
@@ -177,6 +178,7 @@ export function AnchoredSessionView({ repo, provider, sessionId, segment, rest, 
                     <AppLink href={href(session(part))}>{part.kind === 'segment' ? t('anchored.segmentNo', { no: part.no }) : restLabel}</AppLink>
                     {!part.partial && <span className="anchor-card-meta"> · {t('anchored.commandCount', { count: part.range.commands })}</span>}
                     {part.partial && <span className="ref-badge pending">{t('anchored.partlyOpen')}</span>}
+                    {part.origin && <span className="anchor-card-meta"> · <WorkedIn origin={part.origin} /></span>}
                   </>
                 )}
                 {part.commits.map(commit => (

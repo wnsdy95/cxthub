@@ -302,3 +302,60 @@ func TestReadGitRecordsOutsideARepositoryAndWithoutCommits(t *testing.T) {
 		t.Fatalf("cancelled read: %v", err)
 	}
 }
+
+// A commit's Claude-Session trailer names the cloud session that made it;
+// trailers that name two sessions, or no such address, name none.
+func TestReadGitRecordsReadsTheSessionACommitNames(t *testing.T) {
+	base, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	repo, hooks := filepath.Join(base, "app"), filepath.Join(base, "hooks")
+	for _, dir := range []string{repo, hooks} {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	gitTestRun(t, repo, "init", "-b", "main")
+	for _, setting := range [][2]string{{"user.name", "cxt test"}, {"user.email", "cxt@example.test"}, {"core.hooksPath", hooks}, {"gc.auto", "0"}, {"commit.gpgsign", "false"}} {
+		gitTestRun(t, repo, "config", setting[0], setting[1])
+	}
+	link, other := "https://claude.ai/code/session_01Synthetic", "https://claude.ai/code/session_01Other"
+	commit := func(message ...string) string {
+		args := []string{"commit", "--allow-empty"}
+		for _, part := range message {
+			args = append(args, "-m", part)
+		}
+		gitTestRun(t, repo, args...)
+		return sessionGitOutput(t, repo, "rev-parse", "HEAD")
+	}
+	named := commit("named", "Body text.\n\nCo-Authored-By: Someone <someone@example.test>\nClaude-Session: "+link)
+	plain := commit("plain")
+	two := commit("two", "Claude-Session: "+link+"\nClaude-Session: "+other)
+	notLink := commit("not a link", "Claude-Session: https://example.test/session_01A")
+	// A trailer value folded onto a second line is read as one line, so the
+	// commit is still read; the value, with a space inside, names no session.
+	folded := commit("folded", "Claude-Session: "+link+"\n and more")
+	records, _, err := NewSessionGitRecords().ReadGitRecords(context.Background(), repo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]domain.RecordedCommit{}
+	for _, commit := range records.Commits {
+		got[commit.SHA] = commit
+	}
+	if got[named].Session != link || got[named].Subject != "named" {
+		t.Errorf("named: %+v", got[named])
+	}
+	if got[folded].Session != "" || got[folded].Subject != "folded" {
+		t.Errorf("folded: %+v", got[folded])
+	}
+	if len(records.Commits) != 5 {
+		t.Errorf("commits read: %d, want 5", len(records.Commits))
+	}
+	for name, sha := range map[string]string{"plain": plain, "two": two, "not a link": notLink} {
+		if got[sha].Session != "" || got[sha].Subject != name {
+			t.Errorf("%s: %+v", name, got[sha])
+		}
+	}
+}

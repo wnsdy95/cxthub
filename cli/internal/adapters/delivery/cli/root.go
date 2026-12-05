@@ -258,6 +258,23 @@ func Run(c *Container, args []string) error {
 				fmt.Println("segments.auto = off")
 			}
 			return nil
+		case "segments.computer":
+			// Whether session reports name the computer a segment was
+			// worked on (on|off). "default" returns to off.
+			if hasVal {
+				if val == "default" {
+					val = ""
+				}
+				if err := remotecfg.SetSegmentsComputer(ctx, cwd, val); err != nil {
+					return err
+				}
+			}
+			if remotecfg.SegmentsComputer(cwd) {
+				fmt.Println("segments.computer = on")
+			} else {
+				fmt.Println("segments.computer = off (default)")
+			}
+			return nil
 		case "secrets.scrub":
 			// Pattern scrub tier (off|standard|strict). Use "default" to return to standard.
 			if hasVal {
