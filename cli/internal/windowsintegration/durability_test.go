@@ -149,14 +149,25 @@ func TestWindowsIntegrationDurableWrites(t *testing.T) {
 			t.Fatalf("WriteRegularFileAtomic: %v", err)
 		}
 	}
+	// A reader that holds the file for a moment, as another cxt reading
+	// update.json would. Windows refuses to rename over a file that is open,
+	// even one opened with FILE_SHARE_DELETE as OpenRegularFile opens it
+	// (seen on windows-latest), so the write waits for the reader through
+	// platform.Rename's retry.
 	open, err := providerfs.OpenRegularFile(path)
 	if err != nil {
 		t.Fatal(err)
 	}
+	closed := make(chan struct{})
+	go func() {
+		time.Sleep(300 * time.Millisecond)
+		_ = open.Close()
+		close(closed)
+	}()
 	if err := providerfs.WriteRegularFileAtomic(path, []byte("third\n"), 0o600); err != nil {
-		t.Fatalf("WriteRegularFileAtomic over an open file: %v", err)
+		t.Fatalf("WriteRegularFileAtomic while a reader held the file for 300 ms: %v", err)
 	}
-	_ = open.Close()
+	<-closed
 	if raw, err := os.ReadFile(path); err != nil || string(raw) != "third\n" {
 		t.Fatalf("the replaced file: %q %v", raw, err)
 	}
