@@ -126,6 +126,12 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- Every repository now belongs to a space (migration 0177). Repositories made
+  before spaces existed kept no space and were found by their address alone,
+  so storage accounting, plan limits, the billing page and transfers skipped
+  them. Each gets the personal space of the user its address names; the
+  address keeps resolving, and its storage counts from the migration.
+
 - The billing page lists a repository whose primary owner holds the owner
   role without a membership row (as a repository made before creators got
   one, or one whose address moved to another creator with its primary owner
