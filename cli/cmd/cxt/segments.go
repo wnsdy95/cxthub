@@ -10,6 +10,7 @@ import (
 	"github.com/wnsdy95/cxthub-cli/internal/adapters/capture"
 	"github.com/wnsdy95/cxthub-cli/internal/adapters/codec"
 	"github.com/wnsdy95/cxthub-cli/internal/adapters/gitctx"
+	"github.com/wnsdy95/cxthub-cli/internal/adapters/hostcheck"
 	"github.com/wnsdy95/cxthub-cli/internal/adapters/memory"
 	"github.com/wnsdy95/cxthub-cli/internal/adapters/providerfs"
 	"github.com/wnsdy95/cxthub-cli/internal/adapters/remotecfg"
@@ -179,6 +180,8 @@ func segmentLocalFacts(ctx context.Context, cwd string) app.SegmentLocalFacts {
 	}
 	// What this computer says about updating cxt itself, without the network.
 	facts.Update = updateFacts(ctx, root, facts.Collector)
+	// The folder the repository is in, on Windows and in WSL.
+	facts.Host = hostcheck.Facts(root)
 	return facts
 }
 

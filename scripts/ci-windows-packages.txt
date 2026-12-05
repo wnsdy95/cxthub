@@ -23,3 +23,7 @@
 # The Windows build's guard, and self-update failing closed on Windows.
 ./cmd/cxt TestWindowsPreviewGuard
 ./internal/adapters/selfupdate TestWindowsFailsClosed
+
+# Processes, terminals and the folder a repository is in.
+./internal/adapters/hostcheck
+./internal/adapters/memory TestClaudeManagedSettingsPathOnWindows
