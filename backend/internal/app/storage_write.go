@@ -8,10 +8,10 @@ import (
 	"github.com/wnsdy95/cxthub/backend/internal/ports/outbound"
 )
 
-// RequireStorageWritable refuses an upload to a repository whose space is
-// read-only: it holds what its plan includes, or more after a plan was
-// lowered (for an enterprise's organizations, what they hold together). What
-// the space holds stays readable. Growth past the plan within one upload is
+// RequireStorageWritable refuses an upload to a repository that is
+// read-only, or whose space is: it holds what its plan includes (Free's or
+// Basic's for the repository, Pro's for an organization), or more after a
+// plan was lowered, past any grace. What it holds stays readable. Growth past the plan within one upload is
 // refused by the storage quota when the upload commits.
 func (s *IdentityService) RequireStorageWritable(ctx context.Context, repo domain.ContentHash) error {
 	state, ok := s.repositories.(outbound.StorageWriteState)
@@ -21,6 +21,10 @@ func (s *IdentityService) RequireStorageWritable(ctx context.Context, repo domai
 	usage, found, err := state.StorageWriteState(ctx, repo)
 	if err != nil || !found || usage.State != "read_only" {
 		return err
+	}
+	if usage.RepositoryID != "" {
+		return fmt.Errorf("%w: this repository holds %s and its plan includes %s; nothing is uploaded until it holds less or has a plan that includes more (billing settings)",
+			domain.ErrStorageLimit, formatBytes(usage.CurrentBytes), formatBytes(storageCap(usage.Policy)))
 	}
 	return fmt.Errorf("%w: this space holds %s and its plan includes %s; nothing is uploaded until it holds less or its plan includes more (billing settings)",
 		domain.ErrStorageLimit, formatBytes(usage.CurrentBytes), formatBytes(storageCap(usage.Policy)))

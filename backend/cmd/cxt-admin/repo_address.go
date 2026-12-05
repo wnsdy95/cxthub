@@ -130,6 +130,7 @@ func runRepoAddress(ctx context.Context, args []string, stdout, stderr io.Writer
 		_, err = fmt.Fprintln(stderr, "nothing was changed; run it again with --apply to move the repository")
 		return err
 	}
-	_, err = fmt.Fprintln(stderr, "moved; start the API service again, then run on each computer: cxt setup "+moved.ToURL)
+	_, err = fmt.Fprintln(stderr, "moved; start the API service again, then run on each computer: cxt setup "+moved.ToURL+
+		" (a clone connected through "+moved.ToURL+" already, which kept the repository's ID: cxt remote remove origin, then cxt setup "+moved.ToURL+")")
 	return err
 }

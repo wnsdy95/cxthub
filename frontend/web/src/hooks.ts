@@ -119,7 +119,7 @@ export function useOrganizationRepositories(organizationId: string | null) {
 export function useCreateOrganizationRepository() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: (v: { organizationId: string; name: string }) => api.createOrganizationRepository(v.organizationId, v.name),
+    mutationFn: (v: { organizationId: string; name: string; takeOverAddress?: boolean }) => api.createOrganizationRepository(v.organizationId, v.name, v.takeOverAddress),
     onSuccess: (_repository, v) => {
       void qc.invalidateQueries({ queryKey: ['organization-repositories', v.organizationId] });
       void qc.invalidateQueries({ queryKey: ['repositories'] });
@@ -269,7 +269,7 @@ export function useDocEventFragment(repoId: string, hash: string, index: number,
 export function useCreateRepository() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: (name: string) => api.createRepository(name),
+    mutationFn: (v: { name: string; takeOverAddress?: boolean }) => api.createRepository(v.name, v.takeOverAddress),
     onSuccess: (repository) => Promise.all([
       qc.invalidateQueries({ queryKey: ['repositories'] }),
       qc.invalidateQueries({ queryKey: ['publicNamespace', repository.owner_username] }),

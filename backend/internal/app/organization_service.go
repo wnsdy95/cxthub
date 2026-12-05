@@ -9,6 +9,7 @@ import (
 
 	"github.com/wnsdy95/cxthub/backend/internal/domain"
 	"github.com/wnsdy95/cxthub/backend/internal/ports/inbound"
+	"github.com/wnsdy95/cxthub/backend/internal/ports/outbound"
 )
 
 func (s *IdentityService) ensurePersonalNamespace(ctx context.Context, user domain.User) (domain.Namespace, error) {
@@ -141,13 +142,20 @@ func (s *IdentityService) mutateUpdateOrganizationProfile(ctx context.Context, a
 	return organizationRecord, nil
 }
 
-func (s *IdentityService) PublicOrganization(ctx context.Context, slug string) (domain.Organization, []domain.Repository, error) {
+// PublicOrganization answers an organization's page by its slug, for its
+// members only: an organization is never shown to anyone outside it, not even
+// with its public repositories, which stay readable at their own addresses.
+// To anyone else it does not exist (domain.ErrNotFound).
+func (s *IdentityService) PublicOrganization(ctx context.Context, slug, viewerID string) (domain.Organization, []domain.Repository, error) {
 	if s.organization == nil {
 		return domain.Organization{}, nil, domain.ErrNotFound
 	}
 	organizationRecord, err := s.organization.GetOrganizationBySlug(ctx, slug)
 	if err != nil {
 		return domain.Organization{}, nil, err
+	}
+	if _, ok := s.OrganizationRoleOf(ctx, organizationRecord.ID, viewerID); viewerID == "" || !ok {
+		return domain.Organization{}, nil, domain.ErrNotFound
 	}
 	repositories, err := s.organization.ListRepositoriesForNamespace(ctx, organizationRecord.NamespaceID)
 	if err != nil {
@@ -290,7 +298,7 @@ func (s *IdentityService) mutateUpdateOrganizationPolicy(ctx context.Context, ac
 	return policy, nil
 }
 
-func (s *IdentityService) mutateCreateOrganizationRepository(ctx context.Context, actor domain.User, organizationID, name string) (domain.Repository, error) {
+func (s *IdentityService) mutateCreateOrganizationRepository(ctx context.Context, actor domain.User, organizationID, name string, takeOver bool) (domain.Repository, error) {
 	if s.organization == nil {
 		return domain.Repository{}, domain.ErrForbidden
 	}
@@ -317,7 +325,7 @@ func (s *IdentityService) mutateCreateOrganizationRepository(ctx context.Context
 	if err != nil {
 		return domain.Repository{}, err
 	}
-	slug, err := s.uniqueNamespaceRepositorySlug(ctx, organizationRecord.NamespaceID, name, "")
+	slug, taken, err := s.uniqueNamespaceRepositorySlug(ctx, actor.ID, organizationRecord.NamespaceID, organizationRecord.Slug, name, "", takeOver)
 	if err != nil {
 		return domain.Repository{}, err
 	}
@@ -333,27 +341,95 @@ func (s *IdentityService) mutateCreateOrganizationRepository(ctx context.Context
 		CreatedAt:        now,
 	}
 	owner := domain.Membership{RepositoryID: repository.ID, UserID: actor.ID, Role: domain.RoleOwner, CreatedAt: now}
-	audit := organizationAudit(ctx, organizationID, actor.ID, "organization.repository.created", "repository", repository.ID, "", now)
+	reason := ""
+	if taken != nil {
+		reason = fmt.Sprintf("took over the old address %s/%s of repository %s", organizationRecord.Slug, slug, taken.ID)
+	}
+	audit := organizationAudit(ctx, organizationID, actor.ID, "organization.repository.created", "repository", repository.ID, reason, now)
 	if err := s.organization.CreateOrganizationRepositoryWithAudit(ctx, repository, owner, audit); err != nil {
 		return domain.Repository{}, err
 	}
 	return repository, nil
 }
 
-func (s *IdentityService) uniqueNamespaceRepositorySlug(ctx context.Context, namespaceID, name, selfID string) (string, error) {
+// uniqueNamespaceRepositorySlug picks the address a new repository gets in a
+// namespace from its name. A name a repository of the namespace has now gets
+// -2, -3 and so on. A name that is the old address of a repository that moved
+// away is refused (ErrRepositoryAddressInUse) unless the caller takes the
+// address over (takeOver): it then leads to the new repository, and no longer
+// to the one that moved. It answers the repository whose old address was
+// taken, if one was.
+func (s *IdentityService) uniqueNamespaceRepositorySlug(ctx context.Context, actorID, namespaceID, ownerHandle, name, selfID string, takeOver bool) (string, *domain.Repository, error) {
 	base := domain.RepositorySlug(name)
 	candidate := base
 	for suffix := 2; ; suffix++ {
 		existing, err := s.repositories.GetRepositoryByNamespacePath(ctx, namespaceID, candidate)
 		if errors.Is(err, domain.ErrNotFound) || err == nil && existing.ID == selfID {
-			return candidate, nil
+			return candidate, nil, nil
 		}
 		if err != nil {
-			return "", err
+			return "", nil, err
+		}
+		if candidate == base && (existing.OwnerNamespaceID != namespaceID || existing.Slug != candidate) {
+			if err := s.takeOldAddress(ctx, actorID, namespaceID, ownerHandle, candidate, existing, takeOver); err != nil {
+				return "", nil, err
+			}
+			return candidate, &existing, nil
 		}
 		tail := fmt.Sprintf("-%d", suffix)
 		candidate = base[:min(len(base), 64-len(tail))] + tail
 	}
+}
+
+// ownsNamespace says whether actor owns the namespace: the person of a
+// personal one, an owner of an organization's.
+func (s *IdentityService) ownsNamespace(ctx context.Context, actorID, namespaceID string) bool {
+	if s.organization == nil || namespaceID == "" || actorID == "" {
+		return false
+	}
+	namespace, err := s.organization.GetNamespace(ctx, namespaceID)
+	if err != nil {
+		return false
+	}
+	switch {
+	case namespace.UserID != "":
+		return namespace.UserID == actorID
+	case namespace.OrganizationID != "":
+		role, ok := s.OrganizationRoleOf(ctx, namespace.OrganizationID, actorID)
+		return ok && role == domain.OrganizationOwner
+	}
+	return false
+}
+
+// takeOldAddress handles a repository given the address path in a namespace
+// that is the old address of moved, a repository that moved away. Without
+// takeOver it is refused, naming where moved is now when the actor may see
+// it. With takeOver the old address is released: from then on it leads to the
+// repository given it, and a clone still connected through it is stopped
+// instead of uploading to moved.
+func (s *IdentityService) takeOldAddress(ctx context.Context, actorID, namespaceID, ownerHandle, path string, moved domain.Repository, takeOver bool) error {
+	if !takeOver {
+		if role, ok := s.RoleOf(ctx, moved.ID, actorID); moved.IsPublic() || ok && role.AtLeast(domain.RoleViewer) {
+			return fmt.Errorf("%w: %s/%s is the old address of %s/%s; take the address over to give it to this repository", domain.ErrRepositoryAddressInUse, ownerHandle, path, moved.OwnerUsername, moved.Slug)
+		}
+		return fmt.Errorf("%w: %s/%s is the old address of a repository that moved; take the address over to give it to this repository", domain.ErrRepositoryAddressInUse, ownerHandle, path)
+	}
+	// Taking an address over ends where it led: only an owner of the
+	// namespace may, not everyone who may create or rename a repository in it
+	// (an organization member may have no role on the repository that moved).
+	if !s.ownsNamespace(ctx, actorID, namespaceID) {
+		return fmt.Errorf("%w: only an owner of %s takes over the old address of a repository that moved", domain.ErrForbidden, ownerHandle)
+	}
+	releaser, ok := s.repositories.(outbound.RepositoryPathReleaser)
+	if !ok {
+		return domain.ErrForbidden
+	}
+	keys := []string{"handle:" + ownerHandle}
+	if namespaceID != "" {
+		keys = append([]string{namespaceID}, keys...)
+	}
+	_, err := releaser.ReleaseRepositoryPath(ctx, keys, path)
+	return err
 }
 
 func (s *IdentityService) ListOrganizationRepositories(ctx context.Context, actorID, organizationID string) ([]domain.Repository, error) {

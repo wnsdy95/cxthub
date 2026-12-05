@@ -105,22 +105,67 @@ modify their own grant or acquire organization administration privileges.
   `GET /api/v1/public/organizations/{slug}` answers it, else the person as
   `GET /api/v1/public/users/{username}` answers them to the same caller, with
   `kind` (`organization` or `user`) saying which, and 404 when neither has the
-  name. It tells no caller more than those two reads do, and both stay. The
+  name. An Organization answers its members only. It tells no caller more than those two reads do, and both stay. The
   page asks it, and a person's token activity, without waiting for
   `GET /api/v1/me`, and draws once the name is answered.
 - `GET/POST /api/v1/repositories` manages repositories; `repos/{contentID}`
   remains the content-sync API. The two IDs have distinct purposes, not a
   parent/child product hierarchy. Each repository has at most one content ID.
 - `GET /api/v1/repository-connections?remote_url=...` resolves a display address
-  or a legacy address to the original connection URL and content ID. The CLI
-  authenticates and verifies this response before persisting a new connection.
-  Existing `.cxt` remotes and offline operations remain usable.
+  or a legacy address to a repository and its content ID, which never changes
+  when the repository moves. A cxt that keeps the ID it is given (it sends
+  `X-Cxt-Repo-Id-Source: server`) is answered with the repository's address now
+  and keeps the ID in `.cxt/config` (`repo_ids`) when that address does not
+  derive it. An earlier cxt derives the ID from the address: it is answered
+  with the address the repository was first connected at, while that address
+  still names the repository, and `409 client_update_required` otherwise. The
+  CLI authenticates and verifies this response before persisting a new
+  connection. Existing `.cxt` remotes and offline operations remain usable.
+- A repository's old address leads to it until another repository of the
+  namespace takes the address over. Creating a repository, or renaming one, to
+  the old address of a repository that moved away answers `409
+  repository_address_in_use`; the web warns and asks, and sends
+  `take_over_address` to take it over. Only an owner of the namespace (the
+  person of a personal account, an owner of an organization) takes an address
+  over: it may lead to a repository others in the namespace have no role on. The old address then leads to the new
+  repository (as on GitHub), and the moved repository keeps its content ID and
+  everything it holds. Requests to `repos/{contentID}` are held to the address
+  the clone is connected through: cxt sends it in `X-Cxt-Repo-Origin`, and an
+  earlier cxt is held to the repository's first address. A clone whose address
+  now names another repository is refused with `409 repo_address_taken`, which
+  names the repository's address now to a caller who may see it; `cxt setup`
+  with that address moves the clone there. A new repository whose address
+  hashes to the moved repository's ID gets a content ID of its own from the
+  server, which only a cxt that keeps it can use. The web sends
+  `X-Cxt-Repo-Id-Source: server` and is not held to an address. Migration 0180
+  adds `cxt_release_repository_path`, through which the runtime account
+  releases an old address, never one a repository has now.
 - `/organizations/{id}/teams` and the corresponding members/repositories
   resources manage team membership and repository grants. Team management and
   repository-owner authority are both required to change a team grant.
-- `/enterprises/{id}` manages the upper Enterprise. Linking or unlinking an
-  Organization requires ownership of both sides, and an Organization can belong
-  to only one Enterprise. Enterprise administration does not grant repository
+- `/enterprises/{id}` manages the upper Enterprise. An Organization belongs to
+  at most one Enterprise and joins it only with both sides' consent: an owner
+  of one side asks (`POST /enterprises/{id}/join-requests` with an
+  organization's slug, or `POST /organizations/{id}/join-requests` with an
+  enterprise's slug), and an owner of the other side accepts or declines
+  within seven days; the side that asked may cancel. An owner of both joins at
+  once. Only an Enterprise owner or admin removes an Organization, which then
+  has its own plan (Free without one).
+- An Organization is shown only to its members: to anyone else, signed in or
+  not, its page and `GET /public/organizations/{slug}` are not found, and so is
+  its profile address. Its public repositories stay readable at their own
+  addresses. In an Enterprise, the members of one Organization do not see the
+  others; the Enterprise's owners and admins see each Organization's name,
+  members, repositories and storage (`GET /enterprises/{id}/organization-usage`)
+  and assign the Enterprise's members to its Organizations as members
+  (`PUT`/`DELETE /enterprises/{id}/organizations/{organization}/members/{user}`),
+  never its repositories or sessions. As on GitHub, an Enterprise owner may
+  join any of its Organizations as an owner or a member
+  (`POST /enterprises/{id}/organizations/{organization}/join`), which shows in
+  the Organization's member list and both audit logs; until then they see no
+  content. Enterprise admins cannot join this way, nor assign themselves or
+  another owner or admin: an Organization adds them itself. An Organization's owners and admins stay
+  its own to change. Enterprise administration does not grant repository
   access.
 - Web addresses are `/{user-or-organization}/{repository}` and
   `/enterprises/{enterprise}`. Exact legacy three-segment repository aliases
@@ -228,7 +273,8 @@ and repository grants are unchanged.
 Only a space Owner can rename its namespace. Only an Owner of both source and
 destination namespaces can move a repository. A personal destination must belong
 to the actor. Repository IDs and stored sessions are retained;
-old URLs remain reserved aliases. Direct collaborators remain. Organization-wide
+old URLs remain reserved aliases until an owner of the namespace gives one to
+another repository. Direct collaborators remain. Organization-wide
 access follows the destination, and old Team grants are removed so moving back
 cannot silently revive them. The destination's visibility policy applies. Slug
 collisions and stale expected namespaces/slugs fail without overwriting data.

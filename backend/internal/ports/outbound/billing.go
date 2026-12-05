@@ -27,6 +27,32 @@ type BillingProvider interface {
 	// VerifyWebhook asks the provider whether a delivery is one it signed
 	// for the configured webhook.
 	VerifyWebhook(context.Context, BillingWebhookDelivery) (bool, error)
+	// LastPayment answers a subscription's last completed payment made
+	// since a time, domain.ErrNotFound when there is none (a free first
+	// month).
+	LastPayment(ctx context.Context, subscriptionID string, since time.Time) (BillingProviderPayment, error)
+	// RefundPayment refunds part of a payment and answers the refund's ID.
+	// RequestID makes a retried refund the first one. A payment the provider
+	// no longer refunds answers domain.ErrBillingRefundUnavailable.
+	RefundPayment(ctx context.Context, r BillingRefundRequest) (string, error)
+}
+
+// BillingProviderPayment is a completed payment of a subscription.
+type BillingProviderPayment struct {
+	// ID is the provider's ID of the payment, which a refund names.
+	ID       string
+	Cents    int64
+	Currency string
+	Time     time.Time
+}
+
+// BillingRefundRequest refunds Cents of a payment.
+type BillingRefundRequest struct {
+	PaymentID string
+	Cents     int64
+	Currency  string
+	Note      string
+	RequestID string
 }
 
 type BillingSubscriptionRequest struct {
@@ -108,7 +134,7 @@ type BillingStore interface {
 	// provider ID. A stored subscription keeps its subject and its buyer:
 	// saving one under another subject answers domain.ErrConflict. A second
 	// active subscription of a subject answers domain.ErrSubscriptionExists.
-	// ActivatedAt and ShortfallDueAt, once set, are kept;
+	// ActivatedAt, ShortfallDueAt and EndedAt, once set, are kept;
 	// CurrentPeriodEnd is kept when the new value is nil.
 	SaveBillingSubscription(context.Context, domain.BillingSubscription) (domain.BillingSubscription, error)
 	GetBillingSubscription(ctx context.Context, provider, subscriptionID string) (domain.BillingSubscription, error)
@@ -124,6 +150,9 @@ type BillingStore interface {
 	// ActiveEnterpriseSubscriptions lists the active PayPal Enterprise
 	// subscriptions, whose bundles are compared with their people.
 	ActiveEnterpriseSubscriptions(ctx context.Context) ([]domain.BillingSubscription, error)
+	// RenewingSubscriptions answers the PayPal subscriptions that would renew:
+	// active, suspended, or approved and not yet active.
+	RenewingSubscriptions(ctx context.Context) ([]domain.BillingSubscription, error)
 	// SetBillingShortfall sets or clears (nil) when an Enterprise
 	// subscription's bundles were due to cover its people.
 	SetBillingShortfall(ctx context.Context, provider, subscriptionID string, due *time.Time) error
@@ -190,6 +219,24 @@ type BillingStore interface {
 	// than domain.EnterpriseAlertBytesPerBundle for each bundle. Nothing is
 	// refused for either.
 	BillingOperatorAlerts(ctx context.Context, now time.Time) ([]BillingAlert, error)
+
+	// BillingCoveredPlans answers the organizations' own subscriptions that
+	// entitle at now while the Enterprise plan of their enterprise covers
+	// them. scope limits it to a space or to an enterprise's spaces; nil
+	// means every space.
+	BillingCoveredPlans(ctx context.Context, scope *domain.BillingSubject, now time.Time) ([]domain.BillingCoveredPlan, error)
+	// EndBillingSubscription ends a subscription at the refund's EndedAt and
+	// records the refund, in one transaction; a subscription already ended
+	// changes nothing and answers false.
+	EndBillingSubscription(ctx context.Context, refund domain.BillingCoverageRefund) (bool, error)
+	// PendingCoverageRefunds answers at most limit refunds still to settle,
+	// oldest first.
+	PendingCoverageRefunds(ctx context.Context, limit int) ([]domain.BillingCoverageRefund, error)
+	// SaveCoverageRefund records how a refund was settled.
+	SaveCoverageRefund(ctx context.Context, refund domain.BillingCoverageRefund) error
+	// LatestCoverageRefund answers a subject's latest refund,
+	// domain.ErrNotFound when there is none.
+	LatestCoverageRefund(ctx context.Context, subject domain.BillingSubject) (domain.BillingCoverageRefund, error)
 }
 
 // BillingSubjectInfo is a subject with what names it on the billing page.

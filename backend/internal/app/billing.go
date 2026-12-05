@@ -62,6 +62,76 @@ type EnterpriseSettingsPolicy interface {
 	RequireEnterpriseSettings(ctx context.Context, enterpriseID string) error
 }
 
+// RepositoryStoragePolicy puts a repository's storage limit at once, in the
+// caller's transaction: a repository just created, or just moved to another
+// space, is never without its limit until billing's next pass.
+type RepositoryStoragePolicy interface {
+	PutRepositoryStoragePolicy(ctx context.Context, repositoryID string) error
+	// PutSpaceStoragePolicies puts a space's policy and its repositories'
+	// (an organization that joins or leaves an enterprise). An
+	// organization's own plan that its enterprise's Enterprise plan now
+	// covers ends first.
+	PutSpaceStoragePolicies(ctx context.Context, namespaceID string) error
+	// EndSpaceCoveredPlans ends an organization's own plan that its
+	// enterprise's Enterprise plan covers (before it leaves the enterprise:
+	// it is then on Free).
+	EndSpaceCoveredPlans(ctx context.Context, namespaceID string) error
+}
+
+var _ RepositoryStoragePolicy = (*BillingService)(nil)
+
+func (b *BillingService) PutSpaceStoragePolicies(ctx context.Context, namespaceID string) error {
+	space := &domain.BillingSubject{Kind: domain.BillingSubjectNamespace, ID: namespaceID}
+	if err := b.EndCoveredPlans(ctx, space); err != nil {
+		return err
+	}
+	_, err := b.store.ApplyBillingPolicies(ctx, space, b.now())
+	return err
+}
+
+func (b *BillingService) EndSpaceCoveredPlans(ctx context.Context, namespaceID string) error {
+	return b.EndCoveredPlans(ctx, &domain.BillingSubject{Kind: domain.BillingSubjectNamespace, ID: namespaceID})
+}
+
+// EndCoveredPlans ends at once the organizations' own plans that their
+// enterprise's Enterprise plan covers: the organization is on Enterprise
+// from then on, and on Free should it leave the enterprise. What was paid for
+// the rest of the period is refunded by the periodic pass
+// (SettleCoverageRefunds); a grant has nothing to refund. scope limits it to
+// a space or an enterprise's spaces; nil means every space.
+func (b *BillingService) EndCoveredPlans(ctx context.Context, scope *domain.BillingSubject) error {
+	now := b.now()
+	plans, err := b.store.BillingCoveredPlans(ctx, scope, now)
+	if err != nil {
+		return err
+	}
+	var errs []error
+	for _, plan := range plans {
+		sub := plan.Subscription
+		state := domain.BillingRefundPending
+		if sub.Provider != domain.BillingProviderPayPal {
+			state = domain.BillingRefundNone
+		}
+		ended, err := b.store.EndBillingSubscription(ctx, domain.BillingCoverageRefund{Provider: sub.Provider, SubscriptionID: sub.SubscriptionID,
+			Subject: sub.Subject, EnterpriseID: plan.EnterpriseID, EndedAt: now, State: state})
+		if err != nil {
+			errs = append(errs, err)
+			continue
+		}
+		if ended {
+			log.Printf("billing: %s is on the Enterprise plan of enterprise %s; its own %s plan ended, and what is left of it is refunded", sub.Subject.String(), plan.EnterpriseID, sub.Tier)
+		}
+	}
+	return errors.Join(errs...)
+}
+
+// PutRepositoryStoragePolicy puts one repository's storage policy (Free,
+// Basic, or none where its space covers it).
+func (b *BillingService) PutRepositoryStoragePolicy(ctx context.Context, repositoryID string) error {
+	_, err := b.store.ApplyBillingPolicies(ctx, &domain.BillingSubject{Kind: domain.BillingSubjectRepository, ID: repositoryID}, b.now())
+	return err
+}
+
 type BillingService struct {
 	provider outbound.BillingProvider
 	store    outbound.BillingStore
@@ -264,13 +334,27 @@ func (b *BillingService) space(ctx context.Context, info outbound.BillingSubject
 	if out.CoveredBy, err = b.store.BillingCoveredBy(ctx, info.Subject, now); err != nil {
 		return domain.BillingSpace{}, err
 	}
+	// An organization on its enterprise's Enterprise plan has that plan: its
+	// own ended when the enterprise began to cover it.
+	enterprisePlan := out.CoveredBy == domain.BillingTierEnterprise && info.Subject.Kind == domain.BillingSubjectNamespace
+	if enterprisePlan {
+		terms, _ := domain.BillingTerms(domain.BillingTierEnterprise)
+		out.Entitlement = domain.BillingEntitlement{Tier: domain.BillingTierEnterprise, Quantity: 1, StorageBytes: terms.Storage(1)}
+	}
+	if info.Subject.Kind == domain.BillingSubjectNamespace {
+		if refund, err := b.store.LatestCoverageRefund(ctx, info.Subject); err == nil {
+			out.CoverageRefund = &refund
+		} else if !errors.Is(err, domain.ErrNotFound) {
+			return domain.BillingSpace{}, err
+		}
+	}
 	out.PromotionEligible = b.config.Promotion.Active(now) && !everActivated(subs)
 	for i := range subs {
 		s := subs[i]
 		if s.Status == domain.BillingApprovalPending || s.Status == domain.BillingApproved {
 			out.PendingApproval = true
 		}
-		if out.Subscription == nil && (s.SubscriptionID == out.Entitlement.SubscriptionID || (out.Entitlement.SubscriptionID == "" && s.ActivatedAt != nil)) {
+		if !enterprisePlan && out.Subscription == nil && (s.SubscriptionID == out.Entitlement.SubscriptionID || (out.Entitlement.SubscriptionID == "" && s.ActivatedAt != nil)) {
 			out.Subscription = &s
 		}
 	}
@@ -510,8 +594,16 @@ func (b *BillingService) save(ctx context.Context, sub domain.BillingSubscriptio
 			saved.CurrentPeriodEnd, saved.ActivatedAt = nil, nil
 		}
 		subject := sub.Subject
-		_, err = b.store.ApplyBillingPolicies(ctx, &subject, b.now())
-		return err
+		if _, err = b.store.ApplyBillingPolicies(ctx, &subject, b.now()); err != nil {
+			return err
+		}
+		// An enterprise's Enterprise plan that begins ends its
+		// organizations' own plans; an organization's plan that begins
+		// while its enterprise's covers it ends at once.
+		if subject.Kind == domain.BillingSubjectEnterprise || subject.Kind == domain.BillingSubjectNamespace {
+			return b.EndCoveredPlans(ctx, &subject)
+		}
+		return nil
 	})
 	return saved, fresh, err
 }
@@ -886,6 +978,55 @@ func (b *BillingService) CheckBundles(ctx context.Context) error {
 	return nil
 }
 
+// StopCoveredRenewals stops at PayPal the renewal of a subscription whose
+// unit a plan above it now covers: Basic of a repository now in a Pro
+// organization or in an organization of an enterprise on Enterprise. The plan
+// stays until the end of the period paid for, and nothing is refunded; the
+// covering plan holds the unit from then on. An organization's own plan that
+// its enterprise's Enterprise plan covers ends at once instead
+// (EndCoveredPlans), and the rest of its period is refunded.
+func (b *BillingService) StopCoveredRenewals(ctx context.Context) error {
+	subs, err := b.store.RenewingSubscriptions(ctx)
+	if err != nil {
+		return err
+	}
+	var errs []error
+	for _, sub := range subs {
+		if sub.EndedAt != nil {
+			// Ended by its enterprise's plan: SettleCoverageRefunds cancels
+			// it and refunds the rest of its period.
+			continue
+		}
+		covered, err := b.store.BillingCoveredBy(ctx, sub.Subject, b.now())
+		if err != nil {
+			errs = append(errs, err)
+			continue
+		}
+		if covered == "" {
+			continue
+		}
+		if err := b.provider.CancelSubscription(ctx, sub.SubscriptionID, "Covered by the "+string(covered)+" plan of the space it is in on CXTHub"); err != nil && !errors.Is(err, domain.ErrConflict) {
+			errs = append(errs, err)
+			continue
+		}
+		read, err := b.provider.GetSubscription(ctx, sub.SubscriptionID)
+		if err != nil {
+			errs = append(errs, err)
+			continue
+		}
+		if read.CustomID != sub.Subject.String() {
+			errs = append(errs, fmt.Errorf("%w: paypal answered another subject's subscription", domain.ErrBillingProvider))
+			continue
+		}
+		if _, _, err := b.sync(ctx, read, nil); err != nil {
+			errs = append(errs, err)
+			continue
+		}
+		log.Printf("billing: renewal stopped: %s is covered by %s; its plan stays until the period paid for ends", sub.Subject.String(), covered)
+	}
+	return errors.Join(errs...)
+}
+
 // Pass is one run of billing's periodic work: check plans not yet checked,
 // note when billing started, put each space's plan on it (a new space, an
 // organization joining an enterprise, a cancelled subscription's period
@@ -902,9 +1043,12 @@ func (b *BillingService) Pass(ctx context.Context) error {
 	if _, err := b.store.BillingStartedAt(ctx, b.now()); err != nil {
 		errs = append(errs, err)
 	}
+	errs = append(errs, b.EndCoveredPlans(ctx, nil))
 	if _, err := b.store.ApplyBillingPolicies(ctx, nil, b.now()); err != nil {
 		errs = append(errs, err)
 	}
+	errs = append(errs, b.StopCoveredRenewals(ctx))
+	errs = append(errs, b.SettleCoverageRefunds(ctx))
 	if _, err := b.Refresh(ctx, 20); err != nil {
 		errs = append(errs, err)
 	}

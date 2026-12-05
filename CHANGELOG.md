@@ -24,9 +24,8 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   plan covers what is below it, which buys nothing of its own. Prices are
   held by the PayPal plans, which the server checks against its own; a client
   never names an amount. A server without the PayPal variables has no
-  billing, and its billing routes answer 503. This release enforces Pro's
-  100 GiB; the limits for one repository come with storage counted by
-  repository. The operator is told about a space without a paid plan past
+  billing, and its billing routes answer 503. Storage limits are enforced by
+  repository (Free, Basic) and by organization (Pro). The operator is told about a space without a paid plan past
   10 GiB and an enterprise past 1 TiB a bundle. See
   [docs/PRICING.md](docs/PRICING.md).
 - With billing on, creating or changing an enterprise's domain claims, OIDC
@@ -129,8 +128,71 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   repository has a server, also when the server does not answer, and not at
   a prompt.
 
+- Storage is counted by repository: Free's 1 GiB for each repository and
+  Basic's 10 GiB are enforced, and Pro's 100 GiB stays shared by an
+  organization. Session reports and notes now count, in every account; what
+  the server derives (the Git host's records, indexes, usage counters) does
+  not. A repository that held more than 1 GiB when the limits began may hold
+  up to 10 GiB for 7 days. The billing page shows each repository's storage
+  and its grace. One account creates at most 20 repositories an hour (429).
+  Migration 0178 adds the accounts; run `schemas/db/runtime_rights/0178.sql`
+  as the migration principal. See "Upgrading to 0178" in
+  [docs/DATABASE_MIGRATIONS.md](docs/DATABASE_MIGRATIONS.md#upgrading-to-0178).
+
+- An organization joins an enterprise by request and acceptance: an owner of
+  one side asks, an owner of the other accepts or declines within seven days,
+  and the side that asked may cancel; an owner of both joins at once. Only the
+  enterprise's owners and admins remove an organization, which then has its
+  own plan (Free without one). They see each organization's name, members,
+  repositories and storage, and assign the enterprise's members to its
+  organizations, never seeing their repositories or sessions; an owner of
+  the enterprise may join any of its organizations as an owner or a member,
+  as on GitHub, which is recorded. Migration 0179
+  adds the requests; run `schemas/db/runtime_rights/0179.sql`.
+- An organization on Pro that joins an enterprise on Enterprise is on
+  Enterprise at once: its own plan ends there and then, and the share of its
+  last payment for the days left is refunded through PayPal by the billing
+  pass (a day begun counts as used; past PayPal's 180 days the operator is
+  told to refund by hand). Removed from the enterprise, it is on Free.
+  Migration 0181 adds `billing_subscriptions.ended_at` and
+  `billing_coverage_refunds`; run `schemas/db/runtime_rights/0181.sql`. The
+  refund policy and the cancellation terms say so.
+- Billing stops the renewal of Basic of a repository that a Pro organization
+  or an enterprise on Enterprise now covers; the plan stays until the period
+  paid for ends.
+
+- A repository transfer request shows what the repository holds, to both
+  sides, and to the side that answers what its space holds against its
+  limit, warning when accepting would pass it (refused with 402) or when the
+  repository holds more than Free's 1 GiB. The side that asks still learns
+  nothing of the destination.
+- A renamed organization's old address opens it with the address bar
+  showing its name now, as a repository's old address already did.
+
+- A repository's old address can be taken over, as on GitHub (migration 0180,
+  `cxt_release_repository_path`). Creating or renaming a repository to the
+  old address of a repository that moved away answers `409
+  repository_address_in_use`; the web warns and asks, and an owner of the
+  namespace sends `take_over_address`. The old address then leads to the new repository; the
+  moved repository keeps its content ID and everything it holds. Clones
+  connected through the taken address are refused (`409 repo_address_taken`,
+  naming the repository's address now to whoever may see it), and `cxt setup`
+  with that address moves them there. A new repository whose address hashes
+  to the moved repository's ID gets a content ID from the server.
+- cxt keeps the content ID the server gives it: `cxt setup` on a repository
+  that moved connects to its address now and keeps its ID in `.cxt/config`
+  (`repo_ids`), and every request says the clone's address
+  (`X-Cxt-Repo-Origin`). An earlier cxt keeps working with the address a
+  repository was first connected at, until another repository takes it over;
+  a repository only a newer cxt can connect answers `409
+  client_update_required`. A connection the server refuses saves no remote.
+
 ### Changed
 
+- An organization is shown only to its members. To anyone else its page,
+  `GET /api/v1/public/organizations/{slug}` and its profile address answer
+  404, and in an enterprise the members of one organization do not see the
+  others. Its public repositories stay readable at their own addresses.
 - `POST /api/v1/repositories/{id}/transfer-namespace`, which moved a
   repository at once and needed authority over both spaces, is removed; use
   the transfer request routes.

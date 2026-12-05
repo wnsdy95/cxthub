@@ -71,7 +71,20 @@ Rerunning the command reports and repairs missing setup steps without replacing
 an existing remote that points somewhere else. An explicitly requested
 different repository is rejected while the existing connection is preserved.
 
-The one exception is a repository the server moved. A clone that reaches its
+The one exception is a repository that moved. The server names a repository
+by its content ID, which never changes when the repository is renamed or moved
+to another account or organization. When it gives this clone's ID for the
+requested address, the repository is there now: setup replaces `origin` with
+that address and keeps the ID. A clone connected through an old address keeps
+working until another repository takes that address over; its uploads are then
+refused with the repository's address now, and setup with that address moves
+the clone there. To connect the clone to the repository that took the address
+instead, remove `origin` first (`cxt remote remove origin`) and run setup with
+the address. After an operator gives a repository a new ID
+(`cxt-admin repo-address`), a clone that kept its old ID is connected again the
+same way: setup with an unchanged address does not change a kept ID.
+
+A clone that reaches its
 server through a [transport endpoint](https://github.com/wnsdy95/cxthub/blob/main/cli/TRANSPORT_MIGRATION.md) keeps the
 workspace the endpoint was verified for. When the server keeps that workspace's
 repository under the requested address, because an operator moved it there
@@ -165,9 +178,14 @@ cxt remote remove <name>
 cxt remote set-endpoint <name> <https-api-endpoint>
 ```
 
-The server resolves the display URL to its stable connection identity before
-registration. The saved `origin` determines the API endpoint and the
-repository's identity; renaming a repository on the server does not change it.
+The server resolves the URL to the repository's address now and its content
+ID before registration. The saved `origin` determines the API endpoint; the
+content ID is the server's, kept in `.cxt/config` (`repo_ids`) when the address
+does not derive it, as for a repository that moved. Renaming or moving a
+repository on the server does not change its ID. Every request says the
+clone's `origin` (`X-Cxt-Repo-Origin`), and the server refuses a clone whose
+address now names another repository. A connection the server refuses saves
+no remote.
 
 ```bash
 cxt login --server https://cxthub.example

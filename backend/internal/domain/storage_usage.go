@@ -66,7 +66,10 @@ func billingStorageTerms(plan string) (BillingPlanTerms, bool) {
 }
 
 type StorageUsage struct {
-	NamespaceID      string              `json:"namespace_id"`
+	NamespaceID string `json:"namespace_id"`
+	// RepositoryID is set when the usage is a repository's own (Free and
+	// Basic count by repository).
+	RepositoryID     string              `json:"repository_id,omitempty"`
 	Policy           StoragePolicy       `json:"policy"`
 	PolicyRevision   int64               `json:"policy_revision"`
 	CurrentBytes     int64               `json:"current_bytes"`

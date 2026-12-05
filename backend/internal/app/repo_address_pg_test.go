@@ -29,7 +29,7 @@ WHERE c.table_schema='public' AND t.table_type='BASE TABLE'
   AND c.data_type IN ('text','character varying','json','jsonb','bytea','ARRAY')
   AND c.table_name <> 'blobs' AND NOT (c.table_name LIKE 'doc\_%' AND NOT EXISTS (
     SELECT 1 FROM information_schema.columns k WHERE k.table_schema='public' AND k.table_name=c.table_name AND k.column_name='repo_id'))
-  AND c.table_name NOT IN ('schema_migrations','ownership_migrations','storage_usage_ledger','account_audit','organization_audit_events','enterprise_audit_events')`)
+  AND c.table_name NOT IN ('schema_migrations','ownership_migrations','storage_usage_ledger','storage_repository_ledger','account_audit','organization_audit_events','enterprise_audit_events')`)
 	if err != nil {
 		t.Fatal(err)
 	}

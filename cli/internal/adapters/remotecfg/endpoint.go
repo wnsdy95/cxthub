@@ -87,11 +87,18 @@ func (observed Observation) ResolveEndpoint(raw string) (EndpointBinding, error)
 	if err != nil {
 		return EndpointBinding{}, err
 	}
+	id, err := observed.RepoID(canonical)
+	if err != nil {
+		return EndpointBinding{}, err
+	}
 	if binding, exists := bindings[canonical]; exists {
+		// A verified endpoint is stored with the ID the address derives; the
+		// repository's is the one kept, if any.
+		binding.RepoID = string(id)
 		return binding, nil
 	}
 	endpoint, err := APIBase(canonical)
-	return EndpointBinding{RemoteURL: canonical, RepoID: RepoIDFor(canonical), Endpoint: endpoint}, err
+	return EndpointBinding{RemoteURL: canonical, RepoID: string(id), Endpoint: endpoint}, err
 }
 
 func ResolveEndpoint(ctx context.Context, root, raw string) (EndpointBinding, error) {
@@ -122,6 +129,11 @@ func (observed Observation) CaptureIdentity() (domain.DocumentIdentity, error) {
 // endpoint; cxt no longer sends root documents, so when origin's endpoint
 // changes the preference is cleared rather than bound to the new endpoint.
 func SetEndpoint(ctx context.Context, expected Observation, name string, binding EndpointBinding) error {
+	// The binding is stored with the ID its address derives; a kept ID stays
+	// in repo_ids.
+	if canonical, err := CanonicalURL(binding.RemoteURL); err == nil {
+		binding.RepoID = string(RepoIDFor(canonical))
+	}
 	if !validRemoteName(name) || binding.Validate() != nil {
 		return fmt.Errorf("invalid remote endpoint binding")
 	}
