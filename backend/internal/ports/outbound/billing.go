@@ -156,12 +156,12 @@ type BillingStore interface {
 	// ActiveCountedSubscriptions lists the active PayPal Pro and Enterprise
 	// subscriptions, whose seats or bundles are compared with their people.
 	ActiveCountedSubscriptions(ctx context.Context) ([]domain.BillingSubscription, error)
-	// StampBillingEnvironment gives the PayPal subscriptions stored before
-	// their environment was recorded the one billing runs in.
-	StampBillingEnvironment(ctx context.Context, env string) (int, error)
-	// EndOtherEnvironmentSubscriptions ends at now the PayPal subscriptions
-	// of another environment than env that would still entitle or renew.
-	EndOtherEnvironmentSubscriptions(ctx context.Context, env string, now time.Time) ([]domain.BillingSubscription, error)
+	// SandboxSubscriptionsToEnd answers the PayPal subscriptions recorded
+	// as made in the sandbox that would still entitle or renew at now.
+	SandboxSubscriptionsToEnd(ctx context.Context, now time.Time) ([]domain.BillingSubscription, error)
+	// EndSandboxSubscription ends at now a subscription recorded as made in
+	// the sandbox, and answers false when it is not one or already ended.
+	EndSandboxSubscription(ctx context.Context, provider, id string, now time.Time) (bool, error)
 	// TouchBillingSubscription records that a subscription was read at.
 	TouchBillingSubscription(ctx context.Context, provider, id string, at time.Time) error
 	// SetBillingShortfall sets or clears (nil) when a subscription's seats

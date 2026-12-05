@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log"
 	"reflect"
+	"strings"
 	"time"
 
 	"github.com/wnsdy95/cxthub/backend/internal/domain"
@@ -184,18 +185,26 @@ func (worker *Storage) Measure(ctx context.Context) (int, error) {
 	started := time.Now()
 	spaces, repositories := 0, 0
 	var failures []error
+	var alerts []string
+	pause := func() {
+		select {
+		case <-ctx.Done():
+		case <-time.After(measurePause):
+		}
+	}
 	for time.Since(started) < measureBudget && ctx.Err() == nil {
 		call, cancel := context.WithTimeout(ctx, measureCall)
 		kind, err := worker.measure.MeasureNextStorage(call)
 		cancel()
 		var failed *domain.StorageMeasureError
 		if errors.As(err, &failed) {
-			// That one waits; the others go on.
-			log.Printf("storage: %v", failed)
+			// That one waits; the others go on, as slowly as after a
+			// measurement.
 			if failed.Failures == measureAlertFailures {
-				log.Printf("storage: operator alert: the first measurement of %s %s failed %d times; it is tried again at most every six hours", failed.Kind, failed.ID, failed.Failures)
+				alerts = append(alerts, failed.Kind+" "+failed.ID)
 			}
 			failures = append(failures, err)
+			pause()
 			continue
 		}
 		if err != nil {
@@ -210,10 +219,14 @@ func (worker *Storage) Measure(ctx context.Context) (int, error) {
 		} else {
 			repositories++
 		}
-		select {
-		case <-ctx.Done():
-		case <-time.After(measurePause):
-		}
+		pause()
+	}
+	// One line for the tick's failures, and one alert.
+	if len(failures) > 0 {
+		log.Printf("storage: first measurement: %d failed in this tick, each tried again later; the first: %v", len(failures), failures[0])
+	}
+	if len(alerts) > 0 {
+		log.Printf("storage: operator alert: the first measurement failed %d times of %s; each is tried again at most every six hours", measureAlertFailures, strings.Join(alerts, ", "))
 	}
 	left, err := worker.measure.UnmeasuredStorage(ctx)
 	if err != nil {

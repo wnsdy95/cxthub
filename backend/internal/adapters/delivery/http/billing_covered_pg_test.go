@@ -115,29 +115,41 @@ func TestPGEnterpriseCoverEndsAnOrganizationsPlanAndRefundsTheRest(t *testing.T)
 	}
 }
 
-// After the switch to live, a subscription made in the sandbox is unknown to
-// PayPal: it ends at once (no longer entitling), and its coverage refund is
-// settled with nothing to refund, not retried. A subscription PayPal does not
-// know in the environment billing runs in is left to the operator, once: it
-// may still be charged.
+// billingIn is billing as a server set to one PayPal environment runs it,
+// against the same stand-in and database.
+func billingIn(t *testing.T, f *billingPG, env string) *app.BillingService {
+	t.Helper()
+	client, err := paypal.New(paypal.Config{Environment: paypal.Sandbox, ClientID: paypaltest.ClientID, ClientSecret: paypaltest.ClientSecret, WebhookID: paypaltest.WebhookID, APIBase: f.fake.URL})
+	if err != nil {
+		t.Fatal(err)
+	}
+	billing, err := app.NewBillingService(client, f.st, app.BillingConfig{Plans: paypaltest.Plans(), ReturnURL: "https://cxthub.test/settings/billing", EnterpriseGrace: app.DefaultEnterpriseGrace, Environment: env})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return billing
+}
+
+// recordEnvironment records a subscription's PayPal environment, as a server
+// of this release does, or as the operator does once for the earlier ones.
+func recordEnvironment(t *testing.T, f *billingPG, id, env string) {
+	t.Helper()
+	if _, err := f.db.Exec(f.ctx, `UPDATE billing_subscriptions SET paypal_env=$2 WHERE subscription_id=$1`, id, env); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// A coverage refund whose cancellation PayPal answers 404, read again and
+// still unknown, is settled with nothing to refund only by billing that
+// runs in live, for a subscription recorded as made in the sandbox. Anything
+// else, a live subscription seen by billing set to sandbox by mistake
+// included, is left to the operator, once: it may still be charged.
 func TestPGEnterpriseCoverOfASubscriptionPayPalDoesNotKnow(t *testing.T) {
 	f := newBillingPG(t, time.Time{})
 	f.ids.SetRepositoryStoragePolicy(f.billing)
 	alice, token := f.login("cover-unknown")
 	now := time.Now().UTC()
-	client, err := paypal.New(paypal.Config{Environment: paypal.Sandbox, ClientID: paypaltest.ClientID, ClientSecret: paypaltest.ClientSecret, WebhookID: paypaltest.WebhookID, APIBase: f.fake.URL})
-	if err != nil {
-		t.Fatal(err)
-	}
-	in := func(env string) *app.BillingService {
-		t.Helper()
-		billing, err := app.NewBillingService(client, f.st, app.BillingConfig{Plans: paypaltest.Plans(), ReturnURL: "https://cxthub.test/settings/billing", EnterpriseGrace: app.DefaultEnterpriseGrace, Environment: env})
-		if err != nil {
-			t.Fatal(err)
-		}
-		return billing
-	}
-	sandbox, live := in("sandbox"), in("live")
+	sandbox, live := billingIn(t, f, "sandbox"), billingIn(t, f, "live")
 	enterprise, err := f.ids.CreateEnterprise(f.ctx, alice, "Live Group", "live-"+domain.NewID("")[:10])
 	if err != nil {
 		t.Fatal(err)
@@ -145,18 +157,11 @@ func TestPGEnterpriseCoverOfASubscriptionPayPalDoesNotKnow(t *testing.T) {
 	if _, err := app.GrantBilling(f.ctx, f.st, app.BillingGrant{Subject: domain.BillingSubject{Kind: domain.BillingSubjectEnterprise, ID: enterprise.ID}, Quantity: 1, Actor: "test-operator"}, now); err != nil {
 		t.Fatal(err)
 	}
-	// Each organization's Pro was made in the sandbox; billing then runs in
-	// sandbox once, recording it.
-	join := func(name string) (domain.BillingSubject, string) {
+	join := func(name, env string) (domain.BillingSubject, string) {
 		t.Helper()
 		org, subject := f.organization(alice, name)
 		id := f.subscribe(token, subject, "pro", "monthly", 0)
-		if err := sandbox.EndOtherEnvironments(f.ctx); err != nil {
-			t.Fatal(err)
-		}
-		if stored, err := f.st.GetBillingSubscription(f.ctx, "paypal", id); err != nil || stored.Environment != "sandbox" {
-			t.Fatalf("the environment recorded %+v %v", stored, err)
-		}
+		recordEnvironment(t, f, id, env)
 		f.fake.Forget(id)
 		if _, err := f.ids.RequestOrganizationJoin(f.ctx, alice.ID, enterprise.ID, org.Slug); err != nil {
 			t.Fatal(err)
@@ -171,67 +176,119 @@ func TestPGEnterpriseCoverOfASubscriptionPayPalDoesNotKnow(t *testing.T) {
 		}
 		return n
 	}
-	// Billing now runs in live: the sandbox subscription is settled with
+	settle := func(billing *app.BillingService) {
+		t.Helper()
+		if _, err := f.db.Exec(f.ctx, `UPDATE billing_coverage_refunds SET claimed_until=NULL`); err != nil {
+			t.Fatal(err)
+		}
+		if err := billing.SettleCoverageRefunds(f.ctx); err != nil {
+			t.Fatal(err)
+		}
+	}
+	state := func(subject domain.BillingSubject) domain.BillingRefundState {
+		t.Helper()
+		refund := f.mustSpace(token, subject).CoverageRefund
+		if refund == nil {
+			t.Fatal("no refund")
+		}
+		return refund.State
+	}
+	// Billing set to sandbox by mistake: a live subscription's refund is not
+	// given up.
+	misread, misreadID := join("Live Org", "live")
+	settle(sandbox)
+	if got := state(misread); got != domain.BillingRefundManual || attempts(misreadID) != 1 {
+		t.Fatalf("a live subscription's refund, by billing in sandbox: %s", got)
+	}
+	// In sandbox, PayPal not knowing one of its own is not explained.
+	lost, lostID := join("Lost Org", "sandbox")
+	settle(sandbox)
+	if got := state(lost); got != domain.BillingRefundManual || attempts(lostID) != 1 {
+		t.Fatalf("a sandbox subscription unknown to the sandbox: %s", got)
+	}
+	// Once billing runs in live, a sandbox subscription is settled with
 	// nothing to refund, once.
-	moved, movedID := join("Sandbox Org")
-	if err := live.SettleCoverageRefunds(f.ctx); err != nil {
-		t.Fatalf("the refund pass with a sandbox subscription: %v", err)
+	moved, movedID := join("Sandbox Org", "sandbox")
+	settle(live)
+	if got := state(moved); got != domain.BillingRefundNone || attempts(movedID) != 1 {
+		t.Fatalf("a sandbox subscription, by billing in live: %s", got)
 	}
-	if refund := f.mustSpace(token, moved).CoverageRefund; refund == nil || refund.State != domain.BillingRefundNone || attempts(movedID) != 1 {
-		t.Fatalf("the refund of a sandbox subscription: %+v", refund)
-	}
-	if err := live.SettleCoverageRefunds(f.ctx); err != nil || attempts(movedID) != 1 {
-		t.Fatalf("a sandbox subscription was tried again: %v", err)
-	}
-	// Still in sandbox, PayPal not knowing one is not explained: the
-	// operator is asked, once.
-	lost, lostID := join("Lost Org")
-	if err := sandbox.SettleCoverageRefunds(f.ctx); err != nil {
-		t.Fatal(err)
-	}
-	if refund := f.mustSpace(token, lost).CoverageRefund; refund == nil || refund.State != domain.BillingRefundManual || attempts(lostID) != 1 {
-		t.Fatalf("the refund of a subscription PayPal does not know: %+v", refund)
+	settle(live)
+	if attempts(movedID) != 1 {
+		t.Fatal("a sandbox subscription was tried again")
 	}
 }
 
-// A subscription made in the sandbox stops entitling once billing runs in
-// live, and the refresh, which no longer finds it, goes on to the others.
-func TestPGBillingEndsSubscriptionsOfAnotherEnvironment(t *testing.T) {
+// Billing in live ends a subscription recorded as made in the sandbox only
+// once live PayPal answers that it does not know it; billing in sandbox
+// never ends a live one, and a subscription with no recorded environment is
+// never ended. A refresh that finds a subscription unknown records the read
+// and goes on to the others.
+func TestPGBillingEndsSandboxSubscriptionsOnlyInLive(t *testing.T) {
 	f := newBillingPG(t, time.Time{})
 	owner, token := f.login("other-env")
-	_, space := f.organization(owner, "Other Env Org")
-	id := f.subscribe(token, space, "pro", "monthly", 0)
-	if _, err := f.db.Exec(f.ctx, `UPDATE billing_subscriptions SET paypal_env='sandbox', updated_at=now()-interval '7 hours' WHERE subscription_id=$1`, id); err != nil {
+	subscribe := func(name, env string, forget bool) (domain.BillingSubject, string) {
+		t.Helper()
+		_, space := f.organization(owner, name)
+		id := f.subscribe(token, space, "pro", "monthly", 0)
+		if env != "" {
+			recordEnvironment(t, f, id, env)
+		}
+		if forget {
+			f.fake.Forget(id)
+		}
+		return space, id
+	}
+	liveSpace, liveID := subscribe("Live Space", "live", true)
+	gone, goneID := subscribe("Sandbox Gone", "sandbox", true)
+	known, knownID := subscribe("Sandbox Known", "sandbox", false)
+	unrecorded, unrecordedID := subscribe("Unrecorded", "", true)
+	sandbox, live := billingIn(t, f, "sandbox"), billingIn(t, f, "live")
+	entitles := func(id string) bool {
+		t.Helper()
+		stored, err := f.st.GetBillingSubscription(f.ctx, "paypal", id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return stored.EndedAt == nil && stored.Entitles(time.Now())
+	}
+	if err := sandbox.EndOtherEnvironments(f.ctx); err != nil {
 		t.Fatal(err)
 	}
-	f.fake.Forget(id)
-	client, err := paypal.New(paypal.Config{Environment: paypal.Sandbox, ClientID: paypaltest.ClientID, ClientSecret: paypaltest.ClientSecret, WebhookID: paypaltest.WebhookID, APIBase: f.fake.URL})
-	if err != nil {
+	for _, id := range []string{liveID, goneID, knownID, unrecordedID} {
+		if !entitles(id) {
+			t.Fatalf("billing in sandbox ended %s", id)
+		}
+	}
+	if err := live.EndOtherEnvironments(f.ctx); err != nil {
 		t.Fatal(err)
 	}
-	live, err := app.NewBillingService(client, f.st, app.BillingConfig{Plans: paypaltest.Plans(), ReturnURL: "https://cxthub.test/settings/billing", EnterpriseGrace: app.DefaultEnterpriseGrace, Environment: "live"})
-	if err != nil {
+	for id, want := range map[string]bool{liveID: true, goneID: false, knownID: true, unrecordedID: true} {
+		if entitles(id) != want {
+			t.Fatalf("after billing in live, %s entitles: %v, want %v", id, !want, want)
+		}
+	}
+	if s := f.mustSpace(token, gone); s.Entitlement.Tier == domain.BillingTierPro {
+		t.Fatalf("the space kept the ended sandbox plan: %+v", s.Entitlement)
+	}
+	for _, space := range []domain.BillingSubject{liveSpace, known, unrecorded} {
+		if s := f.mustSpace(token, space); s.Entitlement.Tier != domain.BillingTierPro {
+			t.Fatalf("a space lost a plan billing may not end: %+v", s.Entitlement)
+		}
+	}
+	// A refresh that finds one unknown records the read.
+	if _, err := f.db.Exec(f.ctx, `UPDATE billing_subscriptions SET updated_at=now()-interval '7 hours' WHERE subscription_id=$1`, unrecordedID); err != nil {
 		t.Fatal(err)
 	}
-	before, err := f.st.GetBillingSubscription(f.ctx, "paypal", id)
+	before, err := f.st.GetBillingSubscription(f.ctx, "paypal", unrecordedID)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if _, err := live.Refresh(f.ctx, 50); err != nil {
 		t.Fatal(err)
 	}
-	if after, err := f.st.GetBillingSubscription(f.ctx, "paypal", id); err != nil || !after.UpdatedAt.After(before.UpdatedAt) {
+	if after, err := f.st.GetBillingSubscription(f.ctx, "paypal", unrecordedID); err != nil || !after.UpdatedAt.After(before.UpdatedAt) {
 		t.Fatalf("an unknown subscription was not recorded as read: %+v %v", after, err)
-	}
-	if err := live.EndOtherEnvironments(f.ctx); err != nil {
-		t.Fatal(err)
-	}
-	stored, err := f.st.GetBillingSubscription(f.ctx, "paypal", id)
-	if err != nil || stored.EndedAt == nil || stored.Entitles(time.Now()) {
-		t.Fatalf("a sandbox subscription still entitles in live: %+v %v", stored, err)
-	}
-	if s := f.mustSpace(token, space); s.Entitlement.Tier == domain.BillingTierPro {
-		t.Fatalf("the space kept the sandbox plan: %+v", s.Entitlement)
 	}
 }
 

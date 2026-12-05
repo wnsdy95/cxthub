@@ -155,21 +155,21 @@ func (s *PostgresStore) ListBillingSubscriptions(ctx context.Context, subject do
 	return s.queryBillingSubscriptions(ctx, `SELECT `+billingSubscriptionColumns+` FROM billing_subscriptions WHERE subject_kind=$1 AND subject_id=$2 ORDER BY created_at DESC, subscription_id`, string(subject.Kind), subject.ID)
 }
 
-// StampBillingEnvironment gives the PayPal subscriptions stored before the
-// environment was recorded the one billing runs in.
-func (s *PostgresStore) StampBillingEnvironment(ctx context.Context, env string) (int, error) {
-	tag, err := s.db(ctx).Exec(ctx, `UPDATE billing_subscriptions SET paypal_env=$1 WHERE provider='paypal' AND paypal_env IS NULL`, env)
-	return int(tag.RowsAffected()), err
+// SandboxSubscriptionsToEnd answers the PayPal subscriptions recorded as
+// made in the sandbox that would still entitle or renew at now.
+func (s *PostgresStore) SandboxSubscriptionsToEnd(ctx context.Context, now time.Time) ([]domain.BillingSubscription, error) {
+	return s.queryBillingSubscriptions(ctx, `SELECT `+billingSubscriptionColumns+` FROM billing_subscriptions
+		WHERE provider='paypal' AND paypal_env='sandbox' AND ended_at IS NULL
+		  AND (status IN ('ACTIVE','SUSPENDED','APPROVED') OR (status='CANCELLED' AND current_period_end>$1))
+		ORDER BY subscription_id`, now)
 }
 
-// EndOtherEnvironmentSubscriptions ends, at now, every PayPal subscription
-// made in another environment than env that would still entitle or renew,
-// and answers them.
-func (s *PostgresStore) EndOtherEnvironmentSubscriptions(ctx context.Context, env string, now time.Time) ([]domain.BillingSubscription, error) {
-	return s.queryBillingSubscriptions(ctx, `UPDATE billing_subscriptions SET ended_at=$2
-		WHERE provider='paypal' AND paypal_env IS NOT NULL AND paypal_env<>$1 AND ended_at IS NULL
-		  AND (status IN ('ACTIVE','SUSPENDED','APPROVED') OR (status='CANCELLED' AND current_period_end>$2))
-		RETURNING `+billingSubscriptionColumns, env, now)
+// EndSandboxSubscription ends a subscription recorded as made in the
+// sandbox at now; it answers false when it is not one, or already ended.
+func (s *PostgresStore) EndSandboxSubscription(ctx context.Context, provider, id string, now time.Time) (bool, error) {
+	tag, err := s.db(ctx).Exec(ctx, `UPDATE billing_subscriptions SET ended_at=$3
+		WHERE provider=$1 AND subscription_id=$2 AND paypal_env='sandbox' AND ended_at IS NULL`, provider, id, now)
+	return tag.RowsAffected() == 1, err
 }
 
 // TouchBillingSubscription records that a subscription was read at, as a

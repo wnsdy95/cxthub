@@ -46,8 +46,8 @@ type BillingConfig struct {
 	// started keeps its settings open without an Enterprise subscription.
 	EnterpriseGrace time.Duration
 	// Environment is the PayPal environment billing runs in (sandbox or
-	// live, PAYPAL_ENV), recorded on each subscription. Empty: not known,
-	// and no subscription is ended for being of another.
+	// live, PAYPAL_ENV), recorded on each subscription. Only billing that
+	// runs in live ends subscriptions recorded as sandbox ones.
 	Environment string
 }
 
@@ -1083,33 +1083,44 @@ func (b *BillingService) checkQuantity(ctx context.Context, s domain.BillingSubs
 // ending), read again what a webhook may have missed, compare seats and
 // bundles with people, forget events the provider no longer delivers again,
 // and tell the operator about spaces past the fair-use alert.
-// EndOtherEnvironments ends the subscriptions made in another PayPal
-// environment than billing runs in (sandbox ones after the switch to live),
-// which that PayPal does not know: they stop entitling at once, nothing is
-// refunded or renewed, and the refresh and the coverage refunds pass them
-// by. While billing runs in sandbox, it first gives the subscriptions stored
-// before environments were recorded its own.
+// EndOtherEnvironments ends, while billing runs in live, the subscriptions
+// recorded as made in the sandbox that live PayPal does not know (a read
+// answers 404): they stop entitling, with nothing to cancel or refund. It
+// never ends a subscription because of its record alone, and does nothing
+// while billing runs in sandbox: a server set to the wrong environment
+// cannot end the subscriptions of the other. A subscription without a
+// recorded environment is never ended here; the operator records the
+// sandbox ones once, before the switch to live (docs/DATABASE_MIGRATIONS.md,
+// Upgrading to 0182).
 func (b *BillingService) EndOtherEnvironments(ctx context.Context) error {
-	env := b.config.Environment
-	if env == "" {
+	if b.config.Environment != "live" {
 		return nil
 	}
-	if env == "sandbox" {
-		if _, err := b.store.StampBillingEnvironment(ctx, env); err != nil {
-			return err
-		}
-	}
-	ended, err := b.store.EndOtherEnvironmentSubscriptions(ctx, env, b.now())
+	subs, err := b.store.SandboxSubscriptionsToEnd(ctx, b.now())
 	if err != nil {
 		return err
 	}
 	var errs []error
-	for _, sub := range ended {
+	for _, sub := range subs {
+		_, err := b.provider.GetSubscription(ctx, sub.SubscriptionID)
+		if err == nil {
+			log.Printf("billing: operator alert: subscription %s is recorded as made in the sandbox, but live PayPal knows it; it is left as it is", sub.SubscriptionID)
+			continue
+		}
+		if !errors.Is(err, domain.ErrNotFound) {
+			errs = append(errs, err)
+			continue
+		}
+		ended, err := b.store.EndSandboxSubscription(ctx, sub.Provider, sub.SubscriptionID, b.now())
+		if err != nil || !ended {
+			errs = append(errs, err)
+			continue
+		}
 		subject := sub.Subject
 		if _, err := b.store.ApplyBillingPolicies(ctx, &subject, b.now()); err != nil {
 			errs = append(errs, err)
 		}
-		log.Printf("billing: subscription %s was made in PayPal %s, not %s: it no longer entitles", sub.SubscriptionID, sub.Environment, env)
+		log.Printf("billing: subscription %s was made in the PayPal sandbox and live PayPal does not know it: it no longer entitles", sub.SubscriptionID)
 	}
 	return errors.Join(errs...)
 }

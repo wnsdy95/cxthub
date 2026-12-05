@@ -157,10 +157,11 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   the SAML signing key's rollover); and an operator storage alert repeats at
   most once a day for a space or enterprise, across restarts, naming a
   personal space by its id. Each PayPal subscription records the
-  environment it was made in: once billing runs in live, one made in the
-  sandbox stops entitling and its coverage refund ends with nothing to
-  refund; PayPal not knowing one of its own environment is left to the
-  operator, once. Two processes never settle one coverage refund at once.
+  environment it was made in: once billing runs in live, one recorded as
+  made in the sandbox that live PayPal does not know stops entitling and its
+  coverage refund ends with nothing to refund; anything else PayPal does not
+  know is left to the operator, once. The operator records the earlier
+  subscriptions as sandbox ones once, before the switch (Upgrading to 0182). Two processes never settle one coverage refund at once.
   The promotion's grace is measured from when PayPal says the subscription
   activated.
 

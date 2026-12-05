@@ -675,10 +675,23 @@ enterprise (so an operator alert repeats at most once a day, across restarts),
 adds `billing_subscriptions.paypal_env` (the PayPal environment a subscription
 was made in) and `billing_coverage_refunds.claimed_until` (a pass claims a
 refund before settling it, so two processes never settle one), and changes no
-row. Deploy it with `PAYPAL_ENV=sandbox` before switching to live: billing
-then records sandbox on the subscriptions stored before, and once it runs in
-live, ends them (they no longer entitle) and settles their coverage refunds
-with nothing to refund, rather than asking the operator about each. From this release an organization that joins an enterprise
+row. Billing records the environment of each subscription it stores from
+then on. The subscriptions stored before have none, and nothing guesses it:
+before switching to live, in the window, record them as the sandbox ones they
+are, once, as the operator:
+
+```sql
+UPDATE billing_subscriptions SET paypal_env = 'sandbox' WHERE provider = 'paypal' AND paypal_env IS NULL;
+```
+
+Billing that runs in live then ends a subscription recorded as made in the
+sandbox, but only once live PayPal answers that it does not know it (it no
+longer entitles; there is nothing to cancel or refund), and settles its
+coverage refund with nothing to refund. Billing that runs in sandbox never
+ends a subscription or gives up a refund for its environment, so a server set
+to sandbox by mistake changes no live subscription: a refund PayPal does not
+know then goes to the operator (`billing: operator alert: refund by hand`). A
+subscription with no recorded environment is never ended for it. From this release an organization that joins an enterprise
 on Enterprise is on Enterprise at once: its own plan ends there and then, the
 days of its period left are refunded from its last payment, and it is on Free
 should it leave the enterprise.
