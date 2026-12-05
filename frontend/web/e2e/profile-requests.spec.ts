@@ -19,6 +19,8 @@ interface Options {
   viewer: 'anonymous' | 'owner' | 'other';
   /** A server from before GET /public/namespaces/{slug}: its router answers that path with a plain 404. */
   olderServer?: boolean;
+  /** The signed-in viewer's role in the organization; member when not given. */
+  organizationRole?: 'member' | 'admin' | 'owner';
 }
 
 /** A gate: the request it holds is answered once the test opens it. */
@@ -47,6 +49,7 @@ async function profileFixture(page: Page, options: Options) {
   page.on('requestfinished', (request) => finished.push(label(request)));
   page.on('requestfailed', (request) => failed.push(label(request)));
   const viewerUser = () => (state.viewer === 'owner' ? bob : state.viewer === 'other' ? carol : null);
+  const orgRole = options.organizationRole ?? 'member';
   const unexpected = await installApiFixture(page, (request) => {
     const { method, pathname } = request;
     if (pathname === '/api/v1/auth/session' && method === 'POST') {
@@ -65,7 +68,7 @@ async function profileFixture(page: Page, options: Options) {
     if (pathname.startsWith('/api/v1/public/namespaces/')) {
       if (options.olderServer) return { status: 404, contentType: 'text/plain', body: '404 page not found' };
       if (pathname === '/api/v1/public/namespaces/bob') return { body: { kind: 'user', user: publicBob, repositories: [repository] } };
-      if (pathname === '/api/v1/public/namespaces/acme') return { body: { kind: 'organization', ...organization, repositories: [] } };
+      if (pathname === '/api/v1/public/namespaces/acme') return { body: { kind: 'organization', ...organization, repositories: [], viewer_role: state.viewer === 'anonymous' ? '' : orgRole } };
       return notFound;
     }
     if (options.olderServer && pathname === '/api/v1/public/users/bob') return { body: { user: publicBob, repositories: [repository] } };
@@ -79,10 +82,12 @@ async function profileFixture(page: Page, options: Options) {
     if (pathname === '/api/v1/repositories') return { body: [{ ...repository, effective_role: 'owner' }] };
     if (pathname === '/api/v1/organizations') return { body: state.viewer === 'anonymous' ? [] : [{ ...organization, effective_role: 'member' }] };
     if (pathname === `/api/v1/organizations/${organization.id}`) return { body: organization };
-    if (pathname === `/api/v1/organizations/${organization.id}/members`) return { body: [{ organization_id: organization.id, user_id: viewerUser()?.id, role: 'member', user: viewerUser(), created_at: organization.created_at }] };
+    if (pathname === `/api/v1/organizations/${organization.id}/members`) return { body: [{ organization_id: organization.id, user_id: viewerUser()?.id, role: orgRole, user: viewerUser(), created_at: organization.created_at }] };
     if (pathname === `/api/v1/organizations/${organization.id}/repositories` || pathname === `/api/v1/organizations/${organization.id}/teams`) return { body: [] };
     if (pathname === `/api/v1/organizations/${organization.id}/policy`) return { body: { organization_id: organization.id, repository_creation: 'admins', default_repository_visibility: 'private', default_repository_role: '', allow_public_repositories: true } };
     if (pathname === '/api/v1/github/connections') return { body: { enabled: false, identity: null, owners: [] } };
+    if (pathname === `/api/v1/organizations/${organization.id}/audit/page`) return { body: { events: [] } };
+    if (pathname === `/api/v1/organizations/${organization.id}/invitations`) return { body: [] };
     return undefined;
   });
   // Registered last, so these see their requests first; each waits for its gate, then lets the fixture answer.
@@ -172,7 +177,7 @@ test('signing in and out never shows the heatmap answered to the other viewer', 
   expect(fixture.unexpected).toEqual([]);
 });
 
-test('an organization\'s page still opens, asks nothing about people beyond one heatmap read, and keeps its tab until /me answers', async ({ page }) => {
+test('an organization\'s page still opens, asks nothing about people, and keeps its tab until /me answers', async ({ page }) => {
   const errors = capturePageErrors(page);
   const fixture = await profileFixture(page, { viewer: 'other' });
   fixture.state.meGate = gate();
@@ -182,34 +187,37 @@ test('an organization\'s page still opens, asks nothing about people beyond one 
   fixture.state.meGate.open();
   await expect(page.locator('.tab', { hasText: en.organization.people })).toHaveAttribute('aria-current', 'page');
   await expect(page).toHaveURL(/\?tab=people$/);
-  // The heatmap is asked alongside the name, before its kind is known, and then never again.
-  expect(fixture.finished.filter((entry) => entry.startsWith('GET /api/v1/public/users/'))).toEqual(['GET /api/v1/public/users/acme/token-activity']);
+  // No person's heatmap is asked for an organization's name: it would answer 404.
+  expect(fixture.sent.filter((entry) => entry.startsWith('GET /api/v1/public/users/'))).toEqual([]);
   expect(fixture.sent).not.toContain('GET /api/v1/public/organizations/acme');
+  // The name tells the member their role: the organizations they belong to are not listed.
+  await expect(page.locator('.profile-section', { hasText: en.organization.members })).toBeVisible();
+  expect(fixture.sent).not.toContain('GET /api/v1/organizations');
+  expect(fixture.consoleErrors).toEqual([]);
   expect(errors).toEqual([]);
 });
 
-// Over a real network the name's answer often comes last: the heatmap read has failed
-// and /me has answered while the name is still asked. That failure is the answer for
-// a name that is no person's, so it is not asked again while the page waits for the name.
+// Over a real network the name's answer often comes last, after /me. Nothing is asked
+// about a person until the name is known to be one: an organization's name and an
+// unknown one would answer a heatmap read 404, which the browser logs as an error.
 for (const name of ['acme', 'nobody'] as const) {
   for (const viewer of ['anonymous', 'other'] as const) {
-    test(`/${name} (${viewer}) asks for token activity once when the name answers after /me and the heatmap read`, async ({ page }) => {
+    test(`/${name} (${viewer}) asks for no token activity when the name answers after /me`, async ({ page }) => {
       const errors = capturePageErrors(page);
       const fixture = await profileFixture(page, { viewer });
       fixture.state.namespaceGate = gate();
-      const activityPath = `GET /api/v1/public/users/${name}/token-activity`;
       await page.goto(`/${name}`);
-      await expect.poll(() => fixture.finished.includes('GET /api/v1/me') && fixture.finished.includes(activityPath)).toBe(true);
-      // A second read, if the page sends one, leaves as soon as both have answered.
-      await page.waitForRequest((request) => request.url().includes(`/public/users/${name}/token-activity`), { timeout: 1_000 }).catch(() => null);
+      await expect.poll(() => fixture.finished.includes('GET /api/v1/me')).toBe(true);
+      // A read, if the page sends one, leaves as soon as /me has answered.
+      await page.waitForRequest((request) => request.url().includes('/token-activity'), { timeout: 1_000 }).catch(() => null);
       fixture.state.namespaceGate.open();
       if (name === 'acme') await expect(page.locator('.profile-name')).toHaveText(organization.name);
       else await expect(page.locator('.space-not-found')).toContainText(en.profile.namespaceNotFound);
       await expect(page.locator('.topbar .who')).not.toBeEmpty();
 
-      expect(fixture.finished.filter((entry) => entry === activityPath)).toEqual([activityPath]);
-      // The heatmap read's 404, and for a name nobody holds the name's own.
-      expect(fixture.consoleErrors.filter((text) => text.includes('404'))).toHaveLength(name === 'acme' ? 1 : 2);
+      expect(fixture.sent.filter((entry) => entry.includes('token-activity'))).toEqual([]);
+      // For a name nobody holds, only the name's own 404.
+      expect(fixture.consoleErrors.filter((text) => text.includes('404'))).toHaveLength(name === 'acme' ? 0 : 1);
       expect(errors).toEqual([]);
       expect(fixture.unexpected).toEqual([]);
     });
@@ -222,8 +230,8 @@ test('a name nobody holds is not found, with one request', async ({ page }) => {
   await expect(page.locator('.space-not-found')).toContainText(en.profile.namespaceNotFound);
   await expect(page.locator('.topbar .who').getByRole('button', { name: en.common.signIn, exact: true })).toBeVisible();
   expect(fixture.sent.filter((entry) => entry.includes('/public/') && !entry.includes('token-activity'))).toEqual(['GET /api/v1/public/namespaces/nobody']);
-  // The heatmap of the person the name might have been, asked alongside it, and not again once /me answered.
-  expect(fixture.finished.filter((entry) => entry.includes('token-activity'))).toEqual(['GET /api/v1/public/users/nobody/token-activity']);
+  // No heatmap of the person the name might have been.
+  expect(fixture.sent.filter((entry) => entry.includes('token-activity'))).toEqual([]);
   expect(fixture.unexpected).toEqual([]);
 });
 
@@ -233,5 +241,41 @@ test('with a server from before the namespace read, the page asks the two older 
   await expect(page.locator('.profile-name')).toHaveText('Bob');
   await expect(page.locator('.repository-card-name')).toHaveText('bob/site');
   expect(fixture.sent).toEqual(expect.arrayContaining(['GET /api/v1/public/organizations/bob', 'GET /api/v1/public/users/bob']));
+  expect(fixture.unexpected).toEqual([]);
+});
+
+// Signing in on an organization's page reads the name again: its answer tells the viewer's role, and the
+// signed-out answer told none. The member's tabs then appear without reloading the page.
+test('signing in on an organization\'s page shows the member\'s tabs', async ({ page }) => {
+  const errors = capturePageErrors(page);
+  const fixture = await profileFixture(page, { viewer: 'anonymous' });
+  await page.goto('/acme');
+  await expect(page.locator('.profile-name')).toHaveText(organization.name);
+  await expect(page.locator('.tab', { hasText: en.organization.people })).toHaveCount(0);
+
+  await page.locator('.topbar .who').getByRole('button', { name: en.common.signIn, exact: true }).click();
+  await page.getByLabel(en.auth.emailAria).fill(bob.email);
+  await page.getByLabel(en.auth.nameDevAria).fill(bob.name);
+  await page.locator('form button[type="submit"]').click();
+  await page.locator('.tab', { hasText: en.organization.people }).click();
+  await expect(page).toHaveURL(/\?tab=people$/);
+  await expect(page.locator('.profile-section', { hasText: en.organization.members })).toBeVisible();
+  expect(errors).toEqual([]);
+  expect(fixture.unexpected).toEqual([]);
+});
+
+// An owner, told by the name, gets every tab: the administration ones open on the organization's own reads.
+test('an organization\'s owner gets the administration tabs from the name\'s answer', async ({ page }) => {
+  const errors = capturePageErrors(page);
+  const fixture = await profileFixture(page, { viewer: 'owner', organizationRole: 'owner' });
+  await page.goto('/acme?tab=audit');
+  for (const name of [en.organization.audit, en.storage.title, en.organization.settings]) await expect(page.locator('.tab', { hasText: name })).toBeVisible();
+  await expect(page.locator('.tab', { hasText: en.organization.audit })).toHaveAttribute('aria-current', 'page');
+  await page.locator('.tab', { hasText: en.organization.settings }).click();
+  await expect(page).toHaveURL(/\?tab=settings$/);
+  await expect(page.locator('.organization-panel').first()).toBeVisible();
+  // Told by the name: the viewer's organizations are not listed.
+  expect(fixture.sent).not.toContain('GET /api/v1/organizations');
+  expect(errors).toEqual([]);
   expect(fixture.unexpected).toEqual([]);
 });

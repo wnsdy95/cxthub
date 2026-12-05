@@ -1698,6 +1698,7 @@ components:
         repositories:
           type: array
           items: { $ref: "#/components/schemas/PublicRepository" }
+        viewer_role: { type: string, enum: ["", member, admin, owner], description: "The caller's role in the organization; empty when the caller is signed out or not a member. Always sent by servers that send it, so a client can tell an old server (absent) from a non-member (empty)." }
 
     OrganizationMembership:
       type: object
