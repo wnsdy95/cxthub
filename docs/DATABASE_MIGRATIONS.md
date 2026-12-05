@@ -58,7 +58,7 @@ and offline tooling; production roots do not receive its apply capability.
 This source release requires the complete 183-file SQL bundle, from
 `0001_init.sql` through `0183_billing_pro_seats.sql`. Its catalog
 digest is
-`0b1f45b4d5e9de31462b377768c1aa79471d05b556cb46adac7e57c31177f1aa`, matching
+`c1fb31f4dbff6207a68e71fbf7f7df0046bd1f6ffa425723a14e7ca832d9f95a`, matching
 `releasedMigrationCatalogSHA256` in
 `backend/internal/adapters/store/migration_manifest.go`. Ship that exact bundle
 with the corresponding API, MCP, worker and operator artifacts. The current
@@ -612,9 +612,14 @@ A database that holds 0182 needs only 0183. Pro is now sold for each writer
 of a space, with 10 GiB for each seat, and Basic is sold no more (see
 [pricing](PRICING.md)). 0183 replaces `cxt_billing_put_policy` so that it
 puts Pro on a space for any whole number of seats from 1 to 1,000, and no
-longer Basic. `CREATE OR REPLACE` keeps the function's owner and the rights
-`schemas/db/runtime_rights/0175.sql` gave, so there is no rights step. It
-changes no row.
+longer Basic, and makes a repository's plan Free's 1 GiB or none
+(`storage_repository_accounts` and `cxt_billing_put_repository_policy` no
+longer take Basic; a repository account on Basic, which no release put there,
+is put back on Free). It also keeps each subscription's PayPal payer, with a
+unique index that lets one payer have the launch promotion once. `CREATE OR
+REPLACE` keeps the functions' owners and the rights
+`schemas/db/runtime_rights/0175.sql` and `0179.sql` gave, so there is no
+rights step. It changes no other row.
 
 A Basic or Pro subscription bought at the earlier prices would no longer be
 followed by this release: its PayPal plan is none of the new ones, and the
@@ -768,8 +773,9 @@ well as by space:
   upload until it holds less or its space has Pro. Nothing is deleted, and
   everything stays readable.
 - It corrects `cxt_billing_put_policy` (0175), which let a policy with no plan
-  but with bytes included through, and puts Basic on a space no more; it
-  keeps the rights 0175.sql gave it. 0183 then puts Pro by seat.
+  but with bytes included through, and keeps the rights 0175.sql gave it.
+  0183 then puts Pro by seat and takes Basic away, from spaces and from
+  repositories.
 
 0179 measures nothing itself: it creates the tables, views, functions and
 triggers, adds the column `measured` to `storage_accounts`, and gives every

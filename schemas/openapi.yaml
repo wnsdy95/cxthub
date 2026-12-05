@@ -426,6 +426,38 @@ components:
         authored_at: { type: string, format: date-time }
         author_email: { type: string }
         subject: { type: string }
+        session:
+          type: string
+          pattern: '^https://claude\.ai/code/session_[A-Za-z0-9]{1,64}$'
+          description: >-
+            The cloud session the commit's Claude-Session trailer names: the session that made the commit, wherever
+            the segment was worked. Absent when the commit names none.
+    AnchoredOrigin:
+      type: object
+      required: [kind]
+      description: >-
+        Where a segment, or the part of a session after its last commit, was worked, as the uploader's CLI read it
+        from the session's records. Absent in a report from before it was read.
+      properties:
+        kind:
+          type: string
+          enum: [cloud, local, codex, unknown]
+          description: >-
+            cloud is a Claude Code session on the web; local is Claude Code in a terminal, the desktop app or an editor;
+            codex is a Codex session; unknown is a part whose records do not say.
+        session:
+          type: string
+          pattern: '^https://claude\.ai/code/session_[A-Za-z0-9]{1,64}$'
+          description: >-
+            The address of the cloud session, for a cloud part whose own session uploaded the report. The uploader
+            reads it always; another account, or a reader without one, only where one of the segment's own commits
+            names it in its Claude-Session trailer. The page opens only for the session's owner.
+        computer:
+          type: string
+          maxLength: 256
+          description: >-
+            The name of the computer, for a local or Codex part, only when its user turned on cxt config
+            segments.computer. The uploader's alone: what another account reads never carries it.
     AnchoredSegment:
       type: object
       required: [first, last, first_ordinal, last_ordinal, commands, closes_turn, commits]
@@ -442,6 +474,7 @@ components:
         events: { type: integer, minimum: 0, description: How many events of the content document the range holds. }
         closes_turn: { type: boolean }
         commits: { type: array, items: { $ref: '#/components/schemas/AnchoredCommit' }, description: At least one in a report. Empty for a hidden segment. }
+        origin: { $ref: '#/components/schemas/AnchoredOrigin' }
         hidden: { type: boolean, description: Only in what another account reads. The segment is not open; it keeps its place so that segment numbers mean the same to everyone, and says nothing else. A report never carries it. }
     AnchoredPlace:
       type: object
@@ -472,6 +505,7 @@ components:
           items: { $ref: '#/components/schemas/AnchoredTurnMark' }
         places: { type: array, items: { $ref: '#/components/schemas/AnchoredPlace' } }
         unplaced: { type: boolean }
+        origin: { $ref: '#/components/schemas/AnchoredOrigin' }
         partial: { type: boolean, description: Only in what another account reads. The part is open up to here and goes on. A report never carries it. }
     AnchoredTurnMark:
       type: object
@@ -814,6 +848,13 @@ components:
           type: array
           description: Commits on the remote with the same author time, author and subject as this one, when the remote does not hold it.
           items: { type: string, pattern: '^[0-9a-f]{40}([0-9a-f]{24})?$' }
+        session:
+          type: string
+          pattern: '^https://claude\.ai/code/session_[A-Za-z0-9]{1,64}$'
+          description: >-
+            The cloud session the commit's Claude-Session trailer names: the session that made the commit, wherever
+            the segment was worked. Absent when the commit names none.
+        origin: { $ref: '#/components/schemas/AnchoredOrigin' }
         open:
           type: boolean
           description: >-
@@ -843,6 +884,7 @@ components:
           type: array
           items: { $ref: '#/components/schemas/AnchoredPlace' }
         unplaced: { type: boolean }
+        origin: { $ref: '#/components/schemas/AnchoredOrigin' }
         open:
           type: string
           enum: [whole, partial, none]
@@ -1717,6 +1759,7 @@ components:
         repositories:
           type: array
           items: { $ref: "#/components/schemas/PublicRepository" }
+        viewer_role: { type: string, enum: ["", member, admin, owner], description: "The caller's role in the organization; empty when the caller is signed out or not a member. Always sent by servers that send it, so a client can tell an old server (absent) from a non-member (empty)." }
 
     OrganizationMembership:
       type: object

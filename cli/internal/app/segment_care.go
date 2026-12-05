@@ -36,6 +36,9 @@ type SegmentLocalFacts struct {
 	Collector *domain.CollectorState
 	// Update is what this computer says about updating cxt itself.
 	Update *domain.UpdateFacts
+	// Host is what this computer says about the repository's folder; nil
+	// where nothing of it applies.
+	Host *domain.HostFacts
 }
 
 // NewSegmentCareService creates the service over the records kept in the
@@ -77,7 +80,7 @@ func (s *SegmentCareService) Diagnose(ctx context.Context, cwd string) (domain.S
 		return domain.SegmentDiagnosis{}, err
 	}
 	facts := s.facts(ctx, cwd)
-	in := domain.SegmentDiagnosisInput{Now: s.clock().UTC(), SetUp: facts.SetUp, AutoOn: facts.AutoOn, Connected: facts.Connected, Collector: facts.Collector, Report: report, Update: facts.Update}
+	in := domain.SegmentDiagnosisInput{Now: s.clock().UTC(), SetUp: facts.SetUp, AutoOn: facts.AutoOn, Connected: facts.Connected, Collector: facts.Collector, Report: report, Update: facts.Update, Host: facts.Host}
 	if s.records != nil {
 		keys, err := s.records.ListSessionUploads(ctx, cwd)
 		if err != nil {

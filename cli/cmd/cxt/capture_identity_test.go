@@ -14,6 +14,7 @@ import (
 	"github.com/wnsdy95/cxthub-cli/internal/adapters/providerfs"
 	"github.com/wnsdy95/cxthub-cli/internal/adapters/remotecfg"
 	"github.com/wnsdy95/cxthub-cli/internal/domain"
+	"github.com/wnsdy95/cxthub-cli/internal/testenv"
 )
 
 // storeEarlierRootPreference stores the preference for root documents the way
@@ -57,7 +58,7 @@ func storeEarlierRootPreference(t *testing.T, root, origin string) {
 // ignored while it is there. None of it asks a server anything.
 func TestCaptureIdentityOnlyClearsAnEarlierPreference(t *testing.T) {
 	root := t.TempDir()
-	t.Setenv("HOME", t.TempDir())
+	testenv.SetHome(t, t.TempDir())
 	t.Setenv("XDG_CACHE_HOME", t.TempDir())
 	t.Setenv("GIT_CONFIG_GLOBAL", os.DevNull)
 	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")

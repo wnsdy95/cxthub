@@ -157,7 +157,7 @@ func usageInputs(sha string, worktree string) SegmentInputs {
 func TestBuildSegmentReportCountsUsageAtTheReportsRanges(t *testing.T) {
 	sha := strings.Repeat("a", 40)
 	report, records := BuildSegmentReportWithRecords(usageInputs(sha, "/work/app"))
-	plan := BuildAnchoredUploadPlan(report, nil, "laptop")
+	plan := BuildAnchoredUploadPlan(report, nil, "laptop", UploadingPlace{})
 	body := plan.Uploads[0].Body
 	if len(body.Segments) != 1 || body.Uncommitted == nil || len(body.Uncommitted.Turns) != 2 {
 		t.Fatalf("report: %+v", body)
@@ -219,8 +219,8 @@ func TestSessionUsageOfASessionInTwoRepositoriesIsTheSameInBoth(t *testing.T) {
 	there.Git.Worktrees[0].Made, there.Git.Commits = nil, nil
 	reportHere, recordsHere := BuildSegmentReportWithRecords(here)
 	reportThere, recordsThere := BuildSegmentReportWithRecords(there)
-	bodyHere := BuildAnchoredUploadPlan(reportHere, nil, "").Uploads[0].Body
-	bodyThere := BuildAnchoredUploadPlan(reportThere, nil, "").Uploads[0].Body
+	bodyHere := BuildAnchoredUploadPlan(reportHere, nil, "", UploadingPlace{}).Uploads[0].Body
+	bodyThere := BuildAnchoredUploadPlan(reportThere, nil, "", UploadingPlace{}).Uploads[0].Body
 	if len(bodyHere.Segments) != 2 || len(bodyThere.Segments) != 0 || reflect.DeepEqual(recordsHere[0].Usage, recordsThere[0].Usage) {
 		t.Fatalf("the two repositories cut the session alike: %+v / %+v", bodyHere, bodyThere)
 	}
@@ -233,7 +233,7 @@ func TestSessionUsageOfASessionInTwoRepositoriesIsTheSameInBoth(t *testing.T) {
 func TestSameRangesComparesTheCutOnly(t *testing.T) {
 	sha := strings.Repeat("d", 40)
 	report, _ := BuildSegmentReportWithRecords(usageInputs(sha, "/work/app"))
-	body := BuildAnchoredUploadPlan(report, nil, "laptop").Uploads[0].Body
+	body := BuildAnchoredUploadPlan(report, nil, "laptop", UploadingPlace{}).Uploads[0].Body
 	copyOf := func() AnchoredSessionBody {
 		out := body
 		out.Segments = append([]AnchoredSegment(nil), body.Segments...)

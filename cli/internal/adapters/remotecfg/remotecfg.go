@@ -45,6 +45,9 @@ type fileConfig struct {
 	// SegmentsAuto is "off" when session reports are uploaded only on request.
 	// Absent (default) = hooks wake the collector.
 	SegmentsAuto string `json:"segments_auto,omitempty"`
+	// SegmentsComputer is "on" when session reports say which computer a
+	// segment was worked on. Absent (default) = the name is never sent.
+	SegmentsComputer string `json:"segments_computer,omitempty"`
 }
 
 // sharedConfigRoot makes remotes and capture policy repository-wide even when
@@ -155,6 +158,27 @@ func SetSegmentsAuto(ctx context.Context, repoRoot, value string) error {
 		return fmt.Errorf("segments.auto must be on|off: %q", value)
 	}
 	return setField(ctx, repoRoot, "segments_auto", value)
+}
+
+// SegmentsComputer reports whether session reports name the computer a
+// segment was worked on (default false). A repository whose settings cannot
+// be read keeps the default, so the name is never sent by mistake.
+func SegmentsComputer(repoRoot string) bool {
+	fc, err := loadFile(repoRoot)
+	return err == nil && fc.SegmentsComputer == "on"
+}
+
+// SetSegmentsComputer turns naming the computer in session reports on or off
+// ("" = default off).
+func SetSegmentsComputer(ctx context.Context, repoRoot, value string) error {
+	switch value {
+	case "", "off":
+		value = ""
+	case "on":
+	default:
+		return fmt.Errorf("segments.computer must be on|off: %q", value)
+	}
+	return setField(ctx, repoRoot, "segments_computer", value)
 }
 
 // Origin returns the origin remote URL. Returns ("", false) if not set.

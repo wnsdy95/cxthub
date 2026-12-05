@@ -23,10 +23,10 @@ func (s *IdentityService) RequireStorageWritable(ctx context.Context, repo domai
 		return err
 	}
 	if usage.RepositoryID != "" {
-		return fmt.Errorf("%w: this repository holds %s and its plan includes %s; nothing is uploaded until it holds less or has a plan that includes more (billing settings)",
+		return fmt.Errorf("%w: this repository holds %s and Free includes %s for each repository; nothing more is uploaded to it until it holds less (remove sessions, notes or documents it no longer needs) or its space is on Pro (Settings > Billing)",
 			domain.ErrStorageLimit, formatBytes(usage.CurrentBytes), formatBytes(storageCap(usage.Policy)))
 	}
-	return fmt.Errorf("%w: this space holds %s and its plan includes %s; nothing is uploaded until it holds less or its plan includes more (billing settings)",
+	return fmt.Errorf("%w: this space holds %s and its plan includes %s; nothing more is uploaded to it until it holds less (remove sessions, notes or documents it no longer needs) or its plan includes more, such as more Pro seats (Settings > Billing)",
 		domain.ErrStorageLimit, formatBytes(usage.CurrentBytes), formatBytes(storageCap(usage.Policy)))
 }
 

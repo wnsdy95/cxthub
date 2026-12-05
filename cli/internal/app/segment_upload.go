@@ -22,6 +22,9 @@ type SegmentUploadService struct {
 	remote  outbound.AnchoredSessionRemote
 	repo    func(ctx context.Context, cwd string) (domain.Repo, error)
 	machine string
+	// place is what the run knows of where it runs, for where each range
+	// was worked.
+	place domain.UploadingPlace
 	// contentRemote and content are set together by WithSessionContent.
 	contentRemote outbound.SessionContentRemote
 	content       map[domain.ProviderKind]outbound.SessionContentSource
@@ -58,6 +61,21 @@ type SegmentUploadService struct {
 	state        outbound.CollectorStateStore
 	now          func() time.Time
 	contentEpoch func(ctx context.Context, cwd string) string
+}
+
+// timeNow is the collector's time, or the computer's without a collector
+// state.
+func (s *SegmentUploadService) timeNow() time.Time {
+	if s.now != nil {
+		return s.now()
+	}
+	return time.Now()
+}
+
+// WithPlace sets what the run knows of where it runs.
+func (s *SegmentUploadService) WithPlace(place domain.UploadingPlace) *SegmentUploadService {
+	s.place = place
+	return s
 }
 
 // NewSegmentUploadService creates the service. machine is the label the
@@ -574,7 +592,7 @@ func (s *SegmentUploadService) push(ctx context.Context, cwd string, auto *colle
 	for _, recorded := range inputs.Sessions {
 		folders[domain.CollectorSessionKey(recorded.Provider, recorded.ID)] = recorded.StartFolder
 	}
-	plan := domain.BuildAnchoredUploadPlan(report, inputs.Git.Commits, s.machine)
+	plan := domain.BuildAnchoredUploadPlan(report, inputs.Git.Commits, s.machine, s.place)
 	result.Unread = append(result.Unread, report.Unread...)
 	result.AgentCallsWithoutSender = plan.CallsWithoutSender
 	// owners names the session of the report each record belongs to. It is
@@ -593,7 +611,7 @@ func (s *SegmentUploadService) push(ctx context.Context, cwd string, auto *colle
 		if err := ownedWithoutRemoved(true); err != nil {
 			return false, err
 		}
-		plan = domain.BuildAnchoredUploadPlan(report, inputs.Git.Commits, s.machine)
+		plan = domain.BuildAnchoredUploadPlan(report, inputs.Git.Commits, s.machine, s.place)
 		result.AgentCallsWithoutSender = plan.CallsWithoutSender
 		owners = nil
 		return true, nil
@@ -649,6 +667,9 @@ func (s *SegmentUploadService) push(ctx context.Context, cwd string, auto *colle
 	// naming a part the server no longer holds, which the next run uploads
 	// again.
 	refusedForGood := map[string]bool{}
+	// withoutOrigin is set once the server refused where reports were worked,
+	// in this run or, for an automatic run, less than a day ago.
+	withoutOrigin := auto != nil && auto.state.OriginRefusedSince(s.timeNow())
 	// skipped names the sessions an automatic run took as unchanged without
 	// asking the server, as their report is the one it last sent. The server
 	// may hold another report of such a session by now: one sent from
@@ -867,6 +888,11 @@ func (s *SegmentUploadService) push(ctx context.Context, cwd string, auto *colle
 		if auto != nil {
 			remembered = auto.state.Sessions[key]
 		}
+		// A server that refused where reports were worked is sent them
+		// without it, and they are remembered so, until it is asked again.
+		if withoutOrigin {
+			upload.Body = upload.Body.WithoutOrigin()
+		}
 		// Whether the last run held the session back is for the guard only:
 		// a run that does not hold it back forgets it.
 		heldBack := remembered.HeldBack
@@ -1032,14 +1058,24 @@ func (s *SegmentUploadService) push(ctx context.Context, cwd string, auto *colle
 			}
 			receipt, err = s.remote.PutAnchoredSession(ctx, string(repo.ID), upload)
 			remembered.Sent, remembered.BodyHash = "", ""
-			if err == nil && receipt.WithoutSpawnCall {
+			if err == nil && (receipt.WithoutSpawnCall || receipt.WithoutOrigin) {
 				// The server took the report only without the spawning
-				// call's identifier. What it holds is what was sent and is
-				// remembered, so a later run offers the identifier again.
-				upload.Body = upload.Body.WithoutSpawnCall()
+				// call's identifier, or without where it was worked. What it
+				// holds is what was sent and is remembered, so a later run
+				// offers them again.
+				upload.Body = receipt.Sent(upload.Body)
 				if sent != "" {
 					sent = domain.Fingerprint(upload.Body)
 				}
+			}
+			switch {
+			case err == nil && receipt.WithoutOrigin:
+				withoutOrigin = true
+				if auto != nil {
+					auto.state.OriginRefusedAt = s.timeNow().UTC().Format(time.RFC3339Nano)
+				}
+			case err == nil && upload.Body.NamesOrigin() && auto != nil:
+				auto.state.OriginRefusedAt = ""
 			}
 		}
 		switch {
@@ -2154,8 +2190,8 @@ func (s *SegmentUploadService) resend(ctx context.Context, cwd string, key domai
 		session.Content = domain.SegmentContentStored
 	}
 	receipt, err := s.remote.PutAnchoredSession(ctx, string(repo.ID), upload)
-	if err == nil && receipt.WithoutSpawnCall {
-		upload.Body = upload.Body.WithoutSpawnCall()
+	if err == nil && (receipt.WithoutSpawnCall || receipt.WithoutOrigin) {
+		upload.Body = receipt.Sent(upload.Body)
 	}
 	switch {
 	case err == nil && receipt.Changed:

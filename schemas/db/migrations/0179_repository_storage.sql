@@ -1,11 +1,11 @@
 -- 0179: storage is counted by repository as well as by space.
 --
--- Free includes 1 GiB for each repository; Pro's storage is shared by the
--- repositories of its space and Enterprise has no limit. A space's account
--- (storage_accounts, 0044) keeps counting what the space holds once, for
--- Pro. This migration adds an account for each repository, which counts
--- everything the repository holds, an object shared with another repository
--- of the space included, for Free.
+-- Free includes 1 GiB for each repository and Basic 10 GiB for one
+-- repository; Pro's 100 GiB is shared by an organization and Enterprise has
+-- no limit. A space's account (storage_accounts, 0044) keeps counting what
+-- the space holds once, for Pro. This migration adds an account for each
+-- repository, which counts everything the repository holds, an object shared
+-- with another repository of the space included, for Free and Basic.
 --
 -- What is counted, in both accounts: the conversation documents (blob keys),
 -- secrets and settings, as before, and now the bodies of session reports
@@ -15,12 +15,12 @@
 --
 -- A repository's policy is written by billing only, through
 -- cxt_billing_put_repository_policy: no limit (the repository's space has
--- Pro, an Enterprise enterprise or a plan the operator provisioned) or Free
--- (1 GiB). A repository that existed before this migration and holds more
--- than Free's 1 GiB when billing first puts Free on it may grow to 10 GiB for
--- 7 days; then it takes no new upload until it holds less or its space has
--- Pro. Nothing stored is deleted, and past a limit everything stays
--- readable.
+-- Pro, an Enterprise enterprise or a plan the operator provisioned), Free
+-- (1 GiB) or Basic (10 GiB). A repository that existed before this migration
+-- and holds more than Free's 1 GiB when billing first puts Free on it may
+-- grow to 10 GiB for 7 days; then it takes no new upload until it holds
+-- less or has Basic. Nothing stored is deleted, and past a limit everything
+-- stays readable.
 --
 -- It also corrects cxt_billing_put_policy (0175), which let a policy with no
 -- plan but with included bytes through.
@@ -38,7 +38,7 @@
 
 CREATE TABLE storage_repository_accounts (
  repository_id text PRIMARY KEY REFERENCES repositories(id),
- plan text CHECK (plan = 'free'),
+ plan text CHECK (plan IN ('free', 'basic')),
  included_bytes bigint NOT NULL DEFAULT 0 CHECK (included_bytes >= 0),
  grace_bytes bigint NOT NULL DEFAULT 0 CHECK (grace_bytes >= 0),
  grace_until timestamptz,
@@ -54,7 +54,8 @@ CREATE TABLE storage_repository_accounts (
  tx_start_bytes bigint NOT NULL DEFAULT 0,
  tx_reconcile boolean NOT NULL DEFAULT false,
  CHECK ((plan IS NULL AND included_bytes = 0)
-     OR (plan = 'free' AND included_bytes = 1073741824))
+     OR (plan = 'free' AND included_bytes = 1073741824)
+     OR (plan = 'basic' AND included_bytes = 10737418240))
 );
 
 CREATE TABLE storage_repository_objects (
@@ -426,6 +427,7 @@ BEGIN
   IF new_included IS NULL OR NOT (CASE
        WHEN new_plan IS NULL THEN new_included = 0
        WHEN new_plan = 'free' THEN new_included = 1073741824
+       WHEN new_plan = 'basic' THEN new_included = 10737418240
        ELSE false END) THEN
     RAISE EXCEPTION USING ERRCODE = '22023', MESSAGE = 'billing puts no such storage policy on a repository';
   END IF;
@@ -463,9 +465,8 @@ REVOKE ALL ON FUNCTION cxt_billing_put_repository_policy(text, text, bigint) FRO
 
 -- cxt_billing_put_policy (0175) let a policy without a plan but with
 -- included bytes through: "new_plan = 'pro'" is NULL for a NULL plan, and so
--- was the whole condition. The same function, its check written as a CASE,
--- and Basic, sold no more, is not put on a space. Replacing it keeps its
--- owner and the rights 0175.sql gave. 0183 puts Pro by seat.
+-- was the whole condition. The same function, its check written as a CASE.
+-- Replacing it keeps its owner and the rights 0175.sql gave.
 CREATE OR REPLACE FUNCTION cxt_billing_put_policy(ns text, new_plan text, new_included bigint) RETURNS boolean
 LANGUAGE plpgsql SECURITY DEFINER SET search_path = public, pg_temp AS $$
 DECLARE
@@ -474,6 +475,7 @@ BEGIN
   IF new_included IS NULL OR NOT (CASE
        WHEN new_plan IS NULL THEN new_included = 0
        WHEN new_plan = 'pro' THEN new_included = 107374182400
+       WHEN new_plan = 'basic' THEN new_included = 10737418240
        ELSE false END) THEN
     RAISE EXCEPTION USING ERRCODE = '22023', MESSAGE = 'billing puts no such storage policy on a space';
   END IF;

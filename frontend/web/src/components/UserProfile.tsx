@@ -35,8 +35,8 @@ export function UserProfile({ username, onLogin }: { username: string; onLogin?:
     retry: false,
   });
   // Hooks here, not in the parts drawn later, so that no read is dropped and sent
-  // again when the page goes from loading to drawn. The heatmap is asked while the
-  // name may still be a person's, and not again once it is known to be no person's.
+  // again when the page goes from loading to drawn. The heatmap is asked once the
+  // name is known to be a person's: an organization's name would answer it 404.
   useTokenActivity(username, namespace.isPending ? 'pending' : namespace.data?.kind === 'user' ? 'person' : 'other');
   const own = Boolean(me && me.username === username);
   useRepositories(own);

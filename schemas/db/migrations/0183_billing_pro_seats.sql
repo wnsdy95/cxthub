@@ -33,7 +33,17 @@
 -- no payer, so the index holds on any data. The runtime accounts' rights on
 -- the table cover the new column.
 --
--- It changes no row and destroys nothing. The new column is nullable
+-- Basic was also a repository's plan (0179): a repository's storage plan is
+-- now Free's 1 GiB, or none where its space's plan covers it. Billing never
+-- put Basic on a repository before 0183, since 0179 to 0183 ship in one
+-- window, and the guard above refuses a live Basic subscription; a
+-- repository account on Basic all the same is put back on Free. The checks
+-- of storage_repository_accounts and cxt_billing_put_repository_policy take
+-- Free only. CREATE OR REPLACE keeps the function's owner and the rights
+-- runtime_rights/0179.sql gave.
+--
+-- It changes no row but such a repository account, and destroys nothing.
+-- The new column is nullable
 -- (catalog only); the index is built under a SHARE lock on
 -- billing_subscriptions, which holds one row per subscription.
 DO $check$
@@ -96,3 +106,65 @@ REVOKE ALL ON FUNCTION cxt_billing_put_policy(text, text, bigint) FROM PUBLIC;
 ALTER TABLE billing_subscriptions ADD COLUMN payer_id TEXT CHECK (payer_id ~ '^[A-Za-z0-9]{1,64}$');
 CREATE UNIQUE INDEX billing_subscriptions_promo_payer ON billing_subscriptions (provider, payer_id)
   WHERE promo AND activated_at IS NOT NULL AND payer_id IS NOT NULL;
+
+-- A repository's plan is Free's 1 GiB or none (see above).
+UPDATE storage_repository_accounts SET plan = 'free', included_bytes = 1073741824 WHERE plan = 'basic';
+DO $checks$
+DECLARE name text;
+BEGIN
+  FOR name IN SELECT conname FROM pg_constraint
+                WHERE conrelid = 'public.storage_repository_accounts'::regclass AND contype = 'c'
+                  AND pg_get_constraintdef(oid) LIKE '%basic%' LOOP
+    EXECUTE format('ALTER TABLE storage_repository_accounts DROP CONSTRAINT %I', name);
+  END LOOP;
+END
+$checks$;
+ALTER TABLE storage_repository_accounts
+  ADD CONSTRAINT storage_repository_accounts_free_plan CHECK ((plan IS NULL AND included_bytes = 0) OR (plan = 'free' AND included_bytes = 1073741824));
+
+CREATE OR REPLACE FUNCTION cxt_billing_put_repository_policy(repository text, new_plan text, new_included bigint) RETURNS boolean
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = public, pg_temp AS $$
+DECLARE
+  a storage_repository_accounts;
+  grace bigint := 0;
+  grace_end timestamptz;
+BEGIN
+  -- A CASE, not ORs of equalities: a NULL plan compared with a name is
+  -- NULL, which IF NOT would let through.
+  IF new_included IS NULL OR NOT (CASE
+       WHEN new_plan IS NULL THEN new_included = 0
+       WHEN new_plan = 'free' THEN new_included = 1073741824
+       ELSE false END) THEN
+    RAISE EXCEPTION USING ERRCODE = '22023', MESSAGE = 'billing puts no such storage policy on a repository';
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM repositories WHERE id = repository) THEN
+    RAISE EXCEPTION USING ERRCODE = '22023', MESSAGE = 'no such repository';
+  END IF;
+  INSERT INTO storage_repository_accounts(repository_id) VALUES (repository) ON CONFLICT DO NOTHING;
+  SELECT * INTO a FROM storage_repository_accounts WHERE repository_id = repository FOR UPDATE;
+  IF a.plan IS NOT DISTINCT FROM new_plan AND a.included_bytes = new_included THEN
+    -- Only the first policy on a measured repository decides whether it
+    -- predates the limits; an unmeasured one is decided when it is measured.
+    IF a.predates_limits AND a.measured THEN
+      UPDATE storage_repository_accounts SET predates_limits = false WHERE repository_id = repository;
+    END IF;
+    RETURN false;
+  END IF;
+  -- A repository that held more than Free includes when the limits began may
+  -- grow to 10 GiB for 7 days. Until it is measured, what it holds is not
+  -- known: cxt_storage_repository_reconcile decides then.
+  IF a.measured AND a.predates_limits AND new_plan = 'free' AND a.current_bytes > new_included THEN
+    grace := 10737418240 - new_included;
+    grace_end := clock_timestamp() + interval '7 days';
+  END IF;
+  UPDATE storage_repository_accounts
+     SET plan = new_plan, included_bytes = new_included, grace_bytes = grace, grace_until = grace_end,
+         predates_limits = a.predates_limits AND NOT a.measured, policy_revision = policy_revision + 1, changed_at = clock_timestamp()
+   WHERE repository_id = repository;
+  INSERT INTO storage_repository_ledger(repository_id, delta_bytes, bytes_after, included_bytes, plan, reason, occurred_at)
+  SELECT repository_id, 0, current_bytes, included_bytes, plan, 'policy.billing', changed_at
+    FROM storage_repository_accounts WHERE repository_id = repository;
+  RETURN true;
+END
+$$;
+REVOKE ALL ON FUNCTION cxt_billing_put_repository_policy(text, text, bigint) FROM PUBLIC;

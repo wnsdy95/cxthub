@@ -16,6 +16,7 @@ package cli
 
 import (
 	"context"
+	"runtime"
 	"strconv"
 
 	"github.com/wnsdy95/cxthub-cli/internal/adapters/gitctx"
@@ -29,16 +30,23 @@ func cxtRepoRoot(ctx context.Context, cwd string) string {
 	return cwd
 }
 
+// hookParentIsNotGit is whether the parent a hook script names is no Git
+// process: on Windows, where Git for Windows' MSYS sh runs the scripts.
+const hookParentIsNotGit = runtime.GOOS == "windows"
+
 // pushingProcess reads what the pre-push hook script says of itself: `wake
 // pre-push <the process that runs the hook>`. Any other words, those of
 // another hook or of a script an earlier version installed, name no push.
+// On Windows the number the script passes names no Windows process (see
+// platform.HookGitProcess), and any number is taken: the push is found
+// among this process's ancestors instead.
 func pushingProcess(rest []string) (int, bool) {
 	if len(rest) != 3 || rest[0] != "wake" || rest[1] != "pre-push" {
 		return 0, false
 	}
 	// The first process of a system is no Git, and nothing below it is a process.
 	process, err := strconv.Atoi(rest[2])
-	return process, err == nil && process > 1
+	return process, err == nil && (process > 1 || hookParentIsNotGit)
 }
 
 // runGitHook handles `cxt git-hook <name>`. A Git hook only wakes the session

@@ -112,8 +112,18 @@ func TestPublicNamespaceAnswersAsThePublicReadOfItsKind(t *testing.T) {
 			t.Fatalf("%s: %s kind = %v, want %s", who, namespacePath, answer["kind"], kind)
 		}
 		delete(answer, "kind")
+		// The caller's own role in an organization is the namespace read's
+		// alone: the public organization read is the same for everyone.
+		role, hasRole := answer["viewer_role"]
+		if hasRole != (kind == "organization") {
+			t.Fatalf("%s: %s viewer_role present = %v for kind %s", who, namespacePath, hasRole, kind)
+		}
+		delete(answer, "viewer_role")
 		if want := decodeObject(t, own); !reflect.DeepEqual(answer, want) {
 			t.Fatalf("%s: %s = %s\nwant the answer of %s: %s", who, namespacePath, body, ownPath, own)
+		}
+		if hasRole {
+			answer["viewer_role"] = role
 		}
 		return answer
 	}
@@ -161,6 +171,9 @@ func TestPublicNamespaceAnswersAsThePublicReadOfItsKind(t *testing.T) {
 		profile := sameAs(who, "organization", "/api/v1/public/namespaces/"+organization.Slug, "/api/v1/public/organizations/"+organization.Slug)
 		if names := repositoryNames(profile); !reflect.DeepEqual(names, []string{"Site"}) {
 			t.Fatalf("%s sees %v of the organization's repositories, want only the public one", who, names)
+		}
+		if want := map[string]string{"anonymous": "", "member": "member", "person": "owner"}[who]; profile["viewer_role"] != want {
+			t.Fatalf("%s: viewer_role = %v, want %q", who, profile["viewer_role"], want)
 		}
 		if _, body := publicRead(t, server, tokens[who], "/api/v1/public/namespaces/"+organization.Slug); strings.Contains(string(body), internal.ID) {
 			t.Fatalf("%s is told of the organization's private repository: %s", who, body)

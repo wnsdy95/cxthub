@@ -36,6 +36,22 @@ type CollectorState struct {
 	// then.
 	Reported string        `json:"reported,omitempty"`
 	LastRun  *CollectorRun `json:"last_run,omitempty"`
+	// OriginRefusedAt is when the server last took a report only without
+	// where it was worked (AnchoredSessionBody.WithoutOrigin): a server from
+	// before those fields. Until OriginProbeAfter has passed since, reports
+	// are sent and compared without them; empty once the server takes them.
+	OriginRefusedAt string `json:"origin_refused_at,omitempty"`
+}
+
+// OriginProbeAfter is how long reports go without where they were worked
+// after a server refused it, before a run offers it again.
+const OriginProbeAfter = 24 * time.Hour
+
+// OriginRefusedSince reports whether the server refused where reports were
+// worked less than OriginProbeAfter before now.
+func (s CollectorState) OriginRefusedSince(now time.Time) bool {
+	at, err := time.Parse(time.RFC3339Nano, s.OriginRefusedAt)
+	return err == nil && now.Sub(at) < OriginProbeAfter
 }
 
 // CollectorSessionState is what was last sent for one session.
