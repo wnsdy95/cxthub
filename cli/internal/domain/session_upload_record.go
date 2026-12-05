@@ -1,9 +1,6 @@
 package domain
 
-import (
-	"reflect"
-	"time"
-)
+import "reflect"
 
 // SessionUploadLogEntry is one line of the log kept on this computer for a
 // session: what one run sent for it and what the server answered. A run in
@@ -231,17 +228,4 @@ type SessionForkResult struct {
 	// the conversation, which keeps it as it was; another tool gets a
 	// rebuilt conversation.
 	SameTool bool `json:"same_tool,omitempty"`
-}
-
-// LoggedAfter reports whether the last line of log was written after at: by
-// a run other than the one that began reading the tools' records at at, since
-// a run writes a session's line only once it is done with the session. Lines
-// are appended in the order they are written, so the last one is the newest.
-// A last line whose time cannot be read counts as written after.
-func LoggedAfter(log []SessionUploadLogEntry, at time.Time) bool {
-	if len(log) == 0 {
-		return false
-	}
-	written, err := time.Parse(time.RFC3339Nano, log[len(log)-1].At)
-	return err != nil || written.After(at)
 }

@@ -2,12 +2,14 @@ package app
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
 	"github.com/wnsdy95/cxthub-cli/internal/domain"
+	"github.com/wnsdy95/cxthub-cli/internal/ports/outbound"
 )
 
 // raceSource is a tool's records that can run something once the records
@@ -42,15 +44,35 @@ func (f *raceStored) GetStoredAnchoredSession(ctx context.Context, repo string, 
 	return stored, err
 }
 
-// raceLocks are the sessions' locks of one computer. waiting hears of a
-// run that found a lock taken and waits for it.
+// raceLocks are the sessions' locks and send counters of one computer.
+// waiting hears of a run that found a lock taken and waits for it; openErr
+// makes the locks unusable.
 type raceLocks struct {
 	mu      sync.Mutex
 	held    map[domain.SessionUploadKey]chan struct{}
+	sends   map[domain.SessionUploadKey]uint64
 	waiting chan struct{}
+	openErr error
 }
 
-func (l *raceLocks) lock(ctx context.Context, _ string, key domain.SessionUploadKey) (func(), error) {
+func (l *raceLocks) OpenSessionLocks(context.Context, string) (outbound.SessionLockPlace, error) {
+	if l.openErr != nil {
+		return nil, l.openErr
+	}
+	return l, nil
+}
+
+func (l *raceLocks) Sends() (func(domain.SessionUploadKey) uint64, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	now := make(map[domain.SessionUploadKey]uint64, len(l.sends))
+	for key, n := range l.sends {
+		now[key] = n
+	}
+	return func(key domain.SessionUploadKey) uint64 { return now[key] }, nil
+}
+
+func (l *raceLocks) Lock(ctx context.Context, key domain.SessionUploadKey, busy func()) (outbound.SessionLock, error) {
 	l.mu.Lock()
 	if l.held == nil {
 		l.held = map[domain.SessionUploadKey]chan struct{}{}
@@ -64,15 +86,42 @@ func (l *raceLocks) lock(ctx context.Context, _ string, key domain.SessionUpload
 	select {
 	case slot <- struct{}{}:
 	default:
-		l.waiting <- struct{}{}
+		busy()
+		if l.waiting != nil {
+			l.waiting <- struct{}{}
+		}
 		select {
 		case slot <- struct{}{}:
 		case <-ctx.Done():
 			return nil, ctx.Err()
 		}
 	}
-	return func() { <-slot }, nil
+	return &raceLock{locks: l, key: key, slot: slot}, nil
 }
+
+type raceLock struct {
+	locks *raceLocks
+	key   domain.SessionUploadKey
+	slot  chan struct{}
+}
+
+func (l *raceLock) Sends() uint64 {
+	l.locks.mu.Lock()
+	defer l.locks.mu.Unlock()
+	return l.locks.sends[l.key]
+}
+
+func (l *raceLock) Sending() error {
+	l.locks.mu.Lock()
+	defer l.locks.mu.Unlock()
+	if l.locks.sends == nil {
+		l.locks.sends = map[domain.SessionUploadKey]uint64{}
+	}
+	l.locks.sends[l.key]++
+	return nil
+}
+
+func (l *raceLock) Unlock() { <-l.slot }
 
 // raceComputer is one computer with one repository and one session: the
 // server keeps what it is sent, the copies and the log are kept under
@@ -84,9 +133,12 @@ type raceComputer struct {
 	held    map[string]domain.AnchoredSessionStored
 	records *guardRecordsFake
 	locks   *raceLocks
-	state   *collectorStateFake
-	clockMu sync.Mutex
-	now     time.Time
+	// notices are what the runs told the person.
+	noticeMu sync.Mutex
+	notices  []string
+	state    *collectorStateFake
+	clockMu  sync.Mutex
+	now      time.Time
 }
 
 func newRaceComputer() *raceComputer {
@@ -112,17 +164,29 @@ func (c *raceComputer) clock() time.Time {
 	return c.now
 }
 
-// run builds a run that reads the session's records as items.
+// run builds a run that reads the session's records as items, in a
+// worktree whose .cxt is the computer's first one.
 func (c *raceComputer) run(items ...string) (*SegmentUploadService, *raceSource) {
+	return c.runIn(c.records, items...)
+}
+
+// runIn builds a run in a worktree whose .cxt keeps records.
+func (c *raceComputer) runIn(records *guardRecordsFake, items ...string) (*SegmentUploadService, *raceSource) {
 	source := &raceSource{sessions: []domain.RecordedSession{guardSession("s1", items...)}}
 	git := &segmentGitFake{records: domain.GitRecords{Root: "/work/app", Worktrees: []domain.RecordedWorktree{{Root: "/work/app", Main: true, Current: "main"}}}}
 	repo := func(context.Context, string) (domain.Repo, error) {
 		return domain.Repo{ID: domain.HashContent([]byte("synthetic repository")), RemoteURL: "https://example.test/team/app"}, nil
 	}
 	service := NewSegmentUploadService(NewSegmentReportService(git, source), c.remote, repo, "laptop").
-		WithRecordGuard(c.stored).WithUploadRecords(c.records, c.clock).WithSessionLocks(c.locks.lock).
+		WithRecordGuard(c.stored).WithUploadRecords(records, c.clock).WithSessionLocks(c.locks, c.notice).
 		WithCollectorState(c.state, c.clock, func(context.Context, string) string { return "epoch-1" })
 	return service, source
+}
+
+func (c *raceComputer) notice(message string) {
+	c.noticeMu.Lock()
+	defer c.noticeMu.Unlock()
+	c.notices = append(c.notices, message)
 }
 
 func (c *raceComputer) copyRecords() int {
@@ -222,5 +286,75 @@ func TestCollectorDoesNotTakeASessionAsUnchangedAfterAPushSentIt(t *testing.T) {
 	}
 	if got := guardHeld(c.held, "s1"); got != "3 m1..m3" {
 		t.Fatalf("after the next run the server holds %q", got)
+	}
+}
+
+// The push and the collector run in two worktrees of one repository, each
+// with its own .cxt, so the collector does not see the push's log line. The
+// send counter they share says the push sent the session: the collector does
+// not take it as unchanged and keeps the push's report on the server.
+func TestCollectorSeesAPushFromAnotherWorktree(t *testing.T) {
+	c := newRaceComputer()
+	first, _ := c.run("m1", "m2")
+	if _, err := first.CollectSegments(context.Background(), "/work/app"); err != nil {
+		t.Fatal(err)
+	}
+	collector, source := c.run("m1", "m2")
+	push, _ := c.runIn(&guardRecordsFake{}, "m1", "m2", "m3")
+	source.afterRead = func() {
+		if _, err := push.PushSegments(context.Background(), "/work/other"); err != nil {
+			t.Error(err)
+		}
+	}
+	result, err := collector.CollectSegments(context.Background(), "/work/app")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := guardHeld(c.held, "s1"); got != "3 m1..m3" || result.Protected != 1 {
+		t.Fatalf("the server holds %q; result %+v", got, result)
+	}
+}
+
+// A push that finds a session another cxt is uploading says so, waits a
+// while, and then leaves that session alone: the rest of the run goes on.
+func TestPushSaysItWaitsAndGivesUpOnASessionAnotherRunHolds(t *testing.T) {
+	c := newRaceComputer()
+	held, err := c.locks.Lock(context.Background(), domain.SessionUploadKey{Provider: domain.ProviderClaude, SessionID: "s1"}, func() {})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer held.Unlock()
+	previous := sessionLockWait
+	sessionLockWait = 50 * time.Millisecond
+	defer func() { sessionLockWait = previous }()
+	push, _ := c.run("m1", "m2")
+	result, err := push.PushSegments(context.Background(), "/work/app")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(c.remote.uploads) != 0 || result.Kept != 1 || len(result.Sessions) != 1 || result.Sessions[0].State != domain.SegmentPushKept ||
+		!strings.Contains(result.Sessions[0].Reason, "another cxt on this computer was uploading this session") {
+		t.Fatalf("uploads %d, result %+v", len(c.remote.uploads), result)
+	}
+	if len(c.notices) != 1 || !strings.Contains(c.notices[0], "another cxt on this computer is uploading claude s1; waiting") {
+		t.Fatalf("notices: %q", c.notices)
+	}
+}
+
+// Where the locks cannot be made, a push says so and uploads as it did
+// before there were locks.
+func TestPushGoesOnWithoutLocksItCannotMake(t *testing.T) {
+	c := newRaceComputer()
+	c.locks.openErr = errors.New("permission denied")
+	push, _ := c.run("m1", "m2")
+	result, err := push.PushSegments(context.Background(), "/work/app")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := guardHeld(c.held, "s1"); got != "2 m1..m2" || result.Stored != 1 {
+		t.Fatalf("the server holds %q; result %+v", got, result)
+	}
+	if len(c.notices) != 1 || !strings.Contains(c.notices[0], "the session locks cannot be used here (permission denied)") {
+		t.Fatalf("notices: %q", c.notices)
 	}
 }

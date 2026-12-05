@@ -153,9 +153,11 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   push's, or take the session as unchanged from its own memory and keep its
   older report as the copy under `.cxt/sessions`. Each run now holds the
   session's lock, shared by every worktree of the repository, while it
-  compares, sends and keeps one session, and a run that finds the session
-  logged by another run since it read the records asks the server again and
-  keeps the newer report.
+  compares, sends and keeps one session, and a run that finds the session's
+  send counter moved since it read the records asks the server again and
+  keeps the newer report. A push or resend that finds a session busy says so
+  and waits at most three minutes for it; where the locks cannot be made it
+  says so and uploads without them.
 - A commit's summary says what was done in the segment of the session that
   ends at that commit. cxt wrote it from the whole conversation up to the
   commit, on the newest summary the coding tool had written when it compacted
