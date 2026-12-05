@@ -87,10 +87,20 @@ func runPublicNamespace(t *testing.T, st teamTestStore) {
 		t.Fatalf("the person sees %v: their own repositories, private ones included, and no organization's", ids(self.Repositories))
 	}
 
-	// An organization, as PublicOrganization answers it, to everyone.
+	// An organization, as PublicOrganization answers it, to its members; to
+	// anyone else it does not exist.
 	for who, viewer := range viewers {
 		got, err := identity.PublicNamespace(ctx, organization.Slug, viewer)
-		record, repositories, wantErr := identity.PublicOrganization(ctx, organization.Slug)
+		if viewer != person.ID {
+			if !errors.Is(err, domain.ErrNotFound) {
+				t.Fatalf("%s: organization = %+v, %v; want not found", who, got, err)
+			}
+			if _, _, err := identity.PublicOrganization(ctx, organization.Slug, viewer); !errors.Is(err, domain.ErrNotFound) {
+				t.Fatalf("%s: PublicOrganization = %v; want not found", who, err)
+			}
+			continue
+		}
+		record, repositories, wantErr := identity.PublicOrganization(ctx, organization.Slug, viewer)
 		if err != nil || wantErr != nil || got.User != nil || got.Organization == nil {
 			t.Fatalf("%s: organization = %+v, %v (PublicOrganization err %v)", who, got, err, wantErr)
 		}
@@ -116,7 +126,7 @@ func runPublicNamespace(t *testing.T, st teamTestStore) {
 	if _, err := identity.RenameCollaborationSpace(ctx, person.ID, "organization", organization.ID, oldSlug, newSlug); err != nil {
 		t.Fatal(err)
 	}
-	if got, err := identity.PublicNamespace(ctx, oldSlug, ""); err != nil || got.Organization == nil || got.Organization.Slug != newSlug {
+	if got, err := identity.PublicNamespace(ctx, oldSlug, person.ID); err != nil || got.Organization == nil || got.Organization.Slug != newSlug {
 		t.Fatalf("old organization name = %+v, %v", got, err)
 	}
 	oldHandle, newHandle := person.Username, "person-renamed-"+suffix
@@ -155,8 +165,13 @@ func runPublicNamespace(t *testing.T, st teamTestStore) {
 	if _, _, err := identity.PublicUser(ctx, newSlug, ""); err != nil {
 		t.Fatalf("the person with the organization's name does not answer: %v", err)
 	}
-	if got, err := identity.PublicNamespace(ctx, newSlug, ""); err != nil || got.Organization == nil || got.User != nil {
-		t.Fatalf("a name both hold = %+v, %v; want the organization", got, err)
+	if got, err := identity.PublicNamespace(ctx, newSlug, person.ID); err != nil || got.Organization == nil || got.User != nil {
+		t.Fatalf("a name both hold, to a member = %+v, %v; want the organization", got, err)
+	}
+	// To anyone outside it the organization does not exist: the name is the
+	// person's.
+	if got, err := identity.PublicNamespace(ctx, newSlug, ""); err != nil || got.Organization != nil || got.User == nil {
+		t.Fatalf("a name both hold, to a stranger = %+v, %v; want the person", got, err)
 	}
 }
 

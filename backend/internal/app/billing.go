@@ -67,9 +67,17 @@ type EnterpriseSettingsPolicy interface {
 // space, is never without its limit until billing's next pass.
 type RepositoryStoragePolicy interface {
 	PutRepositoryStoragePolicy(ctx context.Context, repositoryID string) error
+	// PutSpaceStoragePolicies puts a space's policy and its repositories'
+	// (an organization that joins or leaves an enterprise).
+	PutSpaceStoragePolicies(ctx context.Context, namespaceID string) error
 }
 
 var _ RepositoryStoragePolicy = (*BillingService)(nil)
+
+func (b *BillingService) PutSpaceStoragePolicies(ctx context.Context, namespaceID string) error {
+	_, err := b.store.ApplyBillingPolicies(ctx, &domain.BillingSubject{Kind: domain.BillingSubjectNamespace, ID: namespaceID}, b.now())
+	return err
+}
 
 // PutRepositoryStoragePolicy puts one repository's storage policy (Free,
 // Basic, or none where its space covers it).
@@ -902,6 +910,49 @@ func (b *BillingService) CheckBundles(ctx context.Context) error {
 	return nil
 }
 
+// StopCoveredRenewals stops at PayPal the renewal of a subscription whose
+// unit a plan above it now covers: Basic of a repository now in a Pro
+// organization or in an organization of an enterprise on Enterprise, or Pro
+// of an organization that joined an enterprise on Enterprise. The plan stays
+// until the end of the period paid for, and nothing is refunded; the
+// covering plan holds the unit from then on.
+func (b *BillingService) StopCoveredRenewals(ctx context.Context) error {
+	subs, err := b.store.RenewingSubscriptions(ctx)
+	if err != nil {
+		return err
+	}
+	var errs []error
+	for _, sub := range subs {
+		covered, err := b.store.BillingCoveredBy(ctx, sub.Subject, b.now())
+		if err != nil {
+			errs = append(errs, err)
+			continue
+		}
+		if covered == "" {
+			continue
+		}
+		if err := b.provider.CancelSubscription(ctx, sub.SubscriptionID, "Covered by the "+string(covered)+" plan of the space it is in on CXTHub"); err != nil && !errors.Is(err, domain.ErrConflict) {
+			errs = append(errs, err)
+			continue
+		}
+		read, err := b.provider.GetSubscription(ctx, sub.SubscriptionID)
+		if err != nil {
+			errs = append(errs, err)
+			continue
+		}
+		if read.CustomID != sub.Subject.String() {
+			errs = append(errs, fmt.Errorf("%w: paypal answered another subject's subscription", domain.ErrBillingProvider))
+			continue
+		}
+		if _, _, err := b.sync(ctx, read, nil); err != nil {
+			errs = append(errs, err)
+			continue
+		}
+		log.Printf("billing: renewal stopped: %s is covered by %s; its plan stays until the period paid for ends", sub.Subject.String(), covered)
+	}
+	return errors.Join(errs...)
+}
+
 // Pass is one run of billing's periodic work: check plans not yet checked,
 // note when billing started, put each space's plan on it (a new space, an
 // organization joining an enterprise, a cancelled subscription's period
@@ -921,6 +972,7 @@ func (b *BillingService) Pass(ctx context.Context) error {
 	if _, err := b.store.ApplyBillingPolicies(ctx, nil, b.now()); err != nil {
 		errs = append(errs, err)
 	}
+	errs = append(errs, b.StopCoveredRenewals(ctx))
 	if _, err := b.Refresh(ctx, 20); err != nil {
 		errs = append(errs, err)
 	}

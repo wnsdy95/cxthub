@@ -109,8 +109,27 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   as the migration principal. See "Upgrading to 0178" in
   [docs/DATABASE_MIGRATIONS.md](docs/DATABASE_MIGRATIONS.md#upgrading-to-0178).
 
+- An organization joins an enterprise by request and acceptance: an owner of
+  one side asks, an owner of the other accepts or declines within seven days,
+  and the side that asked may cancel; an owner of both joins at once. Only the
+  enterprise's owners and admins remove an organization, which then has its
+  own plan (Free without one). They see each organization's name, members,
+  repositories and storage, and assign the enterprise's members to its
+  organizations, never seeing their repositories or sessions; an owner of
+  the enterprise may join any of its organizations as an owner or a member,
+  as on GitHub, which is recorded. Migration 0179
+  adds the requests; run `schemas/db/runtime_rights/0179.sql`.
+- Billing stops the renewal of a plan that a plan above it now covers (Pro
+  of an organization in an enterprise on Enterprise, Basic of a repository
+  in a Pro organization or such an enterprise); the plan stays until the
+  period paid for ends.
+
 ### Changed
 
+- An organization is shown only to its members. To anyone else its page,
+  `GET /api/v1/public/organizations/{slug}` and its profile address answer
+  404, and in an enterprise the members of one organization do not see the
+  others. Its public repositories stay readable at their own addresses.
 - `POST /api/v1/repositories/{id}/transfer-namespace`, which moved a
   repository at once and needed authority over both spaces, is removed; use
   the transfer request routes.

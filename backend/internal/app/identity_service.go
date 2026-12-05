@@ -522,7 +522,7 @@ type PublicNamespace struct {
 // a handle; any other failure of the organization read is returned rather
 // than taken for its absence.
 func (s *IdentityService) PublicNamespace(ctx context.Context, name, viewerID string) (PublicNamespace, error) {
-	organization, repositories, err := s.PublicOrganization(ctx, name)
+	organization, repositories, err := s.PublicOrganization(ctx, name, viewerID)
 	if err == nil {
 		return PublicNamespace{Organization: &organization, Repositories: repositories}, nil
 	}

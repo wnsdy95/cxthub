@@ -17,6 +17,7 @@ const (
 	runtimeRights0175 = "../../../../schemas/db/runtime_rights/0175.sql"
 	runtimeRights0176 = "../../../../schemas/db/runtime_rights/0176.sql"
 	runtimeRights0178 = "../../../../schemas/db/runtime_rights/0178.sql"
+	runtimeRights0179 = "../../../../schemas/db/runtime_rights/0179.sql"
 )
 
 var (
@@ -224,6 +225,19 @@ func TestRuntimeRights0178NameTheTablesTheMigrationCreates(t *testing.T) {
 	slices.Sort(got)
 	if !slices.Equal(want, []string{"storage_repository_accounts", "storage_repository_ledger", "storage_repository_objects"}) || !slices.Equal(got, want) {
 		t.Fatalf("the script gives rights on\n%v\nthe migration creates\n%v", got, want)
+	}
+}
+
+// The rights script of migration 0179 names the table 0179 creates, and lets
+// no account delete from it: the server never deletes a join request.
+func TestRuntimeRights0179NameTheTableTheMigrationCreates(t *testing.T) {
+	want := migrationTables(t, 179, 179)
+	got := runtimeRightsTables(t, runtimeRights0179)
+	if !slices.Equal(want, []string{"enterprise_join_requests"}) || !slices.Equal(got, want) {
+		t.Fatalf("the script gives rights on\n%v\nthe migration creates\n%v", got, want)
+	}
+	if deleted := runtimeRightsDeleted(t, runtimeRights0179); len(deleted) != 0 {
+		t.Fatalf("the script lets writers delete from %v", deleted)
 	}
 }
 

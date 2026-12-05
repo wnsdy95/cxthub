@@ -105,7 +105,7 @@ modify their own grant or acquire organization administration privileges.
   `GET /api/v1/public/organizations/{slug}` answers it, else the person as
   `GET /api/v1/public/users/{username}` answers them to the same caller, with
   `kind` (`organization` or `user`) saying which, and 404 when neither has the
-  name. It tells no caller more than those two reads do, and both stay. The
+  name. An Organization answers its members only. It tells no caller more than those two reads do, and both stay. The
   page asks it, and a person's token activity, without waiting for
   `GET /api/v1/me`, and draws once the name is answered.
 - `GET/POST /api/v1/repositories` manages repositories; `repos/{contentID}`
@@ -118,9 +118,29 @@ modify their own grant or acquire organization administration privileges.
 - `/organizations/{id}/teams` and the corresponding members/repositories
   resources manage team membership and repository grants. Team management and
   repository-owner authority are both required to change a team grant.
-- `/enterprises/{id}` manages the upper Enterprise. Linking or unlinking an
-  Organization requires ownership of both sides, and an Organization can belong
-  to only one Enterprise. Enterprise administration does not grant repository
+- `/enterprises/{id}` manages the upper Enterprise. An Organization belongs to
+  at most one Enterprise and joins it only with both sides' consent: an owner
+  of one side asks (`POST /enterprises/{id}/join-requests` with an
+  organization's slug, or `POST /organizations/{id}/join-requests` with an
+  enterprise's slug), and an owner of the other side accepts or declines
+  within seven days; the side that asked may cancel. An owner of both joins at
+  once. Only an Enterprise owner or admin removes an Organization, which then
+  has its own plan (Free without one).
+- An Organization is shown only to its members: to anyone else, signed in or
+  not, its page and `GET /public/organizations/{slug}` are not found, and so is
+  its profile address. Its public repositories stay readable at their own
+  addresses. In an Enterprise, the members of one Organization do not see the
+  others; the Enterprise's owners and admins see each Organization's name,
+  members, repositories and storage (`GET /enterprises/{id}/organization-usage`)
+  and assign the Enterprise's members to its Organizations as members
+  (`PUT`/`DELETE /enterprises/{id}/organizations/{organization}/members/{user}`),
+  never its repositories or sessions. As on GitHub, an Enterprise owner may
+  join any of its Organizations as an owner or a member
+  (`POST /enterprises/{id}/organizations/{organization}/join`), which shows in
+  the Organization's member list and both audit logs; until then they see no
+  content. Enterprise admins cannot join this way, nor assign themselves or
+  another owner or admin: an Organization adds them itself. An Organization's owners and admins stay
+  its own to change. Enterprise administration does not grant repository
   access.
 - Web addresses are `/{user-or-organization}/{repository}` and
   `/enterprises/{enterprise}`. Exact legacy three-segment repository aliases

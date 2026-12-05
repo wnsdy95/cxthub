@@ -141,13 +141,20 @@ func (s *IdentityService) mutateUpdateOrganizationProfile(ctx context.Context, a
 	return organizationRecord, nil
 }
 
-func (s *IdentityService) PublicOrganization(ctx context.Context, slug string) (domain.Organization, []domain.Repository, error) {
+// PublicOrganization answers an organization's page by its slug, for its
+// members only: an organization is never shown to anyone outside it, not even
+// with its public repositories, which stay readable at their own addresses.
+// To anyone else it does not exist (domain.ErrNotFound).
+func (s *IdentityService) PublicOrganization(ctx context.Context, slug, viewerID string) (domain.Organization, []domain.Repository, error) {
 	if s.organization == nil {
 		return domain.Organization{}, nil, domain.ErrNotFound
 	}
 	organizationRecord, err := s.organization.GetOrganizationBySlug(ctx, slug)
 	if err != nil {
 		return domain.Organization{}, nil, err
+	}
+	if _, ok := s.OrganizationRoleOf(ctx, organizationRecord.ID, viewerID); viewerID == "" || !ok {
+		return domain.Organization{}, nil, domain.ErrNotFound
 	}
 	repositories, err := s.organization.ListRepositoriesForNamespace(ctx, organizationRecord.NamespaceID)
 	if err != nil {

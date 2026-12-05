@@ -18,6 +18,7 @@ import { AppLink } from './AppLink';
 import { HeaderActions } from './HeaderActions';
 import { resizeToDataURL } from './Settings';
 import { AuditList, downloadAudit, ErrorText, SpaceNotFound } from './SpaceParts';
+import { EnterpriseUsage, JoinRequestForm, JoinRequests, MemberAssignment } from './EnterpriseStructure';
 
 
 export function EnterpriseProfile({ slug }: { slug: string }) {
@@ -49,12 +50,14 @@ function EnterpriseBody({ enterprise }: { enterprise: Enterprise }) {
   if (leave) select('organizations');
   // eslint-disable-next-line react-hooks/exhaustive-deps
  }, [leave]);
- const [organizationId, setOrganizationId] = useState('');
+ const assignments = useQuery({ queryKey: ['enterpriseAssignments', enterprise.id], queryFn: () => api.listEnterpriseAssignments(enterprise.id), enabled: canAdmin && tab === 'members' });
+ // An organization's page opens only for its members: the others are named, not linked.
+ const memberOf = useMemo(() => new Set((mine.data ?? []).map((organization) => organization.id)), [mine.data]);
  const audit = useQuery({ queryKey: ['enterpriseAudit', enterprise.id], queryFn: () => api.listEnterpriseAudit(enterprise.id), enabled: canAdmin && tab === 'audit' });
  const mutation = useMutation({ mutationFn: (run: () => Promise<unknown>) => run(), onSuccess: async () => { await Promise.all([
   qc.invalidateQueries({ queryKey: ['enterprise', enterprise.slug] }), qc.invalidateQueries({ queryKey: ['enterprises'] }),
   qc.invalidateQueries({ queryKey: ['enterpriseMembers', enterprise.id] }), qc.invalidateQueries({ queryKey: ['enterpriseOrganizations', enterprise.id] }),
-  qc.invalidateQueries({ queryKey: ['enterpriseAudit', enterprise.id] }), qc.invalidateQueries({ queryKey: ['organizationEffectivePolicy'] }),
+  qc.invalidateQueries({ queryKey: ['enterpriseAudit', enterprise.id] }), qc.invalidateQueries({ queryKey: ['organizationEffectivePolicy'] }), qc.invalidateQueries({ queryKey: ['organizations'] }),
  ]); } });
  const busy = mutation.isPending;
  const error = members.error ?? organizations.error ?? mine.error ?? mutation.error;
@@ -74,13 +77,19 @@ function EnterpriseBody({ enterprise }: { enterprise: Enterprise }) {
    {tab === 'identity' && <EnterpriseIdentity id={enterprise.id} owner={role === 'owner'} />}
    <ErrorText error={error} />
    {tab === 'organizations' && <section><EnterpriseGitHubConnections id={enterprise.id} />
-    {role === 'owner' && <form className="management-form" onSubmit={(event) => { event.preventDefault(); mutation.mutate(() => api.linkEnterpriseOrganization(enterprise.id, organizationId)); }}>
-     <select aria-label={t('enterprise.chooseOrganization')} value={organizationId} onChange={(event) => setOrganizationId(event.target.value)} required><option value="">{t('enterprise.chooseOrganization')}</option>{mine.data?.filter((organization) => organization.effective_role === 'owner' && !organizations.data?.some((item) => item.id === organization.id)).map((organization) => <option key={organization.id} value={organization.id}>{organization.name}</option>)}</select><button disabled={busy || !organizationId}>{t('enterprise.link')}</button>
-    </form>}
-    <ul className="management-rows enterprise-organizations">{organizations.data?.map((organization) => <li key={organization.id}><AppLink className="enterprise-organization-link" href={`/${encodeURIComponent(organization.slug)}`}><strong>{organization.name}</strong><small>/{organization.slug}</small></AppLink>{role === 'owner' && <button className="ghost mini" disabled={busy} onClick={() => { if (confirm(t('enterprise.unlinkConfirm', { name: organization.name }))) mutation.mutate(() => api.unlinkEnterpriseOrganization(enterprise.id, organization.id)); }}>{t('enterprise.unlink')}</button>}</li>)}</ul>
+    {role === 'owner' && <JoinRequestForm enterpriseId={enterprise.id} />}
+    {role === 'owner' && <JoinRequests enterpriseId={enterprise.id} />}
+    <ul className="management-rows enterprise-organizations">{organizations.data?.map((organization) => <li key={organization.id}>{memberOf.has(organization.id)
+     ? <AppLink className="enterprise-organization-link" href={`/${encodeURIComponent(organization.slug)}`}><strong>{organization.name}</strong><small>/{organization.slug}</small></AppLink>
+     : <span className="enterprise-organization-link"><strong>{organization.name}</strong><small>/{organization.slug}</small></span>}
+     {role === 'owner' && !memberOf.has(organization.id) && (['member', 'owner'] as const).map((as) => <button key={as} className="ghost mini" disabled={busy} onClick={() => { if (confirm(t('enterprise.joinConfirm', { name: organization.name, role: spaceRoleLabel(t, as) }))) mutation.mutate(() => api.joinEnterpriseOrganization(enterprise.id, organization.id, as)); }}>{t(as === 'owner' ? 'enterprise.joinAsOwner' : 'enterprise.joinAsMember')}</button>)}
+     {canAdmin && <button className="ghost mini" disabled={busy} onClick={() => { if (confirm(t('enterprise.unlinkConfirm', { name: organization.name }))) mutation.mutate(() => api.unlinkEnterpriseOrganization(enterprise.id, organization.id)); }}>{t('enterprise.unlink')}</button>}</li>)}</ul>
+    {role === 'owner' && <p className="hint">{t('enterprise.joinOwnerHint')}</p>}
+    {canAdmin && <EnterpriseUsage enterpriseId={enterprise.id} memberOf={memberOf} />}
    </section>}
    {tab === 'members' && <section>
-    <ul className="management-rows">{members.data?.map((member) => <li key={member.user_id}><span>{memberLabel(member)}</span>{role === 'owner' || role === 'admin' && member.role === 'member' ? <><select aria-label={`${memberLabel(member)} ${t('dashboard.roleChangeAria')}`} value={member.role} disabled={busy} onChange={(event) => { const value = event.target.value as EnterpriseMembership['role']; mutation.mutate(() => api.setEnterpriseMember(enterprise.id, member.user_id, value)); }}>{(role === 'owner' ? ORGANIZATION_ROLES : ['member'] as const).map((item) => <option key={item} value={item}>{spaceRoleLabel(t, item)}</option>)}</select><button className="ghost mini" disabled={busy} onClick={() => mutation.mutate(() => api.removeEnterpriseMember(enterprise.id, member.user_id))}>{t('common.remove')}</button></> : <span className="role">{spaceRoleLabel(t, member.role)}</span>}</li>)}</ul>
+    {canAdmin && <p className="hint">{t('enterprise.assignHint')}</p>}
+    <ul className="management-rows">{members.data?.map((member) => <li key={member.user_id}><span>{memberLabel(member)}</span>{canAdmin && <MemberAssignment enterpriseId={enterprise.id} userId={member.user_id} organizations={organizations.data ?? []} assignment={assignments.data?.find((a) => a.user_id === member.user_id)} label={memberLabel(member)} assignable={member.role === 'member' && member.user_id !== me?.id} />}{role === 'owner' || role === 'admin' && member.role === 'member' ? <><select aria-label={`${memberLabel(member)} ${t('dashboard.roleChangeAria')}`} value={member.role} disabled={busy} onChange={(event) => { const value = event.target.value as EnterpriseMembership['role']; mutation.mutate(() => api.setEnterpriseMember(enterprise.id, member.user_id, value)); }}>{(role === 'owner' ? ORGANIZATION_ROLES : ['member'] as const).map((item) => <option key={item} value={item}>{spaceRoleLabel(t, item)}</option>)}</select><button className="ghost mini" disabled={busy} onClick={() => mutation.mutate(() => api.removeEnterpriseMember(enterprise.id, member.user_id))}>{t('common.remove')}</button></> : <span className="role">{spaceRoleLabel(t, member.role)}</span>}</li>)}</ul>
     {canAdmin && <InvitationManager kind="enterprise" spaceId={enterprise.id} owner={role === 'owner'} />}
    </section>}
    {tab === 'policies' && <EnterprisePolicies key={JSON.stringify(enterprise.policy)} value={enterprise.policy} disabled={!canAdmin || busy} onSave={(policy) => mutation.mutate(() => api.updateEnterprise(enterprise.id, { policy }))} />}

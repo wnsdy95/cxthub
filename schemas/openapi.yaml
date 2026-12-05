@@ -4929,7 +4929,8 @@ paths:
         schema: { type: string }
     get:
       operationId: publicOrganization
-      summary: Public Organization profile and public Repository projection
+      summary: An organization's page and its public repositories, for its members
+      description: An organization is shown only to its members. To anyone else, signed in or not, it does not exist (404); its public repositories stay readable at their own addresses.
       tags: [organizations]
       responses:
         "200":
@@ -5653,8 +5654,8 @@ paths:
 
   /enterprises/{enterpriseID}/organizations/{organizationID}:
     put:
-      summary: "Link an organization to an enterprise"
-      description: "The caller must own both the enterprise and organization. An organization has at most one enterprise. Existing public repositories must satisfy the parent policy."
+      summary: "Join an organization to an enterprise at once"
+      description: "For a caller who owns both the enterprise and the organization, which consents for both sides; anyone else asks with POST /enterprises/{enterpriseID}/join-requests or POST /organizations/{organizationID}/join-requests. An organization has at most one enterprise. Existing public repositories must satisfy the parent policy. Joining twice changes nothing."
       parameters:
         - {"name": "enterpriseID", "in": "path", "required": true, "schema": {"type": "string"}}
         - {"name": "organizationID", "in": "path", "required": true, "schema": {"type": "string"}}
@@ -5680,11 +5681,280 @@ paths:
         "422":
           description: Invalid request
     delete:
-      summary: "Unlink an organization from an enterprise"
-      description: "The caller must own both sides. Repositories, memberships, and organization policy preferences are retained."
+      summary: "Remove an organization from an enterprise"
+      description: "An owner or admin of the enterprise removes it alone; the organization's own owners cannot. Repositories, memberships, and organization policy preferences are retained; without a plan of its own the organization has Free."
       parameters:
         - {"name": "enterpriseID", "in": "path", "required": true, "schema": {"type": "string"}}
         - {"name": "organizationID", "in": "path", "required": true, "schema": {"type": "string"}}
+      responses:
+        "200":
+          description: Successful operation
+          content:
+            application/json:
+              schema: {"type": "object", "properties": {"status": {"type": "string"}}}
+        "401":
+          description: Authentication required
+        "403":
+          description: Insufficient permission
+        "404":
+          description: Record not visible or not found
+        "409":
+          description: Ownership, policy, or uniqueness conflict
+        "422":
+          description: Invalid request
+
+  /enterprises/{enterpriseID}/join-requests:
+    post:
+      summary: "Ask an organization to join the enterprise"
+      description: "An owner of the enterprise asks an organization, by its slug; an owner of the organization accepts or declines within seven days, and the enterprise may cancel. An organization and an enterprise have one open request between them; nothing in the answer tells of the organization's other requests, and until it accepts the answer names it only by the slug given. An owner of both sides joins at once."
+      parameters:
+        - {"name": "enterpriseID", "in": "path", "required": true, "schema": {"type": "string"}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {"type": "object", "required": ["organization"], "properties": {"organization": {"type": "string", "description": "The organization's slug."}}, "additionalProperties": false}
+      responses:
+        "200":
+          description: Successful operation
+          content:
+            application/json:
+              schema: {"type": "object", "properties": {"id": {"type": "string"}, "enterprise_id": {"type": "string"}, "enterprise_slug": {"type": "string"}, "enterprise_name": {"type": "string"}, "organization_id": {"type": "string"}, "organization_slug": {"type": "string"}, "organization_name": {"type": "string"}, "asked_by": {"type": "string", "enum": ["enterprise", "organization"]}, "status": {"type": "string", "enum": ["pending", "accepted", "declined", "cancelled", "expired"]}, "created_by": {"type": "string"}, "resolved_by": {"type": "string"}, "created_at": {"type": "string", "format": "date-time"}, "expires_at": {"type": "string", "format": "date-time"}, "updated_at": {"type": "string", "format": "date-time"}, "can_answer": {"type": "boolean"}, "can_cancel": {"type": "boolean"}}}
+        "401":
+          description: Authentication required
+        "403":
+          description: Insufficient permission
+        "404":
+          description: Record not visible or not found
+        "409":
+          description: Ownership, policy, or uniqueness conflict
+        "422":
+          description: Invalid request
+
+  /organizations/{organizationID}/join-requests:
+    post:
+      summary: "Ask an enterprise to take the organization in"
+      description: "An owner of the organization asks an enterprise, by its slug; an owner of the enterprise accepts or declines within seven days, and the organization may cancel."
+      parameters:
+        - {"name": "organizationID", "in": "path", "required": true, "schema": {"type": "string"}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {"type": "object", "required": ["enterprise"], "properties": {"enterprise": {"type": "string", "description": "The enterprise's slug."}}, "additionalProperties": false}
+      responses:
+        "200":
+          description: Successful operation
+          content:
+            application/json:
+              schema: {"type": "object", "properties": {"id": {"type": "string"}, "enterprise_id": {"type": "string"}, "enterprise_slug": {"type": "string"}, "enterprise_name": {"type": "string"}, "organization_id": {"type": "string"}, "organization_slug": {"type": "string"}, "organization_name": {"type": "string"}, "asked_by": {"type": "string", "enum": ["enterprise", "organization"]}, "status": {"type": "string", "enum": ["pending", "accepted", "declined", "cancelled", "expired"]}, "created_by": {"type": "string"}, "resolved_by": {"type": "string"}, "created_at": {"type": "string", "format": "date-time"}, "expires_at": {"type": "string", "format": "date-time"}, "updated_at": {"type": "string", "format": "date-time"}, "can_answer": {"type": "boolean"}, "can_cancel": {"type": "boolean"}}}
+        "401":
+          description: Authentication required
+        "403":
+          description: Insufficient permission
+        "404":
+          description: Record not visible or not found
+        "409":
+          description: Ownership, policy, or uniqueness conflict
+        "422":
+          description: Invalid request
+
+  /me/enterprise-join-requests:
+    get:
+      summary: "The join requests of the enterprises and organizations the caller owns"
+      description: "Sent and incoming requests from the last 30 days."
+      responses:
+        "200":
+          description: Successful operation
+          content:
+            application/json:
+              schema: {"type": "object", "properties": {"incoming": {"type": "array", "items": {"type": "object", "properties": {"id": {"type": "string"}, "enterprise_id": {"type": "string"}, "enterprise_slug": {"type": "string"}, "enterprise_name": {"type": "string"}, "organization_id": {"type": "string"}, "organization_slug": {"type": "string"}, "organization_name": {"type": "string"}, "asked_by": {"type": "string", "enum": ["enterprise", "organization"]}, "status": {"type": "string", "enum": ["pending", "accepted", "declined", "cancelled", "expired"]}, "created_by": {"type": "string"}, "resolved_by": {"type": "string"}, "created_at": {"type": "string", "format": "date-time"}, "expires_at": {"type": "string", "format": "date-time"}, "updated_at": {"type": "string", "format": "date-time"}, "can_answer": {"type": "boolean"}, "can_cancel": {"type": "boolean"}}}}, "sent": {"type": "array", "items": {"type": "object", "properties": {"id": {"type": "string"}, "enterprise_id": {"type": "string"}, "enterprise_slug": {"type": "string"}, "enterprise_name": {"type": "string"}, "organization_id": {"type": "string"}, "organization_slug": {"type": "string"}, "organization_name": {"type": "string"}, "asked_by": {"type": "string", "enum": ["enterprise", "organization"]}, "status": {"type": "string", "enum": ["pending", "accepted", "declined", "cancelled", "expired"]}, "created_by": {"type": "string"}, "resolved_by": {"type": "string"}, "created_at": {"type": "string", "format": "date-time"}, "expires_at": {"type": "string", "format": "date-time"}, "updated_at": {"type": "string", "format": "date-time"}, "can_answer": {"type": "boolean"}, "can_cancel": {"type": "boolean"}}}}}}
+        "401":
+          description: Authentication required
+        "403":
+          description: Insufficient permission
+        "404":
+          description: Record not visible or not found
+        "409":
+          description: Ownership, policy, or uniqueness conflict
+        "422":
+          description: Invalid request
+
+  /enterprise-join-requests/{requestID}/accept:
+    post:
+      summary: "Accept a join request"
+      description: "An owner of the answering side joins the organization to the enterprise, checking again what the request checked. To anyone else the request does not exist (404)."
+      parameters:
+        - {"name": "requestID", "in": "path", "required": true, "schema": {"type": "string"}}
+      responses:
+        "200":
+          description: Successful operation
+          content:
+            application/json:
+              schema: {"type": "object", "properties": {"id": {"type": "string"}, "enterprise_id": {"type": "string"}, "enterprise_slug": {"type": "string"}, "enterprise_name": {"type": "string"}, "organization_id": {"type": "string"}, "organization_slug": {"type": "string"}, "organization_name": {"type": "string"}, "asked_by": {"type": "string", "enum": ["enterprise", "organization"]}, "status": {"type": "string", "enum": ["pending", "accepted", "declined", "cancelled", "expired"]}, "created_by": {"type": "string"}, "resolved_by": {"type": "string"}, "created_at": {"type": "string", "format": "date-time"}, "expires_at": {"type": "string", "format": "date-time"}, "updated_at": {"type": "string", "format": "date-time"}, "can_answer": {"type": "boolean"}, "can_cancel": {"type": "boolean"}}}
+        "401":
+          description: Authentication required
+        "403":
+          description: Insufficient permission
+        "404":
+          description: Record not visible or not found
+        "409":
+          description: Ownership, policy, or uniqueness conflict
+        "422":
+          description: Invalid request
+
+  /enterprise-join-requests/{requestID}/decline:
+    post:
+      summary: "Decline a join request"
+      description: "An owner of the answering side refuses it. To anyone else the request does not exist (404)."
+      parameters:
+        - {"name": "requestID", "in": "path", "required": true, "schema": {"type": "string"}}
+      responses:
+        "200":
+          description: Successful operation
+          content:
+            application/json:
+              schema: {"type": "object", "properties": {"id": {"type": "string"}, "enterprise_id": {"type": "string"}, "enterprise_slug": {"type": "string"}, "enterprise_name": {"type": "string"}, "organization_id": {"type": "string"}, "organization_slug": {"type": "string"}, "organization_name": {"type": "string"}, "asked_by": {"type": "string", "enum": ["enterprise", "organization"]}, "status": {"type": "string", "enum": ["pending", "accepted", "declined", "cancelled", "expired"]}, "created_by": {"type": "string"}, "resolved_by": {"type": "string"}, "created_at": {"type": "string", "format": "date-time"}, "expires_at": {"type": "string", "format": "date-time"}, "updated_at": {"type": "string", "format": "date-time"}, "can_answer": {"type": "boolean"}, "can_cancel": {"type": "boolean"}}}
+        "401":
+          description: Authentication required
+        "403":
+          description: Insufficient permission
+        "404":
+          description: Record not visible or not found
+        "409":
+          description: Ownership, policy, or uniqueness conflict
+        "422":
+          description: Invalid request
+
+  /enterprise-join-requests/{requestID}/cancel:
+    post:
+      summary: "Cancel a join request"
+      description: "An owner of the side that asked withdraws it. To anyone else the request does not exist (404)."
+      parameters:
+        - {"name": "requestID", "in": "path", "required": true, "schema": {"type": "string"}}
+      responses:
+        "200":
+          description: Successful operation
+          content:
+            application/json:
+              schema: {"type": "object", "properties": {"id": {"type": "string"}, "enterprise_id": {"type": "string"}, "enterprise_slug": {"type": "string"}, "enterprise_name": {"type": "string"}, "organization_id": {"type": "string"}, "organization_slug": {"type": "string"}, "organization_name": {"type": "string"}, "asked_by": {"type": "string", "enum": ["enterprise", "organization"]}, "status": {"type": "string", "enum": ["pending", "accepted", "declined", "cancelled", "expired"]}, "created_by": {"type": "string"}, "resolved_by": {"type": "string"}, "created_at": {"type": "string", "format": "date-time"}, "expires_at": {"type": "string", "format": "date-time"}, "updated_at": {"type": "string", "format": "date-time"}, "can_answer": {"type": "boolean"}, "can_cancel": {"type": "boolean"}}}
+        "401":
+          description: Authentication required
+        "403":
+          description: Insufficient permission
+        "404":
+          description: Record not visible or not found
+        "409":
+          description: Ownership, policy, or uniqueness conflict
+        "422":
+          description: Invalid request
+
+  /enterprises/{enterpriseID}/organization-usage:
+    get:
+      summary: "Each organization of the enterprise, with its people and storage"
+      description: "For the enterprise's owners and admins: each organization's name, members, repositories and stored bytes, never its repositories' or sessions' content."
+      parameters:
+        - {"name": "enterpriseID", "in": "path", "required": true, "schema": {"type": "string"}}
+      responses:
+        "200":
+          description: Successful operation
+          content:
+            application/json:
+              schema: {"type": "array", "items": {"type": "object", "properties": {"organization_id": {"type": "string"}, "namespace_id": {"type": "string"}, "slug": {"type": "string"}, "name": {"type": "string"}, "people": {"type": "integer"}, "repositories": {"type": "integer"}, "current_bytes": {"type": "integer", "format": "int64"}}}}
+        "401":
+          description: Authentication required
+        "403":
+          description: Insufficient permission
+        "404":
+          description: Record not visible or not found
+        "409":
+          description: Ownership, policy, or uniqueness conflict
+        "422":
+          description: Invalid request
+
+  /enterprises/{enterpriseID}/assignments:
+    get:
+      summary: "The enterprise's members and the organizations they belong to"
+      description: "For the enterprise's owners and admins."
+      parameters:
+        - {"name": "enterpriseID", "in": "path", "required": true, "schema": {"type": "string"}}
+      responses:
+        "200":
+          description: Successful operation
+          content:
+            application/json:
+              schema: {"type": "array", "items": {"type": "object", "properties": {"user_id": {"type": "string"}, "organizations": {"type": "array", "items": {"type": "object", "properties": {"organization_id": {"type": "string"}, "role": {"type": "string"}}}}}}}
+        "401":
+          description: Authentication required
+        "403":
+          description: Insufficient permission
+        "404":
+          description: Record not visible or not found
+        "409":
+          description: Ownership, policy, or uniqueness conflict
+        "422":
+          description: Invalid request
+
+  /enterprises/{enterpriseID}/organizations/{organizationID}/join:
+    post:
+      summary: "An owner of the enterprise joins one of its organizations"
+      description: "As on GitHub, an owner of the enterprise makes themselves an owner or a member of one of its organizations; until then they see its name, people and storage only. It is written to the organization's member list and to both audit logs. The enterprise's admins cannot; an organization adds them itself. Joining again changes the caller's own role, never leaving the organization without an owner (409)."
+      parameters:
+        - {"name": "enterpriseID", "in": "path", "required": true, "schema": {"type": "string"}}
+        - {"name": "organizationID", "in": "path", "required": true, "schema": {"type": "string"}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {"type": "object", "required": ["role"], "properties": {"role": {"type": "string", "enum": ["owner", "member"]}}, "additionalProperties": false}
+      responses:
+        "200":
+          description: Successful operation
+          content:
+            application/json:
+              schema: {"type": "object", "properties": {"status": {"type": "string"}}}
+        "401":
+          description: Authentication required
+        "403":
+          description: Insufficient permission
+        "404":
+          description: Record not visible or not found
+        "409":
+          description: Ownership, policy, or uniqueness conflict
+        "422":
+          description: Invalid request
+
+  /enterprises/{enterpriseID}/organizations/{organizationID}/members/{userID}:
+    put:
+      summary: "Assign a member of the enterprise to one of its organizations"
+      description: "An owner or admin of the enterprise makes a member of the enterprise a member of one of its organizations. It reads nothing of the organization's content."
+      parameters:
+        - {"name": "enterpriseID", "in": "path", "required": true, "schema": {"type": "string"}}
+        - {"name": "organizationID", "in": "path", "required": true, "schema": {"type": "string"}}
+        - {"name": "userID", "in": "path", "required": true, "schema": {"type": "string"}}
+      responses:
+        "200":
+          description: Successful operation
+          content:
+            application/json:
+              schema: {"type": "object", "properties": {"status": {"type": "string"}}}
+        "401":
+          description: Authentication required
+        "403":
+          description: Insufficient permission
+        "404":
+          description: Record not visible or not found
+        "409":
+          description: Ownership, policy, or uniqueness conflict
+        "422":
+          description: Invalid request
+    delete:
+      summary: "Take a member of the enterprise out of one of its organizations"
+      description: "An owner or admin of the enterprise; only an ordinary member, since the organization's owners and admins are the organization's to change (409)."
+      parameters:
+        - {"name": "enterpriseID", "in": "path", "required": true, "schema": {"type": "string"}}
+        - {"name": "organizationID", "in": "path", "required": true, "schema": {"type": "string"}}
+        - {"name": "userID", "in": "path", "required": true, "schema": {"type": "string"}}
       responses:
         "200":
           description: Successful operation
