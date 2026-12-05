@@ -31,11 +31,22 @@ type ClaudeContent struct {
 	codec *codec.ClaudeCodec
 	// partBytes is where a part of a conversation is sealed.
 	partBytes int
+	// scrubWorkers bounds the workers that scrub parts; zero is as many as
+	// Go runs threads (WithScrubWorkers).
+	scrubWorkers int
 }
 
 // NewClaudeContent creates the reader.
 func NewClaudeContent() *ClaudeContent {
 	return &ClaudeContent{codec: codec.NewClaudeCodec(), partBytes: domain.SessionPartBytes}
+}
+
+// WithScrubWorkers bounds how many workers scrub the parts of one read: the
+// collector, which runs while the person works, leaves them part of the
+// computer. Zero, the default, uses as many as Go runs threads.
+func (c *ClaudeContent) WithScrubWorkers(n int) *ClaudeContent {
+	c.scrubWorkers = n
+	return c
 }
 
 // claudeResume is where the records after a sealed part are looked for: the
@@ -152,7 +163,7 @@ func (c *ClaudeContent) ReadSessionParts(ctx context.Context, repoRoot string, r
 	// The pattern scrub of each part runs beside the conversion of the parts
 	// after it; the parts are returned once every one is scrubbed.
 	parts := make([]domain.SessionPartRead, len(cut))
-	scrubber := newPartScrubber(parts, repoRoot)
+	scrubber := newPartScrubber(parts, repoRoot, scrubWorkers(c.scrubWorkers, len(cut)))
 	defer func() {
 		if scrubber != nil {
 			scrubber.wait()
@@ -193,8 +204,9 @@ func (c *ClaudeContent) ReadSessionParts(ctx context.Context, repoRoot string, r
 		scrubber.scrub(index)
 		at += held
 	}
-	scrubber.wait()
+	done := scrubber
 	scrubber = nil
+	done.wait()
 	out.Parts = parts
 	return out, nil
 }

@@ -23,11 +23,22 @@ type CodexContent struct {
 	rows SQLiteRows
 	// partBytes is where a part of a conversation is sealed.
 	partBytes int
+	// scrubWorkers bounds the workers that scrub parts; zero is as many as
+	// Go runs threads (WithScrubWorkers).
+	scrubWorkers int
 }
 
 // NewCodexContent reads the databases under the Codex home directory.
 func NewCodexContent(home string) *CodexContent {
 	return &CodexContent{home: home, rows: sqliteProgramRows, partBytes: domain.SessionPartBytes}
+}
+
+// WithScrubWorkers bounds how many workers scrub the parts of one read: the
+// collector, which runs while the person works, leaves them part of the
+// computer. Zero, the default, uses as many as Go runs threads.
+func (c *CodexContent) WithScrubWorkers(n int) *CodexContent {
+	c.scrubWorkers = n
+	return c
 }
 
 // ReadSessionParts converts the records named by ids, in order, into the
@@ -72,7 +83,7 @@ func (c *CodexContent) ReadSessionParts(ctx context.Context, repoRoot string, re
 	// The pattern scrub of each part runs beside the conversion of the parts
 	// after it; the parts are returned once every one is scrubbed.
 	parts := make([]domain.SessionPartRead, len(cut))
-	scrubber := newPartScrubber(parts, repoRoot)
+	scrubber := newPartScrubber(parts, repoRoot, scrubWorkers(c.scrubWorkers, len(cut)))
 	defer func() {
 		if scrubber != nil {
 			scrubber.wait()
@@ -101,8 +112,9 @@ func (c *CodexContent) ReadSessionParts(ctx context.Context, repoRoot string, re
 		scrubber.scrub(index)
 		at += held
 	}
-	scrubber.wait()
+	done := scrubber
 	scrubber = nil
+	done.wait()
 	out.Parts = parts
 	return out, nil
 }

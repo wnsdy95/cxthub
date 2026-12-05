@@ -132,7 +132,8 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ### Changed
 
 - The first upload of a long session is faster: the conversation's parts are
-  masked on every core while the reader converts the parts after them, and the
+  masked on every core (half of them in the background collector) while the
+  reader converts the parts after them, and the
   next document is encoded, chunked and hashed while the server takes the one
   before, one document ahead at most. On a synthetic 119 MB transcript against
   a local server the upload took 7 s instead of 12.6 s.

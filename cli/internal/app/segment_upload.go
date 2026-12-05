@@ -2326,10 +2326,23 @@ type partDocuments struct {
 	aheadOf int
 }
 
-// preparedPart is the outcome of preparing one part's document.
+// preparedPart is the outcome of preparing one part's document. A panic in
+// the preparation is carried here and raised again in the run's goroutine,
+// where a preparation in turn would have raised it, so that whatever
+// recovers there (the collector's crash note) still sees it.
 type preparedPart struct {
 	prepared outbound.PreparedSessionContent
 	err      error
+	panicked bool
+	value    any
+}
+
+// result is the prepared document, or the preparation's panic raised again.
+func (p preparedPart) result() (outbound.PreparedSessionContent, error) {
+	if p.panicked {
+		panic(p.value)
+	}
+	return p.prepared, p.err
 }
 
 func newPartDocuments(ctx context.Context, remote outbound.SessionContentRemote, repoID string, parts []domain.SessionPartRead) *partDocuments {
@@ -2345,6 +2358,11 @@ func newPartDocuments(ctx context.Context, remote outbound.SessionContentRemote,
 func (d *partDocuments) prepare(index int) {
 	done := make(chan preparedPart, 1)
 	go func(doc domain.CIRDocument) {
+		defer func() {
+			if r := recover(); r != nil {
+				done <- preparedPart{panicked: true, value: r}
+			}
+		}()
 		prepared, err := d.preparer.PrepareSessionContent(d.ctx, doc)
 		done <- preparedPart{prepared: prepared, err: err}
 	}(d.parts[index].Document())
@@ -2363,8 +2381,9 @@ func (d *partDocuments) put(index int) (domain.DocumentRef, error) {
 	}
 	got := <-d.ahead
 	d.ahead, d.aheadOf = nil, -1
-	if got.err != nil {
-		return domain.DocumentRef{}, got.err
+	prepared, err := got.result()
+	if err != nil {
+		return domain.DocumentRef{}, err
 	}
 	for next := index + 1; next < len(d.parts); next++ {
 		if len(d.parts[next].Events) > 0 {
@@ -2372,14 +2391,16 @@ func (d *partDocuments) put(index int) (domain.DocumentRef, error) {
 			break
 		}
 	}
-	return d.preparer.PutPreparedSessionContent(d.ctx, d.repoID, got.prepared)
+	return d.preparer.PutPreparedSessionContent(d.ctx, d.repoID, prepared)
 }
 
-// drop waits for a preparation under way and forgets it.
+// drop waits for a preparation under way and forgets it; a panic in it is
+// raised again.
 func (d *partDocuments) drop() {
 	if d.ahead != nil {
-		<-d.ahead
+		got := <-d.ahead
 		d.ahead, d.aheadOf = nil, -1
+		_, _ = got.result()
 	}
 }
 

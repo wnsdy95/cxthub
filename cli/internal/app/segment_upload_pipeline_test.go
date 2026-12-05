@@ -28,6 +28,36 @@ type preparerFake struct {
 	// for: the send goes on once that preparation started, and fails after
 	// a while without it.
 	ahead map[string]string
+	// started holds, by document, a channel closed when its preparation
+	// starts.
+	started map[string]chan struct{}
+	// blocks names a document whose preparation waits for its context to
+	// end and then logs "cancelled <name>".
+	blocks string
+	// panics names a document whose preparation panics.
+	panics string
+}
+
+func isClosed(c chan struct{}) bool {
+	select {
+	case <-c:
+		return true
+	default:
+		return false
+	}
+}
+
+// startedFor is the channel closed when the named preparation starts.
+func (f *preparerFake) startedFor(name string) chan struct{} {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.started == nil {
+		f.started = map[string]chan struct{}{}
+	}
+	if f.started[name] == nil {
+		f.started[name] = make(chan struct{})
+	}
+	return f.started[name]
 }
 
 func pipelineName(doc domain.CIRDocument) string {
@@ -40,9 +70,20 @@ func (f *preparerFake) note(line string) {
 	f.log = append(f.log, line)
 }
 
-func (f *preparerFake) PrepareSessionContent(_ context.Context, doc domain.CIRDocument) (outbound.PreparedSessionContent, error) {
+func (f *preparerFake) PrepareSessionContent(ctx context.Context, doc domain.CIRDocument) (outbound.PreparedSessionContent, error) {
 	name := pipelineName(doc)
 	f.note("prepare " + name)
+	if started := f.startedFor(name); !isClosed(started) {
+		close(started)
+	}
+	if name == f.panics {
+		panic("synthetic prepare panic")
+	}
+	if name == f.blocks {
+		<-ctx.Done()
+		f.note("cancelled " + name)
+		return outbound.PreparedSessionContent{}, ctx.Err()
+	}
 	f.mu.Lock()
 	f.prepared++
 	f.most = max(f.most, f.prepared-f.sent)
@@ -55,12 +96,10 @@ func (f *preparerFake) PutPreparedSessionContent(_ context.Context, _ string, pr
 	body, _ := prepared.Chunks.ReadChunk(context.Background(), prepared.Chunks.Representation.Hash)
 	name := string(body)
 	if next := f.ahead[name]; next != "" {
-		deadline := time.Now().Add(5 * time.Second)
-		for !f.logged("prepare " + next) {
-			if time.Now().After(deadline) {
-				return domain.DocumentRef{}, errors.New("the next document was not prepared while this one was sent")
-			}
-			time.Sleep(time.Millisecond)
+		select {
+		case <-f.startedFor(next):
+		case <-time.After(5 * time.Second):
+			return domain.DocumentRef{}, errors.New("the next document was not prepared while this one was sent")
 		}
 	}
 	f.note("send " + name)
@@ -80,17 +119,6 @@ func (f *preparerFake) PutSessionContent(ctx context.Context, repoID string, doc
 		return domain.DocumentRef{}, err
 	}
 	return f.PutPreparedSessionContent(ctx, repoID, prepared)
-}
-
-func (f *preparerFake) logged(line string) bool {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	for _, got := range f.log {
-		if got == line {
-			return true
-		}
-	}
-	return false
 }
 
 // Each part's document is prepared while the server takes the one before,
@@ -175,11 +203,13 @@ func TestCollectorRemembersNoPartAfterOneThatFailed(t *testing.T) {
 	}
 }
 
-// A run cancelled while a document is sent stops, and the preparation it
-// started ahead ends with it.
+// A run cancelled while a document is sent stops: stop cancels the
+// preparation it started ahead and returns only once that preparation
+// ended, so none outlives the run, and nothing more is sent.
 func TestSegmentUploadStopsPreparingWhenItIsCancelled(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
-	content := &preparerFake{}
+	defer cancel()
+	content := &preparerFake{blocks: "p1"}
 	parts := []domain.SessionPartRead{
 		{Events: []domain.Event{{Kind: domain.EventMessage, Role: "user", Blocks: []domain.ContentBlock{{Type: "text", Text: "p0a"}}}}},
 		{Events: []domain.Event{{Kind: domain.EventMessage, Role: "user", Blocks: []domain.ContentBlock{{Type: "text", Text: "p1a"}}}}},
@@ -188,7 +218,12 @@ func TestSegmentUploadStopsPreparingWhenItIsCancelled(t *testing.T) {
 	if _, err := documents.put(0); err != nil {
 		t.Fatal(err)
 	}
-	cancel()
+	// p1 is being prepared, and waits for the run's context.
+	select {
+	case <-content.startedFor("p1"):
+	case <-time.After(5 * time.Second):
+		t.Fatal("p1 was not prepared ahead")
+	}
 	stopped := make(chan struct{})
 	go func() { documents.stop(); close(stopped) }()
 	select {
@@ -196,7 +231,39 @@ func TestSegmentUploadStopsPreparingWhenItIsCancelled(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("stop did not return")
 	}
-	if strings.Contains(strings.Join(content.log, ","), "send p1") {
-		t.Fatalf("a document was sent after the run was cancelled: %v", content.log)
+	content.mu.Lock()
+	log := strings.Join(content.log, ",")
+	content.mu.Unlock()
+	if !strings.Contains(log, "cancelled p1") || strings.Contains(log, "send p1") {
+		t.Fatalf("stop returned before the preparation ahead ended, or sent it: %s", log)
+	}
+}
+
+// A panic in a preparation ahead is raised again in the run's goroutine,
+// where whatever recovers there (the collector's crash note) sees it.
+func TestSegmentUploadRaisesAPanicOfAPreparationAhead(t *testing.T) {
+	content := &preparerFake{panics: "p1"}
+	parts := []domain.SessionPartRead{
+		{Events: []domain.Event{{Kind: domain.EventMessage, Role: "user", Blocks: []domain.ContentBlock{{Type: "text", Text: "p0a"}}}}},
+		{Events: []domain.Event{{Kind: domain.EventMessage, Role: "user", Blocks: []domain.ContentBlock{{Type: "text", Text: "p1a"}}}}},
+	}
+	for _, step := range []string{"put", "stop"} {
+		content.started, content.log = nil, nil
+		documents := newPartDocuments(context.Background(), content, "repo", parts)
+		if _, err := documents.put(0); err != nil {
+			t.Fatal(err)
+		}
+		got := func() (recovered any) {
+			defer func() { recovered = recover() }()
+			if step == "put" {
+				_, _ = documents.put(1)
+			} else {
+				documents.stop()
+			}
+			return nil
+		}()
+		if got != "synthetic prepare panic" {
+			t.Fatalf("%s: recovered %v, want the preparation's panic", step, got)
+		}
 	}
 }
