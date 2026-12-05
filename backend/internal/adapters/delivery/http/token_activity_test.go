@@ -484,26 +484,35 @@ func TestSessionUsageRouteBelongsToTheUploader(t *testing.T) {
 // A signed-in viewer's reads are limited per minute, across every profile.
 // Readers who are not signed in share the proxy's address and are answered
 // from a minute's cache instead, so they are not limited one by one.
+//
+// The allowance refills one read for every minute/tokenActivityReads that
+// passes, so on a slow machine a few more reads than the burst are admitted:
+// the viewer must be refused no earlier than after the burst and no later
+// than after the reads refilled while the test ran.
 func TestTokenActivityReadsOfSignedInViewersAreLimited(t *testing.T) {
 	f := newTokenActivityFixture(t)
+	step := time.Minute / tokenActivityReads
+	start := time.Now()
 	limited := false
-	for read := 0; read <= tokenActivityReads && !limited; read++ {
+	for read := 0; !limited; read++ {
+		if refilled := int(time.Since(start) / step); read > tokenActivityReads+refilled+1 {
+			t.Fatalf("a signed-in viewer was not limited after %d reads in %v", read, time.Since(start))
+		}
 		username := f.profile.Username
 		if read%2 == 1 {
 			username = "token-other"
 		}
 		status, _, _ := f.read("outsider", username, "?days=1")
-		if status == http.StatusTooManyRequests {
-			limited = read == tokenActivityReads
-			if !limited {
+		switch status {
+		case http.StatusTooManyRequests:
+			if read < tokenActivityReads {
 				t.Fatalf("limited after %d reads", read)
 			}
-		} else if status != http.StatusOK {
+			limited = true
+		case http.StatusOK:
+		default:
 			t.Fatalf("read %d: %d", read, status)
 		}
-	}
-	if !limited {
-		t.Fatal("a signed-in viewer was not limited")
 	}
 	for read := 0; read <= tokenActivityReads; read++ {
 		if status, _, _ := f.read("anonymous", f.profile.Username, "?days=1"); status != http.StatusOK {
