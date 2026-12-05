@@ -19,7 +19,7 @@ func TestPGRepositoryAddressTakeover(t *testing.T) {
 }
 
 // The server's runtime account releases an old address only through
-// cxt_release_repository_path, once runtime_rights/0179.sql gave it the right;
+// cxt_release_repository_path, once runtime_rights/0180.sql gave it the right;
 // it may not delete a reserved address itself, nor release the address a
 // repository has now.
 func TestPGRepositoryAddressReleaseAsTheRuntimeAccount(t *testing.T) {
@@ -61,7 +61,7 @@ func TestPGRepositoryAddressReleaseAsTheRuntimeAccount(t *testing.T) {
 	if _, err := runtime.ReleaseRepositoryPath(ctx, keys, old); err == nil || !strings.Contains(err.Error(), "permission denied") {
 		t.Fatalf("a release before the rights script: %v", err)
 	}
-	script, err := os.ReadFile("../../../schemas/db/runtime_rights/0179.sql")
+	script, err := os.ReadFile("../../../schemas/db/runtime_rights/0180.sql")
 	if err != nil {
 		t.Fatal(err)
 	}

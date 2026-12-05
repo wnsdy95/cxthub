@@ -16,9 +16,9 @@ const (
 	runtimeRights0173 = "../../../../schemas/db/runtime_rights/0173.sql"
 	runtimeRights0175 = "../../../../schemas/db/runtime_rights/0175.sql"
 	runtimeRights0176 = "../../../../schemas/db/runtime_rights/0176.sql"
-	runtimeRights0177 = "../../../../schemas/db/runtime_rights/0177.sql"
 	runtimeRights0178 = "../../../../schemas/db/runtime_rights/0178.sql"
 	runtimeRights0179 = "../../../../schemas/db/runtime_rights/0179.sql"
+	runtimeRights0180 = "../../../../schemas/db/runtime_rights/0180.sql"
 )
 
 var (
@@ -151,11 +151,11 @@ func TestRuntimeRights0175NameTheFunctionTheMigrationCreates(t *testing.T) {
 	checkRuntimeRightsFunctions(t, 175, runtimeRights0175, []string{"cxt_billing_put_policy(text, text, bigint)"})
 }
 
-// The rights script of migration 0179 names the function 0179 creates, which
-// releases an old repository address, and no other; 0179 creates no table and
+// The rights script of migration 0180 names the function 0180 creates, which
+// releases an old repository address, and no other; 0180 creates no table and
 // takes the function's execution away from PUBLIC.
-func TestRuntimeRights0179NameTheFunctionTheMigrationCreates(t *testing.T) {
-	checkRuntimeRightsFunctions(t, 179, runtimeRights0179, []string{"cxt_release_repository_path(text[], text)"})
+func TestRuntimeRights0180NameTheFunctionTheMigrationCreates(t *testing.T) {
+	checkRuntimeRightsFunctions(t, 180, runtimeRights0180, []string{"cxt_release_repository_path(text[], text)"})
 }
 
 func checkRuntimeRightsFunctions(t *testing.T, migration int, rights string, functions []string) {
@@ -230,26 +230,26 @@ func TestRuntimeRights0176NameTheTableTheMigrationCreates(t *testing.T) {
 	}
 }
 
-// The rights script of migration 0177 names the three tables 0177 creates,
+// The rights script of migration 0178 names the three tables 0178 creates,
 // and no other.
-func TestRuntimeRights0177NameTheTablesTheMigrationCreates(t *testing.T) {
-	want := migrationTables(t, 177, 177)
-	got := runtimeRightsTables(t, runtimeRights0177)
+func TestRuntimeRights0178NameTheTablesTheMigrationCreates(t *testing.T) {
+	want := migrationTables(t, 178, 178)
+	got := runtimeRightsTables(t, runtimeRights0178)
 	slices.Sort(got)
 	if !slices.Equal(want, []string{"storage_repository_accounts", "storage_repository_ledger", "storage_repository_objects"}) || !slices.Equal(got, want) {
 		t.Fatalf("the script gives rights on\n%v\nthe migration creates\n%v", got, want)
 	}
 }
 
-// The rights script of migration 0178 names the table 0178 creates, and lets
+// The rights script of migration 0179 names the table 0179 creates, and lets
 // no account delete from it: the server never deletes a join request.
-func TestRuntimeRights0178NameTheTableTheMigrationCreates(t *testing.T) {
-	want := migrationTables(t, 178, 178)
-	got := runtimeRightsTables(t, runtimeRights0178)
+func TestRuntimeRights0179NameTheTableTheMigrationCreates(t *testing.T) {
+	want := migrationTables(t, 179, 179)
+	got := runtimeRightsTables(t, runtimeRights0179)
 	if !slices.Equal(want, []string{"enterprise_join_requests"}) || !slices.Equal(got, want) {
 		t.Fatalf("the script gives rights on\n%v\nthe migration creates\n%v", got, want)
 	}
-	if deleted := runtimeRightsDeleted(t, runtimeRights0178); len(deleted) != 0 {
+	if deleted := runtimeRightsDeleted(t, runtimeRights0179); len(deleted) != 0 {
 		t.Fatalf("the script lets writers delete from %v", deleted)
 	}
 }

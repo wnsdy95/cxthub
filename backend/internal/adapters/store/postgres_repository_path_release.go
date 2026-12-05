@@ -12,7 +12,7 @@ import (
 
 var _ outbound.RepositoryPathReleaser = (*PostgresStore)(nil)
 
-// ReleaseRepositoryPath calls cxt_release_repository_path (0179): the runtime
+// ReleaseRepositoryPath calls cxt_release_repository_path (0180): the runtime
 // account deletes no reservation itself, and the function deletes only old
 // addresses.
 func (s *PostgresStore) ReleaseRepositoryPath(ctx context.Context, keys []string, path string) (int, error) {
