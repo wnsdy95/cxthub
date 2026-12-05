@@ -57,3 +57,21 @@ func TestAReadOnlyFileRefusesTheWrite(t *testing.T) {
 		t.Fatal("an error of no system is classified")
 	}
 }
+
+// RenameNoReplace moves a file to a name nobody has taken.
+func TestRenameNoReplaceMovesAside(t *testing.T) {
+	dir := t.TempDir()
+	from, to := filepath.Join(dir, "post-commit"), filepath.Join(dir, "post-commit.pre-cxt")
+	if err := os.WriteFile(from, []byte("the user's hook"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := RenameNoReplace(from, to); err != nil {
+		t.Fatal(err)
+	}
+	if raw, err := os.ReadFile(to); err != nil || string(raw) != "the user's hook" {
+		t.Fatalf("%q, %v", raw, err)
+	}
+	if err := RenameNoReplace(from, to); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("a source that is not there: %v", err)
+	}
+}

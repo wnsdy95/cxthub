@@ -49,6 +49,19 @@ func pushingProcess(rest []string) (int, bool) {
 	return process, err == nil && (process > 1 || hookParentIsNotGit)
 }
 
+// runningHook is the hook whose script called cxt, by the name it gives:
+// `wake <name> ...` from this version's scripts, and the name alone from an
+// earlier version's.
+func runningHook(rest []string) string {
+	switch {
+	case len(rest) >= 2 && rest[0] == "wake":
+		return rest[1]
+	case len(rest) >= 1:
+		return rest[0]
+	}
+	return ""
+}
+
 // runGitHook handles `cxt git-hook <name>`. A Git hook only wakes the session
 // collector; `segment-collect` is the collector itself and `after-push` the
 // wait for a push to end. Any other name is treated as a wake: a hook script
@@ -69,8 +82,9 @@ func runGitHook(ctx context.Context, c *Container, cwd string, rest []string) er
 	if !state.GitRepository || !state.Initialized {
 		return nil
 	}
-	// Scripts of an earlier version are replaced by the ones that only wake.
-	_ = githooks.Upgrade(state.WorktreeRoot)
+	// Scripts of an earlier version are replaced by the ones that only wake;
+	// on Windows the one running now is left for a later hook.
+	_ = githooks.Upgrade(state.WorktreeRoot, runningHook(rest))
 	if c == nil {
 		return nil
 	}

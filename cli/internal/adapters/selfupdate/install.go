@@ -213,7 +213,7 @@ func writeFailure(err error) error {
 }
 
 func openRegular(name string) (*os.File, error) {
-	f, err := platform.OpenNoFollow(name, os.O_RDONLY, 0)
+	f, err := platform.OpenSharedNoFollow(name)
 	if err != nil {
 		return nil, err
 	}
@@ -245,12 +245,7 @@ func markOf(name string) (fileMark, error) {
 	return fileMark{id: identityOf(info), size: info.Size(), mtime: info.ModTime()}, nil
 }
 
-func syncDir(dir string) {
-	if d, err := os.Open(dir); err == nil {
-		_ = d.Sync()
-		_ = d.Close()
-	}
-}
+func syncDir(dir string) { _ = platform.SyncDir(dir) }
 
 // removeLeftovers removes what an earlier attempt that was killed may have
 // left, when it is older than an hour and this user's.

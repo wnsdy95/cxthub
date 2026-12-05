@@ -1,6 +1,7 @@
 package platform
 
 import (
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -134,4 +135,24 @@ func TestReplacingAFileOpenShared(t *testing.T) {
 	}
 	defer f.Close()
 	t.Logf("os.Rename onto a file OpenShared holds: %v", os.Rename(next, path))
+}
+
+// OpenSharedNoFollow refuses a junction, a link to a folder, with ELOOP, as
+// it refuses a link to a file.
+func TestOpenSharedNoFollowRefusesAJunction(t *testing.T) {
+	dir := t.TempDir()
+	real := filepath.Join(dir, "real")
+	if err := os.Mkdir(real, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	junction := filepath.Join(dir, "junction")
+	if out, err := exec.Command("cmd", "/c", "mklink", "/J", junction, real).CombinedOutput(); err != nil {
+		t.Fatalf("mklink /J: %v: %s", err, out)
+	}
+	if f, err := OpenSharedNoFollow(junction); !errors.Is(err, syscall.ELOOP) {
+		if f != nil {
+			_ = f.Close()
+		}
+		t.Fatalf("a junction was opened, or refused otherwise: %v", err)
+	}
 }
