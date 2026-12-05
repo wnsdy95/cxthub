@@ -3,6 +3,22 @@
 import type { Messages } from './ko';
 
 export const en: Messages = {
+ settingRequest: {
+  title: 'Ask for a change',
+  hint: 'You can’t change these settings. Ask the people who can: they get an e-mail saying who asked, which setting, the value you want, and when. You don’t see their addresses.',
+  setting: 'Setting',
+  value: 'Value you want',
+  message: 'Message (optional)',
+  messagePlaceholder: 'Why you need it, in a sentence or two',
+  remaining: '{count} characters left',
+  send: 'Send request',
+  sending: 'Sending…',
+  sent: 'Sent. The people who can change this setting will get an e-mail.',
+  rateLimited: 'Too many requests. Try again later.',
+  emailUnavailable: 'This server doesn’t send e-mail, so requests can’t be sent.',
+  on: 'On',
+  off: 'Off',
+ },
  createMenu: {
   personalAccount: 'Personal account',
   title: 'Create new',

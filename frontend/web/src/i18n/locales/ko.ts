@@ -6,6 +6,22 @@
 // 변수 보간: '{name} 프로필' → t('common.profileOf', { name }).
 // 복수(주로 en): '{count} commit|{count} commits' 처럼 '|' 로 단수·복수를 나누면 vars.count 로 선택.
 export const ko = {
+  settingRequest: {
+    title: '변경 요청하기',
+    hint: '이 설정은 바꿀 수 없습니다. 바꿀 수 있는 사람들에게 요청하세요. 누가, 어떤 설정을, 어떤 값으로, 언제 요청했는지 이메일로 전달됩니다. 받는 사람의 이메일 주소는 보이지 않습니다.',
+    setting: '설정',
+    value: '원하는 값',
+    message: '메시지 (선택)',
+    messagePlaceholder: '왜 필요한지 한두 문장으로 적어 주세요',
+    remaining: '{count}자 남음',
+    send: '요청 보내기',
+    sending: '보내는 중…',
+    sent: '보냈습니다. 이 설정을 바꿀 수 있는 사람들에게 이메일이 갑니다.',
+    rateLimited: '요청이 너무 많습니다. 잠시 후 다시 시도하세요.',
+    emailUnavailable: '이 서버는 이메일을 보내지 않아 요청을 보낼 수 없습니다.',
+    on: '켬',
+    off: '끔',
+  },
  createMenu: {
   personalAccount: '개인 계정',
   title: '새로 만들기',

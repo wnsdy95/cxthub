@@ -16,6 +16,7 @@ const (
 	runtimeRights0173 = "../../../../schemas/db/runtime_rights/0173.sql"
 	runtimeRights0175 = "../../../../schemas/db/runtime_rights/0175.sql"
 	runtimeRights0176 = "../../../../schemas/db/runtime_rights/0176.sql"
+	runtimeRights0187 = "../../../../schemas/db/runtime_rights/0187.sql"
 )
 
 var (
@@ -211,6 +212,35 @@ func TestRuntimeRights0176NameTheTableTheMigrationCreates(t *testing.T) {
 		}
 		if !strings.HasSuffix(source, "_test.go") && deletes.Match(raw) {
 			t.Fatalf("%s deletes from repository_transfers, which the rights script does not allow", source)
+		}
+	}
+}
+
+// The rights script of migration 0187 names the two tables 0187 creates, and
+// no other, and lets no account delete from them: the server never deletes a
+// setting change request or its e-mail.
+func TestRuntimeRights0187NameTheTablesTheMigrationCreates(t *testing.T) {
+	want := migrationTables(t, 187, 187)
+	got := runtimeRightsTables(t, runtimeRights0187)
+	slices.Sort(got)
+	if !slices.Equal(want, []string{"setting_change_emails", "setting_change_requests"}) || !slices.Equal(got, want) {
+		t.Fatalf("the script gives rights on\n%v\nthe migration creates\n%v", got, want)
+	}
+	if deleted := runtimeRightsDeleted(t, runtimeRights0187); len(deleted) != 0 {
+		t.Fatalf("the script lets writers delete from %v", deleted)
+	}
+	sources, err := filepath.Glob("postgres*.go")
+	if err != nil || len(sources) == 0 {
+		t.Fatalf("store sources: %v %v", sources, err)
+	}
+	deletes := regexp.MustCompile(`(?i)\b(?:DELETE\s+FROM|TRUNCATE(?:\s+TABLE)?)\s+(?:public\.)?setting_change_(?:requests|emails)\b`)
+	for _, source := range sources {
+		raw, err := os.ReadFile(source)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.HasSuffix(source, "_test.go") && deletes.Match(raw) {
+			t.Fatalf("%s deletes from a setting change table, which the rights script does not allow", source)
 		}
 	}
 }

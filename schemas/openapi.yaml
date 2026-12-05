@@ -1287,6 +1287,24 @@ components:
             open: { type: boolean, description: Whether the enterprise's settings may be created or changed. Sign-ins with the settings in place never stop. }
             grace_until: { type: [string, 'null'], format: date-time, description: 'An enterprise that existed before billing started: its settings stay open until then without a subscription.' }
             reason: { type: string, enum: [no_subscription, bundles] }
+    SettingChangeRequestInput:
+      type: object
+      required: [setting, value]
+      properties:
+        setting: {type: string, description: "A repository's visibility, public_role, secrets_policy, settings_policy or gh_visibility_sync; an organization's repository_creation, default_repository_visibility, allow_public_repositories or default_repository_role"}
+        value: {type: string, description: "A value the setting may take: private|public, viewer|puller, members|owner, on|off; admins|members, private|public, true|false, none|viewer|puller|member|maintainer|owner"}
+        message: {type: string, maxLength: 500, description: "An optional note to the people asked. Line breaks are kept; other control characters are refused."}
+    SettingChangeRequest:
+      type: object
+      required: [id, kind, target_id, setting, value, created_at]
+      properties:
+        id: {type: string}
+        kind: {type: string, enum: [repository, organization]}
+        target_id: {type: string}
+        setting: {type: string}
+        value: {type: string}
+        message: {type: string}
+        created_at: {type: string, format: date-time}
     RepositoryTransfer:
       type: object
       description: A request to move a repository to another creator (the account or organization whose name is in its address). Only an acceptance moves it.
@@ -6299,6 +6317,58 @@ paths:
         "403": {description: Caller is not the repository's creator side}
         "404": {description: No such destination}
         "409": {description: Stale address, or an open request already}
+  /repositories/{repositoryID}/setting-requests:
+    parameters:
+      - name: repositoryID
+        in: path
+        required: true
+        schema: {type: string}
+    post:
+      summary: Ask the people who may change a setting of this repository to change it
+      description: For a member of the repository who is not one of its owners. The server e-mails each person who may change the setting (its owners, including the owners of its organization), saying who asked, which setting, the value asked for, when, and the note. The answer never names who was asked. Each request is written to the organization's audit when the repository has one. Limited to 10 requests an hour per person and 20 an hour per repository.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/SettingChangeRequestInput'}
+      responses:
+        "200":
+          description: The request was recorded and its e-mail queued
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/SettingChangeRequest'}
+        "400": {description: Unknown setting or value, or a note that is too long or holds control characters}
+        "401": {description: Not signed in}
+        "403": {description: The caller is not a member of the repository}
+        "409": {description: The caller may change the setting themselves, or no one who may can be reached}
+        "429": {description: Too many requests from this person or to this repository}
+        "503": {description: "The server sends no e-mail (email_unavailable)"}
+  /organizations/{organizationID}/setting-requests:
+    parameters:
+      - name: organizationID
+        in: path
+        required: true
+        schema: {type: string}
+    post:
+      summary: Ask the people who may change a setting of this organization to change it
+      description: For a member of the organization below the role the setting needs. The server e-mails each person who may change the setting (its admins and owners; only its owners for default_repository_role), saying who asked, which setting, the value asked for, when, and the note. The answer never names who was asked. Each request is written to the organization's audit when the organization has one. Limited to 10 requests an hour per person and 20 an hour per organization.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/SettingChangeRequestInput'}
+      responses:
+        "200":
+          description: The request was recorded and its e-mail queued
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/SettingChangeRequest'}
+        "400": {description: Unknown setting or value, or a note that is too long or holds control characters}
+        "401": {description: Not signed in}
+        "403": {description: The caller is not a member of the organization}
+        "409": {description: The caller may change the setting themselves, or no one who may can be reached}
+        "429": {description: Too many requests from this person or to this organization}
+        "503": {description: "The server sends no e-mail (email_unavailable)"}
   /repositories/{repositoryID}/transfer-request:
     parameters:
       - name: repositoryID

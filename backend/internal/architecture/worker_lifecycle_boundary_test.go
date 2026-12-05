@@ -145,13 +145,13 @@ func TestAPIStartupDoesNotLaunchUnownedWorkers(test *testing.T) {
 		for _, method := range []string{
 			"githubWorker.Run", "remoteGitSync.Run", "documentWorkers.Finalization.Run", "notificationWorker.Run",
 			"invitationEmailWorker.Run", "maintenanceWorkers.Runtime.Run", "maintenanceWorkers.Storage.Run",
-			"maintenanceWorkers.Chunks.Run", "billingService.Run",
+			"maintenanceWorkers.Chunks.Run", "settingChangeEmailWorker.Run", "billingService.Run",
 		} {
 			if registered[method] != 1 {
 				test.Error("API worker must be registered exactly once", method, registered[method])
 			}
 		}
-		if len(registered) != 9 {
+		if len(registered) != 10 {
 			test.Error("API registered an unexpected additional worker", registered)
 		}
 		for position, method := range registrationOrder {

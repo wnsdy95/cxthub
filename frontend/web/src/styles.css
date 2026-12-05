@@ -450,6 +450,12 @@ h4.session-divider { margin: 10px 0; font-size: 0.72rem; font-weight: 500; color
 .visibility-option.locked { cursor: not-allowed; opacity: 0.75; }
 .visibility-settings > .warn-red { margin-bottom: 10px; }
 .vis-sync { display: flex; align-items: center; gap: 8px; font-size: 0.8rem; color: var(--text); }
+/* A request to change a setting, under the settings the viewer may not change. */
+.setting-change-request { margin-top: 18px; padding-top: 14px; border-top: 1px solid var(--line); }
+.setting-change-request .profile-section { margin: 0 0 4px; }
+.setting-change-message { display: flex; flex-direction: column; gap: 4px; font-size: 0.82rem; padding: 7px 0; border-top: 1px solid var(--line); }
+.setting-change-message textarea { width: 100%; box-sizing: border-box; resize: vertical; font: inherit; border: 1px solid var(--line);
+  border-radius: 6px; padding: 6px 8px; background: transparent; color: var(--text); }
 .policy-row { display: flex; align-items: center; justify-content: space-between; gap: 10px;
   font-size: 0.82rem; padding: 7px 0; border-top: 1px solid var(--line); }
 .policy-row:first-of-type { border-top: 0; }

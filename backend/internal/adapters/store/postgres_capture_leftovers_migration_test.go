@@ -40,7 +40,7 @@ var captureLeftoverChanged = []string{
 // columns they add to tables that stay, are left out of the image and checked
 // on their own.
 var (
-	captureLeftoverLaterTables  = []string{"anchored_session_usage", "billing_subscriptions", "billing_events", "billing_state", "repository_transfers"}
+	captureLeftoverLaterTables  = []string{"anchored_session_usage", "billing_subscriptions", "billing_events", "billing_state", "repository_transfers", "setting_change_requests", "setting_change_emails"}
 	captureLeftoverLaterColumns = map[string][]string{"users": {"show_token_activity"}}
 )
 
@@ -192,8 +192,8 @@ func TestPGDropCaptureLeftoversKeepsWhatStays(test *testing.T) {
 	before := captureLeftoverImage(test, ctx, storage)
 
 	users := captureLeftoverText(test, ctx, storage, `SELECT count(*)::text FROM users`)
-	if n, err := storage.ApplyPublicMigrations(ctx, bundle); err != nil || n != 8 {
-		test.Fatal("apply 0171 to 0178 with the operator path", n, err)
+	if n, err := storage.ApplyPublicMigrations(ctx, bundle); err != nil || n != 9 {
+		test.Fatal("apply 0171 to 0187 with the operator path", n, err)
 	}
 	// 0172 adds an empty table, and a column every user has at its default.
 	if added := captureLeftoverText(test, ctx, storage, `SELECT (SELECT count(*) FROM anchored_session_usage)||' '||(SELECT count(*) FROM users WHERE show_token_activity)`); added != "0 "+users {
@@ -207,6 +207,10 @@ func TestPGDropCaptureLeftoversKeepsWhatStays(test *testing.T) {
 	}
 	if added := captureLeftoverText(test, ctx, storage, `SELECT count(*)::text FROM repository_transfers`); added != "0" {
 		test.Fatal("what 0176 added", added)
+	}
+	// 0187 adds two empty tables.
+	if added := captureLeftoverText(test, ctx, storage, `SELECT (SELECT count(*) FROM setting_change_requests)||' '||(SELECT count(*) FROM setting_change_emails)`); added != "0 0" {
+		test.Fatal("what 0187 added", added)
 	}
 	// 0177 gives a repository without a space its user's personal space;
 	// every repository of the fixture has one already.

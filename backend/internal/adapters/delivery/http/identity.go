@@ -18,6 +18,7 @@ import (
 type IdentityBackend interface {
 	MCPApplications
 	NamespaceAdministration
+	SettingChangeRequests
 	CollaborationInvitations
 	TeamIdentity
 	EnterpriseIdentity
@@ -213,6 +214,7 @@ func (s *Server) optionalUser(fn http.HandlerFunc) http.HandlerFunc {
 func (s *Server) registerIdentity(mux *http.ServeMux) {
 	s.registerCollaborationInvitations(mux)
 	s.registerNamespaceAdministration(mux)
+	s.registerSettingChangeRequests(mux)
 	s.registerMCPApplications(mux)
 	// Session exchange: IDP token (Bearer) → server session token issuance (requireUser not applied — login entry point).
 	// Its allowance is per verified account and is checked inside createSession.

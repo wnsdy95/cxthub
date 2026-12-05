@@ -9,6 +9,25 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- A member who may not change a setting of a repository or an organization can
+  ask the people who may, from its settings tab (a repository's Settings, an
+  organization's Policies). They get an e-mail saying who asked, which
+  setting, the value asked for, when, and an optional note of up to 500
+  characters. The requester is never shown who was asked or their addresses.
+  A repository's request goes to its owners, those of its organization
+  included; an organization's goes to its admins and owners, or to its owners
+  alone for the default repository role. Sign-in is required, a person may
+  send 10 requests an hour and a repository or organization may receive 20,
+  and each request is written to the organization's audit
+  (`repository.setting_change.requested`,
+  `organization.setting_change.requested`). Routes: `POST
+  /repositories/{id}/setting-requests` and `POST
+  /organizations/{id}/setting-requests`. The e-mail goes through the
+  invitation e-mail configuration (`RESEND_API_KEY`); a server without it
+  answers `503 email_unavailable`. Migration 0187 adds the tables
+  `setting_change_requests` and `setting_change_emails`; run
+  `schemas/db/runtime_rights/0187.sql` after it.
+
 - Paid plans on a hosted CXTHub, bought through PayPal subscriptions, with
   no limit on people in any plan, each for one unit: Free (1 GiB for each
   repository, any number of repositories), Basic for one repository ($12 a
