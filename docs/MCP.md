@@ -12,6 +12,13 @@ store that is read. A repository's local `.cxt` folder holds the CLI's
 connection settings and copies of what it uploaded; the MCP server never reads
 it.
 
+`cxt setup` adds this server for Claude Code and Codex in a connected
+repository, under the name `cxt`, as shown under
+[Codex and ChatGPT desktop](#codex-and-chatgpt-desktop) (without the `auth`
+line) and [Claude and Claude Code](#claude-and-claude-code); see the
+[setup reference](CLI.md#cxt-setup). It leaves a file that already names the
+server, or another server named `cxt`, as it is.
+
 ## Architecture
 
 ```text

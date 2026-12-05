@@ -113,6 +113,21 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   a random probe in the configured bucket and reports its storage class,
   encryption and versioning, so the owner can check a bucket and its
   credentials before the next phase.
+- `cxt setup` adds the CXTHub MCP server of the repository's server
+  (`https://mcp.cxthub.io/mcp` for `cxthub.io`, `<origin>/mcp` for a
+  self-hosted one) under the name `cxt`: to the repository's `.mcp.json` for
+  Claude Code, and as a table of its own at the end of `~/.codex/config.toml`
+  for Codex when `~/.codex` exists. Every other entry is kept, and a file that
+  already names that server, or another server named `cxt`, is left as it is;
+  setup says which, and how to sign in (`/mcp`, `codex mcp login cxt`). To
+  remove the server, delete the entry setup added.
+- At the start of a session, the agent hook gives a short note on the CXTHub
+  MCP tools: when they are available, read the session of the commit that
+  last changed the lines about to change with `session_commit`, search
+  earlier decisions with `session_search`, and read recent work along a
+  branch with `session_summaries`. It is given only in a folder whose
+  repository has a server, also when the server does not answer, and not at
+  a prompt.
 
 ### Changed
 
@@ -138,14 +153,40 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   on a session report as that session refused for good; on a 402 it stops
   the run with the server's message, and a later run uploads the sessions
   once the space has room. What a space holds stays readable.
+- A session is given the newest three summaries other sessions wrote along its
+  branch at commits its folder has, the newest first, instead of the newest
+  one. cxt asks the server for ten (`limit=10`, up from 5) to find them; a
+  summary that says nothing takes no place, and Git is not asked about more
+  summaries than it takes. The text stays at most 16 KiB for all of them: a
+  short summary is given whole and the long ones share what it leaves.
 
 ### Fixed
+
+- A commit's summary says what was done in the segment of the session that
+  ends at that commit. cxt wrote it from the whole conversation up to the
+  commit, on the newest summary the coding tool had written when it compacted
+  the conversation, so every commit after a compaction, days later and on
+  another branch too, was summarized by that old text, with its key facts and
+  open tasks, and not by its own work. A compaction summary (Claude Code's,
+  flagged or opening with its usual line) and the context Codex keeps after a
+  compaction are no longer read into a commit's summary, and a segment in
+  which nothing was said has none. Summaries already stored keep their text
+  until `cxt segments push` writes them again.
 
 - Every repository now belongs to a space (migration 0177). Repositories made
   before spaces existed kept no space and were found by their address alone,
   so storage accounting, plan limits, the billing page and transfers skipped
   them. Each gets the personal space of the user its address names; the
   address keeps resolving, and its storage counts from the migration.
+
+- Reconciling a space's storage took time in proportion to the square of its
+  number of objects, because each object updated the space's account row in
+  the same transaction: well over an hour for 0177 on production (58,464
+  objects), and as long for a transfer of a large repository. Migration 0178
+  replaces `cxt_storage_reconcile` with a version that writes each changed
+  object by its key and updates the account row once, with the same objects,
+  ledger rows and totals as before (24,000 objects: 62 s before, 1 s after;
+  moving them to another space: 115 s before, 2 s after).
 
 - The billing page lists a repository whose primary owner holds the owner
   role without a membership row (as a repository made before creators got

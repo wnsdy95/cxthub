@@ -474,7 +474,7 @@ func TestResendOfARootCopyThatCannotBeWrittenKeepsTheCopyItHad(t *testing.T) {
 // cancellingSummarizer cancels the run while the summaries are written.
 type cancellingSummarizer struct{ cancel context.CancelFunc }
 
-func (c cancellingSummarizer) Summarize(ctx context.Context, _ string, _ domain.ProviderKind, _ string, _ domain.CIRDocument, _ []int) ([]domain.MemoryDigest, error) {
+func (c cancellingSummarizer) Summarize(ctx context.Context, _ string, _ domain.ProviderKind, _ string, _ domain.CIRDocument, _ []domain.EventSpan) ([]domain.MemoryDigest, error) {
 	c.cancel()
 	return nil, ctx.Err()
 }
