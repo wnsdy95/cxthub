@@ -193,6 +193,14 @@ the one for 0175 with this release's rights step: after `--apply`, run
 job, which runs every script). See
 [Upgrading to 0176](../docs/DATABASE_MIGRATIONS.md#upgrading-to-0176).
 
+### Upgrading a 0176 database to 0177
+
+Migration 0177 gives every repository without a space the personal space of
+the user its address names, so storage, plans and billing count it. Run the
+read-only check in
+[Upgrading to 0177](../docs/DATABASE_MIGRATIONS.md#upgrading-to-0177) first.
+The window is the one for 0176 without a rights step.
+
 ### Deploying the release that stops opening by branch push
 
 This release no longer opens the part of a session after its last commit when
