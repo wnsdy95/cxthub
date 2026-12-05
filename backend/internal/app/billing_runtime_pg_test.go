@@ -22,6 +22,7 @@ import (
 var runtimeStorageRights = []string{
 	"GRANT INSERT (namespace_id) ON storage_accounts TO %s",
 	"GRANT UPDATE (reconciled_at, reconcile_after, current_bytes, changed_at, last_tx, tx_start_bytes, tx_reconcile) ON storage_accounts TO %s",
+	"GRANT INSERT, UPDATE, DELETE ON storage_usage_objects TO %s",
 	"GRANT INSERT (namespace_id, delta_bytes, bytes_after, included_bytes, payg, plan, reason, object_key, occurred_at) ON storage_usage_ledger TO %s",
 	"GRANT USAGE ON SEQUENCE storage_usage_ledger_seq_seq TO %s",
 	// What the rights scripts of 0161 to 0173 give an account that writes
@@ -142,7 +143,7 @@ func TestPGBillingPoliciesAsTheRuntimeAccount(t *testing.T) {
 	for _, bad := range []struct {
 		plan     any
 		included int64
-	}{{"team", 5 * domain.GiB}, {"pro", 500 * domain.GiB}, {nil, domain.GiB}, {"enterprise", 50 * domain.GiB}} {
+	}{{"team", 5 * domain.GiB}, {"pro", 500 * domain.GiB}, {nil, domain.GiB}, {nil, 100 * domain.GiB}, {"enterprise", 50 * domain.GiB}} {
 		var changed bool
 		err := conn.QueryRow(ctx, `SELECT cxt_billing_put_policy($1, $2, $3)`, org.NamespaceID, bad.plan, bad.included).Scan(&changed)
 		if err == nil || !strings.Contains(err.Error(), "no such storage policy") {

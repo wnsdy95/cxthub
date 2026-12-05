@@ -171,6 +171,8 @@ export interface RepositoryPatch {
   webhook_url?: string;
   slug?: string;
   public_role?: 'viewer' | 'puller';
+  /** Gives the new slug when it is the old address of a repository that moved away. */
+  take_over_address?: boolean;
 }
 
 export interface Membership {
@@ -324,6 +326,31 @@ export interface CollaborationInvitation {
 }
 
 /** A request to move a repository to another creator (the account or organization whose name is in its address). Only an acceptance moves it. */
+/** A request for an organization to join an enterprise: one side asks, an owner of the other answers. */
+export interface EnterpriseJoinRequest {
+ id: string;
+ enterprise_id: string;
+ enterprise_slug: string;
+ enterprise_name: string;
+ organization_id: string;
+ organization_slug: string;
+ organization_name: string;
+ asked_by: 'enterprise' | 'organization';
+ /** A pending request past expires_at reads as expired. */
+ status: 'pending' | 'accepted' | 'declined' | 'cancelled' | 'expired';
+ created_by: string;
+ resolved_by?: string;
+ created_at: string;
+ expires_at: string;
+ updated_at: string;
+ can_answer: boolean;
+ can_cancel: boolean;
+}
+export interface EnterpriseJoins { incoming: EnterpriseJoinRequest[]; sent: EnterpriseJoinRequest[] }
+/** What an enterprise's owners and admins see of one of its organizations. */
+export interface EnterpriseOrganizationUsage { organization_id: string; namespace_id: string; slug: string; name: string; people: number; repositories: number; current_bytes: number }
+export interface EnterpriseAssignment { user_id: string; organizations: { organization_id: string; role: 'owner' | 'admin' | 'member' }[] }
+
 export interface RepositoryTransfer {
  id: string;
  repository_id: string;
@@ -346,6 +373,11 @@ export interface RepositoryTransfer {
  can_answer: boolean;
  /** The viewer may withdraw it. */
  can_cancel: boolean;
+ /** What the repository holds now, where storage is counted. */
+ repository_bytes?: number;
+ /** For the side that answers only: what the destination holds, and its policy's cap (0: none). */
+ destination_bytes?: number;
+ destination_limit_bytes?: number;
 }
 export interface RepositoryTransfers { incoming: RepositoryTransfer[]; outgoing: RepositoryTransfer[] }
 

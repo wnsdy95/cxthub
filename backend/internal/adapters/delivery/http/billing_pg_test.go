@@ -844,6 +844,78 @@ func TestPGBillingSupersededActivationGrantsNothing(t *testing.T) {
 	}
 }
 
+// A promotion checkout started while the promotion ran, but approved after it
+// ended and its grace passed, is refused when it activates: it would
+// otherwise have the promotion's price for good.
+func TestPGBillingPromotionEndsAtActivation(t *testing.T) {
+	f := newBillingPG(t, time.Now().Add(time.Hour))
+	owner, token := f.login("late")
+	_, subject := f.organization(owner, "Late Org")
+	status, out := f.checkout(token, subject, "pro", "monthly", 0)
+	if status != 200 {
+		t.Fatalf("checkout %d %v", status, out)
+	}
+	id := out["subscription_id"].(string)
+	if f.fake.Subscription(id).PlanID != paypaltest.PlanID(domain.BillingPlanKey{Tier: domain.BillingTierPro, Interval: domain.BillingMonthly, Promo: true}) {
+		t.Fatal("the checkout did not get the promotion")
+	}
+	f.fake.Approve(id, time.Now())
+	// The same server, its promotion over for longer than the grace.
+	client, err := paypal.New(paypal.Config{Environment: paypal.Sandbox, ClientID: paypaltest.ClientID, ClientSecret: paypaltest.ClientSecret, WebhookID: paypaltest.WebhookID, APIBase: f.fake.URL})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ended := time.Now().Add(-domain.BillingPromotionActivationGrace - time.Minute)
+	later, err := app.NewBillingService(client, f.st, app.BillingConfig{Plans: paypaltest.Plans(), Promotion: domain.BillingPromotion{Until: ended}, ReturnURL: "https://cxthub.test/settings/billing", EnterpriseGrace: app.DefaultEnterpriseGrace})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := later.Confirm(f.ctx, owner.ID, id); err != nil {
+		t.Fatal(err)
+	}
+	if f.fake.Subscription(id).Status != domain.BillingCancelled {
+		t.Fatalf("PayPal still holds the late promotion: %s", f.fake.Subscription(id).Status)
+	}
+	stored, err := f.st.GetBillingSubscription(f.ctx, "paypal", id)
+	if err != nil || stored.Status != domain.BillingCancelled || stored.CurrentPeriodEnd != nil || stored.Entitles(time.Now()) {
+		t.Fatalf("the late promotion %+v %v", stored, err)
+	}
+	// One that PayPal says activated before the grace ended activates,
+	// however late the server reads it.
+	_, other := f.organization(owner, "Early Org")
+	status, out = f.checkout(token, other, "pro", "monthly", 0)
+	if status != 200 {
+		t.Fatalf("checkout %d %v", status, out)
+	}
+	early := out["subscription_id"].(string)
+	f.fake.Approve(early, time.Now().Add(-domain.BillingPromotionActivationGrace-2*time.Minute))
+	if _, err := later.Confirm(f.ctx, owner.ID, early); err != nil {
+		t.Fatal(err)
+	}
+	if stored, err := f.st.GetBillingSubscription(f.ctx, "paypal", early); err != nil || stored.Status != domain.BillingActive || !stored.Entitles(time.Now()) {
+		t.Fatalf("a promotion PayPal activated within the grace, read late %+v %v", stored, err)
+	}
+	// Within the grace, it activates.
+	status, out = f.checkout(token, subject, "pro", "monthly", 0)
+	if status != 200 {
+		t.Fatalf("checkout %d %v", status, out)
+	}
+	if id = out["subscription_id"].(string); f.fake.Subscription(id).PlanID != paypaltest.PlanID(domain.BillingPlanKey{Tier: domain.BillingTierPro, Interval: domain.BillingMonthly, Promo: true}) {
+		t.Fatal("the second checkout did not get the promotion")
+	}
+	f.fake.Approve(id, time.Now())
+	within, err := app.NewBillingService(client, f.st, app.BillingConfig{Plans: paypaltest.Plans(), Promotion: domain.BillingPromotion{Until: time.Now().Add(-time.Minute)}, ReturnURL: "https://cxthub.test/settings/billing", EnterpriseGrace: app.DefaultEnterpriseGrace})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := within.Confirm(f.ctx, owner.ID, id); err != nil {
+		t.Fatal(err)
+	}
+	if stored, err := f.st.GetBillingSubscription(f.ctx, "paypal", id); err != nil || stored.Status != domain.BillingActive || !stored.Entitles(time.Now()) {
+		t.Fatalf("a promotion activated within the grace %+v %v", stored, err)
+	}
+}
+
 // A subscription the server holds as active, which PayPal has since
 // cancelled (the webhook was lost), does not refuse a new checkout.
 func TestPGBillingCheckoutReadsAStaleSubscriptionAgain(t *testing.T) {

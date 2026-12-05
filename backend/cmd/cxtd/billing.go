@@ -93,5 +93,6 @@ func newBilling(st store.Store, publicURL string, plans map[domain.BillingPlanKe
 	if origin == "" {
 		origin = publicURL
 	}
-	return app.NewBillingService(client, billingStore, app.BillingConfig{Plans: plans, Promotion: promotion, ReturnURL: origin + "/settings/billing", EnterpriseGrace: grace})
+	return app.NewBillingService(client, billingStore, app.BillingConfig{Plans: plans, Promotion: promotion, ReturnURL: origin + "/settings/billing", EnterpriseGrace: grace,
+		Environment: strings.TrimSpace(os.Getenv("PAYPAL_ENV"))})
 }

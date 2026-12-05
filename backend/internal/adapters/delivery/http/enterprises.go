@@ -3,6 +3,7 @@ package http
 import (
 	"context"
 	"net/http"
+	"time"
 
 	"github.com/wnsdy95/cxthub/backend/internal/app"
 	"github.com/wnsdy95/cxthub/backend/internal/domain"
@@ -17,10 +18,24 @@ type EnterpriseIdentity interface {
 	UpdateEnterpriseMember(context.Context, string, string, string, domain.EnterpriseRole) error
 	RemoveEnterpriseMember(context.Context, string, string, string) error
 	ListEnterpriseOrganizations(context.Context, string, string) ([]domain.Organization, error)
+	RequestOrganizationJoin(ctx context.Context, actor, enterpriseID, organizationSlug string) (app.EnterpriseJoinView, error)
+	RequestEnterpriseJoin(ctx context.Context, actor, organizationID, enterpriseSlug string) (app.EnterpriseJoinView, error)
+	AcceptEnterpriseJoin(ctx context.Context, actor, id string) (app.EnterpriseJoinView, error)
+	DeclineEnterpriseJoin(ctx context.Context, actor, id string) (app.EnterpriseJoinView, error)
+	CancelEnterpriseJoin(ctx context.Context, actor, id string) (app.EnterpriseJoinView, error)
+	ListEnterpriseJoins(ctx context.Context, actor string) (app.EnterpriseJoins, error)
+	EnterpriseOrganizationUsage(ctx context.Context, actor, enterpriseID string) ([]domain.EnterpriseOrganizationUsage, error)
+	ListEnterpriseAssignments(ctx context.Context, actor, enterpriseID string) ([]domain.EnterpriseAssignment, error)
+	AssignEnterpriseMember(ctx context.Context, actor, enterpriseID, organizationID, target string, assign bool) error
+	JoinEnterpriseOrganization(ctx context.Context, actor, enterpriseID, organizationID string, role domain.OrganizationRole) error
 	LinkEnterpriseOrganization(context.Context, string, string, string, bool) error
 	ListEnterpriseAudit(context.Context, string, string) ([]domain.EnterpriseAuditEvent, error)
 	EffectiveOrganizationPolicy(context.Context, string, string) (domain.OrganizationPolicy, error)
 }
+
+// enterpriseJoinRequests is how many join requests one account sends in an
+// hour.
+const enterpriseJoinRequests = 20
 
 func (s *Server) registerEnterpriseRoutes(mux *http.ServeMux) {
 	s.registerEnterpriseDomainRoutes(mux)
@@ -36,6 +51,22 @@ func (s *Server) registerEnterpriseRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("PUT /api/v1/enterprises/{enterpriseID}/organizations/{organizationID}", s.requireUser(s.putEnterpriseOrganization))
 	mux.HandleFunc("DELETE /api/v1/enterprises/{enterpriseID}/organizations/{organizationID}", s.requireUser(s.deleteEnterpriseOrganization))
 	mux.HandleFunc("GET /api/v1/enterprises/{enterpriseID}/audit", s.requireUser(s.listEnterpriseAudit))
+	// An organization joins by request and acceptance; an owner or admin of the
+	// enterprise removes one (DELETE above), assigns its members to its
+	// organizations, and reads each organization's usage.
+	// One account sends at most enterpriseJoinRequests requests an hour, from
+	// either side: an organization's owners answer each one.
+	mux.HandleFunc("POST /api/v1/enterprises/{enterpriseID}/join-requests", s.requireUser(s.signedInRateLimit("enterprise-joins.request", enterpriseJoinRequests, time.Hour, s.requestOrganizationJoin)))
+	mux.HandleFunc("POST /api/v1/organizations/{organizationID}/join-requests", s.requireUser(s.signedInRateLimit("enterprise-joins.request", enterpriseJoinRequests, time.Hour, s.requestEnterpriseJoin)))
+	mux.HandleFunc("GET /api/v1/me/enterprise-join-requests", s.requireUser(s.listEnterpriseJoins))
+	mux.HandleFunc("POST /api/v1/enterprise-join-requests/{requestID}/accept", s.requireUser(s.answerEnterpriseJoin("accept")))
+	mux.HandleFunc("POST /api/v1/enterprise-join-requests/{requestID}/decline", s.requireUser(s.answerEnterpriseJoin("decline")))
+	mux.HandleFunc("POST /api/v1/enterprise-join-requests/{requestID}/cancel", s.requireUser(s.answerEnterpriseJoin("cancel")))
+	mux.HandleFunc("GET /api/v1/enterprises/{enterpriseID}/organization-usage", s.requireUser(s.enterpriseOrganizationUsage))
+	mux.HandleFunc("GET /api/v1/enterprises/{enterpriseID}/assignments", s.requireUser(s.listEnterpriseAssignments))
+	mux.HandleFunc("POST /api/v1/enterprises/{enterpriseID}/organizations/{organizationID}/join", s.requireUser(s.joinEnterpriseOrganization))
+	mux.HandleFunc("PUT /api/v1/enterprises/{enterpriseID}/organizations/{organizationID}/members/{userID}", s.requireUser(s.assignEnterpriseMember(true)))
+	mux.HandleFunc("DELETE /api/v1/enterprises/{enterpriseID}/organizations/{organizationID}/members/{userID}", s.requireUser(s.assignEnterpriseMember(false)))
 	mux.HandleFunc("GET /api/v1/organizations/{organizationID}/effective-policy", s.requireUser(s.effectiveOrganizationPolicy))
 }
 func (s *Server) listEnterprises(w http.ResponseWriter, r *http.Request) {
@@ -118,4 +149,87 @@ func (s *Server) effectiveOrganizationPolicy(w http.ResponseWriter, r *http.Requ
 	u, _ := userFrom(r.Context())
 	out, err := s.id.EffectiveOrganizationPolicy(r.Context(), u.ID, r.PathValue("organizationID"))
 	s.respond(w, out, err)
+}
+
+func (s *Server) requestOrganizationJoin(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		Organization string `json:"organization"`
+	}
+	if !s.decode(w, r, &body) {
+		return
+	}
+	u, _ := userFrom(r.Context())
+	out, err := s.id.RequestOrganizationJoin(r.Context(), u.ID, r.PathValue("enterpriseID"), body.Organization)
+	s.respond(w, out, err)
+}
+
+func (s *Server) requestEnterpriseJoin(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		Enterprise string `json:"enterprise"`
+	}
+	if !s.decode(w, r, &body) {
+		return
+	}
+	u, _ := userFrom(r.Context())
+	out, err := s.id.RequestEnterpriseJoin(r.Context(), u.ID, r.PathValue("organizationID"), body.Enterprise)
+	s.respond(w, out, err)
+}
+
+func (s *Server) listEnterpriseJoins(w http.ResponseWriter, r *http.Request) {
+	u, _ := userFrom(r.Context())
+	out, err := s.id.ListEnterpriseJoins(r.Context(), u.ID)
+	s.respond(w, out, err)
+}
+
+func (s *Server) answerEnterpriseJoin(action string) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		u, _ := userFrom(r.Context())
+		var out app.EnterpriseJoinView
+		var err error
+		switch action {
+		case "accept":
+			out, err = s.id.AcceptEnterpriseJoin(r.Context(), u.ID, r.PathValue("requestID"))
+		case "decline":
+			out, err = s.id.DeclineEnterpriseJoin(r.Context(), u.ID, r.PathValue("requestID"))
+		default:
+			out, err = s.id.CancelEnterpriseJoin(r.Context(), u.ID, r.PathValue("requestID"))
+		}
+		s.respond(w, out, err)
+	}
+}
+
+func (s *Server) enterpriseOrganizationUsage(w http.ResponseWriter, r *http.Request) {
+	u, _ := userFrom(r.Context())
+	out, err := s.id.EnterpriseOrganizationUsage(r.Context(), u.ID, r.PathValue("enterpriseID"))
+	s.respond(w, out, err)
+}
+
+func (s *Server) listEnterpriseAssignments(w http.ResponseWriter, r *http.Request) {
+	u, _ := userFrom(r.Context())
+	out, err := s.id.ListEnterpriseAssignments(r.Context(), u.ID, r.PathValue("enterpriseID"))
+	s.respond(w, out, err)
+}
+
+func (s *Server) assignEnterpriseMember(assign bool) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		u, _ := userFrom(r.Context())
+		err := s.id.AssignEnterpriseMember(r.Context(), u.ID, r.PathValue("enterpriseID"), r.PathValue("organizationID"), r.PathValue("userID"), assign)
+		status := "assigned"
+		if !assign {
+			status = "unassigned"
+		}
+		s.respond(w, map[string]string{"status": status}, err)
+	}
+}
+
+func (s *Server) joinEnterpriseOrganization(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		Role string `json:"role"`
+	}
+	if !s.decode(w, r, &body) {
+		return
+	}
+	u, _ := userFrom(r.Context())
+	err := s.id.JoinEnterpriseOrganization(r.Context(), u.ID, r.PathValue("enterpriseID"), r.PathValue("organizationID"), domain.OrganizationRole(body.Role))
+	s.respond(w, map[string]string{"status": "joined"}, err)
 }

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log"
 	"reflect"
+	"strings"
 	"time"
 
 	"github.com/wnsdy95/cxthub/backend/internal/domain"
@@ -24,6 +25,15 @@ type RuntimeStore interface {
 
 type StorageStore interface {
 	ReconcileNextStorageUsage(context.Context) (bool, error)
+}
+
+// StorageMeasureStore measures, once, the spaces and repositories that
+// migration 0179 left unmeasured. MeasureNextStorage measures one in its own
+// transaction and says which kind it was ("space" or "repository"), or ""
+// when none is left; the store records the progress, so a restart resumes.
+type StorageMeasureStore interface {
+	MeasureNextStorage(context.Context) (string, error)
+	UnmeasuredStorage(context.Context) (int64, error)
 }
 
 // ChunkStore removes document chunks no stored manifest or pending
@@ -57,7 +67,11 @@ type Runtime struct {
 }
 
 type Storage struct {
-	store StorageStore
+	store   StorageStore
+	measure StorageMeasureStore
+	// pending is what the first measurement had left at the last look, or -1
+	// before the first look.
+	pending int64
 }
 
 type Chunks struct {
@@ -76,7 +90,8 @@ func NewStorage(config StorageConfig) (*Storage, error) {
 	if !validProfile(config.Profile) || ((config.Store != nil || config.Profile == Complete) && !present(config.Store)) {
 		return nil, domain.ErrValidation
 	}
-	return &Storage{store: config.Store}, nil
+	measure, _ := config.Store.(StorageMeasureStore)
+	return &Storage{store: config.Store, measure: measure, pending: -1}, nil
 }
 
 func NewChunks(config ChunksConfig) (*Chunks, error) {
@@ -132,9 +147,114 @@ func (worker *Runtime) Run(ctx context.Context) {
 	}
 }
 
+// The first measurement runs slowly, so that a small database keeps serving
+// the API: one space or repository per transaction, a pause between them,
+// and at most measureBudget of each minute's tick.
+const (
+	measureBudget = 20 * time.Second
+	measureCall   = 5 * time.Minute
+	measurePause  = 250 * time.Millisecond
+)
+
+// measureAlertFailures is how many failed first measurements of one space
+// or repository the operator is told about, once.
+const measureAlertFailures = 5
+
+// Measure measures spaces and repositories that migration 0179 left
+// unmeasured, until none is due, or the tick's budget is spent, and logs its
+// progress and when it is done. A space or repository whose measurement
+// fails waits before it is tried again, and the others go on; past
+// measureAlertFailures failures the operator is told. It reports how many it
+// measured in this tick.
+func (worker *Storage) Measure(ctx context.Context) (int, error) {
+	if worker.measure == nil || worker.pending == 0 {
+		return 0, nil
+	}
+	if worker.pending < 0 {
+		left, err := worker.measure.UnmeasuredStorage(ctx)
+		if err != nil {
+			return 0, err
+		}
+		if left == 0 {
+			worker.pending = 0
+			return 0, nil
+		}
+		log.Printf("storage: first measurement: %d spaces and repositories to measure", left)
+		worker.pending = left
+	}
+	started := time.Now()
+	spaces, repositories := 0, 0
+	var failures []error
+	var alerts []string
+	pause := func() {
+		select {
+		case <-ctx.Done():
+		case <-time.After(measurePause):
+		}
+	}
+	for time.Since(started) < measureBudget && ctx.Err() == nil {
+		call, cancel := context.WithTimeout(ctx, measureCall)
+		kind, err := worker.measure.MeasureNextStorage(call)
+		cancel()
+		var failed *domain.StorageMeasureError
+		if errors.As(err, &failed) {
+			// That one waits; the others go on, as slowly as after a
+			// measurement.
+			if failed.Failures == measureAlertFailures {
+				alerts = append(alerts, failed.Kind+" "+failed.ID)
+			}
+			failures = append(failures, err)
+			pause()
+			continue
+		}
+		if err != nil {
+			failures = append(failures, err)
+			break
+		}
+		if kind == "" {
+			break
+		}
+		if kind == "space" {
+			spaces++
+		} else {
+			repositories++
+		}
+		pause()
+	}
+	// One line for the tick's failures, and one alert.
+	if len(failures) > 0 {
+		log.Printf("storage: first measurement: %d failed in this tick, each tried again later; the first: %v", len(failures), failures[0])
+	}
+	if len(alerts) > 0 {
+		log.Printf("storage: operator alert: the first measurement failed %d times of %s; each is tried again at most every six hours", measureAlertFailures, strings.Join(alerts, ", "))
+	}
+	left, err := worker.measure.UnmeasuredStorage(ctx)
+	if err != nil {
+		return spaces + repositories, errors.Join(append(failures, err)...)
+	}
+	worker.pending = left
+	if spaces+repositories > 0 {
+		log.Printf("storage: first measurement: measured %d spaces and %d repositories, %d left", spaces, repositories, left)
+	}
+	if left == 0 {
+		log.Printf("storage: first measurement done: every space and repository is measured")
+	}
+	return spaces + repositories, errors.Join(failures...)
+}
+
 func (worker *Storage) Process(ctx context.Context) (int, error) {
 	if worker.store == nil {
 		return 0, nil
+	}
+	// The daily reconciliation waits while the first measurement has work
+	// to do; once what is left is only waiting after failures, or none is
+	// left, it goes on.
+	measured, err := worker.Measure(ctx)
+	if measured > 0 {
+		return 0, err
+	}
+	if err != nil {
+		log.Printf("storage reconciliation: first measurement: %v", err)
 	}
 	for processed := 0; processed < 8; processed++ {
 		call, cancel := context.WithTimeout(ctx, 30*time.Second)

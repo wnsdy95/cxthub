@@ -181,7 +181,7 @@ func runSetup(ctx context.Context, c *Container, cwd string, rest []string) erro
 	// 3) Preserve existing connections, including a migrated display alias.
 	if remoteURL != "" {
 		if cur, has := remotecfg.Origin(cwd); has {
-			matches, err := setupRemoteMatches(ctx, c, cur, remoteURL)
+			matches, err := setupRemoteMatches(ctx, c, cwd, cur, remoteURL)
 			if err != nil {
 				return err
 			}
@@ -374,7 +374,7 @@ func setupAutomaticUploadLine(on bool) (string, string) {
 	return setupToKnow, "automatic upload off in this repository: sessions go to the server only with cxt push (to turn it on: cxt config segments.auto on)"
 }
 
-func setupRemoteMatches(ctx context.Context, c *Container, existing, requested string) (bool, error) {
+func setupRemoteMatches(ctx context.Context, c *Container, cwd, existing, requested string) (bool, error) {
 	canonical, err := remotecfg.CanonicalURL(requested)
 	if err != nil {
 		return false, err
@@ -399,14 +399,27 @@ func setupRemoteMatches(ctx context.Context, c *Container, existing, requested s
 	if err != nil {
 		return false, err
 	}
-	return remotecfg.RepoIDFor(existing) == remotecfg.RepoIDFor(stable), nil
+	current, err := remotecfg.RepoIDOf(ctx, cwd, existing)
+	if err != nil {
+		return false, err
+	}
+	if current == resolved.RepoID && !sameServer(existing, canonical) && remotecfg.RepoIDFor(resolved.RemoteURL) != resolved.RepoID {
+		// Another server address answers with the repository this clone is
+		// connected to, which the server keeps under the clone's address: an
+		// operator has not moved it to the requested one.
+		return false, fmt.Errorf("the server keeps this repository under %s, the address this clone is connected to, not under %s; nothing was changed — once an operator of the server moves it there (cxt-admin repo-address), cxt setup %s moves this clone", existing, canonical, canonical)
+	}
+	// The same repository, under the address this clone is connected to.
+	return current == resolved.RepoID && remotecfg.RepoIDFor(existing) == remotecfg.RepoIDFor(stable), nil
 }
 
-// setupOriginMoved says whether the repository this clone is connected to was
-// moved on the server to the requested address. A clone connected through
-// another address than the server's own keeps the workspace it was connected
-// to; when the server names that same workspace under the requested address,
-// the repository moved there. Without such a record nothing is proven.
+// setupOriginMoved says whether the repository this clone is connected to is
+// at the requested address now. The server names a repository by its content
+// ID, which never changes when the repository moves: when it gives this
+// clone's ID for the requested address, the repository moved there. A clone
+// pinned to a workspace (cxt remote set-endpoint) also follows that workspace
+// to the requested address, whose ID an operator may have changed
+// (cxt-admin repo-address). Anything else is not proven.
 func setupOriginMoved(ctx context.Context, c *Container, cwd, current, requested string) (bool, error) {
 	if c.ResolveConnection == nil {
 		return false, nil
@@ -416,7 +429,7 @@ func setupOriginMoved(ctx context.Context, c *Container, cwd, current, requested
 		return false, err
 	}
 	pinned, err := observed.ResolveEndpoint(current)
-	if err != nil || pinned.RepositoryID == "" {
+	if err != nil {
 		return false, err
 	}
 	canonical, err := remotecfg.CanonicalURL(requested)
@@ -430,7 +443,20 @@ func setupOriginMoved(ctx context.Context, c *Container, cwd, current, requested
 	if _, err := ValidatedRepositoryURL(canonical, resolved); err != nil {
 		return false, err
 	}
-	return resolved.RepositoryID == pinned.RepositoryID, nil
+	// A content ID names a repository on one server: another server that
+	// answers with this clone's ID (anyone can derive it from an address)
+	// proves nothing.
+	if string(resolved.RepoID) == pinned.RepoID && sameServer(current, canonical) {
+		return true, nil
+	}
+	return pinned.RepositoryID != "" && resolved.RepositoryID == pinned.RepositoryID, nil
+}
+
+// sameServer says whether two repository addresses are on the same server.
+func sameServer(a, b string) bool {
+	left, leftErr := url.Parse(a)
+	right, rightErr := url.Parse(b)
+	return leftErr == nil && rightErr == nil && left.Scheme == right.Scheme && strings.EqualFold(left.Host, right.Host)
 }
 
 // setupMoveOrigin points this clone at the address the server keeps its

@@ -160,6 +160,19 @@ func TestPGBillingSubscriptionsAndEvents(t *testing.T) {
 	if cleared, err := st.GetBillingSubscription(ctx, domain.BillingProviderPayPal, second.SubscriptionID); err != nil || cleared.CurrentPeriodEnd != nil || cleared.ActivatedAt != nil || cleared.Entitles(time.Now()) {
 		t.Fatalf("a refused subscription keeps a period: %+v %v", cleared, err)
 	}
+	// A later read of the refused subscription, cancelled at PayPal with a
+	// next billing time, does not give it a period back; nor does a first
+	// save of a subscription that was never active.
+	again := second
+	again.Status, again.CurrentPeriodEnd, again.ActivatedAt = domain.BillingCancelled, &end, nil
+	if kept, err := st.SaveBillingSubscription(ctx, again); err != nil || kept.CurrentPeriodEnd != nil || kept.Entitles(time.Now()) {
+		t.Fatalf("a refused subscription took a period from a later read: %+v %v", kept, err)
+	}
+	never := second
+	never.SubscriptionID, never.Status, never.CurrentPeriodEnd, never.ActivatedAt = domain.NewID("I-"), domain.BillingCancelled, &end, nil
+	if kept, err := st.SaveBillingSubscription(ctx, never); err != nil || kept.CurrentPeriodEnd != nil || kept.Entitles(time.Now()) {
+		t.Fatalf("a subscription never active was stored with a period: %+v %v", kept, err)
+	}
 	if err := st.ClearBillingPeriod(ctx, domain.BillingProviderPayPal, sub.SubscriptionID); !errors.Is(err, domain.ErrNotFound) {
 		t.Fatalf("the period of an active subscription was cleared: %v", err)
 	}
@@ -271,8 +284,8 @@ func TestPGBillingPlansBelongToSpaces(t *testing.T) {
 		t.Fatalf("find a malformed repository: %v", err)
 	}
 
-	// A repository's Basic changes no policy of its space (storage is not
-	// counted by repository yet).
+	// A repository's Basic changes no policy of its space: it is a policy of
+	// the repository (storage_repository_pg_test.go).
 	basic := domain.BillingSubscription{Provider: domain.BillingProviderPayPal, SubscriptionID: domain.NewID("I-"), Subject: repoSubject(personalRepo.ID), CreatedBy: owner.ID, PlanID: "P-TEST",
 		Tier: domain.BillingTierBasic, Interval: domain.BillingMonthly, Quantity: 1, Status: domain.BillingActive, ActivatedAt: &now}
 	if _, err := st.SaveBillingSubscription(ctx, basic); err != nil {
@@ -381,6 +394,25 @@ func TestPGBillingPlansBelongToSpaces(t *testing.T) {
 	}
 	if _, ok := seen[namespaceSubject(second.NamespaceID)]; ok {
 		t.Fatal("an organization of an enterprise on Enterprise was told as a free space")
+	}
+	// A personal space's slug is its user's name: the alert names it by id.
+	for _, a := range alerts {
+		if a.Subject == namespaceSubject(personal.ID) && a.Slug != "" {
+			t.Fatalf("a personal space's alert carries its slug %q", a.Slug)
+		}
+	}
+	// The operator is told about each at most once a day, whichever process
+	// asks.
+	for _, step := range []struct {
+		at   time.Time
+		want bool
+	}{{now, true}, {now.Add(time.Hour), false}, {now.Add(23 * time.Hour), false}, {now.Add(24 * time.Hour), true}, {now.Add(25 * time.Hour), false}} {
+		if due, err := st.ClaimBillingAlert(ctx, found.Subject, step.at); err != nil || due != step.want {
+			t.Fatalf("an alert at %s: %v %v, want %v", step.at.Sub(now), due, err, step.want)
+		}
+	}
+	if due, err := st.ClaimBillingAlert(ctx, namespaceSubject(personal.ID), now.Add(time.Hour)); err != nil || !due {
+		t.Fatalf("another subject's alert: %v %v", due, err)
 	}
 	for _, ns := range []string{personal.ID, second.NamespaceID} {
 		if _, err := db.Exec(ctx, `SELECT cxt_storage_apply($1,'blob:alert-test',0,'test')`, ns); err != nil {

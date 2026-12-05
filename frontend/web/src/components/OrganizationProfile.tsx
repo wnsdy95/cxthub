@@ -1,5 +1,6 @@
 import { GitHubConnectionsLink } from './GitHubConnections';
 import { RenameSpace } from './NamespaceAdministration';
+import { JoinRequestForm, JoinRequests } from './EnterpriseStructure';
 import { InvitationManager } from './CollaborationInvitations';
 import { OrganizationTeams } from './OrganizationTeams';
 import { StorageUsage } from './StorageUsage';
@@ -160,7 +161,8 @@ export function OrganizationProfile({ data }: { data: PublicOrganization }) {
           {tab === 'audit' && joinedId && canAdmin && <OrganizationAudit organizationId={joinedId} organizationName={organization.name} members={members.data ?? []} />}
           {tab === 'storage' && joined && canAdmin && <StorageUsage namespace={joined.namespace_id} canReconcile={role === 'owner'} />}
           {tab === 'settings' && joined && canAdmin && (
-            <><OrganizationSettings organization={organization as Organization} namespace={joined.namespace_id} canRename={role === 'owner'} />{role === 'owner' && <RenameSpace key={organization.slug} kind="organization" id={organization.id} slug={organization.slug} />}</>
+            <><OrganizationSettings organization={organization as Organization} namespace={joined.namespace_id} canRename={role === 'owner'} />{role === 'owner' && <RenameSpace key={organization.slug} kind="organization" id={organization.id} slug={organization.slug} />}
+              {role === 'owner' && <section className="organization-enterprise" aria-labelledby="organization-enterprise"><h3 id="organization-enterprise">{t('enterprise.joinTitle')}</h3><JoinRequestForm organizationId={organization.id} /><JoinRequests organizationId={organization.id} /></section>}</>
           )}
         </main>
       </div>

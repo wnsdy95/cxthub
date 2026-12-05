@@ -66,7 +66,10 @@ func billingStorageTerms(plan string) (BillingPlanTerms, bool) {
 }
 
 type StorageUsage struct {
-	NamespaceID      string              `json:"namespace_id"`
+	NamespaceID string `json:"namespace_id"`
+	// RepositoryID is set when the usage is a repository's own (Free and
+	// Basic count by repository).
+	RepositoryID     string              `json:"repository_id,omitempty"`
 	Policy           StoragePolicy       `json:"policy"`
 	PolicyRevision   int64               `json:"policy_revision"`
 	CurrentBytes     int64               `json:"current_bytes"`
@@ -77,6 +80,10 @@ type StorageUsage struct {
 	PeriodEnd        time.Time           `json:"period_end"`
 	OverageByteHours string              `json:"overage_byte_hours"`
 	Entries          []StorageUsageEntry `json:"entries"`
+	// Unmeasured is set while the storage worker has not yet measured the
+	// account with what migration 0179 counts. No limit is held then, and
+	// the state reads as metering.
+	Unmeasured bool `json:"-"`
 }
 type StorageUsageEntry struct {
 	Sequence   int64     `json:"sequence"`
@@ -88,7 +95,7 @@ type StorageUsageEntry struct {
 
 func (u *StorageUsage) ProjectState(now time.Time) {
 	p := u.Policy
-	if p.Plan == "" {
+	if p.Plan == "" || u.Unmeasured {
 		u.State = "metering"
 		return
 	}
@@ -118,3 +125,17 @@ func (u *StorageUsage) ProjectState(now time.Time) {
 		u.State = "active"
 	}
 }
+
+// StorageMeasureError is a first measurement (after migration 0179) that
+// failed: of which space or repository, and how often it has failed.
+type StorageMeasureError struct {
+	Kind, ID string
+	Failures int
+	Err      error
+}
+
+func (e *StorageMeasureError) Error() string {
+	return fmt.Sprintf("first measurement of %s %s failed (%d times): %v", e.Kind, e.ID, e.Failures, e.Err)
+}
+
+func (e *StorageMeasureError) Unwrap() error { return e.Err }

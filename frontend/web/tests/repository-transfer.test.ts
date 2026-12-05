@@ -261,3 +261,18 @@ test('the billing page lists repositories owned in other spaces, once, under the
   assert.doesNotMatch(elsewhere, /alice\/notes/, 'a repository of a space the account manages stays under it');
   assert.equal(shown.split('acme/api</code>').length - 1, 1, 'listed once');
 });
+
+test('a transfer shows what it moves: the creator side the repository’s size, the destination whether it fits', () => {
+  const GiB = 1024 ** 3;
+  const asking = render(createElement(TransferNamespace, { repository }), [[['organizations'], []], [['repository-transfer', 'ws_1'], { request: null, repository_bytes: 3 * GiB }]]);
+  assert.match(asking, /This repository holds 3 GiB/);
+  const inbox = (incoming: RepositoryTransfer) => render(createElement(RepositoryTransferInbox), [[['repository-transfers'], { incoming: [incoming], outgoing: [] }]]);
+  const tooBig = inbox(transfer({ id: 'rt_big', destination_slug: 'acme', can_answer: true, can_cancel: false, repository_bytes: 30 * GiB, destination_bytes: 80 * GiB, destination_limit_bytes: 100 * GiB }));
+  assert.match(tooBig, /It brings 30 GiB\. This space holds 80 GiB of 100 GiB\./);
+  assert.match(tooBig, /would take this space past its limit \(100 GiB\), and is refused/);
+  const fits = inbox(transfer({ id: 'rt_fits', destination_slug: 'acme', can_answer: true, can_cancel: false, repository_bytes: GiB / 2, destination_bytes: GiB, destination_limit_bytes: 100 * GiB }));
+  assert.doesNotMatch(fits, /is refused/);
+  const free = inbox(transfer({ id: 'rt_free', destination_slug: 'alice', can_answer: true, can_cancel: false, repository_bytes: 2 * GiB, destination_bytes: 0, destination_limit_bytes: 0 }));
+  assert.match(free, /It brings 2 GiB\. This space holds 0 GiB\./);
+  assert.match(free, /more than 1 GiB/);
+});

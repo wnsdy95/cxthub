@@ -119,9 +119,11 @@ test('real server enforces organization teams and enterprise policy through the 
   await createForm.getByRole('button',{name:'Create',exact:true}).click();
   await expect(page.locator('.profile-name')).toHaveText('Acme Group');
   await expect(page).toHaveURL(new RegExp(`/enterprises/group-${suffix}$`));
-  await page.getByRole('combobox',{name:'Select an organization you own'}).selectOption(org.id);
-  await page.getByRole('button',{name:'Link organization',exact:true}).click();
-  await expect(page.locator('.management-rows')).toContainText('Acme Engineering');
+  // An owner of both sides asks by the organization's slug, and it joins at once.
+  await page.getByLabel('Organization slug',{exact:true}).fill(org.slug);
+  await page.getByRole('button',{name:'Ask to join',exact:true}).click();
+  await expect(page.locator('.enterprise-organizations')).toContainText('Acme Engineering');
+  await expect(page.locator('.enterprise-usage')).toContainText('Acme Engineering');
   await page.getByRole('button',{name:'Shared policies',exact:true}).click();
   await page.getByLabel('Allow public repositories',{exact:true}).uncheck();
   await page.getByRole('button',{name:'Save',exact:true}).click();

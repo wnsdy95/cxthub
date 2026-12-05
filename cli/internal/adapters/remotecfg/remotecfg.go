@@ -306,19 +306,26 @@ func Wrap(repoRoot string, inner outbound.GitContext) *GitContextWithRemote {
 	return &GitContextWithRemote{repoRoot: repoRoot, inner: inner}
 }
 
-// CurrentRepo returns the URL-derived integrity (RepoID/RemoteURL) if origin exists.
+// CurrentRepo returns origin's RemoteURL and content ID (the one kept from the
+// server, or else the one the address derives) if origin exists.
 // Branches and local paths use the raw results from the internal adapter.
 func (g *GitContextWithRemote) CurrentRepo(ctx context.Context, cwd string) (domain.Repo, error) {
 	repo, err := g.inner.CurrentRepo(ctx, cwd)
 	if err != nil {
 		return domain.Repo{}, err
 	}
-	remotes, err := Load(g.repoRoot)
+	observed, err := observeAtRoot(sharedConfigRoot(g.repoRoot))
+	if err != nil {
+		return domain.Repo{}, err
+	}
+	remotes, err := observed.Remotes()
 	if err != nil {
 		return domain.Repo{}, err
 	}
 	if origin, ok := remotes["origin"]; ok && origin != "" {
-		repo.ID = RepoIDFor(origin)
+		if repo.ID, err = observed.RepoID(origin); err != nil {
+			return domain.Repo{}, err
+		}
 		repo.RemoteURL = origin
 	}
 	return repo, nil

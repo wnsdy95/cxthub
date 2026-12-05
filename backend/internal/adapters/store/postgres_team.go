@@ -32,7 +32,9 @@ func (s *PostgresStore) WithinIdentity(ctx context.Context, fn func(context.Cont
 	if err = fn(ctx); err != nil {
 		return err
 	}
-	return tx.Commit(ctx)
+	// A repository moved into a space checks the space's storage limit when
+	// the move commits.
+	return storageWriteError(tx.Commit(ctx))
 }
 func (s *PostgresStore) CreateTeam(ctx context.Context, t domain.Team) error {
 	if err := domain.ValidateTeam(t); err != nil {

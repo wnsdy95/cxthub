@@ -92,7 +92,7 @@ test('each unit buys its own plan: Basic for a repository, Pro for an organizati
   // A personal space buys no plan of its own.
   await expect(card(page, personal)).toContainText('A personal space buys no plan of its own');
   await expect(card(page, personal).getByRole('button', { name: 'Subscribe to Pro' })).toHaveCount(0);
-  await expect(card(page, personal).locator('.billing-space')).toContainText('no limit');
+  await expect(card(page, personal).locator(':scope > .billing-space')).toContainText('no limit');
   // The plan chosen on the pricing page opens the organization's checkout.
   const proCheckout = card(page, org).locator('form.billing-checkout').first();
   await expect(proCheckout.locator('h3')).toHaveText('Subscribe to Pro');
@@ -149,7 +149,7 @@ test('an enterprise short of bundles is asked to approve them at PayPal before t
   const ent = card(page, enterprise);
   await expect(ent.locator('.billing-bundles')).toContainText('23 people with write access · 3 bundles needed · 2 bundles subscribed');
   await expect(ent.locator('.billing-shortfall')).toContainText('only the enterprise\'s settings stop changing');
-  await expect(ent.locator('.billing-space')).toContainText('no limit');
+  await expect(ent.locator(':scope > .billing-space')).toContainText('no limit');
   await ent.getByRole('button', { name: 'Approve 3 bundles at PayPal' }).click();
   await expect.poll(() => paypal).toContain('ba_token=BA-R-1');
   expect(fixture.calls).toEqual([{ method: 'POST', pathname: '/api/v1/billing/bundles', body: { subject: enterprise.subject, bundles: 0 } }]);

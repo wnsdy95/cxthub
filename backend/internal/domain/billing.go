@@ -23,9 +23,9 @@ import (
 // No plan limits the number of people. Enterprise alone counts people, once
 // each across the enterprise: people beyond the bundles bought are never
 // refused, and before the next payment the enterprise's owners are asked to
-// approve the bundles that cover them. The limits for one repository (Free's
-// 1 GiB, Basic's 10 GiB) need storage counted by repository, which comes in a
-// later release; until then only Pro's 100 GiB is enforced.
+// approve the bundles that cover them. Storage is counted by repository for
+// Free's 1 GiB and Basic's 10 GiB (RepositoryStoragePolicy), and by space for
+// Pro's 100 GiB (BillingEntitlement.StoragePolicy).
 //
 // Amounts never come from a client. A checkout names a space, a tier and an
 // interval (and, for Enterprise, at least the bundles its people need); the
@@ -342,6 +342,10 @@ var DefaultBillingPromotionUntil = time.Date(2026, 12, 31, 23, 59, 59, 0, time.U
 
 func (p BillingPromotion) Active(now time.Time) bool { return !now.After(p.Until) }
 
+// BillingPromotionActivationGrace is how long after the promotion ends a
+// promotion checkout started before its end may still activate.
+const BillingPromotionActivationGrace = 6 * time.Hour
+
 // BillingStatus is a provider subscription status, as PayPal names them.
 type BillingStatus string
 
@@ -395,8 +399,15 @@ type BillingSubscription struct {
 	// changes to the enterprise settings are refused until the bundles
 	// cover them again.
 	ShortfallDueAt *time.Time `json:"shortfall_due_at"`
-	CreatedAt      time.Time  `json:"created_at"`
-	UpdatedAt      time.Time  `json:"updated_at"`
+	// EndedAt is when the subscription stopped entitling before its period
+	// ended: an organization's own plan ends when its enterprise's plan
+	// covers it. Once set it stays, whatever the provider says afterwards.
+	EndedAt *time.Time `json:"ended_at,omitempty"`
+	// Environment is the PayPal environment it was made in (sandbox or
+	// live); empty for a grant or one stored before it was recorded.
+	Environment string    `json:"-"`
+	CreatedAt   time.Time `json:"created_at"`
+	UpdatedAt   time.Time `json:"updated_at"`
 }
 
 // Key answers the plan key the subscription is on.
@@ -409,6 +420,9 @@ func (s BillingSubscription) Key() BillingPlanKey {
 // operator's grant until it ends. A suspended (payment failed) or expired
 // subscription grants nothing.
 func (s BillingSubscription) Entitles(now time.Time) bool {
+	if s.EndedAt != nil && !now.Before(*s.EndedAt) {
+		return false
+	}
 	switch s.Status {
 	case BillingActive:
 		return s.Provider != BillingProviderOperator || s.CurrentPeriodEnd == nil || now.Before(*s.CurrentPeriodEnd)
@@ -468,6 +482,49 @@ func (e BillingEntitlement) StoragePolicy() StoragePolicy {
 	return StoragePolicy{}
 }
 
+// Storage plans billing puts on a repository: Free's 1 GiB, or Basic's
+// 10 GiB.
+const (
+	RepositoryStorageFree  = "free"
+	RepositoryStorageBasic = "basic"
+)
+
+// RepositoryGraceBytes is how much in all a repository that held more than
+// Free includes when the limits began may hold, for RepositoryGraceDays.
+const (
+	RepositoryGraceBytes = 10 * GiB
+	RepositoryGraceDays  = 7
+)
+
+// RepositoryStorageCover says what limits a repository's storage instead of
+// a plan of its own.
+type RepositoryStorageCover int
+
+const (
+	// RepositoryNotCovered: the repository's own plan, Basic or Free.
+	RepositoryNotCovered RepositoryStorageCover = iota
+	// RepositoryCoveredBySpace: its organization's Pro, or its enterprise's
+	// Enterprise; the space's own policy limits what it holds.
+	RepositoryCoveredBySpace
+	// RepositoryCoveredByOperator: a plan the operator provisioned on its
+	// space, which billing never changes.
+	RepositoryCoveredByOperator
+)
+
+// RepositoryStoragePolicy is the storage policy billing puts on a
+// repository: none when something covers it, else Basic's 10 GiB with a
+// Basic subscription and Free's 1 GiB without one.
+func RepositoryStoragePolicy(cover RepositoryStorageCover, own BillingEntitlement) StoragePolicy {
+	if cover != RepositoryNotCovered {
+		return StoragePolicy{}
+	}
+	if own.Tier == BillingTierBasic {
+		terms, _ := BillingTerms(BillingTierBasic)
+		return StoragePolicy{Plan: RepositoryStorageBasic, IncludedBytes: terms.StorageBytes}
+	}
+	return StoragePolicy{Plan: RepositoryStorageFree, IncludedBytes: FreeTerms.StorageBytes}
+}
+
 // BillingCheckout is what a manager of a subject asks to buy. Bundles is
 // Enterprise's quantity; 0 means what its people need.
 type BillingCheckout struct {
@@ -501,6 +558,10 @@ type BillingStorage struct {
 	CurrentBytes int64  `json:"current_bytes"`
 	LimitBytes   int64  `json:"limit_bytes"`
 	State        string `json:"state"`
+	// GraceUntil and GraceLimitBytes are set while a grace lets the subject
+	// hold more than its plan: until when, and how much in all.
+	GraceUntil      *time.Time `json:"grace_until,omitempty"`
+	GraceLimitBytes int64      `json:"grace_limit_bytes,omitempty"`
 }
 
 // BillingSpace is one subject a person manages, with what billing shows of
@@ -543,6 +604,9 @@ type BillingSpace struct {
 	// changed now, and until when a grace keeps them open without a
 	// subscription.
 	EnterpriseSettings *BillingEnterpriseSettings `json:"enterprise_settings,omitempty"`
+	// CoverageRefund is the latest refund of an organization's own plan,
+	// ended when its enterprise's Enterprise plan began to cover it.
+	CoverageRefund *BillingCoverageRefund `json:"coverage_refund,omitempty"`
 }
 
 // BillingEnterpriseSettings is whether an enterprise's settings may be

@@ -64,6 +64,9 @@ export interface BillingStorage {
   current_bytes: number;
   limit_bytes: number;
   state: 'metering' | 'active' | 'warning' | 'overage' | 'grace' | 'read_only';
+  /** While a grace lets the subject hold more than its plan: until when, and how much in all. */
+  grace_until?: string | null;
+  grace_limit_bytes?: number;
 }
 export interface EnterpriseSettingsState { open: boolean; grace_until: string | null; reason?: 'no_subscription' | 'bundles' }
 export interface BillingSpace {
@@ -90,11 +93,21 @@ export interface BillingSpace {
   people?: number;
   required_bundles?: number;
   enterprise_settings?: EnterpriseSettingsState;
+  /** The latest refund of an organization's own plan, ended when its enterprise's Enterprise plan began to cover it. */
+  coverage_refund?: CoverageRefund | null;
+}
+export interface CoverageRefund {
+  subscription_id: string;
+  ended_at: string;
+  state: 'pending' | 'refunded' | 'none' | 'manual';
+  currency?: string;
+  paid_cents?: number;
+  refund_cents?: number;
 }
 export interface BillingOverview { spaces: BillingSpace[]; promotion_until: string }
 export interface BillingRedirect { subscription_id: string; approve_url: string }
 
-const GiB = 2 ** 30;
+export const GiB = 2 ** 30;
 const TiB = 2 ** 40;
 
 function schedules(monthlyCents: number, annualPercent: number, flat: boolean): Pick<CatalogPlan, 'monthly' | 'annual' | 'monthly_promotion' | 'annual_promotion'> {

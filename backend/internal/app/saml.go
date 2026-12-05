@@ -141,7 +141,10 @@ func (s *IdentityService) ConfigureSAML(ctx context.Context, actor, id string, i
 	if role, ok := s.EnterpriseRoleOf(ctx, id, actor); !ok || role != domain.EnterpriseOwner {
 		return SAMLView{}, domain.ErrForbidden
 	}
-	if err := s.requireEnterpriseSettings(ctx, id); err != nil {
+	// While the plan has lapsed, only new metadata of the same identity
+	// provider (its certificate replaced) is taken: same domain and issuer.
+	lapsed, err := s.enterpriseCredentialRefresh(ctx, id)
+	if err != nil {
 		return SAMLView{}, err
 	}
 	name, err := domain.NormalizeEnterpriseDomain(in.Domain)
@@ -158,6 +161,9 @@ func (s *IdentityService) ConfigureSAML(ctx context.Context, actor, id string, i
 	}
 	if old.Revision != in.Revision {
 		return SAMLView{}, domain.ErrConflict
+	}
+	if lapsed != nil && (old.Revision == "" || old.Domain != c.Domain) {
+		return SAMLView{}, lapsed
 	}
 	var key string
 	if old.Revision != "" {
@@ -176,6 +182,9 @@ func (s *IdentityService) ConfigureSAML(ctx context.Context, actor, id string, i
 	c.Issuer, err = s.saml.provider.ValidateMetadata(ctx, outbound.SAMLSettings{Metadata: c.Metadata, EntityID: entity, ACS: acs, Certificate: c.Certificate, PrivateKey: key})
 	if err != nil {
 		return SAMLView{}, domain.ErrValidation
+	}
+	if lapsed != nil && c.Issuer != old.Issuer {
+		return SAMLView{}, lapsed
 	}
 	c.PrivateKey, err = s.saml.cipher.Seal("saml:"+id+":"+c.Revision, key)
 	if err != nil {

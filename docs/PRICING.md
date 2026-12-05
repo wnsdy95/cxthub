@@ -30,11 +30,32 @@ organization on Pro, and an organization or repository of an enterprise on
 Enterprise, buy nothing of their own (409).
 
 **Storage.** Past its limit a unit takes no new uploads (402
-`storage_limit`); nothing is deleted and everything stays readable. This
-release enforces Pro's 100 GiB per organization. Free's 1 GiB and Basic's
-10 GiB are for one repository, which needs storage counted by repository: a
-later release. Until it is out, a space without Pro has no limit, and billing
-should stay off.
+`storage_limit`); nothing is deleted and everything stays readable.
+
+- Free (1 GiB) and Basic (10 GiB) limit one repository. A repository counts
+  everything it holds, a document it shares with another repository of its
+  space included.
+- Pro's 100 GiB is shared by an organization's repositories, and a document
+  they share counts once. A repository of a Pro organization, of an
+  enterprise on Enterprise, or of a space with a plan the operator
+  provisioned has no limit of its own.
+- Counted: conversation documents, secrets and settings, session reports and
+  notes, which users upload and can delete. Not counted: what the server
+  derives, such as the Git host's commits, branches and pull requests, read
+  indexes and usage counters.
+- A repository that held more than 1 GiB when the limits began may hold up to
+  10 GiB for 7 days from the first billing pass that puts Free on it; then,
+  past 1 GiB, it takes no new upload until it holds less or has Basic.
+- Before a repository moves to another space, the request shows what it
+  holds; the side that answers sees whether it fits its space, and a move
+  past the destination's limit is refused (402).
+- A repository has its limit from the moment it is created or moved to
+  another space (in the same transaction), not from billing's next pass.
+  When an organization joins or leaves an enterprise, or a subscription
+  ends, the limits of its repositories follow within five minutes.
+- One account creates at most 20 repositories an hour, personal and
+  organization repositories together (429 past it), since Free includes
+  1 GiB for each.
 
 **Operator alerts** (not limits; nothing is refused): a space without a paid
 plan past 10 GiB, and an enterprise past 1 TiB for each bundle (to offer a
@@ -53,6 +74,30 @@ PayPal; an approved change is charged from the next payment. If the bundles
 still do not cover the people when that payment is due, only the
 enterprise's settings stop changing; sign-ins, accounts and data are
 untouched.
+
+**Enterprise structure.** An organization joins an enterprise only with
+both sides' consent (one side's owner asks, an owner of the other accepts
+within seven days); only the enterprise's owners and admins remove one,
+which then has its own plan (Free without one). An organization is shown
+only to its members; the enterprise's owners and admins see each
+organization's name, members, repositories and storage (view only) and
+assign the enterprise's members to its organizations; an owner of the
+enterprise may join any of them, which is recorded.
+
+An organization on Pro that joins an enterprise on Enterprise (or whose
+enterprise starts Enterprise) is on Enterprise at once: its own plan ends
+there and then, and is never brought back by PayPal's later answers. Billing's
+periodic pass cancels it at PayPal and refunds the share of its last payment
+for the days left: a day begun counts as used, the payment is divided by the
+days of its actual billing period (28 to 31, or 365 and 366), and fractions of
+a cent are dropped (ten days used of thirty, twenty refunded). A free first
+month, or a grant, has nothing to refund. PayPal refunds a payment for 180
+days; past that, or when it refuses, the operator is told (`billing: operator
+alert: refund by hand`) and refunds directly. An organization removed from the
+enterprise is on Free at once. The billing page shows the organization the
+refund. Basic of a repository that a Pro organization or an enterprise on
+Enterprise comes to cover stops renewing at PayPal instead, and stays until
+the period paid for ends; nothing of it is refunded.
 
 **Enterprise features** need an Enterprise subscription to be created or
 changed: domain verification, OIDC and SAML connections, SAML signing key

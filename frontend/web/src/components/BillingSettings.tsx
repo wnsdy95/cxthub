@@ -25,6 +25,7 @@ function goToPayPal(url: string): boolean {
 
 function StorageBar({ storage, label }: { storage: BillingStorage; label: string }) {
   const t = useT();
+  const { date } = useDateFormat();
   const limited = storage.limit_bytes > 0;
   const share = limited ? Math.min(1, storage.current_bytes / storage.limit_bytes) : 0;
   return <div className={`billing-space ${storage.state}`}>
@@ -35,6 +36,7 @@ function StorageBar({ storage, label }: { storage: BillingStorage; label: string
     {limited && <div className="billing-bar" role="meter" aria-valuemin={0} aria-valuemax={storage.limit_bytes} aria-valuenow={Math.min(storage.current_bytes, storage.limit_bytes)} aria-label={label}>
       <span style={{ width: `${(share * 100).toFixed(1)}%` }} />
     </div>}
+    {storage.grace_until && storage.grace_limit_bytes ? <p className="hint">{t('billing.grace', { date: date(storage.grace_until), limit: bytesLabel(storage.grace_limit_bytes) })}</p> : null}
     {storage.state === 'read_only' && <p className="warn-red">{t('billing.readOnly')}</p>}
   </div>;
 }
@@ -167,6 +169,10 @@ function PlanControls({ space, preset, open: openFirst }: { space: BillingSpace;
     {space.ends_at && <p>{t('billing.endsAt', { date: date(space.ends_at) })}</p>}
     {space.pending_approval && <p className="hint">{t('billing.pending')}</p>}
     {space.covered_by && <p className="hint">{t(`billing.coveredBy_${space.covered_by}`)}</p>}
+    {space.coverage_refund && space.kind === 'organization' && <p className="hint" role="status">{t(`billing.coverageRefund_${space.coverage_refund.state}`, {
+      date: date(space.coverage_refund.ended_at),
+      amount: refundAmount(space.coverage_refund.refund_cents),
+    })}</p>}
     {space.payer_left && <p className="warn-red" role="status">{t('billing.payerLeft')}</p>}
     {space.kind === 'enterprise' && <EnterpriseSettingsNote space={space} />}
     {space.kind === 'enterprise' && active && sub.tier === 'enterprise' && <Bundles space={space} />}
@@ -180,11 +186,17 @@ function PlanControls({ space, preset, open: openFirst }: { space: BillingSpace;
   </>;
 }
 
+/** A refund in dollars, as PayPal shows it. */
+export function refundAmount(cents: number | undefined): string {
+  return '$' + ((cents ?? 0) / 100).toFixed(2);
+}
+
 function RepositoryRow({ space, preset, open }: { space: BillingSpace; preset: Preset; open: boolean }) {
   const t = useT();
   const id = `billing-space-${space.subject.kind}-${space.subject.id}`;
   return <li className="billing-repository" aria-labelledby={id}>
     <p className="billing-repository-head"><code id={id}>{space.slug}</code> <span>{t(`pricing.name_${space.covered_by ?? space.entitlement.tier}`)}</span></p>
+    {!space.covered_by && <StorageBar storage={space.storage} label={space.slug} />}
     <PlanControls space={space} preset={preset} open={open} />
   </li>;
 }
