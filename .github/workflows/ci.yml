@@ -365,6 +365,45 @@ jobs:
             exit 1
           fi
 
+  # What cxt needs of a real Windows system, beyond what cli-windows tests:
+  # the tests named TestWindowsIntegration*, in files with the
+  # windowsintegration build tag (section 10 of the native Windows design).
+  # Locks between processes, renaming a file another process holds, reading
+  # a file another process renames, folder sync and the writes of
+  # .cxt/config and the local store. Like cli-windows, a failure shows on
+  # the job but does not fail the run until it has passed on main a few
+  # times.
+  cli-windows-integration:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    continue-on-error: true
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.cli != 'false' }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Check files out as committed
+        run: git config --global core.autocrlf false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: cli/go.mod
+          cache: false
+      - name: Windows integration tests
+        working-directory: cli
+        run: |
+          go version
+          go vet -tags windowsintegration ./...
+          go test -tags windowsintegration -count=1 -timeout 15m -run '^TestWindowsIntegration' -v ./... | tee "$RUNNER_TEMP/integration.txt"
+          # A tag or name that matched nothing would pass silently.
+          if ! grep -q -- '--- PASS: TestWindowsIntegration' "$RUNNER_TEMP/integration.txt"; then
+            echo "::error::no Windows integration test ran"
+            exit 1
+          fi
+
   # The owner signs a release only when a rebuild of its tag on the owner's own
   # computer is byte-identical to the Release workflow's draft
   # (scripts/sign-release.sh), so a change that makes the build depend on where

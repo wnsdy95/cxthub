@@ -17,3 +17,8 @@ func OpenNoFollow(name string, flag int, perm os.FileMode) (*os.File, error) {
 // deleted, so an agent that moves its record aside, or another cxt that
 // renames a file this one reads, would fail meanwhile.
 func OpenShared(name string) (*os.File, error) { return openShared(name) }
+
+// OpenSharedNoFollow is OpenShared that refuses what OpenNoFollow refuses:
+// a symbolic link at the last component of name, and on Windows any other
+// reparse point that is not a plain file.
+func OpenSharedNoFollow(name string) (*os.File, error) { return openSharedNoFollow(name) }

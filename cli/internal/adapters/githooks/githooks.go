@@ -20,6 +20,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/wnsdy95/cxthub-cli/internal/adapters/platform"
 	"github.com/wnsdy95/cxthub-cli/internal/adapters/providerfs"
 )
 
@@ -104,7 +105,7 @@ func Install(repoRoot string) ([]string, error) {
 		if b, err := providerfs.ReadRegularFile(path); err == nil && !strings.Contains(string(b), Marker) {
 			// User hooks → moved to chaining target (preserving .pre-cxt if it exists).
 			if _, err := os.Stat(path + ".pre-cxt"); os.IsNotExist(err) {
-				if err := os.Rename(path, path+".pre-cxt"); err != nil {
+				if err := platform.Rename(path, path+".pre-cxt"); err != nil {
 					return installed, err
 				}
 			}
@@ -159,7 +160,7 @@ func remove(dir string, names []string) error {
 			return err
 		}
 		if _, err := os.Stat(path + ".pre-cxt"); err == nil {
-			if err := os.Rename(path+".pre-cxt", path); err != nil {
+			if err := platform.Rename(path+".pre-cxt", path); err != nil {
 				return err
 			}
 		}

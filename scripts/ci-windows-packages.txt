@@ -20,6 +20,11 @@
 ./internal/adapters/session
 ./internal/testutil
 
+# .cxt/config, written through a folder sync that does nothing on Windows.
+./internal/adapters/remotecfg
+
 # The Windows build's guard, and self-update failing closed on Windows.
 ./cmd/cxt TestWindowsPreviewGuard
 ./internal/adapters/selfupdate TestWindowsFailsClosed
+# Windows' own errors for a refused write and a full disk.
+./internal/adapters/selfupdate TestSandboxedWriteAndFullDiskAreTemporary

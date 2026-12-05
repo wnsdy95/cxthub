@@ -15,3 +15,8 @@ func openNoFollow(name string, flag int, perm os.FileMode) (*os.File, error) {
 // openShared is os.Open: on Unix an open file never keeps another process
 // from renaming or removing it.
 func openShared(name string) (*os.File, error) { return os.Open(name) }
+
+// openSharedNoFollow is openNoFollow for reading.
+func openSharedNoFollow(name string) (*os.File, error) {
+	return openNoFollow(name, os.O_RDONLY, 0)
+}
