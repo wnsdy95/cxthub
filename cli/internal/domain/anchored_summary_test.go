@@ -194,6 +194,52 @@ func TestBranchSummaryForGivesOnlyWhatTheFolderHas(t *testing.T) {
 	}
 }
 
+// A session is given the newest few summaries other sessions wrote at
+// commits its folder has, the newest first, and Git is asked about no more
+// summaries than it takes to find them.
+func TestBranchSummariesForGivesTheNewestFew(t *testing.T) {
+	var asked []string
+	lacks := map[string]bool{"c5": true}
+	inHistory := func(commit string) (bool, error) {
+		asked = append(asked, commit)
+		return !lacks[commit], nil
+	}
+	memory := AnchoredMemory{Summaries: []AnchoredSummary{
+		{Provider: ProviderClaude, SessionID: "s1", Commit: "c6"},
+		{Provider: ProviderClaude, SessionID: "s2", Commit: "c5"},
+		{Provider: ProviderCodex, SessionID: "s3", Commit: "c4"},
+		{Provider: ProviderClaude, SessionID: "s2", Commit: "c3"},
+		{Provider: ProviderClaude, SessionID: "s4", Commit: "c2"},
+		{Provider: ProviderClaude, SessionID: "s4", Commit: "c1"},
+	}}
+	commits := func(summaries []AnchoredSummary) string {
+		out := []string{}
+		for _, summary := range summaries {
+			out = append(out, summary.Commit)
+		}
+		return strings.Join(out, ",")
+	}
+	got, err := BranchSummariesFor(memory, ProviderClaude, "s1", 3, inHistory)
+	if err != nil || commits(got) != "c4,c3,c2" || strings.Join(asked, ",") != "c5,c4,c3,c2" {
+		t.Fatalf("the newest three: %v %v, asked %v", commits(got), err, asked)
+	}
+	asked = nil
+	if got, err := BranchSummariesFor(memory, ProviderClaude, "s1", 10, inHistory); err != nil || commits(got) != "c4,c3,c2,c1" || len(asked) != 5 {
+		t.Fatalf("fewer than asked for: %v %v, asked %v", commits(got), err, asked)
+	}
+	if got, err := BranchSummariesFor(memory, ProviderClaude, "s1", 0, inHistory); err != nil || len(got) != 0 {
+		t.Fatalf("none asked for: %v %v", commits(got), err)
+	}
+	failing := errors.New("git failed")
+	if got, err := BranchSummariesFor(memory, ProviderClaude, "s1", 3, func(string) (bool, error) { return false, failing }); len(got) != 0 || !errors.Is(err, failing) {
+		t.Fatalf("a Git that cannot answer: %v %v", commits(got), err)
+	}
+	// The one BranchSummaryFor gives is the first of them.
+	if one, ok, err := BranchSummaryFor(memory, ProviderClaude, "s1", inHistory); err != nil || !ok || one.Commit != "c4" {
+		t.Fatalf("the newest: %+v %v %v", one, ok, err)
+	}
+}
+
 // The mark of the tool's own task list goes with the tasks, and only with them.
 func TestAnchoredSummaryOfKeepsTheMarkOfTheToolsOwnTasks(t *testing.T) {
 	if body, _ := AnchoredSummaryOf(MemoryDigest{Summary: "Work.", OpenTasks: []string{"Document it."}, TasksAuthoritative: true}); !body.TasksAuthoritative {

@@ -200,30 +200,53 @@ const (
 	// along a branch may name.
 	AnchoredMemoryLocalCommits = 50
 	// BranchSummaryRead is how many summaries are asked for when a session is
-	// given one: enough to step over those the session wrote itself.
-	BranchSummaryRead = 5
-	// BranchSummaryMaxBytes bounds the text a session is given.
+	// given some: enough to step over those the session wrote itself and
+	// those at commits the folder does not have. The server answers at most
+	// 20.
+	BranchSummaryRead = 10
+	// BranchSummaryMost is how many summaries a session is given at once,
+	// the newest first.
+	BranchSummaryMost = 3
+	// BranchSummaryMaxBytes bounds the text a session is given, all its
+	// summaries together.
 	BranchSummaryMaxBytes = 16 << 10
 )
 
-// BranchSummaryFor picks what a session is given from what was found along
-// its branch: the newest summary another session wrote, at a commit the
-// session's folder has. What the session wrote itself is already in its own
-// conversation. A summary that says where it stands (At) on a walk that
-// started at the folder's own commits (Base) is in the folder's history and
-// is given as it is, also past the depth of a shallow clone. Any other comes
-// from a walk that started elsewhere (the branch's newest commit on the
-// remote, the default branch, or a server that does not say), and is given
-// only when inHistory reports the commit it stands at (At, or its own commit
-// when the server does not say) in the folder's history; a nil inHistory
-// gives none of them. An error of inHistory is returned.
+// BranchSummaryFor is the newest summary BranchSummariesFor gives, and
+// whether there is one.
 func BranchSummaryFor(memory AnchoredMemory, provider ProviderKind, sessionID string, inHistory func(commit string) (bool, error)) (AnchoredSummary, bool, error) {
+	summaries, err := BranchSummariesFor(memory, provider, sessionID, 1, inHistory)
+	if err != nil || len(summaries) == 0 {
+		return AnchoredSummary{}, false, err
+	}
+	return summaries[0], true, nil
+}
+
+// BranchSummariesFor picks what a session is given from what was found along
+// its branch: the newest summaries other sessions wrote at commits the
+// session's folder has, the newest first and no more than most. What the
+// session wrote itself is already in its own conversation. A summary that
+// says where it stands (At) on a walk that started at the folder's own
+// commits (Base) is in the folder's history and is given as it is, also past
+// the depth of a shallow clone. Any other comes from a walk that started
+// elsewhere (the branch's newest commit on the remote, the default branch,
+// or a server that does not say), and is given only when inHistory reports
+// the commit it stands at (At, or its own commit when the server does not
+// say) in the folder's history; a nil inHistory gives none of them. Git is
+// not asked about more summaries than it takes to find most. An error of
+// inHistory is returned.
+func BranchSummariesFor(memory AnchoredMemory, provider ProviderKind, sessionID string, most int, inHistory func(commit string) (bool, error)) ([]AnchoredSummary, error) {
+	var picked []AnchoredSummary
 	for _, summary := range memory.Summaries {
+		if len(picked) >= most {
+			break
+		}
 		if summary.Provider == provider && summary.SessionID == sessionID {
 			continue
 		}
 		if summary.At != "" && memory.Base != "" {
-			return summary, true, nil
+			picked = append(picked, summary)
+			continue
 		}
 		if inHistory == nil {
 			continue
@@ -234,11 +257,11 @@ func BranchSummaryFor(memory AnchoredMemory, provider ProviderKind, sessionID st
 		}
 		held, err := inHistory(at)
 		if err != nil {
-			return AnchoredSummary{}, false, err
+			return nil, err
 		}
 		if held {
-			return summary, true, nil
+			picked = append(picked, summary)
 		}
 	}
-	return AnchoredSummary{}, false, nil
+	return picked, nil
 }

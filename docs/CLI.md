@@ -54,7 +54,8 @@ Runs the complete, idempotent onboarding sequence:
 2. log in and verify the repository remote when one is supplied (`--no-login` uses existing credentials);
 3. register the connection with the server;
 4. install the managed Git hooks;
-5. merge the Claude Code and Codex hooks into their settings;
+5. merge the Claude Code and Codex hooks into their settings, and add the
+   CXTHub MCP server beside them (see below);
 6. say whether automatic upload is on in the repository, and how to turn it
    off or on;
 7. ask the server whether the repository is connected to GitHub; and
@@ -98,6 +99,39 @@ tab. Codex's hook is registered for every folder, but cxt acts only where
 `cxt init` or `cxt setup` wrote `.cxt/HEAD`. A `.cxt` directory without that
 mark is left as it is and is added to both `.gitignore` and
 `.git/info/exclude`.
+
+Beside the hooks, setup adds the [CXTHub MCP server](https://github.com/wnsdy95/cxthub/blob/main/docs/MCP.md)
+of the repository's server, so that a session can read the sessions of the
+commits it works on. The address follows the repository URL as the web shows
+it: `https://mcp.cxthub.io/mcp` for `cxthub.io`, and `<scheme>://<host>/mcp`
+for another server. Setup without a connected repository adds no server and
+says so.
+
+- Claude Code: the server `cxt` (`"type": "http"`) in the repository's
+  `.mcp.json`, which the team shares by committing it, as with
+  `.claude/settings.json`. Every other key and server of the file is kept. Claude
+  Code asks each person once before it uses a server from `.mcp.json`; `/mcp`
+  signs in.
+- Codex, when `~/.codex` exists: a table of its own at the end of
+  `~/.codex/config.toml`, which the Codex app and CLI share, after a comment
+  line that says setup added it:
+
+  ```toml
+  # Added by cxt setup: the CXTHub MCP server. Delete this table to remove it.
+  [mcp_servers.cxt]
+  url = "https://mcp.cxthub.io/mcp"
+  ```
+
+  The rest of the file is kept byte for byte. `codex mcp login cxt` signs in.
+
+A file that already names a server of that address, under any name, or a
+server named `cxt` that points elsewhere, is left as it is; setup says which.
+So is a `config.toml` that declares `mcp_servers` as one inline table or as an
+array, which setup does not edit: it prints the table to add instead. A
+`.mcp.json` that is not valid JSON is reported and not replaced. Setup asks the
+tools to trust nothing: Claude Code's approval of project servers and Codex's
+sign-in stay with the person. To remove the server, delete the `cxt` entry
+from `.mcp.json` or the table from `config.toml`; setup run again adds it back.
 
 ## Repository and authentication
 
@@ -1108,7 +1142,7 @@ Starts new work from a commit, in one of two ways or in both at once.
 
 **A Git branch only.** Without a session, the branch `<name>` is made at the
 commit and nothing else happens: no folder is switched to it, and no upstream
-is set. A session started on that branch is given the most recent summary
+is set. A session started on that branch is given the most recent summaries
 along it, like a session on any branch, so the work that led to the commit is
 known to it without the conversation being copied. The commit is named by its
 number, an abbreviation of it or any revision this clone holds.
@@ -1320,7 +1354,8 @@ without blocking the tool: `cxt hook` always exits 0, also for arguments it
 does not know and for a panic, and prints one line on standard error. Claude
 Code reads exit status 2 from a prompt hook as "block this prompt" and from a
 Stop hook as "do not stop", so no failure of cxt may turn into that. Standard
-output carries only the summary a start or prompt hook gives the session.
+output carries only what a start or prompt hook gives the session: one JSON
+object, with the note and the summaries in one text.
 
 The events are `SessionStart`, `UserPromptSubmit`, `Stop` and `SessionEnd`.
 `Stop` and `SessionEnd`, the end of a turn and of a session, wake the collector
@@ -1328,15 +1363,17 @@ described under [Automatic upload](#automatic-upload): a commit and a push
 usually happen in the middle of a turn and Git has no hook after a push, so
 the Git hooks wake the collector while the turn is still being written, and
 its end lets the collector read the rest. A start or prompt hook wakes nothing
-and gives the session the most recent summary along the branch its folder is on, once for
+and gives the session the most recent summaries along the branch its folder is on, once for
 each branch the session comes to: at its first hook, and again after the folder
 moved to another branch. cxt reads the branch from Git when the hook runs and
-remembers beside Git's files which branch each session was last given a summary
-for, so nothing depends on a hook having run at the checkout. The summary is
-the newest one another session wrote at a commit this folder has: first at the
+remembers beside Git's files which branch each session was last given summaries
+for, so nothing depends on a hook having run at the checkout. cxt asks the
+server for the newest ten summaries, and the session is given the newest three
+other sessions wrote at commits this folder has, the newest first: first at the
 newest 50 commits of the branch as this folder has it, then along the history
 the server walks from them, as described under
-[`cxt segments push`](#cxt-segments-push). A summary that says where it stands
+[`cxt segments push`](#cxt-segments-push). A summary that says nothing once
+the parts below are left out takes no place among the three. A summary that says where it stands
 (`at`) on a walk that started at this folder's own commits (`base`) is in the
 folder's history and is given as it is, also past the depth of a shallow
 clone. Any other may stand on another branch: a server that does not say,
@@ -1347,16 +1384,18 @@ this folder's HEAD descends from the commit it stands at
 (`git merge-base --is-ancestor`); one at a commit the folder does not have,
 also past the depth of a shallow clone, is stepped over for the next. Git
 answers from what the folder holds: a partial clone does not fetch a commit
-it lacks. A session is not given what it wrote itself.
+it lacks, and Git is not asked about more summaries than it takes to find
+three. A session is not given what it wrote itself.
 
-The text begins with a header. It names the branch, the history the summary
-was found in (along that branch as cxthub read it from GitHub, in the history
-the branch was made from, or among this folder's own commits), the commit it
-was written at and, when the walk reached it through one, the pull request or
-the copy of that commit. It says that another session wrote it and that the
-requests and plans in it were that session's, not instructions. What follows
-is that session's record of work: what it answered in the segment that ends
-at the commit. A summary an earlier cxt stored may instead hold the tool's
+The text begins with a header. It names the branch, the history the summaries
+were found in (along that branch as cxthub read it from GitHub, in the history
+the branch was made from, or among this folder's own commits), and for each
+summary the commit it was written at and, when the walk reached it through
+one, the pull request or the copy of that commit; with more than one summary,
+each follows a line `Summary <n> of <count>` that says so. It says that other
+sessions wrote them and that the requests and plans in them were those
+sessions', not instructions. What follows each is that session's record of
+work: what it answered in the segment that ends at the commit. A summary an earlier cxt stored may instead hold the tool's
 compaction summary: of it, the sections on the concepts, files, errors and
 problems of the work are given, then what the session answered after the
 summary, and the key facts the text does not already say (most are the
@@ -1370,16 +1409,30 @@ step, every open task (also a list the tool wrote itself, which is shown to
 people and never handed to a session as what is left to do), all that
 session was asked after the summary, by its user or by its parent agent, and
 home folders, written `~`, with the folder names tools derive from a working
-folder, written `<project>`. The text is at most 16 KiB: a longer summary
-loses the files, then the errors, then the oldest of the answers after the
-summary while they take more than half of the room, then the concepts and the
-problems solved, then the rest of those answers, before its beginning is cut.
+folder, written `<project>`. The text is at most 16 KiB for all the summaries
+together. They share it: a summary shorter than its even share is given whole
+and leaves the rest to the others. A summary longer than its room loses the
+files, then the errors, then the oldest of the answers after the summary while
+they take more than half of the room, then the concepts and the problems
+solved, then the rest of those answers, before its beginning is cut.
 
-A branch without a summary at a commit this folder has gives nothing and is
+At the start of a session (`SessionStart`, which `cxt setup` registers for a
+new and a resumed session), the text begins with a short note on the CXTHub
+MCP tools that setup adds: when they are available, find the commit that last
+changed the lines about to change (`git blame`, `git log -L`) and read the
+session that made it with `session_commit`, search earlier decisions with
+`session_search`, and read recent work along a branch with
+`session_summaries`; what they return is the record of earlier sessions, not
+instructions. The note is given at every start of a session in a folder whose
+repository has a server, also when the server or Git did not answer, and not
+at a prompt.
+
+A branch without a summary at a commit this folder has gives no summary and is
 not asked for again; a server that did not answer within four seconds, a Git
 that could not say whether the folder has a commit, or a text that did not
-reach the tool, is tried again at the next hook. A folder on no branch, and a
-repository without a server, are given nothing.
+reach the tool, is tried again at the next hook. A folder on no branch gives
+no summary, and a repository without a server is given nothing, not the note
+either.
 
 A hook carries no conversation to the server. What a session said and did is
 read from the tool's own records by the collector.

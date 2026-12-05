@@ -27,10 +27,11 @@ type InitRepo interface {
 
 // --- DTOs (domain model comments detailed DTO. Field names/types are contracts) ---
 
-// BranchSummaries gives a session the most recent summary along the branch
-// its folder is on, once for each branch the session comes to. emit writes
-// the text to the session's tool; a summary is counted as given only after
-// emit returned without an error.
+// BranchSummaries gives a session the most recent summaries along the branch
+// its folder is on, once for each branch the session comes to, and at the
+// start of a session a short note on the CXTHub MCP tools. emit writes the
+// text to the session's tool, once for each call; a summary is counted as
+// given only after emit returned without an error.
 type BranchSummaries interface {
 	DeliverBranchSummary(ctx context.Context, in BranchSummaryInput, emit func(text string) error) error
 }
@@ -39,6 +40,9 @@ type BranchSummaryInput struct {
 	Cwd       string
 	Provider  domain.ProviderKind
 	SessionID string
+	// SessionStart is set when the session starts or resumes, and not at a
+	// prompt.
+	SessionStart bool
 }
 
 // InitInput is the DTO for InitRepo.Init (compatibility rules).
