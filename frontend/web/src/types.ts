@@ -545,3 +545,31 @@ export interface RemotePull {
 }
 /** One page. `branches`, `pulls`, `default_branch` and `synced_at` come with the first page only. */
 export interface RemoteGitView { default_branch?: string; synced_at?: string; branches?: RemoteBranch[]; pulls?: RemotePull[]; commits: RemoteCommit[]; next?: string }
+
+/** What a setting change request is about: POST /repositories/{id}/setting-requests or /organizations/{id}/setting-requests. */
+export type SettingChangeKind = 'repository' | 'organization';
+
+/** A setting change request as the server records it; it never names who was asked. */
+export interface SettingChangeRequest {
+  id: string;
+  kind: SettingChangeKind;
+  target_id: string;
+  setting: string;
+  value: string;
+  message?: string;
+  created_at: string;
+}
+
+/** A setting change request as its recipient reads it: GET /setting-requests/{id}. */
+export interface SettingChangeRequestView {
+  id: string;
+  kind: SettingChangeKind;
+  target_id: string;
+  target_name: string;
+  target_path: string;
+  setting: string;
+  value: string;
+  message?: string;
+  requester_username: string;
+  created_at: string;
+}

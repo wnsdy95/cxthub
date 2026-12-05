@@ -54,6 +54,9 @@ func newApplicationWorkers(storage store.Store, config ApplicationWorkerConfig) 
 	if err != nil {
 		return nil, fmt.Errorf("configure invitation email worker: %w", err)
 	}
+	// The recipients' authority is checked again before each e-mail, as the
+	// settings page checks it.
+	settingChangeEmailWorker := app.NewSettingChangeEmailWorker(app.NewIdentityService(nil, storage), config.InvitationSender)
 	maintenanceWorkers, err := app.NewMaintenanceWorkers(app.MaintenanceWorkersConfig{
 		Profile: systemmaintenance.Complete, Repositories: storage, ChunkCleanup: config.ChunkCleanup,
 	})
@@ -68,6 +71,7 @@ func newApplicationWorkers(storage store.Store, config ApplicationWorkerConfig) 
 		{name: "remote-git", run: remoteGitSync.Run},
 		{name: "notification", run: notificationWorker.Run},
 		{name: "invitation-email", run: invitationEmailWorker.Run},
+		{name: "setting-change-email", run: settingChangeEmailWorker.Run},
 		{name: "runtime-maintenance", run: maintenanceWorkers.Runtime.Run},
 		{name: "storage-maintenance", run: maintenanceWorkers.Storage.Run},
 		{name: "chunk-maintenance", run: maintenanceWorkers.Chunks.Run},

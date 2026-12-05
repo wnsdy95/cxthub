@@ -37,6 +37,7 @@ import { LockIcon } from './Breadcrumb';
 import { myRole, atLeast, ROLES, type Role } from '../roles';
 import { gitWebUrl, sanitizeRemoteUrl } from '../urls';
 import { AccessDenied } from './AccessDenied';
+import { repositorySettingChoices, SettingChangeRequest } from './SettingChangeRequest';
 import { RepositorySidebar, RepositorySidebarToggle } from './RepositorySidebar';
 import { CopyButton, CopyCommand } from './CopyCommand';
 import { primaryOwnerLabelKey } from '../accountText';
@@ -304,6 +305,7 @@ export function Dashboard() {
                     <h4>{t('dashboard.repositorySettings')}</h4>
                   </div>
                   <AccessDenied message={user && role ? `${t('dashboard.repositoryAccessDenied')} ${t('dashboard.askOwner', { role })}` : t('dashboard.repositoryAccessDenied')} />
+                  {user && role && <SettingChangeRequest kind="repository" targetId={selected.id} choices={repositorySettingChoices(t)} />}
                 </section>
               )}
 

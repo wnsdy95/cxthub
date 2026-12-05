@@ -43,11 +43,12 @@ func runtimeRight(t *testing.T, fixture *processAdmissionPGFixture, role, table,
 }
 
 // On a database the migrations made, an account of the server may not use the
-// tables of 0161 to 0170, the one of 0172, the three of 0173 or the one of 0176, whatever it may
+// tables of 0161 to 0170, the one of 0172, the three of 0173, the one of 0176, whatever it may
 // do on repos.
 // Each rights script lets the account that writes repos read, insert and
 // update on each of its tables and delete from the ones the server deletes
-// from; the account that only reads repos reads them; an account without
+// from; the account that only reads repos reads them, unless the script
+// keeps its tables for writers; an account without
 // rights on repos gets nothing. It grants nothing else, and running it again
 // changes nothing.
 func TestPGRuntimeRightsGiveTheNewTablesTheRightsOfRepos(t *testing.T) {
@@ -61,6 +62,13 @@ func TestPGRuntimeRightsGiveTheNewTablesTheRightsOfRepos(t *testing.T) {
 // may read a kept report.
 func TestPGRuntimeRights0184GiveTheKeptReportsOnlyToWriters(t *testing.T) {
 	checkPGRuntimeRights(t, runtimeRights0184, false)
+}
+
+// The script of 0187 gives the setting change requests and their e-mail only
+// to the account that writes repos: they hold requesters' notes and
+// recipients' addresses, which a read-only MCP account never needs.
+func TestPGRuntimeRights0187GiveTheRequestsOnlyToWriters(t *testing.T) {
+	checkPGRuntimeRights(t, runtimeRights0187, false)
 }
 
 // checkPGRuntimeRights runs the script twice; readersRead says whether an

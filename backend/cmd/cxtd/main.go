@@ -190,6 +190,8 @@ func serve(ctx context.Context, args []string) error {
 		if err != nil {
 			return fmt.Errorf("configure invitation email worker: %w", err)
 		}
+		// Setting change requests go out with the invitation e-mail sender.
+		settingChangeEmailWorker := idSvc.SettingChangeEmailWorker()
 		var githubWorker *app.GitHubWorker
 		if githubConnections != nil {
 			githubWorkerProfile := app.GitHubWorkerCompatibility
@@ -218,6 +220,7 @@ func serve(ctx context.Context, args []string) error {
 		lifecycle.start(maintenanceWorkers.Storage.Run)
 		lifecycle.start(maintenanceWorkers.Chunks.Run)
 		lifecycle.start(maintenanceWorkers.Replaced.Run)
+		lifecycle.start(settingChangeEmailWorker.Run)
 	}
 	if billingService != nil {
 		lifecycle.start(billingService.Run)

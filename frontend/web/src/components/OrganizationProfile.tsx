@@ -37,6 +37,7 @@ import { LockIcon } from './Breadcrumb';
 import { resizeToDataURL } from './Settings';
 import { AppLink } from './AppLink';
 import { AuditList, downloadAudit, ErrorText, LoadingNote } from './SpaceParts';
+import { organizationSettingChoices, SettingChangeRequest } from './SettingChangeRequest';
 
 
 function roleRank(role: OrganizationRole | undefined): number {
@@ -443,6 +444,7 @@ function OrganizationPolicies({ organizationId, canAdmin, canOwner }: { organiza
           {update.isPending ? t('common.saving') : t('common.save')}
         </button>
       )}
+      {!canOwner && <SettingChangeRequest kind="organization" targetId={organizationId} choices={organizationSettingChoices(t, canAdmin)} />}
       <ErrorText error={update.error} />
     </section>
   );

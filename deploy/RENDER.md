@@ -49,8 +49,9 @@ tables of this release (`schemas/db/runtime_rights/0161_0170.sql`,
 `schemas/db/runtime_rights/0179.sql`,
 `schemas/db/runtime_rights/0180.sql`,
 `schemas/db/runtime_rights/0181.sql`,
-`schemas/db/runtime_rights/0182.sql` and
-`schemas/db/runtime_rights/0184.sql`), verify,
+`schemas/db/runtime_rights/0182.sql`,
+`schemas/db/runtime_rights/0184.sql` and
+`schemas/db/runtime_rights/0187.sql`), verify,
 then start runtime services with their separate DML credentials. On Render,
 [`render-runtime-rights.yaml`](render-runtime-rights.yaml) gives those rights
 from inside the database's private network, with the IP allow list closed:
@@ -269,6 +270,14 @@ its settings. The window is the one for 0176 with this release's rights step: af
 run `schemas/db/runtime_rights/0184.sql` as the migration principal (or the
 rights job, which runs every script). See
 [Upgrading to 0184](../docs/DATABASE_MIGRATIONS.md#upgrading-to-0184).
+
+### Upgrading a 0185 database to 0187
+
+Migration 0187 adds the tables of setting change requests. The window is the
+one for 0176 with this release's rights step: after `--apply`, run
+`schemas/db/runtime_rights/0187.sql` as the migration principal (or the rights
+job, which runs every script). See
+[Upgrading to 0187](../docs/DATABASE_MIGRATIONS.md#upgrading-to-0187).
 
 ### Deploying the release that stops opening by branch push
 

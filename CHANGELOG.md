@@ -9,6 +9,31 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- A member who may not change a setting of a repository or an organization can
+  ask the people who may, from its settings tab (a repository's Settings, an
+  organization's Policies). At most five of them get an e-mail naming the
+  requester by handle, the setting, the value asked for and when, with a link
+  to the request in the app (`/settings/requests/{id}`), where they read the
+  requester's optional note (up to 500 characters) after signing in; the
+  e-mail carries nothing the requester typed. Owners are told first, then
+  admins, oldest member first; an organization's request goes to its admins
+  and owners, or its owners alone for the default repository role, and a
+  repository's to its owners, those of its organization included. No one is
+  sent more than five such e-mails an hour, and an e-mail is not sent when
+  the requester has left or the recipient may no longer change the setting.
+  The requester is never shown who was asked. Sign-in is required; a person
+  may send 10 requests an hour, and an organization with its repositories, or
+  a personal repository, accepts 20 an hour (refused requests count toward
+  neither). Each request is written to the organization's audit
+  (`repository.setting_change.requested`,
+  `organization.setting_change.requested`). Routes: `POST
+  /repositories/{id}/setting-requests`, `POST
+  /organizations/{id}/setting-requests` and `GET /setting-requests/{id}`. The
+  e-mail goes through the invitation e-mail configuration (`RESEND_API_KEY`);
+  a server without it answers `503 email_unavailable`. Migration 0187 adds the
+  tables `setting_change_requests` and `setting_change_emails`; run
+  `schemas/db/runtime_rights/0187.sql` after it.
+
 - Each segment of a session says where it was worked: a cloud session (with
   its address when cxt ran inside it), Claude Code on a computer, Codex, or
   unknown, read from the session's own records. A commit's `Claude-Session:`
