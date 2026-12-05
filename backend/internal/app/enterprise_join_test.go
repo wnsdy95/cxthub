@@ -285,6 +285,33 @@ func runEnterpriseJoinContract(t *testing.T, st enterpriseJoinTestStore) {
 		t.Fatal("the unassigned person is still a member")
 	}
 
+	// An owner of the enterprise joins any of its organizations themselves,
+	// as a member or an owner, and it is recorded; an admin cannot.
+	if err := s.JoinEnterpriseOrganization(ctx, colleague.ID, enterprise.ID, f.organization.ID, domain.OrganizationMember); !errors.Is(err, domain.ErrForbidden) {
+		t.Fatalf("an enterprise admin joined an organization: %v", err)
+	}
+	if err := s.JoinEnterpriseOrganization(ctx, head.ID, enterprise.ID, third.ID, domain.OrganizationMember); !errors.Is(err, domain.ErrNotFound) {
+		t.Fatalf("joined an organization outside the enterprise: %v", err)
+	}
+	if err := s.JoinEnterpriseOrganization(ctx, head.ID, enterprise.ID, f.organization.ID, domain.OrganizationRole("admin")); !errors.Is(err, domain.ErrValidation) {
+		t.Fatalf("joined as an admin: %v", err)
+	}
+	if err := s.JoinEnterpriseOrganization(ctx, head.ID, enterprise.ID, f.organization.ID, domain.OrganizationMember); err != nil {
+		t.Fatal(err)
+	}
+	if role, ok := s.OrganizationRoleOf(ctx, f.organization.ID, head.ID); !ok || role != domain.OrganizationMember {
+		t.Fatalf("the owner joined as %q %v", role, ok)
+	}
+	if err := s.JoinEnterpriseOrganization(ctx, head.ID, enterprise.ID, f.organization.ID, domain.OrganizationOwner); err != nil {
+		t.Fatal(err)
+	}
+	if role, _ := s.OrganizationRoleOf(ctx, f.organization.ID, head.ID); role != domain.OrganizationOwner {
+		t.Fatalf("the owner's role after joining as an owner: %q", role)
+	}
+	if got := names(colleague.ID); !got[f.organization.ID] {
+		t.Fatal("the enterprise's admin no longer sees the organizations")
+	}
+
 	// Leaving: an owner or admin of the enterprise removes an organization;
 	// the organization's own owner cannot.
 	if err := s.RemoveEnterpriseOrganization(ctx, f.owner.ID, enterprise.ID, f.organization.ID); !errors.Is(err, domain.ErrForbidden) {

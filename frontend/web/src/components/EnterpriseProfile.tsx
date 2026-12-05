@@ -57,7 +57,7 @@ function EnterpriseBody({ enterprise }: { enterprise: Enterprise }) {
  const mutation = useMutation({ mutationFn: (run: () => Promise<unknown>) => run(), onSuccess: async () => { await Promise.all([
   qc.invalidateQueries({ queryKey: ['enterprise', enterprise.slug] }), qc.invalidateQueries({ queryKey: ['enterprises'] }),
   qc.invalidateQueries({ queryKey: ['enterpriseMembers', enterprise.id] }), qc.invalidateQueries({ queryKey: ['enterpriseOrganizations', enterprise.id] }),
-  qc.invalidateQueries({ queryKey: ['enterpriseAudit', enterprise.id] }), qc.invalidateQueries({ queryKey: ['organizationEffectivePolicy'] }),
+  qc.invalidateQueries({ queryKey: ['enterpriseAudit', enterprise.id] }), qc.invalidateQueries({ queryKey: ['organizationEffectivePolicy'] }), qc.invalidateQueries({ queryKey: ['organizations'] }),
  ]); } });
  const busy = mutation.isPending;
  const error = members.error ?? organizations.error ?? mine.error ?? mutation.error;
@@ -82,7 +82,9 @@ function EnterpriseBody({ enterprise }: { enterprise: Enterprise }) {
     <ul className="management-rows enterprise-organizations">{organizations.data?.map((organization) => <li key={organization.id}>{memberOf.has(organization.id)
      ? <AppLink className="enterprise-organization-link" href={`/${encodeURIComponent(organization.slug)}`}><strong>{organization.name}</strong><small>/{organization.slug}</small></AppLink>
      : <span className="enterprise-organization-link"><strong>{organization.name}</strong><small>/{organization.slug}</small></span>}
+     {role === 'owner' && !memberOf.has(organization.id) && (['member', 'owner'] as const).map((as) => <button key={as} className="ghost mini" disabled={busy} onClick={() => { if (confirm(t('enterprise.joinConfirm', { name: organization.name, role: spaceRoleLabel(t, as) }))) mutation.mutate(() => api.joinEnterpriseOrganization(enterprise.id, organization.id, as)); }}>{t(as === 'owner' ? 'enterprise.joinAsOwner' : 'enterprise.joinAsMember')}</button>)}
      {canAdmin && <button className="ghost mini" disabled={busy} onClick={() => { if (confirm(t('enterprise.unlinkConfirm', { name: organization.name }))) mutation.mutate(() => api.unlinkEnterpriseOrganization(enterprise.id, organization.id)); }}>{t('enterprise.unlink')}</button>}</li>)}</ul>
+    {role === 'owner' && <p className="hint">{t('enterprise.joinOwnerHint')}</p>}
     {canAdmin && <EnterpriseUsage enterpriseId={enterprise.id} memberOf={memberOf} />}
    </section>}
    {tab === 'members' && <section>

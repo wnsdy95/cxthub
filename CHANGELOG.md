@@ -115,7 +115,9 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   enterprise's owners and admins remove an organization, which then has its
   own plan (Free without one). They see each organization's name, members,
   repositories and storage, and assign the enterprise's members to its
-  organizations, never seeing their repositories or sessions. Migration 0178
+  organizations, never seeing their repositories or sessions; an owner of
+  the enterprise may join any of its organizations as an owner or a member,
+  as on GitHub, which is recorded. Migration 0178
   adds the requests; run `schemas/db/runtime_rights/0178.sql`.
 - Billing stops the renewal of a plan that a plan above it now covers (Pro
   of an organization in an enterprise on Enterprise, Basic of a repository

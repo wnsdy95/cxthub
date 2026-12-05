@@ -27,6 +27,7 @@ type EnterpriseIdentity interface {
 	EnterpriseOrganizationUsage(ctx context.Context, actor, enterpriseID string) ([]domain.EnterpriseOrganizationUsage, error)
 	ListEnterpriseAssignments(ctx context.Context, actor, enterpriseID string) ([]domain.EnterpriseAssignment, error)
 	AssignEnterpriseMember(ctx context.Context, actor, enterpriseID, organizationID, target string, assign bool) error
+	JoinEnterpriseOrganization(ctx context.Context, actor, enterpriseID, organizationID string, role domain.OrganizationRole) error
 	LinkEnterpriseOrganization(context.Context, string, string, string, bool) error
 	ListEnterpriseAudit(context.Context, string, string) ([]domain.EnterpriseAuditEvent, error)
 	EffectiveOrganizationPolicy(context.Context, string, string) (domain.OrganizationPolicy, error)
@@ -63,6 +64,7 @@ func (s *Server) registerEnterpriseRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/v1/enterprise-join-requests/{requestID}/cancel", s.requireUser(s.answerEnterpriseJoin("cancel")))
 	mux.HandleFunc("GET /api/v1/enterprises/{enterpriseID}/organization-usage", s.requireUser(s.enterpriseOrganizationUsage))
 	mux.HandleFunc("GET /api/v1/enterprises/{enterpriseID}/assignments", s.requireUser(s.listEnterpriseAssignments))
+	mux.HandleFunc("POST /api/v1/enterprises/{enterpriseID}/organizations/{organizationID}/join", s.requireUser(s.joinEnterpriseOrganization))
 	mux.HandleFunc("PUT /api/v1/enterprises/{enterpriseID}/organizations/{organizationID}/members/{userID}", s.requireUser(s.assignEnterpriseMember(true)))
 	mux.HandleFunc("DELETE /api/v1/enterprises/{enterpriseID}/organizations/{organizationID}/members/{userID}", s.requireUser(s.assignEnterpriseMember(false)))
 	mux.HandleFunc("GET /api/v1/organizations/{organizationID}/effective-policy", s.requireUser(s.effectiveOrganizationPolicy))
@@ -218,4 +220,16 @@ func (s *Server) assignEnterpriseMember(assign bool) http.HandlerFunc {
 		}
 		s.respond(w, map[string]string{"status": status}, err)
 	}
+}
+
+func (s *Server) joinEnterpriseOrganization(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		Role string `json:"role"`
+	}
+	if !s.decode(w, r, &body) {
+		return
+	}
+	u, _ := userFrom(r.Context())
+	err := s.id.JoinEnterpriseOrganization(r.Context(), u.ID, r.PathValue("enterpriseID"), r.PathValue("organizationID"), domain.OrganizationRole(body.Role))
+	s.respond(w, map[string]string{"status": "joined"}, err)
 }

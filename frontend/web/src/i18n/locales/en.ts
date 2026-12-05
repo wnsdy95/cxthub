@@ -272,6 +272,10 @@ export const en: Messages = {
   joinTitle: "Join an enterprise",
   joinHint: "Ask an enterprise to take this organization in, by its slug. It joins once one of the enterprise's owners accepts within 7 days. Only the enterprise's owners and admins remove an organization.",
   enterpriseSlug: "Enterprise slug",
+  joinAsOwner: "Join as owner",
+  joinAsMember: "Join as member",
+  joinConfirm: "Join {name} as {role}? It shows in the organization's member list and audit log.",
+  joinOwnerHint: "As an owner of the enterprise you can join any of its organizations as an owner or a member. Until you do, you see only names, members and storage.",
  },
 
 

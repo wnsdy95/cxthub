@@ -5895,6 +5895,35 @@ paths:
         "422":
           description: Invalid request
 
+  /enterprises/{enterpriseID}/organizations/{organizationID}/join:
+    post:
+      summary: "An owner of the enterprise joins one of its organizations"
+      description: "As on GitHub, an owner of the enterprise makes themselves an owner or a member of one of its organizations; until then they see its name, people and storage only. It is written to the organization's member list and to both audit logs. The enterprise's admins cannot; an organization adds them itself. Joining again changes the caller's own role, never leaving the organization without an owner (409)."
+      parameters:
+        - {"name": "enterpriseID", "in": "path", "required": true, "schema": {"type": "string"}}
+        - {"name": "organizationID", "in": "path", "required": true, "schema": {"type": "string"}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {"type": "object", "required": ["role"], "properties": {"role": {"type": "string", "enum": ["owner", "member"]}}, "additionalProperties": false}
+      responses:
+        "200":
+          description: Successful operation
+          content:
+            application/json:
+              schema: {"type": "object", "properties": {"status": {"type": "string"}}}
+        "401":
+          description: Authentication required
+        "403":
+          description: Insufficient permission
+        "404":
+          description: Record not visible or not found
+        "409":
+          description: Ownership, policy, or uniqueness conflict
+        "422":
+          description: Invalid request
+
   /enterprises/{enterpriseID}/organizations/{organizationID}/members/{userID}:
     put:
       summary: "Assign a member of the enterprise to one of its organizations"

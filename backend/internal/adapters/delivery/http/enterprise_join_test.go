@@ -39,7 +39,7 @@ func TestEnterpriseJoinOverHTTP(t *testing.T) {
 	if code := doJSONAs(t, orgToken, http.MethodPost, ts.URL+"/api/v1/enterprise-join-requests/"+asked.ID+"/accept", nil, &accepted); code != http.StatusOK || accepted.Status != "accepted" {
 		t.Fatalf("accept: %d %+v", code, accepted)
 	}
-	for who, token := range map[string]string{"a visitor": "", "a stranger": strangerToken, "the enterprise's owner": headToken} {
+	for who, token := range map[string]string{"a visitor": "", "a stranger": strangerToken, "the enterprise's owner before joining": headToken} {
 		if code := doJSONAs(t, token, http.MethodGet, ts.URL+"/api/v1/public/organizations/"+org.Slug, nil, nil); code != http.StatusNotFound {
 			t.Fatalf("%s opened the organization: %d", who, code)
 		}
@@ -56,6 +56,16 @@ func TestEnterpriseJoinOverHTTP(t *testing.T) {
 	}
 	if code := doJSONAs(t, orgToken, http.MethodGet, ts.URL+"/api/v1/enterprises/"+enterprise.ID+"/organization-usage", nil, nil); code != http.StatusForbidden {
 		t.Fatalf("the organization's owner read the usage: %d", code)
+	}
+	// The enterprise's owner joins the organization themselves, and then opens it.
+	if code := doJSONAs(t, orgToken, http.MethodPost, ts.URL+"/api/v1/enterprises/"+enterprise.ID+"/organizations/"+org.ID+"/join", map[string]any{"role": "member"}, nil); code != http.StatusForbidden {
+		t.Fatalf("the organization's owner used the enterprise's join: %d", code)
+	}
+	if code := doJSONAs(t, headToken, http.MethodPost, ts.URL+"/api/v1/enterprises/"+enterprise.ID+"/organizations/"+org.ID+"/join", map[string]any{"role": "member"}, nil); code != http.StatusOK {
+		t.Fatalf("the enterprise's owner joined: %d", code)
+	}
+	if code := doJSONAs(t, headToken, http.MethodGet, ts.URL+"/api/v1/public/namespaces/"+org.Slug, nil, nil); code != http.StatusOK {
+		t.Fatalf("the enterprise's owner opened the organization after joining: %d", code)
 	}
 	if code := doJSONAs(t, orgToken, http.MethodDelete, ts.URL+"/api/v1/enterprises/"+enterprise.ID+"/organizations/"+org.ID, nil, nil); code != http.StatusForbidden {
 		t.Fatalf("the organization's owner removed it: %d", code)

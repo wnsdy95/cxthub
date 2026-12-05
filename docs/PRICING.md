@@ -78,7 +78,8 @@ within seven days); only the enterprise's owners and admins remove one,
 which then has its own plan (Free without one). An organization is shown
 only to its members; the enterprise's owners and admins see each
 organization's name, members, repositories and storage (view only) and
-assign the enterprise's members to its organizations. A plan that a plan
+assign the enterprise's members to its organizations; an owner of the
+enterprise may join any of them, which is recorded. A plan that a plan
 above it comes to cover stops renewing at PayPal and stays until the period
 paid for ends: Pro of an organization that joins an enterprise on
 Enterprise, and Basic of a repository moved into a Pro organization or an

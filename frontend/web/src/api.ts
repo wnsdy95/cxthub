@@ -274,6 +274,7 @@ export const api = {
   answerEnterpriseJoin: (requestId: string, action: 'accept' | 'decline' | 'cancel') => call<import('./types').EnterpriseJoinRequest>('POST', `/enterprise-join-requests/${encodeURIComponent(requestId)}/${action}`),
   enterpriseOrganizationUsage: (id: string) => call<import('./types').EnterpriseOrganizationUsage[]>('GET', `/enterprises/${encodeURIComponent(id)}/organization-usage`),
   listEnterpriseAssignments: (id: string) => call<import('./types').EnterpriseAssignment[]>('GET', `/enterprises/${encodeURIComponent(id)}/assignments`),
+  joinEnterpriseOrganization: (id: string, organization: string, role: 'owner' | 'member') => call('POST', `/enterprises/${encodeURIComponent(id)}/organizations/${encodeURIComponent(organization)}/join`, { role }),
   assignEnterpriseMember: (id: string, organization: string, user: string, assign: boolean) => call(assign ? 'PUT' : 'DELETE', `/enterprises/${encodeURIComponent(id)}/organizations/${encodeURIComponent(organization)}/members/${encodeURIComponent(user)}`),
   listEnterpriseAudit: (id: string) => call<import('./types').EnterpriseAuditEvent[]>('GET', `/enterprises/${encodeURIComponent(id)}/audit`),
   // Repository · Member · Invite

@@ -498,8 +498,9 @@ func (s *IdentityService) AssignEnterpriseMember(ctx context.Context, actor, ent
 			return fmt.Errorf("%w: only a member of the enterprise is assigned to its organizations", domain.ErrValidation)
 		}
 		// Assigning reads nothing of an organization, so the enterprise's own
-		// owners and admins cannot assign themselves or each other: an
-		// organization lets them in itself.
+		// owners and admins cannot assign themselves or each other: an owner
+		// joins explicitly (JoinEnterpriseOrganization), and an organization
+		// lets an admin in itself.
 		if assign && target == actor {
 			return fmt.Errorf("%w: an enterprise administrator does not assign themselves", domain.ErrForbidden)
 		}
@@ -532,5 +533,61 @@ func (s *IdentityService) AssignEnterpriseMember(ctx context.Context, actor, ent
 			}
 			return s.enterpriseAudit(ctx, enterpriseID, actor, "enterprise.member.unassigned", organizationID+":"+target)
 		}
+	})
+}
+
+// JoinEnterpriseOrganization is an owner of an enterprise making themselves an
+// owner or a member of one of its organizations, as GitHub's enterprise
+// owners do. Until then an enterprise's owners see each organization's name,
+// people and storage only; joining is explicit, and it is written to the
+// organization's member list and to both audit logs. The enterprise's admins
+// do not join this way: an organization adds them itself. Joining again
+// changes the caller's own role, but never leaves an organization without an
+// owner.
+func (s *IdentityService) JoinEnterpriseOrganization(ctx context.Context, actor, enterpriseID, organizationID string, role domain.OrganizationRole) error {
+	return s.withIdentity(ctx, func(ctx context.Context) error {
+		if role != domain.OrganizationOwner && role != domain.OrganizationMember {
+			return domain.ErrValidation
+		}
+		if !s.ownsEnterprise(ctx, actor, enterpriseID) {
+			return domain.ErrForbidden
+		}
+		est, err := s.enterpriseStore()
+		if err != nil {
+			return err
+		}
+		in, err := est.OrganizationEnterprise(ctx, organizationID)
+		if err != nil || in.ID != enterpriseID {
+			return domain.ErrNotFound
+		}
+		current, member := s.OrganizationRoleOf(ctx, organizationID, actor)
+		if member && current == role {
+			return nil
+		}
+		if member && current == domain.OrganizationOwner {
+			members, err := s.organization.ListOrganizationMembers(ctx, organizationID)
+			if err != nil {
+				return err
+			}
+			owners := 0
+			for _, m := range members {
+				if m.Role == domain.OrganizationOwner {
+					owners++
+				}
+			}
+			if owners <= 1 {
+				return fmt.Errorf("%w: the organization would be left without an owner", domain.ErrConflict)
+			}
+		}
+		if err := s.checkOrganizationDocumentIdentities(ctx, organizationID); err != nil {
+			return err
+		}
+		now := time.Now().UTC()
+		membership := domain.OrganizationMembership{OrganizationID: organizationID, UserID: actor, Role: role, CreatedAt: now}
+		audit := organizationAudit(ctx, organizationID, actor, "organization.member.updated", "user", actor, "joined as an owner of enterprise "+enterpriseID, now)
+		if err := s.organization.AddOrganizationMemberWithAudit(ctx, membership, audit); err != nil {
+			return err
+		}
+		return s.enterpriseAudit(ctx, enterpriseID, actor, "enterprise.organization.joined_as_"+string(role), organizationID)
 	})
 }

@@ -134,7 +134,12 @@ modify their own grant or acquire organization administration privileges.
   members, repositories and storage (`GET /enterprises/{id}/organization-usage`)
   and assign the Enterprise's members to its Organizations as members
   (`PUT`/`DELETE /enterprises/{id}/organizations/{organization}/members/{user}`),
-  never its repositories or sessions. An Organization's owners and admins stay
+  never its repositories or sessions. As on GitHub, an Enterprise owner may
+  join any of its Organizations as an owner or a member
+  (`POST /enterprises/{id}/organizations/{organization}/join`), which shows in
+  the Organization's member list and both audit logs; until then they see no
+  content. Enterprise admins cannot join this way, nor assign themselves or
+  another owner or admin: an Organization adds them itself. An Organization's owners and admins stay
   its own to change. Enterprise administration does not grant repository
   access.
 - Web addresses are `/{user-or-organization}/{repository}` and
