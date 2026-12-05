@@ -9,6 +9,8 @@ import (
 	"strings"
 	"sync"
 	"testing"
+
+	"github.com/wnsdy95/cxthub-cli/internal/testenv"
 )
 
 func mainTestGit(t *testing.T, cwd string, args ...string) {
@@ -24,7 +26,7 @@ func mainTestGit(t *testing.T, cwd string, args ...string) {
 func TestCommandsThatOnlyLookCreateNothingAndAskNothing(t *testing.T) {
 	root := t.TempDir()
 	t.Chdir(root)
-	t.Setenv("HOME", t.TempDir())
+	testenv.SetHome(t, t.TempDir())
 	t.Setenv("GIT_CONFIG_GLOBAL", "/dev/null")
 	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
 	mainTestGit(t, root, "init", "-q", "-b", "main")
@@ -67,7 +69,7 @@ func TestCommandsThatOnlyLookCreateNothingAndAskNothing(t *testing.T) {
 func TestRunHelpAndUsageErrorsBeforeComposition(t *testing.T) {
 	root := t.TempDir()
 	t.Chdir(root)
-	t.Setenv("HOME", filepath.Join(root, "home"))
+	testenv.SetHome(t, filepath.Join(root, "home"))
 
 	for _, args := range [][]string{
 		{"cxt", "setup", "--help"},

@@ -168,7 +168,29 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   runs it, and refuses settings whose file names differ only in case. Linux
   and macOS are unchanged.
 
+- The Windows preview of `cxt` (`CXT_WINDOWS_PREVIEW=1`) waits for the Git
+  process that pushes by a handle of it found among the pre-push hook's
+  ancestors (Git for Windows' sh passes no Windows process number), asks the
+  update question in Windows terminals and Git Bash, runs the background
+  update check from the system drive, reads Claude Code's managed settings
+  at `C:\Program Files\ClaudeCode\managed-settings.json`, and rewrites
+  cxt's hook scripts that a CRLF checkout broke. `cxt doctor` warns about a
+  hooks folder inside the worktree, a repository in a OneDrive folder and a
+  clone shared between Windows and WSL (also from the Linux build in WSL,
+  for a clone under `/mnt/<drive>`), and names `winget install SQLite.SQLite`
+  for Codex records that need sqlite3. macOS, and Linux outside WSL, are
+  unchanged.
+
 ### Fixed
+
+- An organization's page no longer logs a 404 in the browser console: the
+  page asks for a person's token activity only once the name is known to be a
+  person's. A member's organization page no longer waits for the list of
+  every organization the member belongs to: `GET /public/namespaces/{slug}`
+  now tells a signed-in caller their role in the organization
+  (`viewer_role`), so the organization's own reads start at once, and the
+  member list is read only on the tabs that show it. The policies tab reads
+  the inherited policy once instead of twice.
 
 - `cxt help` shows `cxt update auto` without a value, which says whether
   automatic updates are on, says that `cxt secrets --rotate` is for a push
@@ -176,6 +198,7 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   `cxt hook` as their own usage does. New tests fail when `cxt help` and the
   CLI reference show different commands or subcommands, or when a README shows
   a command or flag cxt refuses.
+
 - A commit's summary says what was done in the segment of the session that
   ends at that commit. cxt wrote it from the whole conversation up to the
   commit, on the newest summary the coding tool had written when it compacted

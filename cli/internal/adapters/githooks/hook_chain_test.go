@@ -19,7 +19,7 @@ func TestManagedHooksPreserveUserHookFailures(t *testing.T) {
 			hook := filepath.Join(dir, name)
 			writeHookTestFile(t, hook, script(binary))
 			writeHookTestFile(t, hook+".pre-cxt", "#!/bin/sh\ncat >/dev/null\nexit 19\n")
-			cmd := exec.Command(hook, "origin")
+			cmd := hookCommand(t, hook, "origin")
 			cmd.Stdin = strings.NewReader(strings.Repeat("0", 40) + " " + strings.Repeat("a", 40) + " refs/heads/topic\n")
 			out, err := cmd.CombinedOutput()
 			var exit *exec.ExitError
@@ -40,7 +40,7 @@ func TestManagedHookKeepsCxtFailureSeparate(t *testing.T) {
 		hook := filepath.Join(dir, name)
 		writeHookTestFile(t, hook, script("/usr/bin/false"))
 		writeHookTestFile(t, hook+".pre-cxt", "#!/bin/sh\nexit 0\n")
-		if out, err := exec.Command(hook).CombinedOutput(); err != nil {
+		if out, err := hookCommand(t, hook).CombinedOutput(); err != nil {
 			t.Fatalf("%s: cxt failure changed the successful user hook status: %v %s", name, err, out)
 		}
 		// Without a hook of the user's, and without any cxt to run, the hook still succeeds.
@@ -48,7 +48,7 @@ func TestManagedHookKeepsCxtFailureSeparate(t *testing.T) {
 			t.Fatal(err)
 		}
 		writeHookTestFile(t, hook, script(filepath.Join(dir, "missing")))
-		cmd := exec.Command(hook)
+		cmd := hookCommand(t, hook)
 		cmd.Env = []string{"PATH="}
 		if out, err := cmd.CombinedOutput(); err != nil {
 			t.Fatalf("%s: a missing cxt failed the hook: %v %s", name, err, out)

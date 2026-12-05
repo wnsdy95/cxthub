@@ -9,6 +9,7 @@ import (
 
 	"github.com/wnsdy95/cxthub-cli/internal/adapters/authcfg"
 	"github.com/wnsdy95/cxthub-cli/internal/adapters/remotecfg"
+	"github.com/wnsdy95/cxthub-cli/internal/testenv"
 )
 
 func setTestEndpoint(t *testing.T, root, origin, endpoint string) {
@@ -41,7 +42,7 @@ func TestEndpointLoginUsesMigrationDestination(t *testing.T) {
 }
 
 func TestEndpointLoginDoesNotFollowCredentialRedirects(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
+	testenv.SetHome(t, t.TempDir())
 	destination := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
 		t.Error("login forwarded credentials to redirected destination")
 	}))

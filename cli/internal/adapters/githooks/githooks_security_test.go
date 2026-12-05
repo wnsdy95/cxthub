@@ -28,7 +28,7 @@ func TestEnsureGitignoreRefusesSymlinkTarget(t *testing.T) {
 
 func TestHookScriptIsValidShellThatOnlyWakes(t *testing.T) {
 	got := script("/usr/local/bin/cxt")
-	check := exec.Command("/bin/sh", "-n")
+	check := exec.Command(shellProgram(t), "-n")
 	check.Stdin = strings.NewReader(got)
 	if out, err := check.CombinedOutput(); err != nil {
 		t.Fatalf("invalid hook shell: %v\n%s", err, out)
@@ -133,7 +133,7 @@ func TestHookScriptQuotesExecutablePathForShell(t *testing.T) {
 	if err := os.WriteFile(hook, []byte(script(maliciousPath)), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	cmd := exec.Command("/bin/sh", hook)
+	cmd := hookCommand(t, hook)
 	cmd.Env = []string{"PATH="}
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("hook execution failed: %v (%s)", err, out)

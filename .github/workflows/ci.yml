@@ -277,9 +277,10 @@ jobs:
   # build runs only `cxt version`, `cxt help` and `cxt doctor`. Every change
   # to the CLI must keep it building and vetting on Windows itself, and keep
   # passing what already passes there: the platform package's tests, those of
-  # the packages listed in scripts/ci-windows-packages.txt (the rest of the
-  # suite still assumes Unix), and the guard that keeps a Windows build from
-  # collecting: hooks end at once with nothing printed, other commands refuse.
+  # the packages listed in scripts/ci-windows-packages.txt (the others still
+  # fail there because of cxt itself, not its tests), and the guard that keeps
+  # a Windows build from collecting: hooks end at once with nothing printed,
+  # other commands refuse.
   #
   # The job is new and its tests have not yet run on a Windows runner, and a
   # failed CI run on main stops Distribute repositories and Release tag. Until
@@ -368,7 +369,8 @@ jobs:
   # Tests of the Windows port that need Windows itself with the programs cxt
   # works with there: Git for Windows running the hook scripts cxt installs,
   # Git's worktrees and the folders Claude Code and Codex record in every
-  # spelling Windows allows, Codex's databases read through the sqlite3
+  # spelling Windows allows, the shells agents run their hook commands in,
+  # job objects and consoles, Codex's databases read through the sqlite3
   # program, locks between processes, renaming a file another process holds
   # or reads, folder sync and the writes of .cxt/config and the local store.
   # They carry the windowsintegration build tag, so that no other job builds

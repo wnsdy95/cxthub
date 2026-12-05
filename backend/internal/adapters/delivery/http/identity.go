@@ -598,6 +598,10 @@ type publicNamespaceUserResponse struct {
 type publicNamespaceOrganizationResponse struct {
 	Kind string `json:"kind"` // "organization"
 	publicOrganizationResponse
+	// ViewerRole is always sent: the caller's role in the organization, or ""
+	// when the caller is signed out or not a member. Its presence tells a
+	// client that it need not list the caller's organizations to learn it.
+	ViewerRole string `json:"viewer_role"`
 }
 
 // publicNamespace answers a profile address in one request, so the page asks
@@ -609,7 +613,7 @@ func (s *Server) publicNamespace(w http.ResponseWriter, r *http.Request) {
 	case err != nil:
 		s.respond(w, nil, err)
 	case namespace.Organization != nil:
-		s.respond(w, publicNamespaceOrganizationResponse{Kind: "organization", publicOrganizationResponse: publicOrganizationResponseOf(*namespace.Organization, namespace.Repositories)}, nil)
+		s.respond(w, publicNamespaceOrganizationResponse{Kind: "organization", publicOrganizationResponse: publicOrganizationResponseOf(*namespace.Organization, namespace.Repositories), ViewerRole: string(namespace.ViewerRole)}, nil)
 	case namespace.User != nil:
 		s.respond(w, publicNamespaceUserResponse{Kind: "user", publicUserResponse: publicUserResponseOf(*namespace.User, namespace.Repositories)}, nil)
 	default:
