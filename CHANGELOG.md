@@ -123,6 +123,14 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   on a session report as that session refused for good; on a 402 it stops
   the run with the server's message, and a later run uploads the sessions
   once the space has room. What a space holds stays readable.
+- The Windows preview of `cxt` (`CXT_WINDOWS_PREVIEW=1`) compares folders as
+  Windows does: `C:\repo`, `c:/repo`, `\\?\C:\repo` and names that differ
+  only in case are one folder, so sessions Claude Code and Codex record are
+  found in the repository Git names. It reads Codex's idle databases (the
+  sqlite3 program refused their URI), finds a linked worktree's HEAD log,
+  names itself in Git hook scripts with `/` so that Git for Windows' shell
+  runs it, and refuses settings whose file names differ only in case. Linux
+  and macOS are unchanged.
 
 ### Fixed
 

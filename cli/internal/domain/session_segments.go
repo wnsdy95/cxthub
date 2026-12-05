@@ -212,6 +212,10 @@ type GitRecords struct {
 	Origin    string
 	Worktrees []RecordedWorktree
 	Commits   []RecordedCommit
+	// CaseInsensitive is whether the file system compares folder names
+	// without regard to case, as Windows does. Folders are then the same
+	// when their names differ only in case.
+	CaseInsensitive bool
 }
 
 // UnreadSessionRecord reports a record that exists but could not be read. Such
@@ -554,7 +558,7 @@ func BuildSegmentReportWithRecords(in SegmentInputs) (SegmentReport, []SessionRe
 	})
 	assignRecordOwners(states, in.Withheld, in.Reclaimed)
 
-	roots := newWorktreeRoots(in.Git.Worktrees)
+	roots := newWorktreeRoots(in.Git.Worktrees, in.Git.CaseInsensitive)
 	commits := newCommitIndex(in.Git.Commits)
 	printed := linkPrintedNumbers(states, commits)
 	linkByFolderAndTime(states, in.Git.Worktrees, roots, commits, printed)
@@ -738,10 +742,12 @@ func assignRecordOwners(states []*segmentSessionState, withheld map[ProviderKind
 type worktreeRoots struct {
 	paths []string
 	index []int
+	// caseInsensitive compares folder names without regard to case.
+	caseInsensitive bool
 }
 
-func newWorktreeRoots(worktrees []RecordedWorktree) worktreeRoots {
-	var roots worktreeRoots
+func newWorktreeRoots(worktrees []RecordedWorktree, caseInsensitive bool) worktreeRoots {
+	roots := worktreeRoots{caseInsensitive: caseInsensitive}
 	for index, worktree := range worktrees {
 		for _, path := range append([]string{worktree.Root}, worktree.Aliases...) {
 			if path = strings.TrimRight(path, "/"); path != "" {
@@ -762,7 +768,7 @@ func (r worktreeRoots) of(folder string) int {
 func (r worktreeRoots) deepest(folder string) (int, int) {
 	best, length := -1, -1
 	for index, root := range r.paths {
-		if len(root) > length && (folder == root || strings.HasPrefix(folder, root+"/")) {
+		if len(root) > length && folderWithin(folder, root, r.caseInsensitive) {
 			best, length = r.index[index], len(root)
 		}
 	}
@@ -783,7 +789,7 @@ func (r worktreeRoots) holding(folder string) int {
 		return best
 	}
 	for _, place := range nestedWorktreeFolders {
-		if strings.HasPrefix(folder[length:], place) {
+		if hasFolderPrefix(folder[length:], place, r.caseInsensitive) {
 			return -1
 		}
 	}
@@ -797,21 +803,42 @@ func (r worktreeRoots) holding(folder string) int {
 type SessionRecordScope struct {
 	Folders []string
 	Origin  string
+	// CaseInsensitive compares folder names without regard to case, as the
+	// file systems of Windows do.
+	CaseInsensitive bool `json:",omitempty"`
 }
 
 // ScopeOf returns the scope of the repository Git recorded.
 func (g GitRecords) ScopeOf() SessionRecordScope {
-	return SessionRecordScope{Folders: newWorktreeRoots(g.Worktrees).paths, Origin: g.Origin}
+	return SessionRecordScope{Folders: newWorktreeRoots(g.Worktrees, g.CaseInsensitive).paths, Origin: g.Origin, CaseInsensitive: g.CaseInsensitive}
 }
 
 // Holds reports whether folder is inside one of the repository's worktrees.
 func (s SessionRecordScope) Holds(folder string) bool {
 	for _, root := range s.Folders {
-		if folder == root || strings.HasPrefix(folder, root+"/") {
+		if folderWithin(folder, root, s.CaseInsensitive) {
 			return true
 		}
 	}
 	return false
+}
+
+// folderWithin reports whether folder is root or inside it. Both are in the
+// form the adapters give folders: separated by '/', without a trailing one.
+func folderWithin(folder, root string, caseInsensitive bool) bool {
+	if !caseInsensitive {
+		return folder == root || strings.HasPrefix(folder, root+"/")
+	}
+	return strings.EqualFold(folder, root) || hasFolderPrefix(folder, root+"/", true)
+}
+
+// hasFolderPrefix is strings.HasPrefix, without regard to case when
+// caseInsensitive is set.
+func hasFolderPrefix(folder, prefix string, caseInsensitive bool) bool {
+	if !caseInsensitive {
+		return strings.HasPrefix(folder, prefix)
+	}
+	return len(folder) >= len(prefix) && strings.EqualFold(folder[:len(prefix)], prefix)
 }
 
 type commitIndex struct {
@@ -1220,7 +1247,7 @@ func (s *segmentSessionState) places(first, last int, worktrees []RecordedWorktr
 		index := roots.of(folder)
 		var place SessionPlace
 		switch {
-		case index < 0 && s.record.Scope == SessionScopeOriginURL && started != "" && (folder == started || strings.HasPrefix(folder, started+"/")):
+		case index < 0 && s.record.Scope == SessionScopeOriginURL && started != "" && folderWithin(folder, started, roots.caseInsensitive):
 			place = SessionPlace{Worktree: started, Removed: true, Rule: SessionPlaceRemovedFolder}
 		case index < 0:
 			return

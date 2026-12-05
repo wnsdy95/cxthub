@@ -199,7 +199,7 @@ type codexAnswer struct {
 func loadCodexAnswer(path string, scope domain.SessionRecordScope, before []sourceStamp) (domain.SessionRecordBatch, bool) {
 	var kept codexAnswer
 	if !loadCache(path, &kept) || kept.Version != recordCacheVersion || !sameStamps(kept.Before, before) ||
-		kept.Scope.Origin != scope.Origin || !slices.Equal(kept.Scope.Folders, scope.Folders) {
+		kept.Scope.Origin != scope.Origin || kept.Scope.CaseInsensitive != scope.CaseInsensitive || !slices.Equal(kept.Scope.Folders, scope.Folders) {
 		return domain.SessionRecordBatch{}, false
 	}
 	return kept.Batch, true

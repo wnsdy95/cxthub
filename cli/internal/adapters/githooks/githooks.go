@@ -20,6 +20,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/wnsdy95/cxthub-cli/internal/adapters/platform"
 	"github.com/wnsdy95/cxthub-cli/internal/adapters/providerfs"
 )
 
@@ -65,6 +66,11 @@ func shellQuote(value string) string {
 // result is the result: cxt never changes whether Git goes on. Git runs the
 // script itself, so the shell's parent, $PPID, is the Git process the hook
 // belongs to: for pre-push, the one that pushes.
+//
+// The program is named as platform.HookProgramPath names it: on Unix its
+// path unchanged, so that the scripts stay byte for byte what every earlier
+// version of this marker wrote; on Windows with '/' separators, which Git
+// for Windows' sh needs to see the name as a path.
 func script(cxtBin string) string {
 	return fmt.Sprintf(`#!/bin/sh
 %s (managed by cxt — 'cxt hooks uninstall' to remove)
@@ -77,7 +83,7 @@ CXT=%s
 command -v "$CXT" >/dev/null 2>&1 || exit "$user_status"
 "$CXT" git-hook wake "${0##*/}" "$PPID" </dev/null >/dev/null 2>&1 || true
 exit "$user_status"
-`, version, shellQuote(cxtBin))
+`, version, shellQuote(platform.HookProgramPath(cxtBin)))
 }
 
 // Install installs the Git hooks and returns a list of installed hook names.
