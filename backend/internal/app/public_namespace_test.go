@@ -100,6 +100,17 @@ func runPublicNamespace(t *testing.T, st teamTestStore) {
 		if !reflect.DeepEqual(ids(got.Repositories), []string{orgOpen.ID}) {
 			t.Fatalf("%s sees the organization's %v: its public repository only", who, ids(got.Repositories))
 		}
+		wantRole := domain.OrganizationRole("")
+		if viewer == person.ID {
+			wantRole = domain.OrganizationOwner
+		}
+		if got.ViewerRole != wantRole {
+			t.Fatalf("%s: viewer role = %q, want %q", who, got.ViewerRole, wantRole)
+		}
+	}
+	// A person's page names no organization role, even the person's own.
+	if self.ViewerRole != "" {
+		t.Fatalf("the person's own page has viewer role %q", self.ViewerRole)
 	}
 
 	// Neither: not found, also for a name no organization's slug can be.
