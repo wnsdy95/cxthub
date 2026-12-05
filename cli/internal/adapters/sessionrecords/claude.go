@@ -22,6 +22,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/wnsdy95/cxthub-cli/internal/adapters/platform"
 	"github.com/wnsdy95/cxthub-cli/internal/adapters/providerfs"
 	"github.com/wnsdy95/cxthub-cli/internal/domain"
 )
@@ -745,6 +746,7 @@ func continueClaudeFile(earlier claudeFile, wanted map[string]struct{}, all bool
 		if !claudeConversation(entry) {
 			continue
 		}
+		entry.Cwd = platform.FolderKey(entry.Cwd)
 		// The content reader takes the same lines for records
 		// (claudeListedRecord).
 		at, timeErr := time.Parse(time.RFC3339Nano, entry.Timestamp)
@@ -928,7 +930,7 @@ func (m *scopeMemo) holds(folder string) bool {
 	}
 	held, known := m.known[folder]
 	if !known {
-		held = m.scope.Holds(folder)
+		held = m.scope.Holds(platform.FolderKey(folder))
 		m.known[folder] = held
 	}
 	return held

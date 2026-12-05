@@ -186,13 +186,24 @@ cxt setup https://<host>/<owner>/<repository>
 2. browser-based login and verification of the repository address;
 3. registration of the connection with the server;
 4. managed Git hook installation;
-5. Claude Code and Codex hook registration when available; and
+5. Claude Code and Codex hook registration when available, with the CXTHub
+   MCP server beside the hooks; and
 6. team settings pull when authenticated.
 
 It preserves existing provider hooks while adding the CXTHub entries. Claude
 Code settings are written under the repository's `.claude/` directory. Codex
 hooks are merged into `~/.codex/hooks.json`; Codex may require a one-time `/hooks`
 approval.
+
+The CXTHub MCP server of the repository's server (`https://mcp.cxthub.io/mcp`
+for `cxthub.io`, `<origin>/mcp` for a self-hosted one) is added under the
+name `cxt` to the repository's `.mcp.json` for Claude Code and as an
+`[mcp_servers.cxt]` table at the end of `~/.codex/config.toml` for Codex, when
+`~/.codex` exists. A file that already names a server of that address, or a
+server named `cxt`, is left as it is, and so is every other entry. Claude
+Code asks once before it uses a server from `.mcp.json`, and `/mcp` signs in;
+Codex signs in with `codex mcp login cxt`. To remove the server, delete the
+`cxt` entry from `.mcp.json` or the table from `config.toml`.
 
 Setup uploads nothing itself, and it neither starts an agent nor adds anything
 to a conversation. An existing `origin` that points to another repository is
@@ -238,20 +249,26 @@ through `cxt`. Linked worktrees use the one `.cxt` folder of the primary
 repository, while each worktree keeps its own Git branch.
 
 At session start and at a prompt, a hook gives the session the most recent
-summary another session wrote along the branch its folder is on, at a commit
-that folder has, once for each branch the session comes to. The server walks
-the branch back from the newest of the folder's commits it has seen on GitHub,
-so a folder behind its remote branch, or on a branch made from an older commit,
-is not given work it does not have. The text is at most 16 KiB and leaves out
-that session's own requests, tasks and plans. No conversation is copied into
-the session.
+summaries other sessions wrote along the branch its folder is on, at commits
+that folder has, up to three and the newest first, once for each branch the
+session comes to. The server walks the branch back from the newest of the
+folder's commits it has seen on GitHub, so a folder behind its remote branch,
+or on a branch made from an older commit, is not given work it does not have.
+The text is at most 16 KiB for all the summaries together and leaves out those
+sessions' own requests, tasks and plans. No conversation is copied into the
+session. At session start the hook also gives a short note: when the CXTHub
+MCP tools are available, read the session of the commit that last changed
+the lines about to change with `session_commit`, search earlier decisions
+with `session_search`, and read recent work along a branch with
+`session_summaries`.
 
 Claude Desktop's general **Chat** tab does not run Claude Code lifecycle hooks
 and is outside this integration.
 
 To let the Codex app or the Claude app read sessions that are on the server,
 use the default product connector at `https://mcp.cxthub.io/mcp` (or the
-corresponding self-hosted origin). This is an OAuth-protected Streamable HTTP
+corresponding self-hosted origin); `cxt setup` adds it for Claude Code and
+Codex as described above. This is an OAuth-protected Streamable HTTP
 service; it is separate from the hooks and from the `cxt` CLI. See
 [MCP connections](MCP.md) for setup, permissions, and deployment boundaries.
 

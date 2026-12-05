@@ -58,11 +58,16 @@ func OpenWorker(ctx context.Context, sources ...WorkerSourceFactory) (_ *WorkerR
 	} else if len(sources) != 0 {
 		return nil, fmt.Errorf("%w: document-only worker cannot consume application sources", domain.ErrValidation)
 	}
+	documentStorage, err := DocumentStorageFromEnvironment()
+	if err != nil {
+		return nil, err
+	}
 	infrastructure, err := OpenInfrastructure(ctx, InfrastructureConfig{
 		DSN:                 os.Getenv("CXT_POSTGRES_DSN"),
 		DataDir:             os.Getenv("CXT_DATA"),
 		RequirePostgres:     true,
 		MigrationsDirectory: os.Getenv("CXT_MIGRATIONS_DIR"),
+		DocumentStorage:     documentStorage,
 		execution:           execution,
 	})
 	if err != nil {

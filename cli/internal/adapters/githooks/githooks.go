@@ -14,12 +14,15 @@
 package githooks
 
 import (
+	"bytes"
 	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 
+	"github.com/wnsdy95/cxthub-cli/internal/adapters/platform"
 	"github.com/wnsdy95/cxthub-cli/internal/adapters/providerfs"
 )
 
@@ -65,6 +68,11 @@ func shellQuote(value string) string {
 // result is the result: cxt never changes whether Git goes on. Git runs the
 // script itself, so the shell's parent, $PPID, is the Git process the hook
 // belongs to: for pre-push, the one that pushes.
+//
+// The program is named as platform.HookProgramPath names it: on Unix its
+// path unchanged, so that the scripts stay byte for byte what every earlier
+// version of this marker wrote; on Windows with '/' separators, which Git
+// for Windows' sh needs to see the name as a path.
 func script(cxtBin string) string {
 	return fmt.Sprintf(`#!/bin/sh
 %s (managed by cxt — 'cxt hooks uninstall' to remove)
@@ -77,7 +85,22 @@ CXT=%s
 command -v "$CXT" >/dev/null 2>&1 || exit "$user_status"
 "$CXT" git-hook wake "${0##*/}" "$PPID" </dev/null >/dev/null 2>&1 || true
 exit "$user_status"
-`, version, shellQuote(cxtBin))
+`, version, shellQuote(platform.HookProgramPath(cxtBin)))
+}
+
+// namesProgramAsHooksDo reports whether the program a script names on its
+// CXT= line is written as platform.HookProgramPath writes it. On Unix that
+// is the path unchanged, so every script does.
+func namesProgramAsHooksDo(text string) bool {
+	for _, line := range strings.Split(text, "\n") {
+		quoted, ok := strings.CutPrefix(strings.TrimRight(line, "\r"), "CXT='")
+		if !ok || !strings.HasSuffix(quoted, "'") {
+			continue
+		}
+		program := strings.ReplaceAll(strings.TrimSuffix(quoted, "'"), `'"'"'`, "'")
+		return platform.HookProgramPath(program) == program
+	}
+	return true
 }
 
 // Install installs the Git hooks and returns a list of installed hook names.
@@ -120,9 +143,22 @@ func Install(repoRoot string) ([]string, error) {
 	return installed, nil
 }
 
-// Upgrade replaces hook scripts an earlier version installed. It does nothing
-// in a repository where cxt installed no hook, and nothing when every script
-// is already this version's.
+// rewritesCRLF is whether a script of this version that holds a carriage
+// return is written again: on Windows, where Git checks a hooks folder that
+// is tracked in the repository out with CRLF line endings when
+// core.autocrlf is true (the Git for Windows installer's default), and sh
+// then fails on every line, which stops every push.
+const rewritesCRLF = runtime.GOOS == "windows"
+
+// HasCarriageReturn reports whether a hook script holds a carriage return.
+func HasCarriageReturn(script []byte) bool { return bytes.IndexByte(script, '\r') >= 0 }
+
+// Upgrade replaces hook scripts an earlier version installed, a script of
+// this version that names the program otherwise than HookProgramPath does
+// (on Windows, one a preview wrote with '\' before it named the program with
+// '/'), and on Windows a script of cxt's that holds a carriage return. It
+// does nothing in a repository where cxt installed no hook, and nothing when
+// every script is already this version's.
 func Upgrade(repoRoot string) error {
 	dir, err := hooksDir(repoRoot)
 	if err != nil {
@@ -130,7 +166,7 @@ func Upgrade(repoRoot string) error {
 	}
 	for _, name := range append(append([]string{}, HookNames...), earlierHookNames...) {
 		b, err := providerfs.ReadRegularFile(filepath.Join(dir, name))
-		if err == nil && strings.Contains(string(b), Marker) && !strings.Contains(string(b), version+" ") {
+		if err == nil && strings.Contains(string(b), Marker) && (!strings.Contains(string(b), version+" ") || !namesProgramAsHooksDo(string(b)) || rewritesCRLF && HasCarriageReturn(b)) {
 			_, err := Install(repoRoot)
 			return err
 		}
@@ -278,3 +314,7 @@ func shellUnquote(value string) string {
 	}
 	return strings.ReplaceAll(value[1:len(value)-1], `'"'"'`, "'")
 }
+
+// HooksDir is the folder Git runs repoRoot's hooks from: core.hooksPath, or
+// the hooks folder of the repository's Git directory.
+func HooksDir(repoRoot string) (string, error) { return hooksDir(repoRoot) }

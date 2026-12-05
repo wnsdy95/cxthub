@@ -5,8 +5,10 @@
 //
 // What an event does:
 //
-//	SessionStart, UserPromptSubmit: give the session the most recent summary
-//	    along the branch its folder is on, once for each branch it comes to
+//	SessionStart, UserPromptSubmit: give the session the most recent
+//	    summaries along the branch its folder is on, once for each branch it
+//	    comes to; SessionStart also gives a short note on the CXTHub MCP
+//	    tools
 //	Stop, SessionEnd: wake the collector that reads the tools' own session
 //	    records and Git
 //
@@ -42,7 +44,7 @@ import (
 
 // Handler is the hook event handler.
 type Handler struct {
-	// summaries gives a session the most recent summary along its branch.
+	// summaries gives a session the most recent summaries along its branch.
 	summaries inbound.BranchSummaries
 	// wakeCollector starts the detached session report collector at the end
 	// of a turn and of a session. A hook only wakes it; the collector reads
@@ -133,8 +135,9 @@ func (h *Handler) run(ctx context.Context, provider domain.ProviderKind, event s
 	return h.giveSummary(ctx, provider, event, cwd, p.SessionID)
 }
 
-// WithBranchSummaries makes a session's hooks give it the most recent summary
-// along the branch its folder is on, once for each branch it comes to. It
+// WithBranchSummaries makes a session's hooks give it the most recent
+// summaries along the branch its folder is on, once for each branch it comes
+// to, and the note on the CXTHub MCP tools when it starts. It
 // takes the place of the queued handoff: the summary is read from the server
 // and from Git as they are when the hook runs, whatever ran at the checkout.
 func (h *Handler) WithBranchSummaries(summaries inbound.BranchSummaries) *Handler {
@@ -154,7 +157,8 @@ func (h *Handler) giveSummary(ctx context.Context, provider domain.ProviderKind,
 	}
 	read, cancel := context.WithTimeout(ctx, branchSummaryWait)
 	defer cancel()
-	return h.summaries.DeliverBranchSummary(read, inbound.BranchSummaryInput{Cwd: cwd, Provider: provider, SessionID: sessionID}, func(text string) error {
+	in := inbound.BranchSummaryInput{Cwd: cwd, Provider: provider, SessionID: sessionID, SessionStart: event == "SessionStart"}
+	return h.summaries.DeliverBranchSummary(read, in, func(text string) error {
 		if err := ctx.Err(); err != nil {
 			return err
 		}

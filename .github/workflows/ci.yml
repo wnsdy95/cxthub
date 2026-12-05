@@ -366,6 +366,49 @@ jobs:
             exit 1
           fi
 
+  # Tests of the Windows port that need Windows itself with the programs cxt
+  # works with there: Git for Windows running the hook scripts cxt installs,
+  # Git's worktrees and the folders Claude Code and Codex record in every
+  # spelling Windows allows, the shells agents run their hook commands in,
+  # job objects and consoles, and Codex's databases read through the sqlite3
+  # program. They carry the windowsintegration build tag, so that no other
+  # job builds them, and are named TestWindows*.
+  #
+  # Like cli-windows, a failure here shows on the job but does not fail the
+  # run until these tests have passed on main several times in a row.
+  cli-windows-integration:
+    runs-on: windows-latest
+    timeout-minutes: 25
+    continue-on-error: true
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.cli != 'false' }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Check files out as committed
+        run: git config --global core.autocrlf false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: cli/go.mod
+          cache: false
+      - name: Install the sqlite3 program
+        shell: pwsh
+        run: |
+          choco install sqlite --yes --no-progress
+          Get-Command sqlite3 -ErrorAction Stop | Format-List Name, Source, Version
+      - name: Windows integration tests
+        working-directory: cli
+        run: |
+          git --version
+          sqlite3 -version
+          go test -tags windowsintegration -count=1 -timeout 15m -v -run '^TestWindows' \
+            ./cmd/cxt ./internal/adapters/githooks ./internal/adapters/hostcheck \
+            ./internal/adapters/platform ./internal/adapters/sessionrecords
+
   # The owner signs a release only when a rebuild of its tag on the owner's own
   # computer is byte-identical to the Release workflow's draft
   # (scripts/sign-release.sh), so a change that makes the build depend on where

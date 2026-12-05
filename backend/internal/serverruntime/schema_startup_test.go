@@ -66,6 +66,9 @@ func TestInfrastructureConfigHasNoMigrationWritePolicy(test *testing.T) {
 		"DataDir",
 		"RequirePostgres",
 		"MigrationsDirectory",
+		// Where document bodies may be kept: a parsed value, read from the
+		// environment by the caller, that has no say over migrations.
+		"DocumentStorage",
 		"execution",
 	}
 	if configuration.NumField() != len(expected) {

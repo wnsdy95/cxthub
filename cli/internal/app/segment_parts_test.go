@@ -170,7 +170,7 @@ func TestConversationIsReadFromItsStartOnlyWhenASummaryIsWritten(t *testing.T) {
 	if result := f.run(t); result.Summaries != 1 {
 		t.Fatalf("first run: %+v", result)
 	}
-	if asked, _ := f.collectorRead("with-commit"); !reflect.DeepEqual(asked, [][]string{{"m1", "m2", "m3"}}) || !reflect.DeepEqual(summarizer.asked, []string{"/work/app claude/with-commit 6 events [6]"}) {
+	if asked, _ := f.collectorRead("with-commit"); !reflect.DeepEqual(asked, [][]string{{"m1", "m2", "m3"}}) || !reflect.DeepEqual(summarizer.asked, []string{"/work/app claude/with-commit 6 events [{0 6}]"}) {
 		t.Fatalf("first run: reads %v, summarizer %v", asked, summarizer.asked)
 	}
 	// The summary is to be written again, as after a failure. The run goes on
@@ -188,7 +188,7 @@ func TestConversationIsReadFromItsStartOnlyWhenASummaryIsWritten(t *testing.T) {
 	}
 	asked, from := f.collectorRead("with-commit")
 	if !reflect.DeepEqual(asked, [][]string{{"m3"}, {"m1", "m2", "m3"}}) || from[0].Events != 4 || !reflect.DeepEqual(from[1], domain.SessionPartResume{}) ||
-		!reflect.DeepEqual(summarizer.asked, []string{"/work/app claude/with-commit 6 events [6]"}) {
+		!reflect.DeepEqual(summarizer.asked, []string{"/work/app claude/with-commit 6 events [{0 6}]"}) {
 		t.Fatalf("reads %v from %+v, summarizer %v", asked, from, summarizer.asked)
 	}
 	// The conversation cannot be read from its start: the report is stored,

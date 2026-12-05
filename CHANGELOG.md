@@ -98,6 +98,36 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   `VITE_BILLING_TERMS_URL` and `VITE_BILLING_REFUND_URL` to them to open
   checkout and show them in the footer. `legal` is now a reserved name: no
   user or organization can take it.
+- The first step toward keeping conversation document bodies in an S3
+  bucket: a document body port with a PostgreSQL reader, and an S3 client behind
+  `CXT_DOCUMENT_STORAGE=s3`. Unset or `postgres`, the default, changes
+  nothing and reads none of the `CXT_DOCUMENT_S3_*` settings. With `s3`, the
+  API, MCP and `cxt-worker` check the bucket settings at startup (an error
+  names the setting, never its value), refuse to start without PostgreSQL,
+  and log `document storage: s3 configured`; this release still reads and
+  writes every body in PostgreSQL and sends no request to S3. The client
+  signs its four calls itself, so the server takes no AWS SDK dependency,
+  and it reads credentials only from `CXT_DOCUMENT_S3_ACCESS_KEY_ID` and
+  `CXT_DOCUMENT_S3_SECRET_ACCESS_KEY`, never from the machine's AWS
+  configuration. `cxt-admin document-storage-check` writes, reads and deletes
+  a random probe in the configured bucket and reports its storage class,
+  encryption and versioning, so the owner can check a bucket and its
+  credentials before the next phase.
+- `cxt setup` adds the CXTHub MCP server of the repository's server
+  (`https://mcp.cxthub.io/mcp` for `cxthub.io`, `<origin>/mcp` for a
+  self-hosted one) under the name `cxt`: to the repository's `.mcp.json` for
+  Claude Code, and as a table of its own at the end of `~/.codex/config.toml`
+  for Codex when `~/.codex` exists. Every other entry is kept, and a file that
+  already names that server, or another server named `cxt`, is left as it is;
+  setup says which, and how to sign in (`/mcp`, `codex mcp login cxt`). To
+  remove the server, delete the entry setup added.
+- At the start of a session, the agent hook gives a short note on the CXTHub
+  MCP tools: when they are available, read the session of the commit that
+  last changed the lines about to change with `session_commit`, search
+  earlier decisions with `session_search`, and read recent work along a
+  branch with `session_summaries`. It is given only in a folder whose
+  repository has a server, also when the server does not answer, and not at
+  a prompt.
 
 ### Changed
 
@@ -123,8 +153,52 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   on a session report as that session refused for good; on a 402 it stops
   the run with the server's message, and a later run uploads the sessions
   once the space has room. What a space holds stays readable.
+- A session is given the newest three summaries other sessions wrote along its
+  branch at commits its folder has, the newest first, instead of the newest
+  one. cxt asks the server for ten (`limit=10`, up from 5) to find them; a
+  summary that says nothing takes no place, and Git is not asked about more
+  summaries than it takes. The text stays at most 16 KiB for all of them: a
+  short summary is given whole and the long ones share what it leaves.
+- The Windows preview of `cxt` (`CXT_WINDOWS_PREVIEW=1`) compares folders as
+  Windows does: `C:\repo`, `c:/repo`, `\\?\C:\repo` and names that differ
+  only in case are one folder, so sessions Claude Code and Codex record are
+  found in the repository Git names. It reads Codex's idle databases (the
+  sqlite3 program refused their URI), finds a linked worktree's HEAD log,
+  names itself in Git hook scripts with `/` so that Git for Windows' shell
+  runs it, and refuses settings whose file names differ only in case. Linux
+  and macOS are unchanged.
+
+- The Windows preview of `cxt` (`CXT_WINDOWS_PREVIEW=1`) waits for the Git
+  process that pushes by a handle of it found among the pre-push hook's
+  ancestors (Git for Windows' sh passes no Windows process number), asks the
+  update question in Windows terminals and Git Bash, runs the background
+  update check from the system drive, reads Claude Code's managed settings
+  at `C:\Program Files\ClaudeCode\managed-settings.json`, and rewrites
+  cxt's hook scripts that a CRLF checkout broke. `cxt doctor` warns about a
+  hooks folder inside the worktree, a repository in a OneDrive folder and a
+  clone shared between Windows and WSL (also from the Linux build in WSL,
+  for a clone under `/mnt/<drive>`), and names `winget install SQLite.SQLite`
+  for Codex records that need sqlite3. macOS, and Linux outside WSL, are
+  unchanged.
 
 ### Fixed
+
+- `cxt help` shows `cxt update auto` without a value, which says whether
+  automatic updates are on, says that `cxt secrets --rotate` is for a push
+  only, and names the placeholders of `cxt login`, `cxt secrets` and
+  `cxt hook` as their own usage does. New tests fail when `cxt help` and the
+  CLI reference show different commands or subcommands, or when a README shows
+  a command or flag cxt refuses.
+- A commit's summary says what was done in the segment of the session that
+  ends at that commit. cxt wrote it from the whole conversation up to the
+  commit, on the newest summary the coding tool had written when it compacted
+  the conversation, so every commit after a compaction, days later and on
+  another branch too, was summarized by that old text, with its key facts and
+  open tasks, and not by its own work. A compaction summary (Claude Code's,
+  flagged or opening with its usual line) and the context Codex keeps after a
+  compaction are no longer read into a commit's summary, and a segment in
+  which nothing was said has none. Summaries already stored keep their text
+  until `cxt segments push` writes them again.
 
 - Every repository now belongs to a space (migration 0177). Repositories made
   before spaces existed kept no space and were found by their address alone,

@@ -10,6 +10,7 @@ import (
 	"github.com/wnsdy95/cxthub-cli/internal/adapters/capture"
 	"github.com/wnsdy95/cxthub-cli/internal/adapters/codec"
 	"github.com/wnsdy95/cxthub-cli/internal/adapters/gitctx"
+	"github.com/wnsdy95/cxthub-cli/internal/adapters/hostcheck"
 	"github.com/wnsdy95/cxthub-cli/internal/adapters/memory"
 	"github.com/wnsdy95/cxthub-cli/internal/adapters/providerfs"
 	"github.com/wnsdy95/cxthub-cli/internal/adapters/remotecfg"
@@ -72,9 +73,10 @@ func newSegmentUploader(cfg config, cache string) (*app.SegmentUploadService, er
 		domain.ProviderClaude: sessionrecords.NewClaudeContent(),
 		domain.ProviderCodex:  sessionrecords.NewCodexContent(filepath.Dir(codexSessions)),
 	})
-	// A session is written down at each commit it made, the way a capture's
-	// memory is made: by rules, from the conversation up to the commit and the
-	// tool's own memory, masked like the conversation.
+	// A session is written down at each commit it made, by the rules a
+	// capture's memory is made by: from the segment that ends at the commit,
+	// without the summaries the tool wrote when it compacted the conversation,
+	// and the tool's own memory, masked like the conversation.
 	service.WithSummaries(remote, memory.NewSessionSummarizer(map[domain.ProviderKind]outbound.MemorySource{
 		domain.ProviderClaude: memory.NewClaudeMemorySource(),
 		domain.ProviderCodex:  memory.NewCodexMemorySource(),
@@ -178,6 +180,8 @@ func segmentLocalFacts(ctx context.Context, cwd string) app.SegmentLocalFacts {
 	}
 	// What this computer says about updating cxt itself, without the network.
 	facts.Update = updateFacts(ctx, root, facts.Collector)
+	// The folder the repository is in, on Windows and in WSL.
+	facts.Host = hostcheck.Facts(root)
 	return facts
 }
 

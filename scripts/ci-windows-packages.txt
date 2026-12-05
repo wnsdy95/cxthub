@@ -42,3 +42,11 @@
 # The Windows build's guard, and self-update failing closed on Windows.
 ./cmd/cxt TestWindowsPreviewGuard
 ./internal/adapters/selfupdate TestWindowsFailsClosed
+
+# Folders and the SQLite URI as Windows names them.
+./internal/adapters/sessionrecords TestSQLiteImmutableURINamesWindowsPathsAsSQLiteReadsThem
+./internal/adapters/githooks TestWindowsScriptsWithBackslashesAreRewritten
+
+# Processes, terminals and the folder a repository is in.
+./internal/adapters/hostcheck
+./internal/adapters/memory TestClaudeManagedSettingsPathOnWindows

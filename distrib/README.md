@@ -7,7 +7,7 @@ server — you keep using `commit` and `push` as before.
 
 - `git commit` → the session that made the commit is cut at it; that part is linked to the commit, with a summary of the session
 - `git push` → once the commit is on GitHub, the part of the session that explains it opens to whoever may view the repository
-- `git checkout <branch>` → a session on the branch is given the most recent summary another session wrote along it
+- `git checkout <branch>` → a session on the branch is given the most recent summaries other sessions wrote along it
 - `cxt fork` → make a branch at a commit, or continue a session's conversation up to that commit as a new session
 - Web UI to browse and search the conversation behind every commit
 
@@ -38,7 +38,7 @@ The repository URL is itself the repo — it registers automatically on first co
 cd <your code repo>
 cxt setup https://cxthub.io/<owner>/<repository>
 #         └── your repository URL (this URL is the repo identity)
-# ✓ .cxt → login (browser approval) → repository connection → git hooks → agent hooks → team settings
+# ✓ .cxt → login (browser approval) → repository connection → git hooks → agent hooks and MCP server → team settings
 # From here on, just use git. Check with: cxt doctor
 ```
 

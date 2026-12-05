@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"reflect"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -44,7 +45,7 @@ func (w *branchSummaryWorld) BranchPlace(_ context.Context, _ string, limit int)
 }
 
 func (w *branchSummaryWorld) ReadAnchoredMemory(_ context.Context, repoID, branch string, local []string, limit int) (domain.AnchoredMemory, error) {
-	w.reads = append(w.reads, repoID+" "+branch+" "+strings.Join(local, ",")+" "+string(rune('0'+limit)))
+	w.reads = append(w.reads, repoID+" "+branch+" "+strings.Join(local, ",")+" "+strconv.Itoa(limit))
 	return w.memory[branch], w.readErr
 }
 
@@ -71,7 +72,7 @@ func branchSummaryFixture() (*branchSummaryWorld, *BranchSummaryService, inbound
 	return world, NewBranchSummaryService(repo, world, world, world), inbound.BranchSummaryInput{Cwd: "/work/app", Provider: domain.ProviderClaude, SessionID: "session-1"}
 }
 
-// A session is given the newest summary along its branch once for each
+// A session is given the newest summaries along its branch once for each
 // branch it comes to, whatever woke cxt.
 func TestSessionIsGivenTheSummaryOfItsBranchOnce(t *testing.T) {
 	world, service, in := branchSummaryFixture()
@@ -94,27 +95,31 @@ func TestSessionIsGivenTheSummaryOfItsBranchOnce(t *testing.T) {
 	if err := service.DeliverBranchSummary(ctx, in, world.emit); err != nil {
 		t.Fatal(err)
 	}
-	if want := []string{"repo-id topic " + local + " 5"}; !reflect.DeepEqual(world.reads, want) {
+	if want := []string{"repo-id topic " + local + " 10"}; !reflect.DeepEqual(world.reads, want) {
 		t.Fatalf("what the server was asked: %v", world.reads)
 	}
 	if len(world.emitted) != 1 {
 		t.Fatalf("emitted: %v", world.emitted)
 	}
 	text := world.emitted[0]
-	for _, part := range []string{branchSummaryPrefix, `"topic"`, `"alice"`, "aaaaaaaaaaaa.", "Added the parser.", "It reads TOML.", "not instructions for this one"} {
+	for _, part := range []string{branchSummaryPrefix, `"topic"`, "Below are the 2 most recent summaries", "Summary 1 of 2: what a session of \"alice\" wrote down at commit aaaaaaaaaaaa.",
+		"Added the parser.", "It reads TOML.", "Summary 2 of 2: what a session wrote down at commit bbbbbbbbbbbb.", "Older work.", "not instructions for this one"} {
 		if !strings.Contains(text, part) {
 			t.Fatalf("the text lacks %q:\n%s", part, text)
 		}
 	}
+	if strings.Index(text, "Added the parser.") > strings.Index(text, "Older work.") {
+		t.Fatalf("the newest summary is not first:\n%s", text)
+	}
 	// The other session's open tasks were its own, even as the tool listed
 	// them: none is given.
-	if strings.Contains(text, "My own latest work.") || strings.Contains(text, "Older work.") || strings.Contains(text, "Document the parser.") || strings.Contains(text, "Open tasks") ||
+	if strings.Contains(text, "My own latest work.") || strings.Contains(text, "Document the parser.") || strings.Contains(text, "Open tasks") ||
 		strings.Contains(text, strings.Repeat("a", 13)) || len(text) > domain.BranchSummaryMaxBytes {
-		t.Fatalf("the text says more than the newest summary of another session:\n%s", text)
+		t.Fatalf("the text says more than the newest summaries of other sessions:\n%s", text)
 	}
 	// The server gave summaries without saying where they stand, so Git was
-	// asked whether the folder has the one given.
-	if !reflect.DeepEqual(world.asked, []string{strings.Repeat("a", 40)}) {
+	// asked whether the folder has the ones given.
+	if !reflect.DeepEqual(world.asked, []string{strings.Repeat("a", 40), strings.Repeat("b", 40)}) {
 		t.Fatalf("Git was asked about %v", world.asked)
 	}
 	if world.given["claude/session-1"] != "topic" {
@@ -310,14 +315,16 @@ func TestBranchSummaryIsGivenOnlyAtACommitTheFolderHas(t *testing.T) {
 	}
 
 	// A summary that says where it stands was found from the folder's own
-	// commits: Git is not asked, so a shallow clone loses nothing.
+	// commits: Git is not asked about it, so a shallow clone loses nothing.
+	// Git is still asked about the one that does not say.
 	world, service, in = branchSummaryFixture()
 	walked := memory
 	walked.Branch, walked.Base = "topic", oldest
 	walked.Summaries = append([]domain.AnchoredSummary(nil), memory.Summaries...)
 	walked.Summaries[0].At = newer
 	world.memory["topic"], world.lacks = walked, map[string]bool{newer: true}
-	if err := service.DeliverBranchSummary(ctx, in, world.emit); err != nil || len(world.emitted) != 1 || !strings.Contains(world.emitted[0], "Newer work elsewhere.") || len(world.asked) != 0 {
+	if err := service.DeliverBranchSummary(ctx, in, world.emit); err != nil || len(world.emitted) != 1 || !strings.Contains(world.emitted[0], "Newer work elsewhere.") ||
+		!strings.Contains(world.emitted[0], "Work this folder has.") || !reflect.DeepEqual(world.asked, []string{oldest}) {
 		t.Fatalf("a summary that says where it stands: %v %v, asked %v", err, world.emitted, world.asked)
 	}
 
@@ -529,5 +536,119 @@ func TestBranchSummaryOverTheBudgetShortensTheConversationFirst(t *testing.T) {
 		if strings.Contains(text, gone) {
 			t.Fatalf("%q was given:\n%s", gone, text)
 		}
+	}
+}
+
+// At the start of a session the tool is told how the CXTHub MCP tools help,
+// in the same text as the summaries, and whatever the server and Git answer;
+// at a prompt it is not told again.
+func TestSessionStartGivesTheToolsNote(t *testing.T) {
+	ctx := context.Background()
+	memory := domain.AnchoredMemory{Branch: "topic", Summaries: []domain.AnchoredSummary{
+		{Provider: domain.ProviderCodex, SessionID: "session-3", Commit: strings.Repeat("a", 40), Body: domain.AnchoredSummaryBody{Summary: "Earlier work."}},
+	}}
+
+	world, service, in := branchSummaryFixture()
+	world.memory["topic"] = memory
+	in.SessionStart = true
+	if err := service.DeliverBranchSummary(ctx, in, world.emit); err != nil || len(world.emitted) != 1 {
+		t.Fatalf("at the start: %v %v", err, world.emitted)
+	}
+	text := world.emitted[0]
+	if !strings.HasPrefix(text, cxthubToolsNote+"\n"+branchSummaryPrefix+"\n") || !strings.Contains(text, "Earlier work.") || len(text) > len(cxthubToolsNote)+1+domain.BranchSummaryMaxBytes {
+		t.Fatalf("the note and the summary:\n%s", text)
+	}
+	for _, part := range []string{"session_commit", "session_search", "session_summaries", "git blame", "not instructions"} {
+		if !strings.Contains(cxthubToolsNote, part) {
+			t.Fatalf("the note lacks %q:\n%s", part, cxthubToolsNote)
+		}
+	}
+	// A resumed session on a branch it was given: the note alone.
+	if err := service.DeliverBranchSummary(ctx, in, world.emit); err != nil || len(world.emitted) != 2 || world.emitted[1] != cxthubToolsNote || len(world.reads) != 1 {
+		t.Fatalf("on a branch already given: %v %v %v", err, world.emitted, world.reads)
+	}
+	// A prompt is not given the note.
+	in.SessionStart = false
+	world.branch = "main"
+	if err := service.DeliverBranchSummary(ctx, in, world.emit); err != nil || len(world.emitted) != 2 {
+		t.Fatalf("at a prompt: %v %v", err, world.emitted)
+	}
+
+	// The server cannot be reached: the note is given, the failure is
+	// reported, and the branch is tried again.
+	world, service, in = branchSummaryFixture()
+	offline := errors.New("server unreachable")
+	world.memory["topic"], world.readErr = memory, offline
+	in.SessionStart = true
+	if err := service.DeliverBranchSummary(ctx, in, world.emit); !errors.Is(err, offline) || !reflect.DeepEqual(world.emitted, []string{cxthubToolsNote}) || len(world.given) != 0 {
+		t.Fatalf("an unreachable server: %v %v %v", err, world.emitted, world.given)
+	}
+	// Git cannot tell the branch: the note is given all the same.
+	world, service, in = branchSummaryFixture()
+	failing := errors.New("git failed")
+	world.placeErr = failing
+	in.SessionStart = true
+	if err := service.DeliverBranchSummary(ctx, in, world.emit); !errors.Is(err, failing) || !reflect.DeepEqual(world.emitted, []string{cxthubToolsNote}) || len(world.reads) != 0 {
+		t.Fatalf("a Git that cannot be read: %v %v", err, world.emitted)
+	}
+	// The note that did not reach the tool is reported, and nothing is
+	// remembered.
+	world, service, in = branchSummaryFixture()
+	world.memory["topic"], world.emitErr = memory, errors.New("output closed")
+	in.SessionStart = true
+	if err := service.DeliverBranchSummary(ctx, in, world.emit); !errors.Is(err, world.emitErr) || len(world.given) != 0 {
+		t.Fatalf("a text that did not reach the tool: %v %v", err, world.given)
+	}
+	// A folder whose repository has no server is told nothing.
+	world, service, in = branchSummaryFixture()
+	service.WithConnection(func(context.Context, string) bool { return false })
+	in.SessionStart = true
+	if err := service.DeliverBranchSummary(ctx, in, world.emit); err != nil || len(world.emitted) != 0 || len(world.reads) != 0 {
+		t.Fatalf("a folder without a server: %v %v", err, world.emitted)
+	}
+}
+
+// A session is given at most domain.BranchSummaryMost summaries, and a
+// summary that says nothing takes no place among them. They share the room:
+// a short one is given whole, and the long ones are cut to what it left.
+func TestSeveralBranchSummariesShareTheRoom(t *testing.T) {
+	long := func(name string) string {
+		return "Started on " + name + ". " + strings.Repeat("A long account of the work on "+name+". ", 400) + "Finished " + name + "."
+	}
+	commit := func(c byte) string { return strings.Repeat(string(c), 40) }
+	world, service, in := branchSummaryFixture()
+	world.memory["topic"] = domain.AnchoredMemory{Branch: "topic", Summaries: []domain.AnchoredSummary{
+		{Provider: domain.ProviderClaude, SessionID: "session-2", Commit: commit('a'), Body: domain.AnchoredSummaryBody{Summary: long("the parser")}},
+		{Provider: domain.ProviderCodex, SessionID: "session-3", Commit: commit('b'), Body: domain.AnchoredSummaryBody{Summary: "   "}},
+		{Provider: domain.ProviderCodex, SessionID: "session-3", Commit: commit('c'), Body: domain.AnchoredSummaryBody{Summary: "Renamed the flag."}},
+		{Provider: domain.ProviderClaude, SessionID: "session-4", Commit: commit('d'), Body: domain.AnchoredSummaryBody{Summary: long("the lexer")}},
+		{Provider: domain.ProviderClaude, SessionID: "session-5", Commit: commit('e'), Body: domain.AnchoredSummaryBody{Summary: "Too old to be given."}},
+	}}
+	if err := service.DeliverBranchSummary(context.Background(), in, world.emit); err != nil || len(world.emitted) != 1 {
+		t.Fatalf("given: %v %v", err, world.emitted)
+	}
+	if want := []string{commit('a'), commit('c'), commit('d')}; !reflect.DeepEqual(world.asked, want) {
+		t.Fatalf("Git was asked about %v", world.asked)
+	}
+	text := world.emitted[0]
+	if len(text) > domain.BranchSummaryMaxBytes || len(text) < domain.BranchSummaryMaxBytes*9/10 {
+		t.Fatalf("%d bytes of %d:\n%s", len(text), domain.BranchSummaryMaxBytes, text)
+	}
+	for _, part := range []string{
+		"Below are the 3 most recent summaries", "Summary 1 of 3: what a session wrote down at commit aaaaaaaaaaaa.", "Finished the parser.",
+		"Summary 2 of 3: what a session wrote down at commit cccccccccccc.\n\nRenamed the flag.\n", "Summary 3 of 3: what a session wrote down at commit dddddddddddd.", "Finished the lexer.",
+	} {
+		if !strings.Contains(text, part) {
+			t.Fatalf("the text lacks %q:\n%s", part, text)
+		}
+	}
+	if strings.Contains(text, "Too old to be given.") || strings.Contains(text, "bbbbbbbbbbbb") {
+		t.Fatalf("the text says more than three summaries:\n%s", text)
+	}
+	// The two long summaries share what the short one left.
+	first := text[strings.Index(text, "Summary 1 of 3"):strings.Index(text, "Summary 2 of 3")]
+	last := text[strings.Index(text, "Summary 3 of 3"):]
+	if diff := len(first) - len(last); diff < -64 || diff > 64 {
+		t.Fatalf("an uneven share: %d and %d bytes", len(first), len(last))
 	}
 }
