@@ -63,6 +63,15 @@ type SegmentUploadService struct {
 	contentEpoch func(ctx context.Context, cwd string) string
 }
 
+// timeNow is the collector's time, or the computer's without a collector
+// state.
+func (s *SegmentUploadService) timeNow() time.Time {
+	if s.now != nil {
+		return s.now()
+	}
+	return time.Now()
+}
+
 // WithPlace sets what the run knows of where it runs.
 func (s *SegmentUploadService) WithPlace(place domain.UploadingPlace) *SegmentUploadService {
 	s.place = place
@@ -658,6 +667,9 @@ func (s *SegmentUploadService) push(ctx context.Context, cwd string, auto *colle
 	// naming a part the server no longer holds, which the next run uploads
 	// again.
 	refusedForGood := map[string]bool{}
+	// withoutOrigin is set once the server refused where reports were worked,
+	// in this run or, for an automatic run, less than a day ago.
+	withoutOrigin := auto != nil && auto.state.OriginRefusedSince(s.timeNow())
 	// skipped names the sessions an automatic run took as unchanged without
 	// asking the server, as their report is the one it last sent. The server
 	// may hold another report of such a session by now: one sent from
@@ -876,6 +888,11 @@ func (s *SegmentUploadService) push(ctx context.Context, cwd string, auto *colle
 		if auto != nil {
 			remembered = auto.state.Sessions[key]
 		}
+		// A server that refused where reports were worked is sent them
+		// without it, and they are remembered so, until it is asked again.
+		if withoutOrigin {
+			upload.Body = upload.Body.WithoutOrigin()
+		}
 		// Whether the last run held the session back is for the guard only:
 		// a run that does not hold it back forgets it.
 		heldBack := remembered.HeldBack
@@ -1050,6 +1067,15 @@ func (s *SegmentUploadService) push(ctx context.Context, cwd string, auto *colle
 				if sent != "" {
 					sent = domain.Fingerprint(upload.Body)
 				}
+			}
+			switch {
+			case err == nil && receipt.WithoutOrigin:
+				withoutOrigin = true
+				if auto != nil {
+					auto.state.OriginRefusedAt = s.timeNow().UTC().Format(time.RFC3339Nano)
+				}
+			case err == nil && upload.Body.NamesOrigin() && auto != nil:
+				auto.state.OriginRefusedAt = ""
 			}
 		}
 		switch {

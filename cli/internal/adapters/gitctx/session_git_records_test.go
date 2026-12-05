@@ -311,6 +311,9 @@ func TestReadGitRecordsReadsTheSessionACommitNames(t *testing.T) {
 	plain := commit("plain")
 	two := commit("two", "Claude-Session: "+link+"\nClaude-Session: "+other)
 	notLink := commit("not a link", "Claude-Session: https://example.test/session_01A")
+	// A trailer value folded onto a second line is read as one line, so the
+	// commit is still read; the value, with a space inside, names no session.
+	folded := commit("folded", "Claude-Session: "+link+"\n and more")
 	records, _, err := NewSessionGitRecords().ReadGitRecords(context.Background(), repo)
 	if err != nil {
 		t.Fatal(err)
@@ -321,6 +324,12 @@ func TestReadGitRecordsReadsTheSessionACommitNames(t *testing.T) {
 	}
 	if got[named].Session != link || got[named].Subject != "named" {
 		t.Errorf("named: %+v", got[named])
+	}
+	if got[folded].Session != "" || got[folded].Subject != "folded" {
+		t.Errorf("folded: %+v", got[folded])
+	}
+	if len(records.Commits) != 5 {
+		t.Errorf("commits read: %d, want 5", len(records.Commits))
 	}
 	for name, sha := range map[string]string{"plain": plain, "two": two, "not a link": notLink} {
 		if got[sha].Session != "" || got[sha].Subject != name {

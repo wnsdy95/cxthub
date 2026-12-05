@@ -938,10 +938,15 @@ func (m *scopeMemo) holds(folder string) bool {
 }
 
 // claudeOrigin reads where a record was written from the entrypoint Claude
-// Code wrote on it. Only values that say so are read: "remote" is a cloud
-// session, "cli" and the desktop and editor apps are Claude Code on a
-// computer of the user's. Any other value, or none, says nothing.
+// Code wrote on it. Only values that say so are read: "remote", and
+// "remote_" with what started it ("remote_desktop" for a cloud session
+// started from the desktop app), is a cloud session; "cli" and the desktop
+// and editor apps are Claude Code on a computer of the user's. Any other
+// value, or none, says nothing.
 func claudeOrigin(entrypoint string) domain.SessionOrigin {
+	if strings.HasPrefix(entrypoint, "remote_") {
+		return domain.SessionOriginCloud
+	}
 	switch entrypoint {
 	case "remote":
 		return domain.SessionOriginCloud

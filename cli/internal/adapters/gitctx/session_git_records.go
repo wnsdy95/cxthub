@@ -288,7 +288,7 @@ func readCommitObjects(ctx context.Context, worktree string) ([]domain.RecordedC
 	} else if ctx.Err() != nil {
 		return nil, ctx.Err()
 	}
-	described, err := gitRead(ctx, worktree, shas.Bytes(), "log", "--no-walk=unsorted", "--stdin", "--format=%H%x1f%ct%x1f%at%x1f%ae%x1f%P%x1f%(trailers:key=Claude-Session,valueonly,separator=%x1e)%x1f%s")
+	described, err := gitRead(ctx, worktree, shas.Bytes(), "log", "--no-walk=unsorted", "--stdin", "--format=%H%x1f%ct%x1f%at%x1f%ae%x1f%P%x1f%(trailers:key=Claude-Session,valueonly,unfold,separator=%x1e)%x1f%s")
 	if err != nil {
 		return nil, err
 	}

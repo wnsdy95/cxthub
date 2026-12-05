@@ -449,8 +449,9 @@ components:
           type: string
           pattern: '^https://claude\.ai/code/session_[A-Za-z0-9]{1,64}$'
           description: >-
-            The address of the cloud session, for a cloud part whose own session uploaded the report. Given to
-            everyone who may read the part; the page opens only for the session's owner.
+            The address of the cloud session, for a cloud part whose own session uploaded the report. The uploader
+            reads it always; another account, or a reader without one, only where one of the segment's own commits
+            names it in its Claude-Session trailer. The page opens only for the session's owner.
         computer:
           type: string
           maxLength: 256

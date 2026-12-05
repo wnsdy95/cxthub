@@ -121,7 +121,9 @@ Where a part of a session was worked is `worked_in`: on each commit of
 commit), on each segment of `session_commit`, and in `session_read` for the
 segment read or, on the first page of a whole session, for each part as
 `{segment, worked_in}`. It holds `kind` (`cloud`, `local`, `codex` or
-`unknown`), `session_url` when the report names the cloud session, and
+`unknown`), `session_url` when the report names the cloud session (in another
+account's session only where the part's own commit names it in its
+`Claude-Session:` trailer), and
 `computer` only in the caller's own sessions and only when its CLI was told
 to send it (`cxt config segments.computer on`). `made_by_session` is the cloud
 session a commit's `Claude-Session:` trailer names. A report from before these

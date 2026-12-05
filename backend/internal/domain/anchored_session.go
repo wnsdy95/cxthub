@@ -208,13 +208,22 @@ func (o *AnchoredOrigin) validate(what string) error {
 	return nil
 }
 
-// shared is the origin as another account reads it: without the computer's
-// name, which is the uploader's alone.
-func (o *AnchoredOrigin) shared() *AnchoredOrigin {
+// shared is the origin as another account reads it, anonymous readers too:
+// never the computer's name, which is the uploader's alone, and the cloud
+// session's address only when one of commits, the part's own, already names
+// it in its Claude-Session trailer. The commit message says that much to
+// whoever reads the commit; otherwise the address is the uploader's alone.
+func (o *AnchoredOrigin) shared(commits []AnchoredCommit) *AnchoredOrigin {
 	if o == nil {
 		return nil
 	}
-	return &AnchoredOrigin{Kind: o.Kind, Session: o.Session}
+	out := &AnchoredOrigin{Kind: o.Kind}
+	for _, commit := range commits {
+		if o.Session != "" && commit.Session == o.Session {
+			out.Session = o.Session
+		}
+	}
+	return out
 }
 
 func (o *AnchoredOrigin) clone() *AnchoredOrigin {
@@ -853,7 +862,7 @@ func (s AnchoredSession) OpenView(open []AnchoredPublishedRange) (AnchoredSessio
 		for position := range segment.Commits {
 			segment.Commits[position].AuthorEmail = ""
 		}
-		segment.Origin = segment.Origin.shared()
+		segment.Origin = segment.Origin.shared(segment.Commits)
 		view.Segments[index] = segment
 		view.Records += segment.LastOrdinal - segment.FirstOrdinal + 1
 		view.Commands += segment.Commands
@@ -862,7 +871,13 @@ func (s AnchoredSession) OpenView(open []AnchoredPublishedRange) (AnchoredSessio
 	if part := body.Uncommitted; part != nil {
 		if end := cover.openEnd(*part); end > part.FirstOrdinal {
 			cut := AnchoredUncommitted{AnchoredRange: AnchoredRange{FirstOrdinal: part.FirstOrdinal, LastOrdinal: end - 1, StartedAt: part.StartedAt, FirstEvent: part.FirstEvent},
-				Places: []AnchoredPlace{}, Partial: end <= part.LastOrdinal, Origin: part.Origin.shared()}
+				Places: []AnchoredPlace{}, Partial: end <= part.LastOrdinal}
+			// Where the part was worked is read from all its records, so it
+			// is said only of a part open as a whole: of a part open in
+			// part it could tell of records that are not open.
+			if !cut.Partial {
+				cut.Origin = part.Origin.shared(nil)
+			}
 			if cut.Partial {
 				for _, span := range PublishedEvents(open) {
 					if span[0] <= part.FirstEvent && part.FirstEvent <= span[1] && span[1]-part.FirstEvent > cut.Events {

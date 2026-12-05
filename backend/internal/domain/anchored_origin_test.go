@@ -109,3 +109,32 @@ func TestWhereASessionWasWorkedAsEachReaderReadsIt(t *testing.T) {
 		t.Fatalf("another account read the computer's name: %s", encoded)
 	}
 }
+
+// Another account reads a part's cloud session only where the part's own
+// commit names that session, and nothing of where a part open only in part
+// was worked: it is read from all the part's records.
+func TestAnotherAccountReadsTheCloudSessionOnlyWhereACommitNamesIt(t *testing.T) {
+	body := anchoredOriginBody()
+	body.Segments[0].Commits[0].Session = "https://claude.ai/code/session_01Other"
+	body.Uncommitted.Origin = &AnchoredOrigin{Kind: AnchoredOriginCloud, Session: anchoredTestCloudSession}
+	session := AnchoredSession{Provider: ProviderClaude, SessionID: "s1", Uploader: "member-a", Body: body}
+	whole := []AnchoredPublishedRange{{FirstOrdinal: 0, LastOrdinal: 5}}
+	view, ok := session.OpenView(whole)
+	if !ok {
+		t.Fatal("nothing is open")
+	}
+	if got := *view.Body.Segments[0].Origin; got != (AnchoredOrigin{Kind: AnchoredOriginCloud}) {
+		t.Errorf("a segment whose commit names another session: %+v", got)
+	}
+	if got := *view.Body.Uncommitted.Origin; got != (AnchoredOrigin{Kind: AnchoredOriginCloud}) {
+		t.Errorf("the part after the last commit, open as a whole: %+v", got)
+	}
+	partly := []AnchoredPublishedRange{{FirstOrdinal: 0, LastOrdinal: 4}}
+	view, ok = session.OpenView(partly)
+	if !ok || !view.Body.Uncommitted.Partial || view.Body.Uncommitted.Origin != nil {
+		t.Errorf("a part open in part: %+v", view.Body.Uncommitted)
+	}
+	if session.Body.Segments[0].Origin.Session != anchoredTestCloudSession || session.Body.Uncommitted.Origin.Session != anchoredTestCloudSession {
+		t.Fatal("the view changed the report")
+	}
+}

@@ -1346,7 +1346,8 @@ Each segment of a report, and the part after the last commit, says where it
 was worked, from what the session's own records say:
 
 - `cloud`: a Claude Code session on the web. Claude Code writes
-  `"entrypoint": "remote"` on its records there.
+  `"entrypoint": "remote"` on its records there, or `remote_` and what
+  started it, such as `remote_desktop` for one started from the desktop app.
 - `local`: Claude Code in a terminal, the desktop app or an editor
   (`"entrypoint"` `cli`, `claude-desktop` or `claude-vscode`).
 - `codex`: a Codex session.
@@ -1366,11 +1367,19 @@ A commit whose message carries a `Claude-Session:` trailer with such an
 address is sent with it, so the commit is linked to the cloud session that
 made it even when another computer uploads the session that names it.
 
+Another member, and a reader without an account, read the kind of each part
+open to them, and the cloud session's address only where the part's own
+commit already names it in its `Claude-Session:` trailer; of a part after the
+last commit that is open only in part they read nothing of where it was
+worked. Only the uploader reads the address otherwise.
+
 Where a part was worked names the computer only after
 `cxt config segments.computer on`, and only for local and Codex parts; it is
 off by default. (The report's machine label, which tells the uploader's own
 computers apart and which only the uploader reads, is sent as before.) A
-server from before these fields is sent the report again without them.
+server from before these fields is sent the report again without them; the
+run then sends every report without them, and for a day later runs send and
+compare them so, before offering the fields again.
 
 ## Hooks
 
