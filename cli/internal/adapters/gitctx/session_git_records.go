@@ -13,6 +13,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/wnsdy95/cxthub-cli/internal/adapters/platform"
 	"github.com/wnsdy95/cxthub-cli/internal/adapters/providerfs"
 	"github.com/wnsdy95/cxthub-cli/internal/domain"
 )
@@ -50,7 +51,7 @@ func (*SessionGitRecords) ReadGitRecords(ctx context.Context, cwd string) (domai
 	if err != nil {
 		return domain.GitRecords{}, nil, err
 	}
-	records := domain.GitRecords{Root: roots.SharedRoot}
+	records := domain.GitRecords{Root: roots.SharedRoot, CaseInsensitive: platform.FoldersIgnoreCase}
 	if raw, err := gitRead(ctx, roots.WorktreeRoot, nil, "config", "--get", "remote."+FollowedRemote(ctx, roots.WorktreeRoot)+".url"); err == nil {
 		records.Origin = NormalizeRemoteURL(string(raw))
 	} else if ctx.Err() != nil {
@@ -72,8 +73,10 @@ func (*SessionGitRecords) ReadGitRecords(ctx context.Context, cwd string) (domai
 	}
 	for index := range records.Worktrees {
 		worktree := &records.Worktrees[index]
-		if real, err := filepath.EvalSymlinks(worktree.Root); err == nil && real != worktree.Root {
-			worktree.Aliases = append(worktree.Aliases, real)
+		if real, err := filepath.EvalSymlinks(worktree.Root); err == nil {
+			if real = platform.FolderKey(real); real != worktree.Root {
+				worktree.Aliases = append(worktree.Aliases, real)
+			}
 		}
 		path, ok := logs[worktree.Root]
 		if !ok {
@@ -144,7 +147,7 @@ func parseWorktreeList(listed string) []domain.RecordedWorktree {
 		switch {
 		case strings.HasPrefix(line, "worktree "):
 			flush()
-			current = &domain.RecordedWorktree{Root: filepath.Clean(strings.TrimPrefix(line, "worktree ")), Main: first}
+			current = &domain.RecordedWorktree{Root: platform.FolderKey(filepath.Clean(strings.TrimPrefix(line, "worktree "))), Main: first}
 			first = false
 		case current == nil:
 		case line == "bare":
@@ -157,9 +160,12 @@ func parseWorktreeList(listed string) []domain.RecordedWorktree {
 	return worktrees
 }
 
-// headLogPaths maps each worktree root to its HEAD log. The main worktree's log
-// is in the common directory; a linked worktree's log is in its own
+// headLogPaths maps each worktree root to its HEAD log. The main worktree's
+// log is in the common directory; a linked worktree's log is in its own
 // administrative directory, whose gitdir file names the worktree's .git file.
+// That name goes through platform.FolderKey, as the roots parseWorktreeList
+// gives do, so that on Windows a gitdir written with '\' still names its
+// worktree.
 func headLogPaths(common string, worktrees []domain.RecordedWorktree) map[string]string {
 	known := map[string]bool{}
 	logs := map[string]string{}
@@ -182,7 +188,7 @@ func headLogPaths(common string, worktrees []domain.RecordedWorktree) map[string
 		if err != nil {
 			continue
 		}
-		root := filepath.Clean(filepath.Dir(strings.TrimSpace(string(raw))))
+		root := platform.FolderKey(filepath.Clean(filepath.Dir(strings.TrimSpace(string(raw)))))
 		if known[root] {
 			logs[root] = filepath.Join(admin, "logs", "HEAD")
 		}

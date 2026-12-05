@@ -49,7 +49,7 @@ than the latest version tag.
 - [`cxt setup [remote-url]`](docs/CLI.md#cxt-setup): set everything up in this folder: .cxt → login → repository connection → Git hooks → agent hooks and MCP server → team settings (safe to rerun; use `--no-login` to skip login, `--git-remote <name>` when the Git remote to follow is not origin)
 - [`cxt init [--no-hooks] [--remote <url>]`](docs/CLI.md#cxt-init): set up .cxt in this folder and install the Git hooks
 - [`cxt repo create <url>`](docs/CLI.md#cxt-repo-create): set up .cxt and connect a server repository
-- [`cxt login [token|-t <token>] [--server <url>]`](docs/CLI.md#cxt-login): authenticate before connecting, or with origin
+- [`cxt login [token|-t <token>] [--server <server-url>]`](docs/CLI.md#cxt-login): authenticate before connecting, or with origin
 - [`cxt logout`](docs/CLI.md#cxt-logout): remove the saved origin credential
 - [`cxt remote add origin <url>`](docs/CLI.md#cxt-remote): connect the server repository URL
 - [`cxt remote set-endpoint <name> <api-url>`](docs/CLI.md#cxt-remote): verify and save another transport endpoint
@@ -80,12 +80,12 @@ Every command of this group is also `cxt segments <command>`.
 ### Configuration
 
 - [`cxt settings pull|list|restore [n]`](docs/CLI.md#cxt-settings): apply team defaults, list backups, or restore a backup
-- [`cxt secrets push|pull [-p <pw>] [--remember] [--rotate] [--force (pull only)]`](docs/CLI.md#cxt-secrets): share .cxtsecrets with end-to-end encryption
+- [`cxt secrets push|pull [-p <passphrase>] [--remember] [--rotate (push only)] [--force (pull only)]`](docs/CLI.md#cxt-secrets): share .cxtsecrets with end-to-end encryption
 - [`cxt hooks install|uninstall`](docs/CLI.md#cxt-hooks): manage Git hooks manually
 - [`cxt config <key> [value]`](docs/CLI.md#cxt-config): inspect or set segments.auto, capture.identity, secrets.scrub, secrets.redact, secrets.minlen
 - [`cxt update [--check|--undo]`](docs/CLI.md#cxt-update): install the newest signed release now; `--check` shows what automatic updates found, `--undo` puts the previous program back
-- [`cxt update auto on|off|ask`](docs/CLI.md#cxt-update): turn automatic updates on or off; `ask` asks once, in a terminal
-- [`cxt hook --provider P --event E`](docs/CLI.md#cxt-hook): what the agent hooks run (integration use)
+- [`cxt update auto [on|off|ask]`](docs/CLI.md#cxt-update): say whether automatic updates are on, or turn them on or off; `ask` asks once, in a terminal
+- [`cxt hook --provider claude|codex --event <event>`](docs/CLI.md#cxt-hook): what the agent hooks run (integration use)
 - [`cxt version | --version`](docs/CLI.md#global-information): print the cxt version
 - [`cxt help | -h | --help`](docs/CLI.md#global-information): show this help
 
