@@ -28,3 +28,7 @@
 ./internal/adapters/selfupdate TestWindowsFailsClosed
 # Windows' own errors for a refused write and a full disk.
 ./internal/adapters/selfupdate TestSandboxedWriteAndFullDiskAreTemporary
+
+# Folders and the SQLite URI as Windows names them.
+./internal/adapters/sessionrecords TestSQLiteImmutableURINamesWindowsPathsAsSQLiteReadsThem
+./internal/adapters/githooks TestWindowsScriptsWithBackslashesAreRewritten

@@ -365,17 +365,20 @@ jobs:
             exit 1
           fi
 
-  # What cxt needs of a real Windows system, beyond what cli-windows tests:
-  # the tests named TestWindowsIntegration*, in files with the
-  # windowsintegration build tag (section 10 of the native Windows design).
-  # Locks between processes, renaming a file another process holds, reading
-  # a file another process renames, folder sync and the writes of
-  # .cxt/config and the local store. Like cli-windows, a failure shows on
-  # the job but does not fail the run until it has passed on main a few
-  # times.
+  # Tests of the Windows port that need Windows itself with the programs cxt
+  # works with there: Git for Windows running the hook scripts cxt installs,
+  # Git's worktrees and the folders Claude Code and Codex record in every
+  # spelling Windows allows, Codex's databases read through the sqlite3
+  # program, locks between processes, renaming a file another process holds
+  # or reads, folder sync and the writes of .cxt/config and the local store.
+  # They carry the windowsintegration build tag, so that no other job builds
+  # them, and are named TestWindows*.
+  #
+  # Like cli-windows, a failure here shows on the job but does not fail the
+  # run until these tests have passed on main several times in a row.
   cli-windows-integration:
     runs-on: windows-latest
-    timeout-minutes: 20
+    timeout-minutes: 25
     continue-on-error: true
     needs: changes
     if: ${{ !cancelled() && needs.changes.outputs.cli != 'false' }}
@@ -392,14 +395,20 @@ jobs:
         with:
           go-version-file: cli/go.mod
           cache: false
+      - name: Install the sqlite3 program
+        shell: pwsh
+        run: |
+          choco install sqlite --yes --no-progress
+          Get-Command sqlite3 -ErrorAction Stop | Format-List Name, Source, Version
       - name: Windows integration tests
         working-directory: cli
         run: |
-          go version
+          git --version
+          sqlite3 -version
           go vet -tags windowsintegration ./...
-          go test -tags windowsintegration -count=1 -timeout 15m -run '^TestWindowsIntegration' -v ./... | tee "$RUNNER_TEMP/integration.txt"
-          # A tag or name that matched nothing would pass silently.
-          if ! grep -q -- '--- PASS: TestWindowsIntegration' "$RUNNER_TEMP/integration.txt"; then
+          go test -tags windowsintegration -count=1 -timeout 15m -v -run '^TestWindows' ./... | tee "$RUNNER_TEMP/integration.txt"
+          # A tag or a name that matched nothing would pass silently.
+          if ! grep -q -- '--- PASS: TestWindows' "$RUNNER_TEMP/integration.txt"; then
             echo "::error::no Windows integration test ran"
             exit 1
           fi

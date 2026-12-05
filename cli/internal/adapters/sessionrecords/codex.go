@@ -12,11 +12,13 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"sort"
 	"strconv"
 	"strings"
 	"time"
 
+	"github.com/wnsdy95/cxthub-cli/internal/adapters/platform"
 	"github.com/wnsdy95/cxthub-cli/internal/domain"
 )
 
@@ -100,7 +102,7 @@ func sqliteProgramRows(ctx context.Context, database, query string, row func(jso
 	}
 	target := database
 	if sqliteOpensImmutable(database) {
-		target = (&url.URL{Scheme: "file", Path: database}).String() + "?immutable=1"
+		target = sqliteImmutableURI(database, runtime.GOOS == "windows")
 		if opened, ok := ctx.Value(sqliteImmutableKey{}).(func()); ok {
 			opened()
 		}
@@ -136,6 +138,24 @@ func sqliteProgramRows(ctx context.Context, database, query string, row func(jso
 // sqliteBusyWait is how many milliseconds a statement waits for a database
 // another program has locked.
 const sqliteBusyWait = 3000
+
+// sqliteImmutableURI is the SQLite URI that opens database as immutable.
+// SQLite reads what follows file:// up to the next '/' as an authority and
+// accepts only "" or "localhost" there, so a Windows path must be written
+// file:///C:/Users/...: the URI url.URL makes of the path C:\Users\... is
+// file://C:%5CUsers%5C..., which sqlite3 refuses with "invalid uri
+// authority". windows is whether database is a Windows path; on Unix the URI
+// is exactly what url.URL makes of the path.
+func sqliteImmutableURI(database string, windows bool) string {
+	path := database
+	if windows {
+		path = strings.ReplaceAll(path, `\`, "/")
+		if !strings.HasPrefix(path, "/") {
+			path = "/" + path
+		}
+	}
+	return (&url.URL{Scheme: "file", Path: path}).String() + "?immutable=1"
+}
 
 // sqliteOpensImmutable reports whether sqliteProgramRows opens the database as
 // immutable now: when its write-ahead log is empty or there is none. Such a
@@ -251,7 +271,13 @@ func codexCacheKey(home string, scope domain.SessionRecordScope) string {
 	if len(scope.Folders) > 0 {
 		clone = scope.Folders[0]
 	}
-	return home + "\x00" + clone + "\x00" + scope.Origin
+	key := home + "\x00" + clone + "\x00" + scope.Origin
+	if scope.CaseInsensitive {
+		// An answer kept for a scope compared with case is not one for the
+		// same folders compared without (codexAnswer keeps no flag).
+		key += "\x00case-insensitive"
+	}
+	return key
 }
 
 // What the readers say of what they could not read.
@@ -327,6 +353,7 @@ func readThreads(ctx context.Context, rows SQLiteRows, state string) ([]codexThr
 		if err := json.Unmarshal(raw, &thread); err != nil {
 			return err
 		}
+		thread.Cwd = platform.FolderKey(thread.Cwd)
 		threads = append(threads, thread)
 		return nil
 	})
@@ -511,7 +538,8 @@ func codexItem(row codexItemRow) (domain.RecordedItem, *domain.RecordedAgentCall
 			command.EndedMs += int64(*row.DurationMs)
 		}
 		if row.Cwd != nil {
-			command.Folder, item.Folder = *row.Cwd, *row.Cwd
+			folder := platform.FolderKey(*row.Cwd)
+			command.Folder, item.Folder = folder, folder
 		}
 		if row.Output != nil {
 			command.Tokens = domain.CommitNumberTokens(*row.Output)
