@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/wnsdy95/cxthub-cli/internal/adapters/platform"
 	"github.com/wnsdy95/cxthub-cli/internal/adapters/providerfs"
 )
 
@@ -59,12 +60,15 @@ func rolloutCwd(path string) (string, bool) {
 }
 
 // SessionFilesForCwd returns all rollout session files recorded for this cwd.
-// Files that older versions renamed to .jsonl.superseded are skipped.
+// Files that older versions renamed to .jsonl.superseded are skipped. Folders
+// are compared by platform.FolderKey, so that on Windows C:\repo, c:\repo and
+// C:/repo are one folder.
 func (c *CodexCaptureSource) SessionFilesForCwd(_ context.Context, cwd string) []string {
 	abs, err := filepath.Abs(cwd)
 	if err != nil {
 		abs = cwd
 	}
+	abs = platform.FolderKey(abs)
 	root, err := codexSessionsDir()
 	if err != nil {
 		return nil
@@ -78,10 +82,20 @@ func (c *CodexCaptureSource) SessionFilesForCwd(_ context.Context, cwd string) [
 		if !strings.HasPrefix(name, "rollout-") || !strings.HasSuffix(name, ".jsonl") {
 			return nil
 		}
-		if sc, ok := rolloutCwd(path); ok && sc == abs {
+		if sc, ok := rolloutCwd(path); ok && sameFolder(platform.FolderKey(sc), abs) {
 			files = append(files, path)
 		}
 		return nil
 	})
 	return files
+}
+
+// sameFolder reports whether two folders in the form platform.FolderKey
+// gives are the same, without regard to case where the system's file names
+// have none.
+func sameFolder(a, b string) bool {
+	if platform.FoldersIgnoreCase {
+		return strings.EqualFold(a, b)
+	}
+	return a == b
 }

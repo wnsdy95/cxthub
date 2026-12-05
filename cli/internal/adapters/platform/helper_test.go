@@ -34,12 +34,21 @@ func TestMain(m *testing.M) {
 			os.Exit(3)
 		}
 		writeMarker("locked\n")
+	default:
+		// Helpers of tests built only for some systems or tags.
+		if run := moreHelpers[os.Getenv("CXT_PLATFORM_HELPER")]; run != nil {
+			run()
+		}
 	}
 	if wait, err := time.ParseDuration(os.Getenv("CXT_PLATFORM_SLEEP")); err == nil {
 		time.Sleep(wait)
 	}
 	os.Exit(0)
 }
+
+// moreHelpers are helper modes that test files built only for some systems
+// or tags add in their init functions.
+var moreHelpers = map[string]func(){}
 
 // writeMarker writes text to CXT_PLATFORM_MARKER at once: through a
 // temporary file and a rename, so that the test reads all of it or nothing.

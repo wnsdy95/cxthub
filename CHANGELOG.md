@@ -182,9 +182,36 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   summary that says nothing takes no place, and Git is not asked about more
   summaries than it takes. The text stays at most 16 KiB for all of them: a
   short summary is given whole and the long ones share what it leaves.
+- The Windows preview of `cxt` (`CXT_WINDOWS_PREVIEW=1`) compares folders as
+  Windows does: `C:\repo`, `c:/repo`, `\\?\C:\repo` and names that differ
+  only in case are one folder, so sessions Claude Code and Codex record are
+  found in the repository Git names. It reads Codex's idle databases (the
+  sqlite3 program refused their URI), finds a linked worktree's HEAD log,
+  names itself in Git hook scripts with `/` so that Git for Windows' shell
+  runs it, and refuses settings whose file names differ only in case. Linux
+  and macOS are unchanged.
+
+- The Windows preview of `cxt` (`CXT_WINDOWS_PREVIEW=1`) waits for the Git
+  process that pushes by a handle of it found among the pre-push hook's
+  ancestors (Git for Windows' sh passes no Windows process number), asks the
+  update question in Windows terminals and Git Bash, runs the background
+  update check from the system drive, reads Claude Code's managed settings
+  at `C:\Program Files\ClaudeCode\managed-settings.json`, and rewrites
+  cxt's hook scripts that a CRLF checkout broke. `cxt doctor` warns about a
+  hooks folder inside the worktree, a repository in a OneDrive folder and a
+  clone shared between Windows and WSL (also from the Linux build in WSL,
+  for a clone under `/mnt/<drive>`), and names `winget install SQLite.SQLite`
+  for Codex records that need sqlite3. macOS, and Linux outside WSL, are
+  unchanged.
 
 ### Fixed
 
+- `cxt help` shows `cxt update auto` without a value, which says whether
+  automatic updates are on, says that `cxt secrets --rotate` is for a push
+  only, and names the placeholders of `cxt login`, `cxt secrets` and
+  `cxt hook` as their own usage does. New tests fail when `cxt help` and the
+  CLI reference show different commands or subcommands, or when a README shows
+  a command or flag cxt refuses.
 - A commit's summary says what was done in the segment of the session that
   ends at that commit. cxt wrote it from the whole conversation up to the
   commit, on the newest summary the coding tool had written when it compacted
