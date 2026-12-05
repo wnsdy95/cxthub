@@ -18,7 +18,7 @@ export const OPERATOR = {
  * deployed plus 7 days: the terms announce a change at least 7 days before it
  * takes effect (art. 3). Live payments are not turned on before this day.
  */
-export const LEGAL_EFFECTIVE_DATE = '2026-12-12';
+export const LEGAL_EFFECTIVE_DATE = '2026-12-13';
 
 const MONTH_NAMES = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
 

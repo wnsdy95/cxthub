@@ -239,6 +239,12 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   applies to a space's first subscription and once for each person who pays,
   and added Pro seats, like Enterprise bundles, are charged from the next
   payment.
+- The first upload of a long session is faster: the conversation's parts are
+  masked on every core (half of them in the background collector) while the
+  reader converts the parts after them, and the
+  next document is encoded, chunked and hashed while the server takes the one
+  before, one document ahead at most. On a synthetic 119 MB transcript against
+  a local server the upload took 7 s instead of 12.6 s.
 - `POST /api/v1/repositories/{id}/transfer-namespace`, which moved a
   repository at once and needed authority over both spaces, is removed; use
   the transfer request routes.
