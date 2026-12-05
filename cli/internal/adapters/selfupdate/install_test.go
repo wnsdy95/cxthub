@@ -41,7 +41,16 @@ func newFixture(t *testing.T, change func(*fixture)) *fixture {
 	t.Helper()
 	f := &fixture{t: t, key: newTestKey(t), program: fakeProgram("9.9.9"), env: map[string]string{}, now: time.Date(2026, 12, 5, 9, 0, 0, 0, time.UTC),
 		goos: "linux", goarch: "amd64", autoAfterFromNowDiff: -time.Hour}
-	f.home, f.bin = t.TempDir(), t.TempDir()
+	f.home = t.TempDir()
+	// The program's folder is named as the installer names it: Inspect
+	// reports the file itself, its symbolic links resolved, and refuses or
+	// allows a write by its folder. On macOS t.TempDir is under /var, a link
+	// to /private/var.
+	bin, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.bin = bin
 	f.target = filepath.Join(f.bin, "cxt")
 	if change != nil {
 		change(f)
@@ -392,7 +401,14 @@ func TestTamperedReleasesAreRefused(t *testing.T) {
 			f.server.assets["cxt_linux_amd64.tar.gz"] = makeArchive(f.t, tarEntry{name: "cxt", body: fakeProgram("6.6.6")})
 		}, domain.OutcomeVerification},
 		"a changed statement": {func(f *fixture) {
-			f.server.assets[domain.ReleaseStatementName] = bytes.Replace(f.statementText, []byte("auto-after 2026"), []byte("auto-after 2025"), 1)
+			// Its auto-after a year earlier, in whatever year the fixture's
+			// clock is.
+			line := func(at time.Time) []byte { return []byte("auto-after " + at.UTC().Format(time.RFC3339)) }
+			changed := bytes.Replace(f.statementText, line(f.statement.AutoAfter), line(f.statement.AutoAfter.AddDate(-1, 0, 0)), 1)
+			if bytes.Equal(changed, f.statementText) {
+				f.t.Fatal("the statement was not changed")
+			}
+			f.server.assets[domain.ReleaseStatementName] = changed
 		}, domain.OutcomeVerification},
 		"a statement of another tag": {func(f *fixture) {
 			other := f.statement

@@ -123,3 +123,50 @@ func TestPGEnterpriseJoinsAssignmentsAndVisibility(t *testing.T) {
 	_, st, _ := collaborationPG(t)
 	runEnterpriseJoinContract(t, st)
 }
+
+// An enterprise's slug and an organization's (or a user's) slug are names in
+// two separate places: an organization's is the first part of its
+// repositories' addresses (cxthub.io/<slug>/<repository>), an enterprise's
+// is only the enterprise's own page (cxthub.io/enterprises/<slug>). So an
+// enterprise and an organization may share one, whichever came first, also
+// when the organization belongs to that enterprise; each is found as what
+// it is, and the plans of both stay apart.
+func TestPGAnEnterpriseAndAnOrganizationMayShareASlug(t *testing.T) {
+	_, st, _ := collaborationPG(t)
+	ctx := systemTestContext()
+	f := makeTeamFixture(t, st)
+	slug := f.organization.Slug
+	e, err := f.identity.CreateEnterprise(ctx, f.owner, "Acme group", slug)
+	if err != nil || e.Slug != slug {
+		t.Fatal("an enterprise named as an organization", e.Slug, err)
+	}
+	if err = f.identity.LinkEnterpriseOrganization(ctx, f.owner.ID, e.ID, f.organization.ID, true); err != nil {
+		t.Fatal("the organization joins the enterprise of its own name", err)
+	}
+	if got, err := f.identity.GetEnterprise(ctx, f.owner.ID, slug); err != nil || got.ID != e.ID {
+		t.Fatal("the enterprise by its slug", got.ID, err)
+	}
+	ns, err := st.GetNamespaceBySlug(ctx, slug)
+	if err != nil || ns.ID != f.organization.NamespaceID || ns.Kind != domain.NamespaceOrganization {
+		t.Fatal("the address part is the organization's", ns, err)
+	}
+	if repo, err := st.GetRepositoryByNamespacePath(ctx, ns.ID, f.repository.Slug); err != nil || repo.ID != f.repository.ID {
+		t.Fatal("the organization's repository by its address", repo.ID, err)
+	}
+	if subject, err := st.BillingFindSubject(ctx, domain.BillingSubjectNamespace, slug); err != nil || subject.Subject.ID != ns.ID {
+		t.Fatal("the organization's plan", subject.Subject, err)
+	}
+	if subject, err := st.BillingFindSubject(ctx, domain.BillingSubjectEnterprise, slug); err != nil || subject.Subject.ID != e.ID {
+		t.Fatal("the enterprise's plan", subject.Subject, err)
+	}
+
+	// The other way round: an organization named as an enterprise that
+	// came first.
+	first := "group-" + domain.NewID("")[:10]
+	if _, err = f.identity.CreateEnterprise(ctx, f.owner, "Group", first); err != nil {
+		t.Fatal(err)
+	}
+	if org, err := f.identity.CreateOrganization(ctx, f.owner, "Group", first); err != nil || org.Slug != first {
+		t.Fatal("an organization named as an enterprise", org.Slug, err)
+	}
+}

@@ -25,6 +25,18 @@ func inASandbox(t *testing.T, errno syscall.Errno) {
 	t.Cleanup(func() { createTemp = real })
 }
 
+// savedAt dates update.json at, a time of the fixture's clock, as the
+// person's command that saved it then would have. The store writes the file
+// at the real time, and Facts compares when it was saved with the fixture's
+// clock: left as it is, the file was saved in the fixture's future, or long
+// before it, depending on the day the test runs.
+func (f *fixture) savedAt(at time.Time) {
+	f.t.Helper()
+	if err := os.Chtimes(filepath.Join(f.store.Dir(), stateFile), at, at); err != nil {
+		f.t.Fatal(err)
+	}
+}
+
 // A coding agent runs `cxt doctor` in its sandbox, while the person's own
 // commands keep the update state: it was saved a minute ago. Doctor says
 // that this process cannot write ~/.cxt, as something to know, and not a
@@ -45,9 +57,7 @@ func TestDoctorInASandboxSaysOnlyThisProcessCannotWrite(t *testing.T) {
 			}); err != nil {
 				t.Fatal(err)
 			}
-			if err := os.Chtimes(filepath.Join(f.store.Dir(), stateFile), checked, checked); err != nil {
-				t.Fatal(err)
-			}
+			f.savedAt(checked)
 			f.now = checked.Add(time.Minute)
 			inASandbox(t, errno)
 			facts := f.svc.Facts(ctx)
@@ -128,6 +138,7 @@ func TestDoctorInASandboxOffersNoInstallCommand(t *testing.T) {
 				if state := f.store.Load(); state.LastOutcome != c.outcome || state.Newest != "9.9.9" {
 					t.Fatalf("the check outside: %+v", state)
 				}
+				f.savedAt(f.now)
 				outside := domain.UpdateFindings(f.svc.Facts(ctx))
 
 				f.now = f.now.Add(time.Hour)
@@ -198,9 +209,7 @@ func TestDoctorInASandboxReadsWhenTheStateWasSaved(t *testing.T) {
 				t.Fatal(err)
 			}
 			saved := f.now.Add(c.saved)
-			if err := os.Chtimes(filepath.Join(f.store.Dir(), stateFile), saved, saved); err != nil {
-				t.Fatal(err)
-			}
+			f.savedAt(saved)
 			inASandbox(t, syscall.EROFS)
 			facts := f.svc.Facts(ctx)
 			if c.ok {
@@ -234,6 +243,7 @@ func TestInASandboxAFolderThePermissionsKeepFromWritingIsStillAProblem(t *testin
 		t.Fatal(err)
 	}
 	f.svc.Automatic(ctx)
+	f.savedAt(f.now)
 	if err := os.Chmod(f.bin, 0o555); err != nil {
 		t.Fatal(err)
 	}
