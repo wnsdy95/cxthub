@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/wnsdy95/cxthub-cli/internal/adapters/platform"
 	"github.com/wnsdy95/cxthub-cli/internal/domain"
 )
 
@@ -165,7 +166,7 @@ func (r *CodexRecords) giveWay(ctx context.Context, scope domain.SessionRecordSc
 		return batch, err
 	}
 	if sameStamps(databaseStamps(latestVersionedFile(r.home, "state_", ".sqlite"), latestVersionedFile(r.home, "thread_history_", ".sqlite")), before) {
-		storeCache(answer, codexAnswer{Version: recordCacheVersion, Before: before, Scope: scope, Batch: batch})
+		storeCache(answer, codexAnswer{Version: recordCacheVersion, Before: before, Scope: SessionRecordScope{Folders: scope.Folders, Origin: scope.Origin}, Batch: batch})
 	}
 	return batch, nil
 }
@@ -785,7 +786,7 @@ func (run *codexRun) collect(query string, items bool, named map[string]bool) (m
 func codexRowOf(read codexStatementRow, items, decoded bool) codexRow {
 	row := codexRow{RowID: read.RowID, Rollout: read.Rollout, Update: read.Update}
 	if read.Cwd != nil {
-		row.folder = *read.Cwd
+		row.folder = platform.FolderKey(*read.Cwd)
 	}
 	if !items {
 		return row
