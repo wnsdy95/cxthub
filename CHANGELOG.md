@@ -147,6 +147,15 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- An organization's page no longer logs a 404 in the browser console: the
+  page asks for a person's token activity only once the name is known to be a
+  person's. A member's organization page no longer waits for the list of
+  every organization the member belongs to: `GET /public/namespaces/{slug}`
+  now tells a signed-in caller their role in the organization
+  (`viewer_role`), so the organization's own reads start at once, and the
+  member list is read only on the tabs that show it. The policies tab reads
+  the inherited policy once instead of twice.
+
 - A commit's summary says what was done in the segment of the session that
   ends at that commit. cxt wrote it from the whole conversation up to the
   commit, on the newest summary the coding tool had written when it compacted

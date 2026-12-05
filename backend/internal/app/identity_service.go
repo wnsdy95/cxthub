@@ -508,6 +508,11 @@ type PublicNamespace struct {
 	Organization *domain.Organization
 	User         *domain.User
 	Repositories []domain.Repository
+	// ViewerRole is the viewer's role in the organization, empty when the
+	// viewer is not a member or the name is a person's. It lets a member's
+	// page ask the organization's own reads at once, not after listing every
+	// organization the viewer belongs to.
+	ViewerRole domain.OrganizationRole
 }
 
 // PublicNamespace resolves a profile address in one read, so a page need not
@@ -523,7 +528,8 @@ type PublicNamespace struct {
 func (s *IdentityService) PublicNamespace(ctx context.Context, name, viewerID string) (PublicNamespace, error) {
 	organization, repositories, err := s.PublicOrganization(ctx, name)
 	if err == nil {
-		return PublicNamespace{Organization: &organization, Repositories: repositories}, nil
+		role, _ := s.OrganizationRoleOf(ctx, organization.ID, viewerID)
+		return PublicNamespace{Organization: &organization, Repositories: repositories, ViewerRole: role}, nil
 	}
 	if !errors.Is(err, domain.ErrNotFound) && !errors.Is(err, domain.ErrValidation) {
 		return PublicNamespace{}, err

@@ -83,15 +83,15 @@ async function firstViewer(client: QueryClient): Promise<string | undefined> {
 export type NameHolder = 'person' | 'pending' | 'other';
 
 /**
- * Whether the section's own query may ask: once /me has answered and the early read
- * has filed its answer. A failed early read is the answer while the name is still
- * asked, as an organization's name and an unknown one answer it 404: it is asked
- * again only once the name is known to be a person's, so a passing failure still
- * leaves a person's page its read. For a name that is no person's, nothing is asked.
+ * Whether the section's own query may ask: once the name is known to be a person's,
+ * /me has answered and any early read has filed its answer. Nothing is asked while
+ * the name is still asked: an organization's name and an unknown one would answer
+ * 404, which the browser logs as an error on every organization page. A failed
+ * early read does not stop the section's own read, so a passing failure still
+ * leaves a person's page its read.
  */
 export function sectionMayAsk(holder: NameHolder, accountPending: boolean, early: { isFetching: boolean; isError: boolean }): boolean {
-  if (holder === 'other' || accountPending || early.isFetching) return false;
-  return holder === 'person' || !early.isError;
+  return holder === 'person' && !accountPending && !early.isFetching;
 }
 
 /**
@@ -102,7 +102,7 @@ export function useTokenActivity(username: string, holder: NameHolder = 'person'
   const client = useQueryClient();
   const account = useMe();
   const tz = useMemo(browserTimeZone, []);
-  const early = useQuery({ ...earlyTokenActivityQuery(client, username, tz), enabled: holder !== 'other' && account.isPending });
+  const early = useQuery({ ...earlyTokenActivityQuery(client, username, tz), enabled: holder === 'person' && account.isPending });
   return useQuery({ ...tokenActivityQuery(username, tz, account), enabled: sectionMayAsk(holder, account.isPending, early) });
 }
 

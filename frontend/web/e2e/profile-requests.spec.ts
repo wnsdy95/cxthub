@@ -65,7 +65,7 @@ async function profileFixture(page: Page, options: Options) {
     if (pathname.startsWith('/api/v1/public/namespaces/')) {
       if (options.olderServer) return { status: 404, contentType: 'text/plain', body: '404 page not found' };
       if (pathname === '/api/v1/public/namespaces/bob') return { body: { kind: 'user', user: publicBob, repositories: [repository] } };
-      if (pathname === '/api/v1/public/namespaces/acme') return { body: { kind: 'organization', ...organization, repositories: [] } };
+      if (pathname === '/api/v1/public/namespaces/acme') return { body: { kind: 'organization', ...organization, repositories: [], viewer_role: state.viewer === 'anonymous' ? '' : 'member' } };
       return notFound;
     }
     if (options.olderServer && pathname === '/api/v1/public/users/bob') return { body: { user: publicBob, repositories: [repository] } };
@@ -172,7 +172,7 @@ test('signing in and out never shows the heatmap answered to the other viewer', 
   expect(fixture.unexpected).toEqual([]);
 });
 
-test('an organization\'s page still opens, asks nothing about people beyond one heatmap read, and keeps its tab until /me answers', async ({ page }) => {
+test('an organization\'s page still opens, asks nothing about people, and keeps its tab until /me answers', async ({ page }) => {
   const errors = capturePageErrors(page);
   const fixture = await profileFixture(page, { viewer: 'other' });
   fixture.state.meGate = gate();
@@ -182,34 +182,37 @@ test('an organization\'s page still opens, asks nothing about people beyond one 
   fixture.state.meGate.open();
   await expect(page.locator('.tab', { hasText: en.organization.people })).toHaveAttribute('aria-current', 'page');
   await expect(page).toHaveURL(/\?tab=people$/);
-  // The heatmap is asked alongside the name, before its kind is known, and then never again.
-  expect(fixture.finished.filter((entry) => entry.startsWith('GET /api/v1/public/users/'))).toEqual(['GET /api/v1/public/users/acme/token-activity']);
+  // No person's heatmap is asked for an organization's name: it would answer 404.
+  expect(fixture.sent.filter((entry) => entry.startsWith('GET /api/v1/public/users/'))).toEqual([]);
   expect(fixture.sent).not.toContain('GET /api/v1/public/organizations/acme');
+  // The name tells the member their role: the organizations they belong to are not listed.
+  await expect(page.locator('.profile-section', { hasText: en.organization.members })).toBeVisible();
+  expect(fixture.sent).not.toContain('GET /api/v1/organizations');
+  expect(fixture.consoleErrors).toEqual([]);
   expect(errors).toEqual([]);
 });
 
-// Over a real network the name's answer often comes last: the heatmap read has failed
-// and /me has answered while the name is still asked. That failure is the answer for
-// a name that is no person's, so it is not asked again while the page waits for the name.
+// Over a real network the name's answer often comes last, after /me. Nothing is asked
+// about a person until the name is known to be one: an organization's name and an
+// unknown one would answer a heatmap read 404, which the browser logs as an error.
 for (const name of ['acme', 'nobody'] as const) {
   for (const viewer of ['anonymous', 'other'] as const) {
-    test(`/${name} (${viewer}) asks for token activity once when the name answers after /me and the heatmap read`, async ({ page }) => {
+    test(`/${name} (${viewer}) asks for no token activity when the name answers after /me`, async ({ page }) => {
       const errors = capturePageErrors(page);
       const fixture = await profileFixture(page, { viewer });
       fixture.state.namespaceGate = gate();
-      const activityPath = `GET /api/v1/public/users/${name}/token-activity`;
       await page.goto(`/${name}`);
-      await expect.poll(() => fixture.finished.includes('GET /api/v1/me') && fixture.finished.includes(activityPath)).toBe(true);
-      // A second read, if the page sends one, leaves as soon as both have answered.
-      await page.waitForRequest((request) => request.url().includes(`/public/users/${name}/token-activity`), { timeout: 1_000 }).catch(() => null);
+      await expect.poll(() => fixture.finished.includes('GET /api/v1/me')).toBe(true);
+      // A read, if the page sends one, leaves as soon as /me has answered.
+      await page.waitForRequest((request) => request.url().includes('/token-activity'), { timeout: 1_000 }).catch(() => null);
       fixture.state.namespaceGate.open();
       if (name === 'acme') await expect(page.locator('.profile-name')).toHaveText(organization.name);
       else await expect(page.locator('.space-not-found')).toContainText(en.profile.namespaceNotFound);
       await expect(page.locator('.topbar .who')).not.toBeEmpty();
 
-      expect(fixture.finished.filter((entry) => entry === activityPath)).toEqual([activityPath]);
-      // The heatmap read's 404, and for a name nobody holds the name's own.
-      expect(fixture.consoleErrors.filter((text) => text.includes('404'))).toHaveLength(name === 'acme' ? 1 : 2);
+      expect(fixture.sent.filter((entry) => entry.includes('token-activity'))).toEqual([]);
+      // For a name nobody holds, only the name's own 404.
+      expect(fixture.consoleErrors.filter((text) => text.includes('404'))).toHaveLength(name === 'acme' ? 0 : 1);
       expect(errors).toEqual([]);
       expect(fixture.unexpected).toEqual([]);
     });
@@ -222,8 +225,8 @@ test('a name nobody holds is not found, with one request', async ({ page }) => {
   await expect(page.locator('.space-not-found')).toContainText(en.profile.namespaceNotFound);
   await expect(page.locator('.topbar .who').getByRole('button', { name: en.common.signIn, exact: true })).toBeVisible();
   expect(fixture.sent.filter((entry) => entry.includes('/public/') && !entry.includes('token-activity'))).toEqual(['GET /api/v1/public/namespaces/nobody']);
-  // The heatmap of the person the name might have been, asked alongside it, and not again once /me answered.
-  expect(fixture.finished.filter((entry) => entry.includes('token-activity'))).toEqual(['GET /api/v1/public/users/nobody/token-activity']);
+  // No heatmap of the person the name might have been.
+  expect(fixture.sent.filter((entry) => entry.includes('token-activity'))).toEqual([]);
   expect(fixture.unexpected).toEqual([]);
 });
 
