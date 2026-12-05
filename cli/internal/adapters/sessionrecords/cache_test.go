@@ -72,7 +72,7 @@ func TestClaudeRecordsWithCacheGiveTheSameAndReadOnlyWhatChanged(t *testing.T) {
 	// command's text says of where it ran and with which message; one of an
 	// earlier layout holds neither and is read again.
 	var kept claudeFileCache
-	if !loadCache(cacheFile(cache, "claude", parent), &kept) || kept.Layout != 2 || claudeCacheLayout != 2 || kept.Version != recordCacheVersion ||
+	if !loadCache(cacheFile(cache, "claude", parent), &kept) || kept.Layout != 3 || claudeCacheLayout != 3 || kept.Version != recordCacheVersion ||
 		!reflect.DeepEqual(kept.Runs, map[string]claudeRun{"wf_1": {Call: "wf-call", Record: "a3"}}) {
 		t.Fatalf("the parent's cache entry: version %d, layout %d, runs %v", kept.Version, kept.Layout, kept.Runs)
 	}

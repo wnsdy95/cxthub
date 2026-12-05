@@ -9,6 +9,15 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- Each segment of a session says where it was worked: a cloud session (with
+  its address when cxt ran inside it), Claude Code on a computer, Codex, or
+  unknown, read from the session's own records. A commit's `Claude-Session:`
+  trailer links it to the cloud session that made it. The Sessions view shows
+  it on each segment and commit, and the MCP tools `session_list`,
+  `session_read` and `session_commit` answer it as `worked_in` and
+  `made_by_session`. The computer's name is sent only after
+  `cxt config segments.computer on`, and only its uploader reads it. A CLI
+  sends older servers the report without these fields.
 - Paid plans on a hosted CXTHub, bought through PayPal subscriptions, with
   no limit on people in any plan, each for one unit: Free (1 GiB for each
   repository, any number of repositories), Basic for one repository ($12 a

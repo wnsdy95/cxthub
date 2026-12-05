@@ -885,3 +885,36 @@ func TestSegmentsPushKeepsCopiesThatSegmentsLogReads(t *testing.T) {
 		t.Fatalf("a session nothing is kept for: %v", err)
 	}
 }
+
+// A run knows it is part of a cloud session only from the three variables
+// Claude Code sets there, and gives the computer's name only when asked to.
+func TestUploadingPlaceReadsTheCloudSessionFromTheEnvironment(t *testing.T) {
+	env := func(values map[string]string) func(string) string {
+		return func(name string) string { return values[name] }
+	}
+	cloud := map[string]string{"CLAUDE_CODE_REMOTE": "true", "CLAUDE_CODE_REMOTE_SESSION_ID": "cse_01Synthetic", "CLAUDE_CODE_SESSION_ID": "3145f26e-0000-4000-8000-000000000000"}
+	got := uploadingPlace(env(cloud), false, "container")
+	if got != (domain.UploadingPlace{CloudSession: "https://claude.ai/code/session_01Synthetic", SessionID: cloud["CLAUDE_CODE_SESSION_ID"]}) {
+		t.Fatalf("a cloud session: %+v", got)
+	}
+	for name, change := range map[string][2]string{
+		"not remote":          {"CLAUDE_CODE_REMOTE", ""},
+		"remote false":        {"CLAUDE_CODE_REMOTE", "false"},
+		"no cloud session":    {"CLAUDE_CODE_REMOTE_SESSION_ID", ""},
+		"another identifier":  {"CLAUDE_CODE_REMOTE_SESSION_ID", "session_01Synthetic"},
+		"no local session":    {"CLAUDE_CODE_SESSION_ID", ""},
+		"a bad local session": {"CLAUDE_CODE_SESSION_ID", "../x y"},
+	} {
+		values := map[string]string{}
+		for key, value := range cloud {
+			values[key] = value
+		}
+		values[change[0]] = change[1]
+		if got := uploadingPlace(env(values), false, "container"); got != (domain.UploadingPlace{}) {
+			t.Errorf("%s: %+v", name, got)
+		}
+	}
+	if got := uploadingPlace(env(nil), true, "workstation"); got != (domain.UploadingPlace{Computer: "workstation"}) {
+		t.Errorf("a computer whose name is shared: %+v", got)
+	}
+}

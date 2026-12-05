@@ -94,7 +94,13 @@ func cacheOfClaudeFile(file claudeFile, stamp sourceStamp) claudeFileCache {
 	for id, command := range file.end.pending {
 		pending[id] = claudeCachedCommand{StartedMs: command.StartedMs, Folder: command.Folder, Moved: command.Moved, Folders: command.Folders, Commits: command.Commits}
 	}
-	return claudeFileCache{Version: recordCacheVersion, Layout: claudeCacheLayout, Stamp: stamp, Session: file.session, Items: file.items, Calls: file.calls, Runs: file.runs,
+	// Where each record was written is kept beside the records, which gob
+	// writes without it (domain.RecordedItem.Origin).
+	origins := make([]domain.SessionOrigin, len(file.items))
+	for index, item := range file.items {
+		origins[index] = item.Origin()
+	}
+	return claudeFileCache{Version: recordCacheVersion, Layout: claudeCacheLayout, Stamp: stamp, Session: file.session, Items: file.items, Origins: origins, Calls: file.calls, Runs: file.runs,
 		BadLines: file.badLines, FirstBadLine: file.firstBadLine, BadEntries: file.badEntries,
 		Offset: file.end.offset, PrefixHash: file.end.hash, Lines: file.end.lines, Turn: file.end.turn, Pending: pending}
 }
@@ -105,7 +111,15 @@ func (c claudeFileCache) file(path string) claudeFile {
 	for id, command := range c.Pending {
 		pending[id] = claudePending{StartedMs: command.StartedMs, Folder: command.Folder, Moved: command.Moved, Folders: command.Folders, Commits: command.Commits}
 	}
-	return claudeFile{path: path, session: c.Session, items: c.Items, calls: c.Calls, runs: c.Runs,
+	items := c.Items
+	if len(c.Origins) == len(c.Items) {
+		items = make([]domain.RecordedItem, len(c.Items))
+		for index, item := range c.Items {
+			item.SetOrigin(c.Origins[index])
+			items[index] = item
+		}
+	}
+	return claudeFile{path: path, session: c.Session, items: items, calls: c.Calls, runs: c.Runs,
 		badLines: c.BadLines, firstBadLine: c.FirstBadLine, badEntries: c.BadEntries,
 		end: claudeEnd{offset: c.Offset, hash: c.PrefixHash, lines: c.Lines, turn: c.Turn, pending: pending}}
 }
@@ -123,14 +137,17 @@ func wantedCalls(file claudeFile, wanted map[string]struct{}) claudeFile {
 }
 
 type claudeEntry struct {
-	Type      string          `json:"type"`
-	UUID      string          `json:"uuid"`
-	SessionID string          `json:"sessionId"`
-	Timestamp string          `json:"timestamp"`
-	Cwd       string          `json:"cwd"`
-	GitBranch string          `json:"gitBranch"`
-	PromptID  string          `json:"promptId"`
-	Message   json.RawMessage `json:"message"`
+	Type      string `json:"type"`
+	UUID      string `json:"uuid"`
+	SessionID string `json:"sessionId"`
+	Timestamp string `json:"timestamp"`
+	Cwd       string `json:"cwd"`
+	GitBranch string `json:"gitBranch"`
+	// Entrypoint is how the tool was started: "remote" in a cloud session,
+	// "cli" in a terminal. Only its kind is kept (claudeOrigin).
+	Entrypoint string          `json:"entrypoint"`
+	PromptID   string          `json:"promptId"`
+	Message    json.RawMessage `json:"message"`
 	// A tool result's record names the record of its call, and what the
 	// tool returned besides the result: for a workflow, the run it started.
 	// Neither makes a record unreadable.
@@ -767,6 +784,7 @@ func continueClaudeFile(earlier claudeFile, wanted map[string]struct{}, all bool
 		}
 		seen[entry.UUID] = struct{}{}
 		item := domain.RecordedItem{ID: entry.UUID, Turn: turn, AtMs: at.UnixMilli(), Folder: entry.Cwd}
+		item.SetOrigin(claudeOrigin(entry.Entrypoint))
 		if entry.GitBranch == "HEAD" {
 			item.Detached = true
 		} else {
@@ -934,4 +952,23 @@ func (m *scopeMemo) holds(folder string) bool {
 		m.known[folder] = held
 	}
 	return held
+}
+
+// claudeOrigin reads where a record was written from the entrypoint Claude
+// Code wrote on it. Only values that say so are read: "remote", and
+// "remote_" with what started it ("remote_desktop" for a cloud session
+// started from the desktop app), is a cloud session; "cli" and the desktop
+// and editor apps are Claude Code on a computer of the user's. Any other
+// value, or none, says nothing.
+func claudeOrigin(entrypoint string) domain.SessionOrigin {
+	if strings.HasPrefix(entrypoint, "remote_") {
+		return domain.SessionOriginCloud
+	}
+	switch entrypoint {
+	case "remote":
+		return domain.SessionOriginCloud
+	case "cli", "claude-desktop", "claude-vscode":
+		return domain.SessionOriginLocal
+	}
+	return ""
 }

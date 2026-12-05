@@ -164,7 +164,7 @@ func (s *SegmentUploadService) PushUsage(ctx context.Context, cwd string, keys [
 		return result, err
 	}
 	report, records := domain.BuildSegmentReportWithRecords(inputs)
-	plan := domain.BuildAnchoredUploadPlan(report, inputs.Git.Commits, s.machine)
+	plan := domain.BuildAnchoredUploadPlan(report, inputs.Git.Commits, s.machine, s.place)
 	result.Unread = append(result.Unread, report.Unread...)
 	var only map[string]bool
 	if keys != nil {
