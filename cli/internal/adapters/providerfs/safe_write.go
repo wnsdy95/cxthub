@@ -6,8 +6,6 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-
-	"github.com/wnsdy95/cxthub-cli/internal/adapters/platform"
 )
 
 // EnsureRealDir creates path and rejects a symlink or non-directory at the
@@ -216,7 +214,13 @@ func WriteRepoFileDurable(repoRoot, relative string, data []byte, perm os.FileMo
 		return err
 	}
 	for dir := filepath.Dir(filepath.Join(root, relative)); ; dir = filepath.Dir(dir) {
-		if err := platform.SyncDir(dir); err != nil {
+		f, err := os.Open(dir)
+		if err != nil {
+			return err
+		}
+		err = f.Sync()
+		_ = f.Close()
+		if err != nil {
 			return err
 		}
 		if dir == root {

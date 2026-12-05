@@ -9,7 +9,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/wnsdy95/cxthub-cli/internal/adapters/platform"
 	"github.com/wnsdy95/cxthub-cli/internal/adapters/providerfs"
 	"github.com/wnsdy95/cxthub-cli/internal/domain"
 )
@@ -99,11 +98,26 @@ func writeAtomic(path string, data []byte) error {
 // a ref/history write. Syncing only the file is insufficient after power loss.
 func syncCxtParents(path string) error {
 	for dir := filepath.Dir(path); ; dir = filepath.Dir(dir) {
-		if err := platform.SyncDir(dir); err != nil {
+		f, err := os.Open(dir)
+		if err != nil {
 			return err
 		}
+		err = f.Sync()
+		closeErr := f.Close()
+		if err != nil {
+			return err
+		}
+		if closeErr != nil {
+			return closeErr
+		}
 		if filepath.Base(dir) == ".cxt" {
-			return platform.SyncDir(filepath.Dir(dir))
+			f, err := os.Open(filepath.Dir(dir))
+			if err != nil {
+				return err
+			}
+			err = f.Sync()
+			_ = f.Close()
+			return err
 		}
 		if filepath.Dir(dir) == dir {
 			return nil
