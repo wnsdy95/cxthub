@@ -55,10 +55,10 @@ and offline tooling; production roots do not receive its apply capability.
 
 ## Current release catalog
 
-This source release requires the complete 182-file SQL bundle, from
-`0001_init.sql` through `0182_billing_coverage_refunds.sql`. Its catalog
+This source release requires the complete 183-file SQL bundle, from
+`0001_init.sql` through `0183_billing_pro_seats.sql`. Its catalog
 digest is
-`5dea9b39e292084a0c4d304fae049c8011fc5358a676fb61fed4a9d768c716cb`, matching
+`c1fb31f4dbff6207a68e71fbf7f7df0046bd1f6ffa425723a14e7ca832d9f95a`, matching
 `releasedMigrationCatalogSHA256` in
 `backend/internal/adapters/store/migration_manifest.go`. Ship that exact bundle
 with the corresponding API, MCP, worker and operator artifacts. The current
@@ -301,7 +301,8 @@ Migration 0175 creates no table. It creates `cxt_billing_put_policy`, the one
 function through which billing puts its policy on a space: the runtime
 principals may change only what is measured in `storage_accounts`, never a
 policy, and the function runs with the rights of the migration principal and
-takes only billing's own policies (measured only, or Pro's 100 GiB). 0175 takes
+takes only billing's own policies (measured only, or Pro's storage: 100 GiB
+in 0175, 10 GiB for each of 1 to 1,000 seats since 0178). 0175 takes
 its execution away from `PUBLIC`; its script gives it to each principal that
 writes `repos`, and grants nothing else:
 
@@ -329,7 +330,7 @@ repository settings page answers "internal server error" (the log says
 
 Migration 0179 creates three tables, `storage_repository_accounts`,
 `storage_repository_objects` and `storage_repository_ledger`: storage counted
-by repository (Free's 1 GiB and Basic's 10 GiB are a repository's limits). Its
+by repository (Free's 1 GiB is a repository's limit). Its
 script follows the rule for `storage_accounts`: a principal that writes `repos`
 may change only what is measured in a repository's account (never the plan,
 the bytes included, the grace or the policy revision), writes its objects,
@@ -605,6 +606,66 @@ for [Upgrading to 0171](#upgrading-to-0171), and start the previous release
 against it. What was written after the backup is lost; the usage comes back
 when each cxt uploads its sessions again.
 
+### Upgrading to 0183
+
+A database that holds 0182 needs only 0183. Pro is now sold for each writer
+of a space, with 10 GiB for each seat, and Basic is sold no more (see
+[pricing](PRICING.md)). 0183 replaces `cxt_billing_put_policy` so that it
+puts Pro on a space for any whole number of seats from 1 to 1,000, and no
+longer Basic, and makes a repository's plan Free's 1 GiB or none
+(`storage_repository_accounts` and `cxt_billing_put_repository_policy` no
+longer take Basic; a repository account on Basic, which no release put there,
+is put back on Free). It also keeps each subscription's PayPal payer, with a
+unique index that lets one payer have the launch promotion once. `CREATE OR
+REPLACE` keeps the functions' owners and the rights
+`schemas/db/runtime_rights/0175.sql` and `0179.sql` gave, so there is no
+rights step. It changes no other row.
+
+A Basic or Pro subscription bought at the earlier prices would no longer be
+followed by this release: its PayPal plan is none of the new ones, and the
+space would keep storage nobody pays for. 0183 stops, changing nothing, with
+`a Basic or Pro subscription at the earlier prices is still live: end it
+before 0183`, while one is active, approved, suspended, cancelled with paid
+time left, or awaiting approval since less than three days. A subscription
+an enterprise's Enterprise plan ended (`ended_at`, 0182) is not live, whatever
+PayPal says, and does not stop it. Before the
+window, look, as the operator (read only):
+
+```sql
+SELECT provider, tier, status, count(*), max(current_period_end) AS paid_until, max(created_at) AS latest
+  FROM billing_subscriptions
+ GROUP BY provider, tier, status
+ ORDER BY provider, tier, status;
+```
+
+Only `enterprise` rows, or `basic` and `pro` rows that ended, may remain. End
+an operator grant with `cxt-admin billing-grant --revoke GRANT_ID --actor NAME
+--apply` and give it again with this release (`--space SLUG`, at least the
+seats its writers need). Cancel a PayPal one at PayPal and refund what is
+owed; with billing off, as before this release, there is none.
+
+Create the four Pro plans at PayPal before the window (`TIERS=PRO
+scripts/paypal-billing-setup.sh sandbox|live OUT_DIR`, with `PRODUCT_ID` of
+the existing product) and set the four `PAYPAL_PLAN_PRO_*` variables of
+`cxthub-api` to them; the `PAYPAL_PLAN_BASIC_*` variables are read no more
+and may be deleted. A plan the server does not find at PayPal at the new
+prices refuses checkout and is logged (`billing: plans refused for checkout
+...`); billing stays off while `PAYPAL_ENV` is empty.
+
+The window is the one for [0182](#upgrading-to-0182), and 0179 to 0183 ship
+together in one: stop the API and MCP,
+take a schema-only backup with rights, apply with the operator image of this
+release (`{"mode":"apply","applied":1,"verified":true}`), check without
+`--apply`, and deploy both services of this release (each logs `schema:
+verified`). To see that it worked:
+
+```sql
+SELECT version FROM schema_migrations WHERE version = '0183_billing_pro_seats.sql';
+SELECT pg_get_functiondef('public.cxt_billing_put_policy(text, text, bigint)'::regprocedure) LIKE '%10737418240000%';  -- true
+```
+
+0183 is fixed forward.
+
 ### Upgrading to 0182
 
 A database that holds 0181 needs only 0182. It adds the column `ended_at` to
@@ -685,8 +746,7 @@ A database that holds 0179 needs only 0180. It adds the empty table
 `enterprise_join_requests` and changes no row. From this release an
 organization joins an enterprise by request and acceptance (an owner of both
 still joins at once), only the enterprise's owners and admins remove one, an
-organization is shown only to its members, and billing stops the renewal of a
-plan that a plan above it now covers.
+organization is shown only to its members.
 
 The window is the one for [0179](#upgrading-to-0179) with this release's
 rights step: run `schemas/db/runtime_rights/0180.sql` after `--apply` (one
@@ -711,21 +771,24 @@ A database that holds 0178 needs only 0179. It counts storage by repository as
 well as by space:
 
 - Each repository gets a storage account that counts everything it holds,
-  including a document it shares with another repository of its space (Free
-  and Basic limit one repository). A space's account still counts what the
-  space holds once (Pro's 100 GiB is shared by an organization).
+  including a document it shares with another repository of its space
+  (Free's 1 GiB limits one repository). A space's account still counts what
+  the space holds once (Pro's storage is shared by the space's
+  repositories).
 - Both accounts now also count the bodies of session reports and of notes,
   which users upload and can delete. What the server derives (the Git host's
   records, read indexes, usage counters) is not counted.
 - Billing puts a repository's policy through `cxt_billing_put_repository_policy`
-  only: Free's 1 GiB, Basic's 10 GiB, or none where its organization's Pro,
-  its enterprise's Enterprise or a plan the operator provisioned covers it.
-  A repository that existed before 0179 and holds more than 1 GiB when billing
-  first puts Free on it may hold up to 10 GiB for 7 days; then, past 1 GiB,
-  it takes no new upload until it holds less or has Basic. Nothing is deleted,
-  and everything stays readable.
+  only: Free's 1 GiB, or none where its space's Pro, its enterprise's
+  Enterprise or a plan the operator provisioned covers it. A repository that
+  existed before 0179 and holds more than 1 GiB when billing first puts Free
+  on it may hold up to 10 GiB for 7 days; then, past 1 GiB, it takes no new
+  upload until it holds less or its space has Pro. Nothing is deleted, and
+  everything stays readable.
 - It corrects `cxt_billing_put_policy` (0175), which let a policy with no plan
   but with bytes included through, and keeps the rights 0175.sql gave it.
+  0183 then puts Pro by seat and takes Basic away, from spaces and from
+  repositories.
 
 0179 measures nothing itself: it creates the tables, views, functions and
 triggers, adds the column `measured` to `storage_accounts`, and gives every

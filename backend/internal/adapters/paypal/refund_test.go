@@ -19,7 +19,7 @@ func TestLastPaymentAndPartialRefund(t *testing.T) {
 	fake := paypaltest.New()
 	defer fake.Close()
 	c := client(t, fake, paypaltest.ClientSecret)
-	created, err := c.CreateSubscription(ctx, outbound.BillingSubscriptionRequest{PlanID: paypaltest.PlanID(domain.BillingPlanKey{Tier: domain.BillingTierPro, Interval: domain.BillingMonthly}), CustomID: "namespace:ns_refund", ReturnURL: "https://cxthub.test/r", CancelURL: "https://cxthub.test/c", RequestID: "req-refund"})
+	created, err := c.CreateSubscription(ctx, outbound.BillingSubscriptionRequest{PlanID: paypaltest.PlanID(domain.BillingPlanKey{Tier: domain.BillingTierPro, Interval: domain.BillingMonthly}), CustomID: "namespace:ns_refund", Quantity: 1, ReturnURL: "https://cxthub.test/r", CancelURL: "https://cxthub.test/c", RequestID: "req-refund"})
 	if err != nil {
 		t.Fatal(err)
 	}

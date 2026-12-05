@@ -852,7 +852,7 @@ h4.session-divider { margin: 10px 0; font-size: 0.72rem; font-weight: 500; color
 
 .pricing-interval { display: inline-flex; width: auto; margin: 26px auto 0; }
 .pricing-interval button { padding: 7px 18px; flex: none; }
-.pricing-tiers { grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 16px; }
+.pricing-tiers { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; }
 .pricing-tiers .pricing-card { display: flex; flex-direction: column; padding: 26px; }
 .pricing-tier-pro { border-color: var(--ink); box-shadow: 0 0 0 1px var(--ink); }
 .pricing-summary { margin: 6px 0 0; color: var(--muted); font-size: 0.78rem; line-height: 1.5; }
@@ -861,7 +861,7 @@ h4.session-divider { margin: 10px 0; font-size: 0.72rem; font-weight: 500; color
 .pricing-price > strong { color: var(--ink); font-size: clamp(2.2rem, 4vw, 2.9rem); line-height: 1; letter-spacing: -0.05em; }
 .pricing-price > span { color: var(--muted); font-size: 0.74rem; }
 .pricing-first { min-height: 1.3em; margin: 8px 0 20px; padding-bottom: 18px; border-bottom: 1px solid var(--line); color: var(--text); font-size: 0.74rem; }
-.pricing-tiers .pricing-includes { flex: 1; }
+.pricing-tiers .pricing-includes { flex: 1; align-content: start; }
 .pricing-card .btn-secondary { width: 100%; background: var(--bg); color: var(--ink); border: 1px solid var(--ink); border-radius: 6px; padding: 8px 16px; cursor: pointer; font: 500 0.86rem var(--sans); }
 .pricing-card .btn-secondary.lg, .pricing-card .btn-primary.lg { padding: 11px 16px; }
 .pricing-card button:disabled { opacity: 0.5; cursor: not-allowed; }

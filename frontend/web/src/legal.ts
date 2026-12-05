@@ -12,6 +12,30 @@ export const OPERATOR = {
   privacy: 'privacy@dlyks.io',
 } as const;
 
+/**
+ * The day the terms of service and the refund policy take effect, the one
+ * place it is set. Before the pages are merged, set it to the day they are
+ * deployed plus 7 days: the terms announce a change at least 7 days before it
+ * takes effect (art. 3). Live payments are not turned on before this day.
+ */
+export const LEGAL_EFFECTIVE_DATE = '2026-12-13';
+
+const MONTH_NAMES = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+
+/**
+ * The parts of an ISO date (YYYY-MM-DD) the locales' effectiveDate pattern
+ * names, each locale's pattern naming the same three: in English the month
+ * is its name, elsewhere its number.
+ */
+export function legalDateVars(iso: string, locale: string): { year: number; month: number | string; day: number } {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(iso);
+  if (!match) throw new Error(`not an ISO date: ${iso}`);
+  const [year, month, day] = [Number(match[1]), Number(match[2]), Number(match[3])];
+  const date = new Date(Date.UTC(year, month - 1, day));
+  if (date.getUTCFullYear() !== year || date.getUTCMonth() !== month - 1 || date.getUTCDate() !== day) throw new Error(`not a day: ${iso}`);
+  return { year, month: locale === 'en' ? MONTH_NAMES[month - 1] : month, day };
+}
+
 export type LegalDocument = 'terms' | 'refund';
 
 /** Where each document is published. */

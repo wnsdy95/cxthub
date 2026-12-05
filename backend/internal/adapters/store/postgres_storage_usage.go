@@ -6,16 +6,26 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"github.com/jackc/pgx/v5"
 	"github.com/wnsdy95/cxthub/backend/internal/domain"
 	"strings"
 	"time"
 )
 
+// storageWriteError answers the storage quota's refusal (CXT01) when an
+// upload commits as domain.ErrStorageLimit, saying which limit and how to
+// get under it.
 func storageWriteError(err error) error {
-	var state interface{ SQLState() string }
+	var state interface {
+		SQLState() string
+		Error() string
+	}
 	if errors.As(err, &state) && state.SQLState() == "CXT01" {
-		return domain.ErrStorageLimit
+		if strings.Contains(state.Error(), "repository storage limit") {
+			return fmt.Errorf("%w: this upload would take the repository past Free's 1 GiB for each repository; upload less, remove sessions, notes or documents it no longer needs, or put its space on Pro (Settings > Billing)", domain.ErrStorageLimit)
+		}
+		return fmt.Errorf("%w: this upload would take the space past what its plan includes; upload less, remove what it no longer needs, or have its plan include more, such as more Pro seats (Settings > Billing)", domain.ErrStorageLimit)
 	}
 	return err
 }

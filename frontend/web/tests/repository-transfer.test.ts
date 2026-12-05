@@ -1,6 +1,5 @@
 // A repository moves to another creator by request and acceptance, the Korean words keep the creator (the name in a
-// repository's address) apart from the owner role, and the billing page lists the repositories an account owns in
-// spaces it does not manage.
+// repository's address) apart from the owner role, and the billing page bills spaces, never a repository on its own.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { createElement, type ReactElement } from 'react';
@@ -245,21 +244,19 @@ test('accepting says what becomes of the people, the primary owner and the GitHu
   for (const value of [ko.namespace.acceptConfirm, ko.namespace.transferHint]) assert.ok(value.includes('GitHub'), value);
 });
 
-test('the billing page lists repositories owned in other spaces, once, under their own heading', () => {
+test('the billing page bills a repository only through its space: no repository rows, wherever it was moved from', () => {
   const space = (over: Partial<BillingSpace>): BillingSpace => ({ subject: { kind: 'namespace', id: 'ns_alice' }, kind: 'user', slug: 'alice', name: 'Alice',
     entitlement: { tier: 'free', quantity: 1, storage_bytes: 0 }, subscription: null, next_billing_at: null, ends_at: null, pending_approval: false,
-    payer_left: false, promotion_eligible: false, storage: { plan: '', current_bytes: 0, limit_bytes: 0, state: 'metering' }, ...over } as BillingSpace);
+    payer_left: false, promotion_eligible: false, storage: { plan: '', current_bytes: 0, limit_bytes: 0, state: 'metering' }, people: 1, required_quantity: 1, ...over });
   const shown = render(createElement(BillingSettings), [[['billing'], { promotion_until: '2027-01-01T00:00:00Z', spaces: [
     space({}),
-    space({ subject: { kind: 'repository', id: 'ws_own' }, kind: 'repository', slug: 'alice/notes', name: 'notes', parent: { kind: 'namespace', id: 'ns_alice' } }),
-    space({ subject: { kind: 'repository', id: 'ws_else' }, kind: 'repository', slug: 'acme/api', name: 'api', parent: { kind: 'namespace', id: 'ns_acme' }, elsewhere: true }),
+    space({ subject: { kind: 'namespace', id: 'ns_acme' }, kind: 'organization', slug: 'acme', name: 'Acme', people: 2, required_quantity: 2 }),
   ] }]]);
-  assert.match(shown, /Repositories of other creators/);
-  assert.match(shown, /Every owner of a repository can pay for and manage its plan/);
-  const elsewhere = shown.slice(shown.indexOf('Repositories of other creators'));
-  assert.match(elsewhere, /<code id="billing-space-repository-ws_else">acme\/api<\/code>/);
-  assert.doesNotMatch(elsewhere, /alice\/notes/, 'a repository of a space the account manages stays under it');
-  assert.equal(shown.split('acme/api</code>').length - 1, 1, 'listed once');
+  assert.doesNotMatch(shown, /Repositories of other creators/);
+  assert.doesNotMatch(shown, /billing-space-repository|billing-repositor/, 'no repository is listed on its own');
+  assert.match(shown, /<h2 id="billing-space-namespace-ns_alice">Alice: Free<\/h2>/);
+  assert.match(shown, /<h2 id="billing-space-namespace-ns_acme">Acme: Free<\/h2>/);
+  assert.equal(shown.split('Subscribe to Pro').length - 1, 2, 'the personal space and the organization each buy Pro');
 });
 
 test('a transfer shows what it moves: the creator side the repository’s size, the destination whether it fits', () => {

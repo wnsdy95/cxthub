@@ -28,7 +28,8 @@ func TestPGTransferRequestsShowWhatTheyMove(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := GrantBilling(ctx, f.st, BillingGrant{Subject: namespaceSubject(org.NamespaceID), Actor: "test-operator"}, time.Now().UTC()); err != nil {
+	// Ten seats of Pro: 100 GiB.
+	if _, err := GrantBilling(ctx, f.st, BillingGrant{Subject: namespaceSubject(org.NamespaceID), Quantity: 10, Actor: "test-operator"}, time.Now().UTC()); err != nil {
 		t.Fatal(err)
 	}
 	f.must(`SELECT cxt_storage_apply($1,'blob:held',$2,'test',true)`, org.NamespaceID, 98*domain.GiB)

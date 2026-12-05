@@ -159,18 +159,16 @@ func TestPGStorageCountsEachRepositoryAndItsSpaceOnce(t *testing.T) {
 	}
 }
 
-// Billing puts Free on a repository of its own and Basic on one with Basic;
-// a repository that its organization's Pro, its enterprise's Enterprise or
-// the operator's plan on its space covers has no limit of its own. Past its
+// Billing puts Free on a repository of its own; a repository that its
+// space's Pro (a personal space's or an organization's), its enterprise's
+// Enterprise or the operator's plan on its space covers has no limit of its
+// own. Past its
 // limit a repository takes nothing more; what it holds stays.
 func TestPGBillingPutsRepositoryPolicies(t *testing.T) {
 	f := newRepositoryStorage(t)
 	ctx := systemTestContext()
 	now := time.Now().UTC()
 	owner, _ := billingStoreUser(t, f.ids, "repo-policy")
-	repoSubject := func(id string) domain.BillingSubject {
-		return domain.BillingSubject{Kind: domain.BillingSubjectRepository, ID: id}
-	}
 	policy := func(id string) (string, int64) {
 		t.Helper()
 		var plan string
@@ -184,7 +182,8 @@ func TestPGBillingPutsRepositoryPolicies(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	basic, err := f.ids.CreateRepository(ctx, owner, "basic-"+domain.NewID("")[:8])
+	proUser, proSpace := billingStoreUser(t, f.ids, "repo-personal-pro")
+	personalPro, err := f.ids.CreateRepository(ctx, proUser, "personal-pro-"+domain.NewID("")[:8])
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -225,28 +224,26 @@ func TestPGBillingPutsRepositoryPolicies(t *testing.T) {
 	if _, err := GrantBilling(ctx, f.st, BillingGrant{Subject: namespaceSubject(pro.NamespaceID), Actor: "test-operator"}, now); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := GrantBilling(ctx, f.st, BillingGrant{Subject: domain.BillingSubject{Kind: domain.BillingSubjectEnterprise, ID: enterprise.ID}, Bundles: 1, Actor: "test-operator"}, now); err != nil {
+	if _, err := GrantBilling(ctx, f.st, BillingGrant{Subject: domain.BillingSubject{Kind: domain.BillingSubjectEnterprise, ID: enterprise.ID}, Quantity: 1, Actor: "test-operator"}, now); err != nil {
 		t.Fatal(err)
 	}
-	sub := domain.BillingSubscription{Provider: domain.BillingProviderPayPal, SubscriptionID: domain.NewID("I-"), Subject: repoSubject(basic.ID), CreatedBy: owner.ID, PlanID: "P-TEST",
-		Tier: domain.BillingTierBasic, Interval: domain.BillingMonthly, Quantity: 1, Status: domain.BillingActive, ActivatedAt: &now}
-	if _, err := f.st.SaveBillingSubscription(ctx, sub); err != nil {
+	if _, err := GrantBilling(ctx, f.st, BillingGrant{Subject: namespaceSubject(proSpace.ID), Actor: "test-operator"}, now); err != nil {
 		t.Fatal(err)
 	}
-	for _, id := range []string{free.ID, basic.ID, proRepo.ID, teamRepo.ID, memberRepo.ID} {
-		if _, err := f.st.ApplyBillingPolicies(ctx, &domain.BillingSubject{Kind: domain.BillingSubjectRepository, ID: id}, now); err != nil {
+	for _, id := range []string{free.ID, personalPro.ID, proRepo.ID, teamRepo.ID, memberRepo.ID} {
+		if _, err := f.st.ApplyRepositoryStoragePolicy(ctx, id, now); err != nil {
 			t.Fatal(err)
 		}
 	}
 	for id, want := range map[string]struct {
 		plan     string
 		included int64
-	}{free.ID: {"free", domain.GiB}, basic.ID: {"basic", 10 * domain.GiB}, proRepo.ID: {"", 0}, teamRepo.ID: {"", 0}, memberRepo.ID: {"", 0}} {
+	}{free.ID: {"free", domain.GiB}, personalPro.ID: {"", 0}, proRepo.ID: {"", 0}, teamRepo.ID: {"", 0}, memberRepo.ID: {"", 0}} {
 		if plan, included := policy(id); plan != want.plan || included != want.included {
 			t.Fatalf("repository %s: %s %d, want %s %d", id, plan, included, want.plan, want.included)
 		}
 	}
-	if changed, err := f.st.ApplyBillingPolicies(ctx, &domain.BillingSubject{Kind: domain.BillingSubjectRepository, ID: free.ID}, now); err != nil || changed != 0 {
+	if changed, err := f.st.ApplyRepositoryStoragePolicy(ctx, free.ID, now); err != nil || changed != 0 {
 		t.Fatalf("a second pass: %d %v", changed, err)
 	}
 	// A space's pass puts its repositories' policies too.
@@ -275,14 +272,14 @@ func TestPGBillingPutsRepositoryPolicies(t *testing.T) {
 	if err := f.ids.RequireStorageWritable(ctx, ctxFree); !errors.Is(err, domain.ErrStorageLimit) || !strings.Contains(err.Error(), "this repository holds") {
 		t.Fatalf("a full Free repository: %v", err)
 	}
-	if storage, err := f.st.BillingSubjectStorage(ctx, repoSubject(free.ID)); err != nil || storage.Plan != "free" || storage.LimitBytes != domain.GiB || storage.State != "read_only" || storage.GraceUntil != nil {
+	if storage, err := f.st.RepositoryBillingStorage(ctx, free.ID); err != nil || storage.Plan != "free" || storage.LimitBytes != domain.GiB || storage.State != "read_only" || storage.GraceUntil != nil {
 		t.Fatalf("the billing page's Free repository %+v %v", storage, err)
 	}
-	// Basic holds ten times as much.
-	ctxBasic := f.bind(basic.ID)
-	f.must(`SELECT cxt_storage_repository_apply($1,'blob:fill',$2,'test')`, basic.ID, 2*domain.GiB)
-	if err := f.ids.RequireStorageWritable(ctx, ctxBasic); err != nil {
-		t.Fatalf("a Basic repository with 2 GiB: %v", err)
+	// A personal space's Pro holds its repositories to the space's seats.
+	ctxPersonalPro := f.bind(personalPro.ID)
+	f.must(`SELECT cxt_storage_repository_apply($1,'blob:fill',$2,'test')`, personalPro.ID, 2*domain.GiB)
+	if err := f.ids.RequireStorageWritable(ctx, ctxPersonalPro); err != nil {
+		t.Fatalf("a repository of a personal space on Pro with 2 GiB: %v", err)
 	}
 	// A covered repository has no limit of its own.
 	f.must(`SELECT cxt_storage_repository_apply($1,'blob:fill',$2,'test')`, teamRepo.ID, 3*domain.GiB)
@@ -302,11 +299,11 @@ func TestPGBillingPutsRepositoryPolicies(t *testing.T) {
 	}
 	f.must(`UPDATE storage_repository_accounts SET predates_limits=true WHERE repository_id=$1`, old.ID)
 	for _, id := range []string{old.ID, young.ID} {
-		if _, err := f.st.ApplyBillingPolicies(ctx, &domain.BillingSubject{Kind: domain.BillingSubjectRepository, ID: id}, now); err != nil {
+		if _, err := f.st.ApplyRepositoryStoragePolicy(ctx, id, now); err != nil {
 			t.Fatal(err)
 		}
 	}
-	storage, err := f.st.BillingSubjectStorage(ctx, repoSubject(old.ID))
+	storage, err := f.st.RepositoryBillingStorage(ctx, old.ID)
 	if err != nil || storage.Plan != "free" || storage.State != "grace" || storage.GraceUntil == nil || storage.GraceLimitBytes != domain.RepositoryGraceBytes ||
 		storage.GraceUntil.Sub(now) < (domain.RepositoryGraceDays*24-1)*time.Hour || storage.GraceUntil.Sub(now) > (domain.RepositoryGraceDays*24+1)*time.Hour {
 		t.Fatalf("a repository older than the limits %+v %v", storage, err)
@@ -315,7 +312,7 @@ func TestPGBillingPutsRepositoryPolicies(t *testing.T) {
 	if err := f.exec(`SELECT cxt_storage_repository_apply($1,'blob:most',$2,'test')`, old.ID, 8*domain.GiB); err == nil || !strings.Contains(err.Error(), "repository storage limit reached") {
 		t.Fatalf("past the grace's 10 GiB: %v", err)
 	}
-	if storage, err := f.st.BillingSubjectStorage(ctx, repoSubject(young.ID)); err != nil || storage.State != "read_only" || storage.GraceUntil != nil {
+	if storage, err := f.st.RepositoryBillingStorage(ctx, young.ID); err != nil || storage.State != "read_only" || storage.GraceUntil != nil {
 		t.Fatalf("a repository made since the limits %+v %v", storage, err)
 	}
 	// The first policy decides it once: a later Free does not give a grace.
@@ -327,7 +324,7 @@ func TestPGBillingPutsRepositoryPolicies(t *testing.T) {
 	for _, bad := range []struct {
 		plan     any
 		included int64
-	}{{"free", 2 * domain.GiB}, {"pro", 100 * domain.GiB}, {nil, domain.GiB}, {"basic", domain.GiB}} {
+	}{{"free", 2 * domain.GiB}, {"pro", 100 * domain.GiB}, {nil, domain.GiB}, {"basic", domain.GiB}, {"basic", 10 * domain.GiB}} {
 		if err := f.db.QueryRow(ctx, `SELECT cxt_billing_put_repository_policy($1,$2,$3)`, free.ID, bad.plan, bad.included).Scan(&changed); err == nil || !strings.Contains(err.Error(), "no such storage policy") {
 			t.Fatalf("policy %v %d: %v", bad.plan, bad.included, err)
 		}
@@ -399,14 +396,13 @@ func TestPGRepositoryStorageAsTheRuntimeAccount(t *testing.T) {
 	if f.repository(repository.ID) <= 0 {
 		t.Fatal("the runtime account's upload was not counted by repository")
 	}
-	if _, err := conn.Exec(ctx, `UPDATE storage_repository_accounts SET plan='basic', included_bytes=10737418240 WHERE repository_id=$1`, repository.ID); err == nil || !strings.Contains(err.Error(), "permission denied") {
+	if _, err := conn.Exec(ctx, `UPDATE storage_repository_accounts SET plan='free', included_bytes=1073741824 WHERE repository_id=$1`, repository.ID); err == nil || !strings.Contains(err.Error(), "permission denied") {
 		t.Fatalf("the runtime account wrote a repository's policy: %v", err)
 	}
-	subject := domain.BillingSubject{Kind: domain.BillingSubjectRepository, ID: repository.ID}
-	if changed, err := runtime.ApplyBillingPolicies(ctx, &subject, time.Now().UTC()); err != nil || changed != 1 {
+	if changed, err := runtime.ApplyRepositoryStoragePolicy(ctx, repository.ID, time.Now().UTC()); err != nil || changed != 1 {
 		t.Fatalf("billing as the runtime account: %d %v", changed, err)
 	}
-	if storage, err := runtime.BillingSubjectStorage(ctx, subject); err != nil || storage.Plan != "free" || storage.LimitBytes != domain.GiB {
+	if storage, err := runtime.RepositoryBillingStorage(ctx, repository.ID); err != nil || storage.Plan != "free" || storage.LimitBytes != domain.GiB {
 		t.Fatalf("the runtime account reads the repository's plan %+v %v", storage, err)
 	}
 
@@ -491,7 +487,7 @@ func (p storeRepositoryPolicy) PutSpaceStoragePolicies(ctx context.Context, name
 }
 
 func (p storeRepositoryPolicy) PutRepositoryStoragePolicy(ctx context.Context, repositoryID string) error {
-	_, err := p.st.ApplyBillingPolicies(ctx, &domain.BillingSubject{Kind: domain.BillingSubjectRepository, ID: repositoryID}, time.Now().UTC())
+	_, err := p.st.ApplyRepositoryStoragePolicy(ctx, repositoryID, time.Now().UTC())
 	return err
 }
 
@@ -579,7 +575,7 @@ func TestPGFirstMeasurementHoldsNoLimitUntilMeasured(t *testing.T) {
 	// limits.
 	f.must(`UPDATE storage_repository_accounts SET measured=false, predates_limits=true WHERE repository_id=$1`, old.ID)
 	f.must(`UPDATE storage_accounts SET measured=false WHERE namespace_id=$1`, pro.NamespaceID)
-	if _, err := f.st.ApplyBillingPolicies(ctx, &domain.BillingSubject{Kind: domain.BillingSubjectRepository, ID: old.ID}, now); err != nil {
+	if _, err := f.st.ApplyRepositoryStoragePolicy(ctx, old.ID, now); err != nil {
 		t.Fatal(err)
 	}
 	if v := f.bytes(`SELECT count(*) FROM storage_repository_accounts WHERE repository_id=$1 AND plan='free' AND predates_limits AND NOT measured`, old.ID); v != 1 {
@@ -596,7 +592,7 @@ func TestPGFirstMeasurementHoldsNoLimitUntilMeasured(t *testing.T) {
 			t.Fatalf("an unmeasured subject refused an upload: %v", err)
 		}
 	}
-	if storage, err := f.st.BillingSubjectStorage(ctx, domain.BillingSubject{Kind: domain.BillingSubjectRepository, ID: old.ID}); err != nil || storage.State != "metering" {
+	if storage, err := f.st.RepositoryBillingStorage(ctx, old.ID); err != nil || storage.State != "metering" {
 		t.Fatalf("the billing page's unmeasured repository %+v %v", storage, err)
 	}
 	// The worker measures one subject a call, spaces first, until none is left.
