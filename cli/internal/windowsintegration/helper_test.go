@@ -104,11 +104,21 @@ func startHelper(t *testing.T) *helper {
 	return h
 }
 
-// do sends one command and fails the test unless the helper did it.
+// do sends one command and fails the test unless the helper did it. It
+// calls t.Fatal, so only the test's own goroutine may call it; another one
+// calls send.
 func (h *helper) do(command string) {
 	h.t.Helper()
-	if _, err := fmt.Fprintln(h.in, command); err != nil {
+	if err := h.send(command); err != nil {
 		h.t.Fatal(err)
+	}
+}
+
+// send sends one command and says whether the helper did it, within ten
+// seconds.
+func (h *helper) send(command string) error {
+	if _, err := fmt.Fprintln(h.in, command); err != nil {
+		return err
 	}
 	answer := make(chan string, 1)
 	go func() {
@@ -121,10 +131,11 @@ func (h *helper) do(command string) {
 	select {
 	case got := <-answer:
 		if got != "done" {
-			h.t.Fatalf("helper %q: %s", command, got)
+			return fmt.Errorf("helper %q: %s", command, got)
 		}
+		return nil
 	case <-time.After(10 * time.Second):
-		h.t.Fatalf("helper %q: no answer", command)
+		return fmt.Errorf("helper %q: no answer", command)
 	}
 }
 

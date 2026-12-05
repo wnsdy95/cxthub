@@ -86,16 +86,19 @@ func TestWindowsIntegrationRenameWhileAReaderHoldsTheFile(t *testing.T) {
 			t.Fatal("os.Rename replaced a file another process holds; platform.Rename's retry would not be needed")
 		}
 	}
-	released := make(chan struct{})
+	released := make(chan error, 1)
 	go func() {
+		defer close(released)
 		time.Sleep(300 * time.Millisecond)
-		reader.do("close")
-		close(released)
+		released <- reader.send("close")
 	}()
-	if err := platform.Rename(next, target); err != nil {
-		t.Fatalf("platform.Rename while the reader held the file for 300 ms: %v", err)
+	renameErr := platform.Rename(next, target)
+	if err := <-released; err != nil {
+		t.Fatal(err)
 	}
-	<-released
+	if renameErr != nil {
+		t.Fatalf("platform.Rename while the reader held the file for 300 ms: %v", renameErr)
+	}
 	if raw, err := os.ReadFile(target); err != nil || string(raw) != "update.json.tmp" {
 		t.Fatalf("the file after the rename: %q %v", raw, err)
 	}

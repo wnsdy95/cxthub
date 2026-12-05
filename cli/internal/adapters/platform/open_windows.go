@@ -43,7 +43,10 @@ func refuseReparsePoint(f *os.File, name string) (*os.File, error) {
 // FILE_SHARE_READ and FILE_SHARE_WRITE that os.Open passes, so that another
 // process may rename or delete the file meanwhile, as on Unix. The handle is
 // not inheritable (no SECURITY_ATTRIBUTES), as os.Open's is not, and it is
-// opened for synchronous I/O, as os.Open opens it.
+// opened for synchronous I/O, as os.Open opens it. Like os.Open it passes
+// FILE_FLAG_BACKUP_SEMANTICS, which a folder needs to be opened at all, so
+// that a link to a folder reaches the reparse point check of
+// openSharedNoFollow and is refused with ELOOP, not ERROR_ACCESS_DENIED.
 func openShared(name string) (*os.File, error) { return createShared(name, 0) }
 
 // openSharedNoFollow is openShared with FILE_FLAG_OPEN_REPARSE_POINT, and
@@ -67,7 +70,7 @@ func createShared(name string, flags uint32) (*os.File, error) {
 		return nil, &os.PathError{Op: "open", Path: name, Err: err}
 	}
 	h, err := syscall.CreateFile(path, syscall.GENERIC_READ, syscall.FILE_SHARE_READ|syscall.FILE_SHARE_WRITE|syscall.FILE_SHARE_DELETE,
-		nil, syscall.OPEN_EXISTING, syscall.FILE_ATTRIBUTE_NORMAL|flags, 0)
+		nil, syscall.OPEN_EXISTING, syscall.FILE_ATTRIBUTE_NORMAL|syscall.FILE_FLAG_BACKUP_SEMANTICS|flags, 0)
 	if err != nil {
 		return nil, &os.PathError{Op: "open", Path: name, Err: err}
 	}
