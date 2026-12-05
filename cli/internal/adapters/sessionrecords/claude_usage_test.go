@@ -245,7 +245,7 @@ func TestClaudeCacheOfAnEarlierLayoutIsReadAgain(t *testing.T) {
 	}
 	entry := cacheFile(cache, "claude", path)
 	var kept claudeFileCache
-	if !loadCache(entry, &kept) || kept.Layout != claudeCacheLayout || kept.Version != recordCacheVersion || recordCacheVersion != 3 {
+	if !loadCache(entry, &kept) || kept.Layout != claudeCacheLayout || kept.Version != recordCacheVersion || recordCacheVersion != 3+windowsRecordCaches {
 		t.Fatalf("the cache entry: version %d, layout %d", kept.Version, kept.Layout)
 	}
 	// An entry of the same layout is used as it is: one that holds other

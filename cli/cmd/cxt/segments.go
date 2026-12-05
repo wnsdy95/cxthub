@@ -11,6 +11,7 @@ import (
 	"github.com/wnsdy95/cxthub-cli/internal/adapters/capture"
 	"github.com/wnsdy95/cxthub-cli/internal/adapters/codec"
 	"github.com/wnsdy95/cxthub-cli/internal/adapters/gitctx"
+	"github.com/wnsdy95/cxthub-cli/internal/adapters/hostcheck"
 	"github.com/wnsdy95/cxthub-cli/internal/adapters/memory"
 	"github.com/wnsdy95/cxthub-cli/internal/adapters/providerfs"
 	"github.com/wnsdy95/cxthub-cli/internal/adapters/remotecfg"
@@ -55,6 +56,7 @@ func newSegmentUploader(cfg config, cache string) (*app.SegmentUploadService, er
 	// The label tells the uploader's own computers apart, like a device login's.
 	machine, _ := os.Hostname()
 	service := app.NewSegmentUploadService(reports, remote, remotecfg.Wrap(cfg.RepoRoot, gitctx.NewGitContextAdapter()).CurrentRepo, machine)
+	service.WithPlace(uploadingPlace(os.Getenv, remotecfg.SegmentsComputer(cfg.RepoRoot), machine))
 	// Content is masked with the repository's policy, exactly as capture
 	// does, and always sent as the whole document: the one format the server
 	// reads. A preference for root documents that an earlier version kept in
@@ -184,6 +186,8 @@ func segmentLocalFacts(ctx context.Context, cwd string) app.SegmentLocalFacts {
 	}
 	// What this computer says about updating cxt itself, without the network.
 	facts.Update = updateFacts(ctx, root, facts.Collector)
+	// The folder the repository is in, on Windows and in WSL.
+	facts.Host = hostcheck.Facts(root)
 	return facts
 }
 
@@ -229,4 +233,24 @@ func newSessionFork(cfg config) *app.SessionForkService {
 	return app.NewSessionForkService(gitctx.NewForkBranches(), remote, remotecfg.Wrap(cfg.RepoRoot, gitctx.NewGitContextAdapter()).CurrentRepo,
 		map[domain.ProviderKind]outbound.ProviderCodec{domain.ProviderClaude: codec.NewClaudeCodec(), domain.ProviderCodex: codec.NewCodexCodec()},
 		map[domain.ProviderKind]outbound.SessionMaterializer{domain.ProviderClaude: adaptersession.NewClaudeMaterializer(), domain.ProviderCodex: adaptersession.NewCodexMaterializer()})
+}
+
+// uploadingPlace reads where this run is from the environment Claude Code
+// gives the commands of a cloud session: CLAUDE_CODE_REMOTE is "true" there,
+// CLAUDE_CODE_REMOTE_SESSION_ID names the cloud session and
+// CLAUDE_CODE_SESSION_ID the session's records on this computer. Without all
+// three it says nothing of a cloud session. The computer's name is given only
+// when the user turned segments.computer on.
+func uploadingPlace(getenv func(string) string, shareComputer bool, machine string) domain.UploadingPlace {
+	var place domain.UploadingPlace
+	if getenv("CLAUDE_CODE_REMOTE") == "true" {
+		link := domain.CloudSessionLinkFromRemoteID(getenv("CLAUDE_CODE_REMOTE_SESSION_ID"))
+		if id := getenv("CLAUDE_CODE_SESSION_ID"); link != "" && domain.ValidAnchoredSessionID(id) {
+			place.CloudSession, place.SessionID = link, id
+		}
+	}
+	if shareComputer {
+		place.Computer = machine
+	}
+	return place
 }

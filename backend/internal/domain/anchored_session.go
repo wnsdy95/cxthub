@@ -116,6 +116,11 @@ type AnchoredCommit struct {
 	AuthoredAt  *time.Time `json:"authored_at,omitempty"`
 	AuthorEmail string     `json:"author_email,omitempty"`
 	Subject     string     `json:"subject,omitempty"`
+	// Session is the cloud session the commit's Claude-Session trailer
+	// names: the session that made the commit, wherever the segment was
+	// worked. The trailer is in the commit message, so it says nothing the
+	// commit does not.
+	Session string `json:"session,omitempty"`
 }
 
 // AnchoredSegment is the part of a session that ends at one or more commits.
@@ -123,6 +128,9 @@ type AnchoredSegment struct {
 	AnchoredRange
 	ClosesTurn bool             `json:"closes_turn"`
 	Commits    []AnchoredCommit `json:"commits"`
+	// Origin is where the segment was worked, as the uploader's CLI read it;
+	// absent in a report from before it was read.
+	Origin *AnchoredOrigin `json:"origin,omitempty"`
 	// Hidden is set only in what another account reads: the segment keeps its
 	// place, so segment numbers mean the same to everyone, and says nothing
 	// else. A report never carries it.
@@ -148,9 +156,82 @@ type AnchoredUncommitted struct {
 	Turns    []AnchoredTurnMark `json:"turns,omitempty"`
 	Places   []AnchoredPlace    `json:"places"`
 	Unplaced bool               `json:"unplaced"`
+	// Origin is where the part was worked, as for a segment.
+	Origin *AnchoredOrigin `json:"origin,omitempty"`
 	// Partial is set only in what another account reads: the part is open up
 	// to here and goes on. A report never carries it.
 	Partial bool `json:"partial,omitempty"`
+}
+
+// Where a segment was worked: a cloud session (Claude Code on the web), Claude
+// Code on a computer of the user's, Codex, or a place its records do not
+// name.
+const (
+	AnchoredOriginCloud   = "cloud"
+	AnchoredOriginLocal   = "local"
+	AnchoredOriginCodex   = "codex"
+	AnchoredOriginUnknown = "unknown"
+)
+
+// anchoredCloudSession is the address of a Claude Code session on the web,
+// the only link a report may carry.
+var anchoredCloudSession = regexp.MustCompile(`^https://claude\.ai/code/session_[A-Za-z0-9]{1,64}$`)
+
+// ValidAnchoredCloudSession reports whether link is the address of a Claude
+// Code session on the web.
+func ValidAnchoredCloudSession(link string) bool { return anchoredCloudSession.MatchString(link) }
+
+// AnchoredOrigin is where a segment, or the part after the last commit, was
+// worked. Session is the cloud session's address, given only for a cloud
+// part whose session uploaded it. Computer is the name of the computer, given
+// only for a local or Codex part, and only when its user chose to share it;
+// like the machine label it is the uploader's alone.
+type AnchoredOrigin struct {
+	Kind     string `json:"kind"`
+	Session  string `json:"session,omitempty"`
+	Computer string `json:"computer,omitempty"`
+}
+
+func (o *AnchoredOrigin) validate(what string) error {
+	if o == nil {
+		return nil
+	}
+	if !anchoredOneOf(o.Kind, AnchoredOriginCloud, AnchoredOriginLocal, AnchoredOriginCodex, AnchoredOriginUnknown) {
+		return anchoredInvalid("%s was worked in an unknown kind of place", what)
+	}
+	if o.Session != "" && (o.Kind != AnchoredOriginCloud || !ValidAnchoredCloudSession(o.Session)) {
+		return anchoredInvalid("%s names a session that is not a cloud session's address", what)
+	}
+	if o.Computer != "" && (o.Kind == AnchoredOriginCloud || o.Kind == AnchoredOriginUnknown || !anchoredText(o.Computer, anchoredNameLimit, true)) {
+		return anchoredInvalid("%s names a computer only as plain text, and only for a part worked on one", what)
+	}
+	return nil
+}
+
+// shared is the origin as another account reads it, anonymous readers too:
+// never the computer's name, which is the uploader's alone, and the cloud
+// session's address only when one of commits, the part's own, already names
+// it in its Claude-Session trailer. The commit message says that much to
+// whoever reads the commit; otherwise the address is the uploader's alone.
+func (o *AnchoredOrigin) shared(commits []AnchoredCommit) *AnchoredOrigin {
+	if o == nil {
+		return nil
+	}
+	out := &AnchoredOrigin{Kind: o.Kind}
+	for _, commit := range commits {
+		if o.Session != "" && commit.Session == o.Session {
+			out.Session = o.Session
+		}
+	}
+	return out
+}
+
+func (o *AnchoredOrigin) clone() *AnchoredOrigin {
+	if o == nil {
+		return nil
+	}
+	out := *o
+	return &out
 }
 
 // AnchoredTurnMark is where one turn begins: the position of its first record
@@ -300,6 +381,10 @@ type AnchoredSummaryCommit struct {
 	// provider was read: nothing is then known to be there, or missing.
 	OnRemote *bool    `json:"on_remote,omitempty"`
 	Copies   []string `json:"copies,omitempty"`
+	// Session is the cloud session the commit's Claude-Session trailer
+	// names, and Origin where the segment the commit ends was worked.
+	Session string          `json:"session,omitempty"`
+	Origin  *AnchoredOrigin `json:"origin,omitempty"`
 	// Open, OpenPart and OpensUnstored are set only in the uploader's own
 	// summaries. Open says whether the segment the commit ends is open to the
 	// team, as what counts of the stored publication says. OpenPart is true
@@ -330,6 +415,8 @@ type AnchoredSummaryUncommitted struct {
 	EndedAt   *time.Time      `json:"ended_at,omitempty"`
 	Places    []AnchoredPlace `json:"places"`
 	Unplaced  bool            `json:"unplaced"`
+	// Origin is where the part was worked.
+	Origin *AnchoredOrigin `json:"origin,omitempty"`
 	// The fields below are set only in the uploader's own summaries. Open
 	// is AnchoredOpenWhole, AnchoredOpenPartial or AnchoredOpenNone, as what
 	// counts of the stored publication says; OpenBy is what opened its
@@ -514,6 +601,12 @@ func (b AnchoredSessionBody) Validate() error {
 			if !anchoredText(commit.AuthorEmail, anchoredNameLimit, false) || len(commit.Subject) > 1024 {
 				return anchoredInvalid("commit %s has an oversized author or subject", commit.SHA[:12])
 			}
+			if commit.Session != "" && !ValidAnchoredCloudSession(commit.Session) {
+				return anchoredInvalid("commit %s names a session that is not a cloud session's address", commit.SHA[:12])
+			}
+		}
+		if err := segment.Origin.validate(fmt.Sprintf("segment %d", index+1)); err != nil {
+			return err
 		}
 		next = segment.LastOrdinal + 1
 	}
@@ -530,6 +623,9 @@ func (b AnchoredSessionBody) Validate() error {
 		}
 		if part.Partial {
 			return anchoredInvalid("the uncommitted part is marked partial; a report holds all of it")
+		}
+		if err := part.Origin.validate("the uncommitted part"); err != nil {
+			return err
 		}
 		if len(part.Turns) > anchoredTurnLimit {
 			return anchoredInvalid("too many turns")
@@ -606,6 +702,7 @@ func (b AnchoredSessionBody) Canonical() AnchoredSessionBody {
 			commits[position] = commit
 		}
 		segment.Commits = commits
+		segment.Origin = segment.Origin.clone()
 		out.Segments[index] = segment
 	}
 	if b.Spawn != nil {
@@ -621,6 +718,7 @@ func (b AnchoredSessionBody) Canonical() AnchoredSessionBody {
 		part := *b.Uncommitted
 		part.StartedAt, part.EndedAt = utc(part.StartedAt), utc(part.EndedAt)
 		part.Places = append([]AnchoredPlace{}, part.Places...)
+		part.Origin = part.Origin.clone()
 		part.Turns = nil
 		for _, turn := range b.Uncommitted.Turns {
 			turn.StartedAt = utc(turn.StartedAt)
@@ -667,12 +765,12 @@ func (s AnchoredSession) Summary() AnchoredSessionSummary {
 	for index, segment := range body.Segments {
 		for _, commit := range segment.Commits {
 			summary.Commits = append(summary.Commits, AnchoredSummaryCommit{SHA: commit.SHA, SegmentNo: index + 1, Rule: commit.Rule,
-				Subject: commit.Subject, CreatedAt: commit.CreatedAt, AuthoredAt: commit.AuthoredAt})
+				Subject: commit.Subject, CreatedAt: commit.CreatedAt, AuthoredAt: commit.AuthoredAt, Session: commit.Session, Origin: segment.Origin.clone()})
 		}
 	}
 	if part := body.Uncommitted; part != nil {
 		summary.Uncommitted = &AnchoredSummaryUncommitted{Commands: part.Commands, StartedAt: part.StartedAt, EndedAt: part.EndedAt,
-			Places: append([]AnchoredPlace{}, part.Places...), Unplaced: part.Unplaced}
+			Places: append([]AnchoredPlace{}, part.Places...), Unplaced: part.Unplaced, Origin: part.Origin.clone()}
 	}
 	return summary
 }
@@ -738,9 +836,9 @@ func (c anchoredCoverage) openEnd(part AnchoredUncommitted) int {
 // open, by what counts of the stored ranges (CountedRanges; a range that is
 // not honoured opens nothing here either). A segment that is not open keeps its place and says nothing else, so
 // a segment number means the same to everyone. The uncommitted part is cut to
-// its open beginning. Worktree names, the machine label, the agent calls, the
-// turn marks and the content document's hash are the uploader's alone; the
-// conversation is read through the session, never by that hash. It answers
+// its open beginning. Worktree names, the machine label, the computer's name
+// where a part was worked, the agent calls, the turn marks and the content
+// document's hash are the uploader's alone; the conversation is read through the session, never by that hash. It answers
 // false when nothing of the session is open.
 func (s AnchoredSession) OpenView(open []AnchoredPublishedRange) (AnchoredSession, bool) {
 	cover := anchoredCovered(open)
@@ -764,6 +862,7 @@ func (s AnchoredSession) OpenView(open []AnchoredPublishedRange) (AnchoredSessio
 		for position := range segment.Commits {
 			segment.Commits[position].AuthorEmail = ""
 		}
+		segment.Origin = segment.Origin.shared(segment.Commits)
 		view.Segments[index] = segment
 		view.Records += segment.LastOrdinal - segment.FirstOrdinal + 1
 		view.Commands += segment.Commands
@@ -773,6 +872,12 @@ func (s AnchoredSession) OpenView(open []AnchoredPublishedRange) (AnchoredSessio
 		if end := cover.openEnd(*part); end > part.FirstOrdinal {
 			cut := AnchoredUncommitted{AnchoredRange: AnchoredRange{FirstOrdinal: part.FirstOrdinal, LastOrdinal: end - 1, StartedAt: part.StartedAt, FirstEvent: part.FirstEvent},
 				Places: []AnchoredPlace{}, Partial: end <= part.LastOrdinal}
+			// Where the part was worked is read from all its records, so it
+			// is said only of a part open as a whole: of a part open in
+			// part it could tell of records that are not open.
+			if !cut.Partial {
+				cut.Origin = part.Origin.shared(nil)
+			}
 			if cut.Partial {
 				for _, span := range PublishedEvents(open) {
 					if span[0] <= part.FirstEvent && part.FirstEvent <= span[1] && span[1]-part.FirstEvent > cut.Events {
@@ -824,7 +929,7 @@ func (s AnchoredSession) OpenSummary(open []AnchoredPublishedRange) (AnchoredSes
 		summary.Segments++
 		for _, commit := range segment.Commits {
 			summary.Commits = append(summary.Commits, AnchoredSummaryCommit{SHA: commit.SHA, SegmentNo: index + 1, Rule: commit.Rule,
-				Subject: commit.Subject, CreatedAt: commit.CreatedAt, AuthoredAt: commit.AuthoredAt})
+				Subject: commit.Subject, CreatedAt: commit.CreatedAt, AuthoredAt: commit.AuthoredAt, Session: commit.Session, Origin: segment.Origin.clone()})
 		}
 	}
 	return summary, true

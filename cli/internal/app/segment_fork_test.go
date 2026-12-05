@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -201,7 +202,13 @@ func TestForkContinuesAConversationUpToACommitAsANewSession(t *testing.T) {
 		t.Fatalf("encoded: %d written: %v", len(f.claude.encoded), f.written.written)
 	}
 	sent := f.claude.encoded[0]
-	if sent.Envelope.SourceProvider != domain.ProviderClaude || sent.Envelope.SessionOriginID != "session-1" || sent.Envelope.Cwd != "/work/app" ||
+	// The session records the folder as an absolute path of this system: on
+	// Windows, /work/app is on the current drive.
+	wantCwd, err := filepath.Abs("/work/app")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if sent.Envelope.SourceProvider != domain.ProviderClaude || sent.Envelope.SessionOriginID != "session-1" || sent.Envelope.Cwd != wantCwd ||
 		sent.Events[0].Blocks[0].Text != "Plan the parser." || sent.Events[3].Blocks[0].Text != "Written and committed." {
 		t.Fatalf("the conversation that was written: %+v", sent)
 	}

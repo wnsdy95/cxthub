@@ -37,3 +37,36 @@ func TestSegmentsAutoIsOnUnlessTurnedOff(t *testing.T) {
 		t.Fatalf("an unknown value: %v", err)
 	}
 }
+
+// The computer's name is sent with session reports only after the user
+// turned it on; a repository whose settings cannot be read never sends it.
+func TestSegmentsComputerIsOffUnlessTurnedOn(t *testing.T) {
+	ctx := context.Background()
+	root := t.TempDir()
+	if SegmentsComputer(root) {
+		t.Fatal("the default must be off")
+	}
+	if err := configFixtureSave(root, Remotes{"origin": "http://127.0.0.1:8907/acme/demo"}); err != nil {
+		t.Fatal(err)
+	}
+	if SegmentsComputer(root) {
+		t.Fatal("a repository with settings but no choice keeps the default")
+	}
+	if err := SetSegmentsComputer(ctx, root, "on"); err != nil || !SegmentsComputer(root) {
+		t.Fatalf("turned on: %v computer=%v", err, SegmentsComputer(root))
+	}
+	if remotes, err := Load(root); err != nil || remotes["origin"] == "" {
+		t.Fatalf("remotes after the change: %v %v", remotes, err)
+	}
+	for _, off := range []string{"off", ""} {
+		if err := SetSegmentsComputer(ctx, root, "on"); err != nil {
+			t.Fatal(err)
+		}
+		if err := SetSegmentsComputer(ctx, root, off); err != nil || SegmentsComputer(root) {
+			t.Fatalf("turned off with %q: %v", off, err)
+		}
+	}
+	if err := SetSegmentsComputer(ctx, root, "yes"); err == nil || SegmentsComputer(root) {
+		t.Fatalf("an unknown value: %v", err)
+	}
+}

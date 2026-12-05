@@ -9,6 +9,15 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- Each segment of a session says where it was worked: a cloud session (with
+  its address when cxt ran inside it), Claude Code on a computer, Codex, or
+  unknown, read from the session's own records. A commit's `Claude-Session:`
+  trailer links it to the cloud session that made it. The Sessions view shows
+  it on each segment and commit, and the MCP tools `session_list`,
+  `session_read` and `session_commit` answer it as `worked_in` and
+  `made_by_session`. The computer's name is sent only after
+  `cxt config segments.computer on`, and only its uploader reads it. A CLI
+  sends older servers the report without these fields.
 - Paid plans on a hosted CXTHub, bought through PayPal subscriptions, with
   no limit on people in any plan, each for one unit: Free (1 GiB for each
   repository, any number of repositories), Basic for one repository ($12 a
@@ -168,6 +177,19 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   runs it, and refuses settings whose file names differ only in case. Linux
   and macOS are unchanged.
 
+- The Windows preview of `cxt` (`CXT_WINDOWS_PREVIEW=1`) waits for the Git
+  process that pushes by a handle of it found among the pre-push hook's
+  ancestors (Git for Windows' sh passes no Windows process number), asks the
+  update question in Windows terminals and Git Bash, runs the background
+  update check from the system drive, reads Claude Code's managed settings
+  at `C:\Program Files\ClaudeCode\managed-settings.json`, and rewrites
+  cxt's hook scripts that a CRLF checkout broke. `cxt doctor` warns about a
+  hooks folder inside the worktree, a repository in a OneDrive folder and a
+  clone shared between Windows and WSL (also from the Linux build in WSL,
+  for a clone under `/mnt/<drive>`), and names `winget install SQLite.SQLite`
+  for Codex records that need sqlite3. macOS, and Linux outside WSL, are
+  unchanged.
+
 ### Fixed
 
 - A `cxt push` and the automatic collector no longer undo each other's
@@ -181,12 +203,22 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   keeps the newer report. A push or resend that finds a session busy says so
   and waits at most three minutes for it; where the locks cannot be made it
   says so and uploads without them.
+- An organization's page no longer logs a 404 in the browser console: the
+  page asks for a person's token activity only once the name is known to be a
+  person's. A member's organization page no longer waits for the list of
+  every organization the member belongs to: `GET /public/namespaces/{slug}`
+  now tells a signed-in caller their role in the organization
+  (`viewer_role`), so the organization's own reads start at once, and the
+  member list is read only on the tabs that show it. The policies tab reads
+  the inherited policy once instead of twice.
+
 - `cxt help` shows `cxt update auto` without a value, which says whether
   automatic updates are on, says that `cxt secrets --rotate` is for a push
   only, and names the placeholders of `cxt login`, `cxt secrets` and
   `cxt hook` as their own usage does. New tests fail when `cxt help` and the
   CLI reference show different commands or subcommands, or when a README shows
   a command or flag cxt refuses.
+
 - A commit's summary says what was done in the segment of the session that
   ends at that commit. cxt wrote it from the whole conversation up to the
   commit, on the newest summary the coding tool had written when it compacted

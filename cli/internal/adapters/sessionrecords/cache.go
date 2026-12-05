@@ -89,11 +89,11 @@ func storeCache(path string, value any) bool {
 // claudeCacheLayout changes whenever the Claude Code reader makes something
 // else of the same session file, as when it began reading each answer's
 // token usage (layout 1) and where each command's own text took it and what
-// it committed (layout 2). An entry of another layout, such as one an
+// it committed (layout 2), and where each record was written (layout 3). An entry of another layout, such as one an
 // earlier cxt wrote, is read again from the file and replaced. It is the
 // Claude reader's own, so that the Codex cache, which recordCacheVersion
 // also guards and which takes much longer to make again, is kept.
-const claudeCacheLayout = 2
+const claudeCacheLayout = 3
 
 // claudeFileCache is a parsed session file with the stamp it was parsed at.
 // Calls holds every tool call of the file, so that one entry answers a read
@@ -102,10 +102,12 @@ const claudeCacheLayout = 2
 type claudeFileCache struct {
 	Version int
 	// Layout is claudeCacheLayout; an entry from before it has none.
-	Layout       int
-	Stamp        sourceStamp
-	Session      string
-	Items        []domain.RecordedItem
+	Layout  int
+	Stamp   sourceStamp
+	Session string
+	Items   []domain.RecordedItem
+	// Origins is where each of Items was written, in the same order.
+	Origins      []domain.SessionOrigin
 	Calls        map[string]string
 	Runs         map[string]claudeRun
 	BadLines     int

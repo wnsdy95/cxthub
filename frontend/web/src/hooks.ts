@@ -29,9 +29,9 @@ export function useRepositories(enabled = true) {
   const authed = useAuthed();
   return useQuery({ queryKey: ['repositories'], queryFn: api.listRepositories, enabled: authed && enabled });
 }
-export function useOrganizations() {
+export function useOrganizations(enabled = true) {
   const authed = useAuthed();
-  return useQuery({ queryKey: ['organizations'], queryFn: api.listOrganizations, enabled: authed });
+  return useQuery({ queryKey: ['organizations'], queryFn: api.listOrganizations, enabled: authed && enabled });
 }
 export function useCreateOrganization() {
   const qc = useQueryClient();
@@ -69,6 +69,8 @@ export function useUpdateOrganizationMember() {
       void qc.invalidateQueries({ queryKey: ['organization-repositories', v.organizationId] });
       void qc.invalidateQueries({ queryKey: ['repositories'] });
       void qc.invalidateQueries({ queryKey: ['organizations'] });
+      // The viewer's own role comes with the organization's name.
+      void qc.invalidateQueries({ queryKey: ['publicNamespace'] });
     },
   });
 }
@@ -83,6 +85,7 @@ export function useRemoveOrganizationMember() {
       void qc.invalidateQueries({ queryKey: ['teamMembers', v.organizationId] });
       void qc.invalidateQueries({ queryKey: ['repositories'] });
       void qc.invalidateQueries({ queryKey: ['organizations'] });
+      void qc.invalidateQueries({ queryKey: ['publicNamespace'] });
     },
   });
 }
@@ -105,6 +108,7 @@ export function useUpdateOrganizationPolicy() {
       await Promise.all([
         qc.invalidateQueries({ queryKey: ['repositories'] }),
         qc.invalidateQueries({ queryKey: ['organization-repositories', policy.organization_id] }),
+        qc.invalidateQueries({ queryKey: ['organizationEffectivePolicy', policy.organization_id] }),
       ]);
     },
   });
@@ -564,7 +568,11 @@ export function useLogin() {
       return api.exchangeSession(idp); // Server sets session cookie via Set-Cookie
     },
     // Immediately fill me cache to transition gate to logged-in state (cookie is already set).
-    onSuccess: (res) => qc.setQueryData<User>(['me'], res.user),
+    // A profile's answer depends on who reads it: an organization's tells the viewer's role.
+    onSuccess: (res) => {
+      qc.setQueryData<User>(['me'], res.user);
+      void qc.invalidateQueries({ queryKey: ['publicNamespace'] });
+    },
   });
 }
 
