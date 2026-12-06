@@ -21,6 +21,7 @@ import (
 	"github.com/wnsdy95/cxthub/backend/internal/domain"
 	"github.com/wnsdy95/cxthub/backend/internal/ports/inbound"
 	"github.com/wnsdy95/cxthub/backend/internal/ports/outbound"
+	"github.com/wnsdy95/cxthub/backend/internal/telemetry"
 )
 
 const (
@@ -165,7 +166,8 @@ func NewServerWithOrigins(contextBackend RepositoryLister, identity IdentityBack
 	mux.HandleFunc("POST /mcp", s.mcpRateLimit(mcpGate, s.mcpPost))
 	mux.HandleFunc("GET /mcp", s.mcpMethodNotAllowed)
 	mux.HandleFunc("DELETE /mcp", s.mcpMethodNotAllowed)
-	s.handler = s.withHeaders(mux)
+	// Error tracking is on only when SENTRY_DSN is set; it wraps the mux itself so that the matched route names what it reports.
+	s.handler = s.withHeaders(telemetry.Handle(mux))
 	return s, nil
 }
 

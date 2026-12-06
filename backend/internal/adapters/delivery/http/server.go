@@ -158,7 +158,7 @@ func splitCSV(s string) []string {
 // Handler returns an http.Handler with all routes registered (go 1.22+ method-pattern routing).
 func (s *Server) Handler() http.Handler {
 	mux := s.routes()
-	return s.withSecurityHeaders(s.withCORS(s.withCSRF(s.withCorrelation(s.withDocumentIdentityPeer(withRepoIDSource(s.withUploadToken(mux)))))))
+	return s.withSecurityHeaders(s.withCORS(s.withCSRF(s.withCorrelation(s.withDocumentIdentityPeer(withRepoIDSource(s.withUploadToken(trackErrors(mux))))))))
 }
 
 // routes registers every route on a new mux.
@@ -782,6 +782,8 @@ func mapError(err error) (code string, status int) {
 		return "doc_range_index_unavailable", http.StatusServiceUnavailable
 	case errors.Is(err, domain.ErrFederationUnavailable):
 		return "identity_connection_unavailable", http.StatusServiceUnavailable
+	case errors.Is(err, domain.ErrAuditSinkUnavailable):
+		return "audit_sink_unavailable", http.StatusServiceUnavailable
 	case errors.Is(err, domain.ErrVerifiedDomainRequired):
 		return "verified_domain_required", http.StatusConflict
 	case errors.Is(err, domain.ErrRecentIdentityLogin):
@@ -830,6 +832,10 @@ func mapError(err error) (code string, status int) {
 		return "setting_change_no_recipient", http.StatusConflict
 	case errors.Is(err, domain.ErrSettingChangeRateLimited):
 		return "rate_limited", http.StatusTooManyRequests
+	case errors.Is(err, domain.ErrSearchTooBroad):
+		return "search_too_broad", http.StatusUnprocessableEntity
+	case errors.Is(err, domain.ErrSearchBusy):
+		return "search_busy", http.StatusTooManyRequests
 	case errors.Is(err, domain.ErrUploadTokenLimit):
 		return "upload_token_limit", http.StatusConflict
 	case errors.Is(err, domain.ErrUsageUnavailable):

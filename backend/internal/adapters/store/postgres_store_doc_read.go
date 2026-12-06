@@ -7,8 +7,10 @@ import (
 	"encoding/json"
 	"errors"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/wnsdy95/cxthub/backend/internal/domain"
 	"github.com/wnsdy95/cxthub/backend/internal/ports/outbound"
 )
@@ -185,27 +187,59 @@ func (s *PostgresStore) BackfillReadIndexes(ctx context.Context, progress func(i
 	return nil
 }
 
+// matchingDocTimeout bounds the text match of one search. The match is over
+// the search text of every indexed event; a query that matches very much of it
+// would otherwise hold a database CPU for as long as it runs.
+const matchingDocTimeout = "2s"
+
 // MatchingDocHashes evaluates the trigram query once for the whole repository.
 // Unindexed legacy documents remain candidates until the backfill completes.
+//
+// A query shorter than domain.AnchoredSearchTextMin matches no document: no
+// trigram index serves it, and it would scan every event's text. The match
+// runs under a statement timeout in its own savepoint (or transaction), and a
+// match that runs past it answers domain.ErrSearchTooBroad.
 func (s *PostgresStore) MatchingDocHashes(ctx context.Context, repo domain.ContentHash, q string) (map[domain.ContentHash]bool, error) {
 	if err := validateHash(repo); err != nil {
 		return nil, err
 	}
+	if utf8.RuneCountInString(q) < domain.AnchoredSearchTextMin {
+		return map[domain.ContentHash]bool{}, nil
+	}
+	tx, err := s.db(ctx).Begin(ctx)
+	if err != nil {
+		return nil, err
+	}
+	// Read only: the savepoint, and the timeout set in it, end with it.
+	defer rollbackPG(tx)
+	if _, err := tx.Exec(ctx, `SET LOCAL statement_timeout = '`+matchingDocTimeout+`'`); err != nil {
+		return nil, err
+	}
 	pattern := "%" + strings.NewReplacer(`\`, `\\`, "%", `\%`, "_", `\_`).Replace(q) + "%"
-	rows, err := s.db(ctx).Query(ctx, `WITH matching AS MATERIALIZED (SELECT hash FROM doc_search_events_v2 WHERE search_lower LIKE $2 ESCAPE '\')
+	rows, err := tx.Query(ctx, `WITH matching AS MATERIALIZED (SELECT hash FROM doc_search_events_v2 WHERE search_lower LIKE $2 ESCAPE '\')
 	SELECT DISTINCT e.doc_hash FROM matching m JOIN doc_read_event_locations_current e ON e.event_hash=m.hash JOIN repo_blobs rb ON rb.hash=e.doc_hash AND rb.kind='doc' AND rb.repo_id=$1
 	UNION SELECT rb.hash FROM repo_blobs rb LEFT JOIN doc_read_index_current i ON i.hash=rb.hash WHERE rb.repo_id=$1 AND rb.kind='doc' AND i.hash IS NULL`, string(repo), pattern)
 	if err != nil {
-		return nil, err
+		return nil, searchTimeout(err)
 	}
 	defer rows.Close()
 	out := map[domain.ContentHash]bool{}
 	for rows.Next() {
 		var h domain.ContentHash
 		if err = rows.Scan(&h); err != nil {
-			return nil, err
+			return nil, searchTimeout(err)
 		}
 		out[h] = true
 	}
-	return out, rows.Err()
+	return out, searchTimeout(rows.Err())
+}
+
+// searchTimeout answers domain.ErrSearchTooBroad for a statement the timeout
+// cancelled (SQLSTATE 57014).
+func searchTimeout(err error) error {
+	var pgErr *pgconn.PgError
+	if errors.As(err, &pgErr) && pgErr.Code == "57014" {
+		return domain.ErrSearchTooBroad
+	}
+	return err
 }

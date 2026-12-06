@@ -11,6 +11,8 @@ import (
 type requestWriter struct {
 	http.ResponseWriter
 	method, path string
+	// cause is the text of the last internal error answered, which error tracking reads (see internalCause).
+	cause string
 }
 
 // Unwrap lets http.ResponseController reach the writer of the connection,
@@ -30,9 +32,35 @@ func logInternalError(w http.ResponseWriter, cause string) {
 		cause = strings.ToValidUTF8(cause[:internalErrorLogBytes], "") + "…"
 	}
 	request := w.Header().Get("X-Request-ID")
-	if named, ok := w.(*requestWriter); ok {
+	if named := namedWriter(w); named != nil {
+		named.cause = cause
 		log.Printf("internal error: %s %q (%s): %q", named.method, named.path, request, cause)
 		return
 	}
 	log.Printf("internal error (%s): %q", request, cause)
+}
+
+// namedWriter finds the request's writer behind any writers that wrap it, such
+// as the one error tracking puts around the handler.
+func namedWriter(w http.ResponseWriter) *requestWriter {
+	for w != nil {
+		if named, ok := w.(*requestWriter); ok {
+			return named
+		}
+		wrapper, ok := w.(interface{ Unwrap() http.ResponseWriter })
+		if !ok {
+			return nil
+		}
+		w = wrapper.Unwrap()
+	}
+	return nil
+}
+
+// internalCause is what the last internal error answered on this writer said,
+// for error tracking, which redacts it before it leaves the process.
+func internalCause(w http.ResponseWriter) string {
+	if named := namedWriter(w); named != nil {
+		return named.cause
+	}
+	return ""
 }

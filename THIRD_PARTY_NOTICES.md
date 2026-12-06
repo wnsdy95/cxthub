@@ -25,7 +25,8 @@ runtime and may include the following libraries:
 | `github.com/jonboulle/clockwork` | Apache-2.0 |
 | `github.com/mattermost/xml-roundtrip-validator` | Apache-2.0 |
 | `github.com/russellhaering/goxmldsig` | Apache-2.0 |
-| `golang.org/x/crypto`, `x/oauth2`, `x/sync`, and `x/text` | BSD-3-Clause |
+| `github.com/getsentry/sentry-go` | MIT |
+| `golang.org/x/crypto`, `x/oauth2`, `x/sync`, `x/sys`, and `x/text` | BSD-3-Clause |
 
 Test-only dependencies listed in the Go module files are not linked into the
 release binaries.
@@ -41,6 +42,7 @@ The web application directly uses these packages:
 | Zustand | MIT |
 | Firebase JavaScript SDK | Apache-2.0 |
 | Vite and `@vitejs/plugin-react` | MIT |
+| Sentry JavaScript SDK (`@sentry/react`) and `@sentry/vite-plugin` | MIT |
 | TypeScript | Apache-2.0 |
 | esbuild | MIT |
 

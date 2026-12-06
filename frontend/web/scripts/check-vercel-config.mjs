@@ -26,7 +26,7 @@ process.env.CXT_MCP_ORIGIN = 'https://cxthub-mcp.onrender.com';
 process.env.VITE_FIREBASE_API_KEY = 'AIzaSyExampleFirebaseWebApiKey123456';
 process.env.VITE_FIREBASE_AUTH_DOMAIN = 'example-firebase-project.firebaseapp.com';
 process.env.VITE_FIREBASE_PROJECT_ID = 'example-firebase-project';
-const { config, normalizeApiOrigin, normalizeFirebaseWebConfig } = await import('../vercel.mjs');
+const { config, normalizeApiOrigin, normalizeFirebaseWebConfig, sentryIngestOrigin } = await import('../vercel.mjs');
 
 const serializedConfig = JSON.parse(JSON.stringify(config));
 assert.deepEqual(serializedConfig, config);
@@ -79,6 +79,39 @@ assert.deepEqual(directives.get('form-action'), ["'self'"]);
 assert.deepEqual(directives.get('frame-src'), [
   'https://*.firebaseapp.com', 'https://accounts.google.com',
 ]);
+// Without a Sentry DSN the policy lets the page connect to Firebase and to itself only.
+assert.deepEqual(directives.get('connect-src'), [
+  "'self'", 'https://*.googleapis.com', 'https://securetoken.googleapis.com', 'https://identitytoolkit.googleapis.com',
+], 'a build without VITE_SENTRY_DSN adds nothing to connect-src');
+// With one, the origin of its DSN is added to connect-src and to no other directive, and the script policy stays narrow.
+function policyWith(dsn) {
+  const result = spawnSync(process.execPath, ['--input-type=module', '-e',
+    "const { config } = await import('./vercel.mjs'); process.stdout.write(config.headers[0].headers.find((h) => h.key === 'Content-Security-Policy').value);",
+  ], { cwd: new URL('..', import.meta.url), env: { ...process.env, VITE_SENTRY_DSN: dsn }, encoding: 'utf8' });
+  return result;
+}
+const withSentry = policyWith(' https://examplekey@o123456.ingest.us.sentry.io/4510000000000001 ');
+assert.equal(withSentry.status, 0, withSentry.stderr);
+assert.equal(withSentry.stdout, policy.replace("https://identitytoolkit.googleapis.com;", 'https://identitytoolkit.googleapis.com https://o123456.ingest.us.sentry.io;'),
+  'the DSN adds its origin to connect-src and changes nothing else');
+assert.ok(!withSentry.stdout.includes('examplekey'), 'the key of a DSN is never put in a header');
+assert.equal(policyWith('').stdout, policy, 'an empty VITE_SENTRY_DSN is no DSN');
+for (const invalid of [
+  'not a url',
+  'http://examplekey@o123456.ingest.us.sentry.io/4510000000000001',
+  'https://o123456.ingest.us.sentry.io/4510000000000001',
+  'https://examplekey:secret@o123456.ingest.us.sentry.io/4510000000000001',
+  'https://examplekey@localhost/1',
+  'https://examplekey@o123456.ingest.us.sentry.io/project-name',
+  'https://examplekey@o123456.ingest.us.sentry.io/1?x=1',
+]) {
+  const failed = policyWith(invalid);
+  assert.notEqual(failed.status, 0, `${invalid} must fail the deployment`);
+  assert.ok(failed.stderr.includes('VITE_SENTRY_DSN'), 'the failure names the variable');
+  assert.ok(!failed.stderr.includes('secret'), 'the failure does not repeat a credential');
+}
+assert.equal(sentryIngestOrigin(undefined), null);
+assert.equal(sentryIngestOrigin('https://examplekey@sentry.example.com:8443/7'), 'https://sentry.example.com:8443');
 // Only the build output Vite names by content is kept for good; everything else, index.html first,
 // keeps Vercel's revalidated default. A file under public/assets/ would be copied there unnamed by
 // content and kept stale for a year.

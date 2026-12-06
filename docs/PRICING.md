@@ -179,17 +179,18 @@ refund.
 
 **Enterprise features** need an Enterprise subscription to be created or
 changed: domain verification, OIDC and SAML connections, SAML signing key
-rollovers, the CLI and MCP access approval policy, and owner recovery.
-Without one (never had, lapsed, bundles past due, or an invoice of its
-contracts owed more than 30 days past its due date) only creating and
-changing these is refused (402 `enterprise_subscription_required`); what is
-in place keeps working: SSO sign-ins, the renewal of a domain the enterprise
-holds, access approvals, and turning a connection off. An enterprise that
-existed before billing started keeps its settings open for
-`BILLING_ENTERPRISE_GRACE_DAYS` (default 30). Required SSO, SCIM, MFA and IP
-policy enforcement, retention and external audit export are not built yet:
-the pricing page shows them as coming, and claims nothing the server does
-not enforce (see COMPLETION_PLAN.md).
+rollovers, the CLI and MCP access approval policy, owner recovery, and the
+delivery of the audit log to an external sink. Without one (never had,
+lapsed, bundles past due, or an invoice of its contracts owed more than 30
+days past its due date) only creating and changing these is refused (402
+`enterprise_subscription_required`); what is in place keeps working: SSO
+sign-ins, the renewal of a domain the enterprise holds, access approvals,
+the audit log's delivery and new credentials for its sink, and turning a
+connection off or a sink off. An enterprise that existed before billing
+started keeps its settings open for `BILLING_ENTERPRISE_GRACE_DAYS` (default
+30). Required SSO, SCIM, MFA and IP policy enforcement and retention are not
+built yet: the pricing page shows them as coming, and claims nothing the
+server does not enforce (see COMPLETION_PLAN.md).
 
 **Operator accounts.** Before billing is turned on, the operator gives its
 own spaces a plan without payment. A grant follows the billing units, as a

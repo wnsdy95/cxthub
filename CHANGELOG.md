@@ -110,6 +110,25 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   adds the table `upload_tokens`, with the rights script
   `schemas/db/runtime_rights/0190.sql`. See [Cloud and CI](docs/CLOUD_AND_CI.md).
 
+- Optional error and performance reporting to Sentry for `cxtd`, `cxt-mcp`,
+  `cxt-worker` and the web app (user decision, 2026-12-06). It is off unless
+  `SENTRY_DSN` is set on a server, or `VITE_SENTRY_DSN` when the web app is
+  built: with none set nothing is initialized, no Sentry code is in the web
+  build, and no network call is made, so forks and self-hosted servers stay
+  silent. Servers send panics and every 500-or-higher answer, and traces
+  (sampled at 0.1 in production, `SENTRY_TRACES_SAMPLE_RATE` to change it)
+  named by the route pattern the server matched; the web app sends uncaught
+  errors, errors its new error boundary catches, and page-load and navigation
+  traces named by route template (`/:owner/:repo`). Never sent: request and
+  response bodies, query strings, cookies, authorization headers, paths, user
+  or IP data, conversation content, page titles, the referrer and console
+  output; error texts are redacted first, and Session Replay, logs, profiling
+  and the feedback widget are not used. The web app shows a plain "Something
+  went wrong" page, in English and Korean, if a page fails to draw. Source
+  maps are uploaded only by a build that has `SENTRY_AUTH_TOKEN`, and are not
+  served. When a DSN is set, the web app's Content Security Policy allows its
+  origin in `connect-src`, and the deployment fails if the value is not a
+  Sentry DSN. See [telemetry](docs/TELEMETRY.md).
 - The Sessions tab no longer says "origin not known yet" for weeks (user
   decision, 2026-12-06). A push that came without a session waits only for
   the computers with cxt heard from in the 7 days before it, and for at most
@@ -154,7 +173,27 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   repository holds. How to get more is shown to those who may buy it. Read
   from `GET /api/v1/repositories/{id}/storage` (owners only), which answers
   from the storage accounts in one query.
-
+- An enterprise's audit log can be delivered to an external sink (owner
+  decision, 2026-12-06): one HTTPS endpoint, such as a SIEM's HTTP intake, with
+  an optional authentication header. Events go at least once, oldest first, in
+  batches of up to 100 JSON lines signed with HMAC-SHA256
+  (`X-CXTHub-Signature: t=...,v1=...`) under a key shown once; for a day after
+  the key is replaced, batches carry a second signature under the old key.
+  Failed attempts back off from 30 seconds to an hour (or as `Retry-After`
+  asks); a batch refused as too large or malformed is halved, an event refused
+  three times on its own is skipped once the endpoint accepts the event after
+  it, and a sink that fails at least 10 times and delivers nothing for 7 days
+  is suspended until an owner saves it again (each recorded in the audit log,
+  and the suspension shown on every page of the enterprise). Owners configure, test and stop it in **Settings → Audit log
+  delivery**; admins see its state and the endpoint's origin. The endpoint's
+  URL, the header and the keys are sealed with the identity encryption key and
+  take part in `cxt-admin identity-keys` rotation; the stored header is sent
+  only to the host it was saved for (hosts in ASCII; an internationalised name
+  in its `xn--` form). Changing the sink needs the Enterprise
+  plan; delivery and new credentials go on while it has lapsed. Migration 0193
+  adds `enterprise_audit_sinks` and `enterprise_audit_outbox`; run
+  `schemas/db/runtime_rights/0193.sql` after it: the API does not start
+  without those rights.
 - An enterprise's owners and admins can read its whole audit log a page at a
   time (`GET /enterprises/{id}/audit/page`) and export it as JSON lines for a
   security tool (`GET /enterprises/{id}/audit/export`, following
@@ -562,6 +601,14 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   unchanged.
 
 ### Fixed
+
+- A clone that commits `.cxt/HEAD` or `.cxt/config` (in any letter case, or
+  `.cxt` as a symbolic link) counts as not set up,
+  and cxt sends neither `CXT_TOKEN` nor an upload token to the server such a
+  committed `.cxt/config` names: before, `cxt push`, `cxt doctor`, the
+  collector and the project's hook there sent `CXT_TOKEN` to it. Each command
+  says so once with the fix, and `cxt setup` refuses to adopt the committed
+  origin.
 
 - A GitHub connection that does not complete now says why (production
   incident, 2026-12-06, when the GitHub App's private key was revoked and

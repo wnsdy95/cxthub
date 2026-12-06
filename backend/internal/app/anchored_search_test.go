@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/wnsdy95/cxthub/backend/internal/domain"
+	"github.com/wnsdy95/cxthub/backend/internal/ports/inbound"
 )
 
 // anchoredSearchDoc stores a content document whose events say the texts.
@@ -182,6 +183,27 @@ func searchFindsWhatTheReaderMayRead(t *testing.T, sizes []int) {
 	}
 	if _, err := service.SearchAnchored(systemTestContext(), repo, "parser"); !errors.Is(err, domain.ErrForbidden) {
 		t.Fatalf("a search by the server itself: %v", err)
+	}
+	// Two letters search no conversation: no index serves them.
+	if short, err := service.SearchAnchored(alice, repo, "pa"); err != nil || !short.Truncated {
+		t.Fatalf("a two-letter query: %+v %v", short, err)
+	} else {
+		for _, hit := range short.Hits {
+			if hit.Kind == domain.AnchoredHitSegment {
+				t.Fatalf("a two-letter query searched a conversation: %+v", hit)
+			}
+		}
+	}
+	// One search at a time for each person.
+	actor, _ := inbound.RepositoryActor(alice)
+	anchoredSearchesRunning.Store(actor, struct{}{})
+	_, err = service.SearchAnchored(alice, repo, "parser")
+	anchoredSearchesRunning.Delete(actor)
+	if !errors.Is(err, domain.ErrSearchBusy) {
+		t.Fatalf("a second search at once: %v", err)
+	}
+	if _, err := service.SearchAnchored(alice, repo, "parser"); err != nil {
+		t.Fatalf("a search after the first ended: %v", err)
 	}
 }
 

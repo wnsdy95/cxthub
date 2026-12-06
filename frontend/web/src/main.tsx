@@ -1,9 +1,14 @@
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { App } from './App';
+import { AppErrorBoundary } from './components/AppErrorBoundary';
 import { I18nProvider } from './i18n';
 import { upgradeLegacyHash } from './route';
+import { startErrorTracking } from './telemetry/errorTracking';
 import './styles.css';
+
+// Does nothing unless this build was given VITE_SENTRY_DSN.
+startErrorTracking();
 
 // Convert old hash links (#/…) to actual paths (bookmark and share link compatibility).
 upgradeLegacyHash();
@@ -13,7 +18,9 @@ if (!el) throw new Error('#root not found');
 createRoot(el).render(
   <StrictMode>
     <I18nProvider>
-      <App />
+      <AppErrorBoundary>
+        <App />
+      </AppErrorBoundary>
     </I18nProvider>
   </StrictMode>,
 );
