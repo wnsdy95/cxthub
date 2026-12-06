@@ -876,7 +876,11 @@ account `cxthub-api` uses, so the IP allow list stays closed:
 
 Create a Blueprint from the file; each job changes nothing until it is run by
 hand. From a shell inside the private network, the same is
-`PGOPTIONS='-c cxt.cleanup_apply=on -c cxt.cleanup_steps=A' psql "$CXT_POSTGRES_DSN" -X -v ON_ERROR_STOP=1 -f schemas/db/cleanup/cleanup_delete.sql`.
+`psql "$CXT_POSTGRES_DSN" -X -v ON_ERROR_STOP=1 -c "SET cxt.cleanup_apply = 'on'; SET cxt.cleanup_steps = 'A'" -f schemas/db/cleanup/cleanup_delete.sql`.
+The settings go in as SET commands of the same session, not as `PGOPTIONS`:
+libpq ignores `PGOPTIONS` when the address has `options=`, and the script then
+only counts. Before it deletes anything, the job prints the settings its
+session runs with, and it stops if `CLEANUP_APPLY=true` did not reach them.
 
 Each batch is one transaction of one repository, which takes the locks the
 server takes for the same change, in the same order: the shared
@@ -956,9 +960,9 @@ production. The owner runs it; nothing in it touches production.
 1. Against the copy, from the operator's computer: measure and count
    (`psql "$COPY_EXTERNAL_URL" -X -P pager=off -f schemas/db/cleanup/cleanup_measure.sql`,
    and `cleanup_delete.sql` without applying), then apply A and B
-   (`PGOPTIONS='-c cxt.cleanup_apply=on -c cxt.cleanup_steps=A,B'`).
+   (`-c "SET cxt.cleanup_apply = 'on'; SET cxt.cleanup_steps = 'A,B'"`).
 2. Apply 0194 to it with the operator image of this release, then C
-   (`-c cxt.cleanup_steps=C`).
+   (`SET cxt.cleanup_steps = 'C'`).
 3. Index what only v2 indexed: build `cxtd` of this release
    (`cd backend && go build -tags postgres -o "$HOME/cxtd" ./cmd/cxtd`) and run
    `CXT_POSTGRES_DSN="$COPY_EXTERNAL_URL" "$HOME/cxtd" index --migrations schemas/db/migrations`.

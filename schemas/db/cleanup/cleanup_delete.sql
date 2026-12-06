@@ -59,7 +59,9 @@
 --
 -- Run it as the migration principal or as the account the API uses (it deletes
 -- what DeleteDoc deletes), from inside the database's private network
--- (deploy/render-cleanup.yaml does). Settings, as -c options in PGOPTIONS:
+-- (deploy/render-cleanup.yaml does). Settings, as SET commands of the session
+-- before the script (psql -c, as cleanup.sh runs them; libpq ignores PGOPTIONS
+-- when the address has options=, and the script then only counts):
 --   cxt.cleanup_apply=on    delete; anything else only counts
 --   cxt.cleanup_steps=A,B,C the steps to run (default all; C waits for 0194)
 --   cxt.cleanup_batch=N     grants per batch for A and B, N*5 search rows for C
@@ -70,7 +72,7 @@
 -- First without applying, and read the counts:
 --   psql "$CXT_POSTGRES_DSN" -X -v ON_ERROR_STOP=1 -f cleanup_delete.sql
 -- then one step at a time, checking disk and write-ahead log between steps:
---   PGOPTIONS='-c cxt.cleanup_apply=on -c cxt.cleanup_steps=A' psql "$CXT_POSTGRES_DSN" -X -v ON_ERROR_STOP=1 -f cleanup_delete.sql
+--   psql "$CXT_POSTGRES_DSN" -X -v ON_ERROR_STOP=1 -c "SET cxt.cleanup_apply = 'on'; SET cxt.cleanup_steps = 'A'" -f cleanup_delete.sql
 -- Each step prints what it deleted, its longest batch and the write-ahead log
 -- it wrote. To stop a run, press Ctrl-C in psql, or from another session run
 -- SELECT pg_cancel_backend(pid) FROM pg_stat_activity
