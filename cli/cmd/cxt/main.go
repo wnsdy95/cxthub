@@ -14,6 +14,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/wnsdy95/cxthub-cli/internal/adapters/authcfg"
 	"github.com/wnsdy95/cxthub-cli/internal/adapters/backendclient"
 	"github.com/wnsdy95/cxthub-cli/internal/adapters/capture"
 	delivcli "github.com/wnsdy95/cxthub-cli/internal/adapters/delivery/cli"
@@ -266,7 +267,7 @@ type container struct {
 func buildRepositoryAdapters(cfg config) (*storage.FileStore, *backendclient.BackendClient, outbound.GitContext) {
 	// Local store: repo root .cxt/ (client-only).
 	store := storage.NewFileStore(cfg.RepoRoot)
-	remote := backendclient.NewResolvedBackendClient(func() (string, string, error) { return configuredTransport(cfg) }).WithOrigin(configuredOrigin(cfg))
+	remote := backendclient.NewResolvedBackendClient(func() (string, string, error) { return configuredTransport(cfg) }).WithOrigin(configuredOrigin(cfg)).WithUploadToken(authcfg.UploadToken)
 	return store, remote, remotecfg.Wrap(cfg.RepoRoot, gitctx.NewGitContextAdapter())
 }
 
@@ -331,7 +332,7 @@ func buildContainer(cfg config) container {
 			}
 			base := binding.Endpoint
 			token := tokenForObservedDestination(cfg, base, remotes["origin"])
-			client := backendclient.NewBackendClient(func() string { return base }, func() string { return token })
+			client := backendclient.NewBackendClient(func() string { return base }, func() string { return token }).WithUploadToken(authcfg.UploadToken)
 			return resolveEndpointConnection(ctx, client, binding)
 		},
 		Init:            initSvc,
