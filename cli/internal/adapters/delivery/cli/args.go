@@ -70,8 +70,8 @@ var commandArgSpecs = map[string]commandArgSpec{
 	"segments":  {usage: segmentsUsage, maxArgs: 3, flags: commandFlags([]string{"--at", "--branch", "--to"}, []string{"--json", "--yes", "--usage", "--drop-missing"})},
 	"secrets":   {usage: "cxt secrets push|pull [-p <passphrase>] [--remember] [--rotate (push only)] [--force (pull only)]", minArgs: 1, maxArgs: 1, flags: commandFlags([]string{"-p"}, []string{"--remember", "--rotate", "--force"})},
 	"settings":  {usage: "cxt settings pull|list|restore [n]", minArgs: 1, maxArgs: 2},
-	"hooks":     {usage: "cxt hooks install|uninstall", minArgs: 1, maxArgs: 1},
-	"hook":      {usage: "cxt hook --provider claude|codex --event <event>", flags: commandFlags([]string{"--provider", "--event"}, nil)},
+	"hooks":     {usage: "cxt hooks install|uninstall | cxt hooks uninstall --user", minArgs: 1, maxArgs: 1, flags: commandFlags(nil, []string{"--user"})},
+	"hook":      {usage: "cxt hook --provider claude|codex --event <event> [--scope user]", flags: commandFlags([]string{"--provider", "--event", "--scope"}, nil)},
 	"update":    {usage: "cxt update [--check | --undo] | cxt update auto [on|off|ask]", maxArgs: 2, flags: commandFlags(nil, []string{"--check", "--undo"})},
 	"version":   {usage: "cxt version"},
 	"--version": {usage: "cxt --version"},
@@ -245,9 +245,11 @@ func validateCommand(cmd string, p *parsedCommand, spec commandArgSpec) error {
 	case "login":
 		valid = len(pos) == 0 || flags["-t"] == ""
 	case "hook":
-		valid = flags["--provider"] != "" && flags["--event"] != ""
+		_, scoped := flags["--scope"]
+		valid = flags["--provider"] != "" && flags["--event"] != "" && (!scoped || flags["--scope"] == "user")
 	case "hooks":
-		valid = sub == "install" || sub == "uninstall"
+		_, user := flags["--user"]
+		valid = sub == "uninstall" || (sub == "install" && !user)
 	case "segments":
 		named := len(pos) == 3 && segmentSessionKeyValid(pos[1], pos[2])
 		switch sub {

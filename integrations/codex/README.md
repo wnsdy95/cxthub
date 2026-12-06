@@ -49,9 +49,13 @@ installs the Git hooks, and merges the Codex lifecycle hooks into
 once for approval of the new entries: run `codex`, open `/hooks` and approve
 the cxt entries.
 
-The Codex hook is registered for every folder, but cxt acts only in a
-repository where `cxt setup` or `cxt init` ran. A failing hook never blocks
-Codex.
+The Codex hook is registered for every folder. In a repository where
+`cxt setup` or `cxt init` ran, cxt acts for that repository; in a folder above
+such repositories (listed in `~/.cxt/repositories.json`), it acts for those
+under it, and anywhere else it does nothing. A failing hook never blocks
+Codex. `cxt hooks uninstall --user` removes cxt's entries from
+`~/.codex/hooks.json`, and `cxt doctor` says when Codex has not run them since
+they were added (`codex-hooks-not-run`).
 
 Setup also adds the read-only MCP server below to `~/.codex/config.toml`, as a
 table of its own at the end of the file with only its `url`, unless the file

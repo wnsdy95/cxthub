@@ -10,10 +10,12 @@ import (
 	"fmt"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"runtime/debug"
 	"slices"
 	"strings"
 
+	"github.com/wnsdy95/cxthub-cli/internal/adapters/agenthooks"
 	"github.com/wnsdy95/cxthub-cli/internal/adapters/backendclient"
 	"github.com/wnsdy95/cxthub-cli/internal/adapters/capture"
 	delivcli "github.com/wnsdy95/cxthub-cli/internal/adapters/delivery/cli"
@@ -24,6 +26,7 @@ import (
 	"github.com/wnsdy95/cxthub-cli/internal/adapters/storage"
 	"github.com/wnsdy95/cxthub-cli/internal/app"
 	"github.com/wnsdy95/cxthub-cli/internal/domain"
+	"github.com/wnsdy95/cxthub-cli/internal/ports/inbound"
 	"github.com/wnsdy95/cxthub-cli/internal/ports/outbound"
 )
 
@@ -98,7 +101,10 @@ func runHook(args []string) error {
 		return err
 	}
 	ctr := buildContainer(loadConfig())
-	provider, event := parseHookFlags(args[2:])
+	provider, event, user := parseHookFlags(args[2:])
+	if user {
+		ctr.hookHandler.FromUserSettings()
+	}
 	return ctr.hookHandler.Run(provider, event)
 }
 
@@ -210,7 +216,10 @@ func run(args []string) error {
 	if args[1] == "hook" {
 		// Hook safety contract: a failure must not block an agent session —
 		// errors are only reported to stderr and the exit status is always 0.
-		provider, event := parseHookFlags(args[2:])
+		provider, event, user := parseHookFlags(args[2:])
+		if user {
+			ctr.hookHandler.FromUserSettings()
+		}
 		if err := ctr.hookHandler.Run(provider, event); err != nil {
 			fmt.Fprintf(os.Stderr, "cxt hook: %v\n", err)
 		}
@@ -238,6 +247,11 @@ type config struct {
 //	CXT_TOKEN     Team bearer token (e.g., cxt_team_<opaque>)
 func loadConfig() config {
 	cwd, _ := os.Getwd()
+	return configAt(cwd)
+}
+
+// configAt is the configuration of a cxt run in cwd.
+func configAt(cwd string) config {
 	// .cxt is repository-wide. Desktop agents commonly create linked worktrees,
 	// whose --show-toplevel differs even though --git-common-dir is shared.
 	// If not a git repository, cwd is maintained (CurrentRepo later fails).
@@ -283,6 +297,45 @@ func injectScrubOptions() {
 	}
 }
 
+// branchSummaries is the service that gives a session the most recent
+// summaries along its branch, through the repository's server.
+func branchSummaries(remote *backendclient.BackendClient, gitCtx outbound.GitContext) inbound.BranchSummaries {
+	return app.NewBranchSummaryService(gitCtx.CurrentRepo, gitctx.NewBranchPlace(), remote, gitctx.NewBranchSummaryGiven()).
+		WithConnection(func(ctx context.Context, cwd string) bool {
+			root, enabled := gitctx.ContextRoot(ctx, cwd)
+			if !enabled {
+				return false
+			}
+			_, connected := remotecfg.Origin(root)
+			return connected || os.Getenv("CXT_REMOTE") != ""
+		})
+}
+
+// hookRepositorySetUp says whether a listed repository is still set up.
+func hookRepositorySetUp(ctx context.Context) func(string) bool {
+	return func(path string) bool {
+		state := gitctx.InspectContextRoot(ctx, path)
+		return state.GitRepository && state.Initialized
+	}
+}
+
+// claudeProjectHook says whether Claude Code also runs the cxt entry of
+// the project it started in for the event: the project's
+// .claude/settings.json or .claude/settings.local.json holds it.
+// CLAUDE_PROJECT_DIR names that folder in a hook Claude Code runs.
+func claudeProjectHook(provider, event string) bool {
+	project := os.Getenv("CLAUDE_PROJECT_DIR")
+	if provider != string(domain.ProviderClaude) || project == "" {
+		return false
+	}
+	for _, name := range []string{"settings.json", "settings.local.json"} {
+		if present, err := agenthooks.Present(filepath.Join(project, ".claude", name), "claude", agenthooks.ScopeProject); err == nil && present[event] {
+			return true
+		}
+	}
+	return false
+}
+
 // buildContainer creates all adapters/services and injects dependencies.
 func buildContainer(cfg config) container {
 	store, remote, gitCtx := buildRepositoryAdapters(cfg)
@@ -296,15 +349,22 @@ func buildContainer(cfg config) container {
 	hookHdl := delivhook.NewHandler().WithSegmentCollector(delivcli.SpawnSegmentCollector)
 	// A session is given the most recent summary along its branch, read from
 	// the server and from Git as they are when a hook wakes cxt.
-	hookHdl.WithBranchSummaries(app.NewBranchSummaryService(gitCtx.CurrentRepo, gitctx.NewBranchPlace(), remote, gitctx.NewBranchSummaryGiven()).
-		WithConnection(func(ctx context.Context, cwd string) bool {
-			root, enabled := gitctx.ContextRoot(ctx, cwd)
-			if !enabled {
-				return false
-			}
-			_, connected := remotecfg.Origin(root)
-			return connected || os.Getenv("CXT_REMOTE") != ""
-		}))
+	hookHdl.WithBranchSummaries(branchSummaries(remote, gitCtx))
+	// A hook in a folder above set-up repositories acts for them; the
+	// summary of one of them is read through that repository's server.
+	hookHdl.WithRepositories(func(ctx context.Context, cwd string) []string {
+		return agenthooks.Targets(ctx, cwd, agenthooks.MaxHookRepositories, hookRepositorySetUp(ctx))
+	}, func(repo string) inbound.BranchSummaries {
+		_, remote, gitCtx := buildRepositoryAdapters(configAt(repo))
+		return branchSummaries(remote, gitCtx)
+	})
+	// Claude Code runs the user-level and the project's entry together;
+	// one of them acts.
+	hookHdl.WithOnce(agenthooks.Claim, claudeProjectHook, func(provider string) {
+		if provider == string(domain.ProviderCodex) {
+			agenthooks.NoteRun(provider)
+		}
+	})
 	printed, _, _ := buildVersions()
 	clictr := &delivcli.Container{
 		Version:           printed,
@@ -368,16 +428,19 @@ func buildContainer(cfg config) container {
 
 // parseHookFlags extracts the --provider / --event values after PreflightArgs
 // has validated the hook invocation.
-func parseHookFlags(args []string) (domain.ProviderKind, string) {
+func parseHookFlags(args []string) (domain.ProviderKind, string, bool) {
 	var provider domain.ProviderKind
 	var event string
+	user := false
 	for i := 0; i < len(args)-1; i++ {
 		switch args[i] {
 		case "--provider":
 			provider = args[i+1]
 		case "--event":
 			event = args[i+1]
+		case "--scope":
+			user = args[i+1] == "user"
 		}
 	}
-	return provider, event
+	return provider, event, user
 }

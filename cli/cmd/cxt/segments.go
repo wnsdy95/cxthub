@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"fmt"
+	"github.com/wnsdy95/cxthub-cli/internal/adapters/agenthooks"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -195,6 +196,9 @@ func segmentLocalFacts(ctx context.Context, cwd string) app.SegmentLocalFacts {
 	facts.Update = updateFacts(ctx, root, facts.Collector)
 	// The folder the repository is in, on Windows and in WSL.
 	facts.Host = hostcheck.Facts(root)
+	// The agent hooks outside the repository: the user-level Claude Code
+	// hooks and the Codex hooks.
+	facts.AgentHooks = agenthooks.Facts()
 	return facts
 }
 

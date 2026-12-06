@@ -109,9 +109,61 @@ which. Sessions that ended before the collector first ran go with `cxt push`.
 
 The agent hooks also cover Codex app/IDE sessions and Claude Desktop's **Code**
 tab. Codex's hook is registered for every folder, but cxt acts only where
-`cxt init` or `cxt setup` wrote `.cxt/HEAD`. A `.cxt` directory without that
+`cxt init` or `cxt setup` wrote `.cxt/HEAD`, or in a folder above such
+repositories (below). A `.cxt` directory without that
 mark is left as it is and is added to both `.gitignore` and
 `.git/info/exclude`.
+
+### Agent hooks outside the repository
+
+A session does not always start in the clone: a folder of projects that holds
+it, or a cloud container that starts in the home folder. Claude Code then never
+loads the clone's `.claude/settings.json`, and only the Git hooks would wake the
+collector. So `cxt setup` writes, on this computer, outside the repository:
+
+- `~/.cxt/repositories.json`: the absolute path of each repository where
+  `cxt setup` or `cxt init` ran (the worktree it ran in), readable only by you.
+  A path that no longer holds a set-up repository is dropped the next time a
+  repository is added, and a hook skips it. At most 256 are kept.
+- `~/.claude/settings.json`: one entry for each of `SessionStart` (matcher
+  `startup|resume`), `UserPromptSubmit`, `Stop` and `SessionEnd` under
+  `hooks`, each with the one command
+  `cxt hook --provider claude --event <event> --scope user` and a timeout of
+  10 seconds. Every other key, hook and entry of the file is kept, in its
+  order; a file that is not plain JSON (comments included) is left as it is,
+  and setup says so. A file that is a symbolic link is changed where the link
+  points.
+- `~/.codex/hooks.json`, when `~/.codex` exists: the same four events with
+  `cxt hook --provider codex --event <event>`, as before. Codex asks once to
+  approve them under `/hooks`.
+
+The repository's `.claude/settings.json` keeps its own entries, without
+`--scope user`: that is how the team gets them.
+
+A hook that runs in a folder that is not a set-up repository acts for the
+listed repositories under that folder and the listed one that holds it, at most
+eight, looked for for at most three seconds: `Stop` and `SessionEnd` wake the
+collector of each. A session above exactly one of them is given that
+repository's summaries at its start and its prompts; above several, it is given
+none. In a set-up repository a hook acts for that repository, as before.
+
+Claude Code runs the user-level and the project's entry for the same event. Only
+one acts: the user-level entry steps aside when the project Claude Code started
+in (`CLAUDE_PROJECT_DIR`) has the cxt entry for that event in its
+`.claude/settings.json` or `.claude/settings.local.json`; and whichever hook
+comes first for an event takes a claim in `~/.cxt/agent-hooks/claims`, named by
+the event and the hook's input, which every other hook with the same input
+within five seconds finds and steps aside for.
+
+`cxt doctor` says when `~/.claude/settings.json` lacks a cxt hook
+(`claude-user-hooks-missing`), when `~/.codex/hooks.json` does
+(`codex-hooks-missing`), and when Codex has not run cxt's hooks in a set-up
+repository since setup added them, as when they still wait for approval under
+`/hooks` (`codex-hooks-not-run`, something to know).
+
+`cxt hooks uninstall --user` removes exactly the cxt commands from
+`~/.claude/settings.json` and `~/.codex/hooks.json`, with an entry or an event
+they leave empty, and nothing else. `cxt setup` adds them again.
 
 Beside the hooks, setup adds the [CXTHub MCP server](https://github.com/wnsdy95/cxthub/blob/main/docs/MCP.md)
 of the repository's server, so that a session can read the sessions of the
@@ -1070,6 +1122,9 @@ said. `checked` lists what was looked at, so that no finding means something.
 | `cxt-update-sandboxed` | this process cannot write `~/.cxt`, as in a coding agent's sandbox, while cxt saved its update state there in the last two days, and when, and whether it cannot replace the cxt program there either (something to know) | none: the commands you run where cxt can write keep its answer and its checks |
 | `cxt-update-switch` | `/etc/cxt/update.json` is ignored (root does not own it, or it is no regular file) or counts as off without saying `{"auto":"off"}` | make it a root-owned file that says `{"auto":"off"}` or `{"auto":"on"}` |
 | `cxt-several-binaries` | the running cxt, the collector's last run and the Git hook scripts name different cxt files | remove the cxt you do not use, then `cxt hooks install` |
+| `claude-user-hooks-missing` | `~/.claude/settings.json` has no cxt hook for some events, or cannot be read, so a Claude Code session started in a folder above a repository uploads only at Git hooks | `cxt setup` |
+| `codex-hooks-missing` | `~/.codex` exists and `~/.codex/hooks.json` has no cxt hook for some events, or cannot be read | `cxt setup` |
+| `codex-hooks-not-run` | Codex has not run cxt's hooks in a set-up repository since setup added them, as while they wait for approval (something to know) | run `codex`, open `/hooks` and approve the cxt entries |
 | `cxt-rosetta` | this is the Intel build running under Rosetta; its next update installs the Apple silicon build | `cxt update` |
 
 More than ten sessions that are not on the server, or more than ten whose
@@ -1413,7 +1468,7 @@ compare them so, before offering the fields again.
 ### `cxt hook`
 
 ```text
-cxt hook --provider <claude|codex> --event <event>
+cxt hook --provider <claude|codex> --event <event> [--scope user]
 ```
 
 What the agent tools run. `cxt setup` writes these invocations into the tools'
@@ -1505,6 +1560,12 @@ either.
 A hook carries no conversation to the server. What a session said and did is
 read from the tool's own records by the collector.
 
+`--scope user` marks the entry in `~/.claude/settings.json`, which steps aside
+for the project's entry; see
+[Agent hooks outside the repository](#agent-hooks-outside-the-repository).
+In a folder that is not itself a set-up repository, a hook acts for the
+set-up repositories under it, as described there.
+
 Claude Desktop's general Chat tab is outside this hook model.
 
 ### `cxt hooks`
@@ -1512,7 +1573,14 @@ Claude Desktop's general Chat tab is outside this hook model.
 ```text
 cxt hooks install
 cxt hooks uninstall
+cxt hooks uninstall --user
 ```
+
+`--user` removes instead the agent hooks cxt added outside the repository: the
+cxt commands in `~/.claude/settings.json` and `~/.codex/hooks.json`, and nothing
+else of those files. The repository's `.claude/settings.json` and the Git hooks
+stay. See
+[Agent hooks outside the repository](#agent-hooks-outside-the-repository).
 
 Installs or removes the five managed Git hooks:
 

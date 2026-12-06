@@ -9,6 +9,25 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- The agent hooks act wherever a session starts (user decision, 2026-12-06).
+  `cxt setup` also adds cxt's Claude Code hooks to `~/.claude/settings.json`
+  (`cxt hook --provider claude --event <event> --scope user`, for
+  `SessionStart`, `UserPromptSubmit`, `Stop` and `SessionEnd`), keeping every
+  other key, hook and entry of the file in its order, and lists each repository
+  where `cxt setup` or `cxt init` ran in `~/.cxt/repositories.json` (mode 0600).
+  A Claude Code or Codex hook in a folder that is not a set-up repository, such
+  as a folder of projects or a cloud container's home folder, wakes the
+  collector of the listed repositories under it and of the one holding it (at
+  most eight), and gives summaries only when there is exactly one. The
+  repository's `.claude/settings.json` keeps its entries for the team. When
+  Claude Code runs both entries for one event, the user-level one steps aside
+  for the project's, and a short claim in `~/.cxt/agent-hooks` lets only the
+  first of two hooks with the same input act. `cxt hooks uninstall --user`
+  removes exactly cxt's commands from `~/.claude/settings.json` and
+  `~/.codex/hooks.json`. `cxt doctor` reports `claude-user-hooks-missing`,
+  `codex-hooks-missing`, and `codex-hooks-not-run` while Codex has not run the
+  hooks it was asked to approve under `/hooks`.
+
 - Basic is sold again, for one repository, by seat (user decision,
   2026-12-06): $6 a month or $60 a year for each person with write access to
   the repository, readers free, at least one seat, with 10 GiB for the

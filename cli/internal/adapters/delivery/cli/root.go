@@ -178,6 +178,9 @@ func Run(c *Container, args []string) error {
 			return err
 		}
 		fmt.Printf("cxt is set up here: %s (repo %s)\n", out.LocalStorePath, shortHash(out.RepoID))
+		if lerr := listSetUpRepository(ctx, cwd); lerr != nil {
+			fmt.Printf("hint: this repository could not be added to ~/.cxt/repositories.json (%v)\n", lerr)
+		}
 		if added, gerr := githooks.EnsureGitignore(cwd); gerr == nil && len(added) > 0 {
 			fmt.Printf(".gitignore now keeps the files of cxt out of Git: %s\n", strings.Join(added, " "))
 		}
@@ -497,13 +500,16 @@ func Run(c *Container, args []string) error {
 			fmt.Printf("installed git hooks: %s\n", strings.Join(installed, ", "))
 			return nil
 		case "uninstall":
+			if parsed.has("--user") {
+				return uninstallUserHooks(os.Stdout)
+			}
 			if err := githooks.Uninstall(cwd); err != nil {
 				return err
 			}
 			fmt.Println("removed the git hooks of cxt (your own hooks are back in place)")
 			return nil
 		default:
-			return fmt.Errorf("usage: cxt hooks install|uninstall")
+			return fmt.Errorf("usage: cxt hooks install|uninstall | cxt hooks uninstall --user")
 		}
 
 	case "git-hook":

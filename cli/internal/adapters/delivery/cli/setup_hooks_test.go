@@ -6,6 +6,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/wnsdy95/cxthub-cli/internal/adapters/agenthooks"
 )
 
 func TestMergeCodexHooksIncludesDesktopSessionEnd(t *testing.T) {
@@ -44,5 +46,73 @@ func TestMergeCodexHooksIncludesDesktopSessionEnd(t *testing.T) {
 	}
 	if changed, err := mergeAgentHooks(path, "codex"); err != nil || changed {
 		t.Fatalf("idempotent merge changed=%v err=%v", changed, err)
+	}
+}
+
+func TestUninstallUserHooksRemovesOnlyCxtsEntries(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	claude := filepath.Join(home, ".claude", "settings.json")
+	codex := filepath.Join(home, ".codex", "hooks.json")
+	for path, content := range map[string]string{
+		claude: `{"model":"opus","hooks":{"Stop":[{"hooks":[{"type":"command","command":"say done"}]}]}}`,
+		codex:  `{"hooks":{"Stop":[{"hooks":[{"type":"command","command":"user-hook"}]}]}}`,
+	} {
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := agenthooks.Merge(claude, "claude", agenthooks.ScopeUser); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := mergeAgentHooks(codex, "codex"); err != nil {
+		t.Fatal(err)
+	}
+	var out strings.Builder
+	if err := uninstallUserHooks(&out); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out.String(), "removed the 4 cxt hooks") {
+		t.Fatalf("output: %s", out.String())
+	}
+	for path, kept := range map[string]string{claude: "say done", codex: "user-hook"} {
+		data, _ := os.ReadFile(path)
+		if strings.Contains(string(data), "cxt hook") || !strings.Contains(string(data), kept) {
+			t.Fatalf("%s: %s", path, data)
+		}
+	}
+	if data, _ := os.ReadFile(claude); !strings.Contains(string(data), `"model": "opus"`) {
+		t.Fatalf("claude settings lost a key: %s", data)
+	}
+	// A repository's own entries are not the user's and stay.
+	repo := filepath.Join(t.TempDir(), ".claude", "settings.json")
+	if _, err := mergeAgentHooks(repo, "claude"); err != nil {
+		t.Fatal(err)
+	}
+	if err := uninstallUserHooks(&out); err != nil {
+		t.Fatal(err)
+	}
+	if present, _ := agenthooks.Present(repo, "claude", agenthooks.ScopeProject); len(present) != 4 {
+		t.Fatalf("project hooks: %v", present)
+	}
+}
+
+func TestHookArgumentsTakeTheUserScope(t *testing.T) {
+	for args, valid := range map[string]bool{
+		"hook --provider claude --event Stop --scope user": true,
+		"hook --provider claude --event Stop":              true,
+		"hook --provider claude --event Stop --scope team": false,
+		"hooks uninstall --user":                           true,
+		"hooks install --user":                             false,
+		"hooks uninstall":                                  true,
+	} {
+		fields := strings.Fields(args)
+		_, _, err := parseCommand(fields[0], fields[1:])
+		if (err == nil) != valid {
+			t.Errorf("%s: %v", args, err)
+		}
 	}
 }
