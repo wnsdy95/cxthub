@@ -343,6 +343,30 @@ func TestRuntimeRights0187NameTheTablesTheMigrationCreates(t *testing.T) {
 
 // Every rights script is in the image of the one-off rights job, and the job
 // runs every one of them, in order.
+// 0189 creates no table and needs no rights script: the two views it replaces
+// and the trigger function of the search rows keep their rights, and the
+// rights on the v2 read index go with its tables. No rights script names a
+// table it drops.
+func TestRuntimeRights0189NeedNoScript(t *testing.T) {
+	if created := migrationTables(t, 189, 189); len(created) != 0 {
+		t.Fatalf("0189 creates %v, which no rights script names", created)
+	}
+	scripts, err := filepath.Glob("../../../../schemas/db/runtime_rights/*.sql")
+	if err != nil || len(scripts) == 0 {
+		t.Fatalf("rights scripts: %v %v", scripts, err)
+	}
+	dropped := regexp.MustCompile(`\bdoc_read_(?:events|indexes)_v2\b`)
+	for _, script := range scripts {
+		raw, err := os.ReadFile(script)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if name := dropped.Find(raw); name != nil {
+			t.Errorf("%s gives rights on %s, which 0189 drops", filepath.Base(script), name)
+		}
+	}
+}
+
 func TestRuntimeRightsJobRunsEveryScript(t *testing.T) {
 	scripts, err := filepath.Glob("../../../../schemas/db/runtime_rights/*.sql")
 	if err != nil || len(scripts) < 2 {

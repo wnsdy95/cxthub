@@ -366,6 +366,25 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   for Codex records that need sqlite3. macOS, and Linux outside WSL, are
   unchanged.
 
+### Removed
+
+- Data no server code reads any more (needs the owner's approval before it
+  runs in production). Migration 0189 drops the v2 read index
+  (`doc_read_indexes_v2`, `doc_read_events_v2`), the read index of documents
+  indexed before 0066: the views `doc_read_index_current` and
+  `doc_read_event_locations_current` read the v3 index alone; a held
+  document only v2 covered stays readable, its index built in memory on each
+  read until `cxtd index`, run once after the migration, stores it. The
+  new `schemas/db/cleanup/cleanup_delete.sql` deletes, in batches that each
+  commit and take the server's own locks, the memory and memory_chunk grants
+  of the capture approach, the documents no stored or kept session report of
+  their repository names (except those of a pending or recent upload), and
+  the search rows no event uses, with the bodies only they held; it only
+  counts unless told to apply. `schemas/db/maintenance/cleanup_measure.sql`
+  measures all of it beforehand, read only. The range tables, the legacy byte stages, chunks and bodies no
+  repository holds are kept. See
+  [Upgrading to 0189](docs/DATABASE_MIGRATIONS.md#upgrading-to-0189).
+
 ### Fixed
 
 - `cxt push` and `cxt segments resend` exit with an error when they left a

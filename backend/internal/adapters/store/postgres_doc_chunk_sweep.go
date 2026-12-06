@@ -100,7 +100,7 @@ const (
 	// One transaction deletes at most docChunkSweepBatch grants. Each grant
 	// runs the metering trigger. Each body deleted is then checked against
 	// every table that references blobs: repo_blobs, and through ON DELETE
-	// CASCADE doc_read_indexes_v2/v3, doc_range_indexes_v1,
+	// CASCADE doc_read_indexes_v3, doc_range_indexes_v1,
 	// doc_range_generations_v2 and blob_source_incarnations (which holds a
 	// row for every body). All of these are index lookups, so the cost of a
 	// deletion does not grow with the deployment, but it grows with the size
