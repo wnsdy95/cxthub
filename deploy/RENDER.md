@@ -53,8 +53,9 @@ tables of this release (`schemas/db/runtime_rights/0161_0170.sql`,
 `schemas/db/runtime_rights/0184.sql`,
 `schemas/db/runtime_rights/0187.sql`,
 `schemas/db/runtime_rights/0189.sql`,
-`schemas/db/runtime_rights/0190.sql` and
-`schemas/db/runtime_rights/0192.sql`), verify,
+`schemas/db/runtime_rights/0190.sql`,
+`schemas/db/runtime_rights/0192.sql` and
+`schemas/db/runtime_rights/0193.sql`), verify,
 then start runtime services with their separate DML credentials. On Render,
 [`render-runtime-rights.yaml`](render-runtime-rights.yaml) gives those rights
 from inside the database's private network, with the IP allow list closed:
@@ -309,6 +310,19 @@ operator's machine with the migration principal's `CXT_POSTGRES_DSN`, as for
 [Upgrading to 0192](../docs/DATABASE_MIGRATIONS.md#upgrading-to-0192) and
 [custom contracts](../docs/PRICING.md#custom-contracts).
 
+### Upgrading a 0192 database to 0193
+
+Migration 0193 adds the tables of enterprises' audit sinks (delivery of the
+audit log to a SIEM). The window is the one for 0187, with
+`schemas/db/runtime_rights/0193.sql` as the rights script (or the rights job,
+which runs every script). The API of this release checks those rights at
+start and does not start without them (its log names the script): recording
+any enterprise audit event, SSO sign-ins included, reads the sinks. Run the
+rights step before starting it. Delivery runs in the API, which already holds
+`CXT_IDENTITY_ENCRYPTION_KEY`; nothing new is configured. See
+[Upgrading to 0193](../docs/DATABASE_MIGRATIONS.md#upgrading-to-0193) and
+[audit log delivery](../docs/ENTERPRISE_IDENTITY.md#audit-log-delivery).
+
 ### Upgrading a 0187 database to 0188
 
 Migration 0188 lets billing put Basic's 10 GiB on a repository again: Basic
@@ -477,6 +491,11 @@ References: [Render free limits](https://render.com/docs/free),
    | `VITE_BILLING_TERMS_URL` | Where the terms of service are published; with billing on, checkout is offered only when this and the next are set. cxthub.io publishes its own at `https://cxthub.io/legal/terms`; when this names this build's `/legal/terms`, the marketing footer also shows the operator's business details |
    | `VITE_BILLING_REFUND_URL` | Where the refund and automatic renewal policy is published; cxthub.io's is `https://cxthub.io/legal/refund` |
    | `VITE_BILLING_CONTACT_URL` | Where to ask for a custom contract (an `https:` or `mailto:` address); until it is set, a build that publishes its own `/legal/terms` links the enquiry to the operator's contact address (the one its footer shows), and any other build names the enquiry without a link |
+   | `VITE_SENTRY_DSN` | Optional. Where the page reports errors and timings; unset, the Sentry code is not in the build. Its origin is added to the CSP's `connect-src`. See [telemetry](../docs/TELEMETRY.md) |
+   | `VITE_SENTRY_ENVIRONMENT` | Optional. `production` on the hosted site |
+   | `SENTRY_AUTH_TOKEN` | Optional, a secret. Lets the build upload source maps to the `cxthub-frontend` project; they are deleted from the build, never served. Do not prefix it with `VITE_` |
+   | `VITE_POSTHOG_KEY` | Optional. The PostHog project key for page-view analytics; used only with the next |
+   | `VITE_POSTHOG_HOST` | Optional. The PostHog host as an HTTPS origin, such as `https://us.i.posthog.com`; analytics is on only when this and the key are set. Its origin is added to the CSP's `connect-src` |
 
    Do not set `VITE_API_BASE` for this same-origin deployment. Vercel rejects
    missing or identical API/MCP origins. Add the public domain to Firebase's
@@ -490,6 +509,11 @@ References: [Render free limits](https://render.com/docs/free),
    Firebase CSP browser regression, then verify Google sign-in on the deployed
    origin: local Vite does not exercise production response headers, and mocked
    scripts do not verify provider configuration or real login.
+   Error and performance reporting is optional and off unless these are set; on
+   Render the same applies to `SENTRY_DSN` and `SENTRY_ENVIRONMENT` (`production`),
+   set in the dashboard of the API, MCP and worker services, not in the
+   Blueprint. What is sent, and what is not, is in
+   [telemetry](../docs/TELEMETRY.md).
 6. Wait for `/healthz` on both Render services to return 200. Each checks its
    own database pool, with 503 on database failure. Redeploy Vercel so rewrites
    contain the real Render origins. Connect clients to

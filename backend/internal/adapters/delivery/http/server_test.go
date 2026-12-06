@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -309,9 +310,35 @@ func TestOrganizationOwnerReadsWritesAndDiscoversAllRepositories(t *testing.T) {
 	}, &organization); code != http.StatusOK {
 		t.Fatalf("create organization code %d", code)
 	}
+	// An owner adds nobody directly: someone who is not a member is invited,
+	// and joins by accepting.
 	memberURL := ts.URL + "/api/v1/organizations/" + organization.ID + "/members/" + url.PathEscape(admin.ID)
+	direct, _ := http.NewRequest(http.MethodPatch, memberURL, strings.NewReader(`{"role":"admin"}`))
+	direct.Header.Set("Authorization", "Bearer "+ownerToken)
+	direct.Header.Set("Content-Type", "application/json")
+	refused, err := http.DefaultClient.Do(direct)
+	if err != nil {
+		t.Fatal(err)
+	}
+	said, _ := io.ReadAll(refused.Body)
+	refused.Body.Close()
+	if refused.StatusCode != http.StatusConflict || !strings.Contains(string(said), `"code":"invitation_required"`) {
+		t.Fatalf("adding a non-member directly: code %d %s", refused.StatusCode, said)
+	}
+	var invitation struct {
+		ID string `json:"id"`
+	}
+	if code := doJSONAs(t, ownerToken, http.MethodPost, ts.URL+"/api/v1/organizations/"+organization.ID+"/invitations", map[string]any{
+		"recipient": "organization-admin@example.com", "role": "admin",
+	}, &invitation); code != http.StatusOK || invitation.ID == "" {
+		t.Fatalf("invite organization admin code %d %+v", code, invitation)
+	}
+	if code := doJSONAs(t, adminToken, http.MethodPost, ts.URL+"/api/v1/invitations/"+url.PathEscape(invitation.ID)+"/accept", map[string]any{}, nil); code != http.StatusOK {
+		t.Fatalf("accept organization invitation code %d", code)
+	}
+	// A member's role is still changed directly.
 	if code := doJSONAs(t, ownerToken, http.MethodPatch, memberURL, map[string]any{"role": "admin"}, nil); code != http.StatusOK {
-		t.Fatalf("add organization admin code %d", code)
+		t.Fatalf("change a member's role code %d", code)
 	}
 
 	var repository domain.Repository

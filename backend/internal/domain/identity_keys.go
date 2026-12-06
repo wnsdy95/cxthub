@@ -33,6 +33,24 @@ func (s IdentitySecret) Purpose() (string, error) {
 		if s.ID == s.EnterpriseID {
 			return "saml-rotation:" + s.ID + ":" + s.Revision, nil
 		}
+	case "audit_sink_url":
+		if s.ID == s.EnterpriseID {
+			return AuditSinkURLPurpose(s.ID, s.Revision), nil
+		}
+	case "audit_sink_secret":
+		if s.ID == s.EnterpriseID {
+			return AuditSinkSecretPurpose(s.ID, s.Revision), nil
+		}
+	case "audit_sink_previous":
+		if s.ID == s.EnterpriseID {
+			return AuditSinkPreviousPurpose(s.ID, s.Revision), nil
+		}
+	case "audit_sink_header":
+		// The header is bound to the origin it is sent to: its revision is
+		// the sink's revision and origin, joined by "@".
+		if revision, origin, ok := strings.Cut(s.Revision, "@"); ok && s.ID == s.EnterpriseID && origin != "" {
+			return AuditSinkHeaderPurpose(s.ID, revision, origin), nil
+		}
 	}
 	return "", ErrIntegrity
 }
@@ -45,7 +63,9 @@ func IdentitySecretCursor(after string) (string, string, error) {
 	if !ok || id == "" || len(id) > 256 || strings.ContainsAny(id, ":\x00\r\n") {
 		return "", "", ErrValidation
 	}
-	if k != "oidc_connection" && k != "oidc_verifier" && k != "saml_key" && k != "saml_alternate" {
+	switch k {
+	case "oidc_connection", "oidc_verifier", "saml_key", "saml_alternate", "audit_sink_url", "audit_sink_secret", "audit_sink_previous", "audit_sink_header":
+	default:
 		return "", "", ErrValidation
 	}
 	return k, id, nil

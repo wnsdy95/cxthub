@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { capturePageErrors } from './api-fixture';
+import { capturePageErrors, joinOrganization } from './api-fixture';
 
 test('organization owner administers an admin-created private repository and loses inheritance after demotion', async ({ page, playwright }, testInfo) => {
  test.skip(!process.env.CXT_E2E_FULLSTACK, 'requires the real development backend');
@@ -16,7 +16,9 @@ test('organization owner administers an admin-created private repository and los
   expect((await admin.post('/api/v1/auth/session', {headers:{Authorization:`Bearer dev:org-admin-${suffix}@example.test:Organization Admin`}})).ok()).toBeTruthy();
   const teammate = await (await admin.get('/api/v1/me')).json();
   const org = await (await owner.post('/api/v1/organizations', {headers,data:{name:'Owner Access',slug:`owner-access-${suffix}`}})).json();
-  expect((await owner.patch(`/api/v1/organizations/${org.id}/members/${teammate.id}`,{headers,data:{role:'admin'}})).ok()).toBeTruthy();
+  // Nobody is added directly: the teammate is invited and accepts.
+  expect((await owner.patch(`/api/v1/organizations/${org.id}/members/${teammate.id}`,{headers,data:{role:'admin'}})).status()).toBe(409);
+  await joinOrganization(owner, admin, org.id, '@'+teammate.username, 'admin', headers);
   const response = await admin.post(`/api/v1/organizations/${org.id}/repositories`,{data:{name:'private-api'}});
   expect(response.ok(),await response.text()).toBeTruthy();
   const repo = await response.json();
@@ -61,8 +63,7 @@ test('real server enforces organization teams and enterprise policy through the 
   const created = await owner.post('/api/v1/organizations', {headers,data:{name:'Acme Engineering',slug:`acme-${suffix}`}});
   expect(created.ok(), await created.text()).toBeTruthy();
   const org = await created.json();
-  const add = await owner.patch(`/api/v1/organizations/${org.id}/members/${encodeURIComponent('@'+teammate.username)}`,{headers,data:{role:'member'}});
-  expect(add.ok(), await add.text()).toBeTruthy();
+  await joinOrganization(owner, member, org.id, '@'+teammate.username, 'member', headers);
   const createdRepo = await owner.post(`/api/v1/organizations/${org.id}/repositories`,{headers,data:{name:'Backend'}});
   expect(createdRepo.ok(),await createdRepo.text()).toBeTruthy();
   const repo = await createdRepo.json();

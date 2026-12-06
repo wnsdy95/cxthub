@@ -14,6 +14,7 @@ import (
 	"log"
 	"os"
 	"os/signal"
+	"strings"
 	"syscall"
 
 	delivery "github.com/wnsdy95/cxthub/backend/internal/adapters/delivery/http"
@@ -25,6 +26,7 @@ import (
 	"github.com/wnsdy95/cxthub/backend/internal/app/systemmaintenance"
 	"github.com/wnsdy95/cxthub/backend/internal/ports/outbound"
 	"github.com/wnsdy95/cxthub/backend/internal/serverruntime"
+	"github.com/wnsdy95/cxthub/backend/internal/telemetry"
 )
 
 // isLoopback determines if the bind address is limited to loopback (127.0.0.1/localhost/::1).
@@ -72,7 +74,13 @@ func main() {
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
-	if err := serve(ctx, os.Args[2:]); err != nil {
+	// Error tracking is started by serve, once the environment file is read; all three calls do nothing
+	// unless SENTRY_DSN is set.
+	defer telemetry.Guard()
+	err := serve(ctx, os.Args[2:])
+	telemetry.CaptureException(err)
+	telemetry.Flush()
+	if err != nil {
 		fmt.Fprintln(os.Stderr, "cxtd:", err)
 		os.Exit(1)
 	}
@@ -83,6 +91,7 @@ func serve(ctx context.Context, args []string) error {
 	if err := loadServerEnv(); err != nil {
 		return err
 	}
+	telemetry.Init("cxtd")
 	chunkCleanup, err := serverruntime.ChunkCleanupFromEnvironment()
 	if err != nil {
 		return err
@@ -97,6 +106,9 @@ func serve(ctx context.Context, args []string) error {
 	defer lifecycle.close()
 	ctx = lifecycle.ctx
 	st, svc, idSvc, publicURL := runtime.Store, runtime.Context, runtime.Identity, runtime.PublicURL
+	if err := requireAuditSinkRights(ctx, st); err != nil {
+		return err
+	}
 	vault, err := federation.ConfiguredVault(os.Getenv("CXT_IDENTITY_ENCRYPTION_KEY"), os.Getenv("CXT_IDENTITY_ENCRYPTION_KEYRING"))
 	if err != nil {
 		return fmt.Errorf("invalid identity encryption key configuration")
@@ -104,6 +116,7 @@ func serve(ctx context.Context, args []string) error {
 	if vault != nil {
 		idSvc.WithOIDC(federation.NewOIDC(), vault, publicURL)
 		idSvc.WithSAML(federation.NewSAML(), vault, publicURL)
+		idSvc.WithAuditSink(vault, webhookdelivery.NewAuditSinkSender())
 	}
 	githubConnections, githubClient, err := configureGitHub(idSvc, svc, st, publicURL)
 	if err != nil {
@@ -225,6 +238,11 @@ func serve(ctx context.Context, args []string) error {
 	if billingService != nil {
 		lifecycle.start(billingService.Run)
 	}
+	// Audit sinks are delivered where the identity encryption key is: in
+	// this process, with or without external workers.
+	if auditSinks, ok := idSvc.AuditSinkWorker(); ok {
+		lifecycle.start(auditSinks.Run)
+	}
 	return serverruntime.Serve(ctx, addr, runtime.HealthHandler(handler))
 }
 
@@ -277,4 +295,27 @@ func buildReadIndexes(ctx context.Context, args []string) error {
 		log.Printf("read indexes ready: %d documents checked", n)
 	}
 	return err
+}
+
+// requireAuditSinkRights refuses to start the API while its database account
+// lacks the rights of schemas/db/runtime_rights/0193.sql: recording any
+// enterprise audit event, SSO sign-ins included, reads the audit sinks and
+// queues for them, so without them every enterprise change, and the sign-ins
+// of an enterprise that requires SSO, would fail. A store without audit
+// sinks (the FS development store) needs nothing.
+func requireAuditSinkRights(ctx context.Context, st any) error {
+	sinks, ok := st.(interface {
+		AuditSinkRightsMissing(context.Context) ([]string, error)
+	})
+	if !ok {
+		return nil
+	}
+	missing, err := sinks.AuditSinkRightsMissing(ctx)
+	if err != nil {
+		return fmt.Errorf("check the audit sink rights: %w", err)
+	}
+	if len(missing) > 0 {
+		return fmt.Errorf("the API's database account lacks %s: run schemas/db/runtime_rights/0193.sql as the migration principal (docs/DATABASE_MIGRATIONS.md, Upgrading to 0193)", strings.Join(missing, ", "))
+	}
+	return nil
 }

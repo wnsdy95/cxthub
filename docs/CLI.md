@@ -113,7 +113,12 @@ repository where `cxt init` or `cxt setup` wrote `.cxt/HEAD` and that is listed
 in `~/.cxt/repositories.json` with the origin it is connected to, or in a
 folder above such repositories (see
 [Agent hooks outside the repository](#agent-hooks-outside-the-repository)).
-A `.cxt` directory without that mark is left as it is. The project's own hook
+A `.cxt` directory without that mark is left as it is. A `.cxt/HEAD` or
+`.cxt/config` that Git tracks came with the clone, not from `cxt setup`: cxt
+counts the folder as not set up, sends neither `CXT_TOKEN` nor an upload token
+to the server that `.cxt/config` names, says so once at each command, and
+`cxt setup` refuses to adopt it until it is removed from Git and from the
+folder (`git rm -r --cached .cxt`, delete `.cxt`, add `.cxt/` to `.gitignore`). The project's own hook
 adds it to both `.gitignore` and `.git/info/exclude`; a hook that runs in every
 folder writes nothing in a repository that is not listed.
 
@@ -2013,7 +2018,7 @@ section of this reference that describes it.
 | Variable | Purpose |
 |---|---|
 | `CXT_REMOTE` | API base fallback when no repository remote is configured |
-| `CXT_TOKEN` | Non-interactive authentication token |
+| `CXT_TOKEN` | Non-interactive authentication token. It goes to the server of the origin in `.cxt/config`, or to the one `CXT_REMOTE` names; never to an origin read from a `.cxt/config` that Git tracks |
 | `CXT_UPLOAD_TOKEN` | An upload token, used only when cxt has no login, only for automatic uploads, in the `Cxt-Upload-Token` header. See [Cloud and CI](https://github.com/wnsdy95/cxthub/blob/main/docs/CLOUD_AND_CI.md) |
 | `CLAUDE_CODE_REMOTE` | Set by Claude Code's cloud containers. With no login and no `CXT_UPLOAD_TOKEN`, uploads send a placeholder that the environment's network secret replaces |
 | `CXT_NO_BROWSER=1` | Prevent automatic browser launch during login |

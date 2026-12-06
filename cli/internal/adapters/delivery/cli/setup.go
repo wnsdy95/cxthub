@@ -80,6 +80,12 @@ func runSetup(ctx context.Context, c *Container, cwd string, rest []string) erro
 	bad := func(f string, a ...interface{}) { fmt.Printf("  ✗ "+f+"\n", a...) }
 	warn := func(f string, a ...interface{}) { fmt.Printf("  ⚠ "+f+"\n", a...) }
 
+	// A .cxt that Git tracks came with the clone, and so did the origin it
+	// names: setup adopts nothing from it.
+	if state := gitctx.InspectContextRoot(ctx, cwd); state.Tracked != "" {
+		return fmt.Errorf("%s; cxt setup adopts nothing from it — remove it from Git and from this folder, then set up again: git rm -r --cached .cxt && rm -r .cxt && echo .cxt/ >> .gitignore && cxt setup <remote-url>", TrackedCxtWarning(state.Tracked))
+	}
+
 	// 0) The Git remote cxt follows, before anything reads it: its address
 	// names the repository. It is the one named with --git-remote, else the
 	// one set before, else origin, else the repository's only remote.
@@ -481,6 +487,12 @@ func setupMoveOrigin(ctx context.Context, c *Container, cwd, current, requested 
 func authTokenPresent(cwd string) bool {
 	_, host, err := remoteAPIBase(cwd)
 	return err == nil && authcfg.Token(host) != ""
+}
+
+// TrackedCxtWarning says that Git tracks a file of .cxt, what cxt does
+// about it, and how to fix it.
+func TrackedCxtWarning(file string) string {
+	return fmt.Sprintf("cxt: Git tracks %s, so this clone brought its own .cxt: cxt treats this folder as not set up and sends no token to the server it names (fix: git rm -r --cached .cxt, delete .cxt, add .cxt/ to .gitignore, then cxt setup <remote-url>)", file)
 }
 
 // uninstallUserHooks removes the agent hooks cxt added outside a repository,

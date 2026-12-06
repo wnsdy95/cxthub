@@ -211,8 +211,8 @@ func TestPGDropReadIndexV2AndDeleteWhatNothingUses(test *testing.T) {
 			test.Fatal(err)
 		}
 	}
-	if n, err := storage.ApplyMigrations(ctx, earlier); err != nil || n != 191 {
-		test.Fatal("migrate a fresh database to 0192", n, err)
+	if n, err := storage.ApplyMigrations(ctx, earlier); err != nil || n != 192 {
+		test.Fatal("migrate a fresh database to 0193", n, err)
 	}
 	exec := func(statement string, arguments ...any) {
 		test.Helper()

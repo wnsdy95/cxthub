@@ -76,7 +76,7 @@ func byUploadToken(ctx context.Context) bool {
 // it is even looked up. On one inside, the token's account is put in the
 // context, as the guards put a signed-in account; each route's guard then
 // checks that account's role in the repository, as it is now.
-func (s *Server) withUploadToken(mux *http.ServeMux) http.Handler {
+func (s *Server) withUploadToken(mux routedMux) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		secret := r.Header.Get(UploadTokenHeader)
 		if secret == "" && len(r.Header.Values(UploadTokenHeader)) == 0 {

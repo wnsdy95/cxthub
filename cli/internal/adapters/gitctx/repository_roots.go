@@ -3,6 +3,7 @@ package gitctx
 import (
 	"context"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 
@@ -93,6 +94,26 @@ type ContextRootState struct {
 	Exists        bool
 	Initialized   bool
 	GitRepository bool
+	// Tracked names a file of .cxt (.cxt/HEAD or .cxt/config) that Git
+	// tracks: a clone brought it, so the folder counts as not set up.
+	Tracked string
+}
+
+// TrackedMarker returns the first path Git tracks at .cxt in the repository
+// at root, in any letter case (a case-insensitive file system checks
+// .CXT/config out where cxt opens .cxt/config) and including .cxt itself as
+// a symbolic link; empty when Git tracks none. A clone can commit them: they
+// are then the repository's, not the user's choice, and the origin
+// .cxt/config names is not to be trusted. err is Git's failure, which a
+// caller that decides where a token goes takes as tracked.
+func TrackedMarker(ctx context.Context, root string) (string, error) {
+	full := []string{"-C", root, "ls-files", "-z", "--", ":(icase).cxt"}
+	out, err := exec.CommandContext(ctx, "git", full...).Output()
+	if err != nil {
+		return "", err
+	}
+	first, _, _ := strings.Cut(string(out), "\x00")
+	return first, nil
 }
 
 // InspectContextRoot resolves the preferred initialized store first, then a
@@ -103,6 +124,9 @@ func InspectContextRoot(ctx context.Context, cwd string) ContextRootState {
 	if gitRepo {
 		for _, root := range candidates {
 			if contextDirectory(root) && regularPath(filepath.Join(root, ".cxt", "HEAD")) {
+				if tracked, _ := TrackedMarker(ctx, root); tracked != "" {
+					return ContextRootState{Root: root, WorktreeRoot: worktree, Exists: true, GitRepository: true, Tracked: tracked}
+				}
 				return ContextRootState{Root: root, WorktreeRoot: worktree, Exists: true, Initialized: true, GitRepository: true}
 			}
 		}

@@ -64,7 +64,7 @@ type IdentityBackend interface {
 	PublicOrganization(ctx context.Context, slug, viewerID string) (domain.Organization, []domain.Repository, error)
 	OrganizationRoleOf(ctx context.Context, organizationID, userID string) (domain.OrganizationRole, bool)
 	ListOrganizationMembers(ctx context.Context, actorID, organizationID string) ([]domain.OrganizationMembership, error)
-	UpdateOrganizationMember(ctx context.Context, actorID, organizationID, targetID string, role domain.OrganizationRole) error
+	ChangeOrganizationMemberRole(ctx context.Context, actorID, organizationID, targetID string, role domain.OrganizationRole) error
 	OffboardOrganizationMember(ctx context.Context, actorID, organizationID, targetID, repositoryAccess string) error
 	GetOrganizationPolicy(ctx context.Context, actorID, organizationID string) (domain.OrganizationPolicy, error)
 	UpdateOrganizationPolicy(ctx context.Context, actorID string, policy domain.OrganizationPolicy) (domain.OrganizationPolicy, error)
@@ -834,7 +834,8 @@ func (s *Server) patchOrganizationMember(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	user, _ := userFrom(r.Context())
-	err := s.id.UpdateOrganizationMember(r.Context(), user.ID, r.PathValue("organizationID"), r.PathValue("userID"), domain.OrganizationRole(body.Role))
+	// A person who is not a member is invited instead: they accept to join.
+	err := s.id.ChangeOrganizationMemberRole(r.Context(), user.ID, r.PathValue("organizationID"), r.PathValue("userID"), domain.OrganizationRole(body.Role))
 	s.respond(w, map[string]string{"status": "updated"}, err)
 }
 
