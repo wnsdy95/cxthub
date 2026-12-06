@@ -184,7 +184,30 @@ function EnterpriseSettingsNote({ space }: { space: BillingSpace }) {
   if (!s) return null;
   if (s.open && s.grace_until && space.entitlement.tier !== 'enterprise') return <p className="hint">{t('billing.settingsGrace', { date: date(s.grace_until) })}</p>;
   if (s.open) return null;
-  return <p className="warn-red">{t(s.reason === 'bundles' ? 'billing.settingsLockedBundles' : 'billing.settingsLocked')}</p>;
+  const locked = s.reason === 'bundles' ? 'billing.settingsLockedBundles' : s.reason === 'invoice_overdue' ? 'billing.settingsLockedInvoice' : 'billing.settingsLocked';
+  return <p className="warn-red">{t(locked)}</p>;
+}
+
+/** A contract's dates as the contract and its invoices state them: in UTC. */
+export function utcDate(value: string): string {
+  const at = new Date(value);
+  return Number.isNaN(at.getTime()) ? value : `${at.toISOString().slice(0, 16).replace('T', ' ')} UTC`;
+}
+
+/** An enterprise's custom contract and the invoices still owed, of this and earlier contracts, which the operator records. */
+function ContractNote({ space }: { space: BillingSpace }) {
+  const t = useT();
+  const invoices = space.invoices ?? [];
+  if (!space.contract && invoices.length === 0) return null;
+  return <>
+    {space.contract && space.next_billing_at && <p>{t('billing.contractTerm', { date: utcDate(space.next_billing_at) })}</p>}
+    {invoices.length > 0 && <ul className="billing-invoices">
+      {invoices.map((invoice) => <li key={`${invoice.contract}/${invoice.reference}`} className={invoice.overdue ? 'warn-red' : undefined}>
+        {t('billing.contractInvoice', { reference: invoice.reference, contract: invoice.contract, amount: refundAmount(invoice.amount_cents), date: utcDate(invoice.due_at) })}
+        {invoice.overdue ? ` · ${t('billing.contractInvoiceOverdue')}` : invoice.past_due ? ` · ${t('billing.contractInvoicePastDue')}` : ''}
+      </li>)}
+    </ul>}
+  </>;
 }
 
 /** The plan of one subject: its state, cancellation, and a checkout when it may buy one. */
@@ -206,7 +229,7 @@ function PlanControls({ space, preset, open: openFirst }: { space: BillingSpace;
     if (window.confirm(end ? t('billing.cancelConfirm', { date: date(end) }) : t('billing.cancelConfirmNow'))) cancel.mutate();
   };
   return <>
-    {sub && entitled && <p className="hint">{sub.provider === 'operator' ? t('billing.operatorGrant') : t(`billing.status_${sub.status}`)}{paypal ? ` · ${t(`billing.interval_${sub.interval}`)}` : ''}{sub.promo ? ` · ${t('billing.promoApplied')}` : ''}</p>}
+    {sub && entitled && <p className="hint">{space.contract ? t('billing.contract', { reference: space.contract.reference }) : sub.provider === 'operator' ? t('billing.operatorGrant') : t(`billing.status_${sub.status}`)}{paypal ? ` · ${t(`billing.interval_${sub.interval}`)}` : ''}{sub.promo ? ` · ${t('billing.promoApplied')}` : ''}</p>}
     {space.next_billing_at && paypal && <p>{t('billing.nextBilling', { date: date(space.next_billing_at) })}</p>}
     {space.ends_at && <p>{t('billing.endsAt', { date: date(space.ends_at) })}</p>}
     {space.pending_approval && <p className="hint">{t('billing.pending')}</p>}
@@ -216,6 +239,7 @@ function PlanControls({ space, preset, open: openFirst }: { space: BillingSpace;
       amount: refundAmount(space.coverage_refund.refund_cents),
     })}</p>}
     {space.payer_left && <p className="warn-red" role="status">{t('billing.payerLeft')}</p>}
+    {space.kind === 'enterprise' && <ContractNote space={space} />}
     {space.kind === 'enterprise' && <EnterpriseSettingsNote space={space} />}
     {active && (bySeat(sub.tier) || sub.tier === 'enterprise') && <Quantity space={space} />}
     {(active || (paypal && sub.status === 'SUSPENDED')) && <div className="billing-cancel">

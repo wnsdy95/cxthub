@@ -102,6 +102,49 @@ curl -fsSL -o allowed_signers https://raw.githubusercontent.com/wnsdy95/cxthub/m
 
    Both must print `OK`.
 
+On Windows, check `cxt-release-2.txt`, which lists the Windows programs, in
+PowerShell. It takes the `ssh-keygen` of OpenSSH 8.1 or later. Windows'
+OpenSSH Client has one (`ssh -V` says which version; the 7.7 of early Windows
+10 versions cannot verify), and so does Git for Windows: to use Git's, run
+`$env:Path = 'C:\Program Files\Git\usr\bin;' + $env:Path` first.
+
+```powershell
+$tag = 'v0.4.0'; $platform = 'windows_amd64'
+New-Item -ItemType Directory cxt-check | Set-Location
+foreach ($file in 'cxt-release-2.txt', 'cxt-release-2.txt.sig', "cxt_$platform.zip") {
+  Invoke-WebRequest -UseBasicParsing -OutFile $file "https://github.com/wnsdy95/cxthub/releases/download/$tag/$file"
+}
+Invoke-WebRequest -UseBasicParsing -OutFile allowed_signers https://raw.githubusercontent.com/wnsdy95/cxthub/main/distrib/allowed_signers
+```
+
+1. Check the signature through `cmd`: PowerShell has no `<`, and would
+   change the text it pipes to a program.
+
+   ```powershell
+   cmd /c "ssh-keygen -Y verify -f allowed_signers -I cxt-release -n cxt-release -s cxt-release-2.txt.sig < cxt-release-2.txt"
+   ```
+
+   It must print `Good "cxt-release" signature for cxt-release with ... key
+   SHA256:...`, with a fingerprint from the table above.
+
+2. Check that the first four lines name the version you downloaded:
+   `Get-Content cxt-release-2.txt -TotalCount 4`.
+
+3. Check the zip and the program inside it. The platform's line is
+   `platform <platform> <zip> <sha256 of the zip> cxt.exe <sha256 of cxt.exe>`:
+
+   ```powershell
+   $line = -split (Select-String -LiteralPath cxt-release-2.txt -CaseSensitive -Pattern "^platform $platform ").Line
+   (Get-FileHash "cxt_$platform.zip").Hash.ToLower() -ceq $line[3]
+   Expand-Archive "cxt_$platform.zip" program
+   (Get-FileHash program\cxt.exe).Hash.ToLower() -ceq $line[5]
+   ```
+
+   Both must print `True`. If either prints `False`, stop: do not run that
+   program or install that release, and report it as below. Otherwise, to
+   install exactly that program:
+   `$env:CXT_VERSION = $tag; $env:CXT_SHA256 = $line[5]; irm https://raw.githubusercontent.com/wnsdy95/cxthub/main/distrib/install.ps1 | iex`.
+
 ### When a check fails
 
 - **Unknown signer.** cxt says it "did not install" a release because "the

@@ -9,6 +9,51 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- Custom contracts (owner decision, 2026-12-06): an enterprise may pay for
+  Enterprise under a contract for at least 5 bundles (50 seats), at most 1,000,
+  paid by invoice on an annual term (at least twelve months). A contract
+  holds at least one bundle for every 10 of the enterprise's people, past
+  PayPal's 100. The operator
+  records the contract with `cxt-admin billing-contract`; it is refused while
+  a PayPal subscription or recent checkout of the enterprise may still
+  collect. The operator sends each invoice by hand on net 30 terms and records
+  it, its payment or its void. An invoice of any of the enterprise's
+  contracts owed 30 days past its due date freezes the enterprise's settings
+  (402 `enterprise_subscription_required`, reason `invoice_overdue`), in the
+  grace before billing too, until it is paid or voided; sign-ins, the organizations' plan and data are
+  untouched. A contract past its term is marked ended by the billing pass and
+  may be replaced, either way recorded as ended; `--end` ends one early. Every change is kept in the
+  contract's append-only history and the enterprise's audit log, and the pass
+  tells the operator daily about invoices past due. A contract may record
+  agreed storage, which moves the operator's storage alert for an enterprise
+  above 1 TiB. The billing page shows the contract, its term and the invoices
+  owed, in UTC, with no PayPal actions. Migration 0192 adds
+  `billing_contracts`, `billing_contract_invoices` and
+  `billing_contract_events`; run `schemas/db/runtime_rights/0192.sql` after
+  it (the API only reads).
+- An account past its storage limit gets a grace and a notice instead of an
+  immediate refusal: a repository or a space that is past its limit when the
+  storage worker first measures it, or when billing first gives it a limit
+  (every repository when billing is turned on, a repository whose space's
+  Pro ends, a space that buys Pro with fewer seats than what it holds), may
+  hold up to 10 times its limit for 7 days, and a running grace is kept
+  through a plan change while it is still past the limit. Before, only a
+  Free repository that predated the limits had one, and billing's pass
+  cleared a space's grace every five minutes. The repository's page shows
+  its owners a banner while it or its space is past the limit (until when it
+  takes uploads and up to how much, or that it takes none), and its settings
+  say the same; no e-mail is sent, as the server has no e-mail path to
+  owners. Migration 0191 (no rights script) also indexes repositories by
+  space, so that a space's daily reconciliation reads only its own
+  repositories (about 1 ms instead of 15 ms with 200,000 repositories).
+  `schemas/db/maintenance/storage_over_limit.sql` recounts every repository
+  and space from what is stored, read only, lists those past their limit
+  and the grace they would get, and measures the documents that only kept
+  replaced reports name. What storage counts is unchanged: session summaries
+  and the bodies of kept replaced reports stay out, as internal records; the
+  documents only kept reports name still count, as conversation documents,
+  until the retention period ends or the session is removed.
+
 - The agent hooks act wherever a session starts (user decision, 2026-12-06).
   `cxt setup` also adds cxt's Claude Code hooks to `~/.claude/settings.json`
   when `~/.claude` exists (`cxt hook --provider claude --event <event>@user`,
@@ -83,6 +128,7 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   `collector_names`; its rights script, `schemas/db/runtime_rights/0189.sql`,
   gives the table only to the accounts that write `repos`, and lets them
   delete from `reported_collectors`.
+
 
 - A repository's Settings tab shows its storage to its owners: what it uses
   of its limit and the plan it comes from ("0.4 GiB of 1 GiB used · Free
