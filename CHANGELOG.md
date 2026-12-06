@@ -9,6 +9,75 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- Custom contracts (owner decision, 2026-12-06): an enterprise may pay for
+  Enterprise under a contract for at least 5 bundles (50 seats), at most 1,000,
+  paid by invoice on an annual term (at least twelve months). A contract
+  holds at least one bundle for every 10 of the enterprise's people, past
+  PayPal's 100. The operator
+  records the contract with `cxt-admin billing-contract`; it is refused while
+  a PayPal subscription or recent checkout of the enterprise may still
+  collect. The operator sends each invoice by hand on net 30 terms and records
+  it, its payment or its void. An invoice of any of the enterprise's
+  contracts owed 30 days past its due date freezes the enterprise's settings
+  (402 `enterprise_subscription_required`, reason `invoice_overdue`), in the
+  grace before billing too, until it is paid or voided; sign-ins, the organizations' plan and data are
+  untouched. A contract past its term is marked ended by the billing pass and
+  may be replaced, either way recorded as ended; `--end` ends one early. Every change is kept in the
+  contract's append-only history and the enterprise's audit log, and the pass
+  tells the operator daily about invoices past due. A contract may record
+  agreed storage, which moves the operator's storage alert for an enterprise
+  above 1 TiB. The billing page shows the contract, its term and the invoices
+  owed, in UTC, with no PayPal actions. Migration 0192 adds
+  `billing_contracts`, `billing_contract_invoices` and
+  `billing_contract_events`; run `schemas/db/runtime_rights/0192.sql` after
+  it (the API only reads).
+- An account past its storage limit gets a grace and a notice instead of an
+  immediate refusal: a repository or a space that is past its limit when the
+  storage worker first measures it, or when billing first gives it a limit
+  (every repository when billing is turned on, a repository whose space's
+  Pro ends, a space that buys Pro with fewer seats than what it holds), may
+  hold up to 10 times its limit for 7 days, and a running grace is kept
+  through a plan change while it is still past the limit. Before, only a
+  Free repository that predated the limits had one, and billing's pass
+  cleared a space's grace every five minutes. The repository's page shows
+  its owners a banner while it or its space is past the limit (until when it
+  takes uploads and up to how much, or that it takes none), and its settings
+  say the same; no e-mail is sent, as the server has no e-mail path to
+  owners. Migration 0191 (no rights script) also indexes repositories by
+  space, so that a space's daily reconciliation reads only its own
+  repositories (about 1 ms instead of 15 ms with 200,000 repositories).
+  `schemas/db/maintenance/storage_over_limit.sql` recounts every repository
+  and space from what is stored, read only, lists those past their limit
+  and the grace they would get, and measures the documents that only kept
+  replaced reports name. What storage counts is unchanged: session summaries
+  and the bodies of kept replaced reports stay out, as internal records; the
+  documents only kept reports name still count, as conversation documents,
+  until the retention period ends or the session is removed.
+
+- The agent hooks act wherever a session starts (user decision, 2026-12-06).
+  `cxt setup` also adds cxt's Claude Code hooks to `~/.claude/settings.json`
+  when `~/.claude` exists (`cxt hook --provider claude --event <event>@user`,
+  for `SessionStart`, `UserPromptSubmit`, `Stop` and `SessionEnd`; an older
+  cxt takes such an event as nothing to do and exits 0), keeping every other
+  key, hook and entry of the file in its order and layout, and lists each
+  repository where `cxt setup`, `cxt init` or a Git hook of cxt ran in
+  `~/.cxt/repositories.json` (mode 0600) with its origin. Codex's hooks and
+  the user-level ones act in a set-up repository only when it is listed with
+  that origin, so a clone that brings its own `.cxt` is not acted for. In a
+  folder that is not a set-up repository, such as a folder of projects or a
+  cloud container's home folder, a hook wakes the collector of the listed
+  repositories under it (at most eight) and of the one holding it, and gives
+  summaries only when the folder is in no Git repository and holds that one
+  repository and no other. The repository's `.claude/settings.json` keeps its
+  entries for the team. When Claude Code runs both entries for one event, the
+  user-level one steps aside for the project's, and a short claim in
+  `~/.cxt/agent-hooks` gives a summary once. `cxt hooks uninstall --user`
+  removes exactly cxt's commands from `~/.claude/settings.json` and
+  `~/.codex/hooks.json` and keeps them off until `cxt hooks install --user`.
+  `cxt doctor` reports `claude-user-hooks-missing`, `codex-hooks-missing`,
+  `codex-hooks-not-run` (for two weeks after setup added the Codex hooks) and
+  `agent-hooks-off`.
+
 - Upload tokens (user decision, 2026-12-06), so that cxt in a cloud agent's
   container or a CI job uploads sessions without `cxt login`. A signed-in
   person makes one in Account settings → Upload tokens. It is named and shown
@@ -79,6 +148,7 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   gives the table only to the accounts that write `repos`, and lets them
   delete from `reported_collectors`.
 
+
 - A repository's Settings tab shows its storage to its owners: what it uses
   of its limit and the plan it comes from ("0.4 GiB of 1 GiB used · Free
   plan"), whether the limit is the repository's own (Free, Basic) or shared
@@ -91,7 +161,27 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   repository holds. How to get more is shown to those who may buy it. Read
   from `GET /api/v1/repositories/{id}/storage` (owners only), which answers
   from the storage accounts in one query.
-
+- An enterprise's audit log can be delivered to an external sink (owner
+  decision, 2026-12-06): one HTTPS endpoint, such as a SIEM's HTTP intake, with
+  an optional authentication header. Events go at least once, oldest first, in
+  batches of up to 100 JSON lines signed with HMAC-SHA256
+  (`X-CXTHub-Signature: t=...,v1=...`) under a key shown once; for a day after
+  the key is replaced, batches carry a second signature under the old key.
+  Failed attempts back off from 30 seconds to an hour (or as `Retry-After`
+  asks); a batch refused as too large or malformed is halved, an event refused
+  three times on its own is skipped once the endpoint accepts the event after
+  it, and a sink that fails at least 10 times and delivers nothing for 7 days
+  is suspended until an owner saves it again (each recorded in the audit log,
+  and the suspension shown on every page of the enterprise). Owners configure, test and stop it in **Settings → Audit log
+  delivery**; admins see its state and the endpoint's origin. The endpoint's
+  URL, the header and the keys are sealed with the identity encryption key and
+  take part in `cxt-admin identity-keys` rotation; the stored header is sent
+  only to the host it was saved for (hosts in ASCII; an internationalised name
+  in its `xn--` form). Changing the sink needs the Enterprise
+  plan; delivery and new credentials go on while it has lapsed. Migration 0193
+  adds `enterprise_audit_sinks` and `enterprise_audit_outbox`; run
+  `schemas/db/runtime_rights/0193.sql` after it: the API does not start
+  without those rights.
 - An enterprise's owners and admins can read its whole audit log a page at a
   time (`GET /enterprises/{id}/audit/page`) and export it as JSON lines for a
   security tool (`GET /enterprises/{id}/audit/export`, following
@@ -379,6 +469,13 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- Codex's hooks act in a set-up repository only when it is listed in
+  `~/.cxt/repositories.json` with the origin it is connected to. A repository
+  set up by an earlier cxt is listed at its next Git hook of cxt or
+  `cxt setup`; until then Codex's sessions there are uploaded only by Git
+  hooks, and `cxt doctor` there reports `repository-not-listed` with the fix
+  `cxt setup`.
+
 - The operator alert for a space without a paid plan counts what its Free
   repositories hold together (each object once, from the repositories' own
   counts), leaving out a repository on Basic, which pays for its own
@@ -492,6 +589,40 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   unchanged.
 
 ### Fixed
+
+- A clone that commits `.cxt/HEAD` or `.cxt/config` (in any letter case, or
+  `.cxt` as a symbolic link) counts as not set up,
+  and cxt sends neither `CXT_TOKEN` nor an upload token to the server such a
+  committed `.cxt/config` names: before, `cxt push`, `cxt doctor`, the
+  collector and the project's hook there sent `CXT_TOKEN` to it. Each command
+  says so once with the fix, and `cxt setup` refuses to adopt the committed
+  origin.
+
+- A GitHub connection that does not complete now says why (production
+  incident, 2026-12-06, when the GitHub App's private key was revoked and
+  every connection read "Start again while signed in to the account that
+  requested it").
+  - The server sends the browser back with a reason. The reasons are:
+    - the request is unknown, expired, used, or another account's;
+    - cancelled on GitHub;
+    - GitHub refused the one-time code;
+    - GitHub refused the server's own App credentials;
+    - GitHub is unreachable, 5xx or rate limited;
+    - the installation is gone or suspended, or the GitHub account may not
+      connect it;
+    - the person may no longer manage the space;
+    - the connection changed meanwhile.
+  - The page says each reason in its own words, in English and Korean. For
+    the App credentials and GitHub being down, it says the problem is on
+    CXTHub's or GitHub's side and to try again later.
+  - A failed installation setup now returns to the page too, instead of
+    showing an API error.
+  - Each failure is logged as one line, `github connect: step=… reason=…
+    github_status=… user=…`. The line holds no code, state, token or
+    installation secret.
+  - A refused App JWT or OAuth client secret is logged as `operator alert:`,
+    at most every 15 minutes. That happens at server start (`GET /app`), in
+    the worker's periodic GitHub reads, and in a connection.
 
 - `cxt push` and `cxt segments resend` exit with an error when they left a
   session because another cxt on this computer was uploading it, so that a

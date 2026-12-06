@@ -306,8 +306,9 @@ func TestPGBillingPutsRepositoryPolicies(t *testing.T) {
 	// A covered repository has no limit of its own.
 	f.must(`SELECT cxt_storage_repository_apply($1,'blob:fill',$2,'test')`, teamRepo.ID, 3*domain.GiB)
 
-	// A repository that held more than Free includes when the limits began
-	// may grow to 10 GiB for 7 days; one made since may not.
+	// A repository past Free when it first gets Free may grow to 10 GiB for
+	// 7 days, whether it held that when the limits began or was made since
+	// with no plan of its own (0191).
 	old, err := f.ids.CreateRepository(ctx, owner, "old-"+domain.NewID("")[:8])
 	if err != nil {
 		t.Fatal(err)
@@ -334,7 +335,7 @@ func TestPGBillingPutsRepositoryPolicies(t *testing.T) {
 	if err := f.exec(`SELECT cxt_storage_repository_apply($1,'blob:most',$2,'test')`, old.ID, 8*domain.GiB); err == nil || !strings.Contains(err.Error(), "repository storage limit reached") {
 		t.Fatalf("past the grace's 10 GiB: %v", err)
 	}
-	if storage, err := f.st.RepositoryBillingStorage(ctx, young.ID); err != nil || storage.State != "read_only" || storage.GraceUntil != nil {
+	if storage, err := f.st.RepositoryBillingStorage(ctx, young.ID); err != nil || storage.State != "grace" || storage.GraceUntil == nil || storage.GraceLimitBytes != domain.RepositoryGraceBytes {
 		t.Fatalf("a repository made since the limits %+v %v", storage, err)
 	}
 	// The first policy decides it once: a later Free does not give a grace.

@@ -89,6 +89,36 @@ for bad in "$(printf '%s' "$program_sha" | tr 'a-f' 'A-F')" "${program_sha%?}" "
   fi
 done
 
+# Git Bash on Windows: the script points to install.ps1 and downloads
+# nothing.
+mkdir -p "$T/windows-bin"
+printf '#!/bin/sh\n[ "$1" = -s ] && echo MINGW64_NT-10.0-19045 && exit 0\necho x86_64\n' >"$T/windows-bin/uname"
+chmod 0755 "$T/windows-bin/uname"
+RUN="$T/run/windows"
+mkdir -p "$RUN/home" "$RUN/dir"
+: >"$RUN/curl.log"
+status=0
+env -i PATH="$T/windows-bin:$T/bin:/usr/bin:/bin" HOME="$RUN/home" SHELL=/bin/sh CURL_LOG="$RUN/curl.log" RELEASE_DIR="$T/release" \
+  CXT_INSTALL_DIR="$RUN/dir" sh "$ROOT/distrib/install" >"$RUN/out" 2>&1 </dev/null || status=$?
+if [ "$status" = 1 ] && ! installed && [ ! -s "$RUN/curl.log" ] &&
+  grep -Fq "irm https://raw.githubusercontent.com/wnsdy95/cxthub/main/distrib/install.ps1 | iex" "$RUN/out"; then
+  pass "on Windows, points to install.ps1 and downloads nothing"
+else
+  fail "on Windows, points to install.ps1 and downloads nothing" "$RUN/out"
+fi
+
+# install.ps1 verifies a release against the release keys it holds, which
+# must be those of distrib/allowed_signers.
+grep -v -e '^#' -e '^$' "$ROOT/distrib/allowed_signers" >"$T/signers.listed"
+awk '/^function Get-CxtReleaseSigners/ { f = 1; next } f && /^[ \t]*@'"'"'$/ { s = 1; next } s && /^'"'"'@$/ { exit } s { print }' \
+  "$ROOT/distrib/install.ps1" | tr -d '\r' >"$T/signers.embedded"
+if [ -s "$T/signers.listed" ] && cmp -s "$T/signers.listed" "$T/signers.embedded"; then
+  pass "install.ps1 trusts the keys of distrib/allowed_signers"
+else
+  diff "$T/signers.listed" "$T/signers.embedded" >"$T/signers.diff" 2>&1 || true
+  fail "install.ps1 trusts the keys of distrib/allowed_signers" "$T/signers.diff"
+fi
+
 echo
 if [ "$failures" -ne 0 ]; then
   echo "test-install: $failures check(s) failed" >&2

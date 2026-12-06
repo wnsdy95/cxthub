@@ -76,3 +76,36 @@ export function RepositoryStorageView({ storage }: { storage: RepositoryStorage 
     </p>}
   </div>;
 }
+
+/**
+ * The notice on a repository's page, to its owners, while the repository (or
+ * the space whose limit it shares) is past its limit: during its grace, until
+ * when it still takes uploads and up to how much; after it, that it takes no
+ * new upload until it holds less. Nothing otherwise.
+ */
+export function RepositoryStorageBanner({ repositoryId }: { repositoryId: string }) {
+  const usage = useQuery({ queryKey: ['repository-storage', repositoryId], queryFn: ({ signal }) => api.repositoryStorage(repositoryId, signal), retry: false });
+  return usage.data ? <RepositoryStorageNotice storage={usage.data} /> : null;
+}
+
+export function RepositoryStorageNotice({ storage }: { storage: RepositoryStorage }) {
+  const t = useT();
+  const { date } = useDateFormat();
+  const shared = storage.scope === 'space';
+  // An owner who may not read the space's storage is told that the space is
+  // past its limit, not by how much, nor its limit or the grace's end.
+  const hidden = shared && !storage.space_visible;
+  const inGrace = storage.state === 'grace' && (hidden || (storage.grace_until && storage.grace_limit_bytes));
+  if (!inGrace && storage.state !== 'read_only') return null;
+  const planKey = PLAN_NAMES[storage.plan as keyof typeof PLAN_NAMES];
+  const vars = { used: usageLabel(storage.current_bytes), limit: usageLabel(storage.limit_bytes), plan: planKey ? t(planKey) : '' };
+  const text = hidden ? t(inGrace ? 'repositoryStorage.noticeGraceSpaceHidden' : 'repositoryStorage.noticeFullSpaceHidden')
+    : inGrace ? t(shared ? 'repositoryStorage.noticeGraceSpace' : 'repositoryStorage.noticeGrace',
+      { ...vars, date: date(storage.grace_until ?? undefined), grace: usageLabel(storage.grace_limit_bytes ?? 0) })
+      : t(shared ? 'repositoryStorage.noticeFullSpace' : 'repositoryStorage.noticeFull', vars);
+  return <div className={`storage-notice ${inGrace ? 'grace' : 'read_only'}`} role="status">
+    <p>{text}</p>
+    <p className="hint">{t(storage.can_upgrade ? 'repositoryStorage.noticeKept' : 'repositoryStorage.noticeKeptAsk')}
+      {storage.can_upgrade && <>{' '}<AppLink href={accountPath('billing')}>{t('billing.title')}</AppLink></>}</p>
+  </div>;
+}

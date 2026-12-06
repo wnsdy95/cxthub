@@ -95,6 +95,8 @@ var commandCatalog = []commandGroup{
 			summary: "share .cxtsecrets with end-to-end encryption"},
 		{names: []string{"hooks"}, usage: "hooks install|uninstall", reference: "`cxt hooks`",
 			summary: "manage Git hooks manually"},
+		{names: []string{"hooks"}, usage: "hooks install|uninstall --user", reference: "`cxt hooks`",
+			summary: "add, or remove and keep off, the agent hooks in ~/.claude/settings.json and ~/.codex/hooks.json"},
 		{names: []string{"config"}, usage: "config <key> [value]", reference: "`cxt config`",
 			summary: "inspect or set segments.auto, capture.identity, secrets.scrub, secrets.redact, secrets.minlen"},
 		{names: []string{"update"}, usage: "update [--check|--undo]", reference: "`cxt update`",

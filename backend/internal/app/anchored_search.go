@@ -5,7 +5,9 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
+	"unicode/utf8"
 
 	"github.com/wnsdy95/cxthub/backend/internal/app/documentquery"
 	"github.com/wnsdy95/cxthub/backend/internal/domain"
@@ -39,6 +41,13 @@ func (s *Service) SearchAnchored(ctx context.Context, repo domain.ContentHash, r
 	if err != nil {
 		return domain.AnchoredSearchResult{}, err
 	}
+	// One search at a time for each person: a client that sends many at
+	// once (an agent's retries) cannot hold several database connections.
+	actor, _ := inbound.RepositoryActor(ctx)
+	if _, running := anchoredSearchesRunning.LoadOrStore(actor, struct{}{}); running {
+		return domain.AnchoredSearchResult{}, domain.ErrSearchBusy
+	}
+	defer anchoredSearchesRunning.Delete(actor)
 	found, err := repositoryRead(ctx, s, func(bound context.Context) (anchoredSearchFound, error) {
 		return s.searchAnchoredRepository(bound, repo, query)
 	})
@@ -184,6 +193,12 @@ func (s *Service) searchAnchoredConversations(ctx context.Context, repo domain.C
 	if len(sessions) == 0 {
 		return hits, false, nil
 	}
+	if utf8.RuneCountInString(query) < domain.AnchoredSearchTextMin {
+		// Too short to search the conversations with an index: commits,
+		// branches, pull requests and notes were searched.
+		return hits, true, nil
+	}
+	deadline := time.Now().Add(anchoredSearchTextBudget)
 	reads := inbound.WithSystemActor(ctx)
 	// The store may say at once which documents hold the query at all.
 	matching, err := s.MatchingDocHashes(reads, repo, query)
@@ -199,7 +214,7 @@ func (s *Service) searchAnchoredConversations(ctx context.Context, repo domain.C
 		if !holds {
 			continue
 		}
-		if len(hits) >= domain.AnchoredSearchKindLimit || read == domain.AnchoredSearchSessions {
+		if len(hits) >= domain.AnchoredSearchKindLimit || read == domain.AnchoredSearchSessions || time.Now().After(deadline) {
 			truncated = true
 			break
 		}
@@ -298,5 +313,12 @@ func (s *Service) anchoredSpeakers(ctx context.Context, repo, doc domain.Content
 	}
 	return titles, times
 }
+
+// anchoredSearchTextBudget is how long one search reads conversations at
+// most; past it, the answer says it is truncated.
+const anchoredSearchTextBudget = 5 * time.Second
+
+// anchoredSearchesRunning holds the people a search runs for.
+var anchoredSearchesRunning sync.Map
 
 var _ inbound.AnchoredSearch = (*Service)(nil)

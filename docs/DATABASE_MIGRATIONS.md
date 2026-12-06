@@ -55,10 +55,10 @@ and offline tooling; production roots do not receive its apply capability.
 
 ## Current release catalog
 
-This source release requires the complete 189-file SQL bundle, from
-`0001_init.sql` through `0190_upload_tokens.sql` (0186 is not
-used). Its catalog digest is
-`8b8e450cb0966354e7e7a664623a0ada0642e2bfd2f7460cc4fae5369fd2efa1`, matching
+This source release requires the complete 192-file SQL bundle, from
+`0001_init.sql` through `0193_enterprise_audit_sinks.sql` (0186 is not used).
+Its catalog digest is
+`801eaa5fc04abbd002c30b5902c8dc23f3451e77ed77f4054f901ef0d0607e1a`, matching
 `releasedMigrationCatalogSHA256` in
 `backend/internal/adapters/store/migration_manifest.go`. Ship that exact bundle
 with the corresponding API, MCP, worker and operator artifacts. The current
@@ -469,6 +469,37 @@ secrets. No principal may delete from it: a revoked token keeps its row.
 psql "$CXT_POSTGRES_DSN" -v ON_ERROR_STOP=1 -f schemas/db/runtime_rights/0190.sql
 ```
 
+Migration 0192 creates three tables, `billing_contracts`,
+`billing_contract_invoices` and `billing_contract_events`: an enterprise's
+custom contracts, the invoices the operator sent for them, and their
+history. The operator writes them, as their owner, with the migration
+principal's credential (`cxt-admin billing-contract`); the server only reads
+the first two. Its script gives a principal that writes `repos` (the API's)
+`SELECT` on `billing_contracts` and `billing_contract_invoices` and nothing
+else, and a principal that only reads `repos` (the MCP server's) nothing; no
+principal gets anything on `billing_contract_events`. The scripts tell
+principals apart by their rights on `repos`, so a separate worker principal
+that writes `repos` would read the two tables too (the Render deployment has
+none).
+
+```sh
+psql "$CXT_POSTGRES_DSN" -v ON_ERROR_STOP=1 -f schemas/db/runtime_rights/0192.sql
+```
+
+Migration 0193 creates two tables, `enterprise_audit_sinks` and
+`enterprise_audit_outbox`, an enterprise's audit sink and the events still to
+deliver to it. Its script gives a principal that writes `repos` read, insert,
+update and delete rights (the server deletes a removed sink and the outbox rows
+of delivered, skipped or dropped events), and a principal that only reads
+`repos` (the MCP server's) nothing: the sinks hold sealed credentials, and the
+MCP server records no enterprise audit event. The API checks these rights at
+start and refuses to start without them, naming this script: recording any
+enterprise audit event, SSO sign-ins included, reads the sinks.
+
+```sh
+psql "$CXT_POSTGRES_DSN" -v ON_ERROR_STOP=1 -f schemas/db/runtime_rights/0193.sql
+```
+
 ## Operator image and invocation
 
 `deploy/Dockerfile.migrate` builds only the PostgreSQL-tagged `cxt-admin` executable
@@ -678,6 +709,188 @@ with its owners and rights, rotate the epoch of every restored repository as
 for [Upgrading to 0171](#upgrading-to-0171), and start the previous release
 against it. What was written after the backup is lost; the usage comes back
 when each cxt uploads its sessions again.
+
+### Upgrading to 0193
+
+A database that holds 0192 needs only 0193. It adds two empty tables,
+`enterprise_audit_sinks` and `enterprise_audit_outbox`, and changes no row;
+from this release recording an enterprise audit event also reads
+`enterprise_audit_sinks` (see [audit log
+delivery](ENTERPRISE_IDENTITY.md#audit-log-delivery)). Creating two empty
+tables takes no lock on an existing table and runs in milliseconds at any
+database size, so the window is short, but it is a window: the API and MCP
+are stopped from before `--apply` until the rights step has run.
+
+The window is the one for [0187](#upgrading-to-0187) with this release's
+rights step: stop the API and MCP of the previous release, take a schema-only
+backup with rights, apply with the operator image of this release
+(`{"mode":"apply","applied":1,"verified":true}`), run
+`schemas/db/runtime_rights/0193.sql` as the migration principal (one `NOTICE`
+per principal with rights on `repos`), check without `--apply`, and deploy
+both services of this release. **Without the rights step the API of this
+release does not start**: it checks its account's rights on both tables at
+start and stops with `the API's database account lacks SELECT on
+enterprise_audit_sinks, ...: run schemas/db/runtime_rights/0193.sql`. Were it
+to run without them, every enterprise audit event, SSO sign-ins included,
+would fail to be recorded, and members of an enterprise that requires SSO
+could not sign in. Run the script, then start the API again. Delivery needs
+`CXT_IDENTITY_ENCRYPTION_KEY` (or its keyring) on the API, as OIDC and SAML
+do.
+
+To see that it worked, as the operator:
+
+```sql
+SELECT version FROM schema_migrations WHERE version = '0193_enterprise_audit_sinks.sql';
+SELECT r.rolname, has_table_privilege(r.oid, 'public.enterprise_audit_sinks', 'SELECT'),
+       has_table_privilege(r.oid, 'public.enterprise_audit_outbox', 'DELETE')
+  FROM pg_roles r
+ WHERE r.oid IN (SELECT (aclexplode(c.relacl)).grantee FROM pg_class c WHERE c.oid = 'public.repos'::regclass);
+```
+
+0193 cannot be rolled back by deploying the previous release: its API, MCP and
+`cxt-admin migrate` verify the migration catalog at start and refuse a
+database that holds 0193 (`schema mismatch`). Going back means restoring the
+backup taken before `--apply`.
+
+### Upgrading to 0192
+
+A database that holds 0191 needs only 0192. It adds three empty tables, `billing_contracts`, `billing_contract_invoices`
+and `billing_contract_events`, and changes no row: from this release the
+operator records an enterprise's custom contracts, their invoices and their
+history with `cxt-admin billing-contract` (see
+[pricing](PRICING.md#custom-contracts)). Creating three empty tables takes no
+lock on an existing table and runs in milliseconds at any database size, so
+the API is never blocked by it; no maintenance window is needed beyond the
+usual restart.
+
+The window is the one for [0187](#upgrading-to-0187) with this release's
+rights step: stop the API and MCP of the previous release, take a schema-only
+backup with rights, apply with the operator image of this release
+(`{"mode":"apply","applied":1,"verified":true}` for 0192 alone), run
+`schemas/db/runtime_rights/0192.sql` as the migration principal (one `NOTICE`
+per principal with rights on `repos`), check without `--apply`, and deploy
+both services of this release. Until the rights step has run, billing's
+periodic pass logs `permission denied for table billing_contracts` at its
+storage-alert step on every pass (its other steps still run), every
+enterprise's billing page fails the same way, and so does a change to the
+settings of an enterprise on Enterprise. Nothing else is affected, and no data
+is at risk; run the script and they work again.
+
+To see that it worked, as the operator:
+
+```sql
+SELECT version FROM schema_migrations WHERE version = '0192_billing_contracts.sql';
+SELECT r.rolname, has_table_privilege(r.oid, 'public.billing_contracts', 'SELECT'),
+       has_table_privilege(r.oid, 'public.billing_contract_invoices', 'INSERT'),
+       has_table_privilege(r.oid, 'public.billing_contract_events', 'SELECT')
+  FROM pg_roles r
+ WHERE r.oid IN (SELECT (aclexplode(c.relacl)).grantee FROM pg_class c WHERE c.oid = 'public.repos'::regclass);
+```
+
+The API's principal answers `true`, `false`, `false`; the MCP server's
+`false`, `false`, `false`.
+
+0192 cannot be rolled back by deploying the previous release: its API, MCP and
+`cxt-admin migrate` verify the migration catalog at start and refuse a
+database that holds 0192 (`schema mismatch`). Going back means restoring the
+backup taken before `--apply`.
+
+### Upgrading to 0191
+
+A database that holds 0190 needs only 0191. What storage counts is
+unchanged since 0179: conversation documents, session report bodies, notes,
+secrets and settings (see [pricing](PRICING.md)). 0191 changes what happens
+to an account past its limit, and indexes repositories by space.
+
+**Grace.** Before, only a Free repository that existed before 0179 and held
+more than 1 GiB when its limit began could grow to 10 GiB for 7 days; a
+repository on Basic, a repository that got its first plan later, and a space
+on Pro were refused at once, and billing's pass cleared a space's grace every
+five minutes. Now:
+
+- An account past its limit when the storage worker first measures it
+  (`cxt_storage_settle_repository_measure`, `cxt_storage_settle_space_measure`),
+  or when billing first gives it a limit (`cxt_billing_put_repository_policy`
+  for a repository with no plan of its own or one that predates the limits;
+  `cxt_billing_put_policy` for a space with no plan), may hold up to 10 times
+  its limit for 7 days: `grace_bytes` is 9 times the limit and `grace_until`
+  7 days on. The quota checks of 0044 and 0179 add it to the limit while it
+  lasts.
+- A running grace is kept, at 10 times the new limit and to the same end,
+  when billing changes the limit while the account is still past the new one;
+  an account within its new limit loses it. A lower plan later (Basic ending)
+  gives no grace.
+- `cxt_billing_put_policy` no longer rewrites a space whose plan is the same
+  because it has a grace.
+
+Nothing is deleted and everything stays readable. After its grace an account
+past its limit takes no upload that grows it (402 `storage_limit`) until it
+holds less or its plan includes more. The repository's page shows its owners
+a banner while it or its space is past its limit, its settings and the
+billing page show the grace and its end. No e-mail is sent: the server has no
+e-mail path to a repository's owners for this (the notification outbox
+delivers to a repository's webhook).
+
+Before billing turns limits on, or to check the numbers at any time, the
+operator recounts every repository and space from what is stored with
+`schemas/db/maintenance/storage_over_limit.sql`, read only, as the account
+the server uses or the one that applied the migrations:
+
+```bash
+psql "$CXT_POSTGRES_DSN" -X -P pager=off -f schemas/db/maintenance/storage_over_limit.sql
+```
+
+S1 and S2 count, by plan, the repositories and spaces, what they hold
+recounted, how many differ from what their accounts count now (the next
+reconciliation corrects them), how many are not measured yet, and how many
+are past their limit: those that will get the grace when their first limit or
+measurement comes (`first_grace`), those past even 10 times their limit
+(`past_ten_times`), and those already held to it (`limited_now`, refused
+unless `in_grace_now`). A repository with no plan of its own in a space with
+none is counted against the Free it would get. S3a and S3b list those past
+their limit. S5 and S5b measure the documents that only kept replaced
+reports name (0184 keeps them held, and they count as conversation
+documents until the repository's retention period ends or the session is
+removed): how many, in how many repositories, and how many bytes with their
+chunks (found by the finalization jobs' manifests, so a document without a
+job counts without its chunks). On a local database of 700 MB (200,000
+repositories, 50,000 spaces, 5,000 kept reports) the script took 3.3 s.
+
+**Index.** A space's reconciliation reads each part of
+`storage_source_objects` by the space's repositories, and nothing indexed
+repositories by space: each part that starts from a table of session data
+scanned all of `repositories`. With `repositories_owner_namespace` a space's
+daily reconciliation reads only its own repositories: about 1 ms instead of
+about 15 ms with 200,000 repositories.
+
+It changes no row, adds no table and destroys nothing. `CREATE OR REPLACE`
+keeps each function's owner and the rights 0175, 0179 and 0183 gave it, so
+there is no rights step. Locks and time: `CREATE INDEX` takes a `SHARE` lock
+on `repositories` while it reads the table once (writes to it wait; reads do
+not), until the migration commits; the functions take the locks of `CREATE
+FUNCTION` only; `lock_timeout` is 5 s. On local PostgreSQL 16 with 200,000
+repositories, 50,000 spaces, 50,000 sessions and 200,000 summaries (a 700 MB
+database), `migrate --apply` took 132 to 154 ms in three runs, most of it
+building the index.
+
+The window is the one for [0188](#upgrading-to-0188): stop the API and MCP
+of the previous release, take a schema-only backup with rights, apply with
+the operator image of this release
+(`{"mode":"apply","applied":1,"verified":true}`), check without `--apply`,
+and deploy both services of this release (each logs `schema: verified`). To
+see that it worked, as the operator:
+
+```sql
+SELECT version FROM schema_migrations WHERE version = '0191_storage_grace_and_space_index.sql';
+SELECT to_regclass('public.repositories_owner_namespace') IS NOT NULL;  -- true
+SELECT pg_get_functiondef('public.cxt_billing_put_policy(text, text, bigint)'::regprocedure) LIKE '%9 * new_included%';  -- true
+```
+
+0191 cannot be rolled back by deploying the previous release: its API, MCP
+and `cxt-admin migrate` verify the migration catalog at start and refuse a
+database that holds 0191 (`schema mismatch`). As it changes no row, a fault
+is fixed forward; going back means restoring the backup taken before
+`--apply`.
 
 ### Upgrading to 0190
 
