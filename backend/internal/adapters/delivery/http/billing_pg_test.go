@@ -853,6 +853,11 @@ func TestPGBillingRefusesAPlanWithOtherPrices(t *testing.T) {
 	if _, err := billing.Checkout(f.ctx, u.ID, domain.BillingCheckout{Subject: org, Tier: domain.BillingTierPro, Interval: domain.BillingMonthly}); !errors.Is(err, domain.ErrBillingPlanUnverified) {
 		t.Fatalf("checkout on a plan with other prices: %v", err)
 	}
+	// A tier is sold on all its plans or on none, as the catalog says: its
+	// annual plan, whose prices match, is refused too.
+	if _, err := billing.Checkout(f.ctx, u.ID, domain.BillingCheckout{Subject: org, Tier: domain.BillingTierPro, Interval: domain.BillingAnnual}); !errors.Is(err, domain.ErrBillingPlanUnverified) {
+		t.Fatalf("checkout on another plan of a tier the catalog marks unavailable: %v", err)
+	}
 	if _, err := billing.Checkout(f.ctx, u.ID, domain.BillingCheckout{Subject: enterpriseOf(enterprise.ID), Tier: domain.BillingTierEnterprise, Interval: domain.BillingMonthly}); err != nil {
 		t.Fatalf("checkout on a verified plan: %v", err)
 	}

@@ -277,3 +277,115 @@ func TestPGBillingRunsWithoutBasicPlans(t *testing.T) {
 		t.Fatalf("a Basic plan with Pro's ID turned billing off: %v", err)
 	}
 }
+
+// A Basic checkout left pending while a plan above comes to cover its
+// repository (its space buys Pro, its organization joins an enterprise on
+// Enterprise) is refused when the subscriber approves it: cancelled at
+// PayPal, with no paid period and no promotion used, and the operator is
+// told to refund a first payment.
+func TestPGBillingBasicApprovedAfterCoverIsRefused(t *testing.T) {
+	f := newBillingPG(t, time.Now().Add(30*24*time.Hour))
+	alice, aliceToken := f.login("late-basic")
+	now := time.Now().UTC()
+	logged := captureLog(t)
+	start := func(repo string) string {
+		t.Helper()
+		status, out := f.checkout(aliceToken, repositoryOf(repo), "basic", "monthly", 0)
+		if status != 200 {
+			t.Fatalf("checkout %d %v", status, out)
+		}
+		return out["subscription_id"].(string)
+	}
+	personalRepo, err := f.ids.CreateRepository(f.ctx, alice, "late-"+domain.NewID("")[:8])
+	if err != nil {
+		t.Fatal(err)
+	}
+	personalID := start(personalRepo.ID)
+	org, _ := f.organization(alice, "Late Org")
+	orgRepo, err := f.ids.CreateOrganizationRepository(f.ctx, alice, org.ID, "late-org-"+domain.NewID("")[:8])
+	if err != nil {
+		t.Fatal(err)
+	}
+	orgID := start(orgRepo.ID)
+
+	// The personal space gets Pro, the organization joins an enterprise on
+	// Enterprise; then both Basics are approved.
+	if _, err := app.GrantBilling(f.ctx, f.st, app.BillingGrant{Subject: personalSpace(t, f.overview(aliceToken)).Subject, Actor: "test-operator"}, now); err != nil {
+		t.Fatal(err)
+	}
+	enterprise, err := f.ids.CreateEnterprise(f.ctx, alice, "Late Group", "late-group-"+domain.NewID("")[:10])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := app.GrantBilling(f.ctx, f.st, app.BillingGrant{Subject: enterpriseOf(enterprise.ID), Quantity: 1, Actor: "test-operator"}, now); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.ids.LinkEnterpriseOrganization(f.ctx, alice.ID, enterprise.ID, org.ID, true); err != nil {
+		t.Fatal(err)
+	}
+	for repo, id := range map[string]string{personalRepo.ID: personalID, orgRepo.ID: orgID} {
+		f.fake.Approve(id, time.Now())
+		if status, out := f.call("POST", "/api/v1/billing/confirm", aliceToken, map[string]any{"subscription_id": id}, nil); status != 200 {
+			t.Fatalf("confirm %d %v", status, out)
+		}
+		if got := f.fake.Subscription(id).Status; got != domain.BillingCancelled {
+			t.Fatalf("a covered Basic at PayPal: %s", got)
+		}
+		stored, err := f.st.GetBillingSubscription(f.ctx, "paypal", id)
+		if err != nil || stored.Status != domain.BillingCancelled || stored.ActivatedAt != nil || stored.CurrentPeriodEnd != nil {
+			t.Fatalf("a covered Basic stored %+v %v", stored, err)
+		}
+		if s := f.mustSpace(aliceToken, repositoryOf(repo)); s.Entitlement.Tier == domain.BillingTierBasic || s.CoveredBy == "" {
+			t.Fatalf("the covered repository %+v", s)
+		}
+		if !strings.Contains(logged.String(), "operator alert: subscription "+id+" was cancelled when it activated, because a plan of the space it is in already covers the repository") {
+			t.Fatalf("the operator was not told about %s: %s", id, logged.String())
+		}
+	}
+	if used, err := f.st.BillingPromotionUsed(f.ctx, alice.ID, ""); err != nil || used {
+		t.Fatalf("a refused Basic used the promotion: %v %v", used, err)
+	}
+}
+
+// A Basic bought on a plan whose variable is later removed is still
+// followed by what the server stored: its cancellation at PayPal lands, and
+// the operator is told once that no variable names its plan.
+func TestPGBillingFollowsASubscriptionOnAnUnknownPlan(t *testing.T) {
+	f := newBillingPG(t, time.Now().Add(30*24*time.Hour))
+	alice, aliceToken := f.login("unknown-plan")
+	repo, err := f.ids.CreateRepository(f.ctx, alice, "unknown-"+domain.NewID("")[:8])
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := f.subscribe(aliceToken, repositoryOf(repo.ID), "basic", "monthly", 0)
+	plans := paypaltest.Plans()
+	for _, key := range domain.BillingPlanKeys() {
+		if key.Tier == domain.BillingTierBasic {
+			delete(plans, key)
+		}
+	}
+	client, err := paypal.New(paypal.Config{Environment: paypal.Sandbox, ClientID: paypaltest.ClientID, ClientSecret: paypaltest.ClientSecret, WebhookID: paypaltest.WebhookID, APIBase: f.fake.URL})
+	if err != nil {
+		t.Fatal(err)
+	}
+	billing, err := app.NewBillingService(client, f.st, app.BillingConfig{Plans: plans, Promotion: domain.BillingPromotion{Until: time.Now().Add(time.Hour)}, ReturnURL: "https://cxthub.test/settings/billing"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	logged := captureLog(t)
+	for range 2 {
+		if err := billing.UnknownPlanAlerts(f.ctx); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if n := strings.Count(logged.String(), "operator alert: subscription "+id+" (basic) is on a plan no PAYPAL_PLAN_* variable names"); n != 1 {
+		t.Fatalf("told %d times: %s", n, logged.String())
+	}
+	f.fake.SetStatus(id, domain.BillingCancelled)
+	if _, err := billing.Confirm(f.ctx, alice.ID, id); err != nil {
+		t.Fatalf("a subscription on a plan no variable names: %v", err)
+	}
+	if stored, err := f.st.GetBillingSubscription(f.ctx, "paypal", id); err != nil || stored.Status != domain.BillingCancelled || stored.Tier != domain.BillingTierBasic {
+		t.Fatalf("the cancellation did not land: %+v %v", stored, err)
+	}
+}

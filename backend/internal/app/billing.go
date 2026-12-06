@@ -149,6 +149,8 @@ type BillingService struct {
 
 	mu       sync.Mutex
 	verified map[domain.BillingPlanKey]bool
+	// alertedPlans are the subscriptions UnknownPlanAlerts told about.
+	alertedPlans map[string]bool
 }
 
 var _ EnterpriseSettingsPolicy = (*BillingService)(nil)
@@ -195,7 +197,7 @@ func NewBillingService(provider outbound.BillingProvider, store outbound.Billing
 	}
 	config.Plans = plans
 	return &BillingService{provider: provider, store: store, config: config, byPlanID: byPlanID, now: func() time.Time { return time.Now().UTC() },
-		verified: map[domain.BillingPlanKey]bool{}}, nil
+		verified: map[domain.BillingPlanKey]bool{}, alertedPlans: map[string]bool{}}, nil
 }
 
 var billingProviderID = regexp.MustCompile(`^[A-Za-z0-9-]{1,64}$`)
@@ -275,6 +277,18 @@ func billingPlanMismatch(key domain.BillingPlanKey, plan outbound.BillingProvide
 	return check(cycles[0], false, 0, want.Regular)
 }
 
+// tierAvailable says whether a tier is sold: every one of its four plans was
+// verified. The catalog shows it and checkout follows it, so a tier is sold
+// on all its plans or on none.
+func (b *BillingService) tierAvailable(tier domain.BillingTier) bool {
+	for _, key := range domain.BillingPlanKeys() {
+		if key.Tier == tier && !b.planVerified(key) {
+			return false
+		}
+	}
+	return true
+}
+
 func (b *BillingService) planVerified(key domain.BillingPlanKey) bool {
 	b.mu.Lock()
 	defer b.mu.Unlock()
@@ -292,16 +306,10 @@ func (b *BillingService) Catalog() domain.BillingCatalog {
 			s := domain.BillingPlanKey{Tier: tier, Interval: interval, Promo: promo}.Schedule()
 			return &s
 		}
-		available := true
-		for _, key := range domain.BillingPlanKeys() {
-			if key.Tier == tier && !b.planVerified(key) {
-				available = false
-			}
-		}
 		out.Plans = append(out.Plans, domain.BillingCatalogPlan{Terms: terms,
 			Monthly: schedule(domain.BillingMonthly, false), Annual: schedule(domain.BillingAnnual, false),
 			MonthlyPromotion: schedule(domain.BillingMonthly, true), AnnualPromotion: schedule(domain.BillingAnnual, true),
-			AnnualPromotionPercent: domain.AnnualPromotionPercent(tier), Available: available})
+			AnnualPromotionPercent: domain.AnnualPromotionPercent(tier), Available: b.tierAvailable(tier)})
 	}
 	return out
 }
@@ -499,7 +507,7 @@ func (b *BillingService) Checkout(ctx context.Context, account string, checkout 
 	if quantity > terms.MaxQuantity {
 		return domain.BillingRedirect{}, fmt.Errorf("%w: more than %d %ss is a custom contract", domain.ErrValidation, terms.MaxQuantity, terms.Unit)
 	}
-	if !b.planVerified(key) {
+	if !b.tierAvailable(key.Tier) {
 		return domain.BillingRedirect{}, domain.ErrBillingPlanUnverified
 	}
 	returnURL, cancelURL := b.returnURLs()
@@ -591,7 +599,7 @@ func (b *BillingService) expireGrants(ctx context.Context, subs []domain.Billing
 // the provider's custom_id, which the server set at checkout. A subscription
 // that activates against the rules of activationRefusal is refused instead.
 func (b *BillingService) sync(ctx context.Context, read outbound.BillingProviderSubscription, event *billingEvent) (domain.BillingSubscription, bool, error) {
-	key, ok := b.byPlanID[read.PlanID]
+	key, ok := b.planKey(ctx, read)
 	subject, valid := domain.ParseBillingSubject(read.CustomID)
 	if !ok || !valid || !subject.Sells(key.Tier) {
 		return domain.BillingSubscription{}, false, nil
@@ -624,6 +632,48 @@ func (b *BillingService) sync(ctx context.Context, read outbound.BillingProvider
 		return b.refuseActivation(ctx, read, subject, key, "the PayPal account that paid already had the launch promotion", event)
 	}
 	return saved, fresh, err
+}
+
+// planKey answers the plan key of a subscription PayPal answered: the
+// configured plan its plan ID names, or else, for a subscription the server
+// stored on that plan ID, the key it was stored with. A plan variable removed
+// or changed after subscriptions were bought on it thus never stops the
+// server from following them (cancellation, suspension, expiry); the
+// operator is told (UnknownPlanAlerts).
+func (b *BillingService) planKey(ctx context.Context, read outbound.BillingProviderSubscription) (domain.BillingPlanKey, bool) {
+	if key, ok := b.byPlanID[read.PlanID]; ok {
+		return key, true
+	}
+	stored, err := b.store.GetBillingSubscription(ctx, domain.BillingProviderPayPal, read.ID)
+	if err != nil || stored.PlanID != read.PlanID {
+		return domain.BillingPlanKey{}, false
+	}
+	key := stored.Key()
+	if _, ok := domain.BillingTerms(key.Tier); !ok || !key.Interval.Valid() {
+		return domain.BillingPlanKey{}, false
+	}
+	return key, true
+}
+
+// UnknownPlanAlerts tells the operator, once a process, about each stored
+// PayPal subscription that would still renew on a plan ID no PAYPAL_PLAN_*
+// variable names: the server follows it by what it stored, but it can be
+// sold no more and a variable was likely removed or changed by mistake.
+func (b *BillingService) UnknownPlanAlerts(ctx context.Context) error {
+	subs, err := b.store.RenewingSubscriptions(ctx)
+	if err != nil {
+		return err
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	for _, s := range subs {
+		if _, ok := b.byPlanID[s.PlanID]; ok || b.alertedPlans[s.SubscriptionID] {
+			continue
+		}
+		b.alertedPlans[s.SubscriptionID] = true
+		log.Printf("billing: operator alert: subscription %s (%s) is on a plan no PAYPAL_PLAN_* variable names; it is followed by what was stored, but set the %s variable back to its plan", s.SubscriptionID, s.Tier, s.Key().EnvName())
+	}
+	return nil
 }
 
 // buyer answers the account a stored subscription was bought by; a
@@ -718,6 +768,19 @@ func (b *BillingService) activationRefusal(ctx context.Context, read outbound.Bi
 	if key.Promo && activated.After(b.config.Promotion.Until.Add(domain.BillingPromotionActivationGrace)) {
 		return "the launch promotion had ended", nil
 	}
+	// A Basic approved after a plan above came to cover its repository (its
+	// space bought Pro, its organization joined an enterprise on Enterprise,
+	// or the operator provisioned its space) would be charged for nothing:
+	// checkout refused it, and so does its activation.
+	if subject.Kind == domain.BillingSubjectRepository {
+		covered, err := b.store.BillingCoveredBy(ctx, subject, b.now())
+		if err != nil {
+			return "", err
+		}
+		if covered != "" {
+			return "a plan of the space it is in already covers the repository", nil
+		}
+	}
 	reason := ""
 	for _, other := range others {
 		switch {
@@ -794,7 +857,7 @@ func (b *BillingService) Confirm(ctx context.Context, account, subscriptionID st
 	if err := b.manage(ctx, account, subject); err != nil {
 		return domain.BillingOverview{}, err
 	}
-	if _, ok := b.byPlanID[read.PlanID]; !ok {
+	if _, ok := b.planKey(ctx, read); !ok {
 		return domain.BillingOverview{}, fmt.Errorf("%w: the subscription is not on a plan of this server", domain.ErrValidation)
 	}
 	if _, _, err := b.sync(ctx, read, nil); err != nil {
@@ -1009,7 +1072,7 @@ func (b *BillingService) HandleWebhook(ctx context.Context, delivery outbound.Bi
 	if err != nil {
 		return err
 	}
-	_, known := b.byPlanID[read.PlanID]
+	_, known := b.planKey(ctx, read)
 	if _, valid := domain.ParseBillingSubject(read.CustomID); !known || !valid {
 		_, err = b.store.RecordBillingEvent(ctx, domain.BillingProviderPayPal, event.ID, event.Type, subscriptionID)
 		return err
@@ -1234,6 +1297,7 @@ func (b *BillingService) Pass(ctx context.Context) error {
 		errs = append(errs, err)
 	}
 	errs = append(errs, b.StopCoveredRenewals(ctx))
+	errs = append(errs, b.UnknownPlanAlerts(ctx))
 	errs = append(errs, b.SettleCoverageRefunds(ctx))
 	if _, err := b.Refresh(ctx, 20); err != nil {
 		errs = append(errs, err)

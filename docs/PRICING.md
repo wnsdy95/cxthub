@@ -65,6 +65,10 @@ organization joins an enterprise on Enterprise (or moves into such a space),
 is held by the covering plan at once (no limit of its own); billing's
 periodic pass stops its Basic's renewal at PayPal, and the Basic stays until
 the end of the period paid for, with nothing refunded, as before 2026-12-05.
+A Basic checkout approved at PayPal after such a plan already covers its
+repository is refused when it activates: cancelled at PayPal, with no paid
+period and no promotion used, and the operator is told to refund a first
+payment.
 
 **Storage.** Past its limit a unit takes no new uploads (402
 `storage_limit`); nothing is deleted and everything stays readable.
@@ -184,6 +188,12 @@ are fixed when it is given: give it again for more people.
   cycles or prices differ from `domain.BillingPlanKey.Schedule`, or that
   takes no quantity. A checkout takes a subject, a tier, an interval and a
   quantity, never an amount.
+- A subscription whose plan ID no variable names any more (a variable
+  removed or changed after it was bought) is still followed by the tier,
+  interval and promotion it was stored with, and the operator is told
+  (`billing: operator alert: subscription ... is on a plan no
+  PAYPAL_PLAN_* variable names`). A tier is sold only while all four of its
+  plans are verified; the catalog and checkout agree.
 - `billing_subscriptions` holds what PayPal last said about each
   subscription, by subject (`repository:ID`, `namespace:ID` or
   `enterprise:ID`, which is also PayPal's `custom_id`); one active subscription per subject. A

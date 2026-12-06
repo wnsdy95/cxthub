@@ -20,7 +20,9 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   Pro, of an organization of an enterprise on Enterprise, or of a space with
   a plan the operator provisioned buys nothing (409). A Basic whose
   repository a plan above comes to cover stops renewing at PayPal and stays
-  until its paid period ends. The pricing page shows a Basic card between
+  until its paid period ends; one approved after its repository is already
+  covered is cancelled when it activates. Transfer requests say that a
+  repository's Basic moves with it. The pricing page shows a Basic card between
   Free and Pro, and the billing page each repository under its space with
   its storage, checkout, and seats bought against those needed.
   `cxt-admin billing-grant --repository OWNER/SLUG` gives Basic. Migration
