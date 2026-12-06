@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/wnsdy95/cxthub/backend/internal/domain"
@@ -41,6 +42,39 @@ func (s *FSStore) OrganizationAuditBefore(ctx context.Context, c domain.AuditCur
 			continue
 		}
 		out = append(out, e)
+	}
+	return out, nil
+}
+
+func (s *FSStore) EnterpriseAuditBefore(ctx context.Context, c domain.EnterpriseAuditCursor, limit int) ([]domain.EnterpriseAuditEvent, error) {
+	if domain.ValidateEnterpriseID(c.EnterpriseID) != nil || limit < 1 || limit > 501 {
+		return nil, domain.ErrValidation
+	}
+	a, err := s.readEnterpriseAccount(c.EnterpriseID)
+	if err != nil {
+		return nil, err
+	}
+	events := slices.Clone(a.Audit)
+	slices.SortFunc(events, func(x, y domain.EnterpriseAuditEvent) int {
+		if order := y.CreatedAt.Compare(x.CreatedAt); order != 0 {
+			return order
+		}
+		return strings.Compare(y.ID, x.ID)
+	})
+	out := []domain.EnterpriseAuditEvent{}
+	for _, e := range events {
+		if len(out) == limit {
+			break
+		}
+		if err = ctx.Err(); err != nil {
+			return nil, err
+		}
+		if domain.ValidateAuditID(e.ID) != nil || e.EnterpriseID != c.EnterpriseID {
+			return nil, domain.ErrIntegrity
+		}
+		if c.Includes(e) {
+			out = append(out, e)
+		}
 	}
 	return out, nil
 }

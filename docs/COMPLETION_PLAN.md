@@ -92,3 +92,67 @@ tests as cloud certification. Preserve user data and existing Git/provider hooks
   apply assessment to protected reads/writes and wire narrowly scoped identity
   repair commands with safe last-owner activation. SCIM, retention, external
   security-audit delivery and live customer-provider acceptance remain open.
+
+## Remaining Enterprise slices — deferred (2026-12-06)
+
+On 2026-12-06 the owner deferred the slices below until a customer needs
+them. They are not built, and `PRICING.md` keeps them marked as coming. Taken
+up the same day in their own pull requests, and not repeated here: the
+enterprise audit log's paged read and export, invoice contracts, and delivery
+of the audit log to an HTTPS sink.
+
+Each step is one pull request that ships on its own, smallest first. The
+migration names are placeholders: take the next free number when the work
+starts.
+
+1. **Access policy, report-only** (M): a per-enterprise record of required
+   SSO, the accepted MFA claim values and the IP allowlist (CIDRs). The
+   request context carries the credential and the client address. The client
+   address comes from a trusted-proxy setting such as
+   `CXT_TRUSTED_PROXY_HOPS`; without the setting, an allowlist cannot be
+   turned on. The policy records the requests it would refuse and refuses
+   nothing. Migration `NNNN_enterprise_access_policies`.
+2. **Enforce SSO and MFA** (L): at repository reads and writes over REST, the
+   CLI, MCP and Git. Owner recovery codes become the narrow repair path, and
+   the last owner is never locked out. No migration. API, MCP and workers
+   deploy together; no maintenance window.
+3. **Enforce the IP allowlist** (S–M): at the same points. No migration.
+4. **SCIM Users** (L): `/scim/v2` Users, ServiceProviderConfig and Schemas, a
+   token per enterprise, and a "provisioned" source on membership.
+   Deprovisioning removes only what the IdP granted. Migration
+   `NNNN_enterprise_scim`.
+5. **SCIM Groups** (M–L): groups mapped to organization and team membership.
+   Migration `NNNN_enterprise_scim_groups`.
+6. **Retention preview** (M): the policy and what it would delete; it deletes
+   nothing. Migration `NNNN_enterprise_retention`.
+7. **Retention deletion** (L): tombstones, a restore window and a purge
+   worker. Migration `NNNN_retention_tombstones`. **Needs a maintenance
+   window**: migrations run in one transaction (no `CONCURRENTLY`), so the
+   index on the session tables blocks writes while it is built.
+
+An enforced policy keeps enforcing after the Enterprise plan lapses; only
+changes to it are refused, and SSO sign-in is never blocked by a lapse.
+
+Open owner decisions. The recommendation is given first; none of these has
+been decided yet.
+
+1. **What "required SSO" means.** Keep the CXTHub sign-in and also require a
+   recent company-IdP verification before the enterprise's repositories open,
+   as GitHub does; rather than make the IdP the only sign-in.
+2. **Who it covers.** Members of the enterprise's organizations. Outside
+   collaborators on a single repository are exempt.
+3. **MFA.** Trust the IdP's MFA claim; the owner picks the accepted ACR/AMR
+   values. CXTHub's own MFA (codes or passkeys) would be a separate, large
+   slice.
+4. **IdPs to accept first.** Okta and Microsoft Entra ID, then Google
+   Workspace for SSO only (it offers no SCIM for custom apps).
+5. **SCIM.** Users first, then Groups. Deprovisioning removes IdP-granted
+   access and CLI/MCP approvals, and never deletes the CXTHub account or its
+   data. A provisioned person counts as a seat only once linked.
+6. **Retention.** It may delete conversations and session reports only. It is
+   off by default, turned on per enterprise by an owner, at least 30 days, with
+   a preview first and a 30-day restore window. It never deletes the audit log,
+   which is kept at least one year.
+7. **Client address.** The server trusts the client address that Vercel and
+   Render forward, with the hop count set by the operator; until it is set, the
+   IP allowlist cannot be turned on.
