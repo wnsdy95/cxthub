@@ -2043,6 +2043,13 @@ components:
         target_id: {"type": "string"}
         created_at: {"type": "string", "format": "date-time"}
 
+    EnterpriseAuditPage:
+      type: object
+      required: [events]
+      properties:
+        events: { type: array, items: { $ref: "#/components/schemas/EnterpriseAuditEvent" } }
+        next_cursor: { type: string }
+
   parameters:
     DocIdentities:
       name: X-Cxt-Doc-Identities
@@ -6573,6 +6580,43 @@ paths:
           description: Ownership, policy, or uniqueness conflict
         "422":
           description: Invalid request
+
+  /enterprises/{enterpriseID}/audit/page:
+    get:
+      operationId: enterpriseAuditPage
+      summary: Read a stable page of the enterprise's own audit records (owner or admin)
+      description: "Newest first by timestamp and event ID; follow next_cursor for older records. The enterprise is bound into the cursor and current ownership or administration is checked on every page. Organizations' audit logs are not included: an enterprise owner reads one after joining the organization."
+      parameters: &enterpriseAuditPageParameters
+        - {"name": "enterpriseID", "in": "path", "required": true, "schema": {"type": "string"}}
+        - { name: cursor, in: query, schema: { type: string } }
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 500, default: 100 } }
+      responses:
+        "200":
+          description: One page of records
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/EnterpriseAuditPage" }
+        "401": { description: Authentication required }
+        "403": { description: Current enterprise owner or admin required }
+        "422": { description: Invalid limit, or a cursor of another enterprise or of an organization }
+
+  /enterprises/{enterpriseID}/audit/export:
+    get:
+      operationId: exportEnterpriseAudit
+      summary: Export one page of the enterprise's own audit records as JSON lines (owner or admin)
+      description: "The same records, order, cursor and authorization as the page above, one JSON object per line, for a security tool to collect. Follow X-Next-Cursor for the next older page; it is empty on the oldest page."
+      parameters: *enterpriseAuditPageParameters
+      responses:
+        "200":
+          description: One page of records, one per line; not cached
+          headers:
+            X-Next-Cursor: { schema: { type: string } }
+          content:
+            application/x-ndjson:
+              schema: { type: string }
+        "401": { description: Authentication required }
+        "403": { description: Current enterprise owner or admin required }
+        "422": { description: Invalid limit, or a cursor of another enterprise or of an organization }
 
   /organizations/{organizationID}/effective-policy:
     get:

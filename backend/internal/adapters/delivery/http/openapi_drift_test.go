@@ -78,6 +78,9 @@ func TestOpenAPISchemaFieldDrift(t *testing.T) {
 		{"PublicOrganization", publicOrganizationResponse{}},
 		{"PublicNamespaceUser", publicNamespaceUserResponse{}},
 		{"PublicNamespaceOrganization", publicNamespaceOrganizationResponse{}},
+		// An enterprise's audit log, as its page and its export send it.
+		{"EnterpriseAuditPage", domain.EnterpriseAuditPage{}},
+		{"EnterpriseAuditEvent", domain.EnterpriseAuditEvent{}},
 		// A repository transfer request, and the billing row of a space.
 		{"RepositoryTransfer", app.RepositoryTransferView{}},
 		{"SettingChangeRequest", settingChangeRequestResponse{}},

@@ -6,6 +6,8 @@
 // is for a space (a personal space or an organization), one seat for each
 // writer; Enterprise is for an enterprise account, in bundles of ten people.
 
+import { OPERATOR, ownTermsPage } from './legal';
+
 export type BillingTier = 'free' | 'basic' | 'pro' | 'enterprise';
 export type PaidTier = Exclude<BillingTier, 'free'>;
 export type BillingInterval = 'monthly' | 'annual';
@@ -250,6 +252,17 @@ export const LEGAL_LINKS = {
   refund: buildEnv.VITE_BILLING_REFUND_URL?.trim() || '',
 };
 export const CONTACT_URL = safeLink(buildEnv.VITE_BILLING_CONTACT_URL);
+
+/**
+ * Where to ask for a custom contract: the configured address; else, when this
+ * build publishes the operator's own terms (and so shows who operates the
+ * service, with this address, in its footer), the operator's contact address;
+ * else nowhere, and the page names the enquiry without a link.
+ */
+export function contactLink(configured: string = CONTACT_URL, terms: string = LEGAL_LINKS.terms, origin?: string): string {
+  if (configured) return configured;
+  return ownTermsPage(terms, origin) ? `mailto:${OPERATOR.contact}` : '';
+}
 
 function safeLink(value: string | undefined): string {
   const v = value?.trim() ?? '';

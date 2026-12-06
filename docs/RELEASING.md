@@ -162,12 +162,13 @@ git push origin vX.Y.Z
   refuses a version that skips ahead, because a retraction needs a higher
   version.
 
-The release workflow runs GoReleaser, builds macOS and Linux archives for
-amd64 and arm64, produces checksums, and uploads them to a **draft** GitHub
-Release (a prerelease for `-rc.N`). A draft reaches no computer: the
+The release workflow runs GoReleaser, builds macOS and Linux archives
+(`cxt_<os>_<arch>.tar.gz`) and Windows archives (`cxt_windows_<arch>.zip`)
+for amd64 and arm64, produces checksums, and uploads them to a **draft**
+GitHub Release (a prerelease for `-rc.N`). A draft reaches no computer: the
 installer, `releases/latest` and cxt's automatic updates see only published
 releases, so until the owner publishes it they keep serving the previous
-release. The run then rebuilds the four programs as `scripts/sign-release.sh`
+release. The run then rebuilds the six programs as `scripts/sign-release.sh`
 does and reports in its summary whether they match the draft byte for byte;
 that check is an early warning only and never fails the run.
 
@@ -183,8 +184,14 @@ checks and what to do when it fails.
 After automation finishes:
 
 1. Verify the Release run succeeded and its summary says the rebuild matched
-   the draft. Verify that the draft has the four archives and
-   `checksums.txt`.
+   the draft. Verify that the draft has the four `.tar.gz` archives, the two
+   Windows `.zip` archives and `checksums.txt`, and nothing else. Verify that
+   the CI run of the tagged commit on `main` passed `cli-windows` and
+   `release-windows-snapshot`, on `amd64` and on Windows on Arm: they have
+   `continue-on-error`, so CI is green without them, and
+   `release-windows-snapshot` is the job that unpacks the release's Windows
+   zips on Windows and runs their `cxt.exe`. The signing script refuses
+   otherwise.
 2. Wait until the "Mirror release tag" run is green: its plan and go-proxy
    jobs succeed, and its tag job succeeds or, when the CLI repository already
    had the tag, is skipped. Then check the Go module. An earlier request for a
@@ -293,7 +300,8 @@ Linux, in a terminal, from an up-to-date clone of this repository. It needs
 bash, Git, Go (it fetches the toolchain the tag's `cli/go.mod` pins), `gh`
 logged in as the owner (a version with `gh release list --json`), `ssh-keygen`
 (OpenSSH 8.2 or later; for a FIDO key, one built with FIDO support, see
-[Release keys](#release-keys)), tar, and `sha256sum` or `shasum`. It reads the
+[Release keys](#release-keys)), tar, Info-ZIP's `unzip` (macOS and most Linux
+systems have it), and `sha256sum` or `shasum`. It reads the
 tags of the releases it checks the keys of (below), so fetch them first:
 `git fetch origin --tags`. Git must be able to verify your tag: for an
 SSH-signed tag, set `gpg.ssh.allowedSignersFile` to a file that lists your
@@ -311,10 +319,22 @@ It refuses, and changes nothing, unless every step holds:
    prints the tagged commit's date and subject.
 2. The release is above the latest published release, its commit contains
    the commit of the latest release (a newer version is never older code),
-   it is still a draft, has the four archives and `checksums.txt`, and has
-   no release statement yet.
-3. The tag's `.goreleaser.yaml` has exactly the build section the script
-   repeats, and the tag's `distrib/allowed_signers` lists your release key.
+   it is still a draft, and has no release statement yet (no asset whose
+   name starts with `cxt-release`).
+3. The tag's `.goreleaser.yaml` has exactly a build section the script
+   repeats: the macOS and Linux build alone, as before Windows, or followed by
+   the Windows build. That decides which archives the draft must have:
+   `checksums.txt`, the four `.tar.gz` and, with the Windows build, the two
+   `.zip`, and nothing else; an asset the Release workflow does not upload is
+   refused. With the Windows build, the CI run of the tagged commit
+   (`gh api repos/wnsdy95/cxthub/commits/<commit>/check-runs`) passed
+   `cli-windows` and `release-windows-snapshot` for each Windows platform:
+   `cli-windows (windows-latest)` and `release-windows-snapshot (amd64)` for
+   `windows_amd64`, `cli-windows (windows-11-arm)` and
+   `release-windows-snapshot (arm64)` for `windows_arm64`. When one did not,
+   re-run it on `main`, or take the platform out of the build (below) and tag
+   again; there is no option to sign without them. The tag's
+   `distrib/allowed_signers` lists your release key.
    For the latest release and for every stable release published in the last
    12 months (`gh release list`) that lists release keys, one of the
    signatures must be by one of its keys, so computers that run any of them
@@ -322,30 +342,50 @@ It refuses, and changes nothing, unless every step holds:
    those keys lists is read from that release's own tag object, which must
    verify with `git verify-tag`: keep earlier tag-signing keys in
    `gpg.ssh.allowedSignersFile` when you change yours.
-4. `checksums.txt` matches the four downloaded archives, and each archive
-   holds exactly `cxt`, `LICENSE`, `NOTICE` and `THIRD_PARTY_NOTICES.md`,
-   extracted into an empty directory and **never run**.
+4. `checksums.txt` matches the downloaded archives, each `.tar.gz` holds
+   exactly `cxt`, `LICENSE`, `NOTICE` and `THIRD_PARTY_NOTICES.md`, and each
+   `.zip` exactly `cxt.exe` and the same three files, at its top, each a
+   regular file, unencrypted, stored or deflated, and passing `unzip -t`. A
+   zip's bytes must be its entries one after another from the first byte,
+   then its central directory and an end record without a comment that ends
+   the file, so that no other `cxt.exe` hides before, between or after them.
+   They are extracted into an empty directory and **never run**.
 5. Its own rebuild, in a clean git worktree of the tag, with the pinned
    toolchain, `CGO_ENABLED=0`, `-trimpath`, `-buildvcs=false` and the release
-   ldflags, gives four programs byte-identical to the draft's, and the other
-   archive files equal the tag's. On a mismatch it prints `go version -m` of
-   both programs.
+   ldflags, gives programs byte-identical to the draft's, Windows' included,
+   and the other archive files equal the tag's. On a mismatch it prints
+   `go version -m` of both programs.
 6. Only then does it run its own rebuild's `cxt version`, which must print
    `cxt X.Y.Z`.
 
-It then writes `cxt-release.txt`, shows it and asks `y/N`. On `y` it signs with
-`ssh-keygen -Y sign -n cxt-release` (a FIDO key asks for a touch, a key file
-for its passphrase), verifies the signature with `ssh-keygen -Y verify`,
-uploads `cxt-release.txt` and `cxt-release.txt.sig` to the draft, reads them
-back, and publishes: `--latest` for vX.Y.Z, `--prerelease` (never latest) for
-an rc.
+It then writes the two release statements, `cxt-release.txt` and
+`cxt-release-2.txt` ([below](#cxt-release-2txt-every-platform)), checks that
+they give the same version, tag, auto-after and sha256s, shows both and asks
+`y/N` once. On `y` it signs each with `ssh-keygen -Y sign -n cxt-release` (a
+FIDO key asks for a touch per statement, so two, or four with
+`--bridge-key`; a key file asks for its passphrase), verifies each signature
+with `ssh-keygen -Y verify`, uploads both statements and their signatures to
+the draft, and reads them back. Right before it publishes, it lists the
+draft's assets once more: they must be exactly the archives,
+`checksums.txt` and the uploaded files, each with the size and the sha256
+(the `digest` GitHub gives) of the file it checked or signed, so that an
+asset added or replaced meanwhile by anyone who can write releases is
+refused. With a `gh` too old to give the sha256, it compares the sizes and
+says so. Then it publishes: `--latest` for vX.Y.Z, `--prerelease` (never
+latest) for an rc.
+
+After publishing a release with Windows programs, it prints one PowerShell
+install line per Windows platform, pinned to the tag and to the sha256
+`cxt-release-2.txt` gives for that program, once the tag has
+`distrib/install.ps1`: cxt does not install releases by itself on Windows
+yet.
 
 | Option | Use |
 |---|---|
 | `--key PATH` | The release key; default `~/.ssh/cxt_release_1`. `PATH.pub` must exist. A `.pub` path signs with the key in your ssh-agent. |
-| `--bridge-key PATH` | Adds `cxt-release.txt.bridge.sig`, a second signature by another trusted key, such as the offline backup key ([Changing a key](#changing-a-key)). |
+| `--bridge-key PATH` | Adds `cxt-release.txt.bridge.sig` and `cxt-release-2.txt.bridge.sig`, second signatures by another trusted key, such as the offline backup key ([Changing a key](#changing-a-key)). |
 | `--urgent` | Sets auto-after to the publish time, so computers install at their next daily check. Only for a fix the server needs now. |
-| `--dry-run` | Everything except the upload and the publish, and it signs with a throwaway key, never yours: a statement your release key signed is a release statement for good, which anyone who can publish a release could publish. The statement and the throwaway signatures are kept in a directory it prints. |
+| `--dry-run` | Everything except the upload and the publish, and it signs with a throwaway key, never yours: a statement your release key signed is a release statement for good, which anyone who can publish a release could publish. The statements and the throwaway signatures are kept in a directory it prints. |
 
 To try your release key itself, sign anything in another namespace, which no
 cxt accepts: `echo test | ssh-keygen -Y sign -f ~/.ssh/cxt_release_1 -n cxt-release-test`.
@@ -377,9 +417,9 @@ computer, so nothing is lost by waiting.
 4. If no innocent cause shows, treat it as a possible compromise of the build
    and follow [SECURITY.md](../SECURITY.md) privately before anything else.
 
-If an earlier run uploaded the statement but stopped before publishing, delete
-the draft's `cxt-release.txt*` assets with `gh release delete-asset` and run the
-script again.
+If an earlier run uploaded the statements but stopped before publishing,
+delete the draft's `cxt-release.txt*` and `cxt-release-2.txt*` assets with
+`gh release delete-asset` and run the script again.
 
 ## Automatic updates and the release statement
 
@@ -412,6 +452,54 @@ binary <sha256>  cxt_linux_arm64
 owner's own rebuild. The signatures are OpenSSH signatures (`ssh-keygen -Y
 sign`) in the namespace `cxt-release`. Releases before v0.3.2 carry no
 statement.
+
+### `cxt-release-2.txt`: every platform
+
+Every release signed with this script carries a second statement,
+`cxt-release-2.txt`, with `cxt-release-2.txt.sig` (and
+`cxt-release-2.txt.bridge.sig` with `--bridge-key`), signed by the same keys
+in the same namespace. It lists every platform the release builds, Windows
+included from cxt 0.4.0 on (a tag without the Windows build lists the four
+macOS and Linux platforms); `cxt-release.txt` keeps exactly the four macOS and Linux platforms,
+because v0.3.2 refuses any other line ([below](#compatibility-with-v032)).
+Fields are separated by one space:
+
+```text
+cxt-release 2
+version 0.4.0
+tag v0.4.0
+auto-after 2026-12-10T09:00:00Z
+platform darwin_amd64 cxt_darwin_amd64.tar.gz <sha256> cxt <sha256>
+platform darwin_arm64 cxt_darwin_arm64.tar.gz <sha256> cxt <sha256>
+platform linux_amd64 cxt_linux_amd64.tar.gz <sha256> cxt <sha256>
+platform linux_arm64 cxt_linux_arm64.tar.gz <sha256> cxt <sha256>
+platform windows_amd64 cxt_windows_amd64.zip <sha256> cxt.exe <sha256>
+platform windows_arm64 cxt_windows_arm64.zip <sha256> cxt.exe <sha256>
+```
+
+The first sha256 of a line is the archive's, the second the program's inside
+it. No cxt reads this statement yet: Windows cxt is to read it once it
+installs releases by itself, and macOS and Linux cxt keep reading
+`cxt-release.txt`. Until then it is what a person checks a Windows program
+against ([SECURITY.md](../SECURITY.md#release-keys)). The format may still
+change until the first cxt that reads it is released; from then on, a
+platform line never gains a field (anything new gets a keyword of its own),
+and every release carries both statements. There is never a Windows-only
+release: every release has the four `.tar.gz` and `cxt-release.txt`.
+
+The bridge rule applies to `cxt-release-2.txt` for the releases computers
+run whose cxt reads it (`scripts/sign-release.sh` looks for
+`cli/internal/domain/release_statement_v2.go` in their tag); until one is
+published there is none, and the script says so.
+
+A release has a `windows_arm64` program only while the `cli-windows` and
+`release-windows-snapshot` CI jobs pass on Windows on Arm (`windows-11-arm`);
+`scripts/sign-release.sh` refuses a tag whose CI run did not pass them. To
+stop building it, take
+`arm64` out of the `cxt-windows` build of `.goreleaser.yaml`, of
+`EXPECTED_WINDOWS_BUILD_ENTRY` and `WINDOWS_PLATFORMS` of
+`scripts/sign-release.sh`, and of the Windows archive section of
+`scripts/compat-v032.sh`, together.
 
 ## Compatibility with v0.3.2
 
@@ -451,12 +539,19 @@ These checks hold this:
   `scripts/sign-release.sh` or the check itself. It does not run goreleaser:
   it packs archives of its own, and refuses unless the `builds` and
   `archives` sections of `.goreleaser.yaml` are the ones it repeats, so that
-  its archives have the names and files a release's have.
+  its archives have the names and files a release's have. It serves every
+  asset a release has, the Windows zips and `cxt-release-2.txt` included,
+  and fails if a cxt asks for one besides `releases/latest`,
+  `cxt-release.txt`, its signatures and its own platform's `.tar.gz`.
 - The `release-reproducibility` jobs check goreleaser's own archives: that
   each of the four `cxt_<os>_<arch>.tar.gz` is there and holds exactly
-  `cxt`, `LICENSE`, `NOTICE` and `THIRD_PARTY_NOTICES.md`
+  `cxt`, `LICENSE`, `NOTICE` and `THIRD_PARTY_NOTICES.md`, and each
+  `cxt_windows_<arch>.zip` exactly `cxt.exe` and the same three files
   (`check_reproducible` and `extract_archive` of `scripts/sign-release.sh`),
-  and that its `cxt` is the rebuild byte for byte.
+  and that each program is the rebuild byte for byte, on Linux and macOS.
+  The `release-windows-snapshot` jobs unpack the Windows zips on Windows
+  (amd64, and arm64 on Windows on Arm) and run v0.3.2's smoke test of a new
+  program against `cxt.exe` (`scripts/windows-smoke.ps1`).
 
 `scripts/compat-v032.sh` runs the real programs, release builds, in scratch
 home folders, against a local fake GitHub (`scripts/compat/fakegh.go`, an
@@ -469,11 +564,12 @@ HTTPS proxy for `github.com` that redirects downloads as GitHub does):
 2. It builds releases N and N+1 of the commit (by default, the next two
    patch versions), with the same throwaway key, as `scripts/sign-release.sh`
    rebuilds a release: the build the `release-reproducibility` jobs show is
-   byte-identical to the Release workflow's. It packs the four archives with
-   the names and files of the `archives` section of `.goreleaser.yaml`,
-   checks them with the script's own check of a draft, writes
-   `checksums.txt`, writes `cxt-release.txt` with `write_statement`, and
-   signs it with the throwaway key, auto-after two days ago.
+   byte-identical to the Release workflow's. It packs the four `.tar.gz` and
+   the Windows `.zip` archives with the names and files of the `archives`
+   section of `.goreleaser.yaml`, checks them with the script's own check of
+   a draft, writes `checksums.txt`, writes `cxt-release.txt` with
+   `write_statement` and `cxt-release-2.txt` with `write_statement_v2`, and
+   signs both with the throwaway key, auto-after two days ago.
 3. It runs two computers, each with a home folder of its own. No update
    check is typed by hand: each is started by what starts it on such a
    computer, and each step waits until what it started in the background

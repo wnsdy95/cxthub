@@ -23,11 +23,14 @@
 #      workflow's goreleaser builds, with the same throwaway key. It does not
 #      run goreleaser: it refuses unless the builds and archives sections of
 #      DIR's .goreleaser.yaml are the ones it repeats, and packs the four
-#      cxt_<platform>.tar.gz archives with the names and files that section
-#      gives them, checked by sign-release.sh's own check of a draft's
-#      archives. It writes checksums.txt and cxt-release.txt with
-#      sign-release.sh's write_statement, signed with the throwaway key, its
-#      auto-after two days ago;
+#      cxt_<platform>.tar.gz archives and the Windows cxt_windows_<arch>.zip
+#      archives with the names and files that section gives them, checked by
+#      sign-release.sh's own check of a draft's archives. It writes
+#      checksums.txt, cxt-release.txt and cxt-release-2.txt with
+#      sign-release.sh's write_statement and write_statement_v2, each signed
+#      with the throwaway key, their auto-after two days ago. Every asset a
+#      release publishes is served, Windows ones included, and the check
+#      fails if a cxt asks for one besides what it installs from;
 #   3. it serves them from scripts/compat/fakegh.go, a fake github.com behind
 #      HTTPS_PROXY, and runs two computers, each with a home folder of its
 #      own. No update check is started by hand: each is started by what
@@ -72,7 +75,7 @@
 # one. Needs Linux (Go reads SSL_CERT_FILE only there, and the wait for
 # background work reads /proc), a user other than root (cxt never updates
 # itself automatically as root), bash, git (with the v0.3.2 tag), go, tar,
-# ssh-keygen, sha256sum and python3. Network: only what Go needs to build
+# unzip, ssh-keygen, sha256sum and python3. Network: only what Go needs to build
 # (the pinned toolchain, from the Go module proxy).
 set -euo pipefail
 
@@ -95,9 +98,31 @@ BACKGROUND_SECONDS=400
 # comments and blank lines. v0.3.2 downloads cxt_<os>_<arch>.tar.gz for its
 # platform and installs the one regular file named exactly cxt at its top
 # (b0f41df cli/internal/adapters/selfupdate/archive.go), so the name, the
-# format and where the program lies in it must not change.
+# format and where the program lies in it must not change. The second entry
+# packs the Windows programs, which 0.3.2 never asks for.
 EXPECTED_ARCHIVES_SECTION='  - ids: [cxt]
     formats: [tar.gz]
+    name_template: "cxt_{{ .Os }}_{{ .Arch }}"
+    builds_info:
+      mode: 0755
+      mtime: "{{ .CommitDate }}"
+    files:
+      - src: cli/LICENSE
+        strip_parent: true
+        info:
+          mode: 0644
+          mtime: "{{ .CommitDate }}"
+      - src: NOTICE
+        info:
+          mode: 0644
+          mtime: "{{ .CommitDate }}"
+      - src: THIRD_PARTY_NOTICES.md
+        info:
+          mode: 0644
+          mtime: "{{ .CommitDate }}"
+  - id: cxt-windows
+    ids: [cxt-windows]
+    formats: [zip]
     name_template: "cxt_{{ .Os }}_{{ .Arch }}"
     builds_info:
       mode: 0755
@@ -257,33 +282,56 @@ EOF
   printf '%s.%s.%s\n' "$major" "$minor" "$((patch + 1))"
 }
 
-# make_release SRC LOCAL VERSION OUT packs LOCAL/<platform>/cxt with the
-# files of SRC into OUT with the names and files the archives section gives
-# them (check_archive_config), and writes checksums.txt and the signed
-# statement.
+# make_release SRC LOCAL VERSION OUT packs LOCAL/<platform>/cxt (cxt.exe on
+# Windows) with the files of SRC into OUT with the names and files the
+# archives section gives them (check_archive_config), and writes
+# checksums.txt and the two signed statements.
 make_release() {
-  local src="$1" local_dir="$2" version="$3" out="$4" platform stage name
+  local src="$1" local_dir="$2" version="$3" out="$4" platform stage name program archive
   mkdir -p "$out"
-  for platform in "${PLATFORMS[@]}"; do
+  for platform in "${ALL_PLATFORMS[@]}"; do
     stage="$T/stage/$version/$platform"
+    program="$(program_name "$platform")"
+    archive="$(archive_name "$platform")"
     mkdir -p "$stage"
-    cp "$local_dir/$platform/cxt" "$stage/cxt"
-    chmod 0755 "$stage/cxt"
+    cp "$local_dir/$platform/$program" "$stage/$program"
+    chmod 0755 "$stage/$program"
     for name in "${ARCHIVE_EXTRA_FILES[@]}"; do
       cp "$(archive_source "$src" "$name")" "$stage/$name"
       chmod 0644 "$stage/$name"
     done
-    tar -czf "$out/cxt_$platform.tar.gz" -C "$stage" cxt "${ARCHIVE_EXTRA_FILES[@]}"
+    if is_windows "$platform"; then
+      # A zip as goreleaser makes it: the four files at its top, deflated,
+      # with their Unix modes.
+      python3 -I -c '
+import os, sys, zipfile
+stage, out, names = sys.argv[1], sys.argv[2], sys.argv[3:]
+with zipfile.ZipFile(out, "w") as archive:
+    for name in names:
+        info = zipfile.ZipInfo(name, (2026, 1, 1, 0, 0, 0))
+        info.create_system = 3
+        info.external_attr = (os.stat(os.path.join(stage, name)).st_mode & 0xFFFF) << 16
+        info.compress_type = zipfile.ZIP_DEFLATED
+        with open(os.path.join(stage, name), "rb") as f:
+            archive.writestr(info, f.read())
+' "$stage" "$out/$archive" "$program" "${ARCHIVE_EXTRA_FILES[@]}" || die "cannot pack $archive"
+    else
+      tar -czf "$out/$archive" -C "$stage" "$program" "${ARCHIVE_EXTRA_FILES[@]}"
+    fi
     # The owner's check of the draft accepts it.
-    extract_archive "$out/cxt_$platform.tar.gz" "$T/check/$version/$platform"
+    extract_archive "$out/$archive" "$T/check/$version/$platform"
   done
-  (cd "$out" && for platform in "${PLATFORMS[@]}"; do printf '%s  %s\n' "$(sha256_of "cxt_$platform.tar.gz")" "cxt_$platform.tar.gz"; done) >"$out/checksums.txt"
+  (cd "$out" && for platform in "${ALL_PLATFORMS[@]}"; do printf '%s  %s\n' "$(sha256_of "$(archive_name "$platform")")" "$(archive_name "$platform")"; done) >"$out/checksums.txt"
   check_checksums "$out"
   write_statement "$version" "v$version" "$AUTO_AFTER" "$out" "$local_dir" "$out/cxt-release.txt"
-  (sign_statement "$T/keys/key" "$out/cxt-release.txt" "$out/cxt-release.txt.sig") 2>"$T/logs/sign-$version.log" ||
-    die "cannot sign the statement of $version with the throwaway key: $(cat "$T/logs/sign-$version.log")"
-  verify_signature "$T/keys/allowed_signers" "$out/cxt-release.txt.sig" "$out/cxt-release.txt" >/dev/null 2>&1 ||
-    die "the throwaway signature of $version does not verify: $VERIFY_OUTPUT"
+  write_statement_v2 "$version" "v$version" "$AUTO_AFTER" "$out" "$local_dir" "$out/cxt-release-2.txt"
+  statements_agree "$out/cxt-release.txt" "$out/cxt-release-2.txt"
+  for name in cxt-release.txt cxt-release-2.txt; do
+    (sign_statement "$T/keys/key" "$out/$name" "$out/$name.sig") 2>"$T/logs/sign-$version.log" ||
+      die "cannot sign $name of $version with the throwaway key: $(cat "$T/logs/sign-$version.log")"
+    verify_signature "$T/keys/allowed_signers" "$out/$name.sig" "$out/$name" >/dev/null 2>&1 ||
+      die "the throwaway signature of $name of $version does not verify: $VERIFY_OUTPUT"
+  done
 }
 
 # publish VERSION makes release VERSION the latest on the fake GitHub.
@@ -487,7 +535,7 @@ compat_main() {
   if [ "$(id -u)" = 0 ]; then
     die "do not run this as root: cxt never updates itself automatically as root, so the automatic path cannot be checked. In a container that has only root: unshare --user --map-user=1000 --map-group=1000 bash scripts/compat-v032.sh"
   fi
-  require_tools git go tar cmp ssh-keygen python3
+  require_tools git go tar unzip cmp ssh-keygen python3
   SOURCE="$(cd "$SOURCE" && pwd -P)" || die "$SOURCE is not a folder"
 
   # The v0.3.2 that computers run: the tag, its commit, and the published
@@ -561,7 +609,7 @@ compat_main() {
   AUTO_AFTER="$(utc_time $(($(now_epoch) - 2 * 86400)))"
   make_release "$T/src" "$T/local/$VERSION_N" "$VERSION_N" "$T/site/v$VERSION_N"
   make_release "$T/src" "$T/local/$VERSION_N1" "$VERSION_N1" "$T/site/v$VERSION_N1"
-  pass "releases $VERSION_N and $VERSION_N1: four archives, checksums.txt, cxt-release.txt signed, auto-after $AUTO_AFTER"
+  pass "releases $VERSION_N and $VERSION_N1: the archives of ${ALL_PLATFORMS[*]}, checksums.txt, cxt-release.txt and cxt-release-2.txt signed, auto-after $AUTO_AFTER"
 
   step "Starting the fake GitHub"
   release_go "$T" "${host%_*}" "${host#*_}" build -o "$T/programs/fakegh" "$COMPAT_ROOT/scripts/compat/fakegh.go" ||
@@ -636,7 +684,10 @@ compat_main() {
 
   step "What the fake GitHub was asked"
   sed 's/^/  /' "$T/requests.log" >&2
-  if grep -Eq '^REFUSED |/checksums\.txt |\.zip |install\.ps1 ' "$T/requests.log"; then
+  # The fake GitHub serves every asset of a release; a cxt that asked for
+  # cxt-release-2.txt, a Windows zip, checksums.txt or an install script
+  # would read what no 0.3.2 computer reads.
+  if grep -Eq '^REFUSED |/checksums\.txt |\.zip |cxt-release-2\.txt|install\.ps1 ' "$T/requests.log"; then
     fail_step "cxt asked for something besides releases/latest, the statement, its signatures and its platform's archive"
   fi
   say ""

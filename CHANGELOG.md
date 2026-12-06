@@ -40,6 +40,15 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   gives the table only to the accounts that write `repos`, and lets them
   delete from `reported_collectors`.
 
+- An enterprise's owners and admins can read its whole audit log a page at a
+  time (`GET /enterprises/{id}/audit/page`) and export it as JSON lines for a
+  security tool (`GET /enterprises/{id}/audit/export`, following
+  `X-Next-Cursor` until it is empty), as organizations already could. The
+  cursor is bound to the enterprise, events written during an export shift no
+  page, and the export is not cached. The audit tab of an enterprise loads
+  older events with **Load more**; it showed only the latest 100. The log
+  covers the enterprise's own events; an organization's log stays with the
+  organization. No migration.
 - Basic is sold again, for one repository, by seat (user decision,
   2026-12-06): $6 a month or $60 a year for each person with write access to
   the repository, readers free, at least one seat, with 10 GiB for the
@@ -316,6 +325,24 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   client_update_required`. A connection the server refuses saves no remote.
 
 ### Changed
+
+- The pricing page offers only what can be bought, compares the plans side by
+  side, and answers the questions asked before paying. A paid plan's button is
+  enabled only when `GET /billing/plans` lists the plan as available; until the
+  server has answered it waits, and when billing is off or the request fails
+  it says "Not available yet", and no launch offer is shown for it (Basic
+  says so until its PayPal plans exist). The cards price a seat ("$6/seat/mo")
+  and say that a seat is a person with write access, as the terms and
+  `docs/PRICING.md` do. A comparison table lists price, what the plan is
+  bought for, storage and Enterprise's features (those not built yet marked
+  coming), and a section of questions answers adding seats, renewal,
+  cancelling, refunds, the storage limit and payment, in the words of the
+  refund policy and the terms. A visitor who is signed out chooses a plan,
+  signs in, and lands on that plan's checkout in billing settings (the choice
+  is kept in the tab for 30 minutes). The landing page links to the prices.
+  The enquiry for a custom contract links to `VITE_BILLING_CONTACT_URL`, else,
+  where the build publishes its own `/legal/terms`, to the operator's contact
+  address shown in the footer.
 
 - An organization is shown only to its members. To anyone else its page,
   `GET /api/v1/public/organizations/{slug}` and its profile address answer
