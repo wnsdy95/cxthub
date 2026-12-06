@@ -34,7 +34,12 @@ From v0.3.2, every cxt release carries a release statement,
 each platform's archive and of the `cxt` program inside it, and
 `cxt-release.txt.sig`, an OpenSSH signature of it in the namespace
 `cxt-release`. A release may also carry `cxt-release.txt.bridge.sig`, a
-signature by a second key while a key is being changed.
+signature by a second key while a key is being changed. `cxt-release.txt`
+lists the four macOS and Linux platforms; a release with Windows programs
+also carries `cxt-release-2.txt`, which lists every platform, Windows
+included, with `cxt-release-2.txt.sig` (and `.bridge.sig`), signed by the
+same keys in the same namespace
+([its format](docs/RELEASING.md#cxt-release-2txt-every-platform)).
 
 The owner signs each statement on the owner's own computer, with a FIDO
 security key or a passphrase-protected key file, and only after rebuilding the

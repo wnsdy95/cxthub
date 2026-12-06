@@ -24,7 +24,7 @@ check() { # check NAME LOG COMMAND...: COMMAND must succeed
   if "$@"; then pass "$name"; else fail "$name" "$log"; fi
 }
 
-for tool in git ssh-keygen tar cmp; do
+for tool in git ssh-keygen tar zip unzip cmp; do
   command -v "$tool" >/dev/null 2>&1 || { echo "test-sign-release: $tool is required" >&2; exit 1; }
 done
 sha256() {
@@ -172,6 +172,10 @@ export PATH="$T/bin:$PATH"
 #       D (an empty key list, as the production list starts: v0.3.5)
 #       E (a changed build section: v0.3.6)
 #       F (keys 3 and 2 again: v0.3.7)
+#       G (a cxt that reads cxt-release-2.txt: v0.3.10)
+#       H (the build section from before Windows: v0.3.11)
+# From B on, the tree has distrib/install.ps1, which the Windows install
+# lines run.
 REPO_DIR="$T/repo"
 git init -q "$REPO_DIR"
 (
@@ -185,6 +189,7 @@ git init -q "$REPO_DIR"
   cp "$ROOT/scripts/sign-release.sh" scripts/sign-release.sh
   git add -A && git commit -qm A && git tag -s -m "CXTHub v0.3.1" v0.3.1
   { echo "# test keys"; signer_line release1; signer_line release2; } >distrib/allowed_signers
+  printf '# the Windows install script\n' >distrib/install.ps1
   git add -A && git commit -qm B
   for tag in v0.3.2 v0.3.3-rc.1 v0.3.3 v0.3.8; do git tag -s -m "CXTHub $tag" "$tag"; done
   git -c tag.gpgSign=false tag -a -m "CXTHub v0.4.0" v0.4.0
@@ -199,28 +204,50 @@ git init -q "$REPO_DIR"
   cp "$ROOT/.goreleaser.yaml" .goreleaser.yaml
   { echo "# test keys"; signer_line release3; signer_line release2; } >distrib/allowed_signers
   git add -A && git commit -qm F && git tag -s -m "CXTHub v0.3.7" v0.3.7
+  mkdir -p cli/internal/domain
+  printf 'package domain\n' >cli/internal/domain/release_statement_v2.go
+  git add -A && git commit -qm G && git tag -s -m "CXTHub v0.3.10" v0.3.10
+  # The build entry and archive entry of Windows taken out again.
+  awk '/^  - id: cxt-windows$/ { skip = 1; next } skip && /^    / { next } { skip = 0; print }' "$ROOT/.goreleaser.yaml" >.goreleaser.yaml
+  git add -A && git commit -qm H && git tag -s -m "CXTHub v0.3.11" v0.3.11
   git checkout -q v0.3.3
 )
+# The platforms of cxt-release.txt, and every platform a release builds.
 PLATFORMS="darwin_amd64 darwin_arm64 linux_amd64 linux_arm64"
+ALL_PLATFORMS="$PLATFORMS windows_amd64 windows_arm64"
+archive_of() { case "$1" in windows_*) printf 'cxt_%s.zip\n' "$1" ;; *) printf 'cxt_%s.tar.gz\n' "$1" ;; esac; }
+program_of() { case "$1" in windows_*) printf 'cxt.exe\n' ;; *) printf 'cxt\n' ;; esac; }
+# program_in ARCHIVE DEST extracts the program of a release archive to DEST.
+program_in() {
+  case "$1" in
+    *.zip) unzip -p "$1" cxt.exe >"$2" ;;
+    *) rm -rf "$T/x" && mkdir -p "$T/x" && tar -xzf "$1" -C "$T/x" cxt && mv "$T/x/cxt" "$2" ;;
+  esac
+}
 
 # make_assets VERSION DIR [PLATFORM [LICENSE]]: the goreleaser assets of
-# VERSION, built by the go stub as the script builds them; PLATFORM gets a
-# different program, and LICENSE, when given, is packaged as the archives'
-# LICENSE instead of cli/LICENSE.
+# VERSION for each platform of $ASSET_PLATFORMS (default: all six), built by
+# the go stub as the script builds them; PLATFORM gets a different program,
+# and LICENSE, when given, is packaged as the archives' LICENSE instead of
+# cli/LICENSE.
 make_assets() {
-  local version="$1" dir="$2" odd="${3:-}" license="${4:-$REPO_DIR/cli/LICENSE}" platform work
+  local version="$1" dir="$2" odd="${3:-}" license="${4:-$REPO_DIR/cli/LICENSE}" platform work program
   mkdir -p "$dir"
-  for platform in $PLATFORMS; do
+  for platform in ${ASSET_PLATFORMS:-$ALL_PLATFORMS}; do
     work="$T/stage/$version/$platform"
+    program="$(program_of "$platform")"
     rm -rf "$work" && mkdir -p "$work"
-    (cd "$T" && GO_LOG=/dev/null GOOS="${platform%_*}" GOARCH="${platform#*_}" go build "-ldflags=-s -w -X main.version=$version" -o "$work/cxt" ./cmd/cxt)
-    if [ "$platform" = "$odd" ]; then printf '# not the same program\n' >>"$work/cxt"; fi
+    (cd "$T" && GO_LOG=/dev/null GOOS="${platform%_*}" GOARCH="${platform#*_}" go build "-ldflags=-s -w -X main.version=$version" -o "$work/$program" ./cmd/cxt)
+    if [ "$platform" = "$odd" ]; then printf '# not the same program\n' >>"$work/$program"; fi
     # As .goreleaser.yaml packages them: the CLI's own license as LICENSE.
     cp "$license" "$work/LICENSE"
     cp "$REPO_DIR/NOTICE" "$REPO_DIR/THIRD_PARTY_NOTICES.md" "$work/"
-    tar -czf "$dir/cxt_$platform.tar.gz" -C "$work" cxt LICENSE NOTICE THIRD_PARTY_NOTICES.md
+    case "$platform" in
+      windows_*) (cd "$work" && zip -qX "$dir/cxt_$platform.zip" cxt.exe LICENSE NOTICE THIRD_PARTY_NOTICES.md) ;;
+      *) tar -czf "$dir/cxt_$platform.tar.gz" -C "$work" cxt LICENSE NOTICE THIRD_PARTY_NOTICES.md ;;
+    esac
   done
-  (cd "$dir" && for platform in $PLATFORMS; do printf '%s  %s\n' "$(sha256 "cxt_$platform.tar.gz")" "cxt_$platform.tar.gz"; done) >"$dir/checksums.txt"
+  (cd "$dir" && for platform in ${ASSET_PLATFORMS:-$ALL_PLATFORMS}; do printf '%s  %s\n' "$(sha256 "$(archive_of "$platform")")" "$(archive_of "$platform")"; done) >"$dir/checksums.txt"
 }
 
 # new_state TAG VERSION LATEST [PLATFORM]: a fresh fake GitHub with a draft of
@@ -259,8 +286,20 @@ expected_statement() { # expected_statement VERSION TAG AUTO_AFTER ASSETS
   printf 'cxt-release 1\nversion %s\ntag %s\nauto-after %s\n' "$1" "$2" "$3"
   for platform in $PLATFORMS; do printf 'archive %s  cxt_%s.tar.gz\n' "$(sha256 "$4/cxt_$platform.tar.gz")" "$platform"; done
   for platform in $PLATFORMS; do
-    rm -rf "$T/x" && mkdir -p "$T/x" && tar -xzf "$4/cxt_$platform.tar.gz" -C "$T/x" cxt
-    printf 'binary %s  cxt_%s\n' "$(sha256 "$T/x/cxt")" "$platform"
+    program_in "$4/cxt_$platform.tar.gz" "$T/program"
+    printf 'binary %s  cxt_%s\n' "$(sha256 "$T/program")" "$platform"
+  done
+}
+
+# expected_statement2 VERSION TAG AUTO_AFTER ASSETS [PLATFORMS]: format 2,
+# for all six platforms unless PLATFORMS says which.
+expected_statement2() {
+  local platform archive
+  printf 'cxt-release 2\nversion %s\ntag %s\nauto-after %s\n' "$1" "$2" "$3"
+  for platform in ${5:-$ALL_PLATFORMS}; do
+    archive="$(archive_of "$platform")"
+    program_in "$4/$archive" "$T/program"
+    printf 'platform %s %s %s %s %s\n' "$platform" "$archive" "$(sha256 "$4/$archive")" "$(program_of "$platform")" "$(sha256 "$T/program")"
   done
 }
 
@@ -272,7 +311,7 @@ allowed_at() { # allowed_at TAG FILE
 }
 contains() { grep -Fq -- "$2" "$1"; }
 lacks() { ! grep -Fq -- "$2" "$1"; }
-no_statement_uploaded() { [ ! -e "$ASSETS/cxt-release.txt" ] && [ ! -e "$ASSETS/cxt-release.txt.sig" ]; }
+no_statement_uploaded() { ! ls "$ASSETS" | grep -q '^cxt-release'; }
 not_published() { lacks "$GH_STATE/calls" "release edit" && [ "$(cat "$GH_STATE/releases/$1/draft")" = true ]; }
 nothing_built() { lacks "$GO_LOG" "go build"; }
 
@@ -283,9 +322,15 @@ if run_sign "$log" v0.3.2 --key "$T/keys/release1"; then pass "stable release: s
 expected_statement 0.3.2 v0.3.2 2026-12-02T09:00:00Z "$ASSETS" >"$T/expected"
 check "stable release: the statement is exactly the expected bytes" "$log" cmp -s "$T/expected" "$ASSETS/cxt-release.txt"
 check "stable release: auto-after is the publish time + 24 h" "$log" contains "$ASSETS/cxt-release.txt" "auto-after 2026-12-02T09:00:00Z"
+expected_statement2 0.3.2 v0.3.2 2026-12-02T09:00:00Z "$ASSETS" >"$T/expected2"
+check "stable release: cxt-release-2.txt is exactly the expected bytes, Windows included" "$log" cmp -s "$T/expected2" "$ASSETS/cxt-release-2.txt"
 allowed_at v0.3.2 "$T/allowed-v0.3.2"
 check "stable release: the signature verifies with ssh-keygen -Y verify" "$log" verifies "$T/allowed-v0.3.2" "$ASSETS/cxt-release.txt.sig" "$ASSETS/cxt-release.txt"
-check "stable release: no bridge signature without --bridge-key" "$log" test ! -e "$ASSETS/cxt-release.txt.bridge.sig"
+check "stable release: the signature of cxt-release-2.txt verifies in the same namespace" "$log" verifies "$T/allowed-v0.3.2" "$ASSETS/cxt-release-2.txt.sig" "$ASSETS/cxt-release-2.txt"
+check "stable release: no bridge signature without --bridge-key" "$log" bash -c '[ ! -e "$1/cxt-release.txt.bridge.sig" ] && [ ! -e "$1/cxt-release-2.txt.bridge.sig" ]' _ "$ASSETS"
+check "stable release: says no release computers run reads cxt-release-2.txt yet" "$log" contains "$log" "no release computers run reads cxt-release-2.txt yet"
+check "stable release: reads both statements back" "$GH_STATE/calls" contains "$GH_STATE/calls" "--pattern cxt-release.txt* --pattern cxt-release-2.txt*"
+check "stable release: downloads the Windows zips" "$GH_STATE/calls" contains "$GH_STATE/calls" "--pattern cxt_*.zip"
 check "stable release: published as the latest release" "$GH_STATE/calls" contains "$GH_STATE/calls" "gh release edit v0.3.2 --repo wnsdy95/cxthub --draft=false --latest"
 check "stable release: the draft is published" "$log" test "$(cat "$GH_STATE/releases/v0.3.2/draft")" = false
 check "stable release: notes that v0.3.1 trusts no release key" "$log" contains "$log" "v0.3.1 trusts no release key"
@@ -301,17 +346,25 @@ for platform in $PLATFORMS; do
 done
 check "first signed release: no install line without CXT_SHA256" "$log" lacks "$log" "CXT_VERSION=v0.3.2 sh"
 check "first signed release: no canary with cxt update" "$log" lacks "$log" "Canary"
+# Windows computers never install a release by themselves yet: each line is
+# pinned to the program cxt-release-2.txt signed.
+check "Windows: says to install it by hand on each Windows computer" "$log" contains "$log" "Windows computers do not install v0.3.2 by themselves. Install it on each, in PowerShell, with the line for its platform:"
+for platform in windows_amd64 windows_arm64; do
+  program_in "$ASSETS/cxt_$platform.zip" "$T/program"
+  check "Windows: the $platform line is pinned to its program" "$log" contains "$log" \
+    "  $platform: \$env:CXT_VERSION='v0.3.2'; \$env:CXT_SHA256='$(sha256 "$T/program")'; irm https://raw.githubusercontent.com/wnsdy95/cxthub/main/distrib/install.ps1 | iex"
+done
 want_builds=""
-for platform in $PLATFORMS; do
+for platform in $ALL_PLATFORMS; do
   goos="${platform%_*}" goarch="${platform#*_}"
   amd64=unset arm64=unset
   if [ "$goarch" = amd64 ]; then amd64=v1; else arm64=v8.0; fi
-  want_builds="${want_builds}go build -trimpath -buildvcs=false -ldflags=-s -w -X main.version=0.3.2 -o OUT/$platform/cxt ./cmd/cxt | cwd=cli GOENV=off GOWORK=off GOFLAGS=[] GOTOOLCHAIN=go1.26.11 CGO_ENABLED=0 GOOS=$goos GOARCH=$goarch GOAMD64=$amd64 GOARM64=$arm64 GOEXPERIMENT=unset
+  want_builds="${want_builds}go build -trimpath -buildvcs=false -ldflags=-s -w -X main.version=0.3.2 -o OUT/$platform/$(program_of "$platform") ./cmd/cxt | cwd=cli GOENV=off GOWORK=off GOFLAGS=[] GOTOOLCHAIN=go1.26.11 CGO_ENABLED=0 GOOS=$goos GOARCH=$goarch GOAMD64=$amd64 GOARM64=$arm64 GOEXPERIMENT=unset
 "
 done
 grep '^go build' "$GO_LOG" | sed 's# -o [^ ]*/local/# -o OUT/#' >"$T/builds"
 printf '%s' "$want_builds" >"$T/want-builds"
-check "stable release: four builds with the pinned toolchain, CGO off, -trimpath, -buildvcs=false and the release ldflags" "$T/builds" cmp -s "$T/want-builds" "$T/builds"
+check "stable release: six builds, Windows as cxt.exe, with the pinned toolchain, CGO off, -trimpath, -buildvcs=false and the release ldflags" "$T/builds" cmp -s "$T/want-builds" "$T/builds"
 check "stable release: runs only the rebuild, once (cxt version), never a downloaded file" "$CXT_TEST_RUN_LOG" \
   test "$(wc -l <"$CXT_TEST_RUN_LOG" | tr -d ' ')" = 1 -a -n "$(grep '/local/[a-z]*_[a-z0-9]*/cxt$' "$CXT_TEST_RUN_LOG" || true)"
 check "stable release: the worktree is removed" "$log" test "$(git -C "$REPO_DIR" worktree list | wc -l | tr -d ' ')" = 1
@@ -322,6 +375,8 @@ log="$GH_STATE/out"
 if run_sign "$log" v0.3.2 --urgent --key "$T/keys/release1"; then pass "--urgent: signs and publishes"; else fail "--urgent: signs and publishes" "$log"; fi
 expected_statement 0.3.2 v0.3.2 2026-12-01T09:00:00Z "$ASSETS" >"$T/expected"
 check "--urgent: auto-after is the publish time, the rest unchanged" "$log" cmp -s "$T/expected" "$ASSETS/cxt-release.txt"
+expected_statement2 0.3.2 v0.3.2 2026-12-01T09:00:00Z "$ASSETS" >"$T/expected2"
+check "--urgent: the same auto-after in cxt-release-2.txt" "$log" cmp -s "$T/expected2" "$ASSETS/cxt-release-2.txt"
 
 # --- 3. a program that differs from the rebuild ---------------------------
 new_state v0.3.2 0.3.2 v0.3.1 linux_arm64
@@ -333,6 +388,15 @@ check "binary mismatch: says not to sign" "$log" contains "$log" "the rebuild do
 check "binary mismatch: nothing uploaded" "$log" no_statement_uploaded
 check "binary mismatch: not published" "$log" not_published v0.3.2
 check "binary mismatch: no downloaded file was run" "$CXT_TEST_RUN_LOG" test ! -s "$CXT_TEST_RUN_LOG"
+
+# --- 3b. a Windows program that differs from the rebuild ------------------
+new_state v0.3.2 0.3.2 v0.3.1 windows_amd64
+log="$GH_STATE/out"
+if run_sign "$log" v0.3.2 --key "$T/keys/release1"; then fail "Windows binary mismatch: refused" "$log"; else pass "Windows binary mismatch: refused"; fi
+check "Windows binary mismatch: names the platform" "$log" contains "$log" "windows_amd64: DIFFERENT"
+check "Windows binary mismatch: says not to sign" "$log" contains "$log" "the rebuild does not match the draft for: windows_amd64. Do not sign"
+check "Windows binary mismatch: nothing uploaded" "$log" no_statement_uploaded
+check "Windows binary mismatch: no downloaded file was run" "$CXT_TEST_RUN_LOG" test ! -s "$CXT_TEST_RUN_LOG"
 
 # --- 4. checksums.txt that does not match ---------------------------------
 new_state v0.3.2 0.3.2 v0.3.1
@@ -350,6 +414,12 @@ rm "$ASSETS/cxt_darwin_amd64.tar.gz"
 if run_sign "$log" v0.3.2 --key "$T/keys/release1"; then fail "missing archive: refused" "$log"; else pass "missing archive: refused"; fi
 check "missing archive: names it" "$log" contains "$log" "the draft of v0.3.2 has no cxt_darwin_amd64.tar.gz"
 check "missing archive: nothing built" "$log" nothing_built
+new_state v0.3.2 0.3.2 v0.3.1
+log="$GH_STATE/out"
+rm "$ASSETS/cxt_windows_arm64.zip"
+if run_sign "$log" v0.3.2 --key "$T/keys/release1"; then fail "missing Windows zip: refused" "$log"; else pass "missing Windows zip: refused"; fi
+check "missing Windows zip: names it" "$log" contains "$log" "the draft of v0.3.2 has no cxt_windows_arm64.zip"
+check "missing Windows zip: nothing built" "$log" nothing_built
 
 # --- 6. a release that is already published -------------------------------
 new_state v0.3.2 0.3.2 v0.3.1
@@ -366,6 +436,33 @@ log="$GH_STATE/out"
 printf 'old\n' >"$ASSETS/cxt-release.txt"
 if run_sign "$log" v0.3.2 --key "$T/keys/release1"; then fail "existing statement: refused" "$log"; else pass "existing statement: refused"; fi
 check "existing statement: says how to go on" "$log" contains "$log" "already has a release statement"
+new_state v0.3.2 0.3.2 v0.3.1
+log="$GH_STATE/out"
+printf 'cxt-release 2\n' >"$ASSETS/cxt-release-2.txt"
+if run_sign "$log" v0.3.2 --key "$T/keys/release1"; then fail "planted cxt-release-2.txt: refused" "$log"; else pass "planted cxt-release-2.txt: refused"; fi
+check "planted cxt-release-2.txt: says the draft has a statement" "$log" contains "$log" "already has a release statement"
+check "planted cxt-release-2.txt: nothing built" "$log" nothing_built
+check "planted cxt-release-2.txt: not published" "$log" not_published v0.3.2
+
+# --- 7b. an asset that no release has ----------------------------------------
+new_state v0.3.2 0.3.2 v0.3.1
+log="$GH_STATE/out"
+printf 'MZ\n' >"$ASSETS/version.dll"
+if run_sign "$log" v0.3.2 --key "$T/keys/release1"; then fail "extra asset: refused" "$log"; else pass "extra asset: refused"; fi
+check "extra asset: names it" "$log" contains "$log" "the draft of v0.3.2 has assets that no release has: version.dll"
+check "extra asset: nothing built" "$log" nothing_built
+check "extra asset: nothing uploaded" "$log" no_statement_uploaded
+
+# --- 7c. a Windows zip with another entry ------------------------------------
+new_state v0.3.2 0.3.2 v0.3.1
+log="$GH_STATE/out"
+printf 'MZ\n' >"$T/version.dll"
+(cd "$T" && zip -qX "$ASSETS/cxt_windows_amd64.zip" version.dll)
+(cd "$ASSETS" && for platform in $ALL_PLATFORMS; do printf '%s  %s\n' "$(sha256 "$(archive_of "$platform")")" "$(archive_of "$platform")"; done) >"$ASSETS/checksums.txt"
+if run_sign "$log" v0.3.2 --key "$T/keys/release1"; then fail "zip with another entry: refused" "$log"; else pass "zip with another entry: refused"; fi
+check "zip with another entry: says what it must hold" "$log" contains "$log" "cxt_windows_amd64.zip does not hold exactly: cxt.exe LICENSE NOTICE THIRD_PARTY_NOTICES.md"
+check "zip with another entry: nothing built" "$log" nothing_built
+check "zip with another entry: nothing uploaded" "$log" no_statement_uploaded
 
 # --- 8. the empty production key list --------------------------------------
 new_state v0.3.5 0.3.5 v0.3.3
@@ -448,6 +545,8 @@ allowed_at v0.3.3 "$T/allowed-v0.3.3"
 check "key change with a bridge: .sig verifies with the new keys" "$log" verifies "$T/allowed-v0.3.4" "$ASSETS/cxt-release.txt.sig" "$ASSETS/cxt-release.txt"
 check "key change with a bridge: .sig does not verify with the old keys" "$log" bash -c '! ssh-keygen -Y verify -f "$1" -I cxt-release -n cxt-release -s "$2" <"$3" >/dev/null 2>&1' _ "$T/allowed-v0.3.3" "$ASSETS/cxt-release.txt.sig" "$ASSETS/cxt-release.txt"
 check "key change with a bridge: .bridge.sig verifies with the old keys" "$log" verifies "$T/allowed-v0.3.3" "$ASSETS/cxt-release.txt.bridge.sig" "$ASSETS/cxt-release.txt"
+check "key change with a bridge: cxt-release-2.txt.sig verifies with the new keys" "$log" verifies "$T/allowed-v0.3.4" "$ASSETS/cxt-release-2.txt.sig" "$ASSETS/cxt-release-2.txt"
+check "key change with a bridge: cxt-release-2.txt.bridge.sig verifies with the old keys" "$log" verifies "$T/allowed-v0.3.3" "$ASSETS/cxt-release-2.txt.bridge.sig" "$ASSETS/cxt-release-2.txt"
 
 # --- 15. a changed build section -------------------------------------------
 new_state v0.3.6 0.3.6 v0.3.3
@@ -461,13 +560,14 @@ new_state v0.3.2 0.3.2 v0.3.1
 log="$GH_STATE/out"
 if TMPDIR="$GH_STATE" run_sign "$log" v0.3.2 --dry-run --key "$T/keys/release1" --bridge-key "$T/keys/release2"; then pass "--dry-run: signs"; else fail "--dry-run: signs" "$log"; fi
 check "--dry-run: no upload and no publish" "$GH_STATE/calls" bash -c '! grep -Eq "release (upload|edit)" "$1"' _ "$GH_STATE/calls"
-kept="$(sed -n 's/^Dry run: the statement and its signature(s) by a throwaway key, which no cxt accepts, are in \(.*\)\. Nothing was uploaded or published\.$/\1/p' "$log")"
+kept="$(sed -n 's/^Dry run: the statements and their signatures by a throwaway key, which no cxt accepts, are in \(.*\)\. Nothing was uploaded or published\.$/\1/p' "$log")"
 check "--dry-run: keeps a statement that verifies with the throwaway key" "$log" verifies "$kept/allowed_signers" "$kept/cxt-release.txt.sig" "$kept/cxt-release.txt"
+check "--dry-run: keeps cxt-release-2.txt, which verifies with the throwaway key" "$log" verifies "$kept/allowed_signers" "$kept/cxt-release-2.txt.sig" "$kept/cxt-release-2.txt"
 # A statement the release key signed would be a release statement for good,
 # which anyone able to publish a release could publish: a dry run never signs
 # with the release keys.
-for sig in cxt-release.txt.sig cxt-release.txt.bridge.sig; do
-  check "--dry-run: $sig is not by a release key" "$log" bash -c '[ -f "$2/$3" ] && ! ssh-keygen -Y verify -f "$1" -I cxt-release -n cxt-release -s "$2/$3" <"$2/cxt-release.txt" >/dev/null 2>&1' _ "$T/allowed-v0.3.2" "$kept" "$sig"
+for sig in cxt-release.txt.sig cxt-release.txt.bridge.sig cxt-release-2.txt.sig cxt-release-2.txt.bridge.sig; do
+  check "--dry-run: $sig is not by a release key" "$log" bash -c '[ -f "$2/$3" ] && ! ssh-keygen -Y verify -f "$1" -I cxt-release -n cxt-release -s "$2/$3" <"$2/${3%%.sig}" >/dev/null 2>&1' _ "$T/allowed-v0.3.2" "$kept" "$sig"
 done
 
 # --- 16b. the bridge rule: every release of the last 12 months --------------
@@ -513,6 +613,28 @@ log="$GH_STATE/out"
 if run_sign "$log" v0.3.7 --key "$T/keys/release3" --bridge-key "$T/keys/release2"; then fail "bridge rule: an unsigned bridge tag is refused" "$log"; else pass "bridge rule: an unsigned bridge tag is refused"; fi
 check "bridge rule: says the bridge tag does not verify" "$log" contains "$log" "git verify-tag v0.4.0 failed, so the release keys of v0.4.0 cannot be read"
 
+# --- 16c. a release computers run that reads cxt-release-2.txt --------------
+# v0.3.10's tree has the format 2 reader, so computers that run it check
+# cxt-release-2.txt, and the bridge rule applies to it. v0.3.11 has the build
+# section from before Windows: four archives, and cxt-release-2.txt lists the
+# four platforms.
+ASSET_PLATFORMS="$PLATFORMS" new_state v0.3.11 0.3.11 v0.3.10
+printf 'v0.3.10 %s\n' "$(utc $((NOW - 10 * 86400)))" >"$GH_STATE/published"
+log="$GH_STATE/out"
+if run_sign "$log" v0.3.11 --key "$T/keys/release3"; then pass "format 2 reader: signs and publishes"; else fail "format 2 reader: signs and publishes" "$log"; fi
+check "format 2 reader: computers that run v0.3.10 accept cxt-release-2.txt" "$log" contains "$log" "computers that run v0.3.10 accept this release's cxt-release-2.txt"
+check "format 2 reader: computers that run v0.3.10 accept cxt-release.txt" "$log" contains "$log" "computers that run v0.3.10 accept this release"
+expected_statement2 0.3.11 v0.3.11 2026-12-02T09:00:00Z "$ASSETS" "$PLATFORMS" >"$T/expected2"
+check "build section from before Windows: cxt-release-2.txt lists the four platforms" "$log" cmp -s "$T/expected2" "$ASSETS/cxt-release-2.txt"
+check "build section from before Windows: four builds" "$GO_LOG" test "$(grep -c '^go build' "$GO_LOG")" = 4
+check "build section from before Windows: no Windows install line" "$log" lacks "$log" "PowerShell"
+ASSET_PLATFORMS="$PLATFORMS" new_state v0.3.11 0.3.11 v0.3.10
+make_assets 0.3.11 "$ASSETS"
+log="$GH_STATE/out"
+if run_sign "$log" v0.3.11 --key "$T/keys/release3"; then fail "Windows zips without a Windows build: refused" "$log"; else pass "Windows zips without a Windows build: refused"; fi
+check "Windows zips without a Windows build: names them" "$log" contains "$log" "has assets that no release has: cxt_windows_amd64.zip cxt_windows_arm64.zip"
+check "Windows zips without a Windows build: nothing built" "$log" nothing_built
+
 # --- 17. --check-reproducible ----------------------------------------------
 export GO_LOG="$T/check-go.log" CXT_TEST_RUN_LOG="$T/check-run.log"
 : >"$GO_LOG" && : >"$CXT_TEST_RUN_LOG"
@@ -524,7 +646,7 @@ if (cd "$REPO_DIR" && bash scripts/sign-release.sh --check-reproducible "$T/dist
 else
   fail "--check-reproducible: accepts identical builds" "$log"
 fi
-check "--check-reproducible: says so" "$log" contains "$log" "is byte-identical to $T/dist-same for all four platforms"
+check "--check-reproducible: says so" "$log" contains "$log" "is byte-identical to $T/dist-same for all 6 platforms: $ALL_PLATFORMS."
 log="$T/check-odd.out"
 if (cd "$REPO_DIR" && bash scripts/sign-release.sh --check-reproducible "$T/dist-odd" 0.3.4-SNAPSHOT-abc1234) >"$log" 2>&1; then
   fail "--check-reproducible: refuses a different program" "$log"
@@ -533,6 +655,22 @@ else
 fi
 check "--check-reproducible: names the platform" "$log" contains "$log" "darwin_arm64: DIFFERENT"
 check "--check-reproducible: runs nothing" "$CXT_TEST_RUN_LOG" test ! -s "$CXT_TEST_RUN_LOG"
+make_assets 0.3.4-SNAPSHOT-abc1234 "$T/dist-odd-windows" windows_arm64
+log="$T/check-odd-windows.out"
+if (cd "$REPO_DIR" && bash scripts/sign-release.sh --check-reproducible "$T/dist-odd-windows" 0.3.4-SNAPSHOT-abc1234) >"$log" 2>&1; then
+  fail "--check-reproducible: refuses a different Windows program" "$log"
+else
+  pass "--check-reproducible: refuses a different Windows program"
+fi
+check "--check-reproducible: names the Windows platform" "$log" contains "$log" "windows_arm64: DIFFERENT"
+mkdir -p "$T/dist-no-zip" && cp "$T/dist-same"/cxt_*.tar.gz "$T/dist-no-zip/"
+log="$T/check-no-zip.out"
+if (cd "$REPO_DIR" && bash scripts/sign-release.sh --check-reproducible "$T/dist-no-zip" 0.3.4-SNAPSHOT-abc1234) >"$log" 2>&1; then
+  fail "--check-reproducible: refuses a snapshot without the Windows zips" "$log"
+else
+  pass "--check-reproducible: refuses a snapshot without the Windows zips"
+fi
+check "--check-reproducible: names the missing zip" "$log" contains "$log" "has no cxt_windows_amd64.zip"
 make_assets 0.3.4-SNAPSHOT-abc1234 "$T/dist-rootlicense" "" "$REPO_DIR/LICENSE"
 log="$T/check-rootlicense.out"
 if (cd "$REPO_DIR" && bash scripts/sign-release.sh --check-reproducible "$T/dist-rootlicense" 0.3.4-SNAPSHOT-abc1234) >"$log" 2>&1; then
@@ -563,6 +701,75 @@ done
 fn() { bash -c 'source "$1"; shift; "$@"' fn "$ROOT/scripts/sign-release.sh" "$@"; }
 not_fn() { ! fn "$@" >/dev/null 2>&1; }
 check "the real .goreleaser.yaml has the build section the script repeats" /dev/null fn check_build_config "$ROOT/.goreleaser.yaml"
+check "the real .goreleaser.yaml builds the four platforms and Windows" /dev/null bash -c 'source "$1"; check_build_config "$2"; [ "${ALL_PLATFORMS[*]}" = "$3" ]' _ "$ROOT/scripts/sign-release.sh" "$ROOT/.goreleaser.yaml" "$ALL_PLATFORMS"
+check "cxt-release.txt keeps exactly the four platforms" /dev/null bash -c 'source "$1"; [ "${PLATFORMS[*]}" = "$2" ]' _ "$ROOT/scripts/sign-release.sh" "$PLATFORMS"
+# The Windows zip check, on zips made by hand. Each must be refused before
+# anything in it is extracted or run.
+zip_case() { # zip_case NAME: a directory $T/zips/NAME with the four files
+  rm -rf "$T/zips/$1" && mkdir -p "$T/zips/$1"
+  printf 'MZ program\n' >"$T/zips/$1/cxt.exe"
+  printf 'license\n' >"$T/zips/$1/LICENSE"
+  printf 'notice\n' >"$T/zips/$1/NOTICE"
+  printf 'third party\n' >"$T/zips/$1/THIRD_PARTY_NOTICES.md"
+}
+zip_refused() { # zip_refused NAME SAYS
+  local out="$T/zips/$1.out"
+  if fn extract_zip_archive "$T/zips/$1.zip" "$T/zips/$1.dest" >"$out" 2>&1; then
+    fail "zip check: refuses $1" "$out"
+  else
+    check "zip check: refuses $1 ($2)" "$out" contains "$out" "$2"
+  fi
+  check "zip check: $1 left nothing extracted" "$out" test ! -e "$T/zips/$1.dest"
+}
+mkdir -p "$T/zips"
+zip_case good && (cd "$T/zips/good" && zip -qX ../good.zip cxt.exe LICENSE NOTICE THIRD_PARTY_NOTICES.md)
+check "zip check: accepts exactly cxt.exe and the three files" /dev/null fn extract_zip_archive "$T/zips/good.zip" "$T/zips/good.dest"
+check "zip check: extracts cxt.exe as it was" /dev/null cmp -s "$T/zips/good/cxt.exe" "$T/zips/good.dest/cxt.exe"
+zip_case upper && mv "$T/zips/upper/cxt.exe" "$T/zips/upper/CXT.EXE" && (cd "$T/zips/upper" && zip -qX ../upper.zip CXT.EXE LICENSE NOTICE THIRD_PARTY_NOTICES.md)
+zip_refused upper "does not hold exactly"
+zip_case nested && mkdir -p "$T/zips/nested/bin" && mv "$T/zips/nested/cxt.exe" "$T/zips/nested/bin/" && (cd "$T/zips/nested" && zip -qX ../nested.zip bin/cxt.exe LICENSE NOTICE THIRD_PARTY_NOTICES.md)
+zip_refused nested "does not hold exactly"
+zip_case dir && (cd "$T/zips/dir" && mkdir -p sub && zip -qX ../dir.zip cxt.exe LICENSE NOTICE THIRD_PARTY_NOTICES.md sub)
+zip_refused dir "does not hold exactly"
+zip_case link && (cd "$T/zips/link" && rm cxt.exe && ln -s /bin/sh cxt.exe && zip -qX -y ../link.zip cxt.exe LICENSE NOTICE THIRD_PARTY_NOTICES.md)
+zip_refused link "is not a regular file"
+zip_case secret && (cd "$T/zips/secret" && zip -qX -P secret ../secret.zip cxt.exe LICENSE NOTICE THIRD_PARTY_NOTICES.md)
+zip_refused secret "is encrypted"
+zip_case crc && (cd "$T/zips/crc" && zip -qX -0 ../crc.zip cxt.exe LICENSE NOTICE THIRD_PARTY_NOTICES.md)
+# Change a byte of cxt.exe's stored data, so that its CRC no longer matches.
+offset="$(grep -abo 'MZ program' "$T/zips/crc.zip" | head -n 1 | cut -d: -f1)"
+printf 'X' | dd of="$T/zips/crc.zip" bs=1 seek="$offset" conv=notrunc 2>/dev/null
+zip_refused crc "fails unzip's test of its entries"
+# Statements that disagree are refused before anything is signed.
+digest() { printf '%064d' "$1"; }
+{
+  printf 'cxt-release 1\nversion 0.4.0\ntag v0.4.0\nauto-after 2026-12-02T09:00:00Z\n'
+  n=0; for platform in $PLATFORMS; do n=$((n + 1)); printf 'archive %s  cxt_%s.tar.gz\n' "$(digest "$n")" "$platform"; done
+  n=0; for platform in $PLATFORMS; do n=$((n + 1)); printf 'binary %s  cxt_%s\n' "$(digest "$((n + 10))")" "$platform"; done
+} >"$T/v1"
+{
+  printf 'cxt-release 2\nversion 0.4.0\ntag v0.4.0\nauto-after 2026-12-02T09:00:00Z\n'
+  n=0; for platform in $ALL_PLATFORMS; do n=$((n + 1)); printf 'platform %s %s %s %s %s\n' "$platform" "$(archive_of "$platform")" "$(digest "$n")" "$(program_of "$platform")" "$(digest "$((n + 10))")"; done
+} >"$T/v2"
+agree() { bash -c 'source "$1"; ALL_PLATFORMS=("${PLATFORMS[@]}" "${WINDOWS_PLATFORMS[@]}"); statements_agree "$2" "$3"' _ "$ROOT/scripts/sign-release.sh" "$@"; }
+disagree() { # disagree NAME SED SAYS: cxt-release-2.txt changed by SED is refused
+  local out="$T/agree-$1.out"
+  sed "$2" "$T/v2" >"$T/v2-$1"
+  if agree "$T/v1" "$T/v2-$1" >"$out" 2>&1; then fail "statements_agree: refuses $1" "$out"; else check "statements_agree: refuses $1" "$out" contains "$out" "$3"; fi
+}
+check "statements_agree: accepts statements that agree" /dev/null agree "$T/v1" "$T/v2"
+disagree "another version" 's/^version 0.4.0$/version 0.4.1/' "differ in version, tag or auto-after"
+disagree "another auto-after" 's/^auto-after .*/auto-after 2026-12-03T09:00:00Z/' "differ in version, tag or auto-after"
+disagree "another archive sha256" "s/^platform darwin_arm64 cxt_darwin_arm64.tar.gz $(digest 2)/platform darwin_arm64 cxt_darwin_arm64.tar.gz $(digest 9)/" "give darwin_arm64 different sha256s"
+disagree "another program sha256" "s/ cxt $(digest 13)\$/ cxt $(digest 19)/" "give linux_amd64 different sha256s"
+disagree "a missing Windows line" '/^platform windows_arm64 /d' "does not have exactly one line per platform"
+disagree "a platform twice" 's/^platform windows_arm64 /platform windows_amd64 /' "does not list windows_amd64 once"
+# The PowerShell lines are printed only from a tree that has the script they run.
+mkdir -p "$T/tree-without/distrib" "$T/tree-with/distrib" && printf '#\n' >"$T/tree-with/distrib/install.ps1"
+windows_lines() { bash -c 'source "$1"; ALL_PLATFORMS=("${PLATFORMS[@]}" "${WINDOWS_PLATFORMS[@]}"); windows_install_lines v0.4.0 "$2" "$3"' _ "$ROOT/scripts/sign-release.sh" "$@"; }
+check "Windows install lines: none from a tree without distrib/install.ps1" /dev/null test -z "$(windows_lines "$T/v2" "$T/tree-without")"
+check "Windows install lines: one per Windows platform from a tree with it" /dev/null test "$(windows_lines "$T/v2" "$T/tree-with" | grep -c "irm https://raw.githubusercontent.com/wnsdy95/cxthub/main/distrib/install.ps1 | iex$")" = 2
+
 for want in "  draft: true" "  prerelease: auto" "  replace_existing_draft: true"; do
   check "the real .goreleaser.yaml says '$want'" /dev/null grep -Fxq -- "$want" "$ROOT/.goreleaser.yaml"
 done
