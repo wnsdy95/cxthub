@@ -1,5 +1,5 @@
--- What the cleanup of 0189 would remove, measured before it runs: the v2 read
--- index that 0189 drops, and the rows schemas/db/cleanup/cleanup_delete.sql
+-- What the cleanup of 0192 would remove, measured before it runs: the v2 read
+-- index that 0192 drops, and the rows schemas/db/cleanup/cleanup_delete.sql
 -- deletes in bounded batches (memory grants, documents no session report
 -- names, search rows no event uses). Also measured, and kept: the range
 -- tables, the legacy byte stages, chunk grants and bodies no repository holds
@@ -39,8 +39,8 @@ SET application_name = 'cxthub-cleanup-measure';
 SELECT now() AS measured_at, current_user, current_setting('server_version') AS server_version,
        pg_database_size(current_database()) AS database_bytes,
        pg_size_pretty(pg_database_size(current_database())) AS database,
-       to_regclass('public.doc_read_events_v2') IS NULL AS v2_dropped_by_0189,
-       (SELECT count(*) FROM schema_migrations WHERE version = '0189_drop_read_index_v2.sql') AS migration_0189;
+       to_regclass('public.doc_read_events_v2') IS NULL AS v2_dropped_by_0192,
+       (SELECT count(*) FROM schema_migrations WHERE version = '0192_drop_read_index_v2.sql') AS migration_0192;
 
 \echo == R1 the tables involved: exact rows, heap, TOAST, indexes (exact counts scan each heap once; TOAST is not read)
 SELECT c.relname,
@@ -67,21 +67,21 @@ ORDER BY total_bytes DESC;
 SELECT rb.kind, count(*) AS grants, count(DISTINCT rb.repo_id) AS repos, count(DISTINCT rb.hash) AS bodies
 FROM repo_blobs rb GROUP BY 1 ORDER BY 1;
 
-\echo == R3 [0189] the v2 read index: what the drop returns at once (exact, from the catalog)
+\echo == R3 [0192] the v2 read index: what the drop returns at once (exact, from the catalog)
 SELECT c.relname, pg_total_relation_size(c.oid) AS total_bytes, pg_size_pretty(pg_total_relation_size(c.oid)) AS total
 FROM pg_class c WHERE c.oid IN (to_regclass('public.doc_read_indexes_v2'), to_regclass('public.doc_read_events_v2'))
 UNION ALL
 SELECT 'both', sum(pg_total_relation_size(c.oid)), pg_size_pretty(sum(pg_total_relation_size(c.oid)))
 FROM pg_class c WHERE c.oid IN (to_regclass('public.doc_read_indexes_v2'), to_regclass('public.doc_read_events_v2'));
 
-\echo == R3b [0189] held documents only the v2 index covers: after 0189 each read builds their index in memory until cxtd index stores a v3 one
+\echo == R3b [0192] held documents only the v2 index covers: after 0192 each read builds their index in memory until cxtd index stores a v3 one
 WITH named AS MATERIALIZED (
   SELECT DISTINCT s.repo_id, p.part->>'doc' AS hash
   FROM (SELECT repo_id, body FROM anchored_sessions UNION ALL SELECT repo_id, body FROM anchored_session_replaced_reports) s
   CROSS JOIN LATERAL jsonb_array_elements(CASE WHEN jsonb_typeof(s.body #> '{content,parts}') = 'array'
                                                THEN s.body #> '{content,parts}' ELSE '[]'::jsonb END) AS p(part)
   WHERE jsonb_typeof(p.part->'doc') = 'string'),
--- Before 0189 the view lists the v2 index of a document that has no v3 one;
+-- Before 0192 the view lists the v2 index of a document that has no v3 one;
 -- after it, nothing (so this also runs on the schema of this release).
 v2only AS MATERIALIZED (
   SELECT i.hash, i.event_count FROM doc_read_index_current i
@@ -93,7 +93,7 @@ SELECT CASE WHEN EXISTS (SELECT 1 FROM repo_blobs rb JOIN named n ON n.repo_id =
        count(*) AS v2_only_docs, sum(o.event_count) AS events, max(o.event_count) AS largest_doc_events
 FROM v2only o GROUP BY 1 ORDER BY 1;
 
-\echo == R4 [step C, after 0189] search rows no event uses once the v2 events are gone (one index probe per row)
+\echo == R4 [step C, after 0192] search rows no event uses once the v2 events are gone (one index probe per row)
 SELECT CASE WHEN EXISTS (SELECT 1 FROM doc_read_block_events_v3 e WHERE e.event_hash = t.hash) THEN '1 kept: used by a v3 block'
             ELSE '2 deleted by step C: used by no v3 block' END AS use,
        count(*) AS rows,

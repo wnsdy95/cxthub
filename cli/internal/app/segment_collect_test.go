@@ -480,6 +480,31 @@ func (f *collectorReportRemoteFake) ReportCollector(_ context.Context, repo stri
 	return f.failure
 }
 
+// A collector in a cloud session names the session in its report, with the
+// identifier its conversation is uploaded under, and says its computer is
+// short-lived; one elsewhere names neither.
+func TestCollectorInACloudSessionNamesIt(t *testing.T) {
+	f := newCollectorFixture(t)
+	f.began(time.Date(2031, 1, 1, 0, 0, 0, 0, time.UTC))
+	remote := &collectorReportRemoteFake{}
+	f.service.WithRemoteReadRequests(func(context.Context, string) (string, error) { return "refs/remotes/origin/main x\n", nil }, func(context.Context, string) error { return nil })
+	f.service.WithCollectorReports(remote, func(context.Context, string) ([]domain.RecordedPush, error) { return nil, nil }, "1.2.3")
+	f.service.WithPlace(domain.UploadingPlace{CloudID: "cse_01Synthetic", CloudSession: "https://claude.ai/code/session_01Synthetic", SessionID: "3145f26e-0000-4000-8000-000000000000"})
+	f.run(t)
+	want := &domain.CollectorCloudSession{Provider: "claude", ID: "cse_01Synthetic", Transcript: "3145f26e-0000-4000-8000-000000000000"}
+	if len(remote.reports) != 1 || !reflect.DeepEqual(remote.reports[0].Cloud, want) || !remote.reports[0].ShortLived {
+		t.Fatalf("the report of a cloud collector: %+v", remote.reports)
+	}
+	// The identifier of the session's records is not known: the session is
+	// named without it.
+	if got := (domain.UploadingPlace{CloudID: "cse_01Synthetic"}).CollectorCloud(); got == nil || got.Transcript != "" {
+		t.Fatalf("a cloud session without its records' identifier: %+v", got)
+	}
+	if got := (domain.UploadingPlace{Computer: "laptop"}).CollectorCloud(); got != nil {
+		t.Fatalf("outside a cloud session: %+v", got)
+	}
+}
+
 // The collector tells the server about itself when there is something the
 // server was not told yet: this clone pushed or fetched, or its run ended
 // otherwise than the last one it reported. It says which pushes the clone

@@ -176,7 +176,7 @@ func TestPGReadBlocksShareLocationsAndRetainConcurrentOwners(t *testing.T) {
 }
 
 // A held document whose read index is gone (as a document that only the v2
-// index covered is after 0189) is still read, searched and found, and a read
+// index covered is after 0192) is still read, searched and found, and a read
 // outside a read-only snapshot, as cxtd index reads, stores its v3 index again.
 func TestPGReadBlocksIndexAgainWhatHasNoIndex(t *testing.T) {
 	s, repo := readBlockStore(t)

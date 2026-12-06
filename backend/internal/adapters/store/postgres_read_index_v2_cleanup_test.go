@@ -68,7 +68,7 @@ func runCleanupDelete(t *testing.T, ctx context.Context, dsn string, settings ma
 
 // The measurement runs on the schema of this release in read-only
 // transactions, as TestPGContentMeasureRunsReadOnlyOnThisSchema checks the
-// measurements of schemas/db/maintenance: a table 0189 dropped, or a column
+// measurements of schemas/db/maintenance: a table 0192 dropped, or a column
 // another migration renames, fails here and not on the real database.
 func TestPGCleanupMeasureRunsReadOnlyOnThisSchema(test *testing.T) {
 	storage, _ := readBlockStore(test)
@@ -181,7 +181,7 @@ func TestPGCleanupDeleteTakesTheServerLocks(test *testing.T) {
 	}
 }
 
-// 0189 drops the v2 read index; cleanup_delete.sql then deletes what nothing
+// 0192 drops the v2 read index; cleanup_delete.sql then deletes what nothing
 // uses (memory grants, documents no report names, search rows no event uses)
 // and nothing else, with the server's storage accounting.
 func TestPGDropReadIndexV2AndDeleteWhatNothingUses(test *testing.T) {
@@ -200,7 +200,7 @@ func TestPGDropReadIndexV2AndDeleteWhatNothingUses(test *testing.T) {
 		test.Fatal(err)
 	}
 	for _, entry := range entries {
-		if entry.IsDir() || filepath.Ext(entry.Name()) != ".sql" || entry.Name() >= "0189" {
+		if entry.IsDir() || filepath.Ext(entry.Name()) != ".sql" || entry.Name() >= "0192" {
 			continue
 		}
 		raw, err := os.ReadFile(filepath.Join(bundle, entry.Name()))
@@ -211,8 +211,8 @@ func TestPGDropReadIndexV2AndDeleteWhatNothingUses(test *testing.T) {
 			test.Fatal(err)
 		}
 	}
-	if n, err := storage.ApplyMigrations(ctx, earlier); err != nil || n != 187 {
-		test.Fatal("migrate a fresh database to 0188", n, err)
+	if n, err := storage.ApplyMigrations(ctx, earlier); err != nil || n != 188 {
+		test.Fatal("migrate a fresh database to 0189", n, err)
 	}
 	exec := func(statement string, arguments ...any) {
 		test.Helper()
@@ -419,12 +419,12 @@ func TestPGDropReadIndexV2AndDeleteWhatNothingUses(test *testing.T) {
 		test.Fatal("a run of one batch of step A deleted more than one grant", left)
 	}
 
-	// 0189: the views read v3 alone; the v2 tables are gone.
+	// 0192: the views read v3 alone; the v2 tables are gone.
 	if n, err := storage.ApplyMigrations(ctx, bundle); err != nil || n != 1 {
-		test.Fatal("apply 0189", n, err)
+		test.Fatal("apply 0192", n, err)
 	}
 	if left := text(`SELECT concat_ws(',', to_regclass('public.doc_read_indexes_v2'), to_regclass('public.doc_read_events_v2'))`); left != "" {
-		test.Fatal("0189 left", left)
+		test.Fatal("0192 left", left)
 	}
 	if indexed := text(`SELECT EXISTS(SELECT 1 FROM doc_read_index_current WHERE hash=$1)::text`, v2only.Hash()); indexed != "false" {
 		test.Fatal("the view still reads the v2 index", indexed)

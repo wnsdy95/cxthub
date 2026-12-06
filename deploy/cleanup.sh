@@ -1,5 +1,5 @@
 #!/bin/sh
-# The job of render-cleanup.yaml (DATABASE_MIGRATIONS.md, "Upgrading to 0189"):
+# The job of render-cleanup.yaml (DATABASE_MIGRATIONS.md, "Upgrading to 0192"):
 # psql runs schemas/db/cleanup/cleanup_measure.sql, read only, then
 # cleanup_delete.sql, as the account in CXT_POSTGRES_DSN. cleanup_delete.sql
 # only counts unless CLEANUP_APPLY is true; then it deletes. Where PGPASSWORD

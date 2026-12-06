@@ -13,3 +13,9 @@ type StorageAccounting interface {
 	ReconcileStorageUsage(context.Context, string) error
 	ConfigureStoragePolicy(context.Context, string, string, int64, domain.StoragePolicy, string, string) error
 }
+
+// RepositoryStorageReader answers what a repository's settings show of its
+// storage: its own limit, its space's shared one, or none.
+type RepositoryStorageReader interface {
+	RepositoryStorage(ctx context.Context, repositoryID string) (domain.RepositoryStorage, error)
+}

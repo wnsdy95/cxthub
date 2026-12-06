@@ -1,4 +1,4 @@
--- 0189: drop the v2 read index.
+-- 0192: drop the v2 read index.
 --
 -- THIS MIGRATION DESTROYS DATA. What goes: doc_read_indexes_v2 and
 -- doc_read_events_v2, the read index of documents indexed before 0066. No

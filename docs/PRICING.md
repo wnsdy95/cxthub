@@ -71,7 +71,17 @@ period and no promotion used, and the operator is told to refund a first
 payment.
 
 **Storage.** Past its limit a unit takes no new uploads (402
-`storage_limit`); nothing is deleted and everything stays readable.
+`storage_limit`); nothing is deleted and everything stays readable. A
+repository's settings show its owners what it uses of its limit and the plan
+it comes from ("0.4 GiB of 1 GiB used · Free plan"), and whether the limit is
+the repository's own (Free, Basic) or shared by its space's repositories
+(Pro, with the space's total and the repository's part of it; Enterprise,
+what the organization holds, with no limit). The space's numbers are shown
+only to those who may read the space's storage (the user of a personal
+space, an organization's owners and admins); another owner of the
+repository sees that the limit is shared, the plan, the state and what the
+repository holds. How to get more is shown to those who may buy it.
+`GET /api/v1/repositories/{id}/storage` answers it from the storage accounts.
 
 - Free's 1 GiB and Basic's 10 GiB limit one repository. A repository counts
   everything it holds, a document it shares with another repository of its
@@ -103,9 +113,16 @@ payment.
   organization repositories together (429 past it), since Free includes
   1 GiB for each.
 
-**Operator alerts** (not limits; nothing is refused): a space without a paid
-plan past 10 GiB, and an enterprise past 400 GiB for each bundle (to offer a
-custom contract), are written to the API log as `billing: operator alert`.
+**Operator alerts** (not limits; nothing is refused, and no upload or
+repository creation is blocked): a space without a paid plan whose Free
+repositories hold more than 10 GiB together (each object counted once, from
+the repositories' own counts; a repository on Basic, or one that holds
+nothing, is left out, and so is a space with a plan the operator provisioned;
+a space or Free repository the storage worker has not measured yet waits
+until it is), which may be someone spreading what they store over many free
+repositories, and an enterprise past 400 GiB for each bundle (to offer a
+custom contract), are written to the API log as `billing: operator alert`, at
+most once a day for each.
 
 **Launch promotion**, for checkouts until `BILLING_PROMO_UNTIL`
 (default 2026-12-31T23:59:59Z), for a space's or enterprise's first

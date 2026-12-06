@@ -350,6 +350,46 @@ func (s *IdentityService) ListEnterpriseAudit(ctx context.Context, user, id stri
 	st, _ := s.enterpriseStore()
 	return st.ListEnterpriseAudit(ctx, id, 100)
 }
+
+// EnterpriseAuditPage reads one page of the enterprise's own audit log, newest
+// first, for its owners and admins: the same people who read the list above.
+// Follow NextCursor for older events; events written meanwhile never shift or
+// repeat the pages after the first. Organizations' logs are not included: an
+// enterprise's owners see an organization's internals only once they join it,
+// which both logs record.
+func (s *IdentityService) EnterpriseAuditPage(ctx context.Context, actor, id, cursor string, limit int) (domain.EnterpriseAuditPage, error) {
+	if role, ok := s.EnterpriseRoleOf(ctx, id, actor); !ok || !role.AtLeast(domain.EnterpriseAdmin) {
+		return domain.EnterpriseAuditPage{}, domain.ErrForbidden
+	}
+	c, err := domain.DecodeEnterpriseAuditCursor(id, cursor)
+	if err != nil {
+		return domain.EnterpriseAuditPage{}, err
+	}
+	if limit < 1 || limit > 500 {
+		return domain.EnterpriseAuditPage{}, domain.ErrValidation
+	}
+	st, err := s.enterpriseStore()
+	if err != nil {
+		return domain.EnterpriseAuditPage{}, err
+	}
+	reader, ok := st.(outbound.EnterpriseAuditReader)
+	if !ok {
+		return domain.EnterpriseAuditPage{}, domain.ErrForbidden
+	}
+	events, err := reader.EnterpriseAuditBefore(ctx, c, limit+1)
+	if err != nil {
+		return domain.EnterpriseAuditPage{}, err
+	}
+	out := domain.EnterpriseAuditPage{Events: events}
+	if out.Events == nil {
+		out.Events = []domain.EnterpriseAuditEvent{}
+	}
+	if len(events) > limit {
+		out.Events = events[:limit]
+		out.NextCursor = domain.EncodeEnterpriseAuditCursor(events[limit-1])
+	}
+	return out, nil
+}
 func (s *IdentityService) effectiveOrganizationPolicy(ctx context.Context, org string) (domain.OrganizationPolicy, error) {
 	policy, err := s.organization.GetOrganizationPolicy(ctx, org)
 	if err != nil {

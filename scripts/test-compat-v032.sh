@@ -175,8 +175,10 @@ control command-starts-no-check \
   "$a_installs_n" "$a_finds_n_newest" "$a_installs_n1" "$b_command_installs_n" "$b_undo_to_032" "$b_update_installs_n"
 
 broken_tree archive-renamed .goreleaser.yaml \
-  'name_template: "cxt_{{ .Os }}_{{ .Arch }}"' \
-  'name_template: "cxt_{{ .Version }}_{{ .Os }}_{{ .Arch }}"'
+  'formats: [tar.gz]
+    name_template: "cxt_{{ .Os }}_{{ .Arch }}"' \
+  'formats: [tar.gz]
+    name_template: "cxt_{{ .Version }}_{{ .Os }}_{{ .Arch }}"'
 control archive-renamed \
   "the archives section of \.goreleaser\.yaml is not the one this check packs"
 

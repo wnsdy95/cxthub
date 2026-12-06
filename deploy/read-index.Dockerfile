@@ -1,6 +1,6 @@
 # The image of the cxthub-read-index job in render-cleanup.yaml: cxtd index
 # stores the v3 read index of every held document that has none (MCP.md),
-# such as those only the v2 index covered before 0189. It is the server image
+# such as those only the v2 index covered before 0192. It is the server image
 # of deploy/Dockerfile with another command, and verifies the schema first, so
 # it runs only against the database of its release.
 FROM golang:1.26.11-alpine@sha256:ae52b5bc6ed045a9ed26ab03dc19327a802a9cc9aa8b27ed57f5c6b60579b0bb AS build

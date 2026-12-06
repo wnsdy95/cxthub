@@ -50,8 +50,9 @@ tables of this release (`schemas/db/runtime_rights/0161_0170.sql`,
 `schemas/db/runtime_rights/0180.sql`,
 `schemas/db/runtime_rights/0181.sql`,
 `schemas/db/runtime_rights/0182.sql`,
-`schemas/db/runtime_rights/0184.sql` and
-`schemas/db/runtime_rights/0187.sql`), verify,
+`schemas/db/runtime_rights/0184.sql`,
+`schemas/db/runtime_rights/0187.sql` and
+`schemas/db/runtime_rights/0189.sql`), verify,
 then start runtime services with their separate DML credentials. On Render,
 [`render-runtime-rights.yaml`](render-runtime-rights.yaml) gives those rights
 from inside the database's private network, with the IP allow list closed:
@@ -281,6 +282,15 @@ one for 0176 with this release's rights step: after `--apply`, run
 job, which runs every script). See
 [Upgrading to 0187](../docs/DATABASE_MIGRATIONS.md#upgrading-to-0187).
 
+### Upgrading a 0188 database to 0189
+
+Migration 0189 adds what decides how long a push without a session waits for
+its collectors, and the table of collector names. The
+window is the one for 0187 with this release's rights step: after `--apply`,
+run `schemas/db/runtime_rights/0189.sql` as the migration principal (or the
+rights job, which runs every script). It takes well under a second. See
+[Upgrading to 0189](../docs/DATABASE_MIGRATIONS.md#upgrading-to-0189).
+
 ### Upgrading a 0187 database to 0188
 
 Migration 0188 lets billing put Basic's 10 GiB on a repository again: Basic
@@ -440,7 +450,7 @@ References: [Render free limits](https://render.com/docs/free),
    | `VITE_FIREBASE_PROJECT_ID` | Same Firebase project as both servers |
    | `VITE_BILLING_TERMS_URL` | Where the terms of service are published; with billing on, checkout is offered only when this and the next are set. cxthub.io publishes its own at `https://cxthub.io/legal/terms`; when this names this build's `/legal/terms`, the marketing footer also shows the operator's business details |
    | `VITE_BILLING_REFUND_URL` | Where the refund and automatic renewal policy is published; cxthub.io's is `https://cxthub.io/legal/refund` |
-   | `VITE_BILLING_CONTACT_URL` | Where to ask for a custom contract (an `https:` or `mailto:` address); until it is set the pricing page names the enquiry without a link |
+   | `VITE_BILLING_CONTACT_URL` | Where to ask for a custom contract (an `https:` or `mailto:` address); until it is set, a build that publishes its own `/legal/terms` links the enquiry to the operator's contact address (the one its footer shows), and any other build names the enquiry without a link |
 
    Do not set `VITE_API_BASE` for this same-origin deployment. Vercel rejects
    missing or identical API/MCP origins. Add the public domain to Firebase's
@@ -666,15 +676,15 @@ hashes and counts only, and a summary.
 ### Deleting what no server source reads
 
 [`render-cleanup.yaml`](render-cleanup.yaml) holds two one-off jobs for the
-cleanup that comes with migration 0189: `cxthub-cleanup` measures, read only,
+cleanup that comes with migration 0192: `cxthub-cleanup` measures, read only,
 then deletes in bounded batches the memory grants of the capture approach,
 the documents no session report names, and the search rows no event uses
 ([`schemas/db/cleanup/`](../schemas/db/cleanup/)); `cxthub-read-index` runs
-`cxtd index` once 0189 is applied. Both run from inside the database's
+`cxtd index` once 0192 is applied. Both run from inside the database's
 private network, as the account `cxthub-api` uses, while the services keep
 running. `cxthub-cleanup` only measures and counts until `CLEANUP_APPLY=true`,
 and destroys data then: it needs the owner's approval, a rehearsal and the
-backups of [Upgrading to 0189](../docs/DATABASE_MIGRATIONS.md#upgrading-to-0189),
+backups of [Upgrading to 0192](../docs/DATABASE_MIGRATIONS.md#upgrading-to-0192),
 which gives the order of the runs and how to watch the disk between them.
 
 ### Recovering a replaced session report
