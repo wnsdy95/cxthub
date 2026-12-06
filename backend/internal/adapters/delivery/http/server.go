@@ -828,6 +828,10 @@ func mapError(err error) (code string, status int) {
 		return "setting_change_no_recipient", http.StatusConflict
 	case errors.Is(err, domain.ErrSettingChangeRateLimited):
 		return "rate_limited", http.StatusTooManyRequests
+	case errors.Is(err, domain.ErrSearchTooBroad):
+		return "search_too_broad", http.StatusUnprocessableEntity
+	case errors.Is(err, domain.ErrSearchBusy):
+		return "search_busy", http.StatusTooManyRequests
 	case errors.Is(err, domain.ErrUploadTokenLimit):
 		return "upload_token_limit", http.StatusConflict
 	case errors.Is(err, domain.ErrUsageUnavailable):
