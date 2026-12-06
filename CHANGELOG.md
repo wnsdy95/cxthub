@@ -7,17 +7,7 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
-### Changed
-
-- An organization's owners and admins no longer add a person to the
-  organization without that person's acceptance (user decision, 2026-12-06).
-  `PATCH /organizations/{id}/members/{user}` now only changes the role of
-  someone who is already a member; for anyone else it answers
-  `409 invitation_required`. People join by accepting an invitation
-  (`POST /organizations/{id}/invitations`), which they can also decline,
-  the inviter can revoke, and which expires after 7 days, each written to
-  the organization's audit as before. Existing members are unaffected. No
-  migration.
+## [0.3.5] - 2026-12-06
 
 ### Added
 
@@ -494,6 +484,16 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   client_update_required`. A connection the server refuses saves no remote.
 
 ### Changed
+
+- An organization's owners and admins no longer add a person to the
+  organization without that person's acceptance (user decision, 2026-12-06).
+  `PATCH /organizations/{id}/members/{user}` now only changes the role of
+  someone who is already a member; for anyone else it answers
+  `409 invitation_required`. People join by accepting an invitation
+  (`POST /organizations/{id}/invitations`), which they can also decline,
+  the inviter can revoke, and which expires after 7 days, each written to
+  the organization's audit as before. Existing members are unaffected. No
+  migration.
 
 - The conversation documents that only kept replaced reports name, and the
   chunks only they name, no longer count toward a repository's or a space's
@@ -1829,7 +1829,9 @@ the upgrade notes before deploying.
 - Workspace access control, pending-session review, shared settings, and
   end-to-end encrypted secret-mask distribution.
 
-[Unreleased]: https://github.com/wnsdy95/cxthub/compare/v0.3.3...HEAD
+[Unreleased]: https://github.com/wnsdy95/cxthub/compare/v0.3.5...HEAD
+[0.3.5]: https://github.com/wnsdy95/cxthub/compare/v0.3.4...v0.3.5
+[0.3.4]: https://github.com/wnsdy95/cxthub/compare/v0.3.3...v0.3.4
 [0.3.3]: https://github.com/wnsdy95/cxthub/compare/v0.3.2...v0.3.3
 [0.3.2]: https://github.com/wnsdy95/cxthub/compare/v0.3.1...v0.3.2
 [0.3.1]: https://github.com/wnsdy95/cxthub/compare/v0.3.0...v0.3.1
