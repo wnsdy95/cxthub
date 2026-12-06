@@ -236,7 +236,15 @@ After automation finishes:
    applies.
 5. Install one published archive in a clean temporary directory, and run
    `cxt version` and `cxt --help`.
-6. Announce material compatibility or migration requirements.
+6. Windows canary. cxt does not install releases by itself on Windows yet,
+   so on one Windows computer, in a PowerShell that does not run as
+   administrator: install with the pinned PowerShell line the script printed
+   for its platform; run `cxt setup` in a repository; let one Claude Code turn
+   end; make one commit and push it; run `cxt doctor`; then run the same
+   install line again while the collector runs (right after a commit), which
+   must replace `cxt.exe` and say that the old one still runs. Note anything
+   Microsoft Defender or Smart App Control showed.
+7. Announce material compatibility or migration requirements.
 
 A tag on a commit from before signed releases (v0.3.1 and earlier) is built
 with that commit's own `.goreleaser.yaml`, which publishes the release

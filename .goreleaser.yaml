@@ -120,9 +120,14 @@ release:
   header: |
     ## cxt {{ .Tag }}
 
-    Install or update:
+    Install or update on macOS or Linux:
     ```bash
     curl -fsSL https://raw.githubusercontent.com/wnsdy95/cxthub/main/distrib/install | sh
+    ```
+
+    On Windows, in PowerShell (not as administrator):
+    ```powershell
+    irm https://raw.githubusercontent.com/wnsdy95/cxthub/main/distrib/install.ps1 | iex
     ```
 
     `cxt-release.txt` lists the sha256 of every macOS and Linux archive and
