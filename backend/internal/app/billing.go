@@ -438,6 +438,22 @@ func (b *BillingService) space(ctx context.Context, info outbound.BillingSubject
 			return domain.BillingSpace{}, err
 		}
 		out.EnterpriseSettings = &settings
+		if s := out.Subscription; s != nil {
+			contract, ok, err := b.enterpriseContract(ctx, *s)
+			if err != nil {
+				return domain.BillingSpace{}, err
+			}
+			if ok {
+				out.Contract = &domain.BillingContractView{Reference: contract.Reference, StorageBytes: contract.StorageBytes, TermStart: contract.TermStart}
+			}
+		}
+		invoices, err := b.store.ListBillingSubjectInvoices(ctx, info.Subject)
+		if err != nil {
+			return domain.BillingSpace{}, err
+		}
+		if open := domain.BillingOpenInvoices(invoices, now); len(open) > 0 {
+			out.Invoices = open
+		}
 	}
 	return out, nil
 }
@@ -580,18 +596,7 @@ func (b *BillingService) currentSubscriptions(ctx context.Context, subject domai
 // active past their end, so that they no longer hold the subject's one
 // active subscription. It says whether it ended any.
 func (b *BillingService) expireGrants(ctx context.Context, subs []domain.BillingSubscription) (bool, error) {
-	now, expired := b.now(), false
-	for _, s := range subs {
-		if s.Provider != domain.BillingProviderOperator || s.Status != domain.BillingActive || s.Entitles(now) {
-			continue
-		}
-		s.Status, s.UpdatedAt = domain.BillingExpired, now
-		if _, err := b.store.SaveBillingSubscription(ctx, s); err != nil {
-			return false, err
-		}
-		expired = true
-	}
-	return expired, nil
+	return expireStaleGrants(ctx, b.store, subs, b.now(), "")
 }
 
 // sync stores what the provider answered about a subscription and puts the
@@ -976,6 +981,9 @@ func (b *BillingService) RequireEnterpriseSettings(ctx context.Context, enterpri
 	if settings.Reason == "bundles" {
 		return fmt.Errorf("%w: the enterprise's bundles have not covered its people since the payment they were due; approve the bundles in billing settings", domain.ErrEnterpriseSubscriptionRequired)
 	}
+	if settings.Reason == "invoice_overdue" {
+		return fmt.Errorf("%w: an invoice of the enterprise's contract is more than 30 days past due; the settings change again once it is paid", domain.ErrEnterpriseSubscriptionRequired)
+	}
 	return fmt.Errorf("%w: subscribe the enterprise to Enterprise in billing settings", domain.ErrEnterpriseSubscriptionRequired)
 }
 
@@ -990,13 +998,30 @@ func (b *BillingService) enterpriseSettings(ctx context.Context, enterpriseID st
 	if err != nil {
 		return domain.BillingEnterpriseSettings{}, err
 	}
+	// An invoice of any of its contracts, the current one's or an earlier
+	// one's, owed 30 days past its due date freezes the settings as a lapsed
+	// plan does, whatever plan the enterprise has now and in the grace before
+	// billing too: an enterprise that stopped paying a contract is not let
+	// in again by a grace meant for those that never had to pay. Sign-ins
+	// and data stay.
+	invoices, err := b.store.ListBillingSubjectInvoices(ctx, subject)
+	if err != nil {
+		return domain.BillingEnterpriseSettings{}, err
+	}
+	overdue := domain.BillingInvoicesOverdue(invoices, now)
 	if e := domain.BestEntitlement(subs, now); e.Tier == domain.BillingTierEnterprise {
 		for _, s := range subs {
 			if s.SubscriptionID == e.SubscriptionID && s.ShortfallDueAt != nil && !now.Before(*s.ShortfallDueAt) {
 				return domain.BillingEnterpriseSettings{Reason: "bundles"}, nil
 			}
 		}
+		if overdue {
+			return domain.BillingEnterpriseSettings{Reason: "invoice_overdue"}, nil
+		}
 		return domain.BillingEnterpriseSettings{Open: true}, nil
+	}
+	if overdue {
+		return domain.BillingEnterpriseSettings{Reason: "invoice_overdue"}, nil
 	}
 	started, err := b.store.BillingStartedAt(ctx, now)
 	if err != nil {
@@ -1086,7 +1111,7 @@ func (b *BillingService) HandleWebhook(ctx context.Context, delivery outbound.Bi
 // ones from the last three days. It answers how many it read.
 func (b *BillingService) Refresh(ctx context.Context, limit int) (int, error) {
 	now := b.now()
-	subs, err := b.store.BillingSubscriptionsToRefresh(ctx, now.Add(-6*time.Hour), now.Add(-72*time.Hour), limit)
+	subs, err := b.store.BillingSubscriptionsToRefresh(ctx, now.Add(-6*time.Hour), now.Add(-billingPendingApproval), limit)
 	if err != nil {
 		return 0, err
 	}
@@ -1293,6 +1318,7 @@ func (b *BillingService) Pass(ctx context.Context) error {
 	}
 	errs = append(errs, b.EndOtherEnvironments(ctx))
 	errs = append(errs, b.EndCoveredPlans(ctx, nil))
+	errs = append(errs, b.ExpireStaleGrants(ctx))
 	if _, err := b.store.ApplyBillingPolicies(ctx, nil, b.now()); err != nil {
 		errs = append(errs, err)
 	}
@@ -1318,12 +1344,64 @@ func (b *BillingService) Pass(ctx context.Context) error {
 		if !due {
 			continue
 		}
-		if alert.Subject.Kind == domain.BillingSubjectEnterprise {
+		if alert.Subject.Kind == domain.BillingSubjectEnterprise && alert.Contract {
+			log.Printf("billing: operator alert: enterprise %s (%s) holds %d bytes, over the %d bytes of its contract's agreed storage or its bundles; review the contract's storage", alert.Subject.ID, alert.Slug, alert.CurrentBytes, alert.AlertBytes)
+		} else if alert.Subject.Kind == domain.BillingSubjectEnterprise {
 			log.Printf("billing: operator alert: enterprise %s (%s) holds %d bytes, over the %d bytes of its bundles; offer a custom contract", alert.Subject.ID, alert.Slug, alert.CurrentBytes, alert.AlertBytes)
 		} else if alert.Slug != "" {
 			log.Printf("billing: operator alert: space %s (organization %s) without a paid plan holds %d bytes in its %d Free repositories together, over %d bytes; it may be spreading storage over free repositories", alert.Subject.ID, alert.Slug, alert.CurrentBytes, alert.Repositories, alert.AlertBytes)
 		} else {
 			log.Printf("billing: operator alert: space %s (personal) without a paid plan holds %d bytes in its %d Free repositories together, over %d bytes; it may be spreading storage over free repositories", alert.Subject.ID, alert.CurrentBytes, alert.Repositories, alert.AlertBytes)
+		}
+	}
+	errs = append(errs, b.InvoiceAlerts(ctx))
+	return errors.Join(errs...)
+}
+
+// ExpireStaleGrants marks ended the operator grants, contracts included,
+// still marked active past their end, keeping their end: the subject may
+// then have another subscription or contract, and its plans follow at the
+// pass's policy step. A contract so ended gets an ended event in its history
+// and the enterprise's audit log, by "system".
+func (b *BillingService) ExpireStaleGrants(ctx context.Context) error {
+	now := b.now()
+	stale, err := b.store.StaleOperatorGrants(ctx, now)
+	if err != nil || len(stale) == 0 {
+		return err
+	}
+	for _, s := range stale {
+		log.Printf("billing: operator grant %s of %s ended %s; marked ended", s.SubscriptionID, s.Subject, s.CurrentPeriodEnd.UTC().Format(time.RFC3339))
+	}
+	_, err = expireStaleGrants(ctx, b.store, stale, now, "")
+	return err
+}
+
+// InvoiceAlerts tells the operator, at most once a day for each, about the
+// contracts' invoices owed past their due date, and those that freeze an
+// enterprise's settings.
+func (b *BillingService) InvoiceAlerts(ctx context.Context) error {
+	now := b.now()
+	alerts, err := b.store.BillingInvoicesPastDue(ctx, now)
+	if err != nil {
+		return err
+	}
+	var errs []error
+	for _, a := range alerts {
+		due, err := b.store.ClaimBillingInvoiceAlert(ctx, a.Invoice.ID, now)
+		if err != nil {
+			errs = append(errs, err)
+			continue
+		}
+		if !due {
+			continue
+		}
+		i := a.Invoice
+		if i.Overdue(now) {
+			log.Printf("billing: operator alert: invoice %s (%s) of contract %s (%s) for %s (%s), %d cents, was due %s and is more than 30 days past due: the enterprise's settings are frozen until it is paid or voided",
+				i.ID, i.Reference, i.SubscriptionID, i.ContractReference, a.Subject, a.Slug, i.AmountCents, i.DueAt.UTC().Format(time.RFC3339))
+		} else {
+			log.Printf("billing: operator alert: invoice %s (%s) of contract %s (%s) for %s (%s), %d cents, was due %s and is unpaid; the enterprise's settings freeze at %s",
+				i.ID, i.Reference, i.SubscriptionID, i.ContractReference, a.Subject, a.Slug, i.AmountCents, i.DueAt.UTC().Format(time.RFC3339), i.DueAt.Add(domain.BillingInvoiceOverdueGrace).UTC().Format(time.RFC3339))
 		}
 	}
 	return errors.Join(errs...)
