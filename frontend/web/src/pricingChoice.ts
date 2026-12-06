@@ -1,0 +1,69 @@
+// The plan a signed-out visitor chose on the pricing page, kept while they sign
+// in, so that they come back to the checkout of that plan instead of the price
+// list. It lives in the tab's session storage for a short while: a choice that
+// was never followed (the card closed with Back, or the visitor left) must not
+// send a later sign-in to a checkout nobody asked for.
+import type { BillingInterval, PaidTier } from './billing';
+
+export interface PlanChoice { tier: PaidTier; interval: BillingInterval }
+
+const KEY = 'cxtPricingChoice';
+/** A sign-up may take a few minutes; a choice older than this is forgotten. */
+export const CHOICE_MAX_AGE_MS = 30 * 60_000;
+
+export type ChoiceStore = Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>;
+
+/** The tab's session storage, or null where the browser refuses it (a private window, blocked site data). */
+function tabStore(): ChoiceStore | null {
+  try {
+    return typeof sessionStorage === 'undefined' ? null : sessionStorage;
+  } catch {
+    return null;
+  }
+}
+
+const TIERS: readonly string[] = ['basic', 'pro', 'enterprise'];
+const INTERVALS: readonly string[] = ['monthly', 'annual'];
+
+export function rememberChoice(choice: PlanChoice, now: number = Date.now(), store: ChoiceStore | null = tabStore()): void {
+  try {
+    store?.setItem(KEY, JSON.stringify({ tier: choice.tier, interval: choice.interval, at: now }));
+  } catch {
+    // Without storage the visitor lands on the price list after signing in and chooses again.
+  }
+}
+
+export function forgetChoice(store: ChoiceStore | null = tabStore()): void {
+  try {
+    store?.removeItem(KEY);
+  } catch {
+    // Nothing to forget.
+  }
+}
+
+/** The remembered choice, if it is recent, and forgets it: it is followed once. */
+export function takeChoice(now: number = Date.now(), store: ChoiceStore | null = tabStore()): PlanChoice | null {
+  if (!store) return null;
+  let raw: string | null = null;
+  try {
+    raw = store.getItem(KEY);
+  } catch {
+    return null;
+  }
+  forgetChoice(store);
+  if (!raw) return null;
+  try {
+    const value = JSON.parse(raw) as Record<string, unknown>;
+    const { tier, interval, at } = value;
+    if (typeof tier !== 'string' || !TIERS.includes(tier) || typeof interval !== 'string' || !INTERVALS.includes(interval)) return null;
+    if (typeof at !== 'number' || now - at > CHOICE_MAX_AGE_MS || at - now > 60_000) return null;
+    return { tier: tier as PaidTier, interval: interval as BillingInterval };
+  } catch {
+    return null;
+  }
+}
+
+/** Where a plan is bought: billing settings opens the checkout of the first space or repository that can buy it. */
+export function checkoutPath(choice: PlanChoice): string {
+  return `/settings/billing?tier=${choice.tier}&interval=${choice.interval}`;
+}

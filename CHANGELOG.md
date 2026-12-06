@@ -319,6 +319,24 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- The pricing page offers only what can be bought, compares the plans side by
+  side, and answers the questions asked before paying. A paid plan's button is
+  enabled only when `GET /billing/plans` lists the plan as available; until the
+  server has answered it waits, and when billing is off or the request fails
+  it says "Not available yet", and no launch offer is shown for it (Basic
+  says so until its PayPal plans exist). The cards price a seat ("$6/seat/mo")
+  and say that a seat is a person with write access, as the terms and
+  `docs/PRICING.md` do. A comparison table lists price, what the plan is
+  bought for, storage and Enterprise's features (those not built yet marked
+  coming), and a section of questions answers adding seats, renewal,
+  cancelling, refunds, the storage limit and payment, in the words of the
+  refund policy and the terms. A visitor who is signed out chooses a plan,
+  signs in, and lands on that plan's checkout in billing settings (the choice
+  is kept in the tab for 30 minutes). The landing page links to the prices.
+  The enquiry for a custom contract links to `VITE_BILLING_CONTACT_URL`, else,
+  where the build publishes its own `/legal/terms`, to the operator's contact
+  address shown in the footer.
+
 - An organization is shown only to its members. To anyone else its page,
   `GET /api/v1/public/organizations/{slug}` and its profile address answer
   404, and in an enterprise the members of one organization do not see the
