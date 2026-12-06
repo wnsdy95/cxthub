@@ -709,8 +709,13 @@ measurement comes (`first_grace`), those past even 10 times their limit
 (`past_ten_times`), and those already held to it (`limited_now`, refused
 unless `in_grace_now`). A repository with no plan of its own in a space with
 none is counted against the Free it would get. S3a and S3b list those past
-their limit. On a local database of 700 MB (200,000 repositories, 50,000
-spaces) it took 0.9 s.
+their limit. S5 and S5b measure the documents that only kept replaced
+reports name (0184 keeps them held, and they count as conversation
+documents until the repository's retention period ends or the session is
+removed): how many, in how many repositories, and how many bytes with their
+chunks (found by the finalization jobs' manifests, so a document without a
+job counts without its chunks). On a local database of 700 MB (200,000
+repositories, 50,000 spaces, 5,000 kept reports) the script took 3.3 s.
 
 **Index.** A space's reconciliation reads each part of
 `storage_source_objects` by the space's repositories, and nothing indexed

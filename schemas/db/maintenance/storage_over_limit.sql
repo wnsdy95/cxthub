@@ -148,3 +148,105 @@ LIMIT 200;
 \echo == S4 accounts not measured yet (no limit holds them until the storage worker measures them)
 SELECT (SELECT count(*) FROM storage_repository_accounts WHERE NOT measured) AS repositories,
        (SELECT count(*) FROM storage_accounts WHERE NOT measured) AS spaces;
+
+\echo == S5 documents that only kept replaced reports name (they count as conversation documents)
+-- A report replaced by one that drops records is kept (0184) with the
+-- documents it names; a document no stored report names any more stays
+-- held, and counts, until the repository's retention period ends or the
+-- session is removed. Its chunks are found by the finalization jobs'
+-- manifests, as content_measure.sql's M9 finds them, so a document with no
+-- finalization job counts here without its chunks.
+WITH kept AS MATERIALIZED (
+  SELECT DISTINCT k.repo_id, p.part->>'doc' AS hash
+  FROM anchored_session_replaced_reports k
+  CROSS JOIN LATERAL jsonb_array_elements(CASE WHEN jsonb_typeof(k.body #> '{content,parts}') = 'array'
+                                               THEN k.body #> '{content,parts}' ELSE '[]'::jsonb END) AS p(part)
+  WHERE p.part->>'doc' IS NOT NULL),
+live AS MATERIALIZED (
+  SELECT DISTINCT s.repo_id, p.part->>'doc' AS hash
+  FROM anchored_sessions s
+  CROSS JOIN LATERAL jsonb_array_elements(CASE WHEN jsonb_typeof(s.body #> '{content,parts}') = 'array'
+                                               THEN s.body #> '{content,parts}' ELSE '[]'::jsonb END) AS p(part)
+  WHERE s.repo_id IN (SELECT repo_id FROM kept) AND p.part->>'doc' IS NOT NULL),
+only_kept AS MATERIALIZED (
+  SELECT k.repo_id, k.hash FROM kept k
+  WHERE NOT EXISTS (SELECT 1 FROM live l WHERE l.repo_id = k.repo_id AND l.hash = k.hash)
+    AND EXISTS (SELECT 1 FROM repo_blobs rb WHERE rb.repo_id = k.repo_id AND rb.kind = 'doc' AND rb.hash = k.hash)),
+job_chunk AS MATERIALIZED (
+  SELECT j.repo_id, x.p->>'doc_hash' AS doc_hash, c.hash
+  FROM doc_finalization_jobs j
+  CROSS JOIN LATERAL (SELECT convert_from(j.payload, 'UTF8')::jsonb AS p OFFSET 0) AS x
+  CROSS JOIN LATERAL (
+    SELECT m.h FROM jsonb_array_elements_text(CASE WHEN jsonb_typeof(x.p #> '{manifest,chunks}') = 'array'
+                                                   THEN x.p #> '{manifest,chunks}' ELSE '[]'::jsonb END) AS m(h)
+    UNION
+    SELECT r.e->>'hash' FROM jsonb_array_elements(CASE WHEN jsonb_typeof(x.p #> '{root_manifest,chunks}') = 'array'
+                                                       THEN x.p #> '{root_manifest,chunks}' ELSE '[]'::jsonb END) AS r(e)) AS c(hash)
+  WHERE j.repo_id IN (SELECT repo_id FROM kept) AND j.state <> 'rejected'
+    AND pg_input_is_valid(convert_from(j.payload, 'UTF8'), 'jsonb')),
+only_kept_chunks AS MATERIALIZED (
+  SELECT DISTINCT jc.repo_id, jc.hash FROM job_chunk jc
+  JOIN only_kept ok ON ok.repo_id = jc.repo_id AND ok.hash = jc.doc_hash
+  WHERE NOT EXISTS (SELECT 1 FROM job_chunk other JOIN live l ON l.repo_id = other.repo_id AND l.hash = other.doc_hash
+                    WHERE other.repo_id = jc.repo_id AND other.hash = jc.hash)
+    AND EXISTS (SELECT 1 FROM repo_blobs rb WHERE rb.repo_id = jc.repo_id AND rb.kind = 'chunk' AND rb.hash = jc.hash)),
+per_repository AS (
+  SELECT r.repository_id,
+         count(*) FILTER (WHERE x.kind = 'doc') AS documents,
+         coalesce(sum(octet_length(b.bytes)) FILTER (WHERE x.kind = 'doc'), 0)::bigint AS document_bytes,
+         coalesce(sum(octet_length(b.bytes)) FILTER (WHERE x.kind = 'chunk'), 0)::bigint AS chunk_bytes
+  FROM (SELECT repo_id, hash, 'doc' AS kind FROM only_kept UNION ALL SELECT repo_id, hash, 'chunk' FROM only_kept_chunks) x
+  JOIN blobs b ON b.hash = x.hash JOIN repos r ON r.id = x.repo_id
+  WHERE r.repository_id IS NOT NULL
+  GROUP BY r.repository_id)
+SELECT count(*) AS repositories, coalesce(sum(documents), 0) AS documents,
+       coalesce(sum(document_bytes), 0) AS document_bytes, coalesce(sum(chunk_bytes), 0) AS chunk_bytes,
+       coalesce(sum(document_bytes + chunk_bytes), 0) AS bytes
+FROM per_repository;
+
+\echo == S5b the repositories they are in, largest first (at most 50)
+WITH kept AS MATERIALIZED (
+  SELECT DISTINCT k.repo_id, p.part->>'doc' AS hash
+  FROM anchored_session_replaced_reports k
+  CROSS JOIN LATERAL jsonb_array_elements(CASE WHEN jsonb_typeof(k.body #> '{content,parts}') = 'array'
+                                               THEN k.body #> '{content,parts}' ELSE '[]'::jsonb END) AS p(part)
+  WHERE p.part->>'doc' IS NOT NULL),
+live AS MATERIALIZED (
+  SELECT DISTINCT s.repo_id, p.part->>'doc' AS hash
+  FROM anchored_sessions s
+  CROSS JOIN LATERAL jsonb_array_elements(CASE WHEN jsonb_typeof(s.body #> '{content,parts}') = 'array'
+                                               THEN s.body #> '{content,parts}' ELSE '[]'::jsonb END) AS p(part)
+  WHERE s.repo_id IN (SELECT repo_id FROM kept) AND p.part->>'doc' IS NOT NULL),
+only_kept AS MATERIALIZED (
+  SELECT k.repo_id, k.hash FROM kept k
+  WHERE NOT EXISTS (SELECT 1 FROM live l WHERE l.repo_id = k.repo_id AND l.hash = k.hash)
+    AND EXISTS (SELECT 1 FROM repo_blobs rb WHERE rb.repo_id = k.repo_id AND rb.kind = 'doc' AND rb.hash = k.hash)),
+job_chunk AS MATERIALIZED (
+  SELECT j.repo_id, x.p->>'doc_hash' AS doc_hash, c.hash
+  FROM doc_finalization_jobs j
+  CROSS JOIN LATERAL (SELECT convert_from(j.payload, 'UTF8')::jsonb AS p OFFSET 0) AS x
+  CROSS JOIN LATERAL (
+    SELECT m.h FROM jsonb_array_elements_text(CASE WHEN jsonb_typeof(x.p #> '{manifest,chunks}') = 'array'
+                                                   THEN x.p #> '{manifest,chunks}' ELSE '[]'::jsonb END) AS m(h)
+    UNION
+    SELECT r.e->>'hash' FROM jsonb_array_elements(CASE WHEN jsonb_typeof(x.p #> '{root_manifest,chunks}') = 'array'
+                                                       THEN x.p #> '{root_manifest,chunks}' ELSE '[]'::jsonb END) AS r(e)) AS c(hash)
+  WHERE j.repo_id IN (SELECT repo_id FROM kept) AND j.state <> 'rejected'
+    AND pg_input_is_valid(convert_from(j.payload, 'UTF8'), 'jsonb')),
+only_kept_chunks AS MATERIALIZED (
+  SELECT DISTINCT jc.repo_id, jc.hash FROM job_chunk jc
+  JOIN only_kept ok ON ok.repo_id = jc.repo_id AND ok.hash = jc.doc_hash
+  WHERE NOT EXISTS (SELECT 1 FROM job_chunk other JOIN live l ON l.repo_id = other.repo_id AND l.hash = other.doc_hash
+                    WHERE other.repo_id = jc.repo_id AND other.hash = jc.hash)
+    AND EXISTS (SELECT 1 FROM repo_blobs rb WHERE rb.repo_id = jc.repo_id AND rb.kind = 'chunk' AND rb.hash = jc.hash)),
+per_repository AS (
+  SELECT r.repository_id,
+         count(*) FILTER (WHERE x.kind = 'doc') AS documents,
+         coalesce(sum(octet_length(b.bytes)) FILTER (WHERE x.kind = 'doc'), 0)::bigint AS document_bytes,
+         coalesce(sum(octet_length(b.bytes)) FILTER (WHERE x.kind = 'chunk'), 0)::bigint AS chunk_bytes
+  FROM (SELECT repo_id, hash, 'doc' AS kind FROM only_kept UNION ALL SELECT repo_id, hash, 'chunk' FROM only_kept_chunks) x
+  JOIN blobs b ON b.hash = x.hash JOIN repos r ON r.id = x.repo_id
+  WHERE r.repository_id IS NOT NULL
+  GROUP BY r.repository_id)
+SELECT repository_id, documents, document_bytes, chunk_bytes, document_bytes + chunk_bytes AS bytes
+FROM per_repository ORDER BY bytes DESC, repository_id LIMIT 50;

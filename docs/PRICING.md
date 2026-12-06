@@ -114,7 +114,9 @@ repository holds. How to get more is shown to those who may buy it.
   billing page show the same. No e-mail is sent: the server has no e-mail path to owners
   for this (the notification outbox delivers to a repository's webhook).
   `schemas/db/maintenance/storage_over_limit.sql` recounts every account from
-  what is stored, read only, and lists those past their limit.
+  what is stored, read only, lists those past their limit, and measures the
+  documents that only kept replaced reports name (they count, as conversation
+  documents, until the retention period ends or the session is removed).
 - Until the storage worker has measured a space or repository once (after
   migration 0179), no limit refuses its uploads.
 - Before a repository moves to another space, the request shows what it

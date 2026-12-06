@@ -25,9 +25,12 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   space, so that a space's daily reconciliation reads only its own
   repositories (about 1 ms instead of 15 ms with 200,000 repositories).
   `schemas/db/maintenance/storage_over_limit.sql` recounts every repository
-  and space from what is stored, read only, and lists those past their limit
-  and the grace they would get. What storage counts is unchanged: session
-  summaries and kept replaced reports stay out, as internal records.
+  and space from what is stored, read only, lists those past their limit
+  and the grace they would get, and measures the documents that only kept
+  replaced reports name. What storage counts is unchanged: session summaries
+  and the bodies of kept replaced reports stay out, as internal records; the
+  documents only kept reports name still count, as conversation documents,
+  until the retention period ends or the session is removed.
 
 - A repository's Settings tab shows its storage to its owners: what it uses
   of its limit and the plan it comes from ("0.4 GiB of 1 GiB used · Free
