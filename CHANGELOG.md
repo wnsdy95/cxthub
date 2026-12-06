@@ -505,6 +505,32 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- A GitHub connection that does not complete now says why (production
+  incident, 2026-12-06, when the GitHub App's private key was revoked and
+  every connection read "Start again while signed in to the account that
+  requested it").
+  - The server sends the browser back with a reason. The reasons are:
+    - the request is unknown, expired, used, or another account's;
+    - cancelled on GitHub;
+    - GitHub refused the one-time code;
+    - GitHub refused the server's own App credentials;
+    - GitHub is unreachable, 5xx or rate limited;
+    - the installation is gone or suspended, or the GitHub account may not
+      connect it;
+    - the person may no longer manage the space;
+    - the connection changed meanwhile.
+  - The page says each reason in its own words, in English and Korean. For
+    the App credentials and GitHub being down, it says the problem is on
+    CXTHub's or GitHub's side and to try again later.
+  - A failed installation setup now returns to the page too, instead of
+    showing an API error.
+  - Each failure is logged as one line, `github connect: step=… reason=…
+    github_status=… user=…`. The line holds no code, state, token or
+    installation secret.
+  - A refused App JWT or OAuth client secret is logged as `operator alert:`,
+    at most every 15 minutes. That happens at server start (`GET /app`), in
+    the worker's periodic GitHub reads, and in a connection.
+
 - `cxt push` and `cxt segments resend` exit with an error when they left a
   session because another cxt on this computer was uploading it, so that a
   script knows to run them again, and the push lists that session with its

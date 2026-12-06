@@ -2467,16 +2467,14 @@ paths:
       parameters: [{"in": "query", "name": "state", "required": true, "schema": {"type": "string"}}, {"in": "query", "name": "installation_id", "required": true, "schema": {"type": "integer", "format": "int64"}}]
       responses:
         "303":
-          description: "GitHub user authorization with PKCE"
-        "403":
-          description: "Invalid state or actor"
+          description: "GitHub user authorization with PKCE; on failure, the connection page with `result=failed&reason=<reason>` (see /github/callback)"
   /github/callback:
     get:
       summary: "Verify GitHub identity and installation authority; consume state once"
       parameters: [{"in": "query", "name": "state", "required": true, "schema": {"type": "string"}}, {"in": "query", "name": "code", "required": true, "schema": {"type": "string"}}]
       responses:
         "303":
-          description: "Return to the fixed connection page with success/failure status"
+          description: "Return to the fixed connection page with `result=connected`, `result=cancelled` (no code: the person cancelled on GitHub), or `result=failed&reason=<reason>`. The reason is one of `state` (the request is unknown, expired, used, or another account's), `code_refused` (GitHub refused the one-time code), `app_auth` (GitHub refused the server's own App credentials; an operator problem), `github_unavailable` (GitHub unreachable, 5xx or rate limited), `installation` (the installation is gone or suspended, or the GitHub account may not connect it), `permission` (the person may no longer manage the space), `changed` (the connection changed meanwhile) or `other`. Each failure is logged as one line with the reason and GitHub's status, and nothing the request carried."
   /github/webhook:
     post:
       summary: "Durably accept signed GitHub App events; idempotent by delivery ID"

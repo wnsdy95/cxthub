@@ -71,6 +71,8 @@ func applicationWorkerEnvironmentFromEnvironment() (applicationWorkerEnvironment
 	if err != nil {
 		return applicationWorkerEnvironment{}, fmt.Errorf("invalid worker GitHub App configuration")
 	}
+	// A revoked or wrong App key raises an operator alert at the worker's
+	// first periodic GitHub read (the client logs a refused App JWT).
 	environment.github = client
 	return environment, nil
 }

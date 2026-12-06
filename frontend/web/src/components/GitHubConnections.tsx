@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '../api';
-import type { GitHubOwner, GitHubEdit } from '../github';
+import { githubResultKey, type GitHubOwner, type GitHubEdit } from '../github';
 import { navigate } from '../route';
 import { useT } from '../i18n';
 import { Logo } from './Logo';
@@ -24,10 +24,10 @@ export function GitHubConnectionsPage() {
  const query = useQuery({ queryKey: ['github-connections'], queryFn: api.githubOverview,
   refetchInterval: q => q.state.data?.owners.some(o => o.connection?.enabled && (o.connection.status === 'pending' || Date.parse(o.connection.next_sync) <= Date.now() + 30_000)) ? 30_000 : false });
  const identity = useMutation({ mutationFn: () => api.githubStart(), onSuccess: v => location.assign(v.url) });
- const params = new URLSearchParams(location.search), selected = params.get('namespace'), result = params.get('result');
+ const params = new URLSearchParams(location.search), selected = params.get('namespace'), result = params.get('result'), resultKey = githubResultKey(result, params.get('reason'));
  return <div className="page github-connections"><header className="topbar"><AppLink className="linkish-logo" aria-label={t('common.home')} href={me ? `/${encodeURIComponent(me.username)}` : '/'}><span className="brand sm"><Logo /></span></AppLink><div className="who">{me && <HeaderActions user={me} />}</div></header>
   <main className="github-connections-body"><h1>{t('github.title')}</h1><p className="hint">{t('github.intro')}</p>
-   {result && <p role="status" className={result === 'failed' ? 'err' : 'hint'}>{result === 'connected' ? t('github.callbackSuccess') : result === 'approval-required' ? t('github.approvalRequired') : t('github.callbackFailed')}</p>}
+   {resultKey && <p role="status" className={result === 'failed' ? 'err' : 'hint'}>{t(resultKey)}</p>}
    {query.isPending && <LoadingNote />}
    <ErrorText error={query.error} />
    {query.data && !query.data.enabled && <p role="status">{t('github.notConfigured')}</p>}
