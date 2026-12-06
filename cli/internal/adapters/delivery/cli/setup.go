@@ -37,17 +37,20 @@ func mergeAgentHooks(path, provider string) (bool, error) {
 	return agenthooks.Merge(path, provider, agenthooks.ScopeProject)
 }
 
-// listSetUpRepository adds the worktree holding cwd to the list of set-up
-// repositories in ~/.cxt, which a hook in a folder above it reads.
+// listSetUpRepository adds the worktree holding cwd, with the origin it is
+// connected to, to the list of set-up repositories in ~/.cxt. The hooks
+// that run in every folder act only for a listed repository.
 func listSetUpRepository(ctx context.Context, cwd string) error {
-	root := cwd
-	if state := gitctx.InspectContextRoot(ctx, cwd); state.WorktreeRoot != "" {
-		root = state.WorktreeRoot
+	state := gitctx.InspectContextRoot(ctx, cwd)
+	if !state.GitRepository || !state.Initialized {
+		return nil
 	}
-	return agenthooks.AddRepository(ctx, root, func(path string) bool {
-		state := gitctx.InspectContextRoot(ctx, path)
-		return state.GitRepository && state.Initialized
-	})
+	root := state.WorktreeRoot
+	if root == "" {
+		root = state.Root
+	}
+	origin, _ := remotecfg.Origin(state.Root)
+	return agenthooks.AddRepository(ctx, root, origin)
 }
 
 // runSetup runs the cxt setup.
@@ -97,9 +100,6 @@ func runSetup(ctx context.Context, c *Container, cwd string, rest []string) erro
 		return fmt.Errorf(".cxt initialization failed: %w", err)
 	}
 	ok(".cxt store (repo %s)", shortHash(out.RepoID))
-	if lerr := listSetUpRepository(ctx, cwd); lerr != nil {
-		warn("this repository could not be added to ~/.cxt/repositories.json (%v): a session started in a folder above it uploads only at Git hooks", lerr)
-	}
 	if followedExists {
 		ok("Git remote %s (cxt reads from it what was pushed)", followed)
 	} else {
@@ -164,6 +164,11 @@ func runSetup(ctx context.Context, c *Container, cwd string, rest []string) erro
 	} else {
 		warn("remote not registered — repository connection: cxt setup https://<host>/<owner>/<repository>")
 	}
+	// The hooks that run in every folder act only for a listed repository,
+	// with the origin it was listed with.
+	if lerr := listSetUpRepository(ctx, cwd); lerr != nil {
+		warn("this repository could not be added to ~/.cxt/repositories.json (%v): Codex and a session started in a folder above it upload only at Git hooks", lerr)
+	}
 
 	// 4) Login (device flow). Keep token if already present.
 	if hasOrigin && !flagPresent(rest, "--no-login") {
@@ -212,14 +217,22 @@ func runSetup(ctx context.Context, c *Container, cwd string, rest []string) erro
 	} else {
 		ok("claude hook (.claude/settings.json — already registered)")
 	}
+	userHooksOff := agenthooks.UserHooksOff()
 	if home, herr := os.UserHomeDir(); herr == nil {
 		userPath := agenthooks.UserClaudeSettings(home)
-		if changed, merr := agenthooks.Merge(userPath, "claude", agenthooks.ScopeUser); merr != nil {
-			bad("claude user hook(%s): %v", userPath, merr)
-		} else if changed {
-			ok("claude user hook registered (~/.claude/settings.json — a session started in a folder above this clone uploads too; remove: cxt hooks uninstall --user)")
-		} else {
-			ok("claude user hook (~/.claude/settings.json — already registered)")
+		switch _, serr := os.Stat(filepath.Join(home, ".claude")); {
+		case userHooksOff:
+			warn("claude user hook not added: you turned the hooks in your home folder off (cxt hooks uninstall --user); turn them on: cxt hooks install --user")
+		case serr != nil:
+			warn("claude user hook not added (~/.claude missing) — run cxt setup again once Claude Code is installed")
+		default:
+			if changed, merr := agenthooks.Merge(userPath, "claude", agenthooks.ScopeUser); merr != nil {
+				bad("claude user hook(%s): %v", userPath, merr)
+			} else if changed {
+				ok("claude user hook registered (~/.claude/settings.json — a session started in a folder above this clone uploads too; remove: cxt hooks uninstall --user)")
+			} else {
+				ok("claude user hook (~/.claude/settings.json — already registered)")
+			}
 		}
 	}
 	if mcpErr == nil {
@@ -232,7 +245,9 @@ func runSetup(ctx context.Context, c *Container, cwd string, rest []string) erro
 		if _, serr := os.Stat(filepath.Join(home, ".codex")); serr != nil {
 			warn("codex not installed (~/.codex missing) — run cxt setup again if using codex")
 		} else {
-			if changed, merr := mergeAgentHooks(codexPath, "codex"); merr != nil {
+			if userHooksOff {
+				warn("codex hook not added: you turned the hooks in your home folder off (cxt hooks uninstall --user); turn them on: cxt hooks install --user")
+			} else if changed, merr := mergeAgentHooks(codexPath, "codex"); merr != nil {
 				bad("codex hook(%s): %v", codexPath, merr)
 			} else {
 				if changed {
@@ -462,35 +477,83 @@ func authTokenPresent(cwd string) bool {
 
 // uninstallUserHooks removes the agent hooks cxt added outside a repository,
 // and nothing else of those files: its entries in ~/.claude/settings.json
-// and in ~/.codex/hooks.json. A repository's .claude/settings.json is the
-// team's and is left as it is.
+// and in ~/.codex/hooks.json. It remembers the choice, so that cxt setup
+// does not add them back until cxt hooks install --user. A repository's
+// .claude/settings.json is the team's and is left as it is.
 func uninstallUserHooks(w io.Writer) error {
 	home, err := os.UserHomeDir()
 	if err != nil {
 		return err
 	}
 	var failed []string
-	for _, file := range []struct {
-		path, shown, provider string
-		scope                 agenthooks.Scope
-	}{
-		{agenthooks.UserClaudeSettings(home), "~/.claude/settings.json", "claude", agenthooks.ScopeUser},
-		{agenthooks.CodexHooks(home), "~/.codex/hooks.json", "codex", agenthooks.ScopeProject},
-	} {
+	for _, file := range userHookFiles(home) {
 		removed, rerr := agenthooks.Remove(file.path, file.provider, file.scope)
 		switch {
 		case rerr != nil:
 			failed = append(failed, file.shown)
 			fmt.Fprintf(w, "  ✗ %s: %v\n", file.shown, rerr)
 		case removed > 0:
-			fmt.Fprintf(w, "  ✓ %s: removed the %d cxt hooks; everything else in the file is as it was\n", file.shown, removed)
+			fmt.Fprintf(w, "  ✓ %s: removed the %d cxt hooks; the rest of the file is kept (its layout may change)\n", file.shown, removed)
 		default:
 			fmt.Fprintf(w, "  ✓ %s: holds no cxt hook\n", file.shown)
 		}
 	}
+	if err := agenthooks.SetUserHooksOff(true); err != nil {
+		return fmt.Errorf("the hooks were removed, but cxt could not remember to keep them off (%v); cxt setup would add them back", err)
+	}
 	if len(failed) > 0 {
 		return fmt.Errorf("could not remove cxt's hooks from %s", strings.Join(failed, ", "))
 	}
-	fmt.Fprintln(w, "The hooks in each repository's .claude/settings.json and the Git hooks stay; cxt setup adds the user hooks again.")
+	fmt.Fprintln(w, "cxt setup will not add them back; turn them on again: cxt hooks install --user. The hooks in each repository's .claude/settings.json and the Git hooks stay.")
 	return nil
+}
+
+// installUserHooks adds the agent hooks outside a repository again, and
+// forgets that the user turned them off.
+func installUserHooks(w io.Writer) error {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return err
+	}
+	if err := agenthooks.SetUserHooksOff(false); err != nil {
+		return err
+	}
+	var failed []string
+	for _, file := range userHookFiles(home) {
+		if file.provider == "codex" {
+			if _, serr := os.Stat(filepath.Join(home, ".codex")); serr != nil {
+				fmt.Fprintf(w, "  ⚠ %s: skipped, Codex is not installed (~/.codex missing)\n", file.shown)
+				continue
+			}
+		}
+		changed, merr := agenthooks.Merge(file.path, file.provider, file.scope)
+		switch {
+		case merr != nil:
+			failed = append(failed, file.shown)
+			fmt.Fprintf(w, "  ✗ %s: %v\n", file.shown, merr)
+		case changed:
+			if file.provider == "codex" {
+				agenthooks.NoteAdded("codex")
+			}
+			fmt.Fprintf(w, "  ✓ %s: cxt hooks added\n", file.shown)
+		default:
+			fmt.Fprintf(w, "  ✓ %s: already holds the cxt hooks\n", file.shown)
+		}
+	}
+	if len(failed) > 0 {
+		return fmt.Errorf("could not add cxt's hooks to %s", strings.Join(failed, ", "))
+	}
+	return nil
+}
+
+type userHookFile struct {
+	path, shown, provider string
+	scope                 agenthooks.Scope
+}
+
+func userHookFiles(home string) []userHookFile {
+	return []userHookFile{
+		{agenthooks.UserClaudeSettings(home), "~/.claude/settings.json", "claude", agenthooks.ScopeUser},
+		{agenthooks.CodexHooks(home), "~/.codex/hooks.json", "codex", agenthooks.ScopeProject},
+	}
 }

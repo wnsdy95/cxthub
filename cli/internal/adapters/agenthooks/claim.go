@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -22,8 +23,10 @@ const (
 	// for one event start together, well inside it; the same event with
 	// the same input again later than this is acted on again.
 	ClaimWindow = 5 * time.Second
-	// claimsAge is when a claim file is old enough to delete.
-	claimsAge = 24 * time.Hour
+	// claimBuckets is how many claim files there are at most: a claim goes
+	// to the file its key falls in, and replaces what is there, so nothing
+	// has to be pruned.
+	claimBuckets = 256
 )
 
 // Claim says whether this hook is the first to give a summary for this
@@ -44,8 +47,9 @@ func Claim(ctx context.Context, provider, event string, input []byte) bool {
 	sum := sha256.New()
 	_, _ = io.WriteString(sum, provider+"\x00"+event+"\x00")
 	_, _ = sum.Write(input)
-	name := hex.EncodeToString(sum.Sum(nil))[:32]
-	f, err := platform.OpenNoFollow(filepath.Join(dir, name), os.O_CREATE|os.O_RDWR, 0o600)
+	digest := sum.Sum(nil)
+	key := hex.EncodeToString(digest[:16])
+	f, err := platform.OpenNoFollow(filepath.Join(dir, fmt.Sprintf("%02x", int(digest[0])%claimBuckets)), os.O_CREATE|os.O_RDWR, 0o600)
 	if err != nil {
 		return true
 	}
@@ -57,38 +61,19 @@ func Claim(ctx context.Context, provider, event string, input []byte) bool {
 	}
 	defer platform.Unlock(f)
 	now := time.Now()
-	buf := make([]byte, 32)
+	buf := make([]byte, 128)
 	n, _ := f.ReadAt(buf, 0)
-	if at, err := strconv.ParseInt(strings.TrimSpace(string(buf[:n])), 10, 64); err == nil {
-		if age := now.Sub(time.Unix(0, at)); age >= 0 && age < ClaimWindow {
-			return false
+	if held, at, ok := strings.Cut(strings.TrimSpace(string(buf[:n])), " "); ok && held == key {
+		if nanos, err := strconv.ParseInt(at, 10, 64); err == nil {
+			if age := now.Sub(time.Unix(0, nanos)); age >= 0 && age < ClaimWindow {
+				return false
+			}
 		}
 	}
-	stamp := strconv.FormatInt(now.UnixNano(), 10)
 	if err := f.Truncate(0); err == nil {
-		_, _ = f.WriteAt([]byte(stamp), 0)
+		_, _ = f.WriteAt([]byte(key+" "+strconv.FormatInt(now.UnixNano(), 10)), 0)
 	}
-	pruneClaims(dir, name, now)
 	return true
-}
-
-// pruneClaims deletes claim files nobody has used for a day, a few at a time.
-func pruneClaims(dir, keep string, now time.Time) {
-	d, err := os.Open(dir)
-	if err != nil {
-		return
-	}
-	names, _ := d.Readdirnames(64)
-	_ = d.Close()
-	for _, name := range names {
-		if name == keep {
-			continue
-		}
-		path := filepath.Join(dir, name)
-		if info, err := os.Lstat(path); err == nil && info.Mode().IsRegular() && now.Sub(info.ModTime()) > claimsAge {
-			_ = os.Remove(path)
-		}
-	}
 }
 
 // NoteRun remembers that the tool ran a cxt hook now, so that cxt doctor
@@ -140,4 +125,41 @@ func stamp(name string) time.Time {
 		return time.Time{}
 	}
 	return info.ModTime()
+}
+
+// userHooksOff is the file whose presence says the user took the hooks out
+// of their home folder with cxt hooks uninstall --user, and does not want
+// cxt setup to add them back.
+const userHooksOff = "user-hooks-off"
+
+// UserHooksOff says whether the user turned the user-level hooks off.
+func UserHooksOff() bool {
+	return !stamp(userHooksOff).IsZero()
+}
+
+// SetUserHooksOff remembers, or forgets, that the user turned the
+// user-level hooks off.
+func SetUserHooksOff(off bool) error {
+	dir, err := cxtDir()
+	if err != nil {
+		return err
+	}
+	path := filepath.Join(dir, hooksDir, userHooksOff)
+	if !off {
+		if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
+			return err
+		}
+		return nil
+	}
+	if err := providerfs.EnsurePrivateDir(dir); err != nil {
+		return err
+	}
+	if err := providerfs.EnsureRealDir(filepath.Dir(path), 0o700); err != nil {
+		return err
+	}
+	f, err := platform.OpenNoFollow(path, os.O_CREATE|os.O_WRONLY, 0o600)
+	if err != nil {
+		return err
+	}
+	return f.Close()
 }

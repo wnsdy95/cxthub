@@ -15,153 +15,218 @@ import (
 	"github.com/wnsdy95/cxthub-cli/internal/ports/inbound"
 )
 
-func setUpPath(path string) bool {
-	state := gitctx.InspectContextRoot(context.Background(), path)
-	return state.GitRepository && state.Initialized
+// The repositories these tests make have no origin; main compares the
+// origin a repository has now with the one it was listed with.
+func setUpListed(ctx context.Context) func(agenthooks.Repository) bool {
+	return func(repo agenthooks.Repository) bool {
+		state := gitctx.InspectContextRoot(ctx, repo.Path)
+		return state.GitRepository && state.Initialized && repo.Origin == ""
+	}
 }
 
-// listedRepository makes a set-up repository in parent/name and lists it as
-// cxt setup does.
-func listedRepository(t *testing.T, parent, name string) string {
+func listedHere(ctx context.Context, cwd string) bool {
+	state := gitctx.InspectContextRoot(ctx, cwd)
+	return state.Initialized && agenthooks.Listed("", state.Root, state.WorktreeRoot)
+}
+
+// placed makes a Git repository at parent/name, set up or not, and lists it
+// as cxt setup does when list is set.
+func placed(t *testing.T, parent, name string, setUp, list bool) string {
 	t.Helper()
-	repo := gitRepository(t, true)
+	repo := gitRepository(t, setUp)
 	path := filepath.Join(parent, name)
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
 	if err := os.Rename(repo, path); err != nil {
 		t.Fatal(err)
 	}
-	if err := agenthooks.AddRepository(context.Background(), path, setUpPath); err != nil {
-		t.Fatal(err)
+	if list {
+		if err := agenthooks.AddRepository(context.Background(), path, ""); err != nil {
+			t.Fatal(err)
+		}
 	}
 	return agenthooks.Canonical(path)
 }
 
-// handlerAbove is a handler as main wires it, with what it woke and which
+// wired is a handler as main wires it, with what it woke and which
 // repository each summary was read for.
-func handlerAbove(woken *[]string, summariesFor map[string]*hookSummaries) *Handler {
-	return NewHandler().WithSegmentCollector(func(dir string) { *woken = append(*woken, dir) }).
-		WithRepositories(func(ctx context.Context, cwd string) []string {
-			return agenthooks.Targets(ctx, cwd, agenthooks.MaxHookRepositories, setUpPath)
-		}, func(repo string) inbound.BranchSummaries {
-			if summariesFor[repo] == nil {
-				summariesFor[repo] = &hookSummaries{text: "SUMMARY OF " + filepath.Base(repo)}
-			}
-			return summariesFor[repo]
-		}).
-		WithOnce(agenthooks.Claim, func(string, string) bool { return false }, nil)
+type wired struct {
+	h         *Handler
+	woken     []string
+	summaries map[string]*hookSummaries
 }
 
-// A session started in a folder above one set-up repository wakes its
-// collector at the end of a turn and is given its summaries; above several,
-// it wakes each and is given none.
-func TestAHookAboveSetUpRepositoriesActsForThem(t *testing.T) {
+func newWired(own inbound.BranchSummaries) *wired {
+	w := &wired{summaries: map[string]*hookSummaries{}}
+	w.h = NewHandler().WithSegmentCollector(func(dir string) { w.woken = append(w.woken, dir) }).
+		WithRepositories(func(ctx context.Context, cwd string) ([]string, string) {
+			return agenthooks.Targets(ctx, cwd, agenthooks.MaxHookRepositories, setUpListed(ctx))
+		}, agenthooks.OthersUnder, listedHere, func(repo string) inbound.BranchSummaries {
+			if w.summaries[repo] == nil {
+				w.summaries[repo] = &hookSummaries{text: "SUMMARY OF " + filepath.Base(repo)}
+			}
+			return w.summaries[repo]
+		}).
+		WithOnce(agenthooks.Claim, func(string, string) bool { return false }, nil)
+	if own != nil {
+		w.h.WithBranchSummaries(own)
+	}
+	return w
+}
+
+const aboveSession = "55555555-5555-4555-8555-555555555555"
+
+// A session started in a folder above one set-up repository, with no other
+// repository there, wakes its collector at the end of a turn and is given
+// its summaries; the note says the session runs above it.
+func TestAHookAboveOneRepositoryActsForIt(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
 	projects := t.TempDir()
-	only := listedRepository(t, projects, "only")
-	session := "55555555-5555-4555-8555-555555555555"
+	only := placed(t, projects, "only", true, true)
+	_ = os.MkdirAll(filepath.Join(projects, "notes"), 0o755)
 
 	for _, provider := range []domain.ProviderKind{domain.ProviderClaude, domain.ProviderCodex} {
-		var woken []string
-		summaries := map[string]*hookSummaries{}
-		h := handlerAbove(&woken, summaries)
-		if err := run(t, h, provider, "Stop", hookPayload{Cwd: projects, SessionID: session}, &bytes.Buffer{}); err != nil {
+		w := newWired(nil)
+		w.h.FromUserSettings()
+		if err := run(t, w.h, provider, "Stop", hookPayload{Cwd: projects, SessionID: aboveSession}, &bytes.Buffer{}); err != nil {
 			t.Fatal(err)
 		}
-		if !reflect.DeepEqual(woken, []string{only}) {
-			t.Fatalf("%s: one repository below: woke %v", provider, woken)
+		if !reflect.DeepEqual(w.woken, []string{only}) {
+			t.Fatalf("%s: woke %v", provider, w.woken)
 		}
 		var out bytes.Buffer
-		if err := run(t, h, provider, "SessionStart", hookPayload{Cwd: projects, SessionID: session}, &out); err != nil {
+		if err := run(t, w.h, provider, "SessionStart", hookPayload{Cwd: projects, SessionID: aboveSession}, &out); err != nil {
 			t.Fatal(err)
 		}
 		if text := givenContext(t, out.Bytes(), "SessionStart"); text != "SUMMARY OF only" {
 			t.Fatalf("%s: summary %q", provider, text)
 		}
-		if in := summaries[only].inputs; len(in) != 1 || in[0].Cwd != only || in[0].SessionID != session || !in[0].SessionStart {
+		in := w.summaries[only].inputs
+		if len(in) != 1 || in[0].Cwd != only || !in[0].Above || !in[0].SessionStart {
 			t.Fatalf("%s: asked %+v", provider, in)
 		}
+		// Let the next provider's identical input past the claim.
+		t.Setenv("HOME", t.TempDir())
+		_ = agenthooks.AddRepository(context.Background(), only, "")
+	}
+}
+
+// Above several repositories, or above one beside a clone that is not set
+// up, a session is woken for each listed one and given no summary: none of
+// them is surely the one it works in.
+func TestAHookAboveSeveralRepositoriesGivesNoSummary(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	projects := t.TempDir()
+	first := placed(t, projects, "first", true, true)
+	placed(t, projects, "unlisted-private", false, false)
+	w := newWired(nil)
+	if err := run(t, w.h, domain.ProviderCodex, "SessionEnd", hookPayload{Cwd: projects, SessionID: aboveSession}, &bytes.Buffer{}); err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(w.woken, []string{first}) {
+		t.Fatalf("woke %v", w.woken)
+	}
+	var out bytes.Buffer
+	if err := run(t, w.h, domain.ProviderCodex, "SessionStart", hookPayload{Cwd: projects, SessionID: aboveSession}, &out); err != nil || out.Len() != 0 || len(w.summaries) != 0 {
+		t.Fatalf("beside another clone: %v %q %v", err, out.String(), w.summaries)
 	}
 
-	other := listedRepository(t, projects, "other")
-	// A repository listed but no longer set up is not acted for.
-	gone := listedRepository(t, projects, "gone")
+	second := placed(t, projects, "group/second", true, true)
+	gone := placed(t, projects, "gone", true, true)
 	if err := os.RemoveAll(filepath.Join(gone, ".cxt")); err != nil {
 		t.Fatal(err)
 	}
-	var woken []string
-	summaries := map[string]*hookSummaries{}
-	h := handlerAbove(&woken, summaries)
-	if err := run(t, h, domain.ProviderClaude, "SessionEnd", hookPayload{Cwd: projects, SessionID: session}, &bytes.Buffer{}); err != nil {
+	w = newWired(nil)
+	if err := run(t, w.h, domain.ProviderClaude, "Stop", hookPayload{Cwd: projects, SessionID: aboveSession}, &bytes.Buffer{}); err != nil {
 		t.Fatal(err)
 	}
-	sort.Strings(woken)
-	if want := []string{only, other}; !reflect.DeepEqual(woken, want) {
-		t.Fatalf("several repositories below: woke %v, want %v", woken, want)
+	sort.Strings(w.woken)
+	if want := []string{first, second}; !reflect.DeepEqual(w.woken, want) {
+		t.Fatalf("several: woke %v, want %v", w.woken, want)
 	}
-	var out bytes.Buffer
-	if err := run(t, h, domain.ProviderClaude, "UserPromptSubmit", hookPayload{Cwd: projects, SessionID: session}, &out); err != nil || out.Len() != 0 || len(summaries) != 0 {
-		t.Fatalf("several repositories below gave a summary: %v %q %v", err, out.String(), summaries)
+	out.Reset()
+	if err := run(t, w.h, domain.ProviderClaude, "UserPromptSubmit", hookPayload{Cwd: projects, SessionID: aboveSession}, &out); err != nil || out.Len() != 0 || len(w.summaries) != 0 {
+		t.Fatalf("several gave a summary: %v %q", err, out.String())
 	}
-
 	// A folder with no listed repository below it is left alone.
-	woken = nil
-	if err := run(t, h, domain.ProviderCodex, "Stop", hookPayload{Cwd: t.TempDir()}, &bytes.Buffer{}); err != nil || len(woken) != 0 {
-		t.Fatalf("an unrelated folder: %v %v", err, woken)
+	w = newWired(nil)
+	if err := run(t, w.h, domain.ProviderCodex, "Stop", hookPayload{Cwd: t.TempDir()}, &bytes.Buffer{}); err != nil || len(w.woken) != 0 {
+		t.Fatalf("an unrelated folder: %v %v", err, w.woken)
 	}
 }
 
-// In a set-up repository, and in a folder inside it, a hook acts for that
-// repository alone, as before: a repository listed under it is not woken.
-func TestAHookInsideARepositoryActsForItAlone(t *testing.T) {
+// A clone of its own inside a listed repository (vendored, scratch, a
+// submodule) wakes the repository that holds it, and is never given that
+// repository's summaries.
+func TestAHookInANestedCloneWakesButNeverSummarizesTheHolder(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
-	outer := gitRepository(t, true)
-	if err := agenthooks.AddRepository(context.Background(), outer, setUpPath); err != nil {
-		t.Fatal(err)
+	outer := placed(t, t.TempDir(), "private", true, true)
+	nested := placed(t, outer, "vendor/lib", false, false)
+	for _, provider := range []domain.ProviderKind{domain.ProviderClaude, domain.ProviderCodex} {
+		w := newWired(nil)
+		w.h.FromUserSettings()
+		if err := run(t, w.h, provider, "Stop", hookPayload{Cwd: nested, SessionID: aboveSession}, &bytes.Buffer{}); err != nil {
+			t.Fatal(err)
+		}
+		if !reflect.DeepEqual(w.woken, []string{outer}) {
+			t.Fatalf("%s: woke %v", provider, w.woken)
+		}
+		for _, event := range []string{"SessionStart", "UserPromptSubmit"} {
+			var out bytes.Buffer
+			if err := run(t, w.h, provider, event, hookPayload{Cwd: nested, SessionID: aboveSession}, &out); err != nil || out.Len() != 0 || len(w.summaries) != 0 {
+				t.Fatalf("%s %s: the holder's summary was given: %q", provider, event, out.String())
+			}
+		}
 	}
-	inner := listedRepository(t, outer, "vendor-clone")
-	sub := filepath.Join(outer, "src")
+}
+
+// In a set-up repository a hook acts for that repository alone. One that
+// runs in every folder (Codex, the user-level entry) acts there only when
+// the repository is listed: a clone that brings a .cxt folder of its own is
+// not acted for. The project's own entry acts as before.
+func TestAHookInsideARepositoryActsOnlyWhereItMay(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	listed := placed(t, t.TempDir(), "listed", true, true)
+	sub := filepath.Join(listed, "src")
 	if err := os.Mkdir(sub, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	for _, cwd := range []string{outer, sub} {
-		var woken []string
-		summaries := map[string]*hookSummaries{}
-		h := handlerAbove(&woken, summaries).WithBranchSummaries(&hookSummaries{text: "OWN SUMMARY"})
-		if err := run(t, h, domain.ProviderClaude, "Stop", hookPayload{Cwd: cwd, SessionID: "66666666-6666-4666-8666-666666666666"}, &bytes.Buffer{}); err != nil {
+	brought := placed(t, t.TempDir(), "brought", true, false)
+
+	type hookCase struct {
+		provider domain.ProviderKind
+		user     bool
+	}
+	for _, hc := range []hookCase{{domain.ProviderClaude, false}, {domain.ProviderClaude, true}, {domain.ProviderCodex, false}} {
+		for _, cwd := range []string{listed, sub} {
+			w := newWired(&hookSummaries{text: "OWN SUMMARY"})
+			if hc.user {
+				w.h.FromUserSettings()
+			}
+			if err := run(t, w.h, hc.provider, "Stop", hookPayload{Cwd: cwd}, &bytes.Buffer{}); err != nil || !reflect.DeepEqual(w.woken, []string{cwd}) {
+				t.Fatalf("%+v in %s: woke %v (%v)", hc, cwd, w.woken, err)
+			}
+		}
+		w := newWired(&hookSummaries{text: "OWN SUMMARY"})
+		if hc.user {
+			w.h.FromUserSettings()
+		}
+		if err := run(t, w.h, hc.provider, "Stop", hookPayload{Cwd: brought}, &bytes.Buffer{}); err != nil {
 			t.Fatal(err)
 		}
-		if !reflect.DeepEqual(woken, []string{cwd}) {
-			t.Fatalf("in %s woke %v (inner %s)", cwd, woken, inner)
+		everywhere := hc.user || hc.provider == domain.ProviderCodex
+		if acted := len(w.woken) == 1; acted == everywhere {
+			t.Fatalf("%+v in a clone that brought its .cxt: woke %v", hc, w.woken)
 		}
-		var out bytes.Buffer
-		if err := run(t, h, domain.ProviderClaude, "SessionStart", hookPayload{Cwd: cwd, SessionID: "66666666-6666-4666-8666-666666666666"}, &out); err != nil {
-			t.Fatal(err)
-		}
-		if text := givenContext(t, out.Bytes(), "SessionStart"); text != "OWN SUMMARY" || len(summaries) != 0 {
-			t.Fatalf("in %s: %q %v", cwd, text, summaries)
-		}
-	}
-	// In a Git repository inside it that was not set up, the listed
-	// repository that holds the folder is acted for.
-	nested := gitRepository(t, false)
-	nestedPath := filepath.Join(outer, "scratch")
-	if err := os.Rename(nested, nestedPath); err != nil {
-		t.Fatal(err)
-	}
-	var woken []string
-	h := handlerAbove(&woken, map[string]*hookSummaries{})
-	if err := run(t, h, domain.ProviderCodex, "Stop", hookPayload{Cwd: nestedPath}, &bytes.Buffer{}); err != nil {
-		t.Fatal(err)
-	}
-	if want := []string{agenthooks.Canonical(outer)}; !reflect.DeepEqual(woken, want) {
-		t.Fatalf("inside an unlisted clone woke %v, want %v", woken, want)
 	}
 }
 
-// Claude Code runs the user-level and the project's entry for one event,
+// Claude Code runs the user-level and the project-level entry for one event,
 // with the same input. Only one of them acts.
 func TestTheUserAndTheProjectHookActOnce(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
-	repo := gitRepository(t, true)
+	repo := placed(t, t.TempDir(), "repo", true, true)
 	payload := hookPayload{Cwd: repo, SessionID: "77777777-7777-4777-8777-777777777777"}
 	for _, event := range []string{"Stop", "SessionEnd", "SessionStart", "UserPromptSubmit"} {
 		var woken []string
@@ -179,8 +244,7 @@ func TestTheUserAndTheProjectHookActOnce(t *testing.T) {
 		if err := run(t, project, domain.ProviderClaude, event, payload, &out); err != nil {
 			t.Fatal(err)
 		}
-		acted := len(woken) + len(summaries.inputs)
-		if acted != 1 {
+		if acted := len(woken) + len(summaries.inputs); acted != 1 {
 			t.Fatalf("%s: acted %d times (woke %v, asked %d)", event, acted, woken, len(summaries.inputs))
 		}
 	}
@@ -190,10 +254,10 @@ func TestTheUserAndTheProjectHookActOnce(t *testing.T) {
 	// the second not. Both wake the collector at the end of a turn: the
 	// collector merges a second wake, and a claim there would swallow the
 	// next turn's end that comes with the same input.
-	for _, event := range []string{"SessionStart", "UserPromptSubmit", "Stop"} {
+	for i, event := range []string{"SessionStart", "UserPromptSubmit", "Stop"} {
 		var woken []string
 		summaries := &hookSummaries{text: "SUMMARY"}
-		payload := hookPayload{Cwd: repo, SessionID: "88888888-8888-4888-8888-88888888888" + string(rune('0'+len(event)%10))}
+		payload := hookPayload{Cwd: repo, SessionID: "88888888-8888-4888-8888-88888888888" + string(rune('0'+i))}
 		for _, fromUser := range []bool{true, false} {
 			h := NewHandler().WithSegmentCollector(func(dir string) { woken = append(woken, dir) }).WithBranchSummaries(summaries).
 				WithOnce(agenthooks.Claim, func(string, string) bool { return false }, nil)

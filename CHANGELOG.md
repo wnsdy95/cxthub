@@ -11,22 +11,27 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 - The agent hooks act wherever a session starts (user decision, 2026-12-06).
   `cxt setup` also adds cxt's Claude Code hooks to `~/.claude/settings.json`
-  (`cxt hook --provider claude --event <event> --scope user`, for
-  `SessionStart`, `UserPromptSubmit`, `Stop` and `SessionEnd`), keeping every
-  other key, hook and entry of the file in its order, and lists each repository
-  where `cxt setup` or `cxt init` ran in `~/.cxt/repositories.json` (mode 0600).
-  A Claude Code or Codex hook in a folder that is not a set-up repository, such
-  as a folder of projects or a cloud container's home folder, wakes the
-  collector of the listed repositories under it and of the one holding it (at
-  most eight), and gives summaries only when there is exactly one. The
-  repository's `.claude/settings.json` keeps its entries for the team. When
-  Claude Code runs both entries for one event, the user-level one steps aside
-  for the project's, and a short claim in `~/.cxt/agent-hooks` lets only the
-  first of two hooks with the same input give a summary. `cxt hooks uninstall --user`
+  when `~/.claude` exists (`cxt hook --provider claude --event <event>@user`,
+  for `SessionStart`, `UserPromptSubmit`, `Stop` and `SessionEnd`; an older
+  cxt takes such an event as nothing to do and exits 0), keeping every other
+  key, hook and entry of the file in its order and layout, and lists each
+  repository where `cxt setup`, `cxt init` or a Git hook of cxt ran in
+  `~/.cxt/repositories.json` (mode 0600) with its origin. Codex's hooks and
+  the user-level ones act in a set-up repository only when it is listed with
+  that origin, so a clone that brings its own `.cxt` is not acted for. In a
+  folder that is not a set-up repository, such as a folder of projects or a
+  cloud container's home folder, a hook wakes the collector of the listed
+  repositories under it (at most eight) and of the one holding it, and gives
+  summaries only when the folder is in no Git repository and holds that one
+  repository and no other. The repository's `.claude/settings.json` keeps its
+  entries for the team. When Claude Code runs both entries for one event, the
+  user-level one steps aside for the project's, and a short claim in
+  `~/.cxt/agent-hooks` gives a summary once. `cxt hooks uninstall --user`
   removes exactly cxt's commands from `~/.claude/settings.json` and
-  `~/.codex/hooks.json`. `cxt doctor` reports `claude-user-hooks-missing`,
-  `codex-hooks-missing`, and `codex-hooks-not-run` while Codex has not run the
-  hooks it was asked to approve under `/hooks`.
+  `~/.codex/hooks.json` and keeps them off until `cxt hooks install --user`.
+  `cxt doctor` reports `claude-user-hooks-missing`, `codex-hooks-missing`,
+  `codex-hooks-not-run` (for two weeks after setup added the Codex hooks) and
+  `agent-hooks-off`.
 
 - An enterprise's owners and admins can read its whole audit log a page at a
   time (`GET /enterprises/{id}/audit/page`) and export it as JSON lines for a

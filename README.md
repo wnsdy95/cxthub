@@ -208,7 +208,8 @@ The complete command and option reference is in
 the folder it runs in (so run it in the top folder of the clone) and in
 `~/.claude/settings.json` for Claude Code, and in `~/.codex/hooks.json` for
 Codex. A session started in a folder above the clone uploads too; `cxt hooks
-uninstall --user` removes what setup added to the files in your home folder
+uninstall --user` removes what setup added to the files in your home folder and
+keeps it off until `cxt hooks install --user`
 (see [Agent hooks outside the repository](docs/CLI.md#agent-hooks-outside-the-repository)). The same hooks cover sessions in
 the Codex app and in Codex's code-editor extension, and Claude Desktop's
 **Code** tab; no process wrapper is needed, and you start Claude Code and Codex

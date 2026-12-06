@@ -1,7 +1,7 @@
 // Package hook contains the handler of `cxt hook`, which the agent tools run
 // at the events of a session.
 //
-// Usage: cxt hook --provider <claude|codex> --event <Name> [--scope user]
+// Usage: cxt hook --provider <claude|codex> --event <Name>[@user]
 //
 // What an event does:
 //
@@ -22,14 +22,18 @@
 // A hook carries no data to the server and decides nothing: what a session
 // said and did is read from the tool's records, whether or not a hook ran.
 //
-// Where the hook runs: in a set-up repository it acts for that repository.
-// In any other folder (a session started above a clone, as in a folder of
-// projects or a cloud container's home folder) it acts for the set-up
-// repositories this computer lists under that folder and the one holding
-// it, at most eight: it wakes the collector of each, and gives a summary
-// only when there is exactly one. Claude Code runs the user-level entry
-// (--scope user) and the project's entry for one event; only one of them
-// acts (see WithOnce).
+// Where the hook runs: in a set-up repository it acts for that repository;
+// a hook that runs in every folder (Codex's, and the user-level Claude Code
+// entry, --event <Name>@user) acts there only when the repository is listed
+// in ~/.cxt/repositories.json with its origin. In any other folder (a
+// session started above a clone, as in a folder of projects or a cloud
+// container's home folder) it acts for the listed repositories under that
+// folder, at most eight, and the one holding it: it wakes the collector of
+// each, and gives a summary only when the folder is in no Git repository
+// and holds that one repository and no other. Claude Code runs the
+// user-level and the project's entry for one event; the user-level one
+// steps aside where the project's runs, and a summary is given by the
+// first hook to claim it (see WithOnce).
 //
 // Safety contract:
 //   - Always exit 0 (errors reported only to stderr — cmd/cxt hook branch ensures)
@@ -62,22 +66,29 @@ type Handler struct {
 	// summariesFor gives the summaries for a repository other than the one
 	// the hook runs in, for a session started in a folder above it.
 	summariesFor func(repo string) inbound.BranchSummaries
-	// repositories finds the set-up repositories a hook in a folder that is
-	// not itself one acts for (WithRepositories).
-	repositories func(ctx context.Context, cwd string) []string
+	// repositories finds the listed repositories a hook in a folder that is
+	// not itself one acts for: those under it, and the one holding it
+	// (WithRepositories). othersUnder says whether the folder holds a Git
+	// repository other than one of them. listed says whether the set-up
+	// repository holding a folder is listed with its origin: a hook from
+	// the user-level settings or from Codex, which run in every folder,
+	// acts only for a listed one.
+	repositories func(ctx context.Context, cwd string) (under []string, holder string)
+	othersUnder  func(ctx context.Context, cwd, repo string) bool
+	listed       func(ctx context.Context, cwd string) bool
 	// claim says whether this hook is the first to act on this input of
 	// this event; projectHook whether the project's own entry runs too.
 	claim       func(ctx context.Context, provider, event string, input []byte) bool
 	projectHook func(provider, event string) bool
 	noteRun     func(provider string)
-	// user says the hook runs from the user-level settings (--scope user).
+	// user says the hook runs from the user-level settings (--event <Name>@user).
 	user   bool
 	stdin  io.Reader // for testing. nil means os.Stdin (no read from terminal)
 	stdout io.Writer // for testing. nil means os.Stdout (additionalContext JSON emission channel)
 }
 
 // FromUserSettings marks the hook as run from the user-level settings
-// (`--scope user`): it steps aside where the project's own entry runs for
+// (`--event <Name>@user`): it steps aside where the project's own entry runs for
 // the same event.
 func (h *Handler) FromUserSettings() *Handler {
 	h.user = true
@@ -85,11 +96,11 @@ func (h *Handler) FromUserSettings() *Handler {
 }
 
 // WithRepositories makes a hook in a folder that is not itself a set-up
-// repository act for the set-up repositories under it and the one that
-// holds it: repositories finds them, summariesFor reads a repository's
-// summaries.
-func (h *Handler) WithRepositories(repositories func(ctx context.Context, cwd string) []string, summariesFor func(repo string) inbound.BranchSummaries) *Handler {
-	h.repositories, h.summariesFor = repositories, summariesFor
+// repository act for the listed repositories under it and the one holding
+// it, and makes a hook from the user-level settings or from Codex act only
+// for a listed repository. summariesFor reads a repository's summaries.
+func (h *Handler) WithRepositories(repositories func(ctx context.Context, cwd string) ([]string, string), othersUnder func(ctx context.Context, cwd, repo string) bool, listed func(ctx context.Context, cwd string) bool, summariesFor func(repo string) inbound.BranchSummaries) *Handler {
+	h.repositories, h.othersUnder, h.listed, h.summariesFor = repositories, othersUnder, listed, summariesFor
 	return h
 }
 
@@ -179,7 +190,9 @@ func (h *Handler) run(ctx context.Context, provider domain.ProviderKind, event s
 	// Codex hooks and the user-level Claude Code hooks run in every folder.
 	// A folder where `cxt setup` or `cxt init` ran is handled as it is: both
 	// write .cxt/HEAD, and a bare .cxt directory is not the user's choice.
-	// Any other folder is handled for the set-up repositories under it and
+	// A hook that runs in every folder acts there only when the repository
+	// is listed with its origin: a clone can bring a .cxt folder of its own.
+	// Any other folder is handled for the listed repositories under it and
 	// the one that holds it.
 	state := gitctx.InspectContextRoot(ctx, cwd)
 	if err := ctx.Err(); err != nil {
@@ -188,19 +201,42 @@ func (h *Handler) run(ctx context.Context, provider domain.ProviderKind, event s
 	if state.GitRepository && state.Exists {
 		_ = githooks.EnsureIgnored(state.Root)
 	}
-	targets := []string{cwd}
-	if !state.GitRepository || !state.Initialized {
-		if h.repositories == nil {
+	everywhere := h.user || provider == domain.ProviderCodex
+	if state.GitRepository && state.Initialized {
+		if everywhere && h.listed != nil && !h.listed(ctx, cwd) {
 			return nil
 		}
-		look, cancel := context.WithTimeout(ctx, fanOutWait)
-		targets = h.repositories(look, cwd)
-		cancel()
-		if len(targets) > fanOutLimit {
-			targets = targets[:fanOutLimit]
-		}
+		return h.act(ctx, provider, event, cwd, input, p.SessionID, []string{cwd}, cwd, false)
 	}
-	if len(targets) == 0 {
+	if h.repositories == nil {
+		return nil
+	}
+	look, cancel := context.WithTimeout(ctx, fanOutWait)
+	under, holder := h.repositories(look, cwd)
+	if len(under) > fanOutLimit {
+		under = under[:fanOutLimit]
+	}
+	// A summary goes to a session above exactly one listed repository, in no
+	// Git repository of its own, when the folder holds no other repository:
+	// only then is that repository surely the one the session works in. The
+	// repository holding a clone of its own is woken, never summarized.
+	summarize := ""
+	if !state.GitRepository && holder == "" && len(under) == 1 && (h.othersUnder == nil || !h.othersUnder(look, cwd, under[0])) {
+		summarize = under[0]
+	}
+	cancel()
+	wake := under
+	if holder != "" {
+		wake = append(wake, holder)
+	}
+	return h.act(ctx, provider, event, cwd, input, p.SessionID, wake, summarize, true)
+}
+
+// act wakes the collectors of wake at the end of a turn and of a session,
+// and gives the summary of the repository at summarize at the start of a
+// session and at a prompt; above says the session runs above it.
+func (h *Handler) act(ctx context.Context, provider domain.ProviderKind, event, cwd string, input []byte, sessionID string, wake []string, summarize string, above bool) error {
+	if len(wake) == 0 {
 		return nil
 	}
 	if h.noteRun != nil {
@@ -212,28 +248,26 @@ func (h *Handler) run(ctx context.Context, provider domain.ProviderKind, event s
 		// end of a turn takes no claim: a claim would also swallow the next
 		// turn's end when it comes with the same input within its window.
 		if h.wakeCollector != nil {
-			for _, target := range targets {
+			for _, target := range wake {
 				h.wakeCollector(target)
 			}
 		}
 		return nil
 	}
-	// A session above several repositories is given no summary: none of
-	// them is the one it works in.
-	if len(targets) != 1 {
+	if summarize == "" {
 		return nil
 	}
 	if h.claim != nil && !h.claim(ctx, string(provider), event, append([]byte(cwd+"\x00"), input...)) {
 		return nil
 	}
 	summaries := h.summaries
-	if targets[0] != cwd {
+	if above {
 		if h.summariesFor == nil {
 			return nil
 		}
-		summaries = h.summariesFor(targets[0])
+		summaries = h.summariesFor(summarize)
 	}
-	return h.giveSummary(ctx, summaries, provider, event, targets[0], p.SessionID)
+	return h.giveSummary(ctx, summaries, provider, event, summarize, sessionID, above)
 }
 
 // WithBranchSummaries makes a session's hooks give it the most recent
@@ -252,13 +286,13 @@ const branchSummaryWait = 4 * time.Second
 // giveSummary uses the documented SessionStart/UserPromptSubmit JSON channel:
 // https://learn.chatgpt.com/docs/hooks and https://code.claude.com/docs/en/hooks.
 // The summary counts as given only after the complete JSON write.
-func (h *Handler) giveSummary(ctx context.Context, summaries inbound.BranchSummaries, provider domain.ProviderKind, event, cwd, sessionID string) error {
+func (h *Handler) giveSummary(ctx context.Context, summaries inbound.BranchSummaries, provider domain.ProviderKind, event, cwd, sessionID string, above bool) error {
 	if summaries == nil {
 		return nil
 	}
 	read, cancel := context.WithTimeout(ctx, branchSummaryWait)
 	defer cancel()
-	in := inbound.BranchSummaryInput{Cwd: cwd, Provider: provider, SessionID: sessionID, SessionStart: event == "SessionStart"}
+	in := inbound.BranchSummaryInput{Cwd: cwd, Provider: provider, SessionID: sessionID, SessionStart: event == "SessionStart", Above: above}
 	return summaries.DeliverBranchSummary(read, in, func(text string) error {
 		if err := ctx.Err(); err != nil {
 			return err

@@ -50,11 +50,12 @@ once for approval of the new entries: run `codex`, open `/hooks` and approve
 the cxt entries.
 
 The Codex hook is registered for every folder. In a repository where
-`cxt setup` or `cxt init` ran, cxt acts for that repository; in a folder above
-such repositories (listed in `~/.cxt/repositories.json`), it acts for those
-under it, and anywhere else it does nothing. A failing hook never blocks
+`cxt setup` or `cxt init` ran and that is listed in `~/.cxt/repositories.json`
+with the origin it is connected to, cxt acts for that repository; in a folder
+above such repositories, it acts for those under it, and anywhere else it does
+nothing. A clone that brings a `.cxt` folder of its own is not acted for. A failing hook never blocks
 Codex. `cxt hooks uninstall --user` removes cxt's entries from
-`~/.codex/hooks.json`, and `cxt doctor` says when Codex has not run them since
+`~/.codex/hooks.json` and keeps them off until `cxt hooks install --user`, and `cxt doctor` says when Codex has not run them since
 they were added (`codex-hooks-not-run`).
 
 Setup also adds the read-only MCP server below to `~/.codex/config.toml`, as a

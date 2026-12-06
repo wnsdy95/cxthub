@@ -9,53 +9,82 @@ import (
 // outside a repository: the user-level Claude Code hooks in
 // ~/.claude/settings.json and the Codex hooks in ~/.codex/hooks.json.
 type AgentHookFacts struct {
-	// ClaudeMissing names the events ~/.claude/settings.json has no cxt hook
-	// for; ClaudeError says why the file could not be read.
-	ClaudeMissing []string
-	ClaudeError   string
-	// CodexInstalled says ~/.codex exists. CodexMissing and CodexError are
-	// as for Claude Code, for ~/.codex/hooks.json.
+	// Off says the user took them out with cxt hooks uninstall --user and
+	// cxt setup does not add them back.
+	Off bool
+	// ClaudeInstalled says ~/.claude exists. ClaudeMissing names the events
+	// ~/.claude/settings.json has no cxt hook for; ClaudeError says why the
+	// file could not be read, and ClaudeNotJSON that it is not JSON cxt
+	// reads.
+	ClaudeInstalled bool
+	ClaudeMissing   []string
+	ClaudeError     string
+	ClaudeNotJSON   bool
+	// CodexInstalled says ~/.codex exists; the others are as for Claude
+	// Code, for ~/.codex/hooks.json.
 	CodexInstalled bool
 	CodexMissing   []string
 	CodexError     string
+	CodexNotJSON   bool
 	// CodexAdded is when cxt setup last added Codex hooks here, CodexRan
-	// when Codex last ran one; zero when not known.
+	// when Codex last ran one in a set-up repository; zero when not known.
 	CodexAdded, CodexRan time.Time
+	// Now is when the facts were read; zero means time.Now.
+	Now time.Time
 }
+
+// codexNotRunFor is how long after cxt setup added the Codex hooks doctor
+// says that Codex has not run them: long enough to see an approval that is
+// still pending, not for ever for someone who does not use Codex.
+const codexNotRunFor = 14 * 24 * time.Hour
 
 // AgentHookFindings says which agent hooks are missing, and whether Codex
 // has not run its hooks since they were added, as when it still waits for
 // them to be approved.
 func AgentHookFindings(facts AgentHookFacts) []SegmentFinding {
+	if facts.Off {
+		return []SegmentFinding{{Code: "agent-hooks-off", What: "the agent hooks in your home folder are off, as cxt hooks uninstall --user left them",
+			Why: "a Claude Code or Codex session started in a folder above a repository uploads only when a Git hook runs",
+			Fix: "cxt hooks install --user"}}
+	}
+	fix := func(notJSON bool, file string) string {
+		if notJSON {
+			return "make " + file + " plain JSON (no comments), then cxt setup"
+		}
+		return "check that cxt can read and write " + file + ", then cxt setup"
+	}
 	var out []SegmentFinding
+	const claudeWhy = "a Claude Code session started in a folder above a repository runs only the hooks there, so it uploads nothing until a Git hook runs"
 	switch {
+	case !facts.ClaudeInstalled:
 	case facts.ClaudeError != "":
 		out = append(out, SegmentFinding{Code: "claude-user-hooks-missing", Problem: true,
-			What: "cxt could not read ~/.claude/settings.json: " + facts.ClaudeError,
-			Why:  "a Claude Code session started in a folder above a repository runs only the hooks there, so it uploads nothing until a Git hook runs",
-			Fix:  "make the file valid JSON, then cxt setup"})
+			What: "cxt could not read ~/.claude/settings.json: " + facts.ClaudeError, Why: claudeWhy,
+			Fix: fix(facts.ClaudeNotJSON, "~/.claude/settings.json")})
 	case len(facts.ClaudeMissing) > 0:
 		out = append(out, SegmentFinding{Code: "claude-user-hooks-missing", Problem: true,
-			What: "~/.claude/settings.json has no cxt hook for " + strings.Join(facts.ClaudeMissing, ", "),
-			Why:  "a Claude Code session started in a folder above a repository runs only the hooks there, so it uploads nothing until a Git hook runs",
-			Fix:  "cxt setup"})
+			What: "~/.claude/settings.json has no cxt hook for " + strings.Join(facts.ClaudeMissing, ", "), Why: claudeWhy,
+			Fix: "cxt setup"})
 	}
 	if !facts.CodexInstalled {
 		return out
 	}
+	const codexWhy = "without its hooks, Codex sessions are uploaded only when a Git hook runs"
+	now := facts.Now
+	if now.IsZero() {
+		now = time.Now()
+	}
 	switch {
 	case facts.CodexError != "":
 		out = append(out, SegmentFinding{Code: "codex-hooks-missing", Problem: true,
-			What: "cxt could not read ~/.codex/hooks.json: " + facts.CodexError,
-			Why:  "without its hooks, Codex sessions are uploaded only when a Git hook runs",
-			Fix:  "make the file valid JSON, then cxt setup"})
+			What: "cxt could not read ~/.codex/hooks.json: " + facts.CodexError, Why: codexWhy,
+			Fix: fix(facts.CodexNotJSON, "~/.codex/hooks.json")})
 	case len(facts.CodexMissing) > 0:
 		out = append(out, SegmentFinding{Code: "codex-hooks-missing", Problem: true,
-			What: "~/.codex/hooks.json has no cxt hook for " + strings.Join(facts.CodexMissing, ", "),
-			Why:  "without its hooks, Codex sessions are uploaded only when a Git hook runs",
-			Fix:  "cxt setup"})
-	case facts.CodexRan.IsZero() || facts.CodexRan.Before(facts.CodexAdded):
-		out = append(out, SegmentFinding{Code: "codex-hooks-not-run", What: "Codex has not run cxt's hooks since they were added",
+			What: "~/.codex/hooks.json has no cxt hook for " + strings.Join(facts.CodexMissing, ", "), Why: codexWhy,
+			Fix: "cxt setup"})
+	case !facts.CodexAdded.IsZero() && now.Sub(facts.CodexAdded) < codexNotRunFor && facts.CodexRan.Before(facts.CodexAdded):
+		out = append(out, SegmentFinding{Code: "codex-hooks-not-run", What: "Codex has not run cxt's hooks in a set-up repository since cxt setup added them on " + facts.CodexAdded.Format("2006-01-02"),
 			Why: "Codex runs new hooks only once they are approved; until then its sessions are uploaded only when a Git hook runs",
 			Fix: "run codex, open /hooks and approve the cxt entries"})
 	}

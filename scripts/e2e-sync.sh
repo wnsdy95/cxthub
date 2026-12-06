@@ -216,7 +216,7 @@ done
 expect "device flow code output" "$([ -n "$DCODE" ] && echo yes)" yes
 ccurl -sb "$J" -X POST "$B/auth/device/approve" -H 'Content-Type: application/json' -d "{\"code\":\"$DCODE\"}" >/dev/null
 wait "$LPID"; LPID=""
-mkdir -p "$HOME/.codex"
+mkdir -p "$HOME/.codex" "$HOME/.claude"
 printf '%s\n' '{"hooks":{"Stop":[{"hooks":[{"type":"command","command":"my-custom-hook","timeout":5}]}]}}' > "$HOME/.codex/hooks.json"
 printf '#!/bin/sh\necho user-hook-ran >> "%s"\n' "$TMP/user-hook.log" > .git/hooks/post-commit; chmod +x .git/hooks/post-commit
 cxt setup "$REMOTE" --no-login >"$TMP/setup.out" 2>&1
@@ -232,7 +232,7 @@ expect "setup says that automatic upload is on, and how to stop it" "$(grep -cF 
 RID="$(curl -fsSb "$J" "$B/repos?repository=$(curl -fsSb "$J" "$B/repositories" | jget "[0]['id']")" | jget "[0]['id']")"
 expect "the repository is registered on the server" "$([ -n "$RID" ] && echo yes)" yes
 expect "setup uploads nothing by itself" "$(curl -fsSb "$J" "$B/repos/$RID/anchored-sessions" | python3 -c 'import json,sys;print(len(json.load(sys.stdin) or []))')" 0
-expect "setup adds the user-level Claude hooks and lists the repository" "$(grep -c 'cxt hook --provider claude --event Stop --scope user' "$HOME/.claude/settings.json") $(grep -cF "\"$(cd "$PWD" && pwd -P)\"" "$HOME/.cxt/repositories.json")" "1 1"
+expect "setup adds the user-level Claude hooks and lists the repository" "$(grep -c 'cxt hook --provider claude --event Stop@user' "$HOME/.claude/settings.json") $(grep -cF "\"$(cd "$PWD" && pwd -P)\"" "$HOME/.cxt/repositories.json")" "1 1"
 H1=$(cat "$HOME/.codex/hooks.json" "$HOME/.claude/settings.json" .claude/settings.json .git/hooks/post-commit | shasum)
 cxt setup --no-login >"$TMP/setup2.out" 2>&1
 expect "setup again changes nothing and says so" "$(cat "$HOME/.codex/hooks.json" "$HOME/.claude/settings.json" .claude/settings.json .git/hooks/post-commit | shasum) $(grep -c 'already registered' "$TMP/setup2.out")" "$H1 3"

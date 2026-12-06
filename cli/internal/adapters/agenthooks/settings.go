@@ -26,9 +26,20 @@ const (
 	ScopeUser
 )
 
-// UserFlag is what the command of a user-level Claude Code entry carries,
-// so that the hook knows it may step aside for the project's entry.
-const UserFlag = "--scope user"
+// UserSuffix marks the event of a user-level Claude Code entry
+// (`--event Stop@user`), so that the hook knows it may step aside for the
+// project's entry. It rides on the event, not on a flag of its own: a cxt
+// older than this one rejects an unknown flag with exit status 2, which
+// Claude Code reads as "block this prompt" and "do not stop", and takes an
+// event it does not know as nothing to do, with exit status 0.
+const UserSuffix = "@user"
+
+// ParseEvent splits what --event carries into the event and whether the
+// entry is the user-level one.
+func ParseEvent(value string) (string, bool) {
+	event, user := strings.CutSuffix(value, UserSuffix)
+	return event, user
+}
 
 // Events are the events at which a tool runs `cxt hook`, with the matcher
 // of each.
@@ -41,20 +52,42 @@ var Events = []struct{ Name, Matcher string }{
 
 // Command is the hook command cxt writes for the provider, event and scope.
 func Command(provider, event string, scope Scope) string {
-	command := fmt.Sprintf("cxt hook --provider %s --event %s", provider, event)
 	if scope == ScopeUser {
-		command += " " + UserFlag
+		event += UserSuffix
 	}
-	return command
+	return fmt.Sprintf("cxt hook --provider %s --event %s", provider, event)
 }
 
 // IsCommand says whether command is one cxt wrote for the provider and
-// scope, by this version or an earlier one.
+// scope.
 func IsCommand(command, provider string, scope Scope) bool {
-	if !strings.Contains(command, "cxt hook --provider "+provider) {
+	if !strings.Contains(command, "cxt hook --provider "+provider+" ") {
 		return false
 	}
-	return strings.Contains(command, UserFlag) == (scope == ScopeUser)
+	return strings.Contains(command, UserSuffix) == (scope == ScopeUser)
+}
+
+// jsonValue encodes v without escaping <, > and &, as a person writes them.
+func jsonValue(v any) []byte {
+	var buf bytes.Buffer
+	enc := json.NewEncoder(&buf)
+	enc.SetEscapeHTML(false)
+	_ = enc.Encode(v)
+	return bytes.TrimRight(buf.Bytes(), "\n")
+}
+
+// jsonList joins raw values into a JSON list as they are.
+func jsonList(items []json.RawMessage) json.RawMessage {
+	var buf bytes.Buffer
+	buf.WriteByte('[')
+	for i, item := range items {
+		if i > 0 {
+			buf.WriteByte(',')
+		}
+		buf.Write(item)
+	}
+	buf.WriteByte(']')
+	return buf.Bytes()
 }
 
 // object is a JSON object that keeps the order of its keys, so that a
@@ -130,8 +163,7 @@ func (o *object) marshal() json.RawMessage {
 		if i > 0 {
 			buf.WriteByte(',')
 		}
-		name, _ := json.Marshal(key)
-		buf.Write(name)
+		buf.Write(jsonValue(key))
 		buf.WriteByte(':')
 		buf.Write(o.vals[key])
 	}
@@ -145,50 +177,102 @@ type hookItem struct {
 	Command string `json:"command"`
 }
 
+// ErrNotJSON is the error of a settings file that is not a JSON object cxt
+// can read; cxt leaves such a file as it is.
+var ErrNotJSON = errors.New("not JSON cxt can read")
+
+// ErrChanged is the error of a settings file that changed while cxt was
+// editing it, as when the tool wrote it at the same moment.
+var ErrChanged = errors.New("the file changed while cxt was editing it; nothing was written, run the command again")
+
+// settingsMax bounds what is read of a settings file.
+const settingsMax = 4 << 20
+
 // settingsFile is a settings file as read, and where it is written back.
 type settingsFile struct {
 	target string
 	mode   os.FileMode
+	read   os.FileInfo // nil when the file did not exist
+	indent string
 	root   *object
 	hooks  *object
 }
 
-// readSettings reads the settings at path. A user-level file may be a
-// symbolic link, as dotfile managers make: it is then read and written
-// where the link points. A repository's file is never followed.
-func readSettings(path string, scope Scope) (*settingsFile, error) {
-	file := &settingsFile{target: path, mode: 0o644}
-	if info, err := os.Lstat(path); err == nil && info.Mode()&os.ModeSymlink != 0 {
-		if scope != ScopeUser {
-			return nil, fmt.Errorf("%s is a symbolic link; edit it by hand", path)
+// settingsTarget is where the settings at path are read and written. A
+// user-level file may be a symbolic link, or sit in a linked folder, as
+// dotfile managers make them: it is then read and written where the links
+// point. A repository's file is never followed.
+func settingsTarget(path string, scope Scope) (string, error) {
+	if scope != ScopeUser {
+		if info, err := os.Lstat(path); err == nil && info.Mode()&os.ModeSymlink != 0 {
+			return "", fmt.Errorf("%s is a symbolic link; edit it by hand", path)
 		}
-		real, err := filepath.EvalSymlinks(path)
-		if err != nil {
-			return nil, err
-		}
-		file.target = real
+		return path, nil
 	}
-	data, err := providerfs.ReadRegularFile(file.target)
+	target := path
+	if dir, err := filepath.EvalSymlinks(filepath.Dir(path)); err == nil {
+		target = filepath.Join(dir, filepath.Base(path))
+	}
+	if info, err := os.Lstat(target); err == nil && info.Mode()&os.ModeSymlink != 0 {
+		real, err := filepath.EvalSymlinks(target)
+		if err != nil {
+			return "", err
+		}
+		target = real
+	}
+	return target, nil
+}
+
+// readSettings reads the settings at path.
+func readSettings(path string, scope Scope) (*settingsFile, error) {
+	target, err := settingsTarget(path, scope)
+	if err != nil {
+		return nil, err
+	}
+	file := &settingsFile{target: target, mode: 0o644, indent: "  "}
+	var data []byte
+	f, err := providerfs.OpenRegularFile(target)
 	switch {
 	case err == nil:
-		if info, err := os.Stat(file.target); err == nil {
-			file.mode = info.Mode().Perm()
+		defer f.Close()
+		if file.read, err = f.Stat(); err != nil {
+			return nil, err
 		}
+		if file.read.Size() > settingsMax {
+			return nil, fmt.Errorf("%s is larger than %d bytes; nothing was changed", path, settingsMax)
+		}
+		if data, err = io.ReadAll(io.LimitReader(f, settingsMax+1)); err != nil {
+			return nil, err
+		}
+		file.mode = file.read.Mode().Perm()
+		file.indent = indentOf(data)
 	case errors.Is(err, os.ErrNotExist):
-		data = nil
 	default:
 		return nil, err
 	}
 	if file.root, err = parseObject(data); err != nil {
-		return nil, fmt.Errorf("%s is not JSON cxt can read (%v); nothing was changed, add the hooks by hand or fix the file", path, err)
+		return nil, fmt.Errorf("%s: %w (%v); nothing was changed, add the hooks by hand or fix the file", path, ErrNotJSON, err)
 	}
 	file.hooks = newObject()
 	if raw, ok := file.root.vals["hooks"]; ok && string(bytes.TrimSpace(raw)) != "null" {
 		if file.hooks, err = parseObject(raw); err != nil {
-			return nil, fmt.Errorf("%s: \"hooks\" is not a JSON object (%v); nothing was changed", path, err)
+			return nil, fmt.Errorf("%s: \"hooks\" is %w: it is not a JSON object (%v); nothing was changed", path, ErrNotJSON, err)
 		}
 	}
 	return file, nil
+}
+
+// indentOf is the indentation of the first indented line of data, which is
+// one level deep in a settings file: two spaces when there is none.
+func indentOf(data []byte) string {
+	for _, line := range bytes.Split(data, []byte("\n"))[1:] {
+		trimmed := bytes.TrimLeft(line, " \t")
+		if len(trimmed) == 0 || len(trimmed) == len(line) {
+			continue
+		}
+		return string(line[:len(line)-len(trimmed)])
+	}
+	return "  "
 }
 
 func (f *settingsFile) write() error {
@@ -198,12 +282,21 @@ func (f *settingsFile) write() error {
 		f.root.set("hooks", f.hooks.marshal())
 	}
 	var out bytes.Buffer
-	if err := json.Indent(&out, f.root.marshal(), "", "  "); err != nil {
+	if err := json.Indent(&out, f.root.marshal(), "", f.indent); err != nil {
 		return err
 	}
 	out.WriteByte('\n')
 	if err := os.MkdirAll(filepath.Dir(f.target), 0o755); err != nil {
 		return err
+	}
+	// The tool may have written the file since it was read: then it is
+	// not replaced with what was read before.
+	now, err := os.Lstat(f.target)
+	switch {
+	case f.read == nil && err == nil:
+		return ErrChanged
+	case f.read != nil && (err != nil || !os.SameFile(f.read, now) || now.Size() != f.read.Size() || !now.ModTime().Equal(f.read.ModTime())):
+		return ErrChanged
 	}
 	return providerfs.WriteRegularFileAtomic(f.target, out.Bytes(), f.mode)
 }
@@ -304,10 +397,8 @@ func Merge(path, provider string, scope Scope) (bool, error) {
 			Command string `json:"command"`
 			Timeout int    `json:"timeout"`
 		}{"command", Command(provider, event.Name, scope), 10})
-		raw, _ := json.Marshal(entry)
-		list = append(list, raw)
-		rawList, _ := json.Marshal(list)
-		file.hooks.set(event.Name, rawList)
+		list = append(list, jsonValue(entry))
+		file.hooks.set(event.Name, jsonList(list))
 		changed = true
 	}
 	if !changed {
@@ -354,8 +445,7 @@ func Remove(path, provider string, scope Scope) (int, error) {
 			case len(left) == len(items):
 				kept = append(kept, raw)
 			case len(left) > 0:
-				rawItems, _ := json.Marshal(left)
-				entry.set("hooks", rawItems)
+				entry.set("hooks", jsonList(left))
 				kept = append(kept, entry.marshal())
 			}
 		}
@@ -365,8 +455,7 @@ func Remove(path, provider string, scope Scope) (int, error) {
 		if len(kept) == 0 {
 			file.hooks.remove(event)
 		} else {
-			rawList, _ := json.Marshal(kept)
-			file.hooks.set(event, rawList)
+			file.hooks.set(event, jsonList(kept))
 		}
 	}
 	if removed == 0 {

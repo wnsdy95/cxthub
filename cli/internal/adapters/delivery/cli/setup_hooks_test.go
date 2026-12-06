@@ -102,11 +102,11 @@ func TestUninstallUserHooksRemovesOnlyCxtsEntries(t *testing.T) {
 
 func TestHookArgumentsTakeTheUserScope(t *testing.T) {
 	for args, valid := range map[string]bool{
-		"hook --provider claude --event Stop --scope user": true,
+		"hook --provider claude --event Stop@user":         true,
 		"hook --provider claude --event Stop":              true,
-		"hook --provider claude --event Stop --scope team": false,
+		"hook --provider claude --event Stop --scope user": false,
 		"hooks uninstall --user":                           true,
-		"hooks install --user":                             false,
+		"hooks install --user":                             true,
 		"hooks uninstall":                                  true,
 	} {
 		fields := strings.Fields(args)
@@ -114,5 +114,37 @@ func TestHookArgumentsTakeTheUserScope(t *testing.T) {
 		if (err == nil) != valid {
 			t.Errorf("%s: %v", args, err)
 		}
+	}
+}
+
+// cxt hooks uninstall --user is a choice cxt keeps: cxt hooks install --user
+// takes it back.
+func TestTheUserHooksStayOffUntilInstalledAgain(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	for _, dir := range []string{".claude", ".codex"} {
+		if err := os.Mkdir(filepath.Join(home, dir), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var out strings.Builder
+	if err := installUserHooks(&out); err != nil {
+		t.Fatal(err)
+	}
+	claude := agenthooks.UserClaudeSettings(home)
+	if present, _ := agenthooks.Present(claude, "claude", agenthooks.ScopeUser); len(present) != 4 {
+		t.Fatalf("installed: %v\n%s", present, out.String())
+	}
+	if present, _ := agenthooks.Present(agenthooks.CodexHooks(home), "codex", agenthooks.ScopeProject); len(present) != 4 {
+		t.Fatalf("codex installed: %v", present)
+	}
+	if err := uninstallUserHooks(&out); err != nil {
+		t.Fatal(err)
+	}
+	if !agenthooks.UserHooksOff() {
+		t.Fatal("the choice was not kept")
+	}
+	if err := installUserHooks(&out); err != nil || agenthooks.UserHooksOff() {
+		t.Fatalf("install again: %v off=%v", err, agenthooks.UserHooksOff())
 	}
 }

@@ -144,7 +144,7 @@ func TestHookNeverOpensUpdateFiles(t *testing.T) {
 // takes, and `cxt hooks uninstall --user` takes cxt's entries out again.
 func TestTheUserLevelHookCommandRuns(t *testing.T) {
 	home := t.TempDir()
-	run := runCxtProcess(t, home, nil, "{}", "hook", "--provider", "claude", "--event", "Stop", "--scope", "user")
+	run := runCxtProcess(t, home, nil, "{}", "hook", "--provider", "claude", "--event", "Stop@user")
 	if run.code != 0 || run.stdout != "" || run.stderr != "" {
 		t.Fatalf("user-level hook: %+v", run)
 	}
@@ -152,7 +152,7 @@ func TestTheUserLevelHookCommandRuns(t *testing.T) {
 	if err := os.MkdirAll(filepath.Dir(settings), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(settings, []byte(`{"hooks":{"Stop":[{"hooks":[{"type":"command","command":"cxt hook --provider claude --event Stop --scope user"},{"type":"command","command":"mine"}]}]}}`), 0o644); err != nil {
+	if err := os.WriteFile(settings, []byte(`{"hooks":{"Stop":[{"hooks":[{"type":"command","command":"cxt hook --provider claude --event Stop@user"},{"type":"command","command":"mine"}]}]}}`), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	if run = runCxtProcess(t, home, nil, "", "hooks", "uninstall", "--user"); run.code != 0 {

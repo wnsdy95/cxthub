@@ -82,11 +82,11 @@ Every command of this group is also `cxt segments <command>`.
 - [`cxt settings pull|list|restore [n]`](docs/CLI.md#cxt-settings): apply team defaults, list backups, or restore a backup
 - [`cxt secrets push|pull [-p <passphrase>] [--remember] [--rotate (push only)] [--force (pull only)]`](docs/CLI.md#cxt-secrets): share .cxtsecrets with end-to-end encryption
 - [`cxt hooks install|uninstall`](docs/CLI.md#cxt-hooks): manage Git hooks manually
-- [`cxt hooks uninstall --user`](docs/CLI.md#cxt-hooks): remove the agent hooks cxt added to ~/.claude/settings.json and ~/.codex/hooks.json
+- [`cxt hooks install|uninstall --user`](docs/CLI.md#cxt-hooks): add, or remove and keep off, the agent hooks in ~/.claude/settings.json and ~/.codex/hooks.json
 - [`cxt config <key> [value]`](docs/CLI.md#cxt-config): inspect or set segments.auto, capture.identity, secrets.scrub, secrets.redact, secrets.minlen
 - [`cxt update [--check|--undo]`](docs/CLI.md#cxt-update): install the newest signed release now; `--check` shows what automatic updates found, `--undo` puts the previous program back
 - [`cxt update auto [on|off|ask]`](docs/CLI.md#cxt-update): say whether automatic updates are on, or turn them on or off; `ask` asks once, in a terminal
-- [`cxt hook --provider claude|codex --event <event> [--scope user]`](docs/CLI.md#cxt-hook): what the agent hooks run (integration use)
+- [`cxt hook --provider claude|codex --event <event>`](docs/CLI.md#cxt-hook): what the agent hooks run (integration use)
 - [`cxt version | --version`](docs/CLI.md#global-information): print the cxt version
 - [`cxt help | -h | --help`](docs/CLI.md#global-information): show this help
 

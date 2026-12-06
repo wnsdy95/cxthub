@@ -1,19 +1,22 @@
 package agenthooks
 
 import (
+	"bytes"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
 	"testing"
+	"time"
 )
 
 // A user settings file with keys, hooks of its own and odd formatting.
 const userSettings = `{
     "model":"opus",   "permissions": {"allow": ["Bash(ls:*)"]},
   "hooks": {
-     "Stop": [ { "matcher": "", "hooks": [ {"type":"command","command":"say done","timeout":3} ] } ],
+     "Stop": [ { "matcher": "", "hooks": [ {"type":"command","command":"say <done> && ok","timeout":3} ] } ],
      "PreToolUse": [{"matcher":"Bash","hooks":[{"type":"command","command":"guard.sh"}]}]
   },
   "env": {"A": "1"}
@@ -53,7 +56,7 @@ func TestMergeIntoAUserSettingsFileKeepsEverythingElse(t *testing.T) {
 		}
 		last = at
 	}
-	for _, kept := range []string{"say done", "guard.sh", "Bash(ls:*)", `"timeout": 3`} {
+	for _, kept := range []string{"say <done> && ok", "guard.sh", "Bash(ls:*)", `"timeout": 3`} {
 		if !strings.Contains(text, kept) {
 			t.Fatalf("%s was lost: %s", kept, text)
 		}
@@ -62,7 +65,7 @@ func TestMergeIntoAUserSettingsFileKeepsEverythingElse(t *testing.T) {
 	if err != nil || len(present) != 4 {
 		t.Fatalf("present %v %v", present, err)
 	}
-	if !strings.Contains(text, "cxt hook --provider claude --event Stop --scope user") {
+	if !strings.Contains(text, "cxt hook --provider claude --event Stop@user") {
 		t.Fatalf("user command missing: %s", text)
 	}
 	// The project's entries are other commands, and are not taken for them.
@@ -120,6 +123,141 @@ func TestMergeRefusesAFileItCannotRead(t *testing.T) {
 	}
 }
 
+func TestMergeKeepsTheFilesLayoutAndBytes(t *testing.T) {
+	dir := t.TempDir()
+	// A file laid out with tabs keeps its tabs, and merging then removing
+	// cxt's hooks gives back the same bytes.
+	original := "{\n\t\"model\": \"opus\",\n\t\"hooks\": {\n\t\t\"Stop\": [\n\t\t\t{\n\t\t\t\t\"hooks\": [\n\t\t\t\t\t{\n\t\t\t\t\t\t\"type\": \"command\",\n\t\t\t\t\t\t\"command\": \"echo <a> & b\"\n\t\t\t\t\t}\n\t\t\t\t]\n\t\t\t}\n\t\t]\n\t}\n}\n"
+	path := filepath.Join(dir, "settings.json")
+	if err := os.WriteFile(path, []byte(original), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Merge(path, "claude", ScopeUser); err != nil {
+		t.Fatal(err)
+	}
+	merged, _ := os.ReadFile(path)
+	if !strings.Contains(string(merged), "\n\t\"hooks\": {") || strings.Contains(string(merged), "\\u003c") || !strings.Contains(string(merged), "echo <a> & b") {
+		t.Fatalf("layout or characters changed: %s", merged)
+	}
+	if _, err := Remove(path, "claude", ScopeUser); err != nil {
+		t.Fatal(err)
+	}
+	if back, _ := os.ReadFile(path); string(back) != original {
+		t.Fatalf("merge then remove changed the bytes:\n%s\nwant\n%s", back, original)
+	}
+	// A file the tool wrote after cxt read it is not replaced.
+	file, err := readSettings(path, ScopeUser)
+	if err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(10 * time.Millisecond)
+	if err := os.WriteFile(path, []byte(original+" "), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := file.write(); !errors.Is(err, ErrChanged) {
+		t.Fatalf("a concurrent write: %v", err)
+	}
+	if data, _ := os.ReadFile(path); string(data) != original+" " {
+		t.Fatal("the tool's write was replaced")
+	}
+	// A file larger than cxt reads is left alone.
+	big := filepath.Join(dir, "big.json")
+	if err := os.WriteFile(big, append([]byte(`{"x":"`), append(bytes.Repeat([]byte("a"), settingsMax), '"', '}')...), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Merge(big, "claude", ScopeUser); err == nil {
+		t.Fatal("a huge file was merged")
+	}
+}
+
+func TestMergeFollowsALinkedClaudeFolder(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("symbolic links need privileges on Windows")
+	}
+	home := t.TempDir()
+	dotfiles := filepath.Join(home, "dotfiles", "claude")
+	if err := os.MkdirAll(dotfiles, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dotfiles, "settings.json"), []byte(`{"model":"opus"}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(dotfiles, filepath.Join(home, ".claude")); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(home, ".claude", "settings.json")
+	if changed, err := Merge(path, "claude", ScopeUser); err != nil || !changed {
+		t.Fatalf("changed=%v err=%v", changed, err)
+	}
+	if info, err := os.Lstat(filepath.Join(home, ".claude")); err != nil || info.Mode()&os.ModeSymlink == 0 {
+		t.Fatal("the linked folder was replaced")
+	}
+	if present, _ := Present(filepath.Join(dotfiles, "settings.json"), "claude", ScopeUser); len(present) != 4 {
+		t.Fatalf("the linked file holds %v", present)
+	}
+}
+
+func TestProjectHasReadsTheProjectsEntries(t *testing.T) {
+	project := t.TempDir()
+	if ProjectHas(project, "Stop") || ProjectHas("", "Stop") {
+		t.Fatal("an empty project has the hook")
+	}
+	local := filepath.Join(project, ".claude", "settings.local.json")
+	if _, err := Merge(local, "claude", ScopeProject); err != nil {
+		t.Fatal(err)
+	}
+	if !ProjectHas(project, "Stop") || !ProjectHas(project, "SessionStart") {
+		t.Fatal("settings.local.json was not read")
+	}
+	// A user-level entry in the project folder (the home folder as project)
+	// is not the project's.
+	home := t.TempDir()
+	if _, err := Merge(UserClaudeSettings(home), "claude", ScopeUser); err != nil {
+		t.Fatal(err)
+	}
+	if ProjectHas(home, "Stop") {
+		t.Fatal("a user-level entry was taken for the project's")
+	}
+	if runtime.GOOS != "windows" {
+		linked := t.TempDir()
+		if err := os.Symlink(filepath.Join(project, ".claude"), filepath.Join(linked, ".claude")); err != nil {
+			t.Fatal(err)
+		}
+		if !ProjectHas(linked, "Stop") {
+			t.Fatal("a linked .claude folder was not read")
+		}
+	}
+	// Not JSON: no entry.
+	broken := t.TempDir()
+	_ = os.MkdirAll(filepath.Join(broken, ".claude"), 0o755)
+	_ = os.WriteFile(filepath.Join(broken, ".claude", "settings.json"), []byte("{ // cxt hook --provider claude --event Stop\n}"), 0o644)
+	if ProjectHas(broken, "Stop") {
+		t.Fatal("a file that is not JSON has the hook")
+	}
+}
+
+func TestTheUserCommandIsTakenAsNothingByAnOlderCxt(t *testing.T) {
+	// An older cxt rejects an unknown flag with exit status 2 and takes an
+	// unknown event as nothing to do: the user-level entry carries its mark
+	// on the event, never as a flag.
+	for _, event := range Events {
+		command := Command("claude", event.Name, ScopeUser)
+		fields := strings.Fields(command)
+		for _, field := range fields {
+			if strings.HasPrefix(field, "--") && field != "--provider" && field != "--event" {
+				t.Fatalf("%s carries a flag an older cxt rejects", command)
+			}
+		}
+		name, user := ParseEvent(fields[len(fields)-1])
+		if name != event.Name || !user {
+			t.Fatalf("%s parses as %q %v", command, name, user)
+		}
+		if name, user := ParseEvent(event.Name); name != event.Name || user {
+			t.Fatalf("project event %s parses as user", event.Name)
+		}
+	}
+}
+
 func TestMergeFollowsAUserSettingsLink(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("symbolic links need privileges on Windows")
@@ -166,10 +304,10 @@ func TestRemoveTakesOutOnlyCxtsEntries(t *testing.T) {
 	root := readJSON(t, path)
 	hooks := root["hooks"].(map[string]any)
 	hooks["Stop"] = append(hooks["Stop"].([]any), map[string]any{"hooks": []any{
-		map[string]any{"type": "command", "command": "cxt hook --provider claude --event Stop --scope user"},
+		map[string]any{"type": "command", "command": "cxt hook --provider claude --event Stop@user"},
 		map[string]any{"type": "command", "command": "mine.sh"},
 	}})
-	data, _ := json.Marshal(root)
+	data := jsonValue(root)
 	if err := os.WriteFile(path, data, 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -179,10 +317,10 @@ func TestRemoveTakesOutOnlyCxtsEntries(t *testing.T) {
 		t.Fatalf("removed %d, %v", removed, err)
 	}
 	text, _ := os.ReadFile(path)
-	if strings.Contains(string(text), "--scope user") {
+	if strings.Contains(string(text), "@user") {
 		t.Fatalf("a user-level command is left: %s", text)
 	}
-	for _, kept := range []string{"say done", "guard.sh", "mine.sh", "Bash(ls:*)", `"env"`, "cxt hook --provider claude --event SessionEnd"} {
+	for _, kept := range []string{"say <done> && ok", "guard.sh", "mine.sh", "Bash(ls:*)", `"env"`, "cxt hook --provider claude --event SessionEnd"} {
 		if !strings.Contains(string(text), kept) {
 			t.Fatalf("%s was removed: %s", kept, text)
 		}

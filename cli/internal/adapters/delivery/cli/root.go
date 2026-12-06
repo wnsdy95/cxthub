@@ -486,6 +486,9 @@ func Run(c *Container, args []string) error {
 	case "hooks":
 		switch parsed.first() {
 		case "install":
+			if parsed.has("--user") {
+				return installUserHooks(os.Stdout)
+			}
 			state := gitctx.InspectContextRoot(ctx, cwd)
 			if state.GitRepository && state.Exists {
 				_ = githooks.EnsureIgnored(state.Root)
@@ -509,7 +512,7 @@ func Run(c *Container, args []string) error {
 			fmt.Println("removed the git hooks of cxt (your own hooks are back in place)")
 			return nil
 		default:
-			return fmt.Errorf("usage: cxt hooks install|uninstall | cxt hooks uninstall --user")
+			return fmt.Errorf("usage: cxt hooks install|uninstall [--user]")
 		}
 
 	case "git-hook":
@@ -686,6 +689,7 @@ func runRemote(ctx context.Context, c *Container, cwd string, rest []string) err
 		}
 		fmt.Printf("remote %q → %s (repo %s)\n", name, canonicalURL, shortHash(repoID))
 		if name == "origin" {
+			_ = listSetUpRepository(ctx, cwd)
 			switch {
 			case connectErr != nil:
 				fmt.Printf("⚠ Unable to connect to server (%v)\n  settings saved — the repository is registered the next time cxt setup runs with the server up.\n", connectErr)

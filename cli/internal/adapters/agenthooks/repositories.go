@@ -37,10 +37,20 @@ const (
 	repositoriesMax = 1 << 20
 )
 
+// Repository is a listed repository: the folder where cxt setup or cxt init
+// ran, and the origin it was connected to then. A hook that runs in every
+// folder acts only for a listed repository whose origin is still the one
+// listed, so that a clone that brings a .cxt folder of its own, or another
+// clone at a listed path, is not acted for.
+type Repository struct {
+	Path   string `json:"path"`
+	Origin string `json:"origin,omitempty"`
+}
+
 // repositoriesDoc is the file's content.
 type repositoriesDoc struct {
-	Version      int      `json:"version"`
-	Repositories []string `json:"repositories"`
+	Version      int          `json:"version"`
+	Repositories []Repository `json:"repositories"`
 }
 
 // cxtDir is ~/.cxt.
@@ -75,7 +85,7 @@ func Within(path, base string) bool {
 }
 
 // readRepositories reads the list; a missing or unreadable file is empty.
-func readRepositories(dir string) []string {
+func readRepositories(dir string) []Repository {
 	f, err := providerfs.OpenRegularFile(filepath.Join(dir, repositoriesFile))
 	if err != nil {
 		return nil
@@ -85,47 +95,68 @@ func readRepositories(dir string) []string {
 	if err := json.NewDecoder(io.LimitReader(f, repositoriesMax)).Decode(&doc); err != nil || doc.Version != repositoriesVersion {
 		return nil
 	}
-	out := make([]string, 0, len(doc.Repositories))
-	for _, path := range doc.Repositories {
-		if filepath.IsAbs(path) && filepath.Clean(path) == path {
-			out = append(out, path)
+	out := make([]Repository, 0, len(doc.Repositories))
+	for _, repo := range doc.Repositories {
+		if filepath.IsAbs(repo.Path) && filepath.Clean(repo.Path) == repo.Path {
+			out = append(out, repo)
 		}
 	}
 	return out
 }
 
-// Repositories returns the listed repositories that are still set up, as
-// setUp says, in the order they were listed. It writes nothing: a hook only
-// reads the list.
-func Repositories(setUp func(string) bool) []string {
+// Repositories returns the listed repositories, in the order they were
+// listed. It writes nothing: a hook only reads the list.
+func Repositories() []Repository {
 	dir, err := cxtDir()
 	if err != nil {
 		return nil
 	}
-	var out []string
-	for _, path := range readRepositories(dir) {
-		if setUp == nil || setUp(path) {
-			out = append(out, path)
-		}
-	}
-	return out
+	return readRepositories(dir)
 }
 
-// AddRepository lists root as a set-up repository, last, and drops every
-// listed path that setUp no longer finds set up. Writers take a lock of
-// their own, so two setups at once each keep the other's entry, and the
-// file is replaced in one rename, readable only by its owner.
-func AddRepository(ctx context.Context, root string, setUp func(string) bool) error {
+// Listed says whether one of paths is listed with this origin.
+func Listed(origin string, paths ...string) bool {
+	for _, repo := range Repositories() {
+		for _, path := range paths {
+			if path != "" && repo.Path == Canonical(path) && repo.Origin == origin {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// gone says whether a listed folder is surely no longer a set-up
+// repository: it does not exist, or it is the top of a clone (.git is a
+// folder) without .cxt/HEAD. It runs no program and asks nothing that can
+// hang for long; anything else it cannot tell keeps the entry.
+func gone(path string) bool {
+	if _, err := os.Lstat(path); os.IsNotExist(err) {
+		return true
+	}
+	info, err := os.Lstat(filepath.Join(path, ".git"))
+	if err != nil || !info.IsDir() {
+		return false
+	}
+	_, err = os.Lstat(filepath.Join(path, ".cxt", "HEAD"))
+	return os.IsNotExist(err)
+}
+
+// AddRepository lists root, with its origin, last, and drops every listed
+// folder that is surely gone. Writers take a lock of their own, so two
+// setups at once each keep the other's entry, and the file is replaced in
+// one rename, readable only by its owner.
+func AddRepository(ctx context.Context, root, origin string) error {
 	root = Canonical(root)
-	return updateRepositories(ctx, func(list []string) []string {
-		out := make([]string, 0, len(list)+1)
-		for _, path := range list {
-			if path == root || (setUp != nil && !setUp(path)) {
+	return updateRepositories(ctx, func(list []Repository) []Repository {
+		out := make([]Repository, 0, len(list)+1)
+		for _, repo := range list {
+			if repo.Path == root || gone(repo.Path) {
 				continue
 			}
-			out = append(out, path)
+			out = append(out, repo)
 		}
-		out = append(out, root)
+		out = append(out, Repository{Path: root, Origin: origin})
 		if len(out) > MaxRepositories {
 			out = out[len(out)-MaxRepositories:]
 		}
@@ -133,7 +164,7 @@ func AddRepository(ctx context.Context, root string, setUp func(string) bool) er
 	})
 }
 
-func updateRepositories(ctx context.Context, change func([]string) []string) error {
+func updateRepositories(ctx context.Context, change func([]Repository) []Repository) error {
 	dir, err := cxtDir()
 	if err != nil {
 		return err
@@ -154,7 +185,7 @@ func updateRepositories(ctx context.Context, change func([]string) []string) err
 	defer platform.Unlock(lock)
 	list := change(readRepositories(dir))
 	if list == nil {
-		list = []string{}
+		list = []Repository{}
 	}
 	data, err := json.MarshalIndent(repositoriesDoc{Version: repositoriesVersion, Repositories: list}, "", "  ")
 	if err != nil {
@@ -164,44 +195,101 @@ func updateRepositories(ctx context.Context, change func([]string) []string) err
 }
 
 // Targets are the repositories a hook in cwd acts for when cwd is not
-// itself in a set-up repository: each listed repository under cwd, and the
-// listed one that holds cwd, if any; at most limit of them, the nearest to
-// cwd first. setUp is asked only about the candidates, and not once ctx
-// has ended.
-func Targets(ctx context.Context, cwd string, limit int, setUp func(string) bool) []string {
+// itself in a set-up repository: under, each listed repository under cwd,
+// at most limit of them, the nearest to cwd first; and holder, the listed
+// one that holds cwd, if any (cwd is then in a Git repository of its own
+// inside it). setUp is asked about each candidate, and not once ctx has
+// ended.
+func Targets(ctx context.Context, cwd string, limit int, setUp func(Repository) bool) (under []string, holder string) {
 	dir, err := cxtDir()
 	if err != nil || limit <= 0 {
-		return nil
+		return nil, ""
 	}
 	cwd = Canonical(cwd)
-	var candidates []string
-	holder := ""
-	for _, path := range readRepositories(dir) {
+	var candidates []Repository
+	var holding Repository
+	for _, repo := range readRepositories(dir) {
 		switch {
-		case Within(path, cwd):
-			candidates = append(candidates, path)
-		case Within(cwd, path) && len(path) > len(holder):
-			holder = path
+		case Within(repo.Path, cwd):
+			candidates = append(candidates, repo)
+		case Within(cwd, repo.Path) && len(repo.Path) > len(holding.Path):
+			holding = repo
 		}
 	}
 	sort.SliceStable(candidates, func(i, j int) bool {
-		di, dj := strings.Count(candidates[i], string(filepath.Separator)), strings.Count(candidates[j], string(filepath.Separator))
+		di, dj := strings.Count(candidates[i].Path, string(filepath.Separator)), strings.Count(candidates[j].Path, string(filepath.Separator))
 		if di != dj {
 			return di < dj
 		}
-		return candidates[i] < candidates[j]
+		return candidates[i].Path < candidates[j].Path
 	})
-	if holder != "" {
-		candidates = append([]string{holder}, candidates...)
-	}
-	var out []string
-	for _, path := range candidates {
-		if len(out) == limit || ctx.Err() != nil {
+	for _, repo := range candidates {
+		if len(under) == limit || ctx.Err() != nil {
 			break
 		}
-		if setUp == nil || setUp(path) {
-			out = append(out, path)
+		if setUp == nil || setUp(repo) {
+			under = append(under, repo.Path)
 		}
 	}
-	return out
+	if holding.Path != "" && ctx.Err() == nil && (setUp == nil || setUp(holding)) {
+		holder = holding.Path
+	}
+	return under, holder
+}
+
+// scanBudget bounds the look for other repositories under a folder.
+const (
+	scanDepth   = 3
+	scanFolders = 4000
+)
+
+// OthersUnder says whether cwd holds a Git repository other than repo,
+// looking at most scanDepth folders down and at scanFolders folders, and
+// not into hidden folders. A look that did not finish says yes: a session
+// above a repository is given its summaries only when it is surely the one
+// repository there.
+func OthersUnder(ctx context.Context, cwd, repo string) bool {
+	cwd, repo = Canonical(cwd), Canonical(repo)
+	type folder struct {
+		path  string
+		depth int
+	}
+	queue := []folder{{cwd, 0}}
+	seen := 0
+	for len(queue) > 0 {
+		if ctx.Err() != nil {
+			return true
+		}
+		next := queue[0]
+		queue = queue[1:]
+		entries, err := os.ReadDir(next.path)
+		if err != nil {
+			continue
+		}
+		for _, entry := range entries {
+			if !entry.IsDir() || strings.HasPrefix(entry.Name(), ".") {
+				continue
+			}
+			path := filepath.Join(next.path, entry.Name())
+			if Within(path, repo) {
+				continue // the repository itself, and what is in it
+			}
+			if isRepository(path) {
+				return true
+			}
+			if seen++; seen > scanFolders {
+				return true
+			}
+			if next.depth+1 < scanDepth {
+				queue = append(queue, folder{path, next.depth + 1})
+			}
+		}
+	}
+	return false
+}
+
+// isRepository says whether path is the top of a Git repository.
+func isRepository(path string) bool {
+	_, err := os.Lstat(filepath.Join(path, ".git"))
+	return err == nil
 }

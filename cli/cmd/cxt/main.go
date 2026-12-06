@@ -10,7 +10,6 @@ import (
 	"fmt"
 	"os"
 	"os/signal"
-	"path/filepath"
 	"runtime/debug"
 	"slices"
 	"strings"
@@ -311,29 +310,36 @@ func branchSummaries(remote *backendclient.BackendClient, gitCtx outbound.GitCon
 		})
 }
 
-// hookRepositorySetUp says whether a listed repository is still set up.
-func hookRepositorySetUp(ctx context.Context) func(string) bool {
-	return func(path string) bool {
-		state := gitctx.InspectContextRoot(ctx, path)
-		return state.GitRepository && state.Initialized
+// hookRepositorySetUp says whether a listed repository is still set up, and
+// still connected to the origin it was listed with.
+func hookRepositorySetUp(ctx context.Context) func(agenthooks.Repository) bool {
+	return func(repo agenthooks.Repository) bool {
+		state := gitctx.InspectContextRoot(ctx, repo.Path)
+		if !state.GitRepository || !state.Initialized {
+			return false
+		}
+		origin, _ := remotecfg.Origin(state.Root)
+		return origin == repo.Origin
 	}
 }
 
-// claudeProjectHook says whether Claude Code also runs the cxt entry of
-// the project it started in for the event: the project's
-// .claude/settings.json or .claude/settings.local.json holds it.
-// CLAUDE_PROJECT_DIR names that folder in a hook Claude Code runs.
-func claudeProjectHook(provider, event string) bool {
-	project := os.Getenv("CLAUDE_PROJECT_DIR")
-	if provider != string(domain.ProviderClaude) || project == "" {
+// hookRepositoryListed says whether the set-up repository holding cwd is
+// listed with the origin it is connected to: a hook that runs in every
+// folder acts only there.
+func hookRepositoryListed(ctx context.Context, cwd string) bool {
+	state := gitctx.InspectContextRoot(ctx, cwd)
+	if !state.GitRepository || !state.Initialized {
 		return false
 	}
-	for _, name := range []string{"settings.json", "settings.local.json"} {
-		if present, err := agenthooks.Present(filepath.Join(project, ".claude", name), "claude", agenthooks.ScopeProject); err == nil && present[event] {
-			return true
-		}
-	}
-	return false
+	origin, _ := remotecfg.Origin(state.Root)
+	return agenthooks.Listed(origin, state.Root, state.WorktreeRoot)
+}
+
+// claudeProjectHook says whether Claude Code also runs the cxt entry of
+// the project it started in for the event. CLAUDE_PROJECT_DIR names that
+// folder in a hook Claude Code runs.
+func claudeProjectHook(provider, event string) bool {
+	return provider == string(domain.ProviderClaude) && agenthooks.ProjectHas(os.Getenv("CLAUDE_PROJECT_DIR"), event)
 }
 
 // buildContainer creates all adapters/services and injects dependencies.
@@ -352,9 +358,9 @@ func buildContainer(cfg config) container {
 	hookHdl.WithBranchSummaries(branchSummaries(remote, gitCtx))
 	// A hook in a folder above set-up repositories acts for them; the
 	// summary of one of them is read through that repository's server.
-	hookHdl.WithRepositories(func(ctx context.Context, cwd string) []string {
+	hookHdl.WithRepositories(func(ctx context.Context, cwd string) ([]string, string) {
 		return agenthooks.Targets(ctx, cwd, agenthooks.MaxHookRepositories, hookRepositorySetUp(ctx))
-	}, func(repo string) inbound.BranchSummaries {
+	}, agenthooks.OthersUnder, hookRepositoryListed, func(repo string) inbound.BranchSummaries {
 		_, remote, gitCtx := buildRepositoryAdapters(configAt(repo))
 		return branchSummaries(remote, gitCtx)
 	})
@@ -431,16 +437,16 @@ func buildContainer(cfg config) container {
 func parseHookFlags(args []string) (domain.ProviderKind, string, bool) {
 	var provider domain.ProviderKind
 	var event string
-	user := false
 	for i := 0; i < len(args)-1; i++ {
 		switch args[i] {
 		case "--provider":
 			provider = args[i+1]
 		case "--event":
 			event = args[i+1]
-		case "--scope":
-			user = args[i+1] == "user"
 		}
 	}
+	// The user-level Claude Code entry carries @user on its event: an older
+	// cxt takes such an event as one it does not know, and exits 0.
+	event, user := agenthooks.ParseEvent(event)
 	return provider, event, user
 }

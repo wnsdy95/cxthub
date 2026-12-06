@@ -11,8 +11,14 @@ func TestFactsReadTheUserLevelHooks(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
 	facts := Facts()
-	if facts == nil || len(facts.ClaudeMissing) != 4 || facts.CodexInstalled {
-		t.Fatalf("nothing set up: %+v", facts)
+	if facts == nil || facts.ClaudeInstalled || len(facts.ClaudeMissing) != 0 || facts.CodexInstalled {
+		t.Fatalf("nothing installed: %+v", facts)
+	}
+	if err := os.Mkdir(filepath.Join(home, ".claude"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if facts = Facts(); !facts.ClaudeInstalled || len(facts.ClaudeMissing) != 4 {
+		t.Fatalf("claude installed: %+v", facts)
 	}
 	if _, err := Merge(UserClaudeSettings(home), "claude", ScopeUser); err != nil {
 		t.Fatal(err)
@@ -39,7 +45,19 @@ func TestFactsReadTheUserLevelHooks(t *testing.T) {
 	if err := os.WriteFile(UserClaudeSettings(home), []byte("{ // no\n}"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if facts = Facts(); facts.ClaudeError == "" || !reflect.DeepEqual(facts.ClaudeMissing, []string(nil)) {
+	if facts = Facts(); facts.ClaudeError == "" || !facts.ClaudeNotJSON || !reflect.DeepEqual(facts.ClaudeMissing, []string(nil)) {
 		t.Fatalf("unreadable: %+v", facts)
+	}
+	if err := SetUserHooksOff(true); err != nil {
+		t.Fatal(err)
+	}
+	if facts = Facts(); !facts.Off {
+		t.Fatalf("turned off: %+v", facts)
+	}
+	if err := SetUserHooksOff(false); err != nil {
+		t.Fatal(err)
+	}
+	if facts = Facts(); facts.Off {
+		t.Fatalf("turned on: %+v", facts)
 	}
 }
