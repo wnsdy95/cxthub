@@ -16,12 +16,14 @@ import (
 
 var _ outbound.EnterpriseAuditSinkStore = (*PostgresStore)(nil)
 
-const enterpriseAuditSinkColumns = `enterprise_id, revision, url, header_name, sealed_header, sealed_secret, failures, next_attempt, lease_id, lease_until,
+const enterpriseAuditSinkColumns = `enterprise_id, revision, origin, url_hint, sealed_url, header_name, sealed_header, sealed_secret, sealed_previous_secret, previous_secret_until,
+	failures, failing_since, next_attempt, batch_limit, rejections, suspended_at, lease_id, lease_until,
 	last_attempt_at, coalesce(last_status, 0), last_error, last_delivered_at, created_by, created_at, updated_at`
 
 func scanEnterpriseAuditSink(row pgx.Row) (domain.EnterpriseAuditSink, error) {
 	var s domain.EnterpriseAuditSink
-	err := row.Scan(&s.EnterpriseID, &s.Revision, &s.URL, &s.HeaderName, &s.SealedHeader, &s.SealedSecret, &s.Failures, &s.NextAttempt, &s.LeaseID, &s.LeaseUntil,
+	err := row.Scan(&s.EnterpriseID, &s.Revision, &s.Origin, &s.URLHint, &s.SealedURL, &s.HeaderName, &s.SealedHeader, &s.SealedSecret, &s.SealedPreviousSecret, &s.PreviousSecretUntil,
+		&s.Failures, &s.FailingSince, &s.NextAttempt, &s.BatchLimit, &s.Rejections, &s.SuspendedAt, &s.LeaseID, &s.LeaseUntil,
 		&s.LastAttemptAt, &s.LastStatus, &s.LastError, &s.LastDeliveredAt, &s.CreatedBy, &s.CreatedAt, &s.UpdatedAt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return s, domain.ErrNotFound
@@ -40,15 +42,21 @@ func (s *PostgresStore) PutEnterpriseAuditSink(ctx context.Context, sink domain.
 	if err := s.requireIdentityTx(ctx); err != nil {
 		return err
 	}
-	if domain.ValidateEnterpriseID(sink.EnterpriseID) != nil || domain.ValidateAuditSinkRevision(sink.Revision) != nil || domain.ValidateAuditSinkURL(sink.URL) != nil ||
-		sink.SealedSecret == "" || (sink.HeaderName == "") != (sink.SealedHeader == "") || strings.TrimSpace(sink.CreatedBy) == "" || sink.CreatedAt.IsZero() || sink.UpdatedAt.IsZero() {
+	if domain.ValidateEnterpriseID(sink.EnterpriseID) != nil || domain.ValidateAuditSinkRevision(sink.Revision) != nil || !strings.HasPrefix(sink.Origin, "https://") ||
+		sink.SealedURL == "" || sink.SealedSecret == "" || (sink.HeaderName == "") != (sink.SealedHeader == "") ||
+		(sink.SealedPreviousSecret == "") != (sink.PreviousSecretUntil == nil) || strings.TrimSpace(sink.CreatedBy) == "" || sink.CreatedAt.IsZero() || sink.UpdatedAt.IsZero() {
 		return domain.ErrValidation
 	}
-	_, err := s.db(ctx).Exec(ctx, `INSERT INTO enterprise_audit_sinks (enterprise_id, revision, url, header_name, sealed_header, sealed_secret, next_attempt, created_by, created_at, updated_at)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $7)
-		ON CONFLICT (enterprise_id) DO UPDATE SET revision=excluded.revision, url=excluded.url, header_name=excluded.header_name, sealed_header=excluded.sealed_header,
-			sealed_secret=excluded.sealed_secret, failures=0, next_attempt=excluded.next_attempt, lease_id='', lease_until=NULL, last_error='', updated_at=excluded.updated_at`,
-		sink.EnterpriseID, sink.Revision, sink.URL, sink.HeaderName, sink.SealedHeader, sink.SealedSecret, sink.UpdatedAt, sink.CreatedBy, sink.CreatedAt)
+	_, err := s.db(ctx).Exec(ctx, `INSERT INTO enterprise_audit_sinks (enterprise_id, revision, origin, url_hint, sealed_url, header_name, sealed_header, sealed_secret,
+			sealed_previous_secret, previous_secret_until, next_attempt, created_by, created_at, updated_at)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $11)
+		ON CONFLICT (enterprise_id) DO UPDATE SET revision=excluded.revision, origin=excluded.origin, url_hint=excluded.url_hint, sealed_url=excluded.sealed_url,
+			header_name=excluded.header_name, sealed_header=excluded.sealed_header, sealed_secret=excluded.sealed_secret,
+			sealed_previous_secret=excluded.sealed_previous_secret, previous_secret_until=excluded.previous_secret_until,
+			failures=0, failing_since=NULL, next_attempt=excluded.next_attempt, batch_limit=100, rejections=0, suspended_at=NULL,
+			lease_id='', lease_until=NULL, last_error='', updated_at=excluded.updated_at`,
+		sink.EnterpriseID, sink.Revision, sink.Origin, sink.URLHint, sink.SealedURL, sink.HeaderName, sink.SealedHeader, sink.SealedSecret,
+		sink.SealedPreviousSecret, sink.PreviousSecretUntil, sink.UpdatedAt, sink.CreatedBy, sink.CreatedAt)
 	return mapPGConstraint(err)
 }
 
@@ -66,74 +74,123 @@ func (s *PostgresStore) DeleteEnterpriseAuditSink(ctx context.Context, enterpris
 	return nil
 }
 
-func (s *PostgresStore) EnterpriseAuditPending(ctx context.Context, enterpriseID string) (int, error) {
+func (s *PostgresStore) EnterpriseAuditPending(ctx context.Context, enterpriseID string, limit int) (int, error) {
 	var n int
-	err := s.db(ctx).QueryRow(ctx, `SELECT count(*) FROM enterprise_audit_outbox WHERE enterprise_id=$1`, enterpriseID).Scan(&n)
+	err := s.db(ctx).QueryRow(ctx, `SELECT count(*) FROM (SELECT 1 FROM enterprise_audit_outbox WHERE enterprise_id=$1 LIMIT $2) pending`, enterpriseID, limit).Scan(&n)
 	return n, err
 }
 
-func (s *PostgresStore) ClaimEnterpriseAuditDelivery(ctx context.Context, now time.Time, lease time.Duration, limit int) (domain.EnterpriseAuditDelivery, error) {
-	if limit < 1 || limit > domain.AuditSinkBatch || lease <= 0 {
+func (s *PostgresStore) ClaimEnterpriseAuditDelivery(ctx context.Context, now time.Time, lease time.Duration) (domain.EnterpriseAuditDelivery, error) {
+	if lease <= 0 {
 		return domain.EnterpriseAuditDelivery{}, domain.ErrValidation
 	}
+	leaseID := domain.NewID("lease_")
+	// FOR NO KEY UPDATE takes no lock that conflicts with the key-share lock
+	// an outbox insert takes on its sink.
 	sink, err := scanEnterpriseAuditSink(s.db(ctx).QueryRow(ctx, `UPDATE enterprise_audit_sinks SET lease_id=$2, lease_until=$3, last_attempt_at=$1
 		WHERE enterprise_id = (
 			SELECT k.enterprise_id FROM enterprise_audit_sinks k
-			WHERE k.next_attempt <= $1 AND (k.lease_until IS NULL OR k.lease_until < $1)
+			WHERE k.suspended_at IS NULL AND k.next_attempt <= $1 AND (k.lease_until IS NULL OR k.lease_until < $1)
 			  AND EXISTS (SELECT 1 FROM enterprise_audit_outbox o WHERE o.enterprise_id = k.enterprise_id)
-			ORDER BY k.next_attempt, k.enterprise_id LIMIT 1 FOR UPDATE SKIP LOCKED)
-		RETURNING `+enterpriseAuditSinkColumns, now, domain.NewID("lease_"), now.Add(lease)))
+			ORDER BY k.next_attempt, k.enterprise_id LIMIT 1 FOR NO KEY UPDATE SKIP LOCKED)
+		RETURNING `+enterpriseAuditSinkColumns, now, leaseID, now.Add(lease)))
 	if err != nil {
 		return domain.EnterpriseAuditDelivery{}, err
 	}
 	rows, err := s.db(ctx).Query(ctx, `SELECT e.id, e.enterprise_id, e.actor_id, e.action, e.target_id, e.created_at
-		FROM enterprise_audit_outbox o JOIN enterprise_audit_events e ON e.id = o.event_id
-		WHERE o.enterprise_id=$1 ORDER BY o.created_at, o.event_id LIMIT $2`, sink.EnterpriseID, limit)
+		FROM enterprise_audit_outbox o JOIN enterprise_audit_events e ON e.id = o.event_id AND e.enterprise_id = o.enterprise_id
+		WHERE o.enterprise_id=$1 ORDER BY o.created_at, o.event_id LIMIT $2`, sink.EnterpriseID, min(max(sink.BatchLimit, 1), domain.AuditSinkBatch))
 	if err != nil {
 		return domain.EnterpriseAuditDelivery{}, err
 	}
-	defer rows.Close()
 	out := domain.EnterpriseAuditDelivery{Sink: sink, Events: []domain.EnterpriseAuditEvent{}}
 	for rows.Next() {
 		var e domain.EnterpriseAuditEvent
 		if err := rows.Scan(&e.ID, &e.EnterpriseID, &e.ActorID, &e.Action, &e.TargetID, &e.CreatedAt); err != nil {
+			rows.Close()
 			return domain.EnterpriseAuditDelivery{}, err
 		}
 		out.Events = append(out.Events, e)
 	}
-	return out, rows.Err()
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return domain.EnterpriseAuditDelivery{}, err
+	}
+	if len(out.Events) == 0 {
+		// The outbox emptied in between (the sink was removed or suspended):
+		// release the lease and send nothing.
+		if _, err := s.db(ctx).Exec(ctx, `UPDATE enterprise_audit_sinks SET lease_id='', lease_until=NULL WHERE enterprise_id=$1 AND lease_id=$2`, sink.EnterpriseID, leaseID); err != nil {
+			return domain.EnterpriseAuditDelivery{}, err
+		}
+		return domain.EnterpriseAuditDelivery{}, domain.ErrNotFound
+	}
+	return out, nil
 }
 
-func (s *PostgresStore) FinishEnterpriseAuditDelivery(ctx context.Context, sink domain.EnterpriseAuditSink, outcome domain.AuditSinkOutcome, now time.Time) (bool, error) {
-	if sink.LeaseID == "" || !domain.ValidAuditSinkError(outcome.Error) || (outcome.Error == "") != (len(outcome.Delivered) > 0) {
+func (s *PostgresStore) FinishEnterpriseAuditDelivery(ctx context.Context, sink domain.EnterpriseAuditSink, result domain.AuditSinkResult, now time.Time) (bool, error) {
+	if sink.LeaseID == "" || !domain.ValidAuditSinkError(result.Error) || result.BatchLimit < 1 || result.BatchLimit > domain.AuditSinkBatch || result.Failures < 0 || result.Rejections < 0 {
 		return false, domain.ErrValidation
 	}
 	finished := false
 	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
-		failures, next := 0, now
-		var delivered any
-		if outcome.Error != "" {
-			failures = sink.Failures + 1
-			next = now.Add(domain.AuditSinkBackoff(failures, outcome.RetryAfter))
-		} else {
+		var delivered, status, suspended any
+		if result.Error == "" {
 			delivered = now
 		}
-		var status any
-		if outcome.Status > 0 {
-			status = outcome.Status
+		if result.Status > 0 {
+			status = result.Status
 		}
-		tag, err := tx.Exec(ctx, `UPDATE enterprise_audit_sinks SET lease_id='', lease_until=NULL, failures=$3, next_attempt=$4, last_status=$5, last_error=$6,
-			last_delivered_at=coalesce($7, last_delivered_at) WHERE enterprise_id=$1 AND lease_id=$2`,
-			sink.EnterpriseID, sink.LeaseID, failures, next, status, outcome.Error, delivered)
+		if result.Suspend {
+			suspended = now
+		}
+		tag, err := tx.Exec(ctx, `UPDATE enterprise_audit_sinks SET lease_id='', lease_until=NULL, failures=$3, failing_since=$4, next_attempt=$5, batch_limit=$6, rejections=$7,
+				suspended_at=coalesce($8, suspended_at), last_status=$9, last_error=$10, last_delivered_at=coalesce($11, last_delivered_at)
+			WHERE enterprise_id=$1 AND lease_id=$2`,
+			sink.EnterpriseID, sink.LeaseID, result.Failures, result.FailingSince, result.NextAttempt, result.BatchLimit, result.Rejections,
+			suspended, status, result.Error, delivered)
 		if err != nil || tag.RowsAffected() != 1 {
 			return err
 		}
 		finished = true
-		if len(outcome.Delivered) == 0 {
-			return nil
+		if result.Suspend {
+			_, err = tx.Exec(ctx, `DELETE FROM enterprise_audit_outbox WHERE enterprise_id=$1`, sink.EnterpriseID)
+			return err
 		}
-		_, err = tx.Exec(ctx, `DELETE FROM enterprise_audit_outbox WHERE enterprise_id=$1 AND event_id = ANY($2)`, sink.EnterpriseID, outcome.Delivered)
+		if gone := append(append([]string{}, result.Delivered...), result.Skipped...); len(gone) > 0 {
+			_, err = tx.Exec(ctx, `DELETE FROM enterprise_audit_outbox WHERE enterprise_id=$1 AND event_id = ANY($2)`, sink.EnterpriseID, gone)
+		}
 		return err
 	})
 	return finished, err
+}
+
+func (s *PostgresStore) ResetEnterpriseAuditBackoff(ctx context.Context, enterpriseID, revision string, now time.Time) error {
+	_, err := s.db(ctx).Exec(ctx, `UPDATE enterprise_audit_sinks SET failures=0, failing_since=NULL, rejections=0, next_attempt=$3
+		WHERE enterprise_id=$1 AND revision=$2 AND suspended_at IS NULL`, enterpriseID, revision, now)
+	return err
+}
+
+// AuditSinkRightsMissing checks the rights that recording an enterprise
+// audit event (which reads the sinks and queues the event) and delivering it
+// need: without them every enterprise change, SSO sign-ins included, fails.
+func (s *PostgresStore) AuditSinkRightsMissing(ctx context.Context) ([]string, error) {
+	var missing []string
+	for _, right := range []struct{ table, privilege string }{
+		{"enterprise_audit_sinks", "SELECT"}, {"enterprise_audit_sinks", "INSERT"}, {"enterprise_audit_sinks", "UPDATE"}, {"enterprise_audit_sinks", "DELETE"},
+		{"enterprise_audit_outbox", "SELECT"}, {"enterprise_audit_outbox", "INSERT"}, {"enterprise_audit_outbox", "UPDATE"}, {"enterprise_audit_outbox", "DELETE"},
+	} {
+		var held bool
+		err := s.db(ctx).QueryRow(ctx, `SELECT has_table_privilege(current_user, $1, $2)`, "public."+right.table, right.privilege).Scan(&held)
+		var pgErr interface{ SQLState() string }
+		if errors.As(err, &pgErr) && pgErr.SQLState() == "42P01" {
+			held, err = false, nil
+		}
+		if err != nil {
+			return nil, err
+		}
+		if !held {
+			missing = append(missing, right.privilege+" on "+right.table)
+		}
+	}
+	return missing, nil
 }

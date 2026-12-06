@@ -2057,18 +2057,23 @@ components:
         available: { type: boolean, description: "Whether this server can keep a sink: the identity encryption key and PostgreSQL." }
         configured: { type: boolean }
         revision: { type: string, description: The editor's version; a change or removal names it. }
-        url: { type: string }
+        origin: { type: string, description: "The endpoint's scheme, host and port. The URL itself is sealed and never returned: its path or query often carries a token." }
+        url_hint: { type: string, description: "For owners only: the URL's first path segment, cut short, with … for the rest of the path and for a query (/services/…?…)." }
         header_name: { type: string, description: The authentication header sent with each batch; its value is never returned. }
-        state: { type: string, enum: [ok, retrying, failing], description: "failing: 10 or more failed deliveries in a row; delivery goes on, at most an hour apart." }
+        state: { type: string, enum: [ok, retrying, failing, suspended], description: "failing: 10 or more failed deliveries in a row; delivery goes on, at most an hour apart. suspended: nothing delivered for 7 days; the undelivered events were dropped from the queue (the audit log keeps them) and nothing is queued until an owner saves the sink again." }
         failures: { type: integer }
-        pending: { type: integer, description: Events still to deliver. }
+        pending: { type: integer, description: "Events still to deliver, counted up to 1000." }
+        pending_more: { type: boolean, description: More than 1000 events are still to deliver. }
         next_attempt: { type: string, format: date-time }
+        failing_since: { type: string, format: date-time, description: The first failure since the last delivery. }
+        suspended_at: { type: string, format: date-time }
         last_attempt_at: { type: string, format: date-time }
         last_status: { type: integer, description: The endpoint's last HTTP status. }
-        last_error: { type: string, description: "A short code: http_error, transport_failed, invalid_destination, secret_unreadable or encoding_failed. Never the endpoint's answer." }
+        last_error: { type: string, description: "A short code: http_error, transport_failed, blocked_destination, invalid_destination, secret_unreadable or encoding_failed. Never the endpoint's answer." }
         last_delivered_at: { type: string, format: date-time }
+        previous_key_until: { type: string, format: date-time, description: "After rotate_secret: until then the replaced key signs along with the new one (a second v1= value)." }
         updated_at: { type: string, format: date-time }
-        signing_secret: { type: string, description: "The HMAC-SHA256 key that signs every batch (X-CXTHub-Signature: t=<unix seconds>,v1=<hex HMAC of '<t>.' and the body>). Only in the answer that generated it: a new sink, or rotate_secret." }
+        signing_secret: { type: string, description: "The HMAC-SHA256 key that signs every batch (X-CXTHub-Signature: t=<unix seconds>,v1=<hex HMAC of '<t>.' and the body>; the key is the UTF-8 bytes of this whole string). Only in the answer that generated it: a new sink, or rotate_secret." }
 
   parameters:
     DocIdentities:
@@ -6524,7 +6529,7 @@ paths:
     put:
       operationId: configureEnterpriseAuditSink
       summary: Create or change the enterprise's audit sink (owner)
-      description: "The enterprise's audit events are delivered to the HTTPS endpoint at least once, oldest first, in batches of at most 100 JSON lines (the lines of the audit export), each signed with HMAC-SHA256. A header name with an empty value keeps the stored value. While the Enterprise plan has lapsed only the credentials of the sink in place change (402 otherwise); delivery goes on. Recorded in the audit log as enterprise.audit_sink.configured."
+      description: "The enterprise's audit events are delivered to the HTTPS endpoint at least once, oldest first, in batches of at most 100 JSON lines (the lines of the audit export), each signed with HMAC-SHA256. An empty url keeps the endpoint. A header name with an empty value keeps the stored value, only while the endpoint's scheme, host and port stay the same (422 otherwise: give the value again). Saving a suspended sink resumes it. While the Enterprise plan has lapsed only the credentials of the sink in place change (402 otherwise); delivery goes on. Recorded in the audit log as enterprise.audit_sink.configured (the new revision), with endpoint_changed (the origin), header_changed (the header's name) and signing_key_rotated as they apply; never a value. At most 10 changes a minute."
       parameters:
         - {"name": "enterpriseID", "in": "path", "required": true, "schema": {"type": "string"}}
       requestBody:
@@ -6533,9 +6538,8 @@ paths:
           application/json:
             schema:
               type: object
-              required: [url]
               properties:
-                url: { type: string, description: "An https URL without credentials or a fragment. Internal network addresses are refused when connecting." }
+                url: { type: string, description: "An https URL without credentials or a fragment; sealed at rest. Empty keeps the endpoint; required for a new sink. Internal network addresses are refused when connecting." }
                 header_name: { type: string, description: "An HTTP header name the server does not set itself (not Content-Type, Host or X-CXTHub-*)." }
                 header_value: { type: string, description: "One line, at most 4096 bytes; sealed at rest." }
                 rotate_secret: { type: boolean, description: Replace the signing key; a new sink always gets one. }
@@ -6546,16 +6550,18 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/AuditSinkView" }
+        "401": { description: Authentication required }
         "402": { description: "enterprise_subscription_required: the plan has lapsed and the change is more than new credentials" }
         "403": { description: Current enterprise owner required }
         "409": { description: The revision is not the sink's current one }
-        "422": { description: Invalid endpoint or header }
+        "422": { description: "Invalid endpoint or header, or a kept header value for an endpoint on another host" }
+        "429": { description: More than 10 changes in a minute }
         "503": { description: "audit_sink_unavailable: no identity encryption key or no PostgreSQL" }
   /enterprises/{enterpriseID}/audit-sink/remove:
     post:
       operationId: removeEnterpriseAuditSink
       summary: Remove the enterprise's audit sink (owner)
-      description: Never refused for the plan. The events not yet delivered stay in the audit log. Recorded as enterprise.audit_sink.removed.
+      description: "Never refused for the plan. The events not yet delivered are dropped from the queue and never delivered; they stay in the audit log and its export. Recorded as enterprise.audit_sink.removed. At most 10 a minute."
       parameters:
         - {"name": "enterpriseID", "in": "path", "required": true, "schema": {"type": "string"}}
       requestBody:
@@ -6569,15 +6575,17 @@ paths:
                 revision: { type: string }
       responses:
         "200": { description: Removed }
+        "401": { description: Authentication required }
         "403": { description: Current enterprise owner required }
         "404": { description: No sink }
         "409": { description: The revision is not the sink's current one }
+        "429": { description: More than 10 removals in a minute }
         "503": { description: "audit_sink_unavailable" }
   /enterprises/{enterpriseID}/audit-sink/test:
     post:
       operationId: testEnterpriseAuditSink
       summary: Send one signed test batch to the enterprise's audit sink (owner)
-      description: "One line with action enterprise.audit_sink.test, which is not an event of the log. The test itself is recorded as enterprise.audit_sink.tested, and so reaches the sink as an event too."
+      description: "One line with action enterprise.audit_sink.test, which is not an event of the log. A delivered test makes a sink that waits after failures due at once. The test itself is recorded as enterprise.audit_sink.tested, and so reaches the sink as an event too. At most 10 a minute."
       parameters:
         - {"name": "enterpriseID", "in": "path", "required": true, "schema": {"type": "string"}}
       responses:
@@ -6592,8 +6600,10 @@ paths:
                   delivered: { type: boolean }
                   status: { type: integer }
                   error: { type: string }
+        "401": { description: Authentication required }
         "403": { description: Current enterprise owner required }
         "404": { description: No sink }
+        "429": { description: More than 10 tests in a minute }
         "503": { description: "audit_sink_unavailable" }
 
   /organizations/{organizationID}/effective-policy:

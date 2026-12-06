@@ -1,5 +1,5 @@
 # The image of the one-off job in render-runtime-rights.yaml: psql runs the
-# rights scripts of migrations 0161 to 0170 and of migrations 0172, 0173, 0175, 0176, 0179, 0180, 0181, 0182, 0184, 0187 and 0189 as
+# rights scripts of migrations 0161 to 0170 and of migrations 0172, 0173, 0175, 0176, 0179, 0180, 0181, 0182, 0184, 0187 and 0193 as
 # CXT_POSTGRES_DSN, the database's default account (runtime-rights.sh). The
 # scripts are the ones in this build's commit.
 FROM postgres:16-alpine@sha256:f2f98726820d0342055351c6e9d36e705f5bfffb3dd53ff556325114b08afb6d
@@ -14,7 +14,7 @@ COPY schemas/db/runtime_rights/0181.sql /runtime_rights/0181.sql
 COPY schemas/db/runtime_rights/0182.sql /runtime_rights/0182.sql
 COPY schemas/db/runtime_rights/0184.sql /runtime_rights/0184.sql
 COPY schemas/db/runtime_rights/0187.sql /runtime_rights/0187.sql
-COPY schemas/db/runtime_rights/0189.sql /runtime_rights/0189.sql
+COPY schemas/db/runtime_rights/0193.sql /runtime_rights/0193.sql
 COPY deploy/runtime-rights.sh /runtime_rights/run.sh
 USER postgres
 ENTRYPOINT ["sh", "/runtime_rights/run.sh"]

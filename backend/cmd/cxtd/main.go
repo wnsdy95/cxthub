@@ -14,6 +14,7 @@ import (
 	"log"
 	"os"
 	"os/signal"
+	"strings"
 	"syscall"
 
 	delivery "github.com/wnsdy95/cxthub/backend/internal/adapters/delivery/http"
@@ -97,6 +98,21 @@ func serve(ctx context.Context, args []string) error {
 	defer lifecycle.close()
 	ctx = lifecycle.ctx
 	st, svc, idSvc, publicURL := runtime.Store, runtime.Context, runtime.Identity, runtime.PublicURL
+	// Recording any enterprise audit event, SSO sign-ins included, reads the
+	// audit sinks and queues for them: without the rights of
+	// schemas/db/runtime_rights/0193.sql the API would refuse every
+	// enterprise change, so it does not start.
+	if sinks, ok := st.(interface {
+		AuditSinkRightsMissing(context.Context) ([]string, error)
+	}); ok {
+		missing, err := sinks.AuditSinkRightsMissing(ctx)
+		if err != nil {
+			return fmt.Errorf("check the audit sink rights: %w", err)
+		}
+		if len(missing) > 0 {
+			return fmt.Errorf("the API's database account lacks %s: run schemas/db/runtime_rights/0193.sql as the migration principal (docs/DATABASE_MIGRATIONS.md, Upgrading to 0193)", strings.Join(missing, ", "))
+		}
+	}
 	vault, err := federation.ConfiguredVault(os.Getenv("CXT_IDENTITY_ENCRYPTION_KEY"), os.Getenv("CXT_IDENTITY_ENCRYPTION_KEYRING"))
 	if err != nil {
 		return fmt.Errorf("invalid identity encryption key configuration")

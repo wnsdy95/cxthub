@@ -1,10 +1,10 @@
 -- Rights of the server's own database accounts on the tables that migration
--- 0189 creates. The migration makes the account that applies it the owner of
+-- 0193 creates. The migration makes the account that applies it the owner of
 -- the tables; the API and worker accounts may not use them until they are
--- given rights on them, and without them every change of an enterprise's
--- settings and memberships fails, because recording its audit event reads
--- enterprise_audit_sinks (the server's log says "permission denied for table
--- enterprise_audit_sinks").
+-- given rights on them. Without them every change of an enterprise's settings
+-- and memberships would fail, because recording its audit event reads
+-- enterprise_audit_sinks, so the API refuses to start until they are given
+-- (its log names this script).
 --
 -- The rights follow what each account may do on public.repos, as for the
 -- script of migration 0187: an account that writes repos (INSERT) reads,
@@ -31,7 +31,7 @@ DECLARE
 BEGIN
   FOREACH name IN ARRAY new_tables LOOP
     IF to_regclass('public.' || quote_ident(name)) IS NULL THEN
-      RAISE EXCEPTION 'table public.% is missing: apply migration 0189 first', name;
+      RAISE EXCEPTION 'table public.% is missing: apply migration 0193 first', name;
     END IF;
   END LOOP;
   FOR account IN

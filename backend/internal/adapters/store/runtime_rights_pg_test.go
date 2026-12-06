@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/wnsdy95/cxthub/backend/internal/domain"
 )
@@ -69,6 +70,53 @@ func TestPGRuntimeRights0184GiveTheKeptReportsOnlyToWriters(t *testing.T) {
 // recipients' addresses, which a read-only MCP account never needs.
 func TestPGRuntimeRights0187GiveTheRequestsOnlyToWriters(t *testing.T) {
 	checkPGRuntimeRights(t, runtimeRights0187, false)
+}
+
+// The script of 0193 gives the audit sinks and their outbox only to the
+// account that writes repos: the sinks hold sealed credentials, and only the
+// API records enterprise audit events.
+func TestPGRuntimeRights0193GiveTheSinksOnlyToWriters(t *testing.T) {
+	checkPGRuntimeRights(t, runtimeRights0193, false)
+}
+
+// The API refuses to start while its account lacks the rights of 0193:
+// before the script the check names each one, after it none; the account
+// that applied the migrations owns the tables and lacks none.
+func TestPGAuditSinkRightsMissingUntilTheScriptRuns(t *testing.T) {
+	fixture, storage := migrationVerificationStorePG(t)
+	if _, err := storage.ApplyPublicMigrations(fixture.ctx, migrationVerificationBundlePG); err != nil {
+		t.Fatal(err)
+	}
+	writer := runtimeRightsAccount(t, fixture, "cxt_rights_writer_")
+	if _, err := fixture.observer.Exec(fixture.ctx, "GRANT SELECT, INSERT, UPDATE ON public.repos TO "+pgx.Identifier{writer}.Sanitize()); err != nil {
+		t.Fatal(err)
+	}
+	config := fixture.config.Copy()
+	config.ConnConfig.RuntimeParams["search_path"] = "public"
+	config.ConnConfig.RuntimeParams["role"] = writer
+	pool, err := pgxpool.NewWithConfig(fixture.ctx, config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	account := &PostgresStore{pool: pool}
+	t.Cleanup(account.Close)
+	missing, err := account.AuditSinkRightsMissing(fixture.ctx)
+	if err != nil || len(missing) != 8 || missing[0] != "SELECT on enterprise_audit_sinks" || missing[7] != "DELETE on enterprise_audit_outbox" {
+		t.Fatalf("before the script: %q %v", missing, err)
+	}
+	script, err := os.ReadFile(runtimeRights0193)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := fixture.observer.Exec(fixture.ctx, string(script)); err != nil {
+		t.Fatal(err)
+	}
+	if missing, err = account.AuditSinkRightsMissing(fixture.ctx); err != nil || len(missing) != 0 {
+		t.Fatalf("after the script: %q %v", missing, err)
+	}
+	if missing, err = storage.AuditSinkRightsMissing(fixture.ctx); err != nil || len(missing) != 0 {
+		t.Fatalf("the owner: %q %v", missing, err)
+	}
 }
 
 // checkPGRuntimeRights runs the script twice; readersRead says whether an

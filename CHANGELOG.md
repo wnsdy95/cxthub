@@ -13,14 +13,21 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   decision, 2026-12-06): one HTTPS endpoint, such as a SIEM's HTTP intake, with
   an optional authentication header. Events go at least once, oldest first, in
   batches of up to 100 JSON lines signed with HMAC-SHA256
-  (`X-CXTHub-Signature: t=...,v1=...`) under a key shown once. Failed attempts
-  back off from 30 seconds to an hour (or as `Retry-After` asks). Owners
-  configure, test and stop it in **Settings → Audit log delivery**; admins see
-  its state. The header and key are sealed with the identity encryption key and
-  take part in `cxt-admin identity-keys` rotation. Changing it needs the
-  Enterprise plan; delivery and new credentials go on while it has lapsed.
-  Migration 0189 adds `enterprise_audit_sinks` and `enterprise_audit_outbox`;
-  run `schemas/db/runtime_rights/0189.sql` after it.
+  (`X-CXTHub-Signature: t=...,v1=...`) under a key shown once; for a day after
+  the key is replaced, batches carry a second signature under the old key.
+  Failed attempts back off from 30 seconds to an hour (or as `Retry-After`
+  asks); a batch refused as too large or malformed is halved, an event refused
+  three times on its own is skipped, and a sink that delivers nothing for 7
+  days is suspended until an owner saves it again (each recorded in the audit
+  log). Owners configure, test and stop it in **Settings → Audit log
+  delivery**; admins see its state and the endpoint's origin. The endpoint's
+  URL, the header and the keys are sealed with the identity encryption key and
+  take part in `cxt-admin identity-keys` rotation; the stored header is sent
+  only to the host it was saved for. Changing the sink needs the Enterprise
+  plan; delivery and new credentials go on while it has lapsed. Migration 0193
+  adds `enterprise_audit_sinks` and `enterprise_audit_outbox`; run
+  `schemas/db/runtime_rights/0193.sql` after it: the API does not start
+  without those rights.
 - An enterprise's owners and admins can read its whole audit log a page at a
   time (`GET /enterprises/{id}/audit/page`) and export it as JSON lines for a
   security tool (`GET /enterprises/{id}/audit/export`, following

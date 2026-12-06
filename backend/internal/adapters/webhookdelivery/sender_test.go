@@ -495,6 +495,10 @@ func TestBlockedIP(test *testing.T) {
 		"172.31.255.255": true, "172.15.255.255": false, "172.32.0.0": false,
 		"100.63.255.255": false, "100.127.255.255": true, "100.128.0.0": false,
 		"::": true, "2001:4860:4860::8888": false,
+		// NAT64 and 6to4 embed an IPv4 address; "this network",
+		// benchmarking and the reserved block reach nothing public.
+		"64:ff9b::a00:5": true, "64:ff9b:1::1": true, "2002:a00:5::1": true, "0.1.2.3": true,
+		"198.18.0.1": true, "198.19.255.255": true, "198.20.0.0": false, "240.0.0.1": true, "250.1.2.3": true,
 	}
 	for address, want := range cases {
 		if got := blockedIP(net.ParseIP(address)); got != want {

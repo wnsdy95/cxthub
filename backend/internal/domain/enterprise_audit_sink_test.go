@@ -70,3 +70,29 @@ func TestAuditSinkBackoff(t *testing.T) {
 		}
 	}
 }
+
+func TestAuditSinkOriginAndHint(t *testing.T) {
+	for raw, want := range map[string][2]string{
+		"https://HTTP-Inputs.Example.com:8088/services/collector/raw?token=secret": {"https://http-inputs.example.com:8088", "/services/…?…"},
+		"https://collectors.sumologic.com/receiver/v1/http/ZaVnC4dhaV2ZPDLX":       {"https://collectors.sumologic.com", "/receiver/…"},
+		"https://http-intake.logs.datadoghq.com:443/api/v2/logs?dd-api-key=k":      {"https://http-intake.logs.datadoghq.com", "/api/…?…"},
+		"https://siem.example.test":                                   {"https://siem.example.test", "/"},
+		"https://siem.example.test/aVeryLongTokenLikeSegmentOfTheURL": {"https://siem.example.test", "/aVeryLongTok…"},
+		"https://[2001:db8::1]:9443/in":                               {"https://[2001:db8::1]:9443", "/in"},
+	} {
+		origin, err := AuditSinkOrigin(raw)
+		if err != nil || origin != want[0] || AuditSinkURLHint(raw) != want[1] {
+			t.Errorf("%s: origin %q hint %q (%v), want %v", raw, origin, AuditSinkURLHint(raw), err, want)
+		}
+	}
+	if _, err := AuditSinkOrigin("http://siem.example.test"); err == nil {
+		t.Fatal("an http origin")
+	}
+	at := time.Now()
+	if (EnterpriseAuditSink{Failures: 50, SuspendedAt: &at}).State() != "suspended" {
+		t.Fatal("a suspended sink's state")
+	}
+	if a, b := AuditSinkHeaderPurpose("ep", "as", "https://a.example"), AuditSinkHeaderPurpose("ep", "as", "https://b.example"); a == b {
+		t.Fatal("the header's purpose ignores the origin")
+	}
+}

@@ -100,12 +100,29 @@ func webhookSchemeOK(raw string) bool {
 	return err == nil && (parsed.Scheme == "http" || parsed.Scheme == "https") && parsed.Hostname() != ""
 }
 
+// blockedNetworks are reserved or translated ranges that can reach an
+// internal address: shared address space, NAT64 and 6to4 (which embed an
+// IPv4 address), "this network", benchmarking and the reserved block.
+var blockedNetworks = func() []*net.IPNet {
+	var out []*net.IPNet
+	for _, cidr := range []string{"100.64.0.0/10", "64:ff9b::/96", "64:ff9b:1::/48", "2002::/16", "0.0.0.0/8", "198.18.0.0/15", "240.0.0.0/4"} {
+		_, network, err := net.ParseCIDR(cidr)
+		if err != nil {
+			panic(err)
+		}
+		out = append(out, network)
+	}
+	return out
+}()
+
 func blockedIP(ip net.IP) bool {
 	if ip == nil || !ip.IsGlobalUnicast() || ip.IsLoopback() || ip.IsPrivate() || ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast() || ip.IsUnspecified() {
 		return true
 	}
-	if v4 := ip.To4(); v4 != nil && v4[0] == 100 && v4[1] >= 64 && v4[1] <= 127 {
-		return true
+	for _, network := range blockedNetworks {
+		if network.Contains(ip) {
+			return true
+		}
 	}
 	return false
 }
@@ -121,7 +138,10 @@ func safeWebhookClient() *http.Client {
 }
 
 func buildWebhookClient() *http.Client {
-	allowPrivate := os.Getenv("CXT_ALLOW_PRIVATE_WEBHOOK") == "1"
+	return buildSafeClient(os.Getenv("CXT_ALLOW_PRIVATE_WEBHOOK") == "1")
+}
+
+func buildSafeClient(allowPrivate bool) *http.Client {
 	base := &net.Dialer{Timeout: 5 * time.Second}
 	return &http.Client{
 		Timeout:       5 * time.Second,
