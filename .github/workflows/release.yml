@@ -55,7 +55,7 @@ jobs:
             echo
           } >> "$GITHUB_STEP_SUMMARY"
           if [ "$REPRODUCIBLE" = success ]; then
-            echo "A rebuild in this run matched the draft's four binaries byte for byte." >> "$GITHUB_STEP_SUMMARY"
+            echo "A rebuild in this run matched every program of the draft byte for byte." >> "$GITHUB_STEP_SUMMARY"
           else
             echo "A rebuild in this run did **not** match the draft's binaries, so signing will refuse; see docs/RELEASING.md." >> "$GITHUB_STEP_SUMMARY"
             echo "::error title=The draft does not rebuild byte for byte::scripts/sign-release.sh will refuse to sign $TAG; see docs/RELEASING.md"
