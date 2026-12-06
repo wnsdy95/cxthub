@@ -15,6 +15,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"net/http"
 	"net/url"
 	"regexp"
@@ -51,6 +52,56 @@ type Client struct {
 	tokens             map[int64]*tokenSlot
 	limits             map[string]time.Time
 	limitOverflowUntil time.Time
+	// lastAppAuthAlert is when the last operator alert about refused App
+	// credentials was logged (appAuthAlertEvery).
+	lastAppAuthAlert time.Time
+}
+
+// appAuthAlertEvery is how often, at most, a refused App credential is
+// logged as an operator alert.
+const appAuthAlertEvery = 15 * time.Minute
+
+// logAlert writes an operator alert; tests replace it.
+var logAlert = log.Printf
+
+// appAuthFailure marks a 401 that GitHub answered to the App's own JWT: the
+// App's key or ID is wrong or revoked. It logs one operator alert at most
+// every appAuthAlertEvery. A 403 to the JWT is about an installation (for
+// example a suspended one), not the App's credentials.
+func (c *Client) appAuthFailure(err error, step string) error {
+	var failure *domain.GitHubError
+	if !errors.As(err, &failure) || failure.Status != 401 {
+		return err
+	}
+	c.alertAppAuth(step, failure.Status)
+	return &domain.GitHubError{Reason: domain.GitHubFailureAppAuth, Status: failure.Status, Err: failure.Err}
+}
+
+func (c *Client) alertAppAuth(step string, status int) {
+	c.mu.Lock()
+	now := time.Now()
+	due := c.lastAppAuthAlert.IsZero() || now.Sub(c.lastAppAuthAlert) >= appAuthAlertEvery
+	if due {
+		c.lastAppAuthAlert = now
+	}
+	c.mu.Unlock()
+	if due {
+		logAlert("github: operator alert: GitHub refused the GitHub App's credentials (step=%s github_status=%d); its private key may be revoked or CXT_GITHUB_APP_ID may be wrong. GitHub connections and reads fail until it is fixed", step, status)
+	}
+}
+
+// CheckAppAuth asks GitHub who the App is, with its JWT, and raises the
+// operator alert when GitHub refuses it. The server calls it at start, so a
+// revoked key shows in the log before anyone tries to connect.
+func (c *Client) CheckAppAuth(ctx context.Context) error {
+	jwt, err := c.jwt()
+	if err != nil {
+		return err
+	}
+	var app struct {
+		ID int64 `json:"id"`
+	}
+	return c.appAuthFailure(c.request(ctx, "GET", c.api+"/app", jwt, "app", nil, &app), "app")
 }
 
 var _ outbound.GitHubApp = (*Client)(nil)
@@ -109,7 +160,7 @@ func (c *Client) request(ctx context.Context, method, target, token, bucket stri
 	blocked := now.Before(c.limitOverflowUntil) || now.Before(c.limits[bucket]) || now.Before(c.limits[resource])
 	c.mu.Unlock()
 	if blocked {
-		return errors.New("GitHub request is rate limited; retry later")
+		return &domain.GitHubError{Reason: domain.GitHubFailureUnavailable, Status: 429, Err: errors.New("GitHub request is rate limited; retry later")}
 	}
 	var raw []byte
 	var err error
@@ -132,7 +183,7 @@ func (c *Client) request(ctx context.Context, method, target, token, bucket stri
 	}
 	resp, err := c.http.Do(req)
 	if err != nil {
-		return errors.New("GitHub request failed")
+		return &domain.GitHubError{Reason: domain.GitHubFailureUnavailable, Err: errors.New("GitHub request failed")}
 	}
 	defer resp.Body.Close()
 	limitedBucket := bucket
@@ -141,16 +192,16 @@ func (c *Client) request(ctx context.Context, method, target, token, bucket stri
 	}
 	if resp.StatusCode == 429 || resp.StatusCode == 403 && (resp.Header.Get("X-RateLimit-Remaining") == "0" || resp.Header.Get("Retry-After") != "") {
 		c.deferRequests(limitedBucket, resp.Header)
-		return errors.New("GitHub request is rate limited; retry later")
+		return &domain.GitHubError{Reason: domain.GitHubFailureUnavailable, Status: resp.StatusCode, Err: errors.New("GitHub request is rate limited; retry later")}
 	}
 	if resp.StatusCode == 404 {
-		return domain.ErrNotFound
+		return &domain.GitHubError{Status: 404, Err: domain.ErrNotFound}
 	}
 	if resp.StatusCode == 401 || resp.StatusCode == 403 {
-		return domain.ErrForbidden
+		return &domain.GitHubError{Status: resp.StatusCode, Err: domain.ErrForbidden}
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return fmt.Errorf("GitHub request returned HTTP %d", resp.StatusCode)
+		return &domain.GitHubError{Status: resp.StatusCode, Err: fmt.Errorf("GitHub request returned HTTP %d", resp.StatusCode)}
 	}
 	if out == nil {
 		return nil
@@ -164,7 +215,7 @@ func (c *Client) request(ctx context.Context, method, target, token, bucket stri
 	}
 	if target == c.api+"/graphql" && graphQLRateLimited(data, resp.Header) {
 		c.deferRequests(limitedBucket, resp.Header)
-		return errors.New("GitHub request is rate limited; retry later")
+		return &domain.GitHubError{Reason: domain.GitHubFailureUnavailable, Status: resp.StatusCode, Err: errors.New("GitHub request is rate limited; retry later")}
 	}
 	return nil
 }
@@ -361,7 +412,7 @@ func (c *Client) InstallationToken(ctx context.Context, id int64) (string, error
 	}
 	err = c.request(ctx, "POST", fmt.Sprintf("%s/app/installations/%d/access_tokens", c.api, id), jwt, "installation:"+strconv.FormatInt(id, 10), map[string]any{}, &out)
 	if err != nil {
-		return "", err
+		return "", c.appAuthFailure(err, "installation_token")
 	}
 	if out.Token == "" || !out.Expires.After(time.Now()) {
 		return "", domain.ErrIntegrity
@@ -400,7 +451,7 @@ func (c *Client) Installation(ctx context.Context, id int64) (domain.GitHubInsta
 	if err != nil {
 		return out.domain(), err
 	}
-	err = c.request(ctx, "GET", fmt.Sprintf("%s/app/installations/%d", c.api, id), jwt, "app", nil, &out)
+	err = c.appAuthFailure(c.request(ctx, "GET", fmt.Sprintf("%s/app/installations/%d", c.api, id), jwt, "app", nil, &out), "installation")
 	if err == nil && (out.ID != id || out.Account.ID <= 0 || strconv.FormatInt(out.AppID, 10) != c.cfg.AppID) {
 		err = domain.ErrIntegrity
 	}
@@ -416,11 +467,24 @@ func (c *Client) Authorize(ctx context.Context, code, verifier string, id int64)
 		return
 	}
 	if cred.Token == "" || cred.Error != "" {
-		err = domain.ErrForbidden
+		// GitHub answers a refused exchange with 200 and an error name. A
+		// refused client secret is the App's own credential; anything else
+		// (an expired or used code, a wrong verifier) is the code's.
+		if cred.Error == "incorrect_client_credentials" {
+			c.alertAppAuth("oauth_client", 200)
+			err = &domain.GitHubError{Reason: domain.GitHubFailureAppAuth, Err: domain.ErrForbidden}
+			return
+		}
+		err = &domain.GitHubError{Reason: domain.GitHubFailureCode, Err: domain.ErrForbidden}
 		return
 	}
 	var user account
 	err = c.request(ctx, "GET", c.api+"/user", cred.Token, "oauth", nil, &user)
+	var failure *domain.GitHubError
+	if errors.As(err, &failure) && failure.Reason == "" && failure.Status == 401 {
+		// The person's token, just issued, was refused.
+		err = &domain.GitHubError{Reason: domain.GitHubFailureCode, Status: 401, Err: failure.Err}
+	}
 	if err != nil {
 		return
 	}

@@ -92,21 +92,40 @@ func (g *GitHubConnections) Start(ctx context.Context, actor, ns string, install
 	}
 	return
 }
+
+// stateFailure marks an error about the request the browser came back with:
+// unknown, expired, used, or another account's.
+func stateFailure(err error) error {
+	return &domain.GitHubError{Reason: domain.GitHubFailureState, Err: err}
+}
+
+// permissionFailure marks an error of the person's right to manage the space
+// the connection is for.
+func permissionFailure(err error) error {
+	if errors.Is(err, domain.ErrForbidden) {
+		return &domain.GitHubError{Reason: domain.GitHubFailurePermission, Err: err}
+	}
+	return err
+}
+
 func (g *GitHubConnections) request(ctx context.Context, actor, state string) (domain.GitHubConnectRequest, error) {
 	if len(state) != 43 {
-		return domain.GitHubConnectRequest{}, domain.ErrValidation
+		return domain.GitHubConnectRequest{}, stateFailure(domain.ErrValidation)
 	}
 	p, err := g.store.GetGitHubRequest(ctx, githubHash(state))
+	if errors.Is(err, domain.ErrNotFound) {
+		return p, stateFailure(err)
+	}
 	if err != nil {
 		return p, err
 	}
 	if p.ActorID != actor || p.Consumed || !p.ExpiresAt.After(time.Now()) {
-		return p, domain.ErrForbidden
+		return p, stateFailure(domain.ErrForbidden)
 	}
 	if p.NamespaceID != "" {
 		_, err = g.owner(ctx, actor, p.NamespaceID)
 	}
-	return p, err
+	return p, permissionFailure(err)
 }
 func (g *GitHubConnections) Setup(ctx context.Context, actor, state string, id int64) (out GitHubStart, err error) {
 	err = g.id.withIdentity(ctx, func(tx context.Context) error {
@@ -115,7 +134,7 @@ func (g *GitHubConnections) Setup(ctx context.Context, actor, state string, id i
 			return e
 		}
 		if p.NamespaceID == "" || id <= 0 || p.InstallationID != 0 {
-			return domain.ErrValidation
+			return stateFailure(domain.ErrValidation)
 		}
 		p.InstallationID = id
 		if e = g.store.PutGitHubRequest(tx, p); e != nil {
@@ -135,7 +154,7 @@ func (g *GitHubConnections) Complete(ctx context.Context, actor, state, code str
 			return e
 		}
 		if p.NamespaceID != "" && p.InstallationID <= 0 {
-			return domain.ErrValidation
+			return stateFailure(domain.ErrValidation)
 		}
 		consumed := p
 		consumed.Consumed = true
@@ -159,7 +178,7 @@ func (g *GitHubConnections) Complete(ctx context.Context, actor, state, code str
 		}
 		ns, e := g.owner(tx, actor, p.NamespaceID)
 		if e != nil {
-			return e
+			return permissionFailure(e)
 		}
 		inst := proof.Installation
 		if inst.ID != p.InstallationID || inst.Suspended || inst.AccountID <= 0 {
