@@ -117,6 +117,20 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   served. When a DSN is set, the web app's Content Security Policy allows its
   origin in `connect-src`, and the deployment fails if the value is not a
   Sentry DSN. See [telemetry](docs/TELEMETRY.md).
+- Optional product analytics for the web app in PostHog (user decision,
+  2026-12-06). It is off unless the build has both `VITE_POSTHOG_KEY` and
+  `VITE_POSTHOG_HOST`: otherwise the PostHog code is not in the build and the
+  page loads nothing from PostHog. One event is sent, a page view named by
+  route template (`/:owner/:repo`), when a page opens and when its path
+  changes; the query, the fragment, the document title and the address are
+  not sent, a referrer on another site is reduced to its origin, and the SDK
+  is configured cookieless (page memory only, nothing written to cookies or
+  storage), without person profiles, autocapture, session recording, surveys,
+  heatmaps, exception capture, feature flags or any script loaded from
+  PostHog, and it respects Do Not Track. When both variables are set the
+  host's origin is added to the Content Security Policy's `connect-src`, and
+  the deployment fails if the host is not an HTTPS origin. See
+  [telemetry](docs/TELEMETRY.md).
 - The Sessions tab no longer says "origin not known yet" for weeks (user
   decision, 2026-12-06). A push that came without a session waits only for
   the computers with cxt heard from in the 7 days before it, and for at most

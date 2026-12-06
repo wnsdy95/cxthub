@@ -26,7 +26,7 @@ process.env.CXT_MCP_ORIGIN = 'https://cxthub-mcp.onrender.com';
 process.env.VITE_FIREBASE_API_KEY = 'AIzaSyExampleFirebaseWebApiKey123456';
 process.env.VITE_FIREBASE_AUTH_DOMAIN = 'example-firebase-project.firebaseapp.com';
 process.env.VITE_FIREBASE_PROJECT_ID = 'example-firebase-project';
-const { config, normalizeApiOrigin, normalizeFirebaseWebConfig, sentryIngestOrigin } = await import('../vercel.mjs');
+const { config, normalizeApiOrigin, normalizeFirebaseWebConfig, posthogHostOrigin, sentryIngestOrigin } = await import('../vercel.mjs');
 
 const serializedConfig = JSON.parse(JSON.stringify(config));
 assert.deepEqual(serializedConfig, config);
@@ -84,12 +84,13 @@ assert.deepEqual(directives.get('connect-src'), [
   "'self'", 'https://*.googleapis.com', 'https://securetoken.googleapis.com', 'https://identitytoolkit.googleapis.com',
 ], 'a build without VITE_SENTRY_DSN adds nothing to connect-src');
 // With one, the origin of its DSN is added to connect-src and to no other directive, and the script policy stays narrow.
-function policyWith(dsn) {
+function policyWithEnv(extra) {
   const result = spawnSync(process.execPath, ['--input-type=module', '-e',
     "const { config } = await import('./vercel.mjs'); process.stdout.write(config.headers[0].headers.find((h) => h.key === 'Content-Security-Policy').value);",
-  ], { cwd: new URL('..', import.meta.url), env: { ...process.env, VITE_SENTRY_DSN: dsn }, encoding: 'utf8' });
+  ], { cwd: new URL('..', import.meta.url), env: { ...process.env, VITE_SENTRY_DSN: '', VITE_POSTHOG_KEY: '', VITE_POSTHOG_HOST: '', ...extra }, encoding: 'utf8' });
   return result;
 }
+const policyWith = (dsn) => policyWithEnv({ VITE_SENTRY_DSN: dsn });
 const withSentry = policyWith(' https://examplekey@o123456.ingest.us.sentry.io/4510000000000001 ');
 assert.equal(withSentry.status, 0, withSentry.stderr);
 assert.equal(withSentry.stdout, policy.replace("https://identitytoolkit.googleapis.com;", 'https://identitytoolkit.googleapis.com https://o123456.ingest.us.sentry.io;'),
@@ -110,6 +111,36 @@ for (const invalid of [
   assert.ok(failed.stderr.includes('VITE_SENTRY_DSN'), 'the failure names the variable');
   assert.ok(!failed.stderr.includes('secret'), 'the failure does not repeat a credential');
 }
+// Product analytics: the PostHog host is added to connect-src when both its key and host are set, and to nothing else.
+const withAnalytics = policyWithEnv({ VITE_POSTHOG_KEY: 'phc_examplekey', VITE_POSTHOG_HOST: ' https://us.i.posthog.com/ ' });
+assert.equal(withAnalytics.status, 0, withAnalytics.stderr);
+assert.equal(withAnalytics.stdout, policy.replace('https://identitytoolkit.googleapis.com;', 'https://identitytoolkit.googleapis.com https://us.i.posthog.com;'),
+  'the PostHog host adds its origin to connect-src and changes nothing else');
+assert.ok(!withAnalytics.stdout.includes('phc_examplekey'), 'the key of a project is never put in a header');
+const withBoth = policyWithEnv({ VITE_SENTRY_DSN: 'https://examplekey@o123456.ingest.us.sentry.io/4510000000000001', VITE_POSTHOG_KEY: 'phc_examplekey', VITE_POSTHOG_HOST: 'https://eu.i.posthog.com' });
+assert.equal(withBoth.status, 0, withBoth.stderr);
+assert.equal(withBoth.stdout, policy.replace('https://identitytoolkit.googleapis.com;', 'https://identitytoolkit.googleapis.com https://o123456.ingest.us.sentry.io https://eu.i.posthog.com;'));
+// Without a key the page sends nothing, so the policy is left alone; a host that is not one still fails the deployment.
+assert.equal(policyWithEnv({ VITE_POSTHOG_HOST: 'https://us.i.posthog.com' }).stdout, policy, 'a host alone adds nothing');
+assert.equal(policyWithEnv({ VITE_POSTHOG_KEY: 'phc_examplekey' }).stdout, policy, 'a key alone adds nothing');
+for (const invalid of [
+  'not a url',
+  'http://us.i.posthog.com',
+  'https://us.i.posthog.com/ingest',
+  'https://us.i.posthog.com/?x=1',
+  'https://us.i.posthog.com/#x',
+  'https://user:secret@us.i.posthog.com',
+  'https://localhost',
+]) {
+  for (const key of ['', 'phc_examplekey']) {
+    const failed = policyWithEnv({ VITE_POSTHOG_KEY: key, VITE_POSTHOG_HOST: invalid });
+    assert.notEqual(failed.status, 0, `${invalid} must fail the deployment`);
+    assert.ok(failed.stderr.includes('VITE_POSTHOG_HOST'), 'the failure names the variable');
+    assert.ok(!failed.stderr.includes('secret') && !failed.stderr.includes('phc_examplekey'), 'the failure repeats no credential');
+  }
+}
+assert.equal(posthogHostOrigin(undefined), null);
+assert.equal(posthogHostOrigin('https://eu.i.posthog.com/'), 'https://eu.i.posthog.com');
 assert.equal(sentryIngestOrigin(undefined), null);
 assert.equal(sentryIngestOrigin('https://examplekey@sentry.example.com:8443/7'), 'https://sentry.example.com:8443');
 // Only the build output Vite names by content is kept for good; everything else, index.html first,

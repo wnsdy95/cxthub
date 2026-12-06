@@ -494,6 +494,8 @@ References: [Render free limits](https://render.com/docs/free),
    | `VITE_SENTRY_DSN` | Optional. Where the page reports errors and timings; unset, the Sentry code is not in the build. Its origin is added to the CSP's `connect-src`. See [telemetry](../docs/TELEMETRY.md) |
    | `VITE_SENTRY_ENVIRONMENT` | Optional. `production` on the hosted site |
    | `SENTRY_AUTH_TOKEN` | Optional, a secret. Lets the build upload source maps to the `cxthub-frontend` project; they are deleted from the build, never served. Do not prefix it with `VITE_` |
+   | `VITE_POSTHOG_KEY` | Optional. The PostHog project key for page-view analytics; used only with the next |
+   | `VITE_POSTHOG_HOST` | Optional. The PostHog host as an HTTPS origin, such as `https://us.i.posthog.com`; analytics is on only when this and the key are set. Its origin is added to the CSP's `connect-src` |
 
    Do not set `VITE_API_BASE` for this same-origin deployment. Vercel rejects
    missing or identical API/MCP origins. Add the public domain to Firebase's

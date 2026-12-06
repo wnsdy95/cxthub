@@ -45,7 +45,8 @@ environment as described in the source
 [operations guide](https://github.com/wnsdy95/cxthub/blob/main/deploy/RENDER.md).
 Use different HTTPS API and MCP origins, the same Firebase project as the
 servers, and no `VITE_API_BASE` override for the same-origin deployment.
-Error reporting to Sentry is optional and off unless `VITE_SENTRY_DSN` is set at
+Error reporting to Sentry (`VITE_SENTRY_DSN`) and page-view analytics in PostHog
+(`VITE_POSTHOG_KEY` with `VITE_POSTHOG_HOST`) are optional and off unless set at
 build time; see the source
 [telemetry notes](https://github.com/wnsdy95/cxthub/blob/main/docs/TELEMETRY.md).
 
