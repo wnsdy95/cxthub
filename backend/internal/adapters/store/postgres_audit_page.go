@@ -34,3 +34,30 @@ func (s *PostgresStore) OrganizationAuditBefore(ctx context.Context, c domain.Au
 	}
 	return out, rows.Err()
 }
+
+func (s *PostgresStore) EnterpriseAuditBefore(ctx context.Context, c domain.EnterpriseAuditCursor, limit int) ([]domain.EnterpriseAuditEvent, error) {
+	if domain.ValidateEnterpriseID(c.EnterpriseID) != nil || limit < 1 || limit > 501 {
+		return nil, domain.ErrValidation
+	}
+	var before any
+	if !c.Before.IsZero() {
+		before = c.Before
+	}
+	rows, err := s.db(ctx).Query(ctx, `SELECT id,enterprise_id,actor_id,action,target_id,created_at FROM enterprise_audit_events WHERE enterprise_id=$1 AND ($2::timestamptz IS NULL OR (created_at,id)<($2::timestamptz,$3)) ORDER BY created_at DESC,id DESC LIMIT $4`, c.EnterpriseID, before, c.ID, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []domain.EnterpriseAuditEvent{}
+	for rows.Next() {
+		var e domain.EnterpriseAuditEvent
+		if err = rows.Scan(&e.ID, &e.EnterpriseID, &e.ActorID, &e.Action, &e.TargetID, &e.CreatedAt); err != nil {
+			return nil, err
+		}
+		if domain.ValidateAuditID(e.ID) != nil || e.EnterpriseID != c.EnterpriseID {
+			return nil, domain.ErrIntegrity
+		}
+		out = append(out, e)
+	}
+	return out, rows.Err()
+}

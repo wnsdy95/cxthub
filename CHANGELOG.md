@@ -9,6 +9,15 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- An enterprise's owners and admins can read its whole audit log a page at a
+  time (`GET /enterprises/{id}/audit/page`) and export it as JSON lines for a
+  security tool (`GET /enterprises/{id}/audit/export`, following
+  `X-Next-Cursor` until it is empty), as organizations already could. The
+  cursor is bound to the enterprise, events written during an export shift no
+  page, and the export is not cached. The audit tab of an enterprise loads
+  older events with **Load more**; it showed only the latest 100. The log
+  covers the enterprise's own events; an organization's log stays with the
+  organization. No migration.
 - Basic is sold again, for one repository, by seat (user decision,
   2026-12-06): $6 a month or $60 a year for each person with write access to
   the repository, readers free, at least one seat, with 10 GiB for the
