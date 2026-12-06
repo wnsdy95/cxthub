@@ -82,7 +82,7 @@ function emptyAnswers(request: ApiRequest): ApiResponse | undefined {
   if (/^\/api\/v1\/repositories\/[^/]+\/notifications$/.test(request.pathname)) return { body: [] };
   // A repository's storage: Free's own 1 GiB, nothing held yet, unless a test says otherwise.
   if (/^\/api\/v1\/repositories\/[^/]+\/storage$/.test(request.pathname)) {
-    return { body: { scope: 'repository', plan: 'free', current_bytes: 0, limit_bytes: 2 ** 30, state: 'active', repository_bytes: 0 } };
+    return { body: { scope: 'repository', plan: 'free', current_bytes: 0, limit_bytes: 2 ** 30, state: 'active', repository_bytes: 0, space_visible: false, can_upgrade: true } };
   }
   // Repository transfer requests: none, unless a test says otherwise.
   if (/^\/api\/v1\/repositories\/[^/]+\/transfer-request$/.test(request.pathname)) return { body: { request: null } };

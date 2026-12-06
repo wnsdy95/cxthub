@@ -21,7 +21,7 @@ test('the settings tab says how much of its own Free limit the repository uses',
   const unexpected = await installApiFixture(page, (request) => {
     if (request.pathname === `/api/v1/repositories/${repository.id}/storage`) {
       reads.push(request.pathname);
-      return { body: { scope: 'repository', plan: 'free', current_bytes: 0.4 * GiB, limit_bytes: GiB, state: 'active', repository_bytes: 0.4 * GiB } };
+      return { body: { scope: 'repository', plan: 'free', current_bytes: 0.4 * GiB, limit_bytes: GiB, state: 'active', repository_bytes: 0.4 * GiB, space_visible: false, can_upgrade: true } };
     }
     return base(request);
   });
@@ -38,7 +38,7 @@ test('the settings tab says how much of its own Free limit the repository uses',
 test('a repository of a space on Pro says its limit is shared by the space', async ({ page }) => {
   const unexpected = await installApiFixture(page, (request) => {
     if (request.pathname === `/api/v1/repositories/${repository.id}/storage`) {
-      return { body: { scope: 'space', plan: 'pro', current_bytes: 12 * GiB, limit_bytes: 30 * GiB, state: 'active', repository_bytes: 2 * GiB } };
+      return { body: { scope: 'space', plan: 'pro', current_bytes: 12 * GiB, limit_bytes: 30 * GiB, state: 'active', repository_bytes: 2 * GiB, space_visible: true, can_upgrade: true } };
     }
     return base(request);
   });
@@ -47,5 +47,21 @@ test('a repository of a space on Pro says its limit is shared by the space', asy
   await expect(storage).toContainText('12 GiB of 30 GiB used · Pro plan');
   await expect(storage).toContainText('shared by all repositories in this repository\'s space');
   await expect(storage).toContainText('This repository holds 2 GiB of it.');
+  expect(unexpected).toEqual([]);
+});
+
+test('an owner who may not read the space learns only that the limit is shared, and what the repository holds', async ({ page }) => {
+  const unexpected = await installApiFixture(page, (request) => {
+    if (request.pathname === `/api/v1/repositories/${repository.id}/storage`) {
+      return { body: { scope: 'space', plan: 'pro', current_bytes: 0, limit_bytes: 0, state: 'active', repository_bytes: 4 * 2 ** 20, space_visible: false, can_upgrade: false } };
+    }
+    return base(request);
+  });
+  await page.goto('/alice/cxthub?tab=settings');
+  const storage = page.getByRole('region', { name: 'Storage', exact: true });
+  await expect(storage).toContainText('This repository holds 4 MiB · Pro plan');
+  await expect(storage).toContainText("Only the space's user, or the organization's owners and admins, see how much they hold together.");
+  await expect(storage.getByRole('meter')).toHaveCount(0);
+  await expect(storage.getByRole('link', { name: 'Billing' })).toHaveCount(0);
   expect(unexpected).toEqual([]);
 });

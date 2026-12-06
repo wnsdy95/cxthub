@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"errors"
 	"github.com/wnsdy95/cxthub/backend/internal/domain"
 	"github.com/wnsdy95/cxthub/backend/internal/ports/outbound"
 	"time"
@@ -76,5 +77,42 @@ func (s *IdentityService) RepositoryStorage(ctx context.Context, actor, reposito
 	if !ok {
 		return domain.RepositoryStorage{}, domain.ErrUsageUnavailable
 	}
-	return st.RepositoryStorage(ctx, repositoryID)
+	out, err := st.RepositoryStorage(ctx, repositoryID)
+	if err != nil {
+		return domain.RepositoryStorage{}, err
+	}
+	// A space's numbers go to those who may read the space's storage today
+	// (GET /namespaces/{id}/storage): its user, or the organization's admins
+	// and owners. A repository's other owners learn only that the limit is
+	// shared, the plan and the state.
+	if out.Scope == domain.RepositoryStorageShared {
+		_, err := s.storageNamespace(ctx, actor, out.NamespaceID, false)
+		switch {
+		case err == nil:
+			out.SpaceVisible = true
+		case errors.Is(err, domain.ErrForbidden), errors.Is(err, domain.ErrNotFound), errors.Is(err, domain.ErrUsageUnavailable):
+			out.HideSpace()
+		default:
+			return domain.RepositoryStorage{}, err
+		}
+	}
+	// How to get more is said to those who may buy it: the repository's
+	// managers for Free and Basic, the space's for Pro.
+	if manager, ok := s.repositories.(interface {
+		BillingCanManage(context.Context, string, domain.BillingSubject) (bool, error)
+	}); ok {
+		var subject *domain.BillingSubject
+		switch {
+		case out.Scope == domain.RepositoryStorageOwn:
+			subject = &domain.BillingSubject{Kind: domain.BillingSubjectRepository, ID: repositoryID}
+		case out.Scope == domain.RepositoryStorageShared && out.Plan == string(domain.BillingTierPro) && out.NamespaceID != "":
+			subject = &domain.BillingSubject{Kind: domain.BillingSubjectNamespace, ID: out.NamespaceID}
+		}
+		if subject != nil {
+			if out.CanUpgrade, err = manager.BillingCanManage(ctx, actor, *subject); err != nil {
+				return domain.RepositoryStorage{}, err
+			}
+		}
+	}
+	return out, nil
 }
