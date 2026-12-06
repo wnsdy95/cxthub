@@ -2,7 +2,8 @@
 //
 // Complete-separation principle (the module boundary): the CLI and backend share no Go module.
 // Each side owns its domain types (intentional duplication); schemas/ is the contract source of truth.
-// External dependencies cover PostgreSQL, compression and maintained OIDC/JOSE and SAML/XML-signature verification.
+// External dependencies cover PostgreSQL, compression, maintained OIDC/JOSE and SAML/XML-signature verification,
+// and Sentry error tracking (internal/telemetry), which stays off unless SENTRY_DSN is set.
 module github.com/wnsdy95/cxthub/backend
 
 go 1.26.11
@@ -11,6 +12,7 @@ require (
 	github.com/beevik/etree v1.8.1
 	github.com/coreos/go-oidc/v3 v3.21.0
 	github.com/crewjam/saml v0.6.3
+	github.com/getsentry/sentry-go v0.50.0
 	github.com/jackc/pgx/v5 v5.13.0
 	github.com/klauspost/compress v1.20.5
 	github.com/mattermost/xml-roundtrip-validator v0.1.0
@@ -26,5 +28,6 @@ require (
 	github.com/jonboulle/clockwork v0.5.0 // indirect
 	golang.org/x/crypto v0.57.0 // indirect
 	golang.org/x/sync v0.23.0 // indirect
+	golang.org/x/sys v0.48.0 // indirect
 	golang.org/x/text v0.42.0 // indirect
 )

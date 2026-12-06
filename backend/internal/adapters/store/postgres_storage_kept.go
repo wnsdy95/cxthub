@@ -14,7 +14,7 @@ import (
 )
 
 // What only kept replaced reports hold does not count toward storage (the
-// owner's decision of 2026-12-06; migration 0197). storage_kept_blobs lists,
+// owner's decision of 2026-12-06; migration 0195). storage_kept_blobs lists,
 // per context repository, the documents and chunks the server holds only for
 // kept reports, and the storage views and triggers leave them out.
 //
@@ -106,7 +106,7 @@ func (s *PostgresStore) SettleKeptStorage(ctx context.Context, repo domain.Conte
 }
 
 // SettleNextKeptStorage settles, each in its repository's transaction, at
-// most limit sessions whose kept reports were kept before migration 0197 and
+// most limit sessions whose kept reports were kept before migration 0195 and
 // never looked at. A session that fails does not stop the others.
 func (s *PostgresStore) SettleNextKeptStorage(ctx context.Context, limit int) (int, error) {
 	if limit < 1 {

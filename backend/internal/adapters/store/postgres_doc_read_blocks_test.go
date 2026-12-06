@@ -175,132 +175,98 @@ func TestPGReadBlocksShareLocationsAndRetainConcurrentOwners(t *testing.T) {
 	}
 }
 
-func TestPGReadBlocksRollingV2Compatibility(t *testing.T) {
-	for _, legacyFirst := range []bool{true, false} {
-		t.Run(fmt.Sprint(legacyFirst), func(t *testing.T) {
-			s, repo := readBlockStore(t)
-			ctx := context.Background()
-			old := readBlockDoc(t, string(repo), "", 257)
-			next := readBlockDoc(t, string(repo), "next", 257)
-			for _, doc := range []domain.VerifiedSessionDoc{old, next} {
-				if _, err := s.PutVerifiedDoc(ctx, repo, doc); err != nil {
-					t.Fatal(err)
-				}
-			}
-			// Model a previously persisted/rolling older replica's v2 projection.
-			if _, err := s.pool.Exec(ctx, `INSERT INTO doc_read_indexes_v2 SELECT * FROM doc_read_indexes_v3 WHERE hash=$1`, old.Hash()); err != nil {
-				t.Fatal(err)
-			}
-			if _, err := s.pool.Exec(ctx, `INSERT INTO doc_read_events_v2 SELECT doc_hash,ordinal,byte_offset,byte_length,event_hash,seq,role FROM doc_read_event_locations_current WHERE doc_hash=$1`, old.Hash()); err != nil {
-				t.Fatal(err)
-			}
-			if _, err := s.pool.Exec(ctx, `DELETE FROM doc_read_indexes_v3 WHERE hash=$1`, old.Hash()); err != nil {
-				t.Fatal(err)
-			}
-			assertBlockRead(t, s, repo, old)
-			first, last := old, next
-			if !legacyFirst {
-				first, last = next, old
-			}
-			if err := s.DeleteDoc(ctx, repo, first.Hash()); err != nil {
-				t.Fatal(err)
-			}
-			assertBlockRead(t, s, repo, last)
-			if err := s.DeleteDoc(ctx, repo, last.Hash()); err != nil {
-				t.Fatal(err)
-			}
-			plan, _ := old.PlanReadIndex()
-			var count int
-			if err := s.pool.QueryRow(ctx, `SELECT count(*) FROM doc_search_events_v2 WHERE hash=$1`, plan.EventHashes()[0]).Scan(&count); err != nil || count != 0 {
-				t.Fatal("cross-version text cleanup", count, err)
-			}
-		})
+// A held document whose read index is gone (as a document that only the v2
+// index covered is after 0194) is still read, searched and found, and a read
+// outside a read-only snapshot, as cxtd index reads, stores its v3 index again.
+func TestPGReadBlocksIndexAgainWhatHasNoIndex(t *testing.T) {
+	s, repo := readBlockStore(t)
+	ctx := context.Background()
+	doc := readBlockDoc(t, string(repo), "", 257)
+	if _, err := s.PutVerifiedDoc(ctx, repo, doc); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.pool.Exec(ctx, `DELETE FROM doc_read_indexes_v3 WHERE hash=$1`, doc.Hash()); err != nil {
+		t.Fatal(err)
+	}
+	candidates, err := s.MatchingDocHashes(ctx, repo, "no such text")
+	if err != nil || !candidates[doc.Hash()] {
+		t.Fatal("a document without an index is no candidate", err)
+	}
+	assertBlockRead(t, s, repo, doc)
+	var indexed bool
+	if err := s.pool.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM doc_read_index_current WHERE hash=$1)`, doc.Hash()).Scan(&indexed); err != nil || !indexed {
+		t.Fatal("the first read did not store the index again", indexed, err)
+	}
+	if err := s.DeleteDoc(ctx, repo, doc.Hash()); err != nil {
+		t.Fatal(err)
+	}
+	plan, _ := doc.PlanReadIndex()
+	var count int
+	if err := s.pool.QueryRow(ctx, `SELECT count(*) FROM doc_search_events_v2 WHERE hash=$1`, plan.EventHashes()[0]).Scan(&count); err != nil || count != 0 {
+		t.Fatal("text cleanup", count, err)
 	}
 }
 
 func TestPGReadBlocksConcurrentFinalOwnerDeletion(t *testing.T) {
-	for _, legacy := range []bool{false, true} {
-		t.Run(fmt.Sprint(legacy), func(t *testing.T) {
-			s, repo := readBlockStore(t)
-			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-			defer cancel()
-			left, right := readBlockDoc(t, string(repo), "left", 257), readBlockDoc(t, string(repo), "right", 257)
-			for _, doc := range []domain.VerifiedSessionDoc{left, right} {
-				if _, err := s.PutVerifiedDoc(ctx, repo, doc); err != nil {
-					t.Fatal(err)
-				}
-			}
-			if legacy {
-				if _, err := s.pool.Exec(ctx, `INSERT INTO doc_read_indexes_v2 SELECT * FROM doc_read_indexes_v3 WHERE hash=$1`, left.Hash()); err != nil {
-					t.Fatal(err)
-				}
-				if _, err := s.pool.Exec(ctx, `INSERT INTO doc_read_events_v2 SELECT doc_hash,ordinal,byte_offset,byte_length,event_hash,seq,role FROM doc_read_event_locations_current WHERE doc_hash=$1`, left.Hash()); err != nil {
-					t.Fatal(err)
-				}
-				if _, err := s.pool.Exec(ctx, `DELETE FROM doc_read_indexes_v3 WHERE hash=$1`, left.Hash()); err != nil {
-					t.Fatal(err)
-				}
-			}
-			// Hold a common row until both cleanup transactions are waiting. This
-			// forces the last-owner decisions to overlap instead of relying on
-			// scheduler luck. Neither cleanup may use its pre-wait snapshot.
-			p, _ := left.PlanReadIndex()
-			gate, err := s.pool.Begin(ctx)
-			if err != nil {
-				t.Fatal(err)
-			}
-			defer gate.Rollback(context.Background())
-			gateSQL := `SELECT hash FROM doc_read_blocks_v3 WHERE hash=$1 FOR UPDATE`
-			gateID := p.Blocks()[0].Hash
-			if legacy {
-				// Legacy locations do not own a v3 block. Their common resource is
-				// the search row, after both event-location deletions.
-				gateSQL = `SELECT hash FROM doc_search_events_v2 WHERE hash=$1 FOR UPDATE`
-				gateID = p.EventHashes()[0]
-			}
-			if _, err = gate.Exec(ctx, gateSQL, gateID); err != nil {
-				t.Fatal(err)
-			}
-			start := make(chan struct{})
-			errs := make(chan error, 2)
-			for _, doc := range []domain.VerifiedSessionDoc{left, right} {
-				go func() { <-start; errs <- s.DeleteDoc(ctx, repo, doc.Hash()) }()
-			}
-			close(start)
-			for {
-				select {
-				case err := <-errs:
-					t.Fatal("cleanup skipped ownership fence", err)
-				default:
-				}
-				var waiting int
-				if err = s.pool.QueryRow(ctx, `SELECT count(*) FROM pg_stat_activity WHERE datname=current_database() AND wait_event_type='Lock' AND cardinality(pg_blocking_pids(pid))>0`).Scan(&waiting); err != nil {
-					t.Fatal(err)
-				}
-				if waiting >= 2 {
-					break
-				}
-				select {
-				case <-ctx.Done():
-					t.Fatal(ctx.Err())
-				case <-time.After(5 * time.Millisecond):
-				}
-			}
-			if err = gate.Rollback(ctx); err != nil {
-				t.Fatal(err)
-			}
-			for i := 0; i < 2; i++ {
-				if err := <-errs; err != nil {
-					t.Fatal(err)
-				}
-			}
-			var count int
-			if err := s.pool.QueryRow(ctx, `SELECT count(*) FROM doc_read_blocks_v3 WHERE hash=ANY($1::text[])`, []domain.ContentHash{p.Blocks()[0].Hash, p.Blocks()[1].Hash}).Scan(&count); err != nil || count != 0 {
-				t.Fatal("concurrent deletion leaked shared blocks", count, err)
-			}
-			if err := s.pool.QueryRow(ctx, `SELECT count(*) FROM doc_search_events_v2 WHERE hash=ANY($1::text[])`, p.EventHashes()).Scan(&count); err != nil || count != 0 {
-				t.Fatal("concurrent deletion leaked shared text", count, err)
-			}
-		})
+	s, repo := readBlockStore(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	left, right := readBlockDoc(t, string(repo), "left", 257), readBlockDoc(t, string(repo), "right", 257)
+	for _, doc := range []domain.VerifiedSessionDoc{left, right} {
+		if _, err := s.PutVerifiedDoc(ctx, repo, doc); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// Hold a common row until both cleanup transactions are waiting. This
+	// forces the last-owner decisions to overlap instead of relying on
+	// scheduler luck. Neither cleanup may use its pre-wait snapshot.
+	p, _ := left.PlanReadIndex()
+	gate, err := s.pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer gate.Rollback(context.Background())
+	if _, err = gate.Exec(ctx, `SELECT hash FROM doc_read_blocks_v3 WHERE hash=$1 FOR UPDATE`, p.Blocks()[0].Hash); err != nil {
+		t.Fatal(err)
+	}
+	start := make(chan struct{})
+	errs := make(chan error, 2)
+	for _, doc := range []domain.VerifiedSessionDoc{left, right} {
+		go func() { <-start; errs <- s.DeleteDoc(ctx, repo, doc.Hash()) }()
+	}
+	close(start)
+	for {
+		select {
+		case err := <-errs:
+			t.Fatal("cleanup skipped ownership fence", err)
+		default:
+		}
+		var waiting int
+		if err = s.pool.QueryRow(ctx, `SELECT count(*) FROM pg_stat_activity WHERE datname=current_database() AND wait_event_type='Lock' AND cardinality(pg_blocking_pids(pid))>0`).Scan(&waiting); err != nil {
+			t.Fatal(err)
+		}
+		if waiting >= 2 {
+			break
+		}
+		select {
+		case <-ctx.Done():
+			t.Fatal(ctx.Err())
+		case <-time.After(5 * time.Millisecond):
+		}
+	}
+	if err = gate.Rollback(ctx); err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 2; i++ {
+		if err := <-errs; err != nil {
+			t.Fatal(err)
+		}
+	}
+	var count int
+	if err := s.pool.QueryRow(ctx, `SELECT count(*) FROM doc_read_blocks_v3 WHERE hash=ANY($1::text[])`, []domain.ContentHash{p.Blocks()[0].Hash, p.Blocks()[1].Hash}).Scan(&count); err != nil || count != 0 {
+		t.Fatal("concurrent deletion leaked shared blocks", count, err)
+	}
+	if err := s.pool.QueryRow(ctx, `SELECT count(*) FROM doc_search_events_v2 WHERE hash=ANY($1::text[])`, p.EventHashes()).Scan(&count); err != nil || count != 0 {
+		t.Fatal("concurrent deletion leaked shared text", count, err)
 	}
 }

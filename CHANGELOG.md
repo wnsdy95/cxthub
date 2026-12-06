@@ -7,6 +7,18 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Changed
+
+- An organization's owners and admins no longer add a person to the
+  organization without that person's acceptance (user decision, 2026-12-06).
+  `PATCH /organizations/{id}/members/{user}` now only changes the role of
+  someone who is already a member; for anyone else it answers
+  `409 invitation_required`. People join by accepting an invitation
+  (`POST /organizations/{id}/invitations`), which they can also decline,
+  the inviter can revoke, and which expires after 7 days, each written to
+  the organization's audit as before. Existing members are unaffected. No
+  migration.
+
 ### Added
 
 - Custom contracts (owner decision, 2026-12-06): an enterprise may pay for
@@ -98,6 +110,39 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   adds the table `upload_tokens`, with the rights script
   `schemas/db/runtime_rights/0190.sql`. See [Cloud and CI](docs/CLOUD_AND_CI.md).
 
+- Optional error and performance reporting to Sentry for `cxtd`, `cxt-mcp`,
+  `cxt-worker` and the web app (user decision, 2026-12-06). It is off unless
+  `SENTRY_DSN` is set on a server, or `VITE_SENTRY_DSN` when the web app is
+  built: with none set nothing is initialized, no Sentry code is in the web
+  build, and no network call is made, so forks and self-hosted servers stay
+  silent. Servers send panics and every 500-or-higher answer, and traces
+  (sampled at 0.1 in production, `SENTRY_TRACES_SAMPLE_RATE` to change it)
+  named by the route pattern the server matched; the web app sends uncaught
+  errors, errors its new error boundary catches, and page-load and navigation
+  traces named by route template (`/:owner/:repo`). Never sent: request and
+  response bodies, query strings, cookies, authorization headers, paths, user
+  or IP data, conversation content, page titles, the referrer and console
+  output; error texts are redacted first, and Session Replay, logs, profiling
+  and the feedback widget are not used. The web app shows a plain "Something
+  went wrong" page, in English and Korean, if a page fails to draw. Source
+  maps are uploaded only by a build that has `SENTRY_AUTH_TOKEN`, and are not
+  served. When a DSN is set, the web app's Content Security Policy allows its
+  origin in `connect-src`, and the deployment fails if the value is not a
+  Sentry DSN. See [telemetry](docs/TELEMETRY.md).
+- Optional product analytics for the web app in PostHog (user decision,
+  2026-12-06). It is off unless the build has both `VITE_POSTHOG_KEY` and
+  `VITE_POSTHOG_HOST`: otherwise the PostHog code is not in the build and the
+  page loads nothing from PostHog. One event is sent, a page view named by
+  route template (`/:owner/:repo`), when a page opens and when its path
+  changes; the query, the fragment, the document title and the address are
+  not sent, a referrer on another site is reduced to its origin, and the SDK
+  is configured cookieless (page memory only, nothing written to cookies or
+  storage), without person profiles, autocapture, session recording, surveys,
+  heatmaps, exception capture, feature flags or any script loaded from
+  PostHog, and it respects Do Not Track. When both variables are set the
+  host's origin is added to the Content Security Policy's `connect-src`, and
+  the deployment fails if the host is not an HTTPS origin. See
+  [telemetry](docs/TELEMETRY.md).
 - The Sessions tab no longer says "origin not known yet" for weeks (user
   decision, 2026-12-06). A push that came without a session waits only for
   the computers with cxt heard from in the 7 days before it, and for at most
@@ -454,11 +499,11 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   chunks only they name, no longer count toward a repository's or a space's
   storage (user decision, 2026-12-06): keeping them is the server's safety
   net, not the user's choice. A document that a stored report also names
-  still counts. Migration 0197 adds `storage_kept_blobs`, which the storage
+  still counts. Migration 0195 adds `storage_kept_blobs`, which the storage
   views and triggers leave out; the server fills it when a report replaces
   another and keeps it, empties it of what a stored report names again, and
   the replaced-report maintenance settles the reports kept before, 16
-  sessions a minute. Run `schemas/db/runtime_rights/0197.sql` after
+  sessions a minute. Run `schemas/db/runtime_rights/0195.sql` after
   `migrate --apply`.
 
 - Codex's hooks act in a set-up repository only when it is listed in
@@ -579,6 +624,32 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   for a clone under `/mnt/<drive>`), and names `winget install SQLite.SQLite`
   for Codex records that need sqlite3. macOS, and Linux outside WSL, are
   unchanged.
+
+### Removed
+
+- Data no server code reads any more (needs the owner's approval before it
+  runs in production). Migration 0194 drops the v2 read index
+  (`doc_read_indexes_v2`, `doc_read_events_v2`), the read index of documents
+  indexed before 0066: the views `doc_read_index_current` and
+  `doc_read_event_locations_current` read the v3 index alone; a held
+  document only v2 covered stays readable, its index built in memory on each
+  read until `cxtd index`, run once after the migration, stores it. The
+  new `schemas/db/cleanup/cleanup_delete.sql` deletes, in batches that each
+  commit and take the server's own locks, the memory and memory_chunk grants
+  of the capture approach, the documents no stored or kept session report of
+  their repository names, and the search rows no event uses, with the bodies
+  only they held. It keeps a document uploaded in the last 24 hours (its
+  report may be on its way), one a pending or recent job names, and every
+  document of a repository without storage accounting; it only counts
+  unless told to apply, and runs one step at a time.
+  `schemas/db/cleanup/cleanup_measure.sql` measures all of it, read only, and
+  `deploy/render-cleanup.yaml` runs both, and `cxtd index`, from inside the
+  database's private network. The range tables, the legacy byte stages,
+  chunks and bodies no repository holds are kept. See
+  [Upgrading to 0194](docs/DATABASE_MIGRATIONS.md#upgrading-to-0194).
+- `cxtd index` goes on past a document it cannot index, indexes the others,
+  and names the ones it could not (the first 20) in its error; running it
+  again tries only the documents still without an index.
 
 ### Fixed
 

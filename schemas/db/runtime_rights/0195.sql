@@ -1,5 +1,5 @@
 -- Rights of the server's own database accounts on the table that migration
--- 0197 creates. The migration makes the account that applies it the owner of
+-- 0195 creates. The migration makes the account that applies it the owner of
 -- the table; the API and worker accounts may not use it until they are given
 -- rights on it, and without them every session upload and the maintenance of
 -- kept replaced reports answer "internal server error" (the server's log says
@@ -9,7 +9,7 @@
 -- reads, inserts, updates and deletes rows in the new table (a row goes when a
 -- stored report names its document again). An account that only reads repos,
 -- such as a read-only MCP account, gets nothing: it neither uploads nor
--- counts storage. The column 0197 adds to anchored_session_replaced_reports
+-- counts storage. The column 0195 adds to anchored_session_replaced_reports
 -- needs nothing: 0184's script gives rights on the whole table. Nothing else
 -- is granted: no ownership and no DDL. Run it once, after migrate --apply, as
 -- the account that applied the migrations, with psql -v ON_ERROR_STOP=1 -f.
@@ -27,7 +27,7 @@ DECLARE
 BEGIN
   FOREACH name IN ARRAY new_tables LOOP
     IF to_regclass('public.' || quote_ident(name)) IS NULL THEN
-      RAISE EXCEPTION 'table public.% is missing: apply migration 0197 first', name;
+      RAISE EXCEPTION 'table public.% is missing: apply migration 0195 first', name;
     END IF;
   END LOOP;
   FOR account IN

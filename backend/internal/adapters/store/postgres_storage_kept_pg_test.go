@@ -142,7 +142,7 @@ func TestPGStorageLeavesOutWhatOnlyKeptReportsHold(t *testing.T) {
 		t.Fatalf("named again, the space and repository hold %v, want %v", got, before)
 	}
 
-	// The maintenance settles a report kept before 0197 was applied.
+	// The maintenance settles a report kept before 0195 was applied.
 	exec(`UPDATE anchored_sessions SET body=$2::jsonb WHERE repo_id=$1 AND session_id='kept-storage'`, string(repo), body(grown, shared))
 	exec(`UPDATE anchored_session_replaced_reports SET storage_settled=false WHERE repo_id=$1 AND session_id='kept-storage'`, string(repo))
 	for range 100 {

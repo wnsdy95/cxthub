@@ -119,7 +119,7 @@ repository holds. How to get more is shown to those who may buy it.
   documents that only kept replaced reports name.
 - The conversation documents that only kept replaced reports name, and the
   chunks only they name, do not count (decision of 2026-12-06, migration
-  0197): keeping them is the server's safety net, not the user's choice. A
+  0195): keeping them is the server's safety net, not the user's choice. A
   document that a stored report also names counts.
 - Until the storage worker has measured a space or repository once (after
   migration 0179), no limit refuses its uploads.

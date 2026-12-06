@@ -85,10 +85,10 @@ func TestPGRuntimeRights0190GiveTheUploadTokensOnlyToWriters(t *testing.T) {
 	checkPGRuntimeRights(t, runtimeRights0190, false)
 }
 
-// The script of 0197 gives the list of what only kept reports hold only to
+// The script of 0195 gives the list of what only kept reports hold only to
 // the account that writes repos.
-func TestPGRuntimeRights0197GiveTheKeptBlobsOnlyToWriters(t *testing.T) {
-	checkPGRuntimeRights(t, runtimeRights0197, false)
+func TestPGRuntimeRights0195GiveTheKeptBlobsOnlyToWriters(t *testing.T) {
+	checkPGRuntimeRights(t, runtimeRights0195, false)
 }
 
 // The script of 0193 gives the audit sinks and their outbox only to the

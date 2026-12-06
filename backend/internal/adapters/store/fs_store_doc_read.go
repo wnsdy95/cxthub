@@ -179,6 +179,8 @@ func visitSearchTrigrams(s string, visit func(uint32) bool) bool {
 
 // BackfillReadIndexes walks doc ownership, including pending and retained bodies.
 // It is safe to interrupt; only complete projections are published atomically.
+// A document it cannot index does not stop it: its error at the end names
+// those documents.
 func (s *FSStore) BackfillReadIndexes(ctx context.Context, progress func(int)) error {
 	repos, err := os.ReadDir(filepath.Join(s.dataDir, "repos"))
 	if os.IsNotExist(err) {
@@ -188,6 +190,7 @@ func (s *FSStore) BackfillReadIndexes(ctx context.Context, progress func(int)) e
 		return err
 	}
 	n := 0
+	var failures readIndexBackfillFailures
 	for _, entry := range repos {
 		repo, ok := hashFromObjectName(entry.Name())
 		if !ok || !entry.IsDir() {
@@ -209,11 +212,14 @@ func (s *FSStore) BackfillReadIndexes(ctx context.Context, progress func(int)) e
 				return err
 			}
 			if _, err := s.DocReadIndex(ctx, repo, hash); err != nil {
-				return err
+				if ctx.Err() != nil {
+					return ctx.Err()
+				}
+				failures.add(repo, hash, err)
 			}
 			n++
 			progress(n)
 		}
 	}
-	return nil
+	return failures.err()
 }

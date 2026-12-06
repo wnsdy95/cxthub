@@ -1,6 +1,6 @@
 SET LOCAL lock_timeout='5s';
 
--- 0197: the conversation documents that only kept replaced reports name no
+-- 0195: the conversation documents that only kept replaced reports name no
 -- longer count toward storage (the owner's decision of 2026-12-06).
 --
 -- A report that drops records keeps the report it replaces (0184), and every

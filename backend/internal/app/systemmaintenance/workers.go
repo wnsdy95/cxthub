@@ -452,7 +452,7 @@ func (worker *Replaced) Process(ctx context.Context) (int, error) {
 	return replacedVisits, errors.Join(failures...)
 }
 
-// replacedSettle is how many sessions with reports kept before migration 0197
+// replacedSettle is how many sessions with reports kept before migration 0195
 // one tick settles, so that what only they hold stops counting toward
 // storage.
 const replacedSettle = 16

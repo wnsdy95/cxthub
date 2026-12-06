@@ -259,7 +259,7 @@ gone AS MATERIALIZED (
   GROUP BY rb.hash HAVING bool_and(rb.kind = 'doc' AND n.hash IS NULL))
 SELECT 'document hashes losing every grant' AS rel, count(*) AS docs, NULL::bigint AS events FROM gone
 UNION ALL SELECT 'doc_read_indexes_v3', count(*), sum(i.event_count)::bigint FROM doc_read_indexes_v3 i JOIN gone g ON g.hash = i.hash
-UNION ALL SELECT 'doc_read_index_current (v3, or v2 where no v3)', count(*), sum(i.event_count)::bigint FROM doc_read_index_current i JOIN gone g ON g.hash = i.hash
+UNION ALL SELECT 'doc_read_index_current', count(*), sum(i.event_count)::bigint FROM doc_read_index_current i JOIN gone g ON g.hash = i.hash
 UNION ALL SELECT 'doc_read_block_locations_v3', count(*), NULL FROM doc_read_block_locations_v3 l JOIN gone g ON g.hash = l.doc_hash;
 
 \echo == M11 storage accounts against their objects

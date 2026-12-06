@@ -149,11 +149,11 @@ LIMIT 200;
 SELECT (SELECT count(*) FROM storage_repository_accounts WHERE NOT measured) AS repositories,
        (SELECT count(*) FROM storage_accounts WHERE NOT measured) AS spaces;
 
-\echo == S5 documents that only kept replaced reports name (not counted from 0197)
+\echo == S5 documents that only kept replaced reports name (not counted from 0195)
 -- A report replaced by one that drops records is kept (0184) with the
 -- documents it names; a document no stored report names any more stays
 -- held until the repository's retention period ends or the session is
--- removed. From 0197 it does not count once its session is settled
+-- removed. From 0195 it does not count once its session is settled
 -- (storage_kept_blobs). Its chunks are found by the finalization jobs'
 -- manifests, as content_measure.sql's M9 finds them, so a document with no
 -- finalization job counts here without its chunks.

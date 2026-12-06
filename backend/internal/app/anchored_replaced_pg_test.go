@@ -185,7 +185,7 @@ func TestPGReplacementThatDropsRecordsKeepsTheEarlierReport(t *testing.T) {
 		t.Fatal("the kept document is not in use", used, err)
 	}
 	// What only the kept report holds does not count toward the
-	// repository's storage (migration 0197).
+	// repository's storage (migration 0195).
 	held := func() int64 {
 		t.Helper()
 		storage, err := f.storage.RepositoryStorage(ctx, f.repository)
