@@ -7,6 +7,18 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Changed
+
+- An organization's owners and admins no longer add a person to the
+  organization without that person's acceptance (user decision, 2026-12-06).
+  `PATCH /organizations/{id}/members/{user}` now only changes the role of
+  someone who is already a member; for anyone else it answers
+  `409 invitation_required`. People join by accepting an invitation
+  (`POST /organizations/{id}/invitations`), which they can also decline,
+  the inviter can revoke, and which expires after 7 days, each written to
+  the organization's audit as before. Existing members are unaffected. No
+  migration.
+
 ### Added
 
 - Custom contracts (owner decision, 2026-12-06): an enterprise may pay for
