@@ -387,6 +387,8 @@ test('the answers say what the refund policy, the terms and docs/PRICING.md say'
   const refund = Object.values(en.legal.refund).join('\n');
   const terms = Object.values(en.legal.terms).join('\n');
   const koRefund = Object.values(ko.legal.refund).join('\n');
+  // The Korean policy's words for the covered Basic: the end of the bullet that names Basic and PayPal.
+  const koCoveredBasic = koRefund.split('\n').find((line) => line.includes('Basic') && line.includes('PayPal'))?.split('. ').pop()?.split(', ').pop()?.replace(/\.$/, '') ?? '(no covered Basic in the Korean policy)';
   // [where it is written, what it says there, what the answer says]
   const same: [string, string, string, string][] = [
     ['cancelling: where', refund, 'Settings > Billing', en.pricing.faq_cancel_a],
@@ -395,6 +397,9 @@ test('the answers say what the refund policy, the terms and docs/PRICING.md say'
     ['price changes: notice', refund, 'at least 30 days in advance', en.pricing.faq_renew_a.replace('ahead', 'in advance')],
     ['price changes: notice (ko)', koRefund, /\d+/.exec(ko.legal.refund.s4Body)?.[0] ?? '(no notice period in the Korean policy)', ko.pricing.faq_renew_a],
     ['refunds: none by default', refund, 'Payments are not refunded', en.pricing.faq_refund_a],
+    ['a Basic approved after a plan above covers its repository: cancelled', refund, 'cancelled when it starts', en.pricing.faq_refund_a],
+    ['a Basic approved after a plan above covers its repository: refunded', refund, 'any payment taken for it is refunded', en.pricing.faq_refund_a],
+    ['a Basic approved after a plan above covers its repository (ko)', koRefund, koCoveredBasic, ko.pricing.faq_refund_a],
     ['refunds: none by default (ko)', koRefund, ko.legal.refund.s3Body.split('.')[0]!.slice(0, 8), ko.pricing.faq_refund_a],
     ['receipts', refund, 'PayPal sends the receipts', en.pricing.faq_renew_a],
     ['receipts (ko)', koRefund, ko.legal.refund.s1Body.split('\n').filter((line) => line.startsWith('- ')).pop()?.slice(2).replace(/\.$/, '') ?? '(no receipts line in the Korean policy)', ko.pricing.faq_renew_a],
