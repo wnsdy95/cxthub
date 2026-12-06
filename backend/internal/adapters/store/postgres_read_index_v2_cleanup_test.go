@@ -39,30 +39,102 @@ func cleanupDeleteSteps(t *testing.T) (string, []string) {
 	return script[:first], steps
 }
 
-func runCleanupDelete(t *testing.T, ctx context.Context, dsn string, apply bool, lockTimeout string) {
+// runCleanupDelete runs cleanup_delete.sql as psql runs it, with the session
+// settings given (such as cxt.cleanup_apply=on, as PGOPTIONS would set them),
+// and returns the error of the first step that fails.
+func runCleanupDelete(t *testing.T, ctx context.Context, dsn string, settings map[string]string) error {
 	t.Helper()
-	settings, steps := cleanupDeleteSteps(t)
+	preamble, steps := cleanupDeleteSteps(t)
 	connection, err := pgx.Connect(ctx, dsn)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer connection.Close(context.Background())
-	if _, err := connection.Exec(ctx, settings); err != nil {
+	if _, err := connection.Exec(ctx, preamble); err != nil {
 		t.Fatal(err)
 	}
-	if lockTimeout != "" {
-		if _, err := connection.Exec(ctx, "SET lock_timeout = '"+lockTimeout+"'"); err != nil {
-			t.Fatal(err)
-		}
-	}
-	if apply {
-		if _, err := connection.Exec(ctx, "SET cxt.cleanup_apply = 'on'"); err != nil {
+	for name, value := range settings {
+		if _, err := connection.Exec(ctx, `SELECT set_config($1, $2, false)`, name, value); err != nil {
 			t.Fatal(err)
 		}
 	}
 	for _, step := range steps {
 		if _, err := connection.Exec(ctx, step); err != nil {
-			t.Fatal(err)
+			return err
+		}
+	}
+	return nil
+}
+
+// The measurement runs on the schema of this release in read-only
+// transactions, as TestPGContentMeasureRunsReadOnlyOnThisSchema checks the
+// measurements of schemas/db/maintenance: a table 0189 dropped, or a column
+// another migration renames, fails here and not on the real database.
+func TestPGCleanupMeasureRunsReadOnlyOnThisSchema(test *testing.T) {
+	storage, _ := readBlockStore(test)
+	ctx := context.Background()
+	statements := contentMeasureStatements(test, "../../../../schemas/db/cleanup/cleanup_measure.sql")
+	if len(statements) < 10 {
+		test.Fatalf("read %d statements", len(statements))
+	}
+	for _, statement := range statements {
+		transaction, err := storage.pool.BeginTx(ctx, pgx.TxOptions{AccessMode: pgx.ReadOnly})
+		if err != nil {
+			test.Fatal(err)
+		}
+		rows, err := transaction.Query(ctx, statement)
+		if err == nil {
+			for rows.Next() {
+			}
+			rows.Close()
+			err = rows.Err()
+		}
+		_ = transaction.Rollback(ctx)
+		if err != nil {
+			test.Errorf("%v\n%s", err, statement)
+		}
+	}
+}
+
+// The Render jobs: the cleanup measures, then runs the cleanup, and deletes
+// only when it is told to (its blueprint ships counting); the read index job
+// runs cxtd index of this release.
+func TestCleanupJobMeasuresThenCountsUnlessToldToApply(test *testing.T) {
+	read := func(path string) string {
+		test.Helper()
+		raw, err := os.ReadFile("../../../../" + path)
+		if err != nil {
+			test.Fatal(err)
+		}
+		return string(raw)
+	}
+	image := read("deploy/cleanup.Dockerfile")
+	for _, line := range []string{"COPY schemas/db/cleanup/ /cleanup/", "COPY deploy/cleanup.sh /cleanup/run.sh"} {
+		if !strings.Contains(image, line) {
+			test.Errorf("the image does not %s", line)
+		}
+	}
+	job := read("deploy/cleanup.sh")
+	measure, delete := strings.Index(job, `-f "$dir/cleanup_measure.sql"`), strings.Index(job, `-f "$dir/cleanup_delete.sql"`)
+	if measure < 0 || delete < 0 || measure > delete {
+		test.Error("the job does not measure before it runs the cleanup")
+	}
+	if !strings.Contains(job, `true) options="-c cxt.cleanup_apply=on" ;;`) {
+		test.Error("the job does not apply only on CLEANUP_APPLY=true")
+	}
+	blueprint := read("deploy/render-cleanup.yaml")
+	if !strings.Contains(blueprint, "- key: CLEANUP_APPLY\n        value: \"false\"") {
+		test.Error("the blueprint does not ship CLEANUP_APPLY=false")
+	}
+	// The read index job is the server's binary with the command that
+	// indexes what has no index, with the migrations it verifies first.
+	if !strings.Contains(blueprint, "dockerfilePath: ./deploy/read-index.Dockerfile") {
+		test.Error("the blueprint has no read index job")
+	}
+	index := read("deploy/read-index.Dockerfile")
+	for _, line := range []string{`ENTRYPOINT ["/app/cxtd", "index"]`, "COPY schemas/db/migrations/ /app/migrations/", "ENV CXT_MIGRATIONS_DIR=/app/migrations"} {
+		if !strings.Contains(index, line) {
+			test.Errorf("the read index image lacks %s", line)
 		}
 	}
 }
@@ -210,21 +282,61 @@ func TestPGDropReadIndexV2AndDeleteWhatNothingUses(test *testing.T) {
 	pending := readBlockDoc(test, "pending", "", 3)
 	keptReport := readBlockDoc(test, "kept report", "", 3)
 	shared := readBlockDoc(test, "shared", "", 3)
-	for _, doc := range []domain.VerifiedSessionDoc{named, v2only, unnamed, oldJob, inFlight, pending, keptReport, shared} {
+	reused := readBlockDoc(test, "reused job", "", 3)
+	fresh := readBlockDoc(test, "fresh upload", "", 3)
+	staged := readBlockDoc(test, "staged", "", 3)
+	for _, doc := range []domain.VerifiedSessionDoc{named, v2only, unnamed, oldJob, inFlight, pending, keptReport, shared, reused, fresh, staged} {
 		put(repo, doc)
 	}
 	put(other, shared)
 	report("anchored_sessions", repo, "named", named, v2only)
 	report("anchored_session_replaced_reports", repo, "replaced", keptReport)
 	report("anchored_sessions", other, "shared", shared)
-	job := func(id string, doc domain.VerifiedSessionDoc, state, age string) {
+	// A job is dated by the latest of when it was created, last retried and
+	// last leased: a job id used again keeps its first created_at.
+	job := func(id string, doc domain.VerifiedSessionDoc, state, created, touched string) {
 		test.Helper()
 		exec(`INSERT INTO doc_finalization_jobs(repo_id,id,payload,state,created_at,next_attempt,lease_until)
- VALUES($1,$2,convert_to(jsonb_build_object('doc_hash',$3::text)::text,'UTF8'),$4,now()-$5::interval,now(),now())`, repo, id, doc.Hash(), state, age)
+ VALUES($1,$2,convert_to(jsonb_build_object('doc_hash',$3::text)::text,'UTF8'),$4,now()-$5::interval,now()-$6::interval,now()-$6::interval)`,
+			repo, id, doc.Hash(), state, created, touched)
 	}
-	job("recent", inFlight, "completed", "1 day")
-	job("pending", pending, "waiting", "30 days")
-	job("old", oldJob, "completed", "30 days")
+	job("recent", inFlight, "completed", "1 day", "1 day")
+	job("pending", pending, "waiting", "30 days", "30 days")
+	job("old", oldJob, "completed", "30 days", "30 days")
+	job("reused", reused, "completed", "30 days", "1 hour")
+	// A capture-era document that the legacy byte normalization staged and
+	// that has range rows: its stage, usage and range rows go with it.
+	staging, err := storage.pool.Begin(ctx)
+	if err != nil {
+		test.Fatal(err)
+	}
+	for _, statement := range []string{
+		`SET LOCAL cxt.legacy_byte_stage_protocol='1'`,
+		`SET LOCAL cxt.legacy_byte_checkpoint_protocol='1'`,
+		`INSERT INTO doc_legacy_byte_stages_v1(doc_hash,source_id,source_version,next_block,complete)
+ SELECT source.hash,incarnation.incarnation,source.doc_range_source_version,0,false
+ FROM blobs source JOIN blob_source_incarnations incarnation ON incarnation.hash=source.hash WHERE source.hash='` + string(staged.Hash()) + `'`,
+	} {
+		if _, err := staging.Exec(ctx, statement); err != nil {
+			test.Fatal(statement, err)
+		}
+	}
+	if err := staging.Commit(ctx); err != nil {
+		test.Fatal(err)
+	}
+	exec(`INSERT INTO doc_range_indexes_v1(hash,header) VALUES($1,'\x00')`, staged.Hash())
+	exec(`INSERT INTO doc_range_pages_v1(doc_hash,ordinal,bytes) VALUES($1,0,'\x00')`, staged.Hash())
+	exec(`INSERT INTO doc_range_generations_v2(doc_hash,source_version,generation_hash,descriptor) VALUES($1,0,$2,'\x00')`, staged.Hash(), domain.HashContent([]byte("generation")))
+	exec(`INSERT INTO doc_range_objects_v2(doc_hash,hash,bytes) VALUES($1,$2,'\x00')`, staged.Hash(), domain.HashContent([]byte("range object")))
+	derived := func() string {
+		test.Helper()
+		return text(`SELECT (SELECT count(*) FROM doc_legacy_byte_stages_v1 WHERE doc_hash=$1)||' '||(SELECT count(*) FROM doc_legacy_byte_usage_v1 WHERE doc_hash=$1)
+ ||' '||(SELECT count(*) FROM doc_range_indexes_v1 WHERE hash=$1)||' '||(SELECT count(*) FROM doc_range_pages_v1 WHERE doc_hash=$1)
+ ||' '||(SELECT count(*) FROM doc_range_generations_v2 WHERE doc_hash=$1)||' '||(SELECT count(*) FROM doc_range_objects_v2 WHERE doc_hash=$1)`, staged.Hash())
+	}
+	if seeded := derived(); seeded != "1 1 1 1 1 1" {
+		test.Fatal("the staged document's derived rows", seeded)
+	}
 	memory := body(repo, "memory")
 	memoryChunk := body(repo, "memory_chunk")
 	alsoChunk := body(repo, "memory_chunk", "chunk")
@@ -241,6 +353,14 @@ func TestPGDropReadIndexV2AndDeleteWhatNothingUses(test *testing.T) {
 	if text(`SELECT count(*)::text FROM doc_search_events_v2 WHERE hash=$1`, v2Text) != "1" {
 		test.Fatal("the v2 events lost their search row")
 	}
+	// Everything was stored long ago, except the fresh upload, which its
+	// report has not named yet: storage accounting dates the grants.
+	exec(`ALTER TABLE storage_usage_ledger DISABLE TRIGGER immutable_storage_ledger`)
+	exec(`ALTER TABLE storage_repository_ledger DISABLE TRIGGER storage_repository_ledger_immutable`)
+	exec(`UPDATE storage_usage_ledger SET occurred_at=occurred_at-interval '2 days' WHERE object_key<>'blob:'||$1`, fresh.Hash())
+	exec(`UPDATE storage_repository_ledger SET occurred_at=occurred_at-interval '2 days' WHERE object_key<>'blob:'||$1`, fresh.Hash())
+	exec(`ALTER TABLE storage_usage_ledger ENABLE TRIGGER immutable_storage_ledger`)
+	exec(`ALTER TABLE storage_repository_ledger ENABLE TRIGGER storage_repository_ledger_immutable`)
 	grants := func() string {
 		return text(`SELECT string_agg(kind||' '||n, ', ' ORDER BY kind) FROM (SELECT kind, count(*)::text AS n FROM repo_blobs GROUP BY kind) k`)
 	}
@@ -249,9 +369,20 @@ func TestPGDropReadIndexV2AndDeleteWhatNothingUses(test *testing.T) {
 	// Counting changes nothing, and neither does a run that cannot take the
 	// repository lock (an upload holds it): it leaves the repository for a
 	// later run.
-	runCleanupDelete(test, ctx, dsn, false, "")
+	if err := runCleanupDelete(test, ctx, dsn, nil); err != nil {
+		test.Fatal(err)
+	}
 	if after := grants(); after != before {
 		test.Fatal("a dry run changed the grants", before, after)
+	}
+	// A batch of no grants is refused before anything is touched; it would
+	// loop forever.
+	if err := runCleanupDelete(test, ctx, dsn, map[string]string{"cxt.cleanup_apply": "on", "cxt.cleanup_batch": "0"}); err == nil ||
+		!strings.Contains(err.Error(), "cxt.cleanup_batch must be 1 or more") {
+		test.Fatal("a batch of 0 was not refused", err)
+	}
+	if after := grants(); after != before {
+		test.Fatal("a refused run changed the grants", before, after)
 	}
 	holder, err := storage.pool.Begin(ctx)
 	if err != nil {
@@ -260,7 +391,9 @@ func TestPGDropReadIndexV2AndDeleteWhatNothingUses(test *testing.T) {
 	if _, err := holder.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtext($1), 1735289201)`, repo); err != nil {
 		test.Fatal(err)
 	}
-	runCleanupDelete(test, ctx, dsn, true, "100ms")
+	if err := runCleanupDelete(test, ctx, dsn, map[string]string{"cxt.cleanup_apply": "on", "lock_timeout": "100ms"}); err != nil {
+		test.Fatal(err)
+	}
 	if err := holder.Rollback(ctx); err != nil {
 		test.Fatal(err)
 	}
@@ -269,6 +402,21 @@ func TestPGDropReadIndexV2AndDeleteWhatNothingUses(test *testing.T) {
 	}
 	if held(other, "doc", shared.Hash()) != true {
 		test.Fatal("the other repository lost a named document")
+	}
+	// A run can be told to take one step only, and to stop that step after a
+	// number of batches, so that the write-ahead log of each run stays small.
+	memoryGrants := func() string {
+		return text(`SELECT count(*)::text FROM repo_blobs WHERE kind IN ('memory','memory_chunk')`)
+	}
+	if left := memoryGrants(); left != "3" {
+		test.Fatal("memory grants before the cleanup", left)
+	}
+	if err := runCleanupDelete(test, ctx, dsn, map[string]string{"cxt.cleanup_apply": "on", "cxt.cleanup_steps": "A",
+		"cxt.cleanup_batch": "1", "cxt.cleanup_max_batches": "1"}); err != nil {
+		test.Fatal(err)
+	}
+	if left := memoryGrants(); left != "2" || !held(repo, "doc", unnamed.Hash()) {
+		test.Fatal("a run of one batch of step A deleted more than one grant", left)
 	}
 
 	// 0189: the views read v3 alone; the v2 tables are gone.
@@ -285,10 +433,14 @@ func TestPGDropReadIndexV2AndDeleteWhatNothingUses(test *testing.T) {
 		test.Fatal(err)
 	}
 
-	runCleanupDelete(test, ctx, dsn, true, "")
+	if err := runCleanupDelete(test, ctx, dsn, map[string]string{"cxt.cleanup_apply": "on"}); err != nil {
+		test.Fatal(err)
+	}
 
-	// What a report names, what is in flight, and what a chunk grant holds stay.
-	for name, doc := range map[string]domain.VerifiedSessionDoc{"named": named, "v2-only": v2only, "in flight": inFlight, "pending": pending, "kept report": keptReport} {
+	// What a report names, what is in flight or was uploaded a moment ago, and
+	// what a chunk grant holds stay.
+	for name, doc := range map[string]domain.VerifiedSessionDoc{"named": named, "v2-only": v2only, "in flight": inFlight, "pending": pending,
+		"kept report": keptReport, "reused job": reused, "fresh upload": fresh} {
 		if !held(repo, "doc", doc.Hash()) || !stored(doc.Hash()) {
 			test.Fatalf("the %s document was deleted", name)
 		}
@@ -300,10 +452,13 @@ func TestPGDropReadIndexV2AndDeleteWhatNothingUses(test *testing.T) {
 		test.Fatal("the body held as a chunk too was deleted")
 	}
 	// What nothing uses is gone, with its bodies.
-	for name, doc := range map[string]domain.VerifiedSessionDoc{"unnamed": unnamed, "old job": oldJob} {
+	for name, doc := range map[string]domain.VerifiedSessionDoc{"unnamed": unnamed, "old job": oldJob, "staged": staged} {
 		if held(repo, "doc", doc.Hash()) || stored(doc.Hash()) {
 			test.Fatalf("the %s document is still held", name)
 		}
+	}
+	if left := derived(); left != "0 0 0 0 0 0" {
+		test.Fatal("the staged document's derived rows are left", left)
 	}
 	if held(repo, "doc", shared.Hash()) {
 		test.Fatal("the grant no report of its repository names is still there")
@@ -329,7 +484,7 @@ func TestPGDropReadIndexV2AndDeleteWhatNothingUses(test *testing.T) {
 		test.Fatal("storage accounting does not match what is held", drift)
 	}
 	if released := text(`SELECT count(*)::text FROM storage_usage_ledger WHERE reason='payload.delete' AND object_key = ANY($1::text[])`,
-		[]string{"blob:" + string(unnamed.Hash()), "blob:" + string(oldJob.Hash()), "blob:" + string(memory), "blob:" + string(memoryChunk)}); released != "4" {
+		[]string{"blob:" + string(unnamed.Hash()), "blob:" + string(oldJob.Hash()), "blob:" + string(staged.Hash()), "blob:" + string(memory), "blob:" + string(memoryChunk)}); released != "5" {
 		test.Fatal("the released bodies are not in the ledger", released)
 	}
 
@@ -342,11 +497,47 @@ func TestPGDropReadIndexV2AndDeleteWhatNothingUses(test *testing.T) {
 
 	// A second run finds nothing more.
 	before = grants()
-	runCleanupDelete(test, ctx, dsn, true, "")
+	if err := runCleanupDelete(test, ctx, dsn, map[string]string{"cxt.cleanup_apply": "on"}); err != nil {
+		test.Fatal(err)
+	}
 	if after := grants(); after != before {
 		test.Fatal("a second run deleted more", before, after)
 	}
-	if n, err := strconv.Atoi(text(`SELECT count(*)::text FROM repo_blobs WHERE kind='doc' AND repo_id=$1`, repo)); err != nil || n != 5 {
+	if n, err := strconv.Atoi(text(`SELECT count(*)::text FROM repo_blobs WHERE kind='doc' AND repo_id=$1`, repo)); err != nil || n != 7 {
 		test.Fatal("documents held after the cleanup", n, err)
+	}
+}
+
+// cxtd index on PostgreSQL goes on past a document it cannot index (here one
+// whose stored body was damaged), indexes the others, and names the one it
+// could not; running it again tries only that one.
+func TestPGReadIndexBackfillGoesOnPastADocumentItCannotIndex(test *testing.T) {
+	storage, ctx := rootProjectionIsolatedPG(test)
+	repo, _ := rootPGRepo(test, ctx, storage)
+	readable, damaged := readBlockDoc(test, "readable", "", 3), readBlockDoc(test, "damaged", "", 3)
+	for _, doc := range []domain.VerifiedSessionDoc{readable, damaged} {
+		if _, err := storage.PutVerifiedDoc(ctx, repo, doc); err != nil {
+			test.Fatal(err)
+		}
+		if _, err := storage.pool.Exec(ctx, `DELETE FROM doc_read_indexes_v3 WHERE hash=$1`, doc.Hash()); err != nil {
+			test.Fatal(err)
+		}
+	}
+	if _, err := storage.pool.Exec(ctx, `UPDATE blobs SET bytes='not a document' WHERE hash=$1`, damaged.Hash()); err != nil {
+		test.Fatal(err)
+	}
+	checked := 0
+	err := storage.BackfillReadIndexes(ctx, func(n int) { checked = n })
+	if err == nil || !strings.Contains(err.Error(), "1 document(s) could not be indexed") ||
+		!strings.Contains(err.Error(), string(damaged.Hash())) || strings.Contains(err.Error(), string(readable.Hash())) || checked != 2 {
+		test.Fatalf("backfill: checked %d, %v", checked, err)
+	}
+	var indexed bool
+	if err := storage.pool.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM doc_read_index_current WHERE hash=$1)`, readable.Hash()).Scan(&indexed); err != nil || !indexed {
+		test.Fatal("the readable document was not indexed", indexed, err)
+	}
+	checked = 0
+	if err := storage.BackfillReadIndexes(ctx, func(n int) { checked = n }); err == nil || checked != 1 {
+		test.Fatal("a second run did not try only the damaged document", checked, err)
 	}
 }

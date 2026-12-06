@@ -142,6 +142,10 @@ func (s *PostgresStore) SearchDocEvents(ctx context.Context, repo, hash domain.C
 	return out, rows.Err()
 }
 
+// BackfillReadIndexes indexes every held document that has no read index
+// (cxtd index). A document it cannot index does not stop it: its error at the
+// end names those documents, and running it again tries only the documents
+// still without an index.
 func (s *PostgresStore) BackfillReadIndexes(ctx context.Context, progress func(int)) error {
 	// Close the ownership query before writing; do not occupy a connection while
 	// reconstructing a large legacy body. The hash order makes runs resumable.
@@ -164,7 +168,7 @@ func (s *PostgresStore) BackfillReadIndexes(ctx context.Context, progress func(i
 	if err != nil {
 		return err
 	}
-	for i, p := range missing {
+	index := func(p pair) error {
 		if _, err := s.DocReadIndex(ctx, p.repo, p.hash); err != nil {
 			if !errors.Is(err, domain.ErrUnsupportedDocumentIdentity) {
 				return err
@@ -180,9 +184,22 @@ func (s *PostgresStore) BackfillReadIndexes(ctx context.Context, progress func(i
 				return domain.ErrUnsupportedDocumentIdentity
 			}
 		}
+		return nil
+	}
+	var failures readIndexBackfillFailures
+	for i, p := range missing {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		if err := index(p); err != nil {
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
+			failures.add(p.repo, p.hash, err)
+		}
 		progress(i + 1)
 	}
-	return nil
+	return failures.err()
 }
 
 // MatchingDocHashes evaluates the trigram query once for the whole repository.

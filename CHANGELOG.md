@@ -378,12 +378,19 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   new `schemas/db/cleanup/cleanup_delete.sql` deletes, in batches that each
   commit and take the server's own locks, the memory and memory_chunk grants
   of the capture approach, the documents no stored or kept session report of
-  their repository names (except those of a pending or recent upload), and
-  the search rows no event uses, with the bodies only they held; it only
-  counts unless told to apply. `schemas/db/maintenance/cleanup_measure.sql`
-  measures all of it beforehand, read only. The range tables, the legacy byte stages, chunks and bodies no
-  repository holds are kept. See
+  their repository names, and the search rows no event uses, with the bodies
+  only they held. It keeps a document uploaded in the last 24 hours (its
+  report may be on its way), one a pending or recent job names, and every
+  document of a repository without storage accounting; it only counts
+  unless told to apply, and runs one step at a time.
+  `schemas/db/cleanup/cleanup_measure.sql` measures all of it, read only, and
+  `deploy/render-cleanup.yaml` runs both, and `cxtd index`, from inside the
+  database's private network. The range tables, the legacy byte stages,
+  chunks and bodies no repository holds are kept. See
   [Upgrading to 0189](docs/DATABASE_MIGRATIONS.md#upgrading-to-0189).
+- `cxtd index` goes on past a document it cannot index, indexes the others,
+  and names the ones it could not (the first 20) in its error; running it
+  again tries only the documents still without an index.
 
 ### Fixed
 

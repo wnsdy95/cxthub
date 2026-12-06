@@ -1,0 +1,64 @@
+# One-off operator jobs for the Render deployment described in RENDER.md (see
+# DATABASE_MIGRATIONS.md, "Upgrading to 0189"). cxthub-cleanup measures, read
+# only, then deletes in bounded batches what no server source reads
+# (schemas/db/cleanup/cleanup_measure.sql and cleanup_delete.sql).
+# cxthub-read-index, run once after 0189, stores the read index of the
+# documents only the v2 index covered (cxtd index). Both run from inside the
+# private network of cxthub-postgres, as the account cxthub-api uses, while
+# the services serve, so the IP allow list stays closed and no credential
+# leaves Render.
+#
+# cxthub-cleanup DESTROYS DATA with CLEANUP_APPLY=true, which needs the owner's
+# approval and the backups of the guide first. Without it the job only
+# measures and counts. Run it so first, then with CLEANUP_APPLY=true and one
+# step at a time (CLEANUP_STEPS=A, then B, then C after 0189), checking the
+# database's disk and write-ahead log between runs; CLEANUP_MAX_BATCHES stops
+# a step after that many batches, so that a run deletes a slice of it, and
+# CLEANUP_MEASURE=false leaves the measurement out. Set CLEANUP_APPLY=false after every apply run:
+# the jobs keep the yearly schedule below until they are deleted. Run
+# cxthub-read-index once 0189 is applied (it refuses an earlier schema) and C
+# has run; running it again indexes only what is still without an index.
+# Afterwards remove the jobs' CXT_POSTGRES_DSN and delete the jobs.
+services:
+  - type: cron
+    name: cxthub-cleanup
+    runtime: docker
+    dockerfilePath: ./deploy/cleanup.Dockerfile
+    dockerContext: .
+    plan: starter
+    region: singapore
+    # Once a year at most; it is meant to be run by hand and then deleted.
+    schedule: "0 0 1 1 *"
+    envVars:
+      - key: CXT_POSTGRES_DSN
+        fromService:
+          type: web
+          name: cxthub-api
+          envVarKey: CXT_POSTGRES_DSN
+      - key: CLEANUP_APPLY
+        value: "false"
+      - key: CLEANUP_STEPS
+        value: "A,B,C"
+      - key: CLEANUP_BATCH
+        value: "200"
+      - key: CLEANUP_PAUSE
+        value: "0"
+      - key: CLEANUP_MAX_BATCHES
+        value: "0"
+      - key: CLEANUP_MEASURE
+        value: "true"
+  - type: cron
+    name: cxthub-read-index
+    runtime: docker
+    dockerfilePath: ./deploy/read-index.Dockerfile
+    dockerContext: .
+    plan: starter
+    region: singapore
+    # Once a year at most; it is meant to be run by hand and then deleted.
+    schedule: "0 0 1 1 *"
+    envVars:
+      - key: CXT_POSTGRES_DSN
+        fromService:
+          type: web
+          name: cxthub-api
+          envVarKey: CXT_POSTGRES_DSN

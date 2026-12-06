@@ -8,13 +8,13 @@
 -- and no conversation text or document body is read: sizes come from stored
 -- value headers (pg_column_size) and from the storage accounting tables.
 --
--- Run it as the migration principal (it reads every table named here), from
--- inside the database's private network, before 0189 and again after
--- cleanup_delete.sql:
+-- Run it as the migration principal or the account the API uses, from inside
+-- the database's private network, before the cleanup and after each step
+-- (deploy/render-cleanup.yaml runs it before cleanup_delete.sql):
 --   psql "$CXT_POSTGRES_DSN" -X -P pager=off -f cleanup_measure.sql
--- The one-off job of deploy/render-content-measure.yaml runs it as the API's
--- account with MEASURE_FILES=cleanup_measure.sql; a statement on a table that
--- account may not read then prints its error and the others still run.
+-- A statement on a table the account may not read prints its error and the
+-- others still run. It applies the rules of cleanup_delete.sql as they are
+-- when it runs; the script checks them again under its locks.
 --
 -- Bytes: total_bytes = heap + TOAST + indexes of a table, as on disk now.
 -- Dropping a table returns all of its total_bytes to the file system at once.
@@ -63,7 +63,7 @@ WHERE c.relkind = 'r'
                     'anchored_sessions', 'anchored_session_replaced_reports')
 ORDER BY total_bytes DESC;
 
-\echo == R2 grants by kind (memory and memory_chunk are what cleanup_delete.sql step A removes)
+\echo == R2 grants by kind (memory and memory_chunk are what step A of cleanup_delete.sql removes)
 SELECT rb.kind, count(*) AS grants, count(DISTINCT rb.repo_id) AS repos, count(DISTINCT rb.hash) AS bodies
 FROM repo_blobs rb GROUP BY 1 ORDER BY 1;
 
@@ -114,24 +114,45 @@ WITH named AS MATERIALIZED (
 recent AS MATERIALIZED (
   SELECT DISTINCT j.repo_id, convert_from(j.payload, 'UTF8')::jsonb->>'doc_hash' AS hash
   FROM doc_finalization_jobs j
-  WHERE (j.state IN ('waiting', 'running', 'retrying') OR j.created_at > now() - interval '7 days')
+  WHERE (j.state IN ('waiting', 'running', 'retrying') OR greatest(j.created_at, j.next_attempt, j.lease_until) > now() - interval '7 days')
     AND pg_input_is_valid(convert_from(j.payload, 'UTF8'), 'jsonb')),
 unreadable AS MATERIALIZED (
   SELECT DISTINCT j.repo_id FROM doc_finalization_jobs j
-  WHERE (j.state IN ('waiting', 'running', 'retrying') OR j.created_at > now() - interval '7 days')
-    AND NOT pg_input_is_valid(convert_from(j.payload, 'UTF8'), 'jsonb'))
-SELECT CASE WHEN n.hash IS NOT NULL THEN '1 kept: named by a report'
-            WHEN u.repo_id IS NOT NULL THEN '2 kept: its repository has a pending or recent job that cannot be read'
-            WHEN r.hash IS NOT NULL THEN '3 kept: a job named it in the last 7 days or is still pending (upload in flight)'
-            ELSE '4 deleted by step B: named by no report' END AS class,
-       count(*) AS doc_grants, count(DISTINCT rb.repo_id) AS repos,
+  WHERE (j.state IN ('waiting', 'running', 'retrying') OR greatest(j.created_at, j.next_attempt, j.lease_until) > now() - interval '7 days')
+    AND NOT pg_input_is_valid(convert_from(j.payload, 'UTF8'), 'jsonb')),
+accounted AS MATERIALIZED (
+  SELECT r.id AS repo_id, r.repository_id, w.owner_namespace_id AS namespace_id
+  FROM repos r LEFT JOIN repositories w ON w.id = r.repository_id),
+fresh AS MATERIALIZED (
+  SELECT a.repo_id, substr(l.object_key, 6) AS hash FROM accounted a
+  JOIN storage_repository_ledger l ON l.repository_id = a.repository_id
+  WHERE l.occurred_at > now() - interval '24 hours' AND l.reason = 'payload.insert' AND l.object_key LIKE 'blob:%'
+  UNION
+  SELECT a.repo_id, substr(l.object_key, 6) FROM accounted a
+  JOIN storage_usage_ledger l ON l.namespace_id = a.namespace_id
+  WHERE l.occurred_at > now() - interval '24 hours' AND l.reason = 'payload.insert' AND l.object_key LIKE 'blob:%'),
+pinned AS MATERIALIZED (
+  SELECT DISTINCT published_doc AS hash FROM doc_read_block_preparations_v3 WHERE published_doc IS NOT NULL),
+classed AS MATERIALIZED (
+  SELECT rb.repo_id, rb.kind, rb.hash,
+         CASE WHEN rb.kind IN ('memory', 'memory_chunk') THEN 'A'
+              WHEN rb.kind <> 'doc' THEN 'kept'
+              WHEN EXISTS (SELECT 1 FROM named n WHERE n.repo_id = rb.repo_id AND n.hash = rb.hash) THEN '1 kept: named by a report'
+              WHEN EXISTS (SELECT 1 FROM unreadable u WHERE u.repo_id = rb.repo_id) THEN '2 kept: its repository has a pending or recent job that cannot be read'
+              WHEN NOT EXISTS (SELECT 1 FROM accounted a WHERE a.repo_id = rb.repo_id AND (a.repository_id IS NOT NULL OR a.namespace_id IS NOT NULL))
+                THEN '3 kept: its repository has no storage accounting to date it'
+              WHEN EXISTS (SELECT 1 FROM recent x WHERE x.repo_id = rb.repo_id AND x.hash = rb.hash)
+                THEN '4 kept: a job pending, or created, retried or leased in the last 7 days names it'
+              WHEN EXISTS (SELECT 1 FROM fresh f WHERE f.repo_id = rb.repo_id AND f.hash = rb.hash)
+                THEN '5 kept: uploaded in the last 24 hours (its report may be on its way)'
+              WHEN EXISTS (SELECT 1 FROM pinned p WHERE p.hash = rb.hash) THEN '6 kept: a read preparation is published to it'
+              ELSE 'B' END AS class
+  FROM repo_blobs rb)
+SELECT CASE c.class WHEN 'B' THEN '7 deleted by step B: named by no report' ELSE c.class END AS class,
+       count(*) AS doc_grants, count(DISTINCT c.repo_id) AS repos,
        sum(pg_column_size(b.bytes)) AS disk_bytes_per_grant
-FROM repo_blobs rb
-JOIN blobs b ON b.hash = rb.hash
-LEFT JOIN named n ON n.repo_id = rb.repo_id AND n.hash = rb.hash
-LEFT JOIN recent r ON r.repo_id = rb.repo_id AND r.hash = rb.hash
-LEFT JOIN unreadable u ON u.repo_id = rb.repo_id
-WHERE rb.kind = 'doc'
+FROM classed c JOIN blobs b ON b.hash = c.hash
+WHERE c.kind = 'doc'
 GROUP BY 1 ORDER BY 1;
 
 \echo == R6 [steps A and B] bodies freed (every grant of the body goes), and the derived rows that go with them through ON DELETE CASCADE
@@ -144,19 +165,41 @@ WITH named AS MATERIALIZED (
 recent AS MATERIALIZED (
   SELECT DISTINCT j.repo_id, convert_from(j.payload, 'UTF8')::jsonb->>'doc_hash' AS hash
   FROM doc_finalization_jobs j
-  WHERE (j.state IN ('waiting', 'running', 'retrying') OR j.created_at > now() - interval '7 days')
+  WHERE (j.state IN ('waiting', 'running', 'retrying') OR greatest(j.created_at, j.next_attempt, j.lease_until) > now() - interval '7 days')
     AND pg_input_is_valid(convert_from(j.payload, 'UTF8'), 'jsonb')),
 unreadable AS MATERIALIZED (
   SELECT DISTINCT j.repo_id FROM doc_finalization_jobs j
-  WHERE (j.state IN ('waiting', 'running', 'retrying') OR j.created_at > now() - interval '7 days')
+  WHERE (j.state IN ('waiting', 'running', 'retrying') OR greatest(j.created_at, j.next_attempt, j.lease_until) > now() - interval '7 days')
     AND NOT pg_input_is_valid(convert_from(j.payload, 'UTF8'), 'jsonb')),
-gone AS MATERIALIZED (
-  SELECT rb.repo_id, rb.kind, rb.hash FROM repo_blobs rb
-  WHERE rb.kind IN ('memory', 'memory_chunk')
-     OR (rb.kind = 'doc'
-         AND NOT EXISTS (SELECT 1 FROM named n WHERE n.repo_id = rb.repo_id AND n.hash = rb.hash)
-         AND NOT EXISTS (SELECT 1 FROM recent r WHERE r.repo_id = rb.repo_id AND r.hash = rb.hash)
-         AND NOT EXISTS (SELECT 1 FROM unreadable u WHERE u.repo_id = rb.repo_id))),
+accounted AS MATERIALIZED (
+  SELECT r.id AS repo_id, r.repository_id, w.owner_namespace_id AS namespace_id
+  FROM repos r LEFT JOIN repositories w ON w.id = r.repository_id),
+fresh AS MATERIALIZED (
+  SELECT a.repo_id, substr(l.object_key, 6) AS hash FROM accounted a
+  JOIN storage_repository_ledger l ON l.repository_id = a.repository_id
+  WHERE l.occurred_at > now() - interval '24 hours' AND l.reason = 'payload.insert' AND l.object_key LIKE 'blob:%'
+  UNION
+  SELECT a.repo_id, substr(l.object_key, 6) FROM accounted a
+  JOIN storage_usage_ledger l ON l.namespace_id = a.namespace_id
+  WHERE l.occurred_at > now() - interval '24 hours' AND l.reason = 'payload.insert' AND l.object_key LIKE 'blob:%'),
+pinned AS MATERIALIZED (
+  SELECT DISTINCT published_doc AS hash FROM doc_read_block_preparations_v3 WHERE published_doc IS NOT NULL),
+classed AS MATERIALIZED (
+  SELECT rb.repo_id, rb.kind, rb.hash,
+         CASE WHEN rb.kind IN ('memory', 'memory_chunk') THEN 'A'
+              WHEN rb.kind <> 'doc' THEN 'kept'
+              WHEN EXISTS (SELECT 1 FROM named n WHERE n.repo_id = rb.repo_id AND n.hash = rb.hash) THEN '1 kept: named by a report'
+              WHEN EXISTS (SELECT 1 FROM unreadable u WHERE u.repo_id = rb.repo_id) THEN '2 kept: its repository has a pending or recent job that cannot be read'
+              WHEN NOT EXISTS (SELECT 1 FROM accounted a WHERE a.repo_id = rb.repo_id AND (a.repository_id IS NOT NULL OR a.namespace_id IS NOT NULL))
+                THEN '3 kept: its repository has no storage accounting to date it'
+              WHEN EXISTS (SELECT 1 FROM recent x WHERE x.repo_id = rb.repo_id AND x.hash = rb.hash)
+                THEN '4 kept: a job pending, or created, retried or leased in the last 7 days names it'
+              WHEN EXISTS (SELECT 1 FROM fresh f WHERE f.repo_id = rb.repo_id AND f.hash = rb.hash)
+                THEN '5 kept: uploaded in the last 24 hours (its report may be on its way)'
+              WHEN EXISTS (SELECT 1 FROM pinned p WHERE p.hash = rb.hash) THEN '6 kept: a read preparation is published to it'
+              ELSE 'B' END AS class
+  FROM repo_blobs rb),
+gone AS MATERIALIZED (SELECT repo_id, kind, hash FROM classed WHERE class IN ('A', 'B')),
 freed AS MATERIALIZED (
   SELECT g.hash, bool_or(g.kind = 'doc') AS doc FROM gone g
   WHERE NOT EXISTS (SELECT 1 FROM repo_blobs rb WHERE rb.hash = g.hash
@@ -205,20 +248,43 @@ WITH named AS MATERIALIZED (
 recent AS MATERIALIZED (
   SELECT DISTINCT j.repo_id, convert_from(j.payload, 'UTF8')::jsonb->>'doc_hash' AS hash
   FROM doc_finalization_jobs j
-  WHERE (j.state IN ('waiting', 'running', 'retrying') OR j.created_at > now() - interval '7 days')
+  WHERE (j.state IN ('waiting', 'running', 'retrying') OR greatest(j.created_at, j.next_attempt, j.lease_until) > now() - interval '7 days')
     AND pg_input_is_valid(convert_from(j.payload, 'UTF8'), 'jsonb')),
 unreadable AS MATERIALIZED (
   SELECT DISTINCT j.repo_id FROM doc_finalization_jobs j
-  WHERE (j.state IN ('waiting', 'running', 'retrying') OR j.created_at > now() - interval '7 days')
+  WHERE (j.state IN ('waiting', 'running', 'retrying') OR greatest(j.created_at, j.next_attempt, j.lease_until) > now() - interval '7 days')
     AND NOT pg_input_is_valid(convert_from(j.payload, 'UTF8'), 'jsonb')),
+accounted AS MATERIALIZED (
+  SELECT r.id AS repo_id, r.repository_id, w.owner_namespace_id AS namespace_id
+  FROM repos r LEFT JOIN repositories w ON w.id = r.repository_id),
+fresh AS MATERIALIZED (
+  SELECT a.repo_id, substr(l.object_key, 6) AS hash FROM accounted a
+  JOIN storage_repository_ledger l ON l.repository_id = a.repository_id
+  WHERE l.occurred_at > now() - interval '24 hours' AND l.reason = 'payload.insert' AND l.object_key LIKE 'blob:%'
+  UNION
+  SELECT a.repo_id, substr(l.object_key, 6) FROM accounted a
+  JOIN storage_usage_ledger l ON l.namespace_id = a.namespace_id
+  WHERE l.occurred_at > now() - interval '24 hours' AND l.reason = 'payload.insert' AND l.object_key LIKE 'blob:%'),
+pinned AS MATERIALIZED (
+  SELECT DISTINCT published_doc AS hash FROM doc_read_block_preparations_v3 WHERE published_doc IS NOT NULL),
+classed AS MATERIALIZED (
+  SELECT rb.repo_id, rb.kind, rb.hash,
+         CASE WHEN rb.kind IN ('memory', 'memory_chunk') THEN 'A'
+              WHEN rb.kind <> 'doc' THEN 'kept'
+              WHEN EXISTS (SELECT 1 FROM named n WHERE n.repo_id = rb.repo_id AND n.hash = rb.hash) THEN '1 kept: named by a report'
+              WHEN EXISTS (SELECT 1 FROM unreadable u WHERE u.repo_id = rb.repo_id) THEN '2 kept: its repository has a pending or recent job that cannot be read'
+              WHEN NOT EXISTS (SELECT 1 FROM accounted a WHERE a.repo_id = rb.repo_id AND (a.repository_id IS NOT NULL OR a.namespace_id IS NOT NULL))
+                THEN '3 kept: its repository has no storage accounting to date it'
+              WHEN EXISTS (SELECT 1 FROM recent x WHERE x.repo_id = rb.repo_id AND x.hash = rb.hash)
+                THEN '4 kept: a job pending, or created, retried or leased in the last 7 days names it'
+              WHEN EXISTS (SELECT 1 FROM fresh f WHERE f.repo_id = rb.repo_id AND f.hash = rb.hash)
+                THEN '5 kept: uploaded in the last 24 hours (its report may be on its way)'
+              WHEN EXISTS (SELECT 1 FROM pinned p WHERE p.hash = rb.hash) THEN '6 kept: a read preparation is published to it'
+              ELSE 'B' END AS class
+  FROM repo_blobs rb),
 held AS MATERIALIZED (
-  SELECT rb.repo_id, rb.kind, rb.hash, r.repository_id, w.owner_namespace_id AS namespace_id,
-         (rb.kind IN ('memory', 'memory_chunk')
-          OR (rb.kind = 'doc'
-              AND NOT EXISTS (SELECT 1 FROM named n WHERE n.repo_id = rb.repo_id AND n.hash = rb.hash)
-              AND NOT EXISTS (SELECT 1 FROM recent x WHERE x.repo_id = rb.repo_id AND x.hash = rb.hash)
-              AND NOT EXISTS (SELECT 1 FROM unreadable u WHERE u.repo_id = rb.repo_id))) AS goes
-  FROM repo_blobs rb JOIN repos r ON r.id = rb.repo_id LEFT JOIN repositories w ON w.id = r.repository_id),
+  SELECT c.repo_id, c.hash, a.repository_id, a.namespace_id, c.class IN ('A', 'B') AS goes
+  FROM classed c JOIN accounted a ON a.repo_id = c.repo_id),
 space AS (
   SELECT namespace_id, hash FROM held WHERE namespace_id IS NOT NULL GROUP BY 1, 2 HAVING bool_and(goes)),
 repository AS (

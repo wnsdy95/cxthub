@@ -329,7 +329,10 @@ cxtd index --migrations ./schemas/db/migrations
 ```
 
 It reads `CXT_POSTGRES_DSN` from the environment and never prints it. For a local
-loopback development store, use `cxtd index --data ./cxt-data`.
+loopback development store, use `cxtd index --data ./cxt-data`. A document it
+cannot index does not stop it: it indexes the others, and its error at the end
+says how many failed and names the first 20. Running it again tries only the
+documents still without an index.
 
 The web application reads the same conversations through the session routes
 of the REST API (`GET /repos/{repoID}/anchored-sessions/{provider}/{sessionID}/events`

@@ -168,7 +168,7 @@ keeps it among the candidates meanwhile. No document is deleted. With it comes
 what no server source reads and the server's own rules would not keep: the
 memory grants of the capture approach, documents no session report of their
 repository names, and search rows no event uses.
-`schemas/db/maintenance/cleanup_measure.sql` measures both beforehand, read
+`schemas/db/cleanup/cleanup_measure.sql` measures both beforehand, read
 only. Follow [Upgrading to 0189](#upgrading-to-0189).
 
 There is no automatic destructive schema downgrade. Do not remove Codex
@@ -680,10 +680,10 @@ when each cxt uploads its sessions again.
 
 ### Upgrading to 0189
 
-A database that holds 0188 needs only 0189. 0189 and
+A database that holds 0188 needs only 0189. 0189 and the cleanup script
 `schemas/db/cleanup/cleanup_delete.sql` destroy data that no server source
-reads: get the owner's approval for both before the window, and take the
-backups below before either runs.
+reads. Get the owner's approval for both, rehearse on a point-in-time copy,
+and take the backups below before either runs on production.
 
 What goes:
 
@@ -696,11 +696,21 @@ What goes:
   - B. the grants of documents that no session report of the same repository
     names, stored (`anchored_sessions`) or kept after a replacement
     (`anchored_session_replaced_reports`): the rule by which the server itself
-    deletes a document a replaced report no longer names. It keeps a document
-    a finalization job names that is pending or was created in the last 7 days
-    (an upload in flight), every document of a repository whose pending or
-    recent job cannot be read, and a document a read preparation of a running
-    job is published to.
+    deletes a document a replaced report no longer names. No server route
+    reads a document except through a report that names it. B keeps:
+    - a document whose grant storage accounting recorded in the last 24 hours
+      (`payload.insert` in the repository's or the space's ledger). cxt
+      uploads a conversation's documents and sends the report that names them
+      in another request; a report naming a document that is gone is refused
+      (`content_not_held`), and cxt sends the conversation again only on its
+      next run, which an ephemeral or cloud session may not have;
+    - every document of a repository without storage accounting, which is
+      what dates a grant;
+    - a document a finalization job names that is pending, or was created,
+      retried or leased in the last 7 days (a job id used again keeps its
+      first `created_at`), and every document of a repository with such a
+      job that cannot be read;
+    - a document a read preparation of a running job is published to.
   - C. once 0189 has run, the search rows (`doc_search_events_v2`) no event of
     the v3 index uses: those only the dropped v2 events used.
 
@@ -708,13 +718,8 @@ What goes:
   it: its read index, range rows and legacy byte stages go with it through
   `ON DELETE CASCADE`, and storage accounting releases its bytes through its
   own triggers (a `payload.delete` ledger row per object, for the space and for
-  the repository). Each batch is one transaction of one repository and takes
-  the locks the server takes for the same change, in the same order: the
-  shared identity-access lock and the repository lock every upload, report and
-  job takes first, then the raw representation lock of each body and the body
-  rows. Under them it checks again whether a report names the document. A lock
-  it cannot take within `lock_timeout` (2 s) leaves that repository for the
-  next run. Without `cxt.cleanup_apply=on` it only counts.
+  the repository). A guard trigger that refuses a deletion leaves its
+  repository for a later run instead of stopping the run.
 
 What stays, although nothing in the server reads part of it:
 
@@ -734,106 +739,230 @@ What stays, although nothing in the server reads part of it:
   The chunks of the documents B deletes become such orphans.
 - Bodies no repository holds (`K2` of the measurement).
 
-Measure first, as the migration principal, from inside the database's
-private network, and keep the output:
+#### Where it runs, and what it does to the service
 
-```sh
-psql "$CXT_POSTGRES_DSN" -X -P pager=off -f schemas/db/maintenance/cleanup_measure.sql > cleanup-before.txt
-psql "$CXT_POSTGRES_DSN" -X -v ON_ERROR_STOP=1 -f schemas/db/cleanup/cleanup_delete.sql
-```
+[`deploy/render-cleanup.yaml`](../deploy/render-cleanup.yaml) holds two
+one-off jobs that run from inside the database's private network, as the
+account `cxthub-api` uses, so the IP allow list stays closed:
 
-`R3` is what 0189 returns at once, `R3b` the held documents only the v2 index
-covers, `R4` to `R7` what the script deletes and what each space and
-repository gives back, `K1` to `K3` what stays. The second command only
-counts (its `NOTICE` lines). Where no shell reaches the private network, the
-one-off job of `deploy/render-content-measure.yaml` runs the measurement with
-`MEASURE_FILES=cleanup_measure.sql`, as the API's account; a statement on a
-table that account may not read prints its error and the others run.
+- `cxthub-cleanup` runs `cleanup_measure.sql`, read only, then
+  `cleanup_delete.sql`, which only counts unless `CLEANUP_APPLY=true`.
+  `CLEANUP_STEPS` (`A`, `B`, `C` or a list), `CLEANUP_BATCH` (grants per batch,
+  200; C takes five times as many search rows), `CLEANUP_PAUSE` (such as
+  `500ms`, after each batch), `CLEANUP_MAX_BATCHES` (stop each step after that
+  many batches; 0, the default, does not) and `CLEANUP_MEASURE=false` (leave
+  the measurement out) are passed on as the script's `cxt.cleanup_` settings.
+  Its log prints the measurement, then one line per step: what it deleted, in
+  how many batches, its longest batch, the write-ahead log it wrote, and the
+  repositories it left for a later run.
+- `cxthub-read-index` runs `cxtd index` of this release (see [MCP](MCP.md)).
+  It verifies the schema first, so it refuses to run before 0189.
 
-The window is the one for [0188](#upgrading-to-0188), with a full backup:
+Create a Blueprint from the file; each job changes nothing until it is run by
+hand. From a shell inside the private network, the same is
+`PGOPTIONS='-c cxt.cleanup_apply=on -c cxt.cleanup_steps=A' psql "$CXT_POSTGRES_DSN" -X -v ON_ERROR_STOP=1 -f schemas/db/cleanup/cleanup_delete.sql`.
+
+Each batch is one transaction of one repository, which takes the locks the
+server takes for the same change, in the same order: the shared
+identity-access lock and the repository lock, then the raw representation
+lock of each body and the body rows. Report writes and job enqueues take the
+repository lock too; claiming and finishing a job do not, but neither can make
+a listed document named. Under those locks the script checks whether a report
+or a pending or recent job of the repository changed since it listed the
+documents, and if one did, checks each document again. While a batch runs:
+
+- uploads, reports and jobs of that repository wait for it, and so does
+  every upload in the same space, because the storage triggers hold the
+  space's `storage_accounts` row and the repository's
+  `storage_repository_accounts` row until the batch commits. A batch took
+  about a second at most locally (below); `CLEANUP_BATCH` makes it shorter.
+- a lock the script waits for longer than `lock_timeout` (500 ms, below the
+  server's `deadlock_timeout` of 1 s) makes the script, not the server, give
+  up: it leaves that repository for a later run.
+
+To stop a run, cancel the job's run on Render, or press Ctrl-C in `psql`, or
+from another session run
+`SELECT pg_cancel_backend(pid) FROM pg_stat_activity WHERE application_name = 'cxthub-cleanup-delete'`.
+The batch in progress rolls back; the committed ones stay deleted, and a run
+started again lists what is left.
+
+#### Disk and write-ahead log
+
+The database used about 15.7 of its 20 GB on 2026-12-01, and point-in-time
+recovery archives every write-ahead log segment, which the disk holds until
+it is archived. Deleting writes about as much log as it deletes, or more:
+locally A wrote 482 MB for 0.44 GB of bodies, B 3.7 GB for 2.6 GB of bodies
+(with the v2 events of the documents only v2 indexed), and C 78 MB. So:
+
+- run one step at a time (`CLEANUP_STEPS=A`, then `B`, then `C`), and split
+  a large step with `CLEANUP_MAX_BATCHES`, which stops it after that many
+  batches; the next run goes on with what is left. Locally one batch of B
+  wrote about 40 MB of log, so `CLEANUP_MAX_BATCHES=25` keeps a run near
+  1 GB; `R5` and `R6` of the measurement say how much a step will delete;
+- between runs, check the database's disk and write-ahead log on its Render
+  metrics page, and wait until the log is back to its usual size;
+- keep at least twice a run's log free; with less, give the runs a pause
+  (`CLEANUP_PAUSE=1s`) and fewer batches, or stop and free space first;
+- deleted rows only become free space inside their tables (see below): the
+  disk does not get emptier until `VACUUM FULL`, whose rule is below.
+
+#### Backups
 
 1. Write down the time, and check that the database's point-in-time recovery
-   (on Render, the production database's point-in-time recovery, as for
-   [a replaced session report](#recovering-from-a-point-in-time-copy)) reaches
-   back to it. That is the first way back.
-2. Stop the API and MCP of the previous release.
-3. Take a full backup with owners and rights, from inside the private network
-   (or from a point-in-time copy of that moment), and check that it reads
-   back: `pg_dump --format=custom --file=before-0189.dump "$CXT_POSTGRES_DSN"`
-   and `pg_restore --list before-0189.dump`. A schema-only backup is not
-   enough: the rows are what goes.
-4. Apply with the operator image of this release: `--apply` prints
-   `{"mode":"apply","applied":1,"verified":true}`. 0189 takes an
-   `ACCESS EXCLUSIVE` lock on the two tables it drops and the two views it
+   reaches back to it (on Render, the production database's point-in-time
+   recovery, as for [a replaced session report](#recovering-from-a-point-in-time-copy)).
+   That is the first way back, for as long as the recovery window lasts.
+2. For afterwards, take a full dump of that moment from a point-in-time copy,
+   not from production: recover the copy as a new database, allow only the
+   operator computer's public IP address in the copy's access control, and on
+   that computer, on an encrypted disk with at least 20 GB free, run
+   `pg_dump --format=custom --file=before-0189.dump "$COPY_EXTERNAL_URL"`.
+   Expect about the database's size (around 16 GB): conversation bodies are
+   compressed already.
+3. Test the dump by restoring it into a scratch PostgreSQL 16 on that
+   computer:
+   `createdb before0189 && pg_restore --no-owner --no-acl --exit-on-error -d before0189 before-0189.dump`,
+   then compare `SELECT count(*)` of `blobs`, `repo_blobs` and
+   `anchored_sessions` with the copy. Drop the scratch database afterwards.
+   A schema-only dump is not enough: the rows are what goes.
+4. Keep the dump until the owner confirms the cleanup, then delete it: it
+   holds every conversation. Delete the copy once the dump has been tested.
+
+#### Rehearsal
+
+Rehearse the whole sequence on another point-in-time copy, recovered as a new
+database with only the operator computer's IP address allowed, before
+production. The owner runs it; nothing in it touches production.
+
+1. Against the copy, from the operator's computer: measure and count
+   (`psql "$COPY_EXTERNAL_URL" -X -P pager=off -f schemas/db/cleanup/cleanup_measure.sql`,
+   and `cleanup_delete.sql` without applying), then apply A and B
+   (`PGOPTIONS='-c cxt.cleanup_apply=on -c cxt.cleanup_steps=A,B'`).
+2. Apply 0189 to it with the operator image of this release, then C
+   (`-c cxt.cleanup_steps=C`).
+3. Index what only v2 indexed: build `cxtd` of this release
+   (`cd backend && go build -tags postgres -o "$HOME/cxtd" ./cmd/cxtd`) and run
+   `CXT_POSTGRES_DSN="$COPY_EXTERNAL_URL" "$HOME/cxtd" index --migrations schemas/db/migrations`.
+   It must end without naming a document it could not index.
+4. Check every named document: none is missing, and every one has an index,
+   which a read of it reads (an index is stored only for a body `cxtd index`
+   or the upload read and verified in full). Both counts must be 0:
+
+   ```sql
+   WITH named AS (
+     SELECT DISTINCT s.repo_id, p.part->>'doc' AS hash
+     FROM (SELECT repo_id, body FROM anchored_sessions
+           UNION ALL SELECT repo_id, body FROM anchored_session_replaced_reports) s
+     CROSS JOIN LATERAL jsonb_array_elements(CASE WHEN jsonb_typeof(s.body #> '{content,parts}') = 'array'
+                                                  THEN s.body #> '{content,parts}' ELSE '[]'::jsonb END) AS p(part)
+     WHERE jsonb_typeof(p.part->'doc') = 'string')
+   SELECT count(*) FILTER (WHERE NOT EXISTS (SELECT 1 FROM repo_blobs rb
+                                             WHERE rb.repo_id = n.repo_id AND rb.kind = 'doc' AND rb.hash = n.hash)) AS not_held,
+          count(*) FILTER (WHERE NOT EXISTS (SELECT 1 FROM doc_read_index_current i WHERE i.hash = n.hash)) AS not_indexed
+   FROM named n;
+   ```
+
+5. Write down how long each step took and the log it wrote: the copy has
+   production's data, which the local times below do not. Then delete the
+   copy.
+
+#### Order on production
+
+A and B change no schema and run with the release that serves now: until 0189
+is applied, the server can still be rolled back by deploying an earlier
+release. So:
+
+1. Take the backups above.
+2. Run `cxthub-cleanup` as it ships: it measures and counts. Keep the log.
+3. Set `CLEANUP_APPLY=true` and `CLEANUP_STEPS=A`, run it, and check disk and
+   log. Then `CLEANUP_STEPS=B`; run it again until no repository is left for
+   a later run. Set `CLEANUP_APPLY=false`.
+4. The window for 0189, as for [0188](#upgrading-to-0188): stop the API and
+   MCP of the previous release, apply with the operator image of this release
+   (`--apply` prints `{"mode":"apply","applied":1,"verified":true}`; 0189 takes
+   an `ACCESS EXCLUSIVE` lock on the two tables it drops and the two views it
    replaces, and briefly locks `blobs` and `doc_search_events_v2`, whose
-   foreign key triggers go with the tables. There is no rights step.
-5. Check without `--apply`, and deploy both services of this release (each
-   logs `schema: verified`).
+   foreign key triggers go with the tables; there is no rights step), check
+   without `--apply`, and deploy both services of this release (each logs
+   `schema: verified`).
+5. Run `cxthub-cleanup` with `CLEANUP_APPLY=true` and `CLEANUP_STEPS=C`, then
+   set `CLEANUP_APPLY=false`.
+6. Run `cxthub-read-index` once. Until it has run, every read of a document
+   only v2 indexed builds its index in memory, since reads run in a read-only
+   snapshot. A document it names as one it could not index cannot be read by
+   the server either: tell the owner.
+7. Run `cxthub-cleanup` as it ships to measure again: `R2` lists no memory
+   kind, and `R4` and `R5` delete nothing more. Remove both jobs'
+   `CXT_POSTGRES_DSN` and delete the jobs.
 
-Then, while the server serves (or before step 5, with nothing running):
-
-6. Delete: `PGOPTIONS='-c cxt.cleanup_apply=on' psql "$CXT_POSTGRES_DSN" -X -v
-   ON_ERROR_STOP=1 -f schemas/db/cleanup/cleanup_delete.sql`. Each step
-   prints what it deleted, in how many batches, its longest batch (the
-   longest a repository's uploads waited for it), and the repositories left
-   for a later run; run it again until none is left. A CLI that uploaded a
-   document just before B deleted it and names it afterwards is answered
-   `content_not_held` and sends the conversation again. Batches are 200
-   grants (1,000 search rows); `-c cxt.cleanup_batch=N` changes that.
-7. Index what only v2 indexed: `cxtd index` (see [MCP](MCP.md)), with the
-   database account the API uses. Until it has run, every read of such a
-   document builds its index in memory, since reads run in a read-only
-   snapshot.
-8. Measure again (`cleanup_measure.sql`): `R2` lists no memory kind, `R4` and
-   `R5` delete nothing more.
-
-On local PostgreSQL 16 (128 MB of shared buffers), with an 8.24 GB database
+On local PostgreSQL 16 (128 MB of shared buffers), with an 8.27 GB database
 of 45,900 bodies (5.28 GB), 46,200 grants, 1.72 million search rows and
-819,000 v2 events, in that order: `cleanup_measure.sql` took 12 s, the dry
-run under 1 s, `--apply` of 0189 0.7 s (the database went from 8.24 to
-7.73 GB), A 6.5 s (15,900 grants, 15,600 bodies; longest batch 0.13 s),
-B 13.5 s (14,251 documents, 2.58 GB of bodies; longest batch 1.0 s), C 58 s
-(695,770 rows; longest batch 0.33 s). Run before 0189, B also deletes the v2
-events of the documents it deletes and took 47 s. Production has less memory
-and slower disks; the counts of `cleanup_measure.sql` scale these times.
+819,000 v2 events, in this order: the measurement and the dry run took
+9.5 s; A 6.9 s (15,900 grants, 15,600 bodies; longest batch 0.11 s; 482 MB of log);
+B 49 s (14,191 documents, 2.6 GB of bodies; longest batch 1.25 s; 3.7 GB of log); `--apply` of 0189
+0.8 s (193 kB of log; the database went from 8.27 GB to
+7.77 GB); C 11.8 s (92,702 search rows; longest batch 0.36 s; 78 MB of log).
+Production has less memory and slower disks; the counts of the measurement
+scale these times, and the rehearsal measures them.
 
 Deleted rows are free space inside their tables, which new rows reuse once
 (auto)vacuum has run; the database does not get smaller on disk. Locally the
-size stayed 7.74 GB after `VACUUM`. To give the space back to the file
-system, `VACUUM FULL blobs, doc_search_events_v2` rewrites the two tables
-(locally 14 s and 25 s, to 3.89 GB in all). It takes an `ACCESS EXCLUSIVE`
-lock, so run it in a window with the services stopped, and it needs free disk
-for the new copy of each table and its indexes (`R1`'s `total_bytes` less what
-went): check the free space first, and rewrite the smaller table first if it
-is short.
+size stayed 7.76 GB after `VACUUM` (which wrote 430 MB of log). To give the space back to the file
+system, `VACUUM FULL doc_search_events_v2` and then `VACUUM FULL blobs`
+rewrite the two tables (locally 25 s and 14 s, writing 1.0 GB
+and 2.5 GB of log, to 4.03 GB in all). Each takes an
+`ACCESS EXCLUSIVE` lock, so run it in a window with the services stopped.
+Start one only when the disk has free space for the new copy of the table and
+its indexes (`R1`'s `total_bytes` less what went) plus the log it writes,
+about as much again, and rewrite the smaller table first.
 
 To see that it worked, as the operator:
 
 ```sql
 SELECT version FROM schema_migrations WHERE version = '0189_drop_read_index_v2.sql';
 SELECT to_regclass('public.doc_read_indexes_v2'), to_regclass('public.doc_read_events_v2');  -- both NULL
-SELECT count(*) FROM repo_blobs WHERE kind IN ('memory', 'memory_chunk');                    -- 0 after step 6
+SELECT count(*) FROM repo_blobs WHERE kind IN ('memory', 'memory_chunk');                    -- 0 after step 3
 SELECT count(*) FROM storage_accounts a
  WHERE a.current_bytes <> (SELECT COALESCE(sum(bytes), 0) FROM storage_usage_objects o WHERE o.namespace_id = a.namespace_id);  -- 0
 ```
 
 Then open the Sessions tab of a repository and read and search a session.
 
-Going back. 0189 cannot be rolled back by deploying the previous release: its
-API, MCP and `cxt-admin migrate` refuse a database that holds 0189 (`schema
-mismatch`). Neither 0189 nor the script can be undone from the database.
+#### Going back
 
-- To go back entirely, stop this release, recover the database to the time
-  of step 1 (point-in-time recovery, as a new database), or restore
+Neither the script nor 0189 can be undone from the database.
+
+- After A and B, before 0189: the server runs as before and can be rolled
+  back by deploying an earlier release; the deleted rows come back only from
+  a backup.
+- After 0189: the previous release refuses the database (its API, MCP and
+  `cxt-admin migrate` say `schema mismatch`).
+- To go back entirely, stop the services, recover the database to the time of
+  the backups (point-in-time recovery, as a new database), or restore
   `before-0189.dump` into an empty database keeping its owners and rights
   (not `--no-acl`), rotate the epoch of every restored repository as for
-  [Upgrading to 0171](#upgrading-to-0171), and start the previous release
-  against it. What was written after the backup is lost.
-- To bring back one deleted document and keep everything else, recover a
-  copy as above, and as the migration principal copy its `blobs` row (if
-  production no longer has it) and its `repo_blobs` row from the copy into
-  production in one transaction. Storage accounting counts it again through
-  its triggers; run `cxtd index` to index it again.
+  [Upgrading to 0171](#upgrading-to-0171), and start the release that matches
+  its schema. What was written after the backup is lost.
+- One conversation. A deleted document was named by no report, and the server
+  reads a document only through a report that names it, so nothing a reader
+  could open is gone. A document matters again only for a session that should
+  name it:
+  - if a computer still has the session, its next cxt run uploads the
+    conversation again (the server answers `content_not_held` to a report
+    naming the deleted document): nothing needs restoring;
+  - otherwise, from a point-in-time copy of a moment before the run: in one
+    production transaction, as the migration principal, take the repository
+    lock and each body's raw representation lock as `cleanup_delete.sql`
+    does, then copy the document's `blobs` row and its `repo_blobs` grant of
+    kind `doc`. If its body is a chunk manifest (it starts with the zstd
+    bytes `28 b5 2f fd`), also copy each chunk it names, its `blobs` row and
+    its `repo_blobs` grant of kind `chunk`, where production no longer has
+    them (the orphan chunk cleanup may have removed them since); the copy's
+    finalization job of the document lists them in its payload, under
+    `manifest.chunks` or `root_manifest.chunks`. Storage accounting counts
+    what comes back through its own triggers. A report must then name the
+    document before the cleanup runs again, or B deletes it again, and only
+    cxt stores a report; `cxtd index` indexes it.
 
 ### Upgrading to 0188
 
