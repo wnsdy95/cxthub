@@ -3,6 +3,8 @@ package selfupdate
 import (
 	"errors"
 	"os"
+
+	"github.com/wnsdy95/cxthub-cli/internal/domain"
 )
 
 // notOnThisSystem says why cxt does not update itself on Windows yet. A
@@ -12,8 +14,8 @@ import (
 // problem of the state, and Store.Switches reads no /etc/cxt/update.json,
 // which any user may create on Windows (C:\etc\cxt\update.json). Everything
 // below fails closed as well, so that a path this misses refuses instead of
-// replacing a file.
-const notOnThisSystem = "cxt does not replace itself on Windows yet"
+// replacing a file. It names the command that updates cxt on Windows.
+const notOnThisSystem = "cxt does not replace itself on Windows yet; update it by running the install command again: " + domain.WindowsInstallScriptLine
 
 // identityOf is unknown: Install refuses a program whose identity it does
 // not know.

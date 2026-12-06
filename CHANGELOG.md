@@ -9,6 +9,28 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- `cxt` for Windows 10 and 11, on x64 and Arm (cxt 0.4.0). Install it in
+  PowerShell, not as administrator, with
+  `irm https://raw.githubusercontent.com/wnsdy95/cxthub/main/distrib/install.ps1 | iex`
+  (Windows PowerShell 5.1 or PowerShell 7). The script installs
+  `%LOCALAPPDATA%\Programs\cxt\cxt.exe` (or `CXT_INSTALL_DIR`) and adds
+  the folder to your user `PATH`. Before it replaces anything, it verifies
+  the release's signed statement `cxt-release-2.txt` against the cxt release
+  keys, checks the zip, its entries and `cxt.exe` against it (and
+  `CXT_SHA256` when given), and starts the new program. It moves a running
+  `cxt.exe` aside instead of overwriting it. Everything else works as on
+  macOS and Linux: `cxt setup`, the Git hooks (through Git for Windows),
+  Claude Code's hooks, the collector, uploads and `cxt doctor`. Codex
+  sessions need the `sqlite3` program (`winget install SQLite.SQLite`). cxt
+  does not update itself on Windows yet: `cxt update` says to run the install
+  command again, which updates it. In Git Bash, the macOS and Linux installer
+  prints the PowerShell command. docs/INSTALLATION.md has the details.
+- Releases carry `cxt_windows_amd64.zip` and `cxt_windows_arm64.zip`, which
+  the owner rebuilds and compares byte for byte before signing, as for macOS
+  and Linux. They also carry a second signed statement, `cxt-release-2.txt`,
+  which lists every platform, Windows included; SECURITY.md shows how to
+  check it by hand. `cxt-release.txt` and the four `.tar.gz` archives are
+  unchanged, so every cxt from 0.3.2 on keeps updating as before.
 - The web app can delete a repository, an organization or an enterprise from
   its settings, for those the server allows, after the name is typed.
 - The web app shows the CXTHub logo as its browser tab icon and as the icon
@@ -55,12 +77,31 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   `blob_remote_deletions` and makes the storage counts read a moved body's
   stored size; run `schemas/db/runtime_rights/0197.sql` right after it.
 
+### Removed
+
+- `CXT_WINDOWS_PREVIEW`: a Windows build of `cxt` now runs every command.
+  Before, it ran only `version`, `help` and `doctor`, and its hooks ended at
+  once.
+
 ### Fixed
 
 - The billing page no longer says a payment waits for approval at PayPal after
   an abandoned checkout is older than 72 hours or a later subscription of the
   same space activated, and an organization removed from its enterprise no
   longer reads as still covered by its Enterprise plan.
+
+### Upgrade notes
+
+- macOS and Linux: nothing to do; computers with automatic updates on install
+  cxt 0.4.0 by themselves, as before.
+- Windows: install cxt with the PowerShell command above, open a new
+  terminal, restart Claude Code and your editor, and run `cxt setup` in each
+  repository. To update, run the install command again. Repositories in
+  folders OneDrive syncs, and a clone used from both Windows and WSL, are not
+  supported yet; `cxt doctor` says when either applies.
+- Release signing: `scripts/sign-release.sh` now signs two statements, so a
+  FIDO key asks for two touches (four with `--bridge-key`), and it needs
+  Info-ZIP's `unzip`, which macOS has (docs/RELEASING.md).
 
 ## [0.3.5] - 2026-12-06
 

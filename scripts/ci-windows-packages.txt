@@ -40,8 +40,7 @@
 ./internal/adapters/remotecfg
 ./internal/adapters/storage
 
-# The Windows build's guard, and self-update failing closed on Windows.
-./cmd/cxt TestWindowsPreviewGuard
+# Self-update failing closed on Windows.
 ./internal/adapters/selfupdate TestWindowsFailsClosed
 # Windows' own errors for a refused write and a full disk.
 ./internal/adapters/selfupdate TestSandboxedWriteAndFullDiskAreTemporary
@@ -49,6 +48,10 @@
 # Folders and the SQLite URI as Windows names them.
 ./internal/adapters/sessionrecords TestSQLiteImmutableURINamesWindowsPathsAsSQLiteReadsThem
 ./internal/adapters/githooks TestWindowsScriptsWithBackslashesAreRewritten
+
+# The session send counter, replaced while another run reads it: the rename
+# waits for the reader.
+./internal/adapters/gitctx TestSendingReplacesTheCounterWhileARunReadsIt
 
 # Processes, terminals and the folder a repository is in.
 ./internal/adapters/hostcheck

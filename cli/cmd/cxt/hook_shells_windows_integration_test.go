@@ -56,7 +56,7 @@ func TestWindowsAgentHookCommandRunsThroughEveryShell(t *testing.T) {
 		"PATH=" + base + string(os.PathListSeparator) + os.Getenv("PATH"),
 		"HOME=" + home, "USERPROFILE=" + home,
 		"APPDATA=" + filepath.Join(home, "AppData", "Roaming"), "LOCALAPPDATA=" + filepath.Join(home, "AppData", "Local"),
-		"CXT_AUTO_UPDATE=off", "CXT_WINDOWS_PREVIEW=1",
+		"CXT_AUTO_UPDATE=off",
 	}
 	// The command cxt setup writes into the agents' settings, bare: the
 	// shell finds cxt.exe on PATH.

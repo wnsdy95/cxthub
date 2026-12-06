@@ -41,6 +41,8 @@ const ROW = 46;
 const LANE_COLORS = ['#16181d', '#2e7d5b', '#8250df', '#b4452c', '#0969da', '#bf8700'];
 /** How cxt is installed, as the README and the landing page give it. */
 const CXT_INSTALL = 'curl -fsSL https://raw.githubusercontent.com/wnsdy95/cxthub/main/distrib/install | sh';
+/** The same on Windows, in PowerShell. */
+const CXT_INSTALL_WINDOWS = 'irm https://raw.githubusercontent.com/wnsdy95/cxthub/main/distrib/install.ps1 | iex';
 
 export function AnchoredView({ repo, member = true, manage = false, archived = false, selection, href, setupAddress }: {
   repo: Repo; selection?: AnchoredSelection; href: AnchoredHref;
@@ -260,7 +262,10 @@ export function AnchoredView({ repo, member = true, manage = false, archived = f
           <div className="empty-box anchor-setup">
             <p>{t('anchored.emptySetupLead')}</p>
             <ol>
-              <li>{t('anchored.emptySetupInstall')} <CopyCommand text={CXT_INSTALL} /></li>
+              <li>
+                {t('anchored.emptySetupInstall')} <CopyCommand text={CXT_INSTALL} />{' '}
+                {t('anchored.emptySetupInstallWindows')} <CopyCommand text={CXT_INSTALL_WINDOWS} />
+              </li>
               <li>{t('anchored.emptySetupRun')} <CopyCommand text={`cxt setup ${setupAddress ?? '<address>'}`} /></li>
             </ol>
             <p><Rich>{t('anchored.emptyPushHint')}</Rich></p>

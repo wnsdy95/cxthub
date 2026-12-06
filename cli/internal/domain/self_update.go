@@ -823,6 +823,9 @@ const (
 	InstallScriptLine     = "curl -fsSL https://raw.githubusercontent.com/wnsdy95/cxthub/main/distrib/install | sh"
 	InstallScriptSudoLine = "curl -fsSL https://raw.githubusercontent.com/wnsdy95/cxthub/main/distrib/install | sudo sh"
 	GoInstallLine         = "go install github.com/wnsdy95/cxthub-cli/cmd/cxt@latest"
+	// WindowsInstallScriptLine installs and updates cxt on Windows, in
+	// PowerShell (distrib/install.ps1).
+	WindowsInstallScriptLine = "irm https://raw.githubusercontent.com/wnsdy95/cxthub/main/distrib/install.ps1 | iex"
 	// ConsentQuestion is asked once, in a terminal; the answer defaults to yes.
 	ConsentQuestion = "Install cxt updates automatically? cxt checks once a day and installs signed releases. [Y/n] "
 	// DeclineWarning is shown when automatic updates are off, and again at

@@ -1800,6 +1800,11 @@ exits 0. The install script runs it.
 files it keeps there would then belong to root. To update a cxt that root
 owns, run the install script with `sudo`, or move cxt into a folder you own.
 
+On Windows, cxt does not replace itself yet and keeps no update state:
+`cxt update` and its subcommands change nothing and print the command that
+updates it, the install script run again in PowerShell
+(`irm https://raw.githubusercontent.com/wnsdy95/cxthub/main/distrib/install.ps1 | iex`).
+
 A development build (`go build`, `make build`, a snapshot) is never updated;
 `cxt update` says how to install a release. A build made with
 `go install ...@vX.Y.Z` is never replaced: `cxt update` and a daily notice say
@@ -2025,7 +2030,6 @@ section of this reference that describes it.
 | `CXT_SECRETS_PASSPHRASE` | Passphrase fallback for encrypted secret-mask sharing |
 | `CXT_CODEX_BIN` | Path of a Codex program for the opt-in test that checks what cxt reads against what Codex writes |
 | `CXT_AUTO_UPDATE` | `off`, `0` or `false` stops automatic update checks; `on`, `1` or `true` turns automatic installs on while nobody has answered the question, also in CI, but never over an answered no or `cxt update auto off`. It does not affect `cxt update` |
-| `CXT_WINDOWS_PREVIEW=1` | Lets a Windows build of `cxt` run every command, unsupported. Until `cxt` is released for Windows, a Windows build (from source or `go install`) runs only `version`, `help` and `doctor`; the agent hooks (`cxt hook`) and the Git hooks that `cxt hooks install` adds end at once without doing anything |
 
 Do not expose tokens, passphrases, or private session content in command output,
 shell history, issue reports, or CI logs.

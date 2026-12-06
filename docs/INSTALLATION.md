@@ -26,8 +26,8 @@ Published `cxt` binaries support:
 
 - macOS on arm64 or amd64;
 - Linux on arm64 or amd64;
-- Windows 10 or 11 on x64 or Arm, from the first release with Windows
-  programs ([Install on Windows](#install-on-windows));
+- Windows 10 or 11 on x64 or Arm, from cxt 0.4.0
+  ([Install on Windows](#install-on-windows));
 - Git 2.28 or newer (on Windows, Git for Windows);
 - at least one supported coding agent, Claude Code or Codex, whose session
   records `cxt` reads; and
@@ -37,9 +37,6 @@ Published `cxt` binaries support:
 The installer also requires `curl`, `tar`, and either `sha256sum` or `shasum`;
 the Windows installer PowerShell and the `ssh-keygen` of OpenSSH 8.1 or later,
 which Git for Windows has ([Install on Windows](#install-on-windows)).
-Native Windows archives are not currently published. Until they are, a
-Windows build from source runs only `cxt version`, `cxt help` and
-`cxt doctor` (see `CXT_WINDOWS_PREVIEW` in [the CLI reference](CLI.md#environment-variables)).
 
 Source builds additionally require:
 
@@ -90,8 +87,8 @@ The version should match a published
 
 ## Install on Windows
 
-Releases from the first one with Windows programs carry
-`cxt_windows_amd64.zip` and `cxt_windows_arm64.zip`. Install with
+From cxt 0.4.0, releases carry `cxt_windows_amd64.zip` and
+`cxt_windows_arm64.zip`. Install with
 `distrib/install.ps1`, in PowerShell (Windows PowerShell 5.1 or PowerShell 7),
 **not** as administrator:
 

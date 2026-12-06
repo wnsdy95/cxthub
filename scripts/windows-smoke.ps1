@@ -10,9 +10,10 @@
 #
 # Each gets "{}" on standard input, as Claude Code gives a hook its event.
 # A hook must not print a "cxt hook:" line or a panic on standard error,
-# nor note a crash in the scratch home. Used by the release-windows-snapshot
-# job of .github/workflows/ci.yml on the Windows programs a release
-# snapshot publishes:
+# nor note a crash in the scratch home. Used by the cli-windows job of
+# .github/workflows/ci.yml on each change's own build, and by the
+# release-windows-snapshot job on the Windows programs a release snapshot
+# publishes:
 #
 #   pwsh -File scripts/windows-smoke.ps1 -Program C:\path\cxt.exe -Version X.Y.Z
 #

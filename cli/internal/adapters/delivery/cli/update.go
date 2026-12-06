@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"runtime"
 	"strings"
 	"time"
 
@@ -279,7 +280,11 @@ func writeUpdateStatus(w io.Writer, facts domain.UpdateFacts, report domain.Upda
 	}
 	switch facts.Kind {
 	case domain.BuildDev:
-		fmt.Fprintf(w, "cxt %s at %s (a development build, which cxt never updates; install a release with: %s)\n", facts.Running, facts.Path, domain.InstallScriptLine)
+		line := domain.InstallScriptLine
+		if runtime.GOOS == "windows" {
+			line = domain.WindowsInstallScriptLine
+		}
+		fmt.Fprintf(w, "cxt %s at %s (a development build, which cxt never updates; install a release with: %s)\n", facts.Running, facts.Path, line)
 		return
 	case domain.BuildGoInstall:
 		fmt.Fprintf(w, "cxt %s at %s (built with go install, which cxt does not replace; update it with: %s)\n", facts.Running, facts.Path, domain.GoInstallLine)
