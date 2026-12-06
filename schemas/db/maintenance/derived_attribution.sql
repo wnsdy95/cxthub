@@ -31,7 +31,7 @@ FROM pg_roles r
 CROSS JOIN (VALUES ('public.anchored_sessions'), ('public.repo_blobs'), ('public.blobs'), ('public.repos'),
                    ('public.repositories'), ('public.storage_accounts'), ('public.doc_finalization_jobs'),
                    ('public.doc_read_index_current'), ('public.doc_read_event_locations_current'),
-                   ('public.doc_read_indexes_v2'), ('public.doc_read_events_v2'), ('public.doc_search_events_v2'),
+                   ('public.doc_search_events_v2'),
                    ('public.doc_read_indexes_v3'), ('public.doc_read_blocks_v3'), ('public.doc_read_block_events_v3'),
                    ('public.doc_read_block_locations_v3'), ('public.doc_read_block_preparations_v3'),
                    ('public.doc_range_indexes_v1'), ('public.doc_range_pages_v1'), ('public.doc_range_generations_v2'),
@@ -48,7 +48,7 @@ SELECT c.relname, c.relkind, c.relowner::regrole AS owner,
        s.n_live_tup, s.n_dead_tup, s.n_tup_ins, s.n_tup_del, s.last_autovacuum, s.last_vacuum
 FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace AND n.nspname = 'public'
 LEFT JOIN pg_stat_user_tables s ON s.relid = c.oid
-WHERE c.relname IN ('blobs', 'repo_blobs', 'doc_read_indexes_v2', 'doc_read_events_v2', 'doc_search_events_v2',
+WHERE c.relname IN ('blobs', 'repo_blobs', 'doc_search_events_v2',
                     'doc_read_indexes_v3', 'doc_read_blocks_v3', 'doc_read_block_events_v3',
                     'doc_read_block_locations_v3', 'doc_read_block_preparations_v3',
                     'doc_range_indexes_v1', 'doc_range_pages_v1', 'doc_range_generations_v2',
@@ -88,7 +88,7 @@ SELECT CASE WHEN g.named THEN '1 named' WHEN g.other THEN '2b unnamed, hash also
        count(*) FILTER (WHERE jd.hash IS NOT NULL) AS with_job_row,
        count(*) FILTER (WHERE substring(b.bytes FROM 1 FOR 4) = '\x28b52ffd'::bytea) AS zstd_manifest,
        count(*) FILTER (WHERE EXISTS (SELECT 1 FROM doc_read_indexes_v3 x WHERE x.hash = rb.hash)) AS v3_indexed,
-       count(*) FILTER (WHERE EXISTS (SELECT 1 FROM doc_read_index_current x WHERE x.hash = rb.hash)) AS indexed_v3_or_v2,
+       count(*) FILTER (WHERE EXISTS (SELECT 1 FROM doc_read_index_current x WHERE x.hash = rb.hash)) AS indexed_current,
        sum(pg_column_size(b.bytes)) AS manifest_disk_bytes
 FROM repo_blobs rb JOIN blobs b ON b.hash = rb.hash JOIN grants g ON g.hash = rb.hash
 LEFT JOIN jobdoc jd ON jd.repo_id = rb.repo_id AND jd.hash = rb.hash
@@ -143,55 +143,9 @@ SELECT class, count(*) AS docs, sum(event_count) AS events, sum(location_rows) A
              / NULLIF(sum(sum(location_rows)) OVER (), 0))::bigint AS share_of_locations_bytes
 FROM per GROUP BY 1 ORDER BY 1;
 
-\echo == A7 documents readable only through the v2 part of the views (runtime can run this; v2-only means no v3 row)
-WITH named AS MATERIALIZED (
-  SELECT DISTINCT s.repo_id, p.part->>'doc' AS hash FROM anchored_sessions s
-  CROSS JOIN LATERAL jsonb_array_elements(CASE WHEN jsonb_typeof(s.body #> '{content,parts}') = 'array'
-                                               THEN s.body #> '{content,parts}' ELSE '[]'::jsonb END) AS p(part)
-  WHERE p.part->>'doc' IS NOT NULL),
-grants AS MATERIALIZED (
-  SELECT rb.hash, bool_or(rb.kind = 'doc' AND n.hash IS NOT NULL) AS named, bool_or(rb.kind = 'doc') AS doc
-  FROM repo_blobs rb LEFT JOIN named n ON rb.kind = 'doc' AND n.repo_id = rb.repo_id AND n.hash = rb.hash
-  GROUP BY rb.hash),
-v2only AS MATERIALIZED (
-  SELECT v.hash, v.event_count FROM doc_read_index_current v
-  WHERE NOT EXISTS (SELECT 1 FROM doc_read_indexes_v3 x WHERE x.hash = v.hash))
-SELECT CASE WHEN g.named THEN '1 named' WHEN g.doc THEN '2 unnamed' WHEN g.hash IS NOT NULL THEN '3 held only as another kind'
-            ELSE '4 held by no repository' END AS class,
-       count(*) AS v2_only_docs, sum(o.event_count) AS events, max(o.event_count) AS largest_doc_events
-FROM v2only o LEFT JOIN grants g ON g.hash = o.hash
-GROUP BY 1 ORDER BY 1;
-
-\echo == A8 [owner] the whole v2 pair by class, including documents a v3 row already shadows (events weighted by event_count)
-WITH named AS MATERIALIZED (
-  SELECT DISTINCT s.repo_id, p.part->>'doc' AS hash FROM anchored_sessions s
-  CROSS JOIN LATERAL jsonb_array_elements(CASE WHEN jsonb_typeof(s.body #> '{content,parts}') = 'array'
-                                               THEN s.body #> '{content,parts}' ELSE '[]'::jsonb END) AS p(part)
-  WHERE p.part->>'doc' IS NOT NULL),
-grants AS MATERIALIZED (
-  SELECT rb.hash, bool_or(rb.kind = 'doc' AND n.hash IS NOT NULL) AS named, bool_or(rb.kind = 'doc') AS doc
-  FROM repo_blobs rb LEFT JOIN named n ON rb.kind = 'doc' AND n.repo_id = rb.repo_id AND n.hash = rb.hash
-  GROUP BY rb.hash),
-per AS (
-  SELECT CASE WHEN g.named THEN '1 named' WHEN g.doc THEN '2 unnamed' WHEN g.hash IS NOT NULL THEN '3 held only as another kind'
-              ELSE '4 held by no repository' END AS class,
-         EXISTS (SELECT 1 FROM doc_read_indexes_v3 x WHERE x.hash = i.hash) AS shadowed_by_v3, i.event_count
-  FROM doc_read_indexes_v2 i LEFT JOIN grants g ON g.hash = i.hash)
-SELECT class, shadowed_by_v3, count(*) AS docs, sum(event_count) AS event_rows_expected,
-       round(pg_total_relation_size('public.doc_read_events_v2'::regclass) * sum(event_count)
-             / NULLIF(sum(sum(event_count)) OVER (), 0))::bigint AS share_of_events_v2_bytes
-FROM per GROUP BY 1, 2 ORDER BY 1, 2;
-
-\echo == A8b [owner] check that event_count matches the stored event rows (one index probe per v2 document)
-SELECT count(*) AS docs, sum(i.event_count) AS sum_event_count, sum(e.rows) AS stored_rows,
-       count(*) FILTER (WHERE e.rows <> i.event_count) AS docs_differing
-FROM doc_read_indexes_v2 i
-CROSS JOIN LATERAL (SELECT count(*) AS rows FROM doc_read_events_v2 x WHERE x.doc_hash = i.hash) e;
-
-\echo == A9 [owner for the v2 probe] search rows by what still uses them (one index probe per row)
+\echo == A9 search rows by what still uses them (one index probe per row)
 SELECT CASE WHEN EXISTS (SELECT 1 FROM doc_read_block_events_v3 e WHERE e.event_hash = t.hash) THEN '1 used by a v3 block'
-            WHEN EXISTS (SELECT 1 FROM doc_read_events_v2 e WHERE e.event_hash = t.hash) THEN '2 used only by v2 events'
-            ELSE '3 used by nothing' END AS use,
+            ELSE '2 used by nothing' END AS use,
        count(*) AS rows, sum(pg_column_size(t.search_text) + pg_column_size(t.search_lower)) AS value_bytes,
        round(pg_total_relation_size('public.doc_search_events_v2'::regclass)
              * sum(pg_column_size(t.search_text) + pg_column_size(t.search_lower))
@@ -207,8 +161,7 @@ WITH named AS MATERIALIZED (
   WHERE p.part->>'doc' IS NOT NULL)
 SELECT CASE WHEN NOT EXISTS (SELECT 1 FROM repo_blobs rb WHERE rb.repo_id = n.repo_id AND rb.kind = 'doc' AND rb.hash = n.hash) THEN '0 not held (report refused or content gone)'
             WHEN EXISTS (SELECT 1 FROM doc_read_indexes_v3 x WHERE x.hash = n.hash) THEN '1 v3 index'
-            WHEN EXISTS (SELECT 1 FROM doc_read_index_current v WHERE v.hash = n.hash) THEN '2 v2 index only'
-            ELSE '3 no index: rebuilt in memory on every read' END AS read_path,
+            ELSE '2 no index: rebuilt in memory on every read until cxtd index' END AS read_path,
        count(*) AS named_docs, count(DISTINCT n.repo_id) AS repos
 FROM named n GROUP BY 1 ORDER BY 1;
 

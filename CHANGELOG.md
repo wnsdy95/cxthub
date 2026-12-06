@@ -614,6 +614,32 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   for Codex records that need sqlite3. macOS, and Linux outside WSL, are
   unchanged.
 
+### Removed
+
+- Data no server code reads any more (needs the owner's approval before it
+  runs in production). Migration 0194 drops the v2 read index
+  (`doc_read_indexes_v2`, `doc_read_events_v2`), the read index of documents
+  indexed before 0066: the views `doc_read_index_current` and
+  `doc_read_event_locations_current` read the v3 index alone; a held
+  document only v2 covered stays readable, its index built in memory on each
+  read until `cxtd index`, run once after the migration, stores it. The
+  new `schemas/db/cleanup/cleanup_delete.sql` deletes, in batches that each
+  commit and take the server's own locks, the memory and memory_chunk grants
+  of the capture approach, the documents no stored or kept session report of
+  their repository names, and the search rows no event uses, with the bodies
+  only they held. It keeps a document uploaded in the last 24 hours (its
+  report may be on its way), one a pending or recent job names, and every
+  document of a repository without storage accounting; it only counts
+  unless told to apply, and runs one step at a time.
+  `schemas/db/cleanup/cleanup_measure.sql` measures all of it, read only, and
+  `deploy/render-cleanup.yaml` runs both, and `cxtd index`, from inside the
+  database's private network. The range tables, the legacy byte stages,
+  chunks and bodies no repository holds are kept. See
+  [Upgrading to 0194](docs/DATABASE_MIGRATIONS.md#upgrading-to-0194).
+- `cxtd index` goes on past a document it cannot index, indexes the others,
+  and names the ones it could not (the first 20) in its error; running it
+  again tries only the documents still without an index.
+
 ### Fixed
 
 - A clone that commits `.cxt/HEAD` or `.cxt/config` (in any letter case, or

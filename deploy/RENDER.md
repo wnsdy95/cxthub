@@ -723,6 +723,20 @@ hashes and counts only, and a summary.
    yearly schedule until it is deleted.
 4. Remove the job's `CXT_POSTGRES_DSN`, then delete the job and its Blueprint.
 
+### Deleting what no server source reads
+
+[`render-cleanup.yaml`](render-cleanup.yaml) holds two one-off jobs for the
+cleanup that comes with migration 0194: `cxthub-cleanup` measures, read only,
+then deletes in bounded batches the memory grants of the capture approach,
+the documents no session report names, and the search rows no event uses
+([`schemas/db/cleanup/`](../schemas/db/cleanup/)); `cxthub-read-index` runs
+`cxtd index` once 0194 is applied. Both run from inside the database's
+private network, as the account `cxthub-api` uses, while the services keep
+running. `cxthub-cleanup` only measures and counts until `CLEANUP_APPLY=true`,
+and destroys data then: it needs the owner's approval, a rehearsal and the
+backups of [Upgrading to 0194](../docs/DATABASE_MIGRATIONS.md#upgrading-to-0194),
+which gives the order of the runs and how to watch the disk between them.
+
 ### Recovering a replaced session report
 
 A session report that the server replaced and whose conversation it deleted

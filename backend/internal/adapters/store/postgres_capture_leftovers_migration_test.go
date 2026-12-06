@@ -35,14 +35,16 @@ var captureLeftoverChanged = []string{
 	"storage_accounts", "storage_usage_ledger", "storage_usage_objects",
 }
 
-// What the migrations after 0171 add. The operator path applies the whole
-// release bundle, so they run with 0171: the tables they create, and the
-// columns they add to tables that stay, are left out of the image and checked
-// on their own.
+// What the migrations after 0171 add and drop. The operator path applies the
+// whole release bundle, so they run with 0171: the tables they create or drop,
+// and the columns they add to tables that stay, are left out of the image and
+// checked on their own.
 var (
 	captureLeftoverLaterTables  = []string{"anchored_session_usage", "billing_subscriptions", "billing_events", "billing_state", "repository_transfers", "storage_repository_accounts", "storage_repository_objects", "storage_repository_ledger", "enterprise_join_requests", "billing_coverage_refunds", "anchored_session_replaced_reports", "setting_change_requests", "setting_change_emails", "collector_names", "upload_tokens", "billing_contracts", "billing_contract_invoices", "billing_contract_events", "enterprise_audit_sinks", "enterprise_audit_outbox"}
 	captureLeftoverLaterColumns = map[string][]string{"users": {"show_token_activity"}, "repositories": {"replaced_report_retention_days"}, "repos": {"push_origin_wait_days"},
 		"reported_collectors": {"short_lived", "cloud_provider", "cloud_session", "cloud_transcript", "stopped_at", "stopped_by"}}
+	// The tables a later migration drops: 0194 drops the v2 read index.
+	captureLeftoverLaterDropped = []string{"doc_read_events_v2", "doc_read_indexes_v2"}
 )
 
 // The rows of every table that stays and that 0171 must not change.
@@ -59,7 +61,7 @@ func captureLeftoverImage(test *testing.T, ctx context.Context, storage *Postgre
 	}
 	image := map[string]string{}
 	for _, table := range tables {
-		if slices.Contains(captureLeftoverTables, table) || slices.Contains(captureLeftoverChanged, table) || slices.Contains(captureLeftoverLaterTables, table) {
+		if slices.Contains(captureLeftoverTables, table) || slices.Contains(captureLeftoverChanged, table) || slices.Contains(captureLeftoverLaterTables, table) || slices.Contains(captureLeftoverLaterDropped, table) {
 			continue
 		}
 		row := "to_jsonb(stored)"
@@ -193,8 +195,8 @@ func TestPGDropCaptureLeftoversKeepsWhatStays(test *testing.T) {
 	before := captureLeftoverImage(test, ctx, storage)
 
 	users := captureLeftoverText(test, ctx, storage, `SELECT count(*)::text FROM users`)
-	if n, err := storage.ApplyPublicMigrations(ctx, bundle); err != nil || n != 22 {
-		test.Fatal("apply 0171 to 0193 with the operator path", n, err)
+	if n, err := storage.ApplyPublicMigrations(ctx, bundle); err != nil || n != 23 {
+		test.Fatal("apply 0171 to 0194 with the operator path", n, err)
 	}
 	// 0184 adds a column no repository has a value in: no retention period.
 	if set := captureLeftoverText(test, ctx, storage, `SELECT count(*)::text FROM repositories WHERE replaced_report_retention_days IS NOT NULL`); set != "0" {
