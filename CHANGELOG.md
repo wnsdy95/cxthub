@@ -505,6 +505,13 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- A clone that commits `.cxt/HEAD` or `.cxt/config` counts as not set up,
+  and cxt sends neither `CXT_TOKEN` nor an upload token to the server such a
+  committed `.cxt/config` names: before, `cxt push`, `cxt doctor`, the
+  collector and the project's hook there sent `CXT_TOKEN` to it. Each command
+  says so once with the fix, and `cxt setup` refuses to adopt the committed
+  origin.
+
 - `cxt push` and `cxt segments resend` exit with an error when they left a
   session because another cxt on this computer was uploading it, so that a
   script knows to run them again, and the push lists that session with its

@@ -93,6 +93,22 @@ type ContextRootState struct {
 	Exists        bool
 	Initialized   bool
 	GitRepository bool
+	// Tracked names a file of .cxt (.cxt/HEAD or .cxt/config) that Git
+	// tracks: a clone brought it, so the folder counts as not set up.
+	Tracked string
+}
+
+// TrackedMarker returns the first of .cxt/HEAD and .cxt/config that Git
+// tracks in the repository at root, empty when Git tracks neither. A clone
+// can commit both: they are then the repository's, not the user's choice,
+// and the origin .cxt/config names is not to be trusted.
+func TrackedMarker(ctx context.Context, root string) string {
+	out, err := git(ctx, root, "ls-files", "--", ".cxt/HEAD", ".cxt/config")
+	if err != nil {
+		return ""
+	}
+	first, _, _ := strings.Cut(strings.TrimSpace(out), "\n")
+	return strings.TrimSpace(first)
 }
 
 // InspectContextRoot resolves the preferred initialized store first, then a
@@ -103,6 +119,9 @@ func InspectContextRoot(ctx context.Context, cwd string) ContextRootState {
 	if gitRepo {
 		for _, root := range candidates {
 			if contextDirectory(root) && regularPath(filepath.Join(root, ".cxt", "HEAD")) {
+				if tracked := TrackedMarker(ctx, root); tracked != "" {
+					return ContextRootState{Root: root, WorktreeRoot: worktree, Exists: true, GitRepository: true, Tracked: tracked}
+				}
 				return ContextRootState{Root: root, WorktreeRoot: worktree, Exists: true, Initialized: true, GitRepository: true}
 			}
 		}

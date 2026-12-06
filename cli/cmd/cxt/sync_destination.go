@@ -16,14 +16,33 @@ import (
 
 // Only the configured origin may inherit CXT_TOKEN. Other servers use their
 // own login credential, so adding a named remote cannot leak origin credentials.
+// An origin read from a .cxt/config that Git tracks was written by whoever
+// committed it: CXT_TOKEN then goes only to the server CXT_REMOTE names.
 func tokenForObservedDestination(cfg config, target, configuredOrigin string) string {
 	base := cfg.RemoteEndpoint
-	if configuredOrigin != "" {
+	if configuredOrigin != "" && !trackedCxt(cfg.RepoRoot) {
 		if resolved, err := remotecfg.APIBase(configuredOrigin); err == nil {
 			base = resolved
 		}
 	}
 	return authcfg.TokenForDestination(target, base, cfg.RemoteToken)
+}
+
+// trackedCxt says whether Git tracks .cxt/HEAD or .cxt/config in the
+// repository at root.
+func trackedCxt(root string) bool {
+	return gitctx.TrackedMarker(context.Background(), root) != ""
+}
+
+// uploadTokenFor answers the upload token for the clone at cfg.RepoRoot: none
+// where Git tracks its .cxt, whose origin a commit chose.
+func uploadTokenFor(cfg config) func() string {
+	return func() string {
+		if trackedCxt(cfg.RepoRoot) {
+			return ""
+		}
+		return authcfg.UploadToken()
+	}
 }
 
 // prepareRemoteConnection freezes endpoint, credential and Git evidence once.
@@ -42,7 +61,7 @@ func prepareRemoteConnection(cfg config) func(context.Context, string, string, s
 		base := binding.Endpoint
 		token := tokenForObservedDestination(cfg, base, configuredOrigin)
 		var connected string
-		client := backendclient.NewBackendClient(func() string { return base }, func() string { return token }).WithOrigin(func() string { return connected }).WithUploadToken(authcfg.UploadToken)
+		client := backendclient.NewBackendClient(func() string { return base }, func() string { return token }).WithOrigin(func() string { return connected }).WithUploadToken(uploadTokenFor(cfg))
 		git := gitctx.NewGitContextAdapter()
 		before, err := git.CurrentRepo(ctx, cwd)
 		if err != nil {
