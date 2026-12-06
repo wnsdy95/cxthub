@@ -185,7 +185,13 @@ After automation finishes:
 
 1. Verify the Release run succeeded and its summary says the rebuild matched
    the draft. Verify that the draft has the four `.tar.gz` archives, the two
-   Windows `.zip` archives and `checksums.txt`, and nothing else.
+   Windows `.zip` archives and `checksums.txt`, and nothing else. Verify that
+   the CI run of the tagged commit on `main` passed `cli-windows` and
+   `release-windows-snapshot`, on `amd64` and on Windows on Arm: they have
+   `continue-on-error`, so CI is green without them, and
+   `release-windows-snapshot` is the job that unpacks the release's Windows
+   zips on Windows and runs their `cxt.exe`. The signing script refuses
+   otherwise.
 2. Wait until the "Mirror release tag" run is green: its plan and go-proxy
    jobs succeed, and its tag job succeeds or, when the CLI repository already
    had the tag, is skipped. Then check the Go module. An earlier request for a
@@ -269,7 +275,15 @@ It refuses, and changes nothing, unless every step holds:
    the Windows build. That decides which archives the draft must have:
    `checksums.txt`, the four `.tar.gz` and, with the Windows build, the two
    `.zip`, and nothing else; an asset the Release workflow does not upload is
-   refused. The tag's `distrib/allowed_signers` lists your release key.
+   refused. With the Windows build, the CI run of the tagged commit
+   (`gh api repos/wnsdy95/cxthub/commits/<commit>/check-runs`) passed
+   `cli-windows` and `release-windows-snapshot` for each Windows platform:
+   `cli-windows (windows-latest)` and `release-windows-snapshot (amd64)` for
+   `windows_amd64`, `cli-windows (windows-11-arm)` and
+   `release-windows-snapshot (arm64)` for `windows_arm64`. When one did not,
+   re-run it on `main`, or take the platform out of the build (below) and tag
+   again; there is no option to sign without them. The tag's
+   `distrib/allowed_signers` lists your release key.
    For the latest release and for every stable release published in the last
    12 months (`gh release list`) that lists release keys, one of the
    signatures must be by one of its keys, so computers that run any of them
@@ -280,7 +294,10 @@ It refuses, and changes nothing, unless every step holds:
 4. `checksums.txt` matches the downloaded archives, each `.tar.gz` holds
    exactly `cxt`, `LICENSE`, `NOTICE` and `THIRD_PARTY_NOTICES.md`, and each
    `.zip` exactly `cxt.exe` and the same three files, at its top, each a
-   regular file, unencrypted, stored or deflated, and passing `unzip -t`.
+   regular file, unencrypted, stored or deflated, and passing `unzip -t`. A
+   zip's bytes must be its entries one after another from the first byte,
+   then its central directory and an end record without a comment that ends
+   the file, so that no other `cxt.exe` hides before, between or after them.
    They are extracted into an empty directory and **never run**.
 5. Its own rebuild, in a clean git worktree of the tag, with the pinned
    toolchain, `CGO_ENABLED=0`, `-trimpath`, `-buildvcs=false` and the release
@@ -297,8 +314,14 @@ they give the same version, tag, auto-after and sha256s, shows both and asks
 FIDO key asks for a touch per statement, so two, or four with
 `--bridge-key`; a key file asks for its passphrase), verifies each signature
 with `ssh-keygen -Y verify`, uploads both statements and their signatures to
-the draft, reads them back, and publishes: `--latest` for vX.Y.Z,
-`--prerelease` (never latest) for an rc.
+the draft, and reads them back. Right before it publishes, it lists the
+draft's assets once more: they must be exactly the archives,
+`checksums.txt` and the uploaded files, each with the size and the sha256
+(the `digest` GitHub gives) of the file it checked or signed, so that an
+asset added or replaced meanwhile by anyone who can write releases is
+refused. With a `gh` too old to give the sha256, it compares the sizes and
+says so. Then it publishes: `--latest` for vX.Y.Z, `--prerelease` (never
+latest) for an rc.
 
 After publishing a release with Windows programs, it prints one PowerShell
 install line per Windows platform, pinned to the tag and to the sha256
@@ -381,11 +404,12 @@ statement.
 
 ### `cxt-release-2.txt`: every platform
 
-A release with Windows programs carries a second statement,
+Every release signed with this script carries a second statement,
 `cxt-release-2.txt`, with `cxt-release-2.txt.sig` (and
 `cxt-release-2.txt.bridge.sig` with `--bridge-key`), signed by the same keys
 in the same namespace. It lists every platform the release builds, Windows
-included; `cxt-release.txt` keeps exactly the four macOS and Linux platforms,
+included from cxt 0.4.0 on (a tag without the Windows build lists the four
+macOS and Linux platforms); `cxt-release.txt` keeps exactly the four macOS and Linux platforms,
 because v0.3.2 refuses any other line ([below](#compatibility-with-v032)).
 Fields are separated by one space:
 
@@ -417,8 +441,10 @@ run whose cxt reads it (`scripts/sign-release.sh` looks for
 `cli/internal/domain/release_statement_v2.go` in their tag); until one is
 published there is none, and the script says so.
 
-A release has a `windows_arm64` program only while the `cli-windows` CI job
-passes on Windows on Arm (`windows-11-arm`). To stop building it, take
+A release has a `windows_arm64` program only while the `cli-windows` and
+`release-windows-snapshot` CI jobs pass on Windows on Arm (`windows-11-arm`);
+`scripts/sign-release.sh` refuses a tag whose CI run did not pass them. To
+stop building it, take
 `arm64` out of the `cxt-windows` build of `.goreleaser.yaml`, of
 `EXPECTED_WINDOWS_BUILD_ENTRY` and `WINDOWS_PLATFORMS` of
 `scripts/sign-release.sh`, and of the Windows archive section of

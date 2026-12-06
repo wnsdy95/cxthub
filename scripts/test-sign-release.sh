@@ -90,8 +90,13 @@ EOF
 # gh: serves releases from $GH_STATE/releases/<tag>/{draft,assets/}, the
 # latest release from $GH_STATE/latest, the published stable releases from
 # $GH_STATE/published ("<tag> <published at>" lines, as the script's --jq
-# prints them) and tag objects from $GH_STATE/tags/<tag>; logs each call to
-# $GH_STATE/calls.
+# prints them), tag objects from $GH_STATE/tags/<tag> and the CI check runs
+# of every commit from $GH_STATE/checks ("<name><TAB><conclusion>" lines);
+# logs each call to $GH_STATE/calls. After an upload it runs
+# $GH_STATE/after-upload when there is one: what someone with write access
+# could do to the draft while the script runs. Asset listings give each
+# asset's size and sha256 digest, or none with $GH_STATE/no-digest, as an
+# older gh does.
 cat >"$T/bin/gh" <<'EOF'
 #!/usr/bin/env bash
 set -euo pipefail
@@ -105,6 +110,8 @@ case "$1 $2" in
     tag="${2##*/}"
     [ -f "$GH_STATE/tags/$tag" ] || fail "gh: Not Found (HTTP 404)"
     cat "$GH_STATE/tags/$tag" ;;
+  "api repos/wnsdy95/cxthub/commits/"*"/check-runs"*)
+    if [ -f "$GH_STATE/checks" ]; then cat "$GH_STATE/checks"; fi ;;
   "release list")
     case "$*" in *"--exclude-drafts --exclude-pre-releases"*) ;; *) fail "stub: release list without --exclude-drafts --exclude-pre-releases" ;; esac
     if [ -f "$GH_STATE/published" ]; then cat "$GH_STATE/published"; fi
@@ -117,8 +124,23 @@ case "$1 $2" in
     fi
     dir="$GH_STATE/releases/$3"
     [ -d "$dir" ] || fail "release not found"
-    printf 'draft %s\n' "$(cat "$dir/draft")"
-    for asset in "$dir/assets"/*; do [ -e "$asset" ] && printf 'asset %s\n' "${asset##*/}"; done
+    case "$*" in
+      *"--json assets "*)
+        for asset in "$dir/assets"/*; do
+          [ -e "$asset" ] || continue
+          digest=-
+          if [ ! -f "$GH_STATE/no-digest" ]; then
+            if command -v sha256sum >/dev/null 2>&1; then digest="$(sha256sum <"$asset")"; else digest="$(shasum -a 256 <"$asset")"; fi
+            digest="sha256:${digest%% *}"
+          fi
+          printf '%s %s %s\n' "${asset##*/}" "$(wc -c <"$asset" | tr -d ' ')" "$digest"
+        done
+        ;;
+      *)
+        printf 'draft %s\n' "$(cat "$dir/draft")"
+        for asset in "$dir/assets"/*; do [ -e "$asset" ] && printf 'asset %s\n' "${asset##*/}"; done
+        ;;
+    esac
     ;;
   "release download")
     dir="$GH_STATE/releases/$3"
@@ -154,6 +176,7 @@ case "$1 $2" in
       [ -e "$dir/assets/${file##*/}" ] && fail "stub: asset ${file##*/} exists"
       cp "$file" "$dir/assets/"
     done
+    if [ -x "$GH_STATE/after-upload" ]; then "$GH_STATE/after-upload" "$dir/assets"; fi
     ;;
   "release edit")
     case "$*" in *--draft=false*) printf 'false\n' >"$GH_STATE/releases/$3/draft" ;; esac
@@ -261,6 +284,9 @@ new_state() {
   printf 'true\n' >"$GH_STATE/releases/$tag/draft"
   make_assets "$version" "$GH_STATE/releases/$tag/assets" "$odd"
   git -C "$REPO_DIR" rev-parse "refs/tags/$tag" >"$GH_STATE/tags/$tag" 2>/dev/null || true
+  # The CI run of the tagged commit passed the Windows jobs.
+  printf '%s\tsuccess\n' cli 'cli-windows (windows-latest)' 'cli-windows (windows-11-arm)' \
+    'release-windows-snapshot (amd64)' 'release-windows-snapshot (arm64)' >"$GH_STATE/checks"
   if [ "$latest" != - ]; then printf '%s\n' "$latest" >"$GH_STATE/latest"; fi
   ASSETS="$GH_STATE/releases/$tag/assets"
 }
@@ -331,6 +357,9 @@ check "stable release: no bridge signature without --bridge-key" "$log" bash -c 
 check "stable release: says no release computers run reads cxt-release-2.txt yet" "$log" contains "$log" "no release computers run reads cxt-release-2.txt yet"
 check "stable release: reads both statements back" "$GH_STATE/calls" contains "$GH_STATE/calls" "--pattern cxt-release.txt* --pattern cxt-release-2.txt*"
 check "stable release: downloads the Windows zips" "$GH_STATE/calls" contains "$GH_STATE/calls" "--pattern cxt_*.zip"
+check "stable release: reads the Windows jobs of the tagged commit's CI run" "$log" contains "$log" "passed the Windows jobs of"
+check "stable release: checks the draft's assets again before publishing" "$log" contains "$log" "the draft holds exactly the files this run checked and signed"
+check "stable release: compares the sha256 GitHub gives, so says nothing about sizes only" "$log" lacks "$log" "only their sizes were compared"
 check "stable release: published as the latest release" "$GH_STATE/calls" contains "$GH_STATE/calls" "gh release edit v0.3.2 --repo wnsdy95/cxthub --draft=false --latest"
 check "stable release: the draft is published" "$log" test "$(cat "$GH_STATE/releases/v0.3.2/draft")" = false
 check "stable release: notes that v0.3.1 trusts no release key" "$log" contains "$log" "v0.3.1 trusts no release key"
@@ -444,6 +473,24 @@ check "planted cxt-release-2.txt: says the draft has a statement" "$log" contain
 check "planted cxt-release-2.txt: nothing built" "$log" nothing_built
 check "planted cxt-release-2.txt: not published" "$log" not_published v0.3.2
 
+# --- 7a. the Windows jobs of the tagged commit's CI run --------------------------
+# They have continue-on-error, so CI is green without them: the script
+# reads them, and refuses a Windows platform whose jobs did not pass.
+new_state v0.3.2 0.3.2 v0.3.1
+log="$GH_STATE/out"
+printf '%s\tsuccess\n' cli 'cli-windows (windows-latest)' 'release-windows-snapshot (amd64)' 'release-windows-snapshot (arm64)' >"$GH_STATE/checks"
+printf 'cli-windows (windows-11-arm)\tfailure\n' >>"$GH_STATE/checks"
+if run_sign "$log" v0.3.2 --key "$T/keys/release1"; then fail "a failed Windows job: refused" "$log"; else pass "a failed Windows job: refused"; fi
+check "a failed Windows job: names it" "$log" contains "$log" "cli-windows (windows-11-arm): failure;"
+check "a failed Windows job: refused before the rebuild" "$log" nothing_built
+check "a failed Windows job: not published" "$log" not_published v0.3.2
+new_state v0.3.2 0.3.2 v0.3.1
+log="$GH_STATE/out"
+printf 'cli\tsuccess\n' >"$GH_STATE/checks"
+if run_sign "$log" v0.3.2 --key "$T/keys/release1"; then fail "Windows jobs that did not run: refused" "$log"; else pass "Windows jobs that did not run: refused"; fi
+check "Windows jobs that did not run: names them" "$log" contains "$log" "release-windows-snapshot (amd64): not run;"
+check "Windows jobs that did not run: refused before the rebuild" "$log" nothing_built
+
 # --- 7b. an asset that no release has ----------------------------------------
 new_state v0.3.2 0.3.2 v0.3.1
 log="$GH_STATE/out"
@@ -463,6 +510,40 @@ if run_sign "$log" v0.3.2 --key "$T/keys/release1"; then fail "zip with another 
 check "zip with another entry: says what it must hold" "$log" contains "$log" "cxt_windows_amd64.zip does not hold exactly: cxt.exe LICENSE NOTICE THIRD_PARTY_NOTICES.md"
 check "zip with another entry: nothing built" "$log" nothing_built
 check "zip with another entry: nothing uploaded" "$log" no_statement_uploaded
+
+# --- 7d. the draft changed while the script ran ---------------------------------
+# Someone with write access adds an asset, or replaces one with
+# `gh release upload --clobber`, after the first check: the script lists the
+# assets again just before it publishes.
+after_upload() { # after_upload SHELL-CODE: what happens to the draft right after the upload; $1 is its folder
+  printf '#!/bin/sh\nset -e\n%s\n' "$1" >"$GH_STATE/after-upload"
+  chmod 0755 "$GH_STATE/after-upload"
+}
+new_state v0.3.2 0.3.2 v0.3.1
+log="$GH_STATE/out"
+after_upload 'printf "MZ\n" >"$1/version.dll"'
+if run_sign "$log" v0.3.2 --key "$T/keys/release1"; then fail "an asset added meanwhile: refused" "$log"; else pass "an asset added meanwhile: refused"; fi
+check "an asset added meanwhile: says the draft changed" "$log" contains "$log" "the draft's assets changed while this script ran"
+check "an asset added meanwhile: not published" "$log" not_published v0.3.2
+new_state v0.3.2 0.3.2 v0.3.1
+log="$GH_STATE/out"
+# The same size, other bytes: only the sha256 tells.
+after_upload 'printf X | dd of="$1/cxt_windows_amd64.zip" bs=1 seek=40 conv=notrunc 2>/dev/null'
+if run_sign "$log" v0.3.2 --key "$T/keys/release1"; then fail "a zip replaced meanwhile: refused" "$log"; else pass "a zip replaced meanwhile: refused"; fi
+check "a zip replaced meanwhile: names it and its sha256" "$log" contains "$log" "the draft's cxt_windows_amd64.zip changed while this script ran: GitHub gives it sha256:"
+check "a zip replaced meanwhile: not published" "$log" not_published v0.3.2
+new_state v0.3.2 0.3.2 v0.3.1
+log="$GH_STATE/out"
+: >"$GH_STATE/no-digest"
+after_upload 'printf "longer" >>"$1/checksums.txt"'
+if run_sign "$log" v0.3.2 --key "$T/keys/release1"; then fail "without digests, a file replaced meanwhile: refused by its size" "$log"; else pass "without digests, a file replaced meanwhile: refused by its size"; fi
+check "without digests: names the file and its size" "$log" contains "$log" "the draft's checksums.txt changed while this script ran: it has"
+check "without digests: not published" "$log" not_published v0.3.2
+new_state v0.3.2 0.3.2 v0.3.1
+log="$GH_STATE/out"
+: >"$GH_STATE/no-digest"
+if run_sign "$log" v0.3.2 --key "$T/keys/release1"; then pass "without digests: signs and publishes"; else fail "without digests: signs and publishes" "$log"; fi
+check "without digests: says only sizes were compared" "$log" contains "$log" "only their sizes were compared; a newer gh gives it"
 
 # --- 8. the empty production key list --------------------------------------
 new_state v0.3.5 0.3.5 v0.3.3
@@ -628,6 +709,7 @@ expected_statement2 0.3.11 v0.3.11 2026-12-02T09:00:00Z "$ASSETS" "$PLATFORMS" >
 check "build section from before Windows: cxt-release-2.txt lists the four platforms" "$log" cmp -s "$T/expected2" "$ASSETS/cxt-release-2.txt"
 check "build section from before Windows: four builds" "$GO_LOG" test "$(grep -c '^go build' "$GO_LOG")" = 4
 check "build section from before Windows: no Windows install line" "$log" lacks "$log" "PowerShell"
+check "build section from before Windows: reads no Windows CI result" "$GH_STATE/calls" lacks "$GH_STATE/calls" "check-runs"
 ASSET_PLATFORMS="$PLATFORMS" new_state v0.3.11 0.3.11 v0.3.10
 make_assets 0.3.11 "$ASSETS"
 log="$GH_STATE/out"
@@ -740,6 +822,20 @@ zip_case crc && (cd "$T/zips/crc" && zip -qX -0 ../crc.zip cxt.exe LICENSE NOTIC
 offset="$(grep -abo 'MZ program' "$T/zips/crc.zip" | head -n 1 | cut -d: -f1)"
 printf 'X' | dd of="$T/zips/crc.zip" bs=1 seek="$offset" conv=notrunc 2>/dev/null
 zip_refused crc "fails unzip's test of its entries"
+# A cxt.exe hidden ahead of the entries, with the offsets adjusted (zip -A)
+# so that unzip itself passes the zip; bytes after the end record; a zip
+# comment.
+zip_case evil && (cd "$T/zips/evil" && printf 'MZ another program\n' >cxt.exe && zip -qX ../evil.zip cxt.exe)
+evil_size="$(wc -c <"$T/zips/evil.zip" | tr -d ' ')"
+head -c $((evil_size - 22 - 46 - 7)) "$T/zips/evil.zip" >"$T/zips/hidden.zip"
+cat "$T/zips/good.zip" >>"$T/zips/hidden.zip"
+zip -qA "$T/zips/hidden.zip"
+check "zip check: unzip itself passes the zip with a hidden entry" /dev/null unzip -tqq "$T/zips/hidden.zip"
+zip_refused hidden "has bytes before or between its entries: entry 1 starts at byte"
+cp "$T/zips/good.zip" "$T/zips/trailing.zip" && printf 'more' >>"$T/zips/trailing.zip"
+zip_refused trailing "does not end with a zip end record without a comment"
+cp "$T/zips/good.zip" "$T/zips/comment.zip" && printf 'a comment\n' | zip -qz "$T/zips/comment.zip"
+zip_refused comment "does not end with a zip end record without a comment"
 # Statements that disagree are refused before anything is signed.
 digest() { printf '%064d' "$1"; }
 {

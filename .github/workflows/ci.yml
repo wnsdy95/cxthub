@@ -527,9 +527,14 @@ jobs:
   # scripts/windows-smoke.ps1 runs the commands cxt 0.3.2's update runs on a
   # new program before it installs it: `cxt version` must print the
   # snapshot's version, and the hooks Claude Code and Git run must exit 0 and
-  # print nothing. The Arm runner shows that windows_arm64 starts on Windows
-  # on Arm. Like cli-windows, a failure here shows on the job but does not
-  # fail the run until it has passed on main several times in a row.
+  # print nothing. While a Windows build still has the preview guard, those
+  # hooks end at once, as the smoke test removes every CXT_ variable, so the
+  # job shows that cxt.exe starts and prints its version; without the guard
+  # it runs the hooks themselves. The Arm runner shows that windows_arm64
+  # starts on Windows on Arm. Like cli-windows, a failure here shows on the
+  # job but does not fail the run until it has passed on main several times
+  # in a row; scripts/sign-release.sh refuses to sign a release whose commit
+  # did not pass it.
   release-windows-snapshot:
     name: release-windows-snapshot (${{ matrix.arch }})
     runs-on: ${{ matrix.os }}
