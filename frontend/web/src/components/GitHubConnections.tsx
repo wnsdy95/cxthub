@@ -9,6 +9,7 @@ import { HeaderActions } from './HeaderActions';
 import { useMe } from '../hooks';
 import { AppLink } from './AppLink';
 import { ErrorText, LoadingNote, useDateFormat } from './SpaceParts';
+import { isPostHogEnabled, posthog } from '../posthog';
 
 function statusKey(status: string) {
  const keys = { connected: 'github.connected', pending: 'github.pending', retrying: 'github.retrying', access_removed: 'github.accessRemoved', disconnected: 'github.disconnected', team_access_required: 'github.teamAccessRequired', not_connected: 'github.notConnected' } as const;
@@ -50,8 +51,8 @@ function OwnerConnection({ owner }: { owner: GitHubOwner }) {
  const [external, setExternal] = useState(''), [local, setLocal] = useState('');
  const [team, setTeam] = useState(''), [remoteTeam, setRemoteTeam] = useState(''), [sync, setSync] = useState(false);
  const refresh = () => qc.invalidateQueries({ queryKey: ['github-connections'] });
- const edit = useMutation({ mutationFn: (patch: Omit<GitHubEdit, 'generation'>) => api.githubEdit(owner.namespace.id, { ...patch, generation: c?.generation ?? 0 }), onSuccess: refresh, onError: refresh });
- const connect = useMutation({ mutationFn: () => api.githubStart(owner.namespace.id, c?.installation.id ?? 0), onSuccess: v => location.assign(v.url) });
+ const edit = useMutation({ mutationFn: (patch: Omit<GitHubEdit, 'generation'>) => api.githubEdit(owner.namespace.id, { ...patch, generation: c?.generation ?? 0 }), onSuccess: (_data, patch) => { if (patch.action === 'bind' && isPostHogEnabled) posthog.capture('github_repository_binding_created', { namespace_type: owner.namespace.kind }); refresh(); }, onError: refresh });
+ const connect = useMutation({ mutationFn: () => api.githubStart(owner.namespace.id, c?.installation.id ?? 0), onSuccess: v => { if (isPostHogEnabled) posthog.capture('github_connection_started', { namespace_type: owner.namespace.kind }); location.assign(v.url); } });
  const busy = edit.isPending || connect.isPending;
  const repo = owner.context_repos.find(r => r.id === local);
  const available = c?.enabled && (c.status === 'connected' || c.status === 'team_access_required');

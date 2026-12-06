@@ -3,6 +3,7 @@ import { firebaseEnabled, githubLoginEnabled, AuthStepError } from '../auth';
 import { useLogin, useSignUp } from '../hooks';
 import { useT, Rich } from '../i18n';
 import { LocaleSwitcher } from './LocaleSwitcher';
+import { isPostHogEnabled, posthog, posthogLog } from '../posthog';
 
 /**
  * The sign-in card. `reason` says why it appeared (a link that needs an
@@ -29,10 +30,15 @@ export function Login({ initialMode = 'login', reason, onBack }: { initialMode?:
     signUp.reset();
   }
 
+  function captureLogin(method: 'dev' | 'email') {
+    if (isPostHogEnabled) posthog.capture('login_completed', { method });
+    posthogLog.info('authentication completed', { auth_method: method });
+  }
+
   function submit(e: FormEvent) {
     e.preventDefault();
     if (!firebaseEnabled) {
-      login.mutate({ mode: 'dev', email, name });
+      login.mutate({ mode: 'dev', email, name }, { onSuccess: () => captureLogin('dev') });
       return;
     }
     if (authMode === 'signup') {
@@ -41,6 +47,8 @@ export function Login({ initialMode = 'login', reason, onBack }: { initialMode?:
         {
           // No session exists — Guide user to log in after clicking the verification link and switch to the login tab.
           onSuccess: () => {
+            if (isPostHogEnabled) posthog.capture('account_signup_completed', { method: 'email' });
+            posthogLog.info('account signup completed', { signup_method: 'email' });
             setSignedUp(true);
             setAuthMode('login');
             setPassword('');
@@ -48,7 +56,7 @@ export function Login({ initialMode = 'login', reason, onBack }: { initialMode?:
         },
       );
     } else {
-      login.mutate({ mode: 'email', email, password });
+      login.mutate({ mode: 'email', email, password }, { onSuccess: () => captureLogin('email') });
     }
   }
 

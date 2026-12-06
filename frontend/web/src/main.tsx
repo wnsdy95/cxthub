@@ -3,6 +3,7 @@ import { createRoot } from 'react-dom/client';
 import { App } from './App';
 import { I18nProvider } from './i18n';
 import { upgradeLegacyHash } from './route';
+import './posthog';
 import './styles.css';
 
 // Convert old hash links (#/…) to actual paths (bookmark and share link compatibility).

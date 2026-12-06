@@ -70,7 +70,16 @@ assert.deepEqual(directives.get('script-src'), [
   "'self'",
   'https://apis.google.com/js/api.js',
   'https://apis.google.com/_/scs/abc-static/',
-], 'Firebase popup bootstrap and iframe modules need narrow script sources');
+  'https://*.posthog.com',
+], 'Firebase and PostHog need their respective script sources');
+assert.deepEqual(directives.get('connect-src'), [
+  "'self'",
+  'https://*.googleapis.com',
+  'https://securetoken.googleapis.com',
+  'https://identitytoolkit.googleapis.com',
+  'https://*.posthog.com',
+]);
+assert.deepEqual(directives.get('worker-src'), ["'self'", 'blob:', 'data:']);
 assert.deepEqual(directives.get('default-src'), ["'self'"]);
 assert.deepEqual(directives.get('object-src'), ["'none'"]);
 assert.deepEqual(directives.get('base-uri'), ["'none'"]);

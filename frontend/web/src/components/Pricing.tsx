@@ -12,6 +12,7 @@ import { navigate } from '../route';
 import { MarketingFooter, MarketingHeader, type SignInMode } from './MarketingChrome';
 import { PlanComparison, PricingFaq } from './PricingDetails';
 import { useDateFormat } from './SpaceParts';
+import { isPostHogEnabled, posthog } from '../posthog';
 
 const TIERS: BillingTier[] = ['free', 'basic', 'pro', 'enterprise'];
 
@@ -146,6 +147,7 @@ export function Pricing({ onSignIn }: { onSignIn?: (mode: SignInMode) => void })
   // The launch offer is announced only while a plan that has it can be bought.
   const promo = state === 'ready' && promotionActive(catalog);
   const choose = (tier: BillingTier) => {
+    if (isPostHogEnabled) posthog.capture('pricing_plan_selected', { tier, interval, signed_in: Boolean(me) });
     if (tier === 'free') {
       if (me) navigate(`/${encodeURIComponent(me.username)}`);
       else onSignIn?.('signup');

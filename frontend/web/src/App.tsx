@@ -24,6 +24,7 @@ import { MCPConsent } from './components/MCPConsent';
 import { NotFound } from './components/NotFound';
 import { loginReason, markSignIn, signInEntry, type SignInMode } from './signIn';
 import { repositoryRoleLabel } from './accountText';
+import { isPostHogEnabled, posthog } from './posthog';
 
 const queryClient = new QueryClient({
   defaultOptions: { queries: { staleTime: 30_000, refetchOnWindowFocus: false } },
@@ -43,6 +44,23 @@ function Root() {
   const t = useT();
   const authed = Boolean(me.data);
   const accept = useAcceptInvite();
+  const identifiedUserId = useRef<string | null>(null);
+
+  // The authenticated /me response is the client identity boundary: it covers
+  // both a completed login and an already-signed-in page refresh.
+  useEffect(() => {
+    if (!isPostHogEnabled) return;
+    const user = me.data;
+    if (!user) {
+      if (identifiedUserId.current) posthog.reset();
+      identifiedUserId.current = null;
+      return;
+    }
+    if (identifiedUserId.current === user.id) return;
+    if (identifiedUserId.current) posthog.reset();
+    posthog.identify(user.id, { email: user.email, name: user.name });
+    identifiedUserId.current = user.id;
+  }, [me.data]);
 
   // On login, apply the UI language stored in the account to the user once (device consistency). Subsequent switch changes are not overridden.
   const [uiLocale, setUiLocale] = useLocale();

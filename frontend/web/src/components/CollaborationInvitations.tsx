@@ -9,6 +9,7 @@ import { invitedSomeoneElse, spaceRoleLabel } from '../accountText';
 import type { CollaborationInvitation, OrganizationRole } from '../types';
 import { AppLink } from './AppLink';
 import { ErrorText, LoadingNote, useDateFormat } from './SpaceParts';
+import { isPostHogEnabled, posthog } from '../posthog';
 
 function useInvitationAction() {
  const qc = useQueryClient();
@@ -27,7 +28,7 @@ export function InvitationManager({ kind, spaceId, owner }: { kind: 'organizatio
  const t = useT(); const qc = useQueryClient();
  const query = useQuery({queryKey:['invitations',kind,spaceId],queryFn:()=>api.listCollaborationInvitations(kind,spaceId)});
  const [recipient,setRecipient] = useState(''); const [role,setRole] = useState<OrganizationRole>('member');
- const create = useMutation({mutationFn:()=>api.createCollaborationInvitation(kind,spaceId,recipient,role),onSuccess:async()=>{setRecipient('');await qc.invalidateQueries({queryKey:['invitations',kind,spaceId]});}});
+ const create = useMutation({mutationFn:()=>api.createCollaborationInvitation(kind,spaceId,recipient,role),onSuccess:async()=>{if(isPostHogEnabled) posthog.capture('collaboration_invitation_created',{space_type:kind,role});setRecipient('');await qc.invalidateQueries({queryKey:['invitations',kind,spaceId]});}});
  const action = useInvitationAction();
  const error = query.error ?? create.error ?? action.error;
  return <section className="collaboration-invitations"><h3>{t('invitations.title')}</h3>
@@ -90,6 +91,7 @@ export function InvitationInbox() {
 export function InvitationPage({id}:{id:string}) {
  const t=useT(); const me=useMe().data; const query=useQuery({queryKey:['invitation',id],queryFn:()=>api.getCollaborationInvitation(id)});
  const action=useInvitationAction(); const invite=query.data;
+ const accept = () => action.mutate({id,action:'accept'}, {onSuccess: () => { if (isPostHogEnabled) posthog.capture('collaboration_invitation_accepted', { space_type: invite?.kind }); }});
  // After a 409 the invitation is read again (see useInvitationAction): Accept and Decline go, and the page says it
  // is closed unless it now reads as accepted, which says so itself.
  const closed = isClosed(action.error);
@@ -104,7 +106,7 @@ export function InvitationPage({id}:{id:string}) {
   {invite && <><InvitationDescription invite={invite} audience="recipient"/>
    {open && <p>{t(`invitations.pendingIntro_${invite.kind}`,{space:invite.space_name})}</p>}
    {open && me && invitedSomeoneElse(invite, me) && <p className="warn-red">{t('invitations.otherAccount',{me:me.email || `@${me.username}`,email:invite.email})}</p>}
-   {open && <div className="management-form"><button className="primary" disabled={action.isPending} onClick={()=>action.mutate({id,action:'accept'})}>{t('invitations.accept')}</button><button className="ghost" disabled={action.isPending} onClick={decline}>{t('invitations.decline')}</button></div>}
+   {open && <div className="management-form"><button className="primary" disabled={action.isPending} onClick={accept}>{t('invitations.accept')}</button><button className="ghost" disabled={action.isPending} onClick={decline}>{t('invitations.decline')}</button></div>}
    {invite.status==='accepted' && <p className="invitation-next" role="status"><span className="hint">{t('invitations.joined')}</span> <button onClick={()=>navigate(invite.space_path)}>{t('invitations.open')}</button></p>}
   </>}
  </main>;

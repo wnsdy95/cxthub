@@ -4,6 +4,7 @@ import { useMe } from '../hooks';
 import { useT } from '../i18n';
 import { entryErrorMessage } from '../entryErrors';
 import { LocaleSwitcher } from './LocaleSwitcher';
+import { isPostHogEnabled, posthog } from '../posthog';
 
 export function MCPConsent({ requestId }: { requestId: string }) {
   const t = useT();
@@ -39,6 +40,7 @@ export function MCPConsent({ requestId }: { requestId: string }) {
     setFailure(null);
     try {
       const result = await api.decideOAuthConsent(requestId, approve);
+      if (isPostHogEnabled) posthog.capture('mcp_oauth_consent_decided', { approved: approve });
       location.assign(result.redirect_url);
     } catch (cause) {
       setFailure({ cause });

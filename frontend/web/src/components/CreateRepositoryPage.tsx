@@ -10,6 +10,7 @@ import { HeaderActions } from './HeaderActions';
 import { Logo } from './Logo';
 import { ErrorText } from './SpaceParts';
 import { canCreateInOrganization, newRepositoryVisibility, requestedOwner } from '../accountText';
+import { isPostHogEnabled, posthog, posthogLog } from '../posthog';
 
 export function CreateRepositoryPage({ user }: { user: User }) {
   const t = useT();
@@ -41,6 +42,13 @@ export function CreateRepositoryPage({ user }: { user: User }) {
     if (!valid || busy || !allowed) return;
     // Read the repository list again first, so the new repository's page finds it there.
     const open = { onSuccess: async (repository: Parameters<typeof repositoryPath>[0]) => {
+      const repositoryAttributes = {
+        owner_type: organization ? 'organization' : 'personal',
+        visibility,
+        took_over_address: takeOverAddress,
+      };
+      if (isPostHogEnabled) posthog.capture('repository_created', repositoryAttributes);
+      posthogLog.info('repository created', repositoryAttributes);
       await qc.invalidateQueries({ queryKey: ['repositories'], refetchType: 'all' });
       navigate(repositoryPath(repository));
     } };

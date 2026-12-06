@@ -10,6 +10,7 @@ import { accountCreationPath, replacePath } from '../route';
 import { AppLink } from './AppLink';
 import { ContactLink, promotionActive, useBillingCatalog } from './Pricing';
 import { ErrorText, useDateFormat } from './SpaceParts';
+import { isPostHogEnabled, posthog } from '../posthog';
 
 function isTier(value: string | null): value is PaidTier { return value === 'basic' || value === 'pro' || value === 'enterprise'; }
 /** Basic and Pro are bought by seat, a seat for each writer; Enterprise in bundles. */
@@ -91,7 +92,11 @@ function Checkout({ space, tier, preset }: { space: BillingSpace; tier: PaidTier
   const unit = t(interval === 'monthly' ? 'pricing.perMonth' : 'pricing.perYear');
   const checkout = useMutation({
     mutationFn: () => api.billingCheckout(space.subject, tier, interval, quantity),
-    onSuccess: (redirect) => { if (!goToPayPal(redirect.approve_url)) setRefused(true); },
+    onSuccess: (redirect) => {
+      if (!isPayPalApproval(redirect.approve_url)) { setRefused(true); return; }
+      if (isPostHogEnabled) posthog.capture('checkout_started', { tier, interval, quantity, subject_type: space.subject.kind });
+      goToPayPal(redirect.approve_url);
+    },
   });
   const ready = legalLinksReady() && plan.available && quantity <= plan.terms.max_quantity;
   const submit = (event: FormEvent) => { event.preventDefault(); if (ready) checkout.mutate(); };
@@ -197,7 +202,10 @@ function PlanControls({ space, preset, open: openFirst }: { space: BillingSpace;
   const entitled = tier !== 'free';
   const paypal = sub?.provider === 'paypal';
   const [choosing, setChoosing] = useState(openFirst);
-  const cancel = useMutation({ mutationFn: () => api.billingCancel(space.subject), onSuccess: (data) => qc.setQueryData(['billing'], data) });
+  const cancel = useMutation({ mutationFn: () => api.billingCancel(space.subject), onSuccess: (data) => {
+    if (isPostHogEnabled) posthog.capture('subscription_cancelled', { tier: sub?.tier, subject_type: space.subject.kind });
+    qc.setQueryData(['billing'], data);
+  } });
   const active = paypal && sub.status === 'ACTIVE';
   const buys = tierFor(space);
   const canBuy = !!buys && (!entitled || (paypal && sub?.status === 'CANCELLED'));
