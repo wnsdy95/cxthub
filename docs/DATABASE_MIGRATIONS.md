@@ -792,7 +792,10 @@ The database used about 15.7 of its 20 GB on 2026-12-01, and point-in-time
 recovery archives every write-ahead log segment, which the disk holds until
 it is archived. Deleting writes about as much log as it deletes, or more:
 locally A wrote 482 MB for 0.44 GB of bodies, B 3.7 GB for 2.6 GB of bodies
-(with the v2 events of the documents only v2 indexed), and C 78 MB. So:
+(with the v2 events of the documents only v2 indexed), and C 78 MB. Run after
+0189 instead, B wrote 2.8 GB and C 754 MB (the search rows the v2 events had
+kept): about as much in all, so running A and B first, while the server can
+still be rolled back, costs little more log. So:
 
 - run one step at a time (`CLEANUP_STEPS=A`, then `B`, then `C`), and split
   a large step with `CLEANUP_MAX_BATCHES`, which stops it after that many
