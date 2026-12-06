@@ -251,6 +251,7 @@ func (s *Server) registerIdentity(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/v1/repositories/{repositoryID}/transfer", s.requireUser(s.transferRepository))
 	mux.HandleFunc("POST /api/v1/repositories/{repositoryID}/sync-visibility", s.requireUser(s.syncVisibility))
 	mux.HandleFunc("GET /api/v1/repositories", s.requireUser(s.listRepositories))
+	mux.HandleFunc("GET /api/v1/repositories/{repositoryID}/storage", s.requireUser(s.getRepositoryStorage))
 	mux.HandleFunc("GET /api/v1/repositories/{repositoryID}/notifications", s.requireUser(s.listNotifications))
 	mux.HandleFunc("POST /api/v1/repositories/{repositoryID}/notifications/{notificationID}/retry", s.requireUser(s.retryNotification))
 	mux.HandleFunc("GET /api/v1/repositories/{repositoryID}/members", s.requireUser(s.listMembers))
