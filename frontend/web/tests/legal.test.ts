@@ -63,23 +63,21 @@ test('both documents are complete in both languages, with every name filled in',
   }
 });
 
-test('the documents describe the plans on sale: Pro for a space by seat, Enterprise, and no Basic', () => {
+test('the documents describe the plans on sale: Basic for a repository and Pro for a space by seat, Enterprise', () => {
   for (const locale of LOCALES) {
-    for (const doc of DOCUMENTS) {
-      const { intro, sections } = LEGAL_DOCUMENTS[doc];
-      for (const key of [intro, ...sections.flat()]) {
-        assert.doesNotMatch(translate(locale, key, LEGAL_VARS), /Basic/, `${locale} ${key} names no Basic`);
-      }
-    }
-    assert.match(translate(locale, 'legal.refund.intro', LEGAL_VARS), /\(Pro, Enterprise\)/, `${locale} refund policy names the plans on sale`);
+    assert.match(translate(locale, 'legal.refund.intro', LEGAL_VARS), /\(Basic, Pro, Enterprise\)/, `${locale} refund policy names the plans on sale`);
     // Pro is named for a personal space too, and seats as well as bundles grow a plan.
     for (const key of ['legal.terms.s2Body', 'legal.terms.s6Body', 'legal.refund.s1Body'] as const) {
+      assert.match(translate(locale, key, LEGAL_VARS), /Basic/, `${locale} ${key} names Basic`);
       assert.match(translate(locale, key, LEGAL_VARS), /Pro/, `${locale} ${key} names Pro`);
     }
+    assert.match(translate(locale, 'legal.refund.s2Body', LEGAL_VARS), /Basic/, `${locale} says what becomes of a covered Basic`);
   }
+  assert.match(translate('en', 'legal.terms.s2Body'), /Basic \(one repository, one seat for each person with write access to it\)/);
   assert.match(translate('en', 'legal.terms.s2Body'), /Pro \(one personal space or organization, one seat for each person with write access\)/);
   assert.doesNotMatch(translate('en', 'legal.terms.s6Body'), /cannot buy Pro/, 'a personal space may buy Pro');
-  assert.match(translate('en', 'legal.refund.s1Body'), /Seats added to a Pro plan/);
+  assert.match(translate('en', 'legal.refund.s1Body'), /Seats added to a Basic or Pro plan/);
+  assert.match(translate('en', 'legal.refund.s2Body'), /its Basic stops renewing and stays until the end of the period already paid for; that period is not refunded/);
 });
 
 test('a body reads as paragraphs and lists', () => {
