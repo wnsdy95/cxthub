@@ -157,13 +157,32 @@ const (
 
 // RepositoryStorage is what a repository's settings show of its storage:
 // what counts against its limit (CurrentBytes: the repository's own count,
-// or its space's when the limit is shared), the limit and the plan it comes
-// from, and what the repository itself holds. Plan is "" when no plan
-// limits it; enterprise when an enterprise on Enterprise covers it.
+// or its space's when the space holds the limit or is counted as a whole),
+// the limit and the plan it comes from, and what the repository itself
+// holds. Plan is "" when no plan limits it; enterprise when an enterprise on
+// Enterprise covers it (scope space, counted for the space, no limit).
 type RepositoryStorage struct {
 	Scope string `json:"scope"`
 	BillingStorage
 	// RepositoryBytes is what the repository holds, a document it shares
 	// with another repository of its space included.
 	RepositoryBytes int64 `json:"repository_bytes"`
+	// SpaceVisible is set, with scope space, when the caller may read the
+	// space's storage (the user of a personal space, an organization's admins
+	// and owners), and CurrentBytes, LimitBytes and the grace are the space's.
+	// To anyone else they are left out (0): a repository's owner does not
+	// learn what the space's other repositories hold, nor its seats.
+	SpaceVisible bool `json:"space_visible"`
+	// CanUpgrade is set when the caller manages the plan that sets the
+	// limit: the repository's (Free, Basic) or its space's Pro.
+	CanUpgrade bool `json:"can_upgrade"`
+	// NamespaceID is the repository's space, for the access check.
+	NamespaceID string `json:"-"`
+}
+
+// HideSpace leaves out what a shared limit tells of the space: what it
+// holds, its limit (its seats) and its grace.
+func (s *RepositoryStorage) HideSpace() {
+	s.SpaceVisible = false
+	s.CurrentBytes, s.LimitBytes, s.GraceUntil, s.GraceLimitBytes = 0, 0, nil, 0
 }

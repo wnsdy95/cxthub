@@ -79,6 +79,10 @@ export interface BillingStorage {
 export interface RepositoryStorage extends BillingStorage {
   scope: 'repository' | 'space' | 'none';
   repository_bytes: number;
+  /** With scope space: the caller may read the space's storage, and current_bytes, limit_bytes and the grace are the space's (else 0). */
+  space_visible: boolean;
+  /** The caller manages the plan that sets the limit: the repository's (Free, Basic) or its space's Pro. */
+  can_upgrade: boolean;
 }
 export interface EnterpriseSettingsState { open: boolean; grace_until: string | null; reason?: 'no_subscription' | 'bundles' }
 export interface BillingSpace {

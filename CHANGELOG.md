@@ -33,10 +33,14 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   of its limit and the plan it comes from ("0.4 GiB of 1 GiB used · Free
   plan"), whether the limit is the repository's own (Free, Basic) or shared
   by its space's repositories (Pro or the operator's plan, with the space's
-  total and what this repository holds of it), or that no plan limits it (an
-  enterprise on Enterprise is named), with how to get more. Read from
-  `GET /api/v1/repositories/{id}/storage` (owners only), which answers from
-  the storage accounts in one query.
+  total and what this repository holds of it; Enterprise, what the
+  organization holds, with no limit), or that no plan limits it. The space's
+  numbers go only to those who may already read the space's storage (its
+  user, or the organization's owners and admins); another owner of the
+  repository sees that the limit is shared, the plan, the state and what the
+  repository holds. How to get more is shown to those who may buy it. Read
+  from `GET /api/v1/repositories/{id}/storage` (owners only), which answers
+  from the storage accounts in one query.
 
 - An enterprise's owners and admins can read its whole audit log a page at a
   time (`GET /enterprises/{id}/audit/page`) and export it as JSON lines for a
