@@ -64,3 +64,17 @@ func (s *IdentityService) ReconcileStorageUsage(ctx context.Context, actor, ns s
 	}
 	return st.ReconcileStorageUsage(ctx, n.ID)
 }
+
+// RepositoryStorage answers a repository's storage to its owners, who see
+// its settings: what counts against its limit, the limit and whether it is
+// the repository's own or shared by its space.
+func (s *IdentityService) RepositoryStorage(ctx context.Context, actor, repositoryID string) (domain.RepositoryStorage, error) {
+	if !s.IsOwner(ctx, repositoryID, actor) {
+		return domain.RepositoryStorage{}, domain.ErrForbidden
+	}
+	st, ok := s.repositories.(outbound.RepositoryStorageReader)
+	if !ok {
+		return domain.RepositoryStorage{}, domain.ErrUsageUnavailable
+	}
+	return st.RepositoryStorage(ctx, repositoryID)
+}

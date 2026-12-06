@@ -150,6 +150,7 @@ export const api = {
   notifications: (repository: string, signal?: AbortSignal) => call<import('./types').NotificationJob[]>('GET', `/repositories/${encodeURIComponent(repository)}/notifications`, undefined, undefined, signal),
   retryNotification: (repository: string, id: string) => call('POST', `/repositories/${encodeURIComponent(repository)}/notifications/${encodeURIComponent(id)}/retry`, {}),
   storageUsage: (namespace: string, month: string, signal?: AbortSignal) => call<StorageUsageReport>('GET', `${namespace === 'self' ? '/me' : '/namespaces/' + encodeURIComponent(namespace)}/storage?month=${encodeURIComponent(month)}`, undefined, undefined, signal),
+  repositoryStorage: (repositoryId: string, signal?: AbortSignal) => call<import('./billing').RepositoryStorage>('GET', `/repositories/${encodeURIComponent(repositoryId)}/storage`, undefined, undefined, signal),
   reconcileStorage: (namespace: string) => call<{ reconciled: boolean }>('POST', `${namespace === 'self' ? '/me' : '/namespaces/' + encodeURIComponent(namespace)}/storage/reconcile`, {}),
   /** The public price list. A server without billing answers 503 billing_unavailable. */
   billingPlans: (signal?: AbortSignal) => call<import('./billing').BillingCatalog>('GET', '/billing/plans', undefined, undefined, signal),
@@ -284,7 +285,8 @@ export const api = {
   listEnterpriseAssignments: (id: string) => call<import('./types').EnterpriseAssignment[]>('GET', `/enterprises/${encodeURIComponent(id)}/assignments`),
   joinEnterpriseOrganization: (id: string, organization: string, role: 'owner' | 'member') => call('POST', `/enterprises/${encodeURIComponent(id)}/organizations/${encodeURIComponent(organization)}/join`, { role }),
   assignEnterpriseMember: (id: string, organization: string, user: string, assign: boolean) => call(assign ? 'PUT' : 'DELETE', `/enterprises/${encodeURIComponent(id)}/organizations/${encodeURIComponent(organization)}/members/${encodeURIComponent(user)}`),
-  listEnterpriseAudit: (id: string) => call<import('./types').EnterpriseAuditEvent[]>('GET', `/enterprises/${encodeURIComponent(id)}/audit`),
+  enterpriseAuditPage: (id: string, cursor = '') =>
+    call<{ events: import('./types').EnterpriseAuditEvent[]; next_cursor?: string }>('GET', `/enterprises/${encodeURIComponent(id)}/audit/page?limit=100&cursor=${encodeURIComponent(cursor)}`),
   // Repository · Member · Invite
   listRepositories: () => call<Repository[]>('GET', '/repositories'),
   updateMe: (patch: UserPatch) =>

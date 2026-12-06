@@ -80,6 +80,10 @@ function emptyAnswers(request: ApiRequest): ApiResponse | undefined {
   // A profile's token activity: none, as a visitor sees it, unless a test says otherwise.
   if (/^\/api\/v1\/public\/users\/[^/]+\/token-activity$/.test(request.pathname)) return tokenActivityAnswer(request);
   if (/^\/api\/v1\/repositories\/[^/]+\/notifications$/.test(request.pathname)) return { body: [] };
+  // A repository's storage: Free's own 1 GiB, nothing held yet, unless a test says otherwise.
+  if (/^\/api\/v1\/repositories\/[^/]+\/storage$/.test(request.pathname)) {
+    return { body: { scope: 'repository', plan: 'free', current_bytes: 0, limit_bytes: 2 ** 30, state: 'active', repository_bytes: 0 } };
+  }
   // Repository transfer requests: none, unless a test says otherwise.
   if (/^\/api\/v1\/repositories\/[^/]+\/transfer-request$/.test(request.pathname)) return { body: { request: null } };
   if (request.pathname === '/api/v1/me/repository-transfers') return { body: { incoming: [], outgoing: [] } };

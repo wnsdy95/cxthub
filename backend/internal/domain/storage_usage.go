@@ -142,3 +142,28 @@ func (e *StorageMeasureError) Error() string {
 }
 
 func (e *StorageMeasureError) Unwrap() error { return e.Err }
+
+// Whose storage limit holds a repository, as its settings show it.
+const (
+	// RepositoryStorageOwn: the repository's own limit, Free's or Basic's.
+	RepositoryStorageOwn = "repository"
+	// RepositoryStorageShared: its space's limit, shared by the space's
+	// repositories: Pro's, or a plan the operator provisioned.
+	RepositoryStorageShared = "space"
+	// RepositoryStorageUnlimited: no limit (an enterprise on Enterprise, or a
+	// server that sells no plans).
+	RepositoryStorageUnlimited = "none"
+)
+
+// RepositoryStorage is what a repository's settings show of its storage:
+// what counts against its limit (CurrentBytes: the repository's own count,
+// or its space's when the limit is shared), the limit and the plan it comes
+// from, and what the repository itself holds. Plan is "" when no plan
+// limits it; enterprise when an enterprise on Enterprise covers it.
+type RepositoryStorage struct {
+	Scope string `json:"scope"`
+	BillingStorage
+	// RepositoryBytes is what the repository holds, a document it shares
+	// with another repository of its space included.
+	RepositoryBytes int64 `json:"repository_bytes"`
+}

@@ -71,7 +71,12 @@ period and no promotion used, and the operator is told to refund a first
 payment.
 
 **Storage.** Past its limit a unit takes no new uploads (402
-`storage_limit`); nothing is deleted and everything stays readable.
+`storage_limit`); nothing is deleted and everything stays readable. A
+repository's settings show its owners what it uses of its limit and the plan
+it comes from ("0.4 GiB of 1 GiB used · Free plan"), and whether the limit is
+the repository's own (Free, Basic) or shared by its space's repositories
+(Pro, with the space's total and the repository's part of it);
+`GET /api/v1/repositories/{id}/storage` answers it from the storage accounts.
 
 - Free's 1 GiB and Basic's 10 GiB limit one repository. A repository counts
   everything it holds, a document it shares with another repository of its

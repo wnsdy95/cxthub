@@ -1290,6 +1290,18 @@ components:
         ended_at: { type: string, format: date-time, description: 'When the subscription stopped entitling before its period ended: an organization''s own plan ends when its enterprise''s Enterprise plan covers it.' }
         created_at: { type: string, format: date-time }
         updated_at: { type: string, format: date-time }
+    RepositoryStorage:
+      type: object
+      required: [scope, plan, current_bytes, limit_bytes, state, repository_bytes]
+      properties:
+        scope: { type: string, enum: [repository, space, none], description: 'Whose limit holds the repository: repository, its own (Free, Basic); space, its space''s, shared by the space''s repositories (Pro, or a plan the operator provisioned); none, no limit.' }
+        plan: { type: string, description: 'free, basic, pro, team or enterprise_pool; enterprise for an enterprise on Enterprise or the operator''s Enterprise plan; empty when no plan limits it.' }
+        current_bytes: { type: integer, format: int64, description: 'What counts against the limit: the repository''s own count, or its space''s with scope space.' }
+        limit_bytes: { type: integer, format: int64, description: '0: no limit.' }
+        state: { type: string, enum: [metering, active, warning, overage, grace, read_only], description: 'read_only: new uploads are refused (402 storage_limit); nothing is deleted. metering: not measured yet, or no plan; no limit refuses uploads.' }
+        grace_until: { type: string, format: date-time, description: 'While a grace lets it hold more than its plan: until when.' }
+        grace_limit_bytes: { type: integer, format: int64, description: 'While a grace lasts: how much it may hold in all.' }
+        repository_bytes: { type: integer, format: int64, description: 'What the repository holds, a document it shares with another repository of its space included.' }
     BillingSpace:
       type: object
       properties:
@@ -2042,6 +2054,13 @@ components:
         action: {"type": "string"}
         target_id: {"type": "string"}
         created_at: {"type": "string", "format": "date-time"}
+
+    EnterpriseAuditPage:
+      type: object
+      required: [events]
+      properties:
+        events: { type: array, items: { $ref: "#/components/schemas/EnterpriseAuditEvent" } }
+        next_cursor: { type: string }
 
   parameters:
     DocIdentities:
@@ -5264,6 +5283,30 @@ paths:
               schema: { $ref: "#/components/schemas/BreakGlassGrant" }
         "403": { $ref: "#/components/responses/Forbidden" }
 
+  /repositories/{wsID}/storage:
+    parameters:
+      - name: wsID
+        in: path
+        required: true
+        schema: { type: string }
+    get:
+      operationId: getRepositoryStorage
+      tags: [identity]
+      summary: A repository's storage against its limit — owner only
+      description: >-
+        What the repository's settings show: what counts against its limit, the limit, the plan it comes from, and
+        whether the limit is the repository's own (Free 1 GiB, Basic 10 GiB) or shared by its space's repositories
+        (Pro, or a plan the operator provisioned). Answered from the storage accounts the storage worker keeps,
+        without reading what the repository holds.
+      responses:
+        "200":
+          description: The repository's storage
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RepositoryStorage" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "503": { description: Storage reporting is unavailable on this server }
   /repositories/{wsID}/notifications:
     parameters:
       - name: wsID
@@ -6445,6 +6488,43 @@ paths:
           description: Ownership, policy, or uniqueness conflict
         "422":
           description: Invalid request
+
+  /enterprises/{enterpriseID}/audit/page:
+    get:
+      operationId: enterpriseAuditPage
+      summary: Read a stable page of the enterprise's own audit records (owner or admin)
+      description: "Newest first by timestamp and event ID; follow next_cursor for older records. The enterprise is bound into the cursor and current ownership or administration is checked on every page. Organizations' audit logs are not included: an enterprise owner reads one after joining the organization."
+      parameters: &enterpriseAuditPageParameters
+        - {"name": "enterpriseID", "in": "path", "required": true, "schema": {"type": "string"}}
+        - { name: cursor, in: query, schema: { type: string } }
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 500, default: 100 } }
+      responses:
+        "200":
+          description: One page of records
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/EnterpriseAuditPage" }
+        "401": { description: Authentication required }
+        "403": { description: Current enterprise owner or admin required }
+        "422": { description: Invalid limit, or a cursor of another enterprise or of an organization }
+
+  /enterprises/{enterpriseID}/audit/export:
+    get:
+      operationId: exportEnterpriseAudit
+      summary: Export one page of the enterprise's own audit records as JSON lines (owner or admin)
+      description: "The same records, order, cursor and authorization as the page above, one JSON object per line, for a security tool to collect. Follow X-Next-Cursor for the next older page; it is empty on the oldest page."
+      parameters: *enterpriseAuditPageParameters
+      responses:
+        "200":
+          description: One page of records, one per line; not cached
+          headers:
+            X-Next-Cursor: { schema: { type: string } }
+          content:
+            application/x-ndjson:
+              schema: { type: string }
+        "401": { description: Authentication required }
+        "403": { description: Current enterprise owner or admin required }
+        "422": { description: Invalid limit, or a cursor of another enterprise or of an organization }
 
   /organizations/{organizationID}/effective-policy:
     get:
