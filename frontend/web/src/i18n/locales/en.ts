@@ -149,6 +149,12 @@ export const en: Messages = {
   enterprise_recovery_confirmed: 'Confirmed a recovery code',
   enterprise_recovery_redeemed: 'Used a recovery code',
   enterprise_recovery_revoked: 'Revoked a recovery code',
+  enterprise_contract_recorded: 'Recorded a custom contract',
+  enterprise_contract_renewed: 'Renewed the custom contract',
+  enterprise_contract_ended: 'Ended the custom contract',
+  enterprise_contract_invoice_recorded: "Recorded a contract's invoice",
+  enterprise_contract_invoice_paid: "Recorded a contract invoice's payment",
+  enterprise_contract_invoice_voided: "Voided a contract's invoice",
  },
  ownerRecovery: {
   title: 'Owner recovery preparation',

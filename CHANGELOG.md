@@ -11,16 +11,18 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 - Custom contracts (owner decision, 2026-12-06): an enterprise may pay for
   Enterprise under a contract for at least 5 bundles (50 seats), at most 1,000,
-  paid by invoice on an annual term (at least twelve months). The operator
+  paid by invoice on an annual term (at least twelve months). A contract
+  holds at least one bundle for every 10 of the enterprise's people, past
+  PayPal's 100. The operator
   records the contract with `cxt-admin billing-contract`; it is refused while
   a PayPal subscription or recent checkout of the enterprise may still
   collect. The operator sends each invoice by hand on net 30 terms and records
   it, its payment or its void. An invoice of any of the enterprise's
   contracts owed 30 days past its due date freezes the enterprise's settings
-  (402 `enterprise_subscription_required`, reason `invoice_overdue`) until it
-  is paid or voided; sign-ins, the organizations' plan and data are
+  (402 `enterprise_subscription_required`, reason `invoice_overdue`), in the
+  grace before billing too, until it is paid or voided; sign-ins, the organizations' plan and data are
   untouched. A contract past its term is marked ended by the billing pass and
-  may be replaced; `--end` ends one early. Every change is kept in the
+  may be replaced, either way recorded as ended; `--end` ends one early. Every change is kept in the
   contract's append-only history and the enterprise's audit log, and the pass
   tells the operator daily about invoices past due. A contract may record
   agreed storage, which moves the operator's storage alert for an enterprise

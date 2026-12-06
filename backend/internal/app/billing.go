@@ -596,7 +596,7 @@ func (b *BillingService) currentSubscriptions(ctx context.Context, subject domai
 // active past their end, so that they no longer hold the subject's one
 // active subscription. It says whether it ended any.
 func (b *BillingService) expireGrants(ctx context.Context, subs []domain.BillingSubscription) (bool, error) {
-	return expireStaleGrants(ctx, b.store, subs, b.now())
+	return expireStaleGrants(ctx, b.store, subs, b.now(), "")
 }
 
 // sync stores what the provider answered about a subscription and puts the
@@ -998,23 +998,30 @@ func (b *BillingService) enterpriseSettings(ctx context.Context, enterpriseID st
 	if err != nil {
 		return domain.BillingEnterpriseSettings{}, err
 	}
+	// An invoice of any of its contracts, the current one's or an earlier
+	// one's, owed 30 days past its due date freezes the settings as a lapsed
+	// plan does, whatever plan the enterprise has now and in the grace before
+	// billing too: an enterprise that stopped paying a contract is not let
+	// in again by a grace meant for those that never had to pay. Sign-ins
+	// and data stay.
+	invoices, err := b.store.ListBillingSubjectInvoices(ctx, subject)
+	if err != nil {
+		return domain.BillingEnterpriseSettings{}, err
+	}
+	overdue := domain.BillingInvoicesOverdue(invoices, now)
 	if e := domain.BestEntitlement(subs, now); e.Tier == domain.BillingTierEnterprise {
 		for _, s := range subs {
 			if s.SubscriptionID == e.SubscriptionID && s.ShortfallDueAt != nil && !now.Before(*s.ShortfallDueAt) {
 				return domain.BillingEnterpriseSettings{Reason: "bundles"}, nil
 			}
 		}
-		// An invoice of any of its contracts, this one's or an earlier
-		// one's, owed 30 days past its due date freezes the settings as a
-		// lapsed plan does: sign-ins and data stay.
-		invoices, err := b.store.ListBillingSubjectInvoices(ctx, subject)
-		if err != nil {
-			return domain.BillingEnterpriseSettings{}, err
-		}
-		if domain.BillingInvoicesOverdue(invoices, now) {
+		if overdue {
 			return domain.BillingEnterpriseSettings{Reason: "invoice_overdue"}, nil
 		}
 		return domain.BillingEnterpriseSettings{Open: true}, nil
+	}
+	if overdue {
+		return domain.BillingEnterpriseSettings{Reason: "invoice_overdue"}, nil
 	}
 	started, err := b.store.BillingStartedAt(ctx, now)
 	if err != nil {
@@ -1104,7 +1111,7 @@ func (b *BillingService) HandleWebhook(ctx context.Context, delivery outbound.Bi
 // ones from the last three days. It answers how many it read.
 func (b *BillingService) Refresh(ctx context.Context, limit int) (int, error) {
 	now := b.now()
-	subs, err := b.store.BillingSubscriptionsToRefresh(ctx, now.Add(-6*time.Hour), now.Add(-72*time.Hour), limit)
+	subs, err := b.store.BillingSubscriptionsToRefresh(ctx, now.Add(-6*time.Hour), now.Add(-billingPendingApproval), limit)
 	if err != nil {
 		return 0, err
 	}
@@ -1354,7 +1361,8 @@ func (b *BillingService) Pass(ctx context.Context) error {
 // ExpireStaleGrants marks ended the operator grants, contracts included,
 // still marked active past their end, keeping their end: the subject may
 // then have another subscription or contract, and its plans follow at the
-// pass's policy step.
+// pass's policy step. A contract so ended gets an ended event in its history
+// and the enterprise's audit log, by "system".
 func (b *BillingService) ExpireStaleGrants(ctx context.Context) error {
 	now := b.now()
 	stale, err := b.store.StaleOperatorGrants(ctx, now)
@@ -1364,7 +1372,7 @@ func (b *BillingService) ExpireStaleGrants(ctx context.Context) error {
 	for _, s := range stale {
 		log.Printf("billing: operator grant %s of %s ended %s; marked ended", s.SubscriptionID, s.Subject, s.CurrentPeriodEnd.UTC().Format(time.RFC3339))
 	}
-	_, err = expireStaleGrants(ctx, b.store, stale, now)
+	_, err = expireStaleGrants(ctx, b.store, stale, now, "")
 	return err
 }
 

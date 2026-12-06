@@ -79,6 +79,8 @@ export const AUDIT_ACTIONS = [
   'enterprise.saml.configured', 'enterprise.saml.authenticated', 'enterprise.saml.disabled',
   'enterprise.credential.approved', 'enterprise.credential.revoked', 'enterprise.assurance.policy_changed',
   'enterprise.recovery.prepared', 'enterprise.recovery.confirmed', 'enterprise.recovery.redeemed', 'enterprise.recovery.revoked',
+  'enterprise.contract.recorded', 'enterprise.contract.renewed', 'enterprise.contract.ended',
+  'enterprise.contract.invoice_recorded', 'enterprise.contract.invoice_paid', 'enterprise.contract.invoice_voided',
 ] as const;
 
 /** The key that names an audit action, or null for an action this page does not know. */

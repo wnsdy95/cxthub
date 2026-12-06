@@ -151,9 +151,15 @@ func TestBillingCheckoutValidation(t *testing.T) {
 		}
 	}
 	terms, _ := BillingTerms(BillingTierEnterprise)
-	for people, bundles := range map[int]int{0: 1, 1: 1, 10: 1, 11: 2, 20: 2, 95: 10} {
+	for people, bundles := range map[int]int{0: 1, 1: 1, 10: 1, 11: 2, 20: 2, 95: 10, 1500: 100} {
 		if got := terms.QuantityFor(people); got != bundles {
 			t.Errorf("%d people: %d bundles, want %d", people, got, bundles)
+		}
+	}
+	// A contract counts every person, past PayPal's 100 bundles.
+	for people, bundles := range map[int]int{0: 1, 95: 10, 1000: 100, 1001: 101, 1500: 150, 10001: 1001} {
+		if got := terms.PeopleQuantity(people); got != bundles {
+			t.Errorf("%d people under a contract: %d bundles, want %d", people, got, bundles)
 		}
 	}
 	pro, _ := BillingTerms(BillingTierPro)

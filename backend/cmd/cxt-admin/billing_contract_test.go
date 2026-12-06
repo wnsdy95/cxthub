@@ -203,3 +203,104 @@ func TestBillingContractPGCommand(t *testing.T) {
 		t.Fatalf("list %+v %v", listed, err)
 	}
 }
+
+// Every billing-contract command of docs/PRICING.md runs as written, each at
+// a time it would be run: the signed contract and its invoice in December
+// 2026, the payment in January, the renewal and the end before the term
+// ends. The void, an alternative to the payment, voids a second invoice.
+func TestBillingContractPGDocumentedProcess(t *testing.T) {
+	dsn := strings.TrimSpace(os.Getenv("CXT_TEST_DSN"))
+	if dsn == "" {
+		t.Skip("CXT_TEST_DSN unset; requires a disposable local PostgreSQL fixture")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	storage, err := store.NewPostgresStore(ctx, dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer storage.Close()
+	const migrations = "../../../schemas/db/migrations"
+	if _, err := storage.ApplyMigrations(ctx, migrations); err != nil {
+		t.Fatal(err)
+	}
+	ids := app.NewIdentityService(auth.NewDevVerifier(), storage)
+	owner, _, err := ids.Login(ctx, "dev:"+domain.NewID("documented-")+"@example.test", "Owner")
+	if err != nil {
+		t.Fatal(err)
+	}
+	enterprise, err := ids.CreateEnterprise(ctx, owner, "Documented Group", "documented-"+domain.NewID("")[:10])
+	if err != nil {
+		t.Fatal(err)
+	}
+	doc, err := os.ReadFile("../../../docs/PRICING.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var commands []string
+	for _, line := range strings.Split(string(doc), "\n") {
+		if strings.HasPrefix(line, "cxt-admin billing-contract ") {
+			commands = append(commands, line)
+		}
+	}
+	if len(commands) != 8 {
+		t.Fatalf("PRICING.md shows %d billing-contract commands, want 8", len(commands))
+	}
+	at := func(value string) time.Time {
+		parsed, err := time.Parse(time.RFC3339, value)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return parsed
+	}
+	clock := map[string]time.Time{
+		"--enterprise": at("2026-12-07T12:00:00Z"), "--invoice": at("2026-12-07T12:00:00Z"),
+		"--paid": at("2027-01-05T12:00:00Z"), "--void": at("2027-01-05T12:00:00Z"),
+		"--renew": at("2027-11-01T00:00:00Z"), "--end": at("2027-11-02T00:00:00Z"),
+	}
+	contract, invoice, second := "", "", ""
+	for _, command := range commands {
+		args := strings.Fields(command)[2:]
+		now, ok := clock[args[0]]
+		if !ok {
+			t.Fatalf("no time for %q", command)
+		}
+		for n, arg := range args {
+			switch arg {
+			case "SLUG":
+				args[n] = enterprise.Slug
+			case "NAME":
+				args[n] = "test-operator"
+			case "CONTRACT_ID":
+				args[n] = contract
+			case "INVOICE_ID":
+				args[n] = invoice
+				if args[0] == "--void" {
+					args[n] = second
+				}
+			}
+		}
+		o, err := parseBillingContractOptions(args, migrations)
+		if err != nil {
+			t.Fatalf("%s: %v", command, err)
+		}
+		answer, _, err := billingContract(ctx, storage, o, now)
+		if err != nil {
+			t.Fatalf("%s: %v", command, err)
+		}
+		switch {
+		case args[0] == "--enterprise" && o.apply:
+			contract = answer.Subscription.SubscriptionID
+		case args[0] == "--invoice":
+			invoice = answer.Invoice.ID
+			extra, _, err := billingContract(ctx, storage, billingContractOptions{invoice: contract, reference: "INV-1043", amount: "100", issued: "2026-12-07T00:00:00Z", actor: "test-operator", apply: true}, now)
+			if err != nil {
+				t.Fatal(err)
+			}
+			second = extra.Invoice.ID
+		}
+	}
+	if contract == "" || invoice == "" {
+		t.Fatal("the documented process recorded no contract or invoice")
+	}
+}

@@ -3,12 +3,15 @@
 package http
 
 import (
+	"context"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/wnsdy95/cxthub/backend/internal/adapters/store"
 	"github.com/wnsdy95/cxthub/backend/internal/app"
 	"github.com/wnsdy95/cxthub/backend/internal/domain"
 )
@@ -137,9 +140,10 @@ func TestPGBillingContract(t *testing.T) {
 	// days later; one that is already past due is recorded with a warning.
 	invoice := app.BillingInvoiceInput{SubscriptionID: sub.SubscriptionID, Reference: "INV-1", AmountCents: 1_140_000, IssuedAt: now.Add(-45 * 24 * time.Hour), Actor: "operator-b"}
 	for name, bad := range map[string]app.BillingInvoiceInput{
-		"issued tomorrow": {SubscriptionID: sub.SubscriptionID, Reference: "INV-0", AmountCents: 100, IssuedAt: now.Add(24 * time.Hour), Actor: "operator-b"},
-		"of no amount":    {SubscriptionID: sub.SubscriptionID, Reference: "INV-0", IssuedAt: now, Actor: "operator-b"},
-		"of no contract":  {SubscriptionID: "contract-none", Reference: "INV-0", AmountCents: 100, IssuedAt: now, Actor: "operator-b"},
+		"issued tomorrow":             {SubscriptionID: sub.SubscriptionID, Reference: "INV-0", AmountCents: 100, IssuedAt: now.Add(24 * time.Hour), Actor: "operator-b"},
+		"issued long before the term": {SubscriptionID: sub.SubscriptionID, Reference: "INV-0", AmountCents: 100, IssuedAt: began.AddDate(-1, 0, -2), Actor: "operator-b"},
+		"of no amount":                {SubscriptionID: sub.SubscriptionID, Reference: "INV-0", IssuedAt: now, Actor: "operator-b"},
+		"of no contract":              {SubscriptionID: "contract-none", Reference: "INV-0", AmountCents: 100, IssuedAt: now, Actor: "operator-b"},
 	} {
 		if _, err := app.RecordBillingInvoice(f.ctx, f.st, bad, now); err == nil {
 			t.Fatalf("an invoice %s was recorded", name)
@@ -332,6 +336,36 @@ func TestPGBillingContractAfterItsTerm(t *testing.T) {
 	if s := f.mustSpace(f.token, f.subject); s.Contract == nil || s.Contract.Reference != "C-NEW" || s.Subscription.SubscriptionID != second.Subscription.SubscriptionID {
 		t.Fatalf("the new contract %+v", s.Contract)
 	}
+	// Its history and the audit log say it ended, and who marked it.
+	ended := func(id, eventActor, auditActor string) {
+		t.Helper()
+		events, err := f.st.ListBillingContractEvents(f.ctx, id)
+		if err != nil || len(events) == 0 {
+			t.Fatalf("history of %s %+v %v", id, events, err)
+		}
+		last := events[len(events)-1]
+		var before, after domain.BillingContractTerms
+		if err := json.Unmarshal(last.Before, &before); err != nil {
+			t.Fatal(err)
+		}
+		if err := json.Unmarshal(last.After, &after); err != nil {
+			t.Fatal(err)
+		}
+		if last.Action != domain.BillingContractEnded || last.Actor != eventActor || before.Status != string(domain.BillingActive) || after.Status != string(domain.BillingExpired) {
+			t.Fatalf("the ended event of %s: %s by %s, %s to %s", id, last.Action, last.Actor, before.Status, after.Status)
+		}
+		log, err := f.st.ListEnterpriseAudit(f.ctx, f.enterprise.ID, 100)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, e := range log {
+			if e.Action == "enterprise.contract.ended" && e.TargetID == id && e.ActorID == auditActor {
+				return
+			}
+		}
+		t.Fatalf("no enterprise.contract.ended of %s by %s in %+v", id, auditActor, log)
+	}
+	ended(first.Subscription.SubscriptionID, "operator-a", "operator:operator-a")
 	// An invoice of the earlier contract still freezes the settings.
 	if _, err := app.RecordBillingInvoice(f.ctx, f.st, app.BillingInvoiceInput{SubscriptionID: first.Subscription.SubscriptionID, Reference: "INV-OLD", AmountCents: 100,
 		IssuedAt: now.Add(-61 * 24 * time.Hour), Actor: "operator-a"}, now); err != nil {
@@ -353,6 +387,33 @@ func TestPGBillingContractAfterItsTerm(t *testing.T) {
 	if again, err := f.st.GetBillingSubscription(f.ctx, domain.BillingProviderOperator, second.Subscription.SubscriptionID); err != nil || again.Status != domain.BillingExpired || !again.CurrentPeriodEnd.Equal(end) {
 		t.Fatalf("after the pass %+v %v", again, err)
 	}
+	ended(second.Subscription.SubscriptionID, "system", "system")
+	// The earlier contract's overdue invoice freezes the settings even in
+	// the grace of an enterprise from before billing; voided, the grace
+	// opens them.
+	if _, err := f.db.Exec(f.ctx, `UPDATE enterprises SET record=jsonb_set(record,'{created_at}',to_jsonb('2020-01-01T00:00:00Z'::text)) WHERE id=$1`, f.enterprise.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.billing.RequireEnterpriseSettings(f.ctx, f.enterprise.ID); !errors.Is(err, domain.ErrEnterpriseSubscriptionRequired) {
+		t.Fatalf("settings in the grace with an overdue invoice: %v", err)
+	}
+	if s := f.mustSpace(f.token, f.subject); s.EnterpriseSettings.Open || s.EnterpriseSettings.Reason != "invoice_overdue" {
+		t.Fatalf("the billing page in the grace with an overdue invoice %+v", s.EnterpriseSettings)
+	}
+	owed, err := f.st.ListBillingSubjectInvoices(f.ctx, f.subject)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, invoice := range owed {
+		if invoice.Open() {
+			if _, err := app.VoidBillingInvoice(f.ctx, f.st, invoice.ID, "operator-a", now); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	if err := f.billing.RequireEnterpriseSettings(f.ctx, f.enterprise.ID); err != nil {
+		t.Fatalf("settings in the grace once the invoice is voided: %v", err)
+	}
 	if err := f.billing.InvoiceAlerts(f.ctx); err != nil {
 		t.Fatal(err)
 	}
@@ -360,7 +421,8 @@ func TestPGBillingContractAfterItsTerm(t *testing.T) {
 
 // A contract does not overlap a PayPal subscription that may still collect:
 // active, approved, suspended, or a checkout that may still be approved.
-// One cancelled but paid until a date is allowed, with a warning.
+// One cancelled but paid until a date, or a checkout older than 72 hours, is
+// allowed, with a warning.
 func TestPGBillingContractRefusesPayPalOverlap(t *testing.T) {
 	f := newContractFixture(t)
 	now := time.Now().UTC()
@@ -391,7 +453,12 @@ func TestPGBillingContractRefusesPayPalOverlap(t *testing.T) {
 		if c.refused != errors.Is(err, domain.ErrSubscriptionExists) {
 			t.Fatalf("a contract over a %s PayPal subscription: %v", c.status, err)
 		}
-		if c.status == domain.BillingCancelled && (len(plan.Warnings) != 1 || !strings.Contains(plan.Warnings[0], "paid until")) {
+		// A checkout past the 72 hours is allowed with a warning: approved
+		// late, PayPal would charge it.
+		if c.status == domain.BillingApprovalPending && !c.refused && (len(plan.Warnings) != 1 || !strings.Contains(plan.Warnings[0], "refund that payment")) {
+			t.Fatalf("no warning about an old checkout: %+v", plan.Warnings)
+		}
+		if c.status == domain.BillingCancelled && (len(plan.Warnings) != 2 || !strings.Contains(plan.Warnings[1], "paid until")) {
 			t.Fatalf("no warning about a cancelled, paid subscription: %+v", plan.Warnings)
 		}
 		if c.refused {
@@ -402,5 +469,49 @@ func TestPGBillingContractRefusesPayPalOverlap(t *testing.T) {
 	}
 	if _, err := app.RecordBillingContract(f.ctx, f.st, in, now); err != nil {
 		t.Fatalf("a contract after a cancelled, paid subscription: %v", err)
+	}
+}
+
+// contractPeople answers a number of people for every subject, as an
+// enterprise with that many writers would.
+type contractPeople struct {
+	*store.PostgresStore
+	people int
+}
+
+func (c contractPeople) BillingPeople(context.Context, domain.BillingSubject) (int, error) {
+	return c.people, nil
+}
+
+// A contract counts every person, past PayPal's 100 bundles: 1,500 people
+// need 150 bundles whatever --bundles says below that, and more than 10,000
+// people need more than a contract holds, when recorded or renewed.
+func TestPGBillingContractCountsEveryPerson(t *testing.T) {
+	f := newContractFixture(t)
+	now := time.Now().UTC()
+	many := contractPeople{PostgresStore: f.st, people: 1500}
+	in := app.BillingContractInput{Subject: f.subject, Reference: "C-MANY", Until: now.AddDate(1, 0, 0), Actor: "operator-a"}
+	for bundles, want := range map[int]int{0: 150, 120: 150, 200: 200} {
+		in.Bundles = bundles
+		plan, err := app.PlanBillingContract(f.ctx, many, in, now)
+		if err != nil || plan.Subscription.Quantity != want {
+			t.Fatalf("--bundles %d for 1500 people: %d %v, want %d", bundles, plan.Subscription.Quantity, err, want)
+		}
+	}
+	in.Bundles = 0
+	if _, err := app.PlanBillingContract(f.ctx, contractPeople{PostgresStore: f.st, people: 10_001}, in, now); !errors.Is(err, domain.ErrValidation) || !strings.Contains(err.Error(), "1001 bundles") {
+		t.Fatalf("a contract for 10,001 people: %v", err)
+	}
+	in.Bundles = 120
+	plan, err := app.RecordBillingContract(f.ctx, f.st, in, now)
+	if err != nil || plan.Subscription.Quantity != 120 {
+		t.Fatalf("record %d %v", plan.Subscription.Quantity, err)
+	}
+	renewal := app.BillingContractRenewal{SubscriptionID: plan.Subscription.SubscriptionID, Actor: "operator-a"}
+	if change, err := app.PlanBillingContractRenewal(f.ctx, many, renewal, now); err != nil || change.Subscription.Quantity != 150 {
+		t.Fatalf("a renewal for 1500 people: %d %v", change.Subscription.Quantity, err)
+	}
+	if _, err := app.PlanBillingContractRenewal(f.ctx, contractPeople{PostgresStore: f.st, people: 10_001}, renewal, now); !errors.Is(err, domain.ErrValidation) || !strings.Contains(err.Error(), "1001 bundles") {
+		t.Fatalf("a renewal for 10,001 people: %v", err)
 	}
 }

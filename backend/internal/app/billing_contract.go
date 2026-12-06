@@ -90,6 +90,9 @@ func PlanBillingContract(ctx context.Context, store outbound.BillingStore, in Bi
 		case s.Provider == domain.BillingProviderPayPal && s.Status == domain.BillingApprovalPending && s.CreatedAt.After(now.Add(-billingPendingApproval)):
 			return BillingContractPlan{}, fmt.Errorf("%w: PayPal checkout %s, started %s, may still be approved; record the contract after %s", domain.ErrSubscriptionExists,
 				s.SubscriptionID, s.CreatedAt.UTC().Format(time.RFC3339), s.CreatedAt.Add(billingPendingApproval).UTC().Format(time.RFC3339))
+		case s.Provider == domain.BillingProviderPayPal && s.Status == domain.BillingApprovalPending:
+			plan.Warnings = append(plan.Warnings, fmt.Sprintf("PayPal checkout %s, started %s, is past the %s in which it is followed; if the payer still approves it, PayPal charges it while the contract runs: refund that payment and cancel it at PayPal",
+				s.SubscriptionID, s.CreatedAt.UTC().Format(time.RFC3339), billingPendingApproval))
 		case s.Provider == domain.BillingProviderPayPal && s.Entitles(now) && s.CurrentPeriodEnd != nil:
 			plan.Warnings = append(plan.Warnings, fmt.Sprintf("PayPal subscription %s is %s but paid until %s: the contract overlaps that period", s.SubscriptionID, s.Status, s.CurrentPeriodEnd.UTC().Format(time.RFC3339)))
 		case s.Provider == domain.BillingProviderOperator && s.Status == domain.BillingActive && s.Entitles(now):
@@ -121,7 +124,7 @@ func RecordBillingContract(ctx context.Context, store outbound.BillingStore, in 
 		if plan, err = PlanBillingContract(ctx, store, in, now); err != nil {
 			return err
 		}
-		if _, err = expireStaleGrants(ctx, store, plan.Expire, now); err != nil {
+		if _, err = expireStaleGrants(ctx, store, plan.Expire, now, in.Actor); err != nil {
 			return err
 		}
 		if plan.Subscription, err = store.SaveBillingSubscription(ctx, plan.Subscription); err != nil {
@@ -201,10 +204,12 @@ func PlanBillingContractRenewal(ctx context.Context, store outbound.BillingStore
 	if r.Bundles > 0 {
 		bundles = r.Bundles
 	}
-	sub.Quantity = max(bundles, domain.BillingContractMinBundles, terms.QuantityFor(people))
-	if sub.Quantity > domain.BillingContractMaxBundles {
-		return BillingContractChange{}, fmt.Errorf("%w: the enterprise's people need more than %d bundles", domain.ErrValidation, domain.BillingContractMaxBundles)
+	// A contract counts every person, past PayPal's 100 bundles.
+	needed := terms.PeopleQuantity(people)
+	if needed > domain.BillingContractMaxBundles {
+		return BillingContractChange{}, fmt.Errorf("%w: the enterprise's %d people need %d bundles; a contract holds at most %d", domain.ErrValidation, people, needed, domain.BillingContractMaxBundles)
 	}
+	sub.Quantity = max(bundles, domain.BillingContractMinBundles, needed)
 	if r.Reference != "" {
 		if !domain.ValidBillingReference(r.Reference) {
 			return BillingContractChange{}, fmt.Errorf("%w: a contract's reference is 1 to 64 letters, digits, '.', '_', '/' and '-'", domain.ErrValidation)
@@ -354,6 +359,9 @@ func PlanBillingInvoice(ctx context.Context, store outbound.BillingStore, in Bil
 	if err != nil {
 		return BillingInvoicePlan{}, err
 	}
+	if earliest := contract.TermStart.Add(-domain.BillingInvoiceEarliest); in.IssuedAt.Before(earliest) {
+		return BillingInvoicePlan{}, fmt.Errorf("%w: an invoice of this contract is issued after %s, a year before its term began", domain.ErrValidation, earliest.UTC().Format(time.RFC3339))
+	}
 	for _, i := range contract.Invoices {
 		if i.Reference == in.Reference {
 			return BillingInvoicePlan{}, fmt.Errorf("%w: the contract already has invoice %s (%s)", domain.ErrConflict, in.Reference, i.ID)
@@ -488,6 +496,12 @@ type enterpriseAuditAppender interface {
 // contractAudit writes a contract's change to its enterprise's audit log:
 // what the enterprise may do changed. The actor is the operator, by name.
 func contractAudit(ctx context.Context, store outbound.BillingStore, sub domain.BillingSubscription, actor, action, target string, now time.Time) error {
+	return appendEnterpriseAudit(ctx, store, sub, "operator:"+actor, action, target, now)
+}
+
+// appendEnterpriseAudit writes a contract's change to its enterprise's audit
+// log, by actor as the log names it.
+func appendEnterpriseAudit(ctx context.Context, store outbound.BillingStore, sub domain.BillingSubscription, actor, action, target string, now time.Time) error {
 	if sub.Subject.Kind != domain.BillingSubjectEnterprise {
 		return nil
 	}
@@ -495,7 +509,7 @@ func contractAudit(ctx context.Context, store outbound.BillingStore, sub domain.
 	if !ok {
 		return errors.New("billing: the enterprise audit log is unavailable")
 	}
-	return audit.AppendEnterpriseAudit(ctx, domain.EnterpriseAuditEvent{ID: domain.NewID("aud_"), EnterpriseID: sub.Subject.ID, ActorID: "operator:" + actor,
+	return audit.AppendEnterpriseAudit(ctx, domain.EnterpriseAuditEvent{ID: domain.NewID("aud_"), EnterpriseID: sub.Subject.ID, ActorID: actor,
 		Action: action, TargetID: target, CreatedAt: now})
 }
 

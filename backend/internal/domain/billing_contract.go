@@ -26,6 +26,10 @@ const (
 	// BillingContractLateStart is how long before it is recorded a
 	// contract's term may have begun: a contract signed a few weeks before.
 	BillingContractLateStart = 31 * 24 * time.Hour
+	// BillingInvoiceEarliest is how long before its contract's term began an
+	// invoice may have been issued: a contract invoiced in advance, not a
+	// date typed in the wrong year.
+	BillingInvoiceEarliest = 366 * 24 * time.Hour
 	// BillingInvoiceNetTerms is when an invoice is due after it is issued
 	// (net 30).
 	BillingInvoiceNetTerms = 30 * 24 * time.Hour

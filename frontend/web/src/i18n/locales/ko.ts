@@ -152,6 +152,12 @@ export const ko = {
   enterprise_recovery_confirmed: '복구 코드를 확인했습니다',
   enterprise_recovery_redeemed: '복구 코드를 사용했습니다',
   enterprise_recovery_revoked: '복구 코드를 폐기했습니다',
+  enterprise_contract_recorded: '맞춤 계약을 기록했습니다',
+  enterprise_contract_renewed: '맞춤 계약을 갱신했습니다',
+  enterprise_contract_ended: '맞춤 계약을 종료했습니다',
+  enterprise_contract_invoice_recorded: '계약 청구서를 기록했습니다',
+  enterprise_contract_invoice_paid: '계약 청구서의 결제를 기록했습니다',
+  enterprise_contract_invoice_voided: '계약 청구서를 무효로 했습니다',
  },
  ownerRecovery: {
   title: '소유자 복구 준비',

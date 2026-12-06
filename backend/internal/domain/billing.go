@@ -216,10 +216,17 @@ func (t BillingPlanTerms) Storage(quantity int) int64 {
 // seats for Basic and Pro, the bundles for Enterprise, at least the minimum and at most
 // the maximum; one for Free.
 func (t BillingPlanTerms) QuantityFor(people int) int {
+	return min(t.PeopleQuantity(people), t.MaxQuantity)
+}
+
+// PeopleQuantity is the quantity that covers a number of people, at least
+// the minimum and without the provider's maximum, which binds only what
+// PayPal sells: a contract counts every person. One for Free.
+func (t BillingPlanTerms) PeopleQuantity(people int) int {
 	if t.SeatsPerUnit == 0 {
 		return 1
 	}
-	return min(max((people+t.SeatsPerUnit-1)/t.SeatsPerUnit, t.MinQuantity), t.MaxQuantity)
+	return max((people+t.SeatsPerUnit-1)/t.SeatsPerUnit, t.MinQuantity)
 }
 
 // BillingPriceTier is one step of a tiered price, as a provider plan may
