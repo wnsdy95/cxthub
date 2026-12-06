@@ -120,6 +120,9 @@ function Release([string] $Program, [string[]] $Entries = @('cxt.exe', 'LICENSE'
 }
 
 # --- running the install script -------------------------------------------
+# The architecture of this Windows, as install.ps1 reads it.
+$windowsArch = (Get-ItemProperty -LiteralPath 'HKLM:\SYSTEM\CurrentControlSet\Control\Session Manager\Environment' -Name PROCESSOR_ARCHITECTURE).PROCESSOR_ARCHITECTURE
+$archOf = @{ AMD64 = 'amd64'; ARM64 = 'arm64' }
 $elevated = (New-Object Security.Principal.WindowsPrincipal([Security.Principal.WindowsIdentity]::GetCurrent())).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
 $environmentKey = 'HKCU:\Environment'
 $savedPath = (Get-Item -LiteralPath $environmentKey).GetValue('Path', $null, 'DoNotExpandEnvironmentNames')
@@ -130,7 +133,7 @@ if ($null -ne $savedPath) { $savedKind = (Get-Item -LiteralPath $environmentKey)
 # the hashtable ENV (CXT_* of this process are cleared first). Sets
 # $script:out and $script:status.
 function Install([string] $Shell, [hashtable] $Environment) {
-    $names = @('CXT_VERSION', 'CXT_SHA256', 'CXT_INSTALL_DIR', 'CXT_REPO', 'CXT_ASSET_DIR', 'PROCESSOR_ARCHITEW6432')
+    $names = @('CXT_VERSION', 'CXT_SHA256', 'CXT_INSTALL_DIR', 'CXT_REPO', 'CXT_ASSET_DIR')
     $saved = @{}
     foreach ($name in $names) { $saved[$name] = [Environment]::GetEnvironmentVariable($name) }
     try {
@@ -259,14 +262,21 @@ try {
         Install $shell @{ CXT_VERSION = 'v0.9.2'; CXT_ASSET_DIR = $r2; CXT_INSTALL_DIR = $dir }
         Check "$s ... and then installs over it" ($status -eq 0 -and (Printed "$dir\cxt.exe") -eq 'cxt 0.9.2' -and @(Leftovers $dir).Count -eq 0) $out
 
-        # Windows on Arm gets the Arm program when the release has one, and
-        # the x64 one otherwise.
-        $dir = NewDir "$shell-arm"
-        Install $shell @{ CXT_VERSION = 'v0.9.2'; CXT_ASSET_DIR = $r2; CXT_INSTALL_DIR = $dir; PROCESSOR_ARCHITEW6432 = 'ARM64' }
-        Check "$s Windows on Arm installs cxt_windows_arm64.zip" ($status -eq 0 -and $out -match 'Downloading cxt_windows_arm64.zip') $out
-        $dir = NewDir "$shell-arm-fallback"
-        Install $shell @{ CXT_VERSION = 'v0.9.1'; CXT_ASSET_DIR = $r1; CXT_INSTALL_DIR = $dir; PROCESSOR_ARCHITEW6432 = 'ARM64' }
-        Check "$s Windows on Arm installs the x64 program when there is no Arm one" ($status -eq 0 -and $out -match 'has no Arm program' -and $out -match 'Downloading cxt_windows_amd64.zip') $out
+        # The zip for this computer's Windows: Windows sets the architecture
+        # variables of each new 64-bit process itself, so this runs as what
+        # it is, x64 on windows-latest and Arm on windows-11-arm. Windows on
+        # Arm gets the Arm program when the release has one, and the x64 one
+        # otherwise.
+        $dir = NewDir "$shell-arch"
+        Install $shell @{ CXT_VERSION = 'v0.9.2'; CXT_ASSET_DIR = $r2; CXT_INSTALL_DIR = $dir }
+        Check "$s Windows on $windowsArch installs cxt_windows_$($archOf[$windowsArch]).zip of a release with both" ($status -eq 0 -and $out -match "Downloading cxt_windows_$($archOf[$windowsArch]).zip") $out
+        if ($windowsArch -eq 'ARM64') {
+            $dir = NewDir "$shell-arm-fallback"
+            Install $shell @{ CXT_VERSION = 'v0.9.1'; CXT_ASSET_DIR = $r1; CXT_INSTALL_DIR = $dir }
+            Check "$s Windows on Arm installs the x64 program when there is no Arm one" ($status -eq 0 -and $out -match 'has no Arm program' -and $out -match 'Downloading cxt_windows_amd64.zip') $out
+        } else {
+            Write-Output "skip $s the x64 program on Windows on Arm: this is $windowsArch Windows (the windows-11-arm job runs it)"
+        }
 
         # An administrator's PowerShell installs only into a folder named
         # with CXT_INSTALL_DIR.
