@@ -1290,6 +1290,20 @@ components:
         ended_at: { type: string, format: date-time, description: 'When the subscription stopped entitling before its period ended: an organization''s own plan ends when its enterprise''s Enterprise plan covers it.' }
         created_at: { type: string, format: date-time }
         updated_at: { type: string, format: date-time }
+    RepositoryStorage:
+      type: object
+      required: [scope, plan, current_bytes, limit_bytes, state, repository_bytes, space_visible, can_upgrade]
+      properties:
+        scope: { type: string, enum: [repository, space, none], description: 'Whose limit holds the repository: repository, its own (Free, Basic); space, its space''s, shared by the space''s repositories (Pro, or a plan the operator provisioned), or the space counted as a whole with no limit (an organization of an enterprise on Enterprise); none, no limit and no plan.' }
+        plan: { type: string, description: 'free, basic, pro, team or enterprise_pool; enterprise for an enterprise on Enterprise or the operator''s Enterprise plan; empty when no plan limits it.' }
+        current_bytes: { type: integer, format: int64, description: 'What counts against the limit: the repository''s own count, or its space''s with scope space (0 unless space_visible).' }
+        limit_bytes: { type: integer, format: int64, description: '0: no limit.' }
+        state: { type: string, enum: [metering, active, warning, overage, grace, read_only], description: 'read_only: new uploads are refused (402 storage_limit); nothing is deleted. metering: not measured yet, or no plan; no limit refuses uploads.' }
+        grace_until: { type: string, format: date-time, description: 'While a grace lets it hold more than its plan: until when.' }
+        grace_limit_bytes: { type: integer, format: int64, description: 'While a grace lasts: how much it may hold in all.' }
+        repository_bytes: { type: integer, format: int64, description: 'What the repository holds, a document it shares with another repository of its space included.' }
+        space_visible: { type: boolean, description: 'With scope space: true when the caller may read the space''s storage (the user of a personal space, an organization''s admins and owners), and current_bytes, limit_bytes and the grace are the space''s. Otherwise they are 0 and absent: a repository''s owner does not learn what the space''s other repositories hold, nor its seats.' }
+        can_upgrade: { type: boolean, description: 'The caller manages the plan that sets the limit: the repository''s (Free, Basic) or its space''s Pro.' }
     BillingSpace:
       type: object
       properties:
@@ -5269,6 +5283,31 @@ paths:
               schema: { $ref: "#/components/schemas/BreakGlassGrant" }
         "403": { $ref: "#/components/responses/Forbidden" }
 
+  /repositories/{wsID}/storage:
+    parameters:
+      - name: wsID
+        in: path
+        required: true
+        schema: { type: string }
+    get:
+      operationId: getRepositoryStorage
+      tags: [identity]
+      summary: A repository's storage against its limit — owner only
+      description: >-
+        What the repository's settings show: what counts against its limit, the limit, the plan it comes from, and
+        whether the limit is the repository's own (Free 1 GiB, Basic 10 GiB) or shared by its space's repositories
+        (Pro, or a plan the operator provisioned). The space's numbers go only to those who may read the space's
+        storage (space_visible). Answered from the storage accounts the storage worker keeps, without reading what
+        the repository holds.
+      responses:
+        "200":
+          description: The repository's storage
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RepositoryStorage" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "503": { description: Storage reporting is unavailable on this server }
   /repositories/{wsID}/notifications:
     parameters:
       - name: wsID
