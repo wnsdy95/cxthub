@@ -83,6 +83,9 @@ func TestOpenAPISchemaFieldDrift(t *testing.T) {
 		{"SettingChangeRequest", settingChangeRequestResponse{}},
 		{"SettingChangeRequestView", app.SettingChangeRequestView{}},
 		{"BillingSpace", domain.BillingSpace{}},
+		// An upload token as it is listed, and as it is made.
+		{"UploadToken", domain.UploadToken{}},
+		{"CreatedUploadToken", app.CreatedUploadToken{}},
 	} {
 		properties := specSchemaProperties(t, spec, c.schema)
 		fields := jsonFieldNames(reflect.TypeOf(c.value))

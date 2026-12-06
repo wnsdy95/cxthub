@@ -57,6 +57,23 @@ components:
         OAuth MCP access/refresh capabilities are deliberately excluded from
         this REST security scheme. They are accepted only by the root `/mcp`
         resource and `/oauth/token` respectively.
+    UploadTokenHeader:
+      type: apiKey
+      in: header
+      name: Cxt-Upload-Token
+      description: |
+        An upload token (`cxt_up_` and 64 hexadecimal characters), made in
+        account settings (POST /me/upload-tokens) for a computer that cannot
+        sign in: a cloud agent's container, a CI job. It acts as the account
+        that made it, with that account's role in each repository as it is at
+        each request, and is accepted only on the routes cxt's automatic
+        collector uploads with and on GET /repository-connections. Every other
+        route answers it 401 `upload_token_not_allowed`; an unknown or revoked
+        token answers 401 `upload_token_invalid`. It is never accepted in
+        Authorization, and a request that carries a session cookie or an
+        Authorization header is authenticated by those, ignoring it. Reads made
+        with it (the session list and a session's report) answer only the
+        account's own sessions. It cannot manage upload tokens.
 
   headers:
   schemas:
@@ -1923,6 +1940,33 @@ components:
         suffix: { type: string, description: "The last 8 characters of the token (revoke identifier)" }
         created_at: { type: string, format: date-time }
         expires_at: { type: string, format: date-time }
+    UploadToken:
+      type: object
+      description: "An upload token, without its secret, which is shown only once, when it is made."
+      required: [id, user_id, name, hint, created_at]
+      properties:
+        id: { type: string, pattern: "^upt_[0-9a-f]{32}$" }
+        user_id: { type: string }
+        name: { type: string, maxLength: 80 }
+        hint: { type: string, description: "The last 8 characters of the secret" }
+        created_at: { type: string, format: date-time }
+        last_used_at: { type: string, format: date-time, description: "Written down at most once a minute" }
+        last_machine: { type: string, maxLength: 64, description: "What the computer that last used it called itself (X-Cxt-Machine)" }
+        revoked_at: { type: string, format: date-time }
+    CreatedUploadToken:
+      type: object
+      description: "A new upload token with its secret, shown this once."
+      required: [id, user_id, name, hint, created_at, token]
+      properties:
+        id: { type: string, pattern: "^upt_[0-9a-f]{32}$" }
+        user_id: { type: string }
+        name: { type: string, maxLength: 80 }
+        hint: { type: string }
+        created_at: { type: string, format: date-time }
+        last_used_at: { type: string, format: date-time }
+        last_machine: { type: string }
+        revoked_at: { type: string, format: date-time }
+        token: { type: string, pattern: "^cxt_up_[0-9a-f]{64}$", description: "The secret. It is not stored and cannot be shown again." }
 
   # -------------------------------------------------------------------------
   # Reusable Parameters
@@ -4540,6 +4584,54 @@ paths:
                 type: array
                 items: { $ref: "#/components/schemas/CLITokenInfo" }
 
+  /me/upload-tokens:
+    post:
+      operationId: createUploadToken
+      summary: Make an upload token — its secret is in this answer only
+      description: "Needs a signed-in session; an upload token cannot make one. An account has at most 20 live tokens (409 upload_token_limit) and makes at most 10 an hour (429). Written to the account audit as upload_token.created."
+      tags: [identity]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name]
+              properties:
+                name: { type: string, minLength: 1, maxLength: 80 }
+      responses:
+        "200":
+          description: The new token, with its secret.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/CreatedUploadToken" }
+        "401": { description: Not signed in }
+        "409": { description: upload_token_limit }
+        "422": { description: The name is empty, too long or has control characters }
+        "429": { description: Too many tokens made this hour }
+    get:
+      operationId: listUploadTokens
+      summary: The account's live upload tokens, newest first, without their secrets
+      tags: [identity]
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/UploadToken" }
+  /me/upload-tokens/{tokenID}:
+    delete:
+      operationId: revokeUploadToken
+      summary: Revoke an upload token — the next request that carries it is refused
+      description: "Written to the account audit as upload_token.revoked."
+      tags: [identity]
+      parameters:
+        - { name: tokenID, in: path, required: true, schema: { type: string } }
+      responses:
+        "200": { description: Revoked }
+        "404": { description: No live token of the account has this ID }
   /me/sessions:
     get:
       operationId: listWebSessions

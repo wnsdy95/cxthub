@@ -157,6 +157,12 @@ func splitCSV(s string) []string {
 
 // Handler returns an http.Handler with all routes registered (go 1.22+ method-pattern routing).
 func (s *Server) Handler() http.Handler {
+	mux := s.routes()
+	return s.withSecurityHeaders(s.withCORS(s.withCSRF(s.withCorrelation(s.withDocumentIdentityPeer(withRepoIDSource(s.withUploadToken(mux)))))))
+}
+
+// routes registers every route on a new mux.
+func (s *Server) routes() *http.ServeMux {
 	mux := http.NewServeMux()
 
 	// Deployment/LoadBalancer health check. A process-level probe that does not expose authentication/storage content.
@@ -216,8 +222,7 @@ func (s *Server) Handler() http.Handler {
 
 	// Authentication · Repository · Invite (all Firebase/dev tokens required — requireUser middleware).
 	s.registerIdentity(mux)
-
-	return s.withSecurityHeaders(s.withCORS(s.withCSRF(s.withCorrelation(s.withDocumentIdentityPeer(withRepoIDSource(mux))))))
+	return mux
 }
 
 func (s *Server) withSecurityHeaders(next http.Handler) http.Handler {
@@ -820,6 +825,8 @@ func mapError(err error) (code string, status int) {
 		return "setting_change_no_recipient", http.StatusConflict
 	case errors.Is(err, domain.ErrSettingChangeRateLimited):
 		return "rate_limited", http.StatusTooManyRequests
+	case errors.Is(err, domain.ErrUploadTokenLimit):
+		return "upload_token_limit", http.StatusConflict
 	case errors.Is(err, domain.ErrUsageUnavailable):
 		return "usage_unavailable", http.StatusServiceUnavailable
 	case errors.Is(err, domain.ErrNotFound):

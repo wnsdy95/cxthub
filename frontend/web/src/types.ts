@@ -386,6 +386,10 @@ export interface RepositoryTransfer {
 export interface RepositoryTransfers { incoming: RepositoryTransfer[]; outgoing: RepositoryTransfer[] }
 
 export interface MCPApplication { client_id:string; name:string; scope:string; created_at:string; expires_at:string }
+/** An upload token, without its secret. */
+export interface UploadToken { id: string; user_id: string; name: string; hint: string; created_at: string; last_used_at?: string; last_machine?: string; revoked_at?: string }
+/** A new upload token with its secret, which is shown this once. */
+export interface CreatedUploadToken extends UploadToken { token: string }
 export interface AccountAuditEvent { grant_id?:string; id:string; user_id:string; client_id:string; action:string; created_at:string }
 
 // Anchored sessions: a coding-agent session cut at the commits it made, as the

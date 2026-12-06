@@ -50,8 +50,9 @@ tables of this release (`schemas/db/runtime_rights/0161_0170.sql`,
 `schemas/db/runtime_rights/0180.sql`,
 `schemas/db/runtime_rights/0181.sql`,
 `schemas/db/runtime_rights/0182.sql`,
-`schemas/db/runtime_rights/0184.sql` and
-`schemas/db/runtime_rights/0187.sql`), verify,
+`schemas/db/runtime_rights/0184.sql`,
+`schemas/db/runtime_rights/0187.sql` and
+`schemas/db/runtime_rights/0189.sql`), verify,
 then start runtime services with their separate DML credentials. On Render,
 [`render-runtime-rights.yaml`](render-runtime-rights.yaml) gives those rights
 from inside the database's private network, with the IP allow list closed:
@@ -292,6 +293,14 @@ existing product) and set the four `PAYPAL_PLAN_BASIC_*` variables of
 fixed-price Basic plans, billing stays on and only Basic's checkout is
 refused. See
 [Upgrading to 0188](../docs/DATABASE_MIGRATIONS.md#upgrading-to-0188).
+
+### Upgrading a 0188 database to 0189
+
+Migration 0189 adds the table of upload tokens. The window is the one for
+0187 with this release's rights step: after `--apply`, run
+`schemas/db/runtime_rights/0189.sql` as the migration principal (or the
+rights job, which runs every script). See
+[Upgrading to 0189](../docs/DATABASE_MIGRATIONS.md#upgrading-to-0189).
 
 ### Deploying the release that stops opening by branch push
 

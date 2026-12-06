@@ -319,6 +319,10 @@ export const api = {
   listCliTokens: () =>
     call<{ suffix: string; label?: string; created_at: string; expires_at: string }[] | null>('GET', '/me/cli-tokens'),
   revokeCliToken: (suffix: string) => call<{ status: string }>('DELETE', `/me/cli-tokens/${encodeURIComponent(suffix)}`),
+  // Upload tokens: a computer that cannot sign in uploads sessions with one, and does nothing else.
+  createUploadToken: (name: string) => call<import('./types').CreatedUploadToken>('POST', '/me/upload-tokens', { name }),
+  listUploadTokens: () => call<import('./types').UploadToken[]>('GET', '/me/upload-tokens'),
+  revokeUploadToken: (id: string) => call<{ status: string }>('DELETE', `/me/upload-tokens/${encodeURIComponent(id)}`),
   updateMemberRole: (repositoryId: string, userId: string, role: 'owner' | 'member') =>
     call<{ status: string }>('PATCH', `/repositories/${encodeURIComponent(repositoryId)}/members/${encodeURIComponent(userId)}`, { role }),
   removeMember: (repositoryId: string, userId: string) =>

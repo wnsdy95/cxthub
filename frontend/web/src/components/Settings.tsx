@@ -1,5 +1,6 @@
 import { AppLink } from './AppLink';
 import { MCPApplications } from './MCPApplications';
+import { UploadTokens } from './UploadTokens';
 import { GitHubAccount } from './GitHubAccount';
 import { TransferNamespace } from './NamespaceAdministration';
 import { NotificationHistory } from './NotificationHistory';
@@ -211,6 +212,7 @@ export function AccountSettings({ user }: { user: User }) {
         <GitHubAccount uid={user.id} />
       </section>
       <MCPApplications />
+      <UploadTokens />
       <CliTokenSection />
       <WebSessionSection />
       </section>
