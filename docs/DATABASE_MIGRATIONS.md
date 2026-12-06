@@ -55,10 +55,10 @@ and offline tooling; production roots do not receive its apply capability.
 
 ## Current release catalog
 
-This source release requires the complete 187-file SQL bundle, from
-`0001_init.sql` through `0188_billing_basic_repository_seats.sql` (0186 is not
-used). Its catalog digest is
-`cbb4b78017396e28d9937b9392dab98c2b89019166c68e61c989ca5a3cd2bd0b`, matching
+This source release requires the complete 188-file SQL bundle, from
+`0001_init.sql` through `0189_storage_counts_summaries_and_kept_reports.sql`
+(0186 is not used). Its catalog digest is
+`4b35796ee711cf282ee66db6d14e280a923aa9df2192f1a8f615bc5c30155d5b`, matching
 `releasedMigrationCatalogSHA256` in
 `backend/internal/adapters/store/migration_manifest.go`. Ship that exact bundle
 with the corresponding API, MCP, worker and operator artifacts. The current
@@ -655,6 +655,81 @@ with its owners and rights, rotate the epoch of every restored repository as
 for [Upgrading to 0171](#upgrading-to-0171), and start the previous release
 against it. What was written after the backup is lost; the usage comes back
 when each cxt uploads its sessions again.
+
+### Upgrading to 0189
+
+A database that holds 0188 needs only 0189. Storage counts two more kinds of
+what users upload (see [pricing](PRICING.md)): the summary a CLI writes of a
+session at each commit (`anchored_session_summaries`, 0166) and a session
+report the server keeps after a replacement that drops records
+(`anchored_session_replaced_reports`, 0184). Each counts in its repository's
+account (Free, Basic) and its space's (Pro), by the size of its stored body
+as text, as session reports and notes have since 0179.
+
+0189 adds the index `repositories_owner_namespace`, gives the views
+`storage_source_objects` and `storage_repository_source_objects` one part
+for each table, replaces the trigger function `cxt_storage_document_change`
+(0179) and puts it on the two tables (`meter_anchored_session_summaries`,
+`meter_anchored_session_replaced_reports`). It changes no row, adds no table,
+and destroys nothing. The function runs with the caller's rights and writes
+only what the runtime role already writes for session reports and notes;
+`CREATE OR REPLACE` keeps owners and grants, so there is no rights step.
+
+What is already stored is counted by each account's next reconciliation, not
+by the migration: the storage worker reconciles every space and its
+repositories once a day, and a space's "Reconcile from stored data" does it
+at once. Such a reconciliation is corrective and never refuses, so an account
+it takes past its limit is not cut off mid-way; from then on it takes no
+upload that grows it until it holds less (402 `storage_limit`), as any
+account at its limit. Nothing is deleted and everything stays readable. A
+repository already over its limit stays as it is (its grace, if any, ends
+when it would have), and counts a little more. Until its reconciliation, a
+summary or kept report stored before 0189 counts from its next change.
+
+Before the window, the operator can see what the reconciliations will do
+with `schemas/db/maintenance/storage_newly_over.sql`, read only, as the
+account the server uses or the one that applied the migrations:
+
+```bash
+psql "$CXT_POSTGRES_DSN" -X -P pager=off -f schemas/db/maintenance/storage_newly_over.sql
+```
+
+S1 and S2 count, by plan, the repositories and spaces with summaries or kept
+reports not counted yet, the bytes, and those that would newly go over their
+limit (`newly_over`) or are over it already; S3a and S3b list the newly over
+ones. After 0189 it shows what the reconciliations still have to count. On a
+local database of 700 MB (200,000 repositories, 200,000 summaries) it took
+about a second.
+
+Locks and time: `CREATE INDEX` takes a `SHARE` lock on `repositories` while
+it reads the table once (writes to it wait; reads do not); the views an
+`ACCESS EXCLUSIVE` lock each, and the triggers a `SHARE ROW EXCLUSIVE` lock on
+each of the two tables, until the migration commits. `lock_timeout` is 5 s,
+so it fails, changing nothing, rather than queue behind a long reader. On
+local PostgreSQL 16 with 200,000 repositories, 50,000 spaces, 200,000
+summaries and 5,000 kept reports (a 700 MB database), `migrate --apply` took
+131 to 133 ms in three runs, most of it building the index. With the index a
+space's daily reconciliation reads only its own repositories: about 1 ms
+instead of about 15 ms before 0189, on that database.
+
+The window is the one for [0188](#upgrading-to-0188): stop the API and MCP
+of the previous release, take a schema-only backup with rights, apply with
+the operator image of this release
+(`{"mode":"apply","applied":1,"verified":true}`), check without `--apply`,
+and deploy both services of this release (each logs `schema: verified`). To
+see that it worked, as the operator:
+
+```sql
+SELECT version FROM schema_migrations WHERE version = '0189_storage_counts_summaries_and_kept_reports.sql';
+SELECT tgname FROM pg_trigger WHERE tgname IN ('meter_anchored_session_summaries', 'meter_anchored_session_replaced_reports');  -- two rows
+SELECT to_regclass('public.repositories_owner_namespace') IS NOT NULL;  -- true
+```
+
+0189 cannot be rolled back by deploying the previous release: its API, MCP
+and `cxt-admin migrate` verify the migration catalog at start and refuse a
+database that holds 0189 (`schema mismatch`). As it changes no row, a fault
+is fixed forward; going back means restoring the backup taken before
+`--apply`.
 
 ### Upgrading to 0188
 

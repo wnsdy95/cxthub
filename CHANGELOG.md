@@ -9,6 +9,19 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- Storage counts every kind of content users upload: a session's summaries
+  and the reports the server keeps after a replacement now count in the
+  repository's storage (Free, Basic) and its space's (Pro), as session
+  reports, notes, conversation documents, settings and secrets do. Migration
+  0189 (no rights script) puts the storage triggers on the two tables, adds
+  them to the views the reconciliation reads, and indexes repositories by
+  space, so that a space's daily reconciliation reads only its own
+  repositories. What is already stored counts from each account's next daily
+  reconciliation; one it takes past its limit takes no growing upload until
+  it holds less, and nothing is deleted.
+  `schemas/db/maintenance/storage_newly_over.sql` shows, read only, which
+  repositories and spaces would newly go over.
+
 - Basic is sold again, for one repository, by seat (user decision,
   2026-12-06): $6 a month or $60 a year for each person with write access to
   the repository, readers free, at least one seat, with 10 GiB for the

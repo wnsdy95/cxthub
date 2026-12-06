@@ -2941,6 +2941,7 @@ paths:
         Member required, rechecked inside the repository transaction. Only the account the session belongs to
         stores its summaries; to anyone else the session is not found. The session's report must hold a segment
         that ends at the commit. The summary replaces the one stored before; the same text again changes nothing.
+        A summary counts toward the repository's and its space's storage (402 storage_limit past the limit).
       tags: [anchored-sessions]
       requestBody:
         required: true
@@ -2955,6 +2956,7 @@ paths:
               schema: { $ref: '#/components/schemas/AnchoredSummaryReceipt' }
         '400': { description: Malformed JSON or an unknown field }
         '401': { $ref: '#/components/responses/Unauthorized' }
+        '402': { $ref: '#/components/responses/StorageLimit' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
         '413': { description: The summary exceeds the transport limit }

@@ -81,10 +81,13 @@ payment.
   once. A repository of a space on Pro, of an organization of an enterprise
   on Enterprise, or of a space with a plan the operator provisioned has no
   limit of its own.
-- Counted: conversation documents, secrets and settings, session reports and
-  notes, which users upload and can delete. Not counted: what the server
-  derives, such as the Git host's commits, branches and pull requests, read
-  indexes and usage counters.
+- Counted: conversation documents, secrets and settings, session reports,
+  their summaries, the reports the server keeps after a replacement (until
+  the repository's retention period ends or the session is removed), and
+  notes, which users upload and can delete (summaries and kept reports from
+  migration 0189). Not counted: what the server derives, such as the Git
+  host's commits, branches and pull requests, read indexes and usage
+  counters.
 - A repository that held more than 1 GiB when the limits began may hold up to
   10 GiB for 7 days from the first billing pass that puts Free on it (from
   when the storage worker first measures it, if that is later); then, past

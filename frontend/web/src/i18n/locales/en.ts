@@ -326,7 +326,7 @@ export const en: Messages = {
     grace: "Grace period",
     read_only: "Storage limit reached",
     limited: "Adjust the storage limit or plan to save new data. Existing history remains readable.",
-    definition: "The size of the data kept for this account or organization, counting identical content once. Includes the compressed session conversations, the team settings and the encrypted secrets. Excludes search indexes and the space the database needs for itself.",
+    definition: "The size of the data kept for this account or organization, counting identical content once. Includes the compressed session conversations, session reports and their summaries, the reports kept after a replacement, notes, the team settings and the encrypted secrets. Excludes search indexes, usage counts and the space the database needs for itself.",
     since: "Metering began {date}. Earlier consumption is not estimated.",
     reconcile: "Reconcile from stored data",
     reconcileHint: "Recount from the stored data if the number looks wrong.",
