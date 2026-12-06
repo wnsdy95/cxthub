@@ -55,10 +55,10 @@ and offline tooling; production roots do not receive its apply capability.
 
 ## Current release catalog
 
-This source release requires the complete 189-file SQL bundle, from
-`0001_init.sql` through `0190_upload_tokens.sql` (0186 is not
+This source release requires the complete 190-file SQL bundle, from
+`0001_init.sql` through `0191_storage_grace_and_space_index.sql` (0186 is not
 used). Its catalog digest is
-`8b8e450cb0966354e7e7a664623a0ada0642e2bfd2f7460cc4fae5369fd2efa1`, matching
+`b75291a38dd59aaf20a1e390cc0601bc350a35dc42e7715d0b11590de276dacd`, matching
 `releasedMigrationCatalogSHA256` in
 `backend/internal/adapters/store/migration_manifest.go`. Ship that exact bundle
 with the corresponding API, MCP, worker and operator artifacts. The current
@@ -678,6 +678,103 @@ with its owners and rights, rotate the epoch of every restored repository as
 for [Upgrading to 0171](#upgrading-to-0171), and start the previous release
 against it. What was written after the backup is lost; the usage comes back
 when each cxt uploads its sessions again.
+
+### Upgrading to 0191
+
+A database that holds 0190 needs only 0191. What storage counts is
+unchanged since 0179: conversation documents, session report bodies, notes,
+secrets and settings (see [pricing](PRICING.md)). 0191 changes what happens
+to an account past its limit, and indexes repositories by space.
+
+**Grace.** Before, only a Free repository that existed before 0179 and held
+more than 1 GiB when its limit began could grow to 10 GiB for 7 days; a
+repository on Basic, a repository that got its first plan later, and a space
+on Pro were refused at once, and billing's pass cleared a space's grace every
+five minutes. Now:
+
+- An account past its limit when the storage worker first measures it
+  (`cxt_storage_settle_repository_measure`, `cxt_storage_settle_space_measure`),
+  or when billing first gives it a limit (`cxt_billing_put_repository_policy`
+  for a repository with no plan of its own or one that predates the limits;
+  `cxt_billing_put_policy` for a space with no plan), may hold up to 10 times
+  its limit for 7 days: `grace_bytes` is 9 times the limit and `grace_until`
+  7 days on. The quota checks of 0044 and 0179 add it to the limit while it
+  lasts.
+- A running grace is kept, at 10 times the new limit and to the same end,
+  when billing changes the limit while the account is still past the new one;
+  an account within its new limit loses it. A lower plan later (Basic ending)
+  gives no grace.
+- `cxt_billing_put_policy` no longer rewrites a space whose plan is the same
+  because it has a grace.
+
+Nothing is deleted and everything stays readable. After its grace an account
+past its limit takes no upload that grows it (402 `storage_limit`) until it
+holds less or its plan includes more. The repository's page shows its owners
+a banner while it or its space is past its limit, its settings and the
+billing page show the grace and its end. No e-mail is sent: the server has no
+e-mail path to a repository's owners for this (the notification outbox
+delivers to a repository's webhook).
+
+Before billing turns limits on, or to check the numbers at any time, the
+operator recounts every repository and space from what is stored with
+`schemas/db/maintenance/storage_over_limit.sql`, read only, as the account
+the server uses or the one that applied the migrations:
+
+```bash
+psql "$CXT_POSTGRES_DSN" -X -P pager=off -f schemas/db/maintenance/storage_over_limit.sql
+```
+
+S1 and S2 count, by plan, the repositories and spaces, what they hold
+recounted, how many differ from what their accounts count now (the next
+reconciliation corrects them), how many are not measured yet, and how many
+are past their limit: those that will get the grace when their first limit or
+measurement comes (`first_grace`), those past even 10 times their limit
+(`past_ten_times`), and those already held to it (`limited_now`, refused
+unless `in_grace_now`). A repository with no plan of its own in a space with
+none is counted against the Free it would get. S3a and S3b list those past
+their limit. S5 and S5b measure the documents that only kept replaced
+reports name (0184 keeps them held, and they count as conversation
+documents until the repository's retention period ends or the session is
+removed): how many, in how many repositories, and how many bytes with their
+chunks (found by the finalization jobs' manifests, so a document without a
+job counts without its chunks). On a local database of 700 MB (200,000
+repositories, 50,000 spaces, 5,000 kept reports) the script took 3.3 s.
+
+**Index.** A space's reconciliation reads each part of
+`storage_source_objects` by the space's repositories, and nothing indexed
+repositories by space: each part that starts from a table of session data
+scanned all of `repositories`. With `repositories_owner_namespace` a space's
+daily reconciliation reads only its own repositories: about 1 ms instead of
+about 15 ms with 200,000 repositories.
+
+It changes no row, adds no table and destroys nothing. `CREATE OR REPLACE`
+keeps each function's owner and the rights 0175, 0179 and 0183 gave it, so
+there is no rights step. Locks and time: `CREATE INDEX` takes a `SHARE` lock
+on `repositories` while it reads the table once (writes to it wait; reads do
+not), until the migration commits; the functions take the locks of `CREATE
+FUNCTION` only; `lock_timeout` is 5 s. On local PostgreSQL 16 with 200,000
+repositories, 50,000 spaces, 50,000 sessions and 200,000 summaries (a 700 MB
+database), `migrate --apply` took 132 to 154 ms in three runs, most of it
+building the index.
+
+The window is the one for [0188](#upgrading-to-0188): stop the API and MCP
+of the previous release, take a schema-only backup with rights, apply with
+the operator image of this release
+(`{"mode":"apply","applied":1,"verified":true}`), check without `--apply`,
+and deploy both services of this release (each logs `schema: verified`). To
+see that it worked, as the operator:
+
+```sql
+SELECT version FROM schema_migrations WHERE version = '0191_storage_grace_and_space_index.sql';
+SELECT to_regclass('public.repositories_owner_namespace') IS NOT NULL;  -- true
+SELECT pg_get_functiondef('public.cxt_billing_put_policy(text, text, bigint)'::regprocedure) LIKE '%9 * new_included%';  -- true
+```
+
+0191 cannot be rolled back by deploying the previous release: its API, MCP
+and `cxt-admin migrate` verify the migration catalog at start and refuse a
+database that holds 0191 (`schema mismatch`). As it changes no row, a fault
+is fixed forward; going back means restoring the backup taken before
+`--apply`.
 
 ### Upgrading to 0190
 

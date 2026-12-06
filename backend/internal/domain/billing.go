@@ -512,11 +512,16 @@ const (
 	RepositoryStorageBasic = "basic"
 )
 
-// RepositoryGraceBytes is how much in all a repository that held more than
-// Free includes when the limits began may hold, for RepositoryGraceDays.
+// The grace an account gets when its first measurement, or billing's first
+// limit on it, finds it past its limit (migration 0191): it may hold up to
+// StorageGraceMultiple times its limit for StorageGraceDays days, and then
+// takes no upload that grows it until it holds less. A Free repository may
+// hold RepositoryGraceBytes in all for that time.
 const (
-	RepositoryGraceBytes = 10 * GiB
-	RepositoryGraceDays  = 7
+	StorageGraceMultiple = 10
+	StorageGraceDays     = 7
+	RepositoryGraceBytes = StorageGraceMultiple * GiB
+	RepositoryGraceDays  = StorageGraceDays
 )
 
 // RepositoryStorageCover says what limits a repository's storage instead of
