@@ -505,6 +505,11 @@ func (w *AuditSinkWorker) Process(ctx context.Context) (bool, error) {
 	if result.Suspend {
 		log.Printf("audit sink: operator alert: enterprise %s: the sink has delivered nothing since %s; it is suspended until an owner saves it again", ep, result.FailingSince.Format(time.RFC3339))
 		audit = append(audit, struct{ action, target string }{"enterprise.audit_sink.suspended", sink.Revision})
+		// Only the attempt that moved the sink from working to suspended
+		// tells its owners; the lease makes it the only one.
+		if sink.SuspendedAt == nil {
+			w.identity.notifyAuditSinkSuspended(ctx, sink, result.Error, now)
+		}
 	}
 	if len(audit) > 0 {
 		err = w.identity.withIdentity(ctx, func(ctx context.Context) error {
