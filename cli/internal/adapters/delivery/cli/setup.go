@@ -45,12 +45,16 @@ func listSetUpRepository(ctx context.Context, cwd string) error {
 	if !state.GitRepository || !state.Initialized {
 		return nil
 	}
-	root := state.WorktreeRoot
-	if root == "" {
-		root = state.Root
-	}
 	origin, _ := remotecfg.Origin(state.Root)
-	return agenthooks.AddRepository(ctx, root, origin)
+	// The checkout that holds .cxt and the worktree cxt ran in, when it is
+	// a linked one: sessions run in either.
+	if err := agenthooks.AddRepository(ctx, state.Root, origin); err != nil {
+		return err
+	}
+	if state.WorktreeRoot != "" && agenthooks.Canonical(state.WorktreeRoot) != agenthooks.Canonical(state.Root) {
+		return agenthooks.AddRepository(ctx, state.WorktreeRoot, origin)
+	}
+	return nil
 }
 
 // runSetup runs the cxt setup.
@@ -520,11 +524,13 @@ func installUserHooks(w io.Writer) error {
 	}
 	var failed []string
 	for _, file := range userHookFiles(home) {
-		if file.provider == "codex" {
-			if _, serr := os.Stat(filepath.Join(home, ".codex")); serr != nil {
-				fmt.Fprintf(w, "  ⚠ %s: skipped, Codex is not installed (~/.codex missing)\n", file.shown)
-				continue
-			}
+		tool, folder := "Codex", ".codex"
+		if file.provider == "claude" {
+			tool, folder = "Claude Code", ".claude"
+		}
+		if _, serr := os.Stat(filepath.Join(home, folder)); serr != nil {
+			fmt.Fprintf(w, "  ⚠ %s: skipped, %s is not installed (~/%s missing); run this again once it is\n", file.shown, tool, folder)
+			continue
 		}
 		changed, merr := agenthooks.Merge(file.path, file.provider, file.scope)
 		switch {

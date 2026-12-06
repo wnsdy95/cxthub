@@ -364,6 +364,13 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- Codex's hooks act in a set-up repository only when it is listed in
+  `~/.cxt/repositories.json` with the origin it is connected to. A repository
+  set up by an earlier cxt is listed at its next Git hook of cxt or
+  `cxt setup`; until then Codex's sessions there are uploaded only by Git
+  hooks, and `cxt doctor` there reports `repository-not-listed` with the fix
+  `cxt setup`.
+
 - The operator alert for a space without a paid plan counts what its Free
   repositories hold together (each object once, from the repositories' own
   counts), leaving out a repository on Basic, which pays for its own

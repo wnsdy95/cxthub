@@ -155,19 +155,47 @@ func TestTargetsAreTheRepositoriesUnderAFolderAndTheOneHoldingIt(t *testing.T) {
 
 func TestOthersUnderFindsOtherClones(t *testing.T) {
 	ctx := context.Background()
-	home := t.TempDir()
-	repo := clone(t, home, true, "cxthub")
-	// Hidden folders, the repository's own folders and plain folders are
-	// not other repositories.
-	_ = os.MkdirAll(filepath.Join(home, ".cache", "x", ".git"), 0o755)
+	fresh := func() (string, string) {
+		home := t.TempDir()
+		return home, clone(t, home, true, "src", "github.com", "me", "private")
+	}
+	// Plain folders, files and the repository's own folders are not other
+	// repositories.
+	home, repo := fresh()
 	_ = os.MkdirAll(filepath.Join(repo, "vendor", "lib", ".git"), 0o755)
 	_ = os.MkdirAll(filepath.Join(home, "notes", "2026"), 0o755)
+	_ = os.WriteFile(filepath.Join(home, "todo.txt"), nil, 0o644)
 	if OthersUnder(ctx, home, repo) {
 		t.Fatal("found another repository where there is none")
 	}
-	clone(t, home, false, "work", "other")
-	if !OthersUnder(ctx, home, repo) {
-		t.Fatal("missed another clone")
+	// A link to the repository itself is not another one.
+	if runtime.GOOS != "windows" {
+		_ = os.Symlink(repo, filepath.Join(home, "shortcut"))
+		if OthersUnder(ctx, home, repo) {
+			t.Fatal("a link to the repository counted as another")
+		}
+	}
+	for name, make := range map[string]func(home string){
+		"a clone as deep as the listed one": func(home string) { clone(t, home, false, "src", "github.com", "org", "other") },
+		"a clone in a hidden folder":        func(home string) { clone(t, home, false, ".dotfiles") },
+		"a Mercurial checkout": func(home string) {
+			_ = os.MkdirAll(filepath.Join(home, "work", "hgrepo", ".hg"), 0o755)
+		},
+		"a Subversion checkout": func(home string) {
+			_ = os.MkdirAll(filepath.Join(home, "work", "svnrepo", ".svn"), 0o755)
+		},
+		"a linked clone": func(home string) {
+			elsewhere := clone(t, t.TempDir(), false, "elsewhere")
+			if err := os.Symlink(elsewhere, filepath.Join(home, "linked")); err != nil {
+				t.Skip("no symbolic links here")
+			}
+		},
+	} {
+		home, repo := fresh()
+		make(home)
+		if !OthersUnder(ctx, home, repo) {
+			t.Fatalf("missed %s", name)
+		}
 	}
 	done, cancel := context.WithTimeout(ctx, -time.Second)
 	defer cancel()

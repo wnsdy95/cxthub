@@ -60,7 +60,7 @@ func ProjectHas(project, event string) bool {
 		return false
 	}
 	for _, name := range []string{"settings.json", "settings.local.json"} {
-		file, err := readSettings(filepath.Join(project, ".claude", name), ScopeUser)
+		file, err := readSettings(filepath.Join(project, ".claude", name), true)
 		if err != nil {
 			continue
 		}

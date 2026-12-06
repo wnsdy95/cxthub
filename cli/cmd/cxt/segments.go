@@ -199,6 +199,10 @@ func segmentLocalFacts(ctx context.Context, cwd string) app.SegmentLocalFacts {
 	// The agent hooks outside the repository: the user-level Claude Code
 	// hooks and the Codex hooks.
 	facts.AgentHooks = agenthooks.Facts()
+	if facts.AgentHooks != nil && setUp {
+		origin, _ := remotecfg.Origin(root)
+		facts.AgentHooks.NotListed = !hookRepositoryListed(ctx, cwd) && !agenthooks.Listed(origin, root)
+	}
 	return facts
 }
 

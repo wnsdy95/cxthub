@@ -776,7 +776,7 @@ jobs:
       # and may meet an older cxt on the PATH, which must take them as nothing
       # to do (exit 0), never as a usage error (exit 2 blocks Claude Code).
       - name: Agent hook commands against older cxt releases
-        run: bash scripts/test-hook-compat.sh v0.3.0 v0.3.1
+        run: bash scripts/test-hook-compat.sh v0.3.0 v0.3.1 v0.3.2 v0.3.3 v0.3.4
       - name: Preserve allowlisted synchronization failure evidence
         if: failure() && steps.sync-diagnostics.outputs.root != ''
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2

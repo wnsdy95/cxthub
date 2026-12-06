@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"sort"
+	"strings"
 	"testing"
 
 	"github.com/wnsdy95/cxthub-cli/internal/adapters/agenthooks"
@@ -219,6 +220,24 @@ func TestAHookInsideARepositoryActsOnlyWhereItMay(t *testing.T) {
 		if acted := len(w.woken) == 1; acted == everywhere {
 			t.Fatalf("%+v in a clone that brought its .cxt: woke %v", hc, w.woken)
 		}
+	}
+	// A hook that runs in every folder writes nothing into such a clone,
+	// at any event: no .gitignore, no exclude line.
+	tracked := placed(t, t.TempDir(), "tracked", true, false)
+	for _, provider := range []domain.ProviderKind{domain.ProviderClaude, domain.ProviderCodex} {
+		for _, event := range []string{"SessionStart", "UserPromptSubmit", "Stop", "SessionEnd"} {
+			w := newWired(&hookSummaries{text: "OWN SUMMARY"})
+			w.h.FromUserSettings()
+			if err := run(t, w.h, provider, event, hookPayload{Cwd: tracked, SessionID: aboveSession}, &bytes.Buffer{}); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	if _, err := os.Stat(filepath.Join(tracked, ".gitignore")); !os.IsNotExist(err) {
+		t.Fatalf("a .gitignore was written into an unlisted clone: %v", err)
+	}
+	if exclude, _ := os.ReadFile(filepath.Join(tracked, ".git", "info", "exclude")); strings.Contains(string(exclude), ".cxt") {
+		t.Fatalf("an exclude line was written into an unlisted clone: %q", exclude)
 	}
 }
 

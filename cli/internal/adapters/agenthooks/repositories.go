@@ -237,19 +237,28 @@ func Targets(ctx context.Context, cwd string, limit int, setUp func(Repository) 
 	return under, holder
 }
 
-// scanBudget bounds the look for other repositories under a folder.
+// scanDepth and scanFolders bound the look for other repositories under a
+// folder: at least scanDepth folders down, and as deep as the listed
+// repository sits; at most scanFolders folders.
 const (
 	scanDepth   = 3
-	scanFolders = 4000
+	scanFolders = 20000
 )
 
-// OthersUnder says whether cwd holds a Git repository other than repo,
-// looking at most scanDepth folders down and at scanFolders folders, and
-// not into hidden folders. A look that did not finish says yes: a session
+// OthersUnder says whether cwd holds a repository other than repo: a folder
+// with .git, .hg or .svn, hidden folders included, and a symbolic link to
+// such a folder (which is not followed further). It looks at least as deep
+// as repo sits below cwd. A look that did not finish says yes: a session
 // above a repository is given its summaries only when it is surely the one
-// repository there.
+// repository there, and a missed private clone would leak them.
 func OthersUnder(ctx context.Context, cwd, repo string) bool {
 	cwd, repo = Canonical(cwd), Canonical(repo)
+	depth := scanDepth
+	if rel, err := filepath.Rel(cwd, repo); err == nil && Within(repo, cwd) {
+		if d := strings.Count(rel, string(filepath.Separator)) + 1; d > depth {
+			depth = d
+		}
+	}
 	type folder struct {
 		path  string
 		depth int
@@ -267,10 +276,24 @@ func OthersUnder(ctx context.Context, cwd, repo string) bool {
 			continue
 		}
 		for _, entry := range entries {
-			if !entry.IsDir() || strings.HasPrefix(entry.Name(), ".") {
+			path := filepath.Join(next.path, entry.Name())
+			linked := entry.Type()&os.ModeSymlink != 0
+			if linked {
+				info, err := os.Stat(path)
+				if err != nil || !info.IsDir() {
+					continue
+				}
+				if real := Canonical(path); Within(real, repo) || Within(repo, real) {
+					continue // a link to the repository, or to a folder above it
+				}
+				if isRepository(path) {
+					return true
+				}
+				continue // a linked folder is not looked into
+			}
+			if !entry.IsDir() || isRepositoryMeta(entry.Name()) {
 				continue
 			}
-			path := filepath.Join(next.path, entry.Name())
 			if Within(path, repo) {
 				continue // the repository itself, and what is in it
 			}
@@ -280,7 +303,7 @@ func OthersUnder(ctx context.Context, cwd, repo string) bool {
 			if seen++; seen > scanFolders {
 				return true
 			}
-			if next.depth+1 < scanDepth {
+			if next.depth+1 < depth {
 				queue = append(queue, folder{path, next.depth + 1})
 			}
 		}
@@ -288,8 +311,19 @@ func OthersUnder(ctx context.Context, cwd, repo string) bool {
 	return false
 }
 
-// isRepository says whether path is the top of a Git repository.
+// isRepositoryMeta says whether name is the folder a version control system
+// keeps its own data in.
+func isRepositoryMeta(name string) bool {
+	return name == ".git" || name == ".hg" || name == ".svn"
+}
+
+// isRepository says whether path is the top of a Git, Mercurial or
+// Subversion checkout.
 func isRepository(path string) bool {
-	_, err := os.Lstat(filepath.Join(path, ".git"))
-	return err == nil
+	for _, meta := range []string{".git", ".hg", ".svn"} {
+		if _, err := os.Lstat(filepath.Join(path, meta)); err == nil {
+			return true
+		}
+	}
+	return false
 }

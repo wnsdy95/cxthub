@@ -198,12 +198,25 @@ type settingsFile struct {
 	hooks  *object
 }
 
-// settingsTarget is where the settings at path are read and written. A
-// user-level file may be a symbolic link, or sit in a linked folder, as
-// dotfile managers make them: it is then read and written where the links
-// point. A repository's file is never followed.
-func settingsTarget(path string, scope Scope) (string, error) {
-	if scope != ScopeUser {
+// inHome says whether path is one of the hook settings files in the home
+// folder: ~/.claude/settings.json or ~/.codex/hooks.json. Dotfile managers
+// make those, or their folders, symbolic links, and cxt follows them; a
+// repository's file is never followed.
+func inHome(path string) bool {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return false
+	}
+	clean := filepath.Clean(path)
+	return clean == UserClaudeSettings(home) || clean == CodexHooks(home)
+}
+
+// settingsTarget is where the settings at path are read and written. A file
+// in the home folder may be a symbolic link, or sit in a linked folder: it
+// is then read and written where the links point. Any other file that is a
+// symbolic link is refused.
+func settingsTarget(path string, follow bool) (string, error) {
+	if !follow {
 		if info, err := os.Lstat(path); err == nil && info.Mode()&os.ModeSymlink != 0 {
 			return "", fmt.Errorf("%s is a symbolic link; edit it by hand", path)
 		}
@@ -224,8 +237,8 @@ func settingsTarget(path string, scope Scope) (string, error) {
 }
 
 // readSettings reads the settings at path.
-func readSettings(path string, scope Scope) (*settingsFile, error) {
-	target, err := settingsTarget(path, scope)
+func readSettings(path string, follow bool) (*settingsFile, error) {
+	target, err := settingsTarget(path, follow)
 	if err != nil {
 		return nil, err
 	}
@@ -335,7 +348,7 @@ func itemIsCxt(raw json.RawMessage, provider string, scope Scope) bool {
 // Present returns the events whose entries in the settings at path hold a
 // cxt command for the provider and scope. A missing file holds none.
 func Present(path, provider string, scope Scope) (map[string]bool, error) {
-	file, err := readSettings(path, scope)
+	file, err := readSettings(path, inHome(path))
 	if err != nil {
 		return nil, err
 	}
@@ -363,7 +376,7 @@ func Present(path, provider string, scope Scope) (map[string]bool, error) {
 // file is kept, in its order. It reports whether the file changed; a file
 // that is not a JSON object is left as it is and is an error.
 func Merge(path, provider string, scope Scope) (bool, error) {
-	file, err := readSettings(path, scope)
+	file, err := readSettings(path, inHome(path))
 	if err != nil {
 		return false, err
 	}
@@ -415,7 +428,7 @@ func Remove(path, provider string, scope Scope) (int, error) {
 	if _, err := os.Lstat(path); errors.Is(err, os.ErrNotExist) {
 		return 0, nil
 	}
-	file, err := readSettings(path, scope)
+	file, err := readSettings(path, inHome(path))
 	if err != nil {
 		return 0, err
 	}

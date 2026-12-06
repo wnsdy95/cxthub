@@ -198,15 +198,19 @@ func (h *Handler) run(ctx context.Context, provider domain.ProviderKind, event s
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	if state.GitRepository && state.Exists {
-		_ = githooks.EnsureIgnored(state.Root)
-	}
+	// A hook that runs in every folder writes nothing in a repository that
+	// is not listed, not even .gitignore: it is not the user's choice to set
+	// cxt up there. The project's own entry keeps a leftover .cxt out of Git.
 	everywhere := h.user || provider == domain.ProviderCodex
 	if state.GitRepository && state.Initialized {
 		if everywhere && h.listed != nil && !h.listed(ctx, cwd) {
 			return nil
 		}
+		_ = githooks.EnsureIgnored(state.Root)
 		return h.act(ctx, provider, event, cwd, input, p.SessionID, []string{cwd}, cwd, false)
+	}
+	if !everywhere && state.GitRepository && state.Exists {
+		_ = githooks.EnsureIgnored(state.Root)
 	}
 	if h.repositories == nil {
 		return nil

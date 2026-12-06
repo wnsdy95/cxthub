@@ -29,6 +29,10 @@ type AgentHookFacts struct {
 	// CodexAdded is when cxt setup last added Codex hooks here, CodexRan
 	// when Codex last ran one in a set-up repository; zero when not known.
 	CodexAdded, CodexRan time.Time
+	// NotListed says the set-up repository doctor runs in is not in
+	// ~/.cxt/repositories.json with the origin it is connected to: the
+	// hooks that run in every folder do not act for it.
+	NotListed bool
 	// Now is when the facts were read; zero means time.Now.
 	Now time.Time
 }
@@ -47,13 +51,19 @@ func AgentHookFindings(facts AgentHookFacts) []SegmentFinding {
 			Why: "a Claude Code or Codex session started in a folder above a repository uploads only when a Git hook runs",
 			Fix: "cxt hooks install --user"}}
 	}
+	var out []SegmentFinding
+	if facts.NotListed {
+		out = append(out, SegmentFinding{Code: "repository-not-listed", Problem: true,
+			What: "this repository is not in ~/.cxt/repositories.json with the origin it is connected to",
+			Why:  "Codex's hooks, and the Claude Code hooks in your home folder, act only in a listed repository: its Codex sessions, and Claude Code sessions started above it, are uploaded only when a Git hook runs",
+			Fix:  "cxt setup"})
+	}
 	fix := func(notJSON bool, file string) string {
 		if notJSON {
 			return "make " + file + " plain JSON (no comments), then cxt setup"
 		}
 		return "check that cxt can read and write " + file + ", then cxt setup"
 	}
-	var out []SegmentFinding
 	const claudeWhy = "a Claude Code session started in a folder above a repository runs only the hooks there, so it uploads nothing until a Git hook runs"
 	switch {
 	case !facts.ClaudeInstalled:
@@ -83,7 +93,7 @@ func AgentHookFindings(facts AgentHookFacts) []SegmentFinding {
 		out = append(out, SegmentFinding{Code: "codex-hooks-missing", Problem: true,
 			What: "~/.codex/hooks.json has no cxt hook for " + strings.Join(facts.CodexMissing, ", "), Why: codexWhy,
 			Fix: "cxt setup"})
-	case !facts.CodexAdded.IsZero() && now.Sub(facts.CodexAdded) < codexNotRunFor && facts.CodexRan.Before(facts.CodexAdded):
+	case !facts.NotListed && !facts.CodexAdded.IsZero() && now.Sub(facts.CodexAdded) < codexNotRunFor && facts.CodexRan.Before(facts.CodexAdded):
 		out = append(out, SegmentFinding{Code: "codex-hooks-not-run", What: "Codex has not run cxt's hooks in a set-up repository since cxt setup added them on " + facts.CodexAdded.Format("2006-01-02"),
 			Why: "Codex runs new hooks only once they are approved; until then its sessions are uploaded only when a Git hook runs",
 			Fix: "run codex, open /hooks and approve the cxt entries"})

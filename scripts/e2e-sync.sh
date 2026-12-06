@@ -437,6 +437,8 @@ cxt git-hook post-commit; cxt git-hook segment-collect
 expect "a Git hook does not create .cxt either, and nothing is collected" "$([ ! -e .cxt ] && [ ! -e .git/cxt ] && echo yes)" yes
 mkdir -p "$TMP/residue"; cd "$TMP/residue" || exit 1; git init -q; mkdir -p .cxt/capture
 printf '%s' "{\"session_id\":\"residue\",\"cwd\":\"$TMP/residue\",\"prompt\":\"continue\"}" | cxt hook --provider codex --event UserPromptSubmit
+expect "Codex's hook, which runs in every folder, writes nothing there" "$([ ! -e .gitignore ] && echo yes)" yes
+printf '%s' "{\"session_id\":\"residue\",\"cwd\":\"$TMP/residue\",\"prompt\":\"continue\"}" | cxt hook --provider claude --event UserPromptSubmit
 expect "a leftover .cxt directory is not a mark" "$([ ! -e .cxt/HEAD ] && echo yes)" yes
 expect "a leftover .cxt directory is kept out of Git" "$(grep -c '^\.cxt/$' .gitignore 2>/dev/null) $(git check-ignore .cxt/probe 2>/dev/null | grep -c '^\.cxt/probe$')" "1 1"
 expect "nothing is written into a leftover .cxt directory" "$(find .cxt -type f | wc -l | tr -d ' ')" 0

@@ -1,13 +1,16 @@
 package cli
 
 import (
+	"context"
 	"encoding/json"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/wnsdy95/cxthub-cli/internal/adapters/agenthooks"
+	"github.com/wnsdy95/cxthub-cli/internal/adapters/gitctx"
 )
 
 func TestMergeCodexHooksIncludesDesktopSessionEnd(t *testing.T) {
@@ -146,5 +149,39 @@ func TestTheUserHooksStayOffUntilInstalledAgain(t *testing.T) {
 	}
 	if err := installUserHooks(&out); err != nil || agenthooks.UserHooksOff() {
 		t.Fatalf("install again: %v off=%v", err, agenthooks.UserHooksOff())
+	}
+}
+
+// Setting up from a linked worktree lists the checkout that holds .cxt as
+// well, so that sessions there and in the other worktrees are acted for.
+func TestSetupFromALinkedWorktreeListsTheMainCheckout(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	ctx := context.Background()
+	main := t.TempDir()
+	git := func(dir string, args ...string) {
+		t.Helper()
+		cmd := exec.Command("git", append([]string{"-C", dir}, args...)...)
+		cmd.Env = append(os.Environ(), "GIT_CONFIG_GLOBAL="+os.DevNull, "GIT_CONFIG_NOSYSTEM=1",
+			"GIT_AUTHOR_NAME=t", "GIT_AUTHOR_EMAIL=t@example.test", "GIT_COMMITTER_NAME=t", "GIT_COMMITTER_EMAIL=t@example.test")
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v %s", args, err, out)
+		}
+	}
+	git(main, "init", "-q", "-b", "main")
+	git(main, "commit", "-q", "--allow-empty", "-m", "first")
+	if _, err := gitctx.NewSetupMarker().MarkSetUp(ctx, main); err != nil {
+		t.Fatal(err)
+	}
+	linked := filepath.Join(t.TempDir(), "linked")
+	git(main, "worktree", "add", "-q", linked)
+	if err := listSetUpRepository(ctx, linked); err != nil {
+		t.Fatal(err)
+	}
+	listed := map[string]bool{}
+	for _, repo := range agenthooks.Repositories() {
+		listed[repo.Path] = true
+	}
+	if !listed[agenthooks.Canonical(main)] || !listed[agenthooks.Canonical(linked)] || len(listed) != 2 {
+		t.Fatalf("listed %v", listed)
 	}
 }

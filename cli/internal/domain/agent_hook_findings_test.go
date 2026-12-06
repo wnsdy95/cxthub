@@ -46,6 +46,12 @@ func TestAgentHookFindings(t *testing.T) {
 	if got := codes(AgentHookFacts{CodexInstalled: true, CodexAdded: now.Add(-30 * 24 * time.Hour), Now: now}); len(got) != 0 {
 		t.Fatalf("long ago: %v", got)
 	}
+	// A set-up repository that is not listed is a problem, and Codex's
+	// hooks not having run there is not about approving them.
+	got = codes(AgentHookFacts{NotListed: true, CodexInstalled: true, CodexAdded: added, Now: now})
+	if len(got) != 1 || !got["repository-not-listed"].Problem || got["repository-not-listed"].Fix != "cxt setup" {
+		t.Fatalf("not listed: %v", got)
+	}
 	// Turned off by the user: one note, and no problem.
 	got = codes(AgentHookFacts{Off: true, ClaudeInstalled: true, ClaudeMissing: []string{"Stop"}, CodexInstalled: true, CodexMissing: []string{"Stop"}, Now: now})
 	if len(got) != 1 || got["agent-hooks-off"].Problem || got["agent-hooks-off"].Fix != "cxt hooks install --user" {

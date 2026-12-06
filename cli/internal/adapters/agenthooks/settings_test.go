@@ -146,7 +146,7 @@ func TestMergeKeepsTheFilesLayoutAndBytes(t *testing.T) {
 		t.Fatalf("merge then remove changed the bytes:\n%s\nwant\n%s", back, original)
 	}
 	// A file the tool wrote after cxt read it is not replaced.
-	file, err := readSettings(path, ScopeUser)
+	file, err := readSettings(path, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -175,6 +175,7 @@ func TestMergeFollowsALinkedClaudeFolder(t *testing.T) {
 		t.Skip("symbolic links need privileges on Windows")
 	}
 	home := t.TempDir()
+	t.Setenv("HOME", home)
 	dotfiles := filepath.Join(home, "dotfiles", "claude")
 	if err := os.MkdirAll(dotfiles, 0o755); err != nil {
 		t.Fatal(err)
@@ -262,15 +263,19 @@ func TestMergeFollowsAUserSettingsLink(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("symbolic links need privileges on Windows")
 	}
-	dir := t.TempDir()
-	target := filepath.Join(dir, "dotfiles", "claude-settings.json")
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	target := filepath.Join(home, "dotfiles", "claude-settings.json")
 	if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(target, []byte(`{"model":"opus"}`), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	link := filepath.Join(dir, "settings.json")
+	link := UserClaudeSettings(home)
+	if err := os.MkdirAll(filepath.Dir(link), 0o755); err != nil {
+		t.Fatal(err)
+	}
 	if err := os.Symlink(target, link); err != nil {
 		t.Fatal(err)
 	}
@@ -283,8 +288,27 @@ func TestMergeFollowsAUserSettingsLink(t *testing.T) {
 	if present, _ := Present(target, "claude", ScopeUser); len(present) != 4 {
 		t.Fatalf("the target holds %v", present)
 	}
-	// A repository's file is never followed.
-	if _, err := Merge(link, "claude", ScopeProject); err == nil {
+	// A linked ~/.codex is followed too: where the file lives decides, not
+	// the entry's scope.
+	codexDir := filepath.Join(home, "dotfiles", "codex")
+	if err := os.MkdirAll(codexDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(codexDir, filepath.Join(home, ".codex")); err != nil {
+		t.Fatal(err)
+	}
+	if changed, err := Merge(CodexHooks(home), "codex", ScopeProject); err != nil || !changed {
+		t.Fatalf("linked ~/.codex: changed=%v err=%v", changed, err)
+	}
+	if removed, err := Remove(CodexHooks(home), "codex", ScopeProject); err != nil || removed != 4 {
+		t.Fatalf("linked ~/.codex remove: %d %v", removed, err)
+	}
+	// A linked file anywhere else, as in a repository, is never followed.
+	other := filepath.Join(t.TempDir(), "settings.json")
+	if err := os.Symlink(target, other); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Merge(other, "claude", ScopeProject); err == nil {
 		t.Fatal("a linked project file was written")
 	}
 }
