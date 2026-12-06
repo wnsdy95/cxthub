@@ -41,33 +41,40 @@ case $dsn in
     ;;
 esac
 dir=${CLEANUP_DIR:-/cleanup}
-# The settings become -c options of the script's session, so each is checked
-# to be what it says before it is passed on.
-options=""
+# The settings become SET commands that psql runs in the script's session
+# just before the script, so each is checked to be what it says before it is
+# passed on. They are not passed as PGOPTIONS: libpq ignores PGOPTIONS when the
+# address has options, as the address above has when it carries session
+# settings, and the script then only counted.
+settings=""
 case ${CLEANUP_APPLY:-false} in
-  true) options="-c cxt.cleanup_apply=on" ;;
+  true) settings="SET cxt.cleanup_apply = 'on';" ;;
   false | "") ;;
   *) echo "CLEANUP_APPLY must be true or false" >&2; exit 2 ;;
 esac
 if [ -n "${CLEANUP_STEPS:-}" ]; then
   printf '%s' "$CLEANUP_STEPS" | grep -Eqx '[ABCabc](,[ABCabc])*' || { echo "CLEANUP_STEPS must be steps such as A,B,C" >&2; exit 2; }
-  options="$options -c cxt.cleanup_steps=$CLEANUP_STEPS"
+  settings="$settings SET cxt.cleanup_steps = '$CLEANUP_STEPS';"
 fi
 if [ -n "${CLEANUP_BATCH:-}" ]; then
   printf '%s' "$CLEANUP_BATCH" | grep -Eqx '[1-9][0-9]{0,5}' || { echo "CLEANUP_BATCH must be a whole number from 1" >&2; exit 2; }
-  options="$options -c cxt.cleanup_batch=$CLEANUP_BATCH"
+  settings="$settings SET cxt.cleanup_batch = '$CLEANUP_BATCH';"
 fi
 if [ -n "${CLEANUP_PAUSE:-}" ] && [ "$CLEANUP_PAUSE" != 0 ]; then
   printf '%s' "$CLEANUP_PAUSE" | grep -Eqx '[0-9]{1,6}(ms|s)' || { echo "CLEANUP_PAUSE must be such as 500ms or 2s" >&2; exit 2; }
-  options="$options -c cxt.cleanup_pause=$CLEANUP_PAUSE"
+  settings="$settings SET cxt.cleanup_pause = '$CLEANUP_PAUSE';"
 fi
 if [ -n "${CLEANUP_MAX_BATCHES:-}" ] && [ "$CLEANUP_MAX_BATCHES" != 0 ]; then
   printf '%s' "$CLEANUP_MAX_BATCHES" | grep -Eqx '[1-9][0-9]{0,6}' || { echo "CLEANUP_MAX_BATCHES must be a whole number" >&2; exit 2; }
-  options="$options -c cxt.cleanup_max_batches=$CLEANUP_MAX_BATCHES"
+  settings="$settings SET cxt.cleanup_max_batches = '$CLEANUP_MAX_BATCHES';"
 fi
 if [ "${CLEANUP_MEASURE:-true}" != false ]; then
   echo "=== cleanup_measure.sql"
   psql "$dsn" -X -P pager=off -f "$dir/cleanup_measure.sql" || echo "=== cleanup_measure.sql ended with status $?"
 fi
-echo "=== cleanup_delete.sql (${CLEANUP_APPLY:-false}: ${options:-only counting})"
-PGOPTIONS="${PGOPTIONS:-} $options" psql "$dsn" -X -v ON_ERROR_STOP=1 -f "$dir/cleanup_delete.sql"
+# psql runs the settings, then shows the ones the session runs with, then
+# stops before the script if CLEANUP_APPLY=true did not reach the session.
+show="SELECT current_setting('cxt.cleanup_apply', true) AS apply, current_setting('cxt.cleanup_steps', true) AS steps, current_setting('cxt.cleanup_batch', true) AS batch, current_setting('cxt.cleanup_max_batches', true) AS max_batches"
+guard="DO \$guard\$ BEGIN IF '${CLEANUP_APPLY:-false}' = 'true' AND COALESCE(current_setting('cxt.cleanup_apply', true), '') <> 'on' THEN RAISE EXCEPTION 'CLEANUP_APPLY=true did not reach the session'; END IF; END \$guard\$"
+echo "=== cleanup_delete.sql (${CLEANUP_APPLY:-false}:${settings:- only counting})"
+psql "$dsn" -X -v ON_ERROR_STOP=1 -c "$settings $show" -c "$guard" -f "$dir/cleanup_delete.sql"

@@ -40,7 +40,7 @@ func cleanupDeleteSteps(t *testing.T) (string, []string) {
 }
 
 // runCleanupDelete runs cleanup_delete.sql as psql runs it, with the session
-// settings given (such as cxt.cleanup_apply=on, as PGOPTIONS would set them),
+// settings given (such as cxt.cleanup_apply=on, as cleanup.sh sets them),
 // and returns the error of the first step that fails.
 func runCleanupDelete(t *testing.T, ctx context.Context, dsn string, settings map[string]string) error {
 	t.Helper()
@@ -119,8 +119,13 @@ func TestCleanupJobMeasuresThenCountsUnlessToldToApply(test *testing.T) {
 	if measure < 0 || delete < 0 || measure > delete {
 		test.Error("the job does not measure before it runs the cleanup")
 	}
-	if !strings.Contains(job, `true) options="-c cxt.cleanup_apply=on" ;;`) {
+	if !strings.Contains(job, `true) settings="SET cxt.cleanup_apply = 'on';" ;;`) {
 		test.Error("the job does not apply only on CLEANUP_APPLY=true")
+	}
+	// libpq ignores PGOPTIONS when the address has options=, so the settings
+	// are SET commands of the session the script runs in.
+	if !strings.Contains(job, `-c "$settings $show" -c "$guard" -f "$dir/cleanup_delete.sql"`) || strings.Contains(job, `PGOPTIONS="`) {
+		test.Error("the job does not set the cleanup settings in the script's session")
 	}
 	blueprint := read("deploy/render-cleanup.yaml")
 	if !strings.Contains(blueprint, "- key: CLEANUP_APPLY\n        value: \"false\"") {
