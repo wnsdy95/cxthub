@@ -571,6 +571,14 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- A clone that commits `.cxt/HEAD` or `.cxt/config` (in any letter case, or
+  `.cxt` as a symbolic link) counts as not set up,
+  and cxt sends neither `CXT_TOKEN` nor an upload token to the server such a
+  committed `.cxt/config` names: before, `cxt push`, `cxt doctor`, the
+  collector and the project's hook there sent `CXT_TOKEN` to it. Each command
+  says so once with the fix, and `cxt setup` refuses to adopt the committed
+  origin.
+
 - A GitHub connection that does not complete now says why (production
   incident, 2026-12-06, when the GitHub App's private key was revoked and
   every connection read "Start again while signed in to the account that
