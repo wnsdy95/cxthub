@@ -26,12 +26,12 @@ const (
 	claimsAge = 24 * time.Hour
 )
 
-// Claim says whether this hook is the first to act on this input of this
-// event: Claude Code runs both the user-level and the project-level entry
-// for one event, with the same input, at the same moment. The first to
-// take the claim acts, the others see it and step aside. Where the claim
-// cannot be read or written, the hook acts: a second wake costs little, a
-// missing one loses an upload.
+// Claim says whether this hook is the first to give a summary for this
+// input of this event: Claude Code runs both the user-level and the
+// project-level entry for one event, with the same input, at the same
+// moment. The first to take the claim acts, the others see it and step
+// aside. Where the claim cannot be read or written, the hook acts: a second
+// summary costs little, a missing one leaves the session without it.
 func Claim(ctx context.Context, provider, event string, input []byte) bool {
 	dir, err := cxtDir()
 	if err != nil {

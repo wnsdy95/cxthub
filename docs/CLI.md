@@ -150,10 +150,14 @@ none. In a set-up repository a hook acts for that repository, as before.
 Claude Code runs the user-level and the project's entry for the same event. Only
 one acts: the user-level entry steps aside when the project Claude Code started
 in (`CLAUDE_PROJECT_DIR`) has the cxt entry for that event in its
-`.claude/settings.json` or `.claude/settings.local.json`; and whichever hook
-comes first for an event takes a claim in `~/.cxt/agent-hooks/claims`, named by
-the event and the hook's input, which every other hook with the same input
-within five seconds finds and steps aside for.
+`.claude/settings.json` or `.claude/settings.local.json`. Where that cannot be
+told, a summary is given once: the first hook of `SessionStart` or
+`UserPromptSubmit` takes a claim in `~/.cxt/agent-hooks/claims`, named by the
+event, the folder and the hook's input, which every other hook with the same
+input within five seconds finds and steps aside for. The end of a turn takes no
+claim, so that the next turn's end is never swallowed: a second wake of the
+collector is merged by the collector, which runs once per repository and takes
+a request that comes while it runs.
 
 `cxt doctor` says when `~/.claude/settings.json` lacks a cxt hook
 (`claude-user-hooks-missing`), when `~/.codex/hooks.json` does

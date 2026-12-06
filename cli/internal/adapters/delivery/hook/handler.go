@@ -206,10 +206,11 @@ func (h *Handler) run(ctx context.Context, provider domain.ProviderKind, event s
 	if h.noteRun != nil {
 		h.noteRun(string(provider))
 	}
-	if h.claim != nil && !h.claim(ctx, string(provider), event, append([]byte(cwd+"\x00"), input...)) {
-		return nil
-	}
 	if event == "Stop" || event == "SessionEnd" {
+		// A second wake is merged by the collector itself (a running
+		// collector takes the request, and one runs per repository), so the
+		// end of a turn takes no claim: a claim would also swallow the next
+		// turn's end when it comes with the same input within its window.
 		if h.wakeCollector != nil {
 			for _, target := range targets {
 				h.wakeCollector(target)
@@ -220,6 +221,9 @@ func (h *Handler) run(ctx context.Context, provider domain.ProviderKind, event s
 	// A session above several repositories is given no summary: none of
 	// them is the one it works in.
 	if len(targets) != 1 {
+		return nil
+	}
+	if h.claim != nil && !h.claim(ctx, string(provider), event, append([]byte(cwd+"\x00"), input...)) {
 		return nil
 	}
 	summaries := h.summaries

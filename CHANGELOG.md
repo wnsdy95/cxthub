@@ -22,7 +22,7 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   repository's `.claude/settings.json` keeps its entries for the team. When
   Claude Code runs both entries for one event, the user-level one steps aside
   for the project's, and a short claim in `~/.cxt/agent-hooks` lets only the
-  first of two hooks with the same input act. `cxt hooks uninstall --user`
+  first of two hooks with the same input give a summary. `cxt hooks uninstall --user`
   removes exactly cxt's commands from `~/.claude/settings.json` and
   `~/.codex/hooks.json`. `cxt doctor` reports `claude-user-hooks-missing`,
   `codex-hooks-missing`, and `codex-hooks-not-run` while Codex has not run the

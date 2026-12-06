@@ -186,8 +186,11 @@ func TestTheUserAndTheProjectHookActOnce(t *testing.T) {
 	}
 
 	// Where the hook cannot tell that the project's entry runs (no
-	// CLAUDE_PROJECT_DIR), the claim lets the first act and the second not.
-	for _, event := range []string{"Stop", "UserPromptSubmit"} {
+	// CLAUDE_PROJECT_DIR), the claim lets the first give the summary and
+	// the second not. Both wake the collector at the end of a turn: the
+	// collector merges a second wake, and a claim there would swallow the
+	// next turn's end that comes with the same input.
+	for _, event := range []string{"SessionStart", "UserPromptSubmit", "Stop"} {
 		var woken []string
 		summaries := &hookSummaries{text: "SUMMARY"}
 		payload := hookPayload{Cwd: repo, SessionID: "88888888-8888-4888-8888-88888888888" + string(rune('0'+len(event)%10))}
@@ -201,8 +204,25 @@ func TestTheUserAndTheProjectHookActOnce(t *testing.T) {
 				t.Fatal(err)
 			}
 		}
-		if acted := len(woken) + len(summaries.inputs); acted != 1 {
-			t.Fatalf("%s by claim: acted %d times", event, acted)
+		want := 1
+		if event == "Stop" {
+			want = 2
 		}
+		if acted := len(woken) + len(summaries.inputs); acted != want {
+			t.Fatalf("%s by claim: acted %d times, want %d", event, acted, want)
+		}
+	}
+	// Two ends of turns with the same input, one after the other, each wake
+	// the collector.
+	var woken []string
+	for i := 0; i < 2; i++ {
+		h := NewHandler().WithSegmentCollector(func(dir string) { woken = append(woken, dir) }).
+			WithOnce(agenthooks.Claim, func(string, string) bool { return false }, nil)
+		if err := run(t, h, domain.ProviderClaude, "Stop", hookPayload{Cwd: repo, SessionID: "99999999-9999-4999-8999-999999999999"}, &bytes.Buffer{}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if len(woken) != 2 {
+		t.Fatalf("two turns woke %v", woken)
 	}
 }

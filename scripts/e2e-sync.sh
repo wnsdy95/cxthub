@@ -232,9 +232,10 @@ expect "setup says that automatic upload is on, and how to stop it" "$(grep -cF 
 RID="$(curl -fsSb "$J" "$B/repos?repository=$(curl -fsSb "$J" "$B/repositories" | jget "[0]['id']")" | jget "[0]['id']")"
 expect "the repository is registered on the server" "$([ -n "$RID" ] && echo yes)" yes
 expect "setup uploads nothing by itself" "$(curl -fsSb "$J" "$B/repos/$RID/anchored-sessions" | python3 -c 'import json,sys;print(len(json.load(sys.stdin) or []))')" 0
-H1=$(cat "$HOME/.codex/hooks.json" .claude/settings.json .git/hooks/post-commit | shasum)
+expect "setup adds the user-level Claude hooks and lists the repository" "$(grep -c 'cxt hook --provider claude --event Stop --scope user' "$HOME/.claude/settings.json") $(grep -cF "\"$(cd "$PWD" && pwd -P)\"" "$HOME/.cxt/repositories.json")" "1 1"
+H1=$(cat "$HOME/.codex/hooks.json" "$HOME/.claude/settings.json" .claude/settings.json .git/hooks/post-commit | shasum)
 cxt setup --no-login >"$TMP/setup2.out" 2>&1
-expect "setup again changes nothing and says so" "$(cat "$HOME/.codex/hooks.json" .claude/settings.json .git/hooks/post-commit | shasum) $(grep -c 'already registered' "$TMP/setup2.out")" "$H1 2"
+expect "setup again changes nothing and says so" "$(cat "$HOME/.codex/hooks.json" "$HOME/.claude/settings.json" .claude/settings.json .git/hooks/post-commit | shasum) $(grep -c 'already registered' "$TMP/setup2.out")" "$H1 3"
 STATE="$(git rev-parse --absolute-git-dir)/cxt/collector-v1.json"
 
 echo "── B. git commit: the hook wakes the collector, and the session is on the server"
@@ -255,7 +256,7 @@ expect "the uploaded conversation is read back through the session" "$(curl -fsS
 expect "a word of the conversation is found by the search" "$(until_true 20 sh -c 'curl -fsSb "$0" "$1/repos/$2/anchored-search?q=committed" | grep -q "\"segment\"" ' "$J" "$B" "$RID"; curl -fsSb "$J" "$B/repos/$RID/anchored-search?q=committed" | python3 -c 'import json,sys;r=json.load(sys.stdin);print(len([h for h in r["hits"] if h["kind"]=="segment"])>0)')" "True"
 quiet
 expect "a copy of what was sent is kept under .cxt/sessions, marked automatic" "$(cxt log claude sync-one --json | python3 -c 'import json,sys;l=json.load(sys.stdin)["sessions"][0]["log"];print(len(l)>0, all(e.get("automatic") for e in l))')" "True True"
-expect "the diagnosis finds nothing that does not fit" "$(cxt doctor --json | python3 -c 'import json,sys;print(len(json.load(sys.stdin).get("findings") or []))')" 0
+expect "the diagnosis finds nothing that does not fit" "$(cxt doctor --json | python3 -c 'import json,sys;print(len([f for f in json.load(sys.stdin).get("findings") or [] if f["code"]!="codex-hooks-not-run"]))')" 0
 
 echo "── C. an agent hook wakes the collector too"
 session_goes_on "$PWD" sync-one main m5 "$(at 3)"
@@ -573,7 +574,7 @@ else
   printf '%s' "{\"session_id\":\"sync-moved\",\"cwd\":\"$PWD\"}" | cxt hook --provider claude --event Stop
   rev3_is() { [ "$(rev3 "$NEWID3" 2>/dev/null)" = "$1" ]; }
   expect "the session that went on is uploaded under the new address" "$(until_true 30 rev3_is 2 && rev3 "$NEWID3")" 2
-  expect "the diagnosis finds nothing that does not fit" "$(cxt doctor --json | python3 -c 'import json,sys;print(len(json.load(sys.stdin).get("findings") or []))')" 0
+  expect "the diagnosis finds nothing that does not fit" "$(cxt doctor --json | python3 -c 'import json,sys;print(len([f for f in json.load(sys.stdin).get("findings") or [] if f["code"]!="codex-hooks-not-run"]))')" 0
   cd "$TMP/repo" || exit 1
 fi
 
