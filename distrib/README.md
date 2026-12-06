@@ -17,13 +17,7 @@ server — you keep using `commit` and `push` as before.
 curl -fsSL https://raw.githubusercontent.com/wnsdy95/cxthub/main/distrib/install | sh
 ```
 
-Supports macOS (arm64/amd64) and Linux (arm64/amd64). On Windows 10 or 11
-(x64/Arm), in PowerShell, not as administrator:
-
-```powershell
-irm https://raw.githubusercontent.com/wnsdy95/cxthub/main/distrib/install.ps1 | iex
-```
-
+Supports macOS (arm64/amd64) and Linux (arm64/amd64).
 Pin a version by passing the variable to the installer shell:
 
 ```bash
