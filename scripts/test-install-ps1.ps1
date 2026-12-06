@@ -185,7 +185,7 @@ try {
         $wantKind = [Microsoft.Win32.RegistryValueKind]::ExpandString
         if ($null -ne $savedKind) { $wantKind = $savedKind }
         Check "$s keeps the kind of the user's PATH ($wantKind)" ($environment.GetValueKind('Path') -eq $wantKind) "$($environment.GetValueKind('Path'))"
-        Check "$s leaves nothing behind" ((Leftovers $dir).Count -eq 0) ((Leftovers $dir) -join ', ')
+        Check "$s leaves nothing behind" (@(Leftovers $dir).Count -eq 0) ((Leftovers $dir) -join ', ')
         Install $shell @{ CXT_VERSION = 'v0.9.1'; CXT_ASSET_DIR = $r1; CXT_INSTALL_DIR = $dir }
         $userPath = [string](Get-Item -LiteralPath $environmentKey).GetValue('Path', '', 'DoNotExpandEnvironmentNames')
         Check "$s a second install adds the folder to PATH once" (($status -eq 0) -and @($userPath -split ';' | Where-Object { $_ -ieq $dir }).Count -eq 1 -and $out -match 'already on your PATH') $out
@@ -203,7 +203,7 @@ try {
             $running.WaitForExit()
         }
         Install $shell @{ CXT_VERSION = 'v0.9.2'; CXT_ASSET_DIR = $r2; CXT_INSTALL_DIR = $dir }
-        Check "$s the next install removes what the last one moved aside" ($status -eq 0 -and (Leftovers $dir).Count -eq 0) $out
+        Check "$s the next install removes what the last one moved aside" ($status -eq 0 -and @(Leftovers $dir).Count -eq 0) $out
 
         # CXT_SHA256 pins the program.
         $dir = NewDir "$shell-pinned"
@@ -212,7 +212,7 @@ try {
         $other = '0' * 64
         Install $shell @{ CXT_VERSION = 'v0.9.1'; CXT_ASSET_DIR = $r1; CXT_INSTALL_DIR = $dir; CXT_SHA256 = $other }
         Check "$s refuses a program whose sha256 is not CXT_SHA256" ($status -ne 0 -and $out -match "not CXT_SHA256 $other\. Nothing was installed\.") $out
-        Check "$s ... and keeps the installed one" ((Printed "$dir\cxt.exe") -eq 'cxt 0.9.2' -and (Leftovers $dir).Count -eq 0) $out
+        Check "$s ... and keeps the installed one" ((Printed "$dir\cxt.exe") -eq 'cxt 0.9.2' -and @(Leftovers $dir).Count -eq 0) $out
         Install $shell @{ CXT_VERSION = 'v0.9.1'; CXT_ASSET_DIR = $r1; CXT_INSTALL_DIR = $dir; CXT_SHA256 = 'ABC' }
         Check "$s refuses a CXT_SHA256 that is not 64 hex digits" ($status -ne 0 -and $out -match 'CXT_SHA256 must be the 64 lower-case hex digits') $out
         Install $shell @{ CXT_VERSION = '0.9.1'; CXT_ASSET_DIR = $r1; CXT_INSTALL_DIR = $dir }
@@ -236,7 +236,7 @@ try {
             $crafted = Release $v1 -Entries $cases[$case]
             $dir = NewDir "$shell-crafted-$($case -replace '\W', '')"
             Install $shell @{ CXT_VERSION = 'v0.9.1'; CXT_ASSET_DIR = $crafted; CXT_INSTALL_DIR = $dir }
-            Check "$s refuses a zip with $case" ($status -ne 0 -and $out -match 'not exactly cxt.exe, LICENSE, NOTICE, THIRD_PARTY_NOTICES.md' -and (Leftovers $dir).Count -eq 0 -and -not (Test-Path -LiteralPath "$dir\cxt.exe")) $out
+            Check "$s refuses a zip with $case" ($status -ne 0 -and $out -match 'not exactly cxt.exe, LICENSE, NOTICE, THIRD_PARTY_NOTICES.md' -and @(Leftovers $dir).Count -eq 0 -and -not (Test-Path -LiteralPath "$dir\cxt.exe")) $out
         }
 
         # A program that does not print the release's version replaces
@@ -245,7 +245,7 @@ try {
         Install $shell @{ CXT_VERSION = 'v0.9.1'; CXT_ASSET_DIR = $r1; CXT_INSTALL_DIR = $dir }
         Install $shell @{ CXT_VERSION = 'v0.9.3'; CXT_ASSET_DIR = $rWrong; CXT_INSTALL_DIR = $dir }
         Check "$s refuses a program that prints another version" ($status -ne 0 -and $out -match "printed 'cxt 0.9.9'" -and $out -match 'Nothing was replaced') $out
-        Check "$s ... and keeps the installed one" ((Printed "$dir\cxt.exe") -eq 'cxt 0.9.1' -and (Leftovers $dir).Count -eq 0) ((Leftovers $dir) -join ', ')
+        Check "$s ... and keeps the installed one" ((Printed "$dir\cxt.exe") -eq 'cxt 0.9.1' -and @(Leftovers $dir).Count -eq 0) ((Leftovers $dir) -join ', ')
 
         # An install that stopped between its renames: cxt.exe is gone and
         # .cxt-old-*.exe is there. The next install puts it back first, so
@@ -257,7 +257,7 @@ try {
         Remove-Item -LiteralPath "$dir\cxt.exe"
         Copy-Item -LiteralPath $v1 -Destination "$dir\.cxt-old-0123456789ab.exe"
         Install $shell @{ CXT_VERSION = 'v0.9.2'; CXT_ASSET_DIR = $r2; CXT_INSTALL_DIR = $dir }
-        Check "$s ... and then installs over it" ($status -eq 0 -and (Printed "$dir\cxt.exe") -eq 'cxt 0.9.2' -and (Leftovers $dir).Count -eq 0) $out
+        Check "$s ... and then installs over it" ($status -eq 0 -and (Printed "$dir\cxt.exe") -eq 'cxt 0.9.2' -and @(Leftovers $dir).Count -eq 0) $out
 
         # Windows on Arm gets the Arm program when the release has one, and
         # the x64 one otherwise.
