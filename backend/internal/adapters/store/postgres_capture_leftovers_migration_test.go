@@ -40,7 +40,7 @@ var captureLeftoverChanged = []string{
 // columns they add to tables that stay, are left out of the image and checked
 // on their own.
 var (
-	captureLeftoverLaterTables  = []string{"anchored_session_usage", "billing_subscriptions", "billing_events", "billing_state", "repository_transfers", "storage_repository_accounts", "storage_repository_objects", "storage_repository_ledger", "enterprise_join_requests", "billing_coverage_refunds", "anchored_session_replaced_reports", "setting_change_requests", "setting_change_emails", "collector_names", "upload_tokens", "billing_contracts", "billing_contract_invoices", "billing_contract_events", "storage_kept_blobs"}
+	captureLeftoverLaterTables  = []string{"anchored_session_usage", "billing_subscriptions", "billing_events", "billing_state", "repository_transfers", "storage_repository_accounts", "storage_repository_objects", "storage_repository_ledger", "enterprise_join_requests", "billing_coverage_refunds", "anchored_session_replaced_reports", "setting_change_requests", "setting_change_emails", "collector_names", "upload_tokens", "billing_contracts", "billing_contract_invoices", "billing_contract_events", "enterprise_audit_sinks", "enterprise_audit_outbox", "storage_kept_blobs"}
 	captureLeftoverLaterColumns = map[string][]string{"users": {"show_token_activity"}, "repositories": {"replaced_report_retention_days"}, "repos": {"push_origin_wait_days"},
 		"reported_collectors": {"short_lived", "cloud_provider", "cloud_session", "cloud_transcript", "stopped_at", "stopped_by"}}
 )
@@ -193,7 +193,7 @@ func TestPGDropCaptureLeftoversKeepsWhatStays(test *testing.T) {
 	before := captureLeftoverImage(test, ctx, storage)
 
 	users := captureLeftoverText(test, ctx, storage, `SELECT count(*)::text FROM users`)
-	if n, err := storage.ApplyPublicMigrations(ctx, bundle); err != nil || n != 22 {
+	if n, err := storage.ApplyPublicMigrations(ctx, bundle); err != nil || n != 23 {
 		test.Fatal("apply 0171 to 0197 with the operator path", n, err)
 	}
 	// 0184 adds a column no repository has a value in: no retention period.
@@ -228,6 +228,10 @@ func TestPGDropCaptureLeftoversKeepsWhatStays(test *testing.T) {
 	// 0192 adds three empty tables.
 	if added := captureLeftoverText(test, ctx, storage, `SELECT (SELECT count(*) FROM billing_contracts)||' '||(SELECT count(*) FROM billing_contract_invoices)||' '||(SELECT count(*) FROM billing_contract_events)`); added != "0 0 0" {
 		test.Fatal("what 0192 added", added)
+	}
+	// 0193 adds two empty tables.
+	if added := captureLeftoverText(test, ctx, storage, `SELECT (SELECT count(*) FROM enterprise_audit_sinks)||' '||(SELECT count(*) FROM enterprise_audit_outbox)`); added != "0 0" {
+		test.Fatal("what 0193 added", added)
 	}
 	// 0197 adds an empty table and settles no kept report.
 	if added := captureLeftoverText(test, ctx, storage, `SELECT (SELECT count(*) FROM storage_kept_blobs)||' '||(SELECT count(*) FROM anchored_session_replaced_reports WHERE storage_settled)`); added != "0 0" {

@@ -55,11 +55,10 @@ and offline tooling; production roots do not receive its apply capability.
 
 ## Current release catalog
 
-This source release requires the complete 192-file SQL bundle, from
-`0001_init.sql` through `0197_storage_kept_documents.sql` (0186 and 0193 to
-0196 are not used). Its
-catalog digest is
-`ba5d7efc4d0682c2006fbd277b40811834909b8f430dbf1b87d84ab399ef00d8`, matching
+This source release requires the complete 193-file SQL bundle, from
+`0001_init.sql` through `0197_storage_kept_documents.sql` (0186 and 0194 to
+0196 are not used). Its catalog digest is
+`f2cf3c80246955d460fc025789e9e5f17753a3ada55999d3c5b45663d26b1b27`, matching
 `releasedMigrationCatalogSHA256` in
 `backend/internal/adapters/store/migration_manifest.go`. Ship that exact bundle
 with the corresponding API, MCP, worker and operator artifacts. The current
@@ -487,6 +486,20 @@ none).
 psql "$CXT_POSTGRES_DSN" -v ON_ERROR_STOP=1 -f schemas/db/runtime_rights/0192.sql
 ```
 
+Migration 0193 creates two tables, `enterprise_audit_sinks` and
+`enterprise_audit_outbox`, an enterprise's audit sink and the events still to
+deliver to it. Its script gives a principal that writes `repos` read, insert,
+update and delete rights (the server deletes a removed sink and the outbox rows
+of delivered, skipped or dropped events), and a principal that only reads
+`repos` (the MCP server's) nothing: the sinks hold sealed credentials, and the
+MCP server records no enterprise audit event. The API checks these rights at
+start and refuses to start without them, naming this script: recording any
+enterprise audit event, SSO sign-ins included, reads the sinks.
+
+```sh
+psql "$CXT_POSTGRES_DSN" -v ON_ERROR_STOP=1 -f schemas/db/runtime_rights/0193.sql
+```
+
 Migration 0197 creates one table, `storage_kept_blobs`: the conversation
 documents and chunks a context repository holds only for kept replaced
 reports, which storage does not count. Its script, like the one of 0184,
@@ -715,7 +728,7 @@ when each cxt uploads its sessions again.
 
 ### Upgrading to 0197
 
-A database that holds 0192 needs only 0197 (0193 to 0196 are not used). From
+A database that holds 0193 needs only 0197 (0194 to 0196 are not used). From
 this release the conversation documents that only kept replaced reports name
 (0184), and the chunks only they name, no longer count toward storage (the
 owner's decision of 2026-12-06): that retention is the server's safety net,
@@ -757,6 +770,48 @@ SELECT kind, count(*) FROM storage_kept_blobs GROUP BY kind;
 
 0197 cannot be rolled back by deploying the previous release (`schema
 mismatch`); going back means restoring the backup taken before `--apply`.
+
+### Upgrading to 0193
+
+A database that holds 0192 needs only 0193. It adds two empty tables,
+`enterprise_audit_sinks` and `enterprise_audit_outbox`, and changes no row;
+from this release recording an enterprise audit event also reads
+`enterprise_audit_sinks` (see [audit log
+delivery](ENTERPRISE_IDENTITY.md#audit-log-delivery)). Creating two empty
+tables takes no lock on an existing table and runs in milliseconds at any
+database size, so the window is short, but it is a window: the API and MCP
+are stopped from before `--apply` until the rights step has run.
+
+The window is the one for [0187](#upgrading-to-0187) with this release's
+rights step: stop the API and MCP of the previous release, take a schema-only
+backup with rights, apply with the operator image of this release
+(`{"mode":"apply","applied":1,"verified":true}`), run
+`schemas/db/runtime_rights/0193.sql` as the migration principal (one `NOTICE`
+per principal with rights on `repos`), check without `--apply`, and deploy
+both services of this release. **Without the rights step the API of this
+release does not start**: it checks its account's rights on both tables at
+start and stops with `the API's database account lacks SELECT on
+enterprise_audit_sinks, ...: run schemas/db/runtime_rights/0193.sql`. Were it
+to run without them, every enterprise audit event, SSO sign-ins included,
+would fail to be recorded, and members of an enterprise that requires SSO
+could not sign in. Run the script, then start the API again. Delivery needs
+`CXT_IDENTITY_ENCRYPTION_KEY` (or its keyring) on the API, as OIDC and SAML
+do.
+
+To see that it worked, as the operator:
+
+```sql
+SELECT version FROM schema_migrations WHERE version = '0193_enterprise_audit_sinks.sql';
+SELECT r.rolname, has_table_privilege(r.oid, 'public.enterprise_audit_sinks', 'SELECT'),
+       has_table_privilege(r.oid, 'public.enterprise_audit_outbox', 'DELETE')
+  FROM pg_roles r
+ WHERE r.oid IN (SELECT (aclexplode(c.relacl)).grantee FROM pg_class c WHERE c.oid = 'public.repos'::regclass);
+```
+
+0193 cannot be rolled back by deploying the previous release: its API, MCP and
+`cxt-admin migrate` verify the migration catalog at start and refuse a
+database that holds 0193 (`schema mismatch`). Going back means restoring the
+backup taken before `--apply`.
 
 ### Upgrading to 0192
 

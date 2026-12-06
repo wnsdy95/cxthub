@@ -1,5 +1,6 @@
 import { EnterpriseGitHubConnections } from './GitHubConnections';
 import { EnterpriseDomains } from './EnterpriseDomains';
+import { EnterpriseAuditSink, EnterpriseAuditSinkBanner } from './EnterpriseAuditSink';
 import { EnterpriseIdentity } from './EnterpriseIdentity';
 import { RenameSpace } from './NamespaceAdministration';
 import { InvitationManager } from './CollaborationInvitations';
@@ -76,6 +77,7 @@ function EnterpriseBody({ enterprise }: { enterprise: Enterprise }) {
   <aside className="profile-side">{logo ? <img className="avatar-lg avatar-img organization-logo" src={logo} alt={enterprise.name} /> : <div className="avatar-lg organization-logo" style={{ background: avatarColor(enterprise.slug) }} aria-hidden="true">{enterprise.name.charAt(0).toUpperCase()}</div>}<div className="profile-id"><h1 className="profile-name">{enterprise.name}</h1><div className="profile-handle">{enterprise.slug}</div></div><span className="organization-badge">{t('enterprise.label')}</span></aside>
   <main className="profile-main"><p className="organization-access-note">{t('enterprise.note')}</p>
    <nav className="tabs organization-tabs" aria-label={t('enterprise.tabsAria')}>{tabs.map((item) => <button key={item} type="button" className={`tab${tab === item ? ' on' : ''}`} aria-current={tab === item ? 'page' : undefined} onClick={() => select(item)}>{t(`enterprise.${item}`)}</button>)}</nav>
+   {canAdmin && tab !== 'settings' && <EnterpriseAuditSinkBanner id={enterprise.id} onOpen={() => select('settings')} />}
    {tab === 'identity' && <EnterpriseIdentity id={enterprise.id} owner={role === 'owner'} />}
    <ErrorText error={error} />
    {tab === 'organizations' && <section><EnterpriseGitHubConnections id={enterprise.id} />
@@ -108,7 +110,7 @@ function EnterpriseBody({ enterprise }: { enterprise: Enterprise }) {
      createdAt: event.created_at,
     }))}
    />}
-   {tab === 'settings' && canAdmin && <><EnterpriseSettings enterprise={enterprise} disabled={busy} onSave={(patch) => mutation.mutate(() => api.updateEnterprise(enterprise.id, patch))} /><EnterpriseDomains id={enterprise.id} owner={role === 'owner'} /></>}
+   {tab === 'settings' && canAdmin && <><EnterpriseSettings enterprise={enterprise} disabled={busy} onSave={(patch) => mutation.mutate(() => api.updateEnterprise(enterprise.id, patch))} /><EnterpriseDomains id={enterprise.id} owner={role === 'owner'} /><EnterpriseAuditSink id={enterprise.id} owner={role === 'owner'} /></>}
    {tab === 'settings' && role === 'owner' && <RenameSpace key={enterprise.slug} kind="enterprise" id={enterprise.id} slug={enterprise.slug} />}
   </main>
  </div></div>;
