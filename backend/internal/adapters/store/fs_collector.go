@@ -77,6 +77,15 @@ func (s *FSStore) PutCollectorReport(ctx context.Context, repo domain.ContentHas
 	if err != nil {
 		return err
 	}
+	// The collectors of short-lived computers that have long gone quiet are
+	// forgotten whenever another collector of the repository reports.
+	remaining := collectors[:0]
+	for _, held := range collectors {
+		if !held.Forgotten(collector.HeardAt) {
+			remaining = append(remaining, held)
+		}
+	}
+	collectors = remaining
 	replaced := false
 	collector.StoppedAt, collector.StoppedBy = nil, ""
 	for index := range collectors {

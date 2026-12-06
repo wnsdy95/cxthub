@@ -20,7 +20,7 @@ import {
   type AnchoredBranchUse, type AnchoredCommitRow, type AnchoredHeldEntry, type AnchoredHeldGroup, type AnchoredIndex, type AnchoredRemote,
 } from '../anchoredSessions';
 import { layoutGitGraph, type GitRow } from '../anchoredGraph';
-import { collectorLabel, commitOrigin, originNoteState, ownFailingCollectors, pushOriginsByHead, type CommitOrigin } from '../pushOrigins';
+import { collectorLabel, commitOrigin, mayRename, originNoteState, ownFailingCollectors, pushOriginsByHead, type CommitOrigin } from '../pushOrigins';
 import { CollectorName, CollectorNaming, useCollectorText, WaitingSection, type CollectorContext } from './CollectorWaiting';
 import { gitWebUrl } from '../urls';
 import { when } from '../timeFormat';
@@ -42,7 +42,7 @@ const LANE_COLORS = ['#16181d', '#2e7d5b', '#8250df', '#b4452c', '#0969da', '#bf
 /** How cxt is installed, as the README and the landing page give it. */
 const CXT_INSTALL = 'curl -fsSL https://raw.githubusercontent.com/wnsdy95/cxthub/main/distrib/install | sh';
 
-export function AnchoredView({ repo, member = true, manage = false, selection, href, setupAddress }: {
+export function AnchoredView({ repo, member = true, manage = false, archived = false, selection, href, setupAddress }: {
   repo: Repo; selection?: AnchoredSelection; href: AnchoredHref;
   /** The address `cxt setup` connects a clone of the code repository with, shown to a member when nothing is uploaded yet. */
   setupAddress?: string;
@@ -50,6 +50,8 @@ export function AnchoredView({ repo, member = true, manage = false, selection, h
   member?: boolean;
   /** True for a reader who manages the repository: such a reader archives and restores any member's session. */
   manage?: boolean;
+  /** True for an archived repository, which takes no writes. */
+  archived?: boolean;
 }) {
   const t = useT();
   useFollowViewRevision(repo.id);
@@ -77,7 +79,8 @@ export function AnchoredView({ repo, member = true, manage = false, selection, h
   // A collector in a cloud session is named by its session's title, as the list of sessions shows it.
   const naming = useMemo<CollectorContext>(() => ({
     repoId: repo.id, title: (provider, sessionId) => sessionTitle(index.sessions.get(anchoredKey(provider, sessionId)), t),
-  }), [repo.id, index, t]);
+    write: member && !archived, manage: manage && member && !archived,
+  }), [repo.id, index, t, member, manage, archived]);
   const collectorText = (collector: PushCollector) => {
     const label = collectorLabel(collector, naming.title);
     return label.kind === 'cloud' ? t('anchored.cloudCollector', { id: label.id }) : label.kind === 'none' ? '' : label.text;
@@ -226,7 +229,7 @@ export function AnchoredView({ repo, member = true, manage = false, selection, h
             <p><Rich>{t('anchored.ownCollectorHint')}</Rich></p>
           </div>
         ))}
-        <WaitingSection view={originsQ.data} manage={manage} commitHref={sha => href({ kind: 'commit', sha })} />
+        <WaitingSection view={originsQ.data} commitHref={sha => href({ kind: 'commit', sha })} />
         {sessionsQ.error && <Failure message={t('anchored.loadFailed')} error={sessionsQ.error} retry={() => void sessionsQ.refetch()} />}
         <div className="anchor-bar">
           <span>
@@ -652,7 +655,8 @@ function OriginNote({ origin }: { origin: CommitOrigin }) {
   const state = originNoteState(origin);
   const named = state === 'unknown' ? origin.waiting : state === 'no_cxt_silent' ? origin.silent : origin.collector ? [origin.collector] : [];
   const who = (collector: PushCollector | undefined) => [collector?.by, text(collector)].filter(Boolean).join(' · ');
-  const own = named.filter(collector => collector.own && collector.id);
+  const { write } = useContext(CollectorNaming);
+  const own = named.filter(collector => mayRename(collector, write));
   return (
     <div className="anchor-origin-note">
       <p className="anchor-card-meta" data-origin-note={state}>

@@ -97,9 +97,18 @@ export function waitingPushes(view: PushOriginView | undefined): Waiting {
   return { pushes, collectors };
 }
 
-/** Who may stop waiting for a collector: its own account, and whoever manages the repository. */
-export function mayStopWaiting(collector: PushCollector, manage: boolean): boolean {
-  return Boolean(collector.id) && !collector.stopped && (collector.own || manage);
+/**
+ * Who may stop waiting for a collector, as the server decides: a member who may write in a repository that takes
+ * writes, for their own collector, and whoever manages it, for anyone's. `write` is false for a reader who only views,
+ * for a visitor, and in an archived repository.
+ */
+export function mayStopWaiting(collector: PushCollector, write: boolean, manage: boolean): boolean {
+  return write && Boolean(collector.id) && !collector.stopped && (collector.own || manage);
+}
+
+/** Who may rename a collector: its own account, as a member who may write in a repository that takes writes. */
+export function mayRename(collector: PushCollector, write: boolean): boolean {
+  return write && collector.own && Boolean(collector.id);
 }
 
 /** The wait a repository may choose, in whole days. */

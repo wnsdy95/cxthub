@@ -104,9 +104,14 @@ func TestCollectorReportsSayWhereAPushCameFrom(t *testing.T) {
 	if err := service.ReportCollector(alice, repo, report); err != nil {
 		t.Fatal(err)
 	}
+	// A reader is told of the collectors the pushes name: Bob's names none
+	// yet, so another reader is not told of it; Bob is, as it is his own.
 	view := read("viewer")
-	if len(view.Collectors) != 2 || view.Collectors[0].By != "alice" || view.Collectors[0].Failing || view.Collectors[1].By != "" || view.Collectors[1].Machine != "" || view.Collectors[1].Own {
-		t.Fatalf("collectors by account, then machine: %#v", view.Collectors)
+	if len(view.Collectors) != 1 || view.Collectors[0].By != "alice" || view.Collectors[0].Failing {
+		t.Fatalf("the collectors the pushes name: %#v", view.Collectors)
+	}
+	if theirs := read("member-b"); len(theirs.Collectors) != 2 || theirs.Collectors[1].By != "" || theirs.Collectors[1].Machine != "" || !theirs.Collectors[1].Own {
+		t.Fatalf("collectors by account, then machine, with the reader's own: %#v", theirs.Collectors)
 	}
 	if len(view.Pushes) != 2 || view.Pushes[1].State != domain.PushByCollector || view.Pushes[1].Collector == nil || *view.Pushes[1].Collector != 0 ||
 		!view.Pushes[1].ClaimedAt.Equal(collector.HeardAt) {
@@ -159,6 +164,8 @@ func TestCollectorReportsSayWhereAPushCameFrom(t *testing.T) {
 	if err := service.ReportCollector(alice, repo, tooMany); !errors.Is(err, domain.ErrValidation) {
 		t.Fatalf("a report of more pushes than one may hold: %v", err)
 	}
+	// The retired collector was heard from exactly a week before the push to
+	// topic, which waits for it: it is named.
 	if view = read("member-a"); len(view.Collectors) != 3 || len(view.Pushes) != 3 {
 		t.Fatalf("after refused reports: %#v", view)
 	}
@@ -259,8 +266,14 @@ func TestStopWaitingForACollector(t *testing.T) {
 	if err := service.StopWaitingForCollector(anchoredActor(fixture.owner.ID), repo, id); err != nil {
 		t.Fatalf("the owner: %v", err)
 	}
+	// Stopping it again changes nothing and is not audited.
+	if err := service.StopWaitingForCollector(alice, repo, id); err != nil {
+		t.Fatalf("a second stop: %v", err)
+	}
 	got := collectorAudit(t, storage, fixture)
-	want := []string{"collector.waiting_stopped by " + fixture.owner.ID + ": ", "collector.waiting_stopped by keeper: ", "collector.waiting_stopped by member-a: "}
+	// Each entry names whose collector was stopped, and which.
+	which := ": collector " + id + " (old-laptop) of member-a"
+	want := []string{"collector.waiting_stopped by " + fixture.owner.ID + which, "collector.waiting_stopped by keeper" + which, "collector.waiting_stopped by member-a" + which}
 	slices.Sort(want)
 	if !slices.Equal(got, want) {
 		t.Fatalf("audit\n got %q\nwant %q", got, want)
@@ -310,7 +323,8 @@ func TestCollectorNames(t *testing.T) {
 	if err := service.ReportCollector(alice, repo, cloud); err != nil {
 		t.Fatal(err)
 	}
-	if err := service.ReportCollector(alice, repo, domain.CollectorReport{Machine: "laptop", Pushes: []domain.CollectorPush{}}); err != nil {
+	// The laptop pushed too: every reader is told of it.
+	if err := service.ReportCollector(alice, repo, domain.CollectorReport{Machine: "laptop", Pushes: []domain.CollectorPush{{Branch: "main", SHA: strings.Repeat("c", 40), At: time.Now().Unix()}}}); err != nil {
 		t.Fatal(err)
 	}
 	// The cloud session pushed: the push waits for nobody, but names its collector.

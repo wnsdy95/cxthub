@@ -200,6 +200,29 @@ func checkCollectorWaiting(t *testing.T, ctx context.Context, storage outbound.C
 	if listed, _ = storage.ListReportedCollectors(ctx, repo); listed[1].StoppedAt != nil || listed[1].StoppedBy != "" || !listed[1].HeardAt.Equal(laptop.HeardAt) {
 		t.Fatalf("a report after the stop: %#v", listed[1])
 	}
+	// A report forgets the short-lived collectors of the repository not
+	// heard from for 30 days before it; long-lived ones stay.
+	day := 24 * time.Hour
+	quietCloud, _ := domain.CollectorReport{Cloud: &domain.CollectorCloudSession{Provider: domain.CloudProviderClaude, ID: "cse_02Quiet"}}.Heard("member-b", at.Add(-31*day))
+	recentCloud, _ := domain.CollectorReport{Cloud: &domain.CollectorCloudSession{Provider: domain.CloudProviderClaude, ID: "cse_03Recent"}}.Heard("member-b", at.Add(-29*day))
+	oldLaptop := domain.ReportedCollector{Account: "member-b", Machine: "old-laptop", HeardAt: at.Add(-90 * day)}
+	for _, collector := range []domain.ReportedCollector{oldLaptop, quietCloud, recentCloud} {
+		if err := storage.PutCollectorReport(ctx, repo, collector, nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	laptop.HeardAt = at.Add(3 * time.Hour)
+	if err := storage.PutCollectorReport(ctx, repo, laptop, nil); err != nil {
+		t.Fatal(err)
+	}
+	listed, _ = storage.ListReportedCollectors(ctx, repo)
+	var machines []string
+	for _, collector := range listed {
+		machines = append(machines, collector.Machine)
+	}
+	if !reflect.DeepEqual(machines, []string{cloud.Machine, "laptop", recentCloud.Machine, "old-laptop"}) {
+		t.Fatalf("after a report: %v", machines)
+	}
 	// The wait period: the default until one is set; 0 to 30 days.
 	if days, err := storage.PushOriginWaitDays(ctx, repo); err != nil || days != domain.DefaultPushOriginWaitDays {
 		t.Fatalf("the default wait: %d %v", days, err)

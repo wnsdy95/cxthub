@@ -1,4 +1,4 @@
--- 0190: how long a push nobody claimed waits for the collectors that may
+-- 0189: how long a push nobody claimed waits for the collectors that may
 -- still claim it, and which collectors it waits for.
 --
 -- A push that came without a session waits only for the collectors that were
@@ -13,7 +13,10 @@
 -- cloud_session name the session, cloud_transcript the identifier its
 -- conversation is uploaded under, and its machine column holds
 -- "cloud-session:<provider>:<session>". short_lived says the computer goes
--- away with its session. A row from before keeps the empty values.
+-- away with its session. A row from before keeps the empty values. The
+-- server deletes a short-lived collector not heard from for 30 days when
+-- another collector of its repository reports; the rights script of 0189
+-- lets the server's writing account delete from reported_collectors.
 --
 -- collector_names holds the name a member gave one of their collectors. It
 -- belongs to the member's account, not to a repository: the same name shows

@@ -16,7 +16,9 @@ type CollectorStore interface {
 	// the same account and machine, and its claims: a push nobody claimed
 	// yet is claimed, and one that is claimed already is merged by
 	// domain.MergeClaimedPush. The collector is waited for again: a stop
-	// stored for it is cleared.
+	// stored for it is cleared. The repository's collectors of short-lived
+	// computers not heard from for domain.ShortLivedCollectorKeptFor before
+	// this one are deleted.
 	PutCollectorReport(ctx context.Context, repo domain.ContentHash, collector domain.ReportedCollector, claims []domain.ClaimedPush) error
 	// ListReportedCollectors lists the collectors by account, then machine.
 	ListReportedCollectors(ctx context.Context, repo domain.ContentHash) ([]domain.ReportedCollector, error)

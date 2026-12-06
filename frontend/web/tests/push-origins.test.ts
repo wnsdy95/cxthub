@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { clampWaitDays, collectorLabel, commitOrigin, mayStopWaiting, originNoteState, ownFailingCollectors, pushOriginsByHead, waitingPushes } from '../src/pushOrigins';
+import { clampWaitDays, collectorLabel, commitOrigin, mayRename, mayStopWaiting, originNoteState, ownFailingCollectors, pushOriginsByHead, waitingPushes } from '../src/pushOrigins';
 import { en } from '../src/i18n/locales/en';
 import { ko } from '../src/i18n/locales/ko';
 import { buildAnchoredIndex } from '../src/anchoredSessions';
@@ -120,12 +120,23 @@ test('the waiting section lists the pushes that wait and each computer they wait
 
 test('only the collector\'s own account and those who manage the repository may stop waiting for it', () => {
   const [own, other, stopped] = waitView.collectors;
-  assert.equal(mayStopWaiting(own, false), true);
-  assert.equal(mayStopWaiting(other, false), false);
-  assert.equal(mayStopWaiting(other, true), true);
+  assert.equal(mayStopWaiting(own, true, false), true);
+  assert.equal(mayStopWaiting(other, true, false), false);
+  assert.equal(mayStopWaiting(other, true, true), true);
   // One already stopped, or one the reader is told no ID of, offers nothing.
-  assert.equal(mayStopWaiting(stopped, true), false);
-  assert.equal(mayStopWaiting({ ...other, id: undefined }, true), false);
+  assert.equal(mayStopWaiting(stopped, true, true), false);
+  assert.equal(mayStopWaiting({ ...other, id: undefined }, true, true), false);
+  // A reader who may not write, a visitor, or anyone in an archived repository, is offered nothing.
+  assert.equal(mayStopWaiting(own, false, false), false);
+  assert.equal(mayStopWaiting(other, false, true), false);
+});
+
+test('only the collector\'s own account, as a member who may write, renames it', () => {
+  const [own, other] = waitView.collectors;
+  assert.equal(mayRename(own, true), true);
+  assert.equal(mayRename(own, false), false);
+  assert.equal(mayRename(other, true), false);
+  assert.equal(mayRename({ ...own, id: undefined }, true), false);
 });
 
 test('a push no collector claimed is not said to come from a computer without cxt while one stayed silent', () => {

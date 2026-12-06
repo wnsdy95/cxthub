@@ -31,9 +31,14 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   gave it (one per account, the same in every repository; renamed in the
   Waiting section and in a commit's origin note), else by the title of its
   cloud session when the reader may read that session, else by its machine
-  or "Cloud session" and a short identifier. Migration 0190 adds the columns
-  and the table `collector_names`; its rights script is
-  `schemas/db/runtime_rights/0190.sql`.
+  or "Cloud session" and a short identifier. While nothing waits, one line
+  says how long a push would wait, and owners and maintainers change it
+  there. A reader is told only of the collectors the pushes name, and of
+  their own; the collector of a short-lived computer is deleted 30 days after
+  it was last heard from. Migration 0189 adds the columns and the table
+  `collector_names`; its rights script, `schemas/db/runtime_rights/0189.sql`,
+  gives the table only to the accounts that write `repos`, and lets them
+  delete from `reported_collectors`.
 
 - Basic is sold again, for one repository, by seat (user decision,
   2026-12-06): $6 a month or $60 a year for each person with write access to

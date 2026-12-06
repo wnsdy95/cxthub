@@ -5,20 +5,24 @@
  */
 import { createContext, useContext, useEffect, useId, useState } from 'react';
 import type { PushCollector, PushOriginView } from '../types';
-import { clampWaitDays, collectorLabel, MAX_WAIT_DAYS, mayStopWaiting, waitingPushes } from '../pushOrigins';
+import { clampWaitDays, collectorLabel, MAX_WAIT_DAYS, mayRename, mayStopWaiting, waitingPushes } from '../pushOrigins';
 import { anchoredShortSha } from '../anchoredSessions';
 import { useNameCollector, useSetPushOriginWait, useStopWaitingForCollector } from '../hooks';
 import { when } from '../timeFormat';
 import { useT } from '../i18n';
 import { AppLink } from './AppLink';
 
-/** What naming a collector needs from the view around it. */
+/** What naming a collector, and acting on it, needs from the view around it. */
 export interface CollectorContext {
   repoId: string;
   /** The title of a session as the reader's list of sessions shows it; nothing for one the reader does not have. */
   title: (provider: string, sessionId: string) => string | undefined;
+  /** The reader is a member who may write, and the repository takes writes: the server takes a member's own rename and stop. */
+  write: boolean;
+  /** The reader also manages the repository: the server takes their stop for anyone's collector, and the wait period. */
+  manage: boolean;
 }
-export const CollectorNaming = createContext<CollectorContext>({ repoId: '', title: () => undefined });
+export const CollectorNaming = createContext<CollectorContext>({ repoId: '', title: () => undefined, write: false, manage: false });
 
 /** A collector's name in words. */
 export function useCollectorText(): (collector: PushCollector | undefined) => string {
@@ -38,12 +42,12 @@ export function useCollectorText(): (collector: PushCollector | undefined) => st
 export function CollectorName({ collector }: { collector: PushCollector }) {
   const t = useT();
   const text = useCollectorText();
-  const { repoId } = useContext(CollectorNaming);
+  const { repoId, write } = useContext(CollectorNaming);
   const rename = useNameCollector();
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState(collector.name ?? '');
   const field = useId();
-  const own = collector.own && Boolean(collector.id);
+  const own = mayRename(collector, write);
   if (!editing) {
     return (
       <span className="collector-name" data-collector={collector.id ?? ''}>
@@ -72,9 +76,10 @@ export function CollectorName({ collector }: { collector: PushCollector }) {
 }
 
 /** How many days a push waits, as a slider: whoever manages the repository moves it, everyone else reads it. */
-function WaitDays({ days, manage }: { days: number; manage: boolean }) {
+function WaitDays({ days }: { days: number }) {
   const t = useT();
-  const { repoId } = useContext(CollectorNaming);
+  const { repoId, manage: manager, write } = useContext(CollectorNaming);
+  const manage = manager && write;
   const save = useSetPushOriginWait();
   const [draft, setDraft] = useState(days);
   const field = useId();
@@ -102,9 +107,9 @@ function WaitDays({ days, manage }: { days: number; manage: boolean }) {
 }
 
 /** One collector a push waits for. */
-function WaitedFor({ collector, waitEnds, pushes, manage }: { collector: PushCollector; waitEnds: string; pushes: number; manage: boolean }) {
+function WaitedFor({ collector, waitEnds, pushes }: { collector: PushCollector; waitEnds: string; pushes: number }) {
   const t = useT();
-  const { repoId } = useContext(CollectorNaming);
+  const { repoId, write, manage } = useContext(CollectorNaming);
   const stop = useStopWaitingForCollector();
   return (
     <li className="collector-waited" data-collector={collector.id ?? ''}>
@@ -116,7 +121,7 @@ function WaitedFor({ collector, waitEnds, pushes, manage }: { collector: PushCol
         {' · '}{t('anchored.collectorWaitEnds')} <time dateTime={waitEnds}>{when(waitEnds, true)}</time>
         {' · '}{t('anchored.collectorWaitedBy', { count: pushes })}
       </span>
-      {mayStopWaiting(collector, manage) && (
+      {mayStopWaiting(collector, write, manage) && (
         <button type="button" className="ghost mini" disabled={stop.isPending} title={t('anchored.stopWaitingHint')}
           onClick={() => stop.mutate({ repoId, collectorId: collector.id as string })}>
           {t('anchored.stopWaiting')}
@@ -134,11 +139,30 @@ const WAITING_SHOWN = 10;
  * The Waiting section at the top of the Sessions tab, shown while at least one push waits: the commits that wait, the
  * computers they wait for, and how long they wait.
  */
-export function WaitingSection({ view, manage, commitHref }: { view: PushOriginView | undefined; manage: boolean; commitHref: (sha: string) => string }) {
+export function WaitingSection({ view, commitHref }: { view: PushOriginView | undefined; commitHref: (sha: string) => string }) {
   const t = useT();
+  const { manage, write } = useContext(CollectorNaming);
   const waiting = waitingPushes(view);
   const heading = useId();
-  if (!view || waiting.pushes.length === 0) return null;
+  if (!view) return null;
+  const days = view.wait_days ?? 3;
+  // While nothing waits, one line says so and how long a push would wait; whoever manages the repository changes it
+  // there, so a wait of 0 days, after which nothing ever waits, can be raised again.
+  if (waiting.pushes.length === 0) {
+    return (
+      <div className="anchor-wait-line" data-wait-line={days}>
+        <p className="anchor-card-meta">
+          {t('anchored.waitingNone')} · {days === 0 ? t('anchored.waitDaysNoneLine') : t('anchored.waitDaysLine', { count: days })}
+        </p>
+        {manage && write && (
+          <details className="anchor-wait-change">
+            <summary>{t('anchored.waitDaysChange')}</summary>
+            <WaitDays days={days} />
+          </details>
+        )}
+      </div>
+    );
+  }
   const hidden = waiting.pushes.length - WAITING_SHOWN;
   return (
     <section className="anchor-waiting" aria-labelledby={heading} data-waiting={waiting.pushes.length}>
@@ -164,10 +188,10 @@ export function WaitingSection({ view, manage, commitHref }: { view: PushOriginV
       <ul className="anchor-waiting-collectors">
         {waiting.collectors.map(entry => (
           <WaitedFor key={entry.collector.id ?? `${entry.collector.by}\u0000${entry.collector.heard_at}`} collector={entry.collector}
-            waitEnds={entry.waitEnds} pushes={entry.pushes} manage={manage} />
+            waitEnds={entry.waitEnds} pushes={entry.pushes} />
         ))}
       </ul>
-      <WaitDays days={view.wait_days ?? 3} manage={manage} />
+      <WaitDays days={days} />
     </section>
   );
 }

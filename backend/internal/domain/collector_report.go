@@ -38,6 +38,11 @@ const (
 	// is the longest a repository may choose. 0 does not wait at all.
 	DefaultPushOriginWaitDays = 3
 	MaxPushOriginWaitDays     = 30
+	// ShortLivedCollectorKeptFor is how long the collector of a short-lived
+	// computer, such as a cloud session, is kept after it was last heard
+	// from. Such a computer is gone long before; a week of it is all a push
+	// waits for anyway.
+	ShortLivedCollectorKeptFor = 30 * 24 * time.Hour
 	// CollectorNameLimit bounds the name a member gives a collector, in bytes.
 	CollectorNameLimit = 80
 	// PushOriginLimit bounds the pushes one answer says the origin of.
@@ -160,6 +165,13 @@ func (c ReportedCollector) Validate() error {
 		return fmt.Errorf("%w: stored collector", ErrValidation)
 	}
 	return nil
+}
+
+// Forgotten reports whether the collector is one of a short-lived computer
+// not heard from for ShortLivedCollectorKeptFor before now: the server
+// deletes it.
+func (c ReportedCollector) Forgotten(now time.Time) bool {
+	return c.ShortLived && now.Sub(c.HeardAt) > ShortLivedCollectorKeptFor
 }
 
 // ID names the collector in what a reader is told, without saying whose it
@@ -357,7 +369,7 @@ func unclaimedPushOrigin(push RemoteBranchPush, collectors []ReportedCollector, 
 	origin := PushOrigin{Branch: push.Branch, SHA: push.SHA, At: pushed, State: PushWithoutCollector}
 	var waiting []int
 	for index, collector := range collectors {
-		if collector.HeardAt.After(pushed) || pushed.Sub(collector.HeardAt) > CollectorRecentFor {
+		if collector.HeardAt.After(pushed) || pushed.Sub(collector.HeardAt) > CollectorRecentFor || collector.Forgotten(now) {
 			continue
 		}
 		origin.Silent = append(origin.Silent, index)
@@ -370,6 +382,68 @@ func unclaimedPushOrigin(push RemoteBranchPush, collectors []ReportedCollector, 
 		origin.State, origin.Waiting, origin.WaitUntil, origin.Silent = PushOriginNotKnown, waiting, &until, nil
 	}
 	return origin
+}
+
+// NamedCollectors keeps of the collectors those a reader is told of: the ones
+// the origins name, as the claimer, waited for or silent, and the reader's own
+// that are not forgotten, so that a member whose collector fails is told. The
+// positions in the origins are moved to the kept list. A repository whose
+// cloud sessions each left a collector is not read whole by every reader.
+func NamedCollectors(origins []PushOrigin, collectors []ReportedCollector, reader string, now time.Time) ([]ReportedCollector, []PushOrigin) {
+	keep := make([]bool, len(collectors))
+	for _, origin := range origins {
+		if origin.Collector != nil && *origin.Collector < len(keep) {
+			keep[*origin.Collector] = true
+		}
+		for _, index := range append(append([]int{}, origin.Waiting...), origin.Silent...) {
+			if index < len(keep) {
+				keep[index] = true
+			}
+		}
+	}
+	moved := make([]int, len(collectors))
+	kept := make([]ReportedCollector, 0, len(collectors))
+	for index, collector := range collectors {
+		moved[index] = -1
+		if keep[index] || (reader != "" && collector.Account == reader && !collector.Forgotten(now)) {
+			moved[index] = len(kept)
+			kept = append(kept, collector)
+		}
+	}
+	remap := func(positions []int) []int {
+		if positions == nil {
+			return nil
+		}
+		out := make([]int, 0, len(positions))
+		for _, index := range positions {
+			if index < len(moved) && moved[index] >= 0 {
+				out = append(out, moved[index])
+			}
+		}
+		return out
+	}
+	told := make([]PushOrigin, len(origins))
+	for position, origin := range origins {
+		if origin.Collector != nil {
+			index := moved[*origin.Collector]
+			origin.Collector = &index
+		}
+		origin.Waiting, origin.Silent = remap(origin.Waiting), remap(origin.Silent)
+		told[position] = origin
+	}
+	return kept, told
+}
+
+// Label is how an audit entry names a collector: its cloud session's
+// short identifier, or its machine's label.
+func (c ReportedCollector) Label() string {
+	if c.Cloud != nil {
+		return "cloud session " + c.Cloud.Short()
+	}
+	if c.Machine == "" {
+		return "unnamed machine"
+	}
+	return c.Machine
 }
 
 // PushCollector is a collector as a reader of the repository is told of it.

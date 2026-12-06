@@ -474,7 +474,8 @@ export function useNameCollector() {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: (value: { repoId: string; collectorId: string; name: string }) => api.nameCollector(value.repoId, value.collectorId, value.name),
-    onSuccess: (_result, value) => qc.invalidateQueries({ queryKey: ['push-origins', value.repoId] }),
+    // The name is the account's, in every repository: every repository's pushes are read again.
+    onSuccess: () => qc.invalidateQueries({ queryKey: ['push-origins'] }),
   });
 }
 // Whether the server reads the repository on GitHub through the GitHub App. Asked for a member only: with null

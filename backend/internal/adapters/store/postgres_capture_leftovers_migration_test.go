@@ -194,7 +194,7 @@ func TestPGDropCaptureLeftoversKeepsWhatStays(test *testing.T) {
 
 	users := captureLeftoverText(test, ctx, storage, `SELECT count(*)::text FROM users`)
 	if n, err := storage.ApplyPublicMigrations(ctx, bundle); err != nil || n != 18 {
-		test.Fatal("apply 0171 to 0190 with the operator path", n, err)
+		test.Fatal("apply 0171 to 0189 with the operator path", n, err)
 	}
 	// 0184 adds a column no repository has a value in: no retention period.
 	if set := captureLeftoverText(test, ctx, storage, `SELECT count(*)::text FROM repositories WHERE replaced_report_retention_days IS NOT NULL`); set != "0" {
@@ -217,9 +217,9 @@ func TestPGDropCaptureLeftoversKeepsWhatStays(test *testing.T) {
 	if added := captureLeftoverText(test, ctx, storage, `SELECT (SELECT count(*) FROM setting_change_requests)||' '||(SELECT count(*) FROM setting_change_emails)`); added != "0 0" {
 		test.Fatal("what 0187 added", added)
 	}
-	// 0190 adds an empty table, and gives every repository the default wait.
+	// 0189 adds an empty table, and gives every repository the default wait.
 	if added := captureLeftoverText(test, ctx, storage, `SELECT (SELECT count(*) FROM collector_names)||' '||(SELECT count(*) FROM repos WHERE push_origin_wait_days <> 3)`); added != "0 0" {
-		test.Fatal("what 0190 added", added)
+		test.Fatal("what 0189 added", added)
 	}
 	// 0177 gives a repository without a space its user's personal space;
 	// every repository of the fixture has one already.

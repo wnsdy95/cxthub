@@ -1184,6 +1184,66 @@ test('a member reads how long a push waits, stops the wait only for their own co
   expect(unexpected).toEqual([]);
 });
 
+test('while nothing waits, everyone reads how long a push would wait, and a maintainer brings 0 days back up', async ({ page }) => {
+  const errors = capturePageErrors(page);
+  const { state, responder } = waitingFixture('maintainer');
+  // Both computers were stopped: nothing waits.
+  state.stopped = ['a'.repeat(20), 'b'.repeat(20)];
+  const unexpected = await installApiFixture(page, responder);
+  await page.goto('/alice/app?tab=sessions&show=all');
+  await expect(page.getByRole('region', { name: /Waiting/ })).toHaveCount(0);
+  const line = page.locator('[data-wait-line]');
+  await expect(line).toContainText('Nothing is waiting · a push without a session waits up to 3 days');
+  // Set to 0: nothing will ever wait, and the line still offers the change.
+  await line.getByText('Change').click();
+  const slider = line.getByRole('slider', { name: 'How long a push waits' });
+  await slider.focus();
+  await page.keyboard.press('Home');
+  await expect.poll(() => state.days).toBe(0);
+  await expect(page.locator('[data-wait-line="0"]')).toContainText('does not wait for cxt to report it');
+  // The change stays open after it was saved: the same slider raises it again.
+  const again = page.locator('[data-wait-line]').getByRole('slider', { name: 'How long a push waits' });
+  await again.focus();
+  await page.keyboard.press('ArrowRight');
+  await page.keyboard.press('ArrowRight');
+  await expect.poll(() => state.days).toBe(2);
+  await expect(page.locator('[data-wait-line="2"]')).toContainText('waits up to 2 days');
+
+  expect(errors).toEqual([]);
+  expect(unexpected).toEqual([]);
+});
+
+test('a member reads the wait line without a way to change it, and an archived repository offers no action', async ({ page }) => {
+  const errors = capturePageErrors(page);
+  const { state, responder, laptop } = waitingFixture('member');
+  state.stopped = ['a'.repeat(20), 'b'.repeat(20)];
+  let unexpected = await installApiFixture(page, responder);
+  await page.goto('/alice/app?tab=sessions&show=all');
+  await expect(page.locator('[data-wait-line]')).toContainText('waits up to 3 days');
+  await expect(page.locator('[data-wait-line]').getByText('Change')).toHaveCount(0);
+  expect(errors).toEqual([]);
+  expect(unexpected).toEqual([]);
+
+  // The same pushes waiting, in an archived repository owned by the reader: nothing can be stopped, renamed or changed.
+  const archived = waitingFixture('owner');
+  unexpected = await installApiFixture(page, request => {
+    if (request.method === 'GET' && request.pathname === '/api/v1/repositories') {
+      return { body: [{ id: 'repository', name: 'app', slug: 'app', owner_username: 'alice', visibility: 'private', effective_role: 'owner', archived: true }] };
+    }
+    return archived.responder(request);
+  });
+  await page.goto('/alice/app?tab=sessions&show=all');
+  const section = page.getByRole('region', { name: /Waiting/ });
+  await expect(section).toBeVisible();
+  await expect(section.locator(`li[data-collector="${laptop}"]`)).toContainText('laptop');
+  await expect(section.getByRole('button', { name: 'Stop waiting' })).toHaveCount(0);
+  await expect(section.getByRole('button', { name: 'Rename' })).toHaveCount(0);
+  await expect(section.getByRole('slider', { name: 'How long a push waits' })).toBeDisabled();
+  expect(archived.state.writes).toEqual([]);
+  expect(errors).toEqual([]);
+  expect(unexpected).toEqual([]);
+});
+
 test('a member is told that the repository is not connected to GitHub and where a maintainer connects it', async ({ page }) => {
   const errors = capturePageErrors(page);
   const connectAt = 'https://example.test/connect/github';

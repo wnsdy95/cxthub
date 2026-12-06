@@ -396,3 +396,46 @@ func TestPushCollectors(t *testing.T) {
 		t.Fatalf("no collectors: %#v", none)
 	}
 }
+
+// A reader is told of the collectors the pushes name and of its own, and the
+// positions in the pushes follow; a short-lived collector long quiet is
+// forgotten.
+func TestNamedCollectors(t *testing.T) {
+	now := time.Date(2026, 12, 6, 12, 0, 0, 0, time.UTC)
+	collectors := []ReportedCollector{
+		{Account: "member-a", Machine: "claimer", HeardAt: now},
+		{Account: "member-b", Machine: "unnamed", HeardAt: now},
+		{Account: "member-b", Machine: "waited", HeardAt: now},
+		{Account: "member-c", Machine: "silent", HeardAt: now},
+		{Account: "reader", Machine: "own", HeardAt: now.Add(-40 * 24 * time.Hour)},
+		{Account: "reader", Machine: "own-cloud", ShortLived: true, HeardAt: now.Add(-31 * 24 * time.Hour)},
+	}
+	claimer := 0
+	origins := []PushOrigin{
+		{SHA: collectorSHA("a"), State: PushByCollector, Collector: &claimer},
+		{SHA: collectorSHA("b"), State: PushOriginNotKnown, Waiting: []int{2}},
+		{SHA: collectorSHA("c"), State: PushWithoutCollector, Silent: []int{3}},
+		{SHA: collectorSHA("d"), State: PushWithoutCollector},
+	}
+	kept, told := NamedCollectors(origins, collectors, "reader", now)
+	var machines []string
+	for _, collector := range kept {
+		machines = append(machines, collector.Machine)
+	}
+	if !reflect.DeepEqual(machines, []string{"claimer", "waited", "silent", "own"}) {
+		t.Fatalf("kept %v", machines)
+	}
+	if *told[0].Collector != 0 || !reflect.DeepEqual(told[1].Waiting, []int{1}) || !reflect.DeepEqual(told[2].Silent, []int{2}) || told[3].Waiting != nil || told[3].Silent != nil {
+		t.Fatalf("positions %#v", told)
+	}
+	// The input is left as it was.
+	if !reflect.DeepEqual(origins[1].Waiting, []int{2}) {
+		t.Fatal("the origins given were changed")
+	}
+	if kept, _ := NamedCollectors(origins, collectors, "", now); len(kept) != 3 {
+		t.Fatalf("a reader who is not signed in has no collectors of its own: %d", len(kept))
+	}
+	if !collectors[5].Forgotten(now) || collectors[4].Forgotten(now) || (ReportedCollector{ShortLived: true, HeardAt: now.Add(-29 * 24 * time.Hour)}).Forgotten(now) {
+		t.Fatal("forgotten collectors")
+	}
+}

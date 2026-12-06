@@ -28,6 +28,12 @@ func (s *PostgresStore) PutCollectorReport(ctx context.Context, repo domain.Cont
 		return err
 	}
 	defer tx.Rollback(ctx)
+	// The collectors of short-lived computers that have long gone quiet are
+	// forgotten whenever another collector of the repository reports.
+	if _, err := tx.Exec(ctx, `DELETE FROM reported_collectors WHERE repo_id=$1 AND short_lived AND heard_at < $2`,
+		repo, collector.HeardAt.UTC().Add(-domain.ShortLivedCollectorKeptFor)); err != nil {
+		return err
+	}
 	cloud := domain.CollectorCloudSession{}
 	if collector.Cloud != nil {
 		cloud = *collector.Cloud

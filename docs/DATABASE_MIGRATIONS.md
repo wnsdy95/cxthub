@@ -56,9 +56,9 @@ and offline tooling; production roots do not receive its apply capability.
 ## Current release catalog
 
 This source release requires the complete 188-file SQL bundle, from
-`0001_init.sql` through `0190_collector_waiting.sql` (0186 and 0189 are not
+`0001_init.sql` through `0189_collector_waiting.sql` (0186 is not
 used). Its catalog digest is
-`868f262e51d53c3d92f3618f7e0b59b206eae8640f5f239ea8ed4d4768c9886e`, matching
+`125f926c9d359d91a6675e35fd582932ca7cb8cb0c563583428018810550212d`, matching
 `releasedMigrationCatalogSHA256` in
 `backend/internal/adapters/store/migration_manifest.go`. Ship that exact bundle
 with the corresponding API, MCP, worker and operator artifacts. The current
@@ -446,14 +446,17 @@ principal can delete them by hand (`setting_change_emails` first).
 psql "$CXT_POSTGRES_DSN" -v ON_ERROR_STOP=1 -f schemas/db/runtime_rights/0187.sql
 ```
 
-Migration 0190 creates one table, `collector_names`, the names members give
-their collectors. Its script gives each principal the rights it has on
-`repos`, like the scripts of 0161 to 0170, and lets a principal that writes
-`repos` delete from it: a member removes a name by giving the empty one. The
-columns 0190 adds to `reported_collectors` and `repos` need no grant.
+Migration 0189 creates one table, `collector_names`, the names members give
+their collectors. Its script, like the one of 0187, gives a principal that
+writes `repos` SELECT, INSERT, UPDATE and DELETE on it (a member removes a
+name by giving the empty one), and a principal that only reads `repos` (the
+MCP server's) nothing. It also gives each principal that writes `repos`
+DELETE on `reported_collectors`: from 0189 the server deletes the collector of
+a short-lived computer, such as a cloud session, not heard from for 30 days.
+The columns 0189 adds to `reported_collectors` and `repos` need no grant.
 
 ```sh
-psql "$CXT_POSTGRES_DSN" -v ON_ERROR_STOP=1 -f schemas/db/runtime_rights/0190.sql
+psql "$CXT_POSTGRES_DSN" -v ON_ERROR_STOP=1 -f schemas/db/runtime_rights/0189.sql
 ```
 
 ## Operator image and invocation
@@ -666,14 +669,14 @@ for [Upgrading to 0171](#upgrading-to-0171), and start the previous release
 against it. What was written after the backup is lost; the usage comes back
 when each cxt uploads its sessions again.
 
-### Upgrading to 0190
+### Upgrading to 0189
 
-A database that holds 0188 needs only 0190 (0189 is not used). From this
+A database that holds 0188 needs only 0189. From this
 release a push that came without a session waits only for the collectors
 heard from in the 7 days before it, and for at most the repository's wait
 period (`repos.push_origin_wait_days`, 0 to 30 days, 3 by default); a member
 may stop waiting for a collector, and a collector in a cloud session is told
-apart by its session. 0190 adds six columns to `reported_collectors` and one
+apart by its session. 0189 adds six columns to `reported_collectors` and one
 to `repos`, all with constant defaults, which rewrites no row, and the empty
 table `collector_names`. The CHECKs of the new columns read every row of the
 two tables under the lock the migration holds until it commits: on a local
@@ -684,26 +687,28 @@ The window is the one for [0187](#upgrading-to-0187) with this release's
 rights step: stop the API and MCP of the previous release, take a schema-only
 backup with rights, apply with the operator image of this release
 (`{"mode":"apply","applied":1,"verified":true}`), run
-`schemas/db/runtime_rights/0190.sql` as the migration principal (one
+`schemas/db/runtime_rights/0189.sql` as the migration principal (one
 `NOTICE` per principal with rights on `repos`), check without `--apply`, and
 deploy both services of this release. Without the rights step the Sessions
 tab's push origins answer "internal server error" (the log says `permission
-denied for table collector_names`).
+denied for table collector_names`), and so do collector reports (`permission
+denied for table reported_collectors`).
 
 To see that it worked, as the operator:
 
 ```sql
-SELECT version FROM schema_migrations WHERE version = '0190_collector_waiting.sql';
+SELECT version FROM schema_migrations WHERE version = '0189_collector_waiting.sql';
 SELECT count(*) FILTER (WHERE push_origin_wait_days = 3), count(*) FROM repos;
 SELECT r.rolname, has_table_privilege(r.oid, 'public.collector_names', 'SELECT'),
-       has_table_privilege(r.oid, 'public.collector_names', 'DELETE')
+       has_table_privilege(r.oid, 'public.collector_names', 'DELETE'),
+       has_table_privilege(r.oid, 'public.reported_collectors', 'DELETE')
   FROM pg_roles r
  WHERE r.oid IN (SELECT (aclexplode(c.relacl)).grantee FROM pg_class c WHERE c.oid = 'public.repos'::regclass);
 ```
 
-0190 cannot be rolled back by deploying the previous release: its API, MCP and
+0189 cannot be rolled back by deploying the previous release: its API, MCP and
 `cxt-admin migrate` verify the migration catalog at start and refuse a
-database that holds 0190 (`schema mismatch`). Going back means restoring the
+database that holds 0189 (`schema mismatch`). Going back means restoring the
 backup taken before `--apply`.
 
 ### Upgrading to 0188
