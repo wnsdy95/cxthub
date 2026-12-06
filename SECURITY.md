@@ -103,8 +103,10 @@ curl -fsSL -o allowed_signers https://raw.githubusercontent.com/wnsdy95/cxthub/m
    Both must print `OK`.
 
 On Windows, check `cxt-release-2.txt`, which lists the Windows programs, in
-PowerShell. `ssh-keygen` comes with Windows' OpenSSH Client (OpenSSH 8.2 or
-later; `ssh -V` says which):
+PowerShell. It takes the `ssh-keygen` of OpenSSH 8.1 or later. Windows'
+OpenSSH Client has one (`ssh -V` says which version; the 7.7 of early Windows
+10 versions cannot verify), and so does Git for Windows: to use Git's, run
+`$env:Path = 'C:\Program Files\Git\usr\bin;' + $env:Path` first.
 
 ```powershell
 $tag = 'v0.4.0'; $platform = 'windows_amd64'
@@ -138,7 +140,9 @@ Invoke-WebRequest -UseBasicParsing -OutFile allowed_signers https://raw.githubus
    (Get-FileHash program\cxt.exe).Hash.ToLower() -ceq $line[5]
    ```
 
-   Both must print `True`. To install exactly that program:
+   Both must print `True`. If either prints `False`, stop: do not run that
+   program or install that release, and report it as below. Otherwise, to
+   install exactly that program:
    `$env:CXT_VERSION = $tag; $env:CXT_SHA256 = $line[5]; irm https://raw.githubusercontent.com/wnsdy95/cxthub/main/distrib/install.ps1 | iex`.
 
 ### When a check fails
