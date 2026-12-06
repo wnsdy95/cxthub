@@ -1149,6 +1149,26 @@ details.memory-box > summary { cursor: pointer; color: #8957e5; list-style: reve
 .anchor-failure, .anchor-notice { margin: 0 0 10px; padding: 8px 12px; border: 1px solid rgba(180, 69, 44, 0.35); border-radius: 8px; color: var(--text); font-size: 0.84rem; }
 .anchor-failure p, .anchor-notice p { margin: 0; }
 .anchor-failure p + p, .anchor-notice p + p, .anchor-notice pre { margin-top: 4px; }
+/* The pushes that wait for a computer with cxt to report them, at the top of the Sessions tab. */
+.anchor-waiting { margin: 0 0 12px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 8px; font-size: 0.84rem; }
+.anchor-waiting h5, .anchor-waiting h6 { margin: 0 0 6px; }
+.anchor-waiting h6 { margin-top: 10px; font-size: 0.8rem; }
+.anchor-waiting ul { margin: 0; padding: 0; list-style: none; display: grid; gap: 6px; }
+.anchor-waiting li { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; min-width: 0; overflow-wrap: anywhere; }
+.anchor-waiting p { margin: 0; }
+.collector-name { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 6px; min-width: 0; overflow-wrap: anywhere; }
+.collector-rename { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; width: 100%; }
+.collector-rename input { flex: 1 1 12em; min-width: 0; max-width: 100%; }
+.collector-rename p { flex-basis: 100%; }
+.collector-wait { margin-top: 10px; }
+.collector-wait label { display: block; font-weight: 600; margin-bottom: 4px; }
+.collector-wait-row { display: flex; align-items: center; gap: 10px; }
+.collector-wait-row input[type="range"] { flex: 1 1 auto; min-width: 0; width: 100%; min-height: 32px; }
+.collector-wait-row output { flex: 0 0 auto; min-width: 6.5em; text-align: right; font-variant-numeric: tabular-nums; }
+.anchor-wait-line { margin: 0 0 10px; font-size: 0.84rem; }
+.anchor-wait-line p { margin: 0; }
+.anchor-wait-change summary { cursor: pointer; display: inline; font-size: 0.8rem; }
+.anchor-origin-own { margin: 4px 0 0; padding: 0; list-style: none; }
 .anchor-notice .button-link { display: inline-block; padding: 4px 11px; border: 1px solid var(--ink); border-radius: 6px; color: var(--ink); font-size: 0.78rem; font-weight: 500; text-decoration: none; }
 .anchor-notice .button-link:hover { background: var(--hover); }
 .anchor-failure summary { margin-top: 4px; color: var(--muted); font-size: 0.76rem; cursor: pointer; }

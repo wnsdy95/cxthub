@@ -1181,7 +1181,10 @@ func (s *IdentityService) ResolveUser(ctx context.Context, bearer string) (domai
 	}
 	// OAuth refresh capabilities are accepted only by /oauth/token. Sending one
 	// to an API or MCP bearer gate must not fall through to the external IDP.
-	if strings.HasPrefix(bearer, "refresh_") {
+	// An upload token is accepted only in its own header, on the upload
+	// routes (ResolveUploadToken); as a bearer it is refused here and never
+	// sent on to the external IDP.
+	if strings.HasPrefix(bearer, "refresh_") || strings.HasPrefix(bearer, domain.UploadTokenPrefix) {
 		return domain.User{}, domain.ErrUnauthorized
 	}
 	if strings.HasPrefix(bearer, "sess_") {

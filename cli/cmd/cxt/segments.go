@@ -8,6 +8,8 @@ import (
 	"runtime"
 	"time"
 
+	"github.com/wnsdy95/cxthub-cli/internal/adapters/agenthooks"
+	"github.com/wnsdy95/cxthub-cli/internal/adapters/authcfg"
 	"github.com/wnsdy95/cxthub-cli/internal/adapters/backendclient"
 	"github.com/wnsdy95/cxthub-cli/internal/adapters/capture"
 	"github.com/wnsdy95/cxthub-cli/internal/adapters/codec"
@@ -53,7 +55,7 @@ func newSegmentUploader(cfg config, cache string, background bool) (*app.Segment
 	if err != nil {
 		return nil, err
 	}
-	remote := backendclient.NewResolvedBackendClient(func() (string, string, error) { return configuredTransport(cfg) }).WithOrigin(configuredOrigin(cfg))
+	remote := backendclient.NewResolvedBackendClient(func() (string, string, error) { return configuredTransport(cfg) }).WithOrigin(configuredOrigin(cfg)).WithUploadToken(authcfg.UploadToken)
 	// The label tells the uploader's own computers apart, like a device login's.
 	machine, _ := os.Hostname()
 	service := app.NewSegmentUploadService(reports, remote, remotecfg.Wrap(cfg.RepoRoot, gitctx.NewGitContextAdapter()).CurrentRepo, machine)
@@ -173,7 +175,7 @@ func newSegmentCareWithServer(cfg config) (*app.SegmentCareService, error) {
 	if err != nil {
 		return nil, err
 	}
-	remote := backendclient.NewResolvedBackendClient(func() (string, string, error) { return configuredTransport(cfg) }).WithOrigin(configuredOrigin(cfg))
+	remote := backendclient.NewResolvedBackendClient(func() (string, string, error) { return configuredTransport(cfg) }).WithOrigin(configuredOrigin(cfg)).WithUploadToken(authcfg.UploadToken)
 	return newSegmentCare().WithServer(remote, remotecfg.Wrap(cfg.RepoRoot, gitctx.NewGitContextAdapter()).CurrentRepo, uploader, time.Now).
 		WithLocalFacts(reporter, segmentLocalFacts, gitctx.CommitsOnOrigin), nil
 }
@@ -195,6 +197,13 @@ func segmentLocalFacts(ctx context.Context, cwd string) app.SegmentLocalFacts {
 	facts.Update = updateFacts(ctx, root, facts.Collector)
 	// The folder the repository is in, on Windows and in WSL.
 	facts.Host = hostcheck.Facts(root)
+	// The agent hooks outside the repository: the user-level Claude Code
+	// hooks and the Codex hooks.
+	facts.AgentHooks = agenthooks.Facts()
+	if facts.AgentHooks != nil && setUp {
+		origin, _ := remotecfg.Origin(root)
+		facts.AgentHooks.NotListed = !hookRepositoryListed(ctx, cwd) && !agenthooks.Listed(origin, root)
+	}
 	return facts
 }
 
@@ -236,7 +245,7 @@ func segmentFlagValue(args []string, name string) string {
 // continued conversation the repository's server and the writers of each
 // tool's session files.
 func newSessionFork(cfg config) *app.SessionForkService {
-	remote := backendclient.NewResolvedBackendClient(func() (string, string, error) { return configuredTransport(cfg) }).WithOrigin(configuredOrigin(cfg))
+	remote := backendclient.NewResolvedBackendClient(func() (string, string, error) { return configuredTransport(cfg) }).WithOrigin(configuredOrigin(cfg)).WithUploadToken(authcfg.UploadToken)
 	return app.NewSessionForkService(gitctx.NewForkBranches(), remote, remotecfg.Wrap(cfg.RepoRoot, gitctx.NewGitContextAdapter()).CurrentRepo,
 		map[domain.ProviderKind]outbound.ProviderCodec{domain.ProviderClaude: codec.NewClaudeCodec(), domain.ProviderCodex: codec.NewCodexCodec()},
 		map[domain.ProviderKind]outbound.SessionMaterializer{domain.ProviderClaude: adaptersession.NewClaudeMaterializer(), domain.ProviderCodex: adaptersession.NewCodexMaterializer()})
@@ -246,12 +255,17 @@ func newSessionFork(cfg config) *app.SessionForkService {
 // gives the commands of a cloud session: CLAUDE_CODE_REMOTE is "true" there,
 // CLAUDE_CODE_REMOTE_SESSION_ID names the cloud session and
 // CLAUDE_CODE_SESSION_ID the session's records on this computer. Without all
-// three it says nothing of a cloud session. The computer's name is given only
-// when the user turned segments.computer on.
+// three it says nothing of a cloud session's records; CloudID, which the
+// collector's report names, needs only the first two. The computer's name is
+// given only when the user turned segments.computer on.
 func uploadingPlace(getenv func(string) string, shareComputer bool, machine string) domain.UploadingPlace {
 	var place domain.UploadingPlace
 	if getenv("CLAUDE_CODE_REMOTE") == "true" {
-		link := domain.CloudSessionLinkFromRemoteID(getenv("CLAUDE_CODE_REMOTE_SESSION_ID"))
+		remote := getenv("CLAUDE_CODE_REMOTE_SESSION_ID")
+		if domain.ValidCloudSessionRemoteID(remote) {
+			place.CloudID = remote
+		}
+		link := domain.CloudSessionLinkFromRemoteID(remote)
 		if id := getenv("CLAUDE_CODE_SESSION_ID"); link != "" && domain.ValidAnchoredSessionID(id) {
 			place.CloudSession, place.SessionID = link, id
 		}

@@ -24,7 +24,8 @@ enterprise, never for the person who pays:
 
 Enterprise counts people once across the enterprise, however many of its
 organizations they belong to. More than 1,000 seats or 100 bundles, an
-invoice or a contract: a custom contract applies (contact).
+invoice or a contract: a custom contract applies (contact; see
+[Custom contracts](#custom-contracts)).
 
 **People with write access.** A space's people are its user (a personal
 space) or its owners (an organization), and everyone who may write to its
@@ -91,15 +92,32 @@ repository holds. How to get more is shown to those who may buy it.
   once. A repository of a space on Pro, of an organization of an enterprise
   on Enterprise, or of a space with a plan the operator provisioned has no
   limit of its own.
-- Counted: conversation documents, secrets and settings, session reports and
-  notes, which users upload and can delete. Not counted: what the server
-  derives, such as the Git host's commits, branches and pull requests, read
-  indexes and usage counters.
-- A repository that held more than 1 GiB when the limits began may hold up to
-  10 GiB for 7 days from the first billing pass that puts Free on it (from
-  when the storage worker first measures it, if that is later); then, past
-  1 GiB, it takes no new upload until it holds less, it is on Basic, or its
-  space has Pro.
+- Counted (the owner's decision of 2026-12-03): conversation documents,
+  secrets and settings, session reports and notes (a report by its body),
+  which users upload and can delete. Not counted: internal records and what
+  the server derives, such as a session's summaries, the reports the server
+  keeps after a replacement, token counts, which sessions are open, search
+  and read indexes, and the Git host's commits, branches and pull requests.
+- A grace, not an immediate refusal: a repository or a space that is past
+  its limit when the storage worker first measures it, or when billing first
+  gives it a limit (every repository when billing is turned on; a repository
+  whose space's Pro ends; a space that buys Pro with fewer seats than what it
+  holds), may hold up to 10 times its limit for 7 days (Free's 1 GiB up to
+  10 GiB, Basic's 10 GiB up to 100 GiB, Pro's seats' storage up to 10 times;
+  migration 0191). A grace that is running is kept, at 10 times the new
+  limit, if the plan changes while the account is still past it. After the
+  grace, past its limit, it takes no upload that grows it until it holds
+  less or its plan includes more. A lower plan later (Basic ending) gives no
+  grace. The notice: the repository's page shows its owners a banner while
+  it (or its space) is past the limit, saying until when it takes uploads and
+  up to how much, or that it takes none (a space's numbers and the grace's
+  end only to those who may read the space's storage); its settings and the
+  billing page show the same. No e-mail is sent: the server has no e-mail path to owners
+  for this (the notification outbox delivers to a repository's webhook).
+  `schemas/db/maintenance/storage_over_limit.sql` recounts every account from
+  what is stored, read only, lists those past their limit, and measures the
+  documents that only kept replaced reports name (they count, as conversation
+  documents, until the retention period ends or the session is removed).
 - Until the storage worker has measured a space or repository once (after
   migration 0179), no limit refuses its uploads.
 - Before a repository moves to another space, the request shows what it
@@ -109,13 +127,22 @@ repository holds. How to get more is shown to those who may buy it.
   another space (in the same transaction), not from billing's next pass.
   When an organization joins or leaves an enterprise, or a subscription
   ends, the limits of its repositories follow within five minutes.
-- One account creates at most 20 repositories an hour, personal and
-  organization repositories together (429 past it), since Free includes
-  1 GiB for each.
+- Not a plan limit: as a guard against scripts, one account creates at most
+  20 repositories an hour, personal and organization repositories together
+  (429 past it). No plan limits how many repositories an account or a space
+  has.
 
-**Operator alerts** (not limits; nothing is refused): a space without a paid
-plan past 10 GiB, and an enterprise past 400 GiB for each bundle (to offer a
-custom contract), are written to the API log as `billing: operator alert`.
+**Operator alerts** (not limits; nothing is refused, and no upload or
+repository creation is blocked): a space without a paid plan whose Free
+repositories hold more than 10 GiB together (each object counted once, from
+the repositories' own counts; a repository on Basic, or one that holds
+nothing, is left out, and so is a space with a plan the operator provisioned;
+a space or Free repository the storage worker has not measured yet waits
+until it is), which may be someone spreading what they store over many free
+repositories, and an enterprise past 400 GiB for each bundle (to offer a
+custom contract), or past the storage its contract agreed when that is more,
+are written to the API log as `billing: operator alert`, at
+most once a day for each.
 
 **Launch promotion**, for checkouts until `BILLING_PROMO_UNTIL`
 (default 2026-12-31T23:59:59Z), for a space's or enterprise's first
@@ -154,7 +181,8 @@ refund.
 changed: domain verification, OIDC and SAML connections, SAML signing key
 rollovers, the CLI and MCP access approval policy, owner recovery, and the
 delivery of the audit log to an external sink. Without one (never had,
-lapsed, or bundles past due) only creating and changing these is refused (402
+lapsed, bundles past due, or an invoice of its contracts owed more than 30
+days past its due date) only creating and changing these is refused (402
 `enterprise_subscription_required`); what is in place keeps working: SSO
 sign-ins, the renewal of a domain the enterprise holds, access approvals,
 the audit log's delivery and new credentials for its sink, and turning a
@@ -184,6 +212,99 @@ cxt-admin billing-grant --revoke GRANT_ID --actor NAME --apply
 A grant is the subject's one active subscription: a checkout is refused
 while it lasts, and it ends at `--until` or when revoked. A grant's seats
 are fixed when it is given: give it again for more people.
+
+### Custom contracts
+
+An enterprise may pay for Enterprise by invoice instead of at PayPal (owner
+decision, 2026-12-06):
+
+- **Who:** a contract for at least 5 bundles (50 seats) paid by invoice, on
+  an annual term, and at most 1,000 bundles (10,000 people; PayPal sells at
+  most 100).
+  Fewer bundles, or monthly, buy Enterprise at PayPal.
+- **Term:** at least twelve months from its start (`--from`, default the day
+  it is recorded, at most 31 days back): a term from 2026-12-01T00:00:00Z
+  ends at 2027-12-01T00:00:00Z or later. It ends at most three years ahead.
+  The operator renews it before it ends (`--renew`, a later end; the bundles,
+  reference and agreed storage may change). A contract whose term passes
+  without renewal is marked ended by the billing pass, keeping its end, and
+  the enterprise is then without an Enterprise plan until a new contract is
+  recorded. `--end` ends a contract early.
+- **No overlap with PayPal:** a contract is refused while the enterprise has a
+  PayPal subscription that is active, approved or suspended, or a checkout
+  started in the last 72 hours that may still be approved: cancel it at PayPal
+  first. A cancelled one still paid until a date is allowed; the dry run warns
+  about the overlap. So is an older checkout, with a warning: billing no longer
+  follows it, and if the payer still approves it PayPal charges it, which the
+  operator refunds. A checkout is refused while the contract lasts (it is the
+  enterprise's one active subscription).
+- **Invoices:** the operator sends each invoice by hand, outside CXTHub, on
+  net 30 terms (due 30 days after it is issued), and records it, its payment,
+  or that it is owed no more (`--void`: sent in error, replaced, credited).
+  An invoice is issued at most a year before its contract's term began.
+  CXTHub neither sends nor collects invoices, and partial payments are not
+  recorded: an invoice is owed until it is paid in full or voided. Dates are
+  in UTC.
+- **Overdue:** an invoice of any of the enterprise's contracts, the current or
+  an earlier one, owed 30 days past its due date counts as a lapsed plan for
+  the enterprise's settings: they stop changing (402
+  `enterprise_subscription_required`, reason `invoice_overdue`) until it is
+  paid or voided, whatever plan the enterprise has now, and in the grace of
+  an enterprise from before billing too. Sign-ins with the settings in place, the organizations'
+  plan, their storage and every other datum are untouched. An invoice past
+  due but within the 30 days changes nothing; the billing page shows it. The
+  billing pass tells the operator about each invoice past due, once a day
+  (`billing: operator alert: invoice ...`).
+- **Storage above 1 TiB:** Enterprise has no storage limit. The operator is
+  alerted past 400 GiB for each bundle (`billing: operator alert`), which is
+  when a contract with agreed storage is offered. A contract may record the
+  storage agreed (`--storage-gib`, up to 1 PiB); the alert then fires only past
+  the larger of the two, and asks to review the contract's storage. Price the
+  agreed storage into the contract: an Enterprise bundle stops paying for
+  itself at about 430 GiB held in the database (see *Why these numbers*).
+- **Seen by the owners:** the billing page shows the contract's reference, the
+  end of its term, and the invoices still owed of all its contracts (amount,
+  due date, past due or more than 30 days past due), with no PayPal actions.
+- **History:** every record, renewal, end, invoice, payment and void is kept
+  in the contract's append-only history (who, when, before and after; shown
+  by `--list`), and written to the enterprise's audit log as
+  `enterprise.contract.*` by `operator:NAME`. A term that passes is recorded
+  as ended too: by the operator who records the next contract, or by
+  `system` when the billing pass marks it ended.
+
+The process, by the operator, with the migration principal's credential in
+`CXT_POSTGRES_DSN` (it owns the contract tables; the server only reads them).
+Every command is a dry run without `--apply`, with the same checks:
+
+```bash
+# 1. Record the signed contract: dry run first, then --apply.
+cxt-admin billing-contract --enterprise SLUG --reference C-2026-001 --from 2026-12-01T00:00:00Z --until 2027-12-01T00:00:00Z --bundles 6 --actor NAME
+cxt-admin billing-contract --enterprise SLUG --reference C-2026-001 --from 2026-12-01T00:00:00Z --until 2027-12-01T00:00:00Z --bundles 6 --storage-gib 2048 --actor NAME --apply
+# 2. Send the invoice by hand, then record it: due 30 days after --issued.
+cxt-admin billing-contract --invoice CONTRACT_ID --reference INV-1042 --amount 11400.00 --issued 2026-12-07T00:00:00Z --actor NAME --apply
+# 3. When it is paid, record the payment (--at defaults to now) ...
+cxt-admin billing-contract --paid INVOICE_ID --at 2027-01-05T00:00:00Z --actor NAME --apply
+#    ... or, if it is owed no more, void it.
+cxt-admin billing-contract --void INVOICE_ID --actor NAME --apply
+# Review: the contracts, their invoices and history, the people against the bundles.
+cxt-admin billing-contract --enterprise SLUG --list
+# Renew before the term ends.
+cxt-admin billing-contract --renew CONTRACT_ID --until 2028-12-01T00:00:00Z --bundles 8 --actor NAME --apply
+# End it early (billing-grant --revoke refuses a contract).
+cxt-admin billing-contract --end CONTRACT_ID --actor NAME --apply
+```
+
+A contract holds at least the bundles the enterprise's people need when it
+is recorded or renewed: one for every 10 people, past PayPal's 100 (1,500
+people need 150 bundles, whatever `--bundles` says below that). An enterprise
+of more than 10,000 people needs more than a contract holds, and recording or
+renewing it is refused. People added later are let in, and the operator sees
+them against the bundles with `--list` and invoices the difference at the
+renewal. The commands above are run, as written, by
+`TestBillingContractPGDocumentedProcess`. A contract is stored as an operator grant (provider `operator`, plan
+`contract`, interval annual) plus migration 0192's `billing_contracts`,
+`billing_contract_invoices` and `billing_contract_events`, which are never
+deleted from.
 
 ### How the server keeps it
 

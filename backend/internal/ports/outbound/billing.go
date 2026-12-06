@@ -195,6 +195,42 @@ type BillingStore interface {
 	// WithinBilling runs fn in one transaction.
 	WithinBilling(context.Context, func(context.Context) error) error
 
+	// The contracts of operator grants (cxt-admin billing-contract). The
+	// operator writes them; the server only reads contracts and invoices.
+	//
+	// SaveBillingContract inserts the contract of an annual Enterprise
+	// operator grant, or replaces its reference and agreed storage. Its
+	// invoices are not saved with it.
+	SaveBillingContract(context.Context, domain.BillingContract) error
+	// GetBillingContract answers a grant's contract with its invoices,
+	// latest issued first, or domain.ErrNotFound when the grant has none.
+	GetBillingContract(ctx context.Context, subscriptionID string) (domain.BillingContract, error)
+	// ListBillingSubjectInvoices answers the invoices of all of a subject's
+	// contracts, oldest due first.
+	ListBillingSubjectInvoices(ctx context.Context, subject domain.BillingSubject) ([]domain.BillingInvoice, error)
+	// AddBillingInvoice records an invoice of a contract; a second invoice
+	// of the contract with the same reference answers domain.ErrConflict.
+	AddBillingInvoice(context.Context, domain.BillingInvoice) error
+	GetBillingInvoice(ctx context.Context, id string) (domain.BillingInvoice, error)
+	// PayBillingInvoice records that an open invoice was paid at paidAt, and
+	// VoidBillingInvoice that it is owed no more; one paid or voided already
+	// answers domain.ErrConflict.
+	PayBillingInvoice(ctx context.Context, id string, paidAt time.Time, actor string) (domain.BillingInvoice, error)
+	VoidBillingInvoice(ctx context.Context, id string, at time.Time, actor string) (domain.BillingInvoice, error)
+	// AppendBillingContractEvent adds to a contract's append-only history.
+	AppendBillingContractEvent(context.Context, domain.BillingContractEvent) error
+	// ListBillingContractEvents answers a contract's history, oldest first.
+	ListBillingContractEvents(ctx context.Context, subscriptionID string) ([]domain.BillingContractEvent, error)
+	// StaleOperatorGrants answers the operator grants still marked active
+	// whose end has passed.
+	StaleOperatorGrants(ctx context.Context, now time.Time) ([]domain.BillingSubscription, error)
+	// BillingInvoicesPastDue answers the open invoices past their due date,
+	// with their enterprise.
+	BillingInvoicesPastDue(ctx context.Context, now time.Time) ([]BillingInvoiceAlert, error)
+	// ClaimBillingInvoiceAlert says whether the operator should be told
+	// about an invoice now: at most once a day, across processes.
+	ClaimBillingInvoiceAlert(ctx context.Context, invoiceID string, now time.Time) (bool, error)
+
 	// ApplyBillingPolicies puts on every space the storage policy of its
 	// entitlement at now and answers how many spaces changed: an
 	// organization of an enterprise with an entitling Enterprise
@@ -244,9 +280,10 @@ type BillingStore interface {
 	// (domain.ErrNotFound for none).
 	BillingEnterpriseCreatedAt(ctx context.Context, enterpriseID string) (time.Time, error)
 	// BillingOperatorAlerts answers what the operator is told about, at
-	// now: spaces without a paid plan holding more than
-	// domain.FreeSpaceAlertBytes, and enterprises on Enterprise holding more
-	// than domain.EnterpriseAlertBytesPerBundle for each bundle. Nothing is
+	// now: spaces without a paid plan whose Free repositories hold more than
+	// domain.FreeSpaceAlertBytes together (counted once; a repository on
+	// Basic is left out), and enterprises on Enterprise holding more than
+	// domain.EnterpriseAlertBytesPerBundle for each bundle. Nothing is
 	// refused for either.
 	BillingOperatorAlerts(ctx context.Context, now time.Time) ([]BillingAlert, error)
 	// ClaimBillingAlert records that the operator is told about a subject
@@ -298,6 +335,21 @@ type BillingAlert struct {
 	Slug         string
 	CurrentBytes int64
 	AlertBytes   int64
+	// Repositories is how many Free repositories of a space hold
+	// CurrentBytes together (0 for an enterprise).
+	Repositories int
+	// Contract says that the enterprise is on a contract: its storage is
+	// to be reviewed with it, rather than a contract offered.
+	Contract bool
+}
+
+// BillingInvoiceAlert is an open invoice past its due date, for the
+// operator.
+type BillingInvoiceAlert struct {
+	Invoice domain.BillingInvoice
+	Subject domain.BillingSubject
+	// Slug is the enterprise's.
+	Slug string
 }
 
 // StorageWriteState answers the storage policy and bytes of the space that

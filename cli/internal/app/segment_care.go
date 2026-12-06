@@ -39,6 +39,9 @@ type SegmentLocalFacts struct {
 	// Host is what this computer says about the repository's folder; nil
 	// where nothing of it applies.
 	Host *domain.HostFacts
+	// AgentHooks is what this computer says about the agent hooks outside
+	// the repository.
+	AgentHooks *domain.AgentHookFacts
 }
 
 // NewSegmentCareService creates the service over the records kept in the
@@ -80,7 +83,7 @@ func (s *SegmentCareService) Diagnose(ctx context.Context, cwd string) (domain.S
 		return domain.SegmentDiagnosis{}, err
 	}
 	facts := s.facts(ctx, cwd)
-	in := domain.SegmentDiagnosisInput{Now: s.clock().UTC(), SetUp: facts.SetUp, AutoOn: facts.AutoOn, Connected: facts.Connected, Collector: facts.Collector, Report: report, Update: facts.Update, Host: facts.Host}
+	in := domain.SegmentDiagnosisInput{Now: s.clock().UTC(), SetUp: facts.SetUp, AutoOn: facts.AutoOn, Connected: facts.Connected, Collector: facts.Collector, Report: report, Update: facts.Update, Host: facts.Host, AgentHooks: facts.AgentHooks}
 	if s.records != nil {
 		keys, err := s.records.ListSessionUploads(ctx, cwd)
 		if err != nil {

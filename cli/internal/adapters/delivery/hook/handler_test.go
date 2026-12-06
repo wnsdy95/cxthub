@@ -216,7 +216,15 @@ func TestHandlerActsOnlyWhereCxtWasSetUp(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(notSetUp, ".cxt")); !os.IsNotExist(err) {
 		t.Fatalf("a hook created .cxt in a repository that was not set up: %v", err)
 	}
-	// A .cxt directory left behind is kept out of Git, and is still not a mark.
+	// Codex's hook runs in every folder and writes nothing there. The
+	// project's own entry keeps a .cxt directory left behind out of Git, and
+	// it is still not a mark.
+	if exclude, _ := os.ReadFile(filepath.Join(residue, ".git", "info", "exclude")); strings.Contains(string(exclude), ".cxt/") {
+		t.Fatalf("a hook that runs in every folder wrote into a repository: %q", exclude)
+	}
+	if err := run(t, NewHandler(), domain.ProviderClaude, "Stop", hookPayload{Cwd: residue}, &bytes.Buffer{}); err != nil {
+		t.Fatal(err)
+	}
 	exclude, err := os.ReadFile(filepath.Join(residue, ".git", "info", "exclude"))
 	if err != nil || !strings.Contains(string(exclude), ".cxt/") {
 		t.Fatalf("a leftover .cxt directory is not ignored by Git: %v %q", err, exclude)

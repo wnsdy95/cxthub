@@ -42,8 +42,11 @@ import (
 // TiB is a tebibyte.
 const TiB int64 = 1 << 40
 
-// FreeSpaceAlertBytes is what a space without a paid plan may hold in all
-// before the operator is told. It is no limit: nothing is refused.
+// FreeSpaceAlertBytes is what the Free repositories of a space without a
+// paid plan may hold together, counted once, before the operator is told
+// (at most once a day for each space): someone may be spreading what they
+// store over many repositories, each within Free's 1 GiB. It is no limit:
+// nothing is refused.
 const FreeSpaceAlertBytes = 10 * GiB
 
 // EnterpriseAlertBytesPerBundle is what an enterprise may hold for each
@@ -216,10 +219,17 @@ func (t BillingPlanTerms) Storage(quantity int) int64 {
 // seats for Basic and Pro, the bundles for Enterprise, at least the minimum and at most
 // the maximum; one for Free.
 func (t BillingPlanTerms) QuantityFor(people int) int {
+	return min(t.PeopleQuantity(people), t.MaxQuantity)
+}
+
+// PeopleQuantity is the quantity that covers a number of people, at least
+// the minimum and without the provider's maximum, which binds only what
+// PayPal sells: a contract counts every person. One for Free.
+func (t BillingPlanTerms) PeopleQuantity(people int) int {
 	if t.SeatsPerUnit == 0 {
 		return 1
 	}
-	return min(max((people+t.SeatsPerUnit-1)/t.SeatsPerUnit, t.MinQuantity), t.MaxQuantity)
+	return max((people+t.SeatsPerUnit-1)/t.SeatsPerUnit, t.MinQuantity)
 }
 
 // BillingPriceTier is one step of a tiered price, as a provider plan may
@@ -509,11 +519,16 @@ const (
 	RepositoryStorageBasic = "basic"
 )
 
-// RepositoryGraceBytes is how much in all a repository that held more than
-// Free includes when the limits began may hold, for RepositoryGraceDays.
+// The grace an account gets when its first measurement, or billing's first
+// limit on it, finds it past its limit (migration 0191): it may hold up to
+// StorageGraceMultiple times its limit for StorageGraceDays days, and then
+// takes no upload that grows it until it holds less. A Free repository may
+// hold RepositoryGraceBytes in all for that time.
 const (
-	RepositoryGraceBytes = 10 * GiB
-	RepositoryGraceDays  = 7
+	StorageGraceMultiple = 10
+	StorageGraceDays     = 7
+	RepositoryGraceBytes = StorageGraceMultiple * GiB
+	RepositoryGraceDays  = StorageGraceDays
 )
 
 // RepositoryStorageCover says what limits a repository's storage instead of
@@ -627,6 +642,12 @@ type BillingSpace struct {
 	// changed now, and until when a grace keeps them open without a
 	// subscription.
 	EnterpriseSettings *BillingEnterpriseSettings `json:"enterprise_settings,omitempty"`
+	// Contract is the custom contract of an enterprise's plan when it pays
+	// by invoice: its reference, when its term began, its agreed storage.
+	Contract *BillingContractView `json:"contract,omitempty"`
+	// Invoices are the owed invoices of all the enterprise's contracts,
+	// the current one's and earlier ones'.
+	Invoices []BillingInvoiceSummary `json:"invoices,omitempty"`
 	// CoverageRefund is the latest refund of an organization's own plan,
 	// ended when its enterprise's Enterprise plan began to cover it.
 	CoverageRefund *BillingCoverageRefund `json:"coverage_refund,omitempty"`
@@ -641,7 +662,9 @@ const BillingCoveredByOperator BillingTier = "operator"
 type BillingEnterpriseSettings struct {
 	Open       bool       `json:"open"`
 	GraceUntil *time.Time `json:"grace_until"`
-	// Reason is why they are closed: no_subscription or bundles.
+	// Reason is why they are closed: no_subscription, bundles, or
+	// invoice_overdue (an invoice of the enterprise's contract is unpaid
+	// BillingInvoiceOverdueGrace past its due date).
 	Reason string `json:"reason,omitempty"`
 }
 

@@ -69,6 +69,28 @@ func CommitSessionLink(trailers string) string {
 	return found
 }
 
+// ValidCloudSessionRemoteID reports whether id has the form of the
+// identifier a cloud session gives itself in its environment.
+func ValidCloudSessionRemoteID(id string) bool { return cloudSessionRemoteID.MatchString(id) }
+
+// CollectorCloudSession is the cloud session a collector runs in, as its
+// report names it: the session's identifier in its environment, and the
+// identifier its conversation is uploaded under, when known.
+type CollectorCloudSession struct {
+	Provider   string `json:"provider"`
+	ID         string `json:"id"`
+	Transcript string `json:"transcript,omitempty"`
+}
+
+// CollectorCloud is the cloud session the place names for a collector
+// report, nil outside one.
+func (p UploadingPlace) CollectorCloud() *CollectorCloudSession {
+	if !ValidCloudSessionRemoteID(p.CloudID) {
+		return nil
+	}
+	return &CollectorCloudSession{Provider: CloudProviderClaude, ID: p.CloudID, Transcript: p.SessionID}
+}
+
 // CloudSessionLinkFromRemoteID turns the identifier a cloud session gives
 // itself in its environment ("cse_" and the session's own identifier) into
 // the session's address. Anything else gives "".
@@ -80,9 +102,21 @@ func CloudSessionLinkFromRemoteID(id string) string {
 	return CloudSessionLink("https://claude.ai/code/session_" + rest)
 }
 
+// cloudSessionRemoteID is the form of the identifier a cloud session gives
+// itself in its environment, as the server takes it in a collector report.
+var cloudSessionRemoteID = regexp.MustCompile(`^cse_[A-Za-z0-9]{1,64}$`)
+
+// CloudProviderClaude names Claude Code on the web in a collector report.
+const CloudProviderClaude = "claude"
+
 // UploadingPlace is what the uploading run knows of where it runs. All of it
 // is optional.
 type UploadingPlace struct {
+	// CloudID is the identifier the cloud session the run is part of gives
+	// itself in its environment ("cse_..."). It is read only to be sent in
+	// the collector's report, which tells the collector of this short-lived
+	// computer apart from those of other cloud sessions.
+	CloudID string
 	// CloudSession is the address of the cloud session the run is part of,
 	// and SessionID that session's identifier on this computer: the
 	// records of that session, and of the sessions it spawned, were worked

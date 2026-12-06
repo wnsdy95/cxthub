@@ -3,8 +3,11 @@ package store
 import (
 	"context"
 	"fmt"
+	"os"
 	"path/filepath"
 	"sort"
+	"sync"
+	"time"
 
 	"github.com/wnsdy95/cxthub/backend/internal/domain"
 	"github.com/wnsdy95/cxthub/backend/internal/ports/outbound"
@@ -74,7 +77,17 @@ func (s *FSStore) PutCollectorReport(ctx context.Context, repo domain.ContentHas
 	if err != nil {
 		return err
 	}
+	// The collectors of short-lived computers that have long gone quiet are
+	// forgotten whenever another collector of the repository reports.
+	remaining := collectors[:0]
+	for _, held := range collectors {
+		if !held.Forgotten(collector.HeardAt) {
+			remaining = append(remaining, held)
+		}
+	}
+	collectors = remaining
 	replaced := false
+	collector.StoppedAt, collector.StoppedBy = nil, ""
 	for index := range collectors {
 		if collectors[index].Account == collector.Account && collectors[index].Machine == collector.Machine {
 			collectors[index], replaced = collector, true
@@ -152,4 +165,129 @@ func (s *FSStore) ListClaimedPushes(ctx context.Context, repo domain.ContentHash
 		claims = claims[:limit]
 	}
 	return claims, nil
+}
+
+func (s *FSStore) StopWaitingForCollector(ctx context.Context, repo domain.ContentHash, account, machine string, at time.Time, by string) error {
+	if err := validateHash(repo); err != nil {
+		return err
+	}
+	lock := s.anchoredNoteLock(repo)
+	lock.Lock()
+	defer lock.Unlock()
+	collectors, err := readRepoJSON[domain.ReportedCollector](ctx, s.reportedCollectorPath(repo), "collector list")
+	if err != nil {
+		return err
+	}
+	for index := range collectors {
+		if collectors[index].Account == account && collectors[index].Machine == machine {
+			at := at.UTC()
+			collectors[index].StoppedAt, collectors[index].StoppedBy = &at, by
+			if err := collectors[index].Validate(); err != nil {
+				return err
+			}
+			return writeRepoJSON(s.reportedCollectorPath(repo), collectors)
+		}
+	}
+	return domain.ErrNotFound
+}
+
+// pushOriginWait is the file a repository's wait period is kept in.
+type pushOriginWait struct {
+	Days int `json:"days"`
+}
+
+func (s *FSStore) pushOriginWaitPath(repo domain.ContentHash) string {
+	return filepath.Join(s.repoDir(repo), "push-origin-wait.json")
+}
+
+func (s *FSStore) PushOriginWaitDays(ctx context.Context, repo domain.ContentHash) (int, error) {
+	if err := validateHash(repo); err != nil {
+		return 0, err
+	}
+	lock := s.anchoredNoteLock(repo)
+	lock.Lock()
+	defer lock.Unlock()
+	stored, err := readRepoJSON[pushOriginWait](ctx, s.pushOriginWaitPath(repo), "push origin wait")
+	if err != nil {
+		return 0, err
+	}
+	if len(stored) == 0 {
+		return domain.DefaultPushOriginWaitDays, nil
+	}
+	if !domain.ValidPushOriginWaitDays(stored[0].Days) {
+		return 0, fmt.Errorf("%w: invalid stored push origin wait", domain.ErrIntegrity)
+	}
+	return stored[0].Days, nil
+}
+
+func (s *FSStore) SetPushOriginWaitDays(ctx context.Context, repo domain.ContentHash, days int) error {
+	if err := validateHash(repo); err != nil {
+		return err
+	}
+	if !domain.ValidPushOriginWaitDays(days) {
+		return fmt.Errorf("%w: push origin wait days", domain.ErrValidation)
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	lock := s.anchoredNoteLock(repo)
+	lock.Lock()
+	defer lock.Unlock()
+	if err := os.MkdirAll(s.repoDir(repo), 0o755); err != nil {
+		return err
+	}
+	return writeRepoJSON(s.pushOriginWaitPath(repo), []pushOriginWait{{Days: days}})
+}
+
+// The names members gave their collectors belong to no repository: the
+// development store keeps them in one file, under one lock.
+var fsCollectorNameLock sync.Mutex
+
+func (s *FSStore) collectorNamePath() string {
+	return filepath.Join(s.dataDir, "collector-names.json")
+}
+
+func (s *FSStore) CollectorNames(ctx context.Context, accounts []string) ([]domain.CollectorName, error) {
+	fsCollectorNameLock.Lock()
+	defer fsCollectorNameLock.Unlock()
+	stored, err := readRepoJSON[domain.CollectorName](ctx, s.collectorNamePath(), "collector name list")
+	if err != nil {
+		return nil, err
+	}
+	wanted := make(map[string]bool, len(accounts))
+	for _, account := range accounts {
+		wanted[account] = true
+	}
+	names := []domain.CollectorName{}
+	for _, name := range stored {
+		if wanted[name.Account] {
+			names = append(names, name)
+		}
+	}
+	return names, nil
+}
+
+func (s *FSStore) SetCollectorName(ctx context.Context, name domain.CollectorName) error {
+	if name.Account == "" || !domain.ValidCollectorName(name.Name) {
+		return fmt.Errorf("%w: collector name", domain.ErrValidation)
+	}
+	fsCollectorNameLock.Lock()
+	defer fsCollectorNameLock.Unlock()
+	stored, err := readRepoJSON[domain.CollectorName](ctx, s.collectorNamePath(), "collector name list")
+	if err != nil {
+		return err
+	}
+	kept := make([]domain.CollectorName, 0, len(stored)+1)
+	for _, held := range stored {
+		if held.Account != name.Account || held.Machine != name.Machine {
+			kept = append(kept, held)
+		}
+	}
+	if name.Name != "" {
+		kept = append(kept, name)
+	}
+	if err := os.MkdirAll(s.dataDir, 0o755); err != nil {
+		return err
+	}
+	return writeRepoJSON(s.collectorNamePath(), kept)
 }

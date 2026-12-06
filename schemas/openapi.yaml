@@ -57,6 +57,23 @@ components:
         OAuth MCP access/refresh capabilities are deliberately excluded from
         this REST security scheme. They are accepted only by the root `/mcp`
         resource and `/oauth/token` respectively.
+    UploadTokenHeader:
+      type: apiKey
+      in: header
+      name: Cxt-Upload-Token
+      description: |
+        An upload token (`cxt_up_` and 64 hexadecimal characters), made in
+        account settings (POST /me/upload-tokens) for a computer that cannot
+        sign in: a cloud agent's container, a CI job. It acts as the account
+        that made it, with that account's role in each repository as it is at
+        each request, and is accepted only on the routes cxt's automatic
+        collector uploads with and on GET /repository-connections. Every other
+        route answers it 401 `upload_token_not_allowed`; an unknown or revoked
+        token answers 401 `upload_token_invalid`. It is never accepted in
+        Authorization, and a request that carries a session cookie or an
+        Authorization header is authenticated by those, ignoring it. Reads made
+        with it (the session list and a session's report) answer only the
+        account's own sessions. It cannot manage upload tokens.
 
   headers:
   schemas:
@@ -1359,7 +1376,29 @@ components:
           properties:
             open: { type: boolean, description: Whether the enterprise's settings may be created or changed. Sign-ins with the settings in place never stop. }
             grace_until: { type: [string, 'null'], format: date-time, description: 'An enterprise that existed before billing started: its settings stay open until then without a subscription.' }
-            reason: { type: string, enum: [no_subscription, bundles] }
+            reason: { type: string, enum: [no_subscription, bundles, invoice_overdue], description: 'invoice_overdue: an invoice of one of the enterprise''s contracts is owed 30 days past its due date; the settings change again once it is paid or voided.' }
+        contract:
+          type: object
+          description: "Enterprise only: the custom contract of an enterprise that pays by invoice, which the operator records. Its subscription is the operator's (provider operator, plan contract, interval annual); its term ends at the subscription's current_period_end."
+          required: [reference, term_start]
+          properties:
+            reference: { type: string, description: The contract or purchase order number the invoices quote. }
+            storage_bytes: { type: integer, format: int64, description: 'The storage agreed, absent when none was. Enterprise has no storage limit; it moves only the operator''s alert.' }
+            term_start: { type: string, format: date-time }
+        invoices:
+          type: array
+          description: "Enterprise only: the invoices still owed, of all its contracts (the current one's and earlier ones'), oldest due first. Invoices are due 30 days after they are issued; paid and voided ones are not listed. Partial payments are not recorded."
+          items:
+            type: object
+            required: [contract, reference, amount_cents, issued_at, due_at, past_due, overdue]
+            properties:
+              contract: { type: string, description: The reference of the invoice's contract. }
+              reference: { type: string }
+              amount_cents: { type: integer, format: int64, description: US cents. }
+              issued_at: { type: string, format: date-time }
+              due_at: { type: string, format: date-time }
+              past_due: { type: boolean, description: Owed past its due date. }
+              overdue: { type: boolean, description: "Owed 30 days past its due date: the enterprise's settings are frozen until it is paid or voided." }
     SettingChangeRequestInput:
       type: object
       required: [setting, value]
@@ -1937,6 +1976,33 @@ components:
         suffix: { type: string, description: "The last 8 characters of the token (revoke identifier)" }
         created_at: { type: string, format: date-time }
         expires_at: { type: string, format: date-time }
+    UploadToken:
+      type: object
+      description: "An upload token, without its secret, which is shown only once, when it is made."
+      required: [id, user_id, name, hint, created_at]
+      properties:
+        id: { type: string, pattern: "^upt_[0-9a-f]{32}$" }
+        user_id: { type: string }
+        name: { type: string, maxLength: 80 }
+        hint: { type: string, description: "The last 8 characters of the secret" }
+        created_at: { type: string, format: date-time }
+        last_used_at: { type: string, format: date-time, description: "Written down at most once a minute" }
+        last_machine: { type: string, maxLength: 64, description: "What the computer that last used it called itself (X-Cxt-Machine)" }
+        revoked_at: { type: string, format: date-time }
+    CreatedUploadToken:
+      type: object
+      description: "A new upload token with its secret, shown this once."
+      required: [id, user_id, name, hint, created_at, token]
+      properties:
+        id: { type: string, pattern: "^upt_[0-9a-f]{32}$" }
+        user_id: { type: string }
+        name: { type: string, maxLength: 80 }
+        hint: { type: string }
+        created_at: { type: string, format: date-time }
+        last_used_at: { type: string, format: date-time }
+        last_machine: { type: string }
+        revoked_at: { type: string, format: date-time }
+        token: { type: string, pattern: "^cxt_up_[0-9a-f]{64}$", description: "The secret. It is not stored and cannot be shown again." }
 
   # -------------------------------------------------------------------------
   # Reusable Parameters
@@ -2448,16 +2514,14 @@ paths:
       parameters: [{"in": "query", "name": "state", "required": true, "schema": {"type": "string"}}, {"in": "query", "name": "installation_id", "required": true, "schema": {"type": "integer", "format": "int64"}}]
       responses:
         "303":
-          description: "GitHub user authorization with PKCE"
-        "403":
-          description: "Invalid state or actor"
+          description: "GitHub user authorization with PKCE; on failure, the connection page with `result=failed&reason=<reason>` (see /github/callback)"
   /github/callback:
     get:
       summary: "Verify GitHub identity and installation authority; consume state once"
       parameters: [{"in": "query", "name": "state", "required": true, "schema": {"type": "string"}}, {"in": "query", "name": "code", "required": true, "schema": {"type": "string"}}]
       responses:
         "303":
-          description: "Return to the fixed connection page with success/failure status"
+          description: "Return to the fixed connection page with `result=connected`, `result=cancelled` (no code: the person cancelled on GitHub), or `result=failed&reason=<reason>`. The reason is one of `state` (the request is unknown, expired, used, or another account's), `code_refused` (GitHub refused the one-time code), `app_auth` (GitHub refused the server's own App credentials; an operator problem), `github_unavailable` (GitHub unreachable, 5xx or rate limited), `installation` (the installation is gone or suspended, or the GitHub account may not connect it), `permission` (the person may no longer manage the space), `changed` (the connection changed meanwhile) or `other`. Each failure is logged as one line with the reason and GitHub's status, and nothing the request carried."
   /github/webhook:
     post:
       summary: "Durably accept signed GitHub App events; idempotent by delivery ID"
@@ -3521,6 +3585,16 @@ paths:
                 machine: { type: string, maxLength: 256 }
                 cxt_version: { type: string, maxLength: 64 }
                 run_error: { type: string, maxLength: 512, description: One line of plain text. Told back to the member whose collector it is and to nobody else. }
+                cloud_session:
+                  type: object
+                  additionalProperties: false
+                  required: [provider, id]
+                  description: The cloud session the collector runs in. A collector that names one is stored under the session, not under `machine`, which every cloud session shares. A server from before this field refuses it as an unknown field; cxt then sends the report again without it and without `short_lived`.
+                  properties:
+                    provider: { type: string, enum: [claude] }
+                    id: { type: string, pattern: '^cse_[A-Za-z0-9]{1,64}$', description: The session's identifier in its environment. }
+                    transcript: { type: string, pattern: '^[A-Za-z0-9._-]{1,128}$', description: The identifier the session's conversation is uploaded under in `/repos/{repoID}/anchored-sessions/claude/{sessionID}`. }
+                short_lived: { type: boolean, description: The computer goes away with its session. }
                 pushes:
                   type: array
                   maxItems: 200
@@ -3559,7 +3633,7 @@ paths:
     get:
       operationId: getPushOrigins
       summary: Read where the repository's newest pushes came from
-      description: Readable by whoever may view the repository. Answers the collectors of the repository and at most 500 pushes, the newest first. A push is one a collector claimed, dated by the clone that made it, or one the server saw on the Git host and no collector claimed, dated by the moment the server saw it. `cxt` means a computer where cxt runs made the push and its collector has ended a run well since. `cxt_error` means such a computer made it and its collector has reported only failed runs since. `no_cxt` means no collector claims it and every collector heard from in the last 30 days was heard from after it. `unknown` means a collector that has not been heard from since may still claim it. `collector` and `waiting` are positions in `collectors`. A commit of `/repos/{repoID}/remote-git` names with `head` the push it came with. A reader who is not signed in is told neither whose a collector is nor its machine and version. What went wrong in a collector's run is told to the member whose collector it is.
+      description: Readable by whoever may view the repository. Answers the collectors of the repository and at most 500 pushes, the newest first. A push is one a collector claimed, dated by the clone that made it, or one the server saw on the Git host and no collector claimed, dated by the moment the server saw it. `cxt` means a computer where cxt runs made the push and its collector has ended a run well since. `cxt_error` means such a computer made it and its collector has reported only failed runs since. `unknown` means the push still waits, until `wait_until`, for the collectors in `waiting`, those heard from in the 7 days before the push and not since, that nobody stopped waiting for. It waits at most `wait_days` days after the push. `no_cxt` means no collector claims it and it waits for none any more; `silent` then names the collectors heard from in the 7 days before it that have not been heard from since, so the push may still have come from one of them. `collector`, `waiting` and `silent` are positions in `collectors`. A collector is named by the first of `name` (what its member called it), the title of `session` (the cloud session it runs in, given only when the reader may read that session), and `machine`, or for a cloud collector the words Cloud session and `cloud`. `id` names a collector in the routes under `/repos/{repoID}/collectors`. `collectors` holds only the collectors the pushes name, and the reader's own; the collector of a short-lived computer is forgotten 30 days after it was last heard from. A commit of `/repos/{repoID}/remote-git` names with `head` the push it came with. A reader who is not signed in is told neither whose a collector is nor its machine and version. What went wrong in a collector's run is told to the member whose collector it is.
       tags: [remote-git]
       responses:
         '200':
@@ -3569,8 +3643,9 @@ paths:
               schema:
                 type: object
                 additionalProperties: false
-                required: [collectors, pushes]
+                required: [collectors, pushes, wait_days]
                 properties:
+                  wait_days: { type: integer, minimum: 0, maximum: 30, description: How many days after it a push nobody claimed waits for its collectors. 3 unless the repository chose. }
                   collectors:
                     type: array
                     items:
@@ -3578,10 +3653,22 @@ paths:
                       additionalProperties: false
                       required: [heard_at, failing, own]
                       properties:
+                        id: { type: string, pattern: '^[0-9a-f]{20}$', description: Given to a reader who is signed in. }
                         by: { type: string, description: The public handle of the member. }
+                        name: { type: string, maxLength: 80, description: The name the member gave the collector. It holds in every repository. }
                         machine: { type: string }
                         cxt_version: { type: string }
                         heard_at: { type: string, format: date-time }
+                        cloud: { type: string, description: The short identifier of the cloud session the collector runs in. }
+                        session:
+                          type: object
+                          additionalProperties: false
+                          required: [provider, session_id]
+                          properties:
+                            provider: { type: string, enum: [claude] }
+                            session_id: { type: string }
+                        short_lived: { type: boolean }
+                        stopped: { type: boolean, description: Someone stopped waiting for this collector in the repository; its next report clears it. }
                         failing: { type: boolean }
                         run_error: { type: string }
                         own: { type: boolean }
@@ -3600,10 +3687,117 @@ paths:
                         collector: { type: integer, minimum: 0 }
                         claimed_at: { type: string, format: date-time }
                         waiting: { type: array, items: { type: integer, minimum: 0 } }
+                        wait_until: { type: string, format: date-time }
+                        silent: { type: array, items: { type: integer, minimum: 0 } }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
         '409': { description: Storage is unavailable }
+        '503': { description: Collector reports unavailable }
+
+  /repos/{repoID}/push-origins/wait:
+    parameters:
+      - $ref: '#/components/parameters/repoID'
+      - $ref: '#/components/parameters/DocIdentities'
+    put:
+      operationId: setPushOriginWait
+      summary: Set how many days a push nobody claimed waits for its collectors
+      description: For whoever manages the repository (a maintainer or an owner). A whole number of days from 0 to 30; 0 does not wait. Written to the organization's audit as `collector.wait_days.updated`, with what it changed from and to. A change made by someone else between that read and the write is answered 409. Moves the mark of `/repos/{repoID}/revision`.
+      tags: [remote-git]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [wait_days]
+              properties:
+                wait_days: { type: integer, minimum: 0, maximum: 30 }
+      responses:
+        '200':
+          description: The wait was set
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [wait_days]
+                properties:
+                  wait_days: { type: integer, minimum: 0, maximum: 30 }
+        '400': { description: Malformed body, or no wait_days }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { description: Storage is unavailable }
+        '422': { description: Not a whole number of days from 0 to 30 }
+        '503': { description: Collector reports unavailable }
+
+  /repos/{repoID}/collectors/{collectorID}/stop-waiting:
+    parameters:
+      - $ref: '#/components/parameters/repoID'
+      - $ref: '#/components/parameters/DocIdentities'
+      - { name: collectorID, in: path, required: true, schema: { type: string, pattern: '^[0-9a-f]{20}$' } }
+    post:
+      operationId: stopWaitingForCollector
+      summary: Stop waiting for one collector in the repository
+      description: For the collector's own account, and for whoever manages the repository. The pushes nobody claimed no longer wait for this collector. Its next report makes it waited for again. Written to the organization's audit as `collector.waiting_stopped`, naming the collector and whose it is; stopping one already stopped changes and writes nothing. Moves the mark of `/repos/{repoID}/revision`.
+      tags: [remote-git]
+      responses:
+        '200':
+          description: The wait was stopped
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [stopped]
+                properties:
+                  stopped: { type: boolean, const: true }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { description: Storage is unavailable }
+        '422': { description: Not a collector ID }
+        '503': { description: Collector reports unavailable }
+
+  /repos/{repoID}/collectors/{collectorID}/name:
+    parameters:
+      - $ref: '#/components/parameters/repoID'
+      - $ref: '#/components/parameters/DocIdentities'
+      - { name: collectorID, in: path, required: true, schema: { type: string, pattern: '^[0-9a-f]{20}$' } }
+    put:
+      operationId: nameCollector
+      summary: Name one of the caller's collectors
+      description: For the collector's own account only. The name belongs to the account and holds in every repository the collector reports to. The empty name removes it. Moves the mark of `/repos/{repoID}/revision`.
+      tags: [remote-git]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [name]
+              properties:
+                name: { type: string, maxLength: 80, description: One line of plain text without spaces at either end. }
+      responses:
+        '200':
+          description: The name was stored
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [name]
+                properties:
+                  name: { type: string }
+        '400': { description: Malformed body, or no name }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { description: Storage is unavailable }
+        '422': { description: Not one line of at most 80 bytes }
         '503': { description: Collector reports unavailable }
 
   /repos/{repoID}/github-connection:
@@ -4586,6 +4780,54 @@ paths:
                 type: array
                 items: { $ref: "#/components/schemas/CLITokenInfo" }
 
+  /me/upload-tokens:
+    post:
+      operationId: createUploadToken
+      summary: Make an upload token — its secret is in this answer only
+      description: "Needs a signed-in session; an upload token cannot make one. An account has at most 20 live tokens (409 upload_token_limit) and makes at most 10 an hour (429). Written to the account audit as upload_token.created."
+      tags: [identity]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name]
+              properties:
+                name: { type: string, minLength: 1, maxLength: 80 }
+      responses:
+        "200":
+          description: The new token, with its secret.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/CreatedUploadToken" }
+        "401": { description: Not signed in }
+        "409": { description: upload_token_limit }
+        "422": { description: The name is empty, too long or has control characters }
+        "429": { description: Too many tokens made this hour }
+    get:
+      operationId: listUploadTokens
+      summary: The account's live upload tokens, newest first, without their secrets
+      tags: [identity]
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/UploadToken" }
+  /me/upload-tokens/{tokenID}:
+    delete:
+      operationId: revokeUploadToken
+      summary: Revoke an upload token — the next request that carries it is refused
+      description: "Written to the account audit as upload_token.revoked."
+      tags: [identity]
+      parameters:
+        - { name: tokenID, in: path, required: true, schema: { type: string } }
+      responses:
+        "200": { description: Revoked }
+        "404": { description: No live token of the account has this ID }
   /me/sessions:
     get:
       operationId: listWebSessions

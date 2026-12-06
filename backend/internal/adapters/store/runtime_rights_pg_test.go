@@ -72,6 +72,19 @@ func TestPGRuntimeRights0187GiveTheRequestsOnlyToWriters(t *testing.T) {
 	checkPGRuntimeRights(t, runtimeRights0187, false)
 }
 
+// The script of 0189 gives the names of collectors only to the account that
+// writes repos, and lets it delete from reported_collectors.
+func TestPGRuntimeRights0189GiveTheCollectorNamesOnlyToWriters(t *testing.T) {
+	checkPGRuntimeRights(t, runtimeRights0189, false)
+}
+
+// The script of 0190 gives the upload tokens only to the account that writes
+// repos: the table holds the hashes of their secrets, which a read-only MCP
+// account never needs.
+func TestPGRuntimeRights0190GiveTheUploadTokensOnlyToWriters(t *testing.T) {
+	checkPGRuntimeRights(t, runtimeRights0190, false)
+}
+
 // The script of 0193 gives the audit sinks and their outbox only to the
 // account that writes repos: the sinks hold sealed credentials, and only the
 // API records enterprise audit events.
@@ -172,6 +185,11 @@ func checkPGRuntimeRights(t *testing.T, path string, readersRead bool) {
 				if runtimeRight(t, fixture, writer, table, right) {
 					t.Fatalf("run %d: the writer was given %s on %s", run, right, table)
 				}
+			}
+		}
+		for _, table := range runtimeRightsLaterDeletes(t, path) {
+			if !runtimeRight(t, fixture, writer, table, "DELETE") || runtimeRight(t, fixture, reader, table, "DELETE") || runtimeRight(t, fixture, other, table, "DELETE") {
+				t.Fatalf("run %d: only the writer is to delete from %s", run, table)
 			}
 		}
 		if runtimeRight(t, fixture, writer, "schema_migrations", "INSERT") {
