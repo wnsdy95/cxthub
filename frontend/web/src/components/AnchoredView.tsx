@@ -20,7 +20,8 @@ import {
   type AnchoredBranchUse, type AnchoredCommitRow, type AnchoredHeldEntry, type AnchoredHeldGroup, type AnchoredIndex, type AnchoredRemote,
 } from '../anchoredSessions';
 import { layoutGitGraph, type GitRow } from '../anchoredGraph';
-import { commitOrigin, ownFailingCollectors, pushOriginsByHead, type CommitOrigin } from '../pushOrigins';
+import { collectorLabel, commitOrigin, originNoteState, ownFailingCollectors, pushOriginsByHead, type CommitOrigin } from '../pushOrigins';
+import { CollectorName, CollectorNaming, useCollectorText, WaitingSection, type CollectorContext } from './CollectorWaiting';
 import { gitWebUrl } from '../urls';
 import { when } from '../timeFormat';
 import { NARROW_REPOSITORY } from '../store';
@@ -73,6 +74,14 @@ export function AnchoredView({ repo, member = true, manage = false, selection, h
   const [heldNow, setHeldNow] = useState(() => Date.now());
   const index = useMemo(() => buildAnchoredIndex(sessionsQ.data ?? [], lifetimesQ.data ?? [], { worktrees: worktreesQ.data, remote, now: heldNow }),
     [sessionsQ.data, lifetimesQ.data, worktreesQ.data, remote, heldNow]);
+  // A collector in a cloud session is named by its session's title, as the list of sessions shows it.
+  const naming = useMemo<CollectorContext>(() => ({
+    repoId: repo.id, title: (provider, sessionId) => sessionTitle(index.sessions.get(anchoredKey(provider, sessionId)), t),
+  }), [repo.id, index, t]);
+  const collectorText = (collector: PushCollector) => {
+    const label = collectorLabel(collector, naming.title);
+    return label.kind === 'cloud' ? t('anchored.cloudCollector', { id: label.id }) : label.kind === 'none' ? '' : label.text;
+  };
   const heldChangesAt = index.held.changesAt;
   useEffect(() => anchoredHeldClock(heldChangesAt, heldNow, setHeldNow), [heldChangesAt, heldNow]);
   // Commits that share the segment under the pointer are marked together.
@@ -115,6 +124,7 @@ export function AnchoredView({ repo, member = true, manage = false, selection, h
   };
   return (
     <Member.Provider value={member}>
+    <CollectorNaming.Provider value={naming}>
     <div className="anchor">
       <button type="button" className="ghost anchor-nav-toggle" aria-expanded={navOpen} aria-controls={navId} onClick={() => setNavOpen(!navOpen)}>
         <span>{t('anchored.navToggle')}</span>
@@ -211,11 +221,12 @@ export function AnchoredView({ repo, member = true, manage = false, selection, h
         )}
         {ownFailingCollectors(originsQ.data).map(collector => (
           <div key={collector.machine ?? ''} role="alert" className="anchor-notice" data-own-collector={collector.machine ?? ''}>
-            <p>{t('anchored.ownCollectorFailing', { machine: collector.machine || t('anchored.originThisComputer') })}</p>
+            <p>{t('anchored.ownCollectorFailing', { machine: collectorText(collector) || t('anchored.originThisComputer') })}</p>
             {collector.run_error && <pre aria-label={t('anchored.ownCollectorSaid')}><code>{collector.run_error}</code></pre>}
             <p><Rich>{t('anchored.ownCollectorHint')}</Rich></p>
           </div>
         ))}
+        <WaitingSection view={originsQ.data} manage={manage} commitHref={sha => href({ kind: 'commit', sha })} />
         {sessionsQ.error && <Failure message={t('anchored.loadFailed')} error={sessionsQ.error} retry={() => void sessionsQ.refetch()} />}
         <div className="anchor-bar">
           <span>
@@ -276,6 +287,7 @@ export function AnchoredView({ repo, member = true, manage = false, selection, h
         )}
       </div>
     </div>
+    </CollectorNaming.Provider>
     </Member.Provider>
   );
 }
@@ -422,7 +434,7 @@ function AnchoredCommits({ index, origins, selected, base, highlighted, marked, 
                       </span>
                     )}
                     {none && sessionsRead && <span className="anchor-none">{t('anchored.noContext')}</span>}
-                    {origin && <span className="anchor-none" data-origin={origin.push.state}>{t(`anchored.origin_${origin.push.state}`)}</span>}
+                    {origin && <span className="anchor-none" data-origin={originNoteState(origin)}>{t(`anchored.origin_${originNoteState(origin)}`)}</span>}
                     {missing && <span className="anchor-none">{t('anchored.notPushed')}</span>}
                   </span>
                 </span>
@@ -633,22 +645,30 @@ function Compare({ index, base, sha, href }: { index: AnchoredIndex; base: strin
   );
 }
 
-/** Whose computer a collector runs on, as far as the reader is told. */
-function collectorName(collector: PushCollector | undefined, t: ReturnType<typeof useT>): string {
-  const parts = [collector?.by, collector?.machine].filter(Boolean);
-  return parts.length > 0 ? parts.join(' · ') : t('anchored.originSomeComputer');
-}
-
-/** Why a commit has no session: where it was pushed from, in a sentence. */
+/** Why a commit has no session: where it was pushed from, in a sentence. The reader's own computers it names can be renamed. */
 function OriginNote({ origin }: { origin: CommitOrigin }) {
   const t = useT();
-  const state = origin.push.state;
+  const text = useCollectorText();
+  const state = originNoteState(origin);
+  const named = state === 'unknown' ? origin.waiting : state === 'no_cxt_silent' ? origin.silent : origin.collector ? [origin.collector] : [];
+  const who = (collector: PushCollector | undefined) => [collector?.by, text(collector)].filter(Boolean).join(' · ');
+  const own = named.filter(collector => collector.own && collector.id);
   return (
-    <p className="anchor-card-meta" data-origin-note={state}>
-      {t(`anchored.originDetail_${state}`, { who: state === 'unknown' ? origin.waiting.map(collector => collectorName(collector, t)).join(', ') : collectorName(origin.collector, t) })}
-      {origin.push.claimed_at && <> {t('anchored.originTimes')} <time dateTime={origin.push.at}>{when(origin.push.at, true)}</time> → <time dateTime={origin.push.claimed_at}>{when(origin.push.claimed_at, true)}</time></>}
-      {state === 'cxt_error' && origin.collector?.run_error ? <> {origin.collector.run_error}</> : null}
-    </p>
+    <div className="anchor-origin-note">
+      <p className="anchor-card-meta" data-origin-note={state}>
+        {t(`anchored.originDetail_${state}`, {
+          who: state === 'unknown' || state === 'no_cxt_silent' ? named.map(who).join(', ') : who(origin.collector),
+          until: when(origin.push.wait_until, true),
+        })}
+        {origin.push.claimed_at && <> {t('anchored.originTimes')} <time dateTime={origin.push.at}>{when(origin.push.at, true)}</time> → <time dateTime={origin.push.claimed_at}>{when(origin.push.claimed_at, true)}</time></>}
+        {state === 'cxt_error' && origin.collector?.run_error ? <> {origin.collector.run_error}</> : null}
+      </p>
+      {own.length > 0 && (
+        <ul className="anchor-origin-own">
+          {own.map(collector => <li key={collector.id}><CollectorName collector={collector} /></li>)}
+        </ul>
+      )}
+    </div>
   );
 }
 

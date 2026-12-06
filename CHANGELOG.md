@@ -9,6 +9,32 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- The Sessions tab no longer says "origin not known yet" for weeks (user
+  decision, 2026-12-06). A push that came without a session waits only for
+  the computers with cxt heard from in the 7 days before it, and for at most
+  the repository's wait period: a whole number of days from 0 to 30, 3 by
+  default, 0 for no wait. After that it shows as having no session; when a
+  computer stayed silent it says "no cxt reported it" and names that
+  computer, instead of saying it was pushed without cxt. A "Waiting" section
+  at the top of the tab, shown while a push waits, lists the commits that
+  wait and each computer they wait for (its name, whose it is, when it was
+  last heard from, when the wait ends). "Stop waiting" stops waiting for one
+  computer in the repository, for its own account and for owners and
+  maintainers; its next report makes it waited for again. Owners and
+  maintainers set the wait period with a slider there; others read it. Both
+  are written to the organization's audit (`collector.waiting_stopped`,
+  `collector.wait_days.updated` with what it changed from and to). Each
+  cloud session is now a collector of its own: cxt sends the session's
+  identifier (`CLAUDE_CODE_REMOTE_SESSION_ID`) and says the computer is
+  short-lived, and an older server that refuses those fields is sent the
+  report again without them. A collector is named by the name its member
+  gave it (one per account, the same in every repository; renamed in the
+  Waiting section and in a commit's origin note), else by the title of its
+  cloud session when the reader may read that session, else by its machine
+  or "Cloud session" and a short identifier. Migration 0190 adds the columns
+  and the table `collector_names`; its rights script is
+  `schemas/db/runtime_rights/0190.sql`.
+
 - Basic is sold again, for one repository, by seat (user decision,
   2026-12-06): $6 a month or $60 a year for each person with write access to
   the repository, readers free, at least one seat, with 10 GiB for the
