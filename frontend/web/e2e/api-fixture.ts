@@ -1,4 +1,4 @@
-import type { Page, Response } from '@playwright/test';
+import { expect, type APIRequestContext, type Page, type Response } from '@playwright/test';
 
 export interface ApiRequest {
   method: string;
@@ -151,4 +151,17 @@ export function capturePageErrors(page: Page): Error[] {
   const errors: Error[] = [];
   page.on('pageerror', (error) => errors.push(error));
   return errors;
+}
+
+/**
+ * Makes a person a member of an organization the only way the server allows: an owner or admin invites them, and they
+ * accept. `recipient` is their email or @handle; `headers` are the browser headers a write needs.
+ */
+export async function joinOrganization(inviter: APIRequestContext, invitee: APIRequestContext, organizationId: string, recipient: string,
+  role: 'member' | 'admin' | 'owner', headers: Record<string, string>): Promise<void> {
+  const invited = await inviter.post(`/api/v1/organizations/${organizationId}/invitations`, { headers, data: { recipient, role } });
+  expect(invited.ok(), await invited.text()).toBeTruthy();
+  const { id } = await invited.json() as { id: string };
+  const accepted = await invitee.post(`/api/v1/invitations/${encodeURIComponent(id)}/accept`, { headers, data: {} });
+  expect(accepted.ok(), await accepted.text()).toBeTruthy();
 }
