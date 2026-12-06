@@ -207,7 +207,7 @@ func (s *PostgresStore) BackfillReadIndexes(ctx context.Context, progress func(i
 // matchingDocTimeout bounds the text match of one search. The match is over
 // the search text of every indexed event; a query that matches very much of it
 // would otherwise hold a database CPU for as long as it runs.
-const matchingDocTimeout = "2s"
+const matchingDocTimeout = "1s"
 
 // MatchingDocHashes evaluates the trigram query once for the whole repository.
 // Unindexed legacy documents remain candidates until the backfill completes.

@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"errors"
 	"sort"
 	"strconv"
 	"strings"
@@ -200,8 +201,14 @@ func (s *Service) searchAnchoredConversations(ctx context.Context, repo domain.C
 	}
 	deadline := time.Now().Add(anchoredSearchTextBudget)
 	reads := inbound.WithSystemActor(ctx)
-	// The store may say at once which documents hold the query at all.
+	// The store may say at once which documents hold the query at all. A
+	// frequent word matches too much text, in every repository, for that to
+	// finish in time; the conversations are then searched one by one, newest
+	// first, until a page of hits is found or the budget is spent.
 	matching, err := s.MatchingDocHashes(reads, repo, query)
+	if errors.Is(err, domain.ErrSearchTooBroad) {
+		matching, err = nil, nil
+	}
 	if err != nil {
 		return nil, false, err
 	}
