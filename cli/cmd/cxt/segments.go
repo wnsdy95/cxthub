@@ -8,6 +8,7 @@ import (
 	"runtime"
 	"time"
 
+	"github.com/wnsdy95/cxthub-cli/internal/adapters/agenthooks"
 	"github.com/wnsdy95/cxthub-cli/internal/adapters/authcfg"
 	"github.com/wnsdy95/cxthub-cli/internal/adapters/backendclient"
 	"github.com/wnsdy95/cxthub-cli/internal/adapters/capture"
@@ -196,6 +197,13 @@ func segmentLocalFacts(ctx context.Context, cwd string) app.SegmentLocalFacts {
 	facts.Update = updateFacts(ctx, root, facts.Collector)
 	// The folder the repository is in, on Windows and in WSL.
 	facts.Host = hostcheck.Facts(root)
+	// The agent hooks outside the repository: the user-level Claude Code
+	// hooks and the Codex hooks.
+	facts.AgentHooks = agenthooks.Facts()
+	if facts.AgentHooks != nil && setUp {
+		origin, _ := remotecfg.Origin(root)
+		facts.AgentHooks.NotListed = !hookRepositoryListed(ctx, cwd) && !agenthooks.Listed(origin, root)
+	}
 	return facts
 }
 
