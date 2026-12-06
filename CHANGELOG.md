@@ -9,6 +9,18 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- A repository's Settings tab shows its storage to its owners: what it uses
+  of its limit and the plan it comes from ("0.4 GiB of 1 GiB used · Free
+  plan"), whether the limit is the repository's own (Free, Basic) or shared
+  by its space's repositories (Pro or the operator's plan, with the space's
+  total and what this repository holds of it; Enterprise, what the
+  organization holds, with no limit), or that no plan limits it. The space's
+  numbers go only to those who may already read the space's storage (its
+  user, or the organization's owners and admins); another owner of the
+  repository sees that the limit is shared, the plan, the state and what the
+  repository holds. How to get more is shown to those who may buy it. Read
+  from `GET /api/v1/repositories/{id}/storage` (owners only), which answers
+  from the storage accounts in one query.
 - An enterprise's audit log can be delivered to an external sink (owner
   decision, 2026-12-06): one HTTPS endpoint, such as a SIEM's HTTP intake, with
   an optional authentication header. Events go at least once, oldest first, in
@@ -37,6 +49,7 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   older events with **Load more**; it showed only the latest 100. The log
   covers the enterprise's own events; an organization's log stays with the
   organization. No migration.
+
 - Basic is sold again, for one repository, by seat (user decision,
   2026-12-06): $6 a month or $60 a year for each person with write access to
   the repository, readers free, at least one seat, with 10 GiB for the
@@ -313,6 +326,24 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   client_update_required`. A connection the server refuses saves no remote.
 
 ### Changed
+
+- The pricing page offers only what can be bought, compares the plans side by
+  side, and answers the questions asked before paying. A paid plan's button is
+  enabled only when `GET /billing/plans` lists the plan as available; until the
+  server has answered it waits, and when billing is off or the request fails
+  it says "Not available yet", and no launch offer is shown for it (Basic
+  says so until its PayPal plans exist). The cards price a seat ("$6/seat/mo")
+  and say that a seat is a person with write access, as the terms and
+  `docs/PRICING.md` do. A comparison table lists price, what the plan is
+  bought for, storage and Enterprise's features (those not built yet marked
+  coming), and a section of questions answers adding seats, renewal,
+  cancelling, refunds, the storage limit and payment, in the words of the
+  refund policy and the terms. A visitor who is signed out chooses a plan,
+  signs in, and lands on that plan's checkout in billing settings (the choice
+  is kept in the tab for 30 minutes). The landing page links to the prices.
+  The enquiry for a custom contract links to `VITE_BILLING_CONTACT_URL`, else,
+  where the build publishes its own `/legal/terms`, to the operator's contact
+  address shown in the footer.
 
 - An organization is shown only to its members. To anyone else its page,
   `GET /api/v1/public/organizations/{slug}` and its profile address answer

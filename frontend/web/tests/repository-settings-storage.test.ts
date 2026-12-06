@@ -1,0 +1,106 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { createElement } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { I18nProvider, translate, type Locale } from '../src/i18n/index.tsx';
+import { RepositoryStorageError, RepositoryStorageView } from '../src/components/RepositoryStorage.tsx';
+import { ApiError } from '../src/api.ts';
+import { usageLabel, type RepositoryStorage } from '../src/billing.ts';
+
+const GiB = 1024 ** 3;
+const LOCALES: Locale[] = ['en', 'ko'];
+
+function render(storage: Partial<RepositoryStorage>): string {
+  const full: RepositoryStorage = { scope: 'repository', plan: 'free', current_bytes: 0, limit_bytes: GiB, state: 'active', repository_bytes: 0,
+    space_visible: false, can_upgrade: true, ...storage };
+  return renderToStaticMarkup(createElement(I18nProvider, null, createElement(RepositoryStorageView, { storage: full })));
+}
+
+// The rendered text in whichever locale the test environment picked.
+function says(shown: string, key: Parameters<typeof translate>[1], vars?: Record<string, string>): boolean {
+  return LOCALES.some((locale) => shown.includes(translate(locale, key, vars).replace(/&/g, '&amp;').replace(/'/g, '&#x27;').replace(/"/g, '&quot;')));
+}
+
+test('sizes read as a person reads them beside a limit', () => {
+  assert.equal(usageLabel(0.4 * GiB), '0.4 GiB');
+  assert.equal(usageLabel(GiB), '1 GiB');
+  assert.equal(usageLabel(10 * GiB), '10 GiB');
+  assert.equal(usageLabel(12.5 * 2 ** 20), '12.5 MiB');
+  assert.equal(usageLabel(2048), '2 KiB');
+  assert.equal(usageLabel(500), '500 B');
+});
+
+test('a Free repository says what it uses of its own 1 GiB, with the plan name', () => {
+  const shown = render({ current_bytes: 0.4 * GiB, repository_bytes: 0.4 * GiB });
+  assert.ok(says(shown, 'repositoryStorage.used', { used: '0.4 GiB', limit: '1 GiB' }), shown);
+  assert.ok(LOCALES.some((locale) => shown.includes(translate(locale, 'repositoryStorage.plan', { plan: translate(locale, 'storage.plan_free') }))), 'names the plan');
+  assert.ok(says(shown, 'repositoryStorage.own'), 'the limit is the repository\'s own');
+  assert.match(shown, /role="meter"[^>]*aria-valuemax="1073741824"[^>]*aria-valuenow="429496729/);
+  assert.ok(says(shown, 'repositoryStorage.moreFree'), 'says how to get more');
+});
+
+test('a repository of a space on Pro says the limit is shared, and what the repository holds of it', () => {
+  const shown = render({ scope: 'space', plan: 'pro', current_bytes: 12 * GiB, limit_bytes: 30 * GiB, repository_bytes: 2 * GiB, space_visible: true });
+  assert.ok(says(shown, 'repositoryStorage.used', { used: '12 GiB', limit: '30 GiB' }), 'the space\'s total against the space\'s limit');
+  assert.ok(says(shown, 'repositoryStorage.shared', { repository: '2 GiB' }), 'shared, with the repository\'s part');
+  assert.ok(!says(shown, 'repositoryStorage.own'));
+  assert.ok(says(shown, 'repositoryStorage.morePro'));
+});
+
+test('a repository with no limit says so, and names Enterprise, counted for the organization, when it covers it', () => {
+  const enterprise = render({ scope: 'space', plan: 'enterprise', current_bytes: 3 * GiB, limit_bytes: 0, state: 'metering', repository_bytes: GiB, space_visible: true, can_upgrade: false });
+  assert.ok(says(enterprise, 'repositoryStorage.usedNoLimit', { used: '3 GiB' }), 'the organization\'s total');
+  assert.ok(says(enterprise, 'repositoryStorage.enterprise', { repository: '1 GiB' }), 'with this repository\'s part');
+  assert.doesNotMatch(enterprise, /role="meter"/);
+  assert.ok(!says(enterprise, 'repositoryStorage.metering'), 'no limit waits for a measurement');
+  const none = render({ scope: 'none', plan: '', current_bytes: 5 * 2 ** 20, limit_bytes: 0, state: 'metering', repository_bytes: 5 * 2 ** 20, can_upgrade: false });
+  assert.ok(says(none, 'repositoryStorage.usedNoLimit', { used: '5 MiB' }));
+  assert.ok(says(none, 'repositoryStorage.none'));
+  assert.doesNotMatch(none, /<\/strong> · /, 'no plan is named');
+  assert.match(enterprise, /<\/strong> · /, 'Enterprise is named');
+});
+
+test('a full repository and a full space say no new upload is taken; a grace says until when', () => {
+  assert.ok(says(render({ current_bytes: GiB, state: 'read_only' }), 'repositoryStorage.full'));
+  assert.ok(says(render({ scope: 'space', plan: 'pro', current_bytes: 10 * GiB, limit_bytes: 10 * GiB, state: 'read_only', space_visible: true }), 'repositoryStorage.fullSpace'));
+  const grace = render({ current_bytes: 3 * GiB, state: 'grace', grace_until: '2026-12-13T00:00:00Z', grace_limit_bytes: 10 * GiB });
+  assert.match(grace, /10 GiB/);
+  assert.match(grace, /class="hint"/);
+  assert.ok(says(render({ state: 'metering', current_bytes: 0 }), 'repositoryStorage.metering'), 'a limit not applied yet says so');
+});
+
+test('an owner who may not read the space sees that the limit is shared, the plan and what the repository holds, and no numbers of the space', () => {
+  const hidden = render({ scope: 'space', plan: 'pro', current_bytes: 0, limit_bytes: 0, state: 'active', repository_bytes: 4 * 2 ** 20, space_visible: false, can_upgrade: false });
+  assert.ok(says(hidden, 'repositoryStorage.holds', { repository: '4 MiB' }));
+  assert.ok(says(hidden, 'repositoryStorage.sharedHidden'));
+  assert.doesNotMatch(hidden, /role="meter"/, 'no bar: the space\'s limit is not known');
+  assert.ok(!says(hidden, 'repositoryStorage.morePro'), 'no advice to someone who cannot buy it');
+  assert.doesNotMatch(hidden, /href="\/settings\/billing"/);
+  assert.ok(says(render({ scope: 'space', plan: 'pro', current_bytes: 0, limit_bytes: 0, state: 'grace', repository_bytes: 1, space_visible: false, can_upgrade: false }), 'repositoryStorage.graceHidden'));
+  assert.ok(says(render({ scope: 'space', plan: 'pro', current_bytes: 0, limit_bytes: 0, state: 'read_only', repository_bytes: 1, space_visible: false, can_upgrade: false }), 'repositoryStorage.fullSpace'));
+  assert.ok(says(render({ scope: 'space', plan: 'enterprise', current_bytes: 0, limit_bytes: 0, state: 'metering', repository_bytes: 1, space_visible: false, can_upgrade: false }), 'repositoryStorage.enterpriseHidden'));
+  // How to get more only to those who may buy it.
+  assert.ok(!says(render({ current_bytes: GiB / 2, can_upgrade: false }), 'repositoryStorage.moreFree'));
+});
+
+test('a server that reports no storage says so; any other failure can be tried again', () => {
+  const markup = (error: unknown) => renderToStaticMarkup(createElement(I18nProvider, null, createElement(RepositoryStorageError, { error, retry: () => {} })));
+  const unavailable = markup(new ApiError('Storage reporting unavailable', 'usage_unavailable', 503));
+  assert.ok(says(unavailable, 'repositoryStorage.unavailable'));
+  assert.doesNotMatch(unavailable, /<button/);
+  for (const error of [new ApiError('internal', 'internal', 500), new ApiError('forbidden', 'forbidden', 403), new Error('network')]) {
+    const failed = markup(error);
+    assert.ok(says(failed, 'repositoryStorage.failed'), String(error));
+    assert.ok(!says(failed, 'repositoryStorage.unavailable'), String(error));
+    assert.match(failed, /<button[^>]*>/);
+  }
+});
+
+test('Korean names the plan once and reads the line as a person would', () => {
+  assert.equal(translate('ko', 'repositoryStorage.plan', { plan: translate('ko', 'storage.plan_free') }), '\uBB34\uB8CC \uC694\uAE08\uC81C');
+  assert.equal(translate('ko', 'repositoryStorage.plan', { plan: translate('ko', 'storage.plan_pro') }), 'Pro \uC694\uAE08\uC81C');
+  assert.equal(translate('ko', 'repositoryStorage.used', { used: '0.4 GiB', limit: '1 GiB' }), '1 GiB \uC911 0.4 GiB \uC0AC\uC6A9');
+  assert.equal(translate('en', 'repositoryStorage.plan', { plan: translate('en', 'storage.plan_free') }), 'Free plan');
+  assert.doesNotMatch(translate('ko', 'repositoryStorage.none'), /\uD50C\uB79C/);
+  assert.doesNotMatch(translate('ko', 'repositoryStorage.enterprise'), /\uD50C\uB79C/);
+});
