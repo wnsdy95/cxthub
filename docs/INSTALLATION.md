@@ -26,13 +26,17 @@ Published `cxt` binaries support:
 
 - macOS on arm64 or amd64;
 - Linux on arm64 or amd64;
-- Git 2.28 or newer;
+- Windows 10 or 11 on x64 or Arm, from the first release with Windows
+  programs ([Install on Windows](#install-on-windows));
+- Git 2.28 or newer (on Windows, Git for Windows);
 - at least one supported coding agent, Claude Code or Codex, whose session
   records `cxt` reads; and
 - the `sqlite3` program, when Codex is used: `cxt` reads Codex's thread
   databases through it. Without it, Codex threads are listed as unread.
 
-The installer also requires `curl`, `tar`, and either `sha256sum` or `shasum`.
+The installer also requires `curl`, `tar`, and either `sha256sum` or `shasum`;
+the Windows installer PowerShell and the `ssh-keygen` of OpenSSH 8.1 or later,
+which Git for Windows has ([Install on Windows](#install-on-windows)).
 Native Windows archives are not currently published. Until they are, a
 Windows build from source runs only `cxt version`, `cxt help` and
 `cxt doctor` (see `CXT_WINDOWS_PREVIEW` in [the CLI reference](CLI.md#environment-variables)).
@@ -83,6 +87,82 @@ cxt --help
 
 The version should match a published
 [CXTHub release](https://github.com/wnsdy95/cxthub/releases).
+
+## Install on Windows
+
+Releases from the first one with Windows programs carry
+`cxt_windows_amd64.zip` and `cxt_windows_arm64.zip`. Install with
+`distrib/install.ps1`, in PowerShell (Windows PowerShell 5.1 or PowerShell 7),
+**not** as administrator:
+
+```powershell
+irm https://raw.githubusercontent.com/wnsdy95/cxthub/main/distrib/install.ps1 | iex
+```
+
+It:
+
+1. finds the latest release as cxt does (or takes `CXT_VERSION`);
+2. verifies the signature of the release's statement `cxt-release-2.txt`
+   against the cxt release keys the script holds, the keys of
+   [`distrib/allowed_signers`](../distrib/allowed_signers), and takes from
+   the statement the zip for this computer and the sha256 of it and of its
+   `cxt.exe`: `cxt_windows_arm64.zip` on Windows on Arm, or, when a release
+   has no Arm program, the x64 one, which Windows 11 on Arm also runs
+   (Windows 10 on Arm does not, and needs the Arm zip);
+3. refuses unless the zip and `cxt.exe` have those sha256s and the zip holds
+   exactly `cxt.exe`, `LICENSE`, `NOTICE` and `THIRD_PARTY_NOTICES.md`, and,
+   with `CXT_SHA256`, unless `cxt.exe` has that sha256 too;
+4. starts the new `cxt.exe` (`cxt version`) before it replaces anything, so
+   that Microsoft Defender or Smart App Control stop it there if they do. A
+   download through PowerShell carries no "downloaded from the internet"
+   mark, so SmartScreen does not check it;
+5. installs it as `%LOCALAPPDATA%\Programs\cxt\cxt.exe`, or into
+   `CXT_INSTALL_DIR`. A `cxt.exe` that is running, for example the collector,
+   is moved aside rather than overwritten, and removed by a later install
+   once it has ended; an install that stopped halfway is repaired by the
+   next one;
+6. adds the folder to your user `PATH`. Open a new terminal, and restart
+   Claude Code and your editor, so that they find `cxt`.
+
+It verifies with `ssh-keygen` from OpenSSH 8.1 or later: the one on `PATH`
+(Windows' OpenSSH Client, under Settings, System, Optional features), and
+otherwise Git for Windows' own (`C:\Program Files\Git\usr\bin\ssh-keygen.exe`),
+which is recent. `ssh -V` names the version of the one on `PATH`; the 7.7 of
+early Windows 10 versions cannot verify. Without an
+`ssh-keygen` that can, it refuses unless `CXT_SHA256` is set, and then
+installs only the `cxt.exe` with that sha256, checking the zip against
+`checksums.txt`.
+
+In an administrator's PowerShell it refuses unless `CXT_INSTALL_DIR` names
+the folder: files an administrator writes belong to the Administrators group,
+which would keep your own `cxt` from replacing them. It asks nothing about
+automatic updates: cxt does not install updates by itself on Windows yet. To
+update, run the same command again.
+
+Set the variables in the same PowerShell first, for example to pin a release
+and its program. Take the sha256 of `cxt.exe` only from a `cxt-release-2.txt`
+whose signature you checked
+([SECURITY.md](../SECURITY.md#checking-a-release-by-hand)); a value from
+anywhere else checks nothing:
+
+```powershell
+$env:CXT_VERSION = 'v0.4.0'; $env:CXT_SHA256 = '<sha256 of cxt.exe>'
+irm https://raw.githubusercontent.com/wnsdy95/cxthub/main/distrib/install.ps1 | iex
+```
+
+`CXT_VERSION`, `CXT_SHA256`, `CXT_INSTALL_DIR` and `CXT_REPO` mean what they
+mean for the macOS and Linux installer ([below](#install-a-specific-version)).
+A relative `CXT_INSTALL_DIR` is taken in the current folder. In Git Bash, the
+macOS and Linux installer prints the PowerShell command instead of
+installing.
+
+On Windows, Claude Code runs `cxt`'s hooks through Git Bash or PowerShell,
+which both find `cxt.exe` on `PATH`. To record Codex sessions, cxt needs the
+`sqlite3` program: `winget install SQLite.SQLite`. WSL runs the Linux build:
+install it inside WSL with the command above for Linux, and use a clone from
+one side only, since cxt on Windows and in WSL do not see each other's locks.
+Repositories in folders OneDrive syncs are not supported yet. `cxt doctor`
+says when either applies.
 
 ## Install a specific version
 
@@ -162,12 +242,19 @@ install -m 0755 cxt "$HOME/.local/bin/cxt"
 "$HOME/.local/bin/cxt" --version
 ```
 
+On Windows, download `cxt_windows_amd64.zip` or `cxt_windows_arm64.zip`,
+check it and the `cxt.exe` inside it against the signed `cxt-release-2.txt`
+as [SECURITY.md](../SECURITY.md#checking-a-release-by-hand) shows, and only
+then put that `cxt.exe` into a folder on your `PATH`.
+
 Add `$HOME/.local/bin` to `PATH` if needed. The checksum protects against
 corruption or an unexpected archive; it is distributed from the same GitHub
 Release as the archive and is not a separate publisher signature. From v0.3.2,
-each release also carries `cxt-release.txt`, signed by the owner's release key;
+each release also carries `cxt-release.txt`, signed by the owner's release key.
+Releases signed since Windows support was added also carry `cxt-release-2.txt`,
+which lists the Windows programs too from cxt 0.4.0 on;
 [SECURITY.md](../SECURITY.md#checking-a-release-by-hand) shows how to check
-it and the program inside the archive.
+them and the program inside the archive.
 
 ## Set up a repository
 
@@ -341,6 +428,11 @@ are:
 $HOME/.local/bin/cxt
 ```
 
+On Windows, `(Get-Command cxt).Source` names it; the installer puts it in
+`%LOCALAPPDATA%\Programs\cxt`. Delete that folder, and take it out of your
+user `PATH` (Settings, System, About, Advanced system settings, Environment
+Variables).
+
 If the installer added a shell startup entry, remove the line ending with:
 
 ```text
@@ -448,7 +540,9 @@ smallest repository-scoped permissions available.
 ### `cxt: command not found`
 
 Open a new shell after installation, source the startup file named by the
-installer, or add the installation directory to `PATH`.
+installer, or add the installation directory to `PATH`. On Windows, open a new
+terminal, and restart Claude Code and your editor: programs started before the
+install keep the `PATH` they started with.
 
 ### Repository URL rejected
 
