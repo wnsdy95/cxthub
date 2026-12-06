@@ -454,6 +454,30 @@ export function usePushOrigins(repoId: string | null) {
     refetchInterval: SESSIONS_FALLBACK_MS,
   });
 }
+// Stopping the wait for a collector, setting the wait and naming a collector change what the Sessions tab shows of
+// the pushes: it reads them again.
+export function useStopWaitingForCollector() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (value: { repoId: string; collectorId: string }) => api.stopWaitingForCollector(value.repoId, value.collectorId),
+    onSuccess: (_result, value) => qc.invalidateQueries({ queryKey: ['push-origins', value.repoId] }),
+  });
+}
+export function useSetPushOriginWait() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (value: { repoId: string; days: number }) => api.setPushOriginWait(value.repoId, value.days),
+    onSuccess: (_result, value) => qc.invalidateQueries({ queryKey: ['push-origins', value.repoId] }),
+  });
+}
+export function useNameCollector() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (value: { repoId: string; collectorId: string; name: string }) => api.nameCollector(value.repoId, value.collectorId, value.name),
+    // The name is the account's, in every repository: every repository's pushes are read again.
+    onSuccess: () => qc.invalidateQueries({ queryKey: ['push-origins'] }),
+  });
+}
 // Whether the server reads the repository on GitHub through the GitHub App. Asked for a member only: with null
 // nothing is asked. A server without the route leaves the tab as it was.
 export function useGitHubConnection(repoId: string | null) {

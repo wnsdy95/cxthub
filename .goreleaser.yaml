@@ -8,16 +8,23 @@
 # The Release workflow only makes a DRAFT release. A draft reaches no computer:
 # the installer and cxt's automatic updates read only published releases. The
 # owner then runs scripts/sign-release.sh vX.Y.Z on the owner's own computer.
-# It rebuilds the four binaries from the tag, refuses unless they are
-# byte-identical to the draft's, signs a release statement (cxt-release.txt)
-# with the owner's key, uploads it and publishes the release. Computers install
-# a published release by themselves only after that signature, the statement's
-# checksums and its auto-after time all check out.
+# It rebuilds the six binaries from the tag, refuses unless they are
+# byte-identical to the draft's, signs two release statements with the
+# owner's key (cxt-release.txt for macOS and Linux, cxt-release-2.txt for
+# every platform, Windows included), uploads them and publishes the release.
+# Computers install a published release by themselves only after that
+# signature, the statement's checksums and its auto-after time all check out.
 #
 # The builds must stay byte-reproducible: scripts/sign-release.sh repeats this
 # build section exactly and refuses a tag whose build section differs from the
-# one it knows, and the release-reproducibility job in ci.yml compares a
+# ones it knows, and the release-reproducibility job in ci.yml compares a
 # snapshot of this configuration with that rebuild on every change.
+#
+# The cxt build and the tar.gz archives never change: every computer that runs
+# cxt 0.3.2 updates itself with 0.3.2's own code, which reads only
+# cxt_<os>_<arch>.tar.gz of macOS and Linux holding one file named cxt
+# (scripts/compat-v032.sh checks it). Windows has build and archive entries of
+# its own.
 version: 2
 project_name: cxt
 
@@ -38,6 +45,17 @@ builds:
     # The file time comes from the commit, so the archives do not depend on
     # when the build ran.
     mod_timestamp: "{{ .CommitTimestamp }}"
+  # Windows: the same build, as cxt.exe (goreleaser adds .exe).
+  - id: cxt-windows
+    dir: cli
+    main: ./cmd/cxt
+    binary: cxt
+    env: [CGO_ENABLED=0]
+    goos: [windows]
+    goarch: [amd64, arm64]
+    flags: [-trimpath, -buildvcs=false]
+    ldflags: ["-s -w -X main.version={{.Version}}"]
+    mod_timestamp: "{{ .CommitTimestamp }}"
 
 archives:
   - ids: [cxt]
@@ -49,6 +67,29 @@ archives:
     files:
       # The CLI is Apache-2.0; the repository root LICENSE is only a map.
       # scripts/sign-release.sh compares the archive's LICENSE with cli/LICENSE.
+      - src: cli/LICENSE
+        strip_parent: true
+        info:
+          mode: 0644
+          mtime: "{{ .CommitDate }}"
+      - src: NOTICE
+        info:
+          mode: 0644
+          mtime: "{{ .CommitDate }}"
+      - src: THIRD_PARTY_NOTICES.md
+        info:
+          mode: 0644
+          mtime: "{{ .CommitDate }}"
+  # Windows: a zip holding cxt.exe and the same three files.
+  # scripts/sign-release.sh refuses a zip with any other entry.
+  - id: cxt-windows
+    ids: [cxt-windows]
+    formats: [zip]
+    name_template: "cxt_{{ .Os }}_{{ .Arch }}"
+    builds_info:
+      mode: 0755
+      mtime: "{{ .CommitDate }}"
+    files:
       - src: cli/LICENSE
         strip_parent: true
         info:
@@ -84,9 +125,10 @@ release:
     curl -fsSL https://raw.githubusercontent.com/wnsdy95/cxthub/main/distrib/install | sh
     ```
 
-    `cxt-release.txt` lists the sha256 of every archive and program, and
-    `cxt-release.txt.sig` is the owner's signature of it. SECURITY.md says how
-    to check both by hand.
+    `cxt-release.txt` lists the sha256 of every macOS and Linux archive and
+    program, and `cxt-release-2.txt` those of every platform, Windows
+    included; each `.sig` is the owner's signature of its statement.
+    SECURITY.md says how to check them by hand.
 
 changelog:
   sort: asc
