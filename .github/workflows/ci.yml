@@ -530,9 +530,10 @@ jobs:
   # print nothing. While a Windows build still has the preview guard, those
   # hooks end at once, as the smoke test removes every CXT_ variable, so the
   # job shows that cxt.exe starts and prints its version; without the guard
-  # it runs the hooks themselves. distrib/install.ps1 then installs the
-  # snapshot, twice, and its own tests run in Windows PowerShell 5.1 and
-  # PowerShell 7 (scripts/test-install-ps1.ps1). The Arm runner shows that
+  # it runs the hooks themselves. distrib/install.ps1's tests then run in
+  # Windows PowerShell 5.1 and PowerShell 7 (scripts/test-install-ps1.ps1),
+  # and it installs the snapshot twice, verifying a statement signed with a
+  # throwaway key as it verifies a release's. The Arm runner shows that
   # windows_arm64 starts and installs on Windows on Arm. Like cli-windows, a
   # failure here shows on the job but does not fail the run until it has
   # passed on main several times in a row; scripts/sign-release.sh refuses to
@@ -584,26 +585,19 @@ jobs:
         run: |
           $version = (Get-Content (Join-Path $env:RUNNER_TEMP 'dist/metadata.json') -Raw | ConvertFrom-Json).version
           & ./scripts/windows-smoke.ps1 -Program (Join-Path $env:RUNNER_TEMP 'unpacked/cxt.exe') -Version $version
-      # The runner's PowerShell runs as administrator, so the install names
-      # its folder.
-      - name: install.ps1 installs the snapshot, and installs it again over itself
-        run: |
-          $version = (Get-Content (Join-Path $env:RUNNER_TEMP 'dist/metadata.json') -Raw | ConvertFrom-Json).version
-          $env:CXT_VERSION = "v$version"
-          $env:CXT_ASSET_DIR = Join-Path $env:RUNNER_TEMP 'dist'
-          $env:CXT_INSTALL_DIR = Join-Path $env:RUNNER_TEMP 'cxt install'
-          foreach ($run in 1, 2) {
-            Get-Content -Raw -LiteralPath distrib/install.ps1 | Invoke-Expression
-            & ./scripts/windows-smoke.ps1 -Program (Join-Path $env:CXT_INSTALL_DIR 'cxt.exe') -Version $version
-          }
-          $leftovers = @(Get-ChildItem -LiteralPath $env:CXT_INSTALL_DIR -Force | Where-Object { $_.Name -ne 'cxt.exe' })
-          if ($leftovers.Count -ne 0) { throw "the install folder holds more than cxt.exe: $($leftovers.Name -join ', ')" }
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: cli/go.mod
           cache: false
-      - name: Tests of install.ps1
-        run: ./scripts/test-install-ps1.ps1
+      # The harness tests install.ps1 against fake releases, then signs a
+      # statement of the snapshot with its throwaway key and installs the
+      # snapshot with install.ps1 twice, into a folder with a space in its
+      # name, putting each install through the smoke test. The runner's
+      # PowerShell runs as administrator, so each install names its folder.
+      - name: Tests of install.ps1, which installs the snapshot twice
+        run: |
+          $version = (Get-Content (Join-Path $env:RUNNER_TEMP 'dist/metadata.json') -Raw | ConvertFrom-Json).version
+          ./scripts/test-install-ps1.ps1 -Snapshot (Join-Path $env:RUNNER_TEMP 'dist') -SnapshotVersion $version
 
   # Every computer that installed cxt 0.3.2 updates itself with 0.3.2's own
   # code, and each release it installs must install the next one, or every

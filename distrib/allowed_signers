@@ -2,8 +2,10 @@
 # (cxt-release.txt) cxt accepts, in ssh-keygen's allowed signers format.
 #
 # cli/internal/adapters/selfupdate/release_signers.pub lists the same keys for
-# the cxt program, and a monorepo test keeps the two lists equal. Change both
-# in one reviewed change (docs/RELEASING.md, "Release keys").
+# the cxt program, and a monorepo test keeps the two lists equal;
+# distrib/install.ps1 holds them for Windows installs, and
+# scripts/test-install.sh keeps it equal. Change all three in one reviewed
+# change (docs/RELEASING.md, "Release keys").
 #
 # Key 1 signs releases; key 2 is the owner's offline backup that bridges a
 # change of key. SECURITY.md lists their fingerprints.

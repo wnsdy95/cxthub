@@ -680,11 +680,15 @@ Then, in one reviewed change:
    `cli/internal/adapters/selfupdate/release_signers.pub`.
 2. Add the same lines to `distrib/allowed_signers` with
    `cxt-release namespaces="cxt-release" ` in front.
-3. Add the fingerprints, `ssh-keygen -lf ~/.ssh/cxt_release_1.pub`, to the
+3. Copy the key lines of `distrib/allowed_signers` into
+   `Get-CxtReleaseSigners` of `distrib/install.ps1`, which verifies Windows
+   installs against them.
+4. Add the fingerprints, `ssh-keygen -lf ~/.ssh/cxt_release_1.pub`, to the
    table in [SECURITY.md](../SECURITY.md#release-keys).
 
 The monorepo test `TestReleaseSignersMatchAllowedSigners` keeps the two lists
-equal, and `scripts/test-sign-release.sh` checks the form of
+equal, `scripts/test-install.sh` keeps `distrib/install.ps1`'s equal to
+`distrib/allowed_signers`, and `scripts/test-sign-release.sh` checks the form of
 `distrib/allowed_signers` and works the same with or without keys in it. The lists are public keys, never secret. Tag the
 release only after this change is on `main`.
 

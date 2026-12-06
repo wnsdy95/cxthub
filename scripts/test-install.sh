@@ -107,6 +107,18 @@ else
   fail "on Windows, points to install.ps1 and downloads nothing" "$RUN/out"
 fi
 
+# install.ps1 verifies a release against the release keys it holds, which
+# must be those of distrib/allowed_signers.
+grep -v -e '^#' -e '^$' "$ROOT/distrib/allowed_signers" >"$T/signers.listed"
+awk '/^function Get-CxtReleaseSigners/ { f = 1; next } f && /^[ \t]*@'"'"'$/ { s = 1; next } s && /^'"'"'@$/ { exit } s { print }' \
+  "$ROOT/distrib/install.ps1" | tr -d '\r' >"$T/signers.embedded"
+if [ -s "$T/signers.listed" ] && cmp -s "$T/signers.listed" "$T/signers.embedded"; then
+  pass "install.ps1 trusts the keys of distrib/allowed_signers"
+else
+  diff "$T/signers.listed" "$T/signers.embedded" >"$T/signers.diff" 2>&1 || true
+  fail "install.ps1 trusts the keys of distrib/allowed_signers" "$T/signers.diff"
+fi
+
 echo
 if [ "$failures" -ne 0 ]; then
   echo "test-install: $failures check(s) failed" >&2
