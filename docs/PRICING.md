@@ -92,11 +92,11 @@ repository holds. How to get more is shown to those who may buy it.
   on Enterprise, or of a space with a plan the operator provisioned has no
   limit of its own.
 - Counted (the owner's decision of 2026-12-03): conversation documents,
-  session report bodies, notes, secrets and settings, which users upload and
-  can delete. Not counted: internal records and what the server derives,
-  such as a session's summaries, the reports the server keeps after a
-  replacement, token counts, which sessions are open, search and read
-  indexes, and the Git host's commits, branches and pull requests.
+  secrets and settings, session reports and notes (a report by its body),
+  which users upload and can delete. Not counted: internal records and what
+  the server derives, such as a session's summaries, the reports the server
+  keeps after a replacement, token counts, which sessions are open, search
+  and read indexes, and the Git host's commits, branches and pull requests.
 - A grace, not an immediate refusal: a repository or a space that is past
   its limit when the storage worker first measures it, or when billing first
   gives it a limit (every repository when billing is turned on; a repository
