@@ -1,0 +1,59 @@
+// What reporting may say about where a visitor is: the route template of the address, never the address.
+//
+// Owner names, repository names, session and invitation identifiers and tokens are all parts of paths, and
+// of queries. A template keeps what the router matched on and names the rest: "/:owner/:repo".
+import { parseRoute, type Route } from '../route';
+
+/** What an address no route matches is called. It says nothing about the address. */
+export const UNMATCHED_ROUTE = '/*';
+
+/** The API's own prefix. Its paths are reported by their first segment: "/api/v1/repos/*". */
+const API_PREFIX = '/api/v1/';
+
+/** The path of an address given as a path, with a query or a hash, or as an absolute URL. Never throws. */
+function pathOf(address: string): string {
+  let value = address.trim();
+  const scheme = /^[a-z][a-z0-9+.-]*:\/\/[^/?#]*/i.exec(value);
+  if (scheme) value = value.slice(scheme[0].length);
+  else if (/^[a-z][a-z0-9+.-]*:/i.test(value) && !value.startsWith('/')) return '';
+  const end = value.search(/[?#]/);
+  return end === -1 ? value : value.slice(0, end);
+}
+
+function templateOfRoute(route: Route): string {
+  if (route === null) return '/';
+  switch (route.kind) {
+    case 'repositoryCreate': return '/settings/repositories/new';
+    case 'account': return `/settings/${route.section}${route.create ? '/new' : ''}`;
+    case 'githubConnections': return '/connect/github';
+    case 'repository': return '/:owner/:repo';
+    case 'repositoryId': return '/w/:id';
+    case 'user': return '/:username';
+    case 'enterprise': return '/enterprises/:slug';
+    case 'invite': return '/invite/:token';
+    case 'settingRequest': return '/settings/requests/:id';
+    case 'device': return '/login/device';
+    case 'mcpConsent': return '/connect/mcp';
+    case 'pricing': return '/pricing';
+    case 'legal': return `/legal/${route.doc}`;
+    case 'notFound': return UNMATCHED_ROUTE;
+  }
+}
+
+/**
+ * The route template of an address: the path of the app's own routes by what the router matches
+ * ("/:owner/:repo", "/invite/:token"), the API's by its first segment ("/api/v1/repos/*"), anything else by
+ * {@link UNMATCHED_ROUTE}. The query, the hash, the host and any credentials in the address are dropped.
+ *
+ * It is read from the router's own parse of the path, never from the text of the path, so a new route
+ * is a compile error here until it has a template.
+ */
+export function routeTemplate(address: string): string {
+  const path = pathOf(address);
+  if (path.startsWith(API_PREFIX) || path === API_PREFIX.slice(0, -1)) {
+    const first = path.slice(API_PREFIX.length).split('/').filter(Boolean)[0];
+    return first && /^[a-z][a-z0-9-]{0,40}$/.test(first) ? `${API_PREFIX}${first}/*` : `${API_PREFIX}*`;
+  }
+  // The query is never given to the router: it holds session identifiers, search text and codes.
+  return templateOfRoute(parseRoute(path, ''));
+}

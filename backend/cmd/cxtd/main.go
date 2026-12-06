@@ -26,6 +26,7 @@ import (
 	"github.com/wnsdy95/cxthub/backend/internal/app/systemmaintenance"
 	"github.com/wnsdy95/cxthub/backend/internal/ports/outbound"
 	"github.com/wnsdy95/cxthub/backend/internal/serverruntime"
+	"github.com/wnsdy95/cxthub/backend/internal/telemetry"
 )
 
 // isLoopback determines if the bind address is limited to loopback (127.0.0.1/localhost/::1).
@@ -73,7 +74,13 @@ func main() {
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
-	if err := serve(ctx, os.Args[2:]); err != nil {
+	// Error tracking is started by serve, once the environment file is read; all three calls do nothing
+	// unless SENTRY_DSN is set.
+	defer telemetry.Guard()
+	err := serve(ctx, os.Args[2:])
+	telemetry.CaptureException(err)
+	telemetry.Flush()
+	if err != nil {
 		fmt.Fprintln(os.Stderr, "cxtd:", err)
 		os.Exit(1)
 	}
@@ -84,6 +91,7 @@ func serve(ctx context.Context, args []string) error {
 	if err := loadServerEnv(); err != nil {
 		return err
 	}
+	telemetry.Init("cxtd")
 	chunkCleanup, err := serverruntime.ChunkCleanupFromEnvironment()
 	if err != nil {
 		return err

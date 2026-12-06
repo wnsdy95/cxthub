@@ -158,7 +158,7 @@ func splitCSV(s string) []string {
 // Handler returns an http.Handler with all routes registered (go 1.22+ method-pattern routing).
 func (s *Server) Handler() http.Handler {
 	mux := s.routes()
-	return s.withSecurityHeaders(s.withCORS(s.withCSRF(s.withCorrelation(s.withDocumentIdentityPeer(withRepoIDSource(s.withUploadToken(mux)))))))
+	return s.withSecurityHeaders(s.withCORS(s.withCSRF(s.withCorrelation(s.withDocumentIdentityPeer(withRepoIDSource(s.withUploadToken(trackErrors(mux))))))))
 }
 
 // routes registers every route on a new mux.

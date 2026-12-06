@@ -491,6 +491,9 @@ References: [Render free limits](https://render.com/docs/free),
    | `VITE_BILLING_TERMS_URL` | Where the terms of service are published; with billing on, checkout is offered only when this and the next are set. cxthub.io publishes its own at `https://cxthub.io/legal/terms`; when this names this build's `/legal/terms`, the marketing footer also shows the operator's business details |
    | `VITE_BILLING_REFUND_URL` | Where the refund and automatic renewal policy is published; cxthub.io's is `https://cxthub.io/legal/refund` |
    | `VITE_BILLING_CONTACT_URL` | Where to ask for a custom contract (an `https:` or `mailto:` address); until it is set, a build that publishes its own `/legal/terms` links the enquiry to the operator's contact address (the one its footer shows), and any other build names the enquiry without a link |
+   | `VITE_SENTRY_DSN` | Optional. Where the page reports errors and timings; unset, the Sentry code is not in the build. Its origin is added to the CSP's `connect-src`. See [telemetry](../docs/TELEMETRY.md) |
+   | `VITE_SENTRY_ENVIRONMENT` | Optional. `production` on the hosted site |
+   | `SENTRY_AUTH_TOKEN` | Optional, a secret. Lets the build upload source maps to the `cxthub-frontend` project; they are deleted from the build, never served. Do not prefix it with `VITE_` |
 
    Do not set `VITE_API_BASE` for this same-origin deployment. Vercel rejects
    missing or identical API/MCP origins. Add the public domain to Firebase's
@@ -504,6 +507,11 @@ References: [Render free limits](https://render.com/docs/free),
    Firebase CSP browser regression, then verify Google sign-in on the deployed
    origin: local Vite does not exercise production response headers, and mocked
    scripts do not verify provider configuration or real login.
+   Error and performance reporting is optional and off unless these are set; on
+   Render the same applies to `SENTRY_DSN` and `SENTRY_ENVIRONMENT` (`production`),
+   set in the dashboard of the API, MCP and worker services, not in the
+   Blueprint. What is sent, and what is not, is in
+   [telemetry](../docs/TELEMETRY.md).
 6. Wait for `/healthz` on both Render services to return 200. Each checks its
    own database pool, with 503 on database failure. Redeploy Vercel so rewrites
    contain the real Render origins. Connect clients to

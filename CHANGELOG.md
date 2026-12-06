@@ -98,6 +98,25 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   adds the table `upload_tokens`, with the rights script
   `schemas/db/runtime_rights/0190.sql`. See [Cloud and CI](docs/CLOUD_AND_CI.md).
 
+- Optional error and performance reporting to Sentry for `cxtd`, `cxt-mcp`,
+  `cxt-worker` and the web app (user decision, 2026-12-06). It is off unless
+  `SENTRY_DSN` is set on a server, or `VITE_SENTRY_DSN` when the web app is
+  built: with none set nothing is initialized, no Sentry code is in the web
+  build, and no network call is made, so forks and self-hosted servers stay
+  silent. Servers send panics and every 500-or-higher answer, and traces
+  (sampled at 0.1 in production, `SENTRY_TRACES_SAMPLE_RATE` to change it)
+  named by the route pattern the server matched; the web app sends uncaught
+  errors, errors its new error boundary catches, and page-load and navigation
+  traces named by route template (`/:owner/:repo`). Never sent: request and
+  response bodies, query strings, cookies, authorization headers, paths, user
+  or IP data, conversation content, page titles, the referrer and console
+  output; error texts are redacted first, and Session Replay, logs, profiling
+  and the feedback widget are not used. The web app shows a plain "Something
+  went wrong" page, in English and Korean, if a page fails to draw. Source
+  maps are uploaded only by a build that has `SENTRY_AUTH_TOKEN`, and are not
+  served. When a DSN is set, the web app's Content Security Policy allows its
+  origin in `connect-src`, and the deployment fails if the value is not a
+  Sentry DSN. See [telemetry](docs/TELEMETRY.md).
 - The Sessions tab no longer says "origin not known yet" for weeks (user
   decision, 2026-12-06). A push that came without a session waits only for
   the computers with cxt heard from in the 7 days before it, and for at most
