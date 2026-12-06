@@ -1,5 +1,6 @@
 import { EnterpriseGitHubConnections } from './GitHubConnections';
 import { EnterpriseDomains } from './EnterpriseDomains';
+import { EnterpriseAuditSink } from './EnterpriseAuditSink';
 import { EnterpriseIdentity } from './EnterpriseIdentity';
 import { RenameSpace } from './NamespaceAdministration';
 import { InvitationManager } from './CollaborationInvitations';
@@ -105,7 +106,7 @@ function EnterpriseBody({ enterprise }: { enterprise: Enterprise }) {
      createdAt: event.created_at,
     }))}
    />}
-   {tab === 'settings' && canAdmin && <><EnterpriseSettings enterprise={enterprise} disabled={busy} onSave={(patch) => mutation.mutate(() => api.updateEnterprise(enterprise.id, patch))} /><EnterpriseDomains id={enterprise.id} owner={role === 'owner'} /></>}
+   {tab === 'settings' && canAdmin && <><EnterpriseSettings enterprise={enterprise} disabled={busy} onSave={(patch) => mutation.mutate(() => api.updateEnterprise(enterprise.id, patch))} /><EnterpriseDomains id={enterprise.id} owner={role === 'owner'} /><EnterpriseAuditSink id={enterprise.id} owner={role === 'owner'} /></>}
    {tab === 'settings' && role === 'owner' && <RenameSpace key={enterprise.slug} kind="enterprise" id={enterprise.id} slug={enterprise.slug} />}
   </main>
  </div></div>;

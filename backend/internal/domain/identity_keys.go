@@ -33,6 +33,14 @@ func (s IdentitySecret) Purpose() (string, error) {
 		if s.ID == s.EnterpriseID {
 			return "saml-rotation:" + s.ID + ":" + s.Revision, nil
 		}
+	case "audit_sink_secret":
+		if s.ID == s.EnterpriseID {
+			return AuditSinkSecretPurpose(s.ID, s.Revision), nil
+		}
+	case "audit_sink_header":
+		if s.ID == s.EnterpriseID {
+			return AuditSinkHeaderPurpose(s.ID, s.Revision), nil
+		}
 	}
 	return "", ErrIntegrity
 }
@@ -45,7 +53,9 @@ func IdentitySecretCursor(after string) (string, string, error) {
 	if !ok || id == "" || len(id) > 256 || strings.ContainsAny(id, ":\x00\r\n") {
 		return "", "", ErrValidation
 	}
-	if k != "oidc_connection" && k != "oidc_verifier" && k != "saml_key" && k != "saml_alternate" {
+	switch k {
+	case "oidc_connection", "oidc_verifier", "saml_key", "saml_alternate", "audit_sink_secret", "audit_sink_header":
+	default:
 		return "", "", ErrValidation
 	}
 	return k, id, nil

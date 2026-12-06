@@ -28,6 +28,7 @@ type IdentityService struct {
 	domainResolver           outbound.DomainTXTResolver
 	federation               *federationConfig
 	saml                     *samlConfig
+	auditSink                *auditSinkConfig
 	enterpriseSettings       EnterpriseSettingsPolicy
 	repositoryStorage        RepositoryStoragePolicy
 }

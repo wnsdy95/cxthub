@@ -28,6 +28,10 @@ func (s *PostgresStore) ListIdentitySecrets(ctx context.Context, enterprise, aft
  SELECT 'saml_key',enterprise_id,enterprise_id,record->>'revision',sealed_key FROM enterprise_saml_connections
  UNION ALL
  SELECT 'saml_alternate',enterprise_id,enterprise_id,record->'rotation'->>'id',sealed_alternate_key FROM enterprise_saml_connections WHERE record->'rotation' IS NOT NULL OR sealed_alternate_key<>''
+ UNION ALL
+ SELECT 'audit_sink_secret',enterprise_id,enterprise_id,revision,sealed_secret FROM enterprise_audit_sinks
+ UNION ALL
+ SELECT 'audit_sink_header',enterprise_id,enterprise_id,revision,sealed_header FROM enterprise_audit_sinks WHERE sealed_header<>''
 ) x WHERE (kind,id)>($1,$2) AND ($4='' OR enterprise_id=$4) ORDER BY kind,id LIMIT $3`, k, id, limit, enterprise)
 	if err != nil {
 		return nil, err
@@ -65,6 +69,10 @@ func (s *PostgresStore) ReplaceIdentitySecret(ctx context.Context, old domain.Id
 		query = `UPDATE enterprise_saml_connections SET sealed_key=$3 WHERE enterprise_id=$1 AND sealed_key=$2 AND record->>'revision'=$4`
 	case "saml_alternate":
 		query = `UPDATE enterprise_saml_connections SET sealed_alternate_key=$3 WHERE enterprise_id=$1 AND sealed_alternate_key=$2 AND record->'rotation'->>'id'=$4`
+	case "audit_sink_secret":
+		query = `UPDATE enterprise_audit_sinks SET sealed_secret=$3 WHERE enterprise_id=$1 AND sealed_secret=$2 AND revision=$4`
+	case "audit_sink_header":
+		query = `UPDATE enterprise_audit_sinks SET sealed_header=$3 WHERE enterprise_id=$1 AND sealed_header=$2 AND revision=$4`
 	case "oidc_verifier":
 		query = `UPDATE enterprise_oidc_attempts SET record=jsonb_set(record,'{Verifier}',to_jsonb($3::text)) WHERE hash=$1 AND record->>'Verifier'=$2 AND record->>'ConnectionRevision'=$4`
 	default:

@@ -308,10 +308,60 @@ Use this order for every API replica:
 The operator command requires the migrated schema. Its audit receipts are stored
 in `identity_key_batches`; retries recover committed progress after process
 restart. Inspection/apply includes OIDC client secrets, all retained OIDC PKCE
-verifiers (including consumed attempts), and SAML SP private keys. Unreadable
+verifiers (including consumed attempts), SAML SP private keys, and the signing
+keys and authentication headers of audit sinks. Unreadable
 material stops that page instead of silently omitting it. No deletion or automatic
 key generation/retirement occurs. An unavailable backup is a recovery limitation,
 not permission to discard a connection or bind a different identity.
+
+## Audit log delivery
+
+An Enterprise owner names one HTTPS endpoint in **Settings → Audit log
+delivery**, such as a SIEM's HTTP intake (Splunk HEC, Datadog logs, Sumo Logic
+HTTP source), optionally with one header that authenticates to it (for example
+`Authorization: Splunk <token>` or `DD-API-KEY: <key>`). Owners and admins see
+how delivery goes; only owners change it, send a test batch or stop it.
+
+- **What is sent:** the enterprise's audit events written after the endpoint
+  was set, each as one JSON line (the line of the audit export), oldest first,
+  in `POST` batches of at most 100 (`Content-Type: application/x-ndjson`).
+  Earlier events are in the audit export.
+- **At least once:** each event is put in the sink's outbox in the same
+  statement that records it, and leaves it only when the endpoint answers 2xx.
+  A batch may arrive again after a failure or a lost lease: deduplicate by the
+  event's `id`. API replicas share the work through a lease on each sink.
+- **Signature:** every batch carries `X-CXTHub-Signature:
+  t=<unix seconds>,v1=<hex HMAC-SHA256>`, computed with the signing key over
+  `<t>.` followed by the exact body, and `X-CXTHub-Delivery` and
+  `X-CXTHub-Events`. A receiver recomputes the HMAC, compares in constant time
+  and refuses a timestamp far from its clock. The server generates the key; it
+  is shown once, when the sink is created or the key replaced.
+- **Failures:** after a failed attempt (any status but 2xx, or no answer) the
+  next waits 30 seconds, doubling to at most an hour, longer when the endpoint
+  sends `Retry-After` (within the hour). After 10 failures in a row the sink
+  shows **Failing**; delivery goes on. The settings page shows the events
+  waiting, the last delivery, and the last error as a short code
+  (`http_error` with its status, `transport_failed`, `invalid_destination`,
+  `secret_unreadable`); the endpoint's answer is never stored or logged.
+- **Connections:** https only, no credentials in the URL, no redirects
+  followed, five seconds per request, and internal network addresses refused at
+  every connection, as for repository webhooks.
+- **Secrets:** the header's value and the signing key are sealed with the API's
+  identity encryption key, bound to the enterprise and the sink's revision, and
+  rewrapped by `cxt-admin identity-keys` like the identity connections'
+  secrets. Neither is ever returned. Changing the sink keeps both unless a new
+  header value or a new key is given. Without the key (or on the FS development
+  store) the page says delivery is unavailable.
+- **Plan:** creating or changing the sink needs the Enterprise subscription
+  (402 otherwise). While the plan has lapsed, delivery goes on, and the sink in
+  place may get new credentials (the same endpoint and header name); stopping
+  it is always allowed. Configuring, testing and stopping are recorded in the
+  audit log (`enterprise.audit_sink.configured`, `.tested`, `.removed`).
+
+Apply migration 0192 and run `schemas/db/runtime_rights/0192.sql` before the
+compatible API. The worker runs in the API process, which holds the identity
+key. The API is `GET` and `PUT /api/v1/enterprises/{id}/audit-sink`, and `POST`
+`.../audit-sink/test` and `.../audit-sink/remove`.
 
 ## Remaining implementation slices
 

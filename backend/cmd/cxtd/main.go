@@ -104,6 +104,7 @@ func serve(ctx context.Context, args []string) error {
 	if vault != nil {
 		idSvc.WithOIDC(federation.NewOIDC(), vault, publicURL)
 		idSvc.WithSAML(federation.NewSAML(), vault, publicURL)
+		idSvc.WithAuditSink(vault, webhookdelivery.NewAuditSinkSender())
 	}
 	githubConnections, githubClient, err := configureGitHub(idSvc, svc, st, publicURL)
 	if err != nil {
@@ -224,6 +225,11 @@ func serve(ctx context.Context, args []string) error {
 	}
 	if billingService != nil {
 		lifecycle.start(billingService.Run)
+	}
+	// Audit sinks are delivered where the identity encryption key is: in
+	// this process, with or without external workers.
+	if auditSinks, ok := idSvc.AuditSinkWorker(); ok {
+		lifecycle.start(auditSinks.Run)
 	}
 	return serverruntime.Serve(ctx, addr, runtime.HealthHandler(handler))
 }

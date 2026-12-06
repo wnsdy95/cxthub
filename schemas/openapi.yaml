@@ -2043,6 +2043,27 @@ components:
         target_id: {"type": "string"}
         created_at: {"type": "string", "format": "date-time"}
 
+    AuditSinkView:
+      type: object
+      description: "An enterprise's audit sink and how its delivery goes. No sealed value, header value or signing key is ever returned, except signing_secret in the answer that generated it."
+      required: [available, configured, pending]
+      properties:
+        available: { type: boolean, description: "Whether this server can keep a sink: the identity encryption key and PostgreSQL." }
+        configured: { type: boolean }
+        revision: { type: string, description: The editor's version; a change or removal names it. }
+        url: { type: string }
+        header_name: { type: string, description: The authentication header sent with each batch; its value is never returned. }
+        state: { type: string, enum: [ok, retrying, failing], description: "failing: 10 or more failed deliveries in a row; delivery goes on, at most an hour apart." }
+        failures: { type: integer }
+        pending: { type: integer, description: Events still to deliver. }
+        next_attempt: { type: string, format: date-time }
+        last_attempt_at: { type: string, format: date-time }
+        last_status: { type: integer, description: The endpoint's last HTTP status. }
+        last_error: { type: string, description: "A short code: http_error, transport_failed, invalid_destination, secret_unreadable or encoding_failed. Never the endpoint's answer." }
+        last_delivered_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+        signing_secret: { type: string, description: "The HMAC-SHA256 key that signs every batch (X-CXTHub-Signature: t=<unix seconds>,v1=<hex HMAC of '<t>.' and the body>). Only in the answer that generated it: a new sink, or rotate_secret." }
+
   parameters:
     DocIdentities:
       name: X-Cxt-Doc-Identities
@@ -6443,6 +6464,95 @@ paths:
           description: Ownership, policy, or uniqueness conflict
         "422":
           description: Invalid request
+
+  /enterprises/{enterpriseID}/audit-sink:
+    get:
+      operationId: getEnterpriseAuditSink
+      summary: Read the enterprise's audit sink and its delivery (owner or admin)
+      parameters:
+        - {"name": "enterpriseID", "in": "path", "required": true, "schema": {"type": "string"}}
+      responses:
+        "200":
+          description: The sink, or configured false; available false when this server cannot keep one. Not cached.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AuditSinkView" }
+        "401": { description: Authentication required }
+        "403": { description: Current enterprise owner or admin required }
+    put:
+      operationId: configureEnterpriseAuditSink
+      summary: Create or change the enterprise's audit sink (owner)
+      description: "The enterprise's audit events are delivered to the HTTPS endpoint at least once, oldest first, in batches of at most 100 JSON lines (the lines of the audit export), each signed with HMAC-SHA256. A header name with an empty value keeps the stored value. While the Enterprise plan has lapsed only the credentials of the sink in place change (402 otherwise); delivery goes on. Recorded in the audit log as enterprise.audit_sink.configured."
+      parameters:
+        - {"name": "enterpriseID", "in": "path", "required": true, "schema": {"type": "string"}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [url]
+              properties:
+                url: { type: string, description: "An https URL without credentials or a fragment. Internal network addresses are refused when connecting." }
+                header_name: { type: string, description: "An HTTP header name the server does not set itself (not Content-Type, Host or X-CXTHub-*)." }
+                header_value: { type: string, description: "One line, at most 4096 bytes; sealed at rest." }
+                rotate_secret: { type: boolean, description: Replace the signing key; a new sink always gets one. }
+                revision: { type: string, description: "The sink's current revision; empty for a new sink. A stale one is refused (409)." }
+      responses:
+        "200":
+          description: The sink, with signing_secret when one was generated. Not cached.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AuditSinkView" }
+        "402": { description: "enterprise_subscription_required: the plan has lapsed and the change is more than new credentials" }
+        "403": { description: Current enterprise owner required }
+        "409": { description: The revision is not the sink's current one }
+        "422": { description: Invalid endpoint or header }
+        "503": { description: "audit_sink_unavailable: no identity encryption key or no PostgreSQL" }
+  /enterprises/{enterpriseID}/audit-sink/remove:
+    post:
+      operationId: removeEnterpriseAuditSink
+      summary: Remove the enterprise's audit sink (owner)
+      description: Never refused for the plan. The events not yet delivered stay in the audit log. Recorded as enterprise.audit_sink.removed.
+      parameters:
+        - {"name": "enterpriseID", "in": "path", "required": true, "schema": {"type": "string"}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [revision]
+              properties:
+                revision: { type: string }
+      responses:
+        "200": { description: Removed }
+        "403": { description: Current enterprise owner required }
+        "404": { description: No sink }
+        "409": { description: The revision is not the sink's current one }
+        "503": { description: "audit_sink_unavailable" }
+  /enterprises/{enterpriseID}/audit-sink/test:
+    post:
+      operationId: testEnterpriseAuditSink
+      summary: Send one signed test batch to the enterprise's audit sink (owner)
+      description: "One line with action enterprise.audit_sink.test, which is not an event of the log. The test itself is recorded as enterprise.audit_sink.tested, and so reaches the sink as an event too."
+      parameters:
+        - {"name": "enterpriseID", "in": "path", "required": true, "schema": {"type": "string"}}
+      responses:
+        "200":
+          description: What the endpoint answered
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [delivered]
+                properties:
+                  delivered: { type: boolean }
+                  status: { type: integer }
+                  error: { type: string }
+        "403": { description: Current enterprise owner required }
+        "404": { description: No sink }
+        "503": { description: "audit_sink_unavailable" }
 
   /organizations/{organizationID}/effective-policy:
     get:

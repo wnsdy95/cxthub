@@ -55,10 +55,10 @@ and offline tooling; production roots do not receive its apply capability.
 
 ## Current release catalog
 
-This source release requires the complete 187-file SQL bundle, from
-`0001_init.sql` through `0188_billing_basic_repository_seats.sql` (0186 is not
-used). Its catalog digest is
-`cbb4b78017396e28d9937b9392dab98c2b89019166c68e61c989ca5a3cd2bd0b`, matching
+This source release requires the complete 188-file SQL bundle, from
+`0001_init.sql` through `0192_enterprise_audit_sinks.sql` (0186 and 0189 to
+0191 are not used). Its catalog digest is
+`7d8df4dfde5e81857f327f4bd3bae1621fffcd8ba0f78648d703999c47c9c5b7`, matching
 `releasedMigrationCatalogSHA256` in
 `backend/internal/adapters/store/migration_manifest.go`. Ship that exact bundle
 with the corresponding API, MCP, worker and operator artifacts. The current
@@ -446,6 +446,18 @@ principal can delete them by hand (`setting_change_emails` first).
 psql "$CXT_POSTGRES_DSN" -v ON_ERROR_STOP=1 -f schemas/db/runtime_rights/0187.sql
 ```
 
+Migration 0192 creates two tables, `enterprise_audit_sinks` and
+`enterprise_audit_outbox`, an enterprise's audit sink and the events still to
+deliver to it. Its script gives a principal that writes `repos` read, insert,
+update and delete rights (the server deletes a removed sink and the outbox rows
+of delivered events), and a principal that only reads `repos` (the MCP
+server's) nothing: the sinks hold sealed credentials, and the MCP server
+records no enterprise audit event.
+
+```sh
+psql "$CXT_POSTGRES_DSN" -v ON_ERROR_STOP=1 -f schemas/db/runtime_rights/0192.sql
+```
+
 ## Operator image and invocation
 
 `deploy/Dockerfile.migrate` builds only the PostgreSQL-tagged `cxt-admin` executable
@@ -655,6 +667,43 @@ with its owners and rights, rotate the epoch of every restored repository as
 for [Upgrading to 0171](#upgrading-to-0171), and start the previous release
 against it. What was written after the backup is lost; the usage comes back
 when each cxt uploads its sessions again.
+
+### Upgrading to 0192
+
+A database that holds 0188 needs only 0192 (0189 to 0191 are not part of this
+release). It adds two empty tables, `enterprise_audit_sinks` and
+`enterprise_audit_outbox`, and changes no row; from this release recording an
+enterprise audit event also reads `enterprise_audit_sinks` (see [audit log
+delivery](ENTERPRISE_IDENTITY.md#audit-log-delivery)). Creating two empty
+tables takes no lock on an existing table and runs in milliseconds at any
+database size; no maintenance window is needed beyond the usual restart.
+
+The window is the one for [0187](#upgrading-to-0187) with this release's
+rights step: stop the API and MCP of the previous release, take a schema-only
+backup with rights, apply with the operator image of this release
+(`{"mode":"apply","applied":1,"verified":true}`), run
+`schemas/db/runtime_rights/0192.sql` as the migration principal (one `NOTICE`
+per principal with rights on `repos`), check without `--apply`, and deploy
+both services of this release. **Without the rights step every change of an
+enterprise's settings or members fails** (the log says `permission denied for
+table enterprise_audit_sinks`), because its audit event can no longer be
+recorded. Delivery needs `CXT_IDENTITY_ENCRYPTION_KEY` (or its keyring) on the
+API, as OIDC and SAML do.
+
+To see that it worked, as the operator:
+
+```sql
+SELECT version FROM schema_migrations WHERE version = '0192_enterprise_audit_sinks.sql';
+SELECT r.rolname, has_table_privilege(r.oid, 'public.enterprise_audit_sinks', 'SELECT'),
+       has_table_privilege(r.oid, 'public.enterprise_audit_outbox', 'DELETE')
+  FROM pg_roles r
+ WHERE r.oid IN (SELECT (aclexplode(c.relacl)).grantee FROM pg_class c WHERE c.oid = 'public.repos'::regclass);
+```
+
+0192 cannot be rolled back by deploying the previous release: its API, MCP and
+`cxt-admin migrate` verify the migration catalog at start and refuse a
+database that holds 0192 (`schema mismatch`). Going back means restoring the
+backup taken before `--apply`.
 
 ### Upgrading to 0188
 

@@ -266,6 +266,11 @@ export const api = {
   oidcDisable: (id: string, revision: string) => call<{ status: string }>('POST', `/enterprises/${encodeURIComponent(id)}/oidc/disable`, { revision }),
   oidcAuthorize: (id: string) => call<{ url: string }>('POST', `/enterprises/${encodeURIComponent(id)}/oidc/authorize`, {}),
   enterpriseDomains: (id: string) => call<import('./enterpriseDomains').EnterpriseDomain[]>('GET', `/enterprises/${encodeURIComponent(id)}/domains`),
+  enterpriseAuditSink: (id: string) => call<import('./enterpriseAuditSink').AuditSinkView>('GET', `/enterprises/${encodeURIComponent(id)}/audit-sink`),
+  configureEnterpriseAuditSink: (id: string, input: import('./enterpriseAuditSink').AuditSinkInput) =>
+    call<import('./enterpriseAuditSink').AuditSinkView>('PUT', `/enterprises/${encodeURIComponent(id)}/audit-sink`, input),
+  removeEnterpriseAuditSink: (id: string, revision: string) => call<{ status: string }>('POST', `/enterprises/${encodeURIComponent(id)}/audit-sink/remove`, { revision }),
+  testEnterpriseAuditSink: (id: string) => call<import('./enterpriseAuditSink').AuditSinkTest>('POST', `/enterprises/${encodeURIComponent(id)}/audit-sink/test`, {}),
   enterpriseDomainCommand: (id: string, action: 'request' | 'verify' | 'release', domain: string, revision: string) => call<import('./enterpriseDomains').EnterpriseDomain | { status: string }>('POST', `/enterprises/${encodeURIComponent(id)}/domains${action === 'request' ? '' : `/${action}`}`, { domain, revision }),
   createEnterprise: (name: string, slug: string) => call<import('./types').Enterprise>('POST', '/enterprises', { name, slug }),
   getEnterprise: (slug: string) => call<import('./types').Enterprise>('GET', `/enterprises/${encodeURIComponent(slug)}`),

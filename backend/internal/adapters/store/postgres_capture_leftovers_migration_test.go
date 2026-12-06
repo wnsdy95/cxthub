@@ -40,7 +40,7 @@ var captureLeftoverChanged = []string{
 // columns they add to tables that stay, are left out of the image and checked
 // on their own.
 var (
-	captureLeftoverLaterTables  = []string{"anchored_session_usage", "billing_subscriptions", "billing_events", "billing_state", "repository_transfers", "storage_repository_accounts", "storage_repository_objects", "storage_repository_ledger", "enterprise_join_requests", "billing_coverage_refunds", "anchored_session_replaced_reports", "setting_change_requests", "setting_change_emails"}
+	captureLeftoverLaterTables  = []string{"anchored_session_usage", "billing_subscriptions", "billing_events", "billing_state", "repository_transfers", "storage_repository_accounts", "storage_repository_objects", "storage_repository_ledger", "enterprise_join_requests", "billing_coverage_refunds", "anchored_session_replaced_reports", "setting_change_requests", "setting_change_emails", "enterprise_audit_sinks", "enterprise_audit_outbox"}
 	captureLeftoverLaterColumns = map[string][]string{"users": {"show_token_activity"}, "repositories": {"replaced_report_retention_days"}}
 )
 
@@ -192,8 +192,8 @@ func TestPGDropCaptureLeftoversKeepsWhatStays(test *testing.T) {
 	before := captureLeftoverImage(test, ctx, storage)
 
 	users := captureLeftoverText(test, ctx, storage, `SELECT count(*)::text FROM users`)
-	if n, err := storage.ApplyPublicMigrations(ctx, bundle); err != nil || n != 17 {
-		test.Fatal("apply 0171 to 0188 with the operator path", n, err)
+	if n, err := storage.ApplyPublicMigrations(ctx, bundle); err != nil || n != 18 {
+		test.Fatal("apply 0171 to 0192 with the operator path", n, err)
 	}
 	// 0184 adds a column no repository has a value in: no retention period.
 	if set := captureLeftoverText(test, ctx, storage, `SELECT count(*)::text FROM repositories WHERE replaced_report_retention_days IS NOT NULL`); set != "0" {
@@ -215,6 +215,10 @@ func TestPGDropCaptureLeftoversKeepsWhatStays(test *testing.T) {
 	// 0187 adds two empty tables.
 	if added := captureLeftoverText(test, ctx, storage, `SELECT (SELECT count(*) FROM setting_change_requests)||' '||(SELECT count(*) FROM setting_change_emails)`); added != "0 0" {
 		test.Fatal("what 0187 added", added)
+	}
+	// 0192 adds two empty tables.
+	if added := captureLeftoverText(test, ctx, storage, `SELECT (SELECT count(*) FROM enterprise_audit_sinks)||' '||(SELECT count(*) FROM enterprise_audit_outbox)`); added != "0 0" {
+		test.Fatal("what 0192 added", added)
 	}
 	// 0177 gives a repository without a space its user's personal space;
 	// every repository of the fixture has one already.
