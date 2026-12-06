@@ -203,7 +203,8 @@ After automation finishes:
 
    The installed `cxt version` prints `vX.Y.Z`, and the default page of
    <https://pkg.go.dev/github.com/wnsdy95/cxthub-cli/cmd/cxt> shows it within
-   about an hour.
+   about an hour. If it does not, see
+   [The module tag and pkg.go.dev](#the-module-tag-and-pkggodev).
 3. Sign and publish the release from a terminal on your own computer
    ([Signing and publishing](#signing-and-publishing)):
 
@@ -241,6 +242,56 @@ A tag on a commit from before signed releases (v0.3.1 and earlier) is built
 with that commit's own `.goreleaser.yaml`, which publishes the release
 directly, without a draft or a statement; such releases have no updater and
 are installed by hand.
+
+### The module tag and pkg.go.dev
+
+pkg.go.dev shows the versions of the Go module `github.com/wnsdy95/cxthub-cli`
+(the `module` line of `cli/go.mod`) that it finds as Git tags of the CLI
+repository, where that module's `go.mod` is at the root. So its tag is the
+plain `vX.Y.Z` (or `vX.Y.Z-rc.N`), and the owner makes no other tag for it:
+
+- Never create a `cli/vX.Y.Z` tag. Go looks for a prefix like `cli/` only for a
+  module that sits in a subdirectory of the repository carrying the tag, and
+  only when the module path ends with it. The CLI module is the root of its
+  own repository, and this repository's `cli/go.mod` declares another path
+  than the one such a tag would be fetched under, so Go would refuse it, and
+  pkg.go.dev would show nothing for it.
+- Do not tag the CLI repository by hand and do not add a tag to the release
+  script. The tag the owner pushes here ([Stable release](#stable-release)) is
+  the only tag step: "Mirror release tag" creates the same `vX.Y.Z` on the CLI
+  repository and asks the Go module proxy for it. Check what to tag first with
+  `python3 scripts/distribute-repositories.py tag --check --tag vX.Y.Z`.
+- Until the CLI repository has a version tag, pkg.go.dev shows a
+  pseudo-version of its newest export. The default page then changes only when
+  a new tag is mirrored, and it shows the package comment of that tag's source.
+  The package comment (`cli/cmd/cxt/doc.go`) is generated from the command
+  catalog, and a test fails while it is stale (`cd cli && go generate
+  ./cmd/cxt`), so a release never carries a stale one.
+
+How pkg.go.dev learns of a new version: the proxy, `proxy.golang.org`, fetches a
+version from the CLI repository the first time anyone asks for it and adds it
+to its index (`index.golang.org`), which pkg.go.dev reads on its own schedule,
+so the page follows the tag within about an hour. The `go-proxy` job of "Mirror
+release tag" is the first such request. When the page still shows the old
+version after an hour:
+
+```bash
+# The proxy serves the tag, at the commit the CLI repository's tag points at.
+curl -fsS https://proxy.golang.org/github.com/wnsdy95/cxthub-cli/@v/vX.Y.Z.info
+curl -fsS https://proxy.golang.org/github.com/wnsdy95/cxthub-cli/@v/list
+# What pkg.go.dev shows: "version" is the newest version, "isLatest" is true.
+curl -fsS https://pkg.go.dev/v1/module/github.com/wnsdy95/cxthub-cli
+```
+
+If the proxy answers, open
+<https://pkg.go.dev/github.com/wnsdy95/cxthub-cli/cmd/cxt@vX.Y.Z> in a
+browser; when that page says it does not have the version, its Request button
+asks pkg.go.dev to fetch it. If the proxy does not answer, the tag is not on
+the CLI repository yet: read the "Mirror release tag" run
+([When the workflow fails](REPOSITORY_DISTRIBUTION.md#when-the-workflow-fails)).
+The proxy remembers a version it did not find for up to 30 minutes, so ask
+again only after that. A release candidate is listed by pkg.go.dev but never
+becomes its default version.
 
 ## Signing and publishing
 

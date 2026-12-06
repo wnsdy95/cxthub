@@ -929,6 +929,31 @@ class WorkflowTests(unittest.TestCase):
                 self.assertRegex(step, rf"\b{re.escape(job)}\b")
         self.assertIn("skipped", step)
 
+    def test_release_runbook_explains_the_module_tag_and_the_pkg_go_dev_refresh(self):
+        """The CLI module sits at the root of the CLI repository, so its tags are plain vX.Y.Z; the runbook says so and names the URLs that show it."""
+        config = json.loads((ROOT / "distrib/repositories.json").read_text())["components"]["cli"]
+        # cli/ is exported to the root of the CLI repository, so cli/go.mod is its root module.
+        self.assertIn(["cli/", ""], config["paths"])
+        module = re.search(r"(?m)^module (\S+)$", (ROOT / "cli/go.mod").read_text()).group(1)
+        self.assertEqual(module, "github.com/" + config["repository"])
+        self.assertIn(f"      MODULE: {module}\n", self.read("release-tag.yml"))
+        runbook = " ".join((ROOT / "docs/RELEASING.md").read_text().split())
+        self.assertIn("### The module tag and pkg.go.dev", runbook)
+        section = runbook.split("### The module tag and pkg.go.dev", 1)[1].split(" ## Signing and publishing", 1)[0]
+        for text in [
+            "Never create a `cli/vX.Y.Z` tag",
+            f"`{module}`",
+            f"https://proxy.golang.org/{module}/@v/vX.Y.Z.info",
+            f"https://proxy.golang.org/{module}/@v/list",
+            f"https://pkg.go.dev/v1/module/{module}",
+            f"https://pkg.go.dev/{module}/cmd/cxt@vX.Y.Z",
+            "go generate ./cmd/cxt",
+        ]:
+            with self.subTest(text=text):
+                self.assertIn(text, section)
+        # The step that checks the module points at the section.
+        self.assertIn("(#the-module-tag-and-pkggodev)", runbook)
+
     def test_release_tag_mints_the_token_only_after_the_plan(self):
         workflow = self.read("release-tag.yml")
         wait = workflow.index("--wait 2400")

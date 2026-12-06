@@ -313,6 +313,33 @@ material stops that page instead of silently omitting it. No deletion or automat
 key generation/retirement occurs. An unavailable backup is a recovery limitation,
 not permission to discard a connection or bind a different identity.
 
+## Audit log export
+
+Enterprise owners and admins read the enterprise's audit log in the
+**Audit** tab, newest first, loading older events with **Load more**. A
+security tool collects the same log over the API, with a credential of one of
+those people:
+
+- `GET /api/v1/enterprises/{id}/audit/page?limit=N&cursor=C` answers one page
+  (`limit` 1–500, default 100) and `next_cursor` for the next older page.
+- `GET /api/v1/enterprises/{id}/audit/export` answers the same page as JSON
+  lines (`application/x-ndjson`, not cached), with the next cursor in
+  `X-Next-Cursor`. Repeat with that cursor until it is empty.
+
+Pages are ordered by time and event ID, so events with the same time are
+neither skipped nor repeated, and events written during an export shift no
+later page. The cursor is bound to the enterprise: another enterprise's or an
+organization's cursor is refused (422). Ownership or administration is
+checked on every page.
+
+The log holds the enterprise's own events: membership, organizations joining
+and leaving, domains, OIDC and SAML connections and sign-ins, credential
+approvals and owner recovery. An organization's own log (its members, teams,
+repositories and settings) is not included: an enterprise owner reads it only
+after joining the organization, which both logs record, as before. Records
+name IDs, actions and times only, never secrets, codes or provider tokens.
+Delivering the log to an external sink is separate work.
+
 ## Remaining implementation slices
 
 The credential foundation now persists a separate MCP authorization per consent,
