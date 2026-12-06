@@ -83,6 +83,7 @@ func TestOpenAPISchemaFieldDrift(t *testing.T) {
 		{"SettingChangeRequest", settingChangeRequestResponse{}},
 		{"SettingChangeRequestView", app.SettingChangeRequestView{}},
 		{"BillingSpace", domain.BillingSpace{}},
+		{"RepositoryStorage", domain.RepositoryStorage{}},
 	} {
 		properties := specSchemaProperties(t, spec, c.schema)
 		fields := jsonFieldNames(reflect.TypeOf(c.value))

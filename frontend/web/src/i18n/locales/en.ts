@@ -344,6 +344,27 @@ export const en: Messages = {
     measured: "Measured from what each space keeps. Plan limits are compared with this number.",
   },
 
+  repositoryStorage: {
+    title: "Storage",
+    loading: "Loading storage…",
+    unavailable: "This server does not report storage.",
+    used: "{used} of {limit} used",
+    usedNoLimit: "{used} used · no storage limit",
+    plan: "{plan} plan",
+    own: "This limit is this repository's own: only what it holds counts.",
+    shared: "This limit is shared by all repositories in this repository's space, and the amount above is what they hold together. This repository holds {repository} of it.",
+    enterprise: "Its enterprise's Enterprise plan sets no storage limit.",
+    none: "No plan limits this repository's storage on this server.",
+    metering: "Not measured yet. The limit applies once the server has measured it.",
+    warning: "Close to the limit.",
+    grace: "Until {date}, uploads are taken up to {limit} in all.",
+    full: "This repository is at its limit and takes no new uploads. Nothing stored is deleted, and everything stays readable.",
+    fullSpace: "This space is at its limit, so its repositories take no new uploads. Nothing stored is deleted, and everything stays readable.",
+    moreFree: "For more, put this repository on Basic (10 GiB) or its space on Pro:",
+    moreBasic: "For more, put this repository's space on Pro:",
+    morePro: "For more, add Pro seats (10 GiB each):",
+  },
+
   invitations: {
     "email_paused": "Email sending is turned off on this server",
     "email_cancelled": "Email cancelled",
