@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { auditSinkNeedsHeaderValue, auditSinkOrigin, auditSinkPending } from '../src/enterpriseAuditSink';
+import { auditSinkHeaderValueNeeded, auditSinkOrigin, auditSinkPending } from '../src/enterpriseAuditSink';
 
 test('the origin of an audit sink URL is its scheme, host and port beyond 443', () => {
   assert.equal(auditSinkOrigin('https://SIEM.example.test/services/collector?token=x'), 'https://siem.example.test');
@@ -10,14 +10,17 @@ test('the origin of an audit sink URL is its scheme, host and port beyond 443', 
   assert.equal(auditSinkOrigin('not a url'), '');
 });
 
-test('a kept header needs its value again when the endpoint leaves its origin', () => {
+test('a kept header needs its value again when the endpoint leaves its origin or the header is renamed', () => {
   const view = { configured: true, origin: 'https://siem.example.test', header_name: 'Authorization' };
-  assert.equal(auditSinkNeedsHeaderValue(view, { url: '', header_name: 'Authorization' }), false);
-  assert.equal(auditSinkNeedsHeaderValue(view, { url: 'https://siem.example.test/v2', header_name: 'Authorization' }), false);
-  assert.equal(auditSinkNeedsHeaderValue(view, { url: 'https://attacker.example.net/intake', header_name: 'Authorization' }), true);
-  assert.equal(auditSinkNeedsHeaderValue(view, { url: 'https://siem.example.test:8443/v2', header_name: 'Authorization' }), true);
-  assert.equal(auditSinkNeedsHeaderValue(view, { url: 'https://attacker.example.net/intake', header_name: '' }), false);
-  assert.equal(auditSinkNeedsHeaderValue({ configured: false }, { url: 'https://siem.example.test', header_name: 'Authorization' }), false);
+  assert.equal(auditSinkHeaderValueNeeded(view, { url: '', header_name: 'Authorization' }), '');
+  assert.equal(auditSinkHeaderValueNeeded(view, { url: 'https://siem.example.test/v2', header_name: 'Authorization' }), '');
+  assert.equal(auditSinkHeaderValueNeeded(view, { url: 'https://attacker.example.net/intake', header_name: 'Authorization' }), 'host');
+  assert.equal(auditSinkHeaderValueNeeded(view, { url: 'https://siem.example.test:8443/v2', header_name: 'Authorization' }), 'host');
+  assert.equal(auditSinkHeaderValueNeeded(view, { url: 'https://xn--sem-zfa.example.test/v2', header_name: 'Authorization' }), 'host');
+  assert.equal(auditSinkHeaderValueNeeded(view, { url: '', header_name: 'DD-API-KEY' }), 'name');
+  assert.equal(auditSinkHeaderValueNeeded(view, { url: '', header_name: 'authorization' }), 'name');
+  assert.equal(auditSinkHeaderValueNeeded(view, { url: 'https://attacker.example.net/intake', header_name: '' }), '');
+  assert.equal(auditSinkHeaderValueNeeded({ configured: false }, { url: 'https://siem.example.test', header_name: 'Authorization' }), 'new');
 });
 
 test('the waiting count shows its bound', () => {

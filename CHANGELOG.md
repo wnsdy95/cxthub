@@ -29,13 +29,15 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   the key is replaced, batches carry a second signature under the old key.
   Failed attempts back off from 30 seconds to an hour (or as `Retry-After`
   asks); a batch refused as too large or malformed is halved, an event refused
-  three times on its own is skipped, and a sink that delivers nothing for 7
-  days is suspended until an owner saves it again (each recorded in the audit
-  log). Owners configure, test and stop it in **Settings → Audit log
+  three times on its own is skipped once the endpoint accepts the event after
+  it, and a sink that fails at least 10 times and delivers nothing for 7 days
+  is suspended until an owner saves it again (each recorded in the audit log,
+  and the suspension shown on every page of the enterprise). Owners configure, test and stop it in **Settings → Audit log
   delivery**; admins see its state and the endpoint's origin. The endpoint's
   URL, the header and the keys are sealed with the identity encryption key and
   take part in `cxt-admin identity-keys` rotation; the stored header is sent
-  only to the host it was saved for. Changing the sink needs the Enterprise
+  only to the host it was saved for (hosts in ASCII; an internationalised name
+  in its `xn--` form). Changing the sink needs the Enterprise
   plan; delivery and new credentials go on while it has lapsed. Migration 0193
   adds `enterprise_audit_sinks` and `enterprise_audit_outbox`; run
   `schemas/db/runtime_rights/0193.sql` after it: the API does not start

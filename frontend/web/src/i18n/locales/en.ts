@@ -231,6 +231,8 @@ export const en: Messages = {
   url: 'Endpoint (https)', urlKept: '{endpoint} (unchanged unless you type a new URL)', endpoint: 'Endpoint:',
   headerName: 'Authentication header (optional)', headerValue: 'Header value', headerKept: 'Unchanged unless you type a new value',
   headerAgain: "The endpoint moves to another host: type the header's value again. A stored value is only ever sent to the host it was saved for.",
+  headerRenamed: 'Another header name: type its value. A stored value is kept only under its own name.',
+  openSettings: 'Open audit log delivery',
   create: 'Start delivery', save: 'Save', resume: 'Resume delivery', test: 'Send a test batch', rotate: 'New signing key', remove: 'Stop delivery',
   rotateConfirm: 'Replace the signing key? For 24 hours batches carry two signatures, under the new key and the old one; then the new key alone. Update your endpoint within that day.',
   removeConfirm: 'Stop delivering the audit log? Events not yet delivered are dropped from the queue and never delivered; the audit log and its export keep them.',

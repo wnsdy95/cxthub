@@ -59,7 +59,7 @@ This source release requires the complete 188-file SQL bundle, from
 `0001_init.sql` through `0193_enterprise_audit_sinks.sql` (0186 is not used; 0189
 to 0192 are the migrations that land before it, in the agreed order). Its
 catalog digest is
-`c8bf1012104b0ad984d4b700816ddfae10368f53d0b2f7f932d426834a616a83`, matching
+`34486c361ebc55fff9488d78aee8bdd6ede7971c48949ee92283d1feab880e38`, matching
 `releasedMigrationCatalogSHA256` in
 `backend/internal/adapters/store/migration_manifest.go`. Ship that exact bundle
 with the corresponding API, MCP, worker and operator artifacts. The current
@@ -680,7 +680,8 @@ from this release recording an enterprise audit event also reads
 `enterprise_audit_sinks` (see [audit log
 delivery](ENTERPRISE_IDENTITY.md#audit-log-delivery)). Creating two empty
 tables takes no lock on an existing table and runs in milliseconds at any
-database size; no maintenance window is needed beyond the usual restart.
+database size, so the window is short, but it is a window: the API and MCP
+are stopped from before `--apply` until the rights step has run.
 
 The window is the one for [0187](#upgrading-to-0187) with this release's
 rights step: stop the API and MCP of the previous release, take a schema-only
@@ -694,8 +695,9 @@ start and stops with `the API's database account lacks SELECT on
 enterprise_audit_sinks, ...: run schemas/db/runtime_rights/0193.sql`. Were it
 to run without them, every enterprise audit event, SSO sign-ins included,
 would fail to be recorded, and members of an enterprise that requires SSO
-could not sign in. Run the script, then start the API again. Delivery needs `CXT_IDENTITY_ENCRYPTION_KEY` (or its keyring) on the
-API, as OIDC and SAML do.
+could not sign in. Run the script, then start the API again. Delivery needs
+`CXT_IDENTITY_ENCRYPTION_KEY` (or its keyring) on the API, as OIDC and SAML
+do.
 
 To see that it worked, as the operator:
 

@@ -96,7 +96,7 @@ func TestAuditSinkSenderIgnoresThePrivateWebhookOverride(t *testing.T) {
 	defer server.Close()
 	_, err := NewAuditSinkSender().SendAuditBatch(context.Background(), outbound.AuditSinkRequest{URL: server.URL, Secrets: []string{"k"}, Body: []byte("{}\n"), Events: 1, Timestamp: time.Now()})
 	var failure *outbound.NotificationSendError
-	if !errors.As(err, &failure) || failure.Reason != "transport_failed" || !strings.Contains(failure.Cause.Error(), "internal network address rejected") || reached {
+	if !errors.As(err, &failure) || failure.Reason != "blocked_destination" || !strings.Contains(failure.Cause.Error(), "internal network address rejected") || reached {
 		t.Fatalf("an internal address: %v", err)
 	}
 }

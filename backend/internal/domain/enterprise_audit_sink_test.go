@@ -73,12 +73,15 @@ func TestAuditSinkBackoff(t *testing.T) {
 
 func TestAuditSinkOriginAndHint(t *testing.T) {
 	for raw, want := range map[string][2]string{
-		"https://HTTP-Inputs.Example.com:8088/services/collector/raw?token=secret": {"https://http-inputs.example.com:8088", "/services/…?…"},
-		"https://collectors.sumologic.com/receiver/v1/http/ZaVnC4dhaV2ZPDLX":       {"https://collectors.sumologic.com", "/receiver/…"},
+		"https://HTTP-Inputs.Example.com:8088/services/collector/raw?token=secret": {"https://http-inputs.example.com:8088", "/serv…/…?…"},
+		"https://collectors.sumologic.com/receiver/v1/http/ZaVnC4dhaV2ZPDLX":       {"https://collectors.sumologic.com", "/rece…/…"},
 		"https://http-intake.logs.datadoghq.com:443/api/v2/logs?dd-api-key=k":      {"https://http-intake.logs.datadoghq.com", "/api/…?…"},
 		"https://siem.example.test":                                   {"https://siem.example.test", "/"},
-		"https://siem.example.test/aVeryLongTokenLikeSegmentOfTheURL": {"https://siem.example.test", "/aVeryLongTok…"},
+		"https://siem.example.test/aVeryLongTokenLikeSegmentOfTheURL": {"https://siem.example.test", "/aVer…"},
+		"https://siem.example.test/v2":                                {"https://siem.example.test", "/v2"},
 		"https://[2001:db8::1]:9443/in":                               {"https://[2001:db8::1]:9443", "/in"},
+		// An internationalised host in its xn-- form is an ASCII host.
+		"https://xn--sem-zfa.example.test/x": {"https://xn--sem-zfa.example.test", "/x"},
 	} {
 		origin, err := AuditSinkOrigin(raw)
 		if err != nil || origin != want[0] || AuditSinkURLHint(raw) != want[1] {
@@ -87,6 +90,20 @@ func TestAuditSinkOriginAndHint(t *testing.T) {
 	}
 	if _, err := AuditSinkOrigin("http://siem.example.test"); err == nil {
 		t.Fatal("an http origin")
+	}
+	// A host that is not ASCII is refused, not folded: strings.ToLower folds
+	// U+0130 to "i", which would compare as siem.example.test while the
+	// connection goes to the look-alike's IDNA form.
+	for _, raw := range []string{
+		"https://s\u0130em.example.test/x", "https://s%C4%B0em.example.test/x", "https://sıem.example.test/x",
+		"https://siem.example.test\u3002evil.test/x", "https://siem_example.test/x", "https://[fe80::1%25eth0]/x",
+	} {
+		if err := ValidateAuditSinkURL(raw); err == nil {
+			t.Errorf("%q was accepted", raw)
+		}
+		if origin, err := AuditSinkOrigin(raw); err == nil {
+			t.Errorf("%q has origin %q", raw, origin)
+		}
 	}
 	at := time.Now()
 	if (EnterpriseAuditSink{Failures: 50, SuspendedAt: &at}).State() != "suspended" {

@@ -100,24 +100,41 @@ func webhookSchemeOK(raw string) bool {
 	return err == nil && (parsed.Scheme == "http" || parsed.Scheme == "https") && parsed.Hostname() != ""
 }
 
-// blockedNetworks are reserved or translated ranges that can reach an
-// internal address: shared address space, NAT64 and 6to4 (which embed an
-// IPv4 address), "this network", benchmarking and the reserved block.
-var blockedNetworks = func() []*net.IPNet {
-	var out []*net.IPNet
-	for _, cidr := range []string{"100.64.0.0/10", "64:ff9b::/96", "64:ff9b:1::/48", "2002::/16", "0.0.0.0/8", "198.18.0.0/15", "240.0.0.0/4"} {
-		_, network, err := net.ParseCIDR(cidr)
-		if err != nil {
-			panic(err)
-		}
-		out = append(out, network)
+// errBlockedDestination is the dialer's refusal of an address it may not
+// connect to.
+var errBlockedDestination = errors.New("webhook: internal network address rejected")
+
+func mustCIDR(cidr string) *net.IPNet {
+	_, network, err := net.ParseCIDR(cidr)
+	if err != nil {
+		panic(err)
 	}
-	return out
-}()
+	return network
+}
+
+// blockedNetworks are reserved ranges that reach nothing public: shared
+// address space, local-use NAT64, "this network", benchmarking and the
+// reserved block.
+var blockedNetworks = []*net.IPNet{mustCIDR("100.64.0.0/10"), mustCIDR("64:ff9b:1::/48"), mustCIDR("0.0.0.0/8"), mustCIDR("198.18.0.0/15"), mustCIDR("240.0.0.0/4")}
+
+// The well-known NAT64 prefix and 6to4 embed an IPv4 address, which decides:
+// an IPv6-only network with DNS64 reaches public hosts through them.
+var (
+	nat64Prefix = mustCIDR("64:ff9b::/96")
+	sixToFour   = mustCIDR("2002::/16")
+)
 
 func blockedIP(ip net.IP) bool {
 	if ip == nil || !ip.IsGlobalUnicast() || ip.IsLoopback() || ip.IsPrivate() || ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast() || ip.IsUnspecified() {
 		return true
+	}
+	if ip.To4() == nil {
+		switch v6 := ip.To16(); {
+		case nat64Prefix.Contains(ip):
+			return blockedIP(net.IPv4(v6[12], v6[13], v6[14], v6[15]))
+		case sixToFour.Contains(ip):
+			return blockedIP(net.IPv4(v6[2], v6[3], v6[4], v6[5]))
+		}
 	}
 	for _, network := range blockedNetworks {
 		if network.Contains(ip) {
@@ -167,7 +184,7 @@ func webhookDialer(allowPrivate bool, lookupIP func(context.Context, string, str
 		var lastErr error
 		for _, ip := range ips {
 			if !allowPrivate && blockedIP(ip) {
-				return nil, fmt.Errorf("webhook: internal network address rejected (%s)", ip)
+				return nil, fmt.Errorf("%w (%s)", errBlockedDestination, ip)
 			}
 		}
 		for _, ip := range ips {

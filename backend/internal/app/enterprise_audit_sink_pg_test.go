@@ -6,8 +6,10 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"net/http"
 	"slices"
 	"strings"
 	"sync"
@@ -16,17 +18,21 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/wnsdy95/cxthub/backend/internal/adapters/federation"
+	"github.com/wnsdy95/cxthub/backend/internal/adapters/webhookdelivery"
 	"github.com/wnsdy95/cxthub/backend/internal/domain"
 	"github.com/wnsdy95/cxthub/backend/internal/ports/outbound"
 )
 
-// fakeAuditSink records the batches it is sent and answers status, or fail.
-// A delivery to hold waits until release is closed.
+// fakeAuditSink records the batches it is sent and answers status, or fail;
+// a batch holding the event refuse names is answered 422. A delivery to hold
+// waits until release is closed.
 type fakeAuditSink struct {
 	mu         sync.Mutex
 	status     int
 	retryAfter time.Duration
 	fail       error
+	refuse     string
 	hold       string
 	release    chan struct{}
 	sent       []outbound.AuditSinkRequest
@@ -48,6 +54,9 @@ func (f *fakeAuditSink) SendAuditBatch(ctx context.Context, r outbound.AuditSink
 	f.sent = append(f.sent, r)
 	if f.fail != nil {
 		return outbound.AuditSinkResponse{}, f.fail
+	}
+	if f.refuse != "" && bytes.Contains(r.Body, []byte(f.refuse)) {
+		return outbound.AuditSinkResponse{Status: http.StatusUnprocessableEntity}, nil
 	}
 	return outbound.AuditSinkResponse{Status: f.status, RetryAfter: f.retryAfter}, nil
 }
@@ -194,7 +203,7 @@ func TestPGEnterpriseAuditSink(t *testing.T) {
 		t.Fatal(err)
 	}
 	if !view.Configured || !strings.HasPrefix(view.SigningSecret, "cxtsink_") || view.HeaderName != "Authorization" || view.Pending != 3 || view.State != "ok" ||
-		view.Origin != "https://siem.example.test" || view.URLHint != "/services/…?…" {
+		view.Origin != "https://siem.example.test" || view.URLHint != "/serv…/…?…" {
 		t.Fatalf("configured %+v", view)
 	}
 	secret := view.SigningSecret
@@ -302,7 +311,10 @@ func TestPGEnterpriseAuditSink(t *testing.T) {
 	// another host or port needs the header's value again, and so does
 	// another header name.
 	sent := sink.count()
-	for _, moved := range []string{"https://attacker.example.net/intake", "https://siem.example.test:8443/v2", "https://SIEM.example.test.attacker.example.net/v2"} {
+	for _, moved := range []string{"https://attacker.example.net/intake", "https://siem.example.test:8443/v2", "https://SIEM.example.test.attacker.example.net/v2",
+		// A host that differs only by a Unicode case fold, and its IDNA
+		// form: neither keeps the header.
+		"https://s\u0130em.example.test/v2", "https://s%C4%B0em.example.test/v2", "https://xn--sem-zfa.example.test/v2"} {
 		if _, err := s.ConfigureAuditSink(ctx, owner, ep, AuditSinkInput{URL: moved, HeaderName: "Authorization", Revision: view.Revision}); !errors.Is(err, domain.ErrValidation) {
 			t.Fatalf("the header kept for %s: %v", moved, err)
 		}
@@ -472,29 +484,76 @@ func TestPGEnterpriseAuditSinkBounds(t *testing.T) {
 		t.Fatalf("batch sizes %v", sizes)
 	}
 
-	// 422 on a single event, three times: it is skipped, recorded, and the
-	// next event goes.
+	// One event refused on its own three times is not skipped while the
+	// endpoint refuses everything: without another event it is sent again,
+	// and the event after it, sent alone, is refused too, which starts the
+	// count again.
 	auditSinkRename(t, s, owner, ep, "Refused")
 	auditSinkExec(t, db, `UPDATE enterprise_audit_sinks SET batch_limit=1 WHERE enterprise_id=$1`, ep)
 	sink.set(422, nil)
 	var refused string
-	for attempt := 1; attempt <= domain.AuditSinkRejectionsToSkip; attempt++ {
+	send := func(what string) []domain.EnterpriseAuditEvent {
+		t.Helper()
 		due()
 		auditSinkProcess(t, worker, true)
 		_, events := sink.last(t)
-		if len(events) != 1 || refused != "" && events[0].ID != refused {
+		if len(events) != 1 {
+			t.Fatalf("%s sent %+v", what, events)
+		}
+		return events
+	}
+	for attempt := 1; attempt <= domain.AuditSinkRejectionsToSkip+1; attempt++ {
+		events := send("a refused event")
+		if refused != "" && events[0].ID != refused {
 			t.Fatalf("attempt %d sent %+v", attempt, events)
 		}
 		refused = events[0].ID
 	}
+	skips := func() int {
+		t.Helper()
+		log, err := f.st.ListEnterpriseAudit(ctx, ep, 100)
+		if err != nil {
+			t.Fatal(err)
+		}
+		n := 0
+		for _, e := range log {
+			if e.Action == "enterprise.audit_sink.event_skipped" {
+				n++
+			}
+		}
+		return n
+	}
+	auditSinkRename(t, s, owner, ep, "Probe")
+	if probe := send("the probe"); probe[0].ID == refused || probe[0].Action != "enterprise.updated" {
+		t.Fatalf("the probe %+v", probe)
+	}
+	if view, _ = s.GetAuditSinkView(ctx, owner, ep); skips() != 0 || view.Pending != 2 {
+		t.Fatalf("skipped while the endpoint refuses everything: %d, %+v", skips(), view)
+	}
+	// The endpoint refuses that event only: three more refusals, then the
+	// event after it is accepted alone, and the refused one is skipped and
+	// recorded.
+	sink.set(200, nil)
+	sink.refuse = refused
+	for attempt := 1; attempt <= domain.AuditSinkRejectionsToSkip; attempt++ {
+		if events := send("the refused event again"); events[0].ID != refused {
+			t.Fatalf("attempt %d sent %+v", attempt, events)
+		}
+	}
+	if probe := send("the probe again"); probe[0].ID == refused {
+		t.Fatalf("the probe %+v", probe)
+	}
 	log, err := f.st.ListEnterpriseAudit(ctx, ep, 10)
-	if err != nil || log[0].Action != "enterprise.audit_sink.event_skipped" || log[0].TargetID != refused || log[0].ActorID != "system" {
+	if err != nil || log[0].Action != "enterprise.audit_sink.event_skipped" || log[0].TargetID != refused || log[0].ActorID != "system" || skips() != 1 {
 		t.Fatalf("the skip in the log %+v %v", log, err)
 	}
-	sink.set(200, nil)
+	sink.refuse = ""
 	auditSinkProcess(t, worker, true)
 	if _, events := sink.last(t); len(events) != 1 || events[0].Action != "enterprise.audit_sink.event_skipped" {
 		t.Fatalf("after the skip %+v", events)
+	}
+	if view, _ = s.GetAuditSinkView(ctx, owner, ep); view.Pending != 0 || view.Failures != 0 {
+		t.Fatalf("after the skip %+v", view)
 	}
 
 	// The settings page counts at most a thousand events.
@@ -702,5 +761,74 @@ func TestPGEnterpriseAuditSinkKeyRotation(t *testing.T) {
 	auditSinkProcess(t, worker, true)
 	if request, _ := sink.last(t); request.URL != endpoint || !slices.Equal(request.Secrets, []string{view.SigningSecret, first.SigningSecret}) || request.HeaderValue != "datadog-key" {
 		t.Fatalf("after rotation %+v", request)
+	}
+}
+
+// Through the production sender, a sink whose endpoint is an internal
+// address is refused at the connection, and the page says so:
+// blocked_destination, not a transport failure.
+func TestPGEnterpriseAuditSinkRealSenderRefusesInternalAddresses(t *testing.T) {
+	f := newFederationFixture(t)
+	s := f.team.identity
+	ctx := systemTestContext()
+	owner, ep := f.team.owner.ID, f.enterprise.ID
+	auditSinkDB(t, ep)
+	s.WithAuditSink(f.vault, webhookdelivery.NewAuditSinkSender())
+	worker, _ := s.AuditSinkWorker()
+	if _, err := s.ConfigureAuditSink(ctx, owner, ep, AuditSinkInput{URL: "https://127.0.0.1:9/intake"}); err != nil {
+		t.Fatal(err)
+	}
+	auditSinkProcess(t, worker, true)
+	if view, _ := s.GetAuditSinkView(ctx, owner, ep); view.LastError != "blocked_destination" || view.Failures != 1 || view.Pending == 0 {
+		t.Fatalf("an internal endpoint %+v", view)
+	}
+	if test, err := s.TestAuditSink(ctx, owner, ep); err != nil || test.Delivered || test.Error != "blocked_destination" {
+		t.Fatalf("a test of an internal endpoint %+v %v", test, err)
+	}
+}
+
+// A sink whose sealed values this server's key cannot open (the key that
+// sealed them is gone) is replaced whole: a save that keeps anything is
+// refused with what to give, and one that gives the URL and the header's
+// value gets a new signing key, with no replaced key to sign along.
+func TestPGEnterpriseAuditSinkUnreadableSeals(t *testing.T) {
+	f := newFederationFixture(t)
+	s := f.team.identity
+	ctx := systemTestContext()
+	owner, ep := f.team.owner.ID, f.enterprise.ID
+	db := auditSinkDB(t, ep)
+	sink := &fakeAuditSink{status: 200}
+	s.WithAuditSink(f.vault, sink)
+	first, err := s.ConfigureAuditSink(ctx, owner, ep, AuditSinkInput{URL: "https://siem.example.test/intake", HeaderName: "Authorization", HeaderValue: "Splunk old"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The same values sealed under another key.
+	other, err := federation.NewVault(base64.StdEncoding.EncodeToString([]byte(strings.Repeat("y", 32))))
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.WithAuditSink(other, sink)
+	for name, in := range map[string]AuditSinkInput{
+		"keeping everything":  {HeaderName: "Authorization", Revision: first.Revision},
+		"keeping the header":  {URL: "https://siem.example.test/intake", HeaderName: "Authorization", Revision: first.Revision},
+		"keeping the address": {HeaderName: "Authorization", HeaderValue: "Splunk new", Revision: first.Revision},
+	} {
+		if _, err := s.ConfigureAuditSink(ctx, owner, ep, in); !errors.Is(err, domain.ErrValidation) || !strings.Contains(err.Error(), "replace the sink whole") {
+			t.Fatalf("an unreadable sink saved %s: %v", name, err)
+		}
+	}
+	replaced, err := s.ConfigureAuditSink(ctx, owner, ep, AuditSinkInput{URL: "https://siem.example.test/intake", HeaderName: "Authorization", HeaderValue: "Splunk new", Revision: first.Revision})
+	if err != nil || !strings.HasPrefix(replaced.SigningSecret, "cxtsink_") || replaced.SigningSecret == first.SigningSecret || replaced.PreviousKeyUntil != nil {
+		t.Fatalf("replaced %+v %v", replaced, err)
+	}
+	var previous string
+	if err := db.QueryRow(ctx, `SELECT sealed_previous_secret FROM enterprise_audit_sinks WHERE enterprise_id=$1`, ep).Scan(&previous); err != nil || previous != "" {
+		t.Fatalf("a replaced key kept %q %v", previous, err)
+	}
+	worker, _ := s.AuditSinkWorker()
+	auditSinkProcess(t, worker, true)
+	if request, _ := sink.last(t); request.HeaderValue != "Splunk new" || !slices.Equal(request.Secrets, []string{replaced.SigningSecret}) {
+		t.Fatalf("after the replacement %+v", request)
 	}
 }

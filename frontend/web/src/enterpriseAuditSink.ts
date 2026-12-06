@@ -44,12 +44,17 @@ export function auditSinkOrigin(raw: string): string {
 }
 
 /**
- * Whether saving a typed URL needs the header's value again: the sink keeps a
- * header, and the URL leaves its origin. The server refuses it otherwise.
+ * Why saving the form needs the header's value, as the server would refuse it
+ * without: a header named on a new sink ('new'), a header name other than the
+ * stored one ('name'), or a typed URL that leaves the stored origin ('host').
+ * '' when the stored value may be kept, or there is no header.
  */
-export function auditSinkNeedsHeaderValue(view: Pick<AuditSinkView, 'configured' | 'origin' | 'header_name'> | undefined, form: { url: string; header_name: string }): boolean {
-  if (!view?.configured || !form.header_name.trim() || !form.url.trim()) return false;
-  return auditSinkOrigin(form.url) !== view.origin;
+export function auditSinkHeaderValueNeeded(view: Pick<AuditSinkView, 'configured' | 'origin' | 'header_name'> | undefined, form: { url: string; header_name: string }): '' | 'new' | 'name' | 'host' {
+  if (!form.header_name) return '';
+  if (!view?.configured) return 'new';
+  if (form.header_name !== (view.header_name ?? '')) return 'name';
+  if (form.url.trim() && auditSinkOrigin(form.url) !== view.origin) return 'host';
+  return '';
 }
 
 /** The number of waiting events as the page shows it: 1000+ past the count's bound. */

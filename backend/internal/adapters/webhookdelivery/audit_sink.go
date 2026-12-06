@@ -76,6 +76,9 @@ func (sender *AuditSinkSender) SendAuditBatch(ctx context.Context, batch outboun
 		message.Header.Set(batch.HeaderName, batch.HeaderValue)
 	}
 	response, err := sender.client.Do(message)
+	if errors.Is(err, errBlockedDestination) {
+		return outbound.AuditSinkResponse{}, &outbound.NotificationSendError{Reason: "blocked_destination", Cause: err}
+	}
 	if err != nil {
 		return outbound.AuditSinkResponse{}, &outbound.NotificationSendError{Reason: "transport_failed", Cause: err}
 	}

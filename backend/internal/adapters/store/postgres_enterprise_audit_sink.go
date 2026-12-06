@@ -17,13 +17,13 @@ import (
 var _ outbound.EnterpriseAuditSinkStore = (*PostgresStore)(nil)
 
 const enterpriseAuditSinkColumns = `enterprise_id, revision, origin, url_hint, sealed_url, header_name, sealed_header, sealed_secret, sealed_previous_secret, previous_secret_until,
-	failures, failing_since, next_attempt, batch_limit, rejections, suspended_at, lease_id, lease_until,
+	failures, failing_since, next_attempt, batch_limit, rejections, refused_event, suspended_at, lease_id, lease_until,
 	last_attempt_at, coalesce(last_status, 0), last_error, last_delivered_at, created_by, created_at, updated_at`
 
 func scanEnterpriseAuditSink(row pgx.Row) (domain.EnterpriseAuditSink, error) {
 	var s domain.EnterpriseAuditSink
 	err := row.Scan(&s.EnterpriseID, &s.Revision, &s.Origin, &s.URLHint, &s.SealedURL, &s.HeaderName, &s.SealedHeader, &s.SealedSecret, &s.SealedPreviousSecret, &s.PreviousSecretUntil,
-		&s.Failures, &s.FailingSince, &s.NextAttempt, &s.BatchLimit, &s.Rejections, &s.SuspendedAt, &s.LeaseID, &s.LeaseUntil,
+		&s.Failures, &s.FailingSince, &s.NextAttempt, &s.BatchLimit, &s.Rejections, &s.RefusedEvent, &s.SuspendedAt, &s.LeaseID, &s.LeaseUntil,
 		&s.LastAttemptAt, &s.LastStatus, &s.LastError, &s.LastDeliveredAt, &s.CreatedBy, &s.CreatedAt, &s.UpdatedAt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return s, domain.ErrNotFound
@@ -53,7 +53,7 @@ func (s *PostgresStore) PutEnterpriseAuditSink(ctx context.Context, sink domain.
 		ON CONFLICT (enterprise_id) DO UPDATE SET revision=excluded.revision, origin=excluded.origin, url_hint=excluded.url_hint, sealed_url=excluded.sealed_url,
 			header_name=excluded.header_name, sealed_header=excluded.sealed_header, sealed_secret=excluded.sealed_secret,
 			sealed_previous_secret=excluded.sealed_previous_secret, previous_secret_until=excluded.previous_secret_until,
-			failures=0, failing_since=NULL, next_attempt=excluded.next_attempt, batch_limit=100, rejections=0, suspended_at=NULL,
+			failures=0, failing_since=NULL, next_attempt=excluded.next_attempt, batch_limit=100, rejections=0, refused_event='', suspended_at=NULL,
 			lease_id='', lease_until=NULL, last_error='', updated_at=excluded.updated_at`,
 		sink.EnterpriseID, sink.Revision, sink.Origin, sink.URLHint, sink.SealedURL, sink.HeaderName, sink.SealedHeader, sink.SealedSecret,
 		sink.SealedPreviousSecret, sink.PreviousSecretUntil, sink.UpdatedAt, sink.CreatedBy, sink.CreatedAt)
@@ -97,24 +97,22 @@ func (s *PostgresStore) ClaimEnterpriseAuditDelivery(ctx context.Context, now ti
 	if err != nil {
 		return domain.EnterpriseAuditDelivery{}, err
 	}
-	rows, err := s.db(ctx).Query(ctx, `SELECT e.id, e.enterprise_id, e.actor_id, e.action, e.target_id, e.created_at
-		FROM enterprise_audit_outbox o JOIN enterprise_audit_events e ON e.id = o.event_id AND e.enterprise_id = o.enterprise_id
-		WHERE o.enterprise_id=$1 ORDER BY o.created_at, o.event_id LIMIT $2`, sink.EnterpriseID, min(max(sink.BatchLimit, 1), domain.AuditSinkBatch))
-	if err != nil {
-		return domain.EnterpriseAuditDelivery{}, err
-	}
 	out := domain.EnterpriseAuditDelivery{Sink: sink, Events: []domain.EnterpriseAuditEvent{}}
-	for rows.Next() {
-		var e domain.EnterpriseAuditEvent
-		if err := rows.Scan(&e.ID, &e.EnterpriseID, &e.ActorID, &e.Action, &e.TargetID, &e.CreatedAt); err != nil {
-			rows.Close()
+	// After an event was refused on its own too often, the event after it is
+	// sent alone: the probe. Without another event, the refused one is sent
+	// again.
+	if sink.RefusedEvent != "" {
+		if out.Events, err = s.enterpriseAuditOutbox(ctx, sink.EnterpriseID, sink.RefusedEvent, 1); err != nil {
 			return domain.EnterpriseAuditDelivery{}, err
 		}
-		out.Events = append(out.Events, e)
+		if len(out.Events) > 0 {
+			out.Probing = sink.RefusedEvent
+		}
 	}
-	rows.Close()
-	if err := rows.Err(); err != nil {
-		return domain.EnterpriseAuditDelivery{}, err
+	if len(out.Events) == 0 {
+		if out.Events, err = s.enterpriseAuditOutbox(ctx, sink.EnterpriseID, "", min(max(sink.BatchLimit, 1), domain.AuditSinkBatch)); err != nil {
+			return domain.EnterpriseAuditDelivery{}, err
+		}
 	}
 	if len(out.Events) == 0 {
 		// The outbox emptied in between (the sink was removed or suspended):
@@ -125,6 +123,27 @@ func (s *PostgresStore) ClaimEnterpriseAuditDelivery(ctx context.Context, now ti
 		return domain.EnterpriseAuditDelivery{}, domain.ErrNotFound
 	}
 	return out, nil
+}
+
+// enterpriseAuditOutbox answers the oldest events still to deliver to an
+// enterprise's sink, but the one named by except.
+func (s *PostgresStore) enterpriseAuditOutbox(ctx context.Context, enterpriseID, except string, limit int) ([]domain.EnterpriseAuditEvent, error) {
+	rows, err := s.db(ctx).Query(ctx, `SELECT e.id, e.enterprise_id, e.actor_id, e.action, e.target_id, e.created_at
+		FROM enterprise_audit_outbox o JOIN enterprise_audit_events e ON e.id = o.event_id AND e.enterprise_id = o.enterprise_id
+		WHERE o.enterprise_id=$1 AND o.event_id <> $2 ORDER BY o.created_at, o.event_id LIMIT $3`, enterpriseID, except, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	events := []domain.EnterpriseAuditEvent{}
+	for rows.Next() {
+		var e domain.EnterpriseAuditEvent
+		if err := rows.Scan(&e.ID, &e.EnterpriseID, &e.ActorID, &e.Action, &e.TargetID, &e.CreatedAt); err != nil {
+			return nil, err
+		}
+		events = append(events, e)
+	}
+	return events, rows.Err()
 }
 
 func (s *PostgresStore) FinishEnterpriseAuditDelivery(ctx context.Context, sink domain.EnterpriseAuditSink, result domain.AuditSinkResult, now time.Time) (bool, error) {
@@ -144,10 +163,10 @@ func (s *PostgresStore) FinishEnterpriseAuditDelivery(ctx context.Context, sink 
 			suspended = now
 		}
 		tag, err := tx.Exec(ctx, `UPDATE enterprise_audit_sinks SET lease_id='', lease_until=NULL, failures=$3, failing_since=$4, next_attempt=$5, batch_limit=$6, rejections=$7,
-				suspended_at=coalesce($8, suspended_at), last_status=$9, last_error=$10, last_delivered_at=coalesce($11, last_delivered_at)
+				suspended_at=coalesce($8, suspended_at), last_status=$9, last_error=$10, last_delivered_at=coalesce($11, last_delivered_at), refused_event=$12
 			WHERE enterprise_id=$1 AND lease_id=$2`,
 			sink.EnterpriseID, sink.LeaseID, result.Failures, result.FailingSince, result.NextAttempt, result.BatchLimit, result.Rejections,
-			suspended, status, result.Error, delivered)
+			suspended, status, result.Error, delivered, result.RefusedEvent)
 		if err != nil || tag.RowsAffected() != 1 {
 			return err
 		}

@@ -5,13 +5,20 @@
 -- lines, each batch signed with HMAC-SHA256 under a key the server generated
 -- and showed the owner once.
 --
+-- Run schemas/db/runtime_rights/0193.sql right after this migration and
+-- before starting the API of this release: recording any enterprise audit
+-- event, SSO sign-ins included, reads enterprise_audit_sinks, so that API
+-- checks its account's rights on both tables at start and refuses to start
+-- without them.
+--
 -- enterprise_audit_sinks holds the endpoint and its delivery state. The
 -- endpoint's URL (its path or query often carries a token), the header's
 -- value and the signing keys are sealed with the API's identity encryption
 -- key (CXT_IDENTITY_ENCRYPTION_KEY or its keyring), bound to the enterprise
 -- and the sink's revision, the header also to the endpoint's origin, and take
--- part in cxt-admin identity-keys rotation. Only the origin (scheme, host and
--- port) and a masked hint of the path are kept in clear, for display.
+-- part in cxt-admin identity-keys rotation. Only the origin (scheme, the
+-- host in lower-case ASCII, and the port) and a masked hint of the path are
+-- kept in clear, for display.
 -- revision changes with every configuration change. previous_secret signs
 -- along with the new key for a day after the key is replaced.
 --
@@ -20,9 +27,12 @@
 -- next_attempt and the last_* columns record the backoff and what the
 -- endpoint last answered. batch_limit shrinks when the endpoint refuses a
 -- batch as too large or malformed, and rejections counts the refusals of a
--- single event, which is skipped after three. A sink failing for 7 days is
--- suspended (suspended_at): nothing more is queued for it until an owner
--- saves it again.
+-- single event. After three, refused_event names it and the event after it
+-- is sent alone: the refused event is skipped only if the endpoint accepts
+-- that one; otherwise the endpoint is at fault and the count starts again. A
+-- sink failing for 7 days, at least 10 times in a row, is suspended
+-- (suspended_at): nothing more is queued for it until an owner saves it
+-- again.
 --
 -- enterprise_audit_outbox names the events still to deliver. The row is
 -- written in the same statement as the audit event, while the enterprise has
@@ -33,7 +43,7 @@
 CREATE TABLE enterprise_audit_sinks (
     enterprise_id          TEXT        PRIMARY KEY REFERENCES enterprises (id),
     revision               TEXT        NOT NULL CHECK (revision ~ '^as_[0-9a-f]{32}$'),
-    origin                 TEXT        NOT NULL CHECK (origin ~ '^https://[^/?#[:space:]]+$' AND length(origin) <= 300),
+    origin                 TEXT        NOT NULL CHECK (origin ~ '^https://[][a-z0-9.:-]+$' AND length(origin) <= 300),
     url_hint               TEXT        NOT NULL CHECK (length(url_hint) <= 64),
     sealed_url             TEXT        NOT NULL CHECK (sealed_url <> ''),
     header_name            TEXT        NOT NULL DEFAULT '' CHECK (header_name ~ '^([A-Za-z0-9!#$%&''*+.^_`|~-]{1,64})?$'),
@@ -46,6 +56,7 @@ CREATE TABLE enterprise_audit_sinks (
     next_attempt           TIMESTAMPTZ NOT NULL,
     batch_limit            INTEGER     NOT NULL DEFAULT 100 CHECK (batch_limit BETWEEN 1 AND 100),
     rejections             INTEGER     NOT NULL DEFAULT 0 CHECK (rejections >= 0),
+    refused_event          TEXT        NOT NULL DEFAULT '',
     suspended_at           TIMESTAMPTZ,
     lease_id               TEXT        NOT NULL DEFAULT '',
     lease_until            TIMESTAMPTZ,

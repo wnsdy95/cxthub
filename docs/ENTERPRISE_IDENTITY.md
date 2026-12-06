@@ -386,21 +386,28 @@ how delivery goes; only owners change it, send a test batch or stop it.
   waiting sink due at once.
 - **Refused batches:** a batch the endpoint refuses with 413, 400 or 422 is
   halved and sent again at once, down to one event; the batch grows back,
-  doubling, after each delivery. A single event refused that way three times
-  is skipped: it leaves the outbox, stays in the audit log and its export, and
-  the skip is recorded as `enterprise.audit_sink.event_skipped` (the event's
-  ID) and logged for the operator.
-- **Suspension:** a sink that has delivered nothing for 7 days is suspended at
-  its next failure: the waiting events are dropped from the outbox, nothing new
-  is queued, and the page says so. The suspension is recorded as
-  `enterprise.audit_sink.suspended` and logged for the operator; there is no
-  e-mail. The audit log and its export keep every event. An owner resumes
+  doubling, after each delivery. Audit lines have one shape, so an endpoint
+  that refuses one usually refuses all (a wrong index, say): after a single
+  event's third refusal, the event after it is sent alone. Only if the
+  endpoint accepts that one is the refused event skipped: it leaves the
+  outbox, stays in the audit log and its export, and the skip is recorded as
+  `enterprise.audit_sink.event_skipped` (the event's ID) and logged for the
+  operator. If the endpoint refuses that one too, nothing is skipped: the
+  attempt counts as an ordinary failure and the oldest event is tried again.
+- **Suspension:** a sink that has failed at least 10 times in a row and
+  delivered nothing for 7 days is suspended at its next failure: the waiting
+  events are dropped from the outbox, nothing new is queued, and every page of
+  the enterprise says so to its owners and admins. The suspension is recorded
+  as `enterprise.audit_sink.suspended` and logged for the operator; there is
+  no e-mail. The audit log and its export keep every event. An owner resumes
   delivery by saving the sink again, after fixing the endpoint.
 - **Removal:** stopping delivery drops the events not yet delivered; they are
   never sent, and stay in the audit log and its export.
-- **Connections:** https only, no credentials in the URL, no redirects
-  followed, five seconds per request, and internal and reserved network
-  addresses refused at every connection, as for repository webhooks. The
+- **Connections:** https only, no credentials in the URL, a host in ASCII (an
+  internationalised name in its `xn--` form), no redirects followed, five
+  seconds per request, and internal and reserved network addresses refused at
+  every connection (`blocked_destination`), as for repository webhooks; behind
+  NAT64 (`64:ff9b::/96`) or 6to4 the embedded IPv4 address decides. The
   development override `CXT_ALLOW_PRIVATE_WEBHOOK` does not apply to audit
   sinks.
 - **Secrets:** the endpoint's URL (its path or query often carries a token),
@@ -409,12 +416,15 @@ how delivery goes; only owners change it, send a test batch or stop it.
   also to the endpoint's origin (scheme, host and port), and rewrapped by
   `cxt-admin identity-keys` like the identity connections' secrets. None is
   ever returned. The page shows admins the endpoint's origin, and owners also
-  a masked hint of its path (`/services/…?…`). A change may leave the URL
+  a masked hint of its path: at most the first four characters of its first
+segment (`/serv…/…?…`). A change may leave the URL
   empty to keep the endpoint. The stored header value is kept only while the
   origin stays the same: moving the endpoint to another host or port needs the
   header's value again (422 otherwise), so a stored credential is never sent
-  to another host. Without the key (or on the FS development store) the page
-  says delivery is unavailable.
+  to another host; so does another header name. Without the key (or on the
+  FS development store) the page says delivery is unavailable. If the key
+  that sealed the stored values is gone, the sink is replaced whole: the URL,
+  the header's value, and a new signing key.
 - **Plan:** creating or changing the sink needs the Enterprise subscription
   (402 otherwise). While the plan has lapsed, delivery goes on, and the sink in
   place may get new credentials (the same endpoint and header name); stopping

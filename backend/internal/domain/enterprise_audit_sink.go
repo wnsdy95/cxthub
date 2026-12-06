@@ -37,7 +37,8 @@ const (
 	// an owner saves it again.
 	AuditSinkSuspendAfter = 7 * 24 * time.Hour
 	// AuditSinkRejectionsToSkip is how many times the endpoint refuses a
-	// single event as malformed (400, 413 or 422) before it is skipped.
+	// single event as malformed (400, 413 or 422) before the next event is
+	// sent alone: the refused one is skipped only if that one is accepted.
 	AuditSinkRejectionsToSkip = 3
 	// AuditSinkPreviousKeyGrace is how long a replaced signing key still
 	// signs, along with the new one.
@@ -75,11 +76,15 @@ type EnterpriseAuditSink struct {
 	// BatchLimit is how many events a delivery carries; it shrinks when the
 	// endpoint refuses a batch as too large or malformed. Rejections counts
 	// the refusals of a single event.
-	BatchLimit  int
-	Rejections  int
-	SuspendedAt *time.Time
-	LeaseID     string
-	LeaseUntil  *time.Time
+	BatchLimit int
+	Rejections int
+	// RefusedEvent is the event refused AuditSinkRejectionsToSkip times on
+	// its own; the next attempt sends the event after it alone, and skips it
+	// only if the endpoint accepts that one.
+	RefusedEvent string
+	SuspendedAt  *time.Time
+	LeaseID      string
+	LeaseUntil   *time.Time
 	// The last attempt: when, its HTTP status (0 when none came back), its
 	// error code ("" after a success), and the last accepted delivery.
 	LastAttemptAt   *time.Time
@@ -182,6 +187,9 @@ type AuditSinkView struct {
 type EnterpriseAuditDelivery struct {
 	Sink   EnterpriseAuditSink
 	Events []EnterpriseAuditEvent
+	// Probing is the sink's refused event when Events is the one event after
+	// it, sent alone to tell a malformed event from a refusing endpoint.
+	Probing string
 }
 
 // AuditSinkResult is a delivery attempt's outcome and the sink's state after
@@ -198,6 +206,7 @@ type AuditSinkResult struct {
 	NextAttempt  time.Time
 	BatchLimit   int
 	Rejections   int
+	RefusedEvent string
 	// Suspend suspends the sink and empties its outbox.
 	Suspend bool
 }
@@ -215,7 +224,9 @@ var auditSinkReservedHeaders = map[string]bool{
 }
 
 // ValidateAuditSinkURL accepts an absolute https URL without credentials or
-// a fragment. Where it may connect is checked again for every connection.
+// a fragment, whose host is ASCII: a DNS name (an internationalised one in
+// its xn-- form) or an IP address. Where it may connect is checked again for
+// every connection.
 func ValidateAuditSinkURL(raw string) error {
 	if len(raw) > auditSinkMaxURL || strings.TrimSpace(raw) != raw || raw == "" {
 		return ErrValidation
@@ -224,7 +235,38 @@ func ValidateAuditSinkURL(raw string) error {
 	if err != nil || u.Scheme != "https" || u.Hostname() == "" || u.User != nil || u.Fragment != "" || u.Opaque != "" || strings.ContainsAny(raw, " \t\r\n") {
 		return ErrValidation
 	}
+	if !auditSinkASCIIHost(u.Hostname()) {
+		return ErrValidation
+	}
 	return nil
+}
+
+// auditSinkASCIIHost accepts a host of ASCII letters, digits, dots and
+// hyphens, or an IP address without a zone. A host of other characters is
+// refused, not folded: a Unicode case fold (U+0130 to "i") or an IDNA
+// mapping would make the origin compared differ from the one dialled.
+func auditSinkASCIIHost(host string) bool {
+	if ip := net.ParseIP(host); ip != nil {
+		return !strings.Contains(host, "%")
+	}
+	for i := 0; i < len(host); i++ {
+		c := host[i]
+		if !(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '.' || c == '-') {
+			return false
+		}
+	}
+	return true
+}
+
+// asciiLower lowers ASCII letters only.
+func asciiLower(s string) string {
+	b := []byte(s)
+	for i, c := range b {
+		if c >= 'A' && c <= 'Z' {
+			b[i] = c + 'a' - 'A'
+		}
+	}
+	return string(b)
 }
 
 // AuditSinkOrigin answers the origin a URL connects to: https, the host in
@@ -234,7 +276,7 @@ func AuditSinkOrigin(raw string) (string, error) {
 		return "", err
 	}
 	u, _ := url.Parse(raw)
-	host := strings.ToLower(u.Hostname())
+	host := asciiLower(u.Hostname())
 	if strings.Contains(host, ":") {
 		host = "[" + host + "]"
 	}
@@ -248,9 +290,9 @@ func AuditSinkOrigin(raw string) (string, error) {
 	return origin, nil
 }
 
-// AuditSinkURLHint masks a URL for its owners: its first path segment, cut
-// short, and "…" for the rest of the path and for a query. A token in the
-// path or the query is never shown.
+// AuditSinkURLHint masks a URL for its owners: at most the first four
+// characters of its first path segment, and "…" for the rest of it, the rest
+// of the path and a query. A token in the path or the query is never shown.
 func AuditSinkURLHint(raw string) string {
 	u, err := url.Parse(raw)
 	if err != nil {
@@ -260,8 +302,8 @@ func AuditSinkURLHint(raw string) string {
 	hint := "/"
 	if path != "" {
 		first, rest, _ := strings.Cut(path, "/")
-		if len(first) > 16 {
-			first = first[:12] + "…"
+		if len(first) > 4 {
+			first = first[:4] + "…"
 		}
 		hint += first
 		if rest != "" {

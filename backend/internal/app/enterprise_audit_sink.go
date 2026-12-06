@@ -157,11 +157,19 @@ func (s *IdentityService) ConfigureAuditSink(ctx context.Context, actor, id stri
 		if old.Revision != in.Revision {
 			return domain.ErrConflict
 		}
-		endpoint, oldEndpoint := in.URL, ""
+		// A stored value this server's key cannot open (the key that
+		// sealed it is gone) blocks no owner: the sink may be replaced
+		// whole, with its URL, its header's value and a new key.
+		endpoint, oldEndpoint, unreadable := in.URL, "", false
+		var oldSecret string
 		if old.Revision != "" {
-			if oldEndpoint, err = config.cipher.Open(old.URLPurpose(), old.SealedURL); err != nil {
-				return domain.ErrAuditSinkUnavailable
-			}
+			var urlErr, secretErr error
+			oldEndpoint, urlErr = config.cipher.Open(old.URLPurpose(), old.SealedURL)
+			oldSecret, secretErr = config.cipher.Open(old.SecretPurpose(), old.SealedSecret)
+			unreadable = urlErr != nil || secretErr != nil
+		}
+		if unreadable && (in.URL == "" || in.HeaderName != "" && in.HeaderValue == "") {
+			return fmt.Errorf("%w: this server's key cannot read the stored endpoint or signing key; replace the sink whole: give the URL and the header's value, and a new signing key is generated", domain.ErrValidation)
 		}
 		if endpoint == "" {
 			if old.Revision == "" {
@@ -206,22 +214,23 @@ func (s *IdentityService) ConfigureAuditSink(ctx context.Context, actor, id stri
 				return domain.ErrAuditSinkUnavailable
 			}
 		}
-		generated := old.Revision == "" || in.RotateSecret
+		generated := old.Revision == "" || in.RotateSecret || unreadable
 		secret, previous := "", ""
 		var previousUntil *time.Time
-		if old.Revision != "" {
-			if secret, err = config.cipher.Open(old.SecretPurpose(), old.SealedSecret); err != nil {
-				return domain.ErrAuditSinkUnavailable
-			}
+		if old.Revision != "" && !unreadable {
+			secret = oldSecret
+			// A replaced key this server cannot read any more is dropped:
+			// it would only have signed along with the current one.
 			if old.SealedPreviousSecret != "" && old.PreviousSecretUntil != nil && now.Before(*old.PreviousSecretUntil) {
-				if previous, err = config.cipher.Open(old.PreviousPurpose(), old.SealedPreviousSecret); err != nil {
-					return domain.ErrAuditSinkUnavailable
+				if previous, err = config.cipher.Open(old.PreviousPurpose(), old.SealedPreviousSecret); err == nil {
+					previousUntil = old.PreviousSecretUntil
+				} else {
+					previous = ""
 				}
-				previousUntil = old.PreviousSecretUntil
 			}
 		}
 		if generated {
-			if old.Revision != "" {
+			if old.Revision != "" && !unreadable {
 				until := now.Add(domain.AuditSinkPreviousKeyGrace)
 				previous, previousUntil = secret, &until
 			}
@@ -395,22 +404,32 @@ func deliverAuditBatch(ctx context.Context, config *auditSinkConfig, sink domain
 
 // auditSinkResult answers the sink's state after a delivery attempt of
 // events: what leaves the outbox, the next attempt, and whether the sink is
-// suspended.
-//   - Accepted: the events leave; the backoff resets and the batch grows back.
+// suspended. probing names the refused event when events is the probe sent
+// after it.
+//   - Accepted: the events leave, and so does a refused event the probe was
+//     sent after; the backoff resets and the batch grows back.
 //   - Refused as too large or malformed (413, 400, 422): a batch of several is
 //     halved and tried again at once; a single event is tried again after the
-//     backoff and skipped after the third refusal.
+//     backoff, and after the third refusal the event after it is sent alone.
+//     Audit lines have one shape, so an endpoint that refuses one usually
+//     refuses all (a wrong index, say): the refused event is skipped only if
+//     the endpoint accepts the probe.
+//   - A refused or failed probe is an ordinary failure: the endpoint is at
+//     fault, and the oldest event is tried again from the start.
 //   - Any other failure waits for the backoff.
 //
-// A sink that has delivered nothing for domain.AuditSinkSuspendAfter is
-// suspended.
-func auditSinkResult(sink domain.EnterpriseAuditSink, events []domain.EnterpriseAuditEvent, response outbound.AuditSinkResponse, code string, now time.Time) domain.AuditSinkResult {
-	result := domain.AuditSinkResult{Status: response.Status, Error: code, BatchLimit: max(sink.BatchLimit, 1), Rejections: sink.Rejections}
+// A sink that has failed at least domain.AuditSinkFailingAfter times in a
+// row, and delivered nothing for domain.AuditSinkSuspendAfter, is suspended.
+func auditSinkResult(sink domain.EnterpriseAuditSink, events []domain.EnterpriseAuditEvent, probing string, response outbound.AuditSinkResponse, code string, now time.Time) domain.AuditSinkResult {
+	result := domain.AuditSinkResult{Status: response.Status, Error: code, BatchLimit: max(sink.BatchLimit, 1), Rejections: sink.Rejections, RefusedEvent: sink.RefusedEvent}
 	if code == "" {
 		for _, e := range events {
 			result.Delivered = append(result.Delivered, e.ID)
 		}
-		result.NextAttempt, result.BatchLimit, result.Rejections = now, min(result.BatchLimit*2, domain.AuditSinkBatch), 0
+		if probing != "" {
+			result.Skipped = []string{probing}
+		}
+		result.NextAttempt, result.BatchLimit, result.Rejections, result.RefusedEvent = now, min(result.BatchLimit*2, domain.AuditSinkBatch), 0, ""
 		return result
 	}
 	result.Failures = sink.Failures + 1
@@ -420,15 +439,17 @@ func auditSinkResult(sink domain.EnterpriseAuditSink, events []domain.Enterprise
 	}
 	result.NextAttempt = now.Add(domain.AuditSinkBackoff(result.Failures, response.RetryAfter))
 	switch refused := response.Status == http.StatusRequestEntityTooLarge || response.Status == http.StatusBadRequest || response.Status == http.StatusUnprocessableEntity; {
+	case probing != "":
+		result.Rejections, result.RefusedEvent = 0, ""
 	case refused && len(events) > 1:
 		result.BatchLimit, result.NextAttempt = max(len(events)/2, 1), now
 	case refused:
 		result.BatchLimit, result.Rejections = 1, sink.Rejections+1
 		if result.Rejections >= domain.AuditSinkRejectionsToSkip {
-			result.Skipped, result.Rejections, result.NextAttempt = []string{events[0].ID}, 0, now
+			result.RefusedEvent = events[0].ID
 		}
 	}
-	if !result.FailingSince.After(now.Add(-domain.AuditSinkSuspendAfter)) {
+	if result.Failures >= domain.AuditSinkFailingAfter && !result.FailingSince.After(now.Add(-domain.AuditSinkSuspendAfter)) {
 		result.Suspend = true
 	}
 	return result
@@ -468,7 +489,7 @@ func (w *AuditSinkWorker) Process(ctx context.Context) (bool, error) {
 	sink, ep := delivery.Sink, delivery.Sink.EnterpriseID
 	response, code := deliverAuditBatch(ctx, w.config, sink, delivery.Events, time.Now().UTC())
 	now := time.Now().UTC()
-	result := auditSinkResult(sink, delivery.Events, response, code, now)
+	result := auditSinkResult(sink, delivery.Events, delivery.Probing, response, code, now)
 	if code != "" {
 		log.Printf("audit sink: enterprise %s: delivery of %d event(s) failed (%s, status %d); failure %d in a row", ep, len(delivery.Events), code, response.Status, result.Failures)
 	}
@@ -478,7 +499,7 @@ func (w *AuditSinkWorker) Process(ctx context.Context) (bool, error) {
 	}
 	var audit []struct{ action, target string }
 	for _, skipped := range result.Skipped {
-		log.Printf("audit sink: operator alert: enterprise %s: the sink refused event %s %d times (status %d); it was skipped and stays in the audit log", ep, skipped, domain.AuditSinkRejectionsToSkip, response.Status)
+		log.Printf("audit sink: operator alert: enterprise %s: the sink refused event %s %d times and accepted the next; it was skipped and stays in the audit log", ep, skipped, domain.AuditSinkRejectionsToSkip)
 		audit = append(audit, struct{ action, target string }{"enterprise.audit_sink.event_skipped", skipped})
 	}
 	if result.Suspend {

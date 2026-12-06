@@ -2072,9 +2072,9 @@ components:
         configured: { type: boolean }
         revision: { type: string, description: The editor's version; a change or removal names it. }
         origin: { type: string, description: "The endpoint's scheme, host and port. The URL itself is sealed and never returned: its path or query often carries a token." }
-        url_hint: { type: string, description: "For owners only: the URL's first path segment, cut short, with … for the rest of the path and for a query (/services/…?…)." }
+        url_hint: { type: string, description: "For owners only: at most the first four characters of the URL's first path segment, with … for the rest of it, the rest of the path and a query (/serv…/…?…)." }
         header_name: { type: string, description: The authentication header sent with each batch; its value is never returned. }
-        state: { type: string, enum: [ok, retrying, failing, suspended], description: "failing: 10 or more failed deliveries in a row; delivery goes on, at most an hour apart. suspended: nothing delivered for 7 days; the undelivered events were dropped from the queue (the audit log keeps them) and nothing is queued until an owner saves the sink again." }
+        state: { type: string, enum: [ok, retrying, failing, suspended], description: "failing: 10 or more failed deliveries in a row; delivery goes on, at most an hour apart. suspended: at least 10 failures in a row and nothing delivered for 7 days; the undelivered events were dropped from the queue (the audit log keeps them) and nothing is queued until an owner saves the sink again." }
         failures: { type: integer }
         pending: { type: integer, description: "Events still to deliver, counted up to 1000." }
         pending_more: { type: boolean, description: More than 1000 events are still to deliver. }
@@ -6568,7 +6568,7 @@ paths:
     put:
       operationId: configureEnterpriseAuditSink
       summary: Create or change the enterprise's audit sink (owner)
-      description: "The enterprise's audit events are delivered to the HTTPS endpoint at least once, oldest first, in batches of at most 100 JSON lines (the lines of the audit export), each signed with HMAC-SHA256. An empty url keeps the endpoint. A header name with an empty value keeps the stored value, only while the endpoint's scheme, host and port stay the same (422 otherwise: give the value again). Saving a suspended sink resumes it. While the Enterprise plan has lapsed only the credentials of the sink in place change (402 otherwise); delivery goes on. Recorded in the audit log as enterprise.audit_sink.configured (the new revision), with endpoint_changed (the origin), header_changed (the header's name) and signing_key_rotated as they apply; never a value. At most 10 changes a minute."
+      description: "The enterprise's audit events are delivered to the HTTPS endpoint at least once, oldest first, in batches of at most 100 JSON lines (the lines of the audit export), each signed with HMAC-SHA256. An empty url keeps the endpoint. A header name with an empty value keeps the stored value, only under the same name and while the endpoint's scheme, host and port stay the same (422 otherwise: give the value again). Saving a suspended sink resumes it. While the Enterprise plan has lapsed only the credentials of the sink in place change (402 otherwise); delivery goes on. Recorded in the audit log as enterprise.audit_sink.configured (the new revision), with endpoint_changed (the origin), header_changed (the header's name) and signing_key_rotated as they apply; never a value. At most 10 changes a minute."
       parameters:
         - {"name": "enterpriseID", "in": "path", "required": true, "schema": {"type": "string"}}
       requestBody:
@@ -6578,7 +6578,7 @@ paths:
             schema:
               type: object
               properties:
-                url: { type: string, description: "An https URL without credentials or a fragment; sealed at rest. Empty keeps the endpoint; required for a new sink. Internal network addresses are refused when connecting." }
+                url: { type: string, description: "An https URL without credentials or a fragment, whose host is ASCII (an internationalised name in its xn-- form); sealed at rest. Empty keeps the endpoint; required for a new sink, and to replace a sink whose stored values this server's key cannot read. Internal network addresses are refused when connecting." }
                 header_name: { type: string, description: "An HTTP header name the server does not set itself (not Content-Type, Host or X-CXTHub-*)." }
                 header_value: { type: string, description: "One line, at most 4096 bytes; sealed at rest." }
                 rotate_secret: { type: boolean, description: Replace the signing key; a new sink always gets one. }

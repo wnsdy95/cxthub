@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '../api';
 import { useT } from '../i18n';
-import { auditSinkNeedsHeaderValue, auditSinkPending, type AuditSinkView } from '../enterpriseAuditSink';
+import { auditSinkHeaderValueNeeded, auditSinkPending, type AuditSinkView } from '../enterpriseAuditSink';
 import { useDateFormat } from './SpaceParts';
 
 /**
@@ -29,10 +29,11 @@ export function EnterpriseAuditSink({ id, owner }: { id: string; owner: boolean 
  const test = useMutation({ mutationFn: () => api.testEnterpriseAuditSink(id), onSettled: refresh });
  const busy = save.isPending || remove.isPending || test.isPending;
  // The stored header value is sent only to the origin it was saved for.
- const headerAgain = auditSinkNeedsHeaderValue(data, form);
+ const headerNeeded = auditSinkHeaderValueNeeded(data, form);
  const edit = (patch: Partial<typeof form>) => {
   const next = { ...form, ...patch };
-  setDraft(auditSinkNeedsHeaderValue(data, next) && !auditSinkNeedsHeaderValue(data, form) ? { ...next, header_value: '' } : next);
+  // A value typed for another host or header is cleared when the rule changes.
+  setDraft(auditSinkHeaderValueNeeded(data, next) !== auditSinkHeaderValueNeeded(data, form) && auditSinkHeaderValueNeeded(data, next) === 'host' ? { ...next, header_value: '' } : next);
  };
  const error = save.error || remove.error || test.error || view.error;
  if (data && !data.available) return <section className="management-policy" aria-label={t('enterpriseAuditSink.title')}>
@@ -65,9 +66,10 @@ export function EnterpriseAuditSink({ id, owner }: { id: string; owner: boolean 
     placeholder={data?.configured ? t('enterpriseAuditSink.urlKept', { endpoint }) : 'https://'} autoComplete="off" disabled={busy} /></label>
    <label>{t('enterpriseAuditSink.headerName')}<input value={form.header_name} onChange={(event) => edit({ header_name: event.target.value })} maxLength={64} placeholder="Authorization" disabled={busy} /></label>
    <label>{t('enterpriseAuditSink.headerValue')}<input type="password" autoComplete="off" value={form.header_value} onChange={(event) => edit({ header_value: event.target.value })} maxLength={4096}
-    required={headerAgain} placeholder={data?.configured && data.header_name && !headerAgain ? t('enterpriseAuditSink.headerKept') : ''} disabled={busy} /></label>
-   {headerAgain && <p className="hint" role="status">{t('enterpriseAuditSink.headerAgain')}</p>}
-   <button disabled={busy || (!data?.configured && !form.url.trim()) || (headerAgain && !form.header_value)}>
+    required={headerNeeded !== ''} placeholder={data?.configured && data.header_name && !headerNeeded ? t('enterpriseAuditSink.headerKept') : ''} disabled={busy} /></label>
+   {headerNeeded === 'host' && <p className="hint" role="status">{t('enterpriseAuditSink.headerAgain')}</p>}
+   {headerNeeded === 'name' && <p className="hint" role="status">{t('enterpriseAuditSink.headerRenamed')}</p>}
+   <button disabled={busy || (!data?.configured && !form.url.trim()) || (headerNeeded !== '' && !form.header_value)}>
     {t(data?.state === 'suspended' ? 'enterpriseAuditSink.resume' : data?.configured ? 'enterpriseAuditSink.save' : 'enterpriseAuditSink.create')}
    </button>
    {data?.configured && <>
@@ -81,4 +83,20 @@ export function EnterpriseAuditSink({ id, owner }: { id: string; owner: boolean 
   </p>}
   {error && <p className="err" role="alert">{error.message}</p>}
  </section>;
+}
+
+/**
+ * The suspended sink, on every tab of the enterprise but Settings (which says it
+ * itself), for its owners and admins: delivery stopped a week ago and nothing is
+ * queued until an owner saves the sink.
+ */
+export function EnterpriseAuditSinkBanner({ id, onOpen }: { id: string; onOpen: () => void }) {
+ const t = useT(); const { dateTime } = useDateFormat();
+ const view = useQuery({ queryKey: ['enterpriseAuditSink', id], queryFn: () => api.enterpriseAuditSink(id) });
+ const data = view.data;
+ if (data?.state !== 'suspended') return null;
+ return <p className="warn-red" role="status">
+  {t('enterpriseAuditSink.suspended', { since: data.failing_since ? dateTime(data.failing_since) : '—' })}{' '}
+  <button type="button" className="ghost mini" onClick={onOpen}>{t('enterpriseAuditSink.openSettings')}</button>
+ </p>;
 }

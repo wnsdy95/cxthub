@@ -234,6 +234,8 @@ export const ko = {
   url: '엔드포인트(https)', urlKept: '{endpoint} (새 URL을 입력하지 않으면 그대로 둡니다)', endpoint: '엔드포인트:',
   headerName: '인증 헤더(선택)', headerValue: '헤더 값', headerKept: '새 값을 입력하지 않으면 그대로 둡니다',
   headerAgain: '엔드포인트가 다른 호스트로 바뀝니다. 헤더 값을 다시 입력하세요. 저장된 값은 저장할 때의 호스트에만 보냅니다.',
+  headerRenamed: '헤더 이름이 바뀝니다. 값을 입력하세요. 저장된 값은 원래 이름으로만 씁니다.',
+  openSettings: '감사 로그 전송 열기',
   create: '전송 시작', save: '저장', resume: '전송 재개', test: '테스트 묶음 보내기', rotate: '새 서명 키', remove: '전송 중지',
   rotateConfirm: '서명 키를 바꿀까요? 24시간 동안은 묶음마다 새 키와 이전 키의 서명이 함께 담기고, 그 뒤에는 새 키의 서명만 담깁니다. 그 안에 엔드포인트 설정을 바꾸세요.',
   removeConfirm: '감사 로그 전송을 멈출까요? 아직 보내지 않은 이벤트는 대기열에서 빠져 보내지 않습니다. 감사 로그와 내보내기에는 그대로 남습니다.',
