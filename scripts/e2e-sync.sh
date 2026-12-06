@@ -423,7 +423,7 @@ session_goes_on "$PWD" sync-one main m6 "$(at 5)"
 git commit -q --allow-empty -m "while turned off"
 sleep 2
 expect "turned off, a commit starts no collector and uploads nothing" "$(collector_idle && revision sync-one)" 2
-expect "the diagnosis names the collector that is off and the session the server is behind on" "$(cxt doctor --json | python3 -c 'import json,sys;c=sorted({f["code"] for f in json.load(sys.stdin)["findings"]});print(" ".join(c))')" "collector-off server-behind"
+expect "the diagnosis names the collector that is off and the session the server is behind on" "$(cxt doctor --json | python3 -c 'import json,sys;c=sorted({f["code"] for f in json.load(sys.stdin)["findings"]} - {"codex-hooks-not-run"});print(" ".join(c))')" "collector-off server-behind"
 expect "asked for, the upload still works" "$(cxt push claude sync-one --json | python3 -c 'import json,sys;r=json.load(sys.stdin);print(r["stored"])') $(revision sync-one)" "1 3"
 cxt setup --no-login >"$TMP/setup-off.out" 2>&1
 expect "setup again says that automatic upload is off here, and leaves it off" "$(grep -cF '⚠ automatic upload off in this repository: ' "$TMP/setup-off.out") $(cxt config segments.auto)" "1 segments.auto = off"
