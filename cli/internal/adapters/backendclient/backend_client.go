@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/wnsdy95/cxthub-cli/internal/adapters/authcfg"
 	"github.com/wnsdy95/cxthub-cli/internal/adapters/chunkcas"
 	"github.com/wnsdy95/cxthub-cli/internal/domain"
 )
@@ -209,8 +210,15 @@ func (c *BackendClient) request(ctx context.Context, method, path string, body, 
 		b, readErr := io.ReadAll(io.LimitReader(resp.Body, 4096))
 		rejection := newHTTPError(resp.StatusCode, method, path, b)
 		noteRefusal(rejection.Code)
-		if uploadToken != "" && rejection.Code == "upload_token_invalid" {
-			noteUploadTokenRefused()
+		if uploadToken != "" && resp.StatusCode == http.StatusUnauthorized {
+			switch rejection.Code {
+			case "upload_token_invalid":
+				noteUploadTokenRefused(authcfg.UploadTokenInvalid)
+			case "unauthenticated":
+				// The server answers this only to a request without any
+				// credential: the header was dropped on the way.
+				noteUploadTokenRefused(authcfg.UploadTokenNotReceived)
+			}
 		}
 		// Only the bounded uploadBatch retry reads the hint, and only for
 		// application backpressure.

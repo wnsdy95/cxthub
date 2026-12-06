@@ -24,10 +24,17 @@ func TestDoctorSaysWhomUploadsGoAs(t *testing.T) {
 			t.Fatalf("%s: %q", kind, out.String())
 		}
 	}
-	authcfg.NoteUploadTokenRefused(time.Now())
+	authcfg.NoteUploadTokenRefused(time.Now(), authcfg.UploadTokenInvalid)
 	var out strings.Builder
 	printUploadIdentity(&out, authcfg.UploadAsCloudToken)
 	if !strings.Contains(out.String(), "The server refused it") || !strings.Contains(out.String(), "header Cxt-Upload-Token and no prefix") {
 		t.Fatalf("%q", out.String())
+	}
+	t.Setenv("HOME", t.TempDir())
+	authcfg.NoteUploadTokenRefused(time.Now(), authcfg.UploadTokenNotReceived)
+	out.Reset()
+	printUploadIdentity(&out, authcfg.UploadAsCloudToken)
+	if !strings.Contains(out.String(), "It did not reach the server") || strings.Contains(out.String(), "no upload token is set") {
+		t.Fatalf("a dropped header read as a wrong token: %q", out.String())
 	}
 }

@@ -114,14 +114,32 @@ func TestUploadTokenRefusalIsSaidOnce(t *testing.T) {
 	if count := strings.Count(string(buffer[:n]), "no upload token is set for this cloud environment"); count != 1 {
 		t.Fatalf("the refusal was said %d times: %q", count, buffer[:n])
 	}
-	if _, refused := authcfg.UploadTokenRefusedAt(); !refused {
+	if _, _, refused := authcfg.UploadTokenRefusedAt(); !refused {
 		t.Fatal("the refusal was not written down")
 	}
 	if _, err := os.Stat(filepath.Join(home, ".cxt", "upload-token-refused")); err != nil {
 		t.Fatal(err)
 	}
 	authcfg.ClearUploadTokenRefused()
-	if _, refused := authcfg.UploadTokenRefusedAt(); refused {
+	if _, _, refused := authcfg.UploadTokenRefusedAt(); refused {
 		t.Fatal("the refusal was kept after the token worked")
+	}
+}
+
+// A generic 401 to a request that carried the header means the header was
+// dropped on the way, not that the token is wrong.
+func TestUploadTokenDroppedOnTheWayIsToldApart(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv(authcfg.UploadTokenEnv, "cxt_up_test")
+	server, _ := uploadTokenServer(t, http.StatusUnauthorized, `{"error":{"code":"unauthenticated","message":"Login required"}}`)
+	client := NewBackendClient(func() string { return server.URL + "/api/v1" }, func() string { return "" }).WithUploadToken(authcfg.UploadToken)
+	stderr := os.Stderr
+	_, write, _ := os.Pipe()
+	os.Stderr = write
+	_ = client.ReportCollector(context.Background(), "sha256:"+strings.Repeat("c", 64), domain.CollectorReport{})
+	os.Stderr = stderr
+	_ = write.Close()
+	if _, why, refused := authcfg.UploadTokenRefusedAt(); !refused || why != authcfg.UploadTokenNotReceived {
+		t.Fatalf("refused %v why %q", refused, why)
 	}
 }

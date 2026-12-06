@@ -151,6 +151,15 @@ func TestUploadTokenUploadsAndNothingElse(t *testing.T) {
 	if code, _ := f.request(t, http.MethodGet, repo+"/settings/claude", nil, both); code != http.StatusNoContent && code != http.StatusOK {
 		t.Fatalf("a signed-in request that also carries an upload token: %d", code)
 	}
+	// Without the header the refusal is the generic one; with an unknown token
+	// it names the upload token. A deploy is checked with the same request: a
+	// generic 401 to a request that carried the header means a proxy dropped it.
+	if code, kind := f.request(t, http.MethodPut, repo+"/collector", collector, nil); code != http.StatusUnauthorized || kind != "unauthenticated" {
+		t.Fatalf("no credential: %d %s", code, kind)
+	}
+	if code, kind := f.request(t, http.MethodPut, repo+"/collector", collector, map[string]string{UploadTokenHeader: "cxt_up_bogus"}); code != http.StatusUnauthorized || kind != "upload_token_invalid" {
+		t.Fatalf("a bogus upload token: %d %s", code, kind)
+	}
 	// An unknown token is refused on an upload route.
 	if code, kind := f.request(t, http.MethodPut, repo+"/collector", collector, map[string]string{UploadTokenHeader: "placeholder"}); code != http.StatusUnauthorized || kind != "upload_token_invalid" {
 		t.Fatalf("an unknown upload token: %d %s", code, kind)

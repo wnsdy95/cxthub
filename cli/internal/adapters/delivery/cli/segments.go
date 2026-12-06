@@ -1209,7 +1209,11 @@ func printUploadIdentity(w io.Writer, kind authcfg.UploadIdentityKind) {
 	if kind == authcfg.UploadAsSignedIn {
 		return
 	}
-	if at, refused := authcfg.UploadTokenRefusedAt(); refused {
-		fmt.Fprintf(w, "  The server refused it at %s: %s\n", at.Local().Format("2006-01-02 15:04"), authcfg.UploadTokenHelp(kind))
+	if at, why, refused := authcfg.UploadTokenRefusedAt(); refused {
+		lead := "The server refused it"
+		if why == authcfg.UploadTokenNotReceived {
+			lead = "It did not reach the server"
+		}
+		fmt.Fprintf(w, "  %s at %s: %s\n", lead, at.Local().Format("2006-01-02 15:04"), authcfg.UploadTokenHelp(kind, why))
 	}
 }

@@ -82,9 +82,9 @@ func noteUploadTokenAnswer(status int) {
 
 // noteUploadTokenRefused says, once until the token works again, that the
 // server refused the upload token, and what to do.
-func noteUploadTokenRefused() {
-	if authcfg.NoteUploadTokenRefused(time.Now()) {
+func noteUploadTokenRefused(why authcfg.UploadTokenRefusal) {
+	if authcfg.NoteUploadTokenRefused(time.Now(), why) {
 		kind, _ := authcfg.UploadIdentity(false)
-		fmt.Fprintln(os.Stderr, "cxt: "+authcfg.UploadTokenHelp(kind))
+		fmt.Fprintln(os.Stderr, "cxt: "+authcfg.UploadTokenHelp(kind, why))
 	}
 }

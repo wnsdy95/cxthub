@@ -70,13 +70,30 @@ func UploadToken() string {
 // HasUploadIdentity reports whether uploads can go without a login.
 func HasUploadIdentity() bool { return UploadToken() != "" }
 
+// UploadTokenRefusal says why the server refused an upload.
+type UploadTokenRefusal string
+
+const (
+	// UploadTokenInvalid: the server read the token and does not know it
+	// (401 upload_token_invalid).
+	UploadTokenInvalid UploadTokenRefusal = "invalid"
+	// UploadTokenNotReceived: cxt sent the header, but the server answered
+	// as to a request without any credential: something between them (a
+	// proxy or a rewrite) dropped it.
+	UploadTokenNotReceived UploadTokenRefusal = "not received"
+)
+
 // UploadTokenHelp is what to do when the server refuses the upload token
 // cxt sends.
-func UploadTokenHelp(kind UploadIdentityKind) string {
+func UploadTokenHelp(kind UploadIdentityKind, why UploadTokenRefusal) string {
+	if why == UploadTokenNotReceived {
+		return "cxt sent the upload token in the Cxt-Upload-Token header, but it did not reach the server: the server answered as if no credential was sent. " +
+			"The token itself may be fine. Something between this computer and the server dropped the header; uploads from here wait until it passes."
+	}
 	if kind == UploadAsCloudToken {
 		return "no upload token is set for this cloud environment, so its sessions are not uploaded. " +
 			"Make one on the server's web, in Account settings → Upload tokens, then add it to the environment as a network secret " +
-			"for the host the server's API is at (api.cxthub.io for cxthub.io), with header Cxt-Upload-Token and no prefix. New sessions pick it up."
+			"for the host of the repository's address (cxthub.io for https://cxthub.io/<owner>/<repository>), with header Cxt-Upload-Token and no prefix. New sessions pick it up."
 	}
 	return "the server refused the upload token in " + UploadTokenEnv + ": it was revoked, or it is not one. " +
 		"Make a new one on the server's web, in Account settings → Upload tokens, and put it in " + UploadTokenEnv + "."
@@ -93,7 +110,7 @@ func uploadTokenRefusedPath() (string, error) {
 // NoteUploadTokenRefused writes down that the server refused the upload
 // token. It answers true only the first time since the token last worked,
 // so the refusal is said once and not on every run.
-func NoteUploadTokenRefused(now time.Time) bool {
+func NoteUploadTokenRefused(now time.Time, why UploadTokenRefusal) bool {
 	path, err := uploadTokenRefusedPath()
 	if err != nil {
 		return false
@@ -104,22 +121,26 @@ func NoteUploadTokenRefused(now time.Time) bool {
 	if err := providerfs.EnsurePrivateDir(filepath.Dir(path)); err != nil {
 		return false
 	}
-	return providerfs.WriteRegularFileAtomic(path, []byte(now.UTC().Format(time.RFC3339)+"\n"), 0o600) == nil
+	return providerfs.WriteRegularFileAtomic(path, []byte(now.UTC().Format(time.RFC3339)+"\n"+string(why)+"\n"), 0o600) == nil
 }
 
-// UploadTokenRefusedAt answers when the server last refused the upload
-// token, while it has not worked since.
-func UploadTokenRefusedAt() (time.Time, bool) {
+// UploadTokenRefusedAt answers when and why the server last refused the
+// upload token, while it has not worked since.
+func UploadTokenRefusedAt() (time.Time, UploadTokenRefusal, bool) {
 	path, err := uploadTokenRefusedPath()
 	if err != nil {
-		return time.Time{}, false
+		return time.Time{}, "", false
 	}
 	raw, err := providerfs.ReadRegularFile(path)
 	if err != nil {
-		return time.Time{}, false
+		return time.Time{}, "", false
 	}
-	at, err := time.Parse(time.RFC3339, strings.TrimSpace(string(raw)))
-	return at, err == nil
+	when, why, _ := strings.Cut(strings.TrimSpace(string(raw)), "\n")
+	at, err := time.Parse(time.RFC3339, strings.TrimSpace(when))
+	if UploadTokenRefusal(strings.TrimSpace(why)) != UploadTokenNotReceived {
+		why = string(UploadTokenInvalid)
+	}
+	return at, UploadTokenRefusal(strings.TrimSpace(why)), err == nil
 }
 
 // ClearUploadTokenRefused forgets a refusal once the token works.

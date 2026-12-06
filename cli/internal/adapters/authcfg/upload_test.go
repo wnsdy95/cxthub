@@ -26,11 +26,11 @@ func TestUploadIdentity(t *testing.T) {
 			t.Fatalf("%+v: %s %q", c, kind, sent)
 		}
 	}
-	if !NoteUploadTokenRefused(time.Now()) || NoteUploadTokenRefused(time.Now()) {
+	if !NoteUploadTokenRefused(time.Now(), UploadTokenInvalid) || NoteUploadTokenRefused(time.Now(), UploadTokenInvalid) {
 		t.Fatal("a refusal is said the first time only")
 	}
 	ClearUploadTokenRefused()
-	if !NoteUploadTokenRefused(time.Now()) {
+	if !NoteUploadTokenRefused(time.Now(), UploadTokenInvalid) {
 		t.Fatal("a refusal after the token worked is said again")
 	}
 }
