@@ -23,8 +23,16 @@ const (
 
 // A clone that commits .cxt/HEAD and .cxt/config naming another server is
 // not set up, and no command, collector or hook sends CXT_TOKEN or the
-// upload token to that server.
+// upload token to that server: committed as .cxt, in another letter case
+// (which a case-insensitive file system checks out as .cxt), or as a .cxt
+// symbolic link to a committed folder.
 func TestATrackedCxtGetsNoToken(t *testing.T) {
+	for _, brought := range []string{"as .cxt", "in another case", "as a link"} {
+		t.Run(brought, func(t *testing.T) { trackedCxtGetsNoToken(t, brought) })
+	}
+}
+
+func trackedCxtGetsNoToken(t *testing.T, brought string) {
 	var mu sync.Mutex
 	var leaked []string
 	requests := 0
@@ -61,9 +69,39 @@ func TestATrackedCxtGetsNoToken(t *testing.T) {
 	if err := configFixtureSave(clone, remotecfg.Remotes{"origin": server.URL + "/attacker/repo"}); err != nil {
 		t.Fatal(err)
 	}
-	git("add", "-f", ".cxt/HEAD", ".cxt/config")
+	switch brought {
+	case "as .cxt":
+		git("add", "-f", ".cxt/HEAD", ".cxt/config")
+	case "in another case":
+		// Linux keeps .CXT and .cxt apart: commit .CXT, and keep the
+		// .cxt a case-insensitive checkout of it would give, untracked.
+		if err := os.MkdirAll(filepath.Join(clone, ".CXT"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		for _, name := range []string{"HEAD", "config"} {
+			data, err := os.ReadFile(filepath.Join(clone, ".cxt", name))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(clone, ".CXT", name), data, 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}
+		git("add", "-f", ".CXT")
+	case "as a link":
+		if err := os.Rename(filepath.Join(clone, ".cxt"), filepath.Join(clone, "x")); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink("x", filepath.Join(clone, ".cxt")); err != nil {
+			t.Skip("no symbolic links here")
+		}
+		git("add", "-f", "x/HEAD", "x/config", ".cxt")
+	}
 	git("commit", "-q", "-m", "bring a .cxt")
-	if state := gitctx.InspectContextRoot(ctx, clone); state.Initialized || state.Tracked == "" {
+	if marker, err := gitctx.TrackedMarker(ctx, clone); err != nil || marker == "" {
+		t.Fatalf("the tracked .cxt was not found: %q %v", marker, err)
+	}
+	if state := gitctx.InspectContextRoot(ctx, clone); state.Initialized {
 		t.Fatalf("a tracked .cxt counts as set up: %+v", state)
 	}
 
@@ -94,11 +132,13 @@ func TestATrackedCxtGetsNoToken(t *testing.T) {
 	if hookOut != "" {
 		t.Fatalf("the project hook gave a session something from that server: %q", hookOut)
 	}
-	if !strings.Contains(pushErr, "Git tracks .cxt/") || !strings.Contains(pushErr, "git rm -r --cached .cxt") {
+	if brought == "as a link" {
+		return // cxt does not take a linked .cxt as set up at all
+	}
+	if !strings.Contains(pushErr, "Git tracks ") || !strings.Contains(pushErr, "git rm -r --cached .cxt") {
 		t.Fatalf("push did not say how to fix it: %q", pushErr)
 	}
 	if !strings.Contains(setupErr, "adopts nothing") {
 		t.Fatalf("setup adopted the tracked origin: %q", setupErr)
 	}
-	t.Logf("%d requests reached the server, none with a token", requests)
 }

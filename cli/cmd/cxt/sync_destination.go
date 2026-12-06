@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"fmt"
+	"sync"
 
 	"github.com/wnsdy95/cxthub-cli/internal/adapters/authcfg"
 	"github.com/wnsdy95/cxthub-cli/internal/adapters/backendclient"
@@ -28,11 +29,26 @@ func tokenForObservedDestination(cfg config, target, configuredOrigin string) st
 	return authcfg.TokenForDestination(target, base, cfg.RemoteToken)
 }
 
-// trackedCxt says whether Git tracks .cxt/HEAD or .cxt/config in the
-// repository at root.
+// trackedCxt says whether Git tracks a .cxt in the repository at root, in
+// any letter case or as a symbolic link. It decides where a token may go, so
+// a Git that cannot say counts as tracked; a folder outside Git tracks
+// nothing. The answer is kept for the process: a token is asked for at each
+// request.
 func trackedCxt(root string) bool {
-	return gitctx.TrackedMarker(context.Background(), root) != ""
+	if known, ok := trackedCxtSeen.Load(root); ok {
+		return known.(bool)
+	}
+	tracked := false
+	ctx := context.Background()
+	if _, err := gitctx.ResolveRepositoryRoots(ctx, root); err == nil {
+		marker, err := gitctx.TrackedMarker(ctx, root)
+		tracked = err != nil || marker != ""
+	}
+	trackedCxtSeen.Store(root, tracked)
+	return tracked
 }
+
+var trackedCxtSeen sync.Map
 
 // uploadTokenFor answers the upload token for the clone at cfg.RepoRoot: none
 // where Git tracks its .cxt, whose origin a commit chose.

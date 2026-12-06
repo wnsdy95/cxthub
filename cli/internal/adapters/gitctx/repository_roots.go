@@ -3,6 +3,7 @@ package gitctx
 import (
 	"context"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 
@@ -98,17 +99,21 @@ type ContextRootState struct {
 	Tracked string
 }
 
-// TrackedMarker returns the first of .cxt/HEAD and .cxt/config that Git
-// tracks in the repository at root, empty when Git tracks neither. A clone
-// can commit both: they are then the repository's, not the user's choice,
-// and the origin .cxt/config names is not to be trusted.
-func TrackedMarker(ctx context.Context, root string) string {
-	out, err := git(ctx, root, "ls-files", "--", ".cxt/HEAD", ".cxt/config")
+// TrackedMarker returns the first path Git tracks at .cxt in the repository
+// at root, in any letter case (a case-insensitive file system checks
+// .CXT/config out where cxt opens .cxt/config) and including .cxt itself as
+// a symbolic link; empty when Git tracks none. A clone can commit them: they
+// are then the repository's, not the user's choice, and the origin
+// .cxt/config names is not to be trusted. err is Git's failure, which a
+// caller that decides where a token goes takes as tracked.
+func TrackedMarker(ctx context.Context, root string) (string, error) {
+	full := []string{"-C", root, "ls-files", "-z", "--", ":(icase).cxt"}
+	out, err := exec.CommandContext(ctx, "git", full...).Output()
 	if err != nil {
-		return ""
+		return "", err
 	}
-	first, _, _ := strings.Cut(strings.TrimSpace(out), "\n")
-	return strings.TrimSpace(first)
+	first, _, _ := strings.Cut(string(out), "\x00")
+	return first, nil
 }
 
 // InspectContextRoot resolves the preferred initialized store first, then a
@@ -119,7 +124,7 @@ func InspectContextRoot(ctx context.Context, cwd string) ContextRootState {
 	if gitRepo {
 		for _, root := range candidates {
 			if contextDirectory(root) && regularPath(filepath.Join(root, ".cxt", "HEAD")) {
-				if tracked := TrackedMarker(ctx, root); tracked != "" {
+				if tracked, _ := TrackedMarker(ctx, root); tracked != "" {
 					return ContextRootState{Root: root, WorktreeRoot: worktree, Exists: true, GitRepository: true, Tracked: tracked}
 				}
 				return ContextRootState{Root: root, WorktreeRoot: worktree, Exists: true, Initialized: true, GitRepository: true}
