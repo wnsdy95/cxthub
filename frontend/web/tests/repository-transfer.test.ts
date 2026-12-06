@@ -1,6 +1,5 @@
 // A repository moves to another creator by request and acceptance, the Korean words keep the creator (the name in a
-// repository's address) apart from the owner role, and the billing page lists the repositories an account owns in
-// spaces it does not manage.
+// repository's address) apart from the owner role, and the billing page bills spaces, never a repository on its own.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { createElement, type ReactElement } from 'react';
@@ -245,19 +244,32 @@ test('accepting says what becomes of the people, the primary owner and the GitHu
   for (const value of [ko.namespace.acceptConfirm, ko.namespace.transferHint]) assert.ok(value.includes('GitHub'), value);
 });
 
-test('the billing page lists repositories owned in other spaces, once, under their own heading', () => {
+test('the billing page bills a repository only through its space: no repository rows, wherever it was moved from', () => {
   const space = (over: Partial<BillingSpace>): BillingSpace => ({ subject: { kind: 'namespace', id: 'ns_alice' }, kind: 'user', slug: 'alice', name: 'Alice',
     entitlement: { tier: 'free', quantity: 1, storage_bytes: 0 }, subscription: null, next_billing_at: null, ends_at: null, pending_approval: false,
-    payer_left: false, promotion_eligible: false, storage: { plan: '', current_bytes: 0, limit_bytes: 0, state: 'metering' }, ...over } as BillingSpace);
+    payer_left: false, promotion_eligible: false, storage: { plan: '', current_bytes: 0, limit_bytes: 0, state: 'metering' }, people: 1, required_quantity: 1, ...over });
   const shown = render(createElement(BillingSettings), [[['billing'], { promotion_until: '2027-01-01T00:00:00Z', spaces: [
     space({}),
-    space({ subject: { kind: 'repository', id: 'ws_own' }, kind: 'repository', slug: 'alice/notes', name: 'notes', parent: { kind: 'namespace', id: 'ns_alice' } }),
-    space({ subject: { kind: 'repository', id: 'ws_else' }, kind: 'repository', slug: 'acme/api', name: 'api', parent: { kind: 'namespace', id: 'ns_acme' }, elsewhere: true }),
+    space({ subject: { kind: 'namespace', id: 'ns_acme' }, kind: 'organization', slug: 'acme', name: 'Acme', people: 2, required_quantity: 2 }),
   ] }]]);
-  assert.match(shown, /Repositories of other creators/);
-  assert.match(shown, /Every owner of a repository can pay for and manage its plan/);
-  const elsewhere = shown.slice(shown.indexOf('Repositories of other creators'));
-  assert.match(elsewhere, /<code id="billing-space-repository-ws_else">acme\/api<\/code>/);
-  assert.doesNotMatch(elsewhere, /alice\/notes/, 'a repository of a space the account manages stays under it');
-  assert.equal(shown.split('acme/api</code>').length - 1, 1, 'listed once');
+  assert.doesNotMatch(shown, /Repositories of other creators/);
+  assert.doesNotMatch(shown, /billing-space-repository|billing-repositor/, 'no repository is listed on its own');
+  assert.match(shown, /<h2 id="billing-space-namespace-ns_alice">Alice: Free<\/h2>/);
+  assert.match(shown, /<h2 id="billing-space-namespace-ns_acme">Acme: Free<\/h2>/);
+  assert.equal(shown.split('Subscribe to Pro').length - 1, 2, 'the personal space and the organization each buy Pro');
+});
+
+test('a transfer shows what it moves: the creator side the repository’s size, the destination whether it fits', () => {
+  const GiB = 1024 ** 3;
+  const asking = render(createElement(TransferNamespace, { repository }), [[['organizations'], []], [['repository-transfer', 'ws_1'], { request: null, repository_bytes: 3 * GiB }]]);
+  assert.match(asking, /This repository holds 3 GiB/);
+  const inbox = (incoming: RepositoryTransfer) => render(createElement(RepositoryTransferInbox), [[['repository-transfers'], { incoming: [incoming], outgoing: [] }]]);
+  const tooBig = inbox(transfer({ id: 'rt_big', destination_slug: 'acme', can_answer: true, can_cancel: false, repository_bytes: 30 * GiB, destination_bytes: 80 * GiB, destination_limit_bytes: 100 * GiB }));
+  assert.match(tooBig, /It brings 30 GiB\. This space holds 80 GiB of 100 GiB\./);
+  assert.match(tooBig, /would take this space past its limit \(100 GiB\), and is refused/);
+  const fits = inbox(transfer({ id: 'rt_fits', destination_slug: 'acme', can_answer: true, can_cancel: false, repository_bytes: GiB / 2, destination_bytes: GiB, destination_limit_bytes: 100 * GiB }));
+  assert.doesNotMatch(fits, /is refused/);
+  const free = inbox(transfer({ id: 'rt_free', destination_slug: 'alice', can_answer: true, can_cancel: false, repository_bytes: 2 * GiB, destination_bytes: 0, destination_limit_bytes: 0 }));
+  assert.match(free, /It brings 2 GiB\. This space holds 0 GiB\./);
+  assert.match(free, /more than 1 GiB/);
 });

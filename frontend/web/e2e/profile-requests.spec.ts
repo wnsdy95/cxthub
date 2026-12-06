@@ -84,6 +84,8 @@ async function profileFixture(page: Page, options: Options) {
     if (pathname === `/api/v1/organizations/${organization.id}`) return { body: organization };
     if (pathname === `/api/v1/organizations/${organization.id}/members`) return { body: [{ organization_id: organization.id, user_id: viewerUser()?.id, role: orgRole, user: viewerUser(), created_at: organization.created_at }] };
     if (pathname === `/api/v1/organizations/${organization.id}/repositories` || pathname === `/api/v1/organizations/${organization.id}/teams`) return { body: [] };
+    // An owner's settings show the organization's enterprise and its join requests.
+    if (pathname === '/api/v1/me/enterprise-join-requests') return { body: { incoming: [], sent: [] } };
     if (pathname === `/api/v1/organizations/${organization.id}/policy`) return { body: { organization_id: organization.id, repository_creation: 'admins', default_repository_visibility: 'private', default_repository_role: '', allow_public_repositories: true } };
     if (pathname === '/api/v1/github/connections') return { body: { enabled: false, identity: null, owners: [] } };
     if (pathname === `/api/v1/organizations/${organization.id}/audit/page`) return { body: { events: [] } };

@@ -25,7 +25,7 @@ import (
 )
 
 const exportAnchoredSessionUsage = `usage: cxt-admin export-anchored-session --repo REPO --provider claude|codex --session ID --as NEW_ID --out DIR
-       [--expect-revision N] [--expect-body-hash HASH] [--json]
+       [--replaced-revision N] [--expect-revision N] [--expect-body-hash HASH] [--json]
 Reads one stored session report and every document of its conversation, and
 writes them where cxt keeps what it sent for a session, under the session
 identifier NEW_ID: DIR/.cxt/sessions/<tool>/NEW_ID/ with report.json,
@@ -33,7 +33,10 @@ conversation/<hex>.json.gz and log.jsonl. Run in the repository whose .cxt
 folder that is, cxt segments resend <tool> NEW_ID then sends it to the server
 as a session of its own, beside the one stored as ID. It recovers a session
 report that was replaced, from a point-in-time copy of the database.
-Nothing is written to the database: every query runs in one read-only
+--replaced-revision N reads instead revision N of the session as the server
+kept it when a report that dropped records replaced it (migration 0184), for
+the retention after that replacement; the live database holds it then, and
+no copy is needed. Nothing is written to the database: every query runs in one read-only
 transaction, on connections that are read-only by default, and the schema is
 neither checked nor migrated, so a copy of an earlier release is read as it
 is. Each document is checked against its hash; a document or chunk that is
@@ -57,7 +60,10 @@ type exportAnchoredSessionOptions struct {
 	out            string
 	expectRevision int64
 	expectBodyHash domain.ContentHash
-	json           bool
+	// replaced is the revision of a kept replaced report to read instead of
+	// the stored report, or 0.
+	replaced int64
+	json     bool
 }
 
 func parseExportAnchoredSessionOptions(args []string) (exportAnchoredSessionOptions, error) {
@@ -70,6 +76,7 @@ func parseExportAnchoredSessionOptions(args []string) (exportAnchoredSessionOpti
 	flags.StringVar(&options.session, "session", "", "the session as the database stores it")
 	flags.StringVar(&options.as, "as", "", "the new session identifier to write the copy under")
 	flags.StringVar(&options.out, "out", "", "the folder that holds (or is to hold) the .cxt folder")
+	flags.Int64Var(&options.replaced, "replaced-revision", 0, "read this revision as the server kept it after a replacement that dropped records")
 	flags.Int64Var(&options.expectRevision, "expect-revision", 0, "refuse unless the stored report has this revision")
 	flags.StringVar(&bodyHash, "expect-body-hash", "", "refuse unless the stored report has this body hash")
 	flags.BoolVar(&options.json, "json", false, "print what was written as JSON")
@@ -98,6 +105,8 @@ func parseExportAnchoredSessionOptions(args []string) (exportAnchoredSessionOpti
 		return options, errors.New("export-anchored-session --out requires a folder")
 	case options.expectRevision < 0:
 		return options, errors.New("export-anchored-session --expect-revision cannot be negative")
+	case options.replaced < 0:
+		return options, errors.New("export-anchored-session --replaced-revision cannot be negative")
 	}
 	if bodyHash = strings.TrimSpace(bodyHash); bodyHash != "" {
 		if domain.ValidateContentHash(domain.ContentHash(bodyHash)) != nil {
@@ -188,8 +197,14 @@ type exportedSession struct {
 	// ArchivedAt is when the session was archived. The archive mark is not
 	// part of the report, so the copy is sent unarchived, and Archive is the
 	// command that archives it again after the resend.
-	Archived    bool                     `json:"archived"`
-	ArchivedAt  *time.Time               `json:"archived_at,omitempty"`
+	Archived   bool       `json:"archived"`
+	ArchivedAt *time.Time `json:"archived_at,omitempty"`
+	// ReplacedBy and ReplacedAt are set for a report read with
+	// --replaced-revision: the revision that replaced it, and when. The
+	// server keeps it with no time limit unless the repository has a
+	// retention period.
+	ReplacedBy  int64                    `json:"replaced_by,omitempty"`
+	ReplacedAt  *time.Time               `json:"replaced_at,omitempty"`
 	Records     int                      `json:"records"`
 	Events      int                      `json:"events"`
 	Segments    int                      `json:"segments"`
@@ -255,6 +270,7 @@ func runExportAnchoredSession(ctx context.Context, args []string, stdout, stderr
 	}
 	defer storage.Close()
 	var session domain.AnchoredSession
+	var kept *domain.AnchoredReplacedReport
 	documents := map[domain.ContentHash][]byte{}
 	var summaries []domain.AnchoredSummary
 	username := ""
@@ -267,7 +283,19 @@ func runExportAnchoredSession(ctx context.Context, args []string, stdout, stderr
 		if !readOnly {
 			return errors.New("the transaction is not read-only")
 		}
-		if session, err = storage.GetAnchoredSession(ctx, options.repo, options.provider, options.session); err != nil {
+		if options.replaced > 0 {
+			// A report the server kept after a replacement that dropped
+			// records, by its revision.
+			replaced, err := storage.GetReplacedAnchoredReport(ctx, options.repo, options.provider, options.session, options.replaced)
+			if errors.Is(err, domain.ErrNotFound) {
+				return fmt.Errorf("the server keeps no revision %d of %s %s; list what it keeps with: SELECT revision, replaced_by, replaced_at FROM anchored_session_replaced_reports WHERE repo_id='%s' AND provider='%s' AND session_id='%s'",
+					options.replaced, options.provider, options.session, options.repo, options.provider, options.session)
+			}
+			if err != nil {
+				return fmt.Errorf("the kept revision %d of %s %s: %w", options.replaced, options.provider, options.session, err)
+			}
+			session, kept = replaced.Session, &replaced
+		} else if session, err = storage.GetAnchoredSession(ctx, options.repo, options.provider, options.session); err != nil {
 			return fmt.Errorf("the report of %s %s: %w", options.provider, options.session, err)
 		}
 		// The report meant is checked before its conversation is read.
@@ -352,6 +380,9 @@ func runExportAnchoredSession(ctx context.Context, args []string, stdout, stderr
 		Next: fmt.Sprintf("cxt segments resend %s %s", options.provider, options.as)}
 	if result.Archived {
 		result.Archive = fmt.Sprintf("cxt segments archive %s %s", options.provider, options.as)
+	}
+	if kept != nil {
+		result.ReplacedBy, result.ReplacedAt = kept.ReplacedBy, &kept.ReplacedAt
 	}
 	if body.Content != nil {
 		result.Events = body.Content.Events
@@ -591,6 +622,10 @@ func writeExportedSession(w io.Writer, result exportedSession) error {
 			at = "archived on " + result.ArchivedAt.UTC().Format(time.RFC3339)
 		}
 		fmt.Fprintf(&out, "  %s; the archive mark is not part of the report, so the copy is sent unarchived: archive it again after the resend\n", at)
+	}
+	if result.ReplacedAt != nil {
+		fmt.Fprintf(&out, "  kept after revision %d replaced it on %s; the server keeps it with no time limit unless the repository has a retention period\n", result.ReplacedBy,
+			result.ReplacedAt.UTC().Format(time.RFC3339))
 	}
 	fmt.Fprintf(&out, "  %d records, %d events in %d documents, %d segments, %d commit links\n", result.Records, result.Events, len(result.Parts), result.Segments, result.CommitLinks)
 	if result.Parent != "" {

@@ -159,6 +159,7 @@ func serve(ctx context.Context, args []string) error {
 	if billingService != nil {
 		api.SetBilling(billingService)
 		idSvc.SetEnterpriseSettingsPolicy(billingService)
+		idSvc.SetRepositoryStoragePolicy(billingService)
 	}
 	handler := api.Handler()
 	fmt.Fprintf(os.Stderr, "cxtd: listening on %s (auth=%s)\n", addr, runtime.AuthMode)
@@ -189,6 +190,8 @@ func serve(ctx context.Context, args []string) error {
 		if err != nil {
 			return fmt.Errorf("configure invitation email worker: %w", err)
 		}
+		// Setting change requests go out with the invitation e-mail sender.
+		settingChangeEmailWorker := idSvc.SettingChangeEmailWorker()
 		var githubWorker *app.GitHubWorker
 		if githubConnections != nil {
 			githubWorkerProfile := app.GitHubWorkerCompatibility
@@ -216,6 +219,8 @@ func serve(ctx context.Context, args []string) error {
 		lifecycle.start(maintenanceWorkers.Runtime.Run)
 		lifecycle.start(maintenanceWorkers.Storage.Run)
 		lifecycle.start(maintenanceWorkers.Chunks.Run)
+		lifecycle.start(maintenanceWorkers.Replaced.Run)
+		lifecycle.start(settingChangeEmailWorker.Run)
 	}
 	if billingService != nil {
 		lifecycle.start(billingService.Run)

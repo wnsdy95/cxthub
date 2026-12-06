@@ -21,24 +21,26 @@ import (
 	"github.com/wnsdy95/cxthub/backend/internal/ports/outbound"
 )
 
-const billingGrantUsage = `usage: cxt-admin billing-grant (--repository OWNER/SLUG | --space SLUG | --enterprise SLUG) [--bundles N] [--until RFC3339] --actor NAME [--apply]
-       cxt-admin billing-grant (--repository OWNER/SLUG | --space SLUG | --enterprise SLUG) --list
+const billingGrantUsage = `usage: cxt-admin billing-grant --space SLUG [--seats N] [--until RFC3339] --actor NAME [--apply]
+       cxt-admin billing-grant --enterprise SLUG [--bundles N] [--until RFC3339] --actor NAME [--apply]
+       cxt-admin billing-grant (--space SLUG | --enterprise SLUG) --list
        cxt-admin billing-grant --revoke GRANT_ID --actor NAME [--apply]
-Gives a repository Basic, an organization Pro, or an enterprise Enterprise,
-without payment (a personal space is given nothing, and neither is what a
-plan already covers from above), lists a subject's subscriptions and
-grants, or ends a grant. A
-grant is the subject's one active subscription: a checkout is refused while
-it lasts. Without --apply nothing is changed and the answer says what would be.
+Gives a space (a personal space or an organization) Pro, or an enterprise
+Enterprise, without payment (nothing for an organization an enterprise on
+Enterprise already covers), lists a subject's subscriptions and grants, or
+ends a grant. A grant holds at least the seats or bundles the subject's
+people need; --seats and --bundles ask for more. A grant is the subject's one
+active subscription: a checkout is refused while it lasts. Without --apply
+nothing is changed and the answer says what would be.
 Requires CXT_POSTGRES_DSN; directory: --dir, CXT_MIGRATIONS_DIR,
 schemas/db/migrations.`
 
 type billingGrantOptions struct {
 	directory  string
-	repository string
 	space      string
 	enterprise string
 	tier       string
+	seats      int
 	bundles    int
 	until      string
 	actor      string
@@ -56,11 +58,11 @@ func parseBillingGrantOptions(args []string, directory string) (billingGrantOpti
 	flags := flag.NewFlagSet("billing-grant", flag.ContinueOnError)
 	flags.SetOutput(io.Discard)
 	flags.StringVar(&o.directory, "dir", directory, "migration bundle directory")
-	flags.StringVar(&o.repository, "repository", "", "a repository, as owner/slug")
-	flags.StringVar(&o.space, "space", "", "slug of an organization (or, with --list, of any space)")
+	flags.StringVar(&o.space, "space", "", "slug of a personal space or an organization")
 	flags.StringVar(&o.enterprise, "enterprise", "", "slug of an enterprise account")
-	flags.StringVar(&o.tier, "tier", "", "the space's tier (pro for an organization, enterprise for an enterprise); empty: that one")
-	flags.IntVar(&o.bundles, "bundles", 1, "Enterprise bundles (1 TiB each)")
+	flags.StringVar(&o.tier, "tier", "", "the subject's tier (pro for a space, enterprise for an enterprise); empty: that one")
+	flags.IntVar(&o.seats, "seats", 0, "Pro seats (10 GiB each); 0: what the space's writers need")
+	flags.IntVar(&o.bundles, "bundles", 0, "Enterprise bundles of ten people; 0: what the enterprise's people need")
 	flags.StringVar(&o.until, "until", "", "when the grant ends (RFC 3339); empty: no end")
 	flags.StringVar(&o.actor, "actor", "", "operator identity recorded on the grant")
 	flags.StringVar(&o.revoke, "revoke", "", "grant ID to end now")
@@ -73,9 +75,6 @@ func parseBillingGrantOptions(args []string, directory string) (billingGrantOpti
 		return billingGrantOptions{}, errors.New("invalid billing-grant arguments\n" + billingGrantUsage)
 	}
 	named := 0
-	if o.repository != "" {
-		named++
-	}
 	if o.space != "" {
 		named++
 	}
@@ -88,7 +87,11 @@ func parseBillingGrantOptions(args []string, directory string) (billingGrantOpti
 	case o.revoke != "" && named != 0:
 		return billingGrantOptions{}, errors.New("billing-grant --revoke takes the grant ID alone\n" + billingGrantUsage)
 	case o.revoke == "" && named != 1:
-		return billingGrantOptions{}, errors.New("billing-grant needs one of --repository, --space and --enterprise\n" + billingGrantUsage)
+		return billingGrantOptions{}, errors.New("billing-grant needs one of --space and --enterprise\n" + billingGrantUsage)
+	case o.seats < 0 || o.bundles < 0:
+		return billingGrantOptions{}, errors.New("billing-grant --seats and --bundles cannot be negative\n" + billingGrantUsage)
+	case o.seats > 0 && o.space == "", o.bundles > 0 && o.enterprise == "":
+		return billingGrantOptions{}, errors.New("billing-grant gives a space seats and an enterprise bundles\n" + billingGrantUsage)
 	case o.list && (o.apply || o.revoke != ""):
 		return billingGrantOptions{}, errors.New("billing-grant --list changes nothing\n" + billingGrantUsage)
 	case !o.list && strings.TrimSpace(o.actor) == "":
@@ -155,12 +158,9 @@ func runBillingGrant(ctx context.Context, args []string, stdout, stderr io.Write
 		}
 		return billingGrantNote(stderr, o.apply, "ended")
 	}
-	kind, slug := domain.BillingSubjectNamespace, o.space
+	kind, slug, quantity := domain.BillingSubjectNamespace, o.space, o.seats
 	if o.enterprise != "" {
-		kind, slug = domain.BillingSubjectEnterprise, o.enterprise
-	}
-	if o.repository != "" {
-		kind, slug = domain.BillingSubjectRepository, o.repository
+		kind, slug, quantity = domain.BillingSubjectEnterprise, o.enterprise, o.bundles
 	}
 	info, err := storage.BillingFindSubject(ctx, kind, strings.TrimSpace(slug))
 	if err != nil {
@@ -173,16 +173,15 @@ func runBillingGrant(ctx context.Context, args []string, stdout, stderr io.Write
 	if o.list {
 		return encoder.Encode(billingGrantAnswer{Subject: &info, Subscriptions: subs})
 	}
-	// The dry run refuses what the grant would refuse: a grant follows the
-	// billing units.
-	tier, unit := domain.BillingUnitTier(info.Kind)
+	// The dry run refuses what the grant would refuse.
+	tier, ok := domain.BillingKindTier(info.Kind)
 	switch {
-	case !unit:
-		return fmt.Errorf("billing-grant: %s is a personal space; nothing was changed: Basic is for one of its repositories, Pro for an organization", info.Slug)
+	case !ok:
+		return fmt.Errorf("billing-grant: %s is given no plan; nothing was changed", info.Slug)
 	case o.tier != "" && domain.BillingTier(o.tier) != tier:
-		return fmt.Errorf("billing-grant: an %s is given %s, not %s; nothing was changed", info.Kind, tier, o.tier)
+		return fmt.Errorf("billing-grant: %s is given %s, not %s; nothing was changed", info.Slug, tier, o.tier)
 	}
-	grant := app.BillingGrant{Subject: info.Subject, Tier: tier, Bundles: o.bundles, Until: until, Actor: o.actor}
+	grant := app.BillingGrant{Subject: info.Subject, Tier: tier, Quantity: quantity, Until: until, Actor: o.actor}
 	answer := billingGrantAnswer{Applied: o.apply, Subject: &info, Subscriptions: subs}
 	if o.apply {
 		saved, err := app.GrantBilling(ctx, storage, grant, now)

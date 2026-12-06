@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"strconv"
 
 	"github.com/wnsdy95/cxthub/backend/internal/domain"
 	"github.com/wnsdy95/cxthub/backend/internal/ports/outbound"
@@ -21,7 +22,32 @@ func appendRepositoryAudit(ctx context.Context, repositories outbound.Repository
 			return domain.ErrValidation
 		}
 	}
-	return appendRepositoryAuditFromSources(ctx, repositories, audit, actor, id, action)
+	return appendRepositoryAuditFromSources(ctx, repositories, audit, actor, id, action, "")
+}
+
+// appendRepositoryAuditReason is appendRepositoryAudit with the reason the
+// entry records, such as what a setting changed from and to.
+func appendRepositoryAuditReason(ctx context.Context, repositories outbound.RepositoryStore, actor, id, action, reason string) error {
+	audit, _ := repositories.(outbound.OrganizationStore)
+	for _, source := range []any{repositories, audit} {
+		if source != nil && !rootAdapterPresent(source) {
+			return domain.ErrValidation
+		}
+	}
+	return appendRepositoryAuditFromSources(ctx, repositories, audit, actor, id, action, reason)
+}
+
+// replacedReportRetentionAuditReason says what the retention period of
+// replaced session reports changed from and to, in days, "none" for no time
+// limit.
+func replacedReportRetentionAuditReason(before, after int) string {
+	days := func(value int) string {
+		if value == 0 {
+			return "none"
+		}
+		return strconv.Itoa(value)
+	}
+	return "retention days: " + days(before) + " -> " + days(after)
 }
 func (s *IdentityService) OrganizationAuditPage(ctx context.Context, actor, org, cursor string, limit int) (domain.OrganizationAuditPage, error) {
 	if role, _ := s.OrganizationRoleOf(ctx, org, actor); !role.AtLeast(domain.OrganizationAdmin) {

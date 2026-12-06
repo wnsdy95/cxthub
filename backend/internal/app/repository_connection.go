@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/url"
 	"strings"
 
@@ -17,9 +18,23 @@ type RepositoryConnection struct {
 	CanonicalPath string             `json:"canonical_path"`
 }
 
-// ResolveRepositoryConnection resolves display addresses before a client derives
-// its content identity. Existing connections retain the original URL and hash.
+// ResolveRepositoryConnection answers a cxt that derives a repository's
+// content ID from its address: it is given the address the ID was derived
+// from, for as long as that address names the repository. A repository whose
+// ID no address gives, or whose first address was taken over, needs a cxt
+// that keeps the ID it is given (ErrClientUpdateRequired).
 func (s *IdentityService) ResolveRepositoryConnection(ctx context.Context, actor, raw string) (RepositoryConnection, error) {
+	return s.resolveRepositoryConnection(ctx, actor, raw, false)
+}
+
+// ResolveKeptRepositoryConnection answers a cxt that keeps the content ID the
+// server gives it: the repository's address now, and its ID, which never
+// changes when the repository moves.
+func (s *IdentityService) ResolveKeptRepositoryConnection(ctx context.Context, actor, raw string) (RepositoryConnection, error) {
+	return s.resolveRepositoryConnection(ctx, actor, raw, true)
+}
+
+func (s *IdentityService) resolveRepositoryConnection(ctx context.Context, actor, raw string, keepsID bool) (RepositoryConnection, error) {
 	u, err := url.Parse(raw)
 	if err != nil || u.Host == "" || u.User != nil || (u.Scheme != "http" && u.Scheme != "https") || u.RawQuery != "" || u.Fragment != "" {
 		return RepositoryConnection{}, domain.ErrValidation
@@ -52,17 +67,53 @@ func (s *IdentityService) ResolveRepositoryConnection(ctx context.Context, actor
 		return RepositoryConnection{}, err
 	}
 	path := "/" + repository.OwnerUsername + "/" + repository.Slug
+	u.Path = path
+	u.RawPath = ""
+	current := u.String()
 	if errors.Is(err, domain.ErrNotFound) {
 		if !member || !role.AtLeast(domain.RoleMember) {
 			return RepositoryConnection{}, domain.ErrForbidden
 		}
-		u.Path = path
-		u.RawPath = ""
-		raw = u.String()
-		bound = domain.Repo{RemoteURL: raw, ID: domain.HashContent([]byte(normalizeGitURL(raw)))}
+		repos, ok := s.repositories.(storedRepos)
+		if !ok {
+			return RepositoryConnection{}, domain.ErrIntegrity
+		}
+		id, assigned, err := repoIDForNewConnection(ctx, repos, repository.ID, current)
+		if err != nil {
+			return RepositoryConnection{}, err
+		}
+		if assigned && !keepsID {
+			return RepositoryConnection{}, fmt.Errorf("%w: %s was the address of a repository that moved; run cxt update, then cxt setup again", domain.ErrClientUpdateRequired, current)
+		}
+		return RepositoryConnection{RepositoryID: repository.ID, RepoID: id, RemoteURL: current, CanonicalPath: path}, nil
 	}
-	if domain.HashContent([]byte(normalizeGitURL(bound.RemoteURL))) != bound.ID {
-		return RepositoryConnection{}, domain.ErrIntegrity
+	if keepsID {
+		return RepositoryConnection{RepositoryID: repository.ID, RepoID: bound.ID, RemoteURL: current, CanonicalPath: path}, nil
+	}
+	// A cxt that derives the ID from the address gets the address the ID came
+	// from, while that address still names this repository.
+	if domain.HashContent([]byte(normalizeGitURL(bound.RemoteURL))) != bound.ID || !s.addressNames(ctx, bound.RemoteURL, repository.ID) {
+		return RepositoryConnection{}, fmt.Errorf("%w: run cxt update, then cxt setup %s", domain.ErrClientUpdateRequired, current)
 	}
 	return RepositoryConnection{RepositoryID: repository.ID, RepoID: bound.ID, RemoteURL: bound.RemoteURL, CanonicalPath: path}, nil
+}
+
+// ConnectionAddressNames says whether a connection address leads to the
+// repository now. The first address of a repository that moved leads to it
+// until another repository takes the address over.
+func (s *IdentityService) ConnectionAddressNames(ctx context.Context, address, repositoryID string) bool {
+	return s.addressNames(ctx, address, repositoryID)
+}
+
+func (s *IdentityService) addressNames(ctx context.Context, address, repositoryID string) bool {
+	u, err := url.Parse(address)
+	if err != nil {
+		return false
+	}
+	parts := strings.Split(strings.Trim(u.Path, "/"), "/")
+	if len(parts) < 2 || len(parts) > 3 {
+		return false
+	}
+	repository, err := s.repositoryByNamespacePath(ctx, parts[0], strings.Join(parts[1:], "/"))
+	return err == nil && repository.ID == repositoryID
 }

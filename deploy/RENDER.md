@@ -44,8 +44,14 @@ release, review the backup and compatible image/schema pair, apply with the
 operator image using `--apply`, give the runtime accounts their rights on the
 tables of this release (`schemas/db/runtime_rights/0161_0170.sql`,
 `schemas/db/runtime_rights/0172.sql`, `schemas/db/runtime_rights/0173.sql`,
-`schemas/db/runtime_rights/0175.sql` and
-`schemas/db/runtime_rights/0176.sql`), verify,
+`schemas/db/runtime_rights/0175.sql`,
+`schemas/db/runtime_rights/0176.sql`,
+`schemas/db/runtime_rights/0179.sql`,
+`schemas/db/runtime_rights/0180.sql`,
+`schemas/db/runtime_rights/0181.sql`,
+`schemas/db/runtime_rights/0182.sql`,
+`schemas/db/runtime_rights/0184.sql` and
+`schemas/db/runtime_rights/0187.sql`), verify,
 then start runtime services with their separate DML credentials. On Render,
 [`render-runtime-rights.yaml`](render-runtime-rights.yaml) gives those rights
 from inside the database's private network, with the IP allow list closed:
@@ -54,7 +60,7 @@ lines, then delete the job. An unprepared or mismatched schema refuses startup.
 This is a release requirement, not an automatically provisioned Render service
 or pre-deploy hook. No new resources or credential grants are activated here.
 
-Use the complete **175-migration** bundle and digest in the
+Use the complete **181-migration** bundle and digest in the
 [current release catalog](../docs/DATABASE_MIGRATIONS.md#current-release-catalog).
 Bounded API, MCP, and worker roles use process admission **protocol 7**. The
 historical schema-152 and protocol-v2/v3 qualifications are not current release
@@ -153,11 +159,12 @@ every script). See
 [Upgrading to 0173](../docs/DATABASE_MIGRATIONS.md#upgrading-to-0173).
 
 Billing is configured on `cxthub-api` only, in the dashboard: `PAYPAL_ENV`,
-`PAYPAL_CLIENT_ID`, `PAYPAL_CLIENT_SECRET`, `PAYPAL_WEBHOOK_ID`, the twelve
-`PAYPAL_PLAN_{BASIC,PRO,ENTERPRISE}_{MONTHLY,ANNUAL}_{PROMO,REGULAR}` and,
+`PAYPAL_CLIENT_ID`, `PAYPAL_CLIENT_SECRET`, `PAYPAL_WEBHOOK_ID`, the eight
+`PAYPAL_PLAN_{PRO,ENTERPRISE}_{MONTHLY,ANNUAL}_{PROMO,REGULAR}` and,
 optionally, `BILLING_PROMO_UNTIL` and `BILLING_ENTERPRISE_GRACE_DAYS`. Before
-setting them, give the operator's own spaces and enterprises Enterprise with
-`cxt-admin billing-grant`, so that Free's 1 GiB does not stop their uploads. `scripts/paypal-billing-setup.sh` creates
+setting them, give the operator's own spaces Pro and enterprises Enterprise
+with `cxt-admin billing-grant`, so that Free's 1 GiB does not stop their
+uploads. `scripts/paypal-billing-setup.sh` creates
 the plans and the webhook and prints the values that are not secret. Without
 every variable the API logs `billing: off: set ...` and answers 503 on the
 billing routes; `cxthub-mcp` needs none of them. After a deploy, the API log
@@ -193,6 +200,58 @@ the one for 0175 with this release's rights step: after `--apply`, run
 job, which runs every script). See
 [Upgrading to 0176](../docs/DATABASE_MIGRATIONS.md#upgrading-to-0176).
 
+### Upgrading a 0182 database to 0183
+
+Migration 0183 lets billing put Pro on a space for each seat (10 GiB a seat)
+and no longer Basic; it stops, changing nothing, while a Basic or Pro
+subscription at the earlier prices is live (one an enterprise's Enterprise
+plan ended does not count). Run the read-only check in
+[Upgrading to 0183](../docs/DATABASE_MIGRATIONS.md#upgrading-to-0183) first,
+end what it finds, and set the four `PAYPAL_PLAN_PRO_*` variables of
+`cxthub-api` to the new Pro plans (`TIERS=PRO
+scripts/paypal-billing-setup.sh`). It needs no rights script; 0179 to 0183
+ship in one window.
+
+### Upgrading a 0181 database to 0182
+
+Migration 0182 ends an organization's own plan when its enterprise's
+Enterprise plan covers it, and keeps the refunds of the rest of its period. The
+window is the one for 0179 with this release's rights step: after `--apply`,
+run `schemas/db/runtime_rights/0182.sql` as the migration principal (or the
+rights job, which runs every script). When 0177 to 0182 ship together, one
+window applies them all. See
+[Upgrading to 0182](../docs/DATABASE_MIGRATIONS.md#upgrading-to-0182).
+
+### Upgrading a 0180 database to 0181
+
+Migration 0181 adds the function through which a repository takes over the
+old address of another. The window is the one for 0179 with this release's
+rights step: after `--apply`, run `schemas/db/runtime_rights/0181.sql` as the
+migration principal (or the rights job, which runs every script). When 0177
+to 0181 ship together, one window applies them all. See
+[Upgrading to 0181](../docs/DATABASE_MIGRATIONS.md#upgrading-to-0181).
+
+### Upgrading a 0179 database to 0180
+
+Migration 0180 adds the table of enterprise join requests. The window is the
+one for 0179 with this release's rights step: after `--apply`, run
+`schemas/db/runtime_rights/0180.sql` as the migration principal (or the rights
+job, which runs every script). When 0177 to 0180 ship together, one
+window applies them all. See
+[Upgrading to 0180](../docs/DATABASE_MIGRATIONS.md#upgrading-to-0180).
+
+### Upgrading a 0178 database to 0179
+
+Migration 0179 counts storage by repository (Free's 1 GiB),
+and session reports and notes in every account. The window is the one for
+0177 with this release's rights step: after `--apply`, run
+`schemas/db/runtime_rights/0179.sql` as the migration principal (or the rights
+job, which runs every script). The migration measures nothing and takes under
+a second; the storage worker then measures every space and repository in the
+background, one per short transaction, and logs `storage: first measurement
+done` when it has. Until then no limit refuses an upload. See
+[Upgrading to 0179](../docs/DATABASE_MIGRATIONS.md#upgrading-to-0179).
+
 ### Upgrading a 0176 database to 0177
 
 Migration 0177 gives every repository without a space the personal space of
@@ -200,6 +259,25 @@ the user its address names, so storage, plans and billing count it. Run the
 read-only check in
 [Upgrading to 0177](../docs/DATABASE_MIGRATIONS.md#upgrading-to-0177) first.
 The window is the one for 0176 without a rights step.
+
+### Upgrading a 0183 database to 0184
+
+Migration 0184 adds the table where the server keeps a session report that a
+report dropping records replaced, with its conversation, and the column
+`repositories.replaced_report_retention_days`. Kept reports stay with no time
+limit unless a manager of the repository sets a retention period in days in
+its settings. The window is the one for 0176 with this release's rights step: after `--apply`,
+run `schemas/db/runtime_rights/0184.sql` as the migration principal (or the
+rights job, which runs every script). See
+[Upgrading to 0184](../docs/DATABASE_MIGRATIONS.md#upgrading-to-0184).
+
+### Upgrading a 0185 database to 0187
+
+Migration 0187 adds the tables of setting change requests. The window is the
+one for 0176 with this release's rights step: after `--apply`, run
+`schemas/db/runtime_rights/0187.sql` as the migration principal (or the rights
+job, which runs every script). See
+[Upgrading to 0187](../docs/DATABASE_MIGRATIONS.md#upgrading-to-0187).
 
 ### Deploying the release that stops opening by branch push
 
@@ -579,7 +657,11 @@ recovery window, as a new database that allows connections only from the IP
 address of the computer that runs the export. `cxt-admin
 export-anchored-session` reads it from there as an account that may only
 read, and `cxt segments resend` sends it to the API as a new session. Delete
-the copy afterwards. See
+the copy afterwards. A report replaced by one that dropped records is kept by
+`cxthub-db` itself, with no time limit unless a manager of the repository set
+a retention period in days (the API logs `... drops records; revision N is
+kept ...`): a copy made at any time while it is kept holds it, and the export reads it with `--replaced-revision N`.
+See
 [Recovering a replaced session report](../docs/DATABASE_MIGRATIONS.md#recovering-a-replaced-session-report).
 
 ## Before provisioning

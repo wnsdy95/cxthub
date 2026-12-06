@@ -1,0 +1,113 @@
+import { useState } from 'react';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { api } from '../api';
+import { bytesLabel } from '../billing';
+import { useT } from '../i18n';
+import type { EnterpriseAssignment, EnterpriseJoinRequest, Organization } from '../types';
+import { AppLink } from './AppLink';
+import { ErrorText, useDateFormat } from './SpaceParts';
+
+/** The join requests of one enterprise, or of one organization, that the viewer owns a side of. */
+export function JoinRequests({ enterpriseId, organizationId }: { enterpriseId?: string; organizationId?: string }) {
+  const t = useT();
+  const qc = useQueryClient();
+  const { date } = useDateFormat();
+  const joins = useQuery({ queryKey: ['enterpriseJoins'], queryFn: api.listEnterpriseJoins });
+  const answer = useMutation({
+    mutationFn: ({ id, action }: { id: string; action: 'accept' | 'decline' | 'cancel' }) => api.answerEnterpriseJoin(id, action),
+    onSuccess: async () => {
+      await Promise.all([qc.invalidateQueries({ queryKey: ['enterpriseJoins'] }), qc.invalidateQueries({ queryKey: ['enterpriseOrganizations'] }),
+        qc.invalidateQueries({ queryKey: ['enterpriseOrganizationUsage'] }), qc.invalidateQueries({ queryKey: ['enterprises'] })]);
+    },
+  });
+  const mine = (r: EnterpriseJoinRequest) => (enterpriseId ? r.enterprise_id === enterpriseId : r.organization_id === organizationId);
+  const rows = [...(joins.data?.incoming ?? []), ...(joins.data?.sent ?? [])].filter(mine);
+  if (!rows.length && !joins.error) return null;
+  const label = (r: EnterpriseJoinRequest) => {
+    const fromEnterprise = r.asked_by === 'enterprise';
+    if (enterpriseId) return t(fromEnterprise ? 'enterprise.toOrganization' : 'enterprise.fromOrganization', { name: r.organization_name || r.organization_slug });
+    return t(fromEnterprise ? 'enterprise.fromEnterprise' : 'enterprise.toEnterprise', { name: r.enterprise_name || r.enterprise_slug });
+  };
+  return <section className="enterprise-join-requests" aria-labelledby="enterprise-join-requests">
+    <h3 id="enterprise-join-requests">{t('enterprise.requests')}</h3>
+    <ErrorText error={joins.error ?? answer.error} />
+    <ul className="management-rows">{rows.map((r) => <li key={r.id}>
+      <span>{label(r)}{r.status === 'pending'
+        ? <small> · {t('enterprise.requestUntil', { date: date(r.expires_at) })}</small>
+        : <small> · {t(`enterprise.requestStatus_${r.status}`)}</small>}</span>
+      {r.can_answer && <><button className="mini" disabled={answer.isPending} onClick={() => answer.mutate({ id: r.id, action: 'accept' })}>{t('enterprise.accept')}</button>
+        <button className="ghost mini" disabled={answer.isPending} onClick={() => answer.mutate({ id: r.id, action: 'decline' })}>{t('enterprise.decline')}</button></>}
+      {r.can_cancel && <button className="ghost mini" disabled={answer.isPending} onClick={() => answer.mutate({ id: r.id, action: 'cancel' })}>{t('enterprise.cancelRequest')}</button>}
+    </li>)}</ul>
+  </section>;
+}
+
+/** A form that asks the other side by its slug: an organization (from an enterprise) or an enterprise (from an organization). */
+export function JoinRequestForm({ enterpriseId, organizationId }: { enterpriseId?: string; organizationId?: string }) {
+  const t = useT();
+  const qc = useQueryClient();
+  const [slug, setSlug] = useState('');
+  const ask = useMutation({
+    mutationFn: () => (enterpriseId ? api.requestOrganizationJoin(enterpriseId, slug.trim()) : api.requestEnterpriseJoin(organizationId!, slug.trim())),
+    onSuccess: async () => {
+      setSlug('');
+      await Promise.all([qc.invalidateQueries({ queryKey: ['enterpriseJoins'] }), qc.invalidateQueries({ queryKey: ['enterpriseOrganizations'] }),
+        qc.invalidateQueries({ queryKey: ['enterpriseOrganizationUsage'] }), qc.invalidateQueries({ queryKey: ['enterprises'] })]);
+    },
+  });
+  const field = enterpriseId ? t('enterprise.organizationSlug') : t('enterprise.enterpriseSlug');
+  return <form className="management-form enterprise-join-form" onSubmit={(event) => { event.preventDefault(); if (slug.trim()) ask.mutate(); }}>
+    <p className="hint">{t(enterpriseId ? 'enterprise.inviteHint' : 'enterprise.joinHint')}</p>
+    <input aria-label={field} placeholder={field} value={slug} onChange={(event) => setSlug(event.target.value)} required maxLength={64} />
+    <button disabled={ask.isPending || !slug.trim()}>{t('enterprise.link')}</button>
+    <ErrorText error={ask.error} />
+  </form>;
+}
+
+/** Each organization's name, people, repositories and storage, for the enterprise's owners and admins. */
+export function EnterpriseUsage({ enterpriseId, memberOf }: { enterpriseId: string; memberOf: Set<string> }) {
+  const t = useT();
+  const usage = useQuery({ queryKey: ['enterpriseOrganizationUsage', enterpriseId], queryFn: () => api.enterpriseOrganizationUsage(enterpriseId) });
+  return <section className="enterprise-usage" aria-labelledby="enterprise-usage">
+    <h3 id="enterprise-usage">{t('enterprise.usage')}</h3>
+    <p className="hint">{t('enterprise.usageHint')}</p>
+    <ErrorText error={usage.error} />
+    <ul className="management-rows">{usage.data?.map((u) => <li key={u.organization_id}>
+      {memberOf.has(u.organization_id)
+        ? <AppLink className="enterprise-organization-link" href={`/${encodeURIComponent(u.slug)}`}><strong>{u.name}</strong><small>/{u.slug}</small></AppLink>
+        : <span className="enterprise-organization-link"><strong>{u.name}</strong><small>/{u.slug}</small></span>}
+      <small>{t('enterprise.usagePeople', { count: u.people })} · {t('enterprise.usageRepositories', { count: u.repositories })} · {bytesLabel(u.current_bytes)}</small>
+    </li>)}</ul>
+  </section>;
+}
+
+/** The organizations one member of an enterprise belongs to, and the enterprise's admins' controls to change that. */
+export function MemberAssignment({ enterpriseId, userId, organizations, assignment, label, assignable }: {
+  enterpriseId: string; userId: string; organizations: Organization[]; assignment?: EnterpriseAssignment; label: string;
+  /** Only the enterprise's ordinary members, never the viewer, are assigned: the others are only shown. */
+  assignable: boolean;
+}) {
+  const t = useT();
+  const qc = useQueryClient();
+  const [choice, setChoice] = useState('');
+  const change = useMutation({
+    mutationFn: ({ organization, assign }: { organization: string; assign: boolean }) => api.assignEnterpriseMember(enterpriseId, organization, userId, assign),
+    onSuccess: async () => {
+      setChoice('');
+      await Promise.all([qc.invalidateQueries({ queryKey: ['enterpriseAssignments', enterpriseId] }), qc.invalidateQueries({ queryKey: ['enterpriseOrganizationUsage', enterpriseId] })]);
+    },
+  });
+  const held = assignment?.organizations ?? [];
+  const name = (id: string) => organizations.find((o) => o.id === id)?.name ?? id;
+  const open = organizations.filter((o) => !held.some((h) => h.organization_id === o.id));
+  return <div className="enterprise-assignment" aria-label={`${label} ${t('enterprise.assigned')}`}>
+    {held.length === 0 ? <small className="hint">{t('enterprise.notAssigned')}</small> : held.map((h) => <span key={h.organization_id} className="chip">
+      {name(h.organization_id)}{assignable && h.role === 'member' && <button type="button" className="ghost mini" disabled={change.isPending} aria-label={`${t('enterprise.unassign')} ${name(h.organization_id)}`} onClick={() => change.mutate({ organization: h.organization_id, assign: false })}>{t('enterprise.unassign')}</button>}
+    </span>)}
+    {assignable && open.length > 0 && <>
+      <select aria-label={`${label} ${t('enterprise.chooseAssign')}`} value={choice} onChange={(event) => setChoice(event.target.value)}><option value="">{t('enterprise.chooseAssign')}</option>{open.map((o) => <option key={o.id} value={o.id}>{o.name}</option>)}</select>
+      <button type="button" className="mini" disabled={change.isPending || !choice} onClick={() => change.mutate({ organization: choice, assign: true })}>{t('enterprise.assign')}</button>
+    </>}
+    <ErrorText error={change.error} />
+  </div>;
+}

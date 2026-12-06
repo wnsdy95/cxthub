@@ -39,12 +39,35 @@ BEGIN
  UPDATE storage_accounts SET reconciled_at=clock_timestamp(),reconcile_after=clock_timestamp()+interval '24 hours' WHERE namespace_id=ns;
 END $$`
 
+// storageOwnershipChangeReconcilePG is the ownership trigger function as 0179
+// left it, before 0185: it reconciled both spaces with cxt_storage_reconcile,
+// which writes one 'ownership.changed' ledger row per object.
+const storageOwnershipChangeReconcilePG = `CREATE OR REPLACE FUNCTION cxt_storage_ownership_change() RETURNS trigger LANGUAGE plpgsql AS $$
+DECLARE ns text; repository text;
+BEGIN
+ IF TG_TABLE_NAME='repos' THEN
+ FOR ns IN SELECT DISTINCT owner_namespace_id FROM repositories WHERE id IN (OLD.repository_id,NEW.repository_id) AND owner_namespace_id IS NOT NULL ORDER BY owner_namespace_id LOOP
+ PERFORM cxt_storage_reconcile(ns,false); END LOOP;
+ FOR repository IN SELECT id FROM repositories WHERE id IN (OLD.repository_id,NEW.repository_id) ORDER BY id LOOP
+ PERFORM cxt_storage_repository_reconcile(repository,false); END LOOP;
+ ELSE
+ FOR ns IN SELECT DISTINCT unnest(ARRAY[OLD.owner_namespace_id,NEW.owner_namespace_id]) AS id ORDER BY id LOOP
+ IF ns IS NOT NULL THEN PERFORM cxt_storage_reconcile(ns,false); END IF; END LOOP;
+ END IF;
+ RETURN NULL;
+END $$`
+
 // 0178's reconciliation, which updates the account once, leaves exactly what
 // the per-object one of 0044 left: the same objects, the same ledger rows in the same order with the same
 // running totals, one stamp per transaction, and the same account totals and
 // transaction markers. It covers a space gaining a repository (0177's
 // backfill), a repository moving between two spaces (a transfer), and a
 // corrective pass over stale, missing and phantom objects.
+//
+// Since 0185 a move writes one 'ownership.changed' row per space instead of
+// one per object, so the ledger of a move is compared by its sum: the number
+// of objects, the summed delta and the last running total. Everything else
+// still matches row for row.
 func TestPGStorageReconcileMatchesThePerObjectVersion(test *testing.T) {
 	objects := 1500
 	if raw := os.Getenv("CXT_TEST_RECONCILE_OBJECTS"); raw != "" {
@@ -94,8 +117,12 @@ func TestPGStorageReconcileMatchesThePerObjectVersion(test *testing.T) {
 			if err := tx.QueryRow(ctx, `SELECT coalesce(string_agg(object_key||'='||bytes,',' ORDER BY object_key),'') FROM storage_usage_objects WHERE namespace_id=$1`, space).Scan(&objectsText); err != nil {
 				test.Fatal(err)
 			}
-			if err := tx.QueryRow(ctx, `SELECT coalesce(string_agg(concat_ws('|',delta_bytes,bytes_after,included_bytes,payg,plan,reason,object_key),',' ORDER BY seq),''), count(DISTINCT occurred_at)
- FROM storage_usage_ledger WHERE namespace_id=$1 AND seq>(SELECT coalesce(max(seq),0) FROM cxt_reconcile_ledger_floor)`, space).Scan(&ledgerText, &stamps); err != nil {
+			if err := tx.QueryRow(ctx, `WITH rows AS (SELECT * FROM storage_usage_ledger WHERE namespace_id=$1 AND seq>(SELECT coalesce(max(seq),0) FROM cxt_reconcile_ledger_floor)),
+ moved AS (SELECT * FROM rows WHERE reason='ownership.changed')
+ SELECT coalesce((SELECT string_agg(concat_ws('|',delta_bytes,bytes_after,included_bytes,payg,plan,reason,object_key),',' ORDER BY seq) FROM rows WHERE reason<>'ownership.changed'),'')
+ ||' moved '||coalesce((SELECT concat_ws('|',sum(CASE WHEN object_key LIKE '%;objects=%' THEN split_part(object_key,';objects=',2)::bigint ELSE 1 END),sum(delta_bytes),
+ (SELECT bytes_after FROM moved ORDER BY seq DESC LIMIT 1),max(included_bytes),bool_or(payg),max(plan)) FROM moved),''),
+ (SELECT count(DISTINCT occurred_at) FROM rows)`, space).Scan(&ledgerText, &stamps); err != nil {
 				test.Fatal(err)
 			}
 			if err := tx.QueryRow(ctx, `SELECT current_bytes,tx_start_bytes,tx_reconcile,last_tx=txid_current(),reconciled_at IS NOT NULL FROM storage_accounts WHERE namespace_id=$1`, space).Scan(&current, &start, &reconcile, &thisTransaction, &reconciled); err != nil {
@@ -114,8 +141,10 @@ func TestPGStorageReconcileMatchesThePerObjectVersion(test *testing.T) {
 			}
 			defer tx.Rollback(ctx)
 			if reference {
-				if _, err := tx.Exec(ctx, storageReconcilePerObjectPG); err != nil {
-					test.Fatal(err)
+				for _, reference := range []string{storageReconcilePerObjectPG, storageOwnershipChangeReconcilePG} {
+					if _, err := tx.Exec(ctx, reference); err != nil {
+						test.Fatal(err)
+					}
 				}
 			}
 			if _, err := tx.Exec(ctx, `CREATE TEMP TABLE cxt_reconcile_ledger_floor ON COMMIT DROP AS SELECT max(seq) AS seq FROM storage_usage_ledger`); err != nil {
@@ -133,9 +162,9 @@ func TestPGStorageReconcileMatchesThePerObjectVersion(test *testing.T) {
 		got, fast := run(false)
 		want, slow := run(true)
 		if got != want {
-			test.Fatalf("%s: 0178's reconciliation differs from 0044's\n0178:\n%.2000s\n0044:\n%.2000s", name, got, want)
+			test.Fatalf("%s: the current reconciliation differs from 0044's\ncurrent:\n%.2000s\n0044:\n%.2000s", name, got, want)
 		}
-		test.Logf("%s, %d objects: 0178 %v, 0044 %v", name, objects, fast, slow)
+		test.Logf("%s, %d objects: current %v, 0044 %v", name, objects, fast, slow)
 	}
 
 	compare("a space gains a repository", fmt.Sprintf(`UPDATE repositories SET owner_namespace_id='%s' WHERE id='%s'`, home, repository), home)

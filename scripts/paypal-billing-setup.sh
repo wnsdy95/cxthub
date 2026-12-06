@@ -1,10 +1,16 @@
 #!/usr/bin/env bash
 # Create what CXTHub billing needs in one PayPal environment: the catalog
-# product, the twelve subscription plans (Basic, Pro, Enterprise x monthly,
-# annual x launch promotion, regular) and the webhook, and print the
-# variables to set on the API service. See docs/BILLING.md.
+# product, the eight subscription plans (Pro, Enterprise x monthly, annual x
+# launch promotion, regular) and the webhook, and print the variables to set
+# on the API service. See docs/PRICING.md and deploy/RENDER.md.
 #
 #   scripts/paypal-billing-setup.sh sandbox|live OUT_DIR [WEBHOOK_URL]
+#
+# TIERS (default "PRO ENTERPRISE") names the tiers whose plans are created:
+# TIERS=PRO creates the four Pro plans only, for an environment whose
+# Enterprise plans exist. PRODUCT_ID reuses an existing catalog product
+# instead of creating one. The webhook already registered for the URL is
+# reused.
 #
 # The REST app's client ID and secret are read with `read -s` and kept in
 # this process's shell variables only: curl gets them through a config read
@@ -19,6 +25,17 @@ ENVIRONMENT=${1:?usage: paypal-billing-setup.sh sandbox|live OUT_DIR [WEBHOOK_UR
 OUT_DIR=${2:?usage: paypal-billing-setup.sh sandbox|live OUT_DIR [WEBHOOK_URL]}
 WEBHOOK_URL=${3:-https://cxthub.io/api/v1/billing/paypal/webhook}
 RUN_TAG=${RUN_TAG:-$(date -u +%Y%m%d)}
+TIERS=${TIERS:-PRO ENTERPRISE}
+PRODUCT_ID=${PRODUCT_ID:-}
+for tier in $TIERS; do
+	case "$tier" in
+	PRO | ENTERPRISE) ;;
+	*)
+		echo "TIERS names PRO and ENTERPRISE only" >&2
+		exit 2
+		;;
+	esac
+done
 case "$ENVIRONMENT" in
 sandbox) API=https://api-m.sandbox.paypal.com ;;
 live) API=https://api-m.paypal.com ;;
@@ -75,10 +92,18 @@ pp() { # pp METHOD PATH [BODY] [REQUEST_ID] -> LAST_STATUS, LAST_BODY
 	if [ -z "$LAST_BODY" ]; then LAST_BODY='{}'; fi
 }
 
-pp POST /v1/catalogs/products \
-	'{"name":"CXTHub Pro","type":"SERVICE","category":"SOFTWARE","description":"CXTHub subscriptions: Basic, Pro, Unlimited"}' \
-	"cxthub-$ENVIRONMENT-$RUN_TAG-product"
-PRODUCT_ID=$(jq -r '.id // empty' <<<"$LAST_BODY")
+if [ -n "$PRODUCT_ID" ]; then
+	pp GET "/v1/catalogs/products/$PRODUCT_ID"
+	[ "$LAST_STATUS" = 200 ] || {
+		echo "PayPal does not know product $PRODUCT_ID (HTTP $LAST_STATUS)" >&2
+		exit 1
+	}
+else
+	pp POST /v1/catalogs/products \
+		'{"name":"CXTHub","type":"SERVICE","category":"SOFTWARE","description":"CXTHub subscriptions: Pro, Enterprise"}' \
+		"cxthub-$ENVIRONMENT-$RUN_TAG-product"
+	PRODUCT_ID=$(jq -r '.id // empty' <<<"$LAST_BODY")
+fi
 putpath .product "$(jq -c --arg s "$LAST_STATUS" '{http:$s,id,name,error:(if .id then null else . end)}' <<<"$LAST_BODY")"
 [ -n "$PRODUCT_ID" ] || {
 	echo "Product creation failed (HTTP $LAST_STATUS); see $RESULTS" >&2
@@ -93,14 +118,15 @@ fixed() { # TENURE SEQ UNIT TOTAL PRICE
 	jq -cn --arg t "$1" --argjson s "$2" --arg u "$3" --argjson n "$4" --arg p "$5" \
 		'{tenure_type:$t,sequence:$s,total_cycles:$n,frequency:{interval_unit:$u,interval_count:1},pricing_scheme:{fixed_price:{value:$p,currency_code:"USD"}}}'
 }
-flat_plan() { QUANTITY=false plan "$@"; }
+# Every plan is priced for each unit of its quantity: a seat for Pro, a bundle
+# of ten people for Enterprise.
 plan() { # KEY NAME CYCLES
 	local key=$1 name=$2 cycles=$3 body id
-	body=$(jq -cn --arg pid "$PRODUCT_ID" --arg name "$name" --argjson cycles "$cycles" --argjson q "${QUANTITY:-true}" '{
-	  product_id:$pid,name:$name,description:$name,status:"ACTIVE",quantity_supported:$q,billing_cycles:$cycles,
+	body=$(jq -cn --arg pid "$PRODUCT_ID" --arg name "$name" --argjson cycles "$cycles" '{
+	  product_id:$pid,name:$name,description:$name,status:"ACTIVE",quantity_supported:true,billing_cycles:$cycles,
 	  payment_preferences:{auto_bill_outstanding:true,setup_fee:{value:"0",currency_code:"USD"},
 	    setup_fee_failure_action:"CONTINUE",payment_failure_threshold:3}}')
-	pp POST /v1/billing/plans "$body" "cxthub-$ENVIRONMENT-$RUN_TAG-$key"
+	pp POST /v1/billing/plans "$body" "cxthub-$ENVIRONMENT-$RUN_TAG-seats-$key"
 	id=$(jq -r '.id // empty' <<<"$LAST_BODY")
 	putpath ".plans[\"$key\"]" "$(jq -c --arg s "$LAST_STATUS" '{http:$s,id,status,error:(if .id then null else . end)}' <<<"$LAST_BODY")"
 	if [ -z "$id" ]; then
@@ -110,23 +136,29 @@ plan() { # KEY NAME CYCLES
 	log "plan $key $id"
 }
 
-# Basic and Pro: a fixed price, any number of people, no quantity. Monthly
-# plans start with a free month during the launch promotion; annual ones with
-# a discounted first year.
-flat_plan BASIC_MONTHLY_PROMO "CXTHub Basic, monthly, first month free" "[$(free_trial MONTH),$(fixed REGULAR 2 MONTH 0 12)]"
-flat_plan BASIC_MONTHLY_REGULAR "CXTHub Basic, monthly" "[$(fixed REGULAR 1 MONTH 0 12)]"
-flat_plan BASIC_ANNUAL_PROMO "CXTHub Basic, annual, first year 30% off" "[$(fixed TRIAL 1 YEAR 1 84),$(fixed REGULAR 2 YEAR 0 120)]"
-flat_plan BASIC_ANNUAL_REGULAR "CXTHub Basic, annual" "[$(fixed REGULAR 1 YEAR 0 120)]"
-flat_plan PRO_MONTHLY_PROMO "CXTHub Pro, monthly, first month free" "[$(free_trial MONTH),$(fixed REGULAR 2 MONTH 0 24)]"
-flat_plan PRO_MONTHLY_REGULAR "CXTHub Pro, monthly" "[$(fixed REGULAR 1 MONTH 0 24)]"
-flat_plan PRO_ANNUAL_PROMO "CXTHub Pro, annual, first year 40% off" "[$(fixed TRIAL 1 YEAR 1 144),$(fixed REGULAR 2 YEAR 0 240)]"
-flat_plan PRO_ANNUAL_REGULAR "CXTHub Pro, annual" "[$(fixed REGULAR 1 YEAR 0 240)]"
-# Enterprise: the quantity is the number of 10-person bundles, a fixed price
-# for each ($19 a person a month).
-plan ENTERPRISE_MONTHLY_PROMO "CXTHub Enterprise, monthly per 10 people, first month free" "[$(free_trial MONTH),$(fixed REGULAR 2 MONTH 0 190)]"
-plan ENTERPRISE_MONTHLY_REGULAR "CXTHub Enterprise, monthly per 10 people" "[$(fixed REGULAR 1 MONTH 0 190)]"
-plan ENTERPRISE_ANNUAL_PROMO "CXTHub Enterprise, annual per 10 people, first year 40% off" "[$(fixed TRIAL 1 YEAR 1 1140),$(fixed REGULAR 2 YEAR 0 1900)]"
-plan ENTERPRISE_ANNUAL_REGULAR "CXTHub Enterprise, annual per 10 people" "[$(fixed REGULAR 1 YEAR 0 1900)]"
+# Monthly plans start with a free month during the launch promotion; annual
+# ones with a discounted first year.
+wanted=0
+case " $TIERS " in *" PRO "*)
+	# Pro: the quantity is the seats, one for each person with write access
+	# ($8 a seat a month, $80 a year; 30% off the first year).
+	plan PRO_MONTHLY_PROMO "CXTHub Pro, monthly per seat, first month free" "[$(free_trial MONTH),$(fixed REGULAR 2 MONTH 0 8)]"
+	plan PRO_MONTHLY_REGULAR "CXTHub Pro, monthly per seat" "[$(fixed REGULAR 1 MONTH 0 8)]"
+	plan PRO_ANNUAL_PROMO "CXTHub Pro, annual per seat, first year 30% off" "[$(fixed TRIAL 1 YEAR 1 56),$(fixed REGULAR 2 YEAR 0 80)]"
+	plan PRO_ANNUAL_REGULAR "CXTHub Pro, annual per seat" "[$(fixed REGULAR 1 YEAR 0 80)]"
+	wanted=$((wanted + 4))
+	;;
+esac
+case " $TIERS " in *" ENTERPRISE "*)
+	# Enterprise: the quantity is the number of 10-person bundles, a fixed
+	# price for each ($19 a person a month; 40% off the first year).
+	plan ENTERPRISE_MONTHLY_PROMO "CXTHub Enterprise, monthly per 10 people, first month free" "[$(free_trial MONTH),$(fixed REGULAR 2 MONTH 0 190)]"
+	plan ENTERPRISE_MONTHLY_REGULAR "CXTHub Enterprise, monthly per 10 people" "[$(fixed REGULAR 1 MONTH 0 190)]"
+	plan ENTERPRISE_ANNUAL_PROMO "CXTHub Enterprise, annual per 10 people, first year 40% off" "[$(fixed TRIAL 1 YEAR 1 1140),$(fixed REGULAR 2 YEAR 0 1900)]"
+	plan ENTERPRISE_ANNUAL_REGULAR "CXTHub Enterprise, annual per 10 people" "[$(fixed REGULAR 1 YEAR 0 1900)]"
+	wanted=$((wanted + 4))
+	;;
+esac
 
 # The webhook, or the one already registered for the URL.
 events='[{"name":"BILLING.SUBSCRIPTION.ACTIVATED"},{"name":"BILLING.SUBSCRIPTION.CANCELLED"},{"name":"BILLING.SUBSCRIPTION.SUSPENDED"},{"name":"BILLING.SUBSCRIPTION.EXPIRED"},{"name":"BILLING.SUBSCRIPTION.PAYMENT.FAILED"},{"name":"BILLING.SUBSCRIPTION.UPDATED"},{"name":"BILLING.SUBSCRIPTION.RE-ACTIVATED"},{"name":"PAYMENT.SALE.COMPLETED"}]'
@@ -146,7 +178,7 @@ unset TOKEN
 } >"$OUT_DIR/plans.env"
 log "set these on the API service, with PAYPAL_CLIENT_ID and PAYPAL_CLIENT_SECRET:"
 cat "$OUT_DIR/plans.env"
-if [ "$(jq '[.plans[] | select(.id)] | length' "$RESULTS")" != 12 ] || [ -z "$WEBHOOK_ID" ]; then
+if [ "$(jq '[.plans[]? | select(.id)] | length' "$RESULTS")" != "$wanted" ] || [ -z "$WEBHOOK_ID" ]; then
 	echo "Not every plan, or no webhook, was created; see $RESULTS" >&2
 	exit 1
 fi

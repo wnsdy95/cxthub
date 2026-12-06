@@ -9,6 +9,31 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- A member who may not change a setting of a repository or an organization can
+  ask the people who may, from its settings tab (a repository's Settings, an
+  organization's Policies). At most five of them get an e-mail naming the
+  requester by handle, the setting, the value asked for and when, with a link
+  to the request in the app (`/settings/requests/{id}`), where they read the
+  requester's optional note (up to 500 characters) after signing in; the
+  e-mail carries nothing the requester typed. Owners are told first, then
+  admins, oldest member first; an organization's request goes to its admins
+  and owners, or its owners alone for the default repository role, and a
+  repository's to its owners, those of its organization included. No one is
+  sent more than five such e-mails an hour, and an e-mail is not sent when
+  the requester has left or the recipient may no longer change the setting.
+  The requester is never shown who was asked. Sign-in is required; a person
+  may send 10 requests an hour, and an organization with its repositories, or
+  a personal repository, accepts 20 an hour (refused requests count toward
+  neither). Each request is written to the organization's audit
+  (`repository.setting_change.requested`,
+  `organization.setting_change.requested`). Routes: `POST
+  /repositories/{id}/setting-requests`, `POST
+  /organizations/{id}/setting-requests` and `GET /setting-requests/{id}`. The
+  e-mail goes through the invitation e-mail configuration (`RESEND_API_KEY`);
+  a server without it answers `503 email_unavailable`. Migration 0187 adds the
+  tables `setting_change_requests` and `setting_change_emails`; run
+  `schemas/db/runtime_rights/0187.sql` after it.
+
 - Each segment of a session says where it was worked: a cloud session (with
   its address when cxt ran inside it), Claude Code on a computer, Codex, or
   unknown, read from the session's own records. A commit's `Claude-Session:`
@@ -18,25 +43,29 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   `made_by_session`. The computer's name is sent only after
   `cxt config segments.computer on`, and only its uploader reads it. A CLI
   sends older servers the report without these fields.
-- Paid plans on a hosted CXTHub, bought through PayPal subscriptions, with
-  no limit on people in any plan, each for one unit: Free (1 GiB for each
-  repository, any number of repositories), Basic for one repository ($12 a
-  month or $120 a year, 10 GiB), Pro for one organization ($24 or $240, any
-  number of repositories sharing 100 GiB; a personal space cannot buy it),
-  and Enterprise for an enterprise account ($190 a month or $1,900 a year per
-  ten people, counted once across the enterprise; its organizations, any
-  number of repositories, no storage limit). A launch promotion until
-  `BILLING_PROMO_UNTIL`, once a subject: the first month of a monthly plan
-  free, and the first year of an annual plan 30% off (Basic) or 40% off
-  (Pro, Enterprise). A plan belongs to its unit, not to the person who paid:
-  every owner manages it, and it stays when the owner who paid leaves. A
-  plan covers what is below it, which buys nothing of its own. Prices are
-  held by the PayPal plans, which the server checks against its own; a client
-  never names an amount. A server without the PayPal variables has no
-  billing, and its billing routes answer 503. This release enforces Pro's
-  100 GiB; the limits for one repository come with storage counted by
-  repository. The operator is told about a space without a paid plan past
-  10 GiB and an enterprise past 1 TiB a bundle. See
+- Paid plans on a hosted CXTHub, bought through PayPal subscriptions in US
+  dollars, priced by the people with write access (reading is free), with no
+  limit on people in any plan: Free (1 GiB for each repository, any number
+  of repositories), Pro for a personal space or an organization ($8 a seat a
+  month or $80 a year, one seat for each writer, 10 GiB for each seat shared
+  by the space's repositories), and Enterprise for an enterprise account
+  ($190 a month or $1,900 a year per ten people, counted once across the
+  enterprise; its organizations, any number of repositories, no storage
+  limit). A checkout buys at least the seats or bundles the people need;
+  people past them are let in, and the owners are asked to approve more,
+  charged from the next payment (`POST /api/v1/billing/quantity`). A launch
+  promotion until `BILLING_PROMO_UNTIL`, for a subject's first subscription
+  and once for each account that pays, CXTHub and PayPal alike (migration
+  0183 keeps a subscription's PayPal payer for it): the first month of a monthly plan
+  free, and the first year of an annual plan 30% off (Pro) or 40% off
+  (Enterprise). A plan belongs to its space, not to the person who paid:
+  every owner manages it, and it stays when the owner who paid leaves. An
+  organization of an enterprise on Enterprise buys nothing of its own.
+  Prices are held by the PayPal plans, which the server checks against its
+  own; a client never names an amount. A server without the PayPal
+  variables has no billing, and its billing routes answer 503. Storage limits are
+  enforced by repository (Free's 1 GiB) and by space (Pro). The operator is told about a space without a paid
+  plan past 10 GiB and an enterprise past 400 GiB a bundle. See
   [docs/PRICING.md](docs/PRICING.md).
 - With billing on, creating or changing an enterprise's domain claims, OIDC
   and SAML connections, SAML signing keys, access approval policy and owner
@@ -44,11 +73,12 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   enterprise_subscription_required`); sign-ins and settings already in place
   keep working, and an enterprise that existed before billing keeps them
   open for `BILLING_ENTERPRISE_GRACE_DAYS` (30).
-- `cxt-admin billing-grant` gives a repository Basic, an organization Pro or
-  an enterprise Enterprise without payment (the operator's own, before
-  billing is turned on), lists a subject's subscriptions, and revokes a
-  grant. It follows the billing units: a personal space is given nothing,
-  and neither is a unit a plan already covers.
+- `cxt-admin billing-grant` gives a personal space or an organization Pro
+  (`--seats`) or an enterprise Enterprise (`--bundles`) without payment (the
+  operator's own, before billing is turned on), at least what its people
+  need, lists a subject's subscriptions, and revokes a grant. It follows the
+  billing units: an organization an enterprise on Enterprise covers is given
+  nothing.
 - Migration 0173 adds the tables `billing_subscriptions`, `billing_events`
   and `billing_state` and the storage plans `basic`, `pro` and
   `enterprise_pool`. Run `schemas/db/runtime_rights/0173.sql` as the
@@ -62,6 +92,14 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   account may not write a storage policy itself. Run
   `schemas/db/runtime_rights/0175.sql` as the migration principal before
   turning billing on. See "Upgrading to 0175".
+- Migration 0183 lets `cxt_billing_put_policy` put Pro on a space for 1 to
+  1,000 seats (10 GiB each) and no longer Basic, the earlier plan for one
+  repository, which is sold no more. It stops, changing nothing, while a
+  Basic or Pro subscription at the earlier prices is live, and needs no
+  rights script. The PayPal plans are now eight
+  (`PAYPAL_PLAN_{PRO,ENTERPRISE}_{MONTHLY,ANNUAL}_{PROMO,REGULAR}`); create
+  the four Pro ones with `TIERS=PRO scripts/paypal-billing-setup.sh`. See
+  "Upgrading to 0183".
 - Repository transfer requests (migration 0176, `repository_transfers`, with
   `schemas/db/runtime_rights/0176.sql`): moving a repository to another
   creator, the account or organization whose name is in its address, is now
@@ -96,11 +134,6 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   acceptance, so the GitHub installation of the space it left stops reading
   into it; whoever maintains it binds it again. A request past its expiry
   leaves the lists 30 days after it expired, also when nobody marked it.
-- The billing page lists the repositories an account holds the owner role
-  on through its own membership in spaces it does not manage, under their
-  own heading, and every owner of a repository may buy and manage its
-  plan. A repository's plan stays with it when it moves to another creator.
-
 - The hosted service's terms of service and its refund and automatic renewal
   policy, in Korean (the original) and English, at `/legal/terms` and
   `/legal/refund`, with the operator's business details. Set
@@ -137,15 +170,129 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   branch with `session_summaries`. It is given only in a folder whose
   repository has a server, also when the server does not answer, and not at
   a prompt.
+- Migration 0184 adds `anchored_session_replaced_reports`, where the server
+  keeps a session report that a report dropping records replaced. Run
+  `schemas/db/runtime_rights/0184.sql` as the migration principal before the
+  API starts (the rights job runs it). It also adds
+  `repositories.replaced_report_retention_days`, NULL (no time limit) in
+  every row. `cxt-admin export-anchored-session
+  --replaced-revision N` exports such a kept report as it exports a stored
+  one. See "Upgrading to 0184" and "Recovering a replaced session report" in
+  [docs/DATABASE_MIGRATIONS.md](docs/DATABASE_MIGRATIONS.md#recovering-a-replaced-session-report).
+
+- Billing: a launch promotion checkout that activates more than 6 hours
+  after the promotion ended is refused and cancelled at PayPal; a
+  subscription that was never active holds no paid period, whatever PayPal
+  says its next billing would be; a subscription PayPal does not know (a
+  sandbox one after the switch to live) ends with nothing to refund instead
+  of being retried and left to the operator; while an enterprise's plan has
+  lapsed, the owner may still replace the credentials of its identity
+  provider (new SAML metadata of the same issuer, a new OIDC client secret,
+  the SAML signing key's rollover); and an operator storage alert repeats at
+  most once a day for a space or enterprise, across restarts, naming a
+  personal space by its id. Each PayPal subscription records the
+  environment it was made in: once billing runs in live, one recorded as
+  made in the sandbox that live PayPal does not know stops entitling and its
+  coverage refund ends with nothing to refund; anything else PayPal does not
+  know is left to the operator, once. The operator records the earlier
+  subscriptions as sandbox ones once, before the switch (Upgrading to 0182). Two processes never settle one coverage refund at once.
+  The promotion's grace is measured from when PayPal says the subscription
+  activated.
+
+- Storage is counted by repository: Free's 1 GiB for each repository is
+  enforced, and Pro's storage stays shared by its space's repositories. Session reports and notes now count, in every account; what
+  the server derives (the Git host's records, indexes, usage counters) does
+  not. A repository that held more than 1 GiB when the limits began may hold
+  up to 10 GiB for 7 days. One account creates at most 20 repositories an hour (429).
+  Migration 0179 adds the accounts and measures nothing, so it takes under a
+  second; the storage worker then measures every space and repository once
+  in the background, one per short transaction, resuming after a restart,
+  and logs `storage: first measurement done`. Until a space or repository is
+  measured, no limit refuses its uploads; one whose measurement fails waits
+  (up to six hours) while the others go on, and the operator is told after
+  five failures. The runtime account settles a first measurement through
+  two SECURITY DEFINER functions, as it may not mark an account measured. Run
+  `schemas/db/runtime_rights/0179.sql` as the migration principal. See
+  "Upgrading to 0179" in
+  [docs/DATABASE_MIGRATIONS.md](docs/DATABASE_MIGRATIONS.md#upgrading-to-0179).
+
+- An organization joins an enterprise by request and acceptance: an owner of
+  one side asks, an owner of the other accepts or declines within seven days,
+  and the side that asked may cancel; an owner of both joins at once. Only the
+  enterprise's owners and admins remove an organization, which then has its
+  own plan (Free without one). They see each organization's name, members,
+  repositories and storage, and assign the enterprise's members to its
+  organizations, never seeing their repositories or sessions; an owner of
+  the enterprise may join any of its organizations as an owner or a member,
+  as on GitHub, which is recorded. Migration 0180
+  adds the requests; run `schemas/db/runtime_rights/0180.sql`.
+- An organization on Pro that joins an enterprise on Enterprise is on
+  Enterprise at once: its own plan ends there and then, and the share of its
+  last payment for the days left is refunded through PayPal by the billing
+  pass (a day begun counts as used; past PayPal's 180 days the operator is
+  told to refund by hand). Removed from the enterprise, it is on Free.
+  Migration 0182 adds `billing_subscriptions.ended_at` and
+  `billing_coverage_refunds`; run `schemas/db/runtime_rights/0182.sql`. The
+  refund policy and the cancellation terms say so.
+
+- A repository transfer request shows what the repository holds, to both
+  sides, and to the side that answers what its space holds against its
+  limit, warning when accepting would pass it (refused with 402) or when the
+  repository holds more than Free's 1 GiB. The side that asks still learns
+  nothing of the destination.
+- A renamed organization's old address opens it with the address bar
+  showing its name now, as a repository's old address already did.
+
+- A repository's old address can be taken over, as on GitHub (migration 0181,
+  `cxt_release_repository_path`). Creating or renaming a repository to the
+  old address of a repository that moved away answers `409
+  repository_address_in_use`; the web warns and asks, and an owner of the
+  namespace sends `take_over_address`. The old address then leads to the new repository; the
+  moved repository keeps its content ID and everything it holds. Clones
+  connected through the taken address are refused (`409 repo_address_taken`,
+  naming the repository's address now to whoever may see it), and `cxt setup`
+  with that address moves them there. A new repository whose address hashes
+  to the moved repository's ID gets a content ID from the server.
+- cxt keeps the content ID the server gives it: `cxt setup` on a repository
+  that moved connects to its address now and keeps its ID in `.cxt/config`
+  (`repo_ids`), and every request says the clone's address
+  (`X-Cxt-Repo-Origin`). An earlier cxt keeps working with the address a
+  repository was first connected at, until another repository takes it over;
+  a repository only a newer cxt can connect answers `409
+  client_update_required`. A connection the server refuses saves no remote.
 
 ### Changed
 
+- An organization is shown only to its members. To anyone else its page,
+  `GET /api/v1/public/organizations/{slug}` and its profile address answer
+  404, and in an enterprise the members of one organization do not see the
+  others. Its public repositories stay readable at their own addresses.
+- The hosted service's terms of service and refund policy (Korean and
+  English) describe the plans on sale: Pro for a personal space or an
+  organization by seat, and Enterprise; Basic is gone. The launch discount
+  applies to a space's first subscription and once for each person who pays,
+  and added Pro seats, like Enterprise bundles, are charged from the next
+  payment.
 - The first upload of a long session is faster: the conversation's parts are
   masked on every core (half of them in the background collector) while the
   reader converts the parts after them, and the
   next document is encoded, chunked and hashed while the server takes the one
   before, one document ahead at most. On a synthetic 119 MB transcript against
   a local server the upload took 7 s instead of 12.6 s.
+- A session report that leaves out records the stored report held (fewer
+  records, or a record that began or ended a range of the stored report now
+  at an earlier position or replaced by another record, as after a tool began
+  a session's file anew) no longer deletes at once the conversation documents
+  only the stored report named. The report is still taken; the one it replaces is kept with
+  its documents, readable by nobody but an operator, with no time limit by
+  default. A manager of the repository can set a retention period, a whole
+  number of days from 1 to 3650, in the repository's settings ("Keep replaced
+  session reports"); the API's maintenance then deletes kept reports older
+  than it at its next run, and a change is audited. Their bytes count toward
+  the space's storage while they are kept. Removing the session deletes them
+  at once. A
+  replacement that drops nothing deletes what it no longer names, as before.
+
 - `POST /api/v1/repositories/{id}/transfer-namespace`, which moved a
   repository at once and needed authority over both spaces, is removed; use
   the transfer request routes.
@@ -257,6 +404,16 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   object by its key and updates the account row once, with the same objects,
   ledger rows and totals as before (24,000 objects: 62 s before, 1 s after;
   moving them to another space: 115 s before, 2 s after).
+
+- A repository that changes space (a transfer) now writes one storage ledger
+  row per space, naming the repository, the number of objects and the byte
+  delta, instead of one row per object, and writes the objects with one
+  statement each way (migration 0185). The first transfer on production
+  (58,470 objects, 0.1 CPU) took about two minutes with 0178, wrote 58,471
+  ledger rows to each space and held up uploads and cleanups of both spaces.
+  Locally on 0.1 CPU the same move took 23 to 28 s before and 8 to 9 s
+  after. Uploads, deletions and corrective reconciliations
+  keep one row per object.
 
 - The billing page lists a repository whose primary owner holds the owner
   role without a membership row (as a repository made before creators got

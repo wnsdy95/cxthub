@@ -119,6 +119,11 @@ func TestPGEnterpriseConcurrentOwnersAndOrganizationLink(t *testing.T) {
 	}
 }
 
+func TestPGEnterpriseJoinsAssignmentsAndVisibility(t *testing.T) {
+	_, st, _ := collaborationPG(t)
+	runEnterpriseJoinContract(t, st)
+}
+
 // An enterprise's slug and an organization's (or a user's) slug are names in
 // two separate places: an organization's is the first part of its
 // repositories' addresses (cxthub.io/<slug>/<repository>), an enterprise's

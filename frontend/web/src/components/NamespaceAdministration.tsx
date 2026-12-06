@@ -3,6 +3,7 @@ import { queryOptions, useMutation, useMutationState, useQuery, useQueryClient, 
 import { api, ApiError } from '../api';
 import { useMe, useOrganizations } from '../hooks';
 import { useT } from '../i18n';
+import { bytesLabel, GiB } from '../billing';
 import { navigate, repositoryPath } from '../route';
 import type { Repository, RepositoryTransfer } from '../types';
 import { ErrorText, useDateFormat } from './SpaceParts';
@@ -93,6 +94,7 @@ export function TransferNamespace({repository}:{repository:Repository}) {
  const choices=[...(me&&me.username!==repository.owner_username?[{slug:me.username,name:me.username}]:[]),...(organizations.data??[]).filter(org=>org.effective_role==='owner'&&org.namespace_id!==repository.owner_namespace_id)];
  const listId=`transfer-destinations-${repository.id}`;
  return <section className="danger-zone"><span className="warn-red-label">{t('namespace.transfer')}</span><p className="hint">{t('namespace.transferHint')}</p>
+  {current.data?.repository_bytes!==undefined && <p className="hint">{t('namespace.sizeHint',{size:bytesLabel(current.data.repository_bytes)})}</p>}
   {open ? <div className="management-form" role="status" aria-busy={cancel.waiting?.id===open.id||undefined}>
    <p><strong>{t('namespace.pendingTitle',{destination:open.destination_slug})}</strong> <small>{t('namespace.pendingDetail',{date:date(open.expires_at)})}</small></p>
    {open.can_cancel && <button type="button" className="ghost" disabled={Boolean(cancel.waiting)} onClick={()=>cancel.send({id:open.id,action:'cancel'})}>{cancel.waiting?.id===open.id?t('namespace.cancelling'):t('namespace.cancelRequest')}</button>}
@@ -114,7 +116,22 @@ function TransferLine({transfer,audience}:{transfer:RepositoryTransfer;audience:
  const t=useT();const { date } = useDateFormat();
  const path=`${transfer.source_slug}/${transfer.repository_slug}`;
  return <span><strong>{t(`namespace.line_${audience}`,{path,destination:transfer.destination_slug})}</strong>
-  <small>{transfer.status==='pending'?t('namespace.expiresOn',{date:date(transfer.expires_at)}):t(`namespace.status_${transfer.status}`)}</small></span>;
+  <small>{transfer.status==='pending'?t('namespace.expiresOn',{date:date(transfer.expires_at)}):t(`namespace.status_${transfer.status}`)}</small>
+  {audience==='incoming' && transfer.status==='pending' && <TransferSize transfer={transfer}/>}</span>;
+}
+
+/** Before accepting: what the repository brings, against what this space holds and its limit. */
+function TransferSize({transfer}:{transfer:RepositoryTransfer}) {
+ const t=useT();
+ const size=transfer.repository_bytes;
+ if(size===undefined)return null;
+ const used=transfer.destination_bytes;const limit=transfer.destination_limit_bytes;
+ const tooBig=used!==undefined&&!!limit&&used+size>limit;
+ return <span className="transfer-size">
+  <small>{used===undefined?t('namespace.sizeHint',{size:bytesLabel(size)}):limit?t('namespace.incomingSizeLimit',{size:bytesLabel(size),used:bytesLabel(used),limit:bytesLabel(limit)}):t('namespace.incomingSize',{size:bytesLabel(size),used:bytesLabel(used)})}</small>
+  {tooBig && <small className="warn-red" role="alert">{t('namespace.incomingTooBig',{limit:bytesLabel(limit!)})}</small>}
+  {!tooBig && !limit && size>GiB && <small className="warn-red">{t('namespace.incomingOverFree')}</small>}
+ </span>;
 }
 
 /**

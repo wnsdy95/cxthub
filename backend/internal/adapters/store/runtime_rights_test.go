@@ -16,13 +16,20 @@ const (
 	runtimeRights0173 = "../../../../schemas/db/runtime_rights/0173.sql"
 	runtimeRights0175 = "../../../../schemas/db/runtime_rights/0175.sql"
 	runtimeRights0176 = "../../../../schemas/db/runtime_rights/0176.sql"
+	runtimeRights0179 = "../../../../schemas/db/runtime_rights/0179.sql"
+	runtimeRights0180 = "../../../../schemas/db/runtime_rights/0180.sql"
+	runtimeRights0181 = "../../../../schemas/db/runtime_rights/0181.sql"
+	runtimeRights0182 = "../../../../schemas/db/runtime_rights/0182.sql"
+	runtimeRights0184 = "../../../../schemas/db/runtime_rights/0184.sql"
+	runtimeRights0187 = "../../../../schemas/db/runtime_rights/0187.sql"
 )
 
 var (
 	runtimeRightsList    = regexp.MustCompile(`(?s)new_tables text\[\] := ARRAY\[(.*?)\];`)
 	runtimeRightsDeletes = regexp.MustCompile(`(?s)deleted_from text\[\] := ARRAY\[(.*?)\];`)
+	runtimeRightsWriters = regexp.MustCompile(`(?s)writers_only text\[\] := ARRAY\[(.*?)\];`)
 	runtimeRightsFuncs   = regexp.MustCompile(`(?s)functions text\[\] := ARRAY\[(.*?)\];`)
-	runtimeRightsFunc    = regexp.MustCompile(`'([a-z_][a-z0-9_]*\([a-z, ]*\))'`)
+	runtimeRightsFunc    = regexp.MustCompile(`'([a-z_][a-z0-9_]*\([a-z, \[\]]*\))'`)
 	migrationCreatesFunc = regexp.MustCompile(`(?im)^\s*CREATE\s+(?:OR\s+REPLACE\s+)?FUNCTION\s+(?:public\.)?([a-z_][a-z0-9_]*)\(([^)]*)\)`)
 	runtimeRightsName    = regexp.MustCompile(`'([a-z_][a-z0-9_]*)'`)
 	migrationCreates     = regexp.MustCompile(`(?im)^\s*CREATE\s+(?:UNLOGGED\s+)?TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?(?:public\.)?([a-z_][a-z0-9_]*)`)
@@ -33,6 +40,25 @@ var (
 func runtimeRightsTables(t *testing.T, path string) []string {
 	t.Helper()
 	return runtimeRightsNames(t, path, runtimeRightsList)
+}
+
+// runtimeRightsWritersOnly reads the tables an account that only reads repos
+// gets nothing on; most scripts name none.
+func runtimeRightsWritersOnly(t *testing.T, path string) []string {
+	t.Helper()
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	list := runtimeRightsWriters.FindSubmatch(raw)
+	if list == nil {
+		return nil
+	}
+	var names []string
+	for _, name := range runtimeRightsName.FindAllSubmatch(list[1], -1) {
+		names = append(names, string(name[1]))
+	}
+	return names
 }
 
 // runtimeRightsDeleted reads the tables a rights script lets writers delete from.
@@ -145,12 +171,24 @@ func TestRuntimeRights0173DeleteWhereTheServerDeletes(t *testing.T) {
 // other; 0175 creates no table. The function runs with its owner's rights, so
 // 0175 takes its execution away from PUBLIC: only the script gives it.
 func TestRuntimeRights0175NameTheFunctionTheMigrationCreates(t *testing.T) {
-	if created := migrationTables(t, 175, 175); len(created) != 0 {
-		t.Fatalf("0175 creates %v, which no rights script names", created)
+	checkRuntimeRightsFunctions(t, 175, runtimeRights0175, []string{"cxt_billing_put_policy(text, text, bigint)"})
+}
+
+// The rights script of migration 0181 names the function 0181 creates, which
+// releases an old repository address, and no other; 0181 creates no table and
+// takes the function's execution away from PUBLIC.
+func TestRuntimeRights0181NameTheFunctionTheMigrationCreates(t *testing.T) {
+	checkRuntimeRightsFunctions(t, 181, runtimeRights0181, []string{"cxt_release_repository_path(text[], text)"})
+}
+
+func checkRuntimeRightsFunctions(t *testing.T, migration int, rights string, functions []string) {
+	t.Helper()
+	if created := migrationTables(t, migration, migration); len(created) != 0 {
+		t.Fatalf("%04d creates %v, which no rights script names", migration, created)
 	}
-	paths, err := filepath.Glob("../../../../schemas/db/migrations/0175_*.sql")
+	paths, err := filepath.Glob(fmt.Sprintf("../../../../schemas/db/migrations/%04d_*.sql", migration))
 	if err != nil || len(paths) != 1 {
-		t.Fatalf("migration 0175: %v %v", paths, err)
+		t.Fatalf("migration %04d: %v %v", migration, paths, err)
 	}
 	raw, err := os.ReadFile(paths[0])
 	if err != nil {
@@ -166,22 +204,22 @@ func TestRuntimeRights0175NameTheFunctionTheMigrationCreates(t *testing.T) {
 		signature := string(match[1]) + "(" + strings.Join(types, ", ") + ")"
 		want = append(want, signature)
 		if !strings.Contains(string(raw), "REVOKE ALL ON FUNCTION "+signature+" FROM PUBLIC;") {
-			t.Errorf("0175 leaves %s to PUBLIC", signature)
+			t.Errorf("%04d leaves %s to PUBLIC", migration, signature)
 		}
 	}
-	script, err := os.ReadFile(runtimeRights0175)
+	script, err := os.ReadFile(rights)
 	if err != nil {
 		t.Fatal(err)
 	}
 	list := runtimeRightsFuncs.FindSubmatch(script)
 	if list == nil {
-		t.Fatal("the 0175 rights script names no functions")
+		t.Fatalf("the %04d rights script names no functions", migration)
 	}
 	var got []string
 	for _, name := range runtimeRightsFunc.FindAllSubmatch(list[1], -1) {
 		got = append(got, string(name[1]))
 	}
-	if !slices.Equal(want, []string{"cxt_billing_put_policy(text, text, bigint)"}) || !slices.Equal(got, want) {
+	if !slices.Equal(want, functions) || !slices.Equal(got, want) {
 		t.Fatalf("the script gives execution of\n%v\nthe migration creates\n%v", got, want)
 	}
 }
@@ -211,6 +249,94 @@ func TestRuntimeRights0176NameTheTableTheMigrationCreates(t *testing.T) {
 		}
 		if !strings.HasSuffix(source, "_test.go") && deletes.Match(raw) {
 			t.Fatalf("%s deletes from repository_transfers, which the rights script does not allow", source)
+		}
+	}
+}
+
+// The rights script of migration 0179 names the three tables 0179 creates,
+// and no other.
+func TestRuntimeRights0179NameTheTablesTheMigrationCreates(t *testing.T) {
+	want := migrationTables(t, 179, 179)
+	got := runtimeRightsTables(t, runtimeRights0179)
+	slices.Sort(got)
+	if !slices.Equal(want, []string{"storage_repository_accounts", "storage_repository_ledger", "storage_repository_objects"}) || !slices.Equal(got, want) {
+		t.Fatalf("the script gives rights on\n%v\nthe migration creates\n%v", got, want)
+	}
+}
+
+// The rights script of migration 0180 names the table 0180 creates, and lets
+// no account delete from it: the server never deletes a join request.
+func TestRuntimeRights0180NameTheTableTheMigrationCreates(t *testing.T) {
+	want := migrationTables(t, 180, 180)
+	got := runtimeRightsTables(t, runtimeRights0180)
+	if !slices.Equal(want, []string{"enterprise_join_requests"}) || !slices.Equal(got, want) {
+		t.Fatalf("the script gives rights on\n%v\nthe migration creates\n%v", got, want)
+	}
+	if deleted := runtimeRightsDeleted(t, runtimeRights0180); len(deleted) != 0 {
+		t.Fatalf("the script lets writers delete from %v", deleted)
+	}
+}
+
+// The rights script of migration 0182 names the table 0182 creates, and lets
+// no account delete from it: a refund is the record of what was paid back.
+func TestRuntimeRights0182NameTheTableTheMigrationCreates(t *testing.T) {
+	want := migrationTables(t, 182, 182)
+	got := runtimeRightsTables(t, runtimeRights0182)
+	if !slices.Equal(want, []string{"billing_coverage_refunds"}) || !slices.Equal(got, want) {
+		t.Fatalf("the script gives rights on\n%v\nthe migration creates\n%v", got, want)
+	}
+	if deleted := runtimeRightsDeleted(t, runtimeRights0182); len(deleted) != 0 {
+		t.Fatalf("the script lets writers delete from %v", deleted)
+	}
+}
+
+// The rights script of migration 0184 names the table 0184 creates, and no
+// other, and lets writers delete from it: a kept report is deleted when its
+// repository's retention period ends or its session is removed. 0183
+// creates no table.
+func TestRuntimeRights0184NameTheTableTheMigrationCreates(t *testing.T) {
+	if created := migrationTables(t, 183, 183); len(created) != 0 {
+		t.Fatalf("0183 creates %v, which no rights script names", created)
+	}
+	want := migrationTables(t, 184, 184)
+	got := runtimeRightsTables(t, runtimeRights0184)
+	slices.Sort(got)
+	if !slices.Equal(want, []string{"anchored_session_replaced_reports"}) || !slices.Equal(got, want) {
+		t.Fatalf("the script gives rights on\n%v\nthe migration creates\n%v", got, want)
+	}
+	checkRuntimeRightsDeletes(t, runtimeRights0184)
+}
+
+// The rights script of migration 0187 names the two tables 0187 creates, and
+// no other, and lets no account delete from them: the server never deletes a
+// setting change request or its e-mail.
+func TestRuntimeRights0187NameTheTablesTheMigrationCreates(t *testing.T) {
+	want := migrationTables(t, 187, 187)
+	got := runtimeRightsTables(t, runtimeRights0187)
+	slices.Sort(got)
+	if !slices.Equal(want, []string{"setting_change_emails", "setting_change_requests"}) || !slices.Equal(got, want) {
+		t.Fatalf("the script gives rights on\n%v\nthe migration creates\n%v", got, want)
+	}
+	if deleted := runtimeRightsDeleted(t, runtimeRights0187); len(deleted) != 0 {
+		t.Fatalf("the script lets writers delete from %v", deleted)
+	}
+	// The MCP server's account only reads repos: it gets nothing on the
+	// requesters' notes and the recipients' addresses.
+	if writersOnly := runtimeRightsWritersOnly(t, runtimeRights0187); !slices.Equal(slices.Sorted(slices.Values(writersOnly)), want) {
+		t.Fatalf("the script lets readers read %v of %v", writersOnly, want)
+	}
+	sources, err := filepath.Glob("postgres*.go")
+	if err != nil || len(sources) == 0 {
+		t.Fatalf("store sources: %v %v", sources, err)
+	}
+	deletes := regexp.MustCompile(`(?i)\b(?:DELETE\s+FROM|TRUNCATE(?:\s+TABLE)?)\s+(?:public\.)?setting_change_(?:requests|emails)\b`)
+	for _, source := range sources {
+		raw, err := os.ReadFile(source)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.HasSuffix(source, "_test.go") && deletes.Match(raw) {
+			t.Fatalf("%s deletes from a setting change table, which the rights script does not allow", source)
 		}
 	}
 }

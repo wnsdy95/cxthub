@@ -11,7 +11,7 @@ import { navigate } from '../route';
 import { MarketingFooter, MarketingHeader, type SignInMode } from './MarketingChrome';
 import { useDateFormat } from './SpaceParts';
 
-const TIERS: BillingTier[] = ['free', 'basic', 'pro', 'enterprise'];
+const TIERS: BillingTier[] = ['free', 'pro', 'enterprise'];
 
 /** The price list, from the server when it answers, else the same list built in. */
 export function useBillingCatalog(): BillingCatalog {
@@ -48,7 +48,11 @@ function PlanCard({ plan, interval, promo, onChoose, signedIn }: { plan: Catalog
   const enterprise = tier === 'enterprise';
   const schedule = interval === 'monthly' ? plan.monthly : plan.annual;
   const promotion = interval === 'monthly' ? plan.monthly_promotion : plan.annual_promotion;
-  const unit = enterprise ? t(interval === 'monthly' ? 'pricing.perBundleMonth' : 'pricing.perBundleYear') : t(interval === 'monthly' ? 'pricing.perMonth' : 'pricing.perYear');
+  const monthly = interval === 'monthly';
+  // Prices are for one unit: a writer's seat (Pro) or a bundle of ten people (Enterprise).
+  const unit = t(plan.terms.unit === 'bundle' ? (monthly ? 'pricing.perBundleMonth' : 'pricing.perBundleYear')
+    : plan.terms.unit === 'seat' ? (monthly ? 'pricing.perSeatMonth' : 'pricing.perSeatYear')
+      : (monthly ? 'pricing.perMonth' : 'pricing.perYear'));
   const base = schedule ? cycleTotal(schedule.regular, 1) : 0;
   const first = promotion?.trial ? cycleTotal(promotion.trial, 1) : undefined;
   const period = t(interval === 'monthly' ? 'pricing.perMonth' : 'pricing.perYear');
@@ -68,6 +72,7 @@ function PlanCard({ plan, interval, promo, onChoose, signedIn }: { plan: Catalog
       <li><strong>{t('pricing.peopleUnlimited')}</strong></li>
       <li className="pricing-unit">{t(`pricing.unit_${tier}`, { size: bytesLabel(plan.terms.storage_bytes), bundle: usd(base), period })}</li>
       {enterprise && <li>{t('pricing.perPerson', { person: usd(perPerson(plan, interval)), period })}</li>}
+      {tier !== 'free' && <li>{t('pricing.readersFree')}</li>}
       <li>{t('pricing.includeAgents')}</li>
     </ul>
     {enterprise && <>

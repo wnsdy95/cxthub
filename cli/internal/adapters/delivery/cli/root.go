@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/http"
 	"net/url"
 	"os"
 	"strconv"
@@ -558,16 +559,17 @@ func resolveLocalRepo(ctx context.Context, c *Container, cwd string) (domain.Rep
 
 // resolvedRepositoryURL validates a display/legacy address against the server's
 // immutable content identity before callers save or compare a connection.
-func resolvedRepositoryURL(ctx context.Context, c *Container, rawURL string) (string, error) {
+func resolvedRepositoryURL(ctx context.Context, c *Container, rawURL string) (string, domain.ContentHash, error) {
 	canonical, err := remotecfg.CanonicalURL(rawURL)
 	if err != nil || c.ResolveConnection == nil {
-		return canonical, err
+		return canonical, "", err
 	}
 	resolved, err := c.ResolveConnection(ctx, canonical)
 	if err != nil {
-		return "", unverifiedRepository(err)
+		return "", "", unverifiedRepository(err)
 	}
-	return ValidatedRepositoryURL(canonical, resolved)
+	stable, err := ValidatedRepositoryURL(canonical, resolved)
+	return stable, resolved.RepoID, err
 }
 
 // unverifiedRepository is the error of a server that did not say which
@@ -587,7 +589,10 @@ func ValidatedRepositoryURL(canonical string, resolved domain.RepositoryConnecti
 	stable, err := remotecfg.CanonicalURL(resolved.RemoteURL)
 	requested, _ := url.Parse(canonical)
 	resolvedURL, _ := url.Parse(stable)
-	if err != nil || resolvedURL == nil || resolvedURL.Scheme != requested.Scheme || !strings.EqualFold(resolvedURL.Host, requested.Host) || remotecfg.RepoIDFor(stable) != resolved.RepoID || resolved.RepositoryID == "" {
+	// The content ID is the server's to give: it is the hash of the address
+	// the repository was first connected at, which differs from this one once
+	// the repository moved.
+	if err != nil || resolvedURL == nil || resolvedURL.Scheme != requested.Scheme || !strings.EqualFold(resolvedURL.Host, requested.Host) || domain.ValidateContentHash(string(resolved.RepoID)) != nil || resolved.RepositoryID == "" {
 		return "", fmt.Errorf("repository connection returned an invalid identity or a different server; remote was not saved")
 	}
 	return stable, nil
@@ -644,7 +649,7 @@ func runRemote(ctx context.Context, c *Container, cwd string, rest []string) err
 			if name == "origin" {
 				return fmt.Errorf("explicit remote connection unavailable; config unchanged")
 			}
-			canonicalURL, err = resolvedRepositoryURL(ctx, c, canonicalURL)
+			canonicalURL, prepared.RepoID, err = resolvedRepositoryURL(ctx, c, canonicalURL)
 			if err != nil {
 				return err
 			}
@@ -657,17 +662,23 @@ func runRemote(ctx context.Context, c *Container, cwd string, rest []string) err
 			}
 			out, connectErr = prepared.Connect(ctx)
 			var he *backendclient.HTTPError
-			if errors.As(connectErr, &he) && he.Code == "git_origin_mismatch" {
-				return fmt.Errorf("connection rejected — %w", he)
+			if errors.As(connectErr, &he) && (he.Code == "git_origin_mismatch" || he.Status == http.StatusConflict) {
+				// The server refused this connection: nothing is saved, so
+				// the next cxt setup asks again.
+				return fmt.Errorf("connection rejected; remote was not saved — %w", he)
 			}
 			if err := ctx.Err(); err != nil {
 				return err
 			}
 		}
-		if err := remotecfg.Add(ctx, observed, name, canonicalURL, prepared.ValidateLocal); err != nil {
+		repoID := prepared.RepoID
+		if repoID == "" {
+			repoID = remotecfg.RepoIDFor(canonicalURL)
+		}
+		if err := remotecfg.AddConnected(ctx, observed, name, canonicalURL, repoID, prepared.ValidateLocal); err != nil {
 			return err
 		}
-		fmt.Printf("remote %q → %s (repo %s)\n", name, canonicalURL, shortHash(remotecfg.RepoIDFor(canonicalURL)))
+		fmt.Printf("remote %q → %s (repo %s)\n", name, canonicalURL, shortHash(repoID))
 		if name == "origin" {
 			switch {
 			case connectErr != nil:
@@ -705,7 +716,7 @@ func runRemote(ctx context.Context, c *Container, cwd string, rest []string) err
 				if err != nil {
 					return err
 				}
-				fmt.Printf("%s\t%s (repo %s)\n", name, u, shortHash(remotecfg.RepoIDFor(u)))
+				fmt.Printf("%s\t%s (repo %s)\n", name, u, shortHash(domain.ContentHash(binding.RepoID)))
 				if binding.Version != 0 {
 					fmt.Printf("  endpoint\t%s (verified repository %s)\n", binding.Endpoint, binding.RepositoryID)
 				}

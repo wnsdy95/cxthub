@@ -18,8 +18,11 @@ func TestBillingGrantOptions(t *testing.T) {
 		{[]string{"--enterprise", "group", "--bundles", "2", "--actor", "operator", "--apply"}, true},
 		{[]string{"--space", "ops-space", "--list"}, true},
 		{[]string{"--revoke", "grant-1", "--actor", "operator", "--apply"}, true},
-		{[]string{"--repository", "ops-space/repo", "--actor", "operator", "--apply"}, true},
-		{[]string{"--repository", "ops-space/repo", "--space", "ops-space", "--actor", "operator"}, false},
+		{[]string{"--space", "ops-space", "--seats", "5", "--actor", "operator", "--apply"}, true},
+		{[]string{"--repository", "ops-space/repo", "--actor", "operator", "--apply"}, false},
+		{[]string{"--space", "ops-space", "--seats", "-1", "--actor", "operator"}, false},
+		{[]string{"--space", "ops-space", "--bundles", "2", "--actor", "operator"}, false},
+		{[]string{"--enterprise", "group", "--seats", "2", "--actor", "operator"}, false},
 		{[]string{"--space", "ops-space"}, false},
 		{[]string{"--space", "ops-space", "--enterprise", "group", "--actor", "operator"}, false},
 		{[]string{"--actor", "operator"}, false},
@@ -39,7 +42,7 @@ func TestBillingGrantOptions(t *testing.T) {
 		t.Fatalf("help: %v", err)
 	}
 	o, err := parseBillingGrantOptions([]string{"--space", "ops-space", "--actor", "operator"}, "")
-	if err != nil || o.tier != "" || o.bundles != 1 || o.directory != "schemas/db/migrations" || o.apply {
+	if err != nil || o.tier != "" || o.seats != 0 || o.bundles != 0 || o.directory != "schemas/db/migrations" || o.apply {
 		t.Fatalf("defaults %+v %v", o, err)
 	}
 }
