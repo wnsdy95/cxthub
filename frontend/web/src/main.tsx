@@ -4,11 +4,14 @@ import { App } from './App';
 import { AppErrorBoundary } from './components/AppErrorBoundary';
 import { I18nProvider } from './i18n';
 import { upgradeLegacyHash } from './route';
+import { startAnalytics } from './telemetry/analytics';
 import { startErrorTracking } from './telemetry/errorTracking';
 import './styles.css';
 
 // Does nothing unless this build was given VITE_SENTRY_DSN.
 startErrorTracking();
+// Does nothing unless this build was given VITE_POSTHOG_KEY and VITE_POSTHOG_HOST.
+startAnalytics();
 
 // Convert old hash links (#/…) to actual paths (bookmark and share link compatibility).
 upgradeLegacyHash();

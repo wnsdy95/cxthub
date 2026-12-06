@@ -43,6 +43,7 @@ The web application directly uses these packages:
 | Firebase JavaScript SDK | Apache-2.0 |
 | Vite and `@vitejs/plugin-react` | MIT |
 | Sentry JavaScript SDK (`@sentry/react`) and `@sentry/vite-plugin` | MIT |
+| PostHog JavaScript SDK (`posthog-js`) | Apache-2.0 and MIT |
 | TypeScript | Apache-2.0 |
 | esbuild | MIT |
 

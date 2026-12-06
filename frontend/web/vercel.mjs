@@ -71,13 +71,44 @@ export function sentryIngestOrigin(raw, name = 'VITE_SENTRY_DSN') {
   return parsed.origin;
 }
 
+// Product analytics sends to the PostHog host the build names (VITE_POSTHOG_HOST, with VITE_POSTHOG_KEY): an HTTPS origin,
+// such as https://us.i.posthog.com. As with error tracking, a value that is not one fails the deployment, since the browser
+// would block it silently, and the origin is added to connect-src only when the key is set too, which is when the page sends.
+export function posthogHostOrigin(raw, name = 'VITE_POSTHOG_HOST') {
+  const value = raw?.trim();
+  if (!value) return null;
+  const invalid = () => new Error(`${name} must be an HTTPS PostHog host origin such as https://us.i.posthog.com`);
+  let parsed;
+  try {
+    parsed = new URL(value);
+  } catch {
+    throw invalid();
+  }
+  if (
+    parsed.protocol !== 'https:' ||
+    parsed.username ||
+    parsed.password ||
+    !parsed.hostname.includes('.') ||
+    parsed.pathname !== '/' ||
+    parsed.search ||
+    parsed.hash
+  ) {
+    throw invalid();
+  }
+  return parsed.origin;
+}
+
 function createVercelConfig() {
   const apiOrigin = normalizeApiOrigin(process.env.CXT_API_ORIGIN);
   const mcpOrigin = normalizeApiOrigin(process.env.CXT_MCP_ORIGIN, 'CXT_MCP_ORIGIN');
   if (apiOrigin === mcpOrigin) throw new Error('API and MCP must use independent service origins');
   normalizeFirebaseWebConfig(process.env);
   // Origins the page reports to, besides Firebase's: each is added to connect-src and to nothing else.
-  const reportingOrigins = [sentryIngestOrigin(process.env.VITE_SENTRY_DSN)].filter(Boolean);
+  const analyticsHost = posthogHostOrigin(process.env.VITE_POSTHOG_HOST);
+  const reportingOrigins = [
+    sentryIngestOrigin(process.env.VITE_SENTRY_DSN),
+    process.env.VITE_POSTHOG_KEY?.trim() ? analyticsHost : null,
+  ].filter(Boolean);
 
   return {
     rewrites: [

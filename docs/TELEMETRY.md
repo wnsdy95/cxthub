@@ -2,10 +2,11 @@
 
 CXTHub can report errors and performance timings of its own servers and web
 app to [Sentry](https://sentry.io), so the people who run it can find and fix
-faults. It is **off unless an operator turns it on**: a build or a process with
-none of the variables below set sends nothing, loads no third-party code and
-makes no network call. A fork or a self-hosted server stays silent by leaving
-them unset.
+faults, and the web app can count page views in [PostHog](https://posthog.com),
+so they can see which pages are used. Both are **off unless an operator turns
+them on**: a build or a process with none of the variables below set sends
+nothing, loads no third-party code and makes no network call. A fork or a
+self-hosted server stays silent by leaving them unset.
 
 The hosted service at cxthub.io shows people's AI conversations, private
 repository names and access tokens. None of that may reach a telemetry
@@ -58,7 +59,8 @@ treat a change that adds to a list as a change to this page's promises.
   the SDKs are told not to infer one (`infer_ip: never`), and the server's host
   name is replaced by the service name.
 - **Conversation content, document titles, the browser's page title, the
-  referrer, console output, local variables or source lines.**
+  referrer, console output, local variables or source lines.** (The same
+  holds for product analytics, below.)
 - **Session Replay, logs, profiling, the user-feedback widget, release-health
   sessions, commit authors.** None is turned on.
 - **Source maps are not served.** They are uploaded to Sentry at build time
@@ -116,6 +118,7 @@ rest of the server's settings (`.env.example`).
 | `VITE_SENTRY_ENVIRONMENT` | `production` on the hosted site. Default `development`. Traces are sampled at 0.1 in production, 1.0 elsewhere. |
 | `SENTRY_AUTH_TOKEN` | A build-time secret that lets the build upload source maps (organization `cxthub`, project `cxthub-frontend`). Without it no source map is made. The maps are deleted after the upload and never served. Never prefix it with `VITE_`. |
 | `VERCEL_GIT_COMMIT_SHA` | Set by Vercel; the release. Not set by hand. |
+| `VITE_POSTHOG_KEY`, `VITE_POSTHOG_HOST` | Product analytics. **Both** must be set: the project key, and the host as an HTTPS origin (`https://us.i.posthog.com` or `https://eu.i.posthog.com`, no path). Either unset: the PostHog code is not in the build and the page loads nothing from PostHog. |
 
 A DSN is not a secret: it only lets a client send events, and every page that
 reports shows it. Keep `SENTRY_AUTH_TOKEN` secret. No DSN or token belongs in
@@ -125,8 +128,11 @@ the repository, in a test, in an issue or in a pull request.
 
 When `VITE_SENTRY_DSN` is set, `frontend/web/vercel.mjs` adds the origin of the
 DSN (for example `https://o<org>.ingest.us.sentry.io`) to `connect-src`, and
-fails the deployment if the value is not a Sentry DSN. Nothing else in the
-policy changes. With no DSN the policy is as before.
+fails the deployment if the value is not a Sentry DSN. When `VITE_POSTHOG_KEY`
+and `VITE_POSTHOG_HOST` are set it adds the PostHog host's origin, and fails
+the deployment if the host is not an HTTPS origin. Nothing else in the policy
+changes (PostHog loads no script, so `script-src` stays as it is). With none of
+them set the policy is as before.
 
 ### Cross-origin requests
 
@@ -136,6 +142,45 @@ The web app does not ask the API to take Sentry's trace headers
 would need both added to `Access-Control-Allow-Headers` in
 `backend/internal/adapters/delivery/http/server.go` and the targets set in
 `frontend/web/src/telemetry/sentry.ts`.
+
+## Product analytics (PostHog)
+
+One event is sent: a **page view**, when the visitor opens a page of the web
+app and each time its path changes. It carries the page's **route template**
+(`/:owner/:repo`, `/pricing`), never its address; the query, the fragment and
+the document title are not sent, and a referrer on another site is reduced to
+that site's origin. The rest of an event is the browser and system family
+(`Chrome`, `Linux`, `Desktop`), the SDK's version, and random identifiers of the
+visit and the page view.
+
+- **Cookieless, with no project setting.** `persistence: 'memory'`: the
+  visitor's identity lives in the page for one page load. No cookie and no
+  `localStorage` or `sessionStorage` entry is written, so each page load is a
+  new anonymous visitor.
+- **No person.** `person_profiles: 'identified_only'`, and `identify` is never
+  called, so no person profile exists and nothing is set on a person.
+- **Do Not Track is respected** (`respect_dnt`): with the header, nothing is
+  sent.
+- **Off:** autocapture, page-leave events, rage and dead clicks, heatmaps,
+  exception capture, web vitals, Session Recording, surveys, product tours,
+  conversations, web experiments, feature flags and remote configuration, the
+  toolbar, URL fragments, referrer and campaign storage, and loading any script
+  from PostHog (`disable_external_dependency_loading`).
+- **Enforced** by `frontend/web/src/telemetry/analyticsScrub.ts`, a
+  `before_send` allow-list: any event but a page view is dropped, a page view
+  is rebuilt from the listed properties, and every address in it is a route
+  template. The test fails if `/alice/private-repo`, a query value, a fragment
+  or a title appears in what is sent
+  (`frontend/web/tests/analytics-scrub.test.ts`).
+
+No custom event is sent today. **Candidate events for later**, each to be
+added only with the same review: sign-up completed and checkout started (their
+properties would be fixed values, such as the plan, never a name or an
+identifier).
+
+In the PostHog project, turn on **Discard client IP data**: the SDK's `ip`
+option no longer has an effect, and the address a request came from is stored
+unless the project is told not to.
 
 ## Operating the Sentry project
 
@@ -147,7 +192,3 @@ would need both added to `Access-Control-Allow-Headers` in
 - Use an organization auth token, not a personal one, for
   `SENTRY_AUTH_TOKEN`, and rotate it if a build log may have shown it.
 
-## Product analytics
-
-Not part of this change. Candidate events, when product analytics is added,
-are sign-up and checkout started; no event is sent today.

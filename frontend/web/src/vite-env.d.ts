@@ -6,4 +6,7 @@ interface ImportMetaEnv {
   readonly VITE_SENTRY_ENVIRONMENT?: string;
   /** Set by vite.config.ts from the Vercel commit SHA at build time. */
   readonly VITE_SENTRY_RELEASE?: string;
+  /** PostHog project key and host. Both set: analytics on. Either unset: no analytics, and the SDK is not in the build. */
+  readonly VITE_POSTHOG_KEY?: string;
+  readonly VITE_POSTHOG_HOST?: string;
 }

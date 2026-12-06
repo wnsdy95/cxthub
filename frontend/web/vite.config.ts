@@ -41,9 +41,12 @@ export default defineConfig(({ mode }) => {
         : []),
     ],
     define: {
-      // Always defined, so that a build without a DSN knows it has none and leaves the SDK out of the bundle.
+      // Always defined, so that a build without a DSN (or a PostHog key and host) knows it has none and leaves the SDK out of
+      // the bundle.
       'import.meta.env.VITE_SENTRY_DSN': JSON.stringify(env.VITE_SENTRY_DSN?.trim() ?? ''),
       'import.meta.env.VITE_SENTRY_RELEASE': JSON.stringify(release),
+      'import.meta.env.VITE_POSTHOG_KEY': JSON.stringify(env.VITE_POSTHOG_KEY?.trim() ?? ''),
+      'import.meta.env.VITE_POSTHOG_HOST': JSON.stringify(env.VITE_POSTHOG_HOST?.trim() ?? ''),
     },
     build: { sourcemap: uploadSourceMaps ? 'hidden' : false },
     server: {
