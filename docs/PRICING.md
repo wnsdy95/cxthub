@@ -86,18 +86,29 @@ the repository's own (Free, Basic) or shared by its space's repositories
   once. A repository of a space on Pro, of an organization of an enterprise
   on Enterprise, or of a space with a plan the operator provisioned has no
   limit of its own.
-- Counted: conversation documents, secrets and settings, session reports,
-  their summaries, the reports the server keeps after a replacement (until
-  the repository's retention period ends or the session is removed), and
-  notes, which users upload and can delete (summaries and kept reports from
-  migration 0189). Not counted: what the server derives, such as the Git
-  host's commits, branches and pull requests, read indexes and usage
-  counters.
-- A repository that held more than 1 GiB when the limits began may hold up to
-  10 GiB for 7 days from the first billing pass that puts Free on it (from
-  when the storage worker first measures it, if that is later); then, past
-  1 GiB, it takes no new upload until it holds less, it is on Basic, or its
-  space has Pro.
+- Counted (the owner's decision of 2026-12-03): conversation documents,
+  session report bodies, notes, secrets and settings, which users upload and
+  can delete. Not counted: internal records and what the server derives,
+  such as a session's summaries, the reports the server keeps after a
+  replacement, token counts, which sessions are open, search and read
+  indexes, and the Git host's commits, branches and pull requests.
+- A grace, not an immediate refusal: a repository or a space that is past
+  its limit when the storage worker first measures it, or when billing first
+  gives it a limit (every repository when billing is turned on; a repository
+  whose space's Pro ends; a space that buys Pro with fewer seats than what it
+  holds), may hold up to 10 times its limit for 7 days (Free's 1 GiB up to
+  10 GiB, Basic's 10 GiB up to 100 GiB, Pro's seats' storage up to 10 times;
+  migration 0190). A grace that is running is kept, at 10 times the new
+  limit, if the plan changes while the account is still past it. After the
+  grace, past its limit, it takes no upload that grows it until it holds
+  less or its plan includes more. A lower plan later (Basic ending) gives no
+  grace. The notice: the repository's page shows its owners a banner while
+  it (or its space) is past the limit, saying until when it takes uploads and
+  up to how much, or that it takes none; its settings and the billing page
+  show the same. No e-mail is sent: the server has no e-mail path to owners
+  for this (the notification outbox delivers to a repository's webhook).
+  `schemas/db/maintenance/storage_over_limit.sql` recounts every account from
+  what is stored, read only, and lists those past their limit.
 - Until the storage worker has measured a space or repository once (after
   migration 0179), no limit refuses its uploads.
 - Before a repository moves to another space, the request shows what it
@@ -107,9 +118,10 @@ the repository's own (Free, Basic) or shared by its space's repositories
   another space (in the same transaction), not from billing's next pass.
   When an organization joins or leaves an enterprise, or a subscription
   ends, the limits of its repositories follow within five minutes.
-- One account creates at most 20 repositories an hour, personal and
-  organization repositories together (429 past it), since Free includes
-  1 GiB for each.
+- Not a plan limit: as a guard against scripts, one account creates at most
+  20 repositories an hour, personal and organization repositories together
+  (429 past it). No plan limits how many repositories an account or a space
+  has.
 
 **Operator alerts** (not limits; nothing is refused): a space without a paid
 plan past 10 GiB, and an enterprise past 400 GiB for each bundle (to offer a

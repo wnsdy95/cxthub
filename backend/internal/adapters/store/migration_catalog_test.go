@@ -23,7 +23,7 @@ func TestMigrationCatalogMatchesOnlyReleasedBundle(test *testing.T) {
 		test.Fatal("complete source catalog does not match the compiled release digest", err)
 	}
 	if err := verifyMigrationCatalog(manifest[:187]); !errors.Is(err, ErrSchemaMismatch) {
-		test.Fatal("the bundle that leaves session summaries and kept reports out of storage was accepted for the current image", err)
+		test.Fatal("the bundle without the storage grace and the space index was accepted for the current image", err)
 	}
 	if err := verifyMigrationCatalog(manifest[:186]); !errors.Is(err, ErrSchemaMismatch) {
 		test.Fatal("the bundle that keeps Basic off repositories was accepted for the current image", err)

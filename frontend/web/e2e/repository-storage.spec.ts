@@ -49,3 +49,21 @@ test('a repository of a space on Pro says its limit is shared by the space', asy
   await expect(storage).toContainText('This repository holds 2 GiB of it.');
   expect(unexpected).toEqual([]);
 });
+
+test('the repository page tells its owners that the repository is past its limit, and until when it takes uploads', async ({ page }) => {
+  const unexpected = await installApiFixture(page, (request) => {
+    if (request.pathname === `/api/v1/repositories/${repository.id}/storage`) {
+      return { body: { scope: 'repository', plan: 'free', current_bytes: 3 * GiB, limit_bytes: GiB, state: 'grace', repository_bytes: 3 * GiB,
+        grace_until: '2026-12-13T00:00:00Z', grace_limit_bytes: 10 * GiB } };
+    }
+    return base(request);
+  });
+  await page.goto('/alice/cxthub');
+  const notice = page.locator('.storage-notice');
+  await expect(notice).toContainText('This repository holds 3 GiB, more than the 1 GiB of its Free plan.');
+  await expect(notice).toContainText('up to 10 GiB in all');
+  await expect(notice.getByRole('link', { name: 'Billing' })).toHaveAttribute('href', '/settings/billing');
+  await page.goto('/alice/cxthub?tab=settings');
+  await expect(page.getByRole('region', { name: 'Storage', exact: true })).toContainText('Past its limit, with a grace');
+  expect(unexpected).toEqual([]);
+});

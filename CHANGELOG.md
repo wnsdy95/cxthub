@@ -9,18 +9,25 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
-- Storage counts every kind of content users upload: a session's summaries
-  and the reports the server keeps after a replacement now count in the
-  repository's storage (Free, Basic) and its space's (Pro), as session
-  reports, notes, conversation documents, settings and secrets do. Migration
-  0189 (no rights script) puts the storage triggers on the two tables, adds
-  them to the views the reconciliation reads, and indexes repositories by
+- An account past its storage limit gets a grace and a notice instead of an
+  immediate refusal: a repository or a space that is past its limit when the
+  storage worker first measures it, or when billing first gives it a limit
+  (every repository when billing is turned on, a repository whose space's
+  Pro ends, a space that buys Pro with fewer seats than what it holds), may
+  hold up to 10 times its limit for 7 days, and a running grace is kept
+  through a plan change while it is still past the limit. Before, only a
+  Free repository that predated the limits had one, and billing's pass
+  cleared a space's grace every five minutes. The repository's page shows
+  its owners a banner while it or its space is past the limit (until when it
+  takes uploads and up to how much, or that it takes none), and its settings
+  say the same; no e-mail is sent, as the server has no e-mail path to
+  owners. Migration 0190 (no rights script) also indexes repositories by
   space, so that a space's daily reconciliation reads only its own
-  repositories. What is already stored counts from each account's next daily
-  reconciliation; one it takes past its limit takes no growing upload until
-  it holds less, and nothing is deleted.
-  `schemas/db/maintenance/storage_newly_over.sql` shows, read only, which
-  repositories and spaces would newly go over.
+  repositories (about 1 ms instead of 15 ms with 200,000 repositories).
+  `schemas/db/maintenance/storage_over_limit.sql` recounts every repository
+  and space from what is stored, read only, and lists those past their limit
+  and the grace they would get. What storage counts is unchanged: session
+  summaries and kept replaced reports stay out, as internal records.
 
 - A repository's Settings tab shows its storage to its owners: what it uses
   of its limit and the plan it comes from ("0.4 GiB of 1 GiB used · Free
