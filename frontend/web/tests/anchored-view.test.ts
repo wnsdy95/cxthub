@@ -341,6 +341,33 @@ const waiting: AnchoredSessionSummary[] = [
 assert.match(overview, /href="\/alice\/app\?tab=sessions&amp;show=held"[^>]*>On Hold <span class="count-badge">2<\/span><span class="ref-badge pending">only you<\/span>/,
   'the list counts the uncommitted parts while no commit is known to be missing from the remote');
 const held = render({ kind: 'held' }, true, waiting);
+// The Waiting item sits right below On Hold, for every reader, counted once the push origins are read: here they are
+// not, so it has no count.
+assert.match(overview, /show=held"[^>]*>On Hold <span class="count-badge">2<\/span><span class="ref-badge pending">only you<\/span><\/a><a class="anchor-nav-item" data-nav="waiting" href="\/alice\/app\?tab=sessions&amp;show=waiting">Waiting <\/a>/);
+{
+  const client = new QueryClient({ defaultOptions: { queries: { staleTime: Infinity } } });
+  client.setQueryData(['anchored-sessions', repo.id], summaries);
+  client.setQueryData(['branch-lifetimes', repo.id], lifetimes);
+  const at0 = '2031-01-02T03:00:00Z';
+  client.setQueryData(['push-origins', repo.id], { wait_days: 3, collectors: [{ id: 'a'.repeat(20), by: 'bob', machine: 'desk', heard_at: at0, failing: false, own: false }],
+    pushes: [{ branch: 'main', sha: sha('7'), at: at0, state: 'unknown', waiting: [0], wait_until: '2031-01-05T03:00:00Z' },
+      { branch: 'main', sha: sha('8'), at: at0, state: 'no_cxt' }] });
+  const waitingTab = (selection?: AnchoredSelection, member = true) => renderToStaticMarkup(createElement(I18nProvider, null, createElement(QueryClientProvider, { client },
+    createElement(AnchoredView, { repo, member, selection, href: (target?: AnchoredSelection) => anchoredPath(repository, target) }))));
+  const listed = waitingTab({ kind: 'all' });
+  assert.match(listed, /data-nav="waiting" href="[^"]*">Waiting <span class="count-badge" aria-label="1 push waits">1<\/span><\/a>/, 'one push waits');
+  assert.doesNotMatch(listed, /class="anchor-waiting"/, 'the Waiting panel is the item\'s own, not above every view');
+  const opened = waitingTab({ kind: 'waiting' });
+  assert.match(opened, /class="anchor-nav-item on" aria-current="page" data-nav="waiting" href="\/alice\/app\?tab=sessions&amp;show=waiting">Waiting/);
+  assert.match(opened, /class="anchor-waiting"[^>]*data-waiting="1"/);
+  assert.match(opened, /data-waiting-commit="7{40}"/);
+  assert.doesNotMatch(opened, /data-waiting-commit="8{40}"/, 'a push that waits no more is not listed');
+  assert.doesNotMatch(opened, /class="anchor-commits"/, 'the panel stands in place of the commit graph');
+  // A reader who only views sees it too, without actions.
+  const viewed = waitingTab({ kind: 'waiting' }, false);
+  assert.match(viewed, /data-nav="waiting" href="[^"]*">Waiting/);
+  assert.doesNotMatch(viewed, />Stop waiting<|>Rename</);
+}
 assert.match(held, /class="anchor-nav-item on" aria-current="page" href="\/alice\/app\?tab=sessions&amp;show=held">On Hold <span class="count-badge">3<\/span>/);
 assert.match(held, /Only you see this list\./);
 assert.match(held, /Committed, not pushed yet <span class="count-badge">1<\/span>.*?commit=9{40}.*?Draft the lexer.*?session=claude%3Aparent-session&amp;segment=3/s);

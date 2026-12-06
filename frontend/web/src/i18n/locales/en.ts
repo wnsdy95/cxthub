@@ -1440,6 +1440,8 @@ export const en: Messages = {
     cloudCollector: 'Cloud session {id}',
     waitingTitle: 'Waiting',
     waitingLead: 'These pushes came without a session. Each waits for the computers with cxt below to report it, until its wait ends. After that it shows as having no session.',
+    waitingCount: '{count} push waits|{count} pushes wait',
+    waitingFailed: 'Could not read which pushes wait.',
     waitingCommits: 'Commits that wait',
     waitingPushed: 'pushed',
     waitingMore: 'and {count} more',

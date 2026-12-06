@@ -7,6 +7,7 @@ const selections: [AnchoredSelection | undefined, string][] = [
   [undefined, '/alice/cxthub?tab=sessions'],
   [{ kind: 'all' }, '/alice/cxthub?tab=sessions&show=all'],
   [{ kind: 'held' }, '/alice/cxthub?tab=sessions&show=held'],
+  [{ kind: 'waiting' }, '/alice/cxthub?tab=sessions&show=waiting'],
   [{ kind: 'archived' }, '/alice/cxthub?tab=sessions&show=archived'],
   [{ kind: 'search', query: 'parser fix #7' }, '/alice/cxthub?tab=sessions&q=parser+fix+%237'],
   [{ kind: 'commit', sha }, `/alice/cxthub?tab=sessions&commit=${sha}`],
