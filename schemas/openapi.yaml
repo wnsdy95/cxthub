@@ -5342,8 +5342,8 @@ paths:
         schema: { type: string }
     patch:
       operationId: updateOrganizationMember
-      summary: Add or update an Organization member
-      description: "Admins may add and remove ordinary members only. Promoting, demoting, or removing an Admin or Owner requires an Owner. At least one Owner must remain."
+      summary: Change the role of an Organization member
+      description: "Changes the role of someone who is already a member; it adds nobody. A person who is not a member is answered 409 invitation_required: they join only by accepting an invitation (POST /organizations/{organizationID}/invitations). Admins may change ordinary members only. Promoting, demoting, or removing an Admin or Owner requires an Owner. At least one Owner must remain."
       tags: [organizations]
       requestBody:
         required: true
@@ -5357,7 +5357,7 @@ paths:
       responses:
         "200": { description: updated }
         "403": { $ref: "#/components/responses/Forbidden" }
-        "409": { description: "The mutation would remove the final Organization Owner." }
+        "409": { description: "invitation_required when the person is not a member; otherwise the mutation would remove the final Organization Owner." }
     delete:
       operationId: removeOrganizationMember
       parameters:

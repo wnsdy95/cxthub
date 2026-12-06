@@ -398,7 +398,7 @@ export const en: Messages = {
     "inbox": "Invitation inbox",
     "recipient": "Email or @username",
     "create": "Create invitation",
-    "note": "The person you invite accepts on their profile page or through the link you copy. An email goes out too when this server can send email.",
+    "note": "Nobody is added without saying yes: the person you invite joins only by accepting, on their profile page or through the link you copy. They can also decline, and you can revoke a pending invitation. An invitation expires after 7 days. An email goes out too when this server can send email.",
     "pending": "Pending",
     "accepted": "Accepted",
     "revoked": "Cancelled",
