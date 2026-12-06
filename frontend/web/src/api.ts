@@ -150,6 +150,7 @@ export const api = {
   notifications: (repository: string, signal?: AbortSignal) => call<import('./types').NotificationJob[]>('GET', `/repositories/${encodeURIComponent(repository)}/notifications`, undefined, undefined, signal),
   retryNotification: (repository: string, id: string) => call('POST', `/repositories/${encodeURIComponent(repository)}/notifications/${encodeURIComponent(id)}/retry`, {}),
   storageUsage: (namespace: string, month: string, signal?: AbortSignal) => call<StorageUsageReport>('GET', `${namespace === 'self' ? '/me' : '/namespaces/' + encodeURIComponent(namespace)}/storage?month=${encodeURIComponent(month)}`, undefined, undefined, signal),
+  repositoryStorage: (repositoryId: string, signal?: AbortSignal) => call<import('./billing').RepositoryStorage>('GET', `/repositories/${encodeURIComponent(repositoryId)}/storage`, undefined, undefined, signal),
   reconcileStorage: (namespace: string) => call<{ reconciled: boolean }>('POST', `${namespace === 'self' ? '/me' : '/namespaces/' + encodeURIComponent(namespace)}/storage/reconcile`, {}),
   /** The public price list. A server without billing answers 503 billing_unavailable. */
   billingPlans: (signal?: AbortSignal) => call<import('./billing').BillingCatalog>('GET', '/billing/plans', undefined, undefined, signal),
@@ -221,6 +222,15 @@ export const api = {
   /** Where the repository's newest pushes came from: a computer where cxt runs, or not. */
   pushOrigins: (repoId: string, signal?: AbortSignal) =>
     call<PushOriginView>('GET', `/repos/${encodeURIComponent(repoId)}/push-origins`, undefined, undefined, signal),
+  /** Stops waiting for one collector in the repository, until it reports again. */
+  stopWaitingForCollector: (repoId: string, collectorId: string) =>
+    call<{ stopped: boolean }>('POST', `/repos/${encodeURIComponent(repoId)}/collectors/${encodeURIComponent(collectorId)}/stop-waiting`),
+  /** Sets how many days a push nobody claimed waits for its collectors, 0 to 30. */
+  setPushOriginWait: (repoId: string, days: number) =>
+    call<{ wait_days: number }>('PUT', `/repos/${encodeURIComponent(repoId)}/push-origins/wait`, { wait_days: days }),
+  /** Names one of the caller's collectors, in every repository; the empty name removes it. */
+  nameCollector: (repoId: string, collectorId: string, name: string) =>
+    call<{ name: string }>('PUT', `/repos/${encodeURIComponent(repoId)}/collectors/${encodeURIComponent(collectorId)}/name`, { name }),
   /** Whether the server reads the repository on GitHub through the GitHub App. */
   githubConnection: (repoId: string, signal?: AbortSignal) =>
     call<GitHubRepositoryConnection>('GET', `/repos/${encodeURIComponent(repoId)}/github-connection`, undefined, undefined, signal),

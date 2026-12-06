@@ -23,6 +23,30 @@ type collectorHTTPBackend struct {
 	view    domain.PushOriginView
 	err     error
 	origins int
+	stopped string
+	days    int
+	named   [2]string
+}
+
+func (backend *collectorHTTPBackend) StopWaitingForCollector(ctx context.Context, repo domain.ContentHash, id string) error {
+	backend.calls++
+	backend.actor, _ = inbound.RepositoryActor(ctx)
+	backend.asked, backend.stopped = repo, id
+	return backend.err
+}
+
+func (backend *collectorHTTPBackend) SetPushOriginWait(ctx context.Context, repo domain.ContentHash, days int) (int, error) {
+	backend.calls++
+	backend.actor, _ = inbound.RepositoryActor(ctx)
+	backend.asked, backend.days = repo, days
+	return days, backend.err
+}
+
+func (backend *collectorHTTPBackend) NameCollector(ctx context.Context, repo domain.ContentHash, id, name string) error {
+	backend.calls++
+	backend.actor, _ = inbound.RepositoryActor(ctx)
+	backend.asked, backend.named = repo, [2]string{id, name}
+	return backend.err
 }
 
 func (backend *collectorHTTPBackend) GetRepo(context.Context, domain.ContentHash) (domain.Repo, error) {
@@ -172,5 +196,75 @@ func TestPushOriginsHTTP(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// A report from a cxt in a cloud session names the session and says the
+// computer is short-lived; one from an older cxt names neither, and both are
+// taken.
+func TestCloudCollectorReportHTTP(t *testing.T) {
+	backend, handler, base := collectorHTTPFixture(t, domain.RoleMember)
+	body := `{"machine":"vm","cloud_session":{"provider":"claude","id":"cse_01Synthetic","transcript":"3145f26e-0000-4000-8000-000000000000"},"short_lived":true,"pushes":[]}`
+	if response := bpHTTP(t, handler, http.MethodPut, base+"/collector", body, true); response.Code != 200 ||
+		backend.report.Cloud == nil || backend.report.Cloud.ID != "cse_01Synthetic" || backend.report.Cloud.Transcript == "" || !backend.report.ShortLived {
+		t.Fatalf("a cloud report: %d %s %+v", response.Code, response.Body.String(), backend.report)
+	}
+	if response := bpHTTP(t, handler, http.MethodPut, base+"/collector", `{"machine":"laptop","pushes":[]}`, true); response.Code != 200 || backend.report.Cloud != nil || backend.report.ShortLived {
+		t.Fatalf("a report without a session: %d %+v", response.Code, backend.report)
+	}
+	// Any other field is still refused by name: a newer cxt drops only the
+	// fields this server names in its refusal.
+	if response := bpHTTP(t, handler, http.MethodPut, base+"/collector", `{"pushes":[],"later":1}`, true); response.Code != 400 || !strings.Contains(response.Body.String(), `json: unknown field \"later\"`) {
+		t.Fatalf("an unknown field: %d %s", response.Code, response.Body.String())
+	}
+}
+
+// Stopping the wait, setting the wait period and naming a collector reach the
+// service for a member, as they were sent; the service decides who may.
+func TestCollectorWaitingHTTP(t *testing.T) {
+	id := strings.Repeat("ab", 10)
+	for _, test := range []struct {
+		name, method, path, body string
+		role                     domain.MemberRole
+		authed                   bool
+		status                   int
+		check                    func(*collectorHTTPBackend) bool
+	}{
+		{"stop as a member", http.MethodPost, "/collectors/" + id + "/stop-waiting", "", domain.RoleMember, true, 200,
+			func(b *collectorHTTPBackend) bool { return b.stopped == id }},
+		{"stop as a viewer", http.MethodPost, "/collectors/" + id + "/stop-waiting", "", domain.RoleViewer, true, 403, nil},
+		{"stop signed out", http.MethodPost, "/collectors/" + id + "/stop-waiting", "", domain.RoleOwner, false, 401, nil},
+		{"wait as a member", http.MethodPut, "/push-origins/wait", `{"wait_days":7}`, domain.RoleMember, true, 200,
+			func(b *collectorHTTPBackend) bool { return b.days == 7 }},
+		{"wait of zero days", http.MethodPut, "/push-origins/wait", `{"wait_days":0}`, domain.RoleOwner, true, 200,
+			func(b *collectorHTTPBackend) bool { return b.days == 0 }},
+		{"wait without days", http.MethodPut, "/push-origins/wait", `{}`, domain.RoleOwner, true, 400, nil},
+		{"wait as a viewer", http.MethodPut, "/push-origins/wait", `{"wait_days":7}`, domain.RoleViewer, true, 403, nil},
+		{"name", http.MethodPut, "/collectors/" + id + "/name", `{"name":"Build box"}`, domain.RoleMember, true, 200,
+			func(b *collectorHTTPBackend) bool { return b.named == [2]string{id, "Build box"} }},
+		{"name without a name", http.MethodPut, "/collectors/" + id + "/name", `{}`, domain.RoleMember, true, 400, nil},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			backend, handler, base := collectorHTTPFixture(t, test.role)
+			response := bpHTTP(t, handler, test.method, base+test.path, test.body, test.authed)
+			if response.Code != test.status {
+				t.Fatalf("status=%d expected=%d: %s", response.Code, test.status, response.Body.String())
+			}
+			if test.check == nil {
+				if backend.calls != 0 {
+					t.Fatal("a refused request reached the service")
+				}
+				return
+			}
+			if backend.calls != 1 || backend.actor != "actor" || backend.asked != backend.repo.ID || !test.check(backend) {
+				t.Fatalf("what reached the service: %+v", backend)
+			}
+		})
+	}
+	// What the service refuses is answered as such.
+	backend, handler, base := collectorHTTPFixture(t, domain.RoleMember)
+	backend.err = domain.ErrForbidden
+	if response := bpHTTP(t, handler, http.MethodPost, base+"/collectors/"+id+"/stop-waiting", "", true); response.Code != 403 {
+		t.Fatalf("a refused stop: %d", response.Code)
 	}
 }

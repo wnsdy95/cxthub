@@ -6,6 +6,7 @@ import { navigate, repositoryCreationPath } from '../route';
 import { copyOrSelect, type CopyOutcome } from '../copyText';
 import codexLogo from '../assets/codex.webp';
 import claudeLogo from '../assets/claude.webp';
+import { AppLink } from './AppLink';
 import { MarketingFooter, MarketingHeader, type SignInMode } from './MarketingChrome';
 
 const INSTALL =
@@ -242,6 +243,7 @@ export function Landing({ onSignIn }: { onSignIn?: (mode: SignInMode) => void })
             {t('landing.ctaSignUp')}
           </button>
         )}
+        <div><AppLink className="landing-source" href="/pricing">{t('landing.ctaPricing')}</AppLink></div>
       </section>
 
       <MarketingFooter />

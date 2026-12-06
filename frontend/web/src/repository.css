@@ -39,3 +39,8 @@ button.ghost.repository-side-toggle { display: inline-flex; align-items: center;
 .repository-create-owner strong { color: var(--ink); }
 .repository-head .public-about { margin: 6px 0 0; }
 .repository-head .public-about a { color: var(--ink); }
+
+/* A repository's storage in its settings. */
+.repository-storage-line { margin: 6px 0 0; }
+.repository-storage-usage.warning .billing-bar > span { background: #b7791f; }
+.repository-storage-usage.read_only .billing-bar > span { background: var(--danger); }
