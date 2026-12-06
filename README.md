@@ -379,6 +379,7 @@ See [repository distribution](docs/REPOSITORY_DISTRIBUTION.md).
 - [Cloud and CI](docs/CLOUD_AND_CI.md)
 - [GitHub connections](docs/GITHUB_CONNECTIONS.md)
 - [Architecture](docs/ARCHITECTURE.md)
+- [Telemetry](docs/TELEMETRY.md)
 - [Deploying CXTHub](deploy/README.md)
 - [Changelog](CHANGELOG.md)
 

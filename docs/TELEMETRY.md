@@ -1,0 +1,153 @@
+# Telemetry
+
+CXTHub can report errors and performance timings of its own servers and web
+app to [Sentry](https://sentry.io), so the people who run it can find and fix
+faults. It is **off unless an operator turns it on**: a build or a process with
+none of the variables below set sends nothing, loads no third-party code and
+makes no network call. A fork or a self-hosted server stays silent by leaving
+them unset.
+
+The hosted service at cxthub.io shows people's AI conversations, private
+repository names and access tokens. None of that may reach a telemetry
+service, and the code is written so that it cannot: what is sent is a short
+list of fields, and anything not on the list is dropped. Reviewers should
+treat a change that adds to a list as a change to this page's promises.
+
+## What is sent
+
+### Servers (`cxtd`, `cxt-mcp`, `cxt-worker`)
+
+- **Errors.** A panic in a request, in one of `cxtd`'s background workers or
+  in the main goroutine of a process; an error that ends the process; and any
+  request a route answers with status 500 or more. The error text is redacted
+  first (below).
+- **Performance.** One trace for each sampled request: its duration and
+  status. A trace is named by the **route pattern** the server matched, for
+  example `GET /api/v1/repositories/{repositoryID}`, never by the path.
+  A request that matched no route is named `<METHOD> (unmatched route)`.
+- **Where it ran.** The service (`cxtd`, `cxt-mcp` or `cxt-worker`), the
+  environment, the release (the commit Render deployed), the request ID the
+  server gave the request (a random value that also appears in the server's
+  own log), and the operating system and Go runtime.
+- The health checks (`/healthz`, `/api/v1/health`) are not traced.
+
+### Web app
+
+- **Errors.** Uncaught errors, unhandled promise rejections, and errors the
+  app's error boundary catches while drawing a page. The boundary shows the
+  visitor a plain "Something went wrong" page with a button to reload.
+- **Performance.** Page loads and navigations (with web vitals) and the
+  requests the page makes, named by **route template** (`/:owner/:repo`,
+  `/invite/:token`, `/api/v1/repos/*`), never by address.
+- **Where it ran.** The environment, the release (the commit Vercel built),
+  the browser and operating system, and the page's route template.
+- **Breadcrumbs.** The method, status and route template of requests and
+  navigations that came before an error. No console output and no clicks.
+
+## What is never sent
+
+- **Request or response bodies**, query strings, URL fragments, cookies,
+  authorization headers or any header except the method and the content type
+  (servers) or the browser's user-agent (web).
+- **Paths.** Owner, repository, session and invitation names and identifiers
+  are in paths, so paths are reduced to route patterns before anything is
+  sent. The test suite fails if `/alice/private-repo/sessions/abc` appears
+  anywhere in an event or a trace (`backend/internal/telemetry`,
+  `frontend/web/tests/error-tracking-scrub.test.ts`).
+- **Users.** No account ID, name, e-mail address or IP address is attached;
+  the SDKs are told not to infer one (`infer_ip: never`), and the server's host
+  name is replaced by the service name.
+- **Conversation content, document titles, the browser's page title, the
+  referrer, console output, local variables or source lines.**
+- **Session Replay, logs, profiling, the user-feedback widget, release-health
+  sessions, commit authors.** None is turned on.
+- **Source maps are not served.** They are uploaded to Sentry at build time
+  only, and not written to the site.
+
+### How it is enforced
+
+Both sides use allow-lists. An event, trace, span or breadcrumb is rebuilt from
+the fields on the list; what is not on it is dropped.
+
+- Servers: `backend/internal/telemetry/scrub.go`. `Handle` wraps each
+  service's `http.ServeMux` itself, so the mux's matched pattern names what is
+  reported. A caller cannot start or force a trace: the `sentry-trace` and
+  `baggage` request headers are dropped before the request is handled.
+- Web: `frontend/web/src/telemetry/scrub.ts`. Route templates come from the
+  app's own router (`parseRoute`) through `routeTemplate.ts`; a route added
+  to the router without a template fails to compile.
+
+Error text is also redacted (`redact.go`, `redactText.ts`): tokens and keys,
+URLs, repository addresses (`owner/repository`, with or without the host,
+including this deployment's own host from `CXT_PUBLIC_URL`), e-mail addresses,
+IP addresses, long hexadecimal identifiers (repository IDs are hashes),
+database connection settings, the values a database error names, and quoted
+text. The server's answers to the web app, which name what was asked for, are
+reported by status and code only.
+
+**Limit.** Redaction works on patterns. A bare word in an error text, such as a
+user name written alone, cannot be recognized. Server errors do not normally
+carry one, since errors that name what was asked for are answered with a
+status below 500 and not reported, but a reviewer adding an error message to a
+path that can answer 500 should not put a user-supplied name in it.
+
+## Configuration
+
+Every ID and key comes from an environment variable. None has a default value.
+
+### Servers (Render)
+
+| Variable | Purpose |
+|---|---|
+| `SENTRY_DSN` | Where to report. Unset or empty: reporting is off and nothing is initialized. |
+| `SENTRY_ENVIRONMENT` | `production` on the hosted service. Default `development`. |
+| `SENTRY_TRACES_SAMPLE_RATE` | Optional, 0 to 1. Default 0.1 when the environment is `production`, otherwise 1.0. 0 turns tracing off. |
+| `RENDER_GIT_COMMIT` | Set by Render; the release. Not set by hand. |
+
+Set them on each service that should report: the API, the MCP service and, when
+it runs, the worker. The variables are read after the `.env` file, like the
+rest of the server's settings (`.env.example`).
+
+### Web (Vercel build)
+
+| Variable | Purpose |
+|---|---|
+| `VITE_SENTRY_DSN` | Where the page reports. Unset or empty: the Sentry code is not in the build, and the page loads nothing from Sentry. |
+| `VITE_SENTRY_ENVIRONMENT` | `production` on the hosted site. Default `development`. Traces are sampled at 0.1 in production, 1.0 elsewhere. |
+| `SENTRY_AUTH_TOKEN` | A build-time secret that lets the build upload source maps (organization `cxthub`, project `cxthub-frontend`). Without it no source map is made. The maps are deleted after the upload and never served. Never prefix it with `VITE_`. |
+| `VERCEL_GIT_COMMIT_SHA` | Set by Vercel; the release. Not set by hand. |
+
+A DSN is not a secret: it only lets a client send events, and every page that
+reports shows it. Keep `SENTRY_AUTH_TOKEN` secret. No DSN or token belongs in
+the repository, in a test, in an issue or in a pull request.
+
+### Content Security Policy
+
+When `VITE_SENTRY_DSN` is set, `frontend/web/vercel.mjs` adds the origin of the
+DSN (for example `https://o<org>.ingest.us.sentry.io`) to `connect-src`, and
+fails the deployment if the value is not a Sentry DSN. Nothing else in the
+policy changes. With no DSN the policy is as before.
+
+### Cross-origin requests
+
+The web app does not ask the API to take Sentry's trace headers
+(`tracePropagationTargets: []`), so the API's CORS allow-list needs no
+`sentry-trace` or `baggage`. Distributed tracing from the page to the API
+would need both added to `Access-Control-Allow-Headers` in
+`backend/internal/adapters/delivery/http/server.go` and the targets set in
+`frontend/web/src/telemetry/sentry.ts`.
+
+## Operating the Sentry project
+
+- Turn on **Prevent Storing of IP Addresses** in each project's settings. The
+  SDKs infer none, but Sentry stores the address a request came from unless
+  told not to.
+- Keep **Data Scrubbing** and **Use Default Scrubbers** on. They are a third
+  line behind the two above.
+- Use an organization auth token, not a personal one, for
+  `SENTRY_AUTH_TOKEN`, and rotate it if a build log may have shown it.
+
+## Product analytics
+
+Not part of this change. Candidate events, when product analytics is added,
+are sign-up and checkout started; no event is sent today.
