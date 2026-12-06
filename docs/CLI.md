@@ -1906,6 +1906,8 @@ section of this reference that describes it.
 |---|---|
 | `CXT_REMOTE` | API base fallback when no repository remote is configured |
 | `CXT_TOKEN` | Non-interactive authentication token |
+| `CXT_UPLOAD_TOKEN` | An upload token, used only when cxt has no login, only for automatic uploads, in the `Cxt-Upload-Token` header. See [Cloud and CI](https://github.com/wnsdy95/cxthub/blob/main/docs/CLOUD_AND_CI.md) |
+| `CLAUDE_CODE_REMOTE` | Set by Claude Code's cloud containers. With no login and no `CXT_UPLOAD_TOKEN`, uploads send a placeholder that the environment's network secret replaces |
 | `CXT_NO_BROWSER=1` | Prevent automatic browser launch during login |
 | `CXT_SECRETS_PASSPHRASE` | Passphrase fallback for encrypted secret-mask sharing |
 | `CXT_CODEX_BIN` | Path of a Codex program for the opt-in test that checks what cxt reads against what Codex writes |

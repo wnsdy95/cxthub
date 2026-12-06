@@ -32,6 +32,7 @@ var scrubStandardPatterns = []struct {
 	// PEM private key block (multi-line) — first (before partial matching by other patterns).
 	{regexp.MustCompile(`-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]+?-----END [A-Z ]*PRIVATE KEY-----`), "«redacted:private-key»"},
 	{regexp.MustCompile(`\bAKIA[0-9A-Z]{16}\b`), "«redacted:aws-key»"},
+	{regexp.MustCompile(`\bcxt_up_[0-9a-f]{64}\b`), "«redacted:cxthub-upload-token»"},
 	{regexp.MustCompile(`\bgithub_pat_[A-Za-z0-9_]{22,}\b`), "«redacted:github-token»"},
 	{regexp.MustCompile(`\bgh[pousr]_[A-Za-z0-9]{36,}\b`), "«redacted:github-token»"},
 	{regexp.MustCompile(`\bsk-[A-Za-z0-9_-]{20,}\b`), "«redacted:api-key»"},

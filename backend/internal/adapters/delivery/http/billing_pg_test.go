@@ -381,7 +381,7 @@ func TestPGBillingSubscriptionLifecycle(t *testing.T) {
 		t.Fatalf("pro storage %+v", s.Storage)
 	}
 	// Pro bought while the organization holds more than its seats include
-	// gives it a grace (0190): 7 days at up to 10 times the limit. 101 GiB is
+	// gives it a grace (0191): 7 days at up to 10 times the limit. 101 GiB is
 	// past even that.
 	if s.Storage.GraceUntil == nil || s.Storage.GraceLimitBytes != 100*domain.GiB || s.Storage.State != "read_only" {
 		t.Fatalf("pro storage past its first limit %+v", s.Storage)

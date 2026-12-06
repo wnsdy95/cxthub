@@ -21,7 +21,7 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   its owners a banner while it or its space is past the limit (until when it
   takes uploads and up to how much, or that it takes none), and its settings
   say the same; no e-mail is sent, as the server has no e-mail path to
-  owners. Migration 0190 (no rights script) also indexes repositories by
+  owners. Migration 0191 (no rights script) also indexes repositories by
   space, so that a space's daily reconciliation reads only its own
   repositories (about 1 ms instead of 15 ms with 200,000 repositories).
   `schemas/db/maintenance/storage_over_limit.sql` recounts every repository
@@ -31,6 +31,58 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   and the bodies of kept replaced reports stay out, as internal records; the
   documents only kept reports name still count, as conversation documents,
   until the retention period ends or the session is removed.
+
+- Upload tokens (user decision, 2026-12-06), so that cxt in a cloud agent's
+  container or a CI job uploads sessions without `cxt login`. A signed-in
+  person makes one in Account settings → Upload tokens. It is named and shown
+  once (`cxt_up_` and 64 hex characters). The server keeps only its hash. The
+  list shows when each was made and last used, and from which computer. A
+  token can be revoked at once. An account has at most 20 live tokens and
+  makes at most 10 an hour. Making and revoking one go to the account audit.
+  The token acts as its account, with the account's role checked on every
+  request. It is accepted only in the `Cxt-Upload-Token` header, only on the
+  routes the automatic collector uploads with, and on the address lookup of
+  `cxt setup`. Every other route answers `401 upload_token_not_allowed`. A
+  test walks every registered route. With a login or a session cookie, the
+  header is ignored. cxt with no login sends `CXT_UPLOAD_TOKEN`. In a Claude
+  Code cloud container it sends a placeholder that the environment's network
+  secret replaces, and says once when the server refuses it. `cxt setup` no
+  longer starts a device login when it has an upload token. `cxt doctor` shows
+  whom uploads go as. Captured sessions mask `cxt_up_` tokens. Migration 0190
+  adds the table `upload_tokens`, with the rights script
+  `schemas/db/runtime_rights/0190.sql`. See [Cloud and CI](docs/CLOUD_AND_CI.md).
+
+- The Sessions tab no longer says "origin not known yet" for weeks (user
+  decision, 2026-12-06). A push that came without a session waits only for
+  the computers with cxt heard from in the 7 days before it, and for at most
+  the repository's wait period: a whole number of days from 0 to 30, 3 by
+  default, 0 for no wait. After that it shows as having no session; when a
+  computer stayed silent it says "no cxt reported it" and names that
+  computer, instead of saying it was pushed without cxt. A "Waiting" section
+  at the top of the tab, shown while a push waits, lists the commits that
+  wait and each computer they wait for (its name, whose it is, when it was
+  last heard from, when the wait ends). "Stop waiting" stops waiting for one
+  computer in the repository, for its own account and for owners and
+  maintainers; its next report makes it waited for again. Owners and
+  maintainers set the wait period with a slider there; others read it. Both
+  are written to the organization's audit (`collector.waiting_stopped`,
+  `collector.wait_days.updated` with what it changed from and to). Each
+  cloud session is now a collector of its own: cxt sends the session's
+  identifier (`CLAUDE_CODE_REMOTE_SESSION_ID`) and says the computer is
+  short-lived, and an older server that refuses those fields is sent the
+  report again without them. A collector is named by the name its member
+  gave it (one per account, the same in every repository; renamed in the
+  Waiting section and in a commit's origin note), else by the title of its
+  cloud session when the reader may read that session, else by its machine
+  or "Cloud session" and a short identifier. While nothing waits, one line
+  says how long a push would wait, and owners and maintainers change it
+  there. A reader is told only of the collectors the pushes name, and of
+  their own; the collector of a short-lived computer is deleted 30 days after
+  it was last heard from. Migration 0189 adds the columns and the table
+  `collector_names`; its rights script, `schemas/db/runtime_rights/0189.sql`,
+  gives the table only to the accounts that write `repos`, and lets them
+  delete from `reported_collectors`.
+
 
 - A repository's Settings tab shows its storage to its owners: what it uses
   of its limit and the plan it comes from ("0.4 GiB of 1 GiB used · Free
@@ -331,6 +383,20 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   client_update_required`. A connection the server refuses saves no remote.
 
 ### Changed
+
+- The operator alert for a space without a paid plan counts what its Free
+  repositories hold together (each object once, from the repositories' own
+  counts), leaving out a repository on Basic, which pays for its own
+  10 GiB, a repository that holds nothing, a space with a plan the operator
+  provisioned, and a space or Free repository not measured yet. Past 10 GiB
+  it is still written at most once a day for each space, now as `billing:
+  operator alert: space ... without a paid plan holds N bytes in its M Free
+  repositories together`, since someone may be spreading what they store over
+  many free repositories; it blocks nothing. Before, a Free space with one
+  full Basic repository was told about, and the log did not say how many
+  repositories held it. The pass reads the candidates' repositories in one
+  grouped query (about 23 ms with 20 candidate spaces among 200,000
+  repositories).
 
 - The pricing page offers only what can be bought, compares the plans side by
   side, and answers the questions asked before paying. A paid plan's button is

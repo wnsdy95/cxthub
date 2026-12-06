@@ -55,10 +55,10 @@ and offline tooling; production roots do not receive its apply capability.
 
 ## Current release catalog
 
-This source release requires the complete 188-file SQL bundle, from
-`0001_init.sql` through `0190_storage_grace_and_space_index.sql` (0186 and
-0189 are not used on this branch). Its catalog digest is
-`3d54d27e3fff86c3beb59dba8effc466b839c0885536b5fb1ed770a63730a9ee`, matching
+This source release requires the complete 190-file SQL bundle, from
+`0001_init.sql` through `0191_storage_grace_and_space_index.sql` (0186 is not
+used). Its catalog digest is
+`b75291a38dd59aaf20a1e390cc0601bc350a35dc42e7715d0b11590de276dacd`, matching
 `releasedMigrationCatalogSHA256` in
 `backend/internal/adapters/store/migration_manifest.go`. Ship that exact bundle
 with the corresponding API, MCP, worker and operator artifacts. The current
@@ -446,6 +446,29 @@ principal can delete them by hand (`setting_change_emails` first).
 psql "$CXT_POSTGRES_DSN" -v ON_ERROR_STOP=1 -f schemas/db/runtime_rights/0187.sql
 ```
 
+Migration 0189 creates one table, `collector_names`, the names members give
+their collectors. Its script, like the one of 0187, gives a principal that
+writes `repos` SELECT, INSERT, UPDATE and DELETE on it (a member removes a
+name by giving the empty one), and a principal that only reads `repos` (the
+MCP server's) nothing. It also gives each principal that writes `repos`
+DELETE on `reported_collectors`: from 0189 the server deletes the collector of
+a short-lived computer, such as a cloud session, not heard from for 30 days.
+The columns 0189 adds to `reported_collectors` and `repos` need no grant.
+
+```sh
+psql "$CXT_POSTGRES_DSN" -v ON_ERROR_STOP=1 -f schemas/db/runtime_rights/0189.sql
+```
+
+Migration 0190 creates one table, `upload_tokens`: the upload tokens accounts
+make for computers that cannot sign in. Its script gives a principal that
+writes `repos` read, insert and update, and a principal that only reads
+`repos` (the MCP server's) nothing: the table holds the hashes of the tokens'
+secrets. No principal may delete from it: a revoked token keeps its row.
+
+```sh
+psql "$CXT_POSTGRES_DSN" -v ON_ERROR_STOP=1 -f schemas/db/runtime_rights/0190.sql
+```
+
 ## Operator image and invocation
 
 `deploy/Dockerfile.migrate` builds only the PostgreSQL-tagged `cxt-admin` executable
@@ -656,11 +679,11 @@ for [Upgrading to 0171](#upgrading-to-0171), and start the previous release
 against it. What was written after the backup is lost; the usage comes back
 when each cxt uploads its sessions again.
 
-### Upgrading to 0190
+### Upgrading to 0191
 
-A database that holds 0188 (or 0189) needs only 0190. What storage counts is
+A database that holds 0190 needs only 0191. What storage counts is
 unchanged since 0179: conversation documents, session report bodies, notes,
-secrets and settings (see [pricing](PRICING.md)). 0190 changes what happens
+secrets and settings (see [pricing](PRICING.md)). 0191 changes what happens
 to an account past its limit, and indexes repositories by space.
 
 **Grace.** Before, only a Free repository that existed before 0179 and held
@@ -742,16 +765,96 @@ and deploy both services of this release (each logs `schema: verified`). To
 see that it worked, as the operator:
 
 ```sql
-SELECT version FROM schema_migrations WHERE version = '0190_storage_grace_and_space_index.sql';
+SELECT version FROM schema_migrations WHERE version = '0191_storage_grace_and_space_index.sql';
 SELECT to_regclass('public.repositories_owner_namespace') IS NOT NULL;  -- true
 SELECT pg_get_functiondef('public.cxt_billing_put_policy(text, text, bigint)'::regprocedure) LIKE '%9 * new_included%';  -- true
 ```
 
-0190 cannot be rolled back by deploying the previous release: its API, MCP
+0191 cannot be rolled back by deploying the previous release: its API, MCP
 and `cxt-admin migrate` verify the migration catalog at start and refuse a
-database that holds 0190 (`schema mismatch`). As it changes no row, a fault
+database that holds 0191 (`schema mismatch`). As it changes no row, a fault
 is fixed forward; going back means restoring the backup taken before
 `--apply`.
+
+### Upgrading to 0190
+
+A database that holds 0189 needs only 0190. It adds one empty table,
+`upload_tokens`, and changes no row: from this release a signed-in person can
+make an upload token in account settings, for a computer that cannot sign in
+(see [Cloud and CI](CLOUD_AND_CI.md)). Creating an empty table and its index
+takes no lock on an existing table. On local PostgreSQL 16, with 200,000
+users, 1,000,000 sessions and 1,000,000 account audit rows (865 MB), and
+another transaction holding a row lock on `users` at the time, the whole
+migration took about 17 ms (`CREATE TABLE` 12.7 ms, the index 1.2 ms, the
+commit 3.4 ms).
+
+The window is the one for [0187](#upgrading-to-0187) with this release's
+rights step: stop the API and MCP of the previous release, take a schema-only
+backup with rights, apply with the operator image of this release
+(`{"mode":"apply","applied":1,"verified":true}`), run
+`schemas/db/runtime_rights/0190.sql` as the migration principal (one `NOTICE`
+per principal with rights on `repos`), check without `--apply`, and deploy
+both services of this release. Without the rights step the upload token
+section of account settings, and every request that carries an upload token,
+answers "internal server error" (the log says `permission denied for table
+upload_tokens`). Nothing else depends on the table: signed-in uploads go on.
+
+To see that it worked, as the operator:
+
+```sql
+SELECT version FROM schema_migrations WHERE version = '0190_upload_tokens.sql';
+SELECT r.rolname, has_table_privilege(r.oid, 'public.upload_tokens', 'INSERT'),
+       has_table_privilege(r.oid, 'public.upload_tokens', 'DELETE')
+  FROM pg_roles r
+ WHERE r.oid IN (SELECT (aclexplode(c.relacl)).grantee FROM pg_class c WHERE c.oid = 'public.repos'::regclass);
+```
+
+0190 cannot be rolled back by deploying the previous release: its API, MCP and
+`cxt-admin migrate` verify the migration catalog at start and refuse a
+database that holds 0190 (`schema mismatch`). Going back means restoring the
+backup taken before `--apply`.
+
+### Upgrading to 0189
+
+A database that holds 0188 needs only 0189. From this
+release a push that came without a session waits only for the collectors
+heard from in the 7 days before it, and for at most the repository's wait
+period (`repos.push_origin_wait_days`, 0 to 30 days, 3 by default); a member
+may stop waiting for a collector, and a collector in a cloud session is told
+apart by its session. 0189 adds six columns to `reported_collectors` and one
+to `repos`, all with constant defaults, which rewrites no row, and the empty
+table `collector_names`. The CHECKs of the new columns read every row of the
+two tables under the lock the migration holds until it commits: on a local
+PostgreSQL 16 with 200,000 rows in `repos` and 500,000 in
+`reported_collectors` the whole migration took 0.13 s.
+
+The window is the one for [0187](#upgrading-to-0187) with this release's
+rights step: stop the API and MCP of the previous release, take a schema-only
+backup with rights, apply with the operator image of this release
+(`{"mode":"apply","applied":1,"verified":true}`), run
+`schemas/db/runtime_rights/0189.sql` as the migration principal (one
+`NOTICE` per principal with rights on `repos`), check without `--apply`, and
+deploy both services of this release. Without the rights step the Sessions
+tab's push origins answer "internal server error" (the log says `permission
+denied for table collector_names`), and so do collector reports (`permission
+denied for table reported_collectors`).
+
+To see that it worked, as the operator:
+
+```sql
+SELECT version FROM schema_migrations WHERE version = '0189_collector_waiting.sql';
+SELECT count(*) FILTER (WHERE push_origin_wait_days = 3), count(*) FROM repos;
+SELECT r.rolname, has_table_privilege(r.oid, 'public.collector_names', 'SELECT'),
+       has_table_privilege(r.oid, 'public.collector_names', 'DELETE'),
+       has_table_privilege(r.oid, 'public.reported_collectors', 'DELETE')
+  FROM pg_roles r
+ WHERE r.oid IN (SELECT (aclexplode(c.relacl)).grantee FROM pg_class c WHERE c.oid = 'public.repos'::regclass);
+```
+
+0189 cannot be rolled back by deploying the previous release: its API, MCP and
+`cxt-admin migrate` verify the migration catalog at start and refuse a
+database that holds 0189 (`schema mismatch`). Going back means restoring the
+backup taken before `--apply`.
 
 ### Upgrading to 0188
 

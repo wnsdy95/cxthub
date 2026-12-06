@@ -42,7 +42,7 @@ func prepareRemoteConnection(cfg config) func(context.Context, string, string, s
 		base := binding.Endpoint
 		token := tokenForObservedDestination(cfg, base, configuredOrigin)
 		var connected string
-		client := backendclient.NewBackendClient(func() string { return base }, func() string { return token }).WithOrigin(func() string { return connected })
+		client := backendclient.NewBackendClient(func() string { return base }, func() string { return token }).WithOrigin(func() string { return connected }).WithUploadToken(authcfg.UploadToken)
 		git := gitctx.NewGitContextAdapter()
 		before, err := git.CurrentRepo(ctx, cwd)
 		if err != nil {
@@ -62,6 +62,16 @@ func prepareRemoteConnection(cfg config) func(context.Context, string, string, s
 		service := app.NewRepositoryConnectService(client, nil)
 		out.URL, out.RepoID = stable, connection.RepoID
 		out.Connect = func(ctx context.Context) (inbound.ConnectOutput, error) { return service.ConnectRepository(ctx, repo) }
+		if token == "" && authcfg.HasUploadIdentity() {
+			// Without a login an upload token only uploads: it does not
+			// register the clone. The repository is registered already when
+			// the address lookup above found it; a signed-in cxt setup
+			// registers a repository nobody connected yet.
+			registered := domain.Repo{ID: connection.RepoID, RemoteURL: stable, RepositoryID: connection.RepositoryID}
+			out.Connect = func(context.Context) (inbound.ConnectOutput, error) {
+				return inbound.ConnectOutput{Repo: registered}, nil
+			}
+		}
 		out.ValidateLocal = func(ctx context.Context) error {
 			current, err := git.CurrentRepo(ctx, cwd)
 			if err != nil {

@@ -149,7 +149,7 @@ func TestPGFirstMeasurementPastTheLimitHasAGrace(t *testing.T) {
 
 // A space that buys Pro with fewer seats than what it holds has a grace, and
 // billing's periodic pass, which puts the same plan again every few minutes,
-// keeps it (before 0190 it wrote the plan again with no grace). More seats
+// keeps it (before 0191 it wrote the plan again with no grace). More seats
 // keep the running grace while it is still past them, and end it once they
 // cover it; Pro ending takes the space's limit, and its grace, away.
 func TestPGSpacePastItsFirstProHasAGraceThatThePassKeeps(t *testing.T) {

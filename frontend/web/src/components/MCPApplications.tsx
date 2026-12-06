@@ -13,6 +13,6 @@ export function MCPApplications(){
   <ErrorText error={error} />
   {apps.data?.length===0&&<p className="account-empty-state">{t('mcpApplications.empty',{url:mcpServerUrl(location.origin)})}</p>}
   <ul className="management-rows">{apps.data?.map(app=><li key={app.client_id}><span title={app.client_id}><strong>{app.name}</strong><small>{app.scope==='mcp:read'?t('mcpApplications.readOnly'):app.scope}</small></span><button type="button" className="ghost mini" disabled={revoke.isPending} onClick={()=>{if(confirm(t('mcpApplications.revokeConfirm',{name:app.name})))revoke.mutate(app.client_id);}}>{t('mcpApplications.revoke')}</button></li>)}</ul>
-  <details><summary>{t('mcpApplications.audit')}</summary><ul className="management-rows">{audit.data?.map(event=><li key={event.id}><span>{event.action}<small>{event.client_id}</small></span><time>{dateTime(event.created_at)}</time></li>)}</ul></details>
+  <details><summary>{t('mcpApplications.audit')}</summary><ul className="management-rows">{audit.data?.filter(event=>event.action.startsWith('mcp.')).map(event=><li key={event.id}><span>{event.action}<small>{event.client_id}</small></span><time>{dateTime(event.created_at)}</time></li>)}</ul></details>
  </section>;
 }

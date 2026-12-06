@@ -26,7 +26,7 @@
 --
 -- past_limit holds more than its limit. Of those:
 -- - first_grace will get 7 days at up to 10 times its limit when its first
---   limit or its first measurement comes (0190), and takes uploads until then;
+--   limit or its first measurement comes (0191), and takes uploads until then;
 -- - past_ten_times holds more than even that grace takes: it takes no upload
 --   that grows it from its first limit on;
 -- - limited_now already has its limit and has been measured: it takes no

@@ -308,7 +308,7 @@ func TestPGBillingPutsRepositoryPolicies(t *testing.T) {
 
 	// A repository past Free when it first gets Free may grow to 10 GiB for
 	// 7 days, whether it held that when the limits began or was made since
-	// with no plan of its own (0190).
+	// with no plan of its own (0191).
 	old, err := f.ids.CreateRepository(ctx, owner, "old-"+domain.NewID("")[:8])
 	if err != nil {
 		t.Fatal(err)

@@ -103,7 +103,7 @@ repository holds. How to get more is shown to those who may buy it.
   whose space's Pro ends; a space that buys Pro with fewer seats than what it
   holds), may hold up to 10 times its limit for 7 days (Free's 1 GiB up to
   10 GiB, Basic's 10 GiB up to 100 GiB, Pro's seats' storage up to 10 times;
-  migration 0190). A grace that is running is kept, at 10 times the new
+  migration 0191). A grace that is running is kept, at 10 times the new
   limit, if the plan changes while the account is still past it. After the
   grace, past its limit, it takes no upload that grows it until it holds
   less or its plan includes more. A lower plan later (Basic ending) gives no
@@ -131,9 +131,16 @@ repository holds. How to get more is shown to those who may buy it.
   (429 past it). No plan limits how many repositories an account or a space
   has.
 
-**Operator alerts** (not limits; nothing is refused): a space without a paid
-plan past 10 GiB, and an enterprise past 400 GiB for each bundle (to offer a
-custom contract), are written to the API log as `billing: operator alert`.
+**Operator alerts** (not limits; nothing is refused, and no upload or
+repository creation is blocked): a space without a paid plan whose Free
+repositories hold more than 10 GiB together (each object counted once, from
+the repositories' own counts; a repository on Basic, or one that holds
+nothing, is left out, and so is a space with a plan the operator provisioned;
+a space or Free repository the storage worker has not measured yet waits
+until it is), which may be someone spreading what they store over many free
+repositories, and an enterprise past 400 GiB for each bundle (to offer a
+custom contract), are written to the API log as `billing: operator alert`, at
+most once a day for each.
 
 **Launch promotion**, for checkouts until `BILLING_PROMO_UNTIL`
 (default 2026-12-31T23:59:59Z), for a space's or enterprise's first

@@ -279,7 +279,7 @@ export function Dashboard() {
                     </span>
                   </div>
                   {activeRepo ? (
-                    <AnchoredView key={activeRepo.id} repo={activeRepo} member={atLeast(role, 'member')} manage={atLeast(role, 'maintainer')} selection={anchoredSelection}
+                    <AnchoredView key={activeRepo.id} repo={activeRepo} member={atLeast(role, 'member')} manage={atLeast(role, 'maintainer')} archived={Boolean(selected?.archived)} selection={anchoredSelection}
                       href={(selection) => anchoredPath(selected, selection)} setupAddress={setupAddress} />
                   ) : (
                     <div className="empty-box">

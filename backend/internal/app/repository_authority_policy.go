@@ -128,7 +128,8 @@ func (authority *RepositoryAuthority) AuditWrite(ctx context.Context, repo domai
 	if action == "" {
 		action = "context.updated"
 	}
-	return appendRepositoryAuditFromSources(ctx, authority.repositories, authority.audit, actor, metadata.RepositoryID, action, "")
+	reason, _ := ctx.Value(auditReasonKey{}).(string)
+	return appendRepositoryAuditFromSources(ctx, authority.repositories, authority.audit, actor, metadata.RepositoryID, action, reason)
 }
 
 func appendRepositoryAuditFromSources(ctx context.Context, repositories RepositoryAuthorityRepositories, audit RepositoryAuthorityAudit, actor, repositoryID, action, reason string) error {
