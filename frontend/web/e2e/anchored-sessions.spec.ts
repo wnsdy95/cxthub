@@ -1101,6 +1101,24 @@ test('the Waiting section lists what waits, stops the wait for a computer, names
   const { state, responder, laptop, cloud } = waitingFixture('owner');
   const unexpected = await installApiFixture(page, responder);
   await page.goto('/alice/app?tab=sessions&show=all');
+  // The commit rows say what waits, and the Waiting item below On Hold counts the pushes.
+  await expect(page.locator(`[data-commit="${sha('1')}"] [data-origin]`)).toHaveText('origin not known yet');
+  await expect(page.locator(`[data-commit="${sha('3')}"] [data-origin="no_cxt"]`)).toHaveText('pushed without cxt');
+  const nav = page.getByRole('navigation', { name: 'Worktrees and branches' });
+  const item = page.locator('[data-nav="waiting"]');
+  const items = page.locator('.anchor-nav > .anchor-nav-item');
+  await expect(items.nth(1)).toContainText('On Hold');
+  await expect(items.nth(2)).toHaveAttribute('data-nav', 'waiting');
+  await expect(item.locator('.count-badge')).toHaveText('2');
+  await expect(item.locator('.count-badge')).toHaveAttribute('aria-label', '2 pushes wait');
+  await expect(item).not.toHaveAttribute('aria-current', 'page');
+  // The Waiting panel is no longer above every view: it is the Waiting item's own.
+  await expect(page.getByRole('region', { name: /Waiting/ })).toHaveCount(0);
+  await expect(nav).toBeVisible();
+  await item.click();
+  await expect(page).toHaveURL(new URL('/alice/app?tab=sessions&show=waiting', origin).href);
+  await expect(item).toHaveAttribute('aria-current', 'page');
+  await expect(item).toHaveClass(/\bon\b/);
   const section = page.getByRole('region', { name: /Waiting/ });
   await expect(section).toBeVisible();
   await expect(section.locator('[data-waiting-commit]')).toHaveCount(2);
@@ -1113,9 +1131,6 @@ test('the Waiting section lists what waits, stops the wait for a computer, names
   await expect(own).toContainText('last heard');
   await expect(theirs).toContainText('Cloud session 01Synthe');
   await expect(theirs).toContainText('short-lived');
-  // The commit rows say it too, and the commit's note says until when.
-  await expect(page.locator(`[data-commit="${sha('1')}"] [data-origin]`)).toHaveText('origin not known yet');
-  await expect(page.locator(`[data-commit="${sha('3')}"] [data-origin="no_cxt"]`)).toHaveText('pushed without cxt');
 
   // The owner renames their own laptop; another member's computer offers no rename.
   await expect(theirs.getByRole('button', { name: 'Rename' })).toHaveCount(0);
@@ -1145,7 +1160,9 @@ test('the Waiting section lists what waits, stops the wait for a computer, names
   await expect(section.locator(`li[data-collector="${cloud}"]`)).toHaveCount(0);
   await section.locator(`li[data-collector="${laptop}"]`).getByRole('button', { name: 'Stop waiting' }).click();
   await expect(page.getByRole('region', { name: /Waiting/ })).toHaveCount(0);
+  await expect(item.locator('.count-badge')).toHaveText('0');
   expect(state.stopped).toEqual([cloud, laptop]);
+  await page.getByRole('link', { name: /All sessions/ }).click();
   await expect(page.locator(`[data-commit="${sha('1')}"] [data-origin]`)).toHaveText('no cxt reported it');
   await page.locator(`[data-commit="${sha('1')}"]`).click();
   const note = page.locator('[data-origin-note="no_cxt_silent"]');
@@ -1163,7 +1180,7 @@ test('a member reads how long a push waits, stops the wait only for their own co
   await page.setViewportSize({ width: 360, height: 760 });
   const { state, responder, laptop, cloud } = waitingFixture('member');
   const unexpected = await installApiFixture(page, responder);
-  await page.goto('/alice/app?tab=sessions&show=all');
+  await page.goto('/alice/app?tab=sessions&show=waiting');
   const section = page.getByRole('region', { name: /Waiting/ });
   await expect(section).toBeVisible();
   const slider = section.getByRole('slider', { name: 'How long a push waits' });
@@ -1190,7 +1207,7 @@ test('while nothing waits, everyone reads how long a push would wait, and a main
   // Both computers were stopped: nothing waits.
   state.stopped = ['a'.repeat(20), 'b'.repeat(20)];
   const unexpected = await installApiFixture(page, responder);
-  await page.goto('/alice/app?tab=sessions&show=all');
+  await page.goto('/alice/app?tab=sessions&show=waiting');
   await expect(page.getByRole('region', { name: /Waiting/ })).toHaveCount(0);
   const line = page.locator('[data-wait-line]');
   await expect(line).toContainText('Nothing is waiting · a push without a session waits up to 3 days');
@@ -1218,7 +1235,7 @@ test('a member reads the wait line without a way to change it, and an archived r
   const { state, responder, laptop } = waitingFixture('member');
   state.stopped = ['a'.repeat(20), 'b'.repeat(20)];
   let unexpected = await installApiFixture(page, responder);
-  await page.goto('/alice/app?tab=sessions&show=all');
+  await page.goto('/alice/app?tab=sessions&show=waiting');
   await expect(page.locator('[data-wait-line]')).toContainText('waits up to 3 days');
   await expect(page.locator('[data-wait-line]').getByText('Change')).toHaveCount(0);
   expect(errors).toEqual([]);
@@ -1232,7 +1249,7 @@ test('a member reads the wait line without a way to change it, and an archived r
     }
     return archived.responder(request);
   });
-  await page.goto('/alice/app?tab=sessions&show=all');
+  await page.goto('/alice/app?tab=sessions&show=waiting');
   const section = page.getByRole('region', { name: /Waiting/ });
   await expect(section).toBeVisible();
   await expect(section.locator(`li[data-collector="${laptop}"]`)).toContainText('laptop');
