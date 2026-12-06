@@ -22,7 +22,7 @@ const (
 	runtimeRights0182 = "../../../../schemas/db/runtime_rights/0182.sql"
 	runtimeRights0184 = "../../../../schemas/db/runtime_rights/0184.sql"
 	runtimeRights0187 = "../../../../schemas/db/runtime_rights/0187.sql"
-	runtimeRights0192 = "../../../../schemas/db/runtime_rights/0192.sql"
+	runtimeRights0189 = "../../../../schemas/db/runtime_rights/0189.sql"
 )
 
 var (
@@ -419,19 +419,19 @@ func checkRuntimeRightsDeletes(t *testing.T, script string) {
 	}
 }
 
-// The rights script of migration 0192 names the two tables 0192 creates, and
+// The rights script of migration 0189 names the two tables 0189 creates, and
 // no other, lets writers delete exactly where the server deletes (a removed
 // sink, delivered outbox rows), and gives an account that only reads repos
 // nothing on them: the sinks hold sealed credentials.
-func TestRuntimeRights0192NameTheTablesTheMigrationCreates(t *testing.T) {
-	want := migrationTables(t, 192, 192)
-	got := runtimeRightsTables(t, runtimeRights0192)
+func TestRuntimeRights0189NameTheTablesTheMigrationCreates(t *testing.T) {
+	want := migrationTables(t, 189, 189)
+	got := runtimeRightsTables(t, runtimeRights0189)
 	slices.Sort(got)
 	if !slices.Equal(want, []string{"enterprise_audit_outbox", "enterprise_audit_sinks"}) || !slices.Equal(got, want) {
 		t.Fatalf("the script gives rights on\n%v\nthe migration creates\n%v", got, want)
 	}
-	if writersOnly := runtimeRightsWritersOnly(t, runtimeRights0192); !slices.Equal(slices.Sorted(slices.Values(writersOnly)), want) {
+	if writersOnly := runtimeRightsWritersOnly(t, runtimeRights0189); !slices.Equal(slices.Sorted(slices.Values(writersOnly)), want) {
 		t.Fatalf("the script lets readers read %v of %v", writersOnly, want)
 	}
-	checkRuntimeRightsDeletes(t, runtimeRights0192)
+	checkRuntimeRightsDeletes(t, runtimeRights0189)
 }

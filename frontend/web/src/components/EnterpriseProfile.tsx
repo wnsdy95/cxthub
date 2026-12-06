@@ -5,7 +5,7 @@ import { EnterpriseIdentity } from './EnterpriseIdentity';
 import { RenameSpace } from './NamespaceAdministration';
 import { InvitationManager } from './CollaborationInvitations';
 import { useEffect, useMemo, useState, type FormEvent } from 'react';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '../api';
 import { useMe, useOrganizations } from '../hooks';
 import { useT } from '../i18n';
@@ -54,7 +54,9 @@ function EnterpriseBody({ enterprise }: { enterprise: Enterprise }) {
  const assignments = useQuery({ queryKey: ['enterpriseAssignments', enterprise.id], queryFn: () => api.listEnterpriseAssignments(enterprise.id), enabled: canAdmin && tab === 'members' });
  // An organization's page opens only for its members: the others are named, not linked.
  const memberOf = useMemo(() => new Set((mine.data ?? []).map((organization) => organization.id)), [mine.data]);
- const audit = useQuery({ queryKey: ['enterpriseAudit', enterprise.id], queryFn: () => api.listEnterpriseAudit(enterprise.id), enabled: canAdmin && tab === 'audit' });
+ // The audit log is read a page at a time, newest first; Export saves the pages loaded.
+ const audit = useInfiniteQuery({ queryKey: ['enterpriseAudit', enterprise.id, 'pages'], initialPageParam: '', queryFn: ({ pageParam }) => api.enterpriseAuditPage(enterprise.id, pageParam), getNextPageParam: page => page.next_cursor || undefined, enabled: canAdmin && tab === 'audit' });
+ const auditEvents = audit.data?.pages.flatMap(page => page.events) ?? [];
  const mutation = useMutation({ mutationFn: (run: () => Promise<unknown>) => run(), onSuccess: async () => { await Promise.all([
   qc.invalidateQueries({ queryKey: ['enterprise', enterprise.slug] }), qc.invalidateQueries({ queryKey: ['enterprises'] }),
   qc.invalidateQueries({ queryKey: ['enterpriseMembers', enterprise.id] }), qc.invalidateQueries({ queryKey: ['enterpriseOrganizations', enterprise.id] }),
@@ -98,8 +100,9 @@ function EnterpriseBody({ enterprise }: { enterprise: Enterprise }) {
     title={t('enterprise.audit')}
     loading={audit.isLoading}
     error={audit.error}
-    onExport={() => downloadAudit('enterprise-audit.jsonl', audit.data ?? [])}
-    entries={(audit.data ?? []).map((event) => ({
+    onExport={() => downloadAudit('enterprise-audit.jsonl', auditEvents)}
+    more={audit.hasNextPage ? { pending: audit.isFetchingNextPage, load: () => void audit.fetchNextPage() } : undefined}
+    entries={auditEvents.map((event) => ({
      id: event.id, action: event.action, label: auditActionLabel(t, event.action),
      actor: names.get(event.actor_id) ?? event.actor_id, actorId: event.actor_id,
      target: event.target_id ? names.get(event.target_id) ?? event.target_id : undefined, targetId: event.target_id,

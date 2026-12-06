@@ -1,5 +1,5 @@
 -- Rights of the server's own database accounts on the tables that migration
--- 0192 creates. The migration makes the account that applies it the owner of
+-- 0189 creates. The migration makes the account that applies it the owner of
 -- the tables; the API and worker accounts may not use them until they are
 -- given rights on them, and without them every change of an enterprise's
 -- settings and memberships fails, because recording its audit event reads
@@ -31,7 +31,7 @@ DECLARE
 BEGIN
   FOREACH name IN ARRAY new_tables LOOP
     IF to_regclass('public.' || quote_ident(name)) IS NULL THEN
-      RAISE EXCEPTION 'table public.% is missing: apply migration 0192 first', name;
+      RAISE EXCEPTION 'table public.% is missing: apply migration 0189 first', name;
     END IF;
   END LOOP;
   FOR account IN

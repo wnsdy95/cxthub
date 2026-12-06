@@ -314,6 +314,33 @@ material stops that page instead of silently omitting it. No deletion or automat
 key generation/retirement occurs. An unavailable backup is a recovery limitation,
 not permission to discard a connection or bind a different identity.
 
+## Audit log export
+
+Enterprise owners and admins read the enterprise's audit log in the
+**Audit** tab, newest first, loading older events with **Load more**. A
+security tool collects the same log over the API, with a credential of one of
+those people:
+
+- `GET /api/v1/enterprises/{id}/audit/page?limit=N&cursor=C` answers one page
+  (`limit` 1–500, default 100) and `next_cursor` for the next older page.
+- `GET /api/v1/enterprises/{id}/audit/export` answers the same page as JSON
+  lines (`application/x-ndjson`, not cached), with the next cursor in
+  `X-Next-Cursor`. Repeat with that cursor until it is empty.
+
+Pages are ordered by time and event ID, so events with the same time are
+neither skipped nor repeated, and events written during an export shift no
+later page. The cursor is bound to the enterprise: another enterprise's or an
+organization's cursor is refused (422). Ownership or administration is
+checked on every page.
+
+The log holds the enterprise's own events: membership, organizations joining
+and leaving, domains, OIDC and SAML connections and sign-ins, credential
+approvals and owner recovery. An organization's own log (its members, teams,
+repositories and settings) is not included: an enterprise owner reads it only
+after joining the organization, which both logs record, as before. Records
+name IDs, actions and times only, never secrets, codes or provider tokens.
+To have the log delivered to a SIEM as it is written, see
+[Audit log delivery](#audit-log-delivery).
 ## Audit log delivery
 
 An Enterprise owner names one HTTPS endpoint in **Settings → Audit log
@@ -358,7 +385,7 @@ how delivery goes; only owners change it, send a test batch or stop it.
   it is always allowed. Configuring, testing and stopping are recorded in the
   audit log (`enterprise.audit_sink.configured`, `.tested`, `.removed`).
 
-Apply migration 0192 and run `schemas/db/runtime_rights/0192.sql` before the
+Apply migration 0189 and run `schemas/db/runtime_rights/0189.sql` before the
 compatible API. The worker runs in the API process, which holds the identity
 key. The API is `GET` and `PUT /api/v1/enterprises/{id}/audit-sink`, and `POST`
 `.../audit-sink/test` and `.../audit-sink/remove`.

@@ -1,4 +1,4 @@
--- 0192: delivery of an enterprise's audit log to an external sink. An
+-- 0189: delivery of an enterprise's audit log to an external sink. An
 -- enterprise owner names one HTTPS endpoint (a SIEM's HTTP intake, such as
 -- Splunk HEC or Datadog's), optionally with one header that authenticates to
 -- it; the server sends the enterprise's audit events there in batches of JSON

@@ -30,6 +30,7 @@ type EnterpriseIdentity interface {
 	JoinEnterpriseOrganization(ctx context.Context, actor, enterpriseID, organizationID string, role domain.OrganizationRole) error
 	LinkEnterpriseOrganization(context.Context, string, string, string, bool) error
 	ListEnterpriseAudit(context.Context, string, string) ([]domain.EnterpriseAuditEvent, error)
+	EnterpriseAuditPage(ctx context.Context, actor, enterpriseID, cursor string, limit int) (domain.EnterpriseAuditPage, error)
 	EffectiveOrganizationPolicy(context.Context, string, string) (domain.OrganizationPolicy, error)
 }
 
@@ -52,6 +53,8 @@ func (s *Server) registerEnterpriseRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("PUT /api/v1/enterprises/{enterpriseID}/organizations/{organizationID}", s.requireUser(s.putEnterpriseOrganization))
 	mux.HandleFunc("DELETE /api/v1/enterprises/{enterpriseID}/organizations/{organizationID}", s.requireUser(s.deleteEnterpriseOrganization))
 	mux.HandleFunc("GET /api/v1/enterprises/{enterpriseID}/audit", s.requireUser(s.listEnterpriseAudit))
+	mux.HandleFunc("GET /api/v1/enterprises/{enterpriseID}/audit/page", s.requireUser(s.enterpriseAuditPage))
+	mux.HandleFunc("GET /api/v1/enterprises/{enterpriseID}/audit/export", s.requireUser(s.exportEnterpriseAudit))
 	// An organization joins by request and acceptance; an owner or admin of the
 	// enterprise removes one (DELETE above), assigns its members to its
 	// organizations, and reads each organization's usage.
