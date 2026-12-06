@@ -230,7 +230,7 @@ A contract holds at least the bundles the enterprise's people need when it
 is recorded or renewed; people added later are let in, and the operator sees
 them against the bundles with `--list` and invoices the difference at the
 renewal. A contract is stored as an operator grant (provider `operator`, plan
-`contract`, interval annual) plus migration 0191's `billing_contracts` and
+`contract`, interval annual) plus migration 0189's `billing_contracts` and
 `billing_contract_invoices`, which are never deleted from.
 
 ### How the server keeps it

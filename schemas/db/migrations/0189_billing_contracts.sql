@@ -1,4 +1,4 @@
--- 0191: custom contracts. An enterprise that pays by invoice, on an annual
+-- 0189: custom contracts. An enterprise that pays by invoice, on an annual
 -- contract of at least five bundles (50 people), has its Enterprise plan
 -- recorded by the operator with cxt-admin billing-contract instead of a
 -- PayPal checkout. The plan itself is an operator grant in

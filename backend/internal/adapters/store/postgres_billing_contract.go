@@ -15,7 +15,7 @@ import (
 	"github.com/wnsdy95/cxthub/backend/internal/domain"
 )
 
-// The contracts of operator grants and their invoices (migration 0191). Rows
+// The contracts of operator grants and their invoices (migration 0189). Rows
 // are never deleted: they are the record of what was agreed and paid.
 
 func (s *PostgresStore) SaveBillingContract(ctx context.Context, c domain.BillingContract) error {

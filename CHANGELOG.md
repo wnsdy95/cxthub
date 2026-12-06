@@ -19,8 +19,8 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   untouched. A contract may record agreed storage, which moves the operator's
   storage alert for an enterprise above 1 TiB. The billing page shows the
   contract, its term and its unpaid invoices, with no PayPal actions.
-  Migration 0191 adds `billing_contracts` and `billing_contract_invoices`;
-  run `schemas/db/runtime_rights/0191.sql` after it.
+  Migration 0189 adds `billing_contracts` and `billing_contract_invoices`;
+  run `schemas/db/runtime_rights/0189.sql` after it.
 - An enterprise's owners and admins can read its whole audit log a page at a
   time (`GET /enterprises/{id}/audit/page`) and export it as JSON lines for a
   security tool (`GET /enterprises/{id}/audit/export`, following
