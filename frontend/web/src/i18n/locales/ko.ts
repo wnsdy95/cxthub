@@ -1443,6 +1443,8 @@ export const ko = {
     cloudCollector: '클라우드 세션 {id}',
     waitingTitle: '기다리는 중',
     waitingLead: '아래 push는 세션 없이 올라왔습니다. 각 push는 아래 컴퓨터의 cxt가 알려 주기를 정해진 때까지 기다립니다. 그 뒤에는 세션 없음으로 보입니다.',
+    waitingCount: '기다리는 push {count}개',
+    waitingFailed: '기다리는 push를 읽지 못했습니다.',
     waitingCommits: '기다리는 커밋',
     waitingPushed: 'push',
     waitingMore: '외 {count}개',

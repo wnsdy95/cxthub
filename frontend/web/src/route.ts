@@ -13,6 +13,8 @@ const TABS = new Set<RepositoryTab>(['members', 'connections', 'sessions', 'sett
 export type AnchoredSelection =
  | { kind: 'all' }
  | { kind: 'held' }
+ /** The pushes without a session that still wait for a computer with cxt to report them, and how long they wait. */
+ | { kind: 'waiting' }
  | { kind: 'archived' }
  | { kind: 'search'; query: string }
  | { kind: 'commit'; sha: string; /** The commit this one is compared with: what lies between the two is shown. */ base?: string }
@@ -53,6 +55,7 @@ export function anchoredPath(repository: RepositoryAddress, selection?: Anchored
  const params = new URLSearchParams({ tab: 'sessions' });
  if (selection?.kind === 'all') params.set('show', 'all');
  if (selection?.kind === 'held') params.set('show', 'held');
+ if (selection?.kind === 'waiting') params.set('show', 'waiting');
  if (selection?.kind === 'archived') params.set('show', 'archived');
  if (selection?.kind === 'search') params.set('q', selection.query);
  if (selection?.kind === 'commit') {
@@ -108,7 +111,7 @@ function parseAnchoredSelection(query: URLSearchParams): AnchoredSelection | und
  const search = query.get('q');
  if (search !== null) return search.trim() !== '' && search.length <= 256 ? { kind: 'search', query: search } : undefined;
  const show = query.get('show');
- return show === 'all' || show === 'held' || show === 'archived' ? { kind: show } : undefined;
+ return show === 'all' || show === 'held' || show === 'waiting' || show === 'archived' ? { kind: show } : undefined;
 }
 export function enterprisePath(slug: string): string { return `/enterprises/${encodeURIComponent(slug)}`; }
 export function accountPath(section: AccountSection): string { return `/settings/${section}`; }
