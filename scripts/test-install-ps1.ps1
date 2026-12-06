@@ -490,7 +490,7 @@ try {
         $checksumCases = [ordered]@{
             'no checksums.txt'                 = @{ Edit = { param($d) Remove-Item -LiteralPath "$d\checksums.txt" }; Says = 'cannot download checksums.txt' }
             'a checksums.txt without the zip'  = @{ Edit = { param($d) [IO.File]::WriteAllText("$d\checksums.txt", ('0' * 64) + "  cxt_linux_amd64.tar.gz`n") }; Says = 'checksums.txt of release v0.9.1 lists no cxt_windows_' }
-            'a zip listed twice'               = @{ Edit = { param($d) $line = (Get-Content -LiteralPath "$d\checksums.txt")[0]; [IO.File]::WriteAllText("$d\checksums.txt", "$line`n$line`n") }; Says = 'lists cxt_windows_amd64.zip twice' }
+            'a zip listed twice'               = @{ Edit = { param($d) $line = @(Get-Content -LiteralPath "$d\checksums.txt")[0]; [IO.File]::WriteAllText("$d\checksums.txt", "$line`n$line`n") }; Says = 'lists cxt_windows_amd64.zip twice' }
             'a zip checksums.txt does not match' = @{ Edit = { param($d) [IO.File]::WriteAllText("$d\checksums.txt", ('0' * 64) + "  cxt_windows_amd64.zip`n") }; Says = 'cxt_windows_amd64.zip has sha256 [0-9a-f]{64}, but the release says 0{64}' }
         }
         foreach ($case in $checksumCases.Keys) {

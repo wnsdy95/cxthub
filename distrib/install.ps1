@@ -122,50 +122,46 @@ function Get-CxtKeygens {
     return $found
 }
 
-# Test-CxtSignature STATEMENT SIGNATURES SIGNERS KEYGENS checks the
-# signatures of the file STATEMENT, one after the other, with ssh-keygen -Y
-# verify against the allowed signers file SIGNERS, in the namespace
-# cxt-release; one is enough. The file goes to ssh-keygen byte for byte. It
-# uses the first program of KEYGENS that can verify signatures (OpenSSH 8.1
-# or later), and returns Status 'verified', 'failed' (no signature verifies)
-# or 'unsupported' (no program of KEYGENS can verify), and Detail.
-function Test-CxtSignature([string] $Statement, [string[]] $Signatures, [string] $Signers, [string[]] $Keygens) {
-    $bytes = [IO.File]::ReadAllBytes($Statement)
+# Test-CxtSignature DIR SIGNATURES KEYGENS checks the signatures, files of
+# DIR named in SIGNATURES, of DIR\cxt-release-2.txt, one after the other,
+# with ssh-keygen -Y verify against the allowed signers file
+# DIR\allowed_signers, in the namespace cxt-release; one is enough. It uses
+# the first program of KEYGENS that can verify signatures (OpenSSH 8.1 or
+# later), and returns Status 'verified', 'failed' (no signature verifies) or
+# 'unsupported' (no program of KEYGENS can verify), and Detail.
+#
+# ssh-keygen reads the statement from its standard input, which cmd's '<'
+# gives it byte for byte, as SECURITY.md checks it by hand. A pipe from
+# Windows PowerShell 5.1 would not: it may begin with a byte order mark.
+function Test-CxtSignature([string] $Dir, [string[]] $Signatures, [string[]] $Keygens) {
+    $cmd = [IO.Path]::Combine([Environment]::SystemDirectory, 'cmd.exe')
     $cannot = @()
     foreach ($keygen in @($Keygens)) {
         $detail = ''
         $verifies = $true
         foreach ($signature in $Signatures) {
+            if ($signature -cnotmatch '^[A-Za-z0-9._-]+\z') { throw "not a signature file name: $signature" }
             $info = New-Object System.Diagnostics.ProcessStartInfo
-            $info.FileName = $keygen
-            $info.Arguments = '-Y verify -f "' + $Signers + '" -I cxt-release -n cxt-release -s "' + $signature + '"'
+            $info.FileName = $cmd
+            # cmd /s runs what is between the outer quotes as it is. The
+            # program's path comes from a variable, so that none of its
+            # characters means anything to cmd; the other names are fixed.
+            $info.Arguments = '/d /v:off /s /c ""%CXT_KEYGEN%" -Y verify -f allowed_signers -I cxt-release -n cxt-release -s ' + $signature + ' < cxt-release-2.txt"'
+            $info.EnvironmentVariables['CXT_KEYGEN'] = $keygen
+            $info.WorkingDirectory = $Dir
             $info.UseShellExecute = $false
             $info.CreateNoWindow = $true
-            $info.RedirectStandardInput = $true
             $info.RedirectStandardOutput = $true
             $info.RedirectStandardError = $true
             try {
                 $process = [System.Diagnostics.Process]::Start($info)
             } catch {
-                $cannot += "$keygen does not start ($($_.Exception.Message))"
+                $cannot += "cmd.exe does not start ($($_.Exception.Message))"
                 $verifies = $false
                 break
             }
             $stdout = $process.StandardOutput.ReadToEndAsync()
             $stderr = $process.StandardError.ReadToEndAsync()
-            # The statement goes to the pipe itself, which is then closed.
-            # StandardInput's own Close would first write the byte order mark
-            # of its encoding, which Windows PowerShell 5.1 may give it, after
-            # the statement.
-            $pipe = $process.StandardInput.BaseStream
-            try {
-                $pipe.Write($bytes, 0, $bytes.Length)
-                $pipe.Flush()
-            } catch {
-                # An ssh-keygen that cannot verify ends without reading.
-            } finally {
-                try { $pipe.Close() } catch { }
-            }
             $process.WaitForExit()
             $said = ($stdout.Result + ' ' + $stderr.Result).Trim()
             if ($process.ExitCode -eq 0 -and $said -match 'Good "cxt-release" signature') {
@@ -380,14 +376,16 @@ function Install-Cxt {
         $statement = Get-Asset 'cxt-release-2.txt' -Optional
         $chosen = $null
         if ($statement) {
-            $signatures = @(@('cxt-release-2.txt.sig', 'cxt-release-2.txt.bridge.sig') | ForEach-Object { Get-Asset $_ -Optional } | Where-Object { $_ })
-            $signersFile = $signers
-            if (-not $signersFile) {
-                $signersFile = Join-Path $tmp 'allowed_signers'
+            # The files Test-CxtSignature reads, all in $tmp.
+            $signatures = @(@('cxt-release-2.txt.sig', 'cxt-release-2.txt.bridge.sig') | Where-Object { Get-Asset $_ -Optional })
+            $signersFile = Join-Path $tmp 'allowed_signers'
+            if ($signers) {
+                Copy-Item -LiteralPath $signers -Destination $signersFile
+            } else {
                 [IO.File]::WriteAllText($signersFile, ((Get-CxtReleaseSigners) -replace "`r", ''))
             }
             $check = @{ Status = 'failed'; Detail = 'the release has no signature of cxt-release-2.txt' }
-            if ($signatures.Count -gt 0) { $check = Test-CxtSignature $statement $signatures $signersFile @(Get-CxtKeygens) }
+            if ($signatures.Count -gt 0) { $check = Test-CxtSignature $tmp $signatures @(Get-CxtKeygens) }
             if ($check.Status -eq 'failed') {
                 throw "cxt-release-2.txt of $version is not signed by a cxt release key ($($check.Detail)). Nothing was installed. Do not install this release; SECURITY.md says what to do."
             }
