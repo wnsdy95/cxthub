@@ -153,8 +153,9 @@ type BillingStore interface {
 	// updatedBefore, and pending ones among them created after
 	// pendingSince. At most limit.
 	BillingSubscriptionsToRefresh(ctx context.Context, updatedBefore, pendingSince time.Time, limit int) ([]domain.BillingSubscription, error)
-	// ActiveCountedSubscriptions lists the active PayPal Pro and Enterprise
-	// subscriptions, whose seats or bundles are compared with their people.
+	// ActiveCountedSubscriptions lists the active PayPal Basic, Pro and
+	// Enterprise subscriptions, whose seats or bundles are compared with
+	// their people.
 	ActiveCountedSubscriptions(ctx context.Context) ([]domain.BillingSubscription, error)
 	// SandboxSubscriptionsToEnd answers the PayPal subscriptions recorded
 	// as made in the sandbox that would still entitle or renew at now.
@@ -164,6 +165,9 @@ type BillingStore interface {
 	EndSandboxSubscription(ctx context.Context, provider, id string, now time.Time) (bool, error)
 	// TouchBillingSubscription records that a subscription was read at.
 	TouchBillingSubscription(ctx context.Context, provider, id string, at time.Time) error
+	// RenewingSubscriptions answers the PayPal subscriptions that would renew:
+	// active, suspended, or approved and not yet active.
+	RenewingSubscriptions(ctx context.Context) ([]domain.BillingSubscription, error)
 	// SetBillingShortfall sets or clears (nil) when a subscription's seats
 	// or bundles were due to cover its people.
 	SetBillingShortfall(ctx context.Context, provider, subscriptionID string, due *time.Time) error
@@ -196,36 +200,45 @@ type BillingStore interface {
 	// organization of an enterprise with an entitling Enterprise
 	// subscription is measured only; any other space gets its own
 	// subscription's, Free without one. A space whose plan the operator
-	// provisioned (team, enterprise) is left alone. subject limits the work
-	// to its spaces; nil means every space.
+	// provisioned (team, enterprise) is left alone. Then each repository of
+	// those spaces gets its own (ApplyRepositoryStoragePolicy). subject
+	// limits the work to its spaces, or to one repository; nil means every
+	// space.
 	ApplyBillingPolicies(ctx context.Context, subject *domain.BillingSubject, now time.Time) (int, error)
 	// ApplyRepositoryStoragePolicy puts one repository's storage policy at
-	// now: Free's 1 GiB, or none where its space's plan covers it.
+	// now: Basic's 10 GiB with its own Basic subscription, else Free's
+	// 1 GiB, or none where its space's plan covers it.
 	ApplyRepositoryStoragePolicy(ctx context.Context, repositoryID string, now time.Time) (int, error)
 	// BillingManagedSubjects answers the subjects an account manages: its
-	// personal space, the organizations it owns, then the enterprises it
-	// owns.
+	// personal space and its repositories, the organizations it owns and
+	// their repositories, the enterprises it owns, and last, marked
+	// Elsewhere, the repositories of other spaces it is an owner of. Each
+	// subject appears once.
 	BillingManagedSubjects(ctx context.Context, account string) ([]BillingSubjectInfo, error)
 	// BillingFindSubject answers the space (a user's or an organization's
-	// namespace) or the enterprise with a slug, domain.ErrNotFound when there
-	// is none.
+	// namespace), the enterprise, or the repository ("owner/slug") with a
+	// slug, domain.ErrNotFound when there is none.
 	BillingFindSubject(ctx context.Context, kind domain.BillingSubjectKind, slug string) (BillingSubjectInfo, error)
 	// BillingDescribeSubject answers what a subject is (its kind, slug and
 	// name), domain.ErrNotFound when there is none.
 	BillingDescribeSubject(ctx context.Context, subject domain.BillingSubject) (BillingSubjectInfo, error)
 	// BillingCanManage says whether an account manages a subject: one
-	// BillingManagedSubjects answers.
+	// BillingManagedSubjects answers. Every owner of a repository may pay
+	// for it.
 	BillingCanManage(ctx context.Context, account string, subject domain.BillingSubject) (bool, error)
 	// BillingSubjectStorage answers what a subject holds against its plan:
-	// a namespace its own storage, an enterprise its organizations together.
+	// a repository its own storage, a namespace its own, an enterprise its
+	// organizations together.
 	BillingSubjectStorage(ctx context.Context, subject domain.BillingSubject) (domain.BillingStorage, error)
 	// BillingCoveredBy answers the plan that already covers a subject from
-	// above at now: Enterprise for an organization of an enterprise on
-	// Enterprise; empty for none.
+	// above at now: Pro for a repository of a space on Pro, Enterprise for
+	// an organization (or its repository) of an enterprise on Enterprise,
+	// domain.BillingCoveredByOperator for a repository of a space with a
+	// plan the operator provisioned; empty for none.
 	BillingCoveredBy(ctx context.Context, subject domain.BillingSubject, now time.Time) (domain.BillingTier, error)
-	// BillingPeople answers the people with write access in a space (with,
-	// for a personal space, its user), or across an enterprise's
-	// organizations, each counted once.
+	// BillingPeople answers the people with write access to a repository or
+	// in a space (with the user of a personal space, or an organization's
+	// owners), or across an enterprise's organizations, each counted once.
 	BillingPeople(ctx context.Context, subject domain.BillingSubject) (int, error)
 	// BillingEnterpriseCreatedAt answers when an enterprise was created
 	// (domain.ErrNotFound for none).
@@ -264,11 +277,17 @@ type BillingStore interface {
 // BillingSubjectInfo is a subject with what names it on the billing page.
 type BillingSubjectInfo struct {
 	Subject domain.BillingSubject `json:"subject"`
-	// Kind is user, organization or enterprise.
+	// Kind is user, organization, enterprise or repository.
 	Kind string `json:"kind"`
-	// Slug is the address: a space's or an enterprise's slug.
+	// Slug is the address: a space's or an enterprise's slug, or
+	// "owner/slug" for a repository.
 	Slug string `json:"slug"`
 	Name string `json:"name"`
+	// Parent is the namespace a repository belongs to.
+	Parent *domain.BillingSubject `json:"parent,omitempty"`
+	// Elsewhere marks a repository the account owns while its space is one
+	// the account does not manage.
+	Elsewhere bool `json:"elsewhere,omitempty"`
 }
 
 // BillingAlert is a space or an enterprise past the operator's alert size.

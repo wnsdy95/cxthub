@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ApiError, api } from '../api';
 import {
-  LEGAL_LINKS, bytesLabel, chosenQuantity, cycleTotal, isPayPalApproval, legalLinksReady, planOf, quantityFor, scheduleFor, storageOf, tierFor, usd,
+  LEGAL_LINKS, bytesLabel, chosenQuantity, cycleTotal, isPayPalApproval, legalLinksReady, planOf, quantityFor, sameSubject, scheduleFor, storageOf, tierFor, usd,
   type BillingInterval, type BillingSpace, type BillingStorage, type PaidTier, type PlanTerms,
 } from '../billing';
 import { useT } from '../i18n';
@@ -11,7 +11,9 @@ import { AppLink } from './AppLink';
 import { ContactLink, promotionActive, useBillingCatalog } from './Pricing';
 import { ErrorText, useDateFormat } from './SpaceParts';
 
-function isTier(value: string | null): value is PaidTier { return value === 'pro' || value === 'enterprise'; }
+function isTier(value: string | null): value is PaidTier { return value === 'basic' || value === 'pro' || value === 'enterprise'; }
+/** Basic and Pro are bought by seat, a seat for each writer; Enterprise in bundles. */
+function bySeat(tier: PaidTier): boolean { return tier === 'basic' || tier === 'pro'; }
 function isInterval(value: string | null): value is BillingInterval { return value === 'monthly' || value === 'annual'; }
 
 type Preset = { tier?: PaidTier; interval?: BillingInterval };
@@ -23,7 +25,7 @@ function goToPayPal(url: string): boolean {
   return true;
 }
 
-/** The seats (Pro) or bundles (Enterprise) a space's people need, as the server counts them. */
+/** The seats (Basic, Pro) or bundles (Enterprise) a subject's people need, as the server counts them. */
 function requiredOf(space: BillingSpace, terms: PlanTerms): number {
   return Math.max(space.required_quantity ?? 0, quantityFor(terms, space.people ?? 0));
 }
@@ -35,17 +37,17 @@ function requiredOf(space: BillingSpace, terms: PlanTerms): number {
  */
 function QuantityField({ tier, text, setText, required, max }: { tier: PaidTier; text: string; setText: (value: string) => void; required: number; max: number }) {
   const t = useT();
-  return <label>{t(tier === 'pro' ? 'billing.seats' : 'billing.bundles')}
+  return <label>{t(bySeat(tier) ? 'billing.seats' : 'billing.bundles')}
     <input type="number" inputMode="numeric" min={required} max={max} step={1} value={text}
       onChange={(e) => setText(e.target.value)} onBlur={() => setText(String(chosenQuantity(text, required)))} />
   </label>;
 }
 
-/** Who counts as a writer in a space, for Pro. */
+/** Who counts as a writer: of a repository for Basic, of a space for Pro. */
 function WritersNote({ space }: { space: BillingSpace }) {
   const t = useT();
   if (space.kind === 'enterprise') return null;
-  return <p className="hint">{t(space.kind === 'user' ? 'billing.writers_user' : 'billing.writers_organization')}</p>;
+  return <p className="hint">{t(`billing.writers_${space.kind}`)}</p>;
 }
 
 function StorageBar({ storage, label }: { storage: BillingStorage; label: string }) {
@@ -99,7 +101,7 @@ function Checkout({ space, tier, preset }: { space: BillingSpace; tier: PaidTier
     total = !promo || !schedule.trial ? t('billing.total', { price: regular, unit })
       : interval === 'monthly' ? t('billing.totalPromoMonthly', { price: regular, unit })
         : t('billing.totalPromoAnnual', { first: usd(cycleTotal(schedule.trial, quantity)), price: regular, unit });
-    each = t(tier === 'pro' ? 'billing.breakdown_pro' : 'billing.breakdown_enterprise', { count: quantity, quantity, price: usd(cycleTotal(schedule.regular, 1)), unit });
+    each = t(`billing.breakdown_${tier}`, { count: quantity, quantity, price: usd(cycleTotal(schedule.regular, 1)), unit });
   }
   const included = storageOf(plan.terms, quantity);
   const id = `billing-choose-${space.subject.kind}-${space.subject.id}`;
@@ -109,14 +111,16 @@ function Checkout({ space, tier, preset }: { space: BillingSpace; tier: PaidTier
       {(['monthly', 'annual'] as const).map((value) => <button key={value} type="button" className={interval === value ? 'on' : ''} aria-pressed={interval === value} onClick={() => setBillingInterval(value)}>{t(`billing.interval_${value}`)}</button>)}
     </div>
     <QuantityField tier={tier} text={text} setText={setText} required={required} max={plan.terms.max_quantity} />
-    <p className="hint">{tier === 'pro'
+    <p className="hint">{bySeat(tier)
       ? t('billing.seatsHint', { count: required, people: space.people ?? 0, required })
       : t('billing.bundlesHint', { people: space.people ?? 0, required })}</p>
-    {tier === 'pro' && <WritersNote space={space} />}
-    <p className="hint">{included > 0 ? t('billing.includesSeats', { size: bytesLabel(included), each: bytesLabel(plan.terms.storage_bytes) }) : t('billing.includesUnlimited')}</p>
+    {bySeat(tier) && <WritersNote space={space} />}
+    <p className="hint">{included <= 0 ? t('billing.includesUnlimited')
+      : plan.terms.storage_per_unit ? t('billing.includesSeats', { size: bytesLabel(included), each: bytesLabel(plan.terms.storage_bytes) })
+        : t('billing.includes_basic', { size: bytesLabel(included) })}</p>
     {total && <p className="billing-total"><strong>{total}</strong><span className="hint">{each}</span>{promo && <span className="pricing-badge">{t('billing.promoApplied')}</span>}</p>}
     {!plan.available && <p className="warn-red">{t('billing.planUnavailable')}</p>}
-    {quantity > plan.terms.max_quantity && <p className="warn-red">{t(tier === 'pro' ? 'billing.seatsPastPlan' : 'billing.bundlesPastPlan')} <ContactLink /></p>}
+    {quantity > plan.terms.max_quantity && <p className="warn-red">{t(bySeat(tier) ? 'billing.seatsPastPlan' : 'billing.bundlesPastPlan')} <ContactLink /></p>}
     <p className="hint">{t('billing.consent')}</p>
     <LegalLinks />
     <button className="btn-primary" type="submit" disabled={!ready || checkout.isPending}>{t(checkout.isPending ? 'billing.subscribing' : 'billing.subscribe')}</button>
@@ -126,7 +130,7 @@ function Checkout({ space, tier, preset }: { space: BillingSpace; tier: PaidTier
 }
 
 /**
- * The seats (Pro) or bundles (Enterprise) of an active subscription. People
+ * The seats (Basic, Pro) or bundles (Enterprise) of an active subscription. People
  * past them are never refused: before the next payment the owners are asked
  * to approve what covers them. Only Enterprise locks anything meanwhile (its
  * settings).
@@ -136,7 +140,7 @@ function Quantity({ space }: { space: BillingSpace }) {
   const { date } = useDateFormat();
   const catalog = useBillingCatalog();
   const sub = space.subscription!;
-  const pro = sub.tier === 'pro';
+  const pro = bySeat(sub.tier);
   const plan = planOf(catalog, sub.tier);
   const required = requiredOf(space, plan.terms);
   const [text, setText] = useState(String(Math.max(sub.quantity, required)));
@@ -213,7 +217,7 @@ function PlanControls({ space, preset, open: openFirst }: { space: BillingSpace;
     })}</p>}
     {space.payer_left && <p className="warn-red" role="status">{t('billing.payerLeft')}</p>}
     {space.kind === 'enterprise' && <EnterpriseSettingsNote space={space} />}
-    {active && (sub.tier === 'pro' || sub.tier === 'enterprise') && <Quantity space={space} />}
+    {active && (bySeat(sub.tier) || sub.tier === 'enterprise') && <Quantity space={space} />}
     {(active || (paypal && sub.status === 'SUSPENDED')) && <div className="billing-cancel">
       <button type="button" className="ghost danger" disabled={cancel.isPending} onClick={askCancel}>{t(cancel.isPending ? 'billing.cancelling' : 'billing.cancel')}</button>
       <ErrorText error={cancel.error} />
@@ -229,9 +233,21 @@ export function refundAmount(cents: number | undefined): string {
   return '$' + ((cents ?? 0) / 100).toFixed(2);
 }
 
-function SpaceCard({ space, preset, open }: { space: BillingSpace; preset: Preset; open: boolean }) {
+/** One repository: its own limit (Free or Basic) unless a plan above covers it, and its Basic. */
+function RepositoryRow({ space, preset, open }: { space: BillingSpace; preset: Preset; open: boolean }) {
   const t = useT();
-  const tier = space.covered_by ?? space.entitlement.tier;
+  const id = `billing-space-${space.subject.kind}-${space.subject.id}`;
+  return <li className="billing-repository" aria-labelledby={id}>
+    <p className="billing-repository-head"><code id={id}>{space.slug}</code> <span>{space.covered_by === 'operator' ? t('billing.operatorGrant') : t(`pricing.name_${space.covered_by ?? space.entitlement.tier}`)}</span></p>
+    {!space.covered_by && <StorageBar storage={space.storage} label={space.slug} />}
+    <PlanControls space={space} preset={preset} open={open} />
+  </li>;
+}
+
+function SpaceCard({ space, repositories, preset, target }: { space: BillingSpace; repositories: BillingSpace[]; preset: Preset; target?: BillingSpace }) {
+  const t = useT();
+  // Only a repository is covered by an operator's plan; a space shows its own.
+  const tier = space.covered_by && space.covered_by !== 'operator' ? space.covered_by : space.entitlement.tier;
   const id = `billing-space-${space.subject.kind}-${space.subject.id}`;
   return <section className="account-card billing-space-card" aria-labelledby={id}>
     <div className="account-card-toolbar">
@@ -240,8 +256,30 @@ function SpaceCard({ space, preset, open }: { space: BillingSpace; preset: Prese
         <h2 id={id}>{space.name}: {t(`pricing.name_${tier}`)}</h2>
       </div>
     </div>
-    <PlanControls space={space} preset={preset} open={open} />
+    <PlanControls space={space} preset={preset} open={space === target} />
     <StorageBar storage={space.storage} label={space.slug} />
+    {space.kind !== 'enterprise' && <div className="billing-repositories">
+      <h3>{t('billing.repositories')}</h3>
+      {repositories.length === 0
+        ? <p className="hint">{t('billing.noRepositories')}</p>
+        : <ul>{repositories.map((r) => <RepositoryRow key={r.subject.id} space={r} preset={preset} open={r === target} />)}</ul>}
+    </div>}
+  </section>;
+}
+
+/** Repositories of other spaces the account is an owner of: each shows its space in its address. */
+function ElsewhereCard({ repositories, preset, target }: { repositories: BillingSpace[]; preset: Preset; target?: BillingSpace }) {
+  const t = useT();
+  return <section className="account-card billing-space-card" aria-labelledby="billing-space-elsewhere">
+    <div className="account-card-toolbar">
+      <div>
+        <h2 id="billing-space-elsewhere">{t('billing.elsewhereTitle')}</h2>
+        <p className="hint">{t('billing.elsewhereHint')}</p>
+      </div>
+    </div>
+    <div className="billing-repositories">
+      <ul>{repositories.map((r) => <RepositoryRow key={r.subject.id} space={r} preset={preset} open={r === target} />)}</ul>
+    </div>
   </section>;
 }
 
@@ -282,8 +320,13 @@ export function BillingSettings() {
       {!unavailable && <button type="button" onClick={() => void overview.refetch()}>{t('billing.retry')}</button>}</div>;
   }
   const spaces = overview.data.spaces;
+  const tops = spaces.filter((s) => s.kind !== 'repository');
+  const repositoriesOf = (space: BillingSpace) => spaces.filter((s) => s.kind === 'repository' && !s.elsewhere && s.parent && sameSubject(s.parent, space.subject));
+  // Repositories the account owns in spaces it does not manage: every owner
+  // of a repository may pay for its Basic.
+  const elsewhere = spaces.filter((s) => s.kind === 'repository' && (s.elsewhere || !tops.some((top) => s.parent && sameSubject(s.parent, top.subject))));
   // The plan chosen on the pricing page opens the checkout of the first
-  // space that can buy it.
+  // subject that can buy it.
   const target = preset.tier ? spaces.find((s) => s.entitlement.tier === 'free' && tierFor(s) === preset.tier) : undefined;
   const missing = preset.tier && !target ? preset.tier : undefined;
   return <div className="account-settings billing-settings">
@@ -293,6 +336,8 @@ export function BillingSettings() {
     {notice === 'cancelled' && <p role="status" className="billing-notice">{t('billing.returnCancelled')}</p>}
     {missing === 'enterprise' && <p className="hint billing-notice">{t('billing.noEnterprise')} <AppLink href={accountCreationPath('enterprises')}>{t('billing.createEnterprise')}</AppLink></p>}
     {missing === 'pro' && <p className="hint billing-notice">{t('billing.noFreeSpace')} <AppLink href={accountCreationPath('organizations')}>{t('billing.createOrganization')}</AppLink></p>}
-    {spaces.map((space) => <SpaceCard key={`${space.subject.kind}:${space.subject.id}`} space={space} preset={preset} open={space === target} />)}
+    {missing === 'basic' && <p className="hint billing-notice">{t('billing.noRepository')}</p>}
+    {tops.map((space) => <SpaceCard key={`${space.subject.kind}:${space.subject.id}`} space={space} repositories={repositoriesOf(space)} preset={preset} target={target} />)}
+    {elsewhere.length > 0 && <ElsewhereCard repositories={elsewhere} preset={preset} target={target} />}
   </div>;
 }

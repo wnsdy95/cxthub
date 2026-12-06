@@ -859,7 +859,7 @@ h4.session-divider { margin: 10px 0; font-size: 0.72rem; font-weight: 500; color
 
 .pricing-interval { display: inline-flex; width: auto; margin: 26px auto 0; }
 .pricing-interval button { padding: 7px 18px; flex: none; }
-.pricing-tiers { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; }
+.pricing-tiers { grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 16px; }
 .pricing-tiers .pricing-card { display: flex; flex-direction: column; padding: 26px; }
 .pricing-tier-pro { border-color: var(--ink); box-shadow: 0 0 0 1px var(--ink); }
 .pricing-summary { margin: 6px 0 0; color: var(--muted); font-size: 0.78rem; line-height: 1.5; }

@@ -9,6 +9,29 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- Basic is sold again, for one repository, by seat (user decision,
+  2026-12-06): $6 a month or $60 a year for each person with write access to
+  the repository, readers free, at least one seat, with 10 GiB for the
+  repository whatever its seats. The launch promotion applies as for Pro
+  (the first month free; the first year 30% off, $42 a seat), once for each
+  account and each PayPal payer. Seats are counted, bought (at least what the
+  writers need), and approved past at PayPal as for Pro. A repository is
+  managed by the owners of its space and by its own owners; one of a space on
+  Pro, of an organization of an enterprise on Enterprise, or of a space with
+  a plan the operator provisioned buys nothing (409). A Basic whose
+  repository a plan above comes to cover stops renewing at PayPal and stays
+  until its paid period ends; one approved after its repository is already
+  covered is cancelled when it activates. Transfer requests say that a
+  repository's Basic moves with it. The pricing page shows a Basic card between
+  Free and Pro, and the billing page each repository under its space with
+  its storage, checkout, and seats bought against those needed.
+  `cxt-admin billing-grant --repository OWNER/SLUG` gives Basic. Migration
+  0188 lets billing put Basic's 10 GiB on a repository again (no rights
+  script). The four `PAYPAL_PLAN_BASIC_*` variables are optional
+  (`TIERS=BASIC scripts/paypal-billing-setup.sh` creates them): without
+  them, or while they name the fixed-price Basic plans, billing stays on and
+  only Basic's checkout answers `503 billing_plan_unverified`.
+
 - A member who may not change a setting of a repository or an organization can
   ask the people who may, from its settings tab (a repository's Settings, an
   organization's Policies). At most five of them get an e-mail naming the

@@ -17,8 +17,15 @@ import { BillingSettings } from '../src/components/BillingSettings.tsx';
 
 const GiB = 2 ** 30;
 
-test('prices follow the published plans: Pro per writer, Enterprise per bundle of ten', () => {
-  assert.deepEqual(DEFAULT_CATALOG.plans.map((p) => p.terms.tier), ['free', 'pro', 'enterprise'], 'Basic is sold no more');
+test('prices follow the published plans: Basic and Pro per writer, Enterprise per bundle of ten', () => {
+  assert.deepEqual(DEFAULT_CATALOG.plans.map((p) => p.terms.tier), ['free', 'basic', 'pro', 'enterprise'], 'Basic between Free and Pro');
+  const basic = planOf(DEFAULT_CATALOG, 'basic');
+  assert.equal(cycleTotal(basic.monthly!.regular, 1), 600, '$6 a writer of the repository');
+  assert.equal(cycleTotal(basic.annual!.regular, 1), 6000, '$60 a writer a year');
+  assert.equal(cycleTotal(basic.monthly!.regular, 3), 1800, 'three seats');
+  assert.equal(cycleTotal(scheduleFor(basic, 'monthly', true)!.trial!, 3), 0, 'Basic first month free');
+  assert.equal(cycleTotal(scheduleFor(basic, 'annual', true)!.trial!, 1), 4200, 'Basic first year 30% off: $42 a writer');
+  assert.equal(basic.annual_promotion_percent, 30);
   const pro = planOf(DEFAULT_CATALOG, 'pro');
   const enterprise = planOf(DEFAULT_CATALOG, 'enterprise');
   assert.equal(cycleTotal(pro.monthly!.regular, 1), 800, '$8 a writer');
@@ -27,7 +34,7 @@ test('prices follow the published plans: Pro per writer, Enterprise per bundle o
   assert.equal(cycleTotal(enterprise.monthly!.regular, 2), 38000, 'two bundles');
   assert.equal(cycleTotal(enterprise.annual!.regular, 1), 190000);
   // Every paid plan has a quantity: no schedule is flat any more.
-  for (const plan of [pro, enterprise]) {
+  for (const plan of [basic, pro, enterprise]) {
     for (const schedule of [plan.monthly, plan.annual, plan.monthly_promotion, plan.annual_promotion]) assert.equal('flat' in schedule!, false);
   }
   // The launch offer: the first month free, the first year off.
@@ -45,7 +52,14 @@ test('prices follow the published plans: Pro per writer, Enterprise per bundle o
   assert.equal(usd(1250), '$12.50');
 });
 
-test('Pro is a seat for each writer of a space with 10 GiB each; Enterprise is bundles of ten with no storage limit', () => {
+test('Basic is a seat for each writer of a repository with 10 GiB for it; Pro a seat for each writer of a space with 10 GiB each; Enterprise bundles of ten with no storage limit', () => {
+  const basic = planOf(DEFAULT_CATALOG, 'basic').terms;
+  assert.equal(basic.unit, 'seat');
+  assert.equal(basic.scope, 'repository');
+  assert.equal(quantityFor(basic, 0), 1, 'at least one seat');
+  assert.equal(quantityFor(basic, 4), 4);
+  assert.equal(storageOf(basic, 1), 10 * GiB);
+  assert.equal(storageOf(basic, 5), 10 * GiB, '10 GiB for the repository, whatever its seats');
   const pro = planOf(DEFAULT_CATALOG, 'pro').terms;
   assert.equal(pro.unit, 'seat');
   assert.equal(pro.scope, 'space');
@@ -69,6 +83,8 @@ test('Pro is a seat for each writer of a space with 10 GiB each; Enterprise is b
   assert.equal(tierFor({ kind: 'organization' }), 'pro');
   assert.equal(tierFor({ kind: 'enterprise' }), 'enterprise');
   assert.equal(tierFor({ kind: 'organization', covered_by: 'enterprise' }), undefined, 'what Enterprise covers buys nothing');
+  assert.equal(tierFor({ kind: 'repository' }), 'basic', 'a repository buys Basic');
+  for (const covered_by of ['pro', 'enterprise', 'operator'] as const) assert.equal(tierFor({ kind: 'repository', covered_by }), undefined, `what ${covered_by} covers buys nothing`);
 });
 
 test('a typed seat count never goes below what the people need', () => {
@@ -107,6 +123,10 @@ test('checkout sends a quantity, never bundles, and a quantity change goes to /b
   assert.deepEqual(await withFetch(redirect, () => api.billingCheckout(personal, 'pro', 'monthly')), [
     { url: '/api/v1/billing/checkout', method: 'POST', body: { subject: personal, tier: 'pro', interval: 'monthly' } },
   ], 'no quantity: what the people need');
+  const repository = { kind: 'repository', id: 'ws-notes' } as const;
+  assert.deepEqual(await withFetch(redirect, () => api.billingCheckout(repository, 'basic', 'monthly', 3)), [
+    { url: '/api/v1/billing/checkout', method: 'POST', body: { subject: repository, tier: 'basic', interval: 'monthly', quantity: 3 } },
+  ], 'Basic for a repository, by seat');
   assert.deepEqual(await withFetch(redirect, () => api.billingQuantity(personal, 5)), [
     { url: '/api/v1/billing/quantity', method: 'POST', body: { subject: personal, quantity: 5 } },
   ]);
@@ -136,36 +156,37 @@ function render(element: ReactElement, data: [unknown[], unknown][] = []): strin
   return renderToStaticMarkup(createElement(I18nProvider, null, createElement(QueryClientProvider, { client }, element)));
 }
 
-test('the pricing page shows three plans, Pro per writer, and what Enterprise has and does not have yet', () => {
+test('the pricing page shows four plans, Basic and Pro per writer, and what Enterprise has and does not have yet', () => {
   const html = render(createElement(Pricing, {}));
-  assert.equal((html.match(/<article class="pricing-card/g) ?? []).length, 3);
-  for (const tier of ['free', 'pro', 'enterprise']) assert.match(html, new RegExp(`pricing-tier-${tier}`));
-  assert.doesNotMatch(html, /pricing-tier-basic|Basic/, 'no Basic');
-  for (const price of ['$0', '$8', '$190']) assert.ok(html.includes(`<strong>${price}</strong>`), price);
+  assert.equal((html.match(/<article class="pricing-card/g) ?? []).length, 4);
+  const order = ['free', 'basic', 'pro', 'enterprise'].map((tier) => html.indexOf(`pricing-tier-${tier}`));
+  assert.ok(order.every((at, i) => at >= 0 && (i === 0 || at > order[i - 1])), 'Free, Basic, Pro, Enterprise in order');
+  for (const price of ['$0', '$6', '$8', '$190']) assert.ok(html.includes(`<strong>${price}</strong>`), price);
   for (const gone of ['$12', '$24']) assert.ok(!html.includes(`<strong>${gone}</strong>`), gone);
   const unlimited = html.match(/<li><strong>[^<]+<\/strong><\/li>/g) ?? [];
-  assert.equal(unlimited.length, 3, 'every card says teammates are unlimited');
+  assert.equal(unlimited.length, 4, 'every card says teammates are unlimited');
   assert.doesNotMatch(html, /class="pricing-compare"/, 'no comparison by people');
   assert.equal((html.match(/class="pricing-soon"/g) ?? []).length, ENTERPRISE_FEATURES.filter((f) => !f.ready).length);
   assert.ok(ENTERPRISE_FEATURES.filter((f) => !f.ready).length > 0 && ENTERPRISE_FEATURES.some((f) => f.ready));
-  const unit = (locale: 'en' | 'ko', tier: 'free' | 'pro' | 'enterprise', size: string) => translate(locale, `pricing.unit_${tier}`, { size, bundle: '$190', period: translate(locale, 'pricing.perMonth') });
-  for (const [tier, size] of [['free', '1 GiB'], ['pro', '10 GiB'], ['enterprise', '0 GiB']] as const) {
+  const unit = (locale: 'en' | 'ko', tier: 'free' | 'basic' | 'pro' | 'enterprise', size: string) => translate(locale, `pricing.unit_${tier}`, { size, bundle: '$190', period: translate(locale, 'pricing.perMonth') });
+  for (const [tier, size] of [['free', '1 GiB'], ['basic', '10 GiB'], ['pro', '10 GiB'], ['enterprise', '0 GiB']] as const) {
     assert.ok(html.includes(unit('en', tier, size)) || html.includes(unit('ko', tier, size)), `${tier} names its unit`);
   }
   assert.ok(html.includes(translate('en', 'pricing.perSeatMonth')) || html.includes(translate('ko', 'pricing.perSeatMonth')), 'Pro is priced per writer');
   assert.doesNotMatch(html, /href="\/terms"/, 'no link to a page that does not exist');
 });
 
-test('no billing or pricing text offers Basic, a repository plan, or the old prices', () => {
+test('billing and pricing texts name Basic for a repository, and none offers the old prices', () => {
   for (const [name, messages] of [['en', en], ['ko', ko]] as const) {
     for (const section of [messages.pricing, messages.billing]) {
       for (const [key, value] of Object.entries(section)) {
-        assert.doesNotMatch(value, /Basic|\$12\b|\$24\b|100 GiB/, `${name} ${key}`);
+        assert.doesNotMatch(value, /\$12\b|\$24\b|100 GiB/, `${name} ${key}`);
       }
     }
+    assert.equal(messages.pricing.name_basic, 'Basic');
+    assert.match(messages.pricing.storageBody, /Basic/, `${name} storage names Basic`);
+    assert.ok(messages.billing.kind_repository && messages.billing.writers_repository && messages.billing.includes_basic, `${name} repository texts`);
   }
-  assert.equal('name_basic' in en.pricing, false);
-  assert.equal('kind_repository' in en.billing, false);
 });
 
 const space = (over: Partial<BillingSpace>): BillingSpace => ({
@@ -174,16 +195,38 @@ const space = (over: Partial<BillingSpace>): BillingSpace => ({
   payer_left: false, promotion_eligible: true, storage: { plan: '', current_bytes: 0, limit_bytes: 0, state: 'metering' }, people: 1, required_quantity: 1, ...over,
 });
 
-test('the billing page lists the personal space, organizations and enterprises, and a personal space buys Pro', () => {
+test('the billing page lists each space with its repositories, enterprises, then repositories owned elsewhere', () => {
+  const repo = (id: string, parent: string, over: Partial<BillingSpace>) => space({ subject: { kind: 'repository', id }, kind: 'repository', slug: `${parent}/${id}`, name: id,
+    parent: { kind: 'namespace', id: `ns_${parent}` }, people: 2, required_quantity: 2, storage: { plan: 'free', current_bytes: GiB / 4, limit_bytes: GiB, state: 'active' }, ...over });
   const shown = render(createElement(BillingSettings), [[['billing'], { promotion_until: '2099-01-01T00:00:00Z', spaces: [
     space({}),
-    space({ subject: { kind: 'namespace', id: 'ns_acme' }, kind: 'organization', slug: 'acme', name: 'Acme', people: 3, required_quantity: 3 }),
+    repo('notes', 'alice', {}),
+    space({ subject: { kind: 'namespace', id: 'ns_acme' }, kind: 'organization', slug: 'acme', name: 'Acme', people: 3, required_quantity: 3,
+      entitlement: { tier: 'pro', quantity: 3, storage_bytes: 30 * GiB } }),
+    repo('api', 'acme', { covered_by: 'pro', people: undefined, required_quantity: undefined }),
     space({ subject: { kind: 'enterprise', id: 'ep_1' }, kind: 'enterprise', slug: 'acme-group', name: 'Acme Group', people: 23, required_quantity: 3 }),
+    repo('shared', 'bob', { elsewhere: true, promotion_eligible: false, people: 4, required_quantity: 4,
+      entitlement: { tier: 'basic', quantity: 3, storage_bytes: 10 * GiB },
+      storage: { plan: 'basic', current_bytes: 2 * GiB, limit_bytes: 10 * GiB, state: 'active' },
+      next_billing_at: '2027-01-01T00:00:00Z',
+      subscription: { provider: 'paypal', subscription_id: 'I-BASIC', subject: { kind: 'repository', id: 'shared' }, created_by: 'u_alice', tier: 'basic', interval: 'monthly',
+        quantity: 3, status: 'ACTIVE', current_period_end: '2027-01-01T00:00:00Z', promo: false, activated_at: '2026-12-01T00:00:00Z', shortfall_due_at: '2027-01-01T00:00:00Z',
+        created_at: '2026-12-01T00:00:00Z', updated_at: '2026-12-01T00:00:00Z' } }),
   ] }]]);
-  assert.equal((shown.match(/<section class="account-card billing-space-card"/g) ?? []).length, 3);
+  assert.equal((shown.match(/<section class="account-card billing-space-card"/g) ?? []).length, 4, 'three spaces and the repositories of other creators');
   const card = (id: string) => shown.slice(shown.indexOf(`id="billing-space-${id}"`), shown.indexOf('</section>', shown.indexOf(`id="billing-space-${id}"`)));
+  const row = (id: string) => shown.slice(shown.indexOf(`id="billing-space-repository-${id}"`), shown.indexOf('</li>', shown.indexOf(`id="billing-space-repository-${id}"`)));
   assert.match(card('namespace-ns_alice'), /Subscribe to Pro/, 'a personal space buys Pro');
-  assert.match(card('namespace-ns_acme'), /Subscribe to Pro/);
+  assert.ok(card('namespace-ns_alice').includes('alice/notes'), 'the personal repository is listed under its space');
+  assert.match(row('notes'), /Subscribe to Basic/, 'a repository buys Basic');
+  assert.match(row('notes'), /role="meter"[^>]*aria-valuemax="1073741824"/, 'Free counts against 1 GiB');
+  assert.ok(card('namespace-ns_acme').includes('acme/api'), 'the organization repository is listed under its organization');
+  assert.match(row('api'), new RegExp(translate('en', 'billing.coveredBy_pro').slice(0, 20)), 'Pro covers its repositories');
+  assert.doesNotMatch(row('api'), /role="meter"|Subscribe to Basic/, 'a covered repository has no limit or plan of its own');
   assert.match(card('enterprise-ep_1'), /Subscribe to Enterprise/);
-  assert.doesNotMatch(shown, /Basic|billing-repositor|billing-space-repository|Repositories of other creators/, 'no repository rows and no Basic');
+  const elsewhere = card('elsewhere');
+  assert.ok(elsewhere.includes('bob/shared'), 'a repository owned elsewhere has its own card');
+  assert.match(row('shared'), /role="meter"[^>]*aria-valuemax="10737418240"/, 'Basic counts against 10 GiB');
+  assert.match(row('shared'), /Approve 4 seats at PayPal/, 'a Basic short of seats asks for them');
+  assert.ok(row('shared').includes(translate('en', 'billing.writers_repository').slice(0, 30)), 'who writes to a repository');
 });

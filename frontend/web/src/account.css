@@ -215,3 +215,8 @@ a.account-secondary-button { color: var(--text); }
 .billing-shortfall { display: grid; gap: 10px; padding: 12px 14px; border: 1px solid #b7791f; border-radius: 8px; }
 .billing-shortfall p { margin: 0; }
 .billing-shortfall .btn-primary { justify-self: start; }
+.billing-repositories h3 { margin: 4px 0 8px; font-size: 0.86rem; }
+.billing-repositories ul { display: grid; gap: 10px; margin: 0; padding: 0; list-style: none; }
+.billing-repository { display: grid; gap: 8px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 8px; }
+.billing-repository p { margin: 0; }
+.billing-repository-head { display: flex; justify-content: space-between; gap: 10px; flex-wrap: wrap; font-size: 0.86rem; }

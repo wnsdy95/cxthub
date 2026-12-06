@@ -11,7 +11,7 @@ import { navigate } from '../route';
 import { MarketingFooter, MarketingHeader, type SignInMode } from './MarketingChrome';
 import { useDateFormat } from './SpaceParts';
 
-const TIERS: BillingTier[] = ['free', 'pro', 'enterprise'];
+const TIERS: BillingTier[] = ['free', 'basic', 'pro', 'enterprise'];
 
 /** The price list, from the server when it answers, else the same list built in. */
 export function useBillingCatalog(): BillingCatalog {
@@ -49,7 +49,7 @@ function PlanCard({ plan, interval, promo, onChoose, signedIn }: { plan: Catalog
   const schedule = interval === 'monthly' ? plan.monthly : plan.annual;
   const promotion = interval === 'monthly' ? plan.monthly_promotion : plan.annual_promotion;
   const monthly = interval === 'monthly';
-  // Prices are for one unit: a writer's seat (Pro) or a bundle of ten people (Enterprise).
+  // Prices are for one unit: a writer's seat (Basic, Pro) or a bundle of ten people (Enterprise).
   const unit = t(plan.terms.unit === 'bundle' ? (monthly ? 'pricing.perBundleMonth' : 'pricing.perBundleYear')
     : plan.terms.unit === 'seat' ? (monthly ? 'pricing.perSeatMonth' : 'pricing.perSeatYear')
       : (monthly ? 'pricing.perMonth' : 'pricing.perYear'));
@@ -123,6 +123,10 @@ export function Pricing({ onSignIn }: { onSignIn?: (mode: SignInMode) => void })
           </>}
         </p>
         <section className="pricing-explainer">
+          <div className="pricing-section-head">
+            <h2>{t('pricing.basicTitle')}</h2>
+            <p>{t('pricing.basicBody')}</p>
+          </div>
           <div className="pricing-section-head">
             <h2>{t('pricing.spacesTitle')}</h2>
             <p>{t('pricing.spacesBody')}</p>

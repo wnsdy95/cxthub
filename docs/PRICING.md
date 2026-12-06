@@ -1,16 +1,24 @@
 # Pricing status and plans
 
-## Current decision — 2026-12-05 (seats)
+## Current decision — 2026-12-06 (Basic by seat)
+
+The 2026-12-05 decision moved Pro to seats and, with it, took Basic off sale.
+Taking Basic off was not the user's decision: individuals and small teams
+should have a plan cheaper than Pro. On 2026-12-06 the user chose to sell
+Basic again, for one repository and priced by the seat with Pro's machinery.
+Everything else of 2026-12-05 stays: Free, Pro, Enterprise, the promotion
+once for each account and each PayPal payer.
 
 CXTHub sells its plans through PayPal subscriptions, in US dollars, to
-customers in the United States. Pro and Enterprise are priced by the people
-with write access; reading is free. No plan limits the people with write
-access. Each plan is bought for a space or an enterprise, never for the
-person who pays:
+customers in the United States. Basic, Pro and Enterprise are priced by the
+people with write access; reading is free. No plan limits the people with
+write access. Each plan is bought for a repository, a space or an
+enterprise, never for the person who pays:
 
 | Plan | Monthly | Annual | Bought for | Storage |
 |---|---|---|---|---|
 | Free | $0 | – | – | 1 GiB for each repository; any number of repositories, private ones included |
+| Basic | $6 a seat | $60 a seat | one repository, one seat for each person with write access to it (at least one) | 10 GiB for the repository, whatever its seats |
 | Pro | $8 a seat | $80 a seat | a personal space or an organization, one seat for each person with write access | 10 GiB for each seat, shared by the space's repositories |
 | Enterprise | $190 per 10 people ($19 a person) | $1,900 per 10 people | one enterprise account | several organizations (teams), any number of repositories, no storage limit |
 
@@ -22,8 +30,12 @@ invoice or a contract: a custom contract applies (contact).
 space) or its owners (an organization), and everyone who may write to its
 repositories: a repository's members, maintainers and owners, the
 organization's members when its default repository role writes, and teams
-granted write access. An enterprise's people are those of its organizations.
-A checkout buys at least the seats or bundles they need, and may buy more.
+granted write access. A repository's people (Basic) are the same, for that
+repository alone: the user of its personal space or its organization's
+owners, its creator, its members, maintainers and owners, the organization's
+members when the default repository role writes, and teams granted write
+access to it. An enterprise's people are those of its organizations. A
+checkout buys at least the seats or bundles they need, and may buy more.
 
 **People past the seats or bundles** are let in at once. The billing page
 asks the owners to approve more at PayPal; an approved change is charged
@@ -31,9 +43,14 @@ from the next payment (on an annual plan, the renewal). Until then a Pro
 space keeps the storage of the seats paid for and nothing else changes; if
 an enterprise's bundles still do not cover its people when that payment is
 due, only the enterprise's settings stop changing (sign-ins, accounts and
-data are untouched).
+data are untouched). A repository on Basic keeps its 10 GiB whatever its
+seats.
 
-**Who manages a plan.** Pro: the user of a personal space, or the
+**Who manages a plan.** Basic: the owners of the repository's space (the
+user of a personal space, or the organization's owners), and every owner of
+the repository (its creator, or the owner role), as before 2026-12-05; a
+repository an account owns in a space it does not manage is listed on its
+own, after its spaces. Pro: the user of a personal space, or the
 organization's owners. Enterprise: the enterprise's owners. If the owner who
 paid stops being an owner, the subscription stays and the other owners are
 told, on the billing page, to replace the payment (PayPal cannot move a
@@ -41,14 +58,24 @@ subscription to another payer: a new checkout after the old one is
 cancelled does that).
 
 **Coverage.** An organization of an enterprise on Enterprise buys nothing of
-its own (409).
+its own (409). Nor does a repository of a space on Pro, of an organization
+of an enterprise on Enterprise, or of a space with a plan the operator
+provisioned. A repository on Basic whose space later buys Pro, or whose
+organization joins an enterprise on Enterprise (or moves into such a space),
+is held by the covering plan at once (no limit of its own); billing's
+periodic pass stops its Basic's renewal at PayPal, and the Basic stays until
+the end of the period paid for, with nothing refunded, as before 2026-12-05.
+A Basic checkout approved at PayPal after such a plan already covers its
+repository is refused when it activates: cancelled at PayPal, with no paid
+period and no promotion used, and the operator is told to refund a first
+payment.
 
 **Storage.** Past its limit a unit takes no new uploads (402
 `storage_limit`); nothing is deleted and everything stays readable.
 
-- Free's 1 GiB limits one repository. A repository counts everything it
-  holds, a document it shares with another repository of its space
-  included.
+- Free's 1 GiB and Basic's 10 GiB limit one repository. A repository counts
+  everything it holds, a document it shares with another repository of its
+  space included.
 - Pro's 10 GiB for each seat is shared by its space's repositories (a
   personal space's or an organization's), and a document they share counts
   once. A repository of a space on Pro, of an organization of an enterprise
@@ -61,7 +88,8 @@ its own (409).
 - A repository that held more than 1 GiB when the limits began may hold up to
   10 GiB for 7 days from the first billing pass that puts Free on it (from
   when the storage worker first measures it, if that is later); then, past
-  1 GiB, it takes no new upload until it holds less or its space has Pro.
+  1 GiB, it takes no new upload until it holds less, it is on Basic, or its
+  space has Pro.
 - Until the storage worker has measured a space or repository once (after
   migration 0179), no limit refuses its uploads.
 - Before a repository moves to another space, the request shows what it
@@ -82,11 +110,12 @@ custom contract), are written to the API log as `billing: operator alert`.
 **Launch promotion**, for checkouts until `BILLING_PROMO_UNTIL`
 (default 2026-12-31T23:59:59Z), for a space's or enterprise's first
 subscription, once for each CXTHub account that pays and once for each
-PayPal account that pays (a second space or a new organization of the same
-payer gets the regular price; a promotion subscription that activates for a
-PayPal payer who already had it is cancelled and grants nothing): every monthly
-plan's first month is free; an annual plan's first year is 30% off for Pro
-($56 a seat) and 40% off for Enterprise ($1,140 a bundle). From the renewal
+PayPal account that pays (a second repository or space, or a new
+organization, of the same payer gets the regular price; a promotion
+subscription that activates for a PayPal payer who already had it is
+cancelled and grants nothing): every monthly plan's first month is free; an
+annual plan's first year is 30% off for Basic ($42 a seat) and Pro ($56 a
+seat), and 40% off for Enterprise ($1,140 a bundle). From the renewal
 the regular price applies.
 
 **Enterprise structure.** An organization joins an enterprise only with
@@ -126,15 +155,16 @@ not enforce (see COMPLETION_PLAN.md).
 
 **Operator accounts.** Before billing is turned on, the operator gives its
 own spaces a plan without payment. A grant follows the billing units, as a
-checkout does: a personal space or an organization is given Pro, an
-enterprise account Enterprise, at least the seats or bundles its people
-need; an organization an enterprise on Enterprise covers is given nothing.
+checkout does: a repository is given Basic, a personal space or an
+organization Pro, an enterprise account Enterprise, at least the seats or
+bundles its people need; what a plan above covers is given nothing.
 Another tier or a covered organization is refused already in the dry run.
 
 ```bash
 cxt-admin billing-grant --space SLUG --actor NAME                   # dry run
 cxt-admin billing-grant --space SLUG --actor NAME --apply           # Pro, the seats its people need
 cxt-admin billing-grant --space SLUG --seats 5 --actor NAME --apply
+cxt-admin billing-grant --repository OWNER/SLUG --actor NAME --apply  # Basic, the seats its writers need
 cxt-admin billing-grant --enterprise SLUG --bundles 2 --actor NAME --apply
 cxt-admin billing-grant --space SLUG --list
 cxt-admin billing-grant --revoke GRANT_ID --actor NAME --apply
@@ -146,27 +176,37 @@ are fixed when it is given: give it again for more people.
 
 ### How the server keeps it
 
-- Eight PayPal plans, named by `PAYPAL_PLAN_{PRO|ENTERPRISE}_{MONTHLY|ANNUAL}_{PROMO|REGULAR}`.
-  Every plan takes a quantity (seats for Pro, bundles for Enterprise) at a
-  fixed price each. Promotion plans have one trial cycle (the free month, or
+- Twelve PayPal plans, named by `PAYPAL_PLAN_{BASIC|PRO|ENTERPRISE}_{MONTHLY|ANNUAL}_{PROMO|REGULAR}`.
+  Every plan takes a quantity (seats for Basic and Pro, bundles for
+  Enterprise) at a fixed price each. Basic's four are optional: without
+  them, or while one is refused by the plan check (the fixed-price Basic
+  plans of 2026-12-02 take no quantity), billing stays on and only Basic's
+  checkout is refused (503 `billing_plan_unverified`). Promotion plans have one trial cycle (the free month, or
   the discounted year) and then the regular cycle. PayPal takes no tiered
   price in a trial cycle, which is why no plan is tiered.
 - The server reads every plan back and refuses checkout on a plan whose
   cycles or prices differ from `domain.BillingPlanKey.Schedule`, or that
   takes no quantity. A checkout takes a subject, a tier, an interval and a
   quantity, never an amount.
+- A subscription whose plan ID no variable names any more (a variable
+  removed or changed after it was bought) is still followed by the tier,
+  interval and promotion it was stored with, and the operator is told
+  (`billing: operator alert: subscription ... is on a plan no
+  PAYPAL_PLAN_* variable names`). A tier is sold only while all four of its
+  plans are verified; the catalog and checkout agree.
 - `billing_subscriptions` holds what PayPal last said about each
-  subscription, by subject (`namespace:ID` or `enterprise:ID`, which is also
-  PayPal's `custom_id`); one active subscription per subject. A
+  subscription, by subject (`repository:ID`, `namespace:ID` or
+  `enterprise:ID`, which is also PayPal's `custom_id`); one active subscription per subject. A
   confirmation, a verified webhook and a periodic refresh read the
   subscription again from PayPal; a second subscription that activates for
   the same space, or a second use of the promotion by a space or a payer, is
   cancelled at PayPal and grants nothing (the operator is told to refund a
   first payment). Each pass compares every subscription's seats or bundles
   with its people.
-- The earlier Basic (`repository:ID`) and flat-priced Pro subscriptions stay
-  as history; migration 0183 refuses to run while one is live.
-- Billing is off unless every `PAYPAL_*` variable is set; then every billing
+- The earlier fixed-price Basic and Pro subscriptions stay as history;
+  migration 0183 refused to run while one was live. Migration 0188 lets
+  billing put Basic's 10 GiB on a repository again.
+- Billing is off unless every required `PAYPAL_*` variable is set; then every billing
   route answers 503 and nothing else changes (self-hosted servers).
 - Keys, webhook signatures and buyer details are never logged.
 
@@ -183,6 +223,12 @@ $0.30 a GB.
 
 | Case | Revenue | Margin at $4.41 / $2.20 a person |
 |---|---|---|
+| Basic, 1 seat, monthly | $6 | +$0.89 / +$3.10 |
+| Basic, 3 seats, monthly | $18 | +$3.65 / +$10.28 |
+| Basic, 10 seats, monthly | $60 | +$13.32 / +$35.42 |
+| Basic, 1 seat, annual ($60 a year) | $5.00 | +$0.37 / +$2.58 |
+| Basic, 1 seat, first annual year ($42) | $3.50 | −$1.07 / +$1.14 |
+| Basic, 1 seat holding its full 10 GiB in the database | $6 | −$1.09 (storage $3.22 and $3.17 of server) |
 | Pro, 1 seat, monthly | $8 | +$2.82 / +$5.03 |
 | Pro, 3 seats, monthly | $24 | +$9.44 / +$16.07 |
 | Pro, 10 seats, monthly | $80 | +$32.62 / +$54.72 |
@@ -191,9 +237,16 @@ $0.30 a GB.
 | Pro, 1 seat holding its full 10 GiB in the database | $8 | +$0.84 (storage $3.22 and $3.17 of server) |
 | Enterprise, 10 people, monthly | $190 | +$138.78 / +$160.88 |
 
-- No case loses money; the first annual year of Pro is about break-even,
-  which was accepted for the discount. The free first month costs one
-  month's cost of each person.
+- Two Basic cases lose money at the conservative cost: one seat whose
+  repository holds its full 10 GiB in the database loses about $1.09 a
+  month, and one seat in its first annual year ($42) about $1.07 a month.
+  Both make money at the $2.20 cost (the 10 GiB case once conversation
+  documents are in object storage). A repository's 10 GiB does not grow
+  with its seats, so from about two seats even a full repository pays for
+  itself (two seats, $12, with 10 GiB: about +$1.53). The first annual year
+  of Pro is about break-even, which was accepted for the discount. Every
+  other case makes money. The free first month costs one month's cost of
+  each person.
 - An Enterprise bundle stops paying for itself at about 430 GiB held in the
   database (after its ten people's cost); the operator is told at 400 GiB a
   bundle. Conversation documents in object storage (1 TiB about $25 a
@@ -215,7 +268,10 @@ storage-based pricing rather than charging for AI agent seats; 10 GiB included
 and USD 0.07 per additional GiB-month (withdrawn); and Enterprise with 50 GiB
 included and metered excess, which the operator can still provision with
 `cxt-admin --namespace … --policy …` (billing never changes a `team` or `enterprise`
-plan). A 2026-12-01 draft priced Basic and Pro by the person, with seat
+plan). The 2026-12-05 decision (seats) moved Pro to $8 a
+seat for a personal space or an organization and took Basic off sale; the
+2026-12-06 decision above brought Basic back, by seat, for one repository.
+A 2026-12-01 draft priced Basic and Pro by the person, with seat
 limits, and an "Unlimited" plan at $97 per ten people; it was replaced
 before it was turned on. The 2026-12-02 decision sold Basic ($12 a month,
 $120 a year) for one repository with 10 GiB, and Pro ($24, $240) for one

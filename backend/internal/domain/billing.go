@@ -7,12 +7,15 @@ import (
 	"time"
 )
 
-// Billing on a hosted CXTHub (user decisions, 2026-12-05, replacing those of
-// 2026-12-02): three plans, bought through PayPal subscriptions, each attached
-// to a space or an enterprise account, not to the person who paid.
+// Billing on a hosted CXTHub (user decisions, 2026-12-05 and 2026-12-06,
+// replacing those of 2026-12-02): four plans, bought through PayPal
+// subscriptions, each attached to a repository, a space or an enterprise
+// account, not to the person who paid.
 //
 //   - Free: $0, 1 GiB for each repository, any number of repositories, no
 //     limit for a space as a whole.
+//   - Basic: $6 a month or $60 a year for each writer of one repository:
+//     10 GiB for the repository, whatever its seats.
 //   - Pro: $8 a month or $80 a year for each writer of one space (a personal
 //     space or an organization): 10 GiB for each seat, shared by the space's
 //     repositories.
@@ -20,13 +23,13 @@ import (
 //     for one enterprise account: its organizations, any number of
 //     repositories, no storage limit, and the enterprise settings.
 //
-// Basic ($12 a month for one repository) is sold no more. Pro and Enterprise
-// count people: the people with write access in the space, or across the
-// enterprise's organizations, each once. A checkout buys at least the seats
+// Basic, Pro and Enterprise count people: the people with write access to
+// the repository, in the space, or across the enterprise's organizations,
+// each once. A checkout buys at least the seats
 // (or bundles) that cover them. People beyond what was bought are never
 // refused: before the next payment the owners are asked to approve the
 // quantity that covers them. Storage is counted by repository for Free's
-// 1 GiB (RepositoryStoragePolicy), and by space for Pro's 10 GiB a seat
+// 1 GiB and Basic's 10 GiB (RepositoryStoragePolicy), and by space for Pro's 10 GiB a seat
 // (BillingEntitlement.StoragePolicy).
 //
 // Amounts never come from a client. A checkout names a space, a tier and an
@@ -52,8 +55,9 @@ type BillingTier string
 
 const (
 	BillingTierFree BillingTier = "free"
-	// BillingTierBasic is sold no more (2026-12-05). Subscriptions and storage
-	// plans stored before keep the name; nothing entitles to it.
+	// BillingTierBasic is a repository's plan, sold by seat since 2026-12-06.
+	// The fixed-price Basic of 2026-12-02 was never live; 0183 refused to run
+	// while one was.
 	BillingTierBasic      BillingTier = "basic"
 	BillingTierPro        BillingTier = "pro"
 	BillingTierEnterprise BillingTier = "enterprise"
@@ -62,10 +66,12 @@ const (
 // rank orders tiers by what they give.
 func (t BillingTier) rank() int {
 	switch t {
-	case BillingTierPro:
+	case BillingTierBasic:
 		return 1
-	case BillingTierEnterprise:
+	case BillingTierPro:
 		return 2
+	case BillingTierEnterprise:
+		return 3
 	}
 	return 0
 }
@@ -93,6 +99,8 @@ const (
 	BillingSubjectNamespace BillingSubjectKind = "namespace"
 	// BillingSubjectEnterprise is an enterprise account.
 	BillingSubjectEnterprise BillingSubjectKind = "enterprise"
+	// BillingSubjectRepository is one repository (repositories.id).
+	BillingSubjectRepository BillingSubjectKind = "repository"
 )
 
 // BillingSubject is the space a subscription belongs to. Its String form is
@@ -103,7 +111,7 @@ type BillingSubject struct {
 }
 
 func (s BillingSubject) Valid() bool {
-	return (s.Kind == BillingSubjectNamespace || s.Kind == BillingSubjectEnterprise) && s.ID != "" && len(s.ID) <= 100 && !strings.ContainsAny(s.ID, ": \t\n")
+	return (s.Kind == BillingSubjectNamespace || s.Kind == BillingSubjectEnterprise || s.Kind == BillingSubjectRepository) && s.ID != "" && len(s.ID) <= 100 && !strings.ContainsAny(s.ID, ": \t\n")
 }
 
 func (s BillingSubject) String() string { return string(s.Kind) + ":" + s.ID }
@@ -115,11 +123,13 @@ func ParseBillingSubject(v string) (BillingSubject, bool) {
 	return s, ok && s.Valid()
 }
 
-// Sells says whether a subject may subscribe to a tier: a namespace (a
-// personal space or an organization) to Pro, an enterprise account to
-// Enterprise.
+// Sells says whether a subject may subscribe to a tier: a repository to
+// Basic, a namespace (a personal space or an organization) to Pro, an
+// enterprise account to Enterprise.
 func (s BillingSubject) Sells(tier BillingTier) bool {
 	switch s.Kind {
+	case BillingSubjectRepository:
+		return tier == BillingTierBasic
 	case BillingSubjectNamespace:
 		return tier == BillingTierPro
 	case BillingSubjectEnterprise:
@@ -135,11 +145,14 @@ const (
 	BillingScopeEnterprise = "enterprise"
 )
 
-// BillingKindTier answers the one tier a kind of subject buys: Pro for a
-// personal space ("user") or an organization, Enterprise for an enterprise;
-// false for any other kind. Operator grants follow the same rule.
+// BillingKindTier answers the one tier a kind of subject buys: Basic for a
+// repository, Pro for a personal space ("user") or an organization,
+// Enterprise for an enterprise; false for any other kind. Operator grants
+// follow the same rule.
 func BillingKindTier(kind string) (BillingTier, bool) {
 	switch kind {
+	case "repository":
+		return BillingTierBasic, true
 	case "user", "organization":
 		return BillingTierPro, true
 	case "enterprise":
@@ -153,13 +166,13 @@ func BillingKindTier(kind string) (BillingTier, bool) {
 type BillingPlanTerms struct {
 	Tier BillingTier `json:"tier"`
 	// Unit is what the provider quantity counts: "plan" (one, Free), "seat"
-	// (one writer, Pro) or "bundle" (ten people, Enterprise).
+	// (one writer, Basic and Pro) or "bundle" (ten people, Enterprise).
 	Unit         string `json:"unit"`
 	SeatsPerUnit int    `json:"seats_per_unit,omitempty"`
 	MinQuantity  int    `json:"min_quantity"`
 	MaxQuantity  int    `json:"max_quantity"`
-	// Scope is what the plan's storage is counted over: "repository" (Free),
-	// "space" (Pro) or "enterprise".
+	// Scope is what the plan is for and what its storage is counted over:
+	// "repository" (Free, Basic), "space" (Pro) or "enterprise".
 	Scope string `json:"scope"`
 	// StorageBytes is the storage of the scope, for each unit when
 	// StoragePerUnit; 0 with StorageLimited false: no limit (Enterprise).
@@ -175,6 +188,9 @@ var FreeTerms = BillingPlanTerms{Tier: BillingTierFree, Unit: "plan", MinQuantit
 // The quantities are bounded only to keep one a provider accepts; for more,
 // or for an invoice or a contract, the custom contract applies.
 var billingTerms = map[BillingTier]BillingPlanTerms{
+	// 10 GiB for the repository, whatever its seats.
+	BillingTierBasic: {Tier: BillingTierBasic, Unit: "seat", SeatsPerUnit: 1, MinQuantity: 1, MaxQuantity: 1000, Scope: BillingScopeRepository,
+		StorageBytes: 10 * GiB, StorageLimited: true},
 	BillingTierPro: {Tier: BillingTierPro, Unit: "seat", SeatsPerUnit: 1, MinQuantity: 1, MaxQuantity: 1000, Scope: BillingScopeSpace,
 		StorageBytes: 10 * GiB, StorageLimited: true, StoragePerUnit: true},
 	// No storage limit: past EnterpriseAlertBytesPerBundle the operator is
@@ -197,7 +213,7 @@ func (t BillingPlanTerms) Storage(quantity int) int64 {
 }
 
 // QuantityFor is the provider quantity that covers a number of people: the
-// seats for Pro, the bundles for Enterprise, at least the minimum and at most
+// seats for Basic and Pro, the bundles for Enterprise, at least the minimum and at most
 // the maximum; one for Free.
 func (t BillingPlanTerms) QuantityFor(people int) int {
 	if t.SeatsPerUnit == 0 {
@@ -257,6 +273,8 @@ type BillingSchedule struct {
 }
 
 var monthlyPrices = map[BillingTier]BillingCyclePrice{
+	// $6 for each writer of the repository.
+	BillingTierBasic: {FixedCents: 600},
 	// $8 for each writer.
 	BillingTierPro: {FixedCents: 800},
 	// $190 for each bundle of ten people: $19 a person.
@@ -265,13 +283,13 @@ var monthlyPrices = map[BillingTier]BillingCyclePrice{
 
 // annualPromotionPercent is the share of the annual price the launch
 // promotion takes off the first year.
-var annualPromotionPercent = map[BillingTier]int64{BillingTierPro: 30, BillingTierEnterprise: 40}
+var annualPromotionPercent = map[BillingTier]int64{BillingTierBasic: 30, BillingTierPro: 30, BillingTierEnterprise: 40}
 
 // AnnualPromotionPercent answers the first-year discount of a tier's annual
 // launch promotion.
 func AnnualPromotionPercent(tier BillingTier) int64 { return annualPromotionPercent[tier] }
 
-// BillingPlanKey names one of the eight provider plans: two paid tiers,
+// BillingPlanKey names one of the twelve provider plans: three paid tiers,
 // monthly or annual, with or without the launch promotion (the first month
 // free on a monthly plan, the first year at a discount on an annual one).
 type BillingPlanKey struct {
@@ -280,10 +298,10 @@ type BillingPlanKey struct {
 	Promo    bool            `json:"promo"`
 }
 
-// BillingPlanKeys lists the eight provider plans.
+// BillingPlanKeys lists the twelve provider plans.
 func BillingPlanKeys() []BillingPlanKey {
 	var keys []BillingPlanKey
-	for _, tier := range []BillingTier{BillingTierPro, BillingTierEnterprise} {
+	for _, tier := range []BillingTier{BillingTierBasic, BillingTierPro, BillingTierEnterprise} {
 		for _, interval := range []BillingInterval{BillingMonthly, BillingAnnual} {
 			for _, promo := range []bool{true, false} {
 				keys = append(keys, BillingPlanKey{Tier: tier, Interval: interval, Promo: promo})
@@ -304,6 +322,11 @@ func (k BillingPlanKey) EnvName() string {
 }
 
 func (k BillingPlanKey) String() string { return k.EnvName() }
+
+// Optional says whether billing runs without the plan: Basic's plans may be
+// missing, or refused by the plan check, and only Basic's checkout is then
+// refused. Pro's and Enterprise's are required.
+func (k BillingPlanKey) Optional() bool { return k.Tier == BillingTierBasic }
 
 // Schedule answers the prices the provider plan must hold.
 func (k BillingPlanKey) Schedule() BillingSchedule {
@@ -387,10 +410,10 @@ type BillingSubscription struct {
 	CurrentPeriodEnd *time.Time      `json:"current_period_end"`
 	Promo            bool            `json:"promo"`
 	ActivatedAt      *time.Time      `json:"activated_at"`
-	// ShortfallDueAt is set on a Pro or Enterprise subscription whose
+	// ShortfallDueAt is set on a Basic, Pro or Enterprise subscription whose
 	// quantity no longer covers its people: the payment by which it should.
 	// Past it, on Enterprise, changes to the enterprise settings are refused
-	// until the bundles cover them again; Pro refuses nothing.
+	// until the bundles cover them again; Basic and Pro refuse nothing.
 	ShortfallDueAt *time.Time `json:"shortfall_due_at"`
 	// EndedAt is when the subscription stopped entitling before its period
 	// ended: an organization's own plan ends when its enterprise's plan
@@ -469,8 +492,9 @@ func BestEntitlement(subscriptions []BillingSubscription, now time.Time) Billing
 
 // StoragePolicy is the storage policy the entitlement puts on a space (a
 // namespace): Pro's cap at what its seats include; for anything else none,
-// the space only measured (an empty plan). Free limits one repository, which
-// the space's policy does not count; Enterprise has no limit.
+// the space only measured (an empty plan). Free and Basic limit one
+// repository, which the space's policy does not count; Enterprise has no
+// limit.
 func (e BillingEntitlement) StoragePolicy() StoragePolicy {
 	if e.Tier == BillingTierPro {
 		return StoragePolicy{Plan: string(BillingTierPro), IncludedBytes: e.StorageBytes}
@@ -478,9 +502,12 @@ func (e BillingEntitlement) StoragePolicy() StoragePolicy {
 	return StoragePolicy{}
 }
 
-// RepositoryStorageFree is the one storage plan billing puts on a
-// repository: Free's 1 GiB.
-const RepositoryStorageFree = "free"
+// Storage plans billing puts on a repository: Free's 1 GiB, or Basic's
+// 10 GiB.
+const (
+	RepositoryStorageFree  = "free"
+	RepositoryStorageBasic = "basic"
+)
 
 // RepositoryGraceBytes is how much in all a repository that held more than
 // Free includes when the limits began may hold, for RepositoryGraceDays.
@@ -494,7 +521,7 @@ const (
 type RepositoryStorageCover int
 
 const (
-	// RepositoryNotCovered: Free's 1 GiB for the repository.
+	// RepositoryNotCovered: the repository's own plan, Basic or Free.
 	RepositoryNotCovered RepositoryStorageCover = iota
 	// RepositoryCoveredBySpace: its space's Pro, or its enterprise's
 	// Enterprise; the space's own policy limits what it holds.
@@ -505,16 +532,21 @@ const (
 )
 
 // RepositoryStoragePolicy is the storage policy billing puts on a
-// repository: none when something covers it, else Free's 1 GiB.
-func RepositoryStoragePolicy(cover RepositoryStorageCover) StoragePolicy {
+// repository: none when something covers it, else Basic's 10 GiB with a
+// Basic subscription and Free's 1 GiB without one.
+func RepositoryStoragePolicy(cover RepositoryStorageCover, own BillingEntitlement) StoragePolicy {
 	if cover != RepositoryNotCovered {
 		return StoragePolicy{}
+	}
+	if own.Tier == BillingTierBasic {
+		terms, _ := BillingTerms(BillingTierBasic)
+		return StoragePolicy{Plan: RepositoryStorageBasic, IncludedBytes: terms.StorageBytes}
 	}
 	return StoragePolicy{Plan: RepositoryStorageFree, IncludedBytes: FreeTerms.StorageBytes}
 }
 
 // BillingCheckout is what a manager of a subject asks to buy. Quantity is
-// Pro's seats or Enterprise's bundles; the server buys at least what the
+// Basic's or Pro's seats, or Enterprise's bundles; the server buys at least what the
 // subject's people need, so 0 means that.
 type BillingCheckout struct {
 	Subject  BillingSubject  `json:"subject"`
@@ -529,7 +561,7 @@ func (c BillingCheckout) Validate() error {
 		return fmt.Errorf("%w: choose a space to subscribe", ErrValidation)
 	}
 	if _, ok := BillingTerms(c.Tier); !ok || !c.Subject.Sells(c.Tier) {
-		return fmt.Errorf("%w: a personal space or an organization subscribes to Pro, an enterprise to Enterprise", ErrValidation)
+		return fmt.Errorf("%w: a repository subscribes to Basic, a personal space or an organization to Pro, an enterprise to Enterprise", ErrValidation)
 	}
 	if !c.Interval.Valid() {
 		return fmt.Errorf("%w: interval must be monthly or annual", ErrValidation)
@@ -540,8 +572,8 @@ func (c BillingCheckout) Validate() error {
 	return nil
 }
 
-// BillingStorage is what a subject holds against its plan: one space, or an
-// enterprise's organizations together.
+// BillingStorage is what a subject holds against its plan: one repository,
+// one space, or an enterprise's organizations together.
 type BillingStorage struct {
 	Plan         string `json:"plan"`
 	CurrentBytes int64  `json:"current_bytes"`
@@ -557,13 +589,21 @@ type BillingStorage struct {
 // it.
 type BillingSpace struct {
 	Subject BillingSubject `json:"subject"`
-	// Kind is user, organization or enterprise.
+	// Kind is user, organization, repository or enterprise.
 	Kind string `json:"kind"`
+	// Slug is the address; "owner/slug" for a repository.
 	Slug string `json:"slug"`
 	Name string `json:"name"`
+	// Parent is the space a repository belongs to.
+	Parent *BillingSubject `json:"parent,omitempty"`
+	// Elsewhere marks a repository the account owns in a space it does not
+	// manage. It is listed on its own.
+	Elsewhere bool `json:"elsewhere,omitempty"`
 	// CoveredBy names the plan that already covers the subject from above:
-	// "enterprise" for an organization of an enterprise on Enterprise. Such
-	// a subject buys nothing of its own.
+	// "pro" for a repository of a space on Pro, "enterprise" for an
+	// organization (or its repository) of an enterprise on Enterprise,
+	// "operator" for a repository of a space with a plan the operator
+	// provisioned. Such a subject buys nothing of its own.
 	CoveredBy   BillingTier        `json:"covered_by,omitempty"`
 	Entitlement BillingEntitlement `json:"entitlement"`
 	// Subscription is the subscription that entitles, else the latest one
@@ -578,9 +618,9 @@ type BillingSpace struct {
 	PayerLeft         bool           `json:"payer_left"`
 	PromotionEligible bool           `json:"promotion_eligible"`
 	Storage           BillingStorage `json:"storage"`
-	// People are the subject's people with write access (a space's, or
-	// across an enterprise's organizations), and RequiredQuantity the seats
-	// (Pro) or bundles (Enterprise) that cover them.
+	// People are the subject's people with write access (a repository's, a
+	// space's, or across an enterprise's organizations), and RequiredQuantity
+	// the seats (Basic, Pro) or bundles (Enterprise) that cover them.
 	People           int `json:"people,omitempty"`
 	RequiredQuantity int `json:"required_quantity,omitempty"`
 	// EnterpriseSettings says whether the enterprise's settings may be
@@ -591,6 +631,10 @@ type BillingSpace struct {
 	// ended when its enterprise's Enterprise plan began to cover it.
 	CoverageRefund *BillingCoverageRefund `json:"coverage_refund,omitempty"`
 }
+
+// BillingCoveredByOperator is BillingSpace.CoveredBy for a repository of a
+// space with a plan the operator provisioned (team, enterprise).
+const BillingCoveredByOperator BillingTier = "operator"
 
 // BillingEnterpriseSettings is whether an enterprise's settings may be
 // created and changed.

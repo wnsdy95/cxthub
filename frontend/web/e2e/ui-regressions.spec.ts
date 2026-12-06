@@ -260,7 +260,7 @@ test('signed in, the landing and pricing lead to my repositories', async ({ page
   await expect(page).toHaveURL(/\/alice$/);
 });
 
-test('pricing shows Free, Pro per writer and Enterprise bundles, with the launch offer', async ({ page }) => {
+test('pricing shows Free, Basic and Pro per writer and Enterprise bundles, with the launch offer', async ({ page }) => {
   const pageErrors = capturePageErrors(page);
   const unexpected = await installApiFixture(page, ({ method, pathname }) => {
     if (method === 'GET' && pathname === '/api/v1/me') {
@@ -273,10 +273,14 @@ test('pricing shows Free, Pro per writer and Enterprise bundles, with the launch
   await page.goto('/pricing');
   await expect(page).toHaveURL(/\/pricing$/);
   await expect(page.locator('.pricing-hero h1')).toHaveText('Start free. Pay only for the people who write.');
-  await expect(page.locator('article.pricing-card')).toHaveCount(3);
-  await expect(page.locator('.pricing-tier-basic')).toHaveCount(0);
-  await expect(page.getByText(/Basic/)).toHaveCount(0);
-  for (const tier of ['free', 'pro', 'enterprise']) {
+  await expect(page.locator('article.pricing-card')).toHaveCount(4);
+  // Basic sits between Free and Pro.
+  await expect(page.locator('article.pricing-card h2')).toHaveText(['Free', 'Basic', 'Pro', 'Enterprise']);
+  await expect(page.locator('.pricing-tier-basic .pricing-price')).toHaveText('$6/writer/mo');
+  await expect(page.locator('.pricing-tier-basic .pricing-first')).toHaveText('First month $0, then $6/writer/mo');
+  await expect(page.locator('.pricing-tier-basic .pricing-unit')).toHaveText('One repository, 10 GiB for the repository');
+  await expect(page.locator('.pricing-tier-basic .pricing-includes')).toContainText('People who only read are free');
+  for (const tier of ['free', 'basic', 'pro', 'enterprise']) {
     await expect(page.locator(`.pricing-tier-${tier} .pricing-includes`)).toContainText('Unlimited teammates');
   }
   await expect(page.locator('#pricing-pro-title')).toHaveText('Pro');
@@ -300,6 +304,8 @@ test('pricing shows Free, Pro per writer and Enterprise bundles, with the launch
   await page.getByRole('button', { name: 'Annual', exact: true }).click();
   await expect(page.locator('.pricing-tier-pro .pricing-price')).toHaveText('$80/writer/yr');
   await expect(page.locator('.pricing-tier-pro .pricing-badge')).toHaveText('First year 30% off');
+  await expect(page.locator('.pricing-tier-basic .pricing-price')).toHaveText('$60/writer/yr');
+  await expect(page.locator('.pricing-tier-basic .pricing-first')).toHaveText('First year $42, then $60/writer/yr');
   await expect(page.locator('.pricing-tier-pro .pricing-first')).toHaveText('First year $56, then $80/writer/yr');
   await expect(page.locator('.pricing-tier-enterprise .pricing-badge')).toHaveText('First year 40% off');
   await expect(page.locator('.pricing-tier-enterprise .pricing-first')).toContainText('First year $1,140');
