@@ -305,7 +305,7 @@ func TestPGBillingSubscriptionLifecycle(t *testing.T) {
 	org, subject := f.organization(alice, "Lifecycle Org")
 	_, bobOrg := f.organization(bob, "Bob Org")
 
-	if status, out := f.call("GET", "/api/v1/billing/plans", "", nil, nil); status != 200 || out["promotion_active"] != true || len(out["plans"].([]any)) != 3 {
+	if status, out := f.call("GET", "/api/v1/billing/plans", "", nil, nil); status != 200 || out["promotion_active"] != true || len(out["plans"].([]any)) != 4 {
 		t.Fatalf("plans %d %v", status, out)
 	}
 	if err := f.billing.Pass(f.ctx); err != nil {
@@ -335,7 +335,7 @@ func TestPGBillingSubscriptionLifecycle(t *testing.T) {
 	// Checkouts are rate limited to ten a minute. A space buys Pro, in seats:
 	// none fewer than none, none past the contract limit.
 	status, out := f.checkout(aliceToken, subject, "enterprise", "monthly", 0)
-	if message, _ := out["error"].(map[string]any)["message"].(string); status != http.StatusUnprocessableEntity || !strings.Contains(message, "an organization subscribes to Pro") {
+	if message, _ := out["error"].(map[string]any)["message"].(string); status != http.StatusUnprocessableEntity || !strings.Contains(message, "an organization to Pro") {
 		t.Fatalf("enterprise for an organization: %d %v", status, out)
 	}
 	if status, out := f.checkout(aliceToken, subject, "pro", "monthly", -1); status != http.StatusUnprocessableEntity {
@@ -554,7 +554,7 @@ func TestPGBillingPersonalSpacePro(t *testing.T) {
 		t.Fatalf("Pro by a stranger: %d %v", status, out)
 	}
 	status, out := f.checkout(aliceToken, subject, "enterprise", "monthly", 0)
-	if message, _ := out["error"].(map[string]any)["message"].(string); status != http.StatusUnprocessableEntity || !strings.Contains(message, "a personal space or an organization subscribes to Pro") {
+	if message, _ := out["error"].(map[string]any)["message"].(string); status != http.StatusUnprocessableEntity || !strings.Contains(message, "a personal space or an organization to Pro") {
 		t.Fatalf("Enterprise for a personal space: %d %v", status, out)
 	}
 	_, org := f.organization(alice, "Personal Payer Org")
@@ -856,7 +856,7 @@ func TestPGBillingRefusesAPlanWithOtherPrices(t *testing.T) {
 	if _, err := billing.Checkout(f.ctx, u.ID, domain.BillingCheckout{Subject: enterpriseOf(enterprise.ID), Tier: domain.BillingTierEnterprise, Interval: domain.BillingMonthly}); err != nil {
 		t.Fatalf("checkout on a verified plan: %v", err)
 	}
-	if catalog := billing.Catalog(); catalog.Plans[1].Available || !catalog.Plans[2].Available {
+	if catalog := billing.Catalog(); catalog.Plans[2].Terms.Tier != domain.BillingTierPro || catalog.Plans[2].Available || !catalog.Plans[3].Available || !catalog.Plans[1].Available {
 		t.Fatalf("catalog availability %+v", catalog.Plans)
 	}
 }

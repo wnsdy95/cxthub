@@ -161,12 +161,14 @@ every script). See
 Billing is configured on `cxthub-api` only, in the dashboard: `PAYPAL_ENV`,
 `PAYPAL_CLIENT_ID`, `PAYPAL_CLIENT_SECRET`, `PAYPAL_WEBHOOK_ID`, the eight
 `PAYPAL_PLAN_{PRO,ENTERPRISE}_{MONTHLY,ANNUAL}_{PROMO,REGULAR}` and,
-optionally, `BILLING_PROMO_UNTIL` and `BILLING_ENTERPRISE_GRACE_DAYS`. Before
+optionally, the four `PAYPAL_PLAN_BASIC_{MONTHLY,ANNUAL}_{PROMO,REGULAR}`
+(without them only Basic is not sold), `BILLING_PROMO_UNTIL` and
+`BILLING_ENTERPRISE_GRACE_DAYS`. Before
 setting them, give the operator's own spaces Pro and enterprises Enterprise
-with `cxt-admin billing-grant`, so that Free's 1 GiB does not stop their
+(or a repository Basic) with `cxt-admin billing-grant`, so that Free's 1 GiB does not stop their
 uploads. `scripts/paypal-billing-setup.sh` creates
 the plans and the webhook and prints the values that are not secret. Without
-every variable the API logs `billing: off: set ...` and answers 503 on the
+every required variable the API logs `billing: off: set ...` and answers 503 on the
 billing routes; `cxthub-mcp` needs none of them. After a deploy, the API log
 shows `billing: on (PayPal live)`, and any plan whose prices differ from the
 server's in `billing: plans refused for checkout ...`. See
@@ -278,6 +280,18 @@ one for 0176 with this release's rights step: after `--apply`, run
 `schemas/db/runtime_rights/0187.sql` as the migration principal (or the rights
 job, which runs every script). See
 [Upgrading to 0187](../docs/DATABASE_MIGRATIONS.md#upgrading-to-0187).
+
+### Upgrading a 0187 database to 0188
+
+Migration 0188 lets billing put Basic's 10 GiB on a repository again: Basic
+is sold for one repository, by seat. The window is the one for 0187 without
+the rights step; it takes milliseconds. Before it, create the four Basic
+plans (`TIERS=BASIC scripts/paypal-billing-setup.sh`, with `PRODUCT_ID` of the
+existing product) and set the four `PAYPAL_PLAN_BASIC_*` variables of
+`cxthub-api` to them. Until they are set, or while they still name the
+fixed-price Basic plans, billing stays on and only Basic's checkout is
+refused. See
+[Upgrading to 0188](../docs/DATABASE_MIGRATIONS.md#upgrading-to-0188).
 
 ### Deploying the release that stops opening by branch push
 

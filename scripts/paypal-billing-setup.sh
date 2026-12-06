@@ -1,14 +1,16 @@
 #!/usr/bin/env bash
 # Create what CXTHub billing needs in one PayPal environment: the catalog
-# product, the eight subscription plans (Pro, Enterprise x monthly, annual x
-# launch promotion, regular) and the webhook, and print the variables to set
-# on the API service. See docs/PRICING.md and deploy/RENDER.md.
+# product, the twelve subscription plans (Basic, Pro, Enterprise x monthly,
+# annual x launch promotion, regular) and the webhook, and print the
+# variables to set on the API service. See docs/PRICING.md and
+# deploy/RENDER.md.
 #
 #   scripts/paypal-billing-setup.sh sandbox|live OUT_DIR [WEBHOOK_URL]
 #
-# TIERS (default "PRO ENTERPRISE") names the tiers whose plans are created:
-# TIERS=PRO creates the four Pro plans only, for an environment whose
-# Enterprise plans exist. PRODUCT_ID reuses an existing catalog product
+# TIERS (default "BASIC PRO ENTERPRISE") names the tiers whose plans are
+# created: TIERS=BASIC creates the four Basic plans only, for an environment
+# whose Pro and Enterprise plans exist (the server runs without Basic's plans
+# and refuses only Basic's checkout until they are set). PRODUCT_ID reuses an existing catalog product
 # instead of creating one. The webhook already registered for the URL is
 # reused.
 #
@@ -25,13 +27,13 @@ ENVIRONMENT=${1:?usage: paypal-billing-setup.sh sandbox|live OUT_DIR [WEBHOOK_UR
 OUT_DIR=${2:?usage: paypal-billing-setup.sh sandbox|live OUT_DIR [WEBHOOK_URL]}
 WEBHOOK_URL=${3:-https://cxthub.io/api/v1/billing/paypal/webhook}
 RUN_TAG=${RUN_TAG:-$(date -u +%Y%m%d)}
-TIERS=${TIERS:-PRO ENTERPRISE}
+TIERS=${TIERS:-BASIC PRO ENTERPRISE}
 PRODUCT_ID=${PRODUCT_ID:-}
 for tier in $TIERS; do
 	case "$tier" in
-	PRO | ENTERPRISE) ;;
+	BASIC | PRO | ENTERPRISE) ;;
 	*)
-		echo "TIERS names PRO and ENTERPRISE only" >&2
+		echo "TIERS names BASIC, PRO and ENTERPRISE only" >&2
 		exit 2
 		;;
 	esac
@@ -100,7 +102,7 @@ if [ -n "$PRODUCT_ID" ]; then
 	}
 else
 	pp POST /v1/catalogs/products \
-		'{"name":"CXTHub","type":"SERVICE","category":"SOFTWARE","description":"CXTHub subscriptions: Pro, Enterprise"}' \
+		'{"name":"CXTHub","type":"SERVICE","category":"SOFTWARE","description":"CXTHub subscriptions: Basic, Pro, Enterprise"}' \
 		"cxthub-$ENVIRONMENT-$RUN_TAG-product"
 	PRODUCT_ID=$(jq -r '.id // empty' <<<"$LAST_BODY")
 fi
@@ -118,8 +120,8 @@ fixed() { # TENURE SEQ UNIT TOTAL PRICE
 	jq -cn --arg t "$1" --argjson s "$2" --arg u "$3" --argjson n "$4" --arg p "$5" \
 		'{tenure_type:$t,sequence:$s,total_cycles:$n,frequency:{interval_unit:$u,interval_count:1},pricing_scheme:{fixed_price:{value:$p,currency_code:"USD"}}}'
 }
-# Every plan is priced for each unit of its quantity: a seat for Pro, a bundle
-# of ten people for Enterprise.
+# Every plan is priced for each unit of its quantity: a seat for Basic and
+# Pro, a bundle of ten people for Enterprise.
 plan() { # KEY NAME CYCLES
 	local key=$1 name=$2 cycles=$3 body id
 	body=$(jq -cn --arg pid "$PRODUCT_ID" --arg name "$name" --argjson cycles "$cycles" '{
@@ -139,6 +141,17 @@ plan() { # KEY NAME CYCLES
 # Monthly plans start with a free month during the launch promotion; annual
 # ones with a discounted first year.
 wanted=0
+case " $TIERS " in *" BASIC "*)
+	# Basic: one repository; the quantity is the seats, one for each person
+	# with write access to it ($6 a seat a month, $60 a year; 30% off the
+	# first year). 10 GiB for the repository whatever the seats.
+	plan BASIC_MONTHLY_PROMO "CXTHub Basic, monthly per seat, first month free" "[$(free_trial MONTH),$(fixed REGULAR 2 MONTH 0 6)]"
+	plan BASIC_MONTHLY_REGULAR "CXTHub Basic, monthly per seat" "[$(fixed REGULAR 1 MONTH 0 6)]"
+	plan BASIC_ANNUAL_PROMO "CXTHub Basic, annual per seat, first year 30% off" "[$(fixed TRIAL 1 YEAR 1 42),$(fixed REGULAR 2 YEAR 0 60)]"
+	plan BASIC_ANNUAL_REGULAR "CXTHub Basic, annual per seat" "[$(fixed REGULAR 1 YEAR 0 60)]"
+	wanted=$((wanted + 4))
+	;;
+esac
 case " $TIERS " in *" PRO "*)
 	# Pro: the quantity is the seats, one for each person with write access
 	# ($8 a seat a month, $80 a year; 30% off the first year).

@@ -1213,7 +1213,7 @@ components:
     StoragePolicy:
       type: object
       properties:
-        plan: { type: string, enum: ['', free, team, enterprise, basic, pro, enterprise_pool], description: 'pro (10 GiB for each seat) is put on a space by billing where it is configured; free, basic and enterprise_pool are earlier billing plans billing replaces; team and enterprise are provisioned by the operator.' }
+        plan: { type: string, enum: ['', free, team, enterprise, basic, pro, enterprise_pool], description: 'pro (10 GiB for each seat) is put on a space by billing where it is configured; free, basic and enterprise_pool are earlier billing plans billing replaces on a space (free and basic are now plans of a repository); team and enterprise are provisioned by the operator.' }
         included_bytes: { type: integer, format: int64 }
         pay_as_you_go: { type: boolean }
         max_bytes: { type: [integer, 'null'], format: int64 }
@@ -1227,7 +1227,7 @@ components:
         cents: { type: integer, format: int64, description: Price of each unit of the step, in US cents. }
     BillingCyclePrice:
       type: object
-      description: 'One billing cycle: free, or a fixed price for every unit (each seat for Pro, each bundle for Enterprise). tiers is only read from a provider plan; a plan with tiers fails the plan check.'
+      description: 'One billing cycle: free, or a fixed price for every unit (each seat for Basic and Pro, each bundle for Enterprise). tiers is only read from a provider plan; a plan with tiers fails the plan check.'
       properties:
         free: { type: boolean }
         fixed_cents: { type: integer, format: int64 }
@@ -1240,20 +1240,20 @@ components:
     BillingPlanTerms:
       type: object
       properties:
-        tier: { type: string, enum: [free, pro, enterprise] }
-        unit: { type: string, enum: [plan, seat, bundle], description: 'What the subscription quantity counts: one plan (Free), a seat for each person with write access (Pro), or bundles of ten people (Enterprise). No plan limits the people with write access; people past the quantity are let in and the owners are asked for more.' }
-        seats_per_unit: { type: integer, description: People a unit is priced for (1 for Pro, 10 for Enterprise). }
+        tier: { type: string, enum: [free, basic, pro, enterprise] }
+        unit: { type: string, enum: [plan, seat, bundle], description: 'What the subscription quantity counts: one plan (Free), a seat for each person with write access (Basic: to the repository; Pro: in the space), or bundles of ten people (Enterprise). No plan limits the people with write access; people past the quantity are let in and the owners are asked for more.' }
+        seats_per_unit: { type: integer, description: People a unit is priced for (1 for Basic and Pro, 10 for Enterprise). }
         min_quantity: { type: integer }
         max_quantity: { type: integer, description: The most a checkout sells; more is a custom contract. }
-        scope: { type: string, enum: [repository, space, enterprise], description: 'What the plan is for and what its storage is counted over: one repository (Free), one space, a personal space or an organization (Pro), one enterprise account (Enterprise).' }
-        storage_bytes: { type: integer, format: int64, description: 'Storage of the scope, for each unit when storage_per_unit (Pro: 10 GiB for each seat, shared by the space''s repositories); 0 with storage_limited false for no limit (Enterprise).' }
+        scope: { type: string, enum: [repository, space, enterprise], description: 'What the plan is for and what its storage is counted over: one repository (Free, Basic), one space, a personal space or an organization (Pro), one enterprise account (Enterprise).' }
+        storage_bytes: { type: integer, format: int64, description: 'Storage of the scope, for each unit when storage_per_unit (Pro: 10 GiB for each seat, shared by the space''s repositories; Basic: 10 GiB for the repository, not for each seat); 0 with storage_limited false for no limit (Enterprise).' }
         storage_limited: { type: boolean }
         storage_per_unit: { type: boolean }
     BillingSubject:
       type: object
       required: [kind, id]
       properties:
-        kind: { type: string, enum: [namespace, enterprise], description: 'namespace: a personal space or an organization (Pro); enterprise: an enterprise account (Enterprise).' }
+        kind: { type: string, enum: [namespace, enterprise, repository], description: 'repository: one repository (Basic); namespace: a personal space or an organization (Pro); enterprise: an enterprise account (Enterprise).' }
         id: { type: string }
     BillingCatalog:
       type: object
@@ -1271,7 +1271,7 @@ components:
               monthly_promotion: { oneOf: [{ $ref: '#/components/schemas/BillingSchedule' }, { type: 'null' }] }
               annual_promotion: { oneOf: [{ $ref: '#/components/schemas/BillingSchedule' }, { type: 'null' }] }
               annual_promotion_percent: { type: integer, format: int64 }
-              available: { type: boolean, description: Whether the provider confirmed the prices of every plan of the tier; a tier that is not available refuses checkout. }
+              available: { type: boolean, description: Whether the provider confirmed the prices of every plan of the tier; a tier that is not available refuses checkout. Basic is not available while its plans are not configured, without changing the other tiers. }
     BillingSubscription:
       type: object
       properties:
@@ -1279,14 +1279,14 @@ components:
         subscription_id: { type: string }
         subject: { $ref: '#/components/schemas/BillingSubject' }
         created_by: { type: string, description: The account that bought it; it stays when that account stops managing the space. }
-        tier: { type: string, enum: [basic, pro, enterprise], description: basic is an earlier plan that is sold no more. }
+        tier: { type: string, enum: [basic, pro, enterprise] }
         interval: { type: string, enum: [monthly, annual] }
-        quantity: { type: integer, description: Seats (Pro) or bundles of ten people (Enterprise). }
+        quantity: { type: integer, description: Seats (Basic and Pro) or bundles of ten people (Enterprise). }
         status: { type: string, enum: [APPROVAL_PENDING, APPROVED, ACTIVE, SUSPENDED, CANCELLED, EXPIRED] }
         current_period_end: { type: [string, 'null'], format: date-time }
         promo: { type: boolean }
         activated_at: { type: [string, 'null'], format: date-time }
-        shortfall_due_at: { type: [string, 'null'], format: date-time, description: 'The payment by which the seats or bundles should cover the subject''s people. Past it, an enterprise''s settings stop changing until more bundles are approved; a space on Pro keeps everything and is asked for the seats.' }
+        shortfall_due_at: { type: [string, 'null'], format: date-time, description: 'The payment by which the seats or bundles should cover the subject''s people. Past it, an enterprise''s settings stop changing until more bundles are approved; a repository on Basic or a space on Pro keeps everything and is asked for the seats.' }
         ended_at: { type: string, format: date-time, description: 'When the subscription stopped entitling before its period ended: an organization''s own plan ends when its enterprise''s Enterprise plan covers it.' }
         created_at: { type: string, format: date-time }
         updated_at: { type: string, format: date-time }
@@ -1294,10 +1294,12 @@ components:
       type: object
       properties:
         subject: { $ref: '#/components/schemas/BillingSubject' }
-        kind: { type: string, enum: [user, organization, enterprise] }
-        slug: { type: string }
+        kind: { type: string, enum: [user, organization, repository, enterprise] }
+        slug: { type: string, description: 'The address; owner/slug for a repository.' }
         name: { type: string }
-        covered_by: { type: string, enum: [enterprise], description: 'The plan that already covers the subject from above (an organization of an enterprise on Enterprise); such a subject buys nothing of its own.' }
+        parent: { oneOf: [{ $ref: '#/components/schemas/BillingSubject' }, { type: 'null' }], description: The space a repository belongs to. }
+        elsewhere: { type: boolean, description: 'A repository the account owns (its creator, or the owner role) in a space it does not manage. Every owner of a repository may pay for it; such repositories are listed after the account''s spaces.' }
+        covered_by: { type: string, enum: [pro, enterprise, operator], description: 'The plan that already covers the subject from above: pro for a repository of a space on Pro; enterprise for an organization or repository of an enterprise on Enterprise; operator for a repository of a space with a plan the operator provisioned. Such a subject buys nothing of its own.' }
         entitlement:
           type: object
           properties:
@@ -1332,11 +1334,11 @@ components:
             plan: { type: string }
             current_bytes: { type: integer, format: int64 }
             limit_bytes: { type: integer, format: int64 }
-            state: { type: string, enum: [metering, active, warning, overage, grace, read_only], description: 'read_only: new uploads are refused (402 storage_limit); nothing is deleted.' }
+            state: { type: string, enum: [metering, active, warning, overage, grace, read_only], description: 'read_only: new uploads are refused (402 storage_limit); nothing is deleted. A repository counts against Free (1 GiB) or Basic (10 GiB); a space against Pro (10 GiB for each seat).' }
             grace_until: { type: string, format: date-time, description: 'While a grace lets the subject hold more than its plan: until when.' }
             grace_limit_bytes: { type: integer, format: int64, description: 'While a grace lasts: how much the subject may hold in all.' }
-        people: { type: integer, description: 'People with write access: a space''s (its user or owners and everyone who may write to its repositories), or across an enterprise''s organizations. Absent for a subject a plan covers from above.' }
-        required_quantity: { type: integer, description: 'The seats (Pro) or bundles (Enterprise) that cover people.' }
+        people: { type: integer, description: 'People with write access: a repository''s (its space''s user or owners and everyone who may write to it), a space''s (its user or owners and everyone who may write to its repositories), or across an enterprise''s organizations. Absent for a subject a plan covers from above.' }
+        required_quantity: { type: integer, description: 'The seats (Basic, Pro) or bundles (Enterprise) that cover people.' }
         enterprise_settings:
           type: object
           description: Enterprise only.
@@ -1408,7 +1410,7 @@ components:
     BillingOverview:
       type: object
       properties:
-        spaces: { type: array, items: { $ref: '#/components/schemas/BillingSpace' }, description: 'Every subject the account manages: its personal space, the organizations it owns, and the enterprises it owns.' }
+        spaces: { type: array, items: { $ref: '#/components/schemas/BillingSpace' }, description: 'Every subject the account manages: its personal space, the organizations it owns and the repositories of both, the enterprises it owns, then the repositories of other spaces it owns (elsewhere).' }
         promotion_until: { type: string, format: date-time }
     BillingRedirect:
       type: object
@@ -4259,8 +4261,8 @@ paths:
   /billing/checkout:
     post:
       tags: [billing]
-      summary: Create a subscription for a space or an enterprise at PayPal and answer where to approve it
-      description: 'A subscription belongs to its unit, never to the payer: a personal space or an organization buys Pro, an enterprise account Enterprise. Only a manager checks out: the user of a personal space, an organization''s owners, an enterprise''s owners. An organization an enterprise on Enterprise covers buys nothing (409 conflict). The server picks the PayPal plan from the tier and interval: the launch promotion plan while it runs, for a subject that never had an active subscription and an account that never had the promotion. Pro buys a seat for each person with write access, Enterprise bundles of ten people; a checkout buys at least what the subject''s people need. No plan limits the people with write access. Rate limited to ten requests per minute.'
+      summary: Create a subscription for a repository, a space or an enterprise at PayPal and answer where to approve it
+      description: 'A subscription belongs to its unit, never to the payer: a repository buys Basic, a personal space or an organization Pro, an enterprise account Enterprise. Only a manager checks out: the owners of a repository''s space (the user of a personal space) and the repository''s owners, the user of a personal space, an organization''s owners, an enterprise''s owners. A subject a plan already covers from above (a repository of a space on Pro or with a plan the operator provisioned; an organization or repository of an enterprise on Enterprise) buys nothing (409 conflict). The server picks the PayPal plan from the tier and interval: the launch promotion plan while it runs, for a subject that never had an active subscription and an account that never had the promotion. Basic buys a seat for each person with write access to the repository, Pro for each in the space, Enterprise bundles of ten people; a checkout buys at least what the subject''s people need. No plan limits the people with write access. Rate limited to ten requests per minute.'
       requestBody:
         required: true
         content:
@@ -4271,9 +4273,9 @@ paths:
               required: [subject, tier, interval]
               properties:
                 subject: { $ref: '#/components/schemas/BillingSubject' }
-                tier: { type: string, enum: [pro, enterprise], description: 'pro for a personal space or an organization, enterprise for an enterprise account.' }
+                tier: { type: string, enum: [basic, pro, enterprise], description: 'basic for a repository, pro for a personal space or an organization, enterprise for an enterprise account.' }
                 interval: { type: string, enum: [monthly, annual] }
-                quantity: { type: integer, minimum: 0, description: 'Seats (Pro) or bundles (Enterprise) to buy; fewer than the people need, or 0, buys what they need.' }
+                quantity: { type: integer, minimum: 0, description: 'Seats (Basic, Pro) or bundles (Enterprise) to buy; fewer than the people need, or 0, buys what they need.' }
       responses:
         '200':
           description: Where the browser approves the subscription
@@ -4286,7 +4288,7 @@ paths:
         '422': { description: 'No space, a tier the space does not buy, an unknown interval, a negative quantity, or more than a checkout sells (validation).' }
         '429': { description: Retry later. }
         '502': { description: PayPal did not answer (billing_provider_unavailable). }
-        '503': { description: 'Billing is not configured (billing_unavailable), or PayPal did not confirm the plan''s prices (billing_plan_unverified).' }
+        '503': { description: 'Billing is not configured (billing_unavailable), or PayPal did not confirm the plan''s prices, or Basic''s plans are not configured (billing_plan_unverified).' }
   /billing/confirm:
     post:
       tags: [billing]
@@ -4346,7 +4348,7 @@ paths:
     post:
       tags: [billing]
       summary: Change how many seats or bundles a subscription holds
-      description: 'Revises the subscription quantity at PayPal to the seats (Pro) or bundles (Enterprise) asked for, or at least what the subject''s people need (0 asks for exactly that). PayPal asks the subscriber to approve the change: the answer carries approve_url, and the change lands when the browser returns and confirms, charged from the next payment. People past the quantity are let in at once; past the payment it was due by, an enterprise''s settings stop changing until the bundles are approved. Rate limited to ten requests per minute.'
+      description: 'Revises the subscription quantity at PayPal to the seats (Basic, Pro) or bundles (Enterprise) asked for, or at least what the subject''s people need (0 asks for exactly that). PayPal asks the subscriber to approve the change: the answer carries approve_url, and the change lands when the browser returns and confirms, charged from the next payment. People past the quantity are let in at once; past the payment it was due by, an enterprise''s settings stop changing until the bundles are approved. Rate limited to ten requests per minute.'
       requestBody:
         required: true
         content:
@@ -6870,7 +6872,7 @@ tags:
   - name: repos
     description: Repo registration and retrieval.
   - name: billing
-    description: "Paid plans on a hosted CXTHub, bought at PayPal for a space or an enterprise: the price list, the plans of the spaces an account manages, checkout, confirmation, cancellation, seats and bundles, and PayPal's webhook. Without a payment configuration every billing route answers 503 and nothing else changes."
+    description: "Paid plans on a hosted CXTHub, bought at PayPal for a repository, a space or an enterprise: the price list, the plans of the subjects an account manages, checkout, confirmation, cancellation, seats and bundles, and PayPal's webhook. Without a payment configuration every billing route answers 503 and nothing else changes."
   - name: anchored-sessions
     description: "Reports a CLI computes for coding-agent sessions from the records the agents and Git left behind: where each session is cut at the commits it made. The uploading account reads its own reports; whoever may view the repository reads the parts that opened when what they explain was pushed."
   - name: branch-ledger

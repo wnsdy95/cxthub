@@ -19,10 +19,11 @@ import (
 var billingKeys = []string{"PAYPAL_ENV", "PAYPAL_CLIENT_ID", "PAYPAL_CLIENT_SECRET", "PAYPAL_WEBHOOK_ID"}
 
 // configureBilling reads billing's configuration. Billing is on only with
-// every variable set and the PostgreSQL store; otherwise it is off, every
-// billing route answers 503, and nothing else changes. A partial
+// every required variable set and the PostgreSQL store; otherwise it is off,
+// every billing route answers 503, and nothing else changes. A partial
 // configuration is reported by the names of the missing variables, never a
-// value, and does not stop the server.
+// value, and does not stop the server. Basic's plans are optional: without
+// them billing is on and only Basic is not sold.
 func configureBilling(st store.Store, publicURL string) *app.BillingService {
 	var missing []string
 	present := 0
@@ -34,11 +35,15 @@ func configureBilling(st store.Store, publicURL string) *app.BillingService {
 		}
 	}
 	plans := map[domain.BillingPlanKey]string{}
+	var optional []string
 	for _, key := range domain.BillingPlanKeys() {
 		value := strings.TrimSpace(os.Getenv(key.EnvName()))
-		if value == "" {
+		switch {
+		case value == "" && key.Optional():
+			optional = append(optional, key.EnvName())
+		case value == "":
 			missing = append(missing, key.EnvName())
-		} else {
+		default:
 			present++
 		}
 		plans[key] = value
@@ -49,6 +54,9 @@ func configureBilling(st store.Store, publicURL string) *app.BillingService {
 	if len(missing) > 0 {
 		log.Printf("billing: off: set %s", strings.Join(missing, ", "))
 		return nil
+	}
+	if len(optional) > 0 {
+		log.Printf("billing: Basic is not sold until %s are set", strings.Join(optional, ", "))
 	}
 	service, err := newBilling(st, publicURL, plans)
 	if err != nil {

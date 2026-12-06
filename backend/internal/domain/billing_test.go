@@ -19,6 +19,14 @@ func TestBillingPricesMatchThePublishedPlans(t *testing.T) {
 		quantity int
 		cents    int64
 	}{
+		{"basic monthly, one writer", month(BillingTierBasic, false).Regular, 1, 600},
+		{"basic monthly, three writers", month(BillingTierBasic, false).Regular, 3, 1800},
+		{"basic annual", year(BillingTierBasic, false).Regular, 1, 6000},
+		{"basic annual first year (30%)", *year(BillingTierBasic, true).Trial, 1, 4200},
+		{"basic annual first year, two writers", *year(BillingTierBasic, true).Trial, 2, 8400},
+		{"basic annual after the first year", year(BillingTierBasic, true).Regular, 1, 6000},
+		{"basic monthly first month", *month(BillingTierBasic, true).Trial, 3, 0},
+		{"basic monthly after the first month", month(BillingTierBasic, true).Regular, 1, 600},
 		{"pro monthly, one writer", month(BillingTierPro, false).Regular, 1, 800},
 		{"pro monthly, five writers", month(BillingTierPro, false).Regular, 5, 4000},
 		{"enterprise monthly, two bundles", month(BillingTierEnterprise, false).Regular, 2, 38000},
@@ -48,43 +56,56 @@ func TestBillingPricesMatchThePublishedPlans(t *testing.T) {
 	if got := month(BillingTierEnterprise, true).Regular.Total(1); got != 19000 {
 		t.Fatalf("promotion changed the regular price: %d", got)
 	}
-	if AnnualPromotionPercent(BillingTierPro) != 30 || AnnualPromotionPercent(BillingTierEnterprise) != 40 || AnnualPromotionPercent(BillingTierBasic) != 0 {
+	if AnnualPromotionPercent(BillingTierBasic) != 30 || AnnualPromotionPercent(BillingTierPro) != 30 || AnnualPromotionPercent(BillingTierEnterprise) != 40 {
 		t.Fatal("annual promotion percentages")
 	}
 }
 
-// Basic is sold no more: eight plans, Pro's and Enterprise's.
-func TestBillingPlanKeysNameEightPlans(t *testing.T) {
+// Twelve plans: Basic's, Pro's and Enterprise's; Basic's alone are optional.
+func TestBillingPlanKeysNameTwelvePlans(t *testing.T) {
 	keys := BillingPlanKeys()
-	if len(keys) != 8 {
+	if len(keys) != 12 {
 		t.Fatalf("%d plans", len(keys))
 	}
 	seen := map[string]bool{}
 	for _, k := range keys {
 		seen[k.EnvName()] = true
-		if k.Tier == BillingTierBasic {
-			t.Fatalf("%s is sold", k)
+		if k.Optional() != (k.Tier == BillingTierBasic) {
+			t.Fatalf("%s optional %v", k, k.Optional())
 		}
 	}
-	if len(seen) != 8 || !seen["PAYPAL_PLAN_PRO_ANNUAL_PROMO"] || !seen["PAYPAL_PLAN_ENTERPRISE_MONTHLY_REGULAR"] {
+	if len(seen) != 12 || !seen["PAYPAL_PLAN_PRO_ANNUAL_PROMO"] || !seen["PAYPAL_PLAN_ENTERPRISE_MONTHLY_REGULAR"] || !seen["PAYPAL_PLAN_BASIC_MONTHLY_PROMO"] ||
+		!seen["PAYPAL_PLAN_BASIC_ANNUAL_REGULAR"] {
 		t.Fatalf("plan names %v", seen)
 	}
-	if _, ok := BillingTerms(BillingTierBasic); ok {
-		t.Fatal("Basic has terms")
+	basic, ok := BillingTerms(BillingTierBasic)
+	if !ok || basic.Unit != "seat" || basic.Scope != BillingScopeRepository || basic.StorageBytes != 10*GiB || basic.StoragePerUnit || !basic.StorageLimited {
+		t.Fatalf("basic terms %+v", basic)
+	}
+	// 10 GiB for the repository, whatever its seats.
+	for _, seats := range []int{1, 3, 50} {
+		if basic.Storage(seats) != 10*GiB {
+			t.Fatalf("%d seats: %d bytes", seats, basic.Storage(seats))
+		}
+	}
+	for people, seats := range map[int]int{0: 1, 1: 1, 4: 4, 1200: 1000} {
+		if got := basic.QuantityFor(people); got != seats {
+			t.Errorf("%d writers: %d seats, want %d", people, got, seats)
+		}
 	}
 }
 
 func TestBillingSubjects(t *testing.T) {
 	ns := BillingSubject{Kind: BillingSubjectNamespace, ID: "ns_1"}
 	ent := BillingSubject{Kind: BillingSubjectEnterprise, ID: "ent_1"}
-	for _, s := range []BillingSubject{ns, ent} {
+	repo := BillingSubject{Kind: BillingSubjectRepository, ID: "ws_1"}
+	for _, s := range []BillingSubject{ns, ent, repo} {
 		parsed, ok := ParseBillingSubject(s.String())
 		if !ok || parsed != s {
 			t.Fatalf("%v round trip: %v %v", s, parsed, ok)
 		}
 	}
-	// A repository bought Basic before 2026-12-05; it is no subject now.
-	for _, bad := range []string{"", "namespace:", "account:1", "namespace:a:b", "namespace:a b", "ns_1", "repository:ws_1"} {
+	for _, bad := range []string{"", "namespace:", "account:1", "namespace:a:b", "namespace:a b", "ns_1", "repository:"} {
 		if _, ok := ParseBillingSubject(bad); ok {
 			t.Errorf("%q parsed", bad)
 		}
@@ -95,16 +116,24 @@ func TestBillingSubjects(t *testing.T) {
 	if !ent.Sells(BillingTierEnterprise) || ent.Sells(BillingTierPro) {
 		t.Fatal("an enterprise buys Enterprise")
 	}
+	if !repo.Sells(BillingTierBasic) || repo.Sells(BillingTierPro) || repo.Sells(BillingTierEnterprise) {
+		t.Fatal("a repository buys Basic alone")
+	}
 }
 
 func TestBillingCheckoutValidation(t *testing.T) {
 	ns := BillingSubject{Kind: BillingSubjectNamespace, ID: "ns_1"}
 	ent := BillingSubject{Kind: BillingSubjectEnterprise, ID: "ent_1"}
+	repo := BillingSubject{Kind: BillingSubjectRepository, ID: "ws_1"}
 	for _, tc := range []struct {
 		checkout BillingCheckout
 		valid    bool
 	}{
 		{BillingCheckout{Subject: ns, Tier: BillingTierBasic, Interval: BillingMonthly}, false},
+		{BillingCheckout{Subject: repo, Tier: BillingTierBasic, Interval: BillingMonthly}, true},
+		{BillingCheckout{Subject: repo, Tier: BillingTierBasic, Interval: BillingAnnual, Quantity: 4}, true},
+		{BillingCheckout{Subject: repo, Tier: BillingTierPro, Interval: BillingMonthly}, false},
+		{BillingCheckout{Subject: repo, Tier: BillingTierBasic, Interval: BillingMonthly, Quantity: -1}, false},
 		{BillingCheckout{Subject: ns, Tier: BillingTierPro, Interval: BillingAnnual}, true},
 		{BillingCheckout{Subject: ns, Tier: BillingTierPro, Interval: BillingMonthly, Quantity: 7}, true},
 		{BillingCheckout{Subject: ent, Tier: BillingTierEnterprise, Interval: BillingAnnual, Quantity: 3}, true},
@@ -148,10 +177,29 @@ func TestBillingEntitlementFollowsTheSubscriptionState(t *testing.T) {
 	if e := BestEntitlement([]BillingSubscription{pro}, now); e.Tier != BillingTierPro || e.StorageBytes != 30*GiB || e.Quantity != 3 {
 		t.Fatalf("active pro: %+v", e)
 	}
-	// A Basic subscription stored before 2026-12-05 entitles to nothing.
-	basic := BillingSubscription{Provider: BillingProviderPayPal, SubscriptionID: "I-BASIC", Tier: BillingTierBasic, Quantity: 1, Status: BillingActive, CurrentPeriodEnd: &later}
-	if e := BestEntitlement([]BillingSubscription{basic}, now); e != FreeEntitlement() {
-		t.Fatalf("basic entitles: %+v", e)
+	// Basic: 10 GiB for its repository, whatever its seats; it puts nothing
+	// on a space.
+	basic := BillingSubscription{Provider: BillingProviderPayPal, SubscriptionID: "I-BASIC", Tier: BillingTierBasic, Quantity: 3, Status: BillingActive, CurrentPeriodEnd: &later}
+	be := BestEntitlement([]BillingSubscription{basic}, now)
+	if be.Tier != BillingTierBasic || be.StorageBytes != 10*GiB || be.Quantity != 3 {
+		t.Fatalf("basic entitles: %+v", be)
+	}
+	if p := be.StoragePolicy(); p != (StoragePolicy{}) {
+		t.Fatalf("basic puts %+v on a space", p)
+	}
+	if p := RepositoryStoragePolicy(RepositoryNotCovered, be); p.Plan != RepositoryStorageBasic || p.IncludedBytes != 10*GiB || p.Validate() != nil {
+		t.Fatalf("basic repository policy %+v", p)
+	}
+	if p := RepositoryStoragePolicy(RepositoryNotCovered, FreeEntitlement()); p.Plan != RepositoryStorageFree || p.IncludedBytes != GiB {
+		t.Fatalf("free repository policy %+v", p)
+	}
+	for _, cover := range []RepositoryStorageCover{RepositoryCoveredBySpace, RepositoryCoveredByOperator} {
+		if p := RepositoryStoragePolicy(cover, be); p != (StoragePolicy{}) {
+			t.Fatalf("covered repository policy %+v", p)
+		}
+	}
+	if e := BestEntitlement([]BillingSubscription{basic, pro}, now); e.Tier != BillingTierPro {
+		t.Fatalf("pro gives more than basic: %+v", e)
 	}
 	cancelled := pro
 	cancelled.Status = BillingCancelled
@@ -207,6 +255,7 @@ func TestBillingStoragePolicies(t *testing.T) {
 	}{
 		{StoragePolicy{Plan: "basic", IncludedBytes: 10 * GiB}, true},
 		{StoragePolicy{Plan: "basic", IncludedBytes: 11 * GiB}, false},
+		{StoragePolicy{Plan: "basic", IncludedBytes: 20 * GiB}, false},
 		{StoragePolicy{Plan: "pro", IncludedBytes: 10 * GiB}, true},
 		{StoragePolicy{Plan: "pro", IncludedBytes: 100 * GiB}, true},
 		{StoragePolicy{Plan: "pro", IncludedBytes: 15 * GiB}, false},
@@ -243,15 +292,15 @@ func TestBillingPromotionEndsAfterItsLastSecond(t *testing.T) {
 	}
 }
 
-// A personal space and an organization buy Pro, an enterprise Enterprise; a
-// repository buys nothing of its own.
+// A repository buys Basic, a personal space and an organization Pro, an
+// enterprise Enterprise.
 func TestBillingKindsBuyOneTierEach(t *testing.T) {
-	for kind, want := range map[string]BillingTier{"user": BillingTierPro, "organization": BillingTierPro, "enterprise": BillingTierEnterprise} {
+	for kind, want := range map[string]BillingTier{"repository": BillingTierBasic, "user": BillingTierPro, "organization": BillingTierPro, "enterprise": BillingTierEnterprise} {
 		if got, ok := BillingKindTier(kind); !ok || got != want {
 			t.Errorf("%s buys %q %v, want %q", kind, got, ok, want)
 		}
 	}
-	for _, kind := range []string{"repository", "", "namespace"} {
+	for _, kind := range []string{"", "namespace", "team"} {
 		if got, ok := BillingKindTier(kind); ok {
 			t.Errorf("%q buys %q", kind, got)
 		}

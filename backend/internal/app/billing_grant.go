@@ -12,8 +12,8 @@ import (
 
 // BillingGrant is a plan the operator gives without payment, with cxt-admin
 // billing-grant: the operator's own accounts before billing is turned on,
-// say. A grant follows the rules of a checkout: a personal space or an
-// organization is given Pro, an enterprise account Enterprise, and a subject
+// say. A grant follows the rules of a checkout: a repository is given Basic,
+// a personal space or an organization Pro, an enterprise account Enterprise, and a subject
 // a plan already covers from above is given nothing. It is stored as a
 // subscription of provider "operator" that the server never asks a provider
 // about. It counts as the subject's one active subscription: a checkout is
@@ -22,7 +22,7 @@ type BillingGrant struct {
 	Subject domain.BillingSubject
 	// Tier is the unit's tier; empty means that one. Another is refused.
 	Tier domain.BillingTier
-	// Quantity is Pro's seats or Enterprise's bundles; at least what the
+	// Quantity is Basic's or Pro's seats, or Enterprise's bundles; at least what the
 	// subject's people need, so 0 means that.
 	Quantity int
 	// Until is when the grant ends; nil: no end.
@@ -36,7 +36,7 @@ type BillingGrant struct {
 func GrantBilling(ctx context.Context, store outbound.BillingStore, grant BillingGrant, now time.Time) (domain.BillingSubscription, error) {
 	switch {
 	case !grant.Subject.Valid():
-		return domain.BillingSubscription{}, fmt.Errorf("%w: name a space or an enterprise", domain.ErrValidation)
+		return domain.BillingSubscription{}, fmt.Errorf("%w: name a repository, a space or an enterprise", domain.ErrValidation)
 	case strings.TrimSpace(grant.Actor) == "":
 		return domain.BillingSubscription{}, fmt.Errorf("%w: name the operator who grants it", domain.ErrValidation)
 	case grant.Until != nil && !grant.Until.After(now):

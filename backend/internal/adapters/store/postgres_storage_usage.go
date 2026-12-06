@@ -23,7 +23,7 @@ func storageWriteError(err error) error {
 	}
 	if errors.As(err, &state) && state.SQLState() == "CXT01" {
 		if strings.Contains(state.Error(), "repository storage limit") {
-			return fmt.Errorf("%w: this upload would take the repository past Free's 1 GiB for each repository; upload less, remove sessions, notes or documents it no longer needs, or put its space on Pro (Settings > Billing)", domain.ErrStorageLimit)
+			return fmt.Errorf("%w: this upload would take the repository past what its plan includes (Free's 1 GiB, or Basic's 10 GiB); upload less, remove sessions, notes or documents it no longer needs, or put the repository on Basic or its space on Pro (Settings > Billing)", domain.ErrStorageLimit)
 		}
 		return fmt.Errorf("%w: this upload would take the space past what its plan includes; upload less, remove what it no longer needs, or have its plan include more, such as more Pro seats (Settings > Billing)", domain.ErrStorageLimit)
 	}

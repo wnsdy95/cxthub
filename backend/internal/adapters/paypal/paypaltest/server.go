@@ -75,6 +75,9 @@ type Server struct {
 	// PlanPrices overrides the regular price a plan answers, for tests of a
 	// plan whose prices differ from the server's.
 	PlanPrices map[string]domain.BillingCyclePrice
+	// FixedPlans answer that they take no quantity, as the fixed-price Basic
+	// plans of 2026-12-02 do.
+	FixedPlans map[string]bool
 	// Down makes every request but the token answer 503.
 	Down bool
 	// IgnoreCancel makes a cancellation answer 204 and change nothing.
@@ -124,7 +127,7 @@ func (s *Server) RefundsOf(paymentID string) []Refund {
 func New() *Server {
 	random := make([]byte, 4)
 	_, _ = rand.Read(random)
-	s := &Server{subscriptions: map[string]*Subscription{}, Requests: map[string]int{}, Bodies: map[string][]byte{}, PlanPrices: map[string]domain.BillingCyclePrice{}, prefix: strings.ToUpper(hex.EncodeToString(random)),
+	s := &Server{subscriptions: map[string]*Subscription{}, Requests: map[string]int{}, Bodies: map[string][]byte{}, PlanPrices: map[string]domain.BillingCyclePrice{}, FixedPlans: map[string]bool{}, prefix: strings.ToUpper(hex.EncodeToString(random)),
 		payments: map[string][]Payment{}, Refunds: map[string][]Refund{}, refundsByRequest: map[string]Refund{}, RefuseRefunds: map[string]bool{}}
 	s.Server = httptest.NewServer(http.HandlerFunc(s.serve))
 	return s
@@ -454,6 +457,7 @@ func (s *Server) plan(w http.ResponseWriter, id string) {
 		if price, ok := s.PlanPrices[id]; ok {
 			schedule.Regular = price
 		}
+		quantity := !s.FixedPlans[id]
 		s.mu.Unlock()
 		var cycles []map[string]any
 		sequence := 1
@@ -462,7 +466,7 @@ func (s *Server) plan(w http.ResponseWriter, id string) {
 			sequence = 2
 		}
 		cycles = append(cycles, cycleJSON(false, sequence, unit, 0, schedule.Regular))
-		writeJSON(w, http.StatusOK, map[string]any{"id": id, "product_id": "PROD-TEST", "status": "ACTIVE", "quantity_supported": true, "billing_cycles": cycles})
+		writeJSON(w, http.StatusOK, map[string]any{"id": id, "product_id": "PROD-TEST", "status": "ACTIVE", "quantity_supported": quantity, "billing_cycles": cycles})
 		return
 	}
 	writeJSON(w, http.StatusNotFound, map[string]any{"name": "RESOURCE_NOT_FOUND"})

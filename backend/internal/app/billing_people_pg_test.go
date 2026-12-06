@@ -72,48 +72,92 @@ func TestPGBillingCountsTheWritersOfASpace(t *testing.T) {
 	if n := people(namespaceSubject(aliceSpace.ID)); n != 2 {
 		t.Fatalf("alice's space after the organization: %d", n)
 	}
-	if _, err := st.BillingPeople(ctx, domain.BillingSubject{Kind: "repository", ID: repo.ID}); !errors.Is(err, domain.ErrValidation) {
-		t.Fatalf("a repository counted as a subject: %v", err)
+	// Basic counts the writers of one repository: the user of its personal
+	// space, its creator and direct writers; a viewer is none.
+	repository := func(id string) domain.BillingSubject {
+		return domain.BillingSubject{Kind: domain.BillingSubjectRepository, ID: id}
+	}
+	if n := people(repository(first.ID)); n != 2 {
+		t.Fatalf("alice and bob write to the first repository: %d", n)
+	}
+	add(second.ID, carol, domain.RoleViewer)
+	if n := people(repository(second.ID)); n != 2 {
+		t.Fatalf("alice and bob write to the second repository, carol only reads: %d", n)
+	}
+	if n := people(repository(repo.ID)); n != 2 {
+		t.Fatalf("the organization's owner and carol write to its repository: %d", n)
+	}
+	if _, err := st.BillingPeople(ctx, domain.BillingSubject{Kind: "team", ID: repo.ID}); !errors.Is(err, domain.ErrValidation) {
+		t.Fatalf("a team counted as a subject: %v", err)
 	}
 }
 
-// Basic is sold no more: a repository is no subject of its own. An account
-// that owns a repository of a space it does not manage sees nothing of it on
-// the billing page and manages no plan of that space; the owner of the space
-// sees their personal space, then the organization.
-func TestPGBillingListsSpacesAndEnterprisesOnly(t *testing.T) {
+// Basic is bought for each writer of one repository of an organization: the
+// organization's owners, its members when the default repository role
+// writes, the repository's own writers, and the members of a team granted
+// write access to it. Writers of another repository of the organization do
+// not count.
+func TestPGBillingCountsTheWritersOfARepository(t *testing.T) {
 	_, st, _ := collaborationPG(t)
 	ctx := systemTestContext()
-	ids := NewIdentityService(auth.NewDevVerifier(), st)
-	creator, creatorSpace := billingStoreUser(t, ids, "creator")
-	owner, ownerSpace := billingStoreUser(t, ids, "elsewhere")
-	org, err := ids.CreateOrganization(ctx, creator, "Elsewhere Org", "elsewhere-org-"+domain.NewID("")[:10])
+	f := makeTeamFixture(t, st)
+	s := f.identity
+	subject := domain.BillingSubject{Kind: domain.BillingSubjectRepository, ID: f.repository.ID}
+	people := func(subject domain.BillingSubject) int {
+		t.Helper()
+		n, err := st.BillingPeople(ctx, subject)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	if n := people(subject); n != 1 {
+		t.Fatalf("the organization's owner alone writes: %d", n)
+	}
+	other, err := s.CreateOrganizationRepository(ctx, f.owner, f.organization.ID, "Web")
 	if err != nil {
 		t.Fatal(err)
 	}
-	repo, err := ids.CreateOrganizationRepository(ctx, creator, org.ID, "shared-"+domain.NewID("")[:8])
+	if err := st.AddMember(ctx, domain.Membership{RepositoryID: other.ID, UserID: f.outsider.ID, Role: domain.RoleMember, CreatedAt: time.Now().UTC()}); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.AddMember(ctx, domain.Membership{RepositoryID: f.repository.ID, UserID: f.outsider.ID, Role: domain.RoleViewer, CreatedAt: time.Now().UTC()}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.UpdateTeamMember(ctx, f.owner.ID, f.organization.ID, f.team.ID, f.member.ID, domain.TeamMember); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SetTeamRepository(ctx, f.owner.ID, f.organization.ID, f.team.ID, other.ID, domain.RoleMember); err != nil {
+		t.Fatal(err)
+	}
+	if n := people(subject); n != 1 {
+		t.Fatalf("another repository's writers count: %d", n)
+	}
+	if n := people(domain.BillingSubject{Kind: domain.BillingSubjectRepository, ID: other.ID}); n != 3 {
+		t.Fatalf("the other repository: its owner, the outsider and the team's member: %d", n)
+	}
+	if err := s.SetTeamRepository(ctx, f.owner.ID, f.organization.ID, f.team.ID, f.repository.ID, domain.RoleMember); err != nil {
+		t.Fatal(err)
+	}
+	if n := people(subject); n != 2 {
+		t.Fatalf("a team granted write access: %d", n)
+	}
+	if err := s.SetTeamRepository(ctx, f.owner.ID, f.organization.ID, f.team.ID, f.repository.ID, domain.RoleViewer); err != nil {
+		t.Fatal(err)
+	}
+	if n := people(subject); n != 1 {
+		t.Fatalf("a team granted read access: %d", n)
+	}
+	policy, err := s.GetOrganizationPolicy(ctx, f.owner.ID, f.organization.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := st.AddMember(ctx, domain.Membership{RepositoryID: repo.ID, UserID: owner.ID, Role: domain.RoleOwner, CreatedAt: time.Now().UTC()}); err != nil {
+	policy.DefaultRepositoryRole = domain.RoleMember
+	if _, err := s.UpdateOrganizationPolicy(ctx, f.owner.ID, policy); err != nil {
 		t.Fatal(err)
 	}
-	managed, err := st.BillingManagedSubjects(ctx, owner.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(managed) != 1 || managed[0].Subject != namespaceSubject(ownerSpace.ID) || managed[0].Kind != "user" {
-		t.Fatalf("a repository owner elsewhere manages %+v", managed)
-	}
-	if ok, err := st.BillingCanManage(ctx, owner.ID, namespaceSubject(org.NamespaceID)); err != nil || ok {
-		t.Fatalf("a repository owner manages the organization's plan: %v %v", ok, err)
-	}
-	mine, err := st.BillingManagedSubjects(ctx, creator.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(mine) != 2 || mine[0].Subject != namespaceSubject(creatorSpace.ID) || mine[1].Subject != namespaceSubject(org.NamespaceID) || mine[1].Kind != "organization" {
-		t.Fatalf("the creator manages %+v", mine)
+	if n := people(subject); n != 2 {
+		t.Fatalf("the organization's members write by default: %d", n)
 	}
 }
 

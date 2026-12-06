@@ -55,10 +55,10 @@ and offline tooling; production roots do not receive its apply capability.
 
 ## Current release catalog
 
-This source release requires the complete 186-file SQL bundle, from
-`0001_init.sql` through `0187_setting_change_requests.sql` (0186 is not
+This source release requires the complete 187-file SQL bundle, from
+`0001_init.sql` through `0188_billing_basic_repository_seats.sql` (0186 is not
 used). Its catalog digest is
-`e03850e5dface58b2354cde192cbacabd0a9f5ca18f1f742dddfdca552e74c92`, matching
+`cbb4b78017396e28d9937b9392dab98c2b89019166c68e61c989ca5a3cd2bd0b`, matching
 `releasedMigrationCatalogSHA256` in
 `backend/internal/adapters/store/migration_manifest.go`. Ship that exact bundle
 with the corresponding API, MCP, worker and operator artifacts. The current
@@ -655,6 +655,60 @@ with its owners and rights, rotate the epoch of every restored repository as
 for [Upgrading to 0171](#upgrading-to-0171), and start the previous release
 against it. What was written after the backup is lost; the usage comes back
 when each cxt uploads its sessions again.
+
+### Upgrading to 0188
+
+A database that holds 0187 needs only 0188. Basic is sold again, for one
+repository, by seat (see [pricing](PRICING.md)): $6 a month for each person
+with write access to the repository, with 10 GiB for the repository whatever
+its seats. 0188 replaces the check of `storage_repository_accounts`
+(`storage_repository_accounts_free_plan`, 0183) with
+`storage_repository_accounts_plan`, which also takes Basic at 10 GiB, and
+replaces `cxt_billing_put_repository_policy` so that it puts Basic's 10 GiB
+on a repository again. `CREATE OR REPLACE` keeps the function's owner and the
+rights `schemas/db/runtime_rights/0179.sql` gave, so there is no rights step.
+A Basic subscription for a repository is already allowed by
+`billing_subscriptions_unit` (0174), and the space's function
+`cxt_billing_put_policy` is unchanged. 0188 changes no row and destroys
+nothing.
+
+Replacing the check takes an `ACCESS EXCLUSIVE` lock on
+`storage_repository_accounts` while it reads the table once, one row per
+repository; no other table is locked. On local PostgreSQL 16 the whole
+migration took about 20 ms with 200,000 repository accounts (17 to 22 ms in
+three runs; the rest of the file under 2 ms), so an upload that commits
+during it waits that long.
+
+Create the four Basic plans at PayPal before the window (`TIERS=BASIC
+scripts/paypal-billing-setup.sh sandbox|live OUT_DIR`, with `PRODUCT_ID` of
+the existing product) and set the four `PAYPAL_PLAN_BASIC_*` variables of
+`cxthub-api` to them. They are optional: without them, or while they still
+name the fixed-price Basic plans of 2026-12-02, billing stays on, Pro and
+Enterprise are sold, and only Basic's checkout is refused (`503
+billing_plan_unverified`, and `billing: plans refused for checkout until they
+match the server's prices: PAYPAL_PLAN_BASIC_... (quantity not supported)` in
+the API log on each pass, or `billing: Basic is not sold until ... are set`
+at start).
+
+The window is the one for [0187](#upgrading-to-0187) without the rights step:
+stop the API and MCP of the previous release, take a schema-only backup with
+rights, apply with the operator image of this release
+(`{"mode":"apply","applied":1,"verified":true}`), check without `--apply`,
+and deploy both services of this release (each logs `schema: verified`). To
+see that it worked, as the operator:
+
+```sql
+SELECT version FROM schema_migrations WHERE version = '0188_billing_basic_repository_seats.sql';
+SELECT pg_get_constraintdef(oid) FROM pg_constraint
+ WHERE conrelid = 'public.storage_repository_accounts'::regclass AND conname = 'storage_repository_accounts_plan';
+SELECT pg_get_functiondef('public.cxt_billing_put_repository_policy(text, text, bigint)'::regprocedure) LIKE '%''basic'' THEN new_included = 10737418240%';  -- true
+```
+
+0188 cannot be rolled back by deploying the previous release: its API, MCP and
+`cxt-admin migrate` verify the migration catalog at start and refuse a
+database that holds 0188 (`schema mismatch`). As it changes no row, a fault
+is fixed forward; going back means restoring the backup taken before
+`--apply`.
 
 ### Upgrading to 0187
 

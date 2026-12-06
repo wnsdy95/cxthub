@@ -16,11 +16,12 @@ import (
 	"github.com/wnsdy95/cxthub/backend/internal/ports/outbound"
 )
 
-// Billing on a hosted CXTHub. A space (a personal space or an organization)
-// buys Pro for its writers, and an enterprise account buys Enterprise for its
-// people, at the payment provider (PayPal); the server keeps what the provider last said about each
-// subscription and turns it into what the space may hold (its storage
-// policy) and, for an enterprise, whether its settings may be changed.
+// Billing on a hosted CXTHub. A repository buys Basic for its writers, a
+// space (a personal space or an organization) buys Pro for its writers, and
+// an enterprise account buys Enterprise for its people, at the payment
+// provider (PayPal); the server keeps what the provider last said about each
+// subscription and turns it into what the repository or space may hold (its
+// storage policy) and, for an enterprise, whether its settings may be changed.
 //
 // The provider is the only source of a subscription's state. A checkout
 // creates the subscription with the space as its custom_id and stores it
@@ -29,14 +30,17 @@ import (
 // once its signature is verified by the provider, only names a subscription
 // for the server to read again; and a periodic pass reads again those a
 // webhook may have missed. Prices are held by the provider plans: the server
-// maps each of its eight configured plan IDs to a tier, an interval and the
+// maps each of its twelve configured plan IDs to a tier, an interval and the
 // promotion, and reads each plan back to check its prices against
 // domain.BillingPlanKey.Schedule. A checkout on a plan that has not been
-// checked is refused.
+// checked is refused. Basic's four plans are optional
+// (domain.BillingPlanKey.Optional): missing, malformed or refused, they leave
+// Pro and Enterprise on sale and refuse only Basic's checkout.
 
 // BillingConfig is a complete billing configuration.
 type BillingConfig struct {
-	// Plans maps each of the eight plan keys to its provider plan ID.
+	// Plans maps each of the twelve plan keys to its provider plan ID; an
+	// optional one may be missing.
 	Plans     map[domain.BillingPlanKey]string
 	Promotion domain.BillingPromotion
 	// ReturnURL is the billing settings page the provider sends the
@@ -129,8 +133,8 @@ func (b *BillingService) EndCoveredPlans(ctx context.Context, scope *domain.Bill
 	return errors.Join(errs...)
 }
 
-// PutRepositoryStoragePolicy puts one repository's storage policy (Free's
-// 1 GiB, or none where its space's plan covers it).
+// PutRepositoryStoragePolicy puts one repository's storage policy (Basic's
+// 10 GiB, Free's 1 GiB, or none where its space's plan covers it).
 func (b *BillingService) PutRepositoryStoragePolicy(ctx context.Context, repositoryID string) error {
 	_, err := b.store.ApplyRepositoryStoragePolicy(ctx, repositoryID, b.now())
 	return err
@@ -149,8 +153,9 @@ type BillingService struct {
 
 var _ EnterpriseSettingsPolicy = (*BillingService)(nil)
 
-// NewBillingService checks a configuration: every plan key has a distinct
-// provider plan ID.
+// NewBillingService checks a configuration: every required plan key has a
+// distinct provider plan ID. An optional key whose ID is missing, malformed
+// or another key's is left out, and its plans are never sold.
 func NewBillingService(provider outbound.BillingProvider, store outbound.BillingStore, config BillingConfig) (*BillingService, error) {
 	if provider == nil || store == nil {
 		return nil, domain.ErrBillingUnavailable
@@ -162,16 +167,33 @@ func NewBillingService(provider outbound.BillingProvider, store outbound.Billing
 		return nil, fmt.Errorf("%w: the enterprise grace cannot be negative", domain.ErrValidation)
 	}
 	byPlanID := map[string]domain.BillingPlanKey{}
-	for _, key := range domain.BillingPlanKeys() {
+	plans := map[domain.BillingPlanKey]string{}
+	keys := domain.BillingPlanKeys()
+	// The required plans first, so that an optional one never takes the ID
+	// of a required one.
+	sort.SliceStable(keys, func(i, j int) bool { return !keys[i].Optional() && keys[j].Optional() })
+	for _, key := range keys {
 		id := config.Plans[key]
-		if !billingProviderID.MatchString(id) {
-			return nil, fmt.Errorf("%w: %s is not a PayPal plan ID", domain.ErrValidation, key.EnvName())
+		if key.Optional() && id == "" {
+			continue
 		}
-		if prior, ok := byPlanID[id]; ok {
-			return nil, fmt.Errorf("%w: %s and %s name the same plan", domain.ErrValidation, prior.EnvName(), key.EnvName())
+		problem := ""
+		if !billingProviderID.MatchString(id) {
+			problem = key.EnvName() + " is not a PayPal plan ID"
+		} else if prior, ok := byPlanID[id]; ok {
+			problem = prior.EnvName() + " and " + key.EnvName() + " name the same plan"
+		}
+		if problem != "" {
+			if !key.Optional() {
+				return nil, fmt.Errorf("%w: %s", domain.ErrValidation, problem)
+			}
+			log.Printf("billing: %s; %s tier is not sold", problem, key.Tier)
+			continue
 		}
 		byPlanID[id] = key
+		plans[key] = id
 	}
+	config.Plans = plans
 	return &BillingService{provider: provider, store: store, config: config, byPlanID: byPlanID, now: func() time.Time { return time.Now().UTC() },
 		verified: map[domain.BillingPlanKey]bool{}}, nil
 }
@@ -180,12 +202,16 @@ var billingProviderID = regexp.MustCompile(`^[A-Za-z0-9-]{1,64}$`)
 
 // VerifyPlans reads every configured plan from the provider and marks the
 // ones whose cycles and prices are the server's. It answers the plans that
-// do not match, by configuration name.
+// do not match, by configuration name. An optional plan that is not
+// configured is not read.
 func (b *BillingService) VerifyPlans(ctx context.Context) ([]string, error) {
 	var mismatched []string
 	var failed error
 	for _, key := range domain.BillingPlanKeys() {
 		if b.planVerified(key) {
+			continue
+		}
+		if _, ok := b.config.Plans[key]; !ok {
 			continue
 		}
 		plan, err := b.provider.GetPlan(ctx, b.config.Plans[key])
@@ -260,7 +286,7 @@ func (b *BillingService) Catalog() domain.BillingCatalog {
 	now := b.now()
 	out := domain.BillingCatalog{PromotionUntil: b.config.Promotion.Until, PromotionActive: b.config.Promotion.Active(now)}
 	out.Plans = append(out.Plans, domain.BillingCatalogPlan{Terms: domain.FreeTerms, Available: true})
-	for _, tier := range []domain.BillingTier{domain.BillingTierPro, domain.BillingTierEnterprise} {
+	for _, tier := range []domain.BillingTier{domain.BillingTierBasic, domain.BillingTierPro, domain.BillingTierEnterprise} {
 		terms, _ := domain.BillingTerms(tier)
 		schedule := func(interval domain.BillingInterval, promo bool) *domain.BillingSchedule {
 			s := domain.BillingPlanKey{Tier: tier, Interval: interval, Promo: promo}.Schedule()
@@ -301,7 +327,8 @@ func (b *BillingService) promotionFor(ctx context.Context, account string, subs 
 }
 
 // manage refuses an account that does not manage a subject: a personal
-// space's user, an organization's owners, an enterprise's owners.
+// space's user, an organization's owners, an enterprise's owners, and for a
+// repository also every account with its owner role.
 func (b *BillingService) manage(ctx context.Context, account string, subject domain.BillingSubject) error {
 	if !subject.Valid() {
 		return fmt.Errorf("%w: choose a space", domain.ErrValidation)
@@ -311,7 +338,7 @@ func (b *BillingService) manage(ctx context.Context, account string, subject dom
 		return err
 	}
 	if !ok {
-		return fmt.Errorf("%w: only the owners of a space manage its plan", domain.ErrForbidden)
+		return fmt.Errorf("%w: only the owners of a space or repository manage its plan", domain.ErrForbidden)
 	}
 	return nil
 }
@@ -344,7 +371,8 @@ func (b *BillingService) space(ctx context.Context, info outbound.BillingSubject
 	if err != nil {
 		return domain.BillingSpace{}, err
 	}
-	out := domain.BillingSpace{Subject: info.Subject, Kind: info.Kind, Slug: info.Slug, Name: info.Name, Entitlement: domain.BestEntitlement(subs, now)}
+	out := domain.BillingSpace{Subject: info.Subject, Kind: info.Kind, Slug: info.Slug, Name: info.Name, Parent: info.Parent, Elsewhere: info.Elsewhere,
+		Entitlement: domain.BestEntitlement(subs, now)}
 	if out.CoveredBy, err = b.store.BillingCoveredBy(ctx, info.Subject, now); err != nil {
 		return domain.BillingSpace{}, err
 	}
@@ -415,9 +443,11 @@ func (b *BillingService) returnURLs() (string, string) {
 }
 
 // Checkout creates a subscription at the provider and answers where the
-// subscriber approves it: Pro for a personal space or an organization,
-// Enterprise for an enterprise account. An organization of an enterprise on
-// Enterprise buys nothing. The promotion plan is used while the promotion
+// subscriber approves it: Basic for a repository, Pro for a personal space
+// or an organization, Enterprise for an enterprise account. A subject already
+// covered from above (a repository of a space on Pro or with a plan the
+// operator provisioned; an organization, or its repository, of an enterprise
+// on Enterprise) buys nothing. The promotion plan is used while the promotion
 // runs, for a subject that never had an active subscription and an account
 // that never had the promotion. A checkout buys at least the seats or bundles
 // the subject's people need.
@@ -441,6 +471,9 @@ func (b *BillingService) Checkout(ctx context.Context, account string, checkout 
 		return domain.BillingRedirect{}, err
 	}
 	if covered != "" {
+		if covered == domain.BillingCoveredByOperator {
+			return domain.BillingRedirect{}, fmt.Errorf("%w: the plan of its space already covers this %s", domain.ErrConflict, info.Kind)
+		}
 		return domain.BillingRedirect{}, fmt.Errorf("%w: %s already covers this %s", domain.ErrConflict, covered, info.Kind)
 	}
 	terms, _ := domain.BillingTerms(checkout.Tier)
@@ -495,6 +528,8 @@ func billingKindName(kind string) string {
 		return "an organization"
 	case "enterprise":
 		return "an enterprise"
+	case "repository":
+		return "a repository"
 	}
 	return "this space"
 }
@@ -1019,7 +1054,7 @@ func (b *BillingService) Refresh(ctx context.Context, limit int) (int, error) {
 	return read, nil
 }
 
-// CheckQuantities compares each active Pro and Enterprise subscription's
+// CheckQuantities compares each active Basic, Pro and Enterprise subscription's
 // seats or bundles with its subject's people. A subscription short of them is
 // marked due at its next payment (the owners are asked, on the billing page,
 // to approve the quantity that covers them); one that covers its people
@@ -1077,6 +1112,63 @@ func (b *BillingService) checkQuantity(ctx context.Context, s domain.BillingSubs
 	return nil
 }
 
+// StopCoveredRenewals stops at PayPal the renewal of a repository's Basic
+// that a plan above it now covers: its space bought Pro, its organization's
+// enterprise is on Enterprise, or the operator provisioned a plan on its
+// space. The Basic stays until the end of the period paid for, and nothing is
+// refunded; the covering plan holds the repository from then on (its storage
+// follows the covering plan at once). An organization's own Pro that its
+// enterprise's Enterprise plan covers ends at once instead
+// (EndCoveredPlans), and the rest of its period is refunded.
+func (b *BillingService) StopCoveredRenewals(ctx context.Context) error {
+	subs, err := b.store.RenewingSubscriptions(ctx)
+	if err != nil {
+		return err
+	}
+	var errs []error
+	for _, sub := range subs {
+		if sub.Subject.Kind != domain.BillingSubjectRepository || sub.EndedAt != nil {
+			continue
+		}
+		covered, err := b.store.BillingCoveredBy(ctx, sub.Subject, b.now())
+		if err != nil {
+			errs = append(errs, err)
+			continue
+		}
+		if covered == "" {
+			continue
+		}
+		reason := "Covered by the " + string(covered) + " plan of the space it is in on CXTHub"
+		if covered == domain.BillingCoveredByOperator {
+			reason = "Covered by the plan of the space it is in on CXTHub"
+		}
+		if err := b.provider.CancelSubscription(ctx, sub.SubscriptionID, reason); errors.Is(err, domain.ErrNotFound) {
+			// As Refresh: a subscription the provider does not know (a
+			// sandbox one after the switch to live) has nothing to stop.
+			log.Printf("billing: subscription %s is unknown to the provider; no renewal to stop", sub.SubscriptionID)
+			continue
+		} else if err != nil && !errors.Is(err, domain.ErrConflict) {
+			errs = append(errs, err)
+			continue
+		}
+		read, err := b.provider.GetSubscription(ctx, sub.SubscriptionID)
+		if err != nil {
+			errs = append(errs, err)
+			continue
+		}
+		if read.CustomID != sub.Subject.String() {
+			errs = append(errs, fmt.Errorf("%w: paypal answered another subject's subscription", domain.ErrBillingProvider))
+			continue
+		}
+		if _, _, err := b.sync(ctx, read, nil); err != nil {
+			errs = append(errs, err)
+			continue
+		}
+		log.Printf("billing: renewal stopped: %s is covered by %s; its plan stays until the period paid for ends", sub.Subject.String(), covered)
+	}
+	return errors.Join(errs...)
+}
+
 // EndOtherEnvironments ends, while billing runs in live, the subscriptions
 // recorded as made in the sandbox that live PayPal does not know (a read
 // answers 404): they stop entitling, with nothing to cancel or refund. It
@@ -1122,7 +1214,8 @@ func (b *BillingService) EndOtherEnvironments(ctx context.Context) error {
 // Pass is one run of billing's periodic work: check plans not yet checked,
 // note when billing started, put each space's plan on it (a new space, an
 // organization joining an enterprise, a cancelled subscription's period
-// ending), read again what a webhook may have missed, compare seats and
+// ending), stop the renewal of a repository's Basic that a plan above it
+// covers, read again what a webhook may have missed, compare seats and
 // bundles with people, forget events the provider no longer delivers again,
 // and tell the operator about spaces past the fair-use alert.
 func (b *BillingService) Pass(ctx context.Context) error {
@@ -1140,6 +1233,7 @@ func (b *BillingService) Pass(ctx context.Context) error {
 	if _, err := b.store.ApplyBillingPolicies(ctx, nil, b.now()); err != nil {
 		errs = append(errs, err)
 	}
+	errs = append(errs, b.StopCoveredRenewals(ctx))
 	errs = append(errs, b.SettleCoverageRefunds(ctx))
 	if _, err := b.Refresh(ctx, 20); err != nil {
 		errs = append(errs, err)
