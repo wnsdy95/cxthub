@@ -909,6 +909,30 @@ h4.session-divider { margin: 10px 0; font-size: 0.72rem; font-weight: 500; color
 .pricing-steps strong { margin-top: 18px; color: var(--ink); font-size: 0.92rem; }
 .pricing-steps span { color: var(--muted); font-size: 0.78rem; line-height: 1.65; }
 
+/* The plans side by side, and the questions people ask before paying. */
+.pricing-matrix-section { padding: 96px 0 0; }
+.pricing-matrix-scroll { margin-top: 28px; overflow-x: auto; overscroll-behavior-inline: contain; scrollbar-width: thin;
+  border: 1px solid var(--line); border-radius: 12px; background: var(--bg); }
+.pricing-matrix { width: 100%; min-width: 760px; border-collapse: collapse; font-size: 0.8rem; }
+.pricing-matrix th, .pricing-matrix td { padding: 12px 16px; border-bottom: 1px solid var(--line); text-align: left; vertical-align: top; line-height: 1.45; }
+.pricing-matrix thead th { background: var(--hover); color: var(--ink); font-size: 0.82rem; font-weight: 600; }
+.pricing-matrix tbody th[scope="row"] { position: sticky; left: 0; z-index: 1; width: 22%; background: var(--bg); color: var(--text); font-weight: 500; box-shadow: 1px 0 0 var(--line); }
+.pricing-matrix td { color: var(--text); }
+.pricing-matrix td.pricing-matrix-price { color: var(--ink); font-weight: 600; }
+.pricing-matrix th.pricing-matrix-group { background: var(--hover); color: var(--text-muted); font-size: 0.7rem; font-weight: 600; letter-spacing: 0.04em; text-transform: uppercase; }
+.pricing-matrix tbody:last-child tr:last-child > * { border-bottom: 0; }
+.pricing-yes, .pricing-no { font-family: var(--mono); font-weight: 700; }
+.pricing-yes { color: var(--ok); }
+.pricing-no { color: var(--text-muted); }
+.pricing-faq { max-width: 780px; padding: 96px 0 0; }
+.pricing-faq h2 { margin: 0 0 22px; color: var(--ink); font-size: clamp(1.9rem, 4vw, 2.75rem); line-height: 1.12; letter-spacing: -0.04em; }
+.pricing-question { border-top: 1px solid var(--line); }
+.pricing-question:last-of-type { border-bottom: 1px solid var(--line); }
+.pricing-question summary { padding: 16px 0; color: var(--ink); font-size: 0.95rem; font-weight: 600; line-height: 1.45; cursor: pointer; }
+.pricing-question p { margin: 0 0 16px; color: var(--text); font-size: 0.86rem; line-height: 1.7; }
+.pricing-question p.pricing-question-link { margin-top: -6px; font-size: 0.8rem; }
+.pricing-question p a { color: var(--text); }
+
 @media (max-width: 960px) {
   /* The links stay reachable: a row under the header that scrolls sideways. */
   .landing-header { flex-wrap: wrap; height: auto; min-height: 64px; }
@@ -965,6 +989,8 @@ h4.session-divider { margin: 10px 0; font-size: 0.72rem; font-weight: 500; color
   .pricing-free > strong { font-size: 3.6rem; }
   .pricing-tiers { grid-template-columns: 1fr; }
   .pricing-explainer { padding: 78px 0 62px; }
+  .pricing-matrix-section, .pricing-faq { padding-top: 64px; }
+  .pricing-matrix th, .pricing-matrix td { padding: 10px 12px; }
   .pricing-steps li { padding: 22px 20px; }
 
   .role-capabilities { padding: 13px 12px 12px; }
@@ -1123,6 +1149,26 @@ details.memory-box > summary { cursor: pointer; color: #8957e5; list-style: reve
 .anchor-failure, .anchor-notice { margin: 0 0 10px; padding: 8px 12px; border: 1px solid rgba(180, 69, 44, 0.35); border-radius: 8px; color: var(--text); font-size: 0.84rem; }
 .anchor-failure p, .anchor-notice p { margin: 0; }
 .anchor-failure p + p, .anchor-notice p + p, .anchor-notice pre { margin-top: 4px; }
+/* The pushes that wait for a computer with cxt to report them, at the top of the Sessions tab. */
+.anchor-waiting { margin: 0 0 12px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 8px; font-size: 0.84rem; }
+.anchor-waiting h5, .anchor-waiting h6 { margin: 0 0 6px; }
+.anchor-waiting h6 { margin-top: 10px; font-size: 0.8rem; }
+.anchor-waiting ul { margin: 0; padding: 0; list-style: none; display: grid; gap: 6px; }
+.anchor-waiting li { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; min-width: 0; overflow-wrap: anywhere; }
+.anchor-waiting p { margin: 0; }
+.collector-name { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 6px; min-width: 0; overflow-wrap: anywhere; }
+.collector-rename { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; width: 100%; }
+.collector-rename input { flex: 1 1 12em; min-width: 0; max-width: 100%; }
+.collector-rename p { flex-basis: 100%; }
+.collector-wait { margin-top: 10px; }
+.collector-wait label { display: block; font-weight: 600; margin-bottom: 4px; }
+.collector-wait-row { display: flex; align-items: center; gap: 10px; }
+.collector-wait-row input[type="range"] { flex: 1 1 auto; min-width: 0; width: 100%; min-height: 32px; }
+.collector-wait-row output { flex: 0 0 auto; min-width: 6.5em; text-align: right; font-variant-numeric: tabular-nums; }
+.anchor-wait-line { margin: 0 0 10px; font-size: 0.84rem; }
+.anchor-wait-line p { margin: 0; }
+.anchor-wait-change summary { cursor: pointer; display: inline; font-size: 0.8rem; }
+.anchor-origin-own { margin: 4px 0 0; padding: 0; list-style: none; }
 .anchor-notice .button-link { display: inline-block; padding: 4px 11px; border: 1px solid var(--ink); border-radius: 6px; color: var(--ink); font-size: 0.78rem; font-weight: 500; text-decoration: none; }
 .anchor-notice .button-link:hover { background: var(--hover); }
 .anchor-failure summary { margin-top: 4px; color: var(--muted); font-size: 0.76rem; cursor: pointer; }

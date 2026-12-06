@@ -22,12 +22,24 @@ const RecordedPushLimit = 200
 // CollectorReport is what the collector of this computer tells the server
 // about itself: the newest pushes this clone made, and what went wrong in its
 // run, empty when nothing did. With it the server can say of a push that came
-// without a session whether it was made where cxt runs.
+// without a session whether it was made where cxt runs. A collector in a
+// cloud session names the session, and says its computer is short-lived: the
+// server tells it apart by the session, not by the machine's name, which
+// every cloud session shares.
 type CollectorReport struct {
-	Machine  string         `json:"machine,omitempty"`
-	Version  string         `json:"cxt_version,omitempty"`
-	RunError string         `json:"run_error,omitempty"`
-	Pushes   []RecordedPush `json:"pushes"`
+	Machine    string                 `json:"machine,omitempty"`
+	Version    string                 `json:"cxt_version,omitempty"`
+	RunError   string                 `json:"run_error,omitempty"`
+	Cloud      *CollectorCloudSession `json:"cloud_session,omitempty"`
+	ShortLived bool                   `json:"short_lived,omitempty"`
+	Pushes     []RecordedPush         `json:"pushes"`
+}
+
+// WithoutCloud is the report as a server from before cloud collectors takes
+// it: without the session and without saying the computer is short-lived.
+func (r CollectorReport) WithoutCloud() CollectorReport {
+	r.Cloud, r.ShortLived = nil, false
+	return r
 }
 
 // The server takes a version of at most 64 bytes and an error of at most 512,

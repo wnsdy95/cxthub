@@ -22,12 +22,14 @@ const (
 	runtimeRights0182 = "../../../../schemas/db/runtime_rights/0182.sql"
 	runtimeRights0184 = "../../../../schemas/db/runtime_rights/0184.sql"
 	runtimeRights0187 = "../../../../schemas/db/runtime_rights/0187.sql"
+	runtimeRights0189 = "../../../../schemas/db/runtime_rights/0189.sql"
 )
 
 var (
 	runtimeRightsList    = regexp.MustCompile(`(?s)new_tables text\[\] := ARRAY\[(.*?)\];`)
 	runtimeRightsDeletes = regexp.MustCompile(`(?s)deleted_from text\[\] := ARRAY\[(.*?)\];`)
 	runtimeRightsWriters = regexp.MustCompile(`(?s)writers_only text\[\] := ARRAY\[(.*?)\];`)
+	runtimeRightsLater   = regexp.MustCompile(`(?s)later_deletes text\[\] := ARRAY\[(.*?)\];`)
 	runtimeRightsFuncs   = regexp.MustCompile(`(?s)functions text\[\] := ARRAY\[(.*?)\];`)
 	runtimeRightsFunc    = regexp.MustCompile(`'([a-z_][a-z0-9_]*\([a-z, \[\]]*\))'`)
 	migrationCreatesFunc = regexp.MustCompile(`(?im)^\s*CREATE\s+(?:OR\s+REPLACE\s+)?FUNCTION\s+(?:public\.)?([a-z_][a-z0-9_]*)\(([^)]*)\)`)
@@ -65,6 +67,25 @@ func runtimeRightsWritersOnly(t *testing.T, path string) []string {
 func runtimeRightsDeleted(t *testing.T, path string) []string {
 	t.Helper()
 	return runtimeRightsNames(t, path, runtimeRightsDeletes)
+}
+
+// runtimeRightsLaterDeletes reads the tables of earlier migrations a script
+// lets writers delete from; most scripts name none.
+func runtimeRightsLaterDeletes(t *testing.T, path string) []string {
+	t.Helper()
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	list := runtimeRightsLater.FindSubmatch(raw)
+	if list == nil {
+		return nil
+	}
+	var names []string
+	for _, name := range runtimeRightsName.FindAllSubmatch(list[1], -1) {
+		names = append(names, string(name[1]))
+	}
+	return names
 }
 
 func runtimeRightsNames(t *testing.T, path string, pattern *regexp.Regexp) []string {
@@ -401,6 +422,12 @@ func checkRuntimeRightsDeletes(t *testing.T, script string) {
 			}
 		}
 	}
+	// A later script gives DELETE on some tables of earlier ones.
+	if script != runtimeRights0189 {
+		for _, name := range runtimeRightsLaterDeletes(t, runtimeRights0189) {
+			delete(deleted, name)
+		}
+	}
 	var want []string
 	for name := range deleted {
 		want = append(want, name)
@@ -415,5 +442,46 @@ func checkRuntimeRightsDeletes(t *testing.T, script string) {
 		if !new[name] {
 			t.Fatalf("%s is not a table the script gives rights on", name)
 		}
+	}
+}
+
+// The rights script of migration 0189 names the table 0189 creates, and no
+// other; lets writers delete from it, as a member removes the name they gave
+// a collector; keeps it from accounts that only read repos; and lets writers
+// delete from reported_collectors, where the server forgets short-lived
+// collectors, which the script of 0161 to 0170 did not. 0188 creates no
+// table.
+func TestRuntimeRights0189NameTheTableTheMigrationCreates(t *testing.T) {
+	if created := migrationTables(t, 188, 188); len(created) != 0 {
+		t.Fatalf("0188 creates %v, which no rights script names", created)
+	}
+	want := migrationTables(t, 189, 189)
+	got := runtimeRightsTables(t, runtimeRights0189)
+	slices.Sort(got)
+	if !slices.Equal(want, []string{"collector_names"}) || !slices.Equal(got, want) {
+		t.Fatalf("the script gives rights on\n%v\nthe migration creates\n%v", got, want)
+	}
+	checkRuntimeRightsDeletes(t, runtimeRights0189)
+	if writersOnly := runtimeRightsWritersOnly(t, runtimeRights0189); !slices.Equal(writersOnly, want) {
+		t.Fatalf("the script lets readers read %v of %v", writersOnly, want)
+	}
+	if later := runtimeRightsLaterDeletes(t, runtimeRights0189); !slices.Equal(later, []string{"reported_collectors"}) {
+		t.Fatalf("the script lets writers delete from the earlier tables %v", later)
+	}
+	sources, err := filepath.Glob("postgres*.go")
+	if err != nil || len(sources) == 0 {
+		t.Fatalf("store sources: %v %v", sources, err)
+	}
+	deletes := regexp.MustCompile(`(?i)\bDELETE\s+FROM\s+(?:public\.)?reported_collectors\b`)
+	found := false
+	for _, source := range sources {
+		raw, err := os.ReadFile(source)
+		if err != nil {
+			t.Fatal(err)
+		}
+		found = found || (!strings.HasSuffix(source, "_test.go") && deletes.Match(raw))
+	}
+	if !found {
+		t.Fatal("the store no longer deletes from reported_collectors: the script need not let it")
 	}
 }

@@ -166,7 +166,9 @@ test('the pricing page shows four plans, Basic and Pro per writer, and what Ente
   const unlimited = html.match(/<li><strong>[^<]+<\/strong><\/li>/g) ?? [];
   assert.equal(unlimited.length, 4, 'every card says teammates are unlimited');
   assert.doesNotMatch(html, /class="pricing-compare"/, 'no comparison by people');
-  assert.equal((html.match(/class="pricing-soon"/g) ?? []).length, ENTERPRISE_FEATURES.filter((f) => !f.ready).length);
+  // The cards say what is coming; the comparison table repeats it, so only the cards are counted here.
+  const cards = (html.match(/<article[\s\S]*?<\/article>/g) ?? []).join('');
+  assert.equal((cards.match(/class="pricing-soon"/g) ?? []).length, ENTERPRISE_FEATURES.filter((f) => !f.ready).length);
   assert.ok(ENTERPRISE_FEATURES.filter((f) => !f.ready).length > 0 && ENTERPRISE_FEATURES.some((f) => f.ready));
   const unit = (locale: 'en' | 'ko', tier: 'free' | 'basic' | 'pro' | 'enterprise', size: string) => translate(locale, `pricing.unit_${tier}`, { size, bundle: '$190', period: translate(locale, 'pricing.perMonth') });
   for (const [tier, size] of [['free', '1 GiB'], ['basic', '10 GiB'], ['pro', '10 GiB'], ['enterprise', '0 GiB']] as const) {

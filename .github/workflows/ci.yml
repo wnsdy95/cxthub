@@ -287,12 +287,20 @@ jobs:
   # cli-windows has passed on main several times in a row, a failure here
   # shows on the job but does not fail the run; then remove continue-on-error
   # so that it gates like every other job.
+  #
+  # It runs on Windows on Arm as well: a release has a windows_arm64 program
+  # only while this job passes there (docs/RELEASING.md).
   cli-windows:
-    runs-on: windows-latest
+    name: cli-windows (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 25
     continue-on-error: true
     needs: changes
     if: ${{ !cancelled() && needs.changes.outputs.cli != 'false' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, windows-11-arm]
     defaults:
       run:
         shell: bash
@@ -422,10 +430,11 @@ jobs:
   # with goreleaser as the Release workflow does, then rebuilds the commit in a
   # git worktree as the script does, with the newest Go, which fetches the
   # toolchain cli/go.mod pins through GOTOOLCHAIN as the owner's computer
-  # does, and compares the four programs byte for byte. The macOS run uses
-  # macOS's own /bin/bash 3.2, which the owner's computer may run the script
-  # with. Each run compares builds of its own host; the Linux run also keeps
-  # its snapshot for release-reproducibility-across-hosts.
+  # does, and compares the six programs (Windows included) byte for byte. The
+  # macOS run uses macOS's own /bin/bash 3.2, which the owner's computer may
+  # run the script with. Each run compares builds of its own host; the Linux
+  # run also keeps its snapshot for release-reproducibility-across-hosts and
+  # release-windows-snapshot.
   release-reproducibility:
     name: release-reproducibility (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
@@ -467,6 +476,8 @@ jobs:
           name: release-snapshot-linux
           path: |
             dist/cxt_*.tar.gz
+            dist/cxt_*.zip
+            dist/checksums.txt
             dist/metadata.json
           if-no-files-found: error
           retention-days: 3
@@ -509,6 +520,68 @@ jobs:
           bash --version | head -n 1
           go version
           bash scripts/sign-release.sh --check-reproducible "$RUNNER_TEMP/linux-dist" "$(jq -er .version "$RUNNER_TEMP/linux-dist/metadata.json")"
+
+  # The Windows programs a release publishes, run on Windows: the Linux run's
+  # snapshot zip for each architecture, checked against checksums.txt and
+  # unpacked with Windows' own zip support, and its cxt.exe started there.
+  # scripts/windows-smoke.ps1 runs the commands cxt 0.3.2's update runs on a
+  # new program before it installs it: `cxt version` must print the
+  # snapshot's version, and the hooks Claude Code and Git run must exit 0 and
+  # print nothing. While a Windows build still has the preview guard, those
+  # hooks end at once, as the smoke test removes every CXT_ variable, so the
+  # job shows that cxt.exe starts and prints its version; without the guard
+  # it runs the hooks themselves. The Arm runner shows that windows_arm64
+  # starts on Windows on Arm. Like cli-windows, a failure here shows on the
+  # job but does not fail the run until it has passed on main several times
+  # in a row; scripts/sign-release.sh refuses to sign a release whose commit
+  # did not pass it.
+  release-windows-snapshot:
+    name: release-windows-snapshot (${{ matrix.arch }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    continue-on-error: true
+    needs: [changes, release-reproducibility]
+    if: ${{ !cancelled() && needs.changes.outputs.go != 'false' && needs.release-reproducibility.result == 'success' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: windows-latest, arch: amd64 }
+          - { os: windows-11-arm, arch: arm64 }
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Fetch the Linux run's snapshot
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: release-snapshot-linux
+          path: ${{ runner.temp }}/dist
+      - name: Check and unpack cxt_windows_${{ matrix.arch }}.zip
+        env:
+          ARCH: ${{ matrix.arch }}
+        run: |
+          $dist = Join-Path $env:RUNNER_TEMP 'dist'
+          $name = "cxt_windows_$env:ARCH.zip"
+          $zip = Join-Path $dist $name
+          $want = @(Get-Content (Join-Path $dist 'checksums.txt') | Where-Object { ($_ -split '  ')[1] -eq $name })
+          if ($want.Count -ne 1) { throw "checksums.txt lists $name $($want.Count) times" }
+          $got = (Get-FileHash -Algorithm SHA256 -LiteralPath $zip).Hash.ToLowerInvariant()
+          if ($got -ne ($want[0] -split '  ')[0]) { throw "$name has sha256 $got, but checksums.txt says $($want[0])" }
+          Add-Type -AssemblyName System.IO.Compression.FileSystem
+          $archive = [IO.Compression.ZipFile]::OpenRead($zip)
+          try { $entries = @($archive.Entries | ForEach-Object { $_.FullName } | Sort-Object) } finally { $archive.Dispose() }
+          if (($entries -join ',') -cne 'cxt.exe,LICENSE,NOTICE,THIRD_PARTY_NOTICES.md') { throw "$name holds: $($entries -join ', ')" }
+          $out = Join-Path $env:RUNNER_TEMP 'unpacked'
+          Expand-Archive -LiteralPath $zip -DestinationPath $out
+          Get-ChildItem $out | Format-Table Name, Length
+      - name: The 0.3.2 smoke test of a new program, on Windows
+        run: |
+          $version = (Get-Content (Join-Path $env:RUNNER_TEMP 'dist/metadata.json') -Raw | ConvertFrom-Json).version
+          & ./scripts/windows-smoke.ps1 -Program (Join-Path $env:RUNNER_TEMP 'unpacked/cxt.exe') -Version $version
 
   # Every computer that installed cxt 0.3.2 updates itself with 0.3.2's own
   # code, and each release it installs must install the next one, or every
@@ -564,7 +637,7 @@ jobs:
         with:
           go-version-file: backend/go.mod
           cache-dependency-path: backend/go.sum
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: "22"
           cache: npm
@@ -616,7 +689,7 @@ jobs:
         shard: [1, 2]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: "22"
           cache: npm

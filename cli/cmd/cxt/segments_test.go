@@ -894,23 +894,27 @@ func TestUploadingPlaceReadsTheCloudSessionFromTheEnvironment(t *testing.T) {
 	}
 	cloud := map[string]string{"CLAUDE_CODE_REMOTE": "true", "CLAUDE_CODE_REMOTE_SESSION_ID": "cse_01Synthetic", "CLAUDE_CODE_SESSION_ID": "3145f26e-0000-4000-8000-000000000000"}
 	got := uploadingPlace(env(cloud), false, "container")
-	if got != (domain.UploadingPlace{CloudSession: "https://claude.ai/code/session_01Synthetic", SessionID: cloud["CLAUDE_CODE_SESSION_ID"]}) {
+	if got != (domain.UploadingPlace{CloudID: "cse_01Synthetic", CloudSession: "https://claude.ai/code/session_01Synthetic", SessionID: cloud["CLAUDE_CODE_SESSION_ID"]}) {
 		t.Fatalf("a cloud session: %+v", got)
 	}
-	for name, change := range map[string][2]string{
-		"not remote":          {"CLAUDE_CODE_REMOTE", ""},
-		"remote false":        {"CLAUDE_CODE_REMOTE", "false"},
-		"no cloud session":    {"CLAUDE_CODE_REMOTE_SESSION_ID", ""},
-		"another identifier":  {"CLAUDE_CODE_REMOTE_SESSION_ID", "session_01Synthetic"},
-		"no local session":    {"CLAUDE_CODE_SESSION_ID", ""},
-		"a bad local session": {"CLAUDE_CODE_SESSION_ID", "../x y"},
+	for name, test := range map[string]struct {
+		change [2]string
+		want   domain.UploadingPlace
+	}{
+		"not remote":         {[2]string{"CLAUDE_CODE_REMOTE", ""}, domain.UploadingPlace{}},
+		"remote false":       {[2]string{"CLAUDE_CODE_REMOTE", "false"}, domain.UploadingPlace{}},
+		"no cloud session":   {[2]string{"CLAUDE_CODE_REMOTE_SESSION_ID", ""}, domain.UploadingPlace{}},
+		"another identifier": {[2]string{"CLAUDE_CODE_REMOTE_SESSION_ID", "session_01Synthetic"}, domain.UploadingPlace{}},
+		// The collector still names its cloud session without the records'.
+		"no local session":    {[2]string{"CLAUDE_CODE_SESSION_ID", ""}, domain.UploadingPlace{CloudID: "cse_01Synthetic"}},
+		"a bad local session": {[2]string{"CLAUDE_CODE_SESSION_ID", "../x y"}, domain.UploadingPlace{CloudID: "cse_01Synthetic"}},
 	} {
 		values := map[string]string{}
 		for key, value := range cloud {
 			values[key] = value
 		}
-		values[change[0]] = change[1]
-		if got := uploadingPlace(env(values), false, "container"); got != (domain.UploadingPlace{}) {
+		values[test.change[0]] = test.change[1]
+		if got := uploadingPlace(env(values), false, "container"); got != test.want {
 			t.Errorf("%s: %+v", name, got)
 		}
 	}

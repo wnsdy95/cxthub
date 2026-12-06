@@ -246,12 +246,17 @@ func newSessionFork(cfg config) *app.SessionForkService {
 // gives the commands of a cloud session: CLAUDE_CODE_REMOTE is "true" there,
 // CLAUDE_CODE_REMOTE_SESSION_ID names the cloud session and
 // CLAUDE_CODE_SESSION_ID the session's records on this computer. Without all
-// three it says nothing of a cloud session. The computer's name is given only
-// when the user turned segments.computer on.
+// three it says nothing of a cloud session's records; CloudID, which the
+// collector's report names, needs only the first two. The computer's name is
+// given only when the user turned segments.computer on.
 func uploadingPlace(getenv func(string) string, shareComputer bool, machine string) domain.UploadingPlace {
 	var place domain.UploadingPlace
 	if getenv("CLAUDE_CODE_REMOTE") == "true" {
-		link := domain.CloudSessionLinkFromRemoteID(getenv("CLAUDE_CODE_REMOTE_SESSION_ID"))
+		remote := getenv("CLAUDE_CODE_REMOTE_SESSION_ID")
+		if domain.ValidCloudSessionRemoteID(remote) {
+			place.CloudID = remote
+		}
+		link := domain.CloudSessionLinkFromRemoteID(remote)
 		if id := getenv("CLAUDE_CODE_SESSION_ID"); link != "" && domain.ValidAnchoredSessionID(id) {
 			place.CloudSession, place.SessionID = link, id
 		}

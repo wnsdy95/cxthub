@@ -1045,6 +1045,205 @@ test('a commit without a session says where it was pushed from, and the owner of
   expect(unexpected).toEqual([]);
 });
 
+/** A repository whose newest pushes wait for two computers: the reader's own laptop, and another member's cloud session. */
+function waitingFixture(role: string) {
+  const laptop = 'a'.repeat(20);
+  const cloud = 'b'.repeat(20);
+  const state = {
+    days: 3, stopped: [] as string[], names: {} as Record<string, string>, writes: [] as { method: string; pathname: string; body?: unknown }[],
+  };
+  const commit = (letter: string, head: string) => ({ sha: sha(letter), parents: [], author_name: 'Alice', authored_at: at(10), committed_at: at(10), subject: `commit ${letter}`, head: sha(head) });
+  const member = fixture(role, []);
+  const responder = (request: { method: string; pathname: string; searchParams: URLSearchParams; body?: unknown }) => {
+    const collector = request.pathname.match(/^\/api\/v1\/repos\/repo\/collectors\/([0-9a-f]{20})\/(stop-waiting|name)$/);
+    if (collector && request.method === 'POST' && collector[2] === 'stop-waiting') {
+      state.writes.push(request);
+      state.stopped.push(collector[1]);
+      return { body: { stopped: true } };
+    }
+    if (collector && request.method === 'PUT' && collector[2] === 'name') {
+      state.writes.push(request);
+      state.names[collector[1]] = (request.body as { name: string }).name;
+      return { body: request.body };
+    }
+    if (request.method === 'PUT' && request.pathname === '/api/v1/repos/repo/push-origins/wait') {
+      state.writes.push(request);
+      state.days = (request.body as { wait_days: number }).wait_days;
+      return { body: { wait_days: state.days } };
+    }
+    if (request.method === 'GET' && request.pathname === '/api/v1/repos/repo/anchored-sessions') return { body: [] };
+    if (request.method === 'GET' && request.pathname === '/api/v1/repos/repo/remote-git') {
+      return { body: { default_branch: 'main', synced_at: at(20), branches: [{ name: 'main', sha: sha('1') }], pulls: [],
+        commits: [commit('1', '1'), commit('2', '2'), commit('3', '3')] } };
+    }
+    if (request.method === 'GET' && request.pathname === '/api/v1/repos/repo/push-origins') {
+      // Once the wait for both computers is stopped, the pushes wait no more, and name them as silent.
+      const waiting = [laptop, cloud].map((id, index) => state.stopped.includes(id) ? -1 : index).filter(index => index >= 0);
+      const pushes = [sha('1'), sha('2')].map((head, index) => waiting.length > 0
+        ? { branch: 'main', sha: head, at: at(12 - index), state: 'unknown', waiting, wait_until: `2031-01-0${5 - index}T03:00:00Z` }
+        : { branch: 'main', sha: head, at: at(12 - index), state: 'no_cxt', silent: [0, 1] });
+      return { body: {
+        wait_days: state.days,
+        collectors: [
+          { id: laptop, by: 'alice', machine: 'laptop', name: state.names[laptop] || undefined, heard_at: at(5), failing: false, own: true, stopped: state.stopped.includes(laptop) },
+          { id: cloud, by: 'bob', cloud: '01Synthe', short_lived: true, heard_at: at(6), failing: false, own: false, stopped: state.stopped.includes(cloud) },
+        ],
+        pushes: [...pushes, { branch: 'main', sha: sha('3'), at: at(9), state: 'no_cxt' }],
+      } };
+    }
+    return member(request);
+  };
+  return { state, responder, laptop, cloud };
+}
+
+test('the Waiting section lists what waits, stops the wait for a computer, names one, and sets how long', async ({ page }) => {
+  const errors = capturePageErrors(page);
+  const { state, responder, laptop, cloud } = waitingFixture('owner');
+  const unexpected = await installApiFixture(page, responder);
+  await page.goto('/alice/app?tab=sessions&show=all');
+  const section = page.getByRole('region', { name: /Waiting/ });
+  await expect(section).toBeVisible();
+  await expect(section.locator('[data-waiting-commit]')).toHaveCount(2);
+  await expect(section.locator(`[data-waiting-commit="${sha('1')}"]`)).toContainText('wait ends');
+  // The computers it waits for: the laptop by its machine, the cloud session by its short identifier, with whose each is.
+  const own = section.locator(`li[data-collector="${laptop}"]`);
+  const theirs = section.locator(`li[data-collector="${cloud}"]`);
+  await expect(own).toContainText('laptop');
+  await expect(own).toContainText('of alice');
+  await expect(own).toContainText('last heard');
+  await expect(theirs).toContainText('Cloud session 01Synthe');
+  await expect(theirs).toContainText('short-lived');
+  // The commit rows say it too, and the commit's note says until when.
+  await expect(page.locator(`[data-commit="${sha('1')}"] [data-origin]`)).toHaveText('origin not known yet');
+  await expect(page.locator(`[data-commit="${sha('3')}"] [data-origin="no_cxt"]`)).toHaveText('pushed without cxt');
+
+  // The owner renames their own laptop; another member's computer offers no rename.
+  await expect(theirs.getByRole('button', { name: 'Rename' })).toHaveCount(0);
+  await own.getByRole('button', { name: 'Rename' }).click();
+  await own.getByLabel('Name for this computer').fill('  Home laptop ');
+  await own.getByRole('button', { name: 'Save' }).click();
+  await expect(section.locator(`li[data-collector="${laptop}"]`)).toContainText('Home laptop');
+  expect(state.writes.at(-1)).toMatchObject({ method: 'PUT', pathname: `/api/v1/repos/repo/collectors/${laptop}/name`, body: { name: 'Home laptop' } });
+
+  // The slider: arrow keys move it a day at a time, and it is saved once it rests.
+  const slider = section.getByRole('slider', { name: 'How long a push waits' });
+  await expect(slider).toHaveValue('3');
+  await expect(section.locator('output')).toHaveText('3 days');
+  await slider.focus();
+  await page.keyboard.press('ArrowRight');
+  await page.keyboard.press('ArrowRight');
+  await expect(section.locator('output')).toHaveText('5 days');
+  await expect.poll(() => state.days).toBe(5);
+  expect(state.writes.filter(write => write.pathname.endsWith('/push-origins/wait'))).toHaveLength(1);
+  await page.keyboard.press('Home');
+  await expect(section.locator('output')).toHaveText('Does not wait');
+  await expect.poll(() => state.days).toBe(0);
+
+  // Stopping the wait: the owner may for anyone's computer. Once nothing waits, the section goes, and the commits say
+  // honestly that no cxt reported them, naming the computers that stayed silent.
+  await theirs.getByRole('button', { name: 'Stop waiting' }).click();
+  await expect(section.locator(`li[data-collector="${cloud}"]`)).toHaveCount(0);
+  await section.locator(`li[data-collector="${laptop}"]`).getByRole('button', { name: 'Stop waiting' }).click();
+  await expect(page.getByRole('region', { name: /Waiting/ })).toHaveCount(0);
+  expect(state.stopped).toEqual([cloud, laptop]);
+  await expect(page.locator(`[data-commit="${sha('1')}"] [data-origin]`)).toHaveText('no cxt reported it');
+  await page.locator(`[data-commit="${sha('1')}"]`).click();
+  const note = page.locator('[data-origin-note="no_cxt_silent"]');
+  await expect(note).toContainText('alice · Home laptop');
+  await expect(note).toContainText('bob · Cloud session 01Synthe');
+  await expect(note).toContainText('may have come from one of them');
+  await expect(note).not.toContainText('does not run');
+
+  expect(errors).toEqual([]);
+  expect(unexpected).toEqual([]);
+});
+
+test('a member reads how long a push waits, stops the wait only for their own computer, and the section fits a phone', async ({ page }) => {
+  const errors = capturePageErrors(page);
+  await page.setViewportSize({ width: 360, height: 760 });
+  const { state, responder, laptop, cloud } = waitingFixture('member');
+  const unexpected = await installApiFixture(page, responder);
+  await page.goto('/alice/app?tab=sessions&show=all');
+  const section = page.getByRole('region', { name: /Waiting/ });
+  await expect(section).toBeVisible();
+  const slider = section.getByRole('slider', { name: 'How long a push waits' });
+  await expect(slider).toBeDisabled();
+  await expect(section).toContainText('Only owners and maintainers of the repository can change this.');
+  await expect(section.locator(`li[data-collector="${cloud}"]`).getByRole('button', { name: 'Stop waiting' })).toHaveCount(0);
+  await section.locator(`li[data-collector="${laptop}"]`).getByRole('button', { name: 'Stop waiting' }).click();
+  await expect.poll(() => state.stopped).toEqual([laptop]);
+  await expect(section.locator(`li[data-collector="${laptop}"]`)).toHaveCount(0);
+  // Nothing in the section is wider than the phone.
+  const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+  expect(overflow).toBeLessThanOrEqual(0);
+  const box = await section.boundingBox();
+  expect(box && box.x >= 0 && box.x + box.width <= 360).toBeTruthy();
+  expect(state.writes.filter(write => write.pathname.endsWith('/push-origins/wait'))).toHaveLength(0);
+
+  expect(errors).toEqual([]);
+  expect(unexpected).toEqual([]);
+});
+
+test('while nothing waits, everyone reads how long a push would wait, and a maintainer brings 0 days back up', async ({ page }) => {
+  const errors = capturePageErrors(page);
+  const { state, responder } = waitingFixture('maintainer');
+  // Both computers were stopped: nothing waits.
+  state.stopped = ['a'.repeat(20), 'b'.repeat(20)];
+  const unexpected = await installApiFixture(page, responder);
+  await page.goto('/alice/app?tab=sessions&show=all');
+  await expect(page.getByRole('region', { name: /Waiting/ })).toHaveCount(0);
+  const line = page.locator('[data-wait-line]');
+  await expect(line).toContainText('Nothing is waiting · a push without a session waits up to 3 days');
+  // Set to 0: nothing will ever wait, and the line still offers the change.
+  await line.getByText('Change').click();
+  const slider = line.getByRole('slider', { name: 'How long a push waits' });
+  await slider.focus();
+  await page.keyboard.press('Home');
+  await expect.poll(() => state.days).toBe(0);
+  await expect(page.locator('[data-wait-line="0"]')).toContainText('does not wait for cxt to report it');
+  // The change stays open after it was saved: the same slider raises it again.
+  const again = page.locator('[data-wait-line]').getByRole('slider', { name: 'How long a push waits' });
+  await again.focus();
+  await page.keyboard.press('ArrowRight');
+  await page.keyboard.press('ArrowRight');
+  await expect.poll(() => state.days).toBe(2);
+  await expect(page.locator('[data-wait-line="2"]')).toContainText('waits up to 2 days');
+
+  expect(errors).toEqual([]);
+  expect(unexpected).toEqual([]);
+});
+
+test('a member reads the wait line without a way to change it, and an archived repository offers no action', async ({ page }) => {
+  const errors = capturePageErrors(page);
+  const { state, responder, laptop } = waitingFixture('member');
+  state.stopped = ['a'.repeat(20), 'b'.repeat(20)];
+  let unexpected = await installApiFixture(page, responder);
+  await page.goto('/alice/app?tab=sessions&show=all');
+  await expect(page.locator('[data-wait-line]')).toContainText('waits up to 3 days');
+  await expect(page.locator('[data-wait-line]').getByText('Change')).toHaveCount(0);
+  expect(errors).toEqual([]);
+  expect(unexpected).toEqual([]);
+
+  // The same pushes waiting, in an archived repository owned by the reader: nothing can be stopped, renamed or changed.
+  const archived = waitingFixture('owner');
+  unexpected = await installApiFixture(page, request => {
+    if (request.method === 'GET' && request.pathname === '/api/v1/repositories') {
+      return { body: [{ id: 'repository', name: 'app', slug: 'app', owner_username: 'alice', visibility: 'private', effective_role: 'owner', archived: true }] };
+    }
+    return archived.responder(request);
+  });
+  await page.goto('/alice/app?tab=sessions&show=all');
+  const section = page.getByRole('region', { name: /Waiting/ });
+  await expect(section).toBeVisible();
+  await expect(section.locator(`li[data-collector="${laptop}"]`)).toContainText('laptop');
+  await expect(section.getByRole('button', { name: 'Stop waiting' })).toHaveCount(0);
+  await expect(section.getByRole('button', { name: 'Rename' })).toHaveCount(0);
+  await expect(section.getByRole('slider', { name: 'How long a push waits' })).toBeDisabled();
+  expect(archived.state.writes).toEqual([]);
+  expect(errors).toEqual([]);
+  expect(unexpected).toEqual([]);
+});
+
 test('a member is told that the repository is not connected to GitHub and where a maintainer connects it', async ({ page }) => {
   const errors = capturePageErrors(page);
   const connectAt = 'https://example.test/connect/github';

@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { commitOrigin, ownFailingCollectors, pushOriginsByHead } from '../src/pushOrigins';
+import { clampWaitDays, collectorLabel, commitOrigin, mayRename, mayStopWaiting, originNoteState, ownFailingCollectors, pushOriginsByHead, waitingPushes } from '../src/pushOrigins';
+import { en } from '../src/i18n/locales/en';
+import { ko } from '../src/i18n/locales/ko';
 import { buildAnchoredIndex } from '../src/anchoredSessions';
 import type { PushOriginView } from '../src/types';
 
@@ -73,4 +75,85 @@ test('the owner of a failing collector is told, and nobody else', () => {
   const others: PushOriginView = { collectors: [{ by: 'alice', machine: 'laptop', heard_at: at, failing: true, own: false }, { machine: 'mine', heard_at: at, failing: false, own: true }], pushes: [] };
   assert.deepEqual(ownFailingCollectors(others), []);
   assert.deepEqual(ownFailingCollectors(undefined), []);
+});
+
+test('a collector is named by its name, then its cloud session\'s title, then its machine or session', () => {
+  const titles = new Map([['claude:session-1', 'Fix the slider']]);
+  const title = (provider: string, sessionId: string) => titles.get(`${provider}:${sessionId}`);
+  const cloud = { id: 'c'.repeat(20), heard_at: at, failing: false, own: false, cloud: '01Synthe', session: { provider: 'claude', session_id: 'session-1' } };
+  assert.deepEqual(collectorLabel({ ...cloud, name: 'Build box' }, title), { kind: 'name', text: 'Build box' });
+  assert.deepEqual(collectorLabel(cloud, title), { kind: 'title', text: 'Fix the slider' });
+  // A session the reader's list does not have gives no title: the short identifier names it.
+  assert.deepEqual(collectorLabel({ ...cloud, session: { provider: 'claude', session_id: 'unseen' } }, title), { kind: 'cloud', id: '01Synthe' });
+  assert.deepEqual(collectorLabel({ ...cloud, session: undefined }, title), { kind: 'cloud', id: '01Synthe' });
+  assert.deepEqual(collectorLabel({ heard_at: at, failing: false, own: false, machine: 'laptop' }, title), { kind: 'machine', text: 'laptop' });
+  // A reader who is not signed in is told nothing that names it.
+  assert.deepEqual(collectorLabel({ heard_at: at, failing: false, own: false }, title), { kind: 'none' });
+  assert.deepEqual(collectorLabel(undefined, title), { kind: 'none' });
+});
+
+const waitView: PushOriginView = {
+  wait_days: 3,
+  collectors: [
+    { id: 'a'.repeat(20), by: 'alice', machine: 'laptop', heard_at: at, failing: false, own: true },
+    { id: 'b'.repeat(20), by: 'bob', cloud: '01Synthe', short_lived: true, heard_at: at, failing: false, own: false },
+    { id: 'c'.repeat(20), by: 'carol', machine: 'old', heard_at: at, failing: false, own: false, stopped: true },
+  ],
+  pushes: [
+    { branch: 'main', sha: sha('1'), at: '2026-11-24T10:00:00Z', state: 'unknown', waiting: [0, 1], wait_until: '2026-11-27T10:00:00Z' },
+    { branch: 'topic', sha: sha('2'), at: '2026-11-25T10:00:00Z', state: 'unknown', waiting: [0], wait_until: '2026-11-28T10:00:00Z' },
+    { branch: 'old', sha: sha('3'), at: '2026-11-20T10:00:00Z', state: 'no_cxt', silent: [2] },
+    { branch: 'quiet', sha: sha('4'), at: '2026-11-20T10:00:00Z', state: 'no_cxt' },
+  ],
+};
+
+test('the waiting section lists the pushes that wait and each computer they wait for once', () => {
+  const waiting = waitingPushes(waitView);
+  assert.deepEqual(waiting.pushes.map(push => push.sha), [sha('1'), sha('2')]);
+  // The laptop is waited for by two pushes: its wait ends with the later one. It is listed first, as it ends last.
+  assert.deepEqual(waiting.collectors.map(entry => [entry.collector.machine ?? entry.collector.cloud, entry.waitEnds, entry.pushes]),
+    [['laptop', '2026-11-28T10:00:00Z', 2], ['01Synthe', '2026-11-27T10:00:00Z', 1]]);
+  // Nothing waits: the section has nothing to show.
+  assert.deepEqual(waitingPushes({ ...waitView, pushes: waitView.pushes.slice(2) }), { pushes: [], collectors: [] });
+  assert.deepEqual(waitingPushes(undefined), { pushes: [], collectors: [] });
+});
+
+test('only the collector\'s own account and those who manage the repository may stop waiting for it', () => {
+  const [own, other, stopped] = waitView.collectors;
+  assert.equal(mayStopWaiting(own, true, false), true);
+  assert.equal(mayStopWaiting(other, true, false), false);
+  assert.equal(mayStopWaiting(other, true, true), true);
+  // One already stopped, or one the reader is told no ID of, offers nothing.
+  assert.equal(mayStopWaiting(stopped, true, true), false);
+  assert.equal(mayStopWaiting({ ...other, id: undefined }, true, true), false);
+  // A reader who may not write, a visitor, or anyone in an archived repository, is offered nothing.
+  assert.equal(mayStopWaiting(own, false, false), false);
+  assert.equal(mayStopWaiting(other, false, true), false);
+});
+
+test('only the collector\'s own account, as a member who may write, renames it', () => {
+  const [own, other] = waitView.collectors;
+  assert.equal(mayRename(own, true), true);
+  assert.equal(mayRename(own, false), false);
+  assert.equal(mayRename(other, true), false);
+  assert.equal(mayRename({ ...own, id: undefined }, true), false);
+});
+
+test('a push no collector claimed is not said to come from a computer without cxt while one stayed silent', () => {
+  const byHead = pushOriginsByHead(waitView);
+  assert.equal(originNoteState(byHead.get(sha('3'))!), 'no_cxt_silent');
+  assert.deepEqual(byHead.get(sha('3'))!.silent.map(collector => collector.machine), ['old']);
+  assert.equal(originNoteState(byHead.get(sha('4'))!), 'no_cxt');
+  assert.equal(originNoteState(byHead.get(sha('1'))!), 'unknown');
+  // The words differ: the silent case never says the push was made without cxt.
+  assert.match(en.anchored.originDetail_no_cxt_silent, /may have come from one of them/);
+  assert.doesNotMatch(en.anchored.origin_no_cxt_silent, /without cxt/);
+  assert.ok(ko.anchored.originDetail_no_cxt_silent.includes('{who}'));
+});
+
+test('the wait is a whole number of days from 0 to 30', () => {
+  assert.equal(clampWaitDays(-3), 0);
+  assert.equal(clampWaitDays(3.4), 3);
+  assert.equal(clampWaitDays(31), 30);
+  assert.equal(clampWaitDays(Number.NaN), 0);
 });
