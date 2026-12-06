@@ -824,25 +824,67 @@ func (s *PostgresStore) BillingOperatorAlerts(ctx context.Context, now time.Time
 		return domain.BestEntitlement(subs[subject], now)
 	}
 	var out []outbound.BillingAlert
-	// Spaces without a paid plan: neither Pro of their own nor in an
-	// enterprise on Enterprise.
-	rows, err := s.db(ctx).Query(ctx, `SELECT n.id, CASE WHEN n.kind='organization' THEN n.slug ELSE '' END, a.current_bytes, coalesce(eo.enterprise_id,'') FROM namespaces n JOIN storage_accounts a ON a.namespace_id=n.id
+	// Spaces without a paid plan whose Free repositories hold more than
+	// domain.FreeSpaceAlertBytes together, counted once: someone spreading
+	// what they store over many repositories, each within Free's 1 GiB.
+	//
+	// What is excluded before anything is counted: a space on Pro (its own
+	// entitlement), an organization of an enterprise on Enterprise, a space
+	// with Pro's storage or a plan the operator provisioned, and a space the
+	// storage worker has not measured yet. A space's own account, which
+	// counts what all its repositories hold once, is past the threshold
+	// whenever its Free repositories are, so only such a space is read
+	// further.
+	//
+	// The number has one source: the objects of the space's Free
+	// repositories (not on Basic, which pays for its own 10 GiB) that hold
+	// something, each object once (a document two of them share counts
+	// once), read in one grouped pass over the candidates' repositories.
+	// The repositories counted are the same ones. A space with a Free
+	// repository the storage worker has not measured yet is skipped until it
+	// is: its count is not whole (a measurement that keeps failing is
+	// already told as "storage: operator alert").
+	// Never nil: pgx sends a nil slice as NULL, and "<> ALL(NULL)" keeps no
+	// space at all.
+	paid, enterprises := []string{}, []string{}
+	for subject := range subs {
+		switch e := entitled(subject); {
+		case subject.Kind == domain.BillingSubjectNamespace && e.Tier != domain.BillingTierFree:
+			paid = append(paid, subject.ID)
+		case subject.Kind == domain.BillingSubjectEnterprise && e.Tier == domain.BillingTierEnterprise:
+			enterprises = append(enterprises, subject.ID)
+		}
+	}
+	rows, err := s.db(ctx).Query(ctx, `WITH spaces AS MATERIALIZED (
+		SELECT n.id, CASE WHEN n.kind='organization' THEN n.slug ELSE '' END AS slug
+		FROM namespaces n JOIN storage_accounts a ON a.namespace_id=n.id
 		LEFT JOIN enterprise_organizations eo ON n.kind='organization' AND eo.organization_id=n.organization_id
-		WHERE a.current_bytes>$1 ORDER BY a.current_bytes DESC, n.id`, domain.FreeSpaceAlertBytes)
+		WHERE a.current_bytes>$1 AND a.measured
+		  AND coalesce(a.plan,'') NOT IN ('pro','team','enterprise','enterprise_pool')
+		  AND n.id <> ALL($2::text[]) AND (eo.enterprise_id IS NULL OR eo.enterprise_id <> ALL($3::text[]))),
+	free AS MATERIALIZED (
+		SELECT w.owner_namespace_id AS ns, w.id, ra.measured
+		FROM repositories w JOIN storage_repository_accounts ra ON ra.repository_id=w.id
+		WHERE w.owner_namespace_id IN (SELECT id FROM spaces) AND ra.plan IS DISTINCT FROM 'basic' AND ra.current_bytes>0),
+	counted AS (
+		SELECT d.ns, sum(d.bytes)::bigint AS bytes FROM (
+		 SELECT DISTINCT ON (f.ns, o.object_key) f.ns, o.bytes FROM storage_repository_objects o JOIN free f ON f.id=o.repository_id
+		 ORDER BY f.ns, o.object_key) d
+		GROUP BY d.ns),
+	repositories AS (
+		SELECT ns, count(*) AS repositories, bool_and(measured) AS measured FROM free GROUP BY ns)
+	SELECT sp.id, sp.slug, c.bytes, r.repositories FROM spaces sp JOIN repositories r ON r.ns=sp.id JOIN counted c ON c.ns=sp.id
+	WHERE r.measured AND c.bytes>$1 ORDER BY c.bytes DESC, sp.id`, domain.FreeSpaceAlertBytes, paid, enterprises)
 	if err != nil {
 		return nil, err
 	}
 	for rows.Next() {
 		var a outbound.BillingAlert
-		var enterprise string
-		if err := rows.Scan(&a.Subject.ID, &a.Slug, &a.CurrentBytes, &enterprise); err != nil {
+		if err := rows.Scan(&a.Subject.ID, &a.Slug, &a.CurrentBytes, &a.Repositories); err != nil {
 			rows.Close()
 			return nil, err
 		}
 		a.Subject.Kind, a.AlertBytes = domain.BillingSubjectNamespace, domain.FreeSpaceAlertBytes
-		if entitled(a.Subject).Tier != domain.BillingTierFree || (enterprise != "" && entitled(domain.BillingSubject{Kind: domain.BillingSubjectEnterprise, ID: enterprise}).Tier == domain.BillingTierEnterprise) {
-			continue
-		}
 		out = append(out, a)
 	}
 	rows.Close()

@@ -31,6 +31,118 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   `billing_contracts`, `billing_contract_invoices` and
   `billing_contract_events`; run `schemas/db/runtime_rights/0192.sql` after
   it (the API only reads).
+- An account past its storage limit gets a grace and a notice instead of an
+  immediate refusal: a repository or a space that is past its limit when the
+  storage worker first measures it, or when billing first gives it a limit
+  (every repository when billing is turned on, a repository whose space's
+  Pro ends, a space that buys Pro with fewer seats than what it holds), may
+  hold up to 10 times its limit for 7 days, and a running grace is kept
+  through a plan change while it is still past the limit. Before, only a
+  Free repository that predated the limits had one, and billing's pass
+  cleared a space's grace every five minutes. The repository's page shows
+  its owners a banner while it or its space is past the limit (until when it
+  takes uploads and up to how much, or that it takes none), and its settings
+  say the same; no e-mail is sent, as the server has no e-mail path to
+  owners. Migration 0191 (no rights script) also indexes repositories by
+  space, so that a space's daily reconciliation reads only its own
+  repositories (about 1 ms instead of 15 ms with 200,000 repositories).
+  `schemas/db/maintenance/storage_over_limit.sql` recounts every repository
+  and space from what is stored, read only, lists those past their limit
+  and the grace they would get, and measures the documents that only kept
+  replaced reports name. What storage counts is unchanged: session summaries
+  and the bodies of kept replaced reports stay out, as internal records; the
+  documents only kept reports name still count, as conversation documents,
+  until the retention period ends or the session is removed.
+
+- The agent hooks act wherever a session starts (user decision, 2026-12-06).
+  `cxt setup` also adds cxt's Claude Code hooks to `~/.claude/settings.json`
+  when `~/.claude` exists (`cxt hook --provider claude --event <event>@user`,
+  for `SessionStart`, `UserPromptSubmit`, `Stop` and `SessionEnd`; an older
+  cxt takes such an event as nothing to do and exits 0), keeping every other
+  key, hook and entry of the file in its order and layout, and lists each
+  repository where `cxt setup`, `cxt init` or a Git hook of cxt ran in
+  `~/.cxt/repositories.json` (mode 0600) with its origin. Codex's hooks and
+  the user-level ones act in a set-up repository only when it is listed with
+  that origin, so a clone that brings its own `.cxt` is not acted for. In a
+  folder that is not a set-up repository, such as a folder of projects or a
+  cloud container's home folder, a hook wakes the collector of the listed
+  repositories under it (at most eight) and of the one holding it, and gives
+  summaries only when the folder is in no Git repository and holds that one
+  repository and no other. The repository's `.claude/settings.json` keeps its
+  entries for the team. When Claude Code runs both entries for one event, the
+  user-level one steps aside for the project's, and a short claim in
+  `~/.cxt/agent-hooks` gives a summary once. `cxt hooks uninstall --user`
+  removes exactly cxt's commands from `~/.claude/settings.json` and
+  `~/.codex/hooks.json` and keeps them off until `cxt hooks install --user`.
+  `cxt doctor` reports `claude-user-hooks-missing`, `codex-hooks-missing`,
+  `codex-hooks-not-run` (for two weeks after setup added the Codex hooks) and
+  `agent-hooks-off`.
+
+- Upload tokens (user decision, 2026-12-06), so that cxt in a cloud agent's
+  container or a CI job uploads sessions without `cxt login`. A signed-in
+  person makes one in Account settings → Upload tokens. It is named and shown
+  once (`cxt_up_` and 64 hex characters). The server keeps only its hash. The
+  list shows when each was made and last used, and from which computer. A
+  token can be revoked at once. An account has at most 20 live tokens and
+  makes at most 10 an hour. Making and revoking one go to the account audit.
+  The token acts as its account, with the account's role checked on every
+  request. It is accepted only in the `Cxt-Upload-Token` header, only on the
+  routes the automatic collector uploads with, and on the address lookup of
+  `cxt setup`. Every other route answers `401 upload_token_not_allowed`. A
+  test walks every registered route. With a login or a session cookie, the
+  header is ignored. cxt with no login sends `CXT_UPLOAD_TOKEN`. In a Claude
+  Code cloud container it sends a placeholder that the environment's network
+  secret replaces, and says once when the server refuses it. `cxt setup` no
+  longer starts a device login when it has an upload token. `cxt doctor` shows
+  whom uploads go as. Captured sessions mask `cxt_up_` tokens. Migration 0190
+  adds the table `upload_tokens`, with the rights script
+  `schemas/db/runtime_rights/0190.sql`. See [Cloud and CI](docs/CLOUD_AND_CI.md).
+
+- The Sessions tab no longer says "origin not known yet" for weeks (user
+  decision, 2026-12-06). A push that came without a session waits only for
+  the computers with cxt heard from in the 7 days before it, and for at most
+  the repository's wait period: a whole number of days from 0 to 30, 3 by
+  default, 0 for no wait. After that it shows as having no session; when a
+  computer stayed silent it says "no cxt reported it" and names that
+  computer, instead of saying it was pushed without cxt. A "Waiting" section
+  at the top of the tab, shown while a push waits, lists the commits that
+  wait and each computer they wait for (its name, whose it is, when it was
+  last heard from, when the wait ends). "Stop waiting" stops waiting for one
+  computer in the repository, for its own account and for owners and
+  maintainers; its next report makes it waited for again. Owners and
+  maintainers set the wait period with a slider there; others read it. Both
+  are written to the organization's audit (`collector.waiting_stopped`,
+  `collector.wait_days.updated` with what it changed from and to). Each
+  cloud session is now a collector of its own: cxt sends the session's
+  identifier (`CLAUDE_CODE_REMOTE_SESSION_ID`) and says the computer is
+  short-lived, and an older server that refuses those fields is sent the
+  report again without them. A collector is named by the name its member
+  gave it (one per account, the same in every repository; renamed in the
+  Waiting section and in a commit's origin note), else by the title of its
+  cloud session when the reader may read that session, else by its machine
+  or "Cloud session" and a short identifier. While nothing waits, one line
+  says how long a push would wait, and owners and maintainers change it
+  there. A reader is told only of the collectors the pushes name, and of
+  their own; the collector of a short-lived computer is deleted 30 days after
+  it was last heard from. Migration 0189 adds the columns and the table
+  `collector_names`; its rights script, `schemas/db/runtime_rights/0189.sql`,
+  gives the table only to the accounts that write `repos`, and lets them
+  delete from `reported_collectors`.
+
+
+- A repository's Settings tab shows its storage to its owners: what it uses
+  of its limit and the plan it comes from ("0.4 GiB of 1 GiB used · Free
+  plan"), whether the limit is the repository's own (Free, Basic) or shared
+  by its space's repositories (Pro or the operator's plan, with the space's
+  total and what this repository holds of it; Enterprise, what the
+  organization holds, with no limit), or that no plan limits it. The space's
+  numbers go only to those who may already read the space's storage (its
+  user, or the organization's owners and admins); another owner of the
+  repository sees that the limit is shared, the plan, the state and what the
+  repository holds. How to get more is shown to those who may buy it. Read
+  from `GET /api/v1/repositories/{id}/storage` (owners only), which answers
+  from the storage accounts in one query.
+
 - An enterprise's owners and admins can read its whole audit log a page at a
   time (`GET /enterprises/{id}/audit/page`) and export it as JSON lines for a
   security tool (`GET /enterprises/{id}/audit/export`, following
@@ -40,6 +152,7 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   older events with **Load more**; it showed only the latest 100. The log
   covers the enterprise's own events; an organization's log stays with the
   organization. No migration.
+
 - Basic is sold again, for one repository, by seat (user decision,
   2026-12-06): $6 a month or $60 a year for each person with write access to
   the repository, readers free, at least one seat, with 10 GiB for the
@@ -317,6 +430,27 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- Codex's hooks act in a set-up repository only when it is listed in
+  `~/.cxt/repositories.json` with the origin it is connected to. A repository
+  set up by an earlier cxt is listed at its next Git hook of cxt or
+  `cxt setup`; until then Codex's sessions there are uploaded only by Git
+  hooks, and `cxt doctor` there reports `repository-not-listed` with the fix
+  `cxt setup`.
+
+- The operator alert for a space without a paid plan counts what its Free
+  repositories hold together (each object once, from the repositories' own
+  counts), leaving out a repository on Basic, which pays for its own
+  10 GiB, a repository that holds nothing, a space with a plan the operator
+  provisioned, and a space or Free repository not measured yet. Past 10 GiB
+  it is still written at most once a day for each space, now as `billing:
+  operator alert: space ... without a paid plan holds N bytes in its M Free
+  repositories together`, since someone may be spreading what they store over
+  many free repositories; it blocks nothing. Before, a Free space with one
+  full Basic repository was told about, and the log did not say how many
+  repositories held it. The pass reads the candidates' repositories in one
+  grouped query (about 23 ms with 20 candidate spaces among 200,000
+  repositories).
+
 - The pricing page offers only what can be bought, compares the plans side by
   side, and answers the questions asked before paying. A paid plan's button is
   enabled only when `GET /billing/plans` lists the plan as available; until the
@@ -416,6 +550,32 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   unchanged.
 
 ### Fixed
+
+- A GitHub connection that does not complete now says why (production
+  incident, 2026-12-06, when the GitHub App's private key was revoked and
+  every connection read "Start again while signed in to the account that
+  requested it").
+  - The server sends the browser back with a reason. The reasons are:
+    - the request is unknown, expired, used, or another account's;
+    - cancelled on GitHub;
+    - GitHub refused the one-time code;
+    - GitHub refused the server's own App credentials;
+    - GitHub is unreachable, 5xx or rate limited;
+    - the installation is gone or suspended, or the GitHub account may not
+      connect it;
+    - the person may no longer manage the space;
+    - the connection changed meanwhile.
+  - The page says each reason in its own words, in English and Korean. For
+    the App credentials and GitHub being down, it says the problem is on
+    CXTHub's or GitHub's side and to try again later.
+  - A failed installation setup now returns to the page too, instead of
+    showing an API error.
+  - Each failure is logged as one line, `github connect: step=… reason=…
+    github_status=… user=…`. The line holds no code, state, token or
+    installation secret.
+  - A refused App JWT or OAuth client secret is logged as `operator alert:`,
+    at most every 15 minutes. That happens at server start (`GET /app`), in
+    the worker's periodic GitHub reads, and in a connection.
 
 - `cxt push` and `cxt segments resend` exit with an error when they left a
   session because another cxt on this computer was uploading it, so that a

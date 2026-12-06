@@ -19,8 +19,10 @@ import (
 	"runtime"
 	"strconv"
 
+	"github.com/wnsdy95/cxthub-cli/internal/adapters/agenthooks"
 	"github.com/wnsdy95/cxthub-cli/internal/adapters/gitctx"
 	"github.com/wnsdy95/cxthub-cli/internal/adapters/githooks"
+	"github.com/wnsdy95/cxthub-cli/internal/adapters/remotecfg"
 )
 
 func cxtRepoRoot(ctx context.Context, cwd string) string {
@@ -81,6 +83,12 @@ func runGitHook(ctx context.Context, c *Container, cwd string, rest []string) er
 	}
 	if !state.GitRepository || !state.Initialized {
 		return nil
+	}
+	// A repository set up by an earlier cxt is listed here: the Git hooks
+	// are installed only by cxt itself, never checked out, so a hook that
+	// runs is the user's choice to set cxt up in this clone.
+	if origin, _ := remotecfg.Origin(state.Root); !agenthooks.Listed(origin, state.Root, state.WorktreeRoot) {
+		_ = listSetUpRepository(ctx, cwd)
 	}
 	// Scripts of an earlier version are replaced by the ones that only wake;
 	// on Windows the one running now is left for a later hook.

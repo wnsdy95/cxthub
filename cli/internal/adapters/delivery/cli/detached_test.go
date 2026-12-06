@@ -25,7 +25,19 @@ func TestMain(m *testing.M) {
 		}
 		os.Exit(0)
 	}
-	os.Exit(m.Run())
+	// Commands and Git hooks under test list repositories in ~/.cxt: the
+	// package runs with a home folder of its own, never the real one. A
+	// test that needs another sets HOME itself.
+	home, err := os.MkdirTemp("", "cxt-cli-test-home-")
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
+	_ = os.Setenv("HOME", home)
+	_ = os.Setenv("USERPROFILE", home)
+	code := m.Run()
+	_ = os.RemoveAll(home)
+	os.Exit(code)
 }
 
 // realStartUpdateCheck is startUpdateCheck as the program has it, before any

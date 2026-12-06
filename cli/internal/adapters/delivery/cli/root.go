@@ -178,6 +178,9 @@ func Run(c *Container, args []string) error {
 			return err
 		}
 		fmt.Printf("cxt is set up here: %s (repo %s)\n", out.LocalStorePath, shortHash(out.RepoID))
+		if lerr := listSetUpRepository(ctx, cwd); lerr != nil {
+			fmt.Printf("hint: this repository could not be added to ~/.cxt/repositories.json (%v)\n", lerr)
+		}
 		if added, gerr := githooks.EnsureGitignore(cwd); gerr == nil && len(added) > 0 {
 			fmt.Printf(".gitignore now keeps the files of cxt out of Git: %s\n", strings.Join(added, " "))
 		}
@@ -483,6 +486,9 @@ func Run(c *Container, args []string) error {
 	case "hooks":
 		switch parsed.first() {
 		case "install":
+			if parsed.has("--user") {
+				return installUserHooks(os.Stdout)
+			}
 			state := gitctx.InspectContextRoot(ctx, cwd)
 			if state.GitRepository && state.Exists {
 				_ = githooks.EnsureIgnored(state.Root)
@@ -497,13 +503,16 @@ func Run(c *Container, args []string) error {
 			fmt.Printf("installed git hooks: %s\n", strings.Join(installed, ", "))
 			return nil
 		case "uninstall":
+			if parsed.has("--user") {
+				return uninstallUserHooks(os.Stdout)
+			}
 			if err := githooks.Uninstall(cwd); err != nil {
 				return err
 			}
 			fmt.Println("removed the git hooks of cxt (your own hooks are back in place)")
 			return nil
 		default:
-			return fmt.Errorf("usage: cxt hooks install|uninstall")
+			return fmt.Errorf("usage: cxt hooks install|uninstall [--user]")
 		}
 
 	case "git-hook":
@@ -680,6 +689,7 @@ func runRemote(ctx context.Context, c *Container, cwd string, rest []string) err
 		}
 		fmt.Printf("remote %q → %s (repo %s)\n", name, canonicalURL, shortHash(repoID))
 		if name == "origin" {
+			_ = listSetUpRepository(ctx, cwd)
 			switch {
 			case connectErr != nil:
 				fmt.Printf("⚠ Unable to connect to server (%v)\n  settings saved — the repository is registered the next time cxt setup runs with the server up.\n", connectErr)

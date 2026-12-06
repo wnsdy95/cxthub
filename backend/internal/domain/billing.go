@@ -42,8 +42,11 @@ import (
 // TiB is a tebibyte.
 const TiB int64 = 1 << 40
 
-// FreeSpaceAlertBytes is what a space without a paid plan may hold in all
-// before the operator is told. It is no limit: nothing is refused.
+// FreeSpaceAlertBytes is what the Free repositories of a space without a
+// paid plan may hold together, counted once, before the operator is told
+// (at most once a day for each space): someone may be spreading what they
+// store over many repositories, each within Free's 1 GiB. It is no limit:
+// nothing is refused.
 const FreeSpaceAlertBytes = 10 * GiB
 
 // EnterpriseAlertBytesPerBundle is what an enterprise may hold for each
@@ -516,11 +519,16 @@ const (
 	RepositoryStorageBasic = "basic"
 )
 
-// RepositoryGraceBytes is how much in all a repository that held more than
-// Free includes when the limits began may hold, for RepositoryGraceDays.
+// The grace an account gets when its first measurement, or billing's first
+// limit on it, finds it past its limit (migration 0191): it may hold up to
+// StorageGraceMultiple times its limit for StorageGraceDays days, and then
+// takes no upload that grows it until it holds less. A Free repository may
+// hold RepositoryGraceBytes in all for that time.
 const (
-	RepositoryGraceBytes = 10 * GiB
-	RepositoryGraceDays  = 7
+	StorageGraceMultiple = 10
+	StorageGraceDays     = 7
+	RepositoryGraceBytes = StorageGraceMultiple * GiB
+	RepositoryGraceDays  = StorageGraceDays
 )
 
 // RepositoryStorageCover says what limits a repository's storage instead of

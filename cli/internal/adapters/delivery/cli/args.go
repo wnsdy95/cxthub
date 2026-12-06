@@ -70,7 +70,7 @@ var commandArgSpecs = map[string]commandArgSpec{
 	"segments":  {usage: segmentsUsage, maxArgs: 3, flags: commandFlags([]string{"--at", "--branch", "--to"}, []string{"--json", "--yes", "--usage", "--drop-missing"})},
 	"secrets":   {usage: "cxt secrets push|pull [-p <passphrase>] [--remember] [--rotate (push only)] [--force (pull only)]", minArgs: 1, maxArgs: 1, flags: commandFlags([]string{"-p"}, []string{"--remember", "--rotate", "--force"})},
 	"settings":  {usage: "cxt settings pull|list|restore [n]", minArgs: 1, maxArgs: 2},
-	"hooks":     {usage: "cxt hooks install|uninstall", minArgs: 1, maxArgs: 1},
+	"hooks":     {usage: "cxt hooks install|uninstall [--user]", minArgs: 1, maxArgs: 1, flags: commandFlags(nil, []string{"--user"})},
 	"hook":      {usage: "cxt hook --provider claude|codex --event <event>", flags: commandFlags([]string{"--provider", "--event"}, nil)},
 	"update":    {usage: "cxt update [--check | --undo] | cxt update auto [on|off|ask]", maxArgs: 2, flags: commandFlags(nil, []string{"--check", "--undo"})},
 	"version":   {usage: "cxt version"},

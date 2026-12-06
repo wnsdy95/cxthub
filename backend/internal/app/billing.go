@@ -1349,9 +1349,9 @@ func (b *BillingService) Pass(ctx context.Context) error {
 		} else if alert.Subject.Kind == domain.BillingSubjectEnterprise {
 			log.Printf("billing: operator alert: enterprise %s (%s) holds %d bytes, over the %d bytes of its bundles; offer a custom contract", alert.Subject.ID, alert.Slug, alert.CurrentBytes, alert.AlertBytes)
 		} else if alert.Slug != "" {
-			log.Printf("billing: operator alert: space %s (organization %s) without a paid plan holds %d bytes, over %d bytes", alert.Subject.ID, alert.Slug, alert.CurrentBytes, alert.AlertBytes)
+			log.Printf("billing: operator alert: space %s (organization %s) without a paid plan holds %d bytes in its %d Free repositories together, over %d bytes; it may be spreading storage over free repositories", alert.Subject.ID, alert.Slug, alert.CurrentBytes, alert.Repositories, alert.AlertBytes)
 		} else {
-			log.Printf("billing: operator alert: space %s (personal) without a paid plan holds %d bytes, over %d bytes", alert.Subject.ID, alert.CurrentBytes, alert.AlertBytes)
+			log.Printf("billing: operator alert: space %s (personal) without a paid plan holds %d bytes in its %d Free repositories together, over %d bytes; it may be spreading storage over free repositories", alert.Subject.ID, alert.CurrentBytes, alert.Repositories, alert.AlertBytes)
 		}
 	}
 	errs = append(errs, b.InvoiceAlerts(ctx))

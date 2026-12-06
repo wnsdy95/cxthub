@@ -15,6 +15,7 @@ func msgEvent(text string) domain.Event {
 func TestScrubStandardPatterns(t *testing.T) {
 	cases := []struct{ in, wantGone, wantKind string }{
 		{"aws key is AKIAIOSFODNN7EXAMPLE", "AKIAIOSFODNN7EXAMPLE", "aws-key"},
+		{"export CXT_UPLOAD_TOKEN=cxt_up_" + strings.Repeat("0a", 32), "cxt_up_0a0a", "cxthub-upload-token"},
 		{"token: ghp_" + strings.Repeat("a1B2", 9), "ghp_", "github-token"},
 		{"pat github_pat_11ABCDEFG0123456789012_tail", "github_pat_11ABCDEFG", "github-token"},
 		{"openai sk-proj-abcdefghijklmnopqrstuvwx", "sk-proj-abcdefghijklmnop", "api-key"},

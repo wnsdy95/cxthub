@@ -72,6 +72,20 @@ export interface BillingStorage {
   grace_until?: string | null;
   grace_limit_bytes?: number;
 }
+/**
+ * What a repository's settings show of its storage: scope says whose limit it
+ * is (the repository's own, its space's shared by the space's repositories,
+ * or none); current_bytes is what counts against it, and repository_bytes
+ * what the repository itself holds.
+ */
+export interface RepositoryStorage extends BillingStorage {
+  scope: 'repository' | 'space' | 'none';
+  repository_bytes: number;
+  /** With scope space: the caller may read the space's storage, and current_bytes, limit_bytes and the grace are the space's (else 0). */
+  space_visible: boolean;
+  /** The caller manages the plan that sets the limit: the repository's (Free, Basic) or its space's Pro. */
+  can_upgrade: boolean;
+}
 export interface EnterpriseSettingsState { open: boolean; grace_until: string | null; reason?: 'no_subscription' | 'bundles' | 'invoice_overdue' }
 /** An invoice still owed, of any of an enterprise's contracts; due 30 days after it is issued. */
 export interface BillingInvoiceSummary { contract: string; reference: string; amount_cents: number; issued_at: string; due_at: string; past_due: boolean; overdue: boolean }
@@ -241,6 +255,19 @@ export function perPerson(plan: CatalogPlan, interval: BillingInterval): number 
 
 export function usd(cents: number): string {
   return cents % 100 === 0 ? `$${(cents / 100).toLocaleString('en-US')}` : `$${(cents / 100).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+}
+
+/**
+ * A size as a person reads it beside a limit in GiB: GiB from a tenth of one,
+ * MiB or KiB below, with at most one decimal ("0.4 GiB", "12.5 MiB").
+ */
+export function usageLabel(value: number): string {
+  const one = (n: number) => n.toLocaleString(undefined, { maximumFractionDigits: 1 });
+  if (value >= TiB) return `${one(value / TiB)} TiB`;
+  if (value >= GiB / 10) return `${one(value / GiB)} GiB`;
+  if (value >= 2 ** 20) return `${one(value / 2 ** 20)} MiB`;
+  if (value >= 1024) return `${one(value / 1024)} KiB`;
+  return `${value.toLocaleString()} B`;
 }
 
 export function bytesLabel(value: number): string {

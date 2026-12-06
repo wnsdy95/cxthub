@@ -6,7 +6,9 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"io"
+	"log"
 	"net/http"
+	"net/url"
 	"strconv"
 
 	"github.com/wnsdy95/cxthub/backend/internal/app"
@@ -97,15 +99,15 @@ func (s *Server) githubConnectSetup(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, s.githubReturnURL+"?result=approval-required", http.StatusSeeOther)
 		return
 	}
+	u, _ := userFrom(r.Context())
 	id, err := strconv.ParseInt(r.URL.Query().Get("installation_id"), 10, 64)
 	if err != nil {
-		s.respond(w, nil, domain.ErrValidation)
+		s.githubConnectFailed(w, r, "setup", u.ID, &domain.GitHubError{Reason: domain.GitHubFailureState, Err: domain.ErrValidation})
 		return
 	}
-	u, _ := userFrom(r.Context())
 	out, err := s.githubConnections.Setup(r.Context(), u.ID, r.URL.Query().Get("state"), id)
 	if err != nil {
-		s.respond(w, nil, err)
+		s.githubConnectFailed(w, r, "setup", u.ID, err)
 		return
 	}
 	http.Redirect(w, r, out.URL, http.StatusSeeOther)
@@ -118,15 +120,37 @@ func (s *Server) githubConnectCallback(w http.ResponseWriter, r *http.Request) {
 	u, _ := userFrom(r.Context())
 	code := r.URL.Query().Get("code")
 	if code == "" {
+		// GitHub sends the browser back without a code when the person
+		// cancels (error=access_denied).
+		githubConnectLog("github connect: step=callback reason=%s github_status=0 user=%s", domain.GitHubFailureCancelled, u.ID)
 		http.Redirect(w, r, s.githubReturnURL+"?result=cancelled", http.StatusSeeOther)
 		return
 	}
-	_, err := s.githubConnections.Complete(r.Context(), u.ID, r.URL.Query().Get("state"), code)
-	result := "connected"
-	if err != nil {
-		result = "failed"
+	if _, err := s.githubConnections.Complete(r.Context(), u.ID, r.URL.Query().Get("state"), code); err != nil {
+		s.githubConnectFailed(w, r, "callback", u.ID, err)
+		return
 	}
-	http.Redirect(w, r, s.githubReturnURL+"?result="+result, http.StatusSeeOther)
+	http.Redirect(w, r, s.githubReturnURL+"?result=connected", http.StatusSeeOther)
+}
+
+// githubConnectLog writes the line of a failed connection step; tests replace
+// it.
+var githubConnectLog = log.Printf
+
+// githubConnectFailed logs why a connection step failed, as one line with the
+// reason and GitHub's status, and sends the browser back to the connections
+// page with the reason, which the page says in words. The line holds the
+// account's ID and nothing the request carried: no code, state, token or
+// installation secret. A refusal of the App's own credentials is an operator
+// alert.
+func (s *Server) githubConnectFailed(w http.ResponseWriter, r *http.Request, step, userID string, err error) {
+	reason, status := domain.GitHubFailureOf(err)
+	prefix := "github connect:"
+	if reason == domain.GitHubFailureAppAuth {
+		prefix = "github connect: operator alert:"
+	}
+	githubConnectLog("%s step=%s reason=%s github_status=%d user=%s", prefix, step, reason, status, userID)
+	http.Redirect(w, r, s.githubReturnURL+"?result=failed&reason="+url.QueryEscape(string(reason)), http.StatusSeeOther)
 }
 func (s *Server) githubConnectionEdit(w http.ResponseWriter, r *http.Request) {
 	if !s.githubAvailable(w) {

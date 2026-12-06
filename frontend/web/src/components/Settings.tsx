@@ -1,9 +1,11 @@
 import { AppLink } from './AppLink';
 import { MCPApplications } from './MCPApplications';
+import { UploadTokens } from './UploadTokens';
 import { GitHubAccount } from './GitHubAccount';
 import { TransferNamespace } from './NamespaceAdministration';
 import { NotificationHistory } from './NotificationHistory';
 import { PersonalStorageUsage } from './StorageUsage';
+import { RepositoryStorageUsage } from './RepositoryStorage';
 import { useEffect, useId, useState, type ChangeEvent, type FormEvent } from 'react';
 import type { User, Repository, RepositoryPatch } from '../types';
 import { LocaleSwitcher } from './LocaleSwitcher';
@@ -211,6 +213,7 @@ export function AccountSettings({ user }: { user: User }) {
         <GitHubAccount uid={user.id} />
       </section>
       <MCPApplications />
+      <UploadTokens />
       <CliTokenSection />
       <WebSessionSection />
       </section>
@@ -565,6 +568,7 @@ export function RepositorySettings({ repositoryMetadata }: { repositoryMetadata:
 
   return (
     <form onSubmit={submit} className="form repository-settings-form">
+              <RepositoryStorageUsage repositoryId={repositoryMetadata.id} />
               <div className="settings-upload visibility-settings">
                 <span id={visibilityLabel} className={visibilityChanged ? 'warn-red-label' : 'label'}>{t('settings.visibility')}</span>
                 <p className="hint">{t('settings.visibilityHint')}</p>

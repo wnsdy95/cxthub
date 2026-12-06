@@ -220,6 +220,7 @@ func (s *Server) registerIdentity(mux *http.ServeMux) {
 	s.registerNamespaceAdministration(mux)
 	s.registerSettingChangeRequests(mux)
 	s.registerMCPApplications(mux)
+	s.registerUploadTokens(mux)
 	// Session exchange: IDP token (Bearer) → server session token issuance (requireUser not applied — login entry point).
 	// Its allowance is per verified account and is checked inside createSession.
 	mux.HandleFunc("POST /api/v1/auth/session", s.createSession)
@@ -251,6 +252,7 @@ func (s *Server) registerIdentity(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/v1/repositories/{repositoryID}/transfer", s.requireUser(s.transferRepository))
 	mux.HandleFunc("POST /api/v1/repositories/{repositoryID}/sync-visibility", s.requireUser(s.syncVisibility))
 	mux.HandleFunc("GET /api/v1/repositories", s.requireUser(s.listRepositories))
+	mux.HandleFunc("GET /api/v1/repositories/{repositoryID}/storage", s.requireUser(s.getRepositoryStorage))
 	mux.HandleFunc("GET /api/v1/repositories/{repositoryID}/notifications", s.requireUser(s.listNotifications))
 	mux.HandleFunc("POST /api/v1/repositories/{repositoryID}/notifications/{notificationID}/retry", s.requireUser(s.retryNotification))
 	mux.HandleFunc("GET /api/v1/repositories/{repositoryID}/members", s.requireUser(s.listMembers))
