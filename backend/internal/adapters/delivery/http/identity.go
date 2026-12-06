@@ -220,6 +220,7 @@ func (s *Server) registerIdentity(mux *http.ServeMux) {
 	s.registerNamespaceAdministration(mux)
 	s.registerSettingChangeRequests(mux)
 	s.registerMCPApplications(mux)
+	s.registerUploadTokens(mux)
 	// Session exchange: IDP token (Bearer) → server session token issuance (requireUser not applied — login entry point).
 	// Its allowance is per verified account and is checked inside createSession.
 	mux.HandleFunc("POST /api/v1/auth/session", s.createSession)

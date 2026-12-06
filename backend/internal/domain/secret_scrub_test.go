@@ -13,6 +13,7 @@ func TestScrubSecretPatternsMasksKnownFormatsAndLeavesTheRest(t *testing.T) {
 	for name, sample := range map[string]struct{ text, secret, kind string }{
 		"a cloud access key":   {"key " + "AKIA" + strings.Repeat("Q", 16), "AKIA" + strings.Repeat("Q", 16), "aws-key"},
 		"a hosting token":      {"token: " + github, github, "github-token"},
+		"an upload token":      {"CXT_UPLOAD_TOKEN=" + "cxt_up_" + strings.Repeat("9f", 32), strings.Repeat("9f", 32), "cxthub-upload-token"},
 		"a fine-grained token": {"github_pat_" + strings.Repeat("x9", 14), strings.Repeat("x9", 14), "github-token"},
 		"an API key":           {"use sk-" + strings.Repeat("k", 24), strings.Repeat("k", 24), "api-key"},
 		"a chat token":         {"xoxb-" + strings.Repeat("7", 12), strings.Repeat("7", 12), "slack-token"},

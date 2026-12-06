@@ -33,6 +33,26 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   `codex-hooks-not-run` (for two weeks after setup added the Codex hooks) and
   `agent-hooks-off`.
 
+- Upload tokens (user decision, 2026-12-06), so that cxt in a cloud agent's
+  container or a CI job uploads sessions without `cxt login`. A signed-in
+  person makes one in Account settings → Upload tokens. It is named and shown
+  once (`cxt_up_` and 64 hex characters). The server keeps only its hash. The
+  list shows when each was made and last used, and from which computer. A
+  token can be revoked at once. An account has at most 20 live tokens and
+  makes at most 10 an hour. Making and revoking one go to the account audit.
+  The token acts as its account, with the account's role checked on every
+  request. It is accepted only in the `Cxt-Upload-Token` header, only on the
+  routes the automatic collector uploads with, and on the address lookup of
+  `cxt setup`. Every other route answers `401 upload_token_not_allowed`. A
+  test walks every registered route. With a login or a session cookie, the
+  header is ignored. cxt with no login sends `CXT_UPLOAD_TOKEN`. In a Claude
+  Code cloud container it sends a placeholder that the environment's network
+  secret replaces, and says once when the server refuses it. `cxt setup` no
+  longer starts a device login when it has an upload token. `cxt doctor` shows
+  whom uploads go as. Captured sessions mask `cxt_up_` tokens. Migration 0190
+  adds the table `upload_tokens`, with the rights script
+  `schemas/db/runtime_rights/0190.sql`. See [Cloud and CI](docs/CLOUD_AND_CI.md).
+
 - The Sessions tab no longer says "origin not known yet" for weeks (user
   decision, 2026-12-06). A push that came without a session waits only for
   the computers with cxt heard from in the 7 days before it, and for at most

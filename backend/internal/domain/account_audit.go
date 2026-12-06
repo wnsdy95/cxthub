@@ -12,7 +12,7 @@ type AccountAuditEvent struct {
 }
 
 func ValidateAccountAudit(e AccountAuditEvent) error {
-	if ValidateAuditID(e.ID) != nil || ValidateExternalID(e.UserID) != nil || ValidateExternalID(e.ClientID) != nil || e.CreatedAt.IsZero() || (e.Action != "mcp.authorized" && e.Action != "mcp.revoked" && e.Action != "mcp.grant_revoked" && e.Action != "mcp.refresh_reused") {
+	if ValidateAuditID(e.ID) != nil || ValidateExternalID(e.UserID) != nil || ValidateExternalID(e.ClientID) != nil || e.CreatedAt.IsZero() || (e.Action != "mcp.authorized" && e.Action != "mcp.revoked" && e.Action != "mcp.grant_revoked" && e.Action != "mcp.refresh_reused" && e.Action != UploadTokenCreatedAudit && e.Action != UploadTokenRevokedAudit) {
 		return ErrValidation
 	}
 	if e.GrantID != "" && ValidateExternalID(e.GrantID) != nil {
@@ -23,3 +23,9 @@ func ValidateAccountAudit(e AccountAuditEvent) error {
 	}
 	return nil
 }
+
+// The account audit actions of upload tokens. Their ClientID is the token's ID.
+const (
+	UploadTokenCreatedAudit = "upload_token.created"
+	UploadTokenRevokedAudit = "upload_token.revoked"
+)

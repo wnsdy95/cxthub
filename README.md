@@ -380,6 +380,7 @@ See [repository distribution](docs/REPOSITORY_DISTRIBUTION.md).
 - [Installation](docs/INSTALLATION.md)
 - [CLI reference](docs/CLI.md)
 - [MCP connections](docs/MCP.md)
+- [Cloud and CI](docs/CLOUD_AND_CI.md)
 - [GitHub connections](docs/GITHUB_CONNECTIONS.md)
 - [Architecture](docs/ARCHITECTURE.md)
 - [Deploying CXTHub](deploy/README.md)
