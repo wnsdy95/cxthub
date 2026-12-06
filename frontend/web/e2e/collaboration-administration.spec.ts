@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { capturePageErrors } from './api-fixture';
+import { capturePageErrors, joinOrganization } from './api-fixture';
 
 test('base access, namespace rename, repository move and audit use the real server', async ({page,playwright},testInfo)=>{
  test.skip(!process.env.CXT_E2E_FULLSTACK,'requires real backend');
@@ -12,7 +12,7 @@ test('base access, namespace rename, repository move and audit use the real serv
   const member=await(await guest.get('/api/v1/me')).json();
   const source=await(await owner.post('/api/v1/organizations',{headers,data:{name:'Source Organization',slug:`source-${suffix}`}})).json();
   const target=await(await owner.post('/api/v1/organizations',{headers,data:{name:'Target Organization',slug:`target-${suffix}`}})).json();
-  expect((await owner.patch(`/api/v1/organizations/${source.id}/members/${member.id}`,{headers,data:{role:'member'}})).ok()).toBeTruthy();
+  await joinOrganization(owner,guest,source.id,'@'+member.username,'member',headers);
   const repo=await(await owner.post(`/api/v1/organizations/${source.id}/repositories`,{headers,data:{name:'API'}})).json();
   expect(await(await guest.get('/api/v1/repositories')).json()).toEqual([]);
   await page.goto(`/${source.slug}`);
