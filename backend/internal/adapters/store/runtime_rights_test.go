@@ -26,6 +26,7 @@ const (
 	runtimeRights0190 = "../../../../schemas/db/runtime_rights/0190.sql"
 	runtimeRights0192 = "../../../../schemas/db/runtime_rights/0192.sql"
 	runtimeRights0193 = "../../../../schemas/db/runtime_rights/0193.sql"
+	runtimeRights0195 = "../../../../schemas/db/runtime_rights/0195.sql"
 )
 
 var (
@@ -607,4 +608,17 @@ func TestRuntimeRights0193NameTheTablesTheMigrationCreates(t *testing.T) {
 		t.Fatalf("the script lets readers read %v of %v", writersOnly, want)
 	}
 	checkRuntimeRightsDeletes(t, runtimeRights0193)
+}
+
+// The rights script of migration 0195 names the table 0195 creates, and no
+// other, and lets writers delete from it: a row goes when a stored report
+// names its document again.
+func TestRuntimeRights0195NameTheTableTheMigrationCreates(t *testing.T) {
+	want := migrationTables(t, 195, 195)
+	got := runtimeRightsTables(t, runtimeRights0195)
+	slices.Sort(got)
+	if !slices.Equal(want, []string{"storage_kept_blobs"}) || !slices.Equal(got, want) {
+		t.Fatalf("the script gives rights on\n%v\nthe migration creates\n%v", got, want)
+	}
+	checkRuntimeRightsDeletes(t, runtimeRights0195)
 }

@@ -419,9 +419,10 @@ func TestPGDropReadIndexV2AndDeleteWhatNothingUses(test *testing.T) {
 		test.Fatal("a run of one batch of step A deleted more than one grant", left)
 	}
 
-	// 0194: the views read v3 alone; the v2 tables are gone.
-	if n, err := storage.ApplyMigrations(ctx, bundle); err != nil || n != 1 {
-		test.Fatal("apply 0194", n, err)
+	// 0194: the views read v3 alone; the v2 tables are gone. The rest of
+	// the bundle (0195) comes with it.
+	if n, err := storage.ApplyMigrations(ctx, bundle); err != nil || n != 2 {
+		test.Fatal("apply 0194 and 0195", n, err)
 	}
 	if left := text(`SELECT concat_ws(',', to_regclass('public.doc_read_indexes_v2'), to_regclass('public.doc_read_events_v2'))`); left != "" {
 		test.Fatal("0194 left", left)

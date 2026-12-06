@@ -57,6 +57,18 @@ type AnchoredReplacedReportStore interface {
 	ForgetReplacedAnchoredReports(ctx context.Context, repo domain.ContentHash, provider domain.ProviderKind, sessionID string) ([]domain.ContentHash, error)
 }
 
+// KeptStorageStore keeps what only kept replaced reports hold out of storage
+// usage: a conversation document that only kept reports of the session name,
+// and the chunks only such documents name. SettleKeptStorage runs in the
+// repository's transaction after a session's report is stored; it leaves out
+// what the session's kept reports alone hold and counts again what its stored
+// report names. SettleNextKeptStorage does it for at most limit sessions
+// whose kept reports were never looked at, and says how many it settled.
+type KeptStorageStore interface {
+	SettleKeptStorage(ctx context.Context, repo domain.ContentHash, provider domain.ProviderKind, sessionID string) error
+	SettleNextKeptStorage(ctx context.Context, limit int) (int, error)
+}
+
 // AnchoredRemovalStore remembers which sessions were removed from the server.
 // A session has at most one removal.
 type AnchoredRemovalStore interface {

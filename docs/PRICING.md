@@ -116,8 +116,11 @@ repository holds. How to get more is shown to those who may buy it.
   for this (the notification outbox delivers to a repository's webhook).
   `schemas/db/maintenance/storage_over_limit.sql` recounts every account from
   what is stored, read only, lists those past their limit, and measures the
-  documents that only kept replaced reports name (they count, as conversation
-  documents, until the retention period ends or the session is removed).
+  documents that only kept replaced reports name.
+- The conversation documents that only kept replaced reports name, and the
+  chunks only they name, do not count (decision of 2026-12-06, migration
+  0195): keeping them is the server's safety net, not the user's choice. A
+  document that a stored report also names counts.
 - Until the storage worker has measured a space or repository once (after
   migration 0179), no limit refuses its uploads.
 - Before a repository moves to another space, the request shows what it

@@ -55,10 +55,10 @@ and offline tooling; production roots do not receive its apply capability.
 
 ## Current release catalog
 
-This source release requires the complete 193-file SQL bundle, from
-`0001_init.sql` through `0194_drop_read_index_v2.sql` (0186 is not used). Its
-catalog digest is
-`7770c37e54697fab3c1e8c1474c13f404313b843f5d065996bc6aedd9378d983`, matching
+This source release requires the complete 194-file SQL bundle, from
+`0001_init.sql` through `0195_storage_kept_documents.sql` (0186 is not used).
+Its catalog digest is
+`c3342b12659bfe0aad4326bbab61b2a3ccd55434a22e193fd86aea33ca587678`, matching
 `releasedMigrationCatalogSHA256` in
 `backend/internal/adapters/store/migration_manifest.go`. Ship that exact bundle
 with the corresponding API, MCP, worker and operator artifacts. The current
@@ -523,6 +523,22 @@ Migration 0194 creates no table and needs no rights script: the two views it
 replaces and the trigger function it changes keep their rights, and the
 rights on the two tables it drops go with them.
 
+Migration 0195 creates one table, `storage_kept_blobs`: the conversation
+documents and chunks a context repository holds only for kept replaced
+reports, which storage does not count. Its script, like the one of 0184,
+gives a principal that writes `repos` SELECT, INSERT, UPDATE and DELETE on it
+(a row goes when a stored report names its document again), and a principal
+that only reads `repos` nothing. The column 0195 adds to
+`anchored_session_replaced_reports` needs no grant.
+
+```sh
+psql "$CXT_POSTGRES_DSN" -v ON_ERROR_STOP=1 -f schemas/db/runtime_rights/0195.sql
+```
+
+Without it every session upload in a repository with a kept report answers
+"internal server error" (the log says `permission denied for table
+storage_kept_blobs`).
+
 ## Operator image and invocation
 
 `deploy/Dockerfile.migrate` builds only the PostgreSQL-tagged `cxt-admin` executable
@@ -732,6 +748,51 @@ with its owners and rights, rotate the epoch of every restored repository as
 for [Upgrading to 0171](#upgrading-to-0171), and start the previous release
 against it. What was written after the backup is lost; the usage comes back
 when each cxt uploads its sessions again.
+
+### Upgrading to 0195
+
+A database that holds 0194 needs only 0195. From
+this release the conversation documents that only kept replaced reports name
+(0184), and the chunks only they name, no longer count toward storage (the
+owner's decision of 2026-12-06): that retention is the server's safety net,
+not something the user chose. A document a stored report also names counts as
+before.
+
+0195 adds the empty table `storage_kept_blobs`, which lists, per context
+repository, what is held only for kept reports; the storage views and the
+functions that count one object again (`cxt_storage_refresh_key`,
+`cxt_storage_repository_refresh_key`) leave it out, and a trigger counts a
+blob again when a row is added or removed. A row goes with the document or
+chunk it names (foreign key to `repo_blobs`, `ON DELETE CASCADE`). It also
+adds `anchored_session_replaced_reports.storage_settled` (false for every
+report kept until now) and a partial index on the reports not settled.
+
+The server fills the table in the repository's transaction when a report
+replaces another and keeps it, and empties it of what a stored report names
+again. The replaced-report maintenance settles the reports kept before 0195,
+16 sessions a minute, and logs `what only the kept reports of N session(s)
+hold no longer counts toward storage`; until a session is settled its kept
+documents count as before. Chunks are compared within the session: a chunk a
+document of the session's stored report also names keeps counting.
+
+Run `schemas/db/runtime_rights/0195.sql` as the migration principal after
+`--apply` (one `NOTICE` per account). Locks: the foreign key takes a `SHARE ROW
+EXCLUSIVE` lock on `repo_blobs` (writes wait, reads do not) and checks
+nothing, as the table is empty; the new column takes the `ACCESS EXCLUSIVE`
+lock of `anchored_session_replaced_reports` without rewriting it, and its
+index reads that table once; `lock_timeout` is 5 s. On local PostgreSQL 16
+with a 700 MB database (200,000 repositories, 50,000 sessions, 5,000 kept
+reports), `cxt-admin migrate --apply` of 0195 alone took 46 to 55 ms in three
+runs from fresh copies. To see that it worked, as the operator:
+
+```sql
+SELECT version FROM schema_migrations WHERE version = '0195_storage_kept_documents.sql';
+SELECT count(*) FROM anchored_session_replaced_reports WHERE NOT storage_settled;  -- falls to 0
+SELECT kind, count(*) FROM storage_kept_blobs GROUP BY kind;
+```
+
+0195 cannot be rolled back by deploying the previous release (`schema
+mismatch`); going back means restoring the backup taken before `--apply`.
 
 ### Upgrading to 0194
 

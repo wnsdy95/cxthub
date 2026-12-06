@@ -1,6 +1,6 @@
 #!/bin/sh
 # The job of render-runtime-rights.yaml: psql runs the rights scripts of
-# migrations 0161 to 0170 and of migrations 0172, 0173, 0175, 0176, 0179, 0180, 0181, 0182, 0184, 0187, 0189, 0190, 0192 and 0193, in order, as the
+# migrations 0161 to 0170 and of migrations 0172, 0173, 0175, 0176, 0179, 0180, 0181, 0182, 0184, 0187, 0189, 0190, 0192, 0193 and 0195, in order, as the
 # account in CXT_POSTGRES_DSN. Each script changes nothing when run again, so the job is
 # run once after each release that adds a script. Where PGPASSWORD is set, it
 # is that account's password, and the one in the address is left out: the
@@ -10,6 +10,6 @@ dsn=$CXT_POSTGRES_DSN
 if [ -n "${PGPASSWORD:-}" ]; then
   dsn=$(printf '%s' "$dsn" | sed -E 's#^([a-z]+://[^:/@]+):[^@]*@#\1@#')
 fi
-for script in /runtime_rights/0161_0170.sql /runtime_rights/0172.sql /runtime_rights/0173.sql /runtime_rights/0175.sql /runtime_rights/0176.sql /runtime_rights/0179.sql /runtime_rights/0180.sql /runtime_rights/0181.sql /runtime_rights/0182.sql /runtime_rights/0184.sql /runtime_rights/0187.sql /runtime_rights/0189.sql /runtime_rights/0190.sql /runtime_rights/0192.sql /runtime_rights/0193.sql; do
+for script in /runtime_rights/0161_0170.sql /runtime_rights/0172.sql /runtime_rights/0173.sql /runtime_rights/0175.sql /runtime_rights/0176.sql /runtime_rights/0179.sql /runtime_rights/0180.sql /runtime_rights/0181.sql /runtime_rights/0182.sql /runtime_rights/0184.sql /runtime_rights/0187.sql /runtime_rights/0189.sql /runtime_rights/0190.sql /runtime_rights/0192.sql /runtime_rights/0193.sql /runtime_rights/0195.sql; do
   psql "$dsn" -v ON_ERROR_STOP=1 -f "$script"
 done

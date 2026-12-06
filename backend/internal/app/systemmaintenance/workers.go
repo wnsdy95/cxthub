@@ -452,6 +452,31 @@ func (worker *Replaced) Process(ctx context.Context) (int, error) {
 	return replacedVisits, errors.Join(failures...)
 }
 
+// replacedSettle is how many sessions with reports kept before migration 0195
+// one tick settles, so that what only they hold stops counting toward
+// storage.
+const replacedSettle = 16
+
+// KeptStorageSettler is a ReplacedStore that also leaves what kept reports
+// alone hold out of storage (outbound.KeptStorageStore).
+type KeptStorageSettler interface {
+	SettleNextKeptStorage(ctx context.Context, limit int) (int, error)
+}
+
+// settle settles at most replacedSettle sessions whose kept reports were
+// never looked at, when the store can.
+func (worker *Replaced) settle(ctx context.Context) error {
+	settler, ok := worker.store.(KeptStorageSettler)
+	if !ok {
+		return nil
+	}
+	settled, err := settler.SettleNextKeptStorage(ctx, replacedSettle)
+	if settled > 0 {
+		log.Printf("replaced session reports: what only the kept reports of %d session(s) hold no longer counts toward storage", settled)
+	}
+	return err
+}
+
 // Run deletes what is past its retention once a minute.
 func (worker *Replaced) Run(ctx context.Context) {
 	if worker.store == nil {
@@ -466,6 +491,9 @@ func (worker *Replaced) Run(ctx context.Context) {
 		case <-ticker.C:
 			if _, err := worker.Process(ctx); err != nil && ctx.Err() == nil {
 				log.Printf("replaced session report cleanup failed: %v", err)
+			}
+			if err := worker.settle(ctx); err != nil && ctx.Err() == nil {
+				log.Printf("replaced session report storage settling failed: %v", err)
 			}
 		}
 	}
