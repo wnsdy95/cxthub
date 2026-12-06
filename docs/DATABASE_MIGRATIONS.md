@@ -56,9 +56,9 @@ and offline tooling; production roots do not receive its apply capability.
 ## Current release catalog
 
 This source release requires the complete 188-file SQL bundle, from
-`0001_init.sql` through `0189_upload_tokens.sql` (0186 is not
+`0001_init.sql` through `0190_upload_tokens.sql` (0186 and 0189 are not
 used). Its catalog digest is
-`a3e631757565743ffc69b0cebca212371ada171c15e1edc54aeed4eb8c721e49`, matching
+`3c2913b11983a5c31271f9c1f457e3d85b6fcd3a979fbb4ac8116111a9852a6a`, matching
 `releasedMigrationCatalogSHA256` in
 `backend/internal/adapters/store/migration_manifest.go`. Ship that exact bundle
 with the corresponding API, MCP, worker and operator artifacts. The current
@@ -446,14 +446,14 @@ principal can delete them by hand (`setting_change_emails` first).
 psql "$CXT_POSTGRES_DSN" -v ON_ERROR_STOP=1 -f schemas/db/runtime_rights/0187.sql
 ```
 
-Migration 0189 creates one table, `upload_tokens`: the upload tokens accounts
+Migration 0190 creates one table, `upload_tokens`: the upload tokens accounts
 make for computers that cannot sign in. Its script gives a principal that
 writes `repos` read, insert and update, and a principal that only reads
 `repos` (the MCP server's) nothing: the table holds the hashes of the tokens'
 secrets. No principal may delete from it: a revoked token keeps its row.
 
 ```sh
-psql "$CXT_POSTGRES_DSN" -v ON_ERROR_STOP=1 -f schemas/db/runtime_rights/0189.sql
+psql "$CXT_POSTGRES_DSN" -v ON_ERROR_STOP=1 -f schemas/db/runtime_rights/0190.sql
 ```
 
 ## Operator image and invocation
@@ -666,9 +666,9 @@ for [Upgrading to 0171](#upgrading-to-0171), and start the previous release
 against it. What was written after the backup is lost; the usage comes back
 when each cxt uploads its sessions again.
 
-### Upgrading to 0189
+### Upgrading to 0190
 
-A database that holds 0188 needs only 0189. It adds one empty table,
+A database that holds 0188 needs only 0190. It adds one empty table,
 `upload_tokens`, and changes no row: from this release a signed-in person can
 make an upload token in account settings, for a computer that cannot sign in
 (see [Cloud and CI](CLOUD_AND_CI.md)). Creating an empty table and its index
@@ -682,7 +682,7 @@ The window is the one for [0187](#upgrading-to-0187) with this release's
 rights step: stop the API and MCP of the previous release, take a schema-only
 backup with rights, apply with the operator image of this release
 (`{"mode":"apply","applied":1,"verified":true}`), run
-`schemas/db/runtime_rights/0189.sql` as the migration principal (one `NOTICE`
+`schemas/db/runtime_rights/0190.sql` as the migration principal (one `NOTICE`
 per principal with rights on `repos`), check without `--apply`, and deploy
 both services of this release. Without the rights step the upload token
 section of account settings, and every request that carries an upload token,
@@ -692,16 +692,16 @@ upload_tokens`). Nothing else depends on the table: signed-in uploads go on.
 To see that it worked, as the operator:
 
 ```sql
-SELECT version FROM schema_migrations WHERE version = '0189_upload_tokens.sql';
+SELECT version FROM schema_migrations WHERE version = '0190_upload_tokens.sql';
 SELECT r.rolname, has_table_privilege(r.oid, 'public.upload_tokens', 'INSERT'),
        has_table_privilege(r.oid, 'public.upload_tokens', 'DELETE')
   FROM pg_roles r
  WHERE r.oid IN (SELECT (aclexplode(c.relacl)).grantee FROM pg_class c WHERE c.oid = 'public.repos'::regclass);
 ```
 
-0189 cannot be rolled back by deploying the previous release: its API, MCP and
+0190 cannot be rolled back by deploying the previous release: its API, MCP and
 `cxt-admin migrate` verify the migration catalog at start and refuse a
-database that holds 0189 (`schema mismatch`). Going back means restoring the
+database that holds 0190 (`schema mismatch`). Going back means restoring the
 backup taken before `--apply`.
 
 ### Upgrading to 0188

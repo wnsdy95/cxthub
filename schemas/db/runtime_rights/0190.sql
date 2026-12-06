@@ -1,5 +1,5 @@
 -- Rights of the server's own database accounts on the table that migration
--- 0189 creates. The migration makes the account that applies it the owner of
+-- 0190 creates. The migration makes the account that applies it the owner of
 -- the table; the API, MCP and worker accounts may not use it until they are
 -- given rights on it, and without them every request that carries an upload
 -- token, and the upload token section of account settings, answers "internal
@@ -31,7 +31,7 @@ DECLARE
 BEGIN
   FOREACH name IN ARRAY new_tables LOOP
     IF to_regclass('public.' || quote_ident(name)) IS NULL THEN
-      RAISE EXCEPTION 'table public.% is missing: apply migration 0189 first', name;
+      RAISE EXCEPTION 'table public.% is missing: apply migration 0190 first', name;
     END IF;
   END LOOP;
   FOR account IN

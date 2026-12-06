@@ -71,11 +71,11 @@ func TestPGRuntimeRights0187GiveTheRequestsOnlyToWriters(t *testing.T) {
 	checkPGRuntimeRights(t, runtimeRights0187, false)
 }
 
-// The script of 0189 gives the upload tokens only to the account that writes
+// The script of 0190 gives the upload tokens only to the account that writes
 // repos: the table holds the hashes of their secrets, which a read-only MCP
 // account never needs.
-func TestPGRuntimeRights0189GiveTheUploadTokensOnlyToWriters(t *testing.T) {
-	checkPGRuntimeRights(t, runtimeRights0189, false)
+func TestPGRuntimeRights0190GiveTheUploadTokensOnlyToWriters(t *testing.T) {
+	checkPGRuntimeRights(t, runtimeRights0190, false)
 }
 
 // checkPGRuntimeRights runs the script twice; readersRead says whether an

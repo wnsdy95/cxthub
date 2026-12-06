@@ -7,7 +7,7 @@ import (
 	"github.com/wnsdy95/cxthub/backend/internal/domain"
 )
 
-// UploadTokenStore keeps the upload tokens of accounts (migration 0189).
+// UploadTokenStore keeps the upload tokens of accounts (migration 0190).
 type UploadTokenStore interface {
 	// CreateUploadToken stores a new token unless its account already has
 	// limit live tokens, which answers ErrUploadTokenLimit. The count and the

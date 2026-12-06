@@ -22,7 +22,7 @@ const (
 	runtimeRights0182 = "../../../../schemas/db/runtime_rights/0182.sql"
 	runtimeRights0184 = "../../../../schemas/db/runtime_rights/0184.sql"
 	runtimeRights0187 = "../../../../schemas/db/runtime_rights/0187.sql"
-	runtimeRights0189 = "../../../../schemas/db/runtime_rights/0189.sql"
+	runtimeRights0190 = "../../../../schemas/db/runtime_rights/0190.sql"
 )
 
 var (
@@ -342,19 +342,19 @@ func TestRuntimeRights0187NameTheTablesTheMigrationCreates(t *testing.T) {
 	}
 }
 
-// The rights script of migration 0189 names the table 0189 creates, and no
+// The rights script of migration 0190 names the table 0190 creates, and no
 // other, lets no account delete from it (a revoked token keeps its row), and
 // gives the account that only reads repos nothing on it.
-func TestRuntimeRights0189NameTheTableTheMigrationCreates(t *testing.T) {
-	want := migrationTables(t, 189, 189)
-	got := runtimeRightsTables(t, runtimeRights0189)
+func TestRuntimeRights0190NameTheTableTheMigrationCreates(t *testing.T) {
+	want := migrationTables(t, 190, 190)
+	got := runtimeRightsTables(t, runtimeRights0190)
 	if !slices.Equal(want, []string{"upload_tokens"}) || !slices.Equal(got, want) {
 		t.Fatalf("the script gives rights on\n%v\nthe migration creates\n%v", got, want)
 	}
-	if deleted := runtimeRightsDeleted(t, runtimeRights0189); len(deleted) != 0 {
+	if deleted := runtimeRightsDeleted(t, runtimeRights0190); len(deleted) != 0 {
 		t.Fatalf("the script lets writers delete from %v", deleted)
 	}
-	if writersOnly := runtimeRightsWritersOnly(t, runtimeRights0189); !slices.Equal(writersOnly, want) {
+	if writersOnly := runtimeRightsWritersOnly(t, runtimeRights0190); !slices.Equal(writersOnly, want) {
 		t.Fatalf("the script lets readers read %v of %v", writersOnly, want)
 	}
 	sources, err := filepath.Glob("postgres*.go")
