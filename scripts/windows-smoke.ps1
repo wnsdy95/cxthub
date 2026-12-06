@@ -77,8 +77,11 @@ function Invoke-Smoke([string[]] $Arguments, [string] $Expected) {
     $process = [System.Diagnostics.Process]::Start($info)
     $stdout = $process.StandardOutput.ReadToEndAsync()
     $stderr = $process.StandardError.ReadToEndAsync()
-    $process.StandardInput.Write('{}')
-    $process.StandardInput.Close()
+    # A command that does not read its input, as `cxt version`, may end
+    # before "{}" is written; 0.3.2's smoke test (Go's os/exec) ignores
+    # that too. What counts is how the command ends and what it prints.
+    try { $process.StandardInput.Write('{}') } catch { }
+    try { $process.StandardInput.Close() } catch { }
     if (-not $process.WaitForExit($timeoutMilliseconds)) {
         $process.Kill()
         throw "``$line`` did not finish within $($timeoutMilliseconds / 1000) s"
