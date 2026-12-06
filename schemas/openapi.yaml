@@ -3496,6 +3496,16 @@ paths:
                 machine: { type: string, maxLength: 256 }
                 cxt_version: { type: string, maxLength: 64 }
                 run_error: { type: string, maxLength: 512, description: One line of plain text. Told back to the member whose collector it is and to nobody else. }
+                cloud_session:
+                  type: object
+                  additionalProperties: false
+                  required: [provider, id]
+                  description: The cloud session the collector runs in. A collector that names one is stored under the session, not under `machine`, which every cloud session shares. A server from before this field refuses it as an unknown field; cxt then sends the report again without it and without `short_lived`.
+                  properties:
+                    provider: { type: string, enum: [claude] }
+                    id: { type: string, pattern: '^cse_[A-Za-z0-9]{1,64}$', description: The session's identifier in its environment. }
+                    transcript: { type: string, pattern: '^[A-Za-z0-9._-]{1,128}$', description: The identifier the session's conversation is uploaded under in `/repos/{repoID}/anchored-sessions/claude/{sessionID}`. }
+                short_lived: { type: boolean, description: The computer goes away with its session. }
                 pushes:
                   type: array
                   maxItems: 200
@@ -3534,7 +3544,7 @@ paths:
     get:
       operationId: getPushOrigins
       summary: Read where the repository's newest pushes came from
-      description: Readable by whoever may view the repository. Answers the collectors of the repository and at most 500 pushes, the newest first. A push is one a collector claimed, dated by the clone that made it, or one the server saw on the Git host and no collector claimed, dated by the moment the server saw it. `cxt` means a computer where cxt runs made the push and its collector has ended a run well since. `cxt_error` means such a computer made it and its collector has reported only failed runs since. `no_cxt` means no collector claims it and every collector heard from in the last 30 days was heard from after it. `unknown` means a collector that has not been heard from since may still claim it. `collector` and `waiting` are positions in `collectors`. A commit of `/repos/{repoID}/remote-git` names with `head` the push it came with. A reader who is not signed in is told neither whose a collector is nor its machine and version. What went wrong in a collector's run is told to the member whose collector it is.
+      description: Readable by whoever may view the repository. Answers the collectors of the repository and at most 500 pushes, the newest first. A push is one a collector claimed, dated by the clone that made it, or one the server saw on the Git host and no collector claimed, dated by the moment the server saw it. `cxt` means a computer where cxt runs made the push and its collector has ended a run well since. `cxt_error` means such a computer made it and its collector has reported only failed runs since. `unknown` means the push still waits, until `wait_until`, for the collectors in `waiting`, those heard from in the 7 days before the push and not since, that nobody stopped waiting for. It waits at most `wait_days` days after the push. `no_cxt` means no collector claims it and it waits for none any more; `silent` then names the collectors heard from in the 7 days before it that have not been heard from since, so the push may still have come from one of them. `collector`, `waiting` and `silent` are positions in `collectors`. A collector is named by the first of `name` (what its member called it), the title of `session` (the cloud session it runs in, given only when the reader may read that session), and `machine`, or for a cloud collector the words Cloud session and `cloud`. `id` names a collector in the routes under `/repos/{repoID}/collectors`. `collectors` holds only the collectors the pushes name, and the reader's own; the collector of a short-lived computer is forgotten 30 days after it was last heard from. A commit of `/repos/{repoID}/remote-git` names with `head` the push it came with. A reader who is not signed in is told neither whose a collector is nor its machine and version. What went wrong in a collector's run is told to the member whose collector it is.
       tags: [remote-git]
       responses:
         '200':
@@ -3544,8 +3554,9 @@ paths:
               schema:
                 type: object
                 additionalProperties: false
-                required: [collectors, pushes]
+                required: [collectors, pushes, wait_days]
                 properties:
+                  wait_days: { type: integer, minimum: 0, maximum: 30, description: How many days after it a push nobody claimed waits for its collectors. 3 unless the repository chose. }
                   collectors:
                     type: array
                     items:
@@ -3553,10 +3564,22 @@ paths:
                       additionalProperties: false
                       required: [heard_at, failing, own]
                       properties:
+                        id: { type: string, pattern: '^[0-9a-f]{20}$', description: Given to a reader who is signed in. }
                         by: { type: string, description: The public handle of the member. }
+                        name: { type: string, maxLength: 80, description: The name the member gave the collector. It holds in every repository. }
                         machine: { type: string }
                         cxt_version: { type: string }
                         heard_at: { type: string, format: date-time }
+                        cloud: { type: string, description: The short identifier of the cloud session the collector runs in. }
+                        session:
+                          type: object
+                          additionalProperties: false
+                          required: [provider, session_id]
+                          properties:
+                            provider: { type: string, enum: [claude] }
+                            session_id: { type: string }
+                        short_lived: { type: boolean }
+                        stopped: { type: boolean, description: Someone stopped waiting for this collector in the repository; its next report clears it. }
                         failing: { type: boolean }
                         run_error: { type: string }
                         own: { type: boolean }
@@ -3575,10 +3598,117 @@ paths:
                         collector: { type: integer, minimum: 0 }
                         claimed_at: { type: string, format: date-time }
                         waiting: { type: array, items: { type: integer, minimum: 0 } }
+                        wait_until: { type: string, format: date-time }
+                        silent: { type: array, items: { type: integer, minimum: 0 } }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
         '409': { description: Storage is unavailable }
+        '503': { description: Collector reports unavailable }
+
+  /repos/{repoID}/push-origins/wait:
+    parameters:
+      - $ref: '#/components/parameters/repoID'
+      - $ref: '#/components/parameters/DocIdentities'
+    put:
+      operationId: setPushOriginWait
+      summary: Set how many days a push nobody claimed waits for its collectors
+      description: For whoever manages the repository (a maintainer or an owner). A whole number of days from 0 to 30; 0 does not wait. Written to the organization's audit as `collector.wait_days.updated`, with what it changed from and to. A change made by someone else between that read and the write is answered 409. Moves the mark of `/repos/{repoID}/revision`.
+      tags: [remote-git]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [wait_days]
+              properties:
+                wait_days: { type: integer, minimum: 0, maximum: 30 }
+      responses:
+        '200':
+          description: The wait was set
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [wait_days]
+                properties:
+                  wait_days: { type: integer, minimum: 0, maximum: 30 }
+        '400': { description: Malformed body, or no wait_days }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { description: Storage is unavailable }
+        '422': { description: Not a whole number of days from 0 to 30 }
+        '503': { description: Collector reports unavailable }
+
+  /repos/{repoID}/collectors/{collectorID}/stop-waiting:
+    parameters:
+      - $ref: '#/components/parameters/repoID'
+      - $ref: '#/components/parameters/DocIdentities'
+      - { name: collectorID, in: path, required: true, schema: { type: string, pattern: '^[0-9a-f]{20}$' } }
+    post:
+      operationId: stopWaitingForCollector
+      summary: Stop waiting for one collector in the repository
+      description: For the collector's own account, and for whoever manages the repository. The pushes nobody claimed no longer wait for this collector. Its next report makes it waited for again. Written to the organization's audit as `collector.waiting_stopped`, naming the collector and whose it is; stopping one already stopped changes and writes nothing. Moves the mark of `/repos/{repoID}/revision`.
+      tags: [remote-git]
+      responses:
+        '200':
+          description: The wait was stopped
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [stopped]
+                properties:
+                  stopped: { type: boolean, const: true }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { description: Storage is unavailable }
+        '422': { description: Not a collector ID }
+        '503': { description: Collector reports unavailable }
+
+  /repos/{repoID}/collectors/{collectorID}/name:
+    parameters:
+      - $ref: '#/components/parameters/repoID'
+      - $ref: '#/components/parameters/DocIdentities'
+      - { name: collectorID, in: path, required: true, schema: { type: string, pattern: '^[0-9a-f]{20}$' } }
+    put:
+      operationId: nameCollector
+      summary: Name one of the caller's collectors
+      description: For the collector's own account only. The name belongs to the account and holds in every repository the collector reports to. The empty name removes it. Moves the mark of `/repos/{repoID}/revision`.
+      tags: [remote-git]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [name]
+              properties:
+                name: { type: string, maxLength: 80, description: One line of plain text without spaces at either end. }
+      responses:
+        '200':
+          description: The name was stored
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [name]
+                properties:
+                  name: { type: string }
+        '400': { description: Malformed body, or no name }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { description: Storage is unavailable }
+        '422': { description: Not one line of at most 80 bytes }
         '503': { description: Collector reports unavailable }
 
   /repos/{repoID}/github-connection:
