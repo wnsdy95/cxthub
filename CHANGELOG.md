@@ -9,6 +9,50 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- The Sessions tab no longer says "origin not known yet" for weeks (user
+  decision, 2026-12-06). A push that came without a session waits only for
+  the computers with cxt heard from in the 7 days before it, and for at most
+  the repository's wait period: a whole number of days from 0 to 30, 3 by
+  default, 0 for no wait. After that it shows as having no session; when a
+  computer stayed silent it says "no cxt reported it" and names that
+  computer, instead of saying it was pushed without cxt. A "Waiting" section
+  at the top of the tab, shown while a push waits, lists the commits that
+  wait and each computer they wait for (its name, whose it is, when it was
+  last heard from, when the wait ends). "Stop waiting" stops waiting for one
+  computer in the repository, for its own account and for owners and
+  maintainers; its next report makes it waited for again. Owners and
+  maintainers set the wait period with a slider there; others read it. Both
+  are written to the organization's audit (`collector.waiting_stopped`,
+  `collector.wait_days.updated` with what it changed from and to). Each
+  cloud session is now a collector of its own: cxt sends the session's
+  identifier (`CLAUDE_CODE_REMOTE_SESSION_ID`) and says the computer is
+  short-lived, and an older server that refuses those fields is sent the
+  report again without them. A collector is named by the name its member
+  gave it (one per account, the same in every repository; renamed in the
+  Waiting section and in a commit's origin note), else by the title of its
+  cloud session when the reader may read that session, else by its machine
+  or "Cloud session" and a short identifier. While nothing waits, one line
+  says how long a push would wait, and owners and maintainers change it
+  there. A reader is told only of the collectors the pushes name, and of
+  their own; the collector of a short-lived computer is deleted 30 days after
+  it was last heard from. Migration 0189 adds the columns and the table
+  `collector_names`; its rights script, `schemas/db/runtime_rights/0189.sql`,
+  gives the table only to the accounts that write `repos`, and lets them
+  delete from `reported_collectors`.
+
+- A repository's Settings tab shows its storage to its owners: what it uses
+  of its limit and the plan it comes from ("0.4 GiB of 1 GiB used · Free
+  plan"), whether the limit is the repository's own (Free, Basic) or shared
+  by its space's repositories (Pro or the operator's plan, with the space's
+  total and what this repository holds of it; Enterprise, what the
+  organization holds, with no limit), or that no plan limits it. The space's
+  numbers go only to those who may already read the space's storage (its
+  user, or the organization's owners and admins); another owner of the
+  repository sees that the limit is shared, the plan, the state and what the
+  repository holds. How to get more is shown to those who may buy it. Read
+  from `GET /api/v1/repositories/{id}/storage` (owners only), which answers
+  from the storage accounts in one query.
+
 - An enterprise's owners and admins can read its whole audit log a page at a
   time (`GET /enterprises/{id}/audit/page`) and export it as JSON lines for a
   security tool (`GET /enterprises/{id}/audit/export`, following
@@ -18,6 +62,7 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   older events with **Load more**; it showed only the latest 100. The log
   covers the enterprise's own events; an organization's log stays with the
   organization. No migration.
+
 - Basic is sold again, for one repository, by seat (user decision,
   2026-12-06): $6 a month or $60 a year for each person with write access to
   the repository, readers free, at least one seat, with 10 GiB for the
@@ -294,6 +339,20 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   client_update_required`. A connection the server refuses saves no remote.
 
 ### Changed
+
+- The operator alert for a space without a paid plan counts what its Free
+  repositories hold together (each object once, from the repositories' own
+  counts), leaving out a repository on Basic, which pays for its own
+  10 GiB, a repository that holds nothing, a space with a plan the operator
+  provisioned, and a space or Free repository not measured yet. Past 10 GiB
+  it is still written at most once a day for each space, now as `billing:
+  operator alert: space ... without a paid plan holds N bytes in its M Free
+  repositories together`, since someone may be spreading what they store over
+  many free repositories; it blocks nothing. Before, a Free space with one
+  full Basic repository was told about, and the log did not say how many
+  repositories held it. The pass reads the candidates' repositories in one
+  grouped query (about 23 ms with 20 candidate spaces among 200,000
+  repositories).
 
 - The pricing page offers only what can be bought, compares the plans side by
   side, and answers the questions asked before paying. A paid plan's button is

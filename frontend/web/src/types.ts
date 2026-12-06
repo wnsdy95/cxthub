@@ -523,15 +523,31 @@ export interface ReportedWorktree { machine?: string; name: string; branch?: str
 /** `head` is the newest commit of the push the server was reading when it first stored the commit; absent when it came with no push the server saw. */
 export interface RemoteCommit { sha: string; parents: string[]; author_name?: string; authored_at: string; committed_at: string; subject: string; head?: string }
 /** A collector is the program of cxt that uploads sessions from one computer. `run_error` is given to its owner only; `by`, `machine` and `cxt_version` to signed-in readers only. */
-export interface PushCollector { by?: string; machine?: string; cxt_version?: string; heard_at: string; failing: boolean; run_error?: string; own: boolean }
+/**
+ * A collector as the reader is told of it. `id` is given to a reader who is signed in. It is named by the first of
+ * `name` (what its member called it), the title of `session` (the cloud session it runs in, given only when the reader
+ * may read that session), and `machine`, or for a collector in a cloud session "Cloud session" and `cloud`.
+ */
+export interface PushCollector {
+  id?: string; by?: string; name?: string; machine?: string; cxt_version?: string; heard_at: string;
+  cloud?: string; session?: { provider: string; session_id: string }; short_lived?: boolean;
+  /** Someone stopped waiting for it in this repository; its next report clears it. */
+  stopped?: boolean;
+  failing: boolean; run_error?: string; own: boolean;
+}
 /**
  * Where a push came from. `cxt`: a computer where cxt runs made it and its collector has ended a run well since.
- * `cxt_error`: such a computer made it and its collector has only failed since. `no_cxt`: no collector claims it and
- * every known collector was heard from after it. `unknown`: a collector that has not been heard from since may still claim it.
- * `collector` and `waiting` are positions in the view's `collectors`.
+ * `cxt_error`: such a computer made it and its collector has only failed since. `unknown`: it still waits, until
+ * `wait_until`, for the collectors in `waiting`. `no_cxt`: no collector claims it and it waits for none any more;
+ * `silent` names the collectors that were active in the week before it and have said nothing since.
+ * `collector`, `waiting` and `silent` are positions in the view's `collectors`.
  */
-export interface PushOrigin { branch: string; sha: string; at: string; state: 'cxt' | 'cxt_error' | 'no_cxt' | 'unknown'; collector?: number; claimed_at?: string; waiting?: number[] }
-export interface PushOriginView { collectors: PushCollector[]; pushes: PushOrigin[] }
+export interface PushOrigin {
+  branch: string; sha: string; at: string; state: 'cxt' | 'cxt_error' | 'no_cxt' | 'unknown'; collector?: number; claimed_at?: string;
+  waiting?: number[]; wait_until?: string; silent?: number[];
+}
+/** `wait_days`: how many days after it a push nobody claimed waits for its collectors, 0 to 30. */
+export interface PushOriginView { collectors: PushCollector[]; pushes: PushOrigin[]; wait_days?: number }
 /**
  * Whether the server reads the repository on GitHub through the GitHub App. `connected`: an installation in
  * use was told to read it. `not_connected`: it is not. `not_configured`: the server has
