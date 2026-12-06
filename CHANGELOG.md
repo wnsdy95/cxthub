@@ -430,6 +430,17 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- The conversation documents that only kept replaced reports name, and the
+  chunks only they name, no longer count toward a repository's or a space's
+  storage (user decision, 2026-12-06): keeping them is the server's safety
+  net, not the user's choice. A document that a stored report also names
+  still counts. Migration 0197 adds `storage_kept_blobs`, which the storage
+  views and triggers leave out; the server fills it when a report replaces
+  another and keeps it, empties it of what a stored report names again, and
+  the replaced-report maintenance settles the reports kept before, 16
+  sessions a minute. Run `schemas/db/runtime_rights/0197.sql` after
+  `migrate --apply`.
+
 - Codex's hooks act in a set-up repository only when it is listed in
   `~/.cxt/repositories.json` with the origin it is connected to. A repository
   set up by an earlier cxt is listed at its next Git hook of cxt or

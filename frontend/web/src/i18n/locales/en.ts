@@ -1014,7 +1014,7 @@ export const en: Messages = {
     webhook: 'Notification webhook',
     webhookHint: 'Sends a POST with `{"text": …}` when the team secrets are updated and when someone new joins through an invitation link (the format Slack incoming webhooks accept). Leave it empty to send no notifications.',
     replacedRetention: 'Keep replaced session reports',
-    replacedRetentionHint: 'When a CLI sends a session report that leaves out records the stored one held, the server keeps the earlier report and its conversation so that an operator can recover the session. They count toward the space\'s storage. Leave this empty to keep them with no time limit, or enter a number of days: the server deletes kept reports older than that.',
+    replacedRetentionHint: 'When a CLI sends a session report that leaves out records the stored one held, the server keeps the earlier report and its conversation so that an operator can recover the session. They do not count toward storage. Leave this empty to keep them with no time limit, or enter a number of days: the server deletes kept reports older than that.',
     replacedRetentionNone: 'No time limit',
     replacedRetentionConfirm: 'Kept replaced session reports older than {days} days, and the conversations only they hold, will be deleted for good within a minute of saving. They cannot be recovered afterwards. Save?',
     replacedRetentionInvalid: 'Enter a whole number of days from 1 to {max}, or leave it empty to keep them with no time limit.',

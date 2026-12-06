@@ -84,6 +84,12 @@ func TestPGRuntimeRights0190GiveTheUploadTokensOnlyToWriters(t *testing.T) {
 	checkPGRuntimeRights(t, runtimeRights0190, false)
 }
 
+// The script of 0197 gives the list of what only kept reports hold only to
+// the account that writes repos.
+func TestPGRuntimeRights0197GiveTheKeptBlobsOnlyToWriters(t *testing.T) {
+	checkPGRuntimeRights(t, runtimeRights0197, false)
+}
+
 // checkPGRuntimeRights runs the script twice; readersRead says whether an
 // account that only reads repos is to read the script's tables.
 func checkPGRuntimeRights(t *testing.T, path string, readersRead bool) {
