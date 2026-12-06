@@ -53,8 +53,9 @@ tables of this release (`schemas/db/runtime_rights/0161_0170.sql`,
 `schemas/db/runtime_rights/0184.sql`,
 `schemas/db/runtime_rights/0187.sql`,
 `schemas/db/runtime_rights/0189.sql`,
-`schemas/db/runtime_rights/0190.sql` and
-`schemas/db/runtime_rights/0192.sql`), verify,
+`schemas/db/runtime_rights/0190.sql`,
+`schemas/db/runtime_rights/0192.sql` and
+`schemas/db/runtime_rights/0193.sql`), verify,
 then start runtime services with their separate DML credentials. On Render,
 [`render-runtime-rights.yaml`](render-runtime-rights.yaml) gives those rights
 from inside the database's private network, with the IP allow list closed:
@@ -308,6 +309,19 @@ operator's machine with the migration principal's `CXT_POSTGRES_DSN`, as for
 `billing-grant`. See
 [Upgrading to 0192](../docs/DATABASE_MIGRATIONS.md#upgrading-to-0192) and
 [custom contracts](../docs/PRICING.md#custom-contracts).
+
+### Upgrading a 0192 database to 0193
+
+Migration 0193 adds the tables of enterprises' audit sinks (delivery of the
+audit log to a SIEM). The window is the one for 0187, with
+`schemas/db/runtime_rights/0193.sql` as the rights script (or the rights job,
+which runs every script). The API of this release checks those rights at
+start and does not start without them (its log names the script): recording
+any enterprise audit event, SSO sign-ins included, reads the sinks. Run the
+rights step before starting it. Delivery runs in the API, which already holds
+`CXT_IDENTITY_ENCRYPTION_KEY`; nothing new is configured. See
+[Upgrading to 0193](../docs/DATABASE_MIGRATIONS.md#upgrading-to-0193) and
+[audit log delivery](../docs/ENTERPRISE_IDENTITY.md#audit-log-delivery).
 
 ### Upgrading a 0187 database to 0188
 

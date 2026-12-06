@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"fmt"
+	"sync"
 
 	"github.com/wnsdy95/cxthub-cli/internal/adapters/authcfg"
 	"github.com/wnsdy95/cxthub-cli/internal/adapters/backendclient"
@@ -16,14 +17,48 @@ import (
 
 // Only the configured origin may inherit CXT_TOKEN. Other servers use their
 // own login credential, so adding a named remote cannot leak origin credentials.
+// An origin read from a .cxt/config that Git tracks was written by whoever
+// committed it: CXT_TOKEN then goes only to the server CXT_REMOTE names.
 func tokenForObservedDestination(cfg config, target, configuredOrigin string) string {
 	base := cfg.RemoteEndpoint
-	if configuredOrigin != "" {
+	if configuredOrigin != "" && !trackedCxt(cfg.RepoRoot) {
 		if resolved, err := remotecfg.APIBase(configuredOrigin); err == nil {
 			base = resolved
 		}
 	}
 	return authcfg.TokenForDestination(target, base, cfg.RemoteToken)
+}
+
+// trackedCxt says whether Git tracks a .cxt in the repository at root, in
+// any letter case or as a symbolic link. It decides where a token may go, so
+// a Git that cannot say counts as tracked; a folder outside Git tracks
+// nothing. The answer is kept for the process: a token is asked for at each
+// request.
+func trackedCxt(root string) bool {
+	if known, ok := trackedCxtSeen.Load(root); ok {
+		return known.(bool)
+	}
+	tracked := false
+	ctx := context.Background()
+	if _, err := gitctx.ResolveRepositoryRoots(ctx, root); err == nil {
+		marker, err := gitctx.TrackedMarker(ctx, root)
+		tracked = err != nil || marker != ""
+	}
+	trackedCxtSeen.Store(root, tracked)
+	return tracked
+}
+
+var trackedCxtSeen sync.Map
+
+// uploadTokenFor answers the upload token for the clone at cfg.RepoRoot: none
+// where Git tracks its .cxt, whose origin a commit chose.
+func uploadTokenFor(cfg config) func() string {
+	return func() string {
+		if trackedCxt(cfg.RepoRoot) {
+			return ""
+		}
+		return authcfg.UploadToken()
+	}
 }
 
 // prepareRemoteConnection freezes endpoint, credential and Git evidence once.
@@ -42,7 +77,7 @@ func prepareRemoteConnection(cfg config) func(context.Context, string, string, s
 		base := binding.Endpoint
 		token := tokenForObservedDestination(cfg, base, configuredOrigin)
 		var connected string
-		client := backendclient.NewBackendClient(func() string { return base }, func() string { return token }).WithOrigin(func() string { return connected }).WithUploadToken(authcfg.UploadToken)
+		client := backendclient.NewBackendClient(func() string { return base }, func() string { return token }).WithOrigin(func() string { return connected }).WithUploadToken(uploadTokenFor(cfg))
 		git := gitctx.NewGitContextAdapter()
 		before, err := git.CurrentRepo(ctx, cwd)
 		if err != nil {

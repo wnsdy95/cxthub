@@ -15,7 +15,6 @@ import (
 	"strings"
 
 	"github.com/wnsdy95/cxthub-cli/internal/adapters/agenthooks"
-	"github.com/wnsdy95/cxthub-cli/internal/adapters/authcfg"
 	"github.com/wnsdy95/cxthub-cli/internal/adapters/backendclient"
 	"github.com/wnsdy95/cxthub-cli/internal/adapters/capture"
 	delivcli "github.com/wnsdy95/cxthub-cli/internal/adapters/delivery/cli"
@@ -134,6 +133,15 @@ func run(args []string) error {
 	if len(args) == 3 && args[1] == "git-hook" && args[2] == delivcli.UpdateCheckHook {
 		// The update check a command started in the background, likewise.
 		return runUpdateCheck()
+	}
+	// A .cxt that Git tracks came with the clone: cxt counts the folder as
+	// not set up and sends no token to the server it names. Say so once.
+	if args[1] != "git-hook" && args[1] != "setup" {
+		if cwd, err := os.Getwd(); err == nil {
+			if state := gitctx.InspectContextRoot(context.Background(), cwd); state.Tracked != "" {
+				fmt.Fprintln(os.Stderr, delivcli.TrackedCxtWarning(state.Tracked))
+			}
+		}
 	}
 	if args[1] == "segments" {
 		// Reading session records needs no store or provider adapter, so this
@@ -280,7 +288,7 @@ type container struct {
 func buildRepositoryAdapters(cfg config) (*storage.FileStore, *backendclient.BackendClient, outbound.GitContext) {
 	// Local store: repo root .cxt/ (client-only).
 	store := storage.NewFileStore(cfg.RepoRoot)
-	remote := backendclient.NewResolvedBackendClient(func() (string, string, error) { return configuredTransport(cfg) }).WithOrigin(configuredOrigin(cfg)).WithUploadToken(authcfg.UploadToken)
+	remote := backendclient.NewResolvedBackendClient(func() (string, string, error) { return configuredTransport(cfg) }).WithOrigin(configuredOrigin(cfg)).WithUploadToken(uploadTokenFor(cfg))
 	return store, remote, remotecfg.Wrap(cfg.RepoRoot, gitctx.NewGitContextAdapter())
 }
 
@@ -398,7 +406,7 @@ func buildContainer(cfg config) container {
 			}
 			base := binding.Endpoint
 			token := tokenForObservedDestination(cfg, base, remotes["origin"])
-			client := backendclient.NewBackendClient(func() string { return base }, func() string { return token }).WithUploadToken(authcfg.UploadToken)
+			client := backendclient.NewBackendClient(func() string { return base }, func() string { return token }).WithUploadToken(uploadTokenFor(cfg))
 			return resolveEndpointConnection(ctx, client, binding)
 		},
 		Init:            initSvc,
