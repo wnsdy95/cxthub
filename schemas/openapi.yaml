@@ -1376,7 +1376,29 @@ components:
           properties:
             open: { type: boolean, description: Whether the enterprise's settings may be created or changed. Sign-ins with the settings in place never stop. }
             grace_until: { type: [string, 'null'], format: date-time, description: 'An enterprise that existed before billing started: its settings stay open until then without a subscription.' }
-            reason: { type: string, enum: [no_subscription, bundles] }
+            reason: { type: string, enum: [no_subscription, bundles, invoice_overdue], description: 'invoice_overdue: an invoice of one of the enterprise''s contracts is owed 30 days past its due date; the settings change again once it is paid or voided.' }
+        contract:
+          type: object
+          description: "Enterprise only: the custom contract of an enterprise that pays by invoice, which the operator records. Its subscription is the operator's (provider operator, plan contract, interval annual); its term ends at the subscription's current_period_end."
+          required: [reference, term_start]
+          properties:
+            reference: { type: string, description: The contract or purchase order number the invoices quote. }
+            storage_bytes: { type: integer, format: int64, description: 'The storage agreed, absent when none was. Enterprise has no storage limit; it moves only the operator''s alert.' }
+            term_start: { type: string, format: date-time }
+        invoices:
+          type: array
+          description: "Enterprise only: the invoices still owed, of all its contracts (the current one's and earlier ones'), oldest due first. Invoices are due 30 days after they are issued; paid and voided ones are not listed. Partial payments are not recorded."
+          items:
+            type: object
+            required: [contract, reference, amount_cents, issued_at, due_at, past_due, overdue]
+            properties:
+              contract: { type: string, description: The reference of the invoice's contract. }
+              reference: { type: string }
+              amount_cents: { type: integer, format: int64, description: US cents. }
+              issued_at: { type: string, format: date-time }
+              due_at: { type: string, format: date-time }
+              past_due: { type: boolean, description: Owed past its due date. }
+              overdue: { type: boolean, description: "Owed 30 days past its due date: the enterprise's settings are frozen until it is paid or voided." }
     SettingChangeRequestInput:
       type: object
       required: [setting, value]
@@ -2467,16 +2489,14 @@ paths:
       parameters: [{"in": "query", "name": "state", "required": true, "schema": {"type": "string"}}, {"in": "query", "name": "installation_id", "required": true, "schema": {"type": "integer", "format": "int64"}}]
       responses:
         "303":
-          description: "GitHub user authorization with PKCE"
-        "403":
-          description: "Invalid state or actor"
+          description: "GitHub user authorization with PKCE; on failure, the connection page with `result=failed&reason=<reason>` (see /github/callback)"
   /github/callback:
     get:
       summary: "Verify GitHub identity and installation authority; consume state once"
       parameters: [{"in": "query", "name": "state", "required": true, "schema": {"type": "string"}}, {"in": "query", "name": "code", "required": true, "schema": {"type": "string"}}]
       responses:
         "303":
-          description: "Return to the fixed connection page with success/failure status"
+          description: "Return to the fixed connection page with `result=connected`, `result=cancelled` (no code: the person cancelled on GitHub), or `result=failed&reason=<reason>`. The reason is one of `state` (the request is unknown, expired, used, or another account's), `code_refused` (GitHub refused the one-time code), `app_auth` (GitHub refused the server's own App credentials; an operator problem), `github_unavailable` (GitHub unreachable, 5xx or rate limited), `installation` (the installation is gone or suspended, or the GitHub account may not connect it), `permission` (the person may no longer manage the space), `changed` (the connection changed meanwhile) or `other`. Each failure is logged as one line with the reason and GitHub's status, and nothing the request carried."
   /github/webhook:
     post:
       summary: "Durably accept signed GitHub App events; idempotent by delivery ID"

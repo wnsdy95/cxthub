@@ -52,8 +52,9 @@ tables of this release (`schemas/db/runtime_rights/0161_0170.sql`,
 `schemas/db/runtime_rights/0182.sql`,
 `schemas/db/runtime_rights/0184.sql`,
 `schemas/db/runtime_rights/0187.sql`,
-`schemas/db/runtime_rights/0189.sql` and
-`schemas/db/runtime_rights/0190.sql`), verify,
+`schemas/db/runtime_rights/0189.sql`,
+`schemas/db/runtime_rights/0190.sql` and
+`schemas/db/runtime_rights/0192.sql`), verify,
 then start runtime services with their separate DML credentials. On Render,
 [`render-runtime-rights.yaml`](render-runtime-rights.yaml) gives those rights
 from inside the database's private network, with the IP allow list closed:
@@ -291,6 +292,22 @@ window is the one for 0187 with this release's rights step: after `--apply`,
 run `schemas/db/runtime_rights/0189.sql` as the migration principal (or the
 rights job, which runs every script). It takes well under a second. See
 [Upgrading to 0189](../docs/DATABASE_MIGRATIONS.md#upgrading-to-0189).
+
+### Upgrading a 0191 database to 0192
+
+Migration 0192 adds the tables of custom contracts (an enterprise's
+Enterprise plan paid by invoice), which the operator writes with
+`cxt-admin billing-contract` and the API only reads. The window is the one for
+0187, with `schemas/db/runtime_rights/0192.sql` as the rights script (or the
+rights job, which runs every script): it gives the API's account `SELECT` on
+two of the tables and nothing more. Until it has run, billing's pass logs
+`permission denied for table billing_contracts`, every enterprise's billing
+page fails, and so does a change to the settings of an enterprise on
+Enterprise; nothing else changes. Run `cxt-admin billing-contract` from the
+operator's machine with the migration principal's `CXT_POSTGRES_DSN`, as for
+`billing-grant`. See
+[Upgrading to 0192](../docs/DATABASE_MIGRATIONS.md#upgrading-to-0192) and
+[custom contracts](../docs/PRICING.md#custom-contracts).
 
 ### Upgrading a 0187 database to 0188
 
@@ -685,15 +702,15 @@ hashes and counts only, and a summary.
 ### Deleting what no server source reads
 
 [`render-cleanup.yaml`](render-cleanup.yaml) holds two one-off jobs for the
-cleanup that comes with migration 0192: `cxthub-cleanup` measures, read only,
+cleanup that comes with migration 0194: `cxthub-cleanup` measures, read only,
 then deletes in bounded batches the memory grants of the capture approach,
 the documents no session report names, and the search rows no event uses
 ([`schemas/db/cleanup/`](../schemas/db/cleanup/)); `cxthub-read-index` runs
-`cxtd index` once 0192 is applied. Both run from inside the database's
+`cxtd index` once 0194 is applied. Both run from inside the database's
 private network, as the account `cxthub-api` uses, while the services keep
 running. `cxthub-cleanup` only measures and counts until `CLEANUP_APPLY=true`,
 and destroys data then: it needs the owner's approval, a rehearsal and the
-backups of [Upgrading to 0192](../docs/DATABASE_MIGRATIONS.md#upgrading-to-0192),
+backups of [Upgrading to 0194](../docs/DATABASE_MIGRATIONS.md#upgrading-to-0194),
 which gives the order of the runs and how to watch the disk between them.
 
 ### Recovering a replaced session report

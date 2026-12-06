@@ -55,10 +55,10 @@ and offline tooling; production roots do not receive its apply capability.
 
 ## Current release catalog
 
-This source release requires the complete 190-file SQL bundle, from
-`0001_init.sql` through `0192_drop_read_index_v2.sql` (0186 and 0191 are not
+This source release requires the complete 192-file SQL bundle, from
+`0001_init.sql` through `0194_drop_read_index_v2.sql` (0186 and 0193 are not
 used). Its catalog digest is
-`33189c296bfde00d8d27971ea5e18698a5f446f438b224cfa03f42b72b63e20b`, matching
+`63f8ee583b3a130e29f0af11bbf14815e43274932f5ab1fdeab76935be67b68f`, matching
 `releasedMigrationCatalogSHA256` in
 `backend/internal/adapters/store/migration_manifest.go`. Ship that exact bundle
 with the corresponding API, MCP, worker and operator artifacts. The current
@@ -114,7 +114,7 @@ Two groups that no server source names stay, because something live reads
 them: `storage_usage_objects` (storage accounting) and `doc_read_events_v2`
 with `doc_read_indexes_v2` (the views `doc_read_index_current` and
 `doc_read_event_locations_current` still read them for documents indexed
-before 0066; 0192 drops these two). 0171 creates no table, so it needs no
+before 0066; 0194 drops these two). 0171 creates no table, so it needs no
 new runtime rights; the rights the runtime principals had on the dropped
 tables go with the tables.
 
@@ -154,7 +154,7 @@ because the rights on `repositories` are given on the whole table. Follow
 [Recovering a replaced session report](#recovering-a-replaced-session-report)
 for what it keeps and how to read it.
 
-**`0192_drop_read_index_v2.sql` destroys data.** It drops
+**`0194_drop_read_index_v2.sql` destroys data.** It drops
 `doc_read_indexes_v2` and `doc_read_events_v2`, the read index of documents
 indexed before 0066, which no server source writes. The views
 `doc_read_index_current` and `doc_read_event_locations_current` keep their
@@ -170,7 +170,7 @@ what no server source reads and the server's own rules would not keep: the
 memory grants of the capture approach, documents no session report of their
 repository names, and search rows no event uses.
 `schemas/db/cleanup/cleanup_measure.sql` measures both beforehand, read
-only. Follow [Upgrading to 0192](#upgrading-to-0192).
+only. Follow [Upgrading to 0194](#upgrading-to-0194).
 
 There is no automatic destructive schema downgrade. Do not remove Codex
 settings, edit migration receipts, rewrite historical SQL, or point an old
@@ -488,7 +488,24 @@ secrets. No principal may delete from it: a revoked token keeps its row.
 psql "$CXT_POSTGRES_DSN" -v ON_ERROR_STOP=1 -f schemas/db/runtime_rights/0190.sql
 ```
 
-Migration 0192 creates no table and needs no rights script: the two views it
+Migration 0192 creates three tables, `billing_contracts`,
+`billing_contract_invoices` and `billing_contract_events`: an enterprise's
+custom contracts, the invoices the operator sent for them, and their
+history. The operator writes them, as their owner, with the migration
+principal's credential (`cxt-admin billing-contract`); the server only reads
+the first two. Its script gives a principal that writes `repos` (the API's)
+`SELECT` on `billing_contracts` and `billing_contract_invoices` and nothing
+else, and a principal that only reads `repos` (the MCP server's) nothing; no
+principal gets anything on `billing_contract_events`. The scripts tell
+principals apart by their rights on `repos`, so a separate worker principal
+that writes `repos` would read the two tables too (the Render deployment has
+none).
+
+```sh
+psql "$CXT_POSTGRES_DSN" -v ON_ERROR_STOP=1 -f schemas/db/runtime_rights/0192.sql
+```
+
+Migration 0194 creates no table and needs no rights script: the two views it
 replaces and the trigger function it changes keep their rights, and the
 rights on the two tables it drops go with them.
 
@@ -702,16 +719,16 @@ for [Upgrading to 0171](#upgrading-to-0171), and start the previous release
 against it. What was written after the backup is lost; the usage comes back
 when each cxt uploads its sessions again.
 
-### Upgrading to 0192
+### Upgrading to 0194
 
-A database that holds 0190 needs only 0192. 0192 and the cleanup script
+A database that holds 0192 needs only 0194. 0194 and the cleanup script
 `schemas/db/cleanup/cleanup_delete.sql` destroy data that no server source
 reads. Get the owner's approval for both, rehearse on a point-in-time copy,
 and take the backups below before either runs on production.
 
 What goes:
 
-- **0192** drops `doc_read_indexes_v2` and `doc_read_events_v2` (see
+- **0194** drops `doc_read_indexes_v2` and `doc_read_events_v2` (see
   [Current release catalog](#current-release-catalog)). Their bytes go back
   to the file system at once.
 - **`cleanup_delete.sql`** deletes, in batches that each commit:
@@ -735,7 +752,7 @@ What goes:
       first `created_at`), and every document of a repository with such a
       job that cannot be read;
     - a document a read preparation of a running job is published to.
-  - C. once 0192 has run, the search rows (`doc_search_events_v2`) no event of
+  - C. once 0194 has run, the search rows (`doc_search_events_v2`) no event of
     the v3 index uses: those only the dropped v2 events used.
 
   In A and B a body (`blobs`) goes with its last grant, as `DeleteDoc` deletes
@@ -780,7 +797,7 @@ account `cxthub-api` uses, so the IP allow list stays closed:
   how many batches, its longest batch, the write-ahead log it wrote, and the
   repositories it left for a later run.
 - `cxthub-read-index` runs `cxtd index` of this release (see [MCP](MCP.md)).
-  It verifies the schema first, so it refuses to run before 0192.
+  It verifies the schema first, so it refuses to run before 0194.
 
 Create a Blueprint from the file; each job changes nothing until it is run by
 hand. From a shell inside the private network, the same is
@@ -817,7 +834,7 @@ recovery archives every write-ahead log segment, which the disk holds until
 it is archived. Deleting writes about as much log as it deletes, or more:
 locally A wrote 482 MB for 0.44 GB of bodies, B 3.7 GB for 2.6 GB of bodies
 (with the v2 events of the documents only v2 indexed), and C 78 MB. Run after
-0192 instead, B wrote 2.8 GB and C 754 MB (the search rows the v2 events had
+0194 instead, B wrote 2.8 GB and C 754 MB (the search rows the v2 events had
 kept): about as much in all, so running A and B first, while the server can
 still be rolled back, costs little more log. So:
 
@@ -843,12 +860,12 @@ still be rolled back, costs little more log. So:
    not from production: recover the copy as a new database, allow only the
    operator computer's public IP address in the copy's access control, and on
    that computer, on an encrypted disk with at least 20 GB free, run
-   `pg_dump --format=custom --file=before-0192.dump "$COPY_EXTERNAL_URL"`.
+   `pg_dump --format=custom --file=before-0194.dump "$COPY_EXTERNAL_URL"`.
    Expect about the database's size (around 16 GB): conversation bodies are
    compressed already.
 3. Test the dump by restoring it into a scratch PostgreSQL 16 on that
    computer:
-   `createdb before0192 && pg_restore --no-owner --no-acl --exit-on-error -d before0192 before-0192.dump`,
+   `createdb before0194 && pg_restore --no-owner --no-acl --exit-on-error -d before0194 before-0194.dump`,
    then compare `SELECT count(*)` of `blobs`, `repo_blobs` and
    `anchored_sessions` with the copy. Drop the scratch database afterwards.
    A schema-only dump is not enough: the rows are what goes.
@@ -865,7 +882,7 @@ production. The owner runs it; nothing in it touches production.
    (`psql "$COPY_EXTERNAL_URL" -X -P pager=off -f schemas/db/cleanup/cleanup_measure.sql`,
    and `cleanup_delete.sql` without applying), then apply A and B
    (`PGOPTIONS='-c cxt.cleanup_apply=on -c cxt.cleanup_steps=A,B'`).
-2. Apply 0192 to it with the operator image of this release, then C
+2. Apply 0194 to it with the operator image of this release, then C
    (`-c cxt.cleanup_steps=C`).
 3. Index what only v2 indexed: build `cxtd` of this release
    (`cd backend && go build -tags postgres -o "$HOME/cxtd" ./cmd/cxtd`) and run
@@ -895,7 +912,7 @@ production. The owner runs it; nothing in it touches production.
 
 #### Order on production
 
-A and B change no schema and run with the release that serves now: until 0192
+A and B change no schema and run with the release that serves now: until 0194
 is applied, the server can still be rolled back by deploying an earlier
 release. So:
 
@@ -904,9 +921,9 @@ release. So:
 3. Set `CLEANUP_APPLY=true` and `CLEANUP_STEPS=A`, run it, and check disk and
    log. Then `CLEANUP_STEPS=B`; run it again until no repository is left for
    a later run. Set `CLEANUP_APPLY=false`.
-4. The window for 0192, as for [0188](#upgrading-to-0188): stop the API and
+4. The window for 0194, as for [0188](#upgrading-to-0188): stop the API and
    MCP of the previous release, apply with the operator image of this release
-   (`--apply` prints `{"mode":"apply","applied":1,"verified":true}`; 0192 takes
+   (`--apply` prints `{"mode":"apply","applied":1,"verified":true}`; 0194 takes
    an `ACCESS EXCLUSIVE` lock on the two tables it drops and the two views it
    replaces, and briefly locks `blobs` and `doc_search_events_v2`, whose
    foreign key triggers go with the tables; there is no rights step), check
@@ -926,7 +943,7 @@ On local PostgreSQL 16 (128 MB of shared buffers), with an 8.27 GB database
 of 45,900 bodies (5.28 GB), 46,200 grants, 1.72 million search rows and
 819,000 v2 events, in this order: the measurement and the dry run took
 9.5 s; A 6.9 s (15,900 grants, 15,600 bodies; longest batch 0.11 s; 482 MB of log);
-B 49 s (14,191 documents, 2.6 GB of bodies; longest batch 1.25 s; 3.7 GB of log); `--apply` of 0192
+B 49 s (14,191 documents, 2.6 GB of bodies; longest batch 1.25 s; 3.7 GB of log); `--apply` of 0194
 0.8 s (193 kB of log; the database went from 8.27 GB to
 7.77 GB); C 11.8 s (92,702 search rows; longest batch 0.36 s; 78 MB of log).
 Production has less memory and slower disks; the counts of the measurement
@@ -946,7 +963,7 @@ about as much again, and rewrite the smaller table first.
 To see that it worked, as the operator:
 
 ```sql
-SELECT version FROM schema_migrations WHERE version = '0192_drop_read_index_v2.sql';
+SELECT version FROM schema_migrations WHERE version = '0194_drop_read_index_v2.sql';
 SELECT to_regclass('public.doc_read_indexes_v2'), to_regclass('public.doc_read_events_v2');  -- both NULL
 SELECT count(*) FROM repo_blobs WHERE kind IN ('memory', 'memory_chunk');                    -- 0 after step 3
 SELECT count(*) FROM storage_accounts a
@@ -957,16 +974,16 @@ Then open the Sessions tab of a repository and read and search a session.
 
 #### Going back
 
-Neither the script nor 0192 can be undone from the database.
+Neither the script nor 0194 can be undone from the database.
 
-- After A and B, before 0192: the server runs as before and can be rolled
+- After A and B, before 0194: the server runs as before and can be rolled
   back by deploying an earlier release; the deleted rows come back only from
   a backup.
-- After 0192: the previous release refuses the database (its API, MCP and
+- After 0194: the previous release refuses the database (its API, MCP and
   `cxt-admin migrate` say `schema mismatch`).
 - To go back entirely, stop the services, recover the database to the time of
   the backups (point-in-time recovery, as a new database), or restore
-  `before-0192.dump` into an empty database keeping its owners and rights
+  `before-0194.dump` into an empty database keeping its owners and rights
   (not `--no-acl`), rotate the epoch of every restored repository as for
   [Upgrading to 0171](#upgrading-to-0171), and start the release that matches
   its schema. What was written after the backup is lost.
@@ -990,6 +1007,146 @@ Neither the script nor 0192 can be undone from the database.
     what comes back through its own triggers. A report must then name the
     document before the cleanup runs again, or B deletes it again, and only
     cxt stores a report; `cxtd index` indexes it.
+
+### Upgrading to 0192
+
+A database that holds 0191 needs only 0192. It adds three empty tables, `billing_contracts`, `billing_contract_invoices`
+and `billing_contract_events`, and changes no row: from this release the
+operator records an enterprise's custom contracts, their invoices and their
+history with `cxt-admin billing-contract` (see
+[pricing](PRICING.md#custom-contracts)). Creating three empty tables takes no
+lock on an existing table and runs in milliseconds at any database size, so
+the API is never blocked by it; no maintenance window is needed beyond the
+usual restart.
+
+The window is the one for [0187](#upgrading-to-0187) with this release's
+rights step: stop the API and MCP of the previous release, take a schema-only
+backup with rights, apply with the operator image of this release
+(`{"mode":"apply","applied":1,"verified":true}` for 0192 alone), run
+`schemas/db/runtime_rights/0192.sql` as the migration principal (one `NOTICE`
+per principal with rights on `repos`), check without `--apply`, and deploy
+both services of this release. Until the rights step has run, billing's
+periodic pass logs `permission denied for table billing_contracts` at its
+storage-alert step on every pass (its other steps still run), every
+enterprise's billing page fails the same way, and so does a change to the
+settings of an enterprise on Enterprise. Nothing else is affected, and no data
+is at risk; run the script and they work again.
+
+To see that it worked, as the operator:
+
+```sql
+SELECT version FROM schema_migrations WHERE version = '0192_billing_contracts.sql';
+SELECT r.rolname, has_table_privilege(r.oid, 'public.billing_contracts', 'SELECT'),
+       has_table_privilege(r.oid, 'public.billing_contract_invoices', 'INSERT'),
+       has_table_privilege(r.oid, 'public.billing_contract_events', 'SELECT')
+  FROM pg_roles r
+ WHERE r.oid IN (SELECT (aclexplode(c.relacl)).grantee FROM pg_class c WHERE c.oid = 'public.repos'::regclass);
+```
+
+The API's principal answers `true`, `false`, `false`; the MCP server's
+`false`, `false`, `false`.
+
+0192 cannot be rolled back by deploying the previous release: its API, MCP and
+`cxt-admin migrate` verify the migration catalog at start and refuse a
+database that holds 0192 (`schema mismatch`). Going back means restoring the
+backup taken before `--apply`.
+
+### Upgrading to 0191
+
+A database that holds 0190 needs only 0191. What storage counts is
+unchanged since 0179: conversation documents, session report bodies, notes,
+secrets and settings (see [pricing](PRICING.md)). 0191 changes what happens
+to an account past its limit, and indexes repositories by space.
+
+**Grace.** Before, only a Free repository that existed before 0179 and held
+more than 1 GiB when its limit began could grow to 10 GiB for 7 days; a
+repository on Basic, a repository that got its first plan later, and a space
+on Pro were refused at once, and billing's pass cleared a space's grace every
+five minutes. Now:
+
+- An account past its limit when the storage worker first measures it
+  (`cxt_storage_settle_repository_measure`, `cxt_storage_settle_space_measure`),
+  or when billing first gives it a limit (`cxt_billing_put_repository_policy`
+  for a repository with no plan of its own or one that predates the limits;
+  `cxt_billing_put_policy` for a space with no plan), may hold up to 10 times
+  its limit for 7 days: `grace_bytes` is 9 times the limit and `grace_until`
+  7 days on. The quota checks of 0044 and 0179 add it to the limit while it
+  lasts.
+- A running grace is kept, at 10 times the new limit and to the same end,
+  when billing changes the limit while the account is still past the new one;
+  an account within its new limit loses it. A lower plan later (Basic ending)
+  gives no grace.
+- `cxt_billing_put_policy` no longer rewrites a space whose plan is the same
+  because it has a grace.
+
+Nothing is deleted and everything stays readable. After its grace an account
+past its limit takes no upload that grows it (402 `storage_limit`) until it
+holds less or its plan includes more. The repository's page shows its owners
+a banner while it or its space is past its limit, its settings and the
+billing page show the grace and its end. No e-mail is sent: the server has no
+e-mail path to a repository's owners for this (the notification outbox
+delivers to a repository's webhook).
+
+Before billing turns limits on, or to check the numbers at any time, the
+operator recounts every repository and space from what is stored with
+`schemas/db/maintenance/storage_over_limit.sql`, read only, as the account
+the server uses or the one that applied the migrations:
+
+```bash
+psql "$CXT_POSTGRES_DSN" -X -P pager=off -f schemas/db/maintenance/storage_over_limit.sql
+```
+
+S1 and S2 count, by plan, the repositories and spaces, what they hold
+recounted, how many differ from what their accounts count now (the next
+reconciliation corrects them), how many are not measured yet, and how many
+are past their limit: those that will get the grace when their first limit or
+measurement comes (`first_grace`), those past even 10 times their limit
+(`past_ten_times`), and those already held to it (`limited_now`, refused
+unless `in_grace_now`). A repository with no plan of its own in a space with
+none is counted against the Free it would get. S3a and S3b list those past
+their limit. S5 and S5b measure the documents that only kept replaced
+reports name (0184 keeps them held, and they count as conversation
+documents until the repository's retention period ends or the session is
+removed): how many, in how many repositories, and how many bytes with their
+chunks (found by the finalization jobs' manifests, so a document without a
+job counts without its chunks). On a local database of 700 MB (200,000
+repositories, 50,000 spaces, 5,000 kept reports) the script took 3.3 s.
+
+**Index.** A space's reconciliation reads each part of
+`storage_source_objects` by the space's repositories, and nothing indexed
+repositories by space: each part that starts from a table of session data
+scanned all of `repositories`. With `repositories_owner_namespace` a space's
+daily reconciliation reads only its own repositories: about 1 ms instead of
+about 15 ms with 200,000 repositories.
+
+It changes no row, adds no table and destroys nothing. `CREATE OR REPLACE`
+keeps each function's owner and the rights 0175, 0179 and 0183 gave it, so
+there is no rights step. Locks and time: `CREATE INDEX` takes a `SHARE` lock
+on `repositories` while it reads the table once (writes to it wait; reads do
+not), until the migration commits; the functions take the locks of `CREATE
+FUNCTION` only; `lock_timeout` is 5 s. On local PostgreSQL 16 with 200,000
+repositories, 50,000 spaces, 50,000 sessions and 200,000 summaries (a 700 MB
+database), `migrate --apply` took 132 to 154 ms in three runs, most of it
+building the index.
+
+The window is the one for [0188](#upgrading-to-0188): stop the API and MCP
+of the previous release, take a schema-only backup with rights, apply with
+the operator image of this release
+(`{"mode":"apply","applied":1,"verified":true}`), check without `--apply`,
+and deploy both services of this release (each logs `schema: verified`). To
+see that it worked, as the operator:
+
+```sql
+SELECT version FROM schema_migrations WHERE version = '0191_storage_grace_and_space_index.sql';
+SELECT to_regclass('public.repositories_owner_namespace') IS NOT NULL;  -- true
+SELECT pg_get_functiondef('public.cxt_billing_put_policy(text, text, bigint)'::regprocedure) LIKE '%9 * new_included%';  -- true
+```
+
+0191 cannot be rolled back by deploying the previous release: its API, MCP
+and `cxt-admin migrate` verify the migration catalog at start and refuse a
+database that holds 0191 (`schema mismatch`). As it changes no row, a fault
+is fixed forward; going back means restoring the backup taken before
+`--apply`.
 
 ### Upgrading to 0190
 

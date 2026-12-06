@@ -12,97 +12,49 @@ package cli
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
 
+	"github.com/wnsdy95/cxthub-cli/internal/adapters/agenthooks"
 	"github.com/wnsdy95/cxthub-cli/internal/adapters/authcfg"
 	"github.com/wnsdy95/cxthub-cli/internal/adapters/backendclient"
 	"github.com/wnsdy95/cxthub-cli/internal/adapters/gitctx"
 	"github.com/wnsdy95/cxthub-cli/internal/adapters/githooks"
-	"github.com/wnsdy95/cxthub-cli/internal/adapters/providerfs"
 	"github.com/wnsdy95/cxthub-cli/internal/adapters/remotecfg"
 	"github.com/wnsdy95/cxthub-cli/internal/domain"
 	"github.com/wnsdy95/cxthub-cli/internal/ports/inbound"
 )
 
-// cxtHookEntry is an item in the agent hook settings (similar to Claude Code and Codex hooks.json).
-type cxtHookEntry struct {
-	Matcher string `json:"matcher,omitempty"`
-	Hooks   []struct {
-		Type    string `json:"type"`
-		Command string `json:"command"`
-		Timeout int    `json:"timeout,omitempty"`
-	} `json:"hooks"`
-}
-
-// agentHookEvents are the events at which a tool runs `cxt hook`.
-func agentHookEvents(_ string) map[string]string {
-	return map[string]string{
-		"SessionStart":     "startup|resume",
-		"UserPromptSubmit": "",
-		"Stop":             "",
-		"SessionEnd":       "",
-	}
-}
-
-// mergeAgentHooks merges the cxt item in the hooks settings JSON (preserves existing user hooks).
-// Returns: (change made, error). Determination is based on whether the command includes "cxt hook --provider <p>".
+// mergeAgentHooks merges the cxt entries into a project's hook settings or
+// ~/.codex/hooks.json, keeping everything else in the file. It reports
+// whether the file changed.
 func mergeAgentHooks(path, provider string) (bool, error) {
-	root := map[string]json.RawMessage{}
-	if data, err := providerfs.ReadRegularFile(path); err == nil {
-		if jerr := json.Unmarshal(data, &root); jerr != nil {
-			return false, fmt.Errorf("%s parsing failed (manual verification required): %w", path, jerr)
-		}
+	return agenthooks.Merge(path, provider, agenthooks.ScopeProject)
+}
+
+// listSetUpRepository adds the worktree holding cwd, with the origin it is
+// connected to, to the list of set-up repositories in ~/.cxt. The hooks
+// that run in every folder act only for a listed repository.
+func listSetUpRepository(ctx context.Context, cwd string) error {
+	state := gitctx.InspectContextRoot(ctx, cwd)
+	if !state.GitRepository || !state.Initialized {
+		return nil
 	}
-	hooks := map[string][]json.RawMessage{}
-	if raw, ok := root["hooks"]; ok {
-		if err := json.Unmarshal(raw, &hooks); err != nil {
-			return false, fmt.Errorf("%s hooks parsing failed: %w", path, err)
-		}
+	origin, _ := remotecfg.Origin(state.Root)
+	// The checkout that holds .cxt and the worktree cxt ran in, when it is
+	// a linked one: sessions run in either.
+	if err := agenthooks.AddRepository(ctx, state.Root, origin); err != nil {
+		return err
 	}
-	marker := fmt.Sprintf("cxt hook --provider %s", provider)
-	changed := false
-	for event, matcher := range agentHookEvents(provider) {
-		exists := false
-		for _, raw := range hooks[event] {
-			var e cxtHookEntry
-			if json.Unmarshal(raw, &e) != nil {
-				continue
-			}
-			for _, h := range e.Hooks {
-				if h.Type == "command" && strings.Contains(h.Command, marker) {
-					exists = true
-				}
-			}
-		}
-		if exists {
-			continue
-		}
-		entry := cxtHookEntry{Matcher: matcher}
-		entry.Hooks = append(entry.Hooks, struct {
-			Type    string `json:"type"`
-			Command string `json:"command"`
-			Timeout int    `json:"timeout,omitempty"`
-		}{Type: "command", Command: fmt.Sprintf("cxt hook --provider %s --event %s", provider, event), Timeout: 10})
-		raw, _ := json.Marshal(entry)
-		hooks[event] = append(hooks[event], raw)
-		changed = true
+	if state.WorktreeRoot != "" && agenthooks.Canonical(state.WorktreeRoot) != agenthooks.Canonical(state.Root) {
+		return agenthooks.AddRepository(ctx, state.WorktreeRoot, origin)
 	}
-	if !changed {
-		return false, nil
-	}
-	rawHooks, _ := json.Marshal(hooks)
-	root["hooks"] = rawHooks
-	out, _ := json.MarshalIndent(root, "", "  ")
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-		return false, err
-	}
-	return true, providerfs.WriteRegularFileAtomic(path, append(out, '\n'), 0o644)
+	return nil
 }
 
 // runSetup runs the cxt setup.
@@ -218,6 +170,11 @@ func runSetup(ctx context.Context, c *Container, cwd string, rest []string) erro
 	} else {
 		warn("remote not registered — repository connection: cxt setup https://<host>/<owner>/<repository>")
 	}
+	// The hooks that run in every folder act only for a listed repository,
+	// with the origin it was listed with.
+	if lerr := listSetUpRepository(ctx, cwd); lerr != nil {
+		warn("this repository could not be added to ~/.cxt/repositories.json (%v): Codex and a session started in a folder above it upload only at Git hooks", lerr)
+	}
 
 	// 4) Login (device flow). Keep token if already present.
 	if hasOrigin && !flagPresent(rest, "--no-login") {
@@ -245,10 +202,14 @@ func runSetup(ctx context.Context, c *Container, cwd string, rest []string) erro
 	}
 
 	// 5) Agent hooks — the same events exist in the Claude Code/Codex
-	// desktop clients as well as their CLIs. Claude settings are project-scoped;
-	// Codex performs a global merge shared by its app and CLI clients. The
-	// CXTHub MCP server goes beside them (setup_mcp.go): the hook at the start
-	// of a session tells the session how its tools help.
+	// desktop clients as well as their CLIs. Claude Code gets them twice:
+	// in the project's settings, which the team shares, and in the user's
+	// ~/.claude/settings.json, which Claude Code loads in every folder, so
+	// that a session started above the clone runs them too; only one of the
+	// two acts for an event (cxt hook). Codex performs a global merge shared
+	// by its app and CLI clients. The CXTHub MCP server goes beside them
+	// (setup_mcp.go): the hook at the start of a session tells the session
+	// how its tools help.
 	mcpURL, mcpErr := "", errors.New("no repository is connected yet")
 	if hasOrigin {
 		mcpURL, mcpErr = mcpServerURL(origin)
@@ -264,6 +225,24 @@ func runSetup(ctx context.Context, c *Container, cwd string, rest []string) erro
 	} else {
 		ok("claude hook (.claude/settings.json — already registered)")
 	}
+	userHooksOff := agenthooks.UserHooksOff()
+	if home, herr := os.UserHomeDir(); herr == nil {
+		userPath := agenthooks.UserClaudeSettings(home)
+		switch _, serr := os.Stat(filepath.Join(home, ".claude")); {
+		case userHooksOff:
+			warn("claude user hook not added: you turned the hooks in your home folder off (cxt hooks uninstall --user); turn them on: cxt hooks install --user")
+		case serr != nil:
+			warn("claude user hook not added (~/.claude missing) — run cxt setup again once Claude Code is installed")
+		default:
+			if changed, merr := agenthooks.Merge(userPath, "claude", agenthooks.ScopeUser); merr != nil {
+				bad("claude user hook(%s): %v", userPath, merr)
+			} else if changed {
+				ok("claude user hook registered (~/.claude/settings.json — a session started in a folder above this clone uploads too; remove: cxt hooks uninstall --user)")
+			} else {
+				ok("claude user hook (~/.claude/settings.json — already registered)")
+			}
+		}
+	}
 	if mcpErr == nil {
 		outcome, merr := mergeClaudeMCP(filepath.Join(cwd, ".mcp.json"), mcpURL)
 		mark, line := setupMCPLine("Claude Code", ".mcp.json", "git commit to share it with the team; Claude Code asks once before using it, and /mcp signs in", mcpURL, outcome, merr)
@@ -274,10 +253,13 @@ func runSetup(ctx context.Context, c *Container, cwd string, rest []string) erro
 		if _, serr := os.Stat(filepath.Join(home, ".codex")); serr != nil {
 			warn("codex not installed (~/.codex missing) — run cxt setup again if using codex")
 		} else {
-			if changed, merr := mergeAgentHooks(codexPath, "codex"); merr != nil {
+			if userHooksOff {
+				warn("codex hook not added: you turned the hooks in your home folder off (cxt hooks uninstall --user); turn them on: cxt hooks install --user")
+			} else if changed, merr := mergeAgentHooks(codexPath, "codex"); merr != nil {
 				bad("codex hook(%s): %v", codexPath, merr)
 			} else {
 				if changed {
+					agenthooks.NoteAdded("codex")
 					ok("codex hook registered (~/.codex/hooks.json — existing hooks merged)")
 				} else {
 					ok("codex hook (~/.codex/hooks.json — already registered)")
@@ -499,6 +481,91 @@ func setupMoveOrigin(ctx context.Context, c *Container, cwd, current, requested 
 func authTokenPresent(cwd string) bool {
 	_, host, err := remoteAPIBase(cwd)
 	return err == nil && authcfg.Token(host) != ""
+}
+
+// uninstallUserHooks removes the agent hooks cxt added outside a repository,
+// and nothing else of those files: its entries in ~/.claude/settings.json
+// and in ~/.codex/hooks.json. It remembers the choice, so that cxt setup
+// does not add them back until cxt hooks install --user. A repository's
+// .claude/settings.json is the team's and is left as it is.
+func uninstallUserHooks(w io.Writer) error {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return err
+	}
+	var failed []string
+	for _, file := range userHookFiles(home) {
+		removed, rerr := agenthooks.Remove(file.path, file.provider, file.scope)
+		switch {
+		case rerr != nil:
+			failed = append(failed, file.shown)
+			fmt.Fprintf(w, "  ✗ %s: %v\n", file.shown, rerr)
+		case removed > 0:
+			fmt.Fprintf(w, "  ✓ %s: removed the %d cxt hooks; the rest of the file is kept (its layout may change)\n", file.shown, removed)
+		default:
+			fmt.Fprintf(w, "  ✓ %s: holds no cxt hook\n", file.shown)
+		}
+	}
+	if err := agenthooks.SetUserHooksOff(true); err != nil {
+		return fmt.Errorf("the hooks were removed, but cxt could not remember to keep them off (%v); cxt setup would add them back", err)
+	}
+	if len(failed) > 0 {
+		return fmt.Errorf("could not remove cxt's hooks from %s", strings.Join(failed, ", "))
+	}
+	fmt.Fprintln(w, "cxt setup will not add them back; turn them on again: cxt hooks install --user. The hooks in each repository's .claude/settings.json and the Git hooks stay.")
+	return nil
+}
+
+// installUserHooks adds the agent hooks outside a repository again, and
+// forgets that the user turned them off.
+func installUserHooks(w io.Writer) error {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return err
+	}
+	if err := agenthooks.SetUserHooksOff(false); err != nil {
+		return err
+	}
+	var failed []string
+	for _, file := range userHookFiles(home) {
+		tool, folder := "Codex", ".codex"
+		if file.provider == "claude" {
+			tool, folder = "Claude Code", ".claude"
+		}
+		if _, serr := os.Stat(filepath.Join(home, folder)); serr != nil {
+			fmt.Fprintf(w, "  ⚠ %s: skipped, %s is not installed (~/%s missing); run this again once it is\n", file.shown, tool, folder)
+			continue
+		}
+		changed, merr := agenthooks.Merge(file.path, file.provider, file.scope)
+		switch {
+		case merr != nil:
+			failed = append(failed, file.shown)
+			fmt.Fprintf(w, "  ✗ %s: %v\n", file.shown, merr)
+		case changed:
+			if file.provider == "codex" {
+				agenthooks.NoteAdded("codex")
+			}
+			fmt.Fprintf(w, "  ✓ %s: cxt hooks added\n", file.shown)
+		default:
+			fmt.Fprintf(w, "  ✓ %s: already holds the cxt hooks\n", file.shown)
+		}
+	}
+	if len(failed) > 0 {
+		return fmt.Errorf("could not add cxt's hooks to %s", strings.Join(failed, ", "))
+	}
+	return nil
+}
+
+type userHookFile struct {
+	path, shown, provider string
+	scope                 agenthooks.Scope
+}
+
+func userHookFiles(home string) []userHookFile {
+	return []userHookFile{
+		{agenthooks.UserClaudeSettings(home), "~/.claude/settings.json", "claude", agenthooks.ScopeUser},
+		{agenthooks.CodexHooks(home), "~/.codex/hooks.json", "codex", agenthooks.ScopeProject},
+	}
 }
 
 // uploadIdentitySource says where the upload token comes from.

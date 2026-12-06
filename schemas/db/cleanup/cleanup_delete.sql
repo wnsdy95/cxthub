@@ -31,7 +31,7 @@
 --      such a job that cannot be read;
 --    - while a read preparation of a running job is published to it.
 -- C. Search rows (doc_search_events_v2) that no event of the v3 read index
---    uses. Only after 0192: they are what the dropped v2 events used.
+--    uses. Only after 0194: they are what the dropped v2 events used.
 --
 -- In A and B a body (blobs) is deleted with its last grant, as DeleteDoc
 -- deletes it; its read index, range rows and legacy byte stages go with it
@@ -61,7 +61,7 @@
 -- what DeleteDoc deletes), from inside the database's private network
 -- (deploy/render-cleanup.yaml does). Settings, as -c options in PGOPTIONS:
 --   cxt.cleanup_apply=on    delete; anything else only counts
---   cxt.cleanup_steps=A,B,C the steps to run (default all; C waits for 0192)
+--   cxt.cleanup_steps=A,B,C the steps to run (default all; C waits for 0194)
 --   cxt.cleanup_batch=N     grants per batch for A and B, N*5 search rows for C
 --                           (default 200; at least 1)
 --   cxt.cleanup_pause=1s    a pause after each batch (default none)
@@ -383,7 +383,7 @@ BEGIN
 END
 $step$;
 
--- C. search rows no v3 event uses, once 0192 dropped the v2 events.
+-- C. search rows no v3 event uses, once 0194 dropped the v2 events.
 DO $step$
 DECLARE
   apply constant boolean := COALESCE(current_setting('cxt.cleanup_apply', true), '') IN ('on', 'true', '1');
@@ -415,7 +415,7 @@ BEGIN
     RETURN;
   END IF;
   IF to_regclass('public.doc_read_events_v2') IS NOT NULL THEN
-    RAISE NOTICE 'C: skipped: the v2 read events are still there; run this again after 0192';
+    RAISE NOTICE 'C: skipped: the v2 read events are still there; run this again after 0194';
     RETURN;
   END IF;
   IF NOT apply THEN

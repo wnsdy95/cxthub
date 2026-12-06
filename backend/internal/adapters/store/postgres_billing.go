@@ -891,7 +891,28 @@ func (s *PostgresStore) BillingOperatorAlerts(ctx context.Context, now time.Time
 	if err := rows.Err(); err != nil {
 		return nil, err
 	}
-	// Enterprises on Enterprise past their bundles' alert size.
+	// The grants that are contracts, and the storage each agreed, which
+	// moves an enterprise's alert.
+	agreed := map[string]int64{}
+	rows, err = s.db(ctx).Query(ctx, `SELECT subscription_id, coalesce(storage_bytes, 0) FROM billing_contracts`)
+	if err != nil {
+		return nil, err
+	}
+	for rows.Next() {
+		var id string
+		var bytes int64
+		if err := rows.Scan(&id, &bytes); err != nil {
+			rows.Close()
+			return nil, err
+		}
+		agreed[id] = bytes
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	// Enterprises on Enterprise past their bundles' alert size, or past the
+	// storage their contract agreed when it is more.
 	rows, err = s.db(ctx).Query(ctx, `SELECT e.id, e.slug, coalesce(sum(a.current_bytes),0) FROM enterprises e
 		JOIN enterprise_organizations eo ON eo.enterprise_id=e.id JOIN organizations o ON o.id=eo.organization_id
 		JOIN storage_accounts a ON a.namespace_id=o.namespace_id GROUP BY e.id, e.slug ORDER BY 3 DESC, e.id`)
@@ -909,7 +930,8 @@ func (s *PostgresStore) BillingOperatorAlerts(ctx context.Context, now time.Time
 		if e.Tier != domain.BillingTierEnterprise {
 			continue
 		}
-		a.AlertBytes = int64(e.Quantity) * domain.EnterpriseAlertBytesPerBundle
+		contractStorage, contract := agreed[e.SubscriptionID]
+		a.AlertBytes, a.Contract = max(int64(e.Quantity)*domain.EnterpriseAlertBytesPerBundle, contractStorage), contract
 		if a.CurrentBytes > a.AlertBytes {
 			out = append(out, a)
 		}
