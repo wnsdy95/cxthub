@@ -58,6 +58,12 @@ func (s *Server) getAnchoredSession(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	session, err := service.GetAnchoredSession(r.Context(), s.repoID(r), domain.ProviderKind(r.PathValue("provider")), r.PathValue("sessionID"))
+	if err == nil && byUploadToken(r.Context()) {
+		// An upload token reads only its own account's reports.
+		if user, _ := userFrom(r.Context()); session.Uploader != user.ID {
+			err = domain.ErrNotFound
+		}
+	}
 	s.respond(w, session, err)
 }
 
@@ -67,7 +73,7 @@ func (s *Server) listAnchoredSessions(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	sessions, err := service.ListAnchoredSessions(r.Context(), s.repoID(r))
-	s.respond(w, sessions, err)
+	s.respond(w, ownUploadedSessions(r.Context(), sessions), err)
 }
 
 func (s *Server) anchoredCommitSegments(w http.ResponseWriter, r *http.Request) {

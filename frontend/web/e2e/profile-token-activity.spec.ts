@@ -112,7 +112,7 @@ async function tokenFixture(page: Page, options: FixtureOptions = {}) {
       return tokenActivityAnswer(request, { view: viewer === 'self' ? 'uploader' : 'open', days: state.days, hidden: state.hidden });
     }
     if (pathname === '/api/v1/github/connections') return { body: { enabled: false, identity: null, owners: [] } };
-    if (['/api/v1/repositories', '/api/v1/me/cli-tokens', '/api/v1/me/sessions', '/api/v1/me/mcp-applications', '/api/v1/me/audit'].includes(pathname)) return { body: [] };
+    if (['/api/v1/repositories', '/api/v1/me/cli-tokens', '/api/v1/me/sessions', '/api/v1/me/mcp-applications', '/api/v1/me/audit', '/api/v1/me/upload-tokens'].includes(pathname)) return { body: [] };
     return undefined;
   });
   // Registered last, so it sees GET /me first; it holds the answer, then lets the fixture give it.

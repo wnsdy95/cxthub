@@ -656,7 +656,7 @@ jobs:
         with:
           go-version-file: backend/go.mod
           cache-dependency-path: backend/go.sum
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: "22"
           cache: npm
@@ -708,7 +708,7 @@ jobs:
         shard: [1, 2]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: "22"
           cache: npm
@@ -791,6 +791,11 @@ jobs:
           CXT_E2E_DSN: postgres://cxt:cxt@localhost:5432/cxthub_sync?sslmode=disable
           CXT_E2E_DIAGNOSTICS_DIR: ${{ steps.sync-diagnostics.outputs.root }}/postgres
         run: make e2e-sync
+      # The hook commands cxt writes into the home folder travel with dotfiles
+      # and may meet an older cxt on the PATH, which must take them as nothing
+      # to do (exit 0), never as a usage error (exit 2 blocks Claude Code).
+      - name: Agent hook commands against older cxt releases
+        run: bash scripts/test-hook-compat.sh v0.3.0 v0.3.1 v0.3.2 v0.3.3 v0.3.4
       - name: Preserve allowlisted synchronization failure evidence
         if: failure() && steps.sync-diagnostics.outputs.root != ''
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2

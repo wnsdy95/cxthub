@@ -1,9 +1,11 @@
 package main
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"strings"
+	"time"
 
 	"github.com/wnsdy95/cxthub/backend/internal/adapters/githubapp"
 	"github.com/wnsdy95/cxthub/backend/internal/adapters/store"
@@ -35,6 +37,9 @@ func configureGitHub(id *app.IdentityService, core *app.Service, st store.Store,
 	if err != nil {
 		return nil, nil, err
 	}
+	// A revoked or wrong App key shows as an operator alert at start, not
+	// only when someone tries to connect.
+	go checkGitHubAppAuth(client)
 	return app.NewGitHubConnections(id, core, st, client), client, nil
 }
 
@@ -51,4 +56,12 @@ func githubReturnURL(publicURL string) (string, error) {
 
 func validateGitHubOrigin(origin string) error {
 	return serverruntime.ValidateGitHubOrigin(origin)
+}
+
+// checkGitHubAppAuth asks GitHub once who the App is. A refusal is logged by
+// the client as an operator alert; GitHub being unreachable is not an alert.
+func checkGitHubAppAuth(client *githubapp.Client) {
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	_ = client.CheckAppAuth(ctx)
 }

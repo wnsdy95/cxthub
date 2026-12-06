@@ -14,6 +14,14 @@ func auditOperation(ctx context.Context, action string) context.Context {
 	return context.WithValue(ctx, auditOperationKey{}, action)
 }
 
+type auditReasonKey struct{}
+
+// auditReason gives a write the reason its audit entry records, such as what
+// a setting changed from and to.
+func auditReason(ctx context.Context, reason string) context.Context {
+	return context.WithValue(ctx, auditReasonKey{}, reason)
+}
+
 // Only metadata is logged. Payloads, secret envelopes and webhook URLs are never copied.
 func appendRepositoryAudit(ctx context.Context, repositories outbound.RepositoryStore, actor, id, action string) error {
 	audit, _ := repositories.(outbound.OrganizationStore)

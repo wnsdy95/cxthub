@@ -9,9 +9,11 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"os"
 	"strings"
 	"time"
 
+	"github.com/wnsdy95/cxthub-cli/internal/adapters/authcfg"
 	"github.com/wnsdy95/cxthub-cli/internal/adapters/chunkcas"
 	"github.com/wnsdy95/cxthub-cli/internal/domain"
 )
@@ -30,6 +32,16 @@ type BackendClient struct {
 	// told to the server in X-Cxt-Repo-Origin: the server stops a clone whose
 	// address names another repository than the one it uploads to.
 	origin func() string
+	// uploadToken answers the upload token to send when the client has no
+	// login (WithUploadToken).
+	uploadToken func() string
+}
+
+// WithUploadToken makes a client without a login send an upload token, on
+// the upload routes only (uploadTokenRoutes), in Cxt-Upload-Token.
+func (c *BackendClient) WithUploadToken(token func() string) *BackendClient {
+	c.uploadToken = token
+	return c
 }
 
 // WithOrigin makes every request say the clone's connection address.
@@ -63,10 +75,11 @@ func (c *BackendClient) transport() (string, string, error) {
 // the configured transport changes meanwhile.
 func (c *BackendClient) frozenRequestClient(endpoint, token string) *BackendClient {
 	return &BackendClient{
-		baseURL: func() string { return endpoint },
-		token:   func() string { return token },
-		httpc:   c.httpc,
-		origin:  c.origin,
+		baseURL:     func() string { return endpoint },
+		token:       func() string { return token },
+		httpc:       c.httpc,
+		origin:      c.origin,
+		uploadToken: c.uploadToken,
 	}
 }
 
@@ -174,18 +187,39 @@ func (c *BackendClient) request(ctx context.Context, method, path string, body, 
 	for name, value := range headers {
 		req.Header.Set(name, value)
 	}
+	uploadToken := ""
 	if token != "" {
 		req.Header.Set("Authorization", "Bearer "+token)
+	} else if c.uploadToken != nil && uploadTokenRoute(method, path) && uploadTokenDestination(endpoint) {
+		if uploadToken = c.uploadToken(); uploadToken != "" {
+			req.Header.Set(UploadTokenHeader, uploadToken)
+			if machine, err := os.Hostname(); err == nil {
+				req.Header.Set("X-Cxt-Machine", machine)
+			}
+		}
 	}
 	resp, err := c.httpc.Do(req)
 	if err != nil {
 		return err
 	}
 	defer resp.Body.Close()
+	if uploadToken != "" {
+		noteUploadTokenAnswer(resp.StatusCode)
+	}
 	if resp.StatusCode >= 300 {
 		b, readErr := io.ReadAll(io.LimitReader(resp.Body, 4096))
 		rejection := newHTTPError(resp.StatusCode, method, path, b)
 		noteRefusal(rejection.Code)
+		if uploadToken != "" && resp.StatusCode == http.StatusUnauthorized {
+			switch rejection.Code {
+			case "upload_token_invalid":
+				noteUploadTokenRefused(authcfg.UploadTokenInvalid)
+			case "unauthenticated":
+				// The server answers this only to a request without any
+				// credential: the header was dropped on the way.
+				noteUploadTokenRefused(authcfg.UploadTokenNotReceived)
+			}
+		}
 		// Only the bounded uploadBatch retry reads the hint, and only for
 		// application backpressure.
 		if readErr == nil && rejection.Status == http.StatusServiceUnavailable && rejection.Code == "resource_overloaded" {

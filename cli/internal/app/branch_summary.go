@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"fmt"
+	"path/filepath"
 	"sort"
 	"strconv"
 	"strings"
@@ -73,7 +74,12 @@ func (s *BranchSummaryService) DeliverBranchSummary(ctx context.Context, in inbo
 	text, branch, err := s.branchSummaries(ctx, in)
 	parts := make([]string, 0, 2)
 	if in.SessionStart {
-		parts = append(parts, cxthubToolsNote)
+		note := cxthubToolsNote
+		if in.Above {
+			note = strings.Replace(note, "This repository's earlier", "The earlier", 1)
+			note = strings.Replace(note, "── cxthub ──\n", "── cxthub ──\nThis session runs in a folder above the repository "+filepath.Base(in.Cwd)+" ("+in.Cwd+"). ", 1)
+		}
+		parts = append(parts, note)
 	}
 	if text != "" {
 		parts = append(parts, text)

@@ -32,6 +32,7 @@ import { useLocale, useT } from '../i18n';
 import { Breadcrumb } from './Breadcrumb';
 import { AnchoredView } from './AnchoredView';
 import { RepositorySettings } from './Settings';
+import { RepositoryStorageBanner } from './RepositoryStorage';
 import { RoleCapabilities } from './RoleCapabilities';
 import { LockIcon } from './Breadcrumb';
 import { myRole, atLeast, ROLES, type Role } from '../roles';
@@ -204,6 +205,7 @@ export function Dashboard() {
                   {accessNotice}
                 </div>
               )}
+              {user && atLeast(role, 'owner') && <RepositoryStorageBanner key={selected.id} repositoryId={selected.id} />}
 
               {tab === 'members' ? (
                 <>
@@ -277,7 +279,7 @@ export function Dashboard() {
                     </span>
                   </div>
                   {activeRepo ? (
-                    <AnchoredView key={activeRepo.id} repo={activeRepo} member={atLeast(role, 'member')} manage={atLeast(role, 'maintainer')} selection={anchoredSelection}
+                    <AnchoredView key={activeRepo.id} repo={activeRepo} member={atLeast(role, 'member')} manage={atLeast(role, 'maintainer')} archived={Boolean(selected?.archived)} selection={anchoredSelection}
                       href={(selection) => anchoredPath(selected, selection)} setupAddress={setupAddress} />
                   ) : (
                     <div className="empty-box">

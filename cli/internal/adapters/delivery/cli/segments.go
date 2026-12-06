@@ -3,13 +3,17 @@ package cli
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
+	"net/http"
 	"os"
 	"strconv"
 	"strings"
 	"time"
 
+	"github.com/wnsdy95/cxthub-cli/internal/adapters/authcfg"
+	"github.com/wnsdy95/cxthub-cli/internal/adapters/backendclient"
 	"github.com/wnsdy95/cxthub-cli/internal/adapters/gitctx"
 	"github.com/wnsdy95/cxthub-cli/internal/adapters/platform"
 	"github.com/wnsdy95/cxthub-cli/internal/adapters/remotecfg"
@@ -614,8 +618,19 @@ func RunSegmentsDoctor(ctx context.Context, care inbound.SegmentCare, cwd string
 	if care == nil {
 		return fmt.Errorf("diagnosis unavailable")
 	}
+	kind := uploadIdentityOf(cwd)
+	if !asJSON {
+		printUploadIdentity(w, kind)
+	}
 	diagnosis, err := care.Diagnose(ctx, cwd)
 	if err != nil {
+		var refused *backendclient.HTTPError
+		if !asJSON && (kind == authcfg.UploadAsToken || kind == authcfg.UploadAsCloudToken) && errors.As(err, &refused) && refused.Status == http.StatusUnauthorized {
+			// The check reads the server as a signed-in account; an upload
+			// token reads nothing but its own uploads.
+			fmt.Fprintln(w, "The rest of this check reads the server as a signed-in account, which an upload token cannot do; run it where you are signed in.")
+			return nil
+		}
 		return err
 	}
 	if asJSON {
@@ -1164,4 +1179,41 @@ func runSegmentCollector(ctx context.Context, c *Container, cwd string) error {
 		}
 	})
 	return nil
+}
+
+// uploadIdentityOf says whom this repository's automatic uploads go as: a
+// login for its server (or CXT_TOKEN), an upload token, or nobody.
+func uploadIdentityOf(cwd string) authcfg.UploadIdentityKind {
+	signedIn := os.Getenv("CXT_TOKEN") != ""
+	if _, host, err := remoteAPIBase(cwd); err == nil && authcfg.Token(host) != "" {
+		signedIn = true
+	}
+	kind, _ := authcfg.UploadIdentity(signedIn)
+	return kind
+}
+
+// printUploadIdentity prints whom uploads go as, and a refusal of the upload
+// token the server answered since it last worked.
+func printUploadIdentity(w io.Writer, kind authcfg.UploadIdentityKind) {
+	switch kind {
+	case authcfg.UploadAsSignedIn:
+		fmt.Fprintln(w, "Uploads as: signed in (cxt login, or CXT_TOKEN)")
+	case authcfg.UploadAsToken:
+		fmt.Fprintln(w, "Uploads as: upload token ("+authcfg.UploadTokenEnv+")")
+	case authcfg.UploadAsCloudToken:
+		fmt.Fprintln(w, "Uploads as: cloud upload token (the environment's network secret, header Cxt-Upload-Token)")
+	default:
+		fmt.Fprintln(w, "Uploads as: nobody — run cxt login, or set "+authcfg.UploadTokenEnv+" where nobody can sign in")
+		return
+	}
+	if kind == authcfg.UploadAsSignedIn {
+		return
+	}
+	if at, why, refused := authcfg.UploadTokenRefusedAt(); refused {
+		lead := "The server refused it"
+		if why == authcfg.UploadTokenNotReceived {
+			lead = "It did not reach the server"
+		}
+		fmt.Fprintf(w, "  %s at %s: %s\n", lead, at.Local().Format("2006-01-02 15:04"), authcfg.UploadTokenHelp(kind, why))
+	}
 }

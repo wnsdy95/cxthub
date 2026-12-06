@@ -39,3 +39,12 @@ button.ghost.repository-side-toggle { display: inline-flex; align-items: center;
 .repository-create-owner strong { color: var(--ink); }
 .repository-head .public-about { margin: 6px 0 0; }
 .repository-head .public-about a { color: var(--ink); }
+
+/* A repository's storage in its settings. */
+.repository-storage-line { margin: 6px 0 0; }
+.repository-storage-usage.warning .billing-bar > span { background: #b7791f; }
+.repository-storage-usage.read_only .billing-bar > span { background: var(--danger); }
+.storage-notice { margin: 12px 0; padding: 10px 14px; border: 1px solid #e3c88f; border-radius: 8px; background: #fff9ec; font-size: 0.88rem; }
+.storage-notice.read_only { border-color: rgba(180, 69, 44, 0.45); background: #fdf3f1; }
+.storage-notice p { margin: 0; }
+.storage-notice .hint { margin-top: 6px; }

@@ -11,4 +11,18 @@ interface GitHubConnection {
 export interface GitHubOwner { namespace: { id: string; slug: string; kind: 'user' | 'organization' }; connection: GitHubConnection | null; repositories: Repository[]; context_repos: (Repo & { repository_id: string })[]; teams: Team[] }
 export interface GitHubOverview { enabled: boolean; identity: { external_id: number; login: string } | null; owners: GitHubOwner[] }
 export interface GitHubEdit { generation: number; action: 'refresh' | 'disconnect' | 'bind' | 'unbind' | 'map-team' | 'unmap-team'; binding?: GitHubBinding; mapping?: GitHubTeamMapping }
+/** Why a connection did not complete, as the server sends the browser back with it (`reason=`). */
+const failureKeys = {
+ state: 'github.failedState', cancelled: 'github.failedCancelled', code_refused: 'github.failedCode',
+ app_auth: 'github.failedAppAuth', github_unavailable: 'github.failedUnavailable', installation: 'github.failedInstallation',
+ permission: 'github.failedPermission', changed: 'github.failedChanged', other: 'github.callbackFailed',
+} as const;
+/** The message key of the result the connections page was sent back with, or null when there is none. */
+export function githubResultKey(result: string | null, reason: string | null) {
+ if (!result) return null;
+ if (result === 'connected') return 'github.callbackSuccess' as const;
+ if (result === 'approval-required') return 'github.approvalRequired' as const;
+ if (result === 'cancelled') return failureKeys.cancelled;
+ return failureKeys[reason as keyof typeof failureKeys] ?? 'github.callbackFailed';
+}
 export interface EnterpriseGitHubConnection { organization_id: string; namespace_id: string; slug: string; status: string; checked_at: string; can_manage: boolean }

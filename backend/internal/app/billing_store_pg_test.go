@@ -415,6 +415,11 @@ func TestPGBillingPlansBelongToSpaces(t *testing.T) {
 	if _, err := st.PutRepo(ctx, domain.Repo{ID: domain.HashContent([]byte(freeRepo.ID)), RepositoryID: freeRepo.ID, RemoteURL: "https://example.test/" + freeRepo.ID, DefaultBranch: "main"}); err != nil {
 		t.Fatal(err)
 	}
+	// What the repository holds counts in its own account and once in its
+	// space's; the alert counts the Free repositories' objects.
+	if _, err := db.Exec(ctx, `SELECT cxt_storage_repository_apply($1,'blob:alert-test',$2,'test',true)`, freeRepo.ID, 11*domain.GiB); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := db.Exec(ctx, `SELECT cxt_storage_apply($1,'blob:alert-test',$2,'test')`, freeSpace.ID, 11*domain.GiB); err != nil {
 		t.Fatal(err)
 	}
@@ -458,6 +463,9 @@ func TestPGBillingPlansBelongToSpaces(t *testing.T) {
 		if _, err := db.Exec(ctx, `SELECT cxt_storage_apply($1,'blob:alert-test',0,'test')`, ns); err != nil {
 			t.Fatal(err)
 		}
+	}
+	if _, err := db.Exec(ctx, `SELECT cxt_storage_repository_apply($1,'blob:alert-test',0,'test',true)`, freeRepo.ID); err != nil {
+		t.Fatal(err)
 	}
 
 	if _, err := RevokeBillingGrant(ctx, st, grant.SubscriptionID, now.Add(time.Second)); err != nil {

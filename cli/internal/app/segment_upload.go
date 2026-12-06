@@ -440,7 +440,9 @@ func (s *SegmentUploadService) reportCollector(ctx context.Context, cwd, repoID 
 	if s.collectorRemote == nil || s.originPushes == nil || ctx.Err() != nil {
 		return
 	}
-	report := domain.CollectorReport{Machine: s.machine, Version: domain.CollectorLine(s.version, domain.CollectorVersionLimit), RunError: domain.CollectorRunError(runErr)}
+	report := domain.CollectorReport{Machine: s.machine, Version: domain.CollectorLine(s.version, domain.CollectorVersionLimit), RunError: domain.CollectorRunError(runErr),
+		Cloud: s.place.CollectorCloud()}
+	report.ShortLived = report.Cloud != nil
 	branches := ""
 	if s.originBranches != nil {
 		branches, _ = s.originBranches(ctx, cwd)
