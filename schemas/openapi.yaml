@@ -1345,7 +1345,26 @@ components:
           properties:
             open: { type: boolean, description: Whether the enterprise's settings may be created or changed. Sign-ins with the settings in place never stop. }
             grace_until: { type: [string, 'null'], format: date-time, description: 'An enterprise that existed before billing started: its settings stay open until then without a subscription.' }
-            reason: { type: string, enum: [no_subscription, bundles] }
+            reason: { type: string, enum: [no_subscription, bundles, invoice_overdue], description: 'invoice_overdue: an invoice of the enterprise''s contract is unpaid 30 days past its due date; the settings change again once it is paid.' }
+        contract:
+          type: object
+          description: "Enterprise only: the custom contract of an enterprise that pays by invoice, which the operator records. Its subscription is the operator's (provider operator, interval annual); invoices are due 30 days after they are issued."
+          required: [reference, unpaid]
+          properties:
+            reference: { type: string, description: The contract or purchase order number the invoices quote. }
+            storage_bytes: { type: integer, format: int64, description: 'The storage agreed, absent when none was. Enterprise has no storage limit; it moves only the operator''s alert.' }
+            unpaid:
+              type: array
+              items:
+                type: object
+                required: [reference, amount_cents, issued_at, due_at, past_due, overdue]
+                properties:
+                  reference: { type: string }
+                  amount_cents: { type: integer, format: int64, description: US cents. }
+                  issued_at: { type: string, format: date-time }
+                  due_at: { type: string, format: date-time }
+                  past_due: { type: boolean, description: Unpaid past its due date. }
+                  overdue: { type: boolean, description: Unpaid 30 days past its due date; the enterprise's settings are frozen until it is paid. }
     SettingChangeRequestInput:
       type: object
       required: [setting, value]

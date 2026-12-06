@@ -70,7 +70,11 @@ export interface BillingStorage {
   grace_until?: string | null;
   grace_limit_bytes?: number;
 }
-export interface EnterpriseSettingsState { open: boolean; grace_until: string | null; reason?: 'no_subscription' | 'bundles' }
+export interface EnterpriseSettingsState { open: boolean; grace_until: string | null; reason?: 'no_subscription' | 'bundles' | 'invoice_overdue' }
+/** An unpaid invoice of an enterprise's custom contract; due 30 days after it is issued. */
+export interface BillingInvoiceSummary { reference: string; amount_cents: number; issued_at: string; due_at: string; past_due: boolean; overdue: boolean }
+/** The custom contract of an enterprise that pays by invoice, which the operator records. */
+export interface BillingContract { reference: string; storage_bytes?: number; unpaid: BillingInvoiceSummary[] }
 export interface BillingSpace {
   subject: BillingSubject;
   kind: 'user' | 'organization' | 'repository' | 'enterprise';
@@ -102,6 +106,8 @@ export interface BillingSpace {
   /** The seats (Basic, Pro) or bundles (Enterprise) that cover them. */
   required_quantity?: number;
   enterprise_settings?: EnterpriseSettingsState;
+  /** An enterprise that pays by invoice: its contract and unpaid invoices. */
+  contract?: BillingContract;
   /** The latest refund of an organization's own plan, ended when its enterprise's Enterprise plan began to cover it. */
   coverage_refund?: CoverageRefund | null;
 }

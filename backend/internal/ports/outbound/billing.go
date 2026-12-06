@@ -195,6 +195,21 @@ type BillingStore interface {
 	// WithinBilling runs fn in one transaction.
 	WithinBilling(context.Context, func(context.Context) error) error
 
+	// SaveBillingContract inserts the contract of an operator grant, or
+	// replaces its reference and agreed storage. Its invoices are not saved
+	// with it.
+	SaveBillingContract(context.Context, domain.BillingContract) error
+	// GetBillingContract answers a grant's contract with its invoices,
+	// latest issued first, or domain.ErrNotFound when the grant has none.
+	GetBillingContract(ctx context.Context, subscriptionID string) (domain.BillingContract, error)
+	// AddBillingInvoice records an invoice of a contract; a second invoice
+	// of the contract with the same reference answers domain.ErrConflict.
+	AddBillingInvoice(context.Context, domain.BillingInvoice) error
+	GetBillingInvoice(ctx context.Context, id string) (domain.BillingInvoice, error)
+	// PayBillingInvoice records that an unpaid invoice was paid at paidAt;
+	// one already paid answers domain.ErrConflict.
+	PayBillingInvoice(ctx context.Context, id string, paidAt time.Time, actor string) (domain.BillingInvoice, error)
+
 	// ApplyBillingPolicies puts on every space the storage policy of its
 	// entitlement at now and answers how many spaces changed: an
 	// organization of an enterprise with an entitling Enterprise

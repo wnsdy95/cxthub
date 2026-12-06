@@ -55,10 +55,10 @@ and offline tooling; production roots do not receive its apply capability.
 
 ## Current release catalog
 
-This source release requires the complete 187-file SQL bundle, from
-`0001_init.sql` through `0188_billing_basic_repository_seats.sql` (0186 is not
-used). Its catalog digest is
-`cbb4b78017396e28d9937b9392dab98c2b89019166c68e61c989ca5a3cd2bd0b`, matching
+This source release requires the complete 188-file SQL bundle, from
+`0001_init.sql` through `0191_billing_contracts.sql` (0186, 0189 and 0190 are
+not used). Its catalog digest is
+`2bfb2796d2e3b616508ca8569150fbd0359996b236b5d9aebd5cfe43b1ac92d2`, matching
 `releasedMigrationCatalogSHA256` in
 `backend/internal/adapters/store/migration_manifest.go`. Ship that exact bundle
 with the corresponding API, MCP, worker and operator artifacts. The current
@@ -446,6 +446,17 @@ principal can delete them by hand (`setting_change_emails` first).
 psql "$CXT_POSTGRES_DSN" -v ON_ERROR_STOP=1 -f schemas/db/runtime_rights/0187.sql
 ```
 
+Migration 0191 creates two tables, `billing_contracts` and
+`billing_contract_invoices`, an enterprise's custom contract and the invoices
+the operator sent for it. Its script gives a principal that writes `repos`
+the same rights as the earlier scripts, and a principal that only reads
+`repos` (the MCP server's) nothing. No principal may delete from them: they
+are the record of what was agreed and paid.
+
+```sh
+psql "$CXT_POSTGRES_DSN" -v ON_ERROR_STOP=1 -f schemas/db/runtime_rights/0191.sql
+```
+
 ## Operator image and invocation
 
 `deploy/Dockerfile.migrate` builds only the PostgreSQL-tagged `cxt-admin` executable
@@ -655,6 +666,42 @@ with its owners and rights, rotate the epoch of every restored repository as
 for [Upgrading to 0171](#upgrading-to-0171), and start the previous release
 against it. What was written after the backup is lost; the usage comes back
 when each cxt uploads its sessions again.
+
+### Upgrading to 0191
+
+A database that holds 0188 needs only 0191 (0189 and 0190 are not part of
+this release). It adds two empty tables, `billing_contracts` and
+`billing_contract_invoices`, and changes no row: from this release the
+operator records an enterprise's custom contract and its invoices with
+`cxt-admin billing-contract` (see [pricing](PRICING.md#custom-contracts)).
+Creating two empty tables takes no lock on an existing table and runs in
+milliseconds at any database size, so the API is never blocked by it; no
+maintenance window is needed beyond the usual restart.
+
+The window is the one for [0187](#upgrading-to-0187) with this release's
+rights step: stop the API and MCP of the previous release, take a schema-only
+backup with rights, apply with the operator image of this release
+(`{"mode":"apply","applied":1,"verified":true}`), run
+`schemas/db/runtime_rights/0191.sql` as the migration principal (one `NOTICE`
+per principal with rights on `repos`), check without `--apply`, and deploy
+both services of this release. Without the rights step every enterprise's
+billing page and billing's periodic pass fail (the log says `permission
+denied for table billing_contracts`).
+
+To see that it worked, as the operator:
+
+```sql
+SELECT version FROM schema_migrations WHERE version = '0191_billing_contracts.sql';
+SELECT r.rolname, has_table_privilege(r.oid, 'public.billing_contracts', 'SELECT'),
+       has_table_privilege(r.oid, 'public.billing_contract_invoices', 'DELETE')
+  FROM pg_roles r
+ WHERE r.oid IN (SELECT (aclexplode(c.relacl)).grantee FROM pg_class c WHERE c.oid = 'public.repos'::regclass);
+```
+
+0191 cannot be rolled back by deploying the previous release: its API, MCP and
+`cxt-admin migrate` verify the migration catalog at start and refuse a
+database that holds 0191 (`schema mismatch`). Going back means restoring the
+backup taken before `--apply`.
 
 ### Upgrading to 0188
 

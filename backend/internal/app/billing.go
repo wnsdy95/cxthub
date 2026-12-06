@@ -438,6 +438,16 @@ func (b *BillingService) space(ctx context.Context, info outbound.BillingSubject
 			return domain.BillingSpace{}, err
 		}
 		out.EnterpriseSettings = &settings
+		if s := out.Subscription; s != nil {
+			contract, ok, err := b.enterpriseContract(ctx, *s)
+			if err != nil {
+				return domain.BillingSpace{}, err
+			}
+			if ok {
+				view := contract.View(now)
+				out.Contract = &view
+			}
+		}
 	}
 	return out, nil
 }
@@ -976,6 +986,9 @@ func (b *BillingService) RequireEnterpriseSettings(ctx context.Context, enterpri
 	if settings.Reason == "bundles" {
 		return fmt.Errorf("%w: the enterprise's bundles have not covered its people since the payment they were due; approve the bundles in billing settings", domain.ErrEnterpriseSubscriptionRequired)
 	}
+	if settings.Reason == "invoice_overdue" {
+		return fmt.Errorf("%w: an invoice of the enterprise's contract is more than 30 days past due; the settings change again once it is paid", domain.ErrEnterpriseSubscriptionRequired)
+	}
 	return fmt.Errorf("%w: subscribe the enterprise to Enterprise in billing settings", domain.ErrEnterpriseSubscriptionRequired)
 }
 
@@ -992,8 +1005,20 @@ func (b *BillingService) enterpriseSettings(ctx context.Context, enterpriseID st
 	}
 	if e := domain.BestEntitlement(subs, now); e.Tier == domain.BillingTierEnterprise {
 		for _, s := range subs {
-			if s.SubscriptionID == e.SubscriptionID && s.ShortfallDueAt != nil && !now.Before(*s.ShortfallDueAt) {
+			if s.SubscriptionID != e.SubscriptionID {
+				continue
+			}
+			if s.ShortfallDueAt != nil && !now.Before(*s.ShortfallDueAt) {
 				return domain.BillingEnterpriseSettings{Reason: "bundles"}, nil
+			}
+			// A contract's invoice unpaid 30 days past its due date freezes
+			// the settings as a lapsed plan does: sign-ins and data stay.
+			contract, ok, err := b.enterpriseContract(ctx, s)
+			if err != nil {
+				return domain.BillingEnterpriseSettings{}, err
+			}
+			if ok && contract.Overdue(now) {
+				return domain.BillingEnterpriseSettings{Reason: "invoice_overdue"}, nil
 			}
 		}
 		return domain.BillingEnterpriseSettings{Open: true}, nil

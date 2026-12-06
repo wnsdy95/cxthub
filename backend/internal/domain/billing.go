@@ -627,6 +627,9 @@ type BillingSpace struct {
 	// changed now, and until when a grace keeps them open without a
 	// subscription.
 	EnterpriseSettings *BillingEnterpriseSettings `json:"enterprise_settings,omitempty"`
+	// Contract is the custom contract of an enterprise's plan when it pays
+	// by invoice: its reference, its agreed storage and its unpaid invoices.
+	Contract *BillingContractView `json:"contract,omitempty"`
 	// CoverageRefund is the latest refund of an organization's own plan,
 	// ended when its enterprise's Enterprise plan began to cover it.
 	CoverageRefund *BillingCoverageRefund `json:"coverage_refund,omitempty"`
@@ -641,7 +644,9 @@ const BillingCoveredByOperator BillingTier = "operator"
 type BillingEnterpriseSettings struct {
 	Open       bool       `json:"open"`
 	GraceUntil *time.Time `json:"grace_until"`
-	// Reason is why they are closed: no_subscription or bundles.
+	// Reason is why they are closed: no_subscription, bundles, or
+	// invoice_overdue (an invoice of the enterprise's contract is unpaid
+	// BillingInvoiceOverdueGrace past its due date).
 	Reason string `json:"reason,omitempty"`
 }
 

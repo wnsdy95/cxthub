@@ -9,6 +9,18 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- Custom contracts (owner decision, 2026-12-06): an enterprise may pay for
+  annual Enterprise by invoice, for at least 50 people (5 bundles). The
+  operator records the contract with `cxt-admin billing-contract`, sends each
+  invoice by hand on net 30 terms and records it and its payment. An invoice
+  unpaid 30 days past its due date freezes the enterprise's settings (402
+  `enterprise_subscription_required`, reason `invoice_overdue` on the billing
+  page) until it is paid; sign-ins, the organizations' plan and data are
+  untouched. A contract may record agreed storage, which moves the operator's
+  storage alert for an enterprise above 1 TiB. The billing page shows the
+  contract, its term and its unpaid invoices, with no PayPal actions.
+  Migration 0191 adds `billing_contracts` and `billing_contract_invoices`;
+  run `schemas/db/runtime_rights/0191.sql` after it.
 - Basic is sold again, for one repository, by seat (user decision,
   2026-12-06): $6 a month or $60 a year for each person with write access to
   the repository, readers free, at least one seat, with 10 GiB for the

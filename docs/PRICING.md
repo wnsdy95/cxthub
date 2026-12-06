@@ -24,7 +24,8 @@ enterprise, never for the person who pays:
 
 Enterprise counts people once across the enterprise, however many of its
 organizations they belong to. More than 1,000 seats or 100 bundles, an
-invoice or a contract: a custom contract applies (contact).
+invoice or a contract: a custom contract applies (contact; see
+[Custom contracts](#custom-contracts)).
 
 **People with write access.** A space's people are its user (a personal
 space) or its owners (an organization), and everyone who may write to its
@@ -105,7 +106,8 @@ payment.
 
 **Operator alerts** (not limits; nothing is refused): a space without a paid
 plan past 10 GiB, and an enterprise past 400 GiB for each bundle (to offer a
-custom contract), are written to the API log as `billing: operator alert`.
+custom contract), or past the storage its contract agreed when that is more,
+are written to the API log as `billing: operator alert`.
 
 **Launch promotion**, for checkouts until `BILLING_PROMO_UNTIL`
 (default 2026-12-31T23:59:59Z), for a space's or enterprise's first
@@ -173,6 +175,63 @@ cxt-admin billing-grant --revoke GRANT_ID --actor NAME --apply
 A grant is the subject's one active subscription: a checkout is refused
 while it lasts, and it ends at `--until` or when revoked. A grant's seats
 are fixed when it is given: give it again for more people.
+
+### Custom contracts
+
+An enterprise may pay for Enterprise by invoice instead of at PayPal (owner
+decision, 2026-12-06):
+
+- **Who:** annual Enterprise only, for at least 50 people (5 bundles). Fewer
+  people, or monthly, buy Enterprise at PayPal.
+- **Invoices:** the operator sends each invoice by hand, outside CXTHub, on
+  net 30 terms: due 30 days after it is issued. CXTHub records the contract
+  and its invoices; it neither sends nor collects them.
+- **Overdue:** an invoice unpaid 30 days past its due date counts as a lapsed
+  plan for the enterprise's settings: they stop changing (402
+  `enterprise_subscription_required`) until the payment is recorded. Sign-ins
+  with the settings in place, the organizations' plan, their storage and
+  every other datum are untouched. An invoice past due but within the 30 days
+  changes nothing; the billing page shows it.
+- **Term:** a contract runs until the end of its term (at most three years
+  ahead when recorded or renewed). The operator renews it before then; a
+  contract whose term ends without renewal ends like any operator grant, and
+  the enterprise is then without an Enterprise plan.
+- **Storage above 1 TiB:** Enterprise has no storage limit. The operator is
+  alerted past 400 GiB for each bundle (`billing: operator alert`), which is
+  when a contract with agreed storage is offered. A contract may record the
+  storage agreed (`--storage-gib`); the alert then fires only past the larger
+  of the two. Price the agreed storage into the contract: an Enterprise
+  bundle stops paying for itself at about 430 GiB held in the database (see
+  *Why these numbers*).
+- **Seen by the owners:** the billing page shows the contract's reference,
+  the end of its term and its unpaid invoices (amount, due date, past due or
+  more than 30 days past due), with no PayPal actions. A checkout is refused
+  while the contract lasts (it is the enterprise's one active subscription).
+
+The process, by the operator:
+
+```bash
+# 1. Record the signed contract (dry run first; --apply to store it).
+cxt-admin billing-contract --enterprise SLUG --reference C-2026-001 --until 2027-12-31T00:00:00Z --bundles 6 --actor NAME
+cxt-admin billing-contract --enterprise SLUG --reference C-2026-001 --until 2027-12-31T00:00:00Z --bundles 6 --storage-gib 2048 --actor NAME --apply
+# 2. Send the invoice by hand, then record it: due 30 days after --issued.
+cxt-admin billing-contract --invoice CONTRACT_ID --reference INV-1042 --amount 11400.00 --issued 2026-12-07T00:00:00Z --actor NAME --apply
+# 3. When it is paid, record the payment (--at defaults to now).
+cxt-admin billing-contract --paid INVOICE_ID --actor NAME --apply
+# Review: the contract, its invoices, and the people against its bundles.
+cxt-admin billing-contract --enterprise SLUG --list
+# Renew before the term ends; bundles, reference and agreed storage may change.
+cxt-admin billing-contract --renew CONTRACT_ID --until 2028-12-31T00:00:00Z --bundles 8 --actor NAME --apply
+# End it early.
+cxt-admin billing-grant --revoke CONTRACT_ID --actor NAME --apply
+```
+
+A contract holds at least the bundles the enterprise's people need when it
+is recorded or renewed; people added later are let in, and the operator sees
+them against the bundles with `--list` and invoices the difference at the
+renewal. A contract is stored as an operator grant (provider `operator`, plan
+`contract`, interval annual) plus migration 0191's `billing_contracts` and
+`billing_contract_invoices`, which are never deleted from.
 
 ### How the server keeps it
 

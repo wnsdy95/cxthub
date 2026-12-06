@@ -22,6 +22,7 @@ const (
 	runtimeRights0182 = "../../../../schemas/db/runtime_rights/0182.sql"
 	runtimeRights0184 = "../../../../schemas/db/runtime_rights/0184.sql"
 	runtimeRights0187 = "../../../../schemas/db/runtime_rights/0187.sql"
+	runtimeRights0191 = "../../../../schemas/db/runtime_rights/0191.sql"
 )
 
 var (
@@ -414,6 +415,39 @@ func checkRuntimeRightsDeletes(t *testing.T, script string) {
 	for _, name := range got {
 		if !new[name] {
 			t.Fatalf("%s is not a table the script gives rights on", name)
+		}
+	}
+}
+
+// The rights script of migration 0191 names the two tables 0191 creates, and
+// no other, lets no account delete from them (a contract and its invoices are
+// the record of what was agreed and paid), and gives an account that only
+// reads repos nothing on them.
+func TestRuntimeRights0191NameTheTablesTheMigrationCreates(t *testing.T) {
+	want := migrationTables(t, 191, 191)
+	got := runtimeRightsTables(t, runtimeRights0191)
+	slices.Sort(got)
+	if !slices.Equal(want, []string{"billing_contract_invoices", "billing_contracts"}) || !slices.Equal(got, want) {
+		t.Fatalf("the script gives rights on\n%v\nthe migration creates\n%v", got, want)
+	}
+	if deleted := runtimeRightsDeleted(t, runtimeRights0191); len(deleted) != 0 {
+		t.Fatalf("the script lets writers delete from %v", deleted)
+	}
+	if writersOnly := runtimeRightsWritersOnly(t, runtimeRights0191); !slices.Equal(slices.Sorted(slices.Values(writersOnly)), want) {
+		t.Fatalf("the script lets readers read %v of %v", writersOnly, want)
+	}
+	sources, err := filepath.Glob("postgres*.go")
+	if err != nil || len(sources) == 0 {
+		t.Fatalf("store sources: %v %v", sources, err)
+	}
+	deletes := regexp.MustCompile(`(?i)\b(?:DELETE\s+FROM|TRUNCATE(?:\s+TABLE)?)\s+(?:public\.)?billing_contract(?:s|_invoices)\b`)
+	for _, source := range sources {
+		raw, err := os.ReadFile(source)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if deletes.Match(raw) {
+			t.Fatalf("%s deletes from a contract table, which the rights script does not allow", source)
 		}
 	}
 }

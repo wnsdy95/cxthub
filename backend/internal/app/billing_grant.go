@@ -34,6 +34,26 @@ type BillingGrant struct {
 // GrantBilling stores an operator grant and puts the resulting storage
 // plans on the subject's spaces, in one transaction.
 func GrantBilling(ctx context.Context, store outbound.BillingStore, grant BillingGrant, now time.Time) (domain.BillingSubscription, error) {
+	sub, err := planBillingGrant(ctx, store, grant, now)
+	if err != nil {
+		return domain.BillingSubscription{}, err
+	}
+	var saved domain.BillingSubscription
+	err = store.WithinBilling(ctx, func(ctx context.Context) error {
+		var err error
+		if saved, err = store.SaveBillingSubscription(ctx, sub); err != nil {
+			return err
+		}
+		subject := grant.Subject
+		_, err = store.ApplyBillingPolicies(ctx, &subject, now)
+		return err
+	})
+	return saved, err
+}
+
+// planBillingGrant checks a grant and answers the subscription that stores
+// it, without storing anything.
+func planBillingGrant(ctx context.Context, store outbound.BillingStore, grant BillingGrant, now time.Time) (domain.BillingSubscription, error) {
 	switch {
 	case !grant.Subject.Valid():
 		return domain.BillingSubscription{}, fmt.Errorf("%w: name a repository, a space or an enterprise", domain.ErrValidation)
@@ -71,20 +91,9 @@ func GrantBilling(ctx context.Context, store outbound.BillingStore, grant Billin
 	if quantity > terms.MaxQuantity {
 		return domain.BillingSubscription{}, fmt.Errorf("%w: at most %d %ss", domain.ErrValidation, terms.MaxQuantity, terms.Unit)
 	}
-	sub := domain.BillingSubscription{Provider: domain.BillingProviderOperator, SubscriptionID: domain.NewID("grant-"), Subject: grant.Subject, CreatedBy: grant.Actor,
+	return domain.BillingSubscription{Provider: domain.BillingProviderOperator, SubscriptionID: domain.NewID("grant-"), Subject: grant.Subject, CreatedBy: grant.Actor,
 		PlanID: "operator", Tier: grant.Tier, Interval: domain.BillingMonthly, Quantity: quantity, Status: domain.BillingActive,
-		CurrentPeriodEnd: grant.Until, ActivatedAt: &now, CreatedAt: now, UpdatedAt: now}
-	var saved domain.BillingSubscription
-	err = store.WithinBilling(ctx, func(ctx context.Context) error {
-		var err error
-		if saved, err = store.SaveBillingSubscription(ctx, sub); err != nil {
-			return err
-		}
-		subject := grant.Subject
-		_, err = store.ApplyBillingPolicies(ctx, &subject, now)
-		return err
-	})
-	return saved, err
+		CurrentPeriodEnd: grant.Until, ActivatedAt: &now, CreatedAt: now, UpdatedAt: now}, nil
 }
 
 // RevokeBillingGrant ends an operator grant now and puts the subject's plans
