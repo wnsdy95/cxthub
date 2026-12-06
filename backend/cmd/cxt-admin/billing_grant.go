@@ -154,6 +154,13 @@ func runBillingGrant(ctx context.Context, args []string, stdout, stderr io.Write
 		if err != nil {
 			return fmt.Errorf("billing-grant: no grant %s: %w", o.revoke, err)
 		}
+		// A contract is ended with billing-contract --end, which records who
+		// ended it; the dry run refuses what --apply refuses.
+		if _, err := storage.GetBillingContract(ctx, o.revoke); err == nil {
+			return fmt.Errorf("billing-grant: %s is a contract; end it with cxt-admin billing-contract --end %s; nothing was changed", o.revoke, o.revoke)
+		} else if !errors.Is(err, domain.ErrNotFound) {
+			return err
+		}
 		if o.apply {
 			if grant, err = app.RevokeBillingGrant(ctx, storage, o.revoke, now); err != nil {
 				return fmt.Errorf("billing-grant: nothing was changed: %w", err)

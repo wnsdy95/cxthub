@@ -47,6 +47,18 @@ func TestBillingContractOptions(t *testing.T) {
 		{[]string{"--enterprise", "group", "--reference", "C-1", "--until", until, "--bundles", "-1", "--actor", "operator"}, false},
 		{[]string{"--actor", "operator"}, false},
 		{[]string{"--paid", "inv_1", "--actor", "operator", "extra"}, false},
+		{[]string{"--enterprise", "group", "--reference", "C-1", "--from", until, "--until", until, "--actor", "operator"}, true},
+		{[]string{"--renew", "contract-1", "--from", until, "--until", until, "--actor", "operator"}, false},
+		{[]string{"--end", "contract-1", "--actor", "operator", "--apply"}, true},
+		{[]string{"--end", "contract-1", "--until", until, "--actor", "operator"}, false},
+		{[]string{"--void", "inv_1", "--actor", "operator", "--apply"}, true},
+		{[]string{"--void", "inv_1", "--at", until, "--actor", "operator"}, false},
+		{[]string{"--void", "inv_1", "--paid", "inv_1", "--actor", "operator"}, false},
+		{[]string{"--enterprise", "group", "--reference", "C-1", "--until", until, "--bundles", "1000", "--actor", "operator"}, true},
+		{[]string{"--enterprise", "group", "--reference", "C-1", "--until", until, "--bundles", "1001", "--actor", "operator"}, false},
+		{[]string{"--enterprise", "group", "--reference", "C-1", "--until", until, "--storage-gib", "1048576", "--actor", "operator"}, true},
+		{[]string{"--enterprise", "group", "--reference", "C-1", "--until", until, "--storage-gib", "1048577", "--actor", "operator"}, false},
+		{[]string{"--enterprise", "group", "--reference", "C-1", "--until", until, "--storage-gib", "9223372036854775807", "--actor", "operator"}, false},
 	} {
 		_, err := parseBillingContractOptions(tc.args, "")
 		if (err == nil) != tc.ok {
@@ -80,8 +92,9 @@ func TestParseUSDCents(t *testing.T) {
 	}
 }
 
-// The command records a contract only with --apply, lists it, records an
-// invoice and its payment, and renews the term.
+// The command records a contract only with --apply, lists it with its
+// history, records an invoice, refuses what --apply would refuse already in
+// the dry run, records the payment and a void, renews the term and ends it.
 func TestBillingContractPGCommand(t *testing.T) {
 	dsn := strings.TrimSpace(os.Getenv("CXT_TEST_DSN"))
 	if dsn == "" {
@@ -107,37 +120,86 @@ func TestBillingContractPGCommand(t *testing.T) {
 		t.Fatal(err)
 	}
 	now := time.Now().UTC()
-	until := now.Add(365 * 24 * time.Hour).Format(time.RFC3339)
-	record := billingContractOptions{enterprise: enterprise.Slug, reference: "C-7", until: until, actor: "test-operator"}
-	answer, done, err := billingContract(ctx, storage, record, now)
+	stamp := func(at time.Time) string { return at.Format(time.RFC3339) }
+	run := func(o billingContractOptions) (billingContractAnswer, string, error) {
+		t.Helper()
+		return billingContract(ctx, storage, o, now)
+	}
+	record := billingContractOptions{enterprise: enterprise.Slug, reference: "C-7", until: stamp(now.AddDate(1, 0, 1)), actor: "test-operator"}
+	answer, done, err := run(record)
 	if err != nil || done != "recorded" || answer.Applied || answer.Contract == nil || answer.Subscription.Quantity != domain.BillingContractMinBundles {
 		t.Fatalf("dry run %+v %q %v", answer, done, err)
 	}
 	if subs, err := storage.ListBillingSubscriptions(ctx, answer.Subject.Subject); err != nil || len(subs) != 0 {
 		t.Fatalf("the dry run stored %+v %v", subs, err)
 	}
+	short := record
+	short.until = stamp(now.AddDate(0, 11, 0))
+	if _, _, err := run(short); err == nil || !strings.Contains(err.Error(), "nothing was changed") {
+		t.Fatalf("the dry run of a term shorter than a year: %v", err)
+	}
 	record.apply = true
-	answer, _, err = billingContract(ctx, storage, record, now)
+	answer, _, err = run(record)
 	if err != nil || !answer.Applied {
 		t.Fatalf("apply %+v %v", answer, err)
 	}
 	id := answer.Subscription.SubscriptionID
-	listed, done, err := billingContract(ctx, storage, billingContractOptions{enterprise: enterprise.Slug, list: true}, now)
-	if err != nil || done != "" || len(listed.Contracts) != 1 || listed.Contracts[0].SubscriptionID != id || listed.People == nil || *listed.People != 0 {
-		t.Fatalf("list %+v %v", listed, err)
+	record.apply, record.reference = false, "C-8"
+	if _, _, err := run(record); err == nil {
+		t.Fatal("the dry run of a second contract passed")
 	}
-	invoice := billingContractOptions{invoice: id, reference: "INV-7", amount: "11400.00", issued: now.Add(-time.Hour).Format(time.RFC3339), actor: "test-operator", apply: true}
-	answer, _, err = billingContract(ctx, storage, invoice, now)
-	if err != nil || answer.Invoice == nil || answer.Invoice.AmountCents != 1_140_000 {
+	invoice := billingContractOptions{invoice: id, reference: "INV-7", amount: "11400.00", issued: stamp(now.Add(-time.Hour)), actor: "test-operator", apply: true}
+	answer, _, err = run(invoice)
+	if err != nil || answer.Invoice == nil || answer.Invoice.AmountCents != 1_140_000 || len(answer.Warnings) != 0 {
 		t.Fatalf("invoice %+v %v", answer, err)
 	}
-	paid, _, err := billingContract(ctx, storage, billingContractOptions{paid: answer.Invoice.ID, actor: "test-operator", apply: true}, now)
+	invoiceID := answer.Invoice.ID
+	late := billingContractOptions{invoice: id, reference: "INV-8", amount: "100", issued: stamp(now.Add(-61 * 24 * time.Hour)), actor: "test-operator"}
+	if answer, _, err = run(late); err != nil || len(answer.Warnings) != 1 {
+		t.Fatalf("the dry run of an invoice already overdue %+v %v", answer, err)
+	}
+	for name, o := range map[string]billingContractOptions{
+		"an unknown invoice": {paid: domain.NewID("inv_"), actor: "test-operator"},
+		"paid in the future": {paid: invoiceID, at: stamp(now.Add(time.Hour)), actor: "test-operator"},
+		"paid before issue":  {paid: invoiceID, at: stamp(now.Add(-48 * time.Hour)), actor: "test-operator"},
+		"an unreadable --at": {paid: invoiceID, at: "yesterday", actor: "test-operator"},
+	} {
+		if _, _, err := run(o); err == nil {
+			t.Fatalf("--paid of %s passed", name)
+		}
+	}
+	if paid, done, err := run(billingContractOptions{paid: invoiceID, actor: "test-operator"}); err != nil || done != "paid" || paid.Invoice.PaidAt != nil {
+		t.Fatalf("the dry run of a payment %+v %v", paid, err)
+	}
+	paid, _, err := run(billingContractOptions{paid: invoiceID, actor: "test-operator", apply: true})
 	if err != nil || paid.Invoice == nil || paid.Invoice.PaidAt == nil {
 		t.Fatalf("paid %+v %v", paid, err)
 	}
-	later := now.Add(2 * 365 * 24 * time.Hour).Format(time.RFC3339)
-	renewed, done, err := billingContract(ctx, storage, billingContractOptions{renew: id, until: later, bundles: 6, actor: "test-operator", apply: true}, now)
-	if err != nil || done != "renewed" || renewed.Subscription.Quantity != 6 {
+	for name, o := range map[string]billingContractOptions{
+		"paid again (dry run)": {paid: invoiceID, actor: "test-operator"},
+		"paid again":           {paid: invoiceID, actor: "test-operator", apply: true},
+		"voided once paid":     {void: invoiceID, actor: "test-operator", apply: true},
+	} {
+		if _, _, err := run(o); err == nil {
+			t.Fatalf("%s passed", name)
+		}
+	}
+	late.apply = true
+	if answer, _, err = run(late); err != nil {
+		t.Fatal(err)
+	}
+	if voided, done, err := run(billingContractOptions{void: answer.Invoice.ID, actor: "test-operator", apply: true}); err != nil || done != "voided" || voided.Invoice.VoidedAt == nil {
+		t.Fatalf("voided %+v %v", voided, err)
+	}
+	renewed, done, err := run(billingContractOptions{renew: id, until: stamp(now.AddDate(2, 0, 0)), bundles: 6, actor: "test-operator", apply: true})
+	if err != nil || done != "renewed" || renewed.Subscription.Quantity != 6 || renewed.Before.Bundles != 5 || renewed.After.Bundles != 6 {
 		t.Fatalf("renew %+v %v", renewed, err)
+	}
+	if ended, done, err := run(billingContractOptions{end: id, actor: "test-operator", apply: true}); err != nil || done != "ended" || ended.Subscription.Status != domain.BillingCancelled {
+		t.Fatalf("end %+v %v", ended, err)
+	}
+	listed, done, err := run(billingContractOptions{enterprise: enterprise.Slug, list: true})
+	if err != nil || done != "" || len(listed.Contracts) != 1 || listed.Contracts[0].SubscriptionID != id || len(listed.Contracts[0].Events) != 7 || listed.People == nil {
+		t.Fatalf("list %+v %v", listed, err)
 	}
 }

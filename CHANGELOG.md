@@ -10,17 +10,25 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ### Added
 
 - Custom contracts (owner decision, 2026-12-06): an enterprise may pay for
-  annual Enterprise by invoice, for at least 50 people (5 bundles). The
-  operator records the contract with `cxt-admin billing-contract`, sends each
-  invoice by hand on net 30 terms and records it and its payment. An invoice
-  unpaid 30 days past its due date freezes the enterprise's settings (402
-  `enterprise_subscription_required`, reason `invoice_overdue` on the billing
-  page) until it is paid; sign-ins, the organizations' plan and data are
-  untouched. A contract may record agreed storage, which moves the operator's
-  storage alert for an enterprise above 1 TiB. The billing page shows the
-  contract, its term and its unpaid invoices, with no PayPal actions.
-  Migration 0189 adds `billing_contracts` and `billing_contract_invoices`;
-  run `schemas/db/runtime_rights/0189.sql` after it.
+  Enterprise under a contract for at least 5 bundles (50 seats), at most 1,000,
+  paid by invoice on an annual term (at least twelve months). The operator
+  records the contract with `cxt-admin billing-contract`; it is refused while
+  a PayPal subscription or recent checkout of the enterprise may still
+  collect. The operator sends each invoice by hand on net 30 terms and records
+  it, its payment or its void. An invoice of any of the enterprise's
+  contracts owed 30 days past its due date freezes the enterprise's settings
+  (402 `enterprise_subscription_required`, reason `invoice_overdue`) until it
+  is paid or voided; sign-ins, the organizations' plan and data are
+  untouched. A contract past its term is marked ended by the billing pass and
+  may be replaced; `--end` ends one early. Every change is kept in the
+  contract's append-only history and the enterprise's audit log, and the pass
+  tells the operator daily about invoices past due. A contract may record
+  agreed storage, which moves the operator's storage alert for an enterprise
+  above 1 TiB. The billing page shows the contract, its term and the invoices
+  owed, in UTC, with no PayPal actions. Migration 0192 adds
+  `billing_contracts`, `billing_contract_invoices` and
+  `billing_contract_events`; run `schemas/db/runtime_rights/0192.sql` after
+  it (the API only reads).
 - An enterprise's owners and admins can read its whole audit log a page at a
   time (`GET /enterprises/{id}/audit/page`) and export it as JSON lines for a
   security tool (`GET /enterprises/{id}/audit/export`, following

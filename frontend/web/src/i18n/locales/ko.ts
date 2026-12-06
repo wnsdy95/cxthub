@@ -1155,7 +1155,7 @@ export const ko = {
     settingsLockedInvoice: "계약의 청구서가 기한을 30일 넘게 지나 엔터프라이즈 설정을 바꿀 수 없습니다. 청구서가 결제되면 다시 바꿀 수 있습니다. 로그인과 데이터는 그대로입니다.",
     contract: "맞춤 계약 {reference}, 청구서 결제",
     contractTerm: "계약 기간은 {date}까지입니다.",
-    contractInvoice: "청구서 {reference}: {amount}, 기한 {date}",
+    contractInvoice: "청구서 {reference}(계약 {contract}): {amount}, 기한 {date}",
     contractInvoicePastDue: "기한 지남",
     contractInvoiceOverdue: "기한을 30일 넘게 지남",
     settingsGrace: "결제가 시작되기 전부터 있던 엔터프라이즈라 {date}까지는 구독 없이도 설정을 바꿀 수 있습니다.",

@@ -628,8 +628,11 @@ type BillingSpace struct {
 	// subscription.
 	EnterpriseSettings *BillingEnterpriseSettings `json:"enterprise_settings,omitempty"`
 	// Contract is the custom contract of an enterprise's plan when it pays
-	// by invoice: its reference, its agreed storage and its unpaid invoices.
+	// by invoice: its reference, when its term began, its agreed storage.
 	Contract *BillingContractView `json:"contract,omitempty"`
+	// Invoices are the owed invoices of all the enterprise's contracts,
+	// the current one's and earlier ones'.
+	Invoices []BillingInvoiceSummary `json:"invoices,omitempty"`
 	// CoverageRefund is the latest refund of an organization's own plan,
 	// ended when its enterprise's Enterprise plan began to cover it.
 	CoverageRefund *BillingCoverageRefund `json:"coverage_refund,omitempty"`

@@ -22,7 +22,7 @@ const (
 	runtimeRights0182 = "../../../../schemas/db/runtime_rights/0182.sql"
 	runtimeRights0184 = "../../../../schemas/db/runtime_rights/0184.sql"
 	runtimeRights0187 = "../../../../schemas/db/runtime_rights/0187.sql"
-	runtimeRights0189 = "../../../../schemas/db/runtime_rights/0189.sql"
+	runtimeRights0192 = "../../../../schemas/db/runtime_rights/0192.sql"
 )
 
 var (
@@ -419,35 +419,50 @@ func checkRuntimeRightsDeletes(t *testing.T, script string) {
 	}
 }
 
-// The rights script of migration 0189 names the two tables 0189 creates, and
-// no other, lets no account delete from them (a contract and its invoices are
-// the record of what was agreed and paid), and gives an account that only
-// reads repos nothing on them.
-func TestRuntimeRights0189NameTheTablesTheMigrationCreates(t *testing.T) {
-	want := migrationTables(t, 189, 189)
-	got := runtimeRightsTables(t, runtimeRights0189)
+// The rights script of migration 0192 names the three tables 0192 creates,
+// and no other. The server only reads contracts and invoices: an account
+// that writes repos (the API's) gets SELECT on those two and nothing else,
+// an account that only reads repos nothing, and no account anything on the
+// contracts' history, which only the operator reads. No account may write
+// or delete: the operator writes them as their owner.
+func TestRuntimeRights0192NameTheTablesTheMigrationCreates(t *testing.T) {
+	want := migrationTables(t, 192, 192)
+	got := runtimeRightsTables(t, runtimeRights0192)
 	slices.Sort(got)
-	if !slices.Equal(want, []string{"billing_contract_invoices", "billing_contracts"}) || !slices.Equal(got, want) {
+	if !slices.Equal(want, []string{"billing_contract_events", "billing_contract_invoices", "billing_contracts"}) || !slices.Equal(got, want) {
 		t.Fatalf("the script gives rights on\n%v\nthe migration creates\n%v", got, want)
 	}
-	if deleted := runtimeRightsDeleted(t, runtimeRights0189); len(deleted) != 0 {
+	if deleted := runtimeRightsDeleted(t, runtimeRights0192); len(deleted) != 0 {
 		t.Fatalf("the script lets writers delete from %v", deleted)
 	}
-	if writersOnly := runtimeRightsWritersOnly(t, runtimeRights0189); !slices.Equal(slices.Sorted(slices.Values(writersOnly)), want) {
+	if writersOnly := runtimeRightsWritersOnly(t, runtimeRights0192); !slices.Equal(slices.Sorted(slices.Values(writersOnly)), want) {
 		t.Fatalf("the script lets readers read %v of %v", writersOnly, want)
+	}
+	raw, err := os.ReadFile(runtimeRights0192)
+	if err != nil {
+		t.Fatal(err)
+	}
+	readOnly := runtimeRightsNames(t, runtimeRights0192, regexp.MustCompile(`(?s)read_only text\[\] := ARRAY\[(.*?)\];`))
+	slices.Sort(readOnly)
+	if !slices.Equal(readOnly, []string{"billing_contract_invoices", "billing_contracts"}) {
+		t.Fatalf("the server reads %v", readOnly)
+	}
+	grants := regexp.MustCompile(`GRANT ([A-Z, ]+) ON`).FindAllSubmatch(raw, -1)
+	if len(grants) != 1 || string(grants[0][1]) != "SELECT" {
+		t.Fatalf("the script grants %q, not SELECT alone", grants)
 	}
 	sources, err := filepath.Glob("postgres*.go")
 	if err != nil || len(sources) == 0 {
 		t.Fatalf("store sources: %v %v", sources, err)
 	}
-	deletes := regexp.MustCompile(`(?i)\b(?:DELETE\s+FROM|TRUNCATE(?:\s+TABLE)?)\s+(?:public\.)?billing_contract(?:s|_invoices)\b`)
+	deletes := regexp.MustCompile(`(?i)\b(?:DELETE\s+FROM|TRUNCATE(?:\s+TABLE)?)\s+(?:public\.)?billing_contract(?:s|_invoices|_events)\b`)
 	for _, source := range sources {
-		raw, err := os.ReadFile(source)
+		body, err := os.ReadFile(source)
 		if err != nil {
 			t.Fatal(err)
 		}
-		if deletes.Match(raw) {
-			t.Fatalf("%s deletes from a contract table, which the rights script does not allow", source)
+		if deletes.Match(body) {
+			t.Fatalf("%s deletes from a contract table", source)
 		}
 	}
 }

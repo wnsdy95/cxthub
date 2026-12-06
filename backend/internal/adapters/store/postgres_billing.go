@@ -849,9 +849,10 @@ func (s *PostgresStore) BillingOperatorAlerts(ctx context.Context, now time.Time
 	if err := rows.Err(); err != nil {
 		return nil, err
 	}
-	// The storage agreed by contract, which moves an enterprise's alert.
+	// The grants that are contracts, and the storage each agreed, which
+	// moves an enterprise's alert.
 	agreed := map[string]int64{}
-	rows, err = s.db(ctx).Query(ctx, `SELECT subscription_id, storage_bytes FROM billing_contracts WHERE storage_bytes IS NOT NULL`)
+	rows, err = s.db(ctx).Query(ctx, `SELECT subscription_id, coalesce(storage_bytes, 0) FROM billing_contracts`)
 	if err != nil {
 		return nil, err
 	}
@@ -887,7 +888,8 @@ func (s *PostgresStore) BillingOperatorAlerts(ctx context.Context, now time.Time
 		if e.Tier != domain.BillingTierEnterprise {
 			continue
 		}
-		a.AlertBytes = max(int64(e.Quantity)*domain.EnterpriseAlertBytesPerBundle, agreed[e.SubscriptionID])
+		contractStorage, contract := agreed[e.SubscriptionID]
+		a.AlertBytes, a.Contract = max(int64(e.Quantity)*domain.EnterpriseAlertBytesPerBundle, contractStorage), contract
 		if a.CurrentBytes > a.AlertBytes {
 			out = append(out, a)
 		}

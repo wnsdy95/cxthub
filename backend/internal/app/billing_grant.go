@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -34,7 +35,7 @@ type BillingGrant struct {
 // GrantBilling stores an operator grant and puts the resulting storage
 // plans on the subject's spaces, in one transaction.
 func GrantBilling(ctx context.Context, store outbound.BillingStore, grant BillingGrant, now time.Time) (domain.BillingSubscription, error) {
-	sub, err := planBillingGrant(ctx, store, grant, now)
+	sub, err := planBillingGrant(ctx, store, grant, now, 0)
 	if err != nil {
 		return domain.BillingSubscription{}, err
 	}
@@ -52,8 +53,9 @@ func GrantBilling(ctx context.Context, store outbound.BillingStore, grant Billin
 }
 
 // planBillingGrant checks a grant and answers the subscription that stores
-// it, without storing anything.
-func planBillingGrant(ctx context.Context, store outbound.BillingStore, grant BillingGrant, now time.Time) (domain.BillingSubscription, error) {
+// it, without storing anything. maxQuantity bounds its seats or bundles; 0
+// means the tier's own bound (what PayPal sells).
+func planBillingGrant(ctx context.Context, store outbound.BillingStore, grant BillingGrant, now time.Time, maxQuantity int) (domain.BillingSubscription, error) {
 	switch {
 	case !grant.Subject.Valid():
 		return domain.BillingSubscription{}, fmt.Errorf("%w: name a repository, a space or an enterprise", domain.ErrValidation)
@@ -87,9 +89,12 @@ func planBillingGrant(ctx context.Context, store outbound.BillingStore, grant Bi
 	if err != nil {
 		return domain.BillingSubscription{}, err
 	}
+	if maxQuantity == 0 {
+		maxQuantity = terms.MaxQuantity
+	}
 	quantity := max(terms.QuantityFor(people), grant.Quantity)
-	if quantity > terms.MaxQuantity {
-		return domain.BillingSubscription{}, fmt.Errorf("%w: at most %d %ss", domain.ErrValidation, terms.MaxQuantity, terms.Unit)
+	if quantity > maxQuantity {
+		return domain.BillingSubscription{}, fmt.Errorf("%w: at most %d %ss", domain.ErrValidation, maxQuantity, terms.Unit)
 	}
 	return domain.BillingSubscription{Provider: domain.BillingProviderOperator, SubscriptionID: domain.NewID("grant-"), Subject: grant.Subject, CreatedBy: grant.Actor,
 		PlanID: "operator", Tier: grant.Tier, Interval: domain.BillingMonthly, Quantity: quantity, Status: domain.BillingActive,
@@ -97,7 +102,9 @@ func planBillingGrant(ctx context.Context, store outbound.BillingStore, grant Bi
 }
 
 // RevokeBillingGrant ends an operator grant now and puts the subject's plans
-// back on its spaces.
+// back on its spaces. A grant whose end has already passed is marked ended
+// at that end. A contract is ended with EndBillingContract, which records
+// who ended it.
 func RevokeBillingGrant(ctx context.Context, store outbound.BillingStore, id string, now time.Time) (domain.BillingSubscription, error) {
 	var saved domain.BillingSubscription
 	err := store.WithinBilling(ctx, func(ctx context.Context) error {
@@ -105,10 +112,15 @@ func RevokeBillingGrant(ctx context.Context, store outbound.BillingStore, id str
 		if err != nil {
 			return err
 		}
+		if _, err := store.GetBillingContract(ctx, id); err == nil {
+			return fmt.Errorf("%w: %s is a contract; end it with cxt-admin billing-contract --end", domain.ErrConflict, id)
+		} else if !errors.Is(err, domain.ErrNotFound) {
+			return err
+		}
 		if grant.Status != domain.BillingActive {
 			return fmt.Errorf("%w: the grant has already ended", domain.ErrConflict)
 		}
-		grant.Status, grant.CurrentPeriodEnd, grant.UpdatedAt = domain.BillingCancelled, &now, now
+		endGrant(&grant, now)
 		if saved, err = store.SaveBillingSubscription(ctx, grant); err != nil {
 			return err
 		}
@@ -117,4 +129,32 @@ func RevokeBillingGrant(ctx context.Context, store outbound.BillingStore, id str
 		return err
 	})
 	return saved, err
+}
+
+// endGrant ends an active operator grant at now, or, when its end has
+// already passed, marks it ended at that end, which stays as it was.
+func endGrant(grant *domain.BillingSubscription, now time.Time) {
+	if !grant.Entitles(now) {
+		grant.Status, grant.UpdatedAt = domain.BillingExpired, now
+		return
+	}
+	grant.Status, grant.CurrentPeriodEnd, grant.UpdatedAt = domain.BillingCancelled, &now, now
+}
+
+// expireStaleGrants marks ended the operator grants among subs that are
+// still active past their end, so that they no longer hold the subject's one
+// active subscription, keeping their end. It says whether it ended any.
+func expireStaleGrants(ctx context.Context, store outbound.BillingStore, subs []domain.BillingSubscription, now time.Time) (bool, error) {
+	expired := false
+	for _, s := range subs {
+		if s.Provider != domain.BillingProviderOperator || s.Status != domain.BillingActive || s.Entitles(now) {
+			continue
+		}
+		s.Status, s.UpdatedAt = domain.BillingExpired, now
+		if _, err := store.SaveBillingSubscription(ctx, s); err != nil {
+			return false, err
+		}
+		expired = true
+	}
+	return expired, nil
 }

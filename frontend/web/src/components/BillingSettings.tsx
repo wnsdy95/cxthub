@@ -188,17 +188,22 @@ function EnterpriseSettingsNote({ space }: { space: BillingSpace }) {
   return <p className="warn-red">{t(locked)}</p>;
 }
 
-/** An enterprise's custom contract: its term and its unpaid invoices, which the operator records. */
+/** A contract's dates as the contract and its invoices state them: in UTC. */
+export function utcDate(value: string): string {
+  const at = new Date(value);
+  return Number.isNaN(at.getTime()) ? value : `${at.toISOString().slice(0, 16).replace('T', ' ')} UTC`;
+}
+
+/** An enterprise's custom contract and the invoices still owed, of this and earlier contracts, which the operator records. */
 function ContractNote({ space }: { space: BillingSpace }) {
   const t = useT();
-  const { date } = useDateFormat();
-  const contract = space.contract;
-  if (!contract) return null;
+  const invoices = space.invoices ?? [];
+  if (!space.contract && invoices.length === 0) return null;
   return <>
-    {space.next_billing_at && <p>{t('billing.contractTerm', { date: date(space.next_billing_at) })}</p>}
-    {contract.unpaid.length > 0 && <ul className="billing-invoices">
-      {contract.unpaid.map((invoice) => <li key={invoice.reference} className={invoice.overdue ? 'warn-red' : undefined}>
-        {t('billing.contractInvoice', { reference: invoice.reference, amount: refundAmount(invoice.amount_cents), date: date(invoice.due_at) })}
+    {space.contract && space.next_billing_at && <p>{t('billing.contractTerm', { date: utcDate(space.next_billing_at) })}</p>}
+    {invoices.length > 0 && <ul className="billing-invoices">
+      {invoices.map((invoice) => <li key={`${invoice.contract}/${invoice.reference}`} className={invoice.overdue ? 'warn-red' : undefined}>
+        {t('billing.contractInvoice', { reference: invoice.reference, contract: invoice.contract, amount: refundAmount(invoice.amount_cents), date: utcDate(invoice.due_at) })}
         {invoice.overdue ? ` · ${t('billing.contractInvoiceOverdue')}` : invoice.past_due ? ` · ${t('billing.contractInvoicePastDue')}` : ''}
       </li>)}
     </ul>}
