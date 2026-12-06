@@ -20,6 +20,13 @@ os=$(uname -s)
 case "$os" in
   Darwin) os=darwin ;;
   Linux)  os=linux ;;
+  MINGW* | MSYS* | CYGWIN*)
+    # Git Bash and the like on Windows: cxt.exe is installed by its own
+    # script, from PowerShell.
+    echo "This is Windows. Install cxt from PowerShell (not as administrator):" >&2
+    echo "  irm https://raw.githubusercontent.com/${REPO}/main/distrib/install.ps1 | iex" >&2
+    exit 1
+    ;;
   *) echo "Unsupported OS: $os (darwin/linux support only)" >&2; exit 1 ;;
 esac
 
