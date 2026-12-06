@@ -380,6 +380,12 @@ func TestPGBillingSubscriptionLifecycle(t *testing.T) {
 	if s.Storage.Plan != "pro" || s.Storage.LimitBytes != 10*domain.GiB {
 		t.Fatalf("pro storage %+v", s.Storage)
 	}
+	// Pro bought while the organization holds more than its seats include
+	// gives it a grace (0190): 7 days at up to 10 times the limit. 101 GiB is
+	// past even that.
+	if s.Storage.GraceUntil == nil || s.Storage.GraceLimitBytes != 100*domain.GiB || s.Storage.State != "read_only" {
+		t.Fatalf("pro storage past its first limit %+v", s.Storage)
+	}
 	// The launch promotion is once for each account that pays: Alice's
 	// personal space no longer has it.
 	if p := f.mustSpace(aliceToken, personal.Subject); p.PromotionEligible || p.People != 1 || p.RequiredQuantity != 1 {
@@ -465,8 +471,15 @@ func TestPGBillingSubscriptionLifecycle(t *testing.T) {
 		t.Fatalf("after approving the seats %+v %+v", s, s.Subscription)
 	}
 
-	// Past the seats' 70 GiB (the 101 GiB held before them) the organization
-	// takes no new uploads; nothing is deleted.
+	// With seven seats the grace runs on at 10 times their 70 GiB; once it
+	// ends, past the seats' 70 GiB (the 101 GiB held before them) the
+	// organization takes no new uploads; nothing is deleted.
+	if s.Storage.State != "grace" || s.Storage.GraceLimitBytes != 700*domain.GiB {
+		t.Fatalf("seven seats during the grace %+v", s.Storage)
+	}
+	if _, err := f.db.Exec(f.ctx, `UPDATE storage_accounts SET grace_until=clock_timestamp()-interval '1 second' WHERE namespace_id=$1`, subject.ID); err != nil {
+		t.Fatal(err)
+	}
 	contentRepo := domain.HashContent([]byte(repo.ID))
 	if _, err := f.st.PutRepo(f.ctx, domain.Repo{ID: contentRepo, RepositoryID: repo.ID, RemoteURL: "https://example.test/" + repo.ID, DefaultBranch: "main"}); err != nil {
 		t.Fatal(err)
