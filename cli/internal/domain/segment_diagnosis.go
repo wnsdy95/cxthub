@@ -93,6 +93,9 @@ type SegmentDiagnosisInput struct {
 	// Host is what this computer says about the repository's folder and the
 	// programs cxt needs; nil where nothing of it is read (HostFacts).
 	Host *HostFacts
+	// AgentHooks is what this computer says about the agent hooks cxt adds
+	// outside the repository; nil when it was not read.
+	AgentHooks *AgentHookFacts
 }
 
 // segmentDiagnosisListLimit bounds how many sessions one kind of finding
@@ -171,6 +174,15 @@ func DiagnoseSegments(in SegmentDiagnosisInput) SegmentDiagnosis {
 	if in.Host != nil {
 		out.Checked = append(out.Checked, "host")
 		for _, finding := range HostFindings(*in.Host) {
+			add(finding)
+		}
+	}
+
+	// 1d. The agent hooks outside the repository, which wake the collector
+	// for a session started above it.
+	if in.AgentHooks != nil {
+		out.Checked = append(out.Checked, "agent-hooks")
+		for _, finding := range AgentHookFindings(*in.AgentHooks) {
 			add(finding)
 		}
 	}

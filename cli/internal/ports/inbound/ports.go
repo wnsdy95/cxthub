@@ -43,6 +43,9 @@ type BranchSummaryInput struct {
 	// SessionStart is set when the session starts or resumes, and not at a
 	// prompt.
 	SessionStart bool
+	// Above is set when the session runs in a folder above the repository
+	// at Cwd, not in it: the note then names the repository.
+	Above bool
 }
 
 // InitInput is the DTO for InitRepo.Init (compatibility rules).

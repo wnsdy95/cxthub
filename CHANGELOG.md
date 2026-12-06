@@ -9,6 +9,30 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- The agent hooks act wherever a session starts (user decision, 2026-12-06).
+  `cxt setup` also adds cxt's Claude Code hooks to `~/.claude/settings.json`
+  when `~/.claude` exists (`cxt hook --provider claude --event <event>@user`,
+  for `SessionStart`, `UserPromptSubmit`, `Stop` and `SessionEnd`; an older
+  cxt takes such an event as nothing to do and exits 0), keeping every other
+  key, hook and entry of the file in its order and layout, and lists each
+  repository where `cxt setup`, `cxt init` or a Git hook of cxt ran in
+  `~/.cxt/repositories.json` (mode 0600) with its origin. Codex's hooks and
+  the user-level ones act in a set-up repository only when it is listed with
+  that origin, so a clone that brings its own `.cxt` is not acted for. In a
+  folder that is not a set-up repository, such as a folder of projects or a
+  cloud container's home folder, a hook wakes the collector of the listed
+  repositories under it (at most eight) and of the one holding it, and gives
+  summaries only when the folder is in no Git repository and holds that one
+  repository and no other. The repository's `.claude/settings.json` keeps its
+  entries for the team. When Claude Code runs both entries for one event, the
+  user-level one steps aside for the project's, and a short claim in
+  `~/.cxt/agent-hooks` gives a summary once. `cxt hooks uninstall --user`
+  removes exactly cxt's commands from `~/.claude/settings.json` and
+  `~/.codex/hooks.json` and keeps them off until `cxt hooks install --user`.
+  `cxt doctor` reports `claude-user-hooks-missing`, `codex-hooks-missing`,
+  `codex-hooks-not-run` (for two weeks after setup added the Codex hooks) and
+  `agent-hooks-off`.
+
 - Upload tokens (user decision, 2026-12-06), so that cxt in a cloud agent's
   container or a CI job uploads sessions without `cxt login`. A signed-in
   person makes one in Account settings → Upload tokens. It is named and shown
@@ -359,6 +383,13 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   client_update_required`. A connection the server refuses saves no remote.
 
 ### Changed
+
+- Codex's hooks act in a set-up repository only when it is listed in
+  `~/.cxt/repositories.json` with the origin it is connected to. A repository
+  set up by an earlier cxt is listed at its next Git hook of cxt or
+  `cxt setup`; until then Codex's sessions there are uploaded only by Git
+  hooks, and `cxt doctor` there reports `repository-not-listed` with the fix
+  `cxt setup`.
 
 - The operator alert for a space without a paid plan counts what its Free
   repositories hold together (each object once, from the repositories' own
