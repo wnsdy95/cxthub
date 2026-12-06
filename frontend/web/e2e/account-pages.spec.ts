@@ -34,6 +34,7 @@ async function accountFixture(page: Page, options: { empty?: boolean; anonymous?
     if (pathname === `/api/v1/enterprises/${enterprise.id}/members`) return { body: [{ enterprise_id: enterprise.id, user_id: user.id, role: 'owner', user }] };
     if (pathname === `/api/v1/enterprises/${enterprise.id}/organizations` || pathname === `/api/v1/enterprises/${enterprise.id}/github-connections`) return { body: [] };
     if (pathname === `/api/v1/enterprises/${enterprise.id}/organization-usage` || pathname === `/api/v1/enterprises/${enterprise.id}/assignments`) return { body: [] };
+    if (pathname === `/api/v1/enterprises/${enterprise.id}/audit-sink`) return { body: { available: true, configured: false, pending: 0 } };
     if (pathname === '/api/v1/me/enterprise-join-requests') return { body: { incoming: [], sent: [] } };
     if (['/api/v1/repositories', `/api/v1/organizations/${organization.id}/repositories`, '/api/v1/me/cli-tokens', '/api/v1/me/sessions', '/api/v1/me/mcp-applications', '/api/v1/me/audit', '/api/v1/me/upload-tokens'].includes(pathname)) return { body: [] };
     return undefined;

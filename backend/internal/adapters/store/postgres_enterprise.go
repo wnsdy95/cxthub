@@ -206,7 +206,14 @@ func (s *PostgresStore) AppendEnterpriseAudit(ctx context.Context, e domain.Ente
 	if err := domain.ValidateAuditID(e.ID); err != nil {
 		return err
 	}
-	_, err := s.db(ctx).Exec(ctx, `INSERT INTO enterprise_audit_events(id,enterprise_id,actor_id,action,target_id,created_at) VALUES($1,$2,$3,$4,$5,$6)`, e.ID, e.EnterpriseID, e.ActorID, e.Action, e.TargetID, e.CreatedAt)
+	// While the enterprise has an audit sink that is not suspended, the
+	// event is also put in its outbox, in the same statement: it is
+	// delivered if, and only if, it is recorded.
+	_, err := s.db(ctx).Exec(ctx, `WITH event AS (
+		INSERT INTO enterprise_audit_events(id,enterprise_id,actor_id,action,target_id,created_at) VALUES($1,$2,$3,$4,$5,$6) RETURNING id, enterprise_id, created_at)
+		INSERT INTO enterprise_audit_outbox(event_id,enterprise_id,created_at)
+		SELECT event.id, event.enterprise_id, event.created_at FROM event JOIN enterprise_audit_sinks sink ON sink.enterprise_id = event.enterprise_id AND sink.suspended_at IS NULL`,
+		e.ID, e.EnterpriseID, e.ActorID, e.Action, e.TargetID, e.CreatedAt)
 	return err
 }
 func (s *PostgresStore) ListEnterpriseAudit(ctx context.Context, id string, limit int) ([]domain.EnterpriseAuditEvent, error) {

@@ -782,6 +782,8 @@ func mapError(err error) (code string, status int) {
 		return "doc_range_index_unavailable", http.StatusServiceUnavailable
 	case errors.Is(err, domain.ErrFederationUnavailable):
 		return "identity_connection_unavailable", http.StatusServiceUnavailable
+	case errors.Is(err, domain.ErrAuditSinkUnavailable):
+		return "audit_sink_unavailable", http.StatusServiceUnavailable
 	case errors.Is(err, domain.ErrVerifiedDomainRequired):
 		return "verified_domain_required", http.StatusConflict
 	case errors.Is(err, domain.ErrRecentIdentityLogin):
