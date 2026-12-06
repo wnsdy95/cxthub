@@ -824,23 +824,44 @@ func (s *PostgresStore) BillingOperatorAlerts(ctx context.Context, now time.Time
 		return domain.BestEntitlement(subs[subject], now)
 	}
 	var out []outbound.BillingAlert
-	// Spaces without a paid plan: neither Pro of their own nor in an
-	// enterprise on Enterprise.
-	rows, err := s.db(ctx).Query(ctx, `SELECT n.id, CASE WHEN n.kind='organization' THEN n.slug ELSE '' END, a.current_bytes, coalesce(eo.enterprise_id,'') FROM namespaces n JOIN storage_accounts a ON a.namespace_id=n.id
+	// Spaces without a paid plan (neither Pro of their own, nor in an
+	// enterprise on Enterprise, nor a plan the operator provisioned) whose
+	// Free repositories hold more than domain.FreeSpaceAlertBytes together,
+	// counted once: someone spreading what they store over many
+	// repositories, each within Free's 1 GiB. A repository on Basic pays for
+	// its own 10 GiB and is left out. Only a space whose own account (which
+	// counts what all its repositories hold, once) is past the threshold is
+	// read further, and only one with a repository on Basic is counted again
+	// from its other repositories' objects.
+	rows, err := s.db(ctx).Query(ctx, `WITH spaces AS (
+		SELECT n.id, CASE WHEN n.kind='organization' THEN n.slug ELSE '' END AS slug, a.current_bytes, coalesce(a.plan,'') AS plan, coalesce(eo.enterprise_id,'') AS enterprise
+		FROM namespaces n JOIN storage_accounts a ON a.namespace_id=n.id
 		LEFT JOIN enterprise_organizations eo ON n.kind='organization' AND eo.organization_id=n.organization_id
-		WHERE a.current_bytes>$1 ORDER BY a.current_bytes DESC, n.id`, domain.FreeSpaceAlertBytes)
+		WHERE a.current_bytes>$1),
+	free AS (
+		SELECT sp.id, sp.slug, sp.plan, sp.enterprise,
+		 (SELECT count(*) FROM repositories w LEFT JOIN storage_repository_accounts ra ON ra.repository_id=w.id
+		  WHERE w.owner_namespace_id=sp.id AND ra.plan IS DISTINCT FROM 'basic') AS repositories,
+		 CASE WHEN NOT EXISTS (SELECT 1 FROM repositories w JOIN storage_repository_accounts ra ON ra.repository_id=w.id WHERE w.owner_namespace_id=sp.id AND ra.plan='basic')
+		  THEN sp.current_bytes
+		  ELSE (SELECT coalesce(sum(d.bytes),0) FROM (SELECT DISTINCT ON (o.object_key) o.bytes FROM storage_repository_objects o
+		   JOIN repositories w ON w.id=o.repository_id JOIN storage_repository_accounts ra ON ra.repository_id=o.repository_id
+		   WHERE w.owner_namespace_id=sp.id AND ra.plan IS DISTINCT FROM 'basic' ORDER BY o.object_key) d)::bigint END AS bytes
+		FROM spaces sp)
+	SELECT id, slug, bytes, repositories, plan, enterprise FROM free WHERE bytes>$1 ORDER BY bytes DESC, id`, domain.FreeSpaceAlertBytes)
 	if err != nil {
 		return nil, err
 	}
 	for rows.Next() {
 		var a outbound.BillingAlert
-		var enterprise string
-		if err := rows.Scan(&a.Subject.ID, &a.Slug, &a.CurrentBytes, &enterprise); err != nil {
+		var plan, enterprise string
+		if err := rows.Scan(&a.Subject.ID, &a.Slug, &a.CurrentBytes, &a.Repositories, &plan, &enterprise); err != nil {
 			rows.Close()
 			return nil, err
 		}
 		a.Subject.Kind, a.AlertBytes = domain.BillingSubjectNamespace, domain.FreeSpaceAlertBytes
-		if entitled(a.Subject).Tier != domain.BillingTierFree || (enterprise != "" && entitled(domain.BillingSubject{Kind: domain.BillingSubjectEnterprise, ID: enterprise}).Tier == domain.BillingTierEnterprise) {
+		if billingOperatorPlan(plan) || entitled(a.Subject).Tier != domain.BillingTierFree ||
+			(enterprise != "" && entitled(domain.BillingSubject{Kind: domain.BillingSubjectEnterprise, ID: enterprise}).Tier == domain.BillingTierEnterprise) {
 			continue
 		}
 		out = append(out, a)

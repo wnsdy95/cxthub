@@ -286,6 +286,16 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- The operator alert for a space without a paid plan counts what its Free
+  repositories hold together (counted once), leaving out a repository on
+  Basic, which pays for its own 10 GiB, and a space with a plan the operator
+  provisioned. Past 10 GiB it is still written at most once a day for each
+  space, now as `billing: operator alert: space ... without a paid plan holds
+  N bytes in its M Free repositories together`, since someone may be
+  spreading what they store over many free repositories. Before, a Free
+  space with one full Basic repository was told about, and the log did not
+  say how many repositories held it.
+
 - An organization is shown only to its members. To anyone else its page,
   `GET /api/v1/public/organizations/{slug}` and its profile address answer
   404, and in an enterprise the members of one organization do not see the

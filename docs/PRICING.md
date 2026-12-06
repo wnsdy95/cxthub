@@ -104,8 +104,12 @@ payment.
   1 GiB for each.
 
 **Operator alerts** (not limits; nothing is refused): a space without a paid
-plan past 10 GiB, and an enterprise past 400 GiB for each bundle (to offer a
-custom contract), are written to the API log as `billing: operator alert`.
+plan whose Free repositories hold more than 10 GiB together (counted once; a
+repository on Basic is left out, and so is a space with a plan the operator
+provisioned), which may be someone spreading what they store over many free
+repositories, and an enterprise past 400 GiB for each bundle (to offer a
+custom contract), are written to the API log as `billing: operator alert`, at
+most once a day for each.
 
 **Launch promotion**, for checkouts until `BILLING_PROMO_UNTIL`
 (default 2026-12-31T23:59:59Z), for a space's or enterprise's first
