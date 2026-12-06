@@ -22,6 +22,7 @@ type githubFake struct {
 
 	outbound.GitHubApp
 	proof       outbound.GitHubAuthorization
+	authErr     error
 	onAuthorize func()
 	calls       int
 }
@@ -37,7 +38,7 @@ func (f *githubFake) Authorize(context.Context, string, string, int64) (outbound
 	if f.onAuthorize != nil {
 		f.onAuthorize()
 	}
-	return f.proof, nil
+	return f.proof, f.authErr
 }
 func (f *githubFake) Invalidate(int64) {}
 func githubFixture(t *testing.T) (*GitHubConnections, *store.FSStore, teamFixture, *githubFake) {

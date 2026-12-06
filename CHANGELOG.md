@@ -32,6 +32,30 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   documents only kept reports name still count, as conversation documents,
   until the retention period ends or the session is removed.
 
+- The agent hooks act wherever a session starts (user decision, 2026-12-06).
+  `cxt setup` also adds cxt's Claude Code hooks to `~/.claude/settings.json`
+  when `~/.claude` exists (`cxt hook --provider claude --event <event>@user`,
+  for `SessionStart`, `UserPromptSubmit`, `Stop` and `SessionEnd`; an older
+  cxt takes such an event as nothing to do and exits 0), keeping every other
+  key, hook and entry of the file in its order and layout, and lists each
+  repository where `cxt setup`, `cxt init` or a Git hook of cxt ran in
+  `~/.cxt/repositories.json` (mode 0600) with its origin. Codex's hooks and
+  the user-level ones act in a set-up repository only when it is listed with
+  that origin, so a clone that brings its own `.cxt` is not acted for. In a
+  folder that is not a set-up repository, such as a folder of projects or a
+  cloud container's home folder, a hook wakes the collector of the listed
+  repositories under it (at most eight) and of the one holding it, and gives
+  summaries only when the folder is in no Git repository and holds that one
+  repository and no other. The repository's `.claude/settings.json` keeps its
+  entries for the team. When Claude Code runs both entries for one event, the
+  user-level one steps aside for the project's, and a short claim in
+  `~/.cxt/agent-hooks` gives a summary once. `cxt hooks uninstall --user`
+  removes exactly cxt's commands from `~/.claude/settings.json` and
+  `~/.codex/hooks.json` and keeps them off until `cxt hooks install --user`.
+  `cxt doctor` reports `claude-user-hooks-missing`, `codex-hooks-missing`,
+  `codex-hooks-not-run` (for two weeks after setup added the Codex hooks) and
+  `agent-hooks-off`.
+
 - Upload tokens (user decision, 2026-12-06), so that cxt in a cloud agent's
   container or a CI job uploads sessions without `cxt login`. A signed-in
   person makes one in Account settings → Upload tokens. It is named and shown
@@ -384,6 +408,13 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- Codex's hooks act in a set-up repository only when it is listed in
+  `~/.cxt/repositories.json` with the origin it is connected to. A repository
+  set up by an earlier cxt is listed at its next Git hook of cxt or
+  `cxt setup`; until then Codex's sessions there are uploaded only by Git
+  hooks, and `cxt doctor` there reports `repository-not-listed` with the fix
+  `cxt setup`.
+
 - The operator alert for a space without a paid plan counts what its Free
   repositories hold together (each object once, from the repositories' own
   counts), leaving out a repository on Basic, which pays for its own
@@ -497,6 +528,32 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   unchanged.
 
 ### Fixed
+
+- A GitHub connection that does not complete now says why (production
+  incident, 2026-12-06, when the GitHub App's private key was revoked and
+  every connection read "Start again while signed in to the account that
+  requested it").
+  - The server sends the browser back with a reason. The reasons are:
+    - the request is unknown, expired, used, or another account's;
+    - cancelled on GitHub;
+    - GitHub refused the one-time code;
+    - GitHub refused the server's own App credentials;
+    - GitHub is unreachable, 5xx or rate limited;
+    - the installation is gone or suspended, or the GitHub account may not
+      connect it;
+    - the person may no longer manage the space;
+    - the connection changed meanwhile.
+  - The page says each reason in its own words, in English and Korean. For
+    the App credentials and GitHub being down, it says the problem is on
+    CXTHub's or GitHub's side and to try again later.
+  - A failed installation setup now returns to the page too, instead of
+    showing an API error.
+  - Each failure is logged as one line, `github connect: step=… reason=…
+    github_status=… user=…`. The line holds no code, state, token or
+    installation secret.
+  - A refused App JWT or OAuth client secret is logged as `operator alert:`,
+    at most every 15 minutes. That happens at server start (`GET /app`), in
+    the worker's periodic GitHub reads, and in a connection.
 
 - `cxt push` and `cxt segments resend` exit with an error when they left a
   session because another cxt on this computer was uploading it, so that a

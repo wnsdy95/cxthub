@@ -139,3 +139,27 @@ func TestHookNeverOpensUpdateFiles(t *testing.T) {
 		t.Fatalf("a hook wrote under ~/.cxt: %v", err)
 	}
 }
+
+// The entry cxt setup writes to ~/.claude/settings.json is a command cxt
+// takes, and `cxt hooks uninstall --user` takes cxt's entries out again.
+func TestTheUserLevelHookCommandRuns(t *testing.T) {
+	home := t.TempDir()
+	run := runCxtProcess(t, home, nil, "{}", "hook", "--provider", "claude", "--event", "Stop@user")
+	if run.code != 0 || run.stdout != "" || run.stderr != "" {
+		t.Fatalf("user-level hook: %+v", run)
+	}
+	settings := filepath.Join(home, ".claude", "settings.json")
+	if err := os.MkdirAll(filepath.Dir(settings), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(settings, []byte(`{"hooks":{"Stop":[{"hooks":[{"type":"command","command":"cxt hook --provider claude --event Stop@user"},{"type":"command","command":"mine"}]}]}}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if run = runCxtProcess(t, home, nil, "", "hooks", "uninstall", "--user"); run.code != 0 {
+		t.Fatalf("uninstall --user: %+v", run)
+	}
+	data, _ := os.ReadFile(settings)
+	if strings.Contains(string(data), "cxt hook") || !strings.Contains(string(data), "mine") {
+		t.Fatalf("settings after uninstall: %q %+v", data, run)
+	}
+}

@@ -20,7 +20,7 @@ import {
   type AnchoredBranchUse, type AnchoredCommitRow, type AnchoredHeldEntry, type AnchoredHeldGroup, type AnchoredIndex, type AnchoredRemote,
 } from '../anchoredSessions';
 import { layoutGitGraph, type GitRow } from '../anchoredGraph';
-import { collectorLabel, commitOrigin, mayRename, originNoteState, ownFailingCollectors, pushOriginsByHead, type CommitOrigin } from '../pushOrigins';
+import { collectorLabel, commitOrigin, mayRename, originNoteState, waitingPushes, ownFailingCollectors, pushOriginsByHead, type CommitOrigin } from '../pushOrigins';
 import { CollectorName, CollectorNaming, useCollectorText, WaitingSection, type CollectorContext } from './CollectorWaiting';
 import { gitWebUrl } from '../urls';
 import { when } from '../timeFormat';
@@ -63,6 +63,7 @@ export function AnchoredView({ repo, member = true, manage = false, archived = f
   // Where the pushes came from. Without an answer the commits carry no label.
   const originsQ = usePushOrigins(repo.id);
   const origins = useMemo(() => pushOriginsByHead(originsQ.data), [originsQ.data]);
+  const waitingCount = useMemo(() => waitingPushes(originsQ.data).pushes.length, [originsQ.data]);
   // Whether the server reads the repository on GitHub through the GitHub App. A member is told when it does not.
   const githubQ = useGitHubConnection(member ? repo.id : null);
   const remote = useMemo<AnchoredRemote | undefined>(() => {
@@ -147,6 +148,11 @@ export function AnchoredView({ repo, member = true, manage = false, archived = f
             <span className="ref-badge pending">{t('anchored.heldOnlyYou')}</span>
           </AppLink>
         )}
+        {/* The pushes without a session that still wait for a computer with cxt to report them; counted once they were read. */}
+        <AppLink className={`anchor-nav-item${shown.kind === 'waiting' ? ' on' : ''}`} href={href({ kind: 'waiting' })} aria-current={shown.kind === 'waiting' ? 'page' : undefined}
+          data-nav="waiting">
+          {t('anchored.waitingTitle')} {originsQ.data && <span className="count-badge" aria-label={t('anchored.waitingCount', { count: waitingCount })}>{waitingCount}</span>}
+        </AppLink>
         {index.archived.size > 0 && (
           <AppLink className={`anchor-nav-item${shown.kind === 'archived' ? ' on' : ''}`} href={href({ kind: 'archived' })} aria-current={shown.kind === 'archived' ? 'page' : undefined}>
             {t('anchored.archivedSessions')} <span className="count-badge">{index.archived.size}</span>
@@ -229,7 +235,6 @@ export function AnchoredView({ repo, member = true, manage = false, archived = f
             <p><Rich>{t('anchored.ownCollectorHint')}</Rich></p>
           </div>
         ))}
-        <WaitingSection view={originsQ.data} commitHref={sha => href({ kind: 'commit', sha })} />
         {sessionsQ.error && <Failure message={t('anchored.loadFailed')} error={sessionsQ.error} retry={() => void sessionsQ.refetch()} />}
         <div className="anchor-bar">
           <span>
@@ -268,6 +273,12 @@ export function AnchoredView({ repo, member = true, manage = false, archived = f
             segment={shown.segment} rest={shown.rest} event={shown.event} view={shown.view} index={index} href={href} manage={manage} />
         ) : shown.kind === 'held' ? (
           <HeldDetail index={index} href={href} />
+        ) : shown.kind === 'waiting' ? (
+          <div className="anchor-waiting-tab">
+            {originsQ.error ? <Failure message={t('anchored.waitingFailed')} error={originsQ.error} retry={() => void originsQ.refetch()} />
+              : originsQ.isLoading ? <div className="skel" role="status" aria-label={t('anchored.loading')} style={{ height: 46 }} />
+              : <WaitingSection view={originsQ.data} commitHref={sha => href({ kind: 'commit', sha })} />}
+          </div>
         ) : shown.kind === 'archived' ? (
           <ArchivedDetail index={index} href={href} />
         ) : shown.kind === 'search' ? (
@@ -300,6 +311,7 @@ function navCurrent(shown: AnchoredSelection, t: ReturnType<typeof useT>): strin
   switch (shown.kind) {
     case 'all': return t('anchored.allSessions');
     case 'held': return t('anchored.held');
+    case 'waiting': return t('anchored.waitingTitle');
     case 'archived': return t('anchored.archivedSessions');
     case 'worktree': return `${t('anchored.worktreeTitle')} ${shown.name}`;
     case 'branch': return `${t('anchored.branchTitle')} ${shown.name}`;
