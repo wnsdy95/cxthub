@@ -302,3 +302,6 @@ if ($script:failures -ne 0) {
     exit 1
 }
 Write-Output 'test-install-ps1: all checks passed'
+# The last install a case ran may have failed on purpose; its exit code must
+# not become this script's.
+exit 0
