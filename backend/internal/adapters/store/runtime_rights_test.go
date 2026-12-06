@@ -26,6 +26,7 @@ const (
 	runtimeRights0190 = "../../../../schemas/db/runtime_rights/0190.sql"
 	runtimeRights0192 = "../../../../schemas/db/runtime_rights/0192.sql"
 	runtimeRights0193 = "../../../../schemas/db/runtime_rights/0193.sql"
+	runtimeRights0195 = "../../../../schemas/db/runtime_rights/0195.sql"
 )
 
 var (
@@ -396,6 +397,30 @@ func TestRuntimeRights0190NameTheTableTheMigrationCreates(t *testing.T) {
 	}
 }
 
+// 0194 creates no table and needs no rights script: the two views it replaces
+// and the trigger function of the search rows keep their rights, and the
+// rights on the v2 read index go with its tables. No rights script names a
+// table it drops.
+func TestRuntimeRights0194NeedNoScript(t *testing.T) {
+	if created := migrationTables(t, 194, 194); len(created) != 0 {
+		t.Fatalf("0194 creates %v, which no rights script names", created)
+	}
+	scripts, err := filepath.Glob("../../../../schemas/db/runtime_rights/*.sql")
+	if err != nil || len(scripts) == 0 {
+		t.Fatalf("rights scripts: %v %v", scripts, err)
+	}
+	dropped := regexp.MustCompile(`\bdoc_read_(?:events|indexes)_v2\b`)
+	for _, script := range scripts {
+		raw, err := os.ReadFile(script)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if name := dropped.Find(raw); name != nil {
+			t.Errorf("%s gives rights on %s, which 0194 drops", filepath.Base(script), name)
+		}
+	}
+}
+
 // Every rights script is in the image of the one-off rights job, and the job
 // runs every one of them, in order.
 func TestRuntimeRightsJobRunsEveryScript(t *testing.T) {
@@ -583,4 +608,17 @@ func TestRuntimeRights0193NameTheTablesTheMigrationCreates(t *testing.T) {
 		t.Fatalf("the script lets readers read %v of %v", writersOnly, want)
 	}
 	checkRuntimeRightsDeletes(t, runtimeRights0193)
+}
+
+// The rights script of migration 0195 names the table 0195 creates, and no
+// other, and lets writers delete from it: a row goes when a stored report
+// names its document again.
+func TestRuntimeRights0195NameTheTableTheMigrationCreates(t *testing.T) {
+	want := migrationTables(t, 195, 195)
+	got := runtimeRightsTables(t, runtimeRights0195)
+	slices.Sort(got)
+	if !slices.Equal(want, []string{"storage_kept_blobs"}) || !slices.Equal(got, want) {
+		t.Fatalf("the script gives rights on\n%v\nthe migration creates\n%v", got, want)
+	}
+	checkRuntimeRightsDeletes(t, runtimeRights0195)
 }

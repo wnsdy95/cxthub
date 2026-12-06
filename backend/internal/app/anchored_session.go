@@ -196,6 +196,13 @@ func (s *Service) PutAnchoredSession(ctx context.Context, repo domain.ContentHas
 				}
 			}
 		}
+		// What only the session's kept reports hold does not count toward
+		// storage, and what this report names counts again (migration 0195).
+		if settler, ok := s.meta.(outbound.KeptStorageStore); ok {
+			if err := settler.SettleKeptStorage(bound, repo, provider, sessionID); err != nil {
+				return domain.AnchoredSessionReceipt{}, err
+			}
+		}
 		// A spawned range stored before the server recorded the point it
 		// opened at counts at the point the report names: when this report
 		// names another, it is kept at the one it counted at until now.

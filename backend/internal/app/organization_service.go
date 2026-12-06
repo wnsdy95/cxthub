@@ -182,6 +182,15 @@ func (s *IdentityService) ListOrganizationMembers(ctx context.Context, actorID, 
 }
 
 func (s *IdentityService) mutateUpdateOrganizationMember(ctx context.Context, actorID, organizationID, targetID string, role domain.OrganizationRole) error {
+	return s.mutateOrganizationMember(ctx, actorID, organizationID, targetID, role, false)
+}
+
+// mutateOrganizationMember sets a person's role in an organization. With
+// membersOnly, as for every change an owner or admin asks for, it refuses
+// someone who is not a member yet: they join only by accepting an
+// invitation (domain.ErrInvitationRequired). Without it, it also adds them:
+// what an accepted invitation does.
+func (s *IdentityService) mutateOrganizationMember(ctx context.Context, actorID, organizationID, targetID string, role domain.OrganizationRole, membersOnly bool) error {
 	if !domain.ValidOrganizationRole(role) {
 		return domain.ErrValidation
 	}
@@ -195,6 +204,9 @@ func (s *IdentityService) mutateUpdateOrganizationMember(ctx context.Context, ac
 	}
 	targetID = resolved
 	targetRole, targetExists := s.OrganizationRoleOf(ctx, organizationID, targetID)
+	if membersOnly && !targetExists {
+		return domain.ErrInvitationRequired
+	}
 	if actorRole != domain.OrganizationOwner {
 		// Admins manage ordinary members only. Admin/Owner promotion,
 		// demotion, and removal stay inside the Owner boundary.

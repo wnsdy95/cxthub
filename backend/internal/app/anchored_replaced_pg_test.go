@@ -184,6 +184,17 @@ func TestPGReplacementThatDropsRecordsKeepsTheEarlierReport(t *testing.T) {
 	if used, err := f.storage.AnchoredContentInUse(ctx, f.repo, full); err != nil || !used {
 		t.Fatal("the kept document is not in use", used, err)
 	}
+	// What only the kept report holds does not count toward the
+	// repository's storage (migration 0195).
+	held := func() int64 {
+		t.Helper()
+		storage, err := f.storage.RepositoryStorage(ctx, f.repository)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return storage.RepositoryBytes
+	}
+	whileKept := held()
 
 	// The session reads as the report now stored says, and nothing reads
 	// the kept one.
@@ -210,6 +221,9 @@ func TestPGReplacementThatDropsRecordsKeepsTheEarlierReport(t *testing.T) {
 	}
 	if _, ok := f.kept(2); !ok || !f.stored(full) {
 		t.Fatal("a document still named was deleted")
+	}
+	if named := held(); named <= whileKept {
+		t.Fatal("the kept document does not count again once a stored report names it", whileKept, named)
 	}
 
 	// A second session drops records too: its kept report is its own.

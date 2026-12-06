@@ -2,6 +2,7 @@ package domain
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -155,3 +156,17 @@ func CIREventTime(raw []byte) *time.Time {
 	}
 	return &at
 }
+
+// ErrSearchTooBroad refuses a search whose text match ran past its time
+// limit (422 search_too_broad): a longer or more specific query finds it.
+var ErrSearchTooBroad = errors.New("the search took too long; use a longer or more specific query")
+
+// ErrSearchBusy refuses a search while another of the same person runs (429
+// search_busy).
+var ErrSearchBusy = errors.New("another search of yours is still running; try again when it ends")
+
+// AnchoredSearchTextMin is the shortest query the conversations are searched
+// for. Shorter ones (2 characters) search commits, branches, pull requests
+// and notes only: no trigram index can serve them, and scanning every
+// conversation for them is what overloaded the database.
+const AnchoredSearchTextMin = 3

@@ -167,9 +167,23 @@ func (s *IdentityService) UpdateOrganizationProfile(ctx context.Context, actorID
 	})
 }
 
+// UpdateOrganizationMember sets a person's role in an organization and adds
+// them when they are not a member. No route calls it: what an owner or admin
+// asks for goes through ChangeOrganizationMemberRole, and a person joins by
+// accepting an invitation. It stays for the server's own fixtures.
 func (s *IdentityService) UpdateOrganizationMember(ctx context.Context, actorID, organizationID, targetID string, role domain.OrganizationRole) error {
 	return s.withIdentity(ctx, func(ctx context.Context) error {
 		return s.mutateUpdateOrganizationMember(ctx, actorID, organizationID, targetID, role)
+	})
+}
+
+// ChangeOrganizationMemberRole changes the role of a member of an
+// organization, as an owner or admin asks. It adds nobody: a person who is
+// not a member is refused with domain.ErrInvitationRequired and joins only by
+// accepting an invitation.
+func (s *IdentityService) ChangeOrganizationMemberRole(ctx context.Context, actorID, organizationID, targetID string, role domain.OrganizationRole) error {
+	return s.withIdentity(ctx, func(ctx context.Context) error {
+		return s.mutateOrganizationMember(ctx, actorID, organizationID, targetID, role, true)
 	})
 }
 
