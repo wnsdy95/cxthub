@@ -42,8 +42,11 @@ import (
 // TiB is a tebibyte.
 const TiB int64 = 1 << 40
 
-// FreeSpaceAlertBytes is what a space without a paid plan may hold in all
-// before the operator is told. It is no limit: nothing is refused.
+// FreeSpaceAlertBytes is what the Free repositories of a space without a
+// paid plan may hold together, counted once, before the operator is told
+// (at most once a day for each space): someone may be spreading what they
+// store over many repositories, each within Free's 1 GiB. It is no limit:
+// nothing is refused.
 const FreeSpaceAlertBytes = 10 * GiB
 
 // EnterpriseAlertBytesPerBundle is what an enterprise may hold for each

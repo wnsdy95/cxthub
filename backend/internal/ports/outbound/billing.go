@@ -244,9 +244,10 @@ type BillingStore interface {
 	// (domain.ErrNotFound for none).
 	BillingEnterpriseCreatedAt(ctx context.Context, enterpriseID string) (time.Time, error)
 	// BillingOperatorAlerts answers what the operator is told about, at
-	// now: spaces without a paid plan holding more than
-	// domain.FreeSpaceAlertBytes, and enterprises on Enterprise holding more
-	// than domain.EnterpriseAlertBytesPerBundle for each bundle. Nothing is
+	// now: spaces without a paid plan whose Free repositories hold more than
+	// domain.FreeSpaceAlertBytes together (counted once; a repository on
+	// Basic is left out), and enterprises on Enterprise holding more than
+	// domain.EnterpriseAlertBytesPerBundle for each bundle. Nothing is
 	// refused for either.
 	BillingOperatorAlerts(ctx context.Context, now time.Time) ([]BillingAlert, error)
 	// ClaimBillingAlert records that the operator is told about a subject
@@ -298,6 +299,9 @@ type BillingAlert struct {
 	Slug         string
 	CurrentBytes int64
 	AlertBytes   int64
+	// Repositories is how many Free repositories of a space hold
+	// CurrentBytes together (0 for an enterprise).
+	Repositories int
 }
 
 // StorageWriteState answers the storage policy and bytes of the space that

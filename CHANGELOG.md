@@ -309,6 +309,20 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- The operator alert for a space without a paid plan counts what its Free
+  repositories hold together (each object once, from the repositories' own
+  counts), leaving out a repository on Basic, which pays for its own
+  10 GiB, a repository that holds nothing, a space with a plan the operator
+  provisioned, and a space or Free repository not measured yet. Past 10 GiB
+  it is still written at most once a day for each space, now as `billing:
+  operator alert: space ... without a paid plan holds N bytes in its M Free
+  repositories together`, since someone may be spreading what they store over
+  many free repositories; it blocks nothing. Before, a Free space with one
+  full Basic repository was told about, and the log did not say how many
+  repositories held it. The pass reads the candidates' repositories in one
+  grouped query (about 23 ms with 20 candidate spaces among 200,000
+  repositories).
+
 - The pricing page offers only what can be bought, compares the plans side by
   side, and answers the questions asked before paying. A paid plan's button is
   enabled only when `GET /billing/plans` lists the plan as available; until the
