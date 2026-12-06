@@ -355,15 +355,19 @@ try {
 
         # An update while the installed cxt.exe runs: it is moved aside, not
         # overwritten, and removed by the next install once it has ended.
-        $running = Start-Process -FilePath "$dir\cxt.exe" -ArgumentList 'sleep', '30' -PassThru -WindowStyle Hidden
-        try {
-            Start-Sleep -Milliseconds 500
-            Install $shell @{ CXT_VERSION = 'v0.9.2'; CXT_ASSET_DIR = $r2; CXT_INSTALL_DIR = $dir }
-            Check "$s updates while the old cxt.exe runs" ($status -eq 0 -and (Printed "$dir\cxt.exe") -eq 'cxt 0.9.2') $out
-            Check "$s keeps the running program aside, hidden" (@(Leftovers $dir | Where-Object { $_.Name -like '.cxt-old-*.exe' -and ($_.Attributes -band [IO.FileAttributes]::Hidden) }).Count -eq 1) ((Leftovers $dir) -join ', ')
-        } finally {
-            Stop-Process -Id $running.Id -Force -ErrorAction SilentlyContinue
-            $running.WaitForExit()
+        if (Test-Path -LiteralPath "$dir\cxt.exe") {
+            $running = Start-Process -FilePath "$dir\cxt.exe" -ArgumentList 'sleep', '30' -PassThru -WindowStyle Hidden
+            try {
+                Start-Sleep -Milliseconds 500
+                Install $shell @{ CXT_VERSION = 'v0.9.2'; CXT_ASSET_DIR = $r2; CXT_INSTALL_DIR = $dir }
+                Check "$s updates while the old cxt.exe runs" ($status -eq 0 -and (Printed "$dir\cxt.exe") -eq 'cxt 0.9.2') $out
+                Check "$s keeps the running program aside, hidden" (@(Leftovers $dir | Where-Object { $_.Name -like '.cxt-old-*.exe' -and ($_.Attributes -band [IO.FileAttributes]::Hidden) }).Count -eq 1) ((Leftovers $dir) -join ', ')
+            } finally {
+                Stop-Process -Id $running.Id -Force -ErrorAction SilentlyContinue
+                $running.WaitForExit()
+            }
+        } else {
+            Fail "$s updates while the old cxt.exe runs" 'the fresh install installed nothing to run'
         }
         Install $shell @{ CXT_VERSION = 'v0.9.2'; CXT_ASSET_DIR = $r2; CXT_INSTALL_DIR = $dir }
         Check "$s the next install removes what the last one moved aside" ($status -eq 0 -and @(Leftovers $dir).Count -eq 0) $out

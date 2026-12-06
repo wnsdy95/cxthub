@@ -153,11 +153,18 @@ function Test-CxtSignature([string] $Statement, [string[]] $Signatures, [string]
             }
             $stdout = $process.StandardOutput.ReadToEndAsync()
             $stderr = $process.StandardError.ReadToEndAsync()
+            # The statement goes to the pipe itself, which is then closed.
+            # StandardInput's own Close would first write the byte order mark
+            # of its encoding, which Windows PowerShell 5.1 may give it, after
+            # the statement.
+            $pipe = $process.StandardInput.BaseStream
             try {
-                $process.StandardInput.BaseStream.Write($bytes, 0, $bytes.Length)
-                $process.StandardInput.Close()
+                $pipe.Write($bytes, 0, $bytes.Length)
+                $pipe.Flush()
             } catch {
                 # An ssh-keygen that cannot verify ends without reading.
+            } finally {
+                try { $pipe.Close() } catch { }
             }
             $process.WaitForExit()
             $said = ($stdout.Result + ' ' + $stderr.Result).Trim()
