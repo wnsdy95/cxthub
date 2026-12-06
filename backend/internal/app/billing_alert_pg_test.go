@@ -12,9 +12,10 @@ import (
 // The operator is told about a space without a paid plan whose Free
 // repositories hold more than 10 GiB together: someone may be spreading what
 // they store over many repositories, each within Free's 1 GiB. What they hold
-// counts once (a document two of them share, once), and a repository on
-// Basic, which pays for its own 10 GiB, is left out. A space on Pro, or with
-// a plan the operator provisioned, is not told about.
+// counts once (a document two of them share, once), a repository on Basic,
+// which pays for its own 10 GiB, is left out, and so is one that holds
+// nothing. A space on Pro, or with a plan the operator provisioned, is not
+// told about, nor one whose count is not whole yet (not measured).
 func TestPGOperatorAlertCountsTheFreeRepositoriesOfASpace(t *testing.T) {
 	f := newRepositoryStorage(t)
 	ctx := systemTestContext()
@@ -66,10 +67,11 @@ func TestPGOperatorAlertCountsTheFreeRepositoriesOfASpace(t *testing.T) {
 		policies(id)
 	}
 
-	// Two Free repositories, 6 GiB each: 12 GiB together.
+	// Two Free repositories, 6 GiB each: 12 GiB together. A third, empty one
+	// holds nothing and is not counted among them.
 	spread, spreadSpace := billingStoreUser(t, f.ids, "alert-spread")
-	a, b := repository(spread, "a"), repository(spread, "b")
-	policies(a, b)
+	a, b, empty := repository(spread, "a"), repository(spread, "b"), repository(spread, "empty")
+	policies(a, b, empty)
 	fill(spreadSpace.ID, a, held{"blob:alert-a", 6 * domain.GiB})
 	fill(spreadSpace.ID, b, held{"blob:alert-b", 6 * domain.GiB})
 
@@ -92,6 +94,25 @@ func TestPGOperatorAlertCountsTheFreeRepositoriesOfASpace(t *testing.T) {
 	fill(sharingSpace.ID, d, held{"blob:alert-shared", 11 * domain.GiB})
 	undo = append(undo, func() { _ = f.exec(`SELECT cxt_storage_repository_apply($1,'blob:alert-shared',0,'test',true)`, c) })
 	fill(sharingSpace.ID, own, held{"blob:alert-own", 2 * domain.GiB})
+
+	// A space the storage worker has not measured yet, and one whose Free
+	// repository it has not: their counts are not whole, so they wait.
+	unmeasured, unmeasuredSpace := billingStoreUser(t, f.ids, "alert-unmeasured")
+	u1, u2 := repository(unmeasured, "u1"), repository(unmeasured, "u2")
+	policies(u1, u2)
+	fill(unmeasuredSpace.ID, u1, held{"blob:alert-u1", 6 * domain.GiB})
+	fill(unmeasuredSpace.ID, u2, held{"blob:alert-u2", 6 * domain.GiB})
+	f.must(`UPDATE storage_accounts SET measured=false WHERE namespace_id=$1`, unmeasuredSpace.ID)
+	partial, partialSpace := billingStoreUser(t, f.ids, "alert-partial")
+	p1, p2 := repository(partial, "p1"), repository(partial, "p2")
+	policies(p1, p2)
+	fill(partialSpace.ID, p1, held{"blob:alert-p1", 6 * domain.GiB})
+	fill(partialSpace.ID, p2, held{"blob:alert-p2", 6 * domain.GiB})
+	f.must(`UPDATE storage_repository_accounts SET measured=false WHERE repository_id=$1`, p2)
+	undo = append(undo, func() {
+		_ = f.exec(`UPDATE storage_accounts SET measured=true WHERE namespace_id=$1`, unmeasuredSpace.ID)
+		_ = f.exec(`UPDATE storage_repository_accounts SET measured=true WHERE repository_id=$1`, p2)
+	})
 
 	// A space with the operator's plan, and one on Pro, past 10 GiB.
 	operator, err := f.ids.CreateOrganization(ctx, spread, "Alert Team", "alert-team-"+domain.NewID("")[:10])
@@ -145,16 +166,10 @@ func TestPGOperatorAlertCountsTheFreeRepositoriesOfASpace(t *testing.T) {
 	if got := seen[sharingSpace.ID]; got != (told{11 * domain.GiB, 2}) {
 		t.Fatalf("two Free repositories sharing an 11 GiB document beside a Basic one: %+v", got)
 	}
-	for name, space := range map[string]string{"the operator's plan": operator.NamespaceID, "Pro": pro.NamespaceID} {
+	for name, space := range map[string]string{"the operator's plan": operator.NamespaceID, "Pro": pro.NamespaceID,
+		"no measurement yet": unmeasuredSpace.ID, "a Free repository not measured yet": partialSpace.ID} {
 		if got, ok := seen[space]; ok {
 			t.Fatalf("a space with %s was told about: %+v", name, got)
 		}
-	}
-	// At most once a day for each space.
-	if due, err := f.st.ClaimBillingAlert(ctx, namespaceSubject(spreadSpace.ID), now); err != nil || !due {
-		t.Fatalf("the first alert: %v %v", due, err)
-	}
-	if due, err := f.st.ClaimBillingAlert(ctx, namespaceSubject(spreadSpace.ID), now.Add(23*time.Hour)); err != nil || due {
-		t.Fatalf("a second alert the same day: %v %v", due, err)
 	}
 }

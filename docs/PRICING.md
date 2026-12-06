@@ -103,10 +103,13 @@ payment.
   organization repositories together (429 past it), since Free includes
   1 GiB for each.
 
-**Operator alerts** (not limits; nothing is refused): a space without a paid
-plan whose Free repositories hold more than 10 GiB together (counted once; a
-repository on Basic is left out, and so is a space with a plan the operator
-provisioned), which may be someone spreading what they store over many free
+**Operator alerts** (not limits; nothing is refused, and no upload or
+repository creation is blocked): a space without a paid plan whose Free
+repositories hold more than 10 GiB together (each object counted once, from
+the repositories' own counts; a repository on Basic, or one that holds
+nothing, is left out, and so is a space with a plan the operator provisioned;
+a space or Free repository the storage worker has not measured yet waits
+until it is), which may be someone spreading what they store over many free
 repositories, and an enterprise past 400 GiB for each bundle (to offer a
 custom contract), are written to the API log as `billing: operator alert`, at
 most once a day for each.
