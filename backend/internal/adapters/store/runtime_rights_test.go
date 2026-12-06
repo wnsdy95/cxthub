@@ -22,6 +22,7 @@ const (
 	runtimeRights0182 = "../../../../schemas/db/runtime_rights/0182.sql"
 	runtimeRights0184 = "../../../../schemas/db/runtime_rights/0184.sql"
 	runtimeRights0187 = "../../../../schemas/db/runtime_rights/0187.sql"
+	runtimeRights0190 = "../../../../schemas/db/runtime_rights/0190.sql"
 )
 
 var (
@@ -416,4 +417,20 @@ func checkRuntimeRightsDeletes(t *testing.T, script string) {
 			t.Fatalf("%s is not a table the script gives rights on", name)
 		}
 	}
+}
+
+// The rights script of migration 0190 names the table 0190 creates, and no
+// other, and lets writers delete from it: a member removes the name they
+// gave a collector. 0188 creates no table, and 0189 is not used.
+func TestRuntimeRights0190NameTheTableTheMigrationCreates(t *testing.T) {
+	if created := migrationTables(t, 188, 188); len(created) != 0 {
+		t.Fatalf("0188 creates %v, which no rights script names", created)
+	}
+	want := migrationTables(t, 190, 190)
+	got := runtimeRightsTables(t, runtimeRights0190)
+	slices.Sort(got)
+	if !slices.Equal(want, []string{"collector_names"}) || !slices.Equal(got, want) {
+		t.Fatalf("the script gives rights on\n%v\nthe migration creates\n%v", got, want)
+	}
+	checkRuntimeRightsDeletes(t, runtimeRights0190)
 }

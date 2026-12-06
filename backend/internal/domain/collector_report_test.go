@@ -151,7 +151,8 @@ func TestPushOrigins(t *testing.T) {
 	collectors := []ReportedCollector{
 		{Account: "member-a", Machine: "laptop", HeardAt: hour(-1)},
 		{Account: "member-a", Machine: "desk", HeardAt: hour(-30), RunError: "the session records could not be read"},
-		{Account: "member-b", HeardAt: now.Add(-CollectorKnownFor - time.Minute)},
+		// Heard from more than a week before every push: never waited for.
+		{Account: "member-b", HeardAt: hour(-31 - 7*24 - 1)},
 	}
 	seen := []RemoteBranchPush{
 		// Claimed below: the server's sighting adds nothing.
@@ -172,23 +173,18 @@ func TestPushOrigins(t *testing.T) {
 		{Branch: "old", SHA: collectorSHA("f"), Account: "member-c", Machine: "gone", PushedAt: hour(-50), ClaimedAt: hour(-50), Clean: true},
 	}
 	want := []PushOrigin{
-		{Branch: "topic", SHA: collectorSHA("e"), At: hour(-1), State: PushOriginNotKnown, Waiting: []int{0, 1}},
-		{Branch: "topic", SHA: collectorSHA("d"), At: hour(-2), State: PushOriginNotKnown, Waiting: []int{1}},
+		{Branch: "topic", SHA: collectorSHA("e"), At: hour(-1), State: PushOriginNotKnown, Waiting: []int{0, 1}, WaitUntil: moment(hour(-1 + 72))},
+		{Branch: "topic", SHA: collectorSHA("d"), At: hour(-2), State: PushOriginNotKnown, Waiting: []int{1}, WaitUntil: moment(hour(-2 + 72))},
 		{Branch: "main", SHA: collectorSHA("c"), At: hour(-31), State: PushWithoutCollector},
 		{Branch: "main", SHA: collectorSHA("b"), At: hour(-35), State: PushByFailingCollector, Collector: index(1), ClaimedAt: moment(hour(-30))},
 		{Branch: "main", SHA: collectorSHA("a"), At: hour(-41), State: PushByCollector, Collector: index(0), ClaimedAt: moment(hour(-40))},
 		{Branch: "old", SHA: collectorSHA("f"), At: hour(-50), State: PushByCollector, ClaimedAt: moment(hour(-50))},
 	}
-	if got := PushOrigins(seen, claims, collectors, now); !reflect.DeepEqual(got, want) {
+	if got := PushOrigins(seen, claims, collectors, DefaultPushOriginWaitDays, now); !reflect.DeepEqual(got, want) {
 		t.Fatalf("origins\n got %#v\nwant %#v", got, want)
 	}
-	// A collector is waited for until CollectorKnownFor has passed, and not after.
-	collectors[2].HeardAt = now.Add(-CollectorKnownFor)
-	if got := PushOrigins(seen[1:2], nil, collectors, now); len(got) != 1 || got[0].State != PushOriginNotKnown || !reflect.DeepEqual(got[0].Waiting, []int{2}) {
-		t.Fatalf("a collector heard from exactly as long ago as is waited: %#v", got)
-	}
 	// Without any collector every push the server saw is one without cxt.
-	if got := PushOrigins(seen[2:3], nil, nil, now); len(got) != 1 || got[0].State != PushWithoutCollector || got[0].Waiting != nil {
+	if got := PushOrigins(seen[2:3], nil, nil, DefaultPushOriginWaitDays, now); len(got) != 1 || got[0].State != PushWithoutCollector || got[0].Waiting != nil || got[0].Silent != nil {
 		t.Fatalf("no collector at all: %#v", got)
 	}
 	// The newest are said, and no more than the limit.
@@ -196,12 +192,170 @@ func TestPushOrigins(t *testing.T) {
 	for position := range many {
 		many[position] = RemoteBranchPush{Branch: "main", SHA: fmt.Sprintf("%040x", position), SeenAt: now.Add(time.Duration(position) * time.Second)}
 	}
-	got := PushOrigins(many, nil, nil, now)
+	got := PushOrigins(many, nil, nil, DefaultPushOriginWaitDays, now)
 	if len(got) != PushOriginLimit || !got[0].At.Equal(many[len(many)-1].SeenAt) || !got[PushOriginLimit-1].At.Equal(many[10].SeenAt) {
 		t.Fatalf("%d origins of %d pushes, first %v, last %v", len(got), len(many), got[0].At, got[len(got)-1].At)
 	}
-	if none := PushOrigins(nil, nil, nil, now); none == nil || len(none) != 0 {
+	if none := PushOrigins(nil, nil, nil, DefaultPushOriginWaitDays, now); none == nil || len(none) != 0 {
 		t.Fatalf("no pushes: %#v", none)
+	}
+}
+
+// Which collectors a push nobody claimed waits for, and for how long: those
+// heard from in the week before it and not since, for the repository's wait
+// period, unless someone stopped waiting for them.
+func TestPushOriginWaiting(t *testing.T) {
+	pushed := time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC)
+	day := 24 * time.Hour
+	push := []RemoteBranchPush{{Branch: "main", SHA: collectorSHA("a"), SeenAt: pushed}}
+	origin := func(collectors []ReportedCollector, days int, now time.Time) PushOrigin {
+		t.Helper()
+		got := PushOrigins(push, nil, collectors, days, now)
+		if len(got) != 1 {
+			t.Fatalf("%d origins of one push", len(got))
+		}
+		return got[0]
+	}
+	// The week before the push: a collector heard exactly 7 days before is
+	// waited for; one heard a minute earlier is not; one heard after the
+	// push is not either, since it would have claimed the push.
+	collectors := []ReportedCollector{
+		{Account: "member-a", Machine: "laptop", HeardAt: pushed.Add(-7 * day)},
+		{Account: "member-a", Machine: "old-laptop", HeardAt: pushed.Add(-7*day - time.Minute)},
+		{Account: "member-b", Machine: "desk", HeardAt: pushed.Add(time.Second)},
+	}
+	got := origin(collectors, 3, pushed.Add(time.Hour))
+	if until := pushed.Add(3 * day); got.State != PushOriginNotKnown || !reflect.DeepEqual(got.Waiting, []int{0}) ||
+		got.WaitUntil == nil || !got.WaitUntil.Equal(until) || got.Silent != nil {
+		t.Fatalf("within the wait: %#v", got)
+	}
+	// N = 3: still waiting a second before three days have passed, and not
+	// at three days. The collector that stayed silent is named.
+	if got := origin(collectors, 3, pushed.Add(3*day-time.Second)); got.State != PushOriginNotKnown {
+		t.Fatalf("a second before the wait ends: %#v", got)
+	}
+	got = origin(collectors, 3, pushed.Add(3*day))
+	if got.State != PushWithoutCollector || got.Waiting != nil || got.WaitUntil != nil || !reflect.DeepEqual(got.Silent, []int{0}) {
+		t.Fatalf("when the wait ends: %#v", got)
+	}
+	// N = 0 does not wait at all, and still names the silent collector.
+	if got := origin(collectors, 0, pushed); got.State != PushWithoutCollector || !reflect.DeepEqual(got.Silent, []int{0}) {
+		t.Fatalf("a repository that does not wait: %#v", got)
+	}
+	// N = 30 waits a month.
+	if got := origin(collectors, 30, pushed.Add(29*day)); got.State != PushOriginNotKnown || !got.WaitUntil.Equal(pushed.Add(30*day)) {
+		t.Fatalf("a month's wait after 29 days: %#v", got)
+	}
+	if got := origin(collectors, 30, pushed.Add(30*day)); got.State != PushWithoutCollector {
+		t.Fatalf("a month's wait after 30 days: %#v", got)
+	}
+	// Someone stopped waiting for the laptop: the push waits for the others
+	// only, and with none left it is without a session at once, naming the
+	// laptop as silent.
+	stopped := pushed.Add(time.Hour)
+	waiting := append([]ReportedCollector{}, collectors...)
+	waiting = append(waiting, ReportedCollector{Account: "member-c", Machine: "tower", HeardAt: pushed.Add(-day)})
+	waiting[0].StoppedAt, waiting[0].StoppedBy = &stopped, "member-a"
+	if got := origin(waiting, 3, pushed.Add(2*time.Hour)); got.State != PushOriginNotKnown || !reflect.DeepEqual(got.Waiting, []int{3}) {
+		t.Fatalf("one collector stopped, another still waited for: %#v", got)
+	}
+	if got := origin(waiting[:3], 3, pushed.Add(2*time.Hour)); got.State != PushWithoutCollector || !reflect.DeepEqual(got.Silent, []int{0}) {
+		t.Fatalf("the only collector stopped: %#v", got)
+	}
+	// The laptop reports again after the stop: the report clears the stop,
+	// and it was heard after the push, so the push no longer waits for it.
+	waiting[0].StoppedAt, waiting[0].StoppedBy, waiting[0].HeardAt = nil, "", pushed.Add(3*time.Hour)
+	if got := origin(waiting[:3], 3, pushed.Add(4*time.Hour)); got.State != PushWithoutCollector || got.Silent != nil {
+		t.Fatalf("the stopped collector reported again: %#v", got)
+	}
+	// A later push waits for it again.
+	later := []RemoteBranchPush{{Branch: "main", SHA: collectorSHA("b"), SeenAt: pushed.Add(5 * time.Hour)}}
+	if got := PushOrigins(later, nil, waiting[:3], 3, pushed.Add(6*time.Hour)); got[0].State != PushOriginNotKnown || !reflect.DeepEqual(got[0].Waiting, []int{0, 2}) {
+		t.Fatalf("a push after the stopped collector reported again: %#v", got)
+	}
+	// Short-lived collectors, one per cloud session, follow the same rule:
+	// each is its own collector, waited for only if heard from in the week
+	// before the push, and for no longer than the wait period.
+	first := CollectorReport{Machine: "vm", Cloud: &CollectorCloudSession{Provider: CloudProviderClaude, ID: "cse_01First"}, ShortLived: true}
+	second := CollectorReport{Machine: "vm", Cloud: &CollectorCloudSession{Provider: CloudProviderClaude, ID: "cse_02Second"}, ShortLived: true}
+	cloudA, _ := first.Heard("member-a", pushed.Add(-2*day))
+	cloudB, _ := second.Heard("member-a", pushed.Add(-8*day))
+	if cloudA.Machine == cloudB.Machine || cloudA.ID() == cloudB.ID() || !cloudA.ShortLived {
+		t.Fatalf("two cloud sessions of one account share a collector: %#v %#v", cloudA, cloudB)
+	}
+	cloud := []ReportedCollector{cloudA, cloudB}
+	if got := origin(cloud, 3, pushed.Add(day)); got.State != PushOriginNotKnown || !reflect.DeepEqual(got.Waiting, []int{0}) {
+		t.Fatalf("cloud collectors within the wait: %#v", got)
+	}
+	if got := origin(cloud, 3, pushed.Add(3*day)); got.State != PushWithoutCollector || !reflect.DeepEqual(got.Silent, []int{0}) {
+		t.Fatalf("cloud collectors after the wait: %#v", got)
+	}
+}
+
+// A collector in a cloud session is stored under its session, not under the
+// machine's name every cloud session shares; a report names a cloud session
+// only as the server knows it.
+func TestCloudCollectorReport(t *testing.T) {
+	at := time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC)
+	report := CollectorReport{Machine: "vm", Version: "0.4.0", ShortLived: true,
+		Cloud:  &CollectorCloudSession{Provider: CloudProviderClaude, ID: "cse_01Rbfxv7Synthetic", Transcript: "3145f26e-0000-4000-8000-000000000000"},
+		Pushes: []CollectorPush{{Branch: "main", SHA: collectorSHA("a"), At: at.Unix()}}}
+	if err := report.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	collector, claims := report.Heard("member-a", at)
+	if collector.Machine != "cloud-session:claude:cse_01Rbfxv7Synthetic" || claims[0].Machine != collector.Machine || !collector.ShortLived {
+		t.Fatalf("a cloud collector: %#v %#v", collector, claims)
+	}
+	if err := collector.Validate(); err != nil {
+		t.Fatalf("the stored cloud collector: %v", err)
+	}
+	if short := collector.Cloud.Short(); short != "01Rbfxv7" {
+		t.Fatalf("short identifier %q", short)
+	}
+	for name, change := range map[string]func(*CollectorReport){
+		"another provider":           func(r *CollectorReport) { r.Cloud.Provider = "codex" },
+		"an identifier without cse_": func(r *CollectorReport) { r.Cloud.ID = "session_01Rbfxv7" },
+		"an identifier with a slash": func(r *CollectorReport) { r.Cloud.ID = "cse_01/x" },
+		"a transcript with a space":  func(r *CollectorReport) { r.Cloud.Transcript = "a b" },
+		"a machine named like a key": func(r *CollectorReport) { r.Cloud = nil; r.Machine = "cloud-session:claude:cse_01" },
+	} {
+		changed := report
+		cloud := *report.Cloud
+		changed.Cloud = &cloud
+		change(&changed)
+		if err := changed.Validate(); !errors.Is(err, ErrValidation) {
+			t.Errorf("a report with %s was taken: %v", name, err)
+		}
+	}
+	// A stored cloud collector whose machine is not its session's key, or a
+	// stop without who stopped, is refused.
+	broken := collector
+	broken.Machine = "vm"
+	if broken.Validate() == nil {
+		t.Fatal("a cloud collector stored under its machine's name")
+	}
+	stoppedAt := at
+	broken = collector
+	broken.StoppedAt = &stoppedAt
+	if broken.Validate() == nil {
+		t.Fatal("a stop without who stopped")
+	}
+	broken.StoppedBy = "member-b"
+	if err := broken.Validate(); err != nil {
+		t.Fatalf("a stop: %v", err)
+	}
+	// An older CLI sends no session: its collector is its machine.
+	old, _ := CollectorReport{Machine: "laptop"}.Heard("member-a", at)
+	if old.Machine != "laptop" || old.Cloud != nil || old.ShortLived {
+		t.Fatalf("a report without a session: %#v", old)
+	}
+	if !ValidCollectorID(old.ID()) || ValidCollectorID("not-an-id") || old.ID() == collector.ID() {
+		t.Fatalf("collector IDs %q %q", old.ID(), collector.ID())
+	}
+	if !ValidCollectorName("") || !ValidCollectorName("Build box") || ValidCollectorName(" padded") ||
+		ValidCollectorName("two\nlines") || ValidCollectorName(strings.Repeat("n", CollectorNameLimit+1)) {
+		t.Fatal("collector names")
 	}
 }
 
@@ -214,23 +368,31 @@ func TestPushCollectors(t *testing.T) {
 		{Account: "member-a", Machine: "laptop", Version: "1.2.3", RunError: "the upload was refused", HeardAt: at},
 		{Account: "member-b", Machine: "desk", Version: "1.2.2", HeardAt: at.Add(time.Hour)},
 	}
-	names := map[string]string{"member-a": "alice"}
+	cloud, _ := CollectorReport{Machine: "vm", Cloud: &CollectorCloudSession{Provider: CloudProviderClaude, ID: "cse_0123456789"}}.Heard("member-b", at)
+	stopped := at.Add(2 * time.Hour)
+	cloud.StoppedAt, cloud.StoppedBy = &stopped, "member-a"
+	stored = append(stored, cloud)
+	handles := map[string]string{"member-a": "alice"}
+	given := map[string]string{stored[1].ID(): "Build box"}
 	want := []PushCollector{
-		{By: "alice", Machine: "laptop", Version: "1.2.3", HeardAt: at.UTC(), Failing: true, RunError: "the upload was refused", Own: true},
-		{Machine: "desk", Version: "1.2.2", HeardAt: at.Add(time.Hour).UTC()},
+		{ID: stored[0].ID(), By: "alice", Machine: "laptop", Version: "1.2.3", HeardAt: at.UTC(), Failing: true, RunError: "the upload was refused", Own: true},
+		{ID: stored[1].ID(), Name: "Build box", Machine: "desk", Version: "1.2.2", HeardAt: at.Add(time.Hour).UTC()},
+		// A cloud collector is shown by its session's short identifier, never
+		// by the key it is stored under.
+		{ID: cloud.ID(), Cloud: "01234567", HeardAt: at.UTC(), ShortLived: true, Stopped: true},
 	}
-	if got := PushCollectors(stored, "member-a", names); !reflect.DeepEqual(got, want) {
+	if got := PushCollectors(stored, "member-a", handles, given); !reflect.DeepEqual(got, want) {
 		t.Fatalf("to its owner\n got %#v\nwant %#v", got, want)
 	}
 	want[0].RunError, want[0].Own = "", false
-	if got := PushCollectors(stored, "member-c", names); !reflect.DeepEqual(got, want) {
+	if got := PushCollectors(stored, "member-c", handles, given); !reflect.DeepEqual(got, want) {
 		t.Fatalf("to another member\n got %#v\nwant %#v", got, want)
 	}
-	want = []PushCollector{{HeardAt: at.UTC(), Failing: true}, {HeardAt: at.Add(time.Hour).UTC()}}
-	if got := PushCollectors(stored, "", names); !reflect.DeepEqual(got, want) {
+	want = []PushCollector{{HeardAt: at.UTC(), Failing: true}, {HeardAt: at.Add(time.Hour).UTC()}, {HeardAt: at.UTC(), ShortLived: true, Stopped: true}}
+	if got := PushCollectors(stored, "", handles, given); !reflect.DeepEqual(got, want) {
 		t.Fatalf("to a reader who is not signed in\n got %#v\nwant %#v", got, want)
 	}
-	if none := PushCollectors(nil, "member-a", names); none == nil || len(none) != 0 {
+	if none := PushCollectors(nil, "member-a", handles, given); none == nil || len(none) != 0 {
 		t.Fatalf("no collectors: %#v", none)
 	}
 }

@@ -71,6 +71,12 @@ func TestPGRuntimeRights0187GiveTheRequestsOnlyToWriters(t *testing.T) {
 	checkPGRuntimeRights(t, runtimeRights0187, false)
 }
 
+// The script of 0190 gives the names of collectors to every account that
+// reads repos, as the collectors themselves are, and lets writers delete them.
+func TestPGRuntimeRights0190GiveTheCollectorNamesTheRightsOfRepos(t *testing.T) {
+	checkPGRuntimeRights(t, runtimeRights0190, true)
+}
+
 // checkPGRuntimeRights runs the script twice; readersRead says whether an
 // account that only reads repos is to read the script's tables.
 func checkPGRuntimeRights(t *testing.T, path string, readersRead bool) {

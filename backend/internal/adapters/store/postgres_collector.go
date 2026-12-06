@@ -4,7 +4,11 @@ package store
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"time"
+
+	"github.com/jackc/pgx/v5"
 
 	"github.com/wnsdy95/cxthub/backend/internal/domain"
 	"github.com/wnsdy95/cxthub/backend/internal/ports/outbound"
@@ -24,9 +28,18 @@ func (s *PostgresStore) PutCollectorReport(ctx context.Context, repo domain.Cont
 		return err
 	}
 	defer tx.Rollback(ctx)
-	if _, err := tx.Exec(ctx, `INSERT INTO reported_collectors(repo_id,account,machine,cxt_version,run_error,heard_at) VALUES($1,$2,$3,$4,$5,$6)
- ON CONFLICT (repo_id,account,machine) DO UPDATE SET cxt_version=EXCLUDED.cxt_version, run_error=EXCLUDED.run_error, heard_at=EXCLUDED.heard_at`,
-		repo, collector.Account, collector.Machine, collector.Version, collector.RunError, collector.HeardAt.UTC()); err != nil {
+	cloud := domain.CollectorCloudSession{}
+	if collector.Cloud != nil {
+		cloud = *collector.Cloud
+	}
+	// A report clears a stop: the collector is waited for again.
+	if _, err := tx.Exec(ctx, `INSERT INTO reported_collectors(repo_id,account,machine,cxt_version,run_error,heard_at,short_lived,cloud_provider,cloud_session,cloud_transcript)
+ VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)
+ ON CONFLICT (repo_id,account,machine) DO UPDATE SET cxt_version=EXCLUDED.cxt_version, run_error=EXCLUDED.run_error, heard_at=EXCLUDED.heard_at,
+ short_lived=EXCLUDED.short_lived, cloud_provider=EXCLUDED.cloud_provider, cloud_session=EXCLUDED.cloud_session, cloud_transcript=EXCLUDED.cloud_transcript,
+ stopped_at=NULL, stopped_by=''`,
+		repo, collector.Account, collector.Machine, collector.Version, collector.RunError, collector.HeardAt.UTC(),
+		collector.ShortLived, cloud.Provider, cloud.ID, cloud.Transcript); err != nil {
 		return err
 	}
 	branches, shas := make([]string, 0, len(claims)), make([]string, 0, len(claims))
@@ -52,7 +65,8 @@ func (s *PostgresStore) ListReportedCollectors(ctx context.Context, repo domain.
 	if err := validateHash(repo); err != nil {
 		return nil, err
 	}
-	rows, err := s.db(ctx).Query(ctx, `SELECT account, machine, cxt_version, run_error, heard_at FROM reported_collectors WHERE repo_id=$1 ORDER BY account, machine`, repo)
+	rows, err := s.db(ctx).Query(ctx, `SELECT account, machine, cxt_version, run_error, heard_at, short_lived, cloud_provider, cloud_session, cloud_transcript, stopped_at, stopped_by
+ FROM reported_collectors WHERE repo_id=$1 ORDER BY account, machine`, repo)
 	if err != nil {
 		return nil, err
 	}
@@ -60,10 +74,19 @@ func (s *PostgresStore) ListReportedCollectors(ctx context.Context, repo domain.
 	collectors := []domain.ReportedCollector{}
 	for rows.Next() {
 		var collector domain.ReportedCollector
-		if err := rows.Scan(&collector.Account, &collector.Machine, &collector.Version, &collector.RunError, &collector.HeardAt); err != nil {
+		var cloud domain.CollectorCloudSession
+		if err := rows.Scan(&collector.Account, &collector.Machine, &collector.Version, &collector.RunError, &collector.HeardAt,
+			&collector.ShortLived, &cloud.Provider, &cloud.ID, &cloud.Transcript, &collector.StoppedAt, &collector.StoppedBy); err != nil {
 			return nil, err
 		}
 		collector.HeardAt = collector.HeardAt.UTC()
+		if cloud.ID != "" {
+			collector.Cloud = &cloud
+		}
+		if collector.StoppedAt != nil {
+			at := collector.StoppedAt.UTC()
+			collector.StoppedAt = &at
+		}
 		collectors = append(collectors, collector)
 	}
 	return collectors, rows.Err()
@@ -92,4 +115,84 @@ func (s *PostgresStore) ListClaimedPushes(ctx context.Context, repo domain.Conte
 		claims = append(claims, claim)
 	}
 	return claims, rows.Err()
+}
+
+func (s *PostgresStore) StopWaitingForCollector(ctx context.Context, repo domain.ContentHash, account, machine string, at time.Time, by string) error {
+	if err := validateHash(repo); err != nil {
+		return err
+	}
+	if by == "" {
+		return fmt.Errorf("%w: who stopped waiting", domain.ErrValidation)
+	}
+	tag, err := s.db(ctx).Exec(ctx, `UPDATE reported_collectors SET stopped_at=$4, stopped_by=$5 WHERE repo_id=$1 AND account=$2 AND machine=$3`,
+		repo, account, machine, at.UTC(), by)
+	if err != nil {
+		return err
+	}
+	if tag.RowsAffected() == 0 {
+		return domain.ErrNotFound
+	}
+	return nil
+}
+
+func (s *PostgresStore) PushOriginWaitDays(ctx context.Context, repo domain.ContentHash) (int, error) {
+	if err := validateHash(repo); err != nil {
+		return 0, err
+	}
+	var days int
+	err := s.db(ctx).QueryRow(ctx, `SELECT push_origin_wait_days FROM repos WHERE id=$1`, repo).Scan(&days)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return 0, domain.ErrNotFound
+	}
+	return days, err
+}
+
+func (s *PostgresStore) SetPushOriginWaitDays(ctx context.Context, repo domain.ContentHash, days int) error {
+	if err := validateHash(repo); err != nil {
+		return err
+	}
+	if !domain.ValidPushOriginWaitDays(days) {
+		return fmt.Errorf("%w: push origin wait days", domain.ErrValidation)
+	}
+	tag, err := s.db(ctx).Exec(ctx, `UPDATE repos SET push_origin_wait_days=$2 WHERE id=$1`, repo, days)
+	if err != nil {
+		return err
+	}
+	if tag.RowsAffected() == 0 {
+		return domain.ErrNotFound
+	}
+	return nil
+}
+
+func (s *PostgresStore) CollectorNames(ctx context.Context, accounts []string) ([]domain.CollectorName, error) {
+	names := []domain.CollectorName{}
+	if len(accounts) == 0 {
+		return names, nil
+	}
+	rows, err := s.db(ctx).Query(ctx, `SELECT account, machine, name FROM collector_names WHERE account = ANY($1::text[]) ORDER BY account, machine`, accounts)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var name domain.CollectorName
+		if err := rows.Scan(&name.Account, &name.Machine, &name.Name); err != nil {
+			return nil, err
+		}
+		names = append(names, name)
+	}
+	return names, rows.Err()
+}
+
+func (s *PostgresStore) SetCollectorName(ctx context.Context, name domain.CollectorName) error {
+	if name.Account == "" || !domain.ValidCollectorName(name.Name) {
+		return fmt.Errorf("%w: collector name", domain.ErrValidation)
+	}
+	if name.Name == "" {
+		_, err := s.db(ctx).Exec(ctx, `DELETE FROM collector_names WHERE account=$1 AND machine=$2`, name.Account, name.Machine)
+		return err
+	}
+	_, err := s.db(ctx).Exec(ctx, `INSERT INTO collector_names(account,machine,name,updated_at) VALUES($1,$2,$3,now())
+ ON CONFLICT (account,machine) DO UPDATE SET name=EXCLUDED.name, updated_at=EXCLUDED.updated_at`, name.Account, name.Machine, name.Name)
+	return err
 }

@@ -159,10 +159,102 @@ func checkRecentRemotePushes(t *testing.T, ctx context.Context, storage remotePu
 	}
 }
 
+// checkCollectorWaiting is the contract both stores keep for what decides
+// how long a push waits: a stop that a report clears, the wait period, and
+// the names members give their collectors.
+func checkCollectorWaiting(t *testing.T, ctx context.Context, storage outbound.CollectorStore, repo, other domain.ContentHash) {
+	t.Helper()
+	at := time.Date(2031, 2, 3, 4, 0, 0, 0, time.UTC)
+	report := domain.CollectorReport{Machine: "vm", ShortLived: true,
+		Cloud: &domain.CollectorCloudSession{Provider: domain.CloudProviderClaude, ID: "cse_01Synthetic", Transcript: "session-1"}}
+	cloud, _ := report.Heard("member-a", at)
+	laptop := domain.ReportedCollector{Account: "member-a", Machine: "laptop", HeardAt: at}
+	for _, collector := range []domain.ReportedCollector{cloud, laptop} {
+		if err := storage.PutCollectorReport(ctx, repo, collector, nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	listed, err := storage.ListReportedCollectors(ctx, repo)
+	if err != nil || len(listed) != 2 || !reflect.DeepEqual(listed[0], cloud) || !reflect.DeepEqual(listed[1], laptop) {
+		t.Fatalf("a cloud collector and a laptop: %#v %v", listed, err)
+	}
+	if err := storage.StopWaitingForCollector(ctx, repo, "member-a", "gone", at, "member-a"); !errors.Is(err, domain.ErrNotFound) {
+		t.Fatalf("stopping the wait for a collector that is not there: %v", err)
+	}
+	if err := storage.StopWaitingForCollector(ctx, other, "member-a", "laptop", at, "member-a"); !errors.Is(err, domain.ErrNotFound) {
+		t.Fatalf("stopping the wait in another repository: %v", err)
+	}
+	stopped := at.Add(time.Hour)
+	if err := storage.StopWaitingForCollector(ctx, repo, "member-a", "laptop", stopped, "owner"); err != nil {
+		t.Fatal(err)
+	}
+	listed, _ = storage.ListReportedCollectors(ctx, repo)
+	if listed[1].StoppedAt == nil || !listed[1].StoppedAt.Equal(stopped) || listed[1].StoppedBy != "owner" || listed[0].StoppedAt != nil {
+		t.Fatalf("after the stop: %#v", listed)
+	}
+	// The next report clears the stop.
+	laptop.HeardAt = at.Add(2 * time.Hour)
+	if err := storage.PutCollectorReport(ctx, repo, laptop, nil); err != nil {
+		t.Fatal(err)
+	}
+	if listed, _ = storage.ListReportedCollectors(ctx, repo); listed[1].StoppedAt != nil || listed[1].StoppedBy != "" || !listed[1].HeardAt.Equal(laptop.HeardAt) {
+		t.Fatalf("a report after the stop: %#v", listed[1])
+	}
+	// The wait period: the default until one is set; 0 to 30 days.
+	if days, err := storage.PushOriginWaitDays(ctx, repo); err != nil || days != domain.DefaultPushOriginWaitDays {
+		t.Fatalf("the default wait: %d %v", days, err)
+	}
+	for _, days := range []int{-1, 31} {
+		if err := storage.SetPushOriginWaitDays(ctx, repo, days); !errors.Is(err, domain.ErrValidation) {
+			t.Fatalf("a wait of %d days: %v", days, err)
+		}
+	}
+	for _, days := range []int{0, 30, 7} {
+		if err := storage.SetPushOriginWaitDays(ctx, repo, days); err != nil {
+			t.Fatal(err)
+		}
+		if got, err := storage.PushOriginWaitDays(ctx, repo); err != nil || got != days {
+			t.Fatalf("a wait of %d days read as %d: %v", days, got, err)
+		}
+	}
+	if days, err := storage.PushOriginWaitDays(ctx, other); err != nil || days != domain.DefaultPushOriginWaitDays {
+		t.Fatalf("another repository's wait: %d %v", days, err)
+	}
+	// Names belong to the account, in every repository.
+	if names, err := storage.CollectorNames(ctx, []string{"member-a"}); err != nil || names == nil || len(names) != 0 {
+		t.Fatalf("no names yet: %#v %v", names, err)
+	}
+	for _, name := range []domain.CollectorName{
+		{Account: "member-a", Machine: "laptop", Name: "Home laptop"},
+		{Account: "member-a", Machine: cloud.Machine, Name: "Fixing the slider"},
+		{Account: "member-b", Machine: "laptop", Name: "Bob's"},
+		{Account: "member-a", Machine: "laptop", Name: "Old laptop"},
+	} {
+		if err := storage.SetCollectorName(ctx, name); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := storage.SetCollectorName(ctx, domain.CollectorName{Account: "member-a", Machine: "laptop", Name: "two\nlines"}); !errors.Is(err, domain.ErrValidation) {
+		t.Fatalf("a name of two lines: %v", err)
+	}
+	names, err := storage.CollectorNames(ctx, []string{"member-a"})
+	want := []domain.CollectorName{{Account: "member-a", Machine: cloud.Machine, Name: "Fixing the slider"}, {Account: "member-a", Machine: "laptop", Name: "Old laptop"}}
+	if err != nil || !reflect.DeepEqual(names, want) {
+		t.Fatalf("names\n got %#v\nwant %#v (%v)", names, want, err)
+	}
+	if err := storage.SetCollectorName(ctx, domain.CollectorName{Account: "member-a", Machine: "laptop"}); err != nil {
+		t.Fatal(err)
+	}
+	if names, _ := storage.CollectorNames(ctx, []string{"member-a", "member-b"}); len(names) != 2 || names[1].Account != "member-b" {
+		t.Fatalf("after a name was removed: %#v", names)
+	}
+}
+
 func TestFSCollectorPersistence(t *testing.T) {
 	storage := NewFSStore(t.TempDir())
 	repo := domain.HashContent([]byte(t.Name()))
 	checkCollectorPersistence(t, context.Background(), storage, repo, domain.HashContent([]byte(t.Name()+" other")))
+	checkCollectorWaiting(t, context.Background(), storage, domain.HashContent([]byte(t.Name()+" waiting")), domain.HashContent([]byte(t.Name()+" other")))
 	// What is on disk is checked when it is read.
 	for _, file := range []struct {
 		path string

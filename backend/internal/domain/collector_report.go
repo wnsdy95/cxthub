@@ -1,8 +1,12 @@
 package domain
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
+	"regexp"
 	"sort"
+	"strings"
 	"time"
 )
 
@@ -12,9 +16,12 @@ import (
 // computer where cxt does not run, or on one where cxt runs and failed.
 //
 // Git records in a clone each push the clone made. A collector reports those
-// pushes, so a push some collector named was made where cxt runs, and a push
-// no collector names was not, once every collector the server knows was heard
-// from after it.
+// pushes, so a push some collector named was made where cxt runs. A push no
+// collector names waits for the collectors that were heard from in the
+// CollectorRecentFor before it and not since: one of them may still name it.
+// It waits at most the repository's wait period (PushOriginWait), and not for
+// a collector someone stopped waiting for. After that it is taken to have come
+// without a session, and the collectors that stayed silent are named with it.
 
 const (
 	// CollectorPushLimit bounds the pushes of one report.
@@ -22,9 +29,17 @@ const (
 	// CollectorErrorLimit bounds what a collector says went wrong, in bytes.
 	CollectorErrorLimit   = 512
 	collectorVersionLimit = 64
-	// CollectorKnownFor is how long a collector that says nothing is still
-	// waited for. Afterwards the computer is taken to be gone.
-	CollectorKnownFor = 30 * 24 * time.Hour
+	// CollectorRecentFor is how long before a push a collector must have
+	// been heard from for the push to wait for it. A computer that said
+	// nothing for longer is not waited for.
+	CollectorRecentFor = 7 * 24 * time.Hour
+	// DefaultPushOriginWaitDays is how many days a push waits for its
+	// collectors in a repository that did not choose; MaxPushOriginWaitDays
+	// is the longest a repository may choose. 0 does not wait at all.
+	DefaultPushOriginWaitDays = 3
+	MaxPushOriginWaitDays     = 30
+	// CollectorNameLimit bounds the name a member gives a collector, in bytes.
+	CollectorNameLimit = 80
 	// PushOriginLimit bounds the pushes one answer says the origin of.
 	PushOriginLimit = 500
 )
@@ -37,13 +52,54 @@ type CollectorPush struct {
 	At     int64  `json:"at"`
 }
 
+// CloudProviderClaude names Claude Code on the web, the one kind of cloud
+// session a collector runs in that the server knows.
+const CloudProviderClaude = "claude"
+
+var collectorCloudSessionID = regexp.MustCompile(`^cse_[A-Za-z0-9]{1,64}$`)
+
+// cloudCollectorPrefix starts the key of a cloud session's collector. A
+// machine label never starts so: a host name has no colon.
+const cloudCollectorPrefix = "cloud-session:"
+
+// CollectorCloudSession is the cloud session a collector runs in. A cloud
+// session runs on a computer of its own that goes away with it, and every
+// such computer is called the same, so the collector is told apart by its
+// session. ID is the session's identifier in its environment ("cse_..."),
+// Transcript the identifier its conversation is uploaded under, when known.
+type CollectorCloudSession struct {
+	Provider   string `json:"provider"`
+	ID         string `json:"id"`
+	Transcript string `json:"transcript,omitempty"`
+}
+
+func (c *CollectorCloudSession) valid() bool {
+	return c == nil || (c.Provider == CloudProviderClaude && collectorCloudSessionID.MatchString(c.ID) &&
+		(c.Transcript == "" || ValidAnchoredSessionKey(ProviderClaude, c.Transcript)))
+}
+
+// key is what the collector is stored under, in place of a machine label.
+func (c CollectorCloudSession) key() string { return cloudCollectorPrefix + c.Provider + ":" + c.ID }
+
+// Short is the part of the session's identifier a reader is shown.
+func (c CollectorCloudSession) Short() string {
+	id := strings.TrimPrefix(c.ID, "cse_")
+	if len(id) > 8 {
+		id = id[:8]
+	}
+	return id
+}
+
 // CollectorReport is what a collector sends: the newest pushes of its clone,
-// and what went wrong in its run, empty when nothing did.
+// and what went wrong in its run, empty when nothing did. A collector in a
+// cloud session names the session, and says that its computer is short-lived.
 type CollectorReport struct {
-	Machine  string          `json:"machine,omitempty"`
-	Version  string          `json:"cxt_version,omitempty"`
-	RunError string          `json:"run_error,omitempty"`
-	Pushes   []CollectorPush `json:"pushes"`
+	Machine    string                 `json:"machine,omitempty"`
+	Version    string                 `json:"cxt_version,omitempty"`
+	RunError   string                 `json:"run_error,omitempty"`
+	Cloud      *CollectorCloudSession `json:"cloud_session,omitempty"`
+	ShortLived bool                   `json:"short_lived,omitempty"`
+	Pushes     []CollectorPush        `json:"pushes"`
 }
 
 func collectorInvalid(what string) error {
@@ -52,8 +108,11 @@ func collectorInvalid(what string) error {
 
 // Validate checks a report a CLI sent.
 func (r CollectorReport) Validate() error {
-	if !anchoredText(r.Machine, anchoredNameLimit, false) {
+	if !anchoredText(r.Machine, anchoredNameLimit, false) || strings.HasPrefix(r.Machine, cloudCollectorPrefix) {
 		return collectorInvalid("machine label is not plain text")
+	}
+	if !r.Cloud.valid() {
+		return collectorInvalid("cloud session is not one the server knows")
 	}
 	if !anchoredText(r.Version, collectorVersionLimit, false) || !anchoredText(r.RunError, CollectorErrorLimit, false) {
 		return collectorInvalid("version or error is not plain text")
@@ -70,22 +129,74 @@ func (r CollectorReport) Validate() error {
 }
 
 // ReportedCollector is the last thing one collector said. A member's
-// collectors are told apart by the machine's label.
+// collectors are told apart by Machine: the machine's label, or for a
+// collector in a cloud session a key made of the session. StoppedAt is set
+// when someone stopped waiting for the collector in the repository; the
+// collector's next report clears it.
 type ReportedCollector struct {
-	Account  string    `json:"account"`
-	Machine  string    `json:"machine,omitempty"`
-	Version  string    `json:"cxt_version,omitempty"`
-	RunError string    `json:"run_error,omitempty"`
-	HeardAt  time.Time `json:"heard_at"`
+	Account    string                 `json:"account"`
+	Machine    string                 `json:"machine,omitempty"`
+	Version    string                 `json:"cxt_version,omitempty"`
+	RunError   string                 `json:"run_error,omitempty"`
+	HeardAt    time.Time              `json:"heard_at"`
+	Cloud      *CollectorCloudSession `json:"cloud_session,omitempty"`
+	ShortLived bool                   `json:"short_lived,omitempty"`
+	StoppedAt  *time.Time             `json:"stopped_at,omitempty"`
+	StoppedBy  string                 `json:"stopped_by,omitempty"`
 }
 
 // Validate checks a collector before it is stored.
 func (c ReportedCollector) Validate() error {
+	machine := c.Machine
+	if c.Cloud != nil {
+		if machine != c.Cloud.key() {
+			return fmt.Errorf("%w: stored collector", ErrValidation)
+		}
+		machine = ""
+	}
 	if !anchoredText(c.Account, anchoredNameLimit, true) || c.HeardAt.IsZero() ||
-		(CollectorReport{Machine: c.Machine, Version: c.Version, RunError: c.RunError}).Validate() != nil {
+		(CollectorReport{Machine: machine, Version: c.Version, RunError: c.RunError, Cloud: c.Cloud}).Validate() != nil ||
+		(c.StoppedAt == nil) != (c.StoppedBy == "") || (c.StoppedBy != "" && !anchoredText(c.StoppedBy, anchoredNameLimit, true)) {
 		return fmt.Errorf("%w: stored collector", ErrValidation)
 	}
 	return nil
+}
+
+// ID names the collector in what a reader is told, without saying whose it
+// is: the same account and machine always give the same ID.
+func (c ReportedCollector) ID() string { return CollectorID(c.Account, c.Machine) }
+
+// CollectorID is the ID of the collector of account under machine.
+func CollectorID(account, machine string) string {
+	sum := sha256.Sum256([]byte(account + "\x00" + machine))
+	return hex.EncodeToString(sum[:10])
+}
+
+// ValidCollectorID reports whether id has the form CollectorID gives.
+func ValidCollectorID(id string) bool {
+	if len(id) != 20 {
+		return false
+	}
+	_, err := hex.DecodeString(id)
+	return err == nil && strings.ToLower(id) == id
+}
+
+// ValidPushOriginWaitDays reports whether days is a wait period a repository
+// may choose.
+func ValidPushOriginWaitDays(days int) bool { return days >= 0 && days <= MaxPushOriginWaitDays }
+
+// CollectorName is the name a member gave one of their collectors. It is the
+// member's own, and holds in every repository the collector reports to.
+type CollectorName struct {
+	Account string `json:"account"`
+	Machine string `json:"machine"`
+	Name    string `json:"name"`
+}
+
+// ValidCollectorName reports whether name is one a member may give a
+// collector: one line of plain text. The empty name removes the name.
+func ValidCollectorName(name string) bool {
+	return anchoredText(name, CollectorNameLimit, false)
 }
 
 // ClaimedPush is a push a collector said its clone made. Clean is true once
@@ -116,7 +227,14 @@ func (p ClaimedPush) Validate() error {
 // the earliest of those times.
 func (r CollectorReport) Heard(account string, at time.Time) (ReportedCollector, []ClaimedPush) {
 	at = at.UTC()
-	collector := ReportedCollector{Account: account, Machine: r.Machine, Version: r.Version, RunError: r.RunError, HeardAt: at}
+	machine := r.Machine
+	var cloud *CollectorCloudSession
+	if r.Cloud != nil {
+		copied := *r.Cloud
+		cloud, machine = &copied, copied.key()
+	}
+	collector := ReportedCollector{Account: account, Machine: machine, Version: r.Version, RunError: r.RunError, HeardAt: at,
+		Cloud: cloud, ShortLived: r.ShortLived || cloud != nil}
 	claims := make([]ClaimedPush, 0, len(r.Pushes))
 	named := make(map[[2]string]int, len(r.Pushes))
 	for _, push := range r.Pushes {
@@ -128,7 +246,7 @@ func (r CollectorReport) Heard(account string, at time.Time) (ReportedCollector,
 			continue
 		}
 		named[[2]string{push.Branch, push.SHA}] = len(claims)
-		claims = append(claims, ClaimedPush{Branch: push.Branch, SHA: push.SHA, Account: account, Machine: r.Machine,
+		claims = append(claims, ClaimedPush{Branch: push.Branch, SHA: push.SHA, Account: account, Machine: machine,
 			PushedAt: pushed, ClaimedAt: at, Clean: r.RunError == ""})
 	}
 	return collector, claims
@@ -152,16 +270,19 @@ const (
 	// PushByFailingCollector: a computer where cxt runs made the push, and
 	// its collector has reported only failed runs since.
 	PushByFailingCollector PushOriginState = "cxt_error"
-	// PushWithoutCollector: no collector claims the push, and every
-	// collector the server knows was heard from after it.
+	// PushWithoutCollector: no collector claims the push, and none is waited
+	// for any more. Silent names the collectors that were heard from in the
+	// week before the push and have not been since: the push may still have
+	// come from one of them, whose cxt did not report.
 	PushWithoutCollector PushOriginState = "no_cxt"
-	// PushOriginNotKnown: no collector claims the push yet, and a collector
-	// the server knows has not been heard from since.
+	// PushOriginNotKnown: no collector claims the push yet, and it still
+	// waits for the collectors in Waiting, until WaitUntil.
 	PushOriginNotKnown PushOriginState = "unknown"
 )
 
-// PushOrigin is one push and where it came from. Collector and Waiting are
-// positions in the list of collectors the origins were computed with.
+// PushOrigin is one push and where it came from. Collector, Waiting and
+// Silent are positions in the list of collectors the origins were computed
+// with.
 type PushOrigin struct {
 	Branch string          `json:"branch"`
 	SHA    string          `json:"sha"`
@@ -170,15 +291,26 @@ type PushOrigin struct {
 	// Collector is the collector that claimed the push.
 	Collector *int       `json:"collector,omitempty"`
 	ClaimedAt *time.Time `json:"claimed_at,omitempty"`
-	// Waiting names the collectors that have not been heard from since.
-	Waiting []int `json:"waiting,omitempty"`
+	// Waiting names the collectors the push still waits for, and WaitUntil
+	// when it stops waiting for them.
+	Waiting   []int      `json:"waiting,omitempty"`
+	WaitUntil *time.Time `json:"wait_until,omitempty"`
+	// Silent names, for a push no collector claimed, the collectors it
+	// waited for or would have, that have not been heard from since.
+	Silent []int `json:"silent,omitempty"`
+}
+
+// PushOriginWait is how long an unclaimed push seen at pushed waits, in a
+// repository whose wait period is days.
+func PushOriginWait(pushed time.Time, days int) time.Time {
+	return pushed.UTC().Add(time.Duration(days) * 24 * time.Hour)
 }
 
 // PushOrigins says where the pushes came from: the pushes collectors claimed
 // and the pushes the server saw on the Git host, each once, the newest first.
 // A claimed push is dated by the clone that made it, another one by the
-// moment the server saw it.
-func PushOrigins(seen []RemoteBranchPush, claims []ClaimedPush, collectors []ReportedCollector, now time.Time) []PushOrigin {
+// moment the server saw it. waitDays is the repository's wait period.
+func PushOrigins(seen []RemoteBranchPush, claims []ClaimedPush, collectors []ReportedCollector, waitDays int, now time.Time) []PushOrigin {
 	type key struct{ branch, sha string }
 	type owner struct{ account, machine string }
 	position := make(map[owner]int, len(collectors))
@@ -207,16 +339,7 @@ func PushOrigins(seen []RemoteBranchPush, claims []ClaimedPush, collectors []Rep
 			continue
 		}
 		claimed[key{push.Branch, push.SHA}] = struct{}{}
-		origin := PushOrigin{Branch: push.Branch, SHA: push.SHA, At: push.SeenAt.UTC(), State: PushWithoutCollector}
-		for index, collector := range collectors {
-			if now.Sub(collector.HeardAt) <= CollectorKnownFor && !collector.HeardAt.After(push.SeenAt) {
-				origin.Waiting = append(origin.Waiting, index)
-			}
-		}
-		if len(origin.Waiting) > 0 {
-			origin.State = PushOriginNotKnown
-		}
-		origins = append(origins, origin)
+		origins = append(origins, unclaimedPushOrigin(push, collectors, waitDays, now))
 	}
 	sort.SliceStable(origins, func(left, right int) bool { return origins[left].At.After(origins[right].At) })
 	if len(origins) > PushOriginLimit {
@@ -225,36 +348,90 @@ func PushOrigins(seen []RemoteBranchPush, claims []ClaimedPush, collectors []Rep
 	return origins
 }
 
+// unclaimedPushOrigin is where a push no collector claimed came from. It
+// waits for each collector heard from in the CollectorRecentFor before it
+// and not since, unless someone stopped waiting for that collector, for
+// waitDays after it was seen.
+func unclaimedPushOrigin(push RemoteBranchPush, collectors []ReportedCollector, waitDays int, now time.Time) PushOrigin {
+	pushed := push.SeenAt.UTC()
+	origin := PushOrigin{Branch: push.Branch, SHA: push.SHA, At: pushed, State: PushWithoutCollector}
+	var waiting []int
+	for index, collector := range collectors {
+		if collector.HeardAt.After(pushed) || pushed.Sub(collector.HeardAt) > CollectorRecentFor {
+			continue
+		}
+		origin.Silent = append(origin.Silent, index)
+		if collector.StoppedAt == nil {
+			waiting = append(waiting, index)
+		}
+	}
+	until := PushOriginWait(pushed, waitDays)
+	if len(waiting) > 0 && now.Before(until) {
+		origin.State, origin.Waiting, origin.WaitUntil, origin.Silent = PushOriginNotKnown, waiting, &until, nil
+	}
+	return origin
+}
+
 // PushCollector is a collector as a reader of the repository is told of it.
 // What went wrong in its run is told to the member whose collector it is, and
-// to nobody else. A reader who is not signed in is told neither whose it is
-// nor on which machine.
+// to nobody else. A reader who is not signed in is told neither whose it is,
+// nor on which machine, nor what it is called.
+//
+// The collector is named, by whoever shows it, by the first of: Name, the
+// name its member gave it; the title of Session, the cloud session it runs
+// in, as the reader's list of sessions shows it; Machine, its machine's
+// label, or for a collector in a cloud session "Cloud session" and Cloud.
 type PushCollector struct {
-	By       string    `json:"by,omitempty"`
-	Machine  string    `json:"machine,omitempty"`
-	Version  string    `json:"cxt_version,omitempty"`
-	HeardAt  time.Time `json:"heard_at"`
-	Failing  bool      `json:"failing"`
-	RunError string    `json:"run_error,omitempty"`
-	Own      bool      `json:"own"`
+	ID      string    `json:"id,omitempty"`
+	By      string    `json:"by,omitempty"`
+	Name    string    `json:"name,omitempty"`
+	Machine string    `json:"machine,omitempty"`
+	Version string    `json:"cxt_version,omitempty"`
+	HeardAt time.Time `json:"heard_at"`
+	// Cloud is the short identifier of the cloud session the collector runs
+	// in; Session is that session as uploaded in the repository, given only
+	// when the reader may read it.
+	Cloud      string                `json:"cloud,omitempty"`
+	Session    *PushCollectorSession `json:"session,omitempty"`
+	ShortLived bool                  `json:"short_lived,omitempty"`
+	// Stopped is set while nobody waits for the collector in the repository.
+	Stopped  bool   `json:"stopped,omitempty"`
+	Failing  bool   `json:"failing"`
+	RunError string `json:"run_error,omitempty"`
+	Own      bool   `json:"own"`
+}
+
+// PushCollectorSession names an uploaded session.
+type PushCollectorSession struct {
+	Provider  ProviderKind `json:"provider"`
+	SessionID string       `json:"session_id"`
 }
 
 // PushOriginView is what the Sessions tab reads: the collectors of the
-// repository, and where its newest pushes came from.
+// repository, where its newest pushes came from, and how many days an
+// unclaimed push waits for its collectors.
 type PushOriginView struct {
 	Collectors []PushCollector `json:"collectors"`
 	Pushes     []PushOrigin    `json:"pushes"`
+	WaitDays   int             `json:"wait_days"`
 }
 
 // PushCollectors turns the stored collectors into what one reader is told.
 // reader is the account that reads, empty for a reader who is not signed in;
-// names holds the public handle of each account that has one.
-func PushCollectors(collectors []ReportedCollector, reader string, names map[string]string) []PushCollector {
+// handles holds the public handle of each account that has one, and names
+// the name each member gave a collector, by CollectorID.
+func PushCollectors(collectors []ReportedCollector, reader string, handles map[string]string, names map[string]string) []PushCollector {
 	told := make([]PushCollector, 0, len(collectors))
 	for _, collector := range collectors {
-		entry := PushCollector{HeardAt: collector.HeardAt.UTC(), Failing: collector.RunError != ""}
+		entry := PushCollector{HeardAt: collector.HeardAt.UTC(), Failing: collector.RunError != "", ShortLived: collector.ShortLived,
+			Stopped: collector.StoppedAt != nil}
 		if reader != "" {
-			entry.By, entry.Machine, entry.Version = names[collector.Account], collector.Machine, collector.Version
+			entry.ID, entry.By, entry.Version, entry.Name = collector.ID(), handles[collector.Account], collector.Version, names[collector.ID()]
+			if collector.Cloud != nil {
+				entry.Cloud = collector.Cloud.Short()
+			} else {
+				entry.Machine = collector.Machine
+			}
 			if entry.Own = reader == collector.Account; entry.Own {
 				entry.RunError = collector.RunError
 			}
