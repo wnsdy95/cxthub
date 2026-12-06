@@ -53,6 +53,10 @@ type raceLocks struct {
 	sends   map[domain.SessionUploadKey]uint64
 	waiting chan struct{}
 	openErr error
+	// lockErr is what taking any lock answers, when set.
+	lockErr error
+	// tries counts the locks asked for.
+	tries int
 }
 
 func (l *raceLocks) OpenSessionLocks(context.Context, string) (outbound.SessionLockPlace, error) {
@@ -74,6 +78,11 @@ func (l *raceLocks) Sends() (func(domain.SessionUploadKey) uint64, error) {
 
 func (l *raceLocks) Lock(ctx context.Context, key domain.SessionUploadKey, busy func()) (outbound.SessionLock, error) {
 	l.mu.Lock()
+	l.tries++
+	if l.lockErr != nil {
+		l.mu.Unlock()
+		return nil, l.lockErr
+	}
 	if l.held == nil {
 		l.held = map[domain.SessionUploadKey]chan struct{}{}
 	}
@@ -332,7 +341,7 @@ func TestPushSaysItWaitsAndGivesUpOnASessionAnotherRunHolds(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(c.remote.uploads) != 0 || result.Kept != 1 || len(result.Sessions) != 1 || result.Sessions[0].State != domain.SegmentPushKept ||
+	if len(c.remote.uploads) != 0 || result.Kept != 1 || result.Busy != 1 || len(result.Sessions) != 1 || result.Sessions[0].State != domain.SegmentPushKept ||
 		!strings.Contains(result.Sessions[0].Reason, "another cxt on this computer was uploading this session") {
 		t.Fatalf("uploads %d, result %+v", len(c.remote.uploads), result)
 	}
@@ -356,5 +365,24 @@ func TestPushGoesOnWithoutLocksItCannotMake(t *testing.T) {
 	}
 	if len(c.notices) != 1 || !strings.Contains(c.notices[0], "the session locks cannot be used here (permission denied)") {
 		t.Fatalf("notices: %q", c.notices)
+	}
+}
+
+// When a lock cannot be taken, what keeps it keeps the others: the run says
+// so once, asks for no more locks, and uploads every session without them.
+func TestPushSaysOnceItGoesOnWithoutLocksThatCannotBeTaken(t *testing.T) {
+	c := newRaceComputer()
+	c.locks.lockErr = errors.New("no locks on this file system")
+	push, source := c.run("m1", "m2")
+	source.sessions = append(source.sessions, guardSession("s2", "n1"))
+	result, err := push.PushSegments(context.Background(), "/work/app")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.Stored != 2 || guardHeld(c.held, "s1") != "2 m1..m2" || guardHeld(c.held, "s2") != "1 n1..n1" {
+		t.Fatalf("result %+v; server s1 %q s2 %q", result, guardHeld(c.held, "s1"), guardHeld(c.held, "s2"))
+	}
+	if len(c.notices) != 1 || !strings.Contains(c.notices[0], "uploading without the session locks for the rest of this run") || c.locks.tries != 1 {
+		t.Fatalf("notices %q after %d locks asked for", c.notices, c.locks.tries)
 	}
 }

@@ -131,7 +131,9 @@ func (l *sessionLock) Sending() error {
 	if err := temp.Close(); err != nil {
 		return err
 	}
-	return os.Rename(temp.Name(), l.sends)
+	// On Windows a rename fails while another process has the file open,
+	// as a run reading the counters may; platform.Rename tries again.
+	return platform.Rename(temp.Name(), l.sends)
 }
 
 func (l *sessionLock) Unlock() {

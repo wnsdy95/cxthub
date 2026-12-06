@@ -345,6 +345,13 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- `cxt push` and `cxt segments resend` exit with an error when they left a
+  session because another cxt on this computer was uploading it, so that a
+  script knows to run them again, and the push lists that session with its
+  reason. A run that cannot take a session's lock says so once and goes on
+  without the locks, instead of once for each session. On Windows the send
+  counter beside a session's lock is replaced even while another cxt reads
+  it.
 - A `cxt push` and the automatic collector no longer undo each other's
   upload of a session. When the collector had read a session's records just
   before a push sent more of them, it could send its older report over the

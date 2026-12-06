@@ -485,6 +485,11 @@ type SegmentPushResult struct {
 	// run, so the server kept their earlier report and conversation. It is
 	// no failure: the next run tries again.
 	Kept int `json:"kept,omitempty"`
+	// Busy counts, among Kept, the sessions a run a person started left
+	// because another cxt on this computer was uploading them for longer
+	// than the run waits. Nothing of them was sent: the run fails, so that
+	// a script knows to run it again.
+	Busy int `json:"busy,omitempty"`
 	// Protected counts sessions whose report on the server holds records
 	// the tool's files on this computer no longer have, and which were
 	// therefore not sent. It is no failure, and stops no other session.
