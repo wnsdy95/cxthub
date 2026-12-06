@@ -12,6 +12,24 @@ type storageUsageBackend interface {
 	ReconcileStorageUsage(context.Context, string, string) error
 }
 
+type repositoryStorageBackend interface {
+	RepositoryStorage(context.Context, string, string) (domain.RepositoryStorage, error)
+}
+
+// getRepositoryStorage answers a repository's storage to its owners: what
+// counts against its limit, the limit, its plan, and whether the limit is
+// the repository's own or shared by its space.
+func (s *Server) getRepositoryStorage(w http.ResponseWriter, r *http.Request) {
+	svc, ok := s.id.(repositoryStorageBackend)
+	if !ok {
+		s.respond(w, nil, domain.ErrUsageUnavailable)
+		return
+	}
+	u, _ := userFrom(r.Context())
+	out, err := svc.RepositoryStorage(r.Context(), u.ID, r.PathValue("repositoryID"))
+	s.respond(w, out, err)
+}
+
 func (s *Server) getStorageUsage(w http.ResponseWriter, r *http.Request) {
 	svc, ok := s.id.(storageUsageBackend)
 	if !ok {
