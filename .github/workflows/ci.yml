@@ -541,7 +541,10 @@ jobs:
   release-windows-snapshot:
     name: release-windows-snapshot (${{ matrix.arch }})
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 15
+    # On windows-11-arm each Windows PowerShell 5.1 the install tests start
+    # takes about 20 seconds to start, so the job takes about 20 minutes
+    # there; on windows-latest, 2.
+    timeout-minutes: 40
     continue-on-error: true
     needs: [changes, release-reproducibility]
     if: ${{ !cancelled() && needs.changes.outputs.go != 'false' && needs.release-reproducibility.result == 'success' }}
