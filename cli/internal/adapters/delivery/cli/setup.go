@@ -172,7 +172,9 @@ func runSetup(ctx context.Context, c *Container, cwd string, rest []string) erro
 		if err != nil {
 			return err
 		}
-		if authcfg.Token(server.Host) == "" && os.Getenv("CXT_TOKEN") == "" {
+		// An upload token stands in for a login where nobody can approve
+		// one in a browser: a cloud agent's container, a CI job.
+		if authcfg.Token(server.Host) == "" && os.Getenv("CXT_TOKEN") == "" && !authcfg.HasUploadIdentity() {
 			if err = c.deviceLogin(ctx, base, server.Host); err != nil {
 				return fmt.Errorf("login before repository connection: %w", err)
 			}
@@ -222,6 +224,8 @@ func runSetup(ctx context.Context, c *Container, cwd string, rest []string) erro
 		if _, host, aerr := remoteAPIBase(cwd); aerr == nil {
 			if authcfg.Token(host) != "" {
 				ok("login (existing token: %s)", host)
+			} else if kind, _ := authcfg.UploadIdentity(os.Getenv("CXT_TOKEN") != ""); kind == authcfg.UploadAsToken || kind == authcfg.UploadAsCloudToken {
+				ok("no login: automatic uploads use the %s (%s); nothing else is sent as you", kind, uploadIdentitySource(kind))
 			} else if base, host2, berr := remoteAPIBase(cwd); berr == nil {
 				fmt.Println("  … login (device flow) — approve in browser")
 				if lerr := c.deviceLogin(ctx, base, host2); lerr != nil {
@@ -495,4 +499,12 @@ func setupMoveOrigin(ctx context.Context, c *Container, cwd, current, requested 
 func authTokenPresent(cwd string) bool {
 	_, host, err := remoteAPIBase(cwd)
 	return err == nil && authcfg.Token(host) != ""
+}
+
+// uploadIdentitySource says where the upload token comes from.
+func uploadIdentitySource(kind authcfg.UploadIdentityKind) string {
+	if kind == authcfg.UploadAsCloudToken {
+		return "the cloud environment's network secret, header Cxt-Upload-Token"
+	}
+	return authcfg.UploadTokenEnv
 }

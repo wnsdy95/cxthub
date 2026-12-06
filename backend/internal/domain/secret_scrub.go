@@ -9,6 +9,7 @@ import "regexp"
 var secretScrubRules = [][2]string{
 	{`-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]+?-----END [A-Z ]*PRIVATE KEY-----`, "«redacted:private-key»"},
 	{`\bAKIA[0-9A-Z]{16}\b`, "«redacted:aws-key»"},
+	{`\bcxt_up_[0-9a-f]{64}\b`, "«redacted:cxthub-upload-token»"},
 	{`\bgithub_pat_[A-Za-z0-9_]{22,}\b`, "«redacted:github-token»"},
 	{`\bgh[pousr]_[A-Za-z0-9]{36,}\b`, "«redacted:github-token»"},
 	{`\bsk-[A-Za-z0-9_-]{20,}\b`, "«redacted:api-key»"},
