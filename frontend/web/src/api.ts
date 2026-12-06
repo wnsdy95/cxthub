@@ -284,7 +284,8 @@ export const api = {
   listEnterpriseAssignments: (id: string) => call<import('./types').EnterpriseAssignment[]>('GET', `/enterprises/${encodeURIComponent(id)}/assignments`),
   joinEnterpriseOrganization: (id: string, organization: string, role: 'owner' | 'member') => call('POST', `/enterprises/${encodeURIComponent(id)}/organizations/${encodeURIComponent(organization)}/join`, { role }),
   assignEnterpriseMember: (id: string, organization: string, user: string, assign: boolean) => call(assign ? 'PUT' : 'DELETE', `/enterprises/${encodeURIComponent(id)}/organizations/${encodeURIComponent(organization)}/members/${encodeURIComponent(user)}`),
-  listEnterpriseAudit: (id: string) => call<import('./types').EnterpriseAuditEvent[]>('GET', `/enterprises/${encodeURIComponent(id)}/audit`),
+  enterpriseAuditPage: (id: string, cursor = '') =>
+    call<{ events: import('./types').EnterpriseAuditEvent[]; next_cursor?: string }>('GET', `/enterprises/${encodeURIComponent(id)}/audit/page?limit=100&cursor=${encodeURIComponent(cursor)}`),
   // Repository · Member · Invite
   listRepositories: () => call<Repository[]>('GET', '/repositories'),
   updateMe: (patch: UserPatch) =>
