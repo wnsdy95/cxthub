@@ -8,7 +8,7 @@ import (
 // A login decides; then CXT_UPLOAD_TOKEN; then, in a Claude Code cloud
 // container, the placeholder its network secret replaces.
 func TestUploadIdentity(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
+	setTestHome(t)
 	for _, c := range []struct {
 		signedIn      bool
 		token, remote string
@@ -33,4 +33,12 @@ func TestUploadIdentity(t *testing.T) {
 	if !NoteUploadTokenRefused(time.Now(), UploadTokenInvalid) {
 		t.Fatal("a refusal after the token worked is said again")
 	}
+}
+
+// setTestHome gives the test its own home folder, on Windows too.
+func setTestHome(t *testing.T) {
+	t.Helper()
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
 }

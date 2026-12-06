@@ -37,7 +37,7 @@ func uploadTokenServer(t *testing.T, status int, body string) (*httptest.Server,
 // Without a login the upload token goes with the upload routes only, and with
 // a login it never goes.
 func TestUploadTokenGoesOnlyWithUploadsAndWithoutALogin(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
+	setTestHome(t)
 	server, seen := uploadTokenServer(t, http.StatusOK, `{}`)
 	repo := "sha256:" + strings.Repeat("a", 64)
 	for _, login := range []string{"", "sess_cli_login"} {
@@ -91,6 +91,7 @@ func TestUploadTokenNeedsHTTPSOrThisComputer(t *testing.T) {
 func TestUploadTokenRefusalIsSaidOnce(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
 	t.Setenv(authcfg.UploadTokenEnv, "")
 	t.Setenv(authcfg.ClaudeCodeRemoteEnv, "1")
 	server, _ := uploadTokenServer(t, http.StatusUnauthorized, `{"error":{"code":"upload_token_invalid","message":"no"}}`)
@@ -129,7 +130,7 @@ func TestUploadTokenRefusalIsSaidOnce(t *testing.T) {
 // A generic 401 to a request that carried the header means the header was
 // dropped on the way, not that the token is wrong.
 func TestUploadTokenDroppedOnTheWayIsToldApart(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
+	setTestHome(t)
 	t.Setenv(authcfg.UploadTokenEnv, "cxt_up_test")
 	server, _ := uploadTokenServer(t, http.StatusUnauthorized, `{"error":{"code":"unauthenticated","message":"Login required"}}`)
 	client := NewBackendClient(func() string { return server.URL + "/api/v1" }, func() string { return "" }).WithUploadToken(authcfg.UploadToken)
@@ -142,4 +143,12 @@ func TestUploadTokenDroppedOnTheWayIsToldApart(t *testing.T) {
 	if _, why, refused := authcfg.UploadTokenRefusedAt(); !refused || why != authcfg.UploadTokenNotReceived {
 		t.Fatalf("refused %v why %q", refused, why)
 	}
+}
+
+// setTestHome gives the test its own home folder, on Windows too.
+func setTestHome(t *testing.T) {
+	t.Helper()
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
 }

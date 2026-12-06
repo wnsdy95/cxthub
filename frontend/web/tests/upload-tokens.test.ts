@@ -1,17 +1,9 @@
 // Upload tokens: the web tells a cloud environment the header and host cxt sends the token to, and a setup
-// script line that sets up the repository's checkout; it names the header and variable cxt reads.
+// script line that sets up the repository's checkout. That it names the header and variable cxt reads is
+// checked in the monorepo (cli/internal/adapters/backendclient/upload_token_parity_test.go).
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
-import path from 'node:path';
 import { test } from 'node:test';
-import { cloudSetupScript, repositoryAddress, UPLOAD_TOKEN_ENV, UPLOAD_TOKEN_HEADER, uploadTokenHost } from '../src/uploadTokens.ts';
-
-test('the header and variable are the ones cxt and the server read', () => {
-  const server = readFileSync(path.join(process.cwd(), '../../backend/internal/adapters/delivery/http/upload_token.go'), 'utf8');
-  const cli = readFileSync(path.join(process.cwd(), '../../cli/internal/adapters/authcfg/upload.go'), 'utf8');
-  assert.match(server, new RegExp(`UploadTokenHeader = "${UPLOAD_TOKEN_HEADER}"`));
-  assert.match(cli, new RegExp(`UploadTokenEnv = "${UPLOAD_TOKEN_ENV}"`));
-});
+import { cloudSetupScript, repositoryAddress, uploadTokenHost } from '../src/uploadTokens.ts';
 
 test('the secret goes on the host cxt uploads to: the repository address’s own', () => {
   assert.equal(uploadTokenHost('https://cxthub.io'), 'cxthub.io');
