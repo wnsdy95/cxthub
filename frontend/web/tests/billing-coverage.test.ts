@@ -44,9 +44,3 @@ test('an organization its enterprise no longer covers tells the refund in the pa
   assert.match(shown, /was on its enterprise(&#x27;|')s Enterprise plan from/, 'the past tense is told');
   assert.ok(!shown.includes('covers this organization since'), 'the present tense is not told');
 });
-  const present = translate('en', 'billing.coverageRefund_refunded', { date: '', amount: '$7.74' });
-  assert.ok(shown.includes('$7.74'), 'the amount refunded is shown');
-  assert.ok(shown.includes(past.split('{date}').join('').slice(-40).replace(/'/g, '&#x27;')) || shown.includes(past.slice(-40)), 'the past tense is told');
-  assert.ok(!shown.includes('covers this organization since'), 'the present tense is not told');
-  assert.ok(present.length > 0);
-});
