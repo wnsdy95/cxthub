@@ -1,5 +1,6 @@
 import { GitHubConnectionsLink } from './GitHubConnections';
 import { RenameSpace } from './NamespaceAdministration';
+import { DeleteOrganization } from './DeleteSpace';
 import { JoinRequestForm, JoinRequests } from './EnterpriseStructure';
 import { InvitationManager } from './CollaborationInvitations';
 import { OrganizationTeams } from './OrganizationTeams';
@@ -540,6 +541,7 @@ function OrganizationSettings({ organization, namespace, canRename }: { organiza
         <div><strong>GitHub</strong><p className="hint">{t('organization.githubHint')}</p></div>
         <GitHubConnectionsLink namespace={namespace} />
       </div>
+      <DeleteOrganization organization={organization} />
     </section>
   );
 }

@@ -3,6 +3,7 @@ import { EnterpriseDomains } from './EnterpriseDomains';
 import { EnterpriseAuditSink, EnterpriseAuditSinkBanner } from './EnterpriseAuditSink';
 import { EnterpriseIdentity } from './EnterpriseIdentity';
 import { RenameSpace } from './NamespaceAdministration';
+import { DeleteEnterprise } from './DeleteSpace';
 import { InvitationManager } from './CollaborationInvitations';
 import { useEffect, useMemo, useState, type FormEvent } from 'react';
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
@@ -112,6 +113,7 @@ function EnterpriseBody({ enterprise }: { enterprise: Enterprise }) {
    />}
    {tab === 'settings' && canAdmin && <><EnterpriseSettings enterprise={enterprise} disabled={busy} onSave={(patch) => mutation.mutate(() => api.updateEnterprise(enterprise.id, patch))} /><EnterpriseDomains id={enterprise.id} owner={role === 'owner'} /><EnterpriseAuditSink id={enterprise.id} owner={role === 'owner'} /></>}
    {tab === 'settings' && role === 'owner' && <RenameSpace key={enterprise.slug} kind="enterprise" id={enterprise.id} slug={enterprise.slug} />}
+   {tab === 'settings' && canAdmin && <DeleteEnterprise enterprise={enterprise} />}
   </main>
  </div></div>;
 }
