@@ -161,7 +161,10 @@ func (s *IdentityService) repositoryDeletionScope(ctx context.Context, actor, re
 	if !domain.CanDeleteRepository(authority) {
 		return deletionScope{}, domain.ErrForbidden
 	}
-	if confirm != nil && !domain.ConfirmsDeletion(*confirm, s.repositoryDeletionName(ctx, repository)) {
+	if confirm != nil && !domain.ConfirmsDeletion(*confirm, s.repositoryDeletionName(ctx, repository)) &&
+		(repository.OwnerUsername == "" || !domain.ConfirmsDeletion(*confirm, repository.OwnerUsername+"/"+repository.Slug)) {
+		// The web shows a repository's address as owner_username/slug; that
+		// form confirms it too, should the handle lag its space's slug.
 		return deletionScope{}, domain.ErrConfirmationMismatch
 	}
 	scope := deletionScope{repositories: []domain.Repository{repository}, organizationOf: map[string]string{}}
