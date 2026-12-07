@@ -757,6 +757,18 @@ func (b *BillingService) save(ctx context.Context, sub domain.BillingSubscriptio
 // it does not. Two activations at the same moment are told apart by the
 // unique index on active subscriptions (sync).
 func (b *BillingService) activationRefusal(ctx context.Context, read outbound.BillingProviderSubscription, subject domain.BillingSubject, key domain.BillingPlanKey) (string, error) {
+	// A checkout opened before its repository, organization or enterprise
+	// was deleted, and approved after, pays for nothing: its activation is
+	// refused, and the subscription cancelled.
+	if deletions, ok := b.store.(outbound.SpaceDeletionStore); ok {
+		deleted, err := deletions.BillingSubjectDeleted(ctx, subject)
+		if err != nil {
+			return "", err
+		}
+		if deleted {
+			return "what it was bought for was deleted", nil
+		}
+	}
 	stored, err := b.store.GetBillingSubscription(ctx, domain.BillingProviderPayPal, read.ID)
 	if err == nil && stored.ActivatedAt != nil {
 		return "", nil

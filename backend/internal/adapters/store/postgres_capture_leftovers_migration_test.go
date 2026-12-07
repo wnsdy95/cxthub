@@ -41,7 +41,8 @@ var captureLeftoverChanged = []string{
 // checked on their own.
 var (
 	captureLeftoverLaterTables  = []string{"anchored_session_usage", "billing_subscriptions", "billing_events", "billing_state", "repository_transfers", "storage_repository_accounts", "storage_repository_objects", "storage_repository_ledger", "enterprise_join_requests", "billing_coverage_refunds", "anchored_session_replaced_reports", "setting_change_requests", "setting_change_emails", "collector_names", "upload_tokens", "billing_contracts", "billing_contract_invoices", "billing_contract_events", "enterprise_audit_sinks", "enterprise_audit_outbox", "storage_kept_blobs"}
-	captureLeftoverLaterColumns = map[string][]string{"users": {"show_token_activity"}, "repositories": {"replaced_report_retention_days"}, "repos": {"push_origin_wait_days"},
+	captureLeftoverLaterColumns = map[string][]string{"users": {"show_token_activity"}, "repositories": {"replaced_report_retention_days", "deleted_at", "deleted_by", "purged_at"}, "repos": {"push_origin_wait_days"},
+		"namespaces": {"deleted_at"}, "organizations": {"deleted_at"}, "enterprises": {"deleted_at"},
 		"reported_collectors": {"short_lived", "cloud_provider", "cloud_session", "cloud_transcript", "stopped_at", "stopped_by"}}
 	// The tables a later migration drops: 0194 drops the v2 read index.
 	captureLeftoverLaterDropped = []string{"doc_read_events_v2", "doc_read_indexes_v2"}
@@ -133,9 +134,9 @@ func TestPGDropCaptureLeftoversKeepsWhatStays(test *testing.T) {
 		UpdatedAt: time.Now().UTC().Truncate(time.Second)}); err != nil {
 		test.Fatal(err)
 	}
-	if err := storage.PutSecretsEnvelope(ctx, repo, []byte(`{"version":1}`)); err != nil {
-		test.Fatal(err)
-	}
+	// The repository transaction PutSecretsEnvelope runs in reads a column
+	// 0196 adds, so at 0170 the envelope is written as it would be stored.
+	exec(`INSERT INTO repo_secrets (repo_id, data) VALUES ($1,$2)`, repo, `{"version":1}`)
 
 	// What goes: a capture of that document with its ref, history, archive and
 	// settings object, and a legacy normalization checkpoint of the document.
@@ -195,8 +196,8 @@ func TestPGDropCaptureLeftoversKeepsWhatStays(test *testing.T) {
 	before := captureLeftoverImage(test, ctx, storage)
 
 	users := captureLeftoverText(test, ctx, storage, `SELECT count(*)::text FROM users`)
-	if n, err := storage.ApplyPublicMigrations(ctx, bundle); err != nil || n != 24 {
-		test.Fatal("apply 0171 to 0195 with the operator path", n, err)
+	if n, err := storage.ApplyPublicMigrations(ctx, bundle); err != nil || n != 25 {
+		test.Fatal("apply 0171 to 0196 with the operator path", n, err)
 	}
 	// 0184 adds a column no repository has a value in: no retention period.
 	if set := captureLeftoverText(test, ctx, storage, `SELECT count(*)::text FROM repositories WHERE replaced_report_retention_days IS NOT NULL`); set != "0" {
@@ -238,6 +239,12 @@ func TestPGDropCaptureLeftoversKeepsWhatStays(test *testing.T) {
 	// 0195 adds an empty table and settles no kept report.
 	if added := captureLeftoverText(test, ctx, storage, `SELECT (SELECT count(*) FROM storage_kept_blobs)||' '||(SELECT count(*) FROM anchored_session_replaced_reports WHERE storage_settled)`); added != "0 0" {
 		test.Fatal("0195 lists blobs or settles kept reports", added)
+	}
+	// 0196 adds tombstone columns no row has a value in: nothing is deleted.
+	if deleted := captureLeftoverText(test, ctx, storage, `SELECT (SELECT count(*) FROM repositories WHERE deleted_at IS NOT NULL OR deleted_by IS NOT NULL OR purged_at IS NOT NULL)
+ ||' '||(SELECT count(*) FROM namespaces WHERE deleted_at IS NOT NULL)||' '||(SELECT count(*) FROM organizations WHERE deleted_at IS NOT NULL)
+ ||' '||(SELECT count(*) FROM enterprises WHERE deleted_at IS NOT NULL)`); deleted != "0 0 0 0" {
+		test.Fatal("0196 marked something deleted", deleted)
 	}
 	// 0177 gives a repository without a space its user's personal space;
 	// every repository of the fixture has one already.
@@ -293,7 +300,7 @@ func TestPGDropCaptureLeftoversKeepsWhatStays(test *testing.T) {
  FROM pg_proc function WHERE pronamespace='public'::regnamespace
  AND NOT EXISTS(SELECT 1 FROM pg_depend WHERE classid='pg_proc'::regclass AND objid=function.oid AND deptype='e')
  AND NOT EXISTS(SELECT 1 FROM pg_trigger WHERE tgfoid=function.oid)
- AND proname NOT IN ('cxt_billing_put_policy','cxt_billing_put_repository_policy','cxt_release_repository_path','cxt_reset_catalog','cxt_storage_apply','cxt_storage_move','cxt_storage_reconcile','cxt_storage_refresh_key','cxt_storage_repository_apply','cxt_storage_repository_reconcile','cxt_storage_repository_refresh_key','cxt_storage_settle_repository_measure','cxt_storage_settle_space_measure','prune_doc_read_block_hashes_v3')`); left != "" {
+ AND proname NOT IN ('cxt_billing_put_policy','cxt_billing_put_repository_policy','cxt_purge_deleted_repo','cxt_purge_deleted_repo_rows','cxt_release_deleted_enterprise','cxt_release_deleted_organization','cxt_release_deleted_repository','cxt_release_repository_path','cxt_reset_catalog','cxt_storage_apply','cxt_storage_move','cxt_storage_reconcile','cxt_storage_refresh_key','cxt_storage_repository_apply','cxt_storage_repository_reconcile','cxt_storage_repository_refresh_key','cxt_storage_settle_repository_measure','cxt_storage_settle_space_measure','prune_doc_read_block_hashes_v3')`); left != "" {
 		test.Fatal("functions that nothing calls are left", left)
 	}
 	after := captureLeftoverImage(test, ctx, storage)

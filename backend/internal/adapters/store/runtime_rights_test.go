@@ -27,19 +27,21 @@ const (
 	runtimeRights0192 = "../../../../schemas/db/runtime_rights/0192.sql"
 	runtimeRights0193 = "../../../../schemas/db/runtime_rights/0193.sql"
 	runtimeRights0195 = "../../../../schemas/db/runtime_rights/0195.sql"
+	runtimeRights0196 = "../../../../schemas/db/runtime_rights/0196.sql"
 )
 
 var (
-	runtimeRightsList    = regexp.MustCompile(`(?s)new_tables text\[\] := ARRAY\[(.*?)\];`)
-	runtimeRightsDeletes = regexp.MustCompile(`(?s)deleted_from text\[\] := ARRAY\[(.*?)\];`)
-	runtimeRightsWriters = regexp.MustCompile(`(?s)writers_only text\[\] := ARRAY\[(.*?)\];`)
-	runtimeRightsLater   = regexp.MustCompile(`(?s)later_deletes text\[\] := ARRAY\[(.*?)\];`)
-	runtimeRightsFuncs   = regexp.MustCompile(`(?s)functions text\[\] := ARRAY\[(.*?)\];`)
-	runtimeRightsFunc    = regexp.MustCompile(`'([a-z_][a-z0-9_]*\([a-z, \[\]]*\))'`)
-	migrationCreatesFunc = regexp.MustCompile(`(?im)^\s*CREATE\s+(?:OR\s+REPLACE\s+)?FUNCTION\s+(?:public\.)?([a-z_][a-z0-9_]*)\(([^)]*)\)`)
-	runtimeRightsName    = regexp.MustCompile(`'([a-z_][a-z0-9_]*)'`)
-	migrationCreates     = regexp.MustCompile(`(?im)^\s*CREATE\s+(?:UNLOGGED\s+)?TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?(?:public\.)?([a-z_][a-z0-9_]*)`)
-	migrationDropsTable  = regexp.MustCompile(`(?is)DROP\s+TABLE\s+(?:IF\s+EXISTS\s+)?([a-z0-9_.,\s]+?)\s*(?:;|CASCADE|RESTRICT)`)
+	runtimeRightsList       = regexp.MustCompile(`(?s)new_tables text\[\] := ARRAY\[(.*?)\];`)
+	runtimeRightsDeletes    = regexp.MustCompile(`(?s)deleted_from text\[\] := ARRAY\[(.*?)\];`)
+	runtimeRightsWriters    = regexp.MustCompile(`(?s)writers_only text\[\] := ARRAY\[(.*?)\];`)
+	runtimeRightsLater      = regexp.MustCompile(`(?s)later_deletes text\[\] := ARRAY\[(.*?)\];`)
+	runtimeRightsFuncs      = regexp.MustCompile(`(?s)functions text\[\] := ARRAY\[(.*?)\];`)
+	runtimeRightsFunc       = regexp.MustCompile(`'([a-z_][a-z0-9_]*\([a-z, \[\]]*\))'`)
+	migrationReturnsTrigger = regexp.MustCompile(`(?i)^\s*RETURNS\s+trigger\b`)
+	migrationCreatesFunc    = regexp.MustCompile(`(?im)^\s*CREATE\s+(?:OR\s+REPLACE\s+)?FUNCTION\s+(?:public\.)?([a-z_][a-z0-9_]*)\(([^)]*)\)`)
+	runtimeRightsName       = regexp.MustCompile(`'([a-z_][a-z0-9_]*)'`)
+	migrationCreates        = regexp.MustCompile(`(?im)^\s*CREATE\s+(?:UNLOGGED\s+)?TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?(?:public\.)?([a-z_][a-z0-9_]*)`)
+	migrationDropsTable     = regexp.MustCompile(`(?is)DROP\s+TABLE\s+(?:IF\s+EXISTS\s+)?([a-z0-9_.,\s]+?)\s*(?:;|CASCADE|RESTRICT)`)
 )
 
 // runtimeRightsTables reads the tables a rights script gives rights on.
@@ -206,6 +208,19 @@ func TestRuntimeRights0181NameTheFunctionTheMigrationCreates(t *testing.T) {
 	checkRuntimeRightsFunctions(t, 181, runtimeRights0181, []string{"cxt_release_repository_path(text[], text)"})
 }
 
+// The rights script of migration 0196 names the five functions 0196 creates,
+// in the order the migration creates them, and no other; 0196 creates no
+// table.
+func TestRuntimeRights0196NameTheFunctionsTheMigrationCreates(t *testing.T) {
+	checkRuntimeRightsFunctions(t, 196, runtimeRights0196, []string{
+		"cxt_release_deleted_repository(text)",
+		"cxt_release_deleted_organization(text)",
+		"cxt_release_deleted_enterprise(text)",
+		"cxt_purge_deleted_repo_rows(text, integer)",
+		"cxt_purge_deleted_repo(text)",
+	})
+}
+
 func checkRuntimeRightsFunctions(t *testing.T, migration int, rights string, functions []string) {
 	t.Helper()
 	if created := migrationTables(t, migration, migration); len(created) != 0 {
@@ -220,7 +235,13 @@ func checkRuntimeRightsFunctions(t *testing.T, migration int, rights string, fun
 		t.Fatal(err)
 	}
 	var want []string
-	for _, match := range migrationCreatesFunc.FindAllSubmatch(raw, -1) {
+	for _, at := range migrationCreatesFunc.FindAllSubmatchIndex(raw, -1) {
+		match := [][]byte{raw[at[0]:at[1]], raw[at[2]:at[3]], raw[at[4]:at[5]]}
+		// A trigger function (0196 replaces two) is executed by no
+		// account: it runs when its trigger fires, with no right checked.
+		if migrationReturnsTrigger.Match(raw[at[1]:]) {
+			continue
+		}
 		var types []string
 		for _, argument := range strings.Split(string(match[2]), ",") {
 			fields := strings.Fields(argument)

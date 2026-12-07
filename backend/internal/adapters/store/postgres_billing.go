@@ -469,20 +469,20 @@ func (s *PostgresStore) putBillingPolicy(ctx context.Context, ns string, p domai
 // last column is a repository's space. A repository appears once: one of a
 // space the account manages is not repeated for its membership.
 const billingManaged = `WITH spaces AS (
-	  SELECT n.id, 'user' AS kind, n.slug, coalesce(nullif(u.name,''), n.slug) AS name FROM namespaces n JOIN users u ON u.id=n.user_id WHERE n.kind='user' AND n.user_id=$1
+	  SELECT n.id, 'user' AS kind, n.slug, coalesce(nullif(u.name,''), n.slug) AS name FROM namespaces n JOIN users u ON u.id=n.user_id WHERE n.kind='user' AND n.user_id=$1 AND n.deleted_at IS NULL
 	  UNION ALL
 	  SELECT n.id, 'organization', n.slug, o.name FROM organization_memberships m JOIN organizations o ON o.id=m.organization_id JOIN namespaces n ON n.id=o.namespace_id
-	  WHERE m.user_id=$1 AND m.role='owner')
+	  WHERE m.user_id=$1 AND m.role='owner' AND o.deleted_at IS NULL AND n.deleted_at IS NULL)
 	SELECT 'namespace', sp.id, sp.kind, sp.slug, sp.name, '' FROM spaces sp
 	UNION ALL
-	SELECT 'repository', r.id, 'repository', sp.slug||'/'||r.slug, r.name, sp.id FROM repositories r JOIN spaces sp ON sp.id=r.owner_namespace_id
+	SELECT 'repository', r.id, 'repository', sp.slug||'/'||r.slug, r.name, sp.id FROM repositories r JOIN spaces sp ON sp.id=r.owner_namespace_id WHERE r.deleted_at IS NULL
 	UNION ALL
 	SELECT 'repository', r.id, 'repository', n.slug||'/'||r.slug, r.name, n.id FROM repositories r JOIN namespaces n ON n.id=r.owner_namespace_id
-	WHERE (r.owner_id=$1 OR EXISTS (SELECT 1 FROM memberships rm WHERE rm.repository_id=r.id AND rm.user_id=$1 AND rm.role='owner'))
+	WHERE r.deleted_at IS NULL AND (r.owner_id=$1 OR EXISTS (SELECT 1 FROM memberships rm WHERE rm.repository_id=r.id AND rm.user_id=$1 AND rm.role='owner'))
 	  AND NOT EXISTS (SELECT 1 FROM spaces sp WHERE sp.id=r.owner_namespace_id)
 	UNION ALL
 	SELECT 'enterprise', e.id, 'enterprise', e.slug, coalesce(e.record->>'name', e.slug), '' FROM enterprise_memberships em JOIN enterprises e ON e.id=em.enterprise_id
-	WHERE em.user_id=$1 AND em.role='owner'`
+	WHERE em.user_id=$1 AND em.role='owner' AND e.deleted_at IS NULL`
 
 func (s *PostgresStore) BillingManagedSubjects(ctx context.Context, account string) ([]outbound.BillingSubjectInfo, error) {
 	if strings.TrimSpace(account) == "" {
@@ -544,10 +544,10 @@ func (s *PostgresStore) BillingFindSubject(ctx context.Context, kind domain.Bill
 	case domain.BillingSubjectNamespace:
 		err = s.db(ctx).QueryRow(ctx, `SELECT n.id, n.kind, n.slug, coalesce(nullif(u.name,''), o.name, n.slug) FROM namespaces n
 			LEFT JOIN users u ON n.kind='user' AND u.id=n.user_id LEFT JOIN organizations o ON n.kind<>'user' AND o.namespace_id=n.id
-			WHERE lower(n.slug)=lower($1)`, slug).Scan(&info.Subject.ID, &info.Kind, &info.Slug, &info.Name)
+			WHERE lower(n.slug)=lower($1) AND n.deleted_at IS NULL`, slug).Scan(&info.Subject.ID, &info.Kind, &info.Slug, &info.Name)
 	case domain.BillingSubjectEnterprise:
 		info.Kind = "enterprise"
-		err = s.db(ctx).QueryRow(ctx, `SELECT e.id, e.slug, coalesce(e.record->>'name', e.slug) FROM enterprises e WHERE lower(e.slug)=lower($1)`, slug).Scan(&info.Subject.ID, &info.Slug, &info.Name)
+		err = s.db(ctx).QueryRow(ctx, `SELECT e.id, e.slug, coalesce(e.record->>'name', e.slug) FROM enterprises e WHERE lower(e.slug)=lower($1) AND e.deleted_at IS NULL`, slug).Scan(&info.Subject.ID, &info.Slug, &info.Name)
 	case domain.BillingSubjectRepository:
 		owner, name, ok := strings.Cut(slug, "/")
 		if !ok || owner == "" || name == "" || strings.Contains(name, "/") {
@@ -556,7 +556,7 @@ func (s *PostgresStore) BillingFindSubject(ctx context.Context, kind domain.Bill
 		info.Kind = "repository"
 		var parent string
 		err = s.db(ctx).QueryRow(ctx, `SELECT r.id, n.slug||'/'||r.slug, r.name, n.id FROM repositories r JOIN namespaces n ON n.id=r.owner_namespace_id
-			WHERE lower(n.slug)=lower($1) AND lower(r.slug)=lower($2)`, owner, name).Scan(&info.Subject.ID, &info.Slug, &info.Name, &parent)
+			WHERE lower(n.slug)=lower($1) AND lower(r.slug)=lower($2) AND r.deleted_at IS NULL AND n.deleted_at IS NULL`, owner, name).Scan(&info.Subject.ID, &info.Slug, &info.Name, &parent)
 		info.Parent = &domain.BillingSubject{Kind: domain.BillingSubjectNamespace, ID: parent}
 	default:
 		return outbound.BillingSubjectInfo{}, domain.ErrValidation

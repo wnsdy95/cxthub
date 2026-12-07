@@ -54,8 +54,10 @@ tables of this release (`schemas/db/runtime_rights/0161_0170.sql`,
 `schemas/db/runtime_rights/0187.sql`,
 `schemas/db/runtime_rights/0189.sql`,
 `schemas/db/runtime_rights/0190.sql`,
-`schemas/db/runtime_rights/0192.sql` and
-`schemas/db/runtime_rights/0193.sql`), verify,
+`schemas/db/runtime_rights/0192.sql`,
+`schemas/db/runtime_rights/0193.sql`,
+`schemas/db/runtime_rights/0195.sql` and
+`schemas/db/runtime_rights/0196.sql`), verify,
 then start runtime services with their separate DML credentials. On Render,
 [`render-runtime-rights.yaml`](render-runtime-rights.yaml) gives those rights
 from inside the database's private network, with the IP allow list closed:
@@ -342,6 +344,29 @@ Migration 0190 adds the table of upload tokens. The window is the one for
 `schemas/db/runtime_rights/0190.sql` as the migration principal (or the
 rights job, which runs every script). See
 [Upgrading to 0190](../docs/DATABASE_MIGRATIONS.md#upgrading-to-0190).
+
+### Upgrading a 0195 database to 0196
+
+Migration 0196 lets owners delete repositories, organizations and
+enterprises. The window is the one for 0187 with this release's rights step:
+after `--apply`, run `schemas/db/runtime_rights/0196.sql` as the migration
+principal (or the rights job, which runs every script). The migration changes
+no row and took about 50 ms on a database with 200,000 repositories. Until
+the rights step has run, every deletion answers "internal server error" and
+deletes nothing (the log says `permission denied for function
+cxt_release_deleted_repository`); nothing else changes. Nothing new is
+configured: a deletion cancels PayPal subscriptions with the credentials
+`cxthub-api` already has, and refuses (503) while billing is off and a
+subscription is live.
+
+`cxthub-api` then purges the content of deleted repositories in the
+background (`deleted-repository-maintenance`): once a minute, at most 45 s,
+batches of 200 rows with `lock_timeout` 500 ms and a 250 ms pause. Watch its
+log for `deleted repositories: repository ws_..., holds nothing any more`,
+and for `deleted repository purge failed` (taken again a minute later).
+Deleted content cannot be recovered except from a backup taken before its
+purge; Render's point-in-time recovery restores the whole database. See
+[Upgrading to 0196](../docs/DATABASE_MIGRATIONS.md#upgrading-to-0196).
 
 ### Deploying the release that stops opening by branch push
 

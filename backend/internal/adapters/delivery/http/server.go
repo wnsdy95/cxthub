@@ -822,6 +822,8 @@ func mapError(err error) (code string, status int) {
 		return "webhook_unverified", http.StatusBadRequest
 	case errors.Is(err, domain.ErrSubscriptionExists):
 		return "subscription_exists", http.StatusConflict
+	case errors.Is(err, domain.ErrConfirmationMismatch):
+		return "confirmation_mismatch", http.StatusBadRequest
 	case errors.Is(err, domain.ErrEmailUnavailable):
 		return "email_unavailable", http.StatusServiceUnavailable
 	case errors.Is(err, domain.ErrInvitationRequired):

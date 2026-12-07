@@ -31,7 +31,7 @@ func (s *PostgresStore) RepositoryOrganizationAccess(ctx context.Context, id, ac
 		JOIN organizations o ON o.id=n.organization_id AND o.namespace_id=n.id
 		JOIN organization_memberships m ON m.organization_id=o.id AND m.user_id=$2
 		JOIN organization_policies p ON p.organization_id=o.id
-		WHERE r.id=$1`, id, actor).Scan(&access.RepositoryID, &access.OrganizationNamespaceID, &access.UserID, &access.Role, &access.DefaultRepositoryRole)
+		WHERE r.id=$1 AND r.deleted_at IS NULL AND n.deleted_at IS NULL AND o.deleted_at IS NULL`, id, actor).Scan(&access.RepositoryID, &access.OrganizationNamespaceID, &access.UserID, &access.Role, &access.DefaultRepositoryRole)
 	if errors.Is(mapNoRows(err), domain.ErrNotFound) {
 		return empty, nil
 	}
@@ -113,7 +113,9 @@ func (s *PostgresStore) CreateRepository(ctx context.Context, repositoryRecord d
 	if err := domain.ValidateRepositoryRecord(repositoryRecord); err != nil {
 		return storageWriteError(err)
 	}
-	_, err := s.db(ctx).Exec(ctx,
+	// A deleted repository's row stays as a tombstone, and no write brings
+	// it back: the upsert changes nothing and answers ErrNotFound.
+	tag, err := s.db(ctx).Exec(ctx,
 		`INSERT INTO repositories (id, name, owner_id, slug, owner_username, owner_namespace_id, visibility, secrets_policy, settings_policy, gh_visibility_sync, gh_synced_at, archived, webhook_url, public_role, replaced_report_retention_days)
 		 VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,NULLIF($15::integer,0))
 		 ON CONFLICT (id) DO UPDATE SET name=EXCLUDED.name, slug=EXCLUDED.slug, owner_username=EXCLUDED.owner_username,
@@ -122,8 +124,12 @@ func (s *PostgresStore) CreateRepository(ctx context.Context, repositoryRecord d
 		 owner_id=EXCLUDED.owner_id,
 		 gh_visibility_sync=EXCLUDED.gh_visibility_sync, gh_synced_at=EXCLUDED.gh_synced_at,
 		 archived=EXCLUDED.archived, webhook_url=EXCLUDED.webhook_url, public_role=EXCLUDED.public_role,
-		 replaced_report_retention_days=EXCLUDED.replaced_report_retention_days`,
+		 replaced_report_retention_days=EXCLUDED.replaced_report_retention_days
+		 WHERE repositories.deleted_at IS NULL`,
 		repositoryRecord.ID, repositoryRecord.Name, repositoryRecord.OwnerID, repositoryRecord.Slug, repositoryRecord.OwnerUsername, pgNullableString(repositoryRecord.OwnerNamespaceID), string(repositoryRecord.Visibility), repositoryRecord.SecretsPolicy, repositoryRecord.SettingsPolicy, repositoryRecord.GHVisibilitySync, repositoryRecord.GHSyncedAt, repositoryRecord.Archived, repositoryRecord.WebhookURL, repositoryRecord.PublicRole, repositoryRecord.ReplacedReportRetentionDays)
+	if err == nil && tag.RowsAffected() == 0 {
+		return domain.ErrNotFound
+	}
 	return storageWriteError(mapPGConstraint(err))
 }
 
@@ -132,7 +138,7 @@ func (s *PostgresStore) GetRepository(ctx context.Context, id string) (domain.Re
 		return domain.Repository{}, err
 	}
 	var repositoryRecord domain.Repository
-	err := s.db(ctx).QueryRow(ctx, `SELECT id, name, owner_id, COALESCE(slug,''), COALESCE(owner_username,''), COALESCE(owner_namespace_id,''), COALESCE(visibility,''), COALESCE(secrets_policy,''), COALESCE(settings_policy,''), COALESCE(gh_visibility_sync,false), gh_synced_at, COALESCE(archived,false), COALESCE(webhook_url,''), COALESCE(public_role,''), COALESCE(replaced_report_retention_days,0), created_at FROM repositories WHERE id=$1`, id).
+	err := s.db(ctx).QueryRow(ctx, `SELECT id, name, owner_id, COALESCE(slug,''), COALESCE(owner_username,''), COALESCE(owner_namespace_id,''), COALESCE(visibility,''), COALESCE(secrets_policy,''), COALESCE(settings_policy,''), COALESCE(gh_visibility_sync,false), gh_synced_at, COALESCE(archived,false), COALESCE(webhook_url,''), COALESCE(public_role,''), COALESCE(replaced_report_retention_days,0), created_at FROM repositories WHERE id=$1 AND deleted_at IS NULL`, id).
 		Scan(&repositoryRecord.ID, &repositoryRecord.Name, &repositoryRecord.OwnerID, &repositoryRecord.Slug, &repositoryRecord.OwnerUsername, &repositoryRecord.OwnerNamespaceID, &repositoryRecord.Visibility, &repositoryRecord.SecretsPolicy, &repositoryRecord.SettingsPolicy, &repositoryRecord.GHVisibilitySync, &repositoryRecord.GHSyncedAt, &repositoryRecord.Archived, &repositoryRecord.WebhookURL, &repositoryRecord.PublicRole, &repositoryRecord.ReplacedReportRetentionDays, &repositoryRecord.CreatedAt)
 	if err != nil {
 		return domain.Repository{}, mapNoRows(err)
@@ -151,7 +157,7 @@ func (s *PostgresStore) GetRepositoryByPath(ctx context.Context, ownerUsername, 
 	var repositoryRecord domain.Repository
 	err := s.db(ctx).QueryRow(ctx,
 		`SELECT id, name, owner_id, COALESCE(slug,''), COALESCE(owner_username,''), COALESCE(owner_namespace_id,''), COALESCE(visibility,''), COALESCE(secrets_policy,''), COALESCE(settings_policy,''), COALESCE(gh_visibility_sync,false), gh_synced_at, COALESCE(archived,false), COALESCE(webhook_url,''), COALESCE(public_role,''), COALESCE(replaced_report_retention_days,0), created_at
-		 FROM repositories WHERE owner_username=$1 AND slug=$2`, ownerUsername, slug).
+		 FROM repositories WHERE owner_username=$1 AND slug=$2 AND deleted_at IS NULL`, ownerUsername, slug).
 		Scan(&repositoryRecord.ID, &repositoryRecord.Name, &repositoryRecord.OwnerID, &repositoryRecord.Slug, &repositoryRecord.OwnerUsername, &repositoryRecord.OwnerNamespaceID, &repositoryRecord.Visibility, &repositoryRecord.SecretsPolicy, &repositoryRecord.SettingsPolicy, &repositoryRecord.GHVisibilitySync, &repositoryRecord.GHSyncedAt, &repositoryRecord.Archived, &repositoryRecord.WebhookURL, &repositoryRecord.PublicRole, &repositoryRecord.ReplacedReportRetentionDays, &repositoryRecord.CreatedAt)
 	if errors.Is(mapNoRows(err), domain.ErrNotFound) {
 		if alias, aliasErr := s.repositoryAlias(ctx, "handle:"+ownerUsername, slug); aliasErr == nil {
@@ -176,7 +182,7 @@ func (s *PostgresStore) GetRepositoryByNamespacePath(ctx context.Context, namesp
 	var repositoryRecord domain.Repository
 	err := s.db(ctx).QueryRow(ctx,
 		`SELECT id, name, owner_id, COALESCE(slug,''), COALESCE(owner_username,''), COALESCE(owner_namespace_id,''), COALESCE(visibility,''), COALESCE(secrets_policy,''), COALESCE(settings_policy,''), COALESCE(gh_visibility_sync,false), gh_synced_at, COALESCE(archived,false), COALESCE(webhook_url,''), COALESCE(public_role,''), COALESCE(replaced_report_retention_days,0), created_at
-		 FROM repositories WHERE owner_namespace_id=$1 AND slug=$2`, namespaceID, slug).
+		 FROM repositories WHERE owner_namespace_id=$1 AND slug=$2 AND deleted_at IS NULL`, namespaceID, slug).
 		Scan(&repositoryRecord.ID, &repositoryRecord.Name, &repositoryRecord.OwnerID, &repositoryRecord.Slug, &repositoryRecord.OwnerUsername, &repositoryRecord.OwnerNamespaceID, &repositoryRecord.Visibility, &repositoryRecord.SecretsPolicy, &repositoryRecord.SettingsPolicy, &repositoryRecord.GHVisibilitySync, &repositoryRecord.GHSyncedAt, &repositoryRecord.Archived, &repositoryRecord.WebhookURL, &repositoryRecord.PublicRole, &repositoryRecord.ReplacedReportRetentionDays, &repositoryRecord.CreatedAt)
 	if errors.Is(mapNoRows(err), domain.ErrNotFound) {
 		if alias, aliasErr := s.repositoryAlias(ctx, namespaceID, slug); aliasErr == nil {
@@ -200,7 +206,7 @@ func (s *PostgresStore) ListRepositoriesForUser(ctx context.Context, userID stri
 	}
 	rows, err := s.db(ctx).Query(ctx,
 		`SELECT w.id, w.name, w.owner_id, COALESCE(w.slug,''), COALESCE(w.owner_username,''), COALESCE(w.owner_namespace_id,''), COALESCE(w.visibility,''), COALESCE(w.secrets_policy,''), COALESCE(w.settings_policy,''), COALESCE(w.gh_visibility_sync,false), w.gh_synced_at, COALESCE(w.archived,false), COALESCE(w.webhook_url,''), COALESCE(w.public_role,''), COALESCE(w.replaced_report_retention_days,0), w.created_at FROM repositories w
-		 WHERE w.owner_id=$1 OR EXISTS (SELECT 1 FROM memberships m WHERE m.repository_id=w.id AND m.user_id=$1)
+		 WHERE w.deleted_at IS NULL AND (w.owner_id=$1 OR EXISTS (SELECT 1 FROM memberships m WHERE m.repository_id=w.id AND m.user_id=$1)
  OR EXISTS (SELECT 1 FROM team_repository_grants g
  JOIN organizations o ON o.id=g.organization_id AND o.namespace_id=w.owner_namespace_id
  JOIN effective_team_memberships tm ON tm.team_id=g.team_id AND tm.organization_id=g.organization_id
@@ -210,7 +216,7 @@ func (s *PostgresStore) ListRepositoriesForUser(ctx context.Context, userID stri
  JOIN organizations o ON o.id=n.organization_id AND o.namespace_id=n.id
  JOIN organization_memberships om ON om.organization_id=o.id
  JOIN organization_policies op ON op.organization_id=o.id
- WHERE n.id=w.owner_namespace_id AND n.kind='organization' AND om.user_id=$1 AND (om.role='owner' OR op.default_repository_role<>''))
+ WHERE n.id=w.owner_namespace_id AND n.kind='organization' AND om.user_id=$1 AND (om.role='owner' OR op.default_repository_role<>'')))
  ORDER BY w.created_at`, userID)
 	if err != nil {
 		return nil, err

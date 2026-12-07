@@ -11,6 +11,28 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 - The web app shows the CXTHub logo as its browser tab icon and as the icon
   of a shortcut saved to a phone's home screen.
+- Deleting repositories, organizations and enterprises (owner decision,
+  2026-12-07): `DELETE /api/v1/repositories/{id}`,
+  `/api/v1/organizations/{id}` and `/api/v1/enterprises/{id}`, with the name
+  typed back as `confirm` (400 `confirmation_mismatch` otherwise), answer 204.
+  The repository, organization and enterprise objects say whether the caller
+  may in `can_delete`. A personal repository is deleted by its user; an
+  organization's repository by someone who belongs to it and holds an owner
+  or admin role over it (also an enterprise owner or admin); an organization
+  by its owners, or, in an enterprise, by the enterprise's owners alone; an
+  enterprise by its owners. An organization goes with its repositories, an
+  enterprise with its organizations and theirs. The server decides again in
+  the deletion's transaction. Live PayPal subscriptions are cancelled first,
+  with no refund of the rest of the period; a live operator contract, or a
+  subscription bought meanwhile, refuses the deletion (409), and so does any
+  other PayPal failure (502). What is deleted answers 404 everywhere at once,
+  and its name and old addresses can be used again at once; memberships,
+  teams, invitations, GitHub connections and SSO configuration go in the same
+  transaction, while audit events, billing rows and storage ledgers stay. The
+  API's maintenance then deletes the repository's content a batch at a time;
+  a blob another repository holds stays. Migration 0196 adds the tombstone
+  columns and the functions the deletion goes through; run
+  `schemas/db/runtime_rights/0196.sql` after it.
 
 ### Fixed
 

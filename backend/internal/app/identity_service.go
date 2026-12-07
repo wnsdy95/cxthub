@@ -32,6 +32,7 @@ type IdentityService struct {
 	auditSinkMail            auditSinkMailLimiter
 	enterpriseSettings       EnterpriseSettingsPolicy
 	repositoryStorage        RepositoryStoragePolicy
+	deletionBilling          SpaceDeletionBilling
 }
 
 // NewIdentityService creates an IdentityService.

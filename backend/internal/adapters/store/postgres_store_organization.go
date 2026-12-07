@@ -72,7 +72,7 @@ func (s *PostgresStore) GetNamespace(ctx context.Context, id string) (domain.Nam
 	}
 	var ns domain.Namespace
 	err := s.db(ctx).QueryRow(ctx,
-		`SELECT id, slug, kind, COALESCE(user_id,''), COALESCE(organization_id,''), created_at FROM namespaces WHERE id=$1`, id).
+		`SELECT id, slug, kind, COALESCE(user_id,''), COALESCE(organization_id,''), created_at FROM namespaces WHERE id=$1 AND deleted_at IS NULL`, id).
 		Scan(&ns.ID, &ns.Slug, &ns.Kind, &ns.UserID, &ns.OrganizationID, &ns.CreatedAt)
 	if err != nil {
 		return domain.Namespace{}, mapNoRows(err)
@@ -90,10 +90,10 @@ func (s *PostgresStore) GetNamespaceBySlug(ctx context.Context, slug string) (do
 	var ns domain.Namespace
 	err := s.db(ctx).QueryRow(ctx,
 		`SELECT n.id,n.slug,n.kind,COALESCE(n.user_id,''),COALESCE(n.organization_id,''),n.created_at
-		 FROM namespaces n WHERE n.slug=$1
+		 FROM namespaces n WHERE n.slug=$1 AND n.deleted_at IS NULL
 		 UNION ALL
 		 SELECT n.id,n.slug,n.kind,COALESCE(n.user_id,''),COALESCE(n.organization_id,''),n.created_at
-		 FROM namespace_aliases a JOIN namespaces n ON n.id=a.namespace_id WHERE a.slug=$1
+		 FROM namespace_aliases a JOIN namespaces n ON n.id=a.namespace_id WHERE a.slug=$1 AND n.deleted_at IS NULL
 		 LIMIT 1`, slug).
 		Scan(&ns.ID, &ns.Slug, &ns.Kind, &ns.UserID, &ns.OrganizationID, &ns.CreatedAt)
 	if err != nil {
@@ -239,7 +239,7 @@ func (s *PostgresStore) GetOrganization(ctx context.Context, id string) (domain.
 	if err := domain.ValidateOrganizationID(id); err != nil {
 		return domain.Organization{}, err
 	}
-	return scanOrganization(s.db(ctx).QueryRow(ctx, organizationSelect+` WHERE id=$1`, id))
+	return scanOrganization(s.db(ctx).QueryRow(ctx, organizationSelect+` WHERE id=$1 AND deleted_at IS NULL`, id))
 }
 
 func (s *PostgresStore) GetOrganizationBySlug(ctx context.Context, slug string) (domain.Organization, error) {
@@ -247,7 +247,7 @@ func (s *PostgresStore) GetOrganizationBySlug(ctx context.Context, slug string) 
 		return domain.Organization{}, domain.ErrValidation
 	}
 	return scanOrganization(s.db(ctx).QueryRow(ctx,
-		organizationSelect+` WHERE namespace_id=(
+		organizationSelect+` WHERE deleted_at IS NULL AND namespace_id=(
 			SELECT id FROM namespaces WHERE slug=$1
 			UNION ALL
 			SELECT namespace_id FROM namespace_aliases WHERE slug=$1
@@ -307,7 +307,7 @@ func (s *PostgresStore) ListOrganizationsForUser(ctx context.Context, userID str
 	rows, err := s.db(ctx).Query(ctx,
 		`SELECT e.id,e.namespace_id,e.name,e.slug,COALESCE(e.logo,''),e.created_by,e.created_at
 		 FROM organizations e JOIN organization_memberships m ON m.organization_id=e.id
-		 WHERE m.user_id=$1 ORDER BY e.slug`, userID)
+		 WHERE m.user_id=$1 AND e.deleted_at IS NULL ORDER BY e.slug`, userID)
 	if err != nil {
 		return nil, err
 	}
@@ -502,7 +502,7 @@ func (s *PostgresStore) ListRepositoriesForNamespace(ctx context.Context, namesp
 	}
 	rows, err := s.db(ctx).Query(ctx,
 		`SELECT id,name,owner_id,COALESCE(slug,''),COALESCE(owner_username,''),COALESCE(owner_namespace_id,''),COALESCE(visibility,''),COALESCE(secrets_policy,''),COALESCE(settings_policy,''),COALESCE(gh_visibility_sync,false),gh_synced_at,COALESCE(archived,false),COALESCE(webhook_url,''),COALESCE(public_role,''),COALESCE(replaced_report_retention_days,0),created_at
-		 FROM repositories WHERE owner_namespace_id=$1 ORDER BY created_at`, namespaceID)
+		 FROM repositories WHERE owner_namespace_id=$1 AND deleted_at IS NULL ORDER BY created_at`, namespaceID)
 	if err != nil {
 		return nil, err
 	}
@@ -535,7 +535,7 @@ func (s *PostgresStore) CreateOrganizationRepositoryWithAudit(ctx context.Contex
 	defer func() { _ = tx.Rollback(ctx) }()
 	var organizationID string
 	if err := tx.QueryRow(ctx,
-		`SELECT organization_id FROM namespaces WHERE id=$1 AND kind='organization' FOR SHARE`, repository.OwnerNamespaceID).
+		`SELECT organization_id FROM namespaces WHERE id=$1 AND kind='organization' AND deleted_at IS NULL FOR SHARE`, repository.OwnerNamespaceID).
 		Scan(&organizationID); err != nil {
 		return mapNoRows(err)
 	}

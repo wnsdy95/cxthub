@@ -46,6 +46,7 @@ func (s *Server) registerEnterpriseRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/v1/enterprises", s.requireUser(s.createEnterprise))
 	mux.HandleFunc("GET /api/v1/enterprises/{enterpriseID}", s.requireUser(s.getEnterprise))
 	mux.HandleFunc("PATCH /api/v1/enterprises/{enterpriseID}", s.requireUser(s.patchEnterprise))
+	mux.HandleFunc("DELETE /api/v1/enterprises/{enterpriseID}", s.requireUser(s.deleteEnterprise))
 	mux.HandleFunc("GET /api/v1/enterprises/{enterpriseID}/members", s.requireUser(s.listEnterpriseMembers))
 	mux.HandleFunc("PUT /api/v1/enterprises/{enterpriseID}/members/{userID}", s.requireUser(s.putEnterpriseMember))
 	mux.HandleFunc("DELETE /api/v1/enterprises/{enterpriseID}/members/{userID}", s.requireUser(s.deleteEnterpriseMember))
@@ -93,7 +94,11 @@ func (s *Server) createEnterprise(w http.ResponseWriter, r *http.Request) {
 func (s *Server) getEnterprise(w http.ResponseWriter, r *http.Request) {
 	u, _ := userFrom(r.Context())
 	out, err := s.id.GetEnterprise(r.Context(), u.ID, r.PathValue("enterpriseID"))
-	s.respond(w, out, err)
+	if err != nil {
+		s.respond(w, enterpriseView{}, err)
+		return
+	}
+	s.respond(w, s.enterpriseView(r.Context(), u.ID, out), nil)
 }
 func (s *Server) patchEnterprise(w http.ResponseWriter, r *http.Request) {
 	var body app.EnterprisePatch

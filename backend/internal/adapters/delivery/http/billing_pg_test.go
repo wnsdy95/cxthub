@@ -76,6 +76,7 @@ func newBillingPG(t *testing.T, promotion time.Time) *billingPG {
 	server := NewServer(app.NewService(st, st, st), ids)
 	server.SetBilling(billing)
 	ids.SetEnterpriseSettingsPolicy(billing)
+	ids.SetSpaceDeletionBilling(billing)
 	return &billingPG{t: t, ctx: ctx, st: st, db: db, ids: ids, fake: fake, billing: billing, handler: server.Handler()}
 }
 

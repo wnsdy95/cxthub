@@ -31,7 +31,7 @@ func (s *PostgresStore) RepositoryStorage(ctx context.Context, repositoryID stri
 		LEFT JOIN storage_accounts sa ON sa.namespace_id=w.owner_namespace_id
 		LEFT JOIN namespaces n ON n.id=w.owner_namespace_id
 		LEFT JOIN enterprise_organizations eo ON n.kind='organization' AND eo.organization_id=n.organization_id
-		WHERE w.id=$1`, repositoryID).Scan(&namespace,
+		WHERE w.id=$1 AND w.deleted_at IS NULL`, repositoryID).Scan(&namespace,
 		&own.Policy.Plan, &own.Policy.IncludedBytes, &own.Policy.GraceBytes, &own.Policy.GraceUntil, &own.CurrentBytes, &own.Unmeasured,
 		&space.Policy.Plan, &space.Policy.IncludedBytes, &space.Policy.PayAsYouGo, &space.Policy.MaxBytes, &space.Policy.GraceBytes, &space.Policy.GraceUntil, &space.CurrentBytes, &space.Unmeasured,
 		&enterprise)

@@ -176,7 +176,7 @@ func (s *PostgresStore) WithinRepositoryMetadata(ctx context.Context, repository
 		return err
 	}
 	var id string
-	if err = tx.QueryRow(ctx, `SELECT id FROM repositories WHERE id=$1 FOR UPDATE`, repository).Scan(&id); err != nil {
+	if err = tx.QueryRow(ctx, `SELECT id FROM repositories WHERE id=$1 AND deleted_at IS NULL FOR UPDATE`, repository).Scan(&id); err != nil {
 		return mapNoRows(err)
 	}
 	bound := context.WithValue(ctx, repositoryTxKey{}, &repositoryTx{Tx: tx, owner: s, repository: repository})

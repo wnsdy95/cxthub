@@ -117,8 +117,14 @@ func (s *PostgresStore) WithinRepository(ctx context.Context, repo domain.Conten
 		return mapNoRows(err)
 	}
 	if repository != "" {
-		if err = tx.QueryRow(ctx, `SELECT id FROM repositories WHERE id=$1 FOR SHARE`, repository).Scan(&id); err != nil {
+		var deleted bool
+		if err = tx.QueryRow(ctx, `SELECT id, deleted_at IS NOT NULL FROM repositories WHERE id=$1 FOR SHARE`, repository).Scan(&id, &deleted); err != nil {
 			return mapNoRows(err)
+		}
+		// A deleted repository's content is not there any more for anyone
+		// but the purge (migration 0196).
+		if deleted && ctx.Value(purgeDeletedKey{}) == nil {
+			return domain.ErrNotFound
 		}
 	}
 	bound := context.WithValue(ctx, repositoryTxKey{}, &repositoryTx{Tx: tx, owner: s, repo: repo})
