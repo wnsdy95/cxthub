@@ -314,6 +314,25 @@ func (b *BillingService) Catalog() domain.BillingCatalog {
 	return out
 }
 
+// awaitingApproval reports whether a checkout still waits for the payer at
+// PayPal: it is pending or approved, younger than billingPendingApproval (an
+// older one is no longer refreshed and may never leave the store), and no other
+// subscription of the subject activated after it was created.
+func awaitingApproval(s domain.BillingSubscription, subs []domain.BillingSubscription, now time.Time) bool {
+	if s.Status != domain.BillingApprovalPending && s.Status != domain.BillingApproved {
+		return false
+	}
+	if !s.CreatedAt.After(now.Add(-billingPendingApproval)) {
+		return false
+	}
+	for _, o := range subs {
+		if o.SubscriptionID != s.SubscriptionID && o.ActivatedAt != nil && o.ActivatedAt.After(s.CreatedAt) {
+			return false
+		}
+	}
+	return true
+}
+
 func everActivated(subs []domain.BillingSubscription) bool {
 	for _, s := range subs {
 		if s.ActivatedAt != nil {
@@ -401,7 +420,7 @@ func (b *BillingService) space(ctx context.Context, info outbound.BillingSubject
 	out.PromotionEligible = b.config.Promotion.Active(now) && !everActivated(subs) && !promotionUsed
 	for i := range subs {
 		s := subs[i]
-		if s.Status == domain.BillingApprovalPending || s.Status == domain.BillingApproved {
+		if awaitingApproval(s, subs, now) {
 			out.PendingApproval = true
 		}
 		if !enterprisePlan && out.Subscription == nil && (s.SubscriptionID == out.Entitlement.SubscriptionID || (out.Entitlement.SubscriptionID == "" && s.ActivatedAt != nil)) {

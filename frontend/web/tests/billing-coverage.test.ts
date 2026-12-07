@@ -35,3 +35,18 @@ test('an organization its enterprise covers shows the Enterprise plan and how th
   }
   assert.match(shown, /\$16\.00/, 'the amount refunded is shown');
 });
+
+test('an organization its enterprise no longer covers tells the refund in the past tense', () => {
+  const gone = space({ subject: { kind: 'namespace', id: 'ns_gone' }, kind: 'organization', slug: 'gone', name: 'gone',
+    coverage_refund: { subscription_id: 'I-gone', ended_at: '2026-12-07T09:00:00Z', state: 'refunded', currency: 'USD', paid_cents: 1000, refund_cents: 774 } });
+  const shown = render([gone]);
+  assert.ok(shown.includes('$7.74'), 'the amount refunded is shown');
+  assert.match(shown, /was on its enterprise(&#x27;|')s Enterprise plan from/, 'the past tense is told');
+  assert.ok(!shown.includes('covers this organization since'), 'the present tense is not told');
+});
+  const present = translate('en', 'billing.coverageRefund_refunded', { date: '', amount: '$7.74' });
+  assert.ok(shown.includes('$7.74'), 'the amount refunded is shown');
+  assert.ok(shown.includes(past.split('{date}').join('').slice(-40).replace(/'/g, '&#x27;')) || shown.includes(past.slice(-40)), 'the past tense is told');
+  assert.ok(!shown.includes('covers this organization since'), 'the present tense is not told');
+  assert.ok(present.length > 0);
+});

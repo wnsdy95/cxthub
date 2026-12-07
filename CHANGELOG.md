@@ -12,6 +12,13 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - The web app shows the CXTHub logo as its browser tab icon and as the icon
   of a shortcut saved to a phone's home screen.
 
+### Fixed
+
+- The billing page no longer says a payment waits for approval at PayPal after
+  an abandoned checkout is older than 72 hours or a later subscription of the
+  same space activated, and an organization removed from its enterprise no
+  longer reads as still covered by its Enterprise plan.
+
 ## [0.3.5] - 2026-12-06
 
 ### Added
