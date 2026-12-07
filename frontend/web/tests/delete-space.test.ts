@@ -42,7 +42,7 @@ test('the repository control is there when allowed, disabled until the name is t
   const shown = render(createElement(DeleteRepository, { repository: { ...repository, can_delete: true } }));
   assert.match(shown, /Delete this repository/);
   assert.match(shown, /Type &quot;acme\/app&quot; to confirm/);
-  assert.match(shown, /sessions, notes, members, teams and settings/);
+  assert.match(shown, /sessions, notes, members and settings/);
   assert.match(shown, /cannot be undone/);
   assert.match(shown, /cancelled at once, and the rest of the paid period is not refunded/);
   assert.match(shown, /name can be used again right away/);
