@@ -1334,6 +1334,10 @@ export const ko = {
     coverageRefund_refunded: "{date}에 엔터프라이즈의 Enterprise가 적용되어 이 조직의 요금제가 끝났습니다. 남은 기간에 해당하는 {amount}를 PayPal로 환불했습니다.",
     coverageRefund_none: "{date}에 엔터프라이즈의 Enterprise가 적용되어 이 조직의 요금제가 끝났습니다. 결제된 남은 기간이 없어 환불할 금액이 없습니다.",
     coverageRefund_manual: "{date}에 엔터프라이즈의 Enterprise가 적용되어 이 조직의 요금제가 끝났습니다. 남은 기간에 해당하는 {amount}는 PayPal이 자동으로 환불하지 않아 운영자가 직접 환불합니다.",
+    coverageRefundPast_pending: "이 조직은 {date}부터 엔터프라이즈의 Enterprise를 적용받았고, 그때 조직의 요금제가 끝났습니다. 그 남은 기간을 환불하는 중입니다.",
+    coverageRefundPast_refunded: "이 조직은 {date}부터 엔터프라이즈의 Enterprise를 적용받았고, 그때 조직의 요금제가 끝났습니다. 그 남은 기간에 해당하는 {amount}를 PayPal로 환불했습니다.",
+    coverageRefundPast_none: "이 조직은 {date}부터 엔터프라이즈의 Enterprise를 적용받았고, 그때 조직의 요금제가 끝났습니다. 결제된 남은 기간이 없어 환불할 금액이 없습니다.",
+    coverageRefundPast_manual: "이 조직은 {date}부터 엔터프라이즈의 Enterprise를 적용받았고, 그때 조직의 요금제가 끝났습니다. 그 남은 기간에 해당하는 {amount}는 PayPal이 자동으로 환불하지 않아 운영자가 직접 환불합니다.",
   },
   oauth: {
     title: '에이전트에 맥락 읽기 권한을 연결할까요?',

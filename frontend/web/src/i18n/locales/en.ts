@@ -1331,6 +1331,10 @@ export const en: Messages = {
     coverageRefund_refunded: "The enterprise's Enterprise plan covers this organization since {date}, and its own plan ended. {amount} for the rest of its period was refunded through PayPal.",
     coverageRefund_none: "The enterprise's Enterprise plan covers this organization since {date}, and its own plan ended. Nothing paid was left of its period to refund.",
     coverageRefund_manual: "The enterprise's Enterprise plan covers this organization since {date}, and its own plan ended. PayPal does not refund the {amount} for the rest of its period on its own; the operator refunds it.",
+    coverageRefundPast_pending: "This organization was on its enterprise's Enterprise plan from {date}, and its own plan ended then. The rest of that period is being refunded.",
+    coverageRefundPast_refunded: "This organization was on its enterprise's Enterprise plan from {date}, and its own plan ended then. {amount} for the rest of that period was refunded through PayPal.",
+    coverageRefundPast_none: "This organization was on its enterprise's Enterprise plan from {date}, and its own plan ended then. Nothing paid was left of that period to refund.",
+    coverageRefundPast_manual: "This organization was on its enterprise's Enterprise plan from {date}, and its own plan ended then. PayPal does not refund the {amount} for the rest of that period on its own; the operator refunds it.",
   },
   oauth: {
     title: 'Connect read-only context to this agent?',

@@ -234,7 +234,7 @@ function PlanControls({ space, preset, open: openFirst }: { space: BillingSpace;
     {space.ends_at && <p>{t('billing.endsAt', { date: date(space.ends_at) })}</p>}
     {space.pending_approval && <p className="hint">{t('billing.pending')}</p>}
     {space.covered_by && <p className="hint">{t(`billing.coveredBy_${space.covered_by}`)}</p>}
-    {space.coverage_refund && space.kind === 'organization' && <p className="hint" role="status">{t(`billing.coverageRefund_${space.coverage_refund.state}`, {
+    {space.coverage_refund && space.kind === 'organization' && <p className="hint" role="status">{t(`billing.${space.covered_by === 'enterprise' ? 'coverageRefund' : 'coverageRefundPast'}_${space.coverage_refund.state}`, {
       date: date(space.coverage_refund.ended_at),
       amount: refundAmount(space.coverage_refund.refund_cents),
     })}</p>}
