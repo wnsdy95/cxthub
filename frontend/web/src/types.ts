@@ -54,6 +54,8 @@ export interface Repository {
   /** Server-computed direct/team/Organization Owner permission for the caller. */
   effective_role?: '' | 'viewer' | 'puller' | 'member' | 'maintainer' | 'owner';
   can_transfer_ownership?: boolean;
+  /** Server-computed: the caller may delete this repository. Absent or false shows no delete control. */
+  can_delete?: boolean;
   id: string;
   name: string;
   owner_id: string;
@@ -99,6 +101,8 @@ export type OrganizationRole = 'member' | 'admin' | 'owner';
 
 export interface Organization {
   effective_role?: OrganizationRole;
+  /** Server-computed: the caller may delete this organization. Absent or false shows no delete control. */
+  can_delete?: boolean;
   id: string;
   namespace_id: string;
   name: string;
@@ -307,7 +311,7 @@ export interface Team {
 export interface TeamMembership { source?: 'github'; team_id: string; organization_id: string; user_id: string; role: 'member' | 'maintainer'; created_at: string }
 export interface TeamRepositoryGrant { team_id: string; organization_id: string; repository_id: string; role: import('./roles').Role; created_at: string }
 export interface EnterprisePolicy { repository_creation: 'admins' | 'members'; allow_public_repositories: boolean; allow_break_glass: boolean }
-export interface Enterprise { id: string; name: string; slug: string; logo?: string; policy: EnterprisePolicy; created_by: string; created_at: string }
+export interface Enterprise { can_delete?: boolean; id: string; name: string; slug: string; logo?: string; policy: EnterprisePolicy; created_by: string; created_at: string }
 export interface EnterpriseMembership { user?: Pick<User, 'id' | 'username' | 'name' | 'nickname'>; enterprise_id: string; user_id: string; role: 'owner' | 'admin' | 'member'; created_at: string }
 export interface EnterpriseAuditEvent { id: string; enterprise_id: string; actor_id: string; action: string; target_id: string; created_at: string }
 

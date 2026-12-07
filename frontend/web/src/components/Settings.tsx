@@ -3,6 +3,7 @@ import { MCPApplications } from './MCPApplications';
 import { UploadTokens } from './UploadTokens';
 import { GitHubAccount } from './GitHubAccount';
 import { TransferNamespace } from './NamespaceAdministration';
+import { DeleteRepository } from './DeleteSpace';
 import { NotificationHistory } from './NotificationHistory';
 import { PersonalStorageUsage } from './StorageUsage';
 import { RepositoryStorageUsage } from './RepositoryStorage';
@@ -693,6 +694,7 @@ export function RepositorySettings({ repositoryMetadata }: { repositoryMetadata:
                 <SlugSection repositoryMetadata={repositoryMetadata} />
                 <TransferNamespace key={repositoryMetadata.owner_namespace_id} repository={repositoryMetadata} />
                 {repositoryMetadata.can_transfer_ownership && <TransferSection repositoryMetadata={repositoryMetadata} members={members} onDone={() => {}} />}
+                <DeleteRepository repository={repositoryMetadata} />
               </section>
     </form>
   );

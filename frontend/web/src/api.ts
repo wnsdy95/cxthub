@@ -349,6 +349,13 @@ export const api = {
     call<Repository>('PATCH', `/repositories/${encodeURIComponent(repositoryId)}`, patch),
   transferRepository: (repositoryId: string, toUserId: string) =>
     call<Repository>('POST', `/repositories/${encodeURIComponent(repositoryId)}/transfer`, { to_user_id: toUserId }),
+  // Deleting is final; the server checks the typed name again and answers 204.
+  deleteRepository: (repositoryId: string, confirm: string) =>
+    call<null>('DELETE', `/repositories/${encodeURIComponent(repositoryId)}`, { confirm }),
+  deleteOrganization: (organizationId: string, confirm: string) =>
+    call<null>('DELETE', `/organizations/${encodeURIComponent(organizationId)}`, { confirm }),
+  deleteEnterprise: (enterpriseId: string, confirm: string) =>
+    call<null>('DELETE', `/enterprises/${encodeURIComponent(enterpriseId)}`, { confirm }),
   syncVisibility: (repositoryId: string) => call<Repository>('POST', `/repositories/${encodeURIComponent(repositoryId)}/sync-visibility`),
   listMembers: (repositoryId: string) => call<Membership[]>('GET', `/repositories/${encodeURIComponent(repositoryId)}/members`),
   listInvites: (repositoryId: string) => call<Invite[] | null>('GET', `/repositories/${encodeURIComponent(repositoryId)}/invites`),
