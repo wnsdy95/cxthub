@@ -295,6 +295,24 @@ func (s *IdentityService) DeleteEnterprise(ctx context.Context, actor, enterpris
 // decides again in the identity transaction, where it ends the plans and
 // deletes. A subscription bought in between refuses the deletion, which is
 // then tried again.
+// deletionRepositoryLimit is how many repositories one deletion deletes at
+// most. They are all deleted in one transaction under the exclusive identity
+// lock, which every upload waits for.
+const deletionRepositoryLimit = 500
+
+// checkDeletionSize refuses a deletion of more repositories than
+// deletionRepositoryLimit (or the limit a test sets).
+func (s *IdentityService) checkDeletionSize(scope deletionScope) error {
+	limit := s.deletionRepositoryLimit
+	if limit <= 0 {
+		limit = deletionRepositoryLimit
+	}
+	if len(scope.repositories) > limit {
+		return fmt.Errorf("%w: %w", domain.ErrConflict, domain.ErrDeletionTooLarge)
+	}
+	return nil
+}
+
 func (s *IdentityService) deleteSpace(ctx context.Context, actor string, decide func(context.Context) (deletionScope, error)) error {
 	store, transactional := s.spaceDeletionStore()
 	if store == nil || !transactional {
@@ -302,6 +320,10 @@ func (s *IdentityService) deleteSpace(ctx context.Context, actor string, decide 
 	}
 	scope, err := decide(ctx)
 	if err != nil {
+		return err
+	}
+	// Before anything is cancelled at PayPal.
+	if err := s.checkDeletionSize(scope); err != nil {
 		return err
 	}
 	now := time.Now().UTC()
@@ -319,9 +341,12 @@ func (s *IdentityService) deleteSpace(ctx context.Context, actor string, decide 
 		}
 		cancelled[id] = true
 	}
-	return s.withIdentity(ctx, func(ctx context.Context) error {
+	err = s.withIdentity(ctx, func(ctx context.Context) error {
 		scope, err := decide(ctx)
 		if err != nil {
+			return err
+		}
+		if err := s.checkDeletionSize(scope); err != nil {
 			return err
 		}
 		now := time.Now().UTC()
@@ -330,6 +355,12 @@ func (s *IdentityService) deleteSpace(ctx context.Context, actor string, decide 
 		}
 		return s.applyDeletion(ctx, store, actor, scope, now)
 	})
+	if err != nil && len(cancelled) > 0 {
+		// Nothing was deleted, but PayPal has cancelled: a retry takes the
+		// cancelled subscriptions as done.
+		return fmt.Errorf("%w (its paid plans were already cancelled at PayPal; deleting it again takes them as cancelled)", err)
+	}
+	return err
 }
 
 // liveBillingStatus is a PayPal subscription that renews, or may: it is

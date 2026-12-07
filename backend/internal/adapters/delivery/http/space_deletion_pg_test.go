@@ -221,7 +221,10 @@ func TestPGSpaceDeletionDecidesAgainInItsTransaction(t *testing.T) {
 			t.Error(err)
 		}
 	}})
-	if status, out := f.deleteSpace("/api/v1/repositories/"+first.ID, bobToken, org.Slug+"/first"); status != http.StatusForbidden {
+	// PayPal cancelled before the refusal: the error says a retry takes it
+	// as cancelled.
+	if status, out := f.deleteSpace("/api/v1/repositories/"+first.ID, bobToken, org.Slug+"/first"); status != http.StatusForbidden ||
+		!strings.Contains(errorMessage(out), "already cancelled at PayPal; deleting it again") {
 		t.Fatalf("deletion by an admin demoted meanwhile: %d %v", status, out)
 	}
 	if _, err := f.st.GetRepository(f.ctx, first.ID); err != nil {
@@ -235,7 +238,8 @@ func TestPGSpaceDeletionDecidesAgainInItsTransaction(t *testing.T) {
 		}
 	}})
 	status, out := f.deleteSpace("/api/v1/organizations/"+org.ID, aliceToken, org.Slug)
-	if status != http.StatusConflict || !strings.Contains(errorMessage(out), "subscription was bought") {
+	if status != http.StatusConflict || !strings.Contains(errorMessage(out), "subscription was bought") ||
+		!strings.Contains(errorMessage(out), "already cancelled at PayPal") {
 		t.Fatalf("deletion with a subscription bought meanwhile: %d %v", status, out)
 	}
 	if _, err := f.st.GetOrganization(f.ctx, org.ID); err != nil {

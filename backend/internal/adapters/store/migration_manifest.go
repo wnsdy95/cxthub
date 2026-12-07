@@ -13,7 +13,7 @@ import (
 	"strings"
 )
 
-const releasedMigrationCatalogSHA256 = "4c0001ae13442e1390b01b62194cdbda9a4ece3f28f1835fd4fb26329f2ccac7"
+const releasedMigrationCatalogSHA256 = "0e539c433203c558fa44b5d2db76c55c80573e611704e51897886205f93dd0ab"
 
 var ErrSchemaMismatch = errors.New("database schema is incompatible")
 

@@ -58,8 +58,9 @@ func (s *PostgresStore) DeleteRepositoryRecord(ctx context.Context, repositoryID
 		return err
 	}
 	// The reservation trigger keeps the old address as an alias when the
-	// slug changes; the definer function deletes every alias after it.
-	tag, err := s.db(ctx).Exec(ctx, `UPDATE repositories SET deleted_at=$2, deleted_by=$3, slug='', owner_username=''
+	// slug changes; the definer function deletes every alias after it. The
+	// webhook URL may hold a secret: it goes too.
+	tag, err := s.db(ctx).Exec(ctx, `UPDATE repositories SET deleted_at=$2, deleted_by=$3, slug='', owner_username='', webhook_url=''
 		WHERE id=$1 AND deleted_at IS NULL`, repositoryID, at.UTC(), actor)
 	if err != nil {
 		return mapPGConstraint(err)
@@ -73,9 +74,11 @@ func (s *PostgresStore) DeleteRepositoryRecord(ctx context.Context, repositoryID
 
 // DeleteOrganizationRecord tombstones an organization and its namespace,
 // whose repositories are all deleted already: the slug becomes
-// domain.DeletedSlug, and its members, teams, policies, aliases, GitHub
+// domain.DeletedSlug, and its members, teams, policies, aliases (the old
+// addresses kept under its namespace and slugs among them), GitHub
 // connection, enterprise link, join requests and invitations are deleted.
-// Its audit log stays.
+// Its audit log stays. The definer function reads the slugs it releases, so
+// it runs before they are scrubbed.
 func (s *PostgresStore) DeleteOrganizationRecord(ctx context.Context, organizationID string, at time.Time) error {
 	if err := domain.ValidateOrganizationID(organizationID); err != nil {
 		return err
@@ -84,20 +87,26 @@ func (s *PostgresStore) DeleteOrganizationRecord(ctx context.Context, organizati
 		return err
 	}
 	var namespaceID string
-	err := s.db(ctx).QueryRow(ctx, `UPDATE organizations SET deleted_at=$2, slug=$3 WHERE id=$1 AND deleted_at IS NULL RETURNING namespace_id`,
-		organizationID, at.UTC(), domain.DeletedSlug(organizationID)).Scan(&namespaceID)
+	err := s.db(ctx).QueryRow(ctx, `UPDATE organizations SET deleted_at=$2 WHERE id=$1 AND deleted_at IS NULL RETURNING namespace_id`,
+		organizationID, at.UTC()).Scan(&namespaceID)
 	if err != nil {
 		return mapPGConstraint(mapNoRows(err))
 	}
-	tag, err := s.db(ctx).Exec(ctx, `UPDATE namespaces SET deleted_at=$2, slug=$3 WHERE id=$1 AND organization_id=$4 AND deleted_at IS NULL`,
-		namespaceID, at.UTC(), domain.DeletedSlug(namespaceID), organizationID)
+	tag, err := s.db(ctx).Exec(ctx, `UPDATE namespaces SET deleted_at=$2 WHERE id=$1 AND organization_id=$3 AND deleted_at IS NULL`,
+		namespaceID, at.UTC(), organizationID)
 	if err != nil {
 		return mapPGConstraint(err)
 	}
 	if tag.RowsAffected() != 1 {
 		return fmt.Errorf("%w: the organization's namespace is missing", domain.ErrIntegrity)
 	}
-	_, err = s.db(ctx).Exec(ctx, `SELECT cxt_release_deleted_organization($1)`, organizationID)
+	if _, err := s.db(ctx).Exec(ctx, `SELECT cxt_release_deleted_organization($1)`, organizationID); err != nil {
+		return mapPGConstraint(err)
+	}
+	if _, err := s.db(ctx).Exec(ctx, `UPDATE organizations SET slug=$2 WHERE id=$1`, organizationID, domain.DeletedSlug(organizationID)); err != nil {
+		return mapPGConstraint(err)
+	}
+	_, err = s.db(ctx).Exec(ctx, `UPDATE namespaces SET slug=$2 WHERE id=$1`, namespaceID, domain.DeletedSlug(namespaceID))
 	return mapPGConstraint(err)
 }
 

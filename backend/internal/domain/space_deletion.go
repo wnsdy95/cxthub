@@ -18,6 +18,10 @@ var ErrDeletionContract = errors.New("an operator contract pays for this; contac
 // was bought for something it deletes: the deletion is tried again.
 var ErrDeletionSubscriptionAppeared = errors.New("a subscription was bought while this was being deleted; try again")
 
+// ErrDeletionTooLarge is a deletion of more repositories than one deletion
+// deletes at once (an organization's or an enterprise's).
+var ErrDeletionTooLarge = errors.New("too many repositories to delete at once; delete some repositories first")
+
 // RepositoryDeletionAuthority is what a user holds that decides whether they
 // may delete a repository.
 type RepositoryDeletionAuthority struct {

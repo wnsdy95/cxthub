@@ -21,8 +21,9 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   or admin role over it (also an enterprise owner or admin); an organization
   by its owners, or, in an enterprise, by the enterprise's owners alone; an
   enterprise by its owners. An organization goes with its repositories, an
-  enterprise with its organizations and theirs. The server decides again in
-  the deletion's transaction. Live PayPal subscriptions are cancelled first,
+  enterprise with its organizations and theirs, at most 500 repositories at
+  once (409 otherwise). The server decides again in the deletion's
+  transaction. Live PayPal subscriptions are cancelled first,
   with no refund of the rest of the period; a live operator contract, or a
   subscription bought meanwhile, refuses the deletion (409), and so does any
   other PayPal failure (502). What is deleted answers 404 everywhere at once,

@@ -33,6 +33,8 @@ type IdentityService struct {
 	enterpriseSettings       EnterpriseSettingsPolicy
 	repositoryStorage        RepositoryStoragePolicy
 	deletionBilling          SpaceDeletionBilling
+	// deletionRepositoryLimit replaces deletionRepositoryLimit in tests.
+	deletionRepositoryLimit int
 }
 
 // NewIdentityService creates an IdentityService.

@@ -7,8 +7,9 @@ SET LOCAL lock_timeout='5s';
 -- 404 for it from then on. Its name is scrubbed in the same transaction
 -- (a namespace or enterprise slug becomes deleted-<id>, which no real slug
 -- can be since a slug has no underscore; a repository's slug and owner handle
--- become empty), so the name can be used again at once. Audit events, billing
--- rows and the storage ledgers stay with the tombstone as history.
+-- become empty, and so does its webhook URL, which may hold a secret), so the
+-- name can be used again at once. Audit events, billing rows and the storage
+-- ledgers stay with the tombstone as history.
 --
 -- repositories.deleted_by is the user who deleted it, and purged_at says the
 -- maintenance has deleted its content: the repos rows (the content store) of
@@ -25,13 +26,16 @@ SET LOCAL lock_timeout='5s';
 -- refuse a repository, organization or enterprise that is not deleted:
 --
 --   cxt_release_deleted_repository(id)    the aliases (old addresses),
---     invites, break-glass grants, team grants, memberships and pending
+--     invites (an invite to several repositories moves to another of them),
+--     break-glass grants, team grants, memberships and pending
 --     notifications of a deleted repository. Called after the slug is
 --     scrubbed, since the reservation trigger keeps the old address then.
 --   cxt_release_deleted_organization(id)  the memberships, teams, policies,
---     break-glass grants, namespace aliases, GitHub connection, enterprise
---     link, join requests and invitations of a deleted organization whose
---     repositories are all deleted.
+--     break-glass grants, namespace aliases, the old addresses kept under its
+--     namespace and slugs (of repositories that moved out too), GitHub
+--     connection, enterprise link, join requests and invitations of a
+--     deleted organization whose repositories are all deleted. Called before
+--     the slug is scrubbed, since it reads the slug.
 --   cxt_release_deleted_enterprise(id)    the memberships, organization
 --     links, slug aliases, domains, OIDC, SAML and federation rows, owner
 --     recovery, assurances, join requests and invitations of a deleted
@@ -114,9 +118,19 @@ BEGIN
     RAISE EXCEPTION USING ERRCODE = '55000', MESSAGE = 'the repository is not deleted';
   END IF;
   DELETE FROM repository_path_aliases WHERE repository_id = released_id;
-  DELETE FROM repository_invite_targets t
-   WHERE t.repository_id = released_id
-      OR t.token IN (SELECT token FROM invites WHERE repository_id = released_id);
+  -- An invite to several repositories (from the ownership migration) loses
+  -- only this one: an invite made for it moves to the first of its other
+  -- targets still there, and goes only when none is left.
+  DELETE FROM repository_invite_targets WHERE repository_id = released_id;
+  UPDATE invites i SET repository_id = moved.repository_id
+    FROM (SELECT DISTINCT ON (t.token) t.token, t.repository_id
+            FROM repository_invite_targets t
+            JOIN invites v ON v.token = t.token AND v.repository_id = released_id
+            JOIN repositories r ON r.id = t.repository_id AND r.deleted_at IS NULL
+           ORDER BY t.token, t.repository_id) moved
+   WHERE i.token = moved.token;
+  DELETE FROM repository_invite_targets t USING invites i
+   WHERE i.token = t.token AND i.repository_id = released_id;
   DELETE FROM invites WHERE repository_id = released_id;
   DELETE FROM organization_break_glass_grants WHERE repository_id = released_id;
   DELETE FROM team_repository_grants WHERE repository_id = released_id;
@@ -129,12 +143,17 @@ CREATE FUNCTION cxt_release_deleted_organization(released_id text) RETURNS void
 LANGUAGE plpgsql SECURITY DEFINER SET search_path = public, pg_temp AS $$
 DECLARE
   released_namespace text;
+  released_slug text;
 BEGIN
-  SELECT o.namespace_id INTO released_namespace
+  SELECT o.namespace_id, n.slug INTO released_namespace, released_slug
     FROM organizations o JOIN namespaces n ON n.id = o.namespace_id
    WHERE o.id = released_id AND o.deleted_at IS NOT NULL AND n.deleted_at IS NOT NULL;
   IF NOT FOUND THEN
     RAISE EXCEPTION USING ERRCODE = '55000', MESSAGE = 'the organization is not deleted';
+  END IF;
+  -- Its slug is read here, so it is released before the slug is scrubbed.
+  IF released_slug = 'deleted-' || released_namespace THEN
+    RAISE EXCEPTION USING ERRCODE = '55000', MESSAGE = 'release the organization before its slug is scrubbed';
   END IF;
   IF EXISTS (SELECT 1 FROM repositories WHERE owner_namespace_id = released_namespace AND deleted_at IS NULL) THEN
     RAISE EXCEPTION USING ERRCODE = '55000', MESSAGE = 'the organization still has a repository';
@@ -145,6 +164,15 @@ BEGIN
   DELETE FROM organization_break_glass_grants WHERE organization_id = released_id;
   DELETE FROM github_team_members WHERE namespace_id = released_namespace OR organization_id = released_id;
   DELETE FROM github_connections WHERE id = released_namespace;
+  -- The old addresses of repositories that moved out of the organization
+  -- stay under its namespace and under handle:<slug> for its slug and every
+  -- slug it had (0054), and would lead to them from an organization that
+  -- takes the name again. A slug is unique across users, namespaces and
+  -- namespace aliases, so these keys are this organization's alone.
+  DELETE FROM repository_path_aliases
+   WHERE namespace_key = released_namespace
+      OR namespace_key = 'handle:' || released_slug
+      OR namespace_key IN (SELECT 'handle:' || slug FROM namespace_aliases WHERE namespace_id = released_namespace);
   DELETE FROM namespace_aliases WHERE namespace_id = released_namespace;
   DELETE FROM enterprise_join_requests WHERE organization_id = released_id;
   DELETE FROM enterprise_organizations WHERE organization_id = released_id;

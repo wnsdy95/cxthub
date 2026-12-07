@@ -58,7 +58,7 @@ and offline tooling; production roots do not receive its apply capability.
 This source release requires the complete 195-file SQL bundle, from
 `0001_init.sql` through `0196_delete_spaces.sql` (0186 is not used).
 Its catalog digest is
-`4c0001ae13442e1390b01b62194cdbda9a4ece3f28f1835fd4fb26329f2ccac7`, matching
+`0e539c433203c558fa44b5d2db76c55c80573e611704e51897886205f93dd0ab`, matching
 `releasedMigrationCatalogSHA256` in
 `backend/internal/adapters/store/migration_manifest.go`. Ship that exact bundle
 with the corresponding API, MCP, worker and operator artifacts. The current
@@ -808,22 +808,31 @@ so that they let the memberships of a deleted organization or enterprise go.
 
 What one deletion does, in one transaction under the identity lock:
 
+- **At most 500 repositories.** A deletion of an organization or enterprise
+  with more is refused with 409 (`too many repositories to delete at once;
+  delete some repositories first`) before anything is cancelled, since every
+  upload waits for the identity lock meanwhile.
 - **Billing first.** A live operator contract (`cxt-admin billing-contract`)
   refuses the deletion with 409 until the operator ends it. A live PayPal
   subscription of what is deleted is cancelled before the transaction
   (reason `Deleted on CXTHub`); one PayPal already cancelled counts as done.
   Any other PayPal failure refuses the deletion (502, or 503 without billing)
   and nothing is deleted. A subscription that became live meanwhile refuses
-  it with 409. The subscription rows stay, marked cancelled; a checkout
+  it with 409. When the transaction fails after a cancellation, the error
+  says the plans were cancelled already; deleting again takes them as
+  cancelled. The subscription rows stay, marked cancelled; a checkout
   approved later for a deleted subject is refused at activation.
 - **The tombstone.** The row stays with `deleted_at` (and `deleted_by` for a
   repository). Its name is scrubbed: an organization's, namespace's or
   enterprise's slug becomes `deleted-<id>`, which no slug can be; a
-  repository's slug and owner handle become empty. Its old addresses and
-  slug aliases are deleted. The name and every old address can be taken again
-  at once.
+  repository's slug, owner handle and webhook URL become empty. Its old
+  addresses and slug aliases are deleted, and so are the old addresses that
+  repositories which moved out of a deleted organization left under its
+  namespace and slugs. The name and every old address can be taken again at
+  once.
 - **What granted something on it** is deleted: memberships, teams and their
-  grants, policies, invitations and invites, break-glass grants, GitHub
+  grants, policies, invitations and invites (an invite to several
+  repositories moves to another of them), break-glass grants, GitHub
   bindings and the organization's GitHub connection, the enterprise's
   organization links, join requests, domains, OIDC, SAML and federation
   configuration and their sealed secrets, owner recovery and assurances.

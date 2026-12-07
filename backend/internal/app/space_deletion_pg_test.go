@@ -271,6 +271,7 @@ func TestPGSpaceDeletionPurgeKeepsTheBlobsOthersHold(t *testing.T) {
 		output_tokens, input_tokens, cache_write_tokens, cache_read_tokens, messages)
 		SELECT $1,'claude','doomed-session',$2,timestamptz '2026-01-01 00:00:00+00' + n * interval '15 minutes',0,0,1,1,0,0,1
 		FROM generate_series(1,250) n`, string(doomedRepo), owner.ID)
+	f.exec(`UPDATE repositories SET webhook_url='https://hooks.example.test/secret-token' WHERE id=$1`, doomed.ID)
 	if err := f.s.DeleteRepository(ctx, owner.ID, doomed.ID, org.Slug+"/"+doomed.Slug); err != nil {
 		t.Fatal(err)
 	}
@@ -304,8 +305,9 @@ func TestPGSpaceDeletionPurgeKeepsTheBlobsOthersHold(t *testing.T) {
 		string(shared), string(only), string(doomedRepo), string(keptRepo)); got != "1,0,0,1,0,1,0" {
 		t.Fatalf("after the purge (shared blob, only blob, doomed grants, kept grant, doomed store, kept store, doomed secrets): %s", got)
 	}
-	if got := f.text(`SELECT concat_ws(',', slug, (deleted_at IS NOT NULL)::text, (purged_at IS NOT NULL)::text, deleted_by) FROM repositories WHERE id=$1`, doomed.ID); got != ",true,true,"+owner.ID {
-		t.Fatalf("the tombstone: %s", got)
+	// The tombstone keeps its name for the audit log, not its webhook URL.
+	if got := f.text(`SELECT concat_ws(',', slug, (deleted_at IS NOT NULL)::text, (purged_at IS NOT NULL)::text, deleted_by, webhook_url, name) FROM repositories WHERE id=$1`, doomed.ID); got != ",true,true,"+owner.ID+",,"+doomed.Name {
+		t.Fatalf("the tombstone (slug, deleted, purged, by, webhook, name): %s", got)
 	}
 	if err := f.st.WithinRepository(ctx, keptRepo, func(context.Context) error { return nil }); err != nil {
 		t.Fatalf("the kept repository after the purge: %v", err)
@@ -426,5 +428,118 @@ func TestPGSpaceDeletionNamesAreReusable(t *testing.T) {
 	}
 	if n := f.text(`SELECT count(*)::text FROM organization_audit_events WHERE organization_id=$1 AND action IN ('organization.deleted','repository.deleted')`, org.ID); n != "2" {
 		t.Fatalf("organization audit events: %s", n)
+	}
+}
+
+// A repository that moved out of an organization leaves its old address
+// under the organization's namespace and under each of its slugs (0054).
+// Deleting the organization releases them: an organization that takes one
+// of its names again does not lead to the repository, which keeps its own
+// address.
+func TestPGSpaceDeletionForgetsTheAddressesOfRepositoriesThatMovedOut(t *testing.T) {
+	f := newSpaceDeletionPG(t)
+	ctx := f.ctx
+	owner, next := f.user("moved-owner"), f.user("moved-next")
+	oldSlug, slug := "acme-old-"+suffix(), "acme-"+suffix()
+	acme := f.organization(owner, oldSlug)
+	moved := f.repository(owner, acme, "foo")
+	if _, err := f.s.RenameCollaborationSpace(ctx, owner.ID, "organization", acme.ID, oldSlug, slug); err != nil {
+		t.Fatal(err)
+	}
+	acme.Slug = slug
+	other := f.organization(owner, "other-"+suffix())
+	request, err := f.s.RequestRepositoryTransfer(ctx, owner.ID, moved.ID, acme.NamespaceID, moved.Slug, other.Slug)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.s.AcceptRepositoryTransfer(ctx, owner.ID, request.ID); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{oldSlug, slug} {
+		if got, err := f.st.GetRepositoryByPath(ctx, name, "foo"); err != nil || got.ID != moved.ID {
+			t.Fatalf("before the deletion, %s/foo: %+v %v", name, got, err)
+		}
+	}
+	if err := f.s.DeleteOrganization(ctx, owner.ID, acme.ID, acme.Slug); err != nil {
+		t.Fatal(err)
+	}
+	if left := f.text(`SELECT count(*)::text FROM repository_path_aliases WHERE namespace_key = ANY($1::text[])`,
+		[]string{acme.NamespaceID, "handle:" + slug, "handle:" + oldSlug}); left != "0" {
+		t.Fatalf("%s old addresses are left under the deleted organization", left)
+	}
+	for _, name := range []string{slug, oldSlug} {
+		f.organization(next, name)
+		if got, err := f.st.GetRepositoryByPath(ctx, name, "foo"); !errors.Is(err, domain.ErrNotFound) {
+			t.Fatalf("%s/foo, taken again, leads to %+v (%v)", name, got, err)
+		}
+	}
+	if got, err := f.st.GetRepositoryByPath(ctx, other.Slug, "foo"); err != nil || got.ID != moved.ID {
+		t.Fatalf("the moved repository's own address: %+v %v", got, err)
+	}
+}
+
+// An invite to several repositories (from the ownership migration) loses only
+// the deleted one and moves to another of them; an invite to the deleted
+// repository alone goes.
+func TestPGSpaceDeletionKeepsInvitesToOtherRepositories(t *testing.T) {
+	f := newSpaceDeletionPG(t)
+	ctx := f.ctx
+	owner := f.user("invites-owner")
+	org := f.organization(owner, "invites-"+suffix())
+	doomed, kept := f.repository(owner, org, "doomed"), f.repository(owner, org, "kept")
+	shared, alone := domain.NewID("inv_"), domain.NewID("inv_")
+	f.exec(`INSERT INTO invites(token, repository_id, email, created_by) VALUES ($1,$3,'shared@example.test',$4),($2,$3,'alone@example.test',$4)`,
+		shared, alone, doomed.ID, owner.ID)
+	f.exec(`INSERT INTO repository_invite_targets(token, repository_id) VALUES ($1,$2),($1,$3),($4,$2)`, shared, doomed.ID, kept.ID, alone)
+	if err := f.s.DeleteRepository(ctx, owner.ID, doomed.ID, org.Slug+"/"+doomed.Slug); err != nil {
+		t.Fatal(err)
+	}
+	if got := f.text(`SELECT concat_ws(',', (SELECT repository_id FROM invites WHERE token=$1),
+		(SELECT string_agg(repository_id, ' ') FROM repository_invite_targets WHERE token=$1),
+		(SELECT count(*) FROM invites WHERE token=$2), (SELECT count(*) FROM repository_invite_targets WHERE token=$2))`, shared, alone); got != kept.ID+","+kept.ID+",0,0" {
+		t.Fatalf("the invites (shared invite's repository, its targets, the other invite, its targets): %s", got)
+	}
+}
+
+type recordedDeletionBilling struct{ cancelled []string }
+
+func (b *recordedDeletionBilling) CancelForDeletion(_ context.Context, id string) error {
+	b.cancelled = append(b.cancelled, id)
+	return nil
+}
+
+// An organization with more repositories than one deletion deletes is
+// refused before anything is cancelled at PayPal, and nothing is deleted.
+func TestPGSpaceDeletionRefusesTooManyRepositoriesAtOnce(t *testing.T) {
+	f := newSpaceDeletionPG(t)
+	ctx := f.ctx
+	owner := f.user("many-owner")
+	org := f.organization(owner, "many-"+suffix())
+	for _, name := range []string{"one", "two", "three"} {
+		f.repository(owner, org, name)
+	}
+	now := time.Now().UTC()
+	plan := domain.BillingSubscription{Provider: domain.BillingProviderPayPal, SubscriptionID: domain.NewID("I-"),
+		Subject: domain.BillingSubject{Kind: domain.BillingSubjectNamespace, ID: org.NamespaceID}, CreatedBy: owner.ID, PlanID: "P-TEST",
+		Tier: domain.BillingTierPro, Interval: domain.BillingMonthly, Quantity: 1, Status: domain.BillingActive, ActivatedAt: &now}
+	if _, err := f.st.SaveBillingSubscription(ctx, plan); err != nil {
+		t.Fatal(err)
+	}
+	billing := &recordedDeletionBilling{}
+	f.s.SetSpaceDeletionBilling(billing)
+	f.s.deletionRepositoryLimit = 2
+	err := f.s.DeleteOrganization(ctx, owner.ID, org.ID, org.Slug)
+	if !errors.Is(err, domain.ErrConflict) || !errors.Is(err, domain.ErrDeletionTooLarge) || len(billing.cancelled) != 0 {
+		t.Fatalf("three repositories with a limit of two: %v, cancelled %v", err, billing.cancelled)
+	}
+	if _, err := f.st.GetOrganization(ctx, org.ID); err != nil {
+		t.Fatalf("the refused deletion deleted: %v", err)
+	}
+	f.s.deletionRepositoryLimit = 3
+	if err := f.s.DeleteOrganization(ctx, owner.ID, org.ID, org.Slug); err != nil {
+		t.Fatal(err)
+	}
+	if len(billing.cancelled) != 1 || billing.cancelled[0] != plan.SubscriptionID {
+		t.Fatalf("cancelled at PayPal: %v", billing.cancelled)
 	}
 }
