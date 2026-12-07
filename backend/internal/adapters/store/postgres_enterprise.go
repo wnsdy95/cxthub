@@ -44,7 +44,7 @@ func (s *PostgresStore) GetEnterprise(ctx context.Context, id string) (domain.En
 		return domain.Enterprise{}, err
 	}
 	var e domain.Enterprise
-	err := s.db(ctx).QueryRow(ctx, `SELECT record FROM enterprises WHERE id=$1`, id).Scan(&e)
+	err := s.db(ctx).QueryRow(ctx, `SELECT record FROM enterprises WHERE id=$1 AND deleted_at IS NULL`, id).Scan(&e)
 	if err != nil {
 		return e, mapNoRows(err)
 	}
@@ -58,7 +58,7 @@ func (s *PostgresStore) GetEnterpriseBySlug(ctx context.Context, slug string) (d
 		return domain.Enterprise{}, domain.ErrValidation
 	}
 	var id string
-	if err := s.db(ctx).QueryRow(ctx, `SELECT id FROM enterprises WHERE slug=$1 UNION ALL SELECT enterprise_id FROM enterprise_slug_aliases WHERE slug=$1 LIMIT 1`, slug).Scan(&id); err != nil {
+	if err := s.db(ctx).QueryRow(ctx, `SELECT id FROM enterprises WHERE slug=$1 AND deleted_at IS NULL UNION ALL SELECT enterprise_id FROM enterprise_slug_aliases WHERE slug=$1 LIMIT 1`, slug).Scan(&id); err != nil {
 		return domain.Enterprise{}, mapNoRows(err)
 	}
 	return s.GetEnterprise(ctx, id)
@@ -67,7 +67,7 @@ func (s *PostgresStore) ListEnterprisesForUser(ctx context.Context, user string)
 	if err := domain.ValidateExternalID(user); err != nil {
 		return nil, err
 	}
-	rows, err := s.db(ctx).Query(ctx, `SELECT record FROM enterprises e WHERE EXISTS(SELECT 1 FROM enterprise_memberships m WHERE m.enterprise_id=e.id AND m.user_id=$1) OR EXISTS(SELECT 1 FROM enterprise_organizations eo JOIN organization_memberships om ON om.organization_id=eo.organization_id WHERE eo.enterprise_id=e.id AND om.user_id=$1) ORDER BY slug`, user)
+	rows, err := s.db(ctx).Query(ctx, `SELECT record FROM enterprises e WHERE e.deleted_at IS NULL AND (EXISTS(SELECT 1 FROM enterprise_memberships m WHERE m.enterprise_id=e.id AND m.user_id=$1) OR EXISTS(SELECT 1 FROM enterprise_organizations eo JOIN organization_memberships om ON om.organization_id=eo.organization_id WHERE eo.enterprise_id=e.id AND om.user_id=$1)) ORDER BY slug`, user)
 	if err != nil {
 		return nil, err
 	}

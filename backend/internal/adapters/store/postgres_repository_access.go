@@ -22,7 +22,7 @@ func (s *PostgresStore) LockRepositoryAccess(ctx context.Context, repository, ac
 		return err
 	}
 	var id string
-	if err := s.db(ctx).QueryRow(ctx, `SELECT id FROM repositories WHERE id=$1 FOR SHARE`, repository).Scan(&id); err != nil {
+	if err := s.db(ctx).QueryRow(ctx, `SELECT id FROM repositories WHERE id=$1 AND deleted_at IS NULL FOR SHARE`, repository).Scan(&id); err != nil {
 		return mapNoRows(err)
 	}
 	err := s.db(ctx).QueryRow(ctx, `SELECT user_id FROM memberships WHERE repository_id=$1 AND user_id=$2 FOR SHARE`, repository, actor).Scan(&id)

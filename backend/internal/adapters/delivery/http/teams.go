@@ -144,11 +144,13 @@ type repositoryAccessView struct {
 	domain.Repository
 	EffectiveRole        domain.MemberRole `json:"effective_role"`
 	CanTransferOwnership bool              `json:"can_transfer_ownership"`
+	CanDelete            bool              `json:"can_delete"`
 }
 
 func (s *Server) repositoryAccess(ctx context.Context, actor string, repository domain.Repository) repositoryAccessView {
 	role, _ := s.id.RoleOf(ctx, repository.ID, actor)
-	return repositoryAccessView{Repository: repository, EffectiveRole: role, CanTransferOwnership: s.id.CanTransferOwnership(ctx, repository.ID, actor)}
+	return repositoryAccessView{Repository: repository, EffectiveRole: role, CanTransferOwnership: s.id.CanTransferOwnership(ctx, repository.ID, actor),
+		CanDelete: s.canDeleteRepository(ctx, repository.ID, actor)}
 }
 func (s *Server) repositoryAccessList(ctx context.Context, actor string, repositories []domain.Repository) []repositoryAccessView {
 	out := make([]repositoryAccessView, 0, len(repositories))

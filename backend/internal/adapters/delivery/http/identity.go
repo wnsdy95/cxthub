@@ -249,6 +249,7 @@ func (s *Server) registerIdentity(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/v1/public/namespaces/{slug}", s.optionalUser(s.publicNamespace))
 	mux.HandleFunc("POST /api/v1/repositories", s.requireUser(s.signedInRateLimit(repositoryCreationRoute, repositoryCreations, time.Hour, s.createRepository)))
 	mux.HandleFunc("PATCH /api/v1/repositories/{repositoryID}", s.requireUser(s.patchRepository))
+	mux.HandleFunc("DELETE /api/v1/repositories/{repositoryID}", s.requireUser(s.deleteRepository))
 	mux.HandleFunc("POST /api/v1/repositories/{repositoryID}/transfer", s.requireUser(s.transferRepository))
 	mux.HandleFunc("POST /api/v1/repositories/{repositoryID}/sync-visibility", s.requireUser(s.syncVisibility))
 	mux.HandleFunc("GET /api/v1/repositories", s.requireUser(s.listRepositories))
@@ -275,6 +276,7 @@ func (s *Server) registerIdentity(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/v1/organizations", s.requireUser(s.listOrganizations))
 	mux.HandleFunc("GET /api/v1/organizations/{organizationID}", s.requireUser(s.getOrganization))
 	mux.HandleFunc("PATCH /api/v1/organizations/{organizationID}", s.requireUser(s.patchOrganization))
+	mux.HandleFunc("DELETE /api/v1/organizations/{organizationID}", s.requireUser(s.deleteOrganization))
 	mux.HandleFunc("GET /api/v1/public/organizations/{slug}", s.optionalUser(s.publicOrganization))
 	mux.HandleFunc("GET /api/v1/organizations/{organizationID}/members", s.requireUser(s.listOrganizationMembers))
 	mux.HandleFunc("PATCH /api/v1/organizations/{organizationID}/members/{userID}", s.requireUser(s.patchOrganizationMember))
@@ -778,12 +780,17 @@ func (s *Server) listOrganizations(w http.ResponseWriter, r *http.Request) {
 func (s *Server) getOrganization(w http.ResponseWriter, r *http.Request) {
 	user, _ := userFrom(r.Context())
 	organizationID := r.PathValue("organizationID")
+	// A deleted organization is not found, for its former members too.
+	organization, err := s.id.GetOrganization(r.Context(), organizationID)
+	if err != nil {
+		s.respond(w, organizationView{}, err)
+		return
+	}
 	if _, ok := s.id.OrganizationRoleOf(r.Context(), organizationID, user.ID); !ok {
 		s.respond(w, domain.Organization{}, domain.ErrForbidden)
 		return
 	}
-	organization, err := s.id.GetOrganization(r.Context(), organizationID)
-	s.respond(w, organization, err)
+	s.respond(w, s.organizationView(r.Context(), user.ID, organization), nil)
 }
 
 func (s *Server) patchOrganization(w http.ResponseWriter, r *http.Request) {

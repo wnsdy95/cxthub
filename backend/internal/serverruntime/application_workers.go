@@ -76,5 +76,6 @@ func newApplicationWorkers(storage store.Store, config ApplicationWorkerConfig) 
 		{name: "storage-maintenance", run: maintenanceWorkers.Storage.Run},
 		{name: "chunk-maintenance", run: maintenanceWorkers.Chunks.Run},
 		{name: "replaced-report-maintenance", run: maintenanceWorkers.Replaced.Run},
+		{name: "deleted-repository-maintenance", run: maintenanceWorkers.Deleted.Run},
 	}...), nil
 }

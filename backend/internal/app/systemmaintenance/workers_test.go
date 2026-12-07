@@ -126,6 +126,8 @@ func TestOwnersContainOnlyTheirNarrowStore(test *testing.T) {
 		{owner: reflect.TypeOf(systemmaintenance.Storage{}), store: reflect.TypeOf((*systemmaintenance.StorageStore)(nil)).Elem(), values: map[string]reflect.Type{"measure": reflect.TypeOf((*systemmaintenance.StorageMeasureStore)(nil)).Elem(), "pending": reflect.TypeOf(int64(0))}},
 		{owner: reflect.TypeOf(systemmaintenance.Chunks{}), store: reflect.TypeOf((*systemmaintenance.ChunkStore)(nil)).Elem(), values: map[string]reflect.Type{"cleanup": cleanup}},
 		{owner: reflect.TypeOf(systemmaintenance.Replaced{}), store: reflect.TypeOf((*systemmaintenance.ReplacedStore)(nil)).Elem()},
+		// The purge of deleted repositories also keeps its pause between batches.
+		{owner: reflect.TypeOf(systemmaintenance.Deleted{}), store: reflect.TypeOf((*systemmaintenance.DeletedStore)(nil)).Elem(), values: map[string]reflect.Type{"pause": reflect.TypeOf(time.Duration(0))}},
 	} {
 		if fixture.owner.NumField() != 1+len(fixture.values) {
 			test.Fatal("owner retained dependencies beyond its narrow store", fixture.owner)
@@ -149,6 +151,7 @@ func TestOwnersContainOnlyTheirNarrowStore(test *testing.T) {
 		{config: reflect.TypeOf(systemmaintenance.StorageConfig{})},
 		{config: reflect.TypeOf(systemmaintenance.ChunksConfig{}), values: map[string]reflect.Type{"Cleanup": cleanup}},
 		{config: reflect.TypeOf(systemmaintenance.ReplacedConfig{})},
+		{config: reflect.TypeOf(systemmaintenance.DeletedConfig{}), values: map[string]reflect.Type{"Pause": reflect.TypeOf(time.Duration(0))}},
 	} {
 		config := fixture.config
 		if config.NumField() != 2+len(fixture.values) || config.Field(0).Name != "Profile" || config.Field(0).Type != reflect.TypeOf(systemmaintenance.Profile("")) || config.Field(1).Name != "Store" {

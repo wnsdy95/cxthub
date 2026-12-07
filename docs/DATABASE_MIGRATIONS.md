@@ -55,10 +55,10 @@ and offline tooling; production roots do not receive its apply capability.
 
 ## Current release catalog
 
-This source release requires the complete 194-file SQL bundle, from
-`0001_init.sql` through `0195_storage_kept_documents.sql` (0186 is not used).
+This source release requires the complete 195-file SQL bundle, from
+`0001_init.sql` through `0196_delete_spaces.sql` (0186 is not used).
 Its catalog digest is
-`c3342b12659bfe0aad4326bbab61b2a3ccd55434a22e193fd86aea33ca587678`, matching
+`0e539c433203c558fa44b5d2db76c55c80573e611704e51897886205f93dd0ab`, matching
 `releasedMigrationCatalogSHA256` in
 `backend/internal/adapters/store/migration_manifest.go`. Ship that exact bundle
 with the corresponding API, MCP, worker and operator artifacts. The current
@@ -171,6 +171,20 @@ memory grants of the capture approach, documents no session report of their
 repository names, and search rows no event uses.
 `schemas/db/cleanup/cleanup_measure.sql` measures both beforehand, read
 only. Follow [Upgrading to 0194](#upgrading-to-0194).
+
+**`0196_delete_spaces.sql` deletes nothing itself, but from this release the
+server deletes data when an owner asks.** The migration adds tombstone
+columns (`deleted_at` on `repositories`, `organizations`, `enterprises` and
+`namespaces`; `deleted_by` and `purged_at` on `repositories`), NULL in every
+row, and the functions the deletion and the purge go through. A deleted
+repository, organization or enterprise keeps its row, answered 404 from then
+on, and what granted something on it is deleted in the same transaction; the
+content of a deleted repository (its content stores and every document,
+session, Git record, secret and setting they hold) is then deleted by the
+API's maintenance, a batch at a time. A blob another repository still holds
+stays. There is no undo: a deleted repository's content comes back only from
+a backup taken before its purge. Follow
+[Upgrading to 0196](#upgrading-to-0196).
 
 There is no automatic destructive schema downgrade. Do not remove Codex
 settings, edit migration receipts, rewrite historical SQL, or point an old
@@ -539,6 +553,27 @@ Without it every session upload in a repository with a kept report answers
 "internal server error" (the log says `permission denied for table
 storage_kept_blobs`).
 
+Migration 0196 creates no table. It creates five functions through which the
+server deletes what a deleted repository, organization or enterprise granted,
+and then the content of a deleted repository:
+`cxt_release_deleted_repository`, `cxt_release_deleted_organization`,
+`cxt_release_deleted_enterprise`, `cxt_purge_deleted_repo_rows` and
+`cxt_purge_deleted_repo`. Like 0181's, they run with the rights of the
+principal that applied the migration, each refuses what is not marked
+deleted, and their execution is revoked from `PUBLIC`. Its script gives a
+principal that writes `repos` the right to execute them and nothing on the
+tables they delete from; a principal that only reads `repos` (the MCP
+server's) gets nothing. The columns 0196 adds need no grant.
+
+```sh
+psql "$CXT_POSTGRES_DSN" -v ON_ERROR_STOP=1 -f schemas/db/runtime_rights/0196.sql
+```
+
+Without it every deletion answers "internal server error" and deletes
+nothing (the log says `permission denied for function
+cxt_release_deleted_repository`, or the organization's or enterprise's);
+every other request works.
+
 ## Operator image and invocation
 
 `deploy/Dockerfile.migrate` builds only the PostgreSQL-tagged `cxt-admin` executable
@@ -748,6 +783,102 @@ with its owners and rights, rotate the epoch of every restored repository as
 for [Upgrading to 0171](#upgrading-to-0171), and start the previous release
 against it. What was written after the backup is lost; the usage comes back
 when each cxt uploads its sessions again.
+
+### Upgrading to 0196
+
+A database that holds 0195 needs only 0196. From this release an owner can
+delete a repository, an organization or an enterprise
+(`DELETE /api/v1/repositories/{id}`, `/api/v1/organizations/{id}` and
+`/api/v1/enterprises/{id}`, with the name typed back as `confirm`; the
+responses say who may in `can_delete`). Who may: for a personal repository,
+its user; for an organization's repository, someone who belongs to the
+organization or to the repository and is its owner, an owner or admin of the
+organization, or an owner or admin of the organization's enterprise (an
+admin may delete a private repository they cannot read); for an
+organization, its owners, or, when it is in an enterprise, the enterprise's
+owners alone; for an enterprise, its owners. The server decides again inside
+the deletion transaction.
+
+0196 changes no row. It adds `repositories.deleted_at`, `deleted_by` and
+`purged_at` and `deleted_at` on `organizations`, `enterprises` and
+`namespaces`, all NULL; the partial index `repositories_unpurged_tombstones`;
+the five functions of the rights step; and replaces the last-owner functions
+`cxt_require_organization_owner` and `cxt_require_enterprise_account_owner`
+so that they let the memberships of a deleted organization or enterprise go.
+
+What one deletion does, in one transaction under the identity lock:
+
+- **At most 500 repositories.** A deletion of an organization or enterprise
+  with more is refused with 409 (`too many repositories to delete at once;
+  delete some repositories first`) before anything is cancelled, since every
+  upload waits for the identity lock meanwhile.
+- **Billing first.** A live operator contract (`cxt-admin billing-contract`)
+  refuses the deletion with 409 until the operator ends it. A live PayPal
+  subscription of what is deleted is cancelled before the transaction
+  (reason `Deleted on CXTHub`); one PayPal already cancelled counts as done.
+  Any other PayPal failure refuses the deletion (502, or 503 without billing)
+  and nothing is deleted. A subscription that became live meanwhile refuses
+  it with 409. When the transaction fails after a cancellation, the error
+  says the plans were cancelled already; deleting again takes them as
+  cancelled. The subscription rows stay, marked cancelled; a checkout
+  approved later for a deleted subject is refused at activation.
+- **The tombstone.** The row stays with `deleted_at` (and `deleted_by` for a
+  repository). Its name is scrubbed: an organization's, namespace's or
+  enterprise's slug becomes `deleted-<id>`, which no slug can be; a
+  repository's slug, owner handle and webhook URL become empty. Its old
+  addresses and slug aliases are deleted, and so are the old addresses that
+  repositories which moved out of a deleted organization left under its
+  namespace and slugs. The name and every old address can be taken again at
+  once.
+- **What granted something on it** is deleted: memberships, teams and their
+  grants, policies, invitations and invites (an invite to several
+  repositories moves to another of them), break-glass grants, GitHub
+  bindings and the organization's GitHub connection, the enterprise's
+  organization links, join requests, domains, OIDC, SAML and federation
+  configuration and their sealed secrets, owner recovery and assurances.
+  Pending repository transfers are cancelled.
+- **What stays as history:** audit events (`repository.deleted`,
+  `organization.deleted`, `enterprise.deleted`, in the organization's and the
+  enterprise's logs), billing rows and the storage ledgers. An enterprise's
+  audit sink stays until its outbox is delivered.
+- An organization is deleted with its repositories, an enterprise with its
+  organizations and theirs.
+
+The content of a deleted repository is deleted afterwards by the API's
+maintenance (`deleted-repository-maintenance`, once a minute for at most
+45 s): per content store, its blob grants (each blob no repository holds any
+more goes with them; a blob another repository holds stays), then its
+sessions, notes, reports, document jobs, Git records, secrets and settings,
+children first, then the content store itself. Each batch deletes at most 200
+rows in its own transaction with `lock_timeout` 500 ms, and the worker pauses
+250 ms after each, so uploads to the same space never wait long on its
+storage row. It logs `deleted repositories: repository ws_..., deleted
+<time>, holds nothing any more` and sets `purged_at` per repository, and
+`deleted enterprises: dropped N audit sink(s) and their secrets once their
+outbox was delivered` (a suspended sink goes at once). A batch that fails is
+logged and taken again on the next tick. Until a repository is purged, a new
+repository at the same Git address gets a content ID of its own.
+
+Run `schemas/db/runtime_rights/0196.sql` as the migration principal after
+`--apply` (one `NOTICE` per principal with rights on `repos`). Locks: each
+`ALTER TABLE` takes its table's `ACCESS EXCLUSIVE` lock to add a nullable
+column without a default (no rewrite), and the index reads `repositories`
+once; `lock_timeout` is 5 s. On local PostgreSQL 16 with a 96 MB database
+(200,000 repositories, 70,000 namespaces, 20,000 organizations), 0196 alone
+took 50 to 54 ms in three runs from fresh copies. To see that it worked, as
+the operator:
+
+```sql
+SELECT version FROM schema_migrations WHERE version = '0196_delete_spaces.sql';
+SELECT r.rolname, has_function_privilege(r.oid, 'public.cxt_purge_deleted_repo_rows(text, integer)', 'EXECUTE')
+  FROM pg_roles r
+ WHERE r.oid IN (SELECT (aclexplode(c.relacl)).grantee FROM pg_class c WHERE c.oid = 'public.repos'::regclass);
+SELECT count(*) FROM repositories WHERE deleted_at IS NOT NULL AND purged_at IS NULL;  -- left to purge; falls to 0
+```
+
+0196 cannot be rolled back by deploying the previous release (`schema
+mismatch`); going back means restoring the backup taken before `--apply`,
+which also brings back everything deleted since.
 
 ### Upgrading to 0195
 

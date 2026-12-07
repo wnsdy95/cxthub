@@ -220,7 +220,26 @@ func TestPGRuntimeRights0181GiveTheAddressFunctionToWriters(t *testing.T) {
 	checkPGRuntimeRightsFunction(t, runtimeRights0181, "public.cxt_release_repository_path(text[], text)", "repository_path_aliases", "DELETE")
 }
 
+// The rights script of 0196 lets the account that writes repos execute the
+// five functions that release and purge what a deleted repository,
+// organization or enterprise held, and no other account. It grants no
+// deletion of repos rows, and running it again changes nothing.
+func TestPGRuntimeRights0196GiveTheDeletionFunctionsToWriters(t *testing.T) {
+	checkPGRuntimeRightsFunctions(t, runtimeRights0196, []string{
+		"public.cxt_release_deleted_repository(text)",
+		"public.cxt_release_deleted_organization(text)",
+		"public.cxt_release_deleted_enterprise(text)",
+		"public.cxt_purge_deleted_repo_rows(text, integer)",
+		"public.cxt_purge_deleted_repo(text)",
+	}, "repos", "DELETE")
+}
+
 func checkPGRuntimeRightsFunction(t *testing.T, path, function, table string, withheld ...string) {
+	t.Helper()
+	checkPGRuntimeRightsFunctions(t, path, []string{function}, table, withheld...)
+}
+
+func checkPGRuntimeRightsFunctions(t *testing.T, path string, functions []string, table string, withheld ...string) {
 	t.Helper()
 	fixture, storage := migrationVerificationStorePG(t)
 	if _, err := storage.ApplyPublicMigrations(fixture.ctx, migrationVerificationBundlePG); err != nil {
@@ -237,7 +256,7 @@ func checkPGRuntimeRightsFunction(t *testing.T, path, function, table string, wi
 			t.Fatal(err)
 		}
 	}
-	may := func(role string) bool {
+	may := func(role, function string) bool {
 		t.Helper()
 		var may bool
 		if err := fixture.observer.QueryRow(fixture.ctx, `SELECT has_function_privilege($1, $2, 'EXECUTE')`, role, function).Scan(&may); err != nil {
@@ -245,12 +264,14 @@ func checkPGRuntimeRightsFunction(t *testing.T, path, function, table string, wi
 		}
 		return may
 	}
-	var public bool
-	if err := fixture.observer.QueryRow(fixture.ctx, `SELECT EXISTS (SELECT 1 FROM pg_proc, aclexplode(coalesce(proacl, acldefault('f', proowner))) AS a WHERE oid = $1::regprocedure AND a.grantee = 0)`, function).Scan(&public); err != nil || public {
-		t.Fatalf("PUBLIC may execute %s: %v %v", function, public, err)
-	}
-	if may(writer) {
-		t.Fatalf("before the script, the writer may execute %s", function)
+	for _, function := range functions {
+		var public bool
+		if err := fixture.observer.QueryRow(fixture.ctx, `SELECT EXISTS (SELECT 1 FROM pg_proc, aclexplode(coalesce(proacl, acldefault('f', proowner))) AS a WHERE oid = $1::regprocedure AND a.grantee = 0)`, function).Scan(&public); err != nil || public {
+			t.Fatalf("PUBLIC may execute %s: %v %v", function, public, err)
+		}
+		if may(writer, function) {
+			t.Fatalf("before the script, the writer may execute %s", function)
+		}
 	}
 	script, err := os.ReadFile(path)
 	if err != nil {
@@ -260,8 +281,10 @@ func checkPGRuntimeRightsFunction(t *testing.T, path, function, table string, wi
 		if _, err := fixture.observer.Exec(fixture.ctx, string(script)); err != nil {
 			t.Fatalf("run %d: %v", run, err)
 		}
-		if !may(writer) || may(reader) || may(other) {
-			t.Fatalf("run %d: writer %v, reader %v, other %v", run, may(writer), may(reader), may(other))
+		for _, function := range functions {
+			if !may(writer, function) || may(reader, function) || may(other, function) {
+				t.Fatalf("run %d: %s: writer %v, reader %v, other %v", run, function, may(writer, function), may(reader, function), may(other, function))
+			}
 		}
 		for _, right := range withheld {
 			if runtimeRight(t, fixture, writer, table, right) {
@@ -357,7 +380,7 @@ func TestPGRuntimeRights0179CountStorageByRepository(t *testing.T) {
 // or no account but the owner may use repos.
 func TestPGRuntimeRightsRefuseWhatTheyCannotDo(t *testing.T) {
 	fixture, storage := migrationVerificationStorePG(t)
-	scripts := map[string]string{runtimeRights0161: "apply migrations 0161 to 0170 first", runtimeRights0172: "apply migration 0172 first", runtimeRights0173: "apply migration 0173 first", runtimeRights0175: "apply migration 0175 first", runtimeRights0176: "apply migration 0176 first", runtimeRights0179: "apply migration 0179 first", runtimeRights0180: "apply migration 0180 first", runtimeRights0181: "apply migration 0181 first", runtimeRights0182: "apply migration 0182 first"}
+	scripts := map[string]string{runtimeRights0161: "apply migrations 0161 to 0170 first", runtimeRights0172: "apply migration 0172 first", runtimeRights0173: "apply migration 0173 first", runtimeRights0175: "apply migration 0175 first", runtimeRights0176: "apply migration 0176 first", runtimeRights0179: "apply migration 0179 first", runtimeRights0180: "apply migration 0180 first", runtimeRights0181: "apply migration 0181 first", runtimeRights0182: "apply migration 0182 first", runtimeRights0196: "apply migration 0196 first"}
 	for path, missing := range scripts {
 		script, err := os.ReadFile(path)
 		if err != nil {

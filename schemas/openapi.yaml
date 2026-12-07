@@ -1737,6 +1737,7 @@ components:
       properties:
         effective_role: { type: string, enum: ["", viewer, puller, member, maintainer, owner], readOnly: true, description: "Caller permission resolved from direct grants, current team grants, and Organization Owner authority." }
         can_transfer_ownership: { type: boolean, readOnly: true, description: "Caller is the personal ownership anchor or an Owner of the repository's Organization." }
+        can_delete: { type: boolean, readOnly: true, description: "Caller may delete the repository (DELETE /repositories/{repositoryID}). Absent or false: no delete button." }
         id: { type: string }
         name: { type: string }
         owner_id: { type: string, description: "Creator — role cannot be fixed or removed, can only be changed via transfer" }
@@ -1776,6 +1777,7 @@ components:
         logo: { type: string, description: "Organization logo data URL." }
         created_by: { type: string }
         created_at: { type: string, format: date-time }
+        can_delete: { type: boolean, readOnly: true, description: "Caller may delete the organization (DELETE /organizations/{organizationID}); sent by GET /organizations/{organizationID}." }
 
     PublicUser:
       type: object
@@ -2103,6 +2105,15 @@ components:
         policy: {"$ref": "#/components/schemas/EnterprisePolicy"}
         created_by: {"type": "string"}
         created_at: {"type": "string", "format": "date-time"}
+        can_delete: { type: boolean, readOnly: true, description: "Caller may delete the enterprise (DELETE /enterprises/{enterpriseID}); sent by GET /enterprises/{enterpriseID}." }
+
+    DeletionConfirmation:
+      type: object
+      description: "The name typed to confirm a deletion."
+      required: [confirm]
+      properties:
+        confirm: { type: string, description: "<space slug>/<repository slug> for a repository; the slug for an organization or an enterprise." }
+      additionalProperties: false
 
     EnterpriseMembership:
       type: object
@@ -5075,6 +5086,31 @@ paths:
         "403": { $ref: "#/components/responses/Forbidden" }
         "409": { description: "Manual visibility setting during sync; a slug in use; repository_address_in_use for the old address of a repository that moved away" }
         "422": { description: "Invalid policy value (includes legacy 'list')" }
+    delete:
+      operationId: deleteRepository
+      summary: "Delete a repository"
+      description: |
+        A personal repository's user, or, for an organization repository, one who holds an admin-level role over it
+        (its effective owner, an Organization Admin or Owner, an Enterprise Owner or Admin of the organization's
+        enterprise) and belongs to the organization or to the repository (can_delete on Repository). Its sessions,
+        notes, documents, members, settings and secrets go; the content is purged in the background.
+        Every paid plan of what it deletes is cancelled at once (PayPal: no refund of the rest of the
+        period; an operator's grant ends), and its billing rows stay as history. Nothing is emailed.
+      tags: [repositories]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/DeletionConfirmation" }
+      responses:
+        "204": { description: "Deleted. The name can be used again at once; the deleted thing answers 404 from now on." }
+        "400": { description: "confirmation_mismatch: confirm is not <space slug>/<repository slug>" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { description: "An operator contract pays for it (the operator ends the contract first), or a subscription was bought while it was being deleted (try again)" }
+        "502": { description: "billing_provider_unavailable: PayPal did not cancel a paid plan; nothing was deleted" }
+        "503": { description: "billing_unavailable: PayPal is not configured while a paid plan of it must be cancelled there; nothing was deleted" }
 
   /repositories/{wsID}/transfer:
     parameters: *wsIDParam
@@ -5320,6 +5356,30 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/Organization" }
         "403": { $ref: "#/components/responses/Forbidden" }
+    delete:
+      operationId: deleteOrganization
+      summary: "Delete an Organization with its repositories"
+      description: |
+        The organization's owners; for an organization of an enterprise, the enterprise's owners alone
+        (can_delete on Organization). Its repositories, members, teams, policies, invitations and GitHub
+        connection go with it; its audit log stays.
+        Every paid plan of what it deletes is cancelled at once (PayPal: no refund of the rest of the
+        period; an operator's grant ends), and its billing rows stay as history. Nothing is emailed.
+      tags: [organizations]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/DeletionConfirmation" }
+      responses:
+        "204": { description: "Deleted. The name can be used again at once; the deleted thing answers 404 from now on." }
+        "400": { description: "confirmation_mismatch: confirm is not the organization slug" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { description: "An operator contract pays for it (the operator ends the contract first), or a subscription was bought while it was being deleted (try again)" }
+        "502": { description: "billing_provider_unavailable: PayPal did not cancel a paid plan; nothing was deleted" }
+        "503": { description: "billing_unavailable: PayPal is not configured while a paid plan of it must be cancelled there; nothing was deleted" }
 
   /public/organizations/{slug}:
     parameters:
@@ -5985,6 +6045,33 @@ paths:
           description: Ownership, policy, or uniqueness conflict
         "422":
           description: Invalid request
+    delete:
+      operationId: deleteEnterprise
+      summary: "Delete an enterprise with its organizations and their repositories"
+      description: |
+        The enterprise's owners (can_delete on Enterprise). Every organization of the enterprise and every
+        repository of them go with it, as do its members, domains and identity connections; its audit log
+        stays, and its audit sink is dropped once what it holds is delivered. To keep an organization,
+        remove it from the enterprise first.
+        Every paid plan of what it deletes is cancelled at once (PayPal: no refund of the rest of the
+        period; an operator's grant ends), and its billing rows stay as history. Nothing is emailed.
+      tags: [enterprises]
+      parameters:
+        - {"name": "enterpriseID", "in": "path", "required": true, "schema": {"type": "string"}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/DeletionConfirmation" }
+      responses:
+        "204": { description: "Deleted. The name can be used again at once; the deleted thing answers 404 from now on." }
+        "400": { description: "confirmation_mismatch: confirm is not the enterprise slug" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { description: "An operator contract pays for it (the operator ends the contract first), or a subscription was bought while it was being deleted (try again)" }
+        "502": { description: "billing_provider_unavailable: PayPal did not cancel a paid plan; nothing was deleted" }
+        "503": { description: "billing_unavailable: PayPal is not configured while a paid plan of it must be cancelled there; nothing was deleted" }
 
   /enterprises/{enterpriseID}/members:
     get:

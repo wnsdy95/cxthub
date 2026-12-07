@@ -151,7 +151,7 @@ func (s *PostgresStore) SumTokenUsage(ctx context.Context, query domain.TokenUsa
 	join, where := "", ""
 	args := []any{query.Uploader, query.From.UTC(), query.To.UTC()}
 	if query.PublicOnly {
-		join = `JOIN repos r ON r.id = u.repo_id JOIN repositories w ON w.id = r.repository_id AND w.visibility = 'public'`
+		join = `JOIN repos r ON r.id = u.repo_id JOIN repositories w ON w.id = r.repository_id AND w.visibility = 'public' AND w.deleted_at IS NULL`
 	}
 	if query.Repos != nil {
 		repos := make([]string, len(query.Repos))

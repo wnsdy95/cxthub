@@ -52,6 +52,8 @@ type MaintenanceWorkers struct {
 	// Replaced deletes the session reports kept after a replacement that
 	// dropped records once their repository's retention period has ended.
 	Replaced *systemmaintenance.Replaced
+	// Deleted purges the content of deleted repositories a batch at a time.
+	Deleted *systemmaintenance.Deleted
 }
 
 func NewMaintenanceWorkers(config MaintenanceWorkersConfig) (*MaintenanceWorkers, error) {
@@ -62,6 +64,7 @@ func NewMaintenanceWorkers(config MaintenanceWorkersConfig) (*MaintenanceWorkers
 	storageStore, _ := config.Repositories.(systemmaintenance.StorageStore)
 	chunkStore, _ := config.Repositories.(systemmaintenance.ChunkStore)
 	replacedStore, _ := config.Repositories.(systemmaintenance.ReplacedStore)
+	deletedStore, _ := config.Repositories.(systemmaintenance.DeletedStore)
 	if config.Profile == systemmaintenance.Complete && (!rootAdapterPresent(runtimeStore) || !rootAdapterPresent(storageStore) || !rootAdapterPresent(chunkStore) || !rootAdapterPresent(replacedStore)) {
 		return nil, domain.ErrCatalogUnsupported
 	}
@@ -81,5 +84,9 @@ func NewMaintenanceWorkers(config MaintenanceWorkersConfig) (*MaintenanceWorkers
 	if err != nil {
 		return nil, err
 	}
-	return &MaintenanceWorkers{Runtime: runtime, Storage: storage, Chunks: chunks, Replaced: replaced}, nil
+	deleted, err := systemmaintenance.NewDeleted(systemmaintenance.DeletedConfig{Profile: config.Profile, Store: deletedStore})
+	if err != nil {
+		return nil, err
+	}
+	return &MaintenanceWorkers{Runtime: runtime, Storage: storage, Chunks: chunks, Replaced: replaced, Deleted: deleted}, nil
 }
