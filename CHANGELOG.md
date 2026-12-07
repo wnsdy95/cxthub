@@ -9,6 +9,8 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- The web app can delete a repository, an organization or an enterprise from
+  its settings, for those the server allows, after the name is typed.
 - The web app shows the CXTHub logo as its browser tab icon and as the icon
   of a shortcut saved to a phone's home screen.
 - Deleting repositories, organizations and enterprises (owner decision,
