@@ -7,6 +7,11 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- The web app shows the CXTHub logo as its browser tab icon and as the icon
+  of a shortcut saved to a phone's home screen.
+
 ## [0.3.5] - 2026-12-06
 
 ### Added
