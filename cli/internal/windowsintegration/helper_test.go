@@ -143,9 +143,12 @@ func (h *helper) send(command string) error {
 func (h *helper) kill() {
 	h.t.Helper()
 	h.ended = true
-	_ = h.in.Close()
+	// Killed while it waits for its next command, before its input closes:
+	// a helper whose input closes ends by itself, and TerminateProcess of a
+	// process that has ended fails with "Access is denied".
 	if err := h.cmd.Process.Kill(); err != nil {
 		h.t.Fatal(err)
 	}
+	_ = h.in.Close()
 	_ = h.cmd.Wait()
 }
