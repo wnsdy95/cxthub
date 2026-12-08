@@ -90,10 +90,14 @@ func TestTheRepositoryListUnderConcurrentSetups(t *testing.T) {
 	if err := os.RemoveAll(repos[4]); err != nil {
 		t.Fatal(err)
 	}
-	worktree := Canonical(filepath.Join(projects, "linked"))
+	// Named once the folder exists: Canonical resolves symbolic links only in
+	// a path that exists, and on macOS t.TempDir is under /var, a link to
+	// /private/var, which is how the list names the folder.
+	worktree := filepath.Join(projects, "linked")
 	if err := os.MkdirAll(worktree, 0o755); err != nil {
 		t.Fatal(err)
 	}
+	worktree = Canonical(worktree)
 	if err := os.WriteFile(filepath.Join(worktree, ".git"), []byte("gitdir: /elsewhere\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}

@@ -61,6 +61,16 @@ func trackedCxtGetsNoToken(t *testing.T, brought string) {
 			t.Fatalf("git %v: %v %s", args, err, out)
 		}
 	}
+	gitOut := func(args ...string) string {
+		t.Helper()
+		cmd := exec.Command("git", append([]string{"-C", clone}, args...)...)
+		cmd.Env = gitEnv
+		out, err := cmd.Output()
+		if err != nil {
+			t.Fatalf("git %v: %v", args, err)
+		}
+		return strings.TrimSpace(string(out))
+	}
 	git("init", "-q", "-b", "main")
 	ctx := context.Background()
 	if _, err := gitctx.NewSetupMarker().MarkSetUp(ctx, clone); err != nil {
@@ -73,8 +83,11 @@ func trackedCxtGetsNoToken(t *testing.T, brought string) {
 	case "as .cxt":
 		git("add", "-f", ".cxt/HEAD", ".cxt/config")
 	case "in another case":
-		// Linux keeps .CXT and .cxt apart: commit .CXT, and keep the
-		// .cxt a case-insensitive checkout of it would give, untracked.
+		// Commit .CXT. A file system that keeps .CXT and .cxt apart
+		// (Linux) then holds the .cxt a case-insensitive checkout of it
+		// would give, untracked; one that does not (macOS, Windows) holds
+		// that checkout itself, .CXT being .cxt. The files are staged by
+		// name, as git add finds no .CXT where the folder is named .cxt.
 		if err := os.MkdirAll(filepath.Join(clone, ".CXT"), 0o755); err != nil {
 			t.Fatal(err)
 		}
@@ -86,8 +99,9 @@ func trackedCxtGetsNoToken(t *testing.T, brought string) {
 			if err := os.WriteFile(filepath.Join(clone, ".CXT", name), data, 0o644); err != nil {
 				t.Fatal(err)
 			}
+			blob := gitOut("hash-object", "-w", "--", ".CXT/"+name)
+			git("update-index", "--add", "--cacheinfo", "100644,"+blob+",.CXT/"+name)
 		}
-		git("add", "-f", ".CXT")
 	case "as a link":
 		if err := os.Rename(filepath.Join(clone, ".cxt"), filepath.Join(clone, "x")); err != nil {
 			t.Fatal(err)
