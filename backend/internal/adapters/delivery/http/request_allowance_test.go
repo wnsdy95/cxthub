@@ -150,6 +150,11 @@ func TestSessionLoginAllowanceIsPerVerifiedAccount(t *testing.T) {
 		res.Body.Close()
 		return res
 	}
+	// The allowance gives one login back every refill, so how many get in
+	// depends on how long the logins take: on macOS each one waits for the
+	// store's files to reach the disk, and a busy computer is slower still.
+	refill := time.Minute / loginsPerAccount
+	first := time.Now()
 	// Everyone shares the test client's address, as they share the production proxy's.
 	for i := 0; i < loginsPerAccount+5; i++ {
 		if res := login(fmt.Sprintf("dev:user%d@example.test", i)); res.StatusCode != http.StatusOK {
@@ -166,7 +171,17 @@ func TestSessionLoginAllowanceIsPerVerifiedAccount(t *testing.T) {
 			t.Fatalf("repeat login %d status=%d", i, res.StatusCode)
 		}
 	}
+	// The whole allowance got in; one more gets in for each refill since
+	// the first login, and then the account is refused.
+	admitted := loginsPerAccount
 	res := login("dev:user0@example.test")
+	for res.StatusCode == http.StatusOK && admitted < 2*loginsPerAccount {
+		admitted++
+		res = login("dev:user0@example.test")
+	}
+	if refills := int(time.Since(first) / refill); admitted > loginsPerAccount+refills {
+		t.Fatalf("logins admitted=%d, more than the allowance of %d and %d refills", admitted, loginsPerAccount, refills)
+	}
 	if res.StatusCode != http.StatusTooManyRequests || res.Header.Get("Retry-After") == "" {
 		t.Fatalf("login over the account allowance status=%d retry-after=%q", res.StatusCode, res.Header.Get("Retry-After"))
 	}

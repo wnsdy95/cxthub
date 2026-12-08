@@ -24,7 +24,8 @@ set -u
 unset CODEX_THREAD_ID CODEX_SESSION_ID
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-TMP="$(mktemp -d)"
+. "$ROOT/scripts/e2e-isolate.sh"
+TMP="$(e2e_temp_dir)" || { echo "no temporary folder"; exit 1; }
 PORT=$((19100 + RANDOM % 800))
 B="http://127.0.0.1:$PORT/api/v1"
 ORIGIN="http://127.0.0.1:$PORT"
@@ -84,7 +85,10 @@ cleanup() {
 }
 trap cleanup EXIT
 
-expect() { if [ "$2" = "$3" ]; then echo "  ✓ $1"; else echo "  ✗ $1  (got=$2 want=$3)"; FAIL=1; fi; }
+expect() { # expect <description> <actual> <expected>
+  if [ "$#" -ne 3 ]; then echo "  ✗ ${1:-unnamed assertion}: expected 3 arguments, got $#"; FAIL=1; return; fi
+  if [ "$2" = "$3" ]; then echo "  ✓ $1"; else echo "  ✗ $1  (got=$2 want=$3)"; FAIL=1; fi
+}
 jget() { python3 -c "import json,sys;print(json.load(sys.stdin)$1)"; }
 ccurl() { command curl -H "Origin: $ORIGIN" -H 'X-Cxt-CSRF: 1' "$@"; }
 
@@ -107,7 +111,8 @@ if [ -n "${CXT_E2E_DSN:-}" ]; then
   ( cd "$ROOT/backend" && go build -tags postgres -o "$TMP/bin/cxt-admin" ./cmd/cxt-admin ) || { echo "cxt-admin build failed"; exit 1; }
 fi
 ( cd "$ROOT/cli" && go build -o "$TMP/bin/cxt" ./cmd/cxt ) || { echo "cxt build failed"; exit 1; }
-export PATH="$TMP/bin:$PATH"
+PATH="$(e2e_path "$TMP/bin" "$TMP/path")" || { echo "PATH without another cxt failed"; exit 1; }
+export PATH
 export HOME="$TMP/home"; mkdir -p "$HOME"
 export XDG_CACHE_HOME="$HOME/.cache"
 unset CXT_REMOTE CXT_TOKEN
