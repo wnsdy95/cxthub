@@ -35,6 +35,10 @@ func (bodies postgresDocumentBodies) StatDocumentBody(ctx context.Context, hash 
 		string(hash)).Scan(&size, &digest); err != nil {
 		return domain.DocumentBodyRef{}, mapNoRows(err)
 	}
+	if size == 0 {
+		// The body was moved to the object store; PostgreSQL holds none.
+		return domain.DocumentBodyRef{}, domain.ErrNotFound
+	}
 	ref := domain.DocumentBodyRef{Hash: hash, Bytes: size}
 	if len(digest) != sha256.Size {
 		return domain.DocumentBodyRef{}, domain.ErrIntegrity
@@ -67,6 +71,9 @@ func (bodies postgresDocumentBodies) ReadDocumentBody(ctx context.Context, ref d
 	}
 	if size > limit {
 		return nil, domain.ErrDocumentResourceLimit
+	}
+	if size == 0 {
+		return nil, domain.ErrNotFound
 	}
 	if err := ref.Check(raw); err != nil {
 		return nil, err

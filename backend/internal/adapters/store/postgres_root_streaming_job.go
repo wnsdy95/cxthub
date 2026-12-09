@@ -33,6 +33,9 @@ func (storage *PostgresStore) PrepareRootDocJob(ctx context.Context, job domain.
 		if err != nil {
 			return nil, mapNoRows(err)
 		}
+		if raw, err = storage.storedBody(ctx, storage.db(ctx), hash, raw, maxStoredRangeChunkBytes); err != nil {
+			return nil, err
+		}
 		if len(raw) > maxStoredRangeChunkBytes {
 			return nil, domain.ErrIntegrity
 		}

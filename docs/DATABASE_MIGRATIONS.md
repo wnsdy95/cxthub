@@ -55,10 +55,10 @@ and offline tooling; production roots do not receive its apply capability.
 
 ## Current release catalog
 
-This source release requires the complete 195-file SQL bundle, from
-`0001_init.sql` through `0196_delete_spaces.sql` (0186 is not used).
+This source release requires the complete 196-file SQL bundle, from
+`0001_init.sql` through `0197_blob_remote_bodies.sql` (0186 is not used).
 Its catalog digest is
-`0e539c433203c558fa44b5d2db76c55c80573e611704e51897886205f93dd0ab`, matching
+`9123cfed5c018ddc0a1674e4a50aeba1af9a677ef5d5f1bbc619967c442971ce`, matching
 `releasedMigrationCatalogSHA256` in
 `backend/internal/adapters/store/migration_manifest.go`. Ship that exact bundle
 with the corresponding API, MCP, worker and operator artifacts. The current
@@ -185,6 +185,15 @@ API's maintenance, a batch at a time. A blob another repository still holds
 stays. There is no undo: a deleted repository's content comes back only from
 a backup taken before its purge. Follow
 [Upgrading to 0196](#upgrading-to-0196).
+
+**`0197_blob_remote_bodies.sql` moves nothing itself; from this release an
+operator can move the stored bodies of cold conversation chunks to the S3
+bucket of `CXT_DOCUMENT_STORAGE=s3`.** The migration adds the empty tables
+`blob_remote_bodies` and `blob_remote_deletions` and replaces the storage
+views and counting functions so that a moved body counts as before. A moved
+body keeps its `blobs` row, grants and ownership checks; only its bytes are
+emptied, after the body was written to the bucket. Its runtime rights script
+must run right after `--apply`. Follow [Upgrading to 0197](#upgrading-to-0197).
 
 There is no automatic destructive schema downgrade. Do not remove Codex
 settings, edit migration receipts, rewrite historical SQL, or point an old
@@ -783,6 +792,106 @@ with its owners and rights, rotate the epoch of every restored repository as
 for [Upgrading to 0171](#upgrading-to-0171), and start the previous release
 against it. What was written after the backup is lost; the usage comes back
 when each cxt uploads its sessions again.
+
+### Upgrading to 0197
+
+A database that holds 0196 needs only 0197. From this release the stored
+bodies of conversation chunks of cold sessions can be kept in the S3 bucket
+of `CXT_DOCUMENT_STORAGE=s3` instead of in PostgreSQL. A session is cold when
+its stored report has not been updated for 30 days (`--cold-days` of
+`cxt-admin document-move`). A body moves only when every grant of it in
+`repo_blobs` is a `chunk` grant: manifests, memory, session reports,
+summaries and the search, read and range indexes stay in PostgreSQL.
+
+0197 changes no row. It adds:
+
+- `blob_remote_bodies(hash, layout, stored_bytes, stored_sha256, moved_at)`,
+  one row per moved body, with a foreign key to `blobs` (`ON DELETE
+  CASCADE`). The object's key is `<prefix>/v1/chunk/<first two hex
+  digits>/<64 hex digits>` of the content hash; the object holds the stored
+  (zstd) bytes the `blobs` row held, whose length and SHA-256 the row keeps.
+- `blob_remote_deletions`, the queue of objects to delete. Removing a row of
+  `blob_remote_bodies` (with its `blobs` row) queues its key through the
+  trigger `queue_blob_remote_deletion`.
+- the trigger `keep_blob_remote_body` on `blobs`: bytes written back into a
+  moved body take it off the list and queue its object.
+- `storage_source_objects`, `storage_repository_source_objects`,
+  `cxt_storage_refresh_key` and `cxt_storage_repository_refresh_key`, as
+  0195 left them, with a blob's size read as `coalesce(stored_bytes,
+  octet_length(bytes))`: a moved body counts the same bytes, toward the
+  space's and the repository's storage and their quotas, and moving one
+  writes no ledger entry.
+
+What the server does with each value of `CXT_DOCUMENT_STORAGE`:
+
+- **unset or `postgres`:** as before. Nothing is sent to S3 and nothing moves.
+  A read that finds a moved body (one moved while `s3` was set) fails with
+  `document body is kept in the object store, which needs
+  CXT_DOCUMENT_STORAGE=s3`; it never answers empty data.
+- **`s3`:** a chunk read whose `blobs` row holds no bytes reads the body from
+  the bucket and checks S3's SHA-256 of it, then the length and SHA-256 in
+  `blob_remote_bodies`, then the chunk's content hash; any mismatch, or a
+  missing object, is an integrity error. Ownership and permission are decided
+  in SQL first, as before. A writer that uploads a chunk that was moved
+  accepts it by its hash and reads nothing from S3. `cxt-worker` deletes the
+  queued objects (at most 200 a minute, each under the body's advisory lock;
+  a failure waits one minute, then twice as long each time, and is logged).
+  A deleted object stays in the bucket as a noncurrent version for the
+  bucket's lifecycle period; the server cannot delete a version.
+- **`s3` and `CXT_DOCUMENT_MOVER=on`** (worker only; `on` without `s3` stops
+  startup): the worker moves at most 500 bodies every ten minutes (30 s after
+  a full batch). Without it nothing moves unless the operator runs
+  `cxt-admin document-move`.
+
+One body moves in one transaction, under the advisory lock that every writer
+of the body and the orphan chunk cleanup take, and under its row lock, both
+taken without waiting: a body in use is skipped and tried on the next pass.
+The body is checked against its content hash, written to the bucket (never
+over an existing object, `If-None-Match: *`, with its SHA-256), and then the
+transaction inserts its `blob_remote_bodies` row, drops any queued deletion
+of the same key, and empties its bytes; the row is in place before the bytes
+are emptied, so the counts stay equal. Emptying the bytes advances the body's
+`doc_range_source_version`, as any update of a `blobs` row does, so a derived
+range that names the chunk is built again from the moved body when next
+needed. A move that does not commit leaves an object no row names; the next
+pass writes the same bytes again (accepted), and `cxt-admin
+document-orphans` lists it.
+
+`cxt-admin document-move [--dry-run] [--limit N] [--cold-days N] [--repo ID]`
+(defaults: 100 bodies, 30 days) needs `CXT_POSTGRES_DSN` and, except with
+`--dry-run`, `CXT_DOCUMENT_STORAGE=s3` and the bucket settings. It prints one
+JSON line per session report with bodies to move (`bodies`, `bytes`,
+`moved`, `moved_bytes`, `skipped`) and a summary line; `--dry-run` counts and
+writes nothing anywhere. `cxt-admin document-orphans` compares
+`blob_remote_bodies` with the bucket, read only, and needs `s3:ListBucket` on
+the prefix: it reports rows with no object or another size (and then exits
+with an error), objects with no row, objects whose deletion is queued, and
+keys outside the layout.
+
+Run `schemas/db/runtime_rights/0197.sql` as the migration principal right
+after `--apply` (one `NOTICE` per principal with rights on `repos`): a
+principal that reads `repos` reads both tables, one that writes it also
+inserts and updates in them and deletes from `blob_remote_deletions`. Until
+it has run, uploads and conversation reads fail with `permission denied for
+table blob_remote_bodies`. Locks: the foreign key takes a `SHARE ROW
+EXCLUSIVE` lock on `blobs` and checks nothing (the table is empty); the views
+take their `ACCESS EXCLUSIVE` locks; `lock_timeout` is 5 s. To see that it
+worked, as the operator:
+
+```sql
+SELECT version FROM schema_migrations WHERE version = '0197_blob_remote_bodies.sql';
+SELECT r.rolname, has_table_privilege(r.oid, 'public.blob_remote_bodies', 'SELECT')
+  FROM pg_roles r
+ WHERE r.oid IN (SELECT (aclexplode(c.relacl)).grantee FROM pg_class c WHERE c.oid = 'public.repos'::regclass);
+SELECT count(*), coalesce(sum(stored_bytes), 0) FROM blob_remote_bodies;   -- moved bodies and their bytes
+SELECT count(*) FROM blob_remote_deletions;                                -- objects left to delete
+```
+
+0197 cannot be rolled back by deploying the previous release (`schema
+mismatch`). Before any body has moved, going back means restoring the backup
+taken before `--apply`. After a move, an earlier release cannot read the
+moved bodies at all: keep this release, and `CXT_DOCUMENT_STORAGE=s3` on
+every service, from the first move on.
 
 ### Upgrading to 0196
 

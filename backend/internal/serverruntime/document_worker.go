@@ -103,6 +103,7 @@ func (worker *WorkerRuntime) bindings() []workerBinding {
 	bindings := []workerBinding{
 		{name: "document-finalization", run: worker.workers.Finalization.Run},
 	}
+	bindings = append(bindings, documentBodyBindings(worker.infrastructure)...)
 	return append(bindings, worker.additional...)
 }
 

@@ -1,8 +1,9 @@
 // Package objectstore keeps the stored bodies of conversation document chunks
 // in an S3 bucket.
 //
-// It speaks the four S3 calls it needs (PutObject, HeadObject, GetObject and
-// DeleteObject on one key at a time, with bodies held in memory) and signs
+// It speaks the S3 calls it needs (PutObject, HeadObject, GetObject and
+// DeleteObject on one key at a time, with bodies held in memory, and
+// ListObjectsV2 under its key layout for the orphan check) and signs
 // them with AWS Signature Version 4 itself, so the server takes no AWS SDK
 // dependency. It reads only the credentials it is given, never the ambient
 // AWS configuration of the machine it runs on.

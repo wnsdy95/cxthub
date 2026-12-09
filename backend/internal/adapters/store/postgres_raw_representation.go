@@ -218,6 +218,10 @@ func (storage *PostgresStore) retainRawBlobPG(ctx context.Context, transaction p
 	if err != nil {
 		return err
 	}
+	// A moved body is the chunk of hash, and body hashes to hash.
+	if moved, err := movedBodyAccepted(ctx, transaction, hash, stored); err != nil || moved {
+		return err
+	}
 	stored, err = docDecompress(stored)
 	if err != nil {
 		return domain.ErrIntegrity

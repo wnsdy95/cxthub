@@ -54,7 +54,7 @@ func (s *PostgresStore) putRootDocJob(ctx context.Context, repo domain.ContentHa
 		if err != nil {
 			return nil, fmt.Errorf("root dependency: %w", mapNoRows(err))
 		}
-		return raw, nil
+		return s.storedBody(ctx, tx, hash, raw, domain.MaxDocumentBodyBytes)
 	}); err != nil {
 		return err
 	}

@@ -35,6 +35,10 @@ func (storage *PostgresStore) legacyJobChunk(ctx context.Context, repo, hash dom
 	if err := storage.db(ctx).QueryRow(ctx, query, repo, hash, 2*maxLegacyReadBytes+1).Scan(&raw); err != nil {
 		return nil, mapNoRows(err)
 	}
+	raw, err := storage.storedBody(ctx, storage.db(ctx), hash, raw, 2*maxLegacyReadBytes)
+	if err != nil {
+		return nil, err
+	}
 	return boundedLegacyObject(ctx, raw, maxLegacyReadBytes)
 }
 
@@ -293,9 +297,19 @@ func (publication *pgLegacyStreamingPublication) publish(ctx context.Context, tx
 		if err != nil {
 			return err
 		}
-		existing, err = boundedLegacyObject(ctx, existing, domain.ChunkTarget)
-		if err != nil || !bytes.Equal(existing, body) {
+		// A moved body is this chunk: the stream's chunk hashes to it.
+		moved, err := movedBodyAccepted(ctx, tx, hash, existing)
+		if err != nil {
+			return err
+		}
+		if moved && domain.HashContent(body) != hash {
 			return domain.ErrIntegrity
+		}
+		if !moved {
+			existing, err = boundedLegacyObject(ctx, existing, domain.ChunkTarget)
+			if err != nil || !bytes.Equal(existing, body) {
+				return domain.ErrIntegrity
+			}
 		}
 		if _, err := tx.Exec(ctx, `INSERT INTO repo_blobs(repo_id,kind,hash) VALUES($1,'chunk',$2) ON CONFLICT DO NOTHING`, job.RepoID, hash); err != nil {
 			return err
@@ -323,6 +337,10 @@ func (publication *pgLegacyStreamingPublication) validateRepresentation(ctx cont
 		var raw []byte
 		if err := tx.QueryRow(ctx, `SELECT substring(bytes FROM 1 FOR $2) FROM blobs WHERE hash=$1 FOR SHARE`, hash, 2*maxLegacyReadBytes+1).Scan(&raw); err != nil {
 			return nil, mapNoRows(err)
+		}
+		raw, err := publication.store.storedBody(ctx, tx, hash, raw, 2*maxLegacyReadBytes)
+		if err != nil {
+			return nil, err
 		}
 		return boundedLegacyObject(ctx, raw, maxLegacyReadBytes)
 	}

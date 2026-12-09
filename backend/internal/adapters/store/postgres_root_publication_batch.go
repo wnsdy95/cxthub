@@ -50,7 +50,7 @@ func (storage *PostgresStore) retainedRootChunkReaderWithSource(ctx context.Cont
 	if source != nil && len(source.chunks) != len(order) {
 		return nil, false, domain.ErrIntegrity
 	}
-	selection, joined, retained := `SELECT b.hash,octet_length(b.bytes)`, "", "rb,b"
+	selection, joined, retained := `SELECT b.hash,`+storedSizeSQL, "", "rb,b"
 	if source != nil {
 		selection += `,b.doc_range_source_version,incarnation.incarnation::text`
 		joined = ` JOIN blob_source_incarnations incarnation ON incarnation.hash=b.hash`
@@ -144,7 +144,7 @@ func (storage *PostgresStore) retainedRootChunkReaderWithSource(ctx context.Cont
 			wanted = append(wanted, candidate)
 			budget += size
 		}
-		rows, err := bound.Query(read, `SELECT b.hash,octet_length(b.bytes),
+		rows, err := bound.Query(read, `SELECT b.hash,`+storedSizeSQL+`,
  CASE WHEN octet_length(b.bytes)<=$3 THEN substring(b.bytes FROM 1 FOR $3) END
  FROM repo_blobs rb JOIN blobs b ON b.hash=rb.hash
  WHERE rb.repo_id=$1 AND rb.kind='chunk' AND rb.hash=ANY($2::text[])
@@ -154,6 +154,7 @@ func (storage *PostgresStore) retainedRootChunkReaderWithSource(ctx context.Cont
 		}
 		defer rows.Close()
 		next := make(map[domain.ContentHash][]byte, len(wanted))
+		var moved []domain.ContentHash
 		total := 0
 		for rows.Next() {
 			var identity domain.ContentHash
@@ -163,8 +164,11 @@ func (storage *PostgresStore) retainedRootChunkReaderWithSource(ctx context.Cont
 				return nil, err
 			}
 			position, known := positions[identity]
-			if !known || position < start || position >= start+len(wanted) || size != sizes[identity] || len(raw) != size {
+			if !known || position < start || position >= start+len(wanted) || size != sizes[identity] || (len(raw) != size && len(raw) != 0) {
 				return nil, domain.ErrIntegrity
+			}
+			if len(raw) == 0 {
+				moved = append(moved, identity)
 			}
 			if _, duplicate := next[identity]; duplicate {
 				return nil, domain.ErrIntegrity
@@ -177,6 +181,19 @@ func (storage *PostgresStore) retainedRootChunkReaderWithSource(ctx context.Cont
 		}
 		if err := rows.Err(); err != nil {
 			return nil, err
+		}
+		rows.Close()
+		// A moved body is read after the listing: the transaction runs one
+		// statement at a time.
+		for _, identity := range moved {
+			raw, err := storage.storedBody(read, bound, identity, nil, maxStoredRangeChunkBytes)
+			if err != nil {
+				return nil, err
+			}
+			if len(raw) != sizes[identity] {
+				return nil, domain.ErrIntegrity
+			}
+			next[identity] = raw
 		}
 		if err := read.Err(); err != nil {
 			return nil, err

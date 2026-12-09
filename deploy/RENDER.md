@@ -368,6 +368,34 @@ Deleted content cannot be recovered except from a backup taken before its
 purge; Render's point-in-time recovery restores the whole database. See
 [Upgrading to 0196](../docs/DATABASE_MIGRATIONS.md#upgrading-to-0196).
 
+### Upgrading a 0196 database to 0197
+
+Migration 0197 lets cold conversation chunk bodies be kept in the S3 bucket of
+`CXT_DOCUMENT_STORAGE=s3`. The window is the one for 0187 with this release's
+rights step: after `--apply`, run `schemas/db/runtime_rights/0197.sql` as the
+migration principal (or the rights job, which runs every script). The
+migration changes no row: it adds two empty tables and replaces the storage
+views and the two functions that count a blob, so that a moved body keeps
+counting its bytes. Until the rights step has run, every upload and every
+read of a conversation answers "internal server error", as the counting
+functions and the chunk reads look at the new table (the log says
+`permission denied for table blob_remote_bodies`); run it right after
+`--apply`.
+
+Nothing moves on its own. With `CXT_DOCUMENT_STORAGE` unset or `postgres`, the
+services behave as before and send nothing to S3. With `s3` on `cxthub-api`,
+`cxthub-mcp` and the worker (the same `CXT_DOCUMENT_S3_*` settings on each),
+moved bodies are read from the bucket and the worker deletes the objects of
+deleted ones. Bodies move only when the operator runs `cxt-admin
+document-move` (first with `--dry-run`, which prints the bodies and bytes per
+session report and writes nothing) or sets `CXT_DOCUMENT_MOVER=on` on the
+worker, which then moves at most 500 bodies every ten minutes. Setting it
+back to `off` stops moving; moved bodies stay in the bucket and keep being
+read from it, so `s3` must stay on every service from the first move on.
+`cxt-admin document-orphans` compares the rows with the bucket, read only,
+and needs `s3:ListBucket` on the prefix. See
+[Upgrading to 0197](../docs/DATABASE_MIGRATIONS.md#upgrading-to-0197).
+
 ### Deploying the release that stops opening by branch push
 
 This release no longer opens the part of a session after its last commit when
@@ -676,13 +704,19 @@ References: [Render Blueprint specification](https://render.com/docs/blueprint-s
 
 ### Conversation documents in S3
 
-The server can be given an S3 bucket for conversation document bodies, and
-this release only reads its settings:
-`CXT_DOCUMENT_STORAGE` unset or `postgres` keeps every body in PostgreSQL;
-`s3` checks the `CXT_DOCUMENT_S3_*` settings at startup and logs
-`document storage: s3 configured`, and still reads and writes every body in
-PostgreSQL. `cxt-admin document-storage-check` checks a bucket and its
-credentials from the operator's machine.
+The server can keep the stored bodies of cold conversation chunks in an S3
+bucket. `CXT_DOCUMENT_STORAGE` unset or `postgres` keeps every body in
+PostgreSQL and sends nothing to S3. `s3` checks the `CXT_DOCUMENT_S3_*`
+settings at startup, logs `document storage: s3 (...)`, reads moved bodies
+from the bucket, and lets the worker delete the objects of deleted ones. Bodies
+move only with `cxt-admin document-move` or `CXT_DOCUMENT_MOVER=on` on the
+worker: the chunk bodies of sessions whose report has not changed for 30
+days, and only bodies every grant names as a chunk. Manifests, memory,
+session reports, summaries and the search, read and range indexes stay in
+PostgreSQL, and a moved body keeps counting toward storage.
+`cxt-admin document-storage-check` checks a bucket and its credentials from
+the operator's machine, and `cxt-admin document-orphans` compares the bucket
+with the database, read only.
 
 ### Measuring what conversation content takes
 

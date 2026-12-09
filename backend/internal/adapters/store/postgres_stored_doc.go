@@ -33,7 +33,7 @@ func (s *PostgresStore) readOwnedDocObjectBounded(ctx context.Context, repo doma
 			return nil, domain.ErrIntegrity
 		}
 		var size int
-		if err := s.db(ctx).QueryRow(ctx, `SELECT octet_length(b.bytes),
+		if err := s.db(ctx).QueryRow(ctx, `SELECT `+storedSizeSQL+`,
  CASE WHEN octet_length(b.bytes)<=$4 THEN substring(b.bytes FROM 1 FOR $4) END
  FROM repo_blobs rb JOIN blobs b ON b.hash=rb.hash
  WHERE rb.repo_id=$1 AND rb.kind=$2 AND rb.hash=$3`, string(repo), kind, string(hash), limit).Scan(&size, &raw); err != nil {
@@ -41,6 +41,12 @@ func (s *PostgresStore) readOwnedDocObjectBounded(ctx context.Context, repo doma
 		}
 		if size > limit {
 			return nil, domain.ErrDocumentResourceLimit
+		}
+		if len(raw) == 0 && size > 0 {
+			var err error
+			if raw, err = s.storedBody(ctx, s.db(ctx), hash, raw, int64(limit)); err != nil {
+				return nil, err
+			}
 		}
 		if len(raw) != size {
 			return nil, domain.ErrIntegrity
@@ -147,7 +153,7 @@ func (s *PostgresStore) ownedDocChunkReader(repo domain.ContentHash, chunks []do
 		}
 		wanted := order[start:]
 		rows, err := s.db(ctx).Query(ctx, `WITH sizes AS MATERIALIZED (
- SELECT wanted.hash,wanted.ordinal,octet_length(b.bytes) AS size
+ SELECT wanted.hash,wanted.ordinal,`+storedSizeSQL+` AS size
  FROM unnest($2::text[]) WITH ORDINALITY AS wanted(hash,ordinal)
  LEFT JOIN repo_blobs rb ON rb.repo_id=$1 AND rb.kind='chunk' AND rb.hash=wanted.hash
  LEFT JOIN blobs b ON b.hash=rb.hash
@@ -157,7 +163,7 @@ func (s *PostgresStore) ownedDocChunkReader(repo domain.ContentHash, chunks []do
  ) budgeted WHERE ordinal=1 OR total_bytes<=$4
 )
 SELECT selected.hash,selected.size,
- CASE WHEN selected.size<=$3 THEN substring(b.bytes FROM 1 FOR $3) END
+ CASE WHEN selected.size<=$3::int THEN substring(b.bytes FROM 1 FOR $3::int) END
  FROM selected LEFT JOIN blobs b ON b.hash=selected.hash AND selected.size IS NOT NULL
  ORDER BY selected.ordinal`, string(repo), wanted, ownedDocChunkBytesPG, ownedDocPrefetchBytesPG)
 		if err != nil {
@@ -165,6 +171,7 @@ SELECT selected.hash,selected.size,
 		}
 		defer rows.Close()
 		nextWindow := make(map[domain.ContentHash][]byte)
+		var moved []domain.ContentHash
 		windowBytes := 0
 		for rows.Next() {
 			var id domain.ContentHash
@@ -182,10 +189,13 @@ SELECT selected.hash,selected.size,
 			if *size > ownedDocChunkBytesPG {
 				return nil, domain.ErrDocumentResourceLimit
 			}
-			if len(nextWindow) >= len(wanted) || string(id) != wanted[len(nextWindow)] || len(body) != *size {
+			if len(nextWindow) >= len(wanted) || string(id) != wanted[len(nextWindow)] || (len(body) != *size && len(body) != 0) {
 				return nil, domain.ErrIntegrity
 			}
-			windowBytes += len(body)
+			if len(body) == 0 {
+				moved = append(moved, id)
+			}
+			windowBytes += *size
 			if len(nextWindow) > 0 && windowBytes > ownedDocPrefetchBytesPG {
 				return nil, domain.ErrDocumentResourceLimit
 			}
@@ -193,6 +203,18 @@ SELECT selected.hash,selected.size,
 		}
 		if err := rows.Err(); err != nil {
 			return nil, err
+		}
+		rows.Close()
+		// Moved bodies are read once the listing is done.
+		for _, id := range moved {
+			body, err := s.storedBody(ctx, s.db(ctx), id, nil, ownedDocChunkBytesPG)
+			if err != nil {
+				return nil, err
+			}
+			if len(body) == 0 {
+				return nil, domain.ErrIntegrity
+			}
+			nextWindow[id] = body
 		}
 		if err := ctx.Err(); err != nil {
 			return nil, err

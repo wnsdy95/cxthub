@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"net/http"
+	"net/url"
 	"strings"
 	"testing"
 	"time"
@@ -95,6 +96,26 @@ func TestSignS3RequestMatchesTheAWSPutObjectExample(test *testing.T) {
 	}
 }
 
+func TestSignS3RequestMatchesTheAWSListObjectsExample(test *testing.T) {
+	request := exampleRequest(test, http.MethodGet, "https://examplebucket.s3.amazonaws.com/?max-keys=2&prefix=J", nil)
+	empty := sha256.Sum256(nil)
+	payload := hex.EncodeToString(empty[:])
+	if err := signS3Request(request, payload, s3Credentials{accessKeyID: exampleKeyID, secretAccessKey: exampleSecret}, "us-east-1", exampleTime); err != nil {
+		test.Fatal(err)
+	}
+	signed, value := signature(test, request)
+	if signed != "host;x-amz-content-sha256;x-amz-date" || value != "34b48302e7b5fa45bde8084f4b7868a86f0a534bc59db6670ed5711ef69dc6f7" {
+		test.Fatalf("signed %q with %q", signed, value)
+	}
+}
+
+func TestCanonicalS3QuerySortsAndEncodes(test *testing.T) {
+	got := canonicalS3Query(url.Values{"start-after": {"documents/v1/chunk/ab/c d"}, "list-type": {"2"}, "prefix": {"documents/v1/chunk/"}})
+	if want := "list-type=2&prefix=documents%2Fv1%2Fchunk%2F&start-after=documents%2Fv1%2Fchunk%2Fab%2Fc%20d"; got != want {
+		test.Fatalf("canonical query %q, want %q", got, want)
+	}
+}
+
 func TestSignS3RequestSignsTheSessionTokenAndNotTransportHeaders(test *testing.T) {
 	request := exampleRequest(test, http.MethodHead, "https://bucket-name.s3.us-east-1.amazonaws.com/documents/v1/chunk/ab/ab", map[string]string{
 		"User-Agent": "changes on the way", "Accept-Encoding": "gzip",
@@ -109,7 +130,7 @@ func TestSignS3RequestSignsTheSessionTokenAndNotTransportHeaders(test *testing.T
 	if strings.Contains(request.Header.Get("Authorization"), exampleSecret) {
 		test.Fatal("the secret left the process")
 	}
-	query := exampleRequest(test, http.MethodGet, "https://bucket-name.s3.us-east-1.amazonaws.com/key?versionId=1", nil)
+	query := exampleRequest(test, http.MethodGet, "https://bucket-name.s3.us-east-1.amazonaws.com/?prefix=a&list-type=2", nil)
 	if err := signS3Request(query, "UNSIGNED", s3Credentials{accessKeyID: exampleKeyID, secretAccessKey: exampleSecret}, "us-east-1", exampleTime); err == nil {
 		test.Fatal("a query was signed without its canonical form")
 	}

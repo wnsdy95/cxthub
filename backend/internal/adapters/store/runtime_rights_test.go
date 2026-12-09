@@ -28,6 +28,7 @@ const (
 	runtimeRights0193 = "../../../../schemas/db/runtime_rights/0193.sql"
 	runtimeRights0195 = "../../../../schemas/db/runtime_rights/0195.sql"
 	runtimeRights0196 = "../../../../schemas/db/runtime_rights/0196.sql"
+	runtimeRights0197 = "../../../../schemas/db/runtime_rights/0197.sql"
 )
 
 var (
@@ -642,4 +643,17 @@ func TestRuntimeRights0195NameTheTableTheMigrationCreates(t *testing.T) {
 		t.Fatalf("the script gives rights on\n%v\nthe migration creates\n%v", got, want)
 	}
 	checkRuntimeRightsDeletes(t, runtimeRights0195)
+}
+
+// The rights script of migration 0197 names the two tables 0197 creates, and
+// no other, and lets writers delete where the server deletes: the queued
+// deletions the worker has carried out.
+func TestRuntimeRights0197NameTheTablesTheMigrationCreates(t *testing.T) {
+	want := migrationTables(t, 197, 197)
+	got := runtimeRightsTables(t, runtimeRights0197)
+	slices.Sort(got)
+	if !slices.Equal(want, []string{"blob_remote_bodies", "blob_remote_deletions"}) || !slices.Equal(got, want) {
+		t.Fatalf("the script gives rights on\n%v\nthe migration creates\n%v", got, want)
+	}
+	checkRuntimeRightsDeletes(t, runtimeRights0197)
 }
