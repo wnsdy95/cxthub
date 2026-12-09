@@ -116,6 +116,7 @@ type s3Call struct {
 	operation string
 	method    string
 	key       string
+	query     url.Values
 	body      []byte
 	headers   map[string]string
 }
@@ -133,7 +134,11 @@ func (store *S3) send(ctx context.Context, call s3Call) (*http.Response, error) 
 		if call.body != nil {
 			body = bytes.NewReader(call.body)
 		}
-		request, err := http.NewRequestWithContext(ctx, call.method, store.objectURL(call.key).String(), body)
+		target := store.objectURL(call.key)
+		if len(call.query) > 0 {
+			target.RawQuery = canonicalS3Query(call.query)
+		}
+		request, err := http.NewRequestWithContext(ctx, call.method, target.String(), body)
 		if err != nil {
 			return nil, fmt.Errorf("s3 %s: %w", call.operation, err)
 		}
@@ -407,4 +412,72 @@ func s3Checksum(header http.Header) (sum [sha256.Size]byte, found bool, err erro
 	}
 	copy(sum[:], decoded)
 	return sum, true, nil
+}
+
+// S3Listed is one object a listing of the server's key layout found. Hash is
+// empty for a key outside the layout.
+type S3Listed struct {
+	Key   string
+	Hash  domain.ContentHash
+	Bytes int64
+}
+
+// s3ListPage bounds one listing call; S3 answers at most 1000 keys.
+const s3ListPage = 1000
+
+// ListDocumentBodies lists, in key order, at most limit objects under the
+// server's key layout whose key sorts after cursor (from the first when
+// cursor is empty). next is the cursor of the following page, or empty when
+// the listing is complete. It needs s3:ListBucket on the prefix; cxt-admin
+// document-orphans uses it.
+func (store *S3) ListDocumentBodies(ctx context.Context, cursor string, limit int) (listed []S3Listed, next string, err error) {
+	if limit <= 0 {
+		return nil, "", fmt.Errorf("%w: a listing needs a positive limit", domain.ErrValidation)
+	}
+	layout := store.config.Prefix + "/" + s3KeyLayout + "/"
+	if cursor != "" && !strings.HasPrefix(cursor, layout) {
+		return nil, "", fmt.Errorf("%w: a listing cursor is a key of the layout", domain.ErrValidation)
+	}
+	query := url.Values{"list-type": {"2"}, "prefix": {layout}, "max-keys": {strconv.Itoa(min(s3ListPage, limit))}}
+	if cursor != "" {
+		query.Set("start-after", cursor)
+	}
+	response, err := store.send(ctx, s3Call{operation: "list", method: http.MethodGet, key: "", query: query})
+	if err != nil {
+		return nil, "", err
+	}
+	if response.StatusCode != http.StatusOK {
+		return nil, "", refusal("list", response)
+	}
+	var page struct {
+		Truncated bool `xml:"IsTruncated"`
+		Contents  []struct {
+			Key  string `xml:"Key"`
+			Size int64  `xml:"Size"`
+		} `xml:"Contents"`
+	}
+	decodeErr := xml.NewDecoder(io.LimitReader(response.Body, 16<<20)).Decode(&page)
+	closeS3Body(response)
+	if decodeErr != nil {
+		return nil, "", fmt.Errorf("s3 list: %w", decodeErr)
+	}
+	last := cursor
+	for _, object := range page.Contents {
+		if object.Key <= last || !strings.HasPrefix(object.Key, layout) {
+			return nil, "", errors.New("s3 list: keys out of order or outside the prefix")
+		}
+		last = object.Key
+		entry := S3Listed{Key: object.Key, Bytes: object.Size}
+		if digest := strings.TrimPrefix(object.Key, layout); len(digest) == 67 && digest[2] == '/' && digest[:2] == digest[3:5] {
+			hash := domain.ContentHash("sha256:" + digest[3:])
+			if domain.ValidateContentHash(hash) == nil {
+				entry.Hash = hash
+			}
+		}
+		listed = append(listed, entry)
+	}
+	if page.Truncated && len(page.Contents) > 0 {
+		next = last
+	}
+	return listed, next, nil
 }

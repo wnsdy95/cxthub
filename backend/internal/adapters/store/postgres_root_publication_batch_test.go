@@ -23,6 +23,15 @@ func (transaction *rootPublicationBatchTestTx) Query(ctx context.Context, sql st
 	return transaction.query(ctx, sql, args...)
 }
 
+// QueryRow answers the lookup of a moved body: none was moved.
+func (transaction *rootPublicationBatchTestTx) QueryRow(context.Context, string, ...any) pgx.Row {
+	return rootPublicationBatchNoRow{}
+}
+
+type rootPublicationBatchNoRow struct{}
+
+func (rootPublicationBatchNoRow) Scan(...any) error { return pgx.ErrNoRows }
+
 type rootPublicationBatchTestRows struct {
 	pgx.Rows
 	hash     domain.ContentHash

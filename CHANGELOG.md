@@ -37,6 +37,24 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   columns and the functions the deletion goes through; run
   `schemas/db/runtime_rights/0196.sql` after it.
 
+- Cold conversation chunk bodies can be kept in the S3 bucket of
+  `CXT_DOCUMENT_STORAGE=s3`. Only the stored bodies of chunks of sessions
+  whose report has not changed for 30 days move, and only bodies every grant
+  names as a chunk: manifests, memory, session reports, summaries and the
+  indexes stay in PostgreSQL. A moved body keeps its `blobs` row, grants and
+  ownership checks, and counts the same bytes toward storage. With `s3`, a
+  read of a moved body checks S3's SHA-256, the length and SHA-256 kept in
+  the database and the content hash, and fails on any mismatch; a writer
+  that uploads a moved chunk again accepts it by hash; `cxt-worker` deletes
+  the objects of deleted bodies through a queue. Bodies move only with
+  `cxt-admin document-move` (`--dry-run` prints the bodies and bytes per
+  session report and writes nothing) or `CXT_DOCUMENT_MOVER=on` on the
+  worker. `cxt-admin document-orphans` compares the bucket with the database,
+  read only. With `CXT_DOCUMENT_STORAGE` unset or `postgres`, nothing
+  changes. Migration 0197 adds `blob_remote_bodies` and
+  `blob_remote_deletions` and makes the storage counts read a moved body's
+  stored size; run `schemas/db/runtime_rights/0197.sql` right after it.
+
 ### Fixed
 
 - The billing page no longer says a payment waits for approval at PayPal after

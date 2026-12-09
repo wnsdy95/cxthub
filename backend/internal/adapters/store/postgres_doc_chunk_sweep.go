@@ -1198,7 +1198,7 @@ func (s *PostgresStore) removeOrphanDocChunks(ctx context.Context, repo domain.C
 			// candidates are gone. The count stands in for them when the
 			// batch is resized.
 			counting := time.Now()
-			if err := tx.QueryRow(ctx, `SELECT count(*),COALESCE(sum(octet_length(b.bytes)),0) FROM blobs b WHERE b.hash=ANY($2::text[])
+			if err := tx.QueryRow(ctx, `SELECT count(*),COALESCE(sum(`+storedSizeSQL+`),0) FROM blobs b WHERE b.hash=ANY($2::text[])
  AND NOT EXISTS (SELECT 1 FROM repo_blobs rb WHERE rb.hash=b.hash AND NOT (rb.repo_id=$1 AND rb.kind='chunk'))`, string(repo), candidates).Scan(&outcome.bodies, &outcome.bytes); err != nil {
 				return err
 			}
@@ -1218,7 +1218,7 @@ func (s *PostgresStore) removeOrphanDocChunks(ctx context.Context, repo domain.C
 		// A body another repository still owns is left, not failed on.
 		freed, err := tx.Query(ctx, `DELETE FROM blobs b WHERE b.hash=ANY($1::text[])
  AND NOT EXISTS (SELECT 1 FROM repo_blobs rb WHERE rb.hash=b.hash)
- RETURNING octet_length(b.bytes)`, candidates)
+ RETURNING `+storedSizeSQL, candidates)
 		if err != nil {
 			return err
 		}

@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"net/http"
+	"net/url"
 	"sort"
 	"strings"
 	"time"
@@ -37,11 +38,17 @@ type s3Credentials struct {
 // signS3Request sets X-Amz-Date, X-Amz-Content-Sha256 (the hex SHA-256 of
 // the payload), X-Amz-Security-Token when there is one, and Authorization
 // on request. It signs the host and every other header the request carries
-// except unsignedS3Headers, so set those first. The request must have no
-// query: the client never sends one.
+// except unsignedS3Headers, so set those first. A query must be sent in its
+// canonical form (canonicalS3Query), so that what is signed is what is sent.
 func signS3Request(request *http.Request, payloadSHA256 string, credentials s3Credentials, region string, now time.Time) error {
-	if request.URL.RawQuery != "" || request.URL.ForceQuery {
-		return errors.New("s3 request signing: query parameters are not supported")
+	if request.URL.ForceQuery {
+		return errors.New("s3 request signing: an empty query is not supported")
+	}
+	if request.URL.RawQuery != "" {
+		values, err := url.ParseQuery(request.URL.RawQuery)
+		if err != nil || canonicalS3Query(values) != request.URL.RawQuery {
+			return errors.New("s3 request signing: the query is not in its canonical form")
+		}
 	}
 	stamp := now.UTC().Format(amzDateLayout)
 	request.Header.Set("X-Amz-Date", stamp)
@@ -95,10 +102,23 @@ func canonicalS3Request(request *http.Request, payloadSHA256 string) (string, st
 		headers.WriteByte('\n')
 	}
 	signed := strings.Join(names, ";")
-	// Method, URI, the empty query, the headers (each line ends in a newline),
-	// the signed header list and the payload hash.
-	return request.Method + "\n" + s3URIEncode(request.URL.Path, false) + "\n\n" +
+	// Method, URI, the query, the headers (each line ends in a newline), the
+	// signed header list and the payload hash.
+	return request.Method + "\n" + s3URIEncode(request.URL.Path, false) + "\n" + request.URL.RawQuery + "\n" +
 		headers.String() + "\n" + signed + "\n" + payloadSHA256, signed
+}
+
+// canonicalS3Query encodes values as SigV4's canonical query string: names
+// and values URI-encoded (slashes too), sorted by name and then value.
+func canonicalS3Query(values url.Values) string {
+	pairs := make([]string, 0, len(values))
+	for name, list := range values {
+		for _, value := range list {
+			pairs = append(pairs, s3URIEncode(name, true)+"="+s3URIEncode(value, true))
+		}
+	}
+	sort.Strings(pairs)
+	return strings.Join(pairs, "&")
 }
 
 func collapseHeaderSpace(value string) string {

@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -258,5 +259,42 @@ func TestS3ErrorCodeIsReadOnlyWhenPlain(test *testing.T) {
 	err := refusal("put", response)
 	if err.Error() != "s3 put: HTTP 400" {
 		test.Fatalf("an unprintable code was echoed: %q", err)
+	}
+}
+
+func TestS3ListsTheBodiesOfItsLayoutInKeyOrder(test *testing.T) {
+	for _, endpoint := range []string{"", "http://127.0.0.1:9000"} {
+		store, fake := testS3(test, endpoint)
+		ctx := context.Background()
+		var hashes []domain.ContentHash
+		for _, text := range []string{"one", "two", "three", "four", "five"} {
+			hash, stored := testBody(text)
+			if _, err := store.WriteDocumentBody(ctx, hash, stored); err != nil {
+				test.Fatal(err)
+			}
+			hashes = append(hashes, hash)
+		}
+		bucket := ""
+		if endpoint != "" {
+			bucket = "/cxthub-documents-test"
+		}
+		fake.put(bucket+"/documents/v1/chunk/zz/not-a-body", fakeObject{body: []byte("x")})
+		fake.put(bucket+"/elsewhere/v1/chunk/ab/outside", fakeObject{body: []byte("x")})
+		slices.Sort(hashes)
+		first, next, err := store.ListDocumentBodies(ctx, "", 2)
+		if err != nil || next == "" || len(first) != 2 || first[0].Hash != hashes[0] || first[1].Hash != hashes[1] || next != first[1].Key {
+			test.Fatalf("first page %+v %q %v", first, next, err)
+		}
+		_, stored := testBody("one")
+		if first[0].Bytes != int64(len(stored)) && first[1].Bytes != int64(len(stored)) {
+			test.Fatalf("listed sizes %+v", first)
+		}
+		rest, next, err := store.ListDocumentBodies(ctx, next, 100)
+		if err != nil || next != "" || len(rest) != 4 || rest[2].Hash != hashes[4] || rest[3].Hash != "" || !strings.HasSuffix(rest[3].Key, "/zz/not-a-body") {
+			test.Fatalf("rest %+v %q %v", rest, next, err)
+		}
+		if _, _, err := store.ListDocumentBodies(ctx, "elsewhere/x", 1); !errors.Is(err, domain.ErrValidation) {
+			test.Fatal("a cursor outside the layout was taken", err)
+		}
 	}
 }

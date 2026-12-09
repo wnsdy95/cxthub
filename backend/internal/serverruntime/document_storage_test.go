@@ -96,3 +96,48 @@ func TestInfrastructureWithoutS3HasNoDocumentBodyStore(test *testing.T) {
 		test.Fatal("the environment, not the configuration, chose the document storage")
 	}
 }
+
+func TestDocumentMoverIsOffUnlessTurnedOnWithS3(test *testing.T) {
+	setS3Environment(test)
+	for _, configured := range []string{"", "off", " off "} {
+		test.Setenv("CXT_DOCUMENT_MOVER", configured)
+		for _, storage := range []string{"", "postgres", "s3"} {
+			test.Setenv("CXT_DOCUMENT_STORAGE", storage)
+			if config, err := DocumentStorageFromEnvironment(); err != nil || config.Mover {
+				test.Fatalf("CXT_DOCUMENT_MOVER=%q with %q: %#v %v", configured, storage, config, err)
+			}
+		}
+	}
+	test.Setenv("CXT_DOCUMENT_MOVER", "on")
+	test.Setenv("CXT_DOCUMENT_STORAGE", "s3")
+	if config, err := DocumentStorageFromEnvironment(); err != nil || !config.Mover {
+		test.Fatal("the mover was not turned on", config, err)
+	}
+	for _, storage := range []string{"", "postgres"} {
+		test.Setenv("CXT_DOCUMENT_STORAGE", storage)
+		if _, err := DocumentStorageFromEnvironment(); !errors.Is(err, domain.ErrValidation) || !strings.Contains(err.Error(), "CXT_DOCUMENT_MOVER=on needs CXT_DOCUMENT_STORAGE=s3") {
+			test.Fatal("the mover was turned on without s3", storage, err)
+		}
+	}
+	test.Setenv("CXT_DOCUMENT_STORAGE", "s3")
+	for _, configured := range []string{"ON", "true", "1", "yes"} {
+		test.Setenv("CXT_DOCUMENT_MOVER", configured)
+		if _, err := DocumentStorageFromEnvironment(); !errors.Is(err, domain.ErrValidation) || !strings.Contains(err.Error(), "CXT_DOCUMENT_MOVER must be on or off") {
+			test.Fatal("an unknown mover value was taken", configured, err)
+		}
+	}
+}
+
+func TestWorkerRunsNoDocumentBodyLoopWithoutS3(test *testing.T) {
+	infrastructure, err := OpenInfrastructure(context.Background(), InfrastructureConfig{DataDir: test.TempDir()})
+	if err != nil {
+		test.Fatal(err)
+	}
+	test.Cleanup(func() { _ = infrastructure.Close() })
+	if bindings := documentBodyBindings(infrastructure); len(bindings) != 0 {
+		test.Fatal("loops for moved bodies run without an object store", len(bindings))
+	}
+	if bindings := documentBodyBindings(nil); len(bindings) != 0 {
+		test.Fatal("loops run without infrastructure")
+	}
+}

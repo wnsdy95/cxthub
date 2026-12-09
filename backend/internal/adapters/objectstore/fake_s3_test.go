@@ -8,6 +8,8 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -77,6 +79,10 @@ func (fake *fakeS3) ServeHTTP(writer http.ResponseWriter, request *http.Request)
 		return
 	}
 	key := request.URL.Path
+	if request.Method == http.MethodGet && request.URL.Query().Get("list-type") == "2" {
+		fake.list(writer, request)
+		return
+	}
 	switch request.Method {
 	case http.MethodPut:
 		sum := sha256.Sum256(body)
@@ -170,4 +176,42 @@ func (fake *fakeS3) calls() []string {
 	fake.mu.Lock()
 	defer fake.mu.Unlock()
 	return append([]string(nil), fake.requests...)
+}
+
+// list answers ListObjectsV2, virtual-hosted or path-style: the keys under prefix
+// after start-after, at most max-keys of them.
+func (fake *fakeS3) list(writer http.ResponseWriter, request *http.Request) {
+	query := request.URL.Query()
+	bucket := "/"
+	if !strings.HasSuffix(request.Host, ".amazonaws.com") {
+		bucket = "/" + strings.Split(strings.TrimPrefix(request.URL.Path, "/"), "/")[0] + "/"
+	}
+	prefix, after := bucket+query.Get("prefix"), ""
+	if value := query.Get("start-after"); value != "" {
+		after = bucket + value
+	}
+	limit, err := strconv.Atoi(query.Get("max-keys"))
+	if err != nil || limit <= 0 {
+		limit = 1000
+	}
+	var keys []string
+	for key := range fake.objects {
+		if strings.HasPrefix(key, prefix) && key > after {
+			keys = append(keys, key)
+		}
+	}
+	sort.Strings(keys)
+	truncated := len(keys) > limit
+	if truncated {
+		keys = keys[:limit]
+	}
+	var out strings.Builder
+	fmt.Fprintf(&out, "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<ListBucketResult><IsTruncated>%t</IsTruncated>", truncated)
+	for _, key := range keys {
+		fmt.Fprintf(&out, "<Contents><Key>%s</Key><Size>%d</Size></Contents>", strings.TrimPrefix(key, bucket), len(fake.objects[key].body))
+	}
+	out.WriteString("</ListBucketResult>")
+	writer.Header().Set("Content-Type", "application/xml")
+	writer.WriteHeader(http.StatusOK)
+	_, _ = io.WriteString(writer, out.String())
 }

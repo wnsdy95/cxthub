@@ -12,6 +12,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"sync/atomic"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
@@ -27,6 +28,8 @@ type PostgresStore struct {
 	legacyBases legacyBaseHints
 	chunkSweep  docChunkSweeper
 	pool        *pgxpool.Pool
+	// remote is the object store of moved chunk bodies, when one is set.
+	remote atomic.Pointer[remoteBodies]
 }
 
 // NewPostgresStore connects to a pgx pool using a dsn.
@@ -369,6 +372,10 @@ func (s *PostgresStore) reassembleManifestTx(ctx context.Context, tx pgx.Tx, dat
 		if err := tx.QueryRow(ctx, `SELECT bytes FROM blobs WHERE hash=$1`, string(ch)).Scan(&raw); err != nil {
 			return nil, true, err
 		}
+		raw, err := s.storedBody(ctx, tx, ch, raw, domain.MaxDocumentBodyBytes)
+		if err != nil {
+			return nil, true, err
+		}
 		c, err := docDecompress(raw)
 		if err != nil {
 			return nil, true, err
@@ -477,6 +484,10 @@ func (s *PostgresStore) GetChunk(ctx context.Context, repoID, hash domain.Conten
 		 WHERE rb.repo_id=$1 AND rb.kind='chunk' AND rb.hash=$2`,
 		string(repoID), string(hash)).Scan(&raw); err != nil {
 		return nil, mapNoRows(err)
+	}
+	raw, err := s.storedBody(ctx, s.db(ctx), hash, raw, domain.MaxDocumentBodyBytes)
+	if err != nil {
+		return nil, err
 	}
 	return docDecompress(raw)
 }
@@ -599,6 +610,10 @@ func (s *PostgresStore) getDocChunkedPG(ctx context.Context, repoID, hash domain
 			 WHERE rb.repo_id=$1 AND rb.kind='chunk' AND rb.hash=$2`,
 			string(repoID), string(ch)).Scan(&raw); err != nil {
 			return nil, true, fmt.Errorf("%w: doc %s missing chunk %s", domain.ErrNotFound, hash, ch)
+		}
+		raw, err := s.storedBody(ctx, s.db(ctx), ch, raw, domain.MaxDocumentBodyBytes)
+		if err != nil {
+			return nil, true, err
 		}
 		c, err := docDecompress(raw)
 		if err != nil {

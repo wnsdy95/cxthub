@@ -32,13 +32,16 @@ type Infrastructure struct {
 	Store           store.Store
 	DocumentProfile inbound.DocumentQueryProfile
 	// DocumentBodies is the S3 tier when CXT_DOCUMENT_STORAGE=s3, and nil
-	// otherwise. This release only builds it: no read or write of a
-	// document body uses it yet.
+	// otherwise. The store reads moved chunk bodies from it; the worker
+	// moves bodies to it (with CXT_DOCUMENT_MOVER=on) and deletes the
+	// objects of deleted bodies.
 	DocumentBodies outbound.DocumentBodyStore
-	ownedStore     store.Store
-	closeOnce      sync.Once
-	closeErr       error
-	execution      *executionProfile
+	// DocumentMover is CXT_DOCUMENT_MOVER=on.
+	DocumentMover bool
+	ownedStore    store.Store
+	closeOnce     sync.Once
+	closeErr      error
+	execution     *executionProfile
 }
 
 func OpenInfrastructure(ctx context.Context, config InfrastructureConfig) (_ *Infrastructure, err error) {
@@ -97,8 +100,20 @@ func OpenInfrastructure(ctx context.Context, config InfrastructureConfig) (_ *In
 		if err != nil {
 			return nil, err
 		}
+		remote, ok := storage.(interface {
+			UseDocumentBodyStore(outbound.DocumentBodyStore)
+		})
+		if !ok {
+			return nil, fmt.Errorf("%w: CXT_DOCUMENT_STORAGE=s3 needs PostgreSQL storage (CXT_POSTGRES_DSN)", domain.ErrValidation)
+		}
+		remote.UseDocumentBodyStore(bodies)
 		infrastructure.DocumentBodies = bodies
-		log.Printf("document storage: s3 configured (%s); this release still reads and writes every document body in PostgreSQL", bodies)
+		infrastructure.DocumentMover = config.DocumentStorage.Mover
+		mover := "off"
+		if infrastructure.DocumentMover {
+			mover = "on"
+		}
+		log.Printf("document storage: s3 (%s); moved chunk bodies are read from it; mover %s", bodies, mover)
 	}
 	if config.execution != nil {
 		if err = config.execution.configure(ctx, storage); err != nil {
