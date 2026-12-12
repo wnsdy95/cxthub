@@ -56,6 +56,16 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   `blob_remote_deletions` and makes the storage counts read a moved body's
   stored size; run `schemas/db/runtime_rights/0197.sql` right after it.
 
+### Changed
+
+- A cxt for Windows checks for updates against the release's second signed
+  statement, `cxt-release-2.txt`, which lists the Windows programs, instead
+  of `cxt-release.txt`, which does not; it never falls back to the other.
+  A release without a line for its platform has no build for it, which is
+  not a verification alarm. macOS and Linux keep reading `cxt-release.txt`
+  exactly as before. The format 2 rules are frozen from this first reader
+  on (docs/RELEASING.md).
+
 ### Fixed
 
 - `cxtd` without external workers now runs the worker of moved chunk bodies
