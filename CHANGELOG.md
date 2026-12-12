@@ -9,6 +9,25 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- Enterprise **Require SSO** and **Require MFA** (Identity tab, owners;
+  `GET`/`PUT /api/v1/enterprises/{id}/access-policy`). While Require SSO is
+  on, every read and write of a repository of the Enterprise's organizations,
+  on the REST API (web and CLI), over MCP and inside transactional writes,
+  needs a credential whose credential assessment is verified for the
+  Enterprise: the verified browser, or a CLI or MCP connection approved under
+  CLI and MCP identity approvals. Anything else is refused with 403
+  `enterprise_sso_required` (`enterprise_mfa_required` under Require MFA),
+  with `details.verify_path`; the web shows a banner with the link, the CLI
+  prints the full address and MCP tools answer the same text. Upload tokens
+  are always refused for these repositories. Require MFA accepts only the
+  signed OIDC `amr` values or SAML authentication context classes the owner
+  lists. Activation needs the owner's own credential to pass the new policy
+  and an owner with a saved recovery code; a redeemed recovery code can only
+  turn Require SSO off. Changes, repairs and refusals (at most once an hour
+  per person and reason) go to the Enterprise audit log. A lapsed Enterprise
+  plan keeps the policy enforced and sign-in working. Migration 0198 adds
+  the policy tables; run `schemas/db/runtime_rights/0198.sql` right after it.
+  The pricing page lists Required SSO as included.
 - `GET /api/v1/repository-connections/by-git-origin?git_origin=` lists the
   repositories the signed-in person can write to whose connected Git origin
   is the one given, so that cxt can connect another clone of a repository

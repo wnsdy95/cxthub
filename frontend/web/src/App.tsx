@@ -4,7 +4,9 @@ import './account.css';
 import './activity-heatmap.css';
 import './repository.css';
 import { useEffect, useRef, useState } from 'react';
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { MutationCache, QueryCache, QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { enterpriseAccessRefusal } from './api';
+import { useUiStore } from './store';
 import { repositoryPath, parseRoute, replacePath, findByRoute, navigate } from './route';
 import { useMe, useAcceptInvite, useRepositories } from './hooks';
 import { useLocale, useT } from './i18n';
@@ -25,7 +27,16 @@ import { NotFound } from './components/NotFound';
 import { loginReason, markSignIn, signInEntry, type SignInMode } from './signIn';
 import { repositoryRoleLabel } from './accountText';
 
+// A request an Enterprise's Require SSO policy refused, from any query or mutation, is
+// announced once on the page with the link to verify, instead of only as each part's error.
+function noteEnterpriseAccess(error: unknown) {
+  const refusal = enterpriseAccessRefusal(error);
+  if (refusal) useUiStore.getState().setEnterpriseAccess(refusal);
+}
+
 const queryClient = new QueryClient({
+  queryCache: new QueryCache({ onError: noteEnterpriseAccess }),
+  mutationCache: new MutationCache({ onError: noteEnterpriseAccess }),
   defaultOptions: { queries: { staleTime: 30_000, refetchOnWindowFocus: false } },
 });
 

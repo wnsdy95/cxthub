@@ -38,6 +38,7 @@ import { LockIcon } from './Breadcrumb';
 import { myRole, atLeast, ROLES, type Role } from '../roles';
 import { gitWebUrl, sanitizeRemoteUrl } from '../urls';
 import { AccessDenied } from './AccessDenied';
+import { EnterpriseAccessBanner } from './EnterpriseAccessPolicy';
 import { repositorySettingChoices, SettingChangeRequest } from './SettingChangeRequest';
 import { RepositorySidebar, RepositorySidebarToggle } from './RepositorySidebar';
 import { CopyButton, CopyCommand } from './CopyCommand';
@@ -162,6 +163,7 @@ export function Dashboard() {
       <div className={`cols repository-cols${selected && activeRepo && detailsOpen ? ' has-details' : ''}`}>
         <main className="main">
           {err && <p className="err-banner">{err.message}</p>}
+          <EnterpriseAccessBanner />
           {selected ? (
             <>
               <div className="repository-head">

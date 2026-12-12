@@ -103,7 +103,9 @@ func (s *Server) withUploadToken(mux routedMux) http.Handler {
 			s.writeError(w, http.StatusUnauthorized, "upload_token_invalid", "the upload token is not valid: it was revoked, or it was never made; make one in account settings")
 			return
 		}
-		ctx := inbound.WithRepositoryActor(context.WithValue(r.Context(), userCtxKey, user), user.ID)
+		// An upload token never passes an Enterprise access policy: no
+		// single sign-on verification can be approved for it.
+		ctx := s.withCredential(inbound.WithRepositoryActor(context.WithValue(r.Context(), userCtxKey, user), user.ID), "")
 		mux.ServeHTTP(w, r.WithContext(context.WithValue(ctx, uploadTokenCtxKey{}, true)))
 	})
 }
