@@ -200,7 +200,7 @@ func (s *Server) requireUser(fn http.HandlerFunc) http.HandlerFunc {
 			s.writeError(w, http.StatusUnauthorized, "unauthenticated", "invalid or expired token")
 			return
 		}
-		r = r.WithContext(inbound.WithRepositoryActor(context.WithValue(r.Context(), userCtxKey, u), u.ID))
+		r = r.WithContext(s.withCredential(inbound.WithRepositoryActor(context.WithValue(r.Context(), userCtxKey, u), u.ID), token))
 		if !s.requirePathRepositoryNetwork(w, r) {
 			return
 		}
@@ -208,12 +208,56 @@ func (s *Server) requireUser(fn http.HandlerFunc) http.HandlerFunc {
 	}
 }
 
+// credentialChecker is the identity backend's Enterprise access policy check.
+type credentialChecker interface {
+	RepositoryCredentialCheck() inbound.RepositoryCredentialCheck
+}
+
+// withCredential records the credential that authenticated the request, so
+// that every repository authorization, the transactional ones included,
+// applies the Enterprise access policy to that exact credential.
+func (s *Server) withCredential(ctx context.Context, token string) context.Context {
+	if checker, ok := s.id.(credentialChecker); ok {
+		return inbound.WithRepositoryCredential(ctx, token, checker.RepositoryCredentialCheck())
+	}
+	return ctx
+}
+
+// repositoryUser is requireUser for the routes of one CXTHub repository
+// (/repositories/{repositoryID}/...): someone with a role in it, or with
+// break-glass access, also needs a credential that passes the access policy
+// of the repository's Enterprise. Anyone else reaches the handler, which
+// refuses as before, so a refusal never tells an outsider about the policy.
+func (s *Server) repositoryUser(fn http.HandlerFunc) http.HandlerFunc {
+	return s.requireUser(func(w http.ResponseWriter, r *http.Request) {
+		if err := s.checkRepositoryCredential(r.Context(), r.PathValue("repositoryID")); err != nil {
+			s.respond(w, nil, err)
+			return
+		}
+		fn(w, r)
+	})
+}
+
+func (s *Server) checkRepositoryCredential(ctx context.Context, repositoryID string) error {
+	u, ok := userFrom(ctx)
+	if !ok || repositoryID == "" {
+		return nil
+	}
+	if _, member := s.id.RoleOf(ctx, repositoryID, u.ID); !member {
+		allowed, err := s.id.HasBreakGlassAccess(ctx, repositoryID, u.ID)
+		if err != nil || !allowed {
+			return nil
+		}
+	}
+	return inbound.CheckRepositoryCredential(ctx, repositoryID, u.ID)
+}
+
 // optionalUser injects user into context if token is present, otherwise passes through (public routes — anonymous remains, logged-in user validated).
 func (s *Server) optionalUser(fn http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if token := s.requestToken(r); token != "" {
 			if u, err := s.id.ResolveUser(r.Context(), token); err == nil {
-				r = r.WithContext(inbound.WithRepositoryActor(context.WithValue(r.Context(), userCtxKey, u), u.ID))
+				r = r.WithContext(s.withCredential(inbound.WithRepositoryActor(context.WithValue(r.Context(), userCtxKey, u), u.ID), token))
 			}
 		}
 		fn(w, r)
@@ -253,20 +297,20 @@ func (s *Server) registerIdentity(mux *http.ServeMux) {
 	// A profile address (/<name>) in one read: the organization or the person, as their own public reads answer them.
 	mux.HandleFunc("GET /api/v1/public/namespaces/{slug}", s.optionalUser(s.publicNamespace))
 	mux.HandleFunc("POST /api/v1/repositories", s.requireUser(s.signedInRateLimit(repositoryCreationRoute, repositoryCreations, time.Hour, s.createRepository)))
-	mux.HandleFunc("PATCH /api/v1/repositories/{repositoryID}", s.requireUser(s.patchRepository))
-	mux.HandleFunc("DELETE /api/v1/repositories/{repositoryID}", s.requireUser(s.deleteRepository))
-	mux.HandleFunc("POST /api/v1/repositories/{repositoryID}/transfer", s.requireUser(s.transferRepository))
-	mux.HandleFunc("POST /api/v1/repositories/{repositoryID}/sync-visibility", s.requireUser(s.syncVisibility))
+	mux.HandleFunc("PATCH /api/v1/repositories/{repositoryID}", s.repositoryUser(s.patchRepository))
+	mux.HandleFunc("DELETE /api/v1/repositories/{repositoryID}", s.repositoryUser(s.deleteRepository))
+	mux.HandleFunc("POST /api/v1/repositories/{repositoryID}/transfer", s.repositoryUser(s.transferRepository))
+	mux.HandleFunc("POST /api/v1/repositories/{repositoryID}/sync-visibility", s.repositoryUser(s.syncVisibility))
 	mux.HandleFunc("GET /api/v1/repositories", s.requireUser(s.listRepositories))
-	mux.HandleFunc("GET /api/v1/repositories/{repositoryID}/storage", s.requireUser(s.getRepositoryStorage))
-	mux.HandleFunc("GET /api/v1/repositories/{repositoryID}/notifications", s.requireUser(s.listNotifications))
-	mux.HandleFunc("POST /api/v1/repositories/{repositoryID}/notifications/{notificationID}/retry", s.requireUser(s.retryNotification))
-	mux.HandleFunc("GET /api/v1/repositories/{repositoryID}/members", s.requireUser(s.listMembers))
-	mux.HandleFunc("PATCH /api/v1/repositories/{repositoryID}/members/{userID}", s.requireUser(s.patchMember))
-	mux.HandleFunc("DELETE /api/v1/repositories/{repositoryID}/members/{userID}", s.requireUser(s.deleteMember))
-	mux.HandleFunc("POST /api/v1/repositories/{repositoryID}/invites", s.requireUser(s.createInvite))
-	mux.HandleFunc("GET /api/v1/repositories/{repositoryID}/invites", s.requireUser(s.listInvites))
-	mux.HandleFunc("POST /api/v1/repositories/{repositoryID}/invites/{token}/revoke", s.requireUser(s.revokeInvite))
+	mux.HandleFunc("GET /api/v1/repositories/{repositoryID}/storage", s.repositoryUser(s.getRepositoryStorage))
+	mux.HandleFunc("GET /api/v1/repositories/{repositoryID}/notifications", s.repositoryUser(s.listNotifications))
+	mux.HandleFunc("POST /api/v1/repositories/{repositoryID}/notifications/{notificationID}/retry", s.repositoryUser(s.retryNotification))
+	mux.HandleFunc("GET /api/v1/repositories/{repositoryID}/members", s.repositoryUser(s.listMembers))
+	mux.HandleFunc("PATCH /api/v1/repositories/{repositoryID}/members/{userID}", s.repositoryUser(s.patchMember))
+	mux.HandleFunc("DELETE /api/v1/repositories/{repositoryID}/members/{userID}", s.repositoryUser(s.deleteMember))
+	mux.HandleFunc("POST /api/v1/repositories/{repositoryID}/invites", s.repositoryUser(s.createInvite))
+	mux.HandleFunc("GET /api/v1/repositories/{repositoryID}/invites", s.repositoryUser(s.listInvites))
+	mux.HandleFunc("POST /api/v1/repositories/{repositoryID}/invites/{token}/revoke", s.repositoryUser(s.revokeInvite))
 	mux.HandleFunc("POST /api/v1/invites/{token}/accept", s.requireUser(s.acceptInvite))
 
 	s.registerTeamRoutes(mux)

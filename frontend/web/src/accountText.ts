@@ -1,6 +1,6 @@
 // Words and formats shared by the account, organization and enterprise pages:
 // role names, audit actions, dates and error messages a person can act on.
-import { ApiError, ApiTransportError } from './api';
+import { ApiError, ApiTransportError, enterpriseAccessRefusal } from './api';
 import { networkRefusal } from './enterpriseIPAllowlist';
 import type { MsgKey, Vars } from './i18n';
 import type { CollaborationInvitation, Membership, Organization, OrganizationPolicy, Repository, User } from './types';
@@ -33,6 +33,8 @@ export function errorText(t: Translate, error: unknown): string {
   if (error instanceof ApiError) {
     const refused = networkRefusal(error);
     if (refused) return t('accountErrors.networkNotAllowed', { address: refused.address || t('accountErrors.addressUnknown') });
+    const refusal = enterpriseAccessRefusal(error);
+    if (refusal) return t(refusal.reason === 'mfa' ? 'enterpriseAccess.refusedMFA' : 'enterpriseAccess.refusedSSO', { enterprise: refusal.enterprise });
     if (error.status === 401) return t('accountErrors.signedOut');
     if (error.status === 403) return t('accountErrors.forbidden');
     if (error.status === 404) return t('accountErrors.notFound');
@@ -82,6 +84,8 @@ export const AUDIT_ACTIONS = [
   'enterprise.saml.configured', 'enterprise.saml.authenticated', 'enterprise.saml.disabled',
   'enterprise.credential.approved', 'enterprise.credential.revoked', 'enterprise.assurance.policy_changed',
   'enterprise.recovery.prepared', 'enterprise.recovery.confirmed', 'enterprise.recovery.redeemed', 'enterprise.recovery.revoked',
+  'enterprise.recovery.policy_repaired', 'enterprise.access_policy.sso_enabled', 'enterprise.access_policy.sso_disabled',
+  'enterprise.access_policy.updated', 'enterprise.access_policy.sso_denied', 'enterprise.access_policy.mfa_denied',
   'enterprise.contract.recorded', 'enterprise.contract.renewed', 'enterprise.contract.ended',
   'enterprise.contract.invoice_recorded', 'enterprise.contract.invoice_paid', 'enterprise.contract.invoice_voided',
   'enterprise.ip_allowlist.enabled', 'enterprise.ip_allowlist.disabled', 'enterprise.ip_allowlist.changed', 'enterprise.ip_allowlist.allow_all_confirmed',

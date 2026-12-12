@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/wnsdy95/cxthub/backend/internal/domain"
@@ -36,6 +37,14 @@ type IdentityService struct {
 	deletionBilling          SpaceDeletionBilling
 	// deletionRepositoryLimit replaces deletionRepositoryLimit in tests.
 	deletionRepositoryLimit int
+	// accessDenials remembers when this process last tried to audit a
+	// refusal under an Enterprise access policy (enterprise_access.go).
+	accessDenials sync.Map
+	// accessDenialRunner runs a refusal's audit; nil runs it in a goroutine.
+	accessDenialRunner func(func())
+	// accessDenialAuditOff is set by a process that records no Enterprise
+	// audit event (the MCP server).
+	accessDenialAuditOff bool
 }
 
 // NewIdentityService creates an IdentityService.

@@ -25,6 +25,48 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   /api/v1/enterprises/{id}/ip-allowlist`. Migration 0199 adds the tables; run
   `schemas/db/runtime_rights/0199.sql` after it: neither service starts
   without its rights.
+- Enterprise **Require SSO** and **Require MFA** (Identity tab, owners;
+  `GET`/`PUT /api/v1/enterprises/{id}/access-policy`). While Require SSO is
+  on, every read and write of a repository of the Enterprise's organizations,
+  on the REST API (web and CLI), over MCP and inside transactional writes,
+  needs a credential whose credential assessment is verified for the
+  Enterprise: the verified browser, or a CLI or MCP connection approved under
+  CLI and MCP identity approvals. Anything else is refused with 403
+  `enterprise_sso_required` (`enterprise_mfa_required` under Require MFA),
+  with `details.verify_path`; the web shows a banner with the link, the CLI
+  prints the full address and MCP tools answer the same text. Upload tokens
+  are always refused for these repositories. Require MFA accepts only the
+  signed OIDC `amr` values or SAML authentication context classes the owner
+  lists. Activation needs the owner's own credential to pass the new policy
+  and an owner with a saved recovery code; a redeemed recovery code can only
+  turn Require SSO off. Changes, repairs and refusals (at most once an hour
+  per person and reason) go to the Enterprise audit log. A lapsed Enterprise
+  plan keeps the policy enforced and sign-in working. Migration 0198 adds
+  the policy tables; run `schemas/db/runtime_rights/0198.sql` right after it.
+  The pricing page lists Required SSO as included.
+- cxt connects another Git checkout of a repository already on CXTHub with no
+  setup: when an agent hook runs in a checkout where cxt is not set up, a
+  detached cxt process connects it if its Git origin belongs to
+  exactly one CXTHub repository, either one set up on this computer
+  (`~/.cxt/repositories.json` now keeps each repository's Git origin) or the
+  one the servers you are signed in to list for that origin, asked once a day
+  with a backoff. The checkout's Git remote address is sent to those servers
+  only. It connects as `cxt setup <url>` does, changes no file Git tracks,
+  creates nothing on the server, tells the next session in the checkout,
+  logs to `~/.cxt/adopt/log`, and is turned off with
+  `git config cxt.adopt false` (`--global` for every checkout).
+- cxt repairs its own agent hook entries in `~/.claude/settings.json`: an
+  entry naming a cxt program that is no longer on this computer is rewritten
+  and a duplicate goes, from `cxt setup`, `cxt hooks install --user`,
+  `cxt update` and, once a day, the collector. Only exact cxt commands of a
+  shape cxt wrote are touched; the plain command and a program still here are
+  current, and `cxt update` and the collector add nothing. In
+  `~/.codex/hooks.json` a missing entry is added by setup, but an existing one
+  is not rewritten, since Codex asks to approve a changed hook again.
+- The agent hook commands in the home folder run the installed cxt by its
+  absolute path, and cxt from `PATH` when that file is gone.
+- `cxt doctor` says when Claude Code and Codex last ran a cxt hook in a set-up
+  repository, on a line of its own.
 - `GET /api/v1/repository-connections/by-git-origin?git_origin=` lists the
   repositories the signed-in person can write to whose connected Git origin
   is the one given, so that cxt can connect another clone of a repository
@@ -103,6 +145,11 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- A Codex thread from a second clone of the same repository that is set up
+  with cxt is no longer uploaded as a thread of a removed worktree of the
+  first: checkouts are told apart by their Git directory.
+- In a bare repository with linked worktrees, every worktree shares the `.cxt`
+  of the worktree where cxt was set up, instead of only that worktree working.
 - The pricing page lists Enterprise audit log export and SIEM delivery as
   included rather than coming: the export API and HTTPS delivery to a SIEM
   are built.

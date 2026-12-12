@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/wnsdy95/cxthub-cli/internal/adapters/agenthooks"
 	"github.com/wnsdy95/cxthub-cli/internal/adapters/authcfg"
 	"github.com/wnsdy95/cxthub-cli/internal/adapters/backendclient"
 	"github.com/wnsdy95/cxthub-cli/internal/adapters/gitctx"
@@ -639,6 +640,9 @@ func RunSegmentsDoctor(ctx context.Context, care inbound.SegmentCare, cwd string
 	notes := len(diagnosis.Findings) - diagnosis.Problems
 	fmt.Fprintf(w, "Session upload check: %d problems, %d things to know\n", diagnosis.Problems, notes)
 	fmt.Fprintf(w, "Looked at: %s\n", strings.Join(diagnosis.Checked, ", "))
+	if diagnosis.AgentHookRuns != "" {
+		fmt.Fprintf(w, "Agent hooks last ran in a set-up repository: %s\n", diagnosis.AgentHookRuns)
+	}
 	if len(diagnosis.Findings) == 0 {
 		fmt.Fprintln(w, "Everything that was looked at fits.")
 		return nil
@@ -1154,6 +1158,12 @@ func runSegmentCollector(ctx context.Context, c *Container, cwd string) error {
 		}
 		if entered {
 			runCollectorUpdate(c, cwd)
+			// The agent hooks are repaired once a day, after the update and
+			// apart from it: a failure here never keeps cxt from updating.
+			func() {
+				defer func() { _ = recover() }()
+				agenthooks.EnsureUserHooksLazily(agentHookProgram())
+			}()
 		}
 	}()
 	pushed := func() bool { return c.TakeSegmentCollectorPush != nil && c.TakeSegmentCollectorPush(ctx, cwd) }

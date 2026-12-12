@@ -23,7 +23,7 @@ type SettingChangeRequests interface {
 const settingChangeRequestsPerPerson = 10
 
 func (s *Server) registerSettingChangeRequests(mux *http.ServeMux) {
-	mux.HandleFunc("POST /api/v1/repositories/{repositoryID}/setting-requests", s.requireUser(s.requestSettingChange("repository", "repositoryID")))
+	mux.HandleFunc("POST /api/v1/repositories/{repositoryID}/setting-requests", s.repositoryUser(s.requestSettingChange("repository", "repositoryID")))
 	mux.HandleFunc("POST /api/v1/organizations/{organizationID}/setting-requests", s.requireUser(s.requestSettingChange("organization", "organizationID")))
 	mux.HandleFunc("GET /api/v1/setting-requests/{requestID}", s.requireUser(s.settingChangeRequest))
 }

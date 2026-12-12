@@ -193,6 +193,40 @@ components:
         protocol: {type: string, enum: [oidc, saml]}
         authenticated_at: {type: string, format: date-time}
         verified_until: {type: string, format: date-time}
+    EnterpriseAccessPolicy:
+      type: object
+      required: [enterprise_id, revision, require_sso, require_mfa, accepted_amr, accepted_acr]
+      properties:
+        enterprise_id: {type: string}
+        revision: {type: string}
+        require_sso: {type: boolean}
+        require_mfa: {type: boolean, description: Only with require_sso.}
+        accepted_amr: {type: array, maxItems: 16, items: {type: string, maxLength: 64}, description: Signed OIDC amr values accepted as MFA, compared exactly.}
+        accepted_acr: {type: array, maxItems: 16, items: {type: string, maxLength: 256}, description: SAML AuthnContextClassRef values accepted as MFA, compared exactly.}
+        updated_by: {type: string}
+        updated_at: {type: string, format: date-time}
+    EnterpriseAccessPolicyInput:
+      type: object
+      required: [revision, require_sso]
+      properties:
+        revision: {type: string}
+        require_sso: {type: boolean}
+        require_mfa: {type: boolean}
+        accepted_amr: {type: array, maxItems: 16, items: {type: string}}
+        accepted_acr: {type: array, maxItems: 16, items: {type: string}}
+    EnterpriseAccessPolicyView:
+      type: object
+      required: [available, policy, credential, credential_mfa, recovery_ready, recoverable_owners]
+      properties:
+        available: {type: boolean}
+        policy: {$ref: '#/components/schemas/EnterpriseAccessPolicy'}
+        credential: {$ref: '#/components/schemas/CredentialAssessment'}
+        credential_mfa: {type: boolean}
+        evidence_amr: {type: array, items: {type: string}}
+        evidence_acr: {type: string}
+        recovery_ready: {type: boolean}
+        recoverable_owners: {type: integer}
+        repair_until: {type: string, format: date-time}
     OwnerRecoveryView:
       type: object
       required: [available, revision, state, ready]
@@ -2277,6 +2311,48 @@ paths:
         '401': {description: Active exact credential required}
         '403': {description: Current membership required}
         '503': {description: Shared identity storage unavailable}
+  /enterprises/{enterpriseID}/access-policy:
+    get:
+      summary: Read the Enterprise's enforced identity policy (Require SSO, Require MFA)
+      description: Owners and admins. Includes whether the exact current credential passes it, the signed amr values or SAML authentication context class of the requester's own verified sign-in, and, for owners, the recovery state that guards activation. no-store.
+      parameters:
+        - {in: path, name: enterpriseID, required: true, schema: {type: string}}
+      responses:
+        '200':
+          description: Current policy; no-store
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/EnterpriseAccessPolicyView'}
+        '401': {description: Active credential required}
+        '403': {description: Enterprise owner or admin required}
+    put:
+      summary: Change the Enterprise's enforced identity policy
+      description: >-
+        Owners only, with the revision they read. The exact current credential must pass the policy
+        being saved (enterprise_sso_required or enterprise_mfa_required otherwise), and while Require
+        SSO is saved on an Enterprise owner must hold a saved recovery code (owner_recovery_required).
+        Turning Require SSO off also accepts this browser's recovery evidence (a redeemed owner
+        recovery code). A stricter policy needs the Enterprise plan; relaxing one never does.
+        While Require SSO is on, every repository request of the Enterprise's organizations needs a
+        credential that passes it, and is otherwise refused with 403 and the error code
+        enterprise_sso_required or enterprise_mfa_required, whose details carry enterprise,
+        reason and verify_path.
+      parameters:
+        - {in: path, name: enterpriseID, required: true, schema: {type: string}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/EnterpriseAccessPolicyInput'}
+      responses:
+        '200':
+          description: Saved policy
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/EnterpriseAccessPolicyView'}
+        '403': {description: Enterprise owner required, or the current credential does not pass the policy being saved}
+        '409': {description: Stale revision, or no Enterprise owner holds a saved recovery code}
+        '422': {description: Invalid policy}
   /enterprises/{enterpriseID}/owner-recovery:
     get:
       summary: Read the current owner's recovery readiness and this browser's repair evidence

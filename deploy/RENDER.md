@@ -370,7 +370,7 @@ Deleted content cannot be recovered except from a backup taken before its
 purge; Render's point-in-time recovery restores the whole database. See
 [Upgrading to 0196](../docs/DATABASE_MIGRATIONS.md#upgrading-to-0196).
 
-### Upgrading a 0197 database to 0199
+### Upgrading a 0198 database to 0199
 
 Migration 0199 adds enterprises' IP allowlists. The window is the one for 0187
 with this release's rights step: after `--apply`, run
@@ -396,6 +396,20 @@ calls `*.onrender.com` directly passes one proxy, not two, and could choose the
 address the server reads. See
 [Upgrading to 0199](../docs/DATABASE_MIGRATIONS.md#upgrading-to-0199) and
 [IP allowlist](../docs/ENTERPRISE_IDENTITY.md#ip-allowlist).
+
+### Upgrading a 0197 database to 0198
+
+Migration 0198 adds the Enterprise access policy (Require SSO, Require MFA).
+The window is the one for 0187 with this release's rights step: after
+`--apply`, run `schemas/db/runtime_rights/0198.sql` as the migration
+principal (or the rights job, which runs every script). The migration changes
+no row: it adds two empty tables. Until the rights step has run, every
+request to a repository of an organization answers "internal server error",
+as repository authorization reads the new policy table (the log says
+`permission denied for table enterprise_access_policies`); run it right after
+`--apply`. No environment variable changes: `cxthub-mcp` refuses under the
+policy as `cxthub-api` does, and only the API audits refusals. See
+[Upgrading to 0198](../docs/DATABASE_MIGRATIONS.md#upgrading-to-0198).
 
 ### Upgrading a 0196 database to 0197
 

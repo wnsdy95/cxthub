@@ -29,6 +29,7 @@ const (
 	runtimeRights0195 = "../../../../schemas/db/runtime_rights/0195.sql"
 	runtimeRights0196 = "../../../../schemas/db/runtime_rights/0196.sql"
 	runtimeRights0197 = "../../../../schemas/db/runtime_rights/0197.sql"
+	runtimeRights0198 = "../../../../schemas/db/runtime_rights/0198.sql"
 	runtimeRights0199 = "../../../../schemas/db/runtime_rights/0199.sql"
 )
 
@@ -657,6 +658,44 @@ func TestRuntimeRights0197NameTheTablesTheMigrationCreates(t *testing.T) {
 		t.Fatalf("the script gives rights on\n%v\nthe migration creates\n%v", got, want)
 	}
 	checkRuntimeRightsDeletes(t, runtimeRights0197)
+}
+
+// The rights script of migration 0198 names the two tables 0198 creates, and
+// no other, lets an account that only reads repos (the MCP server's) read the
+// policies its repository authorization needs and nothing of the refusals it
+// never audits, and gives no account DELETE: the server deletes no row of
+// either table.
+func TestRuntimeRights0198NameTheTablesTheMigrationCreates(t *testing.T) {
+	want := migrationTables(t, 198, 198)
+	got := runtimeRightsTables(t, runtimeRights0198)
+	slices.Sort(got)
+	if !slices.Equal(want, []string{"enterprise_access_denials", "enterprise_access_policies"}) || !slices.Equal(got, want) {
+		t.Fatalf("the script gives rights on\n%v\nthe migration creates\n%v", got, want)
+	}
+	if writersOnly := runtimeRightsWritersOnly(t, runtimeRights0198); !slices.Equal(writersOnly, []string{"enterprise_access_denials"}) {
+		t.Fatalf("the script keeps %v from readers", writersOnly)
+	}
+	raw, err := os.ReadFile(runtimeRights0198)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(raw), "DELETE") || strings.Contains(string(raw), "deleted_from") {
+		t.Fatal("the script gives DELETE on tables the server never deletes from")
+	}
+	sources, err := filepath.Glob("postgres*.go")
+	if err != nil || len(sources) == 0 {
+		t.Fatalf("store sources: %v %v", sources, err)
+	}
+	deletes := regexp.MustCompile(`(?i)\b(?:DELETE\s+FROM|TRUNCATE(?:\s+TABLE)?)\s+(?:public\.)?enterprise_access_(?:policies|denials)\b`)
+	for _, source := range sources {
+		body, err := os.ReadFile(source)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if deletes.Match(body) {
+			t.Fatalf("%s deletes from an access policy table", source)
+		}
+	}
 }
 
 // The rights script of migration 0199 names the two tables 0199 creates, and
