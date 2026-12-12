@@ -25,12 +25,13 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   does not update itself on Windows yet: `cxt update` says to run the install
   command again, which updates it. In Git Bash, the macOS and Linux installer
   prints the PowerShell command. docs/INSTALLATION.md has the details.
-- Releases carry `cxt_windows_amd64.zip` and `cxt_windows_arm64.zip`, which
-  the owner rebuilds and compares byte for byte before signing, as for macOS
-  and Linux. They also carry a second signed statement, `cxt-release-2.txt`,
-  which lists every platform, Windows included; SECURITY.md shows how to
-  check it by hand. `cxt-release.txt` and the four `.tar.gz` archives are
-  unchanged, so every cxt from 0.3.2 on keeps updating as before.
+- Since 0.3.5, releases have carried `cxt_windows_amd64.zip` and
+  `cxt_windows_arm64.zip`, which the owner rebuilds and compares byte for
+  byte before signing, as for macOS and Linux, and a second signed
+  statement, `cxt-release-2.txt`, which lists every platform, Windows
+  included; SECURITY.md shows how to check it by hand. `cxt-release.txt` and
+  the four `.tar.gz` archives are unchanged, so every cxt from 0.3.2 on keeps
+  updating as before.
 - The web app can delete a repository, an organization or an enterprise from
   its settings, for those the server allows, after the name is typed.
 - The web app shows the CXTHub logo as its browser tab icon and as the icon
@@ -99,9 +100,6 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   repository. To update, run the install command again. Repositories in
   folders OneDrive syncs, and a clone used from both Windows and WSL, are not
   supported yet; `cxt doctor` says when either applies.
-- Release signing: `scripts/sign-release.sh` now signs two statements, so a
-  FIDO key asks for two touches (four with `--bridge-key`), and it needs
-  Info-ZIP's `unzip`, which macOS has (docs/RELEASING.md).
 
 ## [0.3.5] - 2026-12-06
 

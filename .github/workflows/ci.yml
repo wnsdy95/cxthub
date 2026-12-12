@@ -282,16 +282,13 @@ jobs:
   # on a new program (scripts/windows-smoke.ps1): the hooks Claude Code,
   # Codex and Git run exit 0 and print nothing on standard output.
   #
-  # On windows-latest it gates like every other job: it passed on main in
-  # every run from its first one. It runs on Windows on Arm as well, where a
-  # failure shows on the job but does not fail the run until that leg has
-  # passed on main several times in a row; a release has a windows_arm64
-  # program only while it passes there (docs/RELEASING.md).
+  # It gates like every other job, on windows-latest and on Windows on Arm:
+  # both legs passed in each of the last 30 runs on main. A release has a
+  # windows_arm64 program only while it passes on Arm (docs/RELEASING.md).
   cli-windows:
     name: cli-windows (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
     timeout-minutes: 25
-    continue-on-error: ${{ matrix.os != 'windows-latest' }}
     needs: changes
     if: ${{ !cancelled() && needs.changes.outputs.cli != 'false' }}
     strategy:
@@ -358,10 +355,14 @@ jobs:
   # They carry the windowsintegration build tag, so that no other job builds
   # them, and are named TestWindows*.
   #
-  # It gates like every other job: it passed on main in every run from its
-  # first one.
+  # A failure here shows on the job but does not fail the run yet: it failed
+  # twice in the last 30 runs on main, both times because the test helper
+  # was killed after its input closed and it had ended (TerminateProcess:
+  # Access is denied), which #703 fixed. Remove continue-on-error once it
+  # has passed on main several times in a row since.
   cli-windows-integration:
     runs-on: windows-latest
+    continue-on-error: true
     timeout-minutes: 25
     needs: changes
     if: ${{ !cancelled() && needs.changes.outputs.cli != 'false' }}
@@ -505,10 +506,9 @@ jobs:
   # (scripts/test-install-ps1.ps1), and it installs the snapshot twice,
   # verifying a statement signed with a throwaway key as it verifies a
   # release's. The Arm runner shows that windows_arm64 starts and installs on
-  # Windows on Arm. The job is new: a failure here shows on the job but does
-  # not fail the run until it has passed on main several times in a row, and
-  # scripts/sign-release.sh refuses to sign a release whose commit did not
-  # pass it.
+  # Windows on Arm. It gates like every other job (both legs passed in each
+  # of the last 30 runs on main), and scripts/sign-release.sh refuses to sign
+  # a release whose commit did not pass it.
   release-windows-snapshot:
     name: release-windows-snapshot (${{ matrix.arch }})
     runs-on: ${{ matrix.os }}
@@ -516,7 +516,6 @@ jobs:
     # takes about 20 seconds to start, so the job takes about 20 minutes
     # there; on windows-latest, 2.
     timeout-minutes: 40
-    continue-on-error: true
     needs: [changes, release-reproducibility]
     if: ${{ !cancelled() && needs.changes.outputs.go != 'false' && needs.release-reproducibility.result == 'success' }}
     strategy:

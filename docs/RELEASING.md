@@ -187,11 +187,11 @@ After automation finishes:
    the draft. Verify that the draft has the four `.tar.gz` archives, the two
    Windows `.zip` archives and `checksums.txt`, and nothing else. Verify that
    the CI run of the tagged commit on `main` passed `cli-windows` and
-   `release-windows-snapshot`, on `amd64` and on Windows on Arm: they have
-   `continue-on-error`, so CI is green without them, and
-   `release-windows-snapshot` is the job that unpacks the release's Windows
-   zips on Windows and runs their `cxt.exe`. The signing script refuses
-   otherwise.
+   `release-windows-snapshot`, on `amd64` and on Windows on Arm. They gate CI
+   now, but a run can still be green without them (skipped when no Go file
+   changed), and `release-windows-snapshot` is the job that unpacks the
+   release's Windows zips on Windows and runs their `cxt.exe`. The signing
+   script refuses otherwise.
 2. Wait until the "Mirror release tag" run is green: its plan and go-proxy
    jobs succeed, and its tag job succeeds or, when the CLI repository already
    had the tag, is skipped. Then check the Go module. An earlier request for a
