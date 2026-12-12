@@ -15,37 +15,35 @@ type UserHookResult struct {
 	// Shown is the file as a person reads it (~/.claude/settings.json).
 	Shown    string
 	Provider string
-	Changed  bool
-	Err      error
+	EnsureResult
+	Err error
 }
 
-// EnsureUserHooks makes cxt's entries in the hook settings of the home
-// folder this version's (Ensure): the user-level Claude Code entries in
-// ~/.claude/settings.json are repaired and upgraded, and the Codex entries
-// in ~/.codex/hooks.json are added where one is missing but never rewritten,
-// since Codex asks for a changed hook to be approved again in /hooks.
-// program is the installed cxt. Nothing is done when the person turned these
-// hooks off (cxt hooks uninstall --user), for a tool that is not installed
-// (~/.claude or ~/.codex missing), or when no repository is set up on this
-// computer: cxt adds hooks only for someone who set it up.
+// EnsureUserHooks repairs cxt's own user-level Claude Code entries in
+// ~/.claude/settings.json (Ensure, RepairOnly): it adds nothing, so an entry
+// a person deleted by hand stays deleted, and a computer that never had them
+// gets none. ~/.codex/hooks.json is left alone: an existing Codex entry is
+// never rewritten. program is the installed cxt. Nothing is done when the
+// person turned these hooks off (cxt hooks uninstall --user), when Claude
+// Code is not installed, or when no listed repository is still on this
+// computer.
 func EnsureUserHooks(program string) []UserHookResult {
 	home, err := os.UserHomeDir()
-	if err != nil || UserHooksOff() || len(Repositories()) == 0 {
+	if err != nil || UserHooksOff() || !anyRepositoryHere() || !isDir(filepath.Join(home, ".claude")) {
 		return nil
 	}
-	var out []UserHookResult
-	if isDir(filepath.Join(home, ".claude")) {
-		changed, err := Ensure(UserClaudeSettings(home), "claude", ScopeUser, program, true)
-		out = append(out, UserHookResult{Shown: "~/.claude/settings.json", Provider: "claude", Changed: changed, Err: err})
-	}
-	if isDir(filepath.Join(home, ".codex")) {
-		changed, err := Ensure(CodexHooks(home), "codex", ScopeProject, program, false)
-		if changed {
-			NoteAdded("codex")
+	result, err := Ensure(UserClaudeSettings(home), "claude", ScopeUser, program, RepairOnly)
+	return []UserHookResult{{Shown: "~/.claude/settings.json", Provider: "claude", EnsureResult: result, Err: err}}
+}
+
+// anyRepositoryHere says whether a listed repository is still set up here.
+func anyRepositoryHere() bool {
+	for _, repo := range Repositories() {
+		if !gone(repo.Path) {
+			return true
 		}
-		out = append(out, UserHookResult{Shown: "~/.codex/hooks.json", Provider: "codex", Changed: changed, Err: err})
 	}
-	return out
+	return false
 }
 
 func isDir(path string) bool {
@@ -53,16 +51,17 @@ func isDir(path string) bool {
 	return err == nil && info.IsDir()
 }
 
-// ensuredFile remembers the version and program the hooks were last ensured
-// with, and when.
+// ensuredFile remembers the hook version the hooks were last ensured with,
+// and when.
 const ensuredFile = "ensured"
 
-// ensureEvery is how often the collector looks at the hooks again when
-// neither the version nor the program changed.
+// ensureEvery is how often the collector looks at the hooks again. It holds
+// whichever cxt program runs, so that two cxt programs on one computer do
+// not take turns rewriting the file; only a new HooksVersion looks at once.
 const ensureEvery = 24 * time.Hour
 
-// EnsureUserHooksLazily is EnsureUserHooks for the collector: it looks at the
-// files once a day, and at once when cxt was updated or moved. It reports
+// EnsureUserHooksLazily is EnsureUserHooks for the collector: at most once a
+// day, and at once after an update that changed HooksVersion. It reports
 // nothing; a file it could not change is said by cxt doctor.
 func EnsureUserHooksLazily(program string) {
 	dir, err := cxtDir()
@@ -71,14 +70,13 @@ func EnsureUserHooksLazily(program string) {
 	}
 	dir = filepath.Join(dir, hooksDir)
 	path := filepath.Join(dir, ensuredFile)
-	want := strconv.Itoa(HooksVersion) + "\n" + program + "\n"
+	want := strconv.Itoa(HooksVersion) + "\n"
 	if info, err := os.Lstat(path); err == nil && info.Mode().IsRegular() && time.Since(info.ModTime()) < ensureEvery {
 		if b, err := providerfs.ReadRegularFile(path); err == nil && string(b) == want {
 			return
 		}
 	}
-	results := EnsureUserHooks(program)
-	for _, result := range results {
+	for _, result := range EnsureUserHooks(program) {
 		if result.Err != nil {
 			return // tried again at the next run
 		}
@@ -89,14 +87,24 @@ func EnsureUserHooksLazily(program string) {
 	_ = providerfs.WriteRegularFileAtomic(path, []byte(want), 0o600)
 }
 
-// Describe is a line for a person about what EnsureUserHooks did to a file.
+// Describe is a line for a person about what Ensure did to a file.
 func (r UserHookResult) Describe() string {
+	return DescribeEnsure(r.Shown, r.Provider, r.EnsureResult, r.Err)
+}
+
+// DescribeEnsure is a line for a person about what Ensure did to the file
+// shown, for the provider.
+func DescribeEnsure(shown, provider string, r EnsureResult, err error) string {
 	switch {
-	case r.Err != nil:
-		return fmt.Sprintf("✗ %s: %v", r.Shown, r.Err)
-	case r.Changed:
-		return fmt.Sprintf("✓ %s: cxt hooks repaired or upgraded", r.Shown)
+	case err != nil:
+		return fmt.Sprintf("✗ %s: %v", shown, err)
+	case r.Added > 0 && provider == "codex":
+		return fmt.Sprintf("✓ %s: cxt hooks added; approve them in Codex under /hooks", shown)
+	case r.Added > 0:
+		return fmt.Sprintf("✓ %s: cxt hooks added", shown)
+	case r.Repaired+r.Removed > 0:
+		return fmt.Sprintf("✓ %s: cxt hooks repaired", shown)
 	default:
-		return fmt.Sprintf("✓ %s: cxt hooks up to date", r.Shown)
+		return fmt.Sprintf("✓ %s: cxt hooks up to date", shown)
 	}
 }

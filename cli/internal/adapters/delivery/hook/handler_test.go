@@ -254,7 +254,7 @@ func TestHandlerStartsTheAdoptionOfACheckoutNotSetUp(t *testing.T) {
 	setUp := gitRepository(t, true)
 	for name, want := range map[string]bool{notSetUp: true, setUp: false, t.TempDir(): false} {
 		var adopted []string
-		h := NewHandler().WithAdopt(func(worktree string) { adopted = append(adopted, worktree) })
+		h := NewHandler().WithAdopt(func(worktree string) { adopted = append(adopted, worktree) }, nil)
 		if err := run(t, h, domain.ProviderCodex, "SessionStart", hookPayload{Cwd: name}, &bytes.Buffer{}); err != nil {
 			t.Fatal(err)
 		}
@@ -265,5 +265,33 @@ func TestHandlerStartsTheAdoptionOfACheckoutNotSetUp(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(notSetUp, ".cxt")); !os.IsNotExist(err) {
 		t.Fatalf("the hook itself made .cxt: %v", err)
+	}
+}
+
+// The first session in a checkout cxt connected is told so once, beside the
+// summary it is given.
+func TestHandlerTellsTheSessionOfAnAdoption(t *testing.T) {
+	repo := gitRepository(t, true)
+	notices := map[string]string{}
+	real, _ := filepath.EvalSymlinks(repo)
+	notices[real] = "cxt connected this checkout"
+	take := func(worktree string) string {
+		text := notices[worktree]
+		delete(notices, worktree)
+		return text
+	}
+	summaries := &hookSummaries{text: "SUMMARY"}
+	h := NewHandler().WithBranchSummaries(summaries).WithAdopt(nil, take)
+	var out bytes.Buffer
+	if err := run(t, h, domain.ProviderClaude, "SessionStart", hookPayload{Cwd: repo, SessionID: "55555555-5555-4555-8555-555555555555"}, &out); err != nil {
+		t.Fatal(err)
+	}
+	if got := givenContext(t, out.Bytes(), "SessionStart"); !strings.HasPrefix(got, "cxt connected this checkout\n\n") || !strings.Contains(got, "SUMMARY") {
+		t.Fatalf("given %q", got)
+	}
+	out.Reset()
+	summaries.text = ""
+	if err := run(t, h, domain.ProviderClaude, "UserPromptSubmit", hookPayload{Cwd: repo}, &out); err != nil || out.Len() != 0 {
+		t.Fatalf("told twice: %q %v", out.String(), err)
 	}
 }

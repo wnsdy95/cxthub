@@ -77,11 +77,14 @@ func RunUpdate(ctx context.Context, u inbound.SelfUpdater, rest []string, uio Up
 	default:
 		fmt.Fprintf(w, "cxt %s is the newest release and is installed.\n", report.Running)
 	}
-	// The agent hooks an earlier version wrote in the home folder are
-	// repaired and upgraded to this version's.
-	for _, result := range agenthooks.EnsureUserHooks(agentHookProgram()) {
-		if result.Changed || result.Err != nil {
-			fmt.Fprintln(w, result.Describe())
+	// The agent hooks in the home folder are repaired by the cxt that runs
+	// from now on: after an install, the new program's collector does it
+	// (at once when it changed HooksVersion); otherwise this one does now.
+	if report.Outcome != domain.OutcomeInstalled {
+		for _, result := range agenthooks.EnsureUserHooks(agentHookProgram()) {
+			if result.Changed() || result.Err != nil {
+				fmt.Fprintln(w, result.Describe())
+			}
 		}
 	}
 	return nil

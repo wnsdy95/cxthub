@@ -10,17 +10,19 @@
 //
 //  1. a repository listed in ~/.cxt/repositories.json with the same Git
 //     origin, still set up and still connected to the same CXTHub origin;
-//  2. otherwise the servers this computer is signed in to are asked once per
-//     Git origin (GET /repository-connections/by-git-origin), with a cache
-//     and a backoff; they list only repositories the person can write to.
+//  2. otherwise the servers this computer is signed in to (cxt login), and
+//     only they, are asked once per Git origin
+//     (GET /repository-connections/by-git-origin), with a cache and a
+//     backoff; they list only repositories the person can write to.
 //
 // Only when exactly one CXTHub repository is found is the checkout connected,
-// the way `cxt setup <url>` connects it: .cxt is made, the origin is checked
-// with the server and saved, the Git hooks are installed and the checkout is
-// listed. Nothing is created on the server, no file the team shares is
-// changed apart from what installing the Git hooks always keeps out of Git,
-// and every attempt is logged in ~/.cxt/adopt/log. `git config cxt.adopt
-// false` in a checkout keeps cxt from connecting it.
+// as `cxt setup <url>` connects it: .cxt is made, the origin is checked with
+// the server and saved, the Git hooks are installed and the checkout is
+// listed. Nothing is created on the server and no file Git tracks changes:
+// .cxt is kept out of Git with .git/info/exclude, and a hooks folder of the
+// repository's own gets no hook. The next session in the checkout is told,
+// every attempt is logged in ~/.cxt/adopt/log, and `git config cxt.adopt
+// false` (or --global) keeps cxt from connecting a checkout.
 
 package cli
 
@@ -167,27 +169,49 @@ var spawnAdopt = func(worktree string) {
 // when exactly one CXTHub repository is found for its Git origin.
 func runAdopt(ctx context.Context, c *Container, cwd string) error {
 	state := gitctx.InspectContextRoot(ctx, cwd)
-	if !state.GitRepository || state.Initialized || state.Tracked != "" || state.WorktreeRoot == "" {
+	// Only a checkout with no .cxt at all: a .cxt that is there, tracked or
+	// left behind, names whatever it names, and is not adopted.
+	if !state.GitRepository || state.Exists || state.WorktreeRoot == "" || c == nil || c.Init == nil {
 		return nil
 	}
 	worktree := state.WorktreeRoot
+	release, ok := adoptLock(worktree)
+	if !ok {
+		return nil // another adoption of this checkout runs
+	}
+	defer release()
+	if state = gitctx.InspectContextRoot(ctx, worktree); state.Exists {
+		return nil
+	}
 	name := adoptKey("checkout", agenthooks.Canonical(worktree))
 	done := func(after time.Duration, outcome string) {
 		writeAdoptMark(name, adoptMark{Path: worktree, NextAt: time.Now().Add(after), Outcome: outcome})
 		logAdopt("%s: %s", worktree, outcome)
 	}
 	if out, err := exec.CommandContext(ctx, "git", "-C", worktree, "config", "--type=bool", "--get", "cxt.adopt").Output(); err == nil && strings.TrimSpace(string(out)) == "false" {
-		done(adoptNothing, "not connected: git config cxt.adopt is false here")
+		done(adoptNothing, "not connected: git config cxt.adopt is false")
+		return nil
+	}
+	if tracked, err := gitctx.TrackedMarker(ctx, worktree); err != nil || tracked != "" {
+		done(adoptNothing, "not connected: Git tracks .cxt here")
 		return nil
 	}
 	safe, identity := gitctx.FollowedRemoteAddress(ctx, worktree)
-	if identity == "" {
-		done(adoptNothing, "not connected: no Git remote")
+	if safe == "" || identity == "" {
+		// A remote that is a local folder (a relative path, file://) names
+		// no repository that is the same on every computer.
+		done(adoptNothing, "not connected: no Git remote with a network address")
 		return nil
 	}
 	origin, how := localAdoption(ctx, identity)
 	if origin == "" && how == "" {
-		origin, how = serverAdoption(ctx, safe, identity)
+		var retry time.Time
+		origin, how, retry = serverAdoption(ctx, safe, identity)
+		if !retry.IsZero() {
+			writeAdoptMark(name, adoptMark{Path: worktree, NextAt: retry, Outcome: "not connected: " + how})
+			logAdopt("%s: not connected: %s", worktree, how)
+			return nil
+		}
 	}
 	if origin == "" {
 		done(adoptNothing, "not connected: "+how)
@@ -197,32 +221,87 @@ func runAdopt(ctx context.Context, c *Container, cwd string) error {
 		done(adoptNothing, "not connected: no login for "+origin+" (cxt login)")
 		return nil
 	}
-	if c == nil || c.Init == nil {
-		return nil
+	// .cxt is kept out of Git before it is made, with .git/info/exclude:
+	// the tracked .gitignore is the team's.
+	if err := githooks.EnsureExcluded(worktree); err != nil {
+		done(adoptFailed, "not connected: .git/info/exclude could not be written: "+err.Error())
+		return err
 	}
-	created := !state.Exists
 	if _, err := c.Init.Init(ctx, inbound.InitInput{Cwd: worktree}); err != nil {
 		done(adoptFailed, "not connected: .cxt could not be made: "+err.Error())
 		return err
 	}
 	root := cxtRepoRoot(ctx, worktree)
-	if _, has := remotecfg.Origin(root); !has {
-		if err := runRemote(ctx, c, worktree, []string{"add", "origin", origin}); err != nil {
-			if created {
-				_ = os.RemoveAll(filepath.Join(root, ".cxt"))
-			}
-			done(adoptNothing, "not connected to "+origin+": "+err.Error())
-			return err
+	if err := runRemote(ctx, c, worktree, []string{"add", "origin", origin}); err != nil {
+		// Only the .cxt this process made goes, and only while it holds no
+		// origin.
+		if _, has := remotecfg.Origin(root); !has {
+			_ = os.RemoveAll(filepath.Join(root, ".cxt"))
 		}
+		var refused *backendclient.HTTPError
+		if errors.As(err, &refused) && (refused.Code == "git_origin_mismatch" || refused.Status == http.StatusConflict) {
+			done(adoptNothing, "not connected to "+origin+": the server refused it: "+err.Error())
+		} else {
+			done(adoptFailed, "not connected to "+origin+": "+err.Error())
+		}
+		return err
 	}
-	_ = githooks.EnsureExcluded(worktree)
-	if _, err := githooks.Install(worktree); err != nil {
+	if _, err := githooks.InstallLocal(worktree); err != nil {
 		logAdopt("%s: the Git hooks were not installed: %v", worktree, err)
 	}
 	_ = listSetUpRepository(ctx, worktree)
 	done(adoptNothing, "connected to "+origin+" ("+how+")")
+	writeAdoptNotice(worktree, fmt.Sprintf("cxt connected this checkout to the CXTHub repository %s, because %s: its sessions are now uploaded there. To keep a checkout out: git config cxt.adopt false (git config --global cxt.adopt false for every checkout), then remove its .cxt folder.", origin, how))
 	adoptWake(worktree)
 	return nil
+}
+
+// adoptLock takes the lock of one checkout's adoption; ok is false while
+// another process holds it. A lock older than adoptRunning is left over
+// from a process that died, and is taken over.
+func adoptLock(worktree string) (release func(), ok bool) {
+	dir, err := adoptHome()
+	if err != nil || providerfs.EnsureRealDir(dir, 0o700) != nil {
+		return nil, false
+	}
+	path := filepath.Join(dir, strings.TrimSuffix(adoptKey("checkout", agenthooks.Canonical(worktree)), ".json")+".lock")
+	for attempt := 0; attempt < 2; attempt++ {
+		f, err := platform.OpenNoFollow(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+		if err == nil {
+			_ = f.Close()
+			return func() { _ = os.Remove(path) }, true
+		}
+		info, serr := os.Lstat(path)
+		if serr != nil || time.Since(info.ModTime()) < adoptRunning {
+			return nil, false
+		}
+		_ = os.Remove(path)
+	}
+	return nil, false
+}
+
+// writeAdoptNotice leaves the line the next session in the checkout is told.
+func writeAdoptNotice(worktree, text string) {
+	dir, err := adoptHome()
+	if err != nil || providerfs.EnsureRealDir(dir, 0o700) != nil {
+		return
+	}
+	_ = providerfs.WriteRegularFileAtomic(filepath.Join(dir, strings.TrimSuffix(adoptKey("notice", agenthooks.Canonical(worktree)), ".json")+".txt"), []byte(text), 0o600)
+}
+
+// TakeAdoptNotice returns, once, what a session in the checkout at worktree
+// is told about its adoption; empty when there is nothing to tell.
+func TakeAdoptNotice(worktree string) string {
+	dir, err := adoptHome()
+	if err != nil || worktree == "" {
+		return ""
+	}
+	path := filepath.Join(dir, strings.TrimSuffix(adoptKey("notice", agenthooks.Canonical(worktree)), ".json")+".txt")
+	b, err := providerfs.ReadRegularFile(path)
+	if err != nil || os.Remove(path) != nil {
+		return ""
+	}
+	return strings.TrimSpace(string(b))
 }
 
 // signedInFor says whether uploads to the server of origin go as someone.
@@ -246,8 +325,11 @@ func localAdoption(ctx context.Context, identity string) (origin, how string) {
 			if _, err := os.Stat(repo.Path); err != nil {
 				continue
 			}
-			if _, gitOrigin = gitctx.FollowedRemoteAddress(ctx, repo.Path); gitOrigin != "" {
+			var safe string
+			if safe, gitOrigin = gitctx.FollowedRemoteAddress(ctx, repo.Path); safe != "" && gitOrigin != "" {
 				backfill[repo.Path] = gitOrigin
+			} else {
+				continue
 			}
 		}
 		if gitOrigin != identity || repo.Origin == "" {
@@ -274,20 +356,22 @@ func localAdoption(ctx context.Context, identity string) (origin, how string) {
 	return "", "the repositories set up on this computer with this Git origin are connected to different CXTHub repositories"
 }
 
-// adoptServers are the servers this computer is signed in to: those of the
-// listed repositories and those of the stored logins, as API bases by host.
+// adoptServers are the servers this computer is signed in to (cxt login),
+// as API bases by host: only they are asked, so a checkout's Git address
+// goes to no server the person has not signed in to. A server of a listed
+// repository keeps its scheme.
 func adoptServers() map[string]string {
 	servers := map[string]string{}
+	for _, host := range authcfg.Hosts() {
+		servers[host] = "https://" + host + "/api/v1"
+	}
 	for _, repo := range agenthooks.Repositories() {
 		if base, err := remotecfg.APIBase(repo.Origin); err == nil {
-			if u, err := url.Parse(base); err == nil && authcfg.Token(u.Host) != "" {
-				servers[u.Host] = base
+			if u, err := url.Parse(base); err == nil {
+				if _, signedIn := servers[u.Host]; signedIn {
+					servers[u.Host] = base
+				}
 			}
-		}
-	}
-	for _, host := range authcfg.Hosts() {
-		if _, known := servers[host]; !known {
-			servers[host] = "https://" + host + "/api/v1"
 		}
 	}
 	return servers
@@ -301,18 +385,19 @@ var gitOriginLookup = func(ctx context.Context, base, token, gitOrigin string) (
 
 // serverAdoption asks the servers this computer is signed in to which
 // repository the Git origin belongs to, at most once a day for the same
-// origin, and less often after a server did not answer. It returns the one
-// CXTHub origin they list, or why there is none.
-func serverAdoption(ctx context.Context, safe, identity string) (string, string) {
-	if safe == "" {
-		return "", "the Git remote is a local folder"
-	}
+// origin. It returns the one CXTHub origin they list, or why there is none.
+// retry is set when a server did not answer: nothing is connected then, and
+// the checkout is tried again at retry, after a backoff that doubles up to a
+// day. A server that is older than the lookup (404) or refuses the kind of
+// login (403) has nothing to list; any other failure, a refused login (401)
+// included, is a failure.
+func serverAdoption(ctx context.Context, safe, identity string) (origin, how string, retry time.Time) {
 	name := adoptKey("origin", identity)
 	mark := readAdoptMark(name)
 	if !mark.Asked || !time.Now().Before(mark.NextAt) {
 		servers := adoptServers()
 		if len(servers) == 0 {
-			return "", "no repository is set up and no server is signed in to on this computer"
+			return "", "no server is signed in to on this computer", time.Time{}
 		}
 		hosts := make([]string, 0, len(servers))
 		for host := range servers {
@@ -326,11 +411,8 @@ func serverAdoption(ctx context.Context, safe, identity string) (string, string)
 			connections, err := gitOriginLookup(ask, servers[host], authcfg.Token(host), safe)
 			cancel()
 			if err != nil {
-				// A server that refused the login, or that is older than the
-				// lookup, has nothing to list; any other failure is asked
-				// again later.
 				var refused *backendclient.HTTPError
-				if !errors.As(err, &refused) || refused.Status != http.StatusUnauthorized && refused.Status != http.StatusForbidden && refused.Status != http.StatusNotFound {
+				if !errors.As(err, &refused) || refused.Status != http.StatusForbidden && refused.Status != http.StatusNotFound {
 					failed = true
 				}
 				logAdopt("%s: %s did not answer: %v", safe, host, err)
@@ -343,23 +425,24 @@ func serverAdoption(ctx context.Context, safe, identity string) (string, string)
 				}
 			}
 		}
-		next := adoptNext(mark, failed, origins)
-		writeAdoptMark(name, next)
-		mark = next
+		mark = adoptNext(mark, failed, origins)
+		writeAdoptMark(name, mark)
+	}
+	if mark.Failures > 0 {
+		return "", "a server this computer is signed in to did not answer", mark.NextAt
 	}
 	switch len(mark.Origins) {
 	case 1:
-		return mark.Origins[0], "the one repository you can write to on CXTHub with this Git origin"
+		return mark.Origins[0], "it is the one repository you can write to on CXTHub with this Git origin", time.Time{}
 	case 0:
-		return "", "no repository you can write to on CXTHub has this Git origin"
+		return "", "no repository you can write to on CXTHub has this Git origin", time.Time{}
 	}
-	return "", "several repositories you can write to on CXTHub have this Git origin: " + strings.Join(mark.Origins, ", ")
+	return "", "several repositories you can write to on CXTHub have this Git origin: " + strings.Join(mark.Origins, ", "), time.Time{}
 }
 
-// adoptNext is the memory of a lookup after one: the answer, kept for a day,
-// or, when a server did not answer, the earlier answer and a backoff that
-// doubles up to a day. A partial answer is not used: the server that did not
-// answer may list another repository.
+// adoptNext is the memory of a lookup after one: the answer, kept for a
+// day, or, when a server did not answer, no answer at all (a partial one may
+// miss a repository) and a backoff that doubles up to a day.
 func adoptNext(before adoptMark, failed bool, origins []string) adoptMark {
 	now := time.Now()
 	if !failed {
@@ -370,5 +453,5 @@ func adoptNext(before adoptMark, failed bool, origins []string) adoptMark {
 	if wait > adoptAskMax || wait <= 0 {
 		wait = adoptAskMax
 	}
-	return adoptMark{NextAt: now.Add(wait), Failures: failures, Asked: true, Origins: before.Origins}
+	return adoptMark{NextAt: now.Add(wait), Failures: failures, Asked: true}
 }

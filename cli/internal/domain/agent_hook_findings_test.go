@@ -59,13 +59,23 @@ func TestAgentHookFindings(t *testing.T) {
 	}
 }
 
-func TestAgentHookRunFinding(t *testing.T) {
-	if AgentHookRunFinding(AgentHookFacts{}) != nil || AgentHookRunFinding(AgentHookFacts{Off: true, ClaudeInstalled: true}) != nil {
-		t.Fatal("a finding with no tool, or with the hooks off")
+func TestAgentHookRuns(t *testing.T) {
+	if got := AgentHookRuns(AgentHookFacts{}); got != "" {
+		t.Fatalf("no tool: %q", got)
+	}
+	if got := AgentHookRuns(AgentHookFacts{Off: true, ClaudeInstalled: true}); got != "" {
+		t.Fatalf("off: %q", got)
 	}
 	ran := time.Date(2026, 12, 6, 9, 30, 0, 0, time.Local)
-	f := AgentHookRunFinding(AgentHookFacts{ClaudeInstalled: true, ClaudeRan: ran, CodexInstalled: true})
-	if f == nil || f.Problem || f.Code != "agent-hooks-last-run" || !strings.Contains(f.What, "Claude Code 2026-12-06 09:30") || !strings.Contains(f.What, "Codex never") {
-		t.Fatalf("%+v", f)
+	got := AgentHookRuns(AgentHookFacts{ClaudeInstalled: true, ClaudeRan: ran, CodexInstalled: true})
+	if got != "Claude Code 2026-12-06 09:30" {
+		t.Fatalf("Codex never ran: %q", got)
+	}
+	got = AgentHookRuns(AgentHookFacts{ClaudeInstalled: true, ClaudeMissing: []string{"Stop"}, CodexInstalled: true, CodexRan: ran})
+	if got != "Codex 2026-12-06 09:30" {
+		t.Fatalf("Claude Code hooks missing: %q", got)
+	}
+	if got := AgentHookRuns(AgentHookFacts{ClaudeInstalled: true}); got != "Claude Code not recorded yet" {
+		t.Fatalf("no stamp: %q", got)
 	}
 }

@@ -144,9 +144,9 @@ func (r *CodexRecords) readWithCache(ctx context.Context, scope domain.SessionRe
 		// continues from it.
 		return domain.SessionRecordBatch{Unread: []domain.UnreadSessionRecord{codexFailure(ctx, r.home, r.rows, failed.database, failed.err)}}, nil
 	default:
-		return r.giveWay(ctx, scope, answer, run.before)
+		return r.giveWay(ctx, scope, answer, run.before, run.inScope)
 	}
-	batch := next.batch(scope, r.normalize)
+	batch := next.batch(scope, r.normalize, run.inScope)
 	if !run.torn {
 		storeCodexCache(path, stored, from, next, run.threadsChanged)
 	}
@@ -160,12 +160,15 @@ func (r *CodexRecords) readWithCache(ctx context.Context, scope domain.SessionRe
 // answer when none of its statements failed and the newest database files
 // are still those before stamps, so that it read them: the same files make it
 // say the same.
-func (r *CodexRecords) giveWay(ctx context.Context, scope domain.SessionRecordScope, answer string, before []sourceStamp) (domain.SessionRecordBatch, error) {
-	batch, retry, err := r.read(ctx, scope)
+func (r *CodexRecords) giveWay(ctx context.Context, scope domain.SessionRecordScope, answer string, before []sourceStamp, inScope *scopeMemo) (domain.SessionRecordBatch, error) {
+	batch, retry, err := r.read(ctx, scope, inScope)
 	if err != nil || retry {
 		return batch, err
 	}
-	if sameStamps(databaseStamps(latestVersionedFile(r.home, "state_", ".sqlite"), latestVersionedFile(r.home, "thread_history_", ".sqlite")), before) {
+	// An answer that left a thread to another checkout depends on the
+	// folders as they are now, which the database stamps do not cover: it
+	// is not kept.
+	if !inScope.otherSeen && sameStamps(databaseStamps(latestVersionedFile(r.home, "state_", ".sqlite"), latestVersionedFile(r.home, "thread_history_", ".sqlite")), before) {
 		storeCache(answer, codexAnswer{Version: recordCacheVersion, Before: before, Scope: SessionRecordScope{Folders: scope.Folders, Origin: scope.Origin}, Batch: batch})
 	}
 	return batch, nil
@@ -911,12 +914,11 @@ func (e *codexEntry) holdsFolder(inScope *scopeMemo) bool {
 
 // batch is what the reader without a cache returns for the scope from the
 // databases the entry was made of, in the same order.
-func (c *codexCache) batch(scope domain.SessionRecordScope, normalize func(string) string) domain.SessionRecordBatch {
+func (c *codexCache) batch(scope domain.SessionRecordScope, normalize func(string) string, inScope *scopeMemo) domain.SessionRecordBatch {
 	var batch domain.SessionRecordBatch
 	unread := func(source, reason string) {
 		batch.Unread = append(batch.Unread, domain.UnreadSessionRecord{Provider: domain.ProviderCodex, Source: source, Reason: reason})
 	}
-	inScope := newScopeMemo(scope)
 	sessions := map[string]*domain.RecordedSession{}
 	legacy := map[string]bool{}
 	var ids []string

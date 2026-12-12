@@ -364,7 +364,7 @@ func buildContainer(cfg config) container {
 	hookHdl := delivhook.NewHandler().WithSegmentCollector(delivcli.SpawnSegmentCollector)
 	// A Git checkout where cxt is not set up is connected when its Git
 	// origin belongs to exactly one CXTHub repository (adopt.go).
-	hookHdl.WithAdopt(delivcli.SpawnAdopt)
+	hookHdl.WithAdopt(delivcli.SpawnAdopt, delivcli.TakeAdoptNotice)
 	// A session is given the most recent summary along its branch, read from
 	// the server and from Git as they are when a hook wakes cxt.
 	hookHdl.WithBranchSummaries(branchSummaries(remote, gitCtx))

@@ -261,7 +261,7 @@ expect "the uploaded conversation is read back through the session" "$(curl -fsS
 expect "a word of the conversation is found by the search" "$(until_true 20 sh -c 'curl -fsSb "$0" "$1/repos/$2/anchored-search?q=committed" | grep -q "\"segment\"" ' "$J" "$B" "$RID"; curl -fsSb "$J" "$B/repos/$RID/anchored-search?q=committed" | python3 -c 'import json,sys;r=json.load(sys.stdin);print(len([h for h in r["hits"] if h["kind"]=="segment"])>0)')" "True"
 quiet
 expect "a copy of what was sent is kept under .cxt/sessions, marked automatic" "$(cxt log claude sync-one --json | python3 -c 'import json,sys;l=json.load(sys.stdin)["sessions"][0]["log"];print(len(l)>0, all(e.get("automatic") for e in l))')" "True True"
-expect "the diagnosis finds nothing that does not fit" "$(cxt doctor --json | python3 -c 'import json,sys;print(len([f for f in json.load(sys.stdin).get("findings") or [] if f["code"] not in ("codex-hooks-not-run","agent-hooks-last-run")]))')" 0
+expect "the diagnosis finds nothing that does not fit" "$(cxt doctor --json | python3 -c 'import json,sys;print(len([f for f in json.load(sys.stdin).get("findings") or [] if f["code"]!="codex-hooks-not-run"]))')" 0
 
 echo "── C. an agent hook wakes the collector too"
 session_goes_on "$PWD" sync-one main m5 "$(at 3)"
@@ -428,7 +428,7 @@ session_goes_on "$PWD" sync-one main m6 "$(at 5)"
 git commit -q --allow-empty -m "while turned off"
 sleep 2
 expect "turned off, a commit starts no collector and uploads nothing" "$(collector_idle && revision sync-one)" 2
-expect "the diagnosis names the collector that is off and the session the server is behind on" "$(cxt doctor --json | python3 -c 'import json,sys;c=sorted({f["code"] for f in json.load(sys.stdin)["findings"]} - {"codex-hooks-not-run","agent-hooks-last-run"});print(" ".join(c))')" "collector-off server-behind"
+expect "the diagnosis names the collector that is off and the session the server is behind on" "$(cxt doctor --json | python3 -c 'import json,sys;c=sorted({f["code"] for f in json.load(sys.stdin)["findings"]} - {"codex-hooks-not-run"});print(" ".join(c))')" "collector-off server-behind"
 expect "asked for, the upload still works" "$(cxt push claude sync-one --json | python3 -c 'import json,sys;r=json.load(sys.stdin);print(r["stored"])') $(revision sync-one)" "1 3"
 cxt setup --no-login >"$TMP/setup-off.out" 2>&1
 expect "setup again says that automatic upload is off here, and leaves it off" "$(grep -cF '⚠ automatic upload off in this repository: ' "$TMP/setup-off.out") $(cxt config segments.auto)" "1 segments.auto = off"
@@ -581,7 +581,7 @@ else
   printf '%s' "{\"session_id\":\"sync-moved\",\"cwd\":\"$PWD\"}" | cxt hook --provider claude --event Stop
   rev3_is() { [ "$(rev3 "$NEWID3" 2>/dev/null)" = "$1" ]; }
   expect "the session that went on is uploaded under the new address" "$(until_true 30 rev3_is 2 && rev3 "$NEWID3")" 2
-  expect "the diagnosis finds nothing that does not fit" "$(cxt doctor --json | python3 -c 'import json,sys;print(len([f for f in json.load(sys.stdin).get("findings") or [] if f["code"] not in ("codex-hooks-not-run","agent-hooks-last-run")]))')" 0
+  expect "the diagnosis finds nothing that does not fit" "$(cxt doctor --json | python3 -c 'import json,sys;print(len([f for f in json.load(sys.stdin).get("findings") or [] if f["code"]!="codex-hooks-not-run"]))')" 0
   cd "$TMP/repo" || exit 1
 fi
 

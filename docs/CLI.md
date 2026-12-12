@@ -119,8 +119,10 @@ counts the folder as not set up, sends neither `CXT_TOKEN` nor an upload token
 to the server that `.cxt/config` names, says so once at each command, and
 `cxt setup` refuses to adopt it until it is removed from Git and from the
 folder (`git rm -r --cached .cxt`, delete `.cxt`, add `.cxt/` to `.gitignore`). The project's own hook
-adds it to both `.gitignore` and `.git/info/exclude`; a hook that runs in every
-folder writes nothing in a repository that is not listed.
+adds it to both `.gitignore` and `.git/info/exclude`. A hook that runs in every
+folder writes nothing into a repository that is not listed, with one exception:
+a checkout of a repository already on CXTHub may be connected, as described
+under [Other checkouts of a repository already on CXTHub](#other-checkouts-of-a-repository-already-on-cxthub).
 
 Beside the hooks, setup adds the [CXTHub MCP server](https://github.com/wnsdy95/cxthub/blob/main/docs/MCP.md)
 of the repository's server, so that a session can read the sessions of the
@@ -189,19 +191,31 @@ collector. So `cxt setup` writes, on this computer, outside the repository:
   absolute path when an entry is added. Codex asks once to approve them under
   `/hooks`; cxt cannot and does not answer that for you.
 
-The entries are versioned with cxt. `cxt setup`, `cxt hooks install --user`,
-`cxt update` and, once a day or right after cxt was updated or moved, the
-collector repair and upgrade cxt's own entries in `~/.claude/settings.json`:
-an entry with another matcher, timeout or command, a second cxt entry for the
-same event, and a cxt command under an event cxt no longer uses are replaced
-or removed. An entry that also holds someone else's command keeps that
-command and loses only cxt's; every other entry is left alone. In
-`~/.codex/hooks.json` a missing entry is added, but an existing cxt entry is
-never rewritten, since Codex asks for a changed hook to be approved again.
-`cxt update` and the collector do this only while some repository is set up
-on this computer and the hooks are not turned off. The repository's
-`.claude/settings.json` is the team's: `cxt setup` repairs its matchers and
-timeouts there too, and its commands never name a path of this computer.
+cxt repairs only what is surely its own and surely stale. A command is cxt's
+own only when it is exactly one cxt writes; a command that merely contains
+`cxt hook` counts as present, so nothing is added beside it, but is never
+changed or removed. An entry of cxt's own is current when its command is the
+plain `cxt hook --provider claude --event <event>@user` or names any cxt program that is still on this computer,
+with the matcher and timeout above: a settings file that a dotfile manager
+shares between computers is not rewritten back and forth. An entry that names
+a program no longer on this computer is rewritten to this cxt's, and a second
+identical cxt entry for the same event goes. An entry of any other shape (a
+person's, or a newer cxt's) and a cxt command under an event this cxt does not
+know are left alone; only events an earlier cxt used and this one retired are
+cleaned, and there are none yet. A new entry in a file reached through a
+symbolic link uses the plain command.
+
+`cxt setup` and `cxt hooks install --user` add missing entries and repair the
+user-level Claude Code ones. `cxt update` (when nothing new was installed;
+after an install, the new program does it) and the collector, at most once a
+day whichever cxt program runs, only repair user-level Claude Code entries
+that are there: they add nothing, so an entry you deleted stays deleted, and
+they do it only while a listed repository is still on this computer and the
+hooks are not turned off. In `~/.codex/hooks.json` a missing entry is added by
+setup and `cxt hooks install --user`, and an existing cxt entry is never
+rewritten, since Codex asks for a changed hook to be approved again. The
+repository's `.claude/settings.json` is the team's: setup adds missing entries
+there, and its commands never name a path of this computer.
 
 `@user` rides on the event, not on a flag of its own: a cxt older than this one
 rejects an unknown flag with exit status 2, which Claude Code reads as "block
@@ -244,9 +258,9 @@ read (`claude-user-hooks-missing`), when `~/.codex/hooks.json` does
 (`codex-hooks-missing`), and, for two weeks after setup added the Codex hooks,
 when Codex has not run them in a set-up repository since, as when they still
 wait for approval under `/hooks` (`codex-hooks-not-run`, something to know).
-It also says when each installed tool last ran a cxt hook in a set-up
-repository (`agent-hooks-last-run`, something to know): a tool that never
-runs them uploads only at Git hooks.
+Its report also has a line saying when each tool whose cxt hooks are
+installed last ran one in a set-up repository (Claude Code, and Codex once it
+ran one): a tool that never runs them uploads only at Git hooks.
 
 ### Other checkouts of a repository already on CXTHub
 
@@ -262,25 +276,33 @@ belongs to exactly one CXTHub repository:
 1. a repository listed in `~/.cxt/repositories.json` with the same Git origin
    that is still set up and connected to the same CXTHub address: a second
    clone of a repository set up on this computer; otherwise
-2. the answer of the servers this computer is signed in to (those of the
-   listed repositories and those of `cxt login`), asked
-   `GET /api/v1/repository-connections/by-git-origin` at most once a day for
-   the same Git origin, and after a server that did not answer again after an
-   hour, two, four, up to a day. A server lists only repositories the person
-   can write to; one that refuses the login or does not know the route lists
-   nothing.
+2. the answer of the servers you are signed in to with `cxt login`, and no
+   other: the checkout's Git remote address (without credentials) is sent to
+   each of them as
+   `GET /api/v1/repository-connections/by-git-origin`, at most once a day for
+   the same Git origin. A server lists only repositories you can write to.
+   One that does not know the route (404) lists nothing; one that does not
+   answer, or refuses the login, connects nothing, and the checkout is tried
+   again after an hour, two, four, up to a day.
 
-It then does what `cxt setup <url>` does on this computer, and no more:
-writes `.cxt`, checks the connection with the server and saves the origin
-(the server still refuses a checkout whose Git origin differs), installs the
-Git hooks, keeps `.cxt/` out of Git, lists the checkout and wakes its
-collector. It creates nothing on the server, adds no team file
-(`.claude/settings.json`, `.mcp.json`), needs a login or an upload token for
-that server, and leaves a checkout alone when two repositories are found, when
-Git tracks a `.cxt` of the clone's own, or when `git config cxt.adopt false`
-was set in it. Each attempt and its outcome is a line in `~/.cxt/adopt/log`.
-The checkout is connected for the next event of the session, not the one that
-started it.
+It then connects the checkout as `cxt setup <url>` does: writes `.cxt`, checks
+the connection with the server and saves the origin (the server still refuses
+a checkout whose Git origin differs), installs the Git hooks, lists the
+checkout and wakes its collector. It changes no file Git tracks: `.cxt/` is
+kept out of Git with `.git/info/exclude` only, never `.gitignore`; no hook is
+installed when the hooks folder is in the worktree or tracked
+(`core.hooksPath` set to a folder of the repository, as husky does); and no
+`.claude/settings.json` or `.mcp.json` is written. It creates nothing on the
+server and needs a login or an upload token for that server. It leaves a
+checkout alone when two repositories are found, when the checkout already has
+a `.cxt` folder of any kind, when its Git remote is a local folder (a relative
+path or `file://`), and when `git config cxt.adopt false` is set; set it for
+every checkout with `git config --global cxt.adopt false`. One adoption of a
+checkout runs at a time. Each attempt and its outcome is a line in
+`~/.cxt/adopt/log`. The checkout is connected for the next event of the
+session, not the one that started it, and the first session in it afterwards
+is told, at its start or next prompt, which CXTHub repository it was
+connected to and how to keep a checkout out.
 
 A bare repository with linked worktrees (`git clone --bare` and
 `git worktree add`) has no primary worktree: the worktree where cxt was set up
@@ -417,9 +439,10 @@ What is read:
 A session belongs to the repository when a working folder its records name is
 inside one of the repository's worktrees. The one fallback is a Codex thread
 whose recorded remote address is the repository's `origin`, for a thread whose
-folder is no longer a worktree: one that no longer exists, or is in no Git
-checkout. A thread whose folder is now inside another Git checkout, such as a
-second clone of the same repository, is that checkout's and is not read here.
+folder is no longer a worktree. A thread whose folder is now inside another
+Git checkout that is set up with cxt (another Git directory, such as a second
+clone of the same repository, whatever the path's spelling) is that
+checkout's, which uploads it, and is not read here.
 
 How the report is computed:
 
@@ -1229,7 +1252,6 @@ said. `checked` lists what was looked at, so that no finding means something.
 | `codex-hooks-missing` | `~/.codex` exists and `~/.codex/hooks.json` has no cxt hook for some events, or cannot be read | `cxt setup`, after making the file plain JSON when it is not |
 | `codex-hooks-not-run` | in the two weeks after setup added them, Codex has not run cxt's hooks in a set-up repository, as while they wait for approval (something to know) | run `codex`, open `/hooks` and approve the cxt entries |
 | `repository-not-listed` | the set-up repository is not in `~/.cxt/repositories.json` with the origin it is connected to, so Codex's hooks and the user-level ones leave it alone, as for a repository an earlier cxt set up | `cxt setup` |
-| `agent-hooks-last-run` | when Claude Code and Codex, each when installed, last ran a cxt hook in a set-up repository, or never (something to know) | none; for Codex, approve the cxt entries under `/hooks` |
 | `agent-hooks-off` | `cxt hooks uninstall --user` took the hooks in the home folder out, and setup leaves them out (something to know) | `cxt hooks install --user` |
 | `cxt-rosetta` | this is the Intel build running under Rosetta; its next update installs the Apple silicon build | `cxt update` |
 

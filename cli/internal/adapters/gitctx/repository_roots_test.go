@@ -167,4 +167,21 @@ func TestResolveRepositoryRootsSharesSetUpWorktreeOfBareRepository(t *testing.T)
 	if state := InspectContextRoot(ctx, second); !state.Initialized || state.Root != canonicalRoot(first) {
 		t.Fatalf("the other worktree is not set up: %+v", state)
 	}
+	// A sibling whose branch tracks a .cxt is not where cxt was set up.
+	third := filepath.Join(base, "tracked")
+	gitTestRun(t, bare, "worktree", "add", "-b", "tracked", third)
+	if err := os.RemoveAll(filepath.Join(first, ".cxt")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(third, ".cxt"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(third, ".cxt", "HEAD"), []byte("x\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	gitTestRun(t, third, "add", "-f", ".cxt/HEAD")
+	gitTestRun(t, third, "-c", "user.name=t", "-c", "user.email=t@example.test", "commit", "-q", "-m", "tracked cxt")
+	if roots, err := ResolveRepositoryRoots(ctx, second); err != nil || roots.SharedRoot != canonicalRoot(second) {
+		t.Fatalf("a tracked .cxt in a sibling was shared: %+v %v", roots, err)
+	}
 }

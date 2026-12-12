@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/wnsdy95/cxthub-cli/internal/adapters/agenthooks"
 	"github.com/wnsdy95/cxthub-cli/internal/adapters/authcfg"
@@ -28,6 +29,7 @@ type adoptWorld struct {
 	woken  []string
 	asked  int
 	answer []backendclient.GitOriginConnection
+	fail   error
 }
 
 func newAdoptWorld(t *testing.T) *adoptWorld {
@@ -63,7 +65,7 @@ func newAdoptWorld(t *testing.T) *adoptWorld {
 		if base != "https://cxthub.example/api/v1" || token != "login" || gitOrigin == "" {
 			t.Errorf("asked %s with %q for %q", base, token, gitOrigin)
 		}
-		return w.answer, nil
+		return w.answer, w.fail
 	}
 	t.Cleanup(func() { adoptWake, gitOriginLookup = oldWake, oldLookup })
 	return w
@@ -231,5 +233,121 @@ func TestSpawnAdoptIsThrottled(t *testing.T) {
 	SpawnAdopt(w.clone("elsewhere", "https://github.com/acme/api.git"))
 	if spawned != 1 {
 		t.Fatalf("spawned with nothing to connect to: %d", spawned)
+	}
+}
+
+func gitStatus(t *testing.T, dir string) string {
+	t.Helper()
+	out, err := exec.Command("git", "-C", dir, "status", "--porcelain", "--ignored=no").CombinedOutput()
+	if err != nil {
+		t.Fatalf("git status: %v\n%s", err, out)
+	}
+	return strings.TrimSpace(string(out))
+}
+
+// Adopting changes no file Git tracks: not the team's .gitignore, and not a
+// hooks folder the repository keeps (core.hooksPath set to it, as husky
+// does), where no hook is installed. The session is told once.
+func TestAdoptLeavesTheTeamsFilesAlone(t *testing.T) {
+	w := newAdoptWorld(t)
+	first := w.clone("first", "https://github.com/acme/api.git")
+	w.setUp(first, adoptAddress)
+	second := w.clone("second", "https://github.com/acme/api.git")
+	if err := os.WriteFile(filepath.Join(second, ".gitignore"), []byte("node_modules/\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(second, ".husky"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(second, ".husky", "pre-commit"), []byte("#!/bin/sh\nexit 0\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	w.git(second, "config", "core.hooksPath", ".husky")
+	w.git(second, "add", "-A")
+	w.git(second, "-c", "user.name=t", "-c", "user.email=t@example.test", "commit", "-q", "-m", "team files")
+	if err := runAdopt(context.Background(), w.c, second); err != nil {
+		t.Fatal(err)
+	}
+	if got := connectedTo(t, second); got != adoptAddress {
+		t.Fatalf("connected to %q", got)
+	}
+	if status := gitStatus(t, second); status != "" {
+		t.Fatalf("git status is not clean:\n%s", status)
+	}
+	if _, err := os.Stat(filepath.Join(second, ".husky", "post-commit")); err == nil {
+		t.Fatal("a hook was installed into the team's hooks folder")
+	}
+	notice := TakeAdoptNotice(gitctxRoot(t, second))
+	if !strings.Contains(notice, adoptAddress) || !strings.Contains(notice, "cxt.adopt false") {
+		t.Fatalf("notice %q", notice)
+	}
+	if TakeAdoptNotice(gitctxRoot(t, second)) != "" {
+		t.Fatal("told twice")
+	}
+}
+
+// A checkout with a .cxt of any kind, or whose remote is a local folder, is
+// not adopted; nor is one whose adoption another process holds.
+func TestAdoptLeavesWhatItCannotBeSureOf(t *testing.T) {
+	w := newAdoptWorld(t)
+	first := w.clone("first", "https://github.com/acme/api.git")
+	w.setUp(first, adoptAddress)
+	ctx := context.Background()
+
+	leftover := w.clone("leftover", "https://github.com/acme/api.git")
+	if err := os.MkdirAll(filepath.Join(leftover, ".cxt"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(leftover, ".cxt", "config"), []byte(`{"remotes":{"origin":"https://elsewhere.example/x/y"}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	local := w.clone("local", "../first")
+	busy := w.clone("busy", "https://github.com/acme/api.git")
+	release, ok := adoptLock(gitctxRoot(t, busy))
+	if !ok {
+		t.Fatal("no lock")
+	}
+	for _, dir := range []string{leftover, local, busy} {
+		if err := runAdopt(ctx, w.c, dir); err != nil {
+			t.Fatalf("%s: %v", dir, err)
+		}
+		if _, err := os.Stat(filepath.Join(dir, ".cxt", "HEAD")); err == nil {
+			t.Fatalf("%s was adopted", dir)
+		}
+	}
+	release()
+	if err := runAdopt(ctx, w.c, busy); err != nil || connectedTo(t, busy) != adoptAddress {
+		t.Fatalf("after the lock: %v", err)
+	}
+	if w.asked != 0 {
+		t.Fatalf("a local-folder remote was asked of the server: %d", w.asked)
+	}
+}
+
+// A server that did not answer, or refused the login, connects nothing and
+// is not taken for "no repository": the checkout is tried again after the
+// backoff, and the answer that follows is used.
+func TestAdoptRetriesAServerThatDidNotAnswer(t *testing.T) {
+	w := newAdoptWorld(t)
+	ctx := context.Background()
+	w.answer = []backendclient.GitOriginConnection{{RepositoryID: "r", RepoID: "sha256:x", CanonicalPath: "/acme/solo"}}
+	w.fail = &backendclient.HTTPError{Status: 401}
+	dir := w.clone("solo", "https://github.com/acme/solo.git")
+	if err := runAdopt(ctx, w.c, dir); err != nil || connectedTo(t, dir) != "" {
+		t.Fatalf("a refused login connected: %v", err)
+	}
+	mark := readAdoptMark(adoptKey("checkout", agenthooks.Canonical(gitctxRoot(t, dir))))
+	if !strings.Contains(mark.Outcome, "did not answer") || time.Until(mark.NextAt) > 2*time.Hour {
+		t.Fatalf("mark %+v", mark)
+	}
+	log, _ := os.ReadFile(filepath.Join(os.Getenv("HOME"), ".cxt", "adopt", "log"))
+	if strings.Contains(string(log), "no repository you can write to") {
+		t.Fatalf("a failure was logged as no repository:\n%s", log)
+	}
+	// Once the backoff is over, the server's answer connects it.
+	writeAdoptMark(adoptKey("origin", "github.com/acme/solo"), adoptMark{Asked: true, Failures: 1})
+	w.fail = nil
+	if err := runAdopt(ctx, w.c, dir); err != nil || connectedTo(t, dir) != "https://cxthub.example/acme/solo" {
+		t.Fatalf("after the backoff: %v %q", err, connectedTo(t, dir))
 	}
 }

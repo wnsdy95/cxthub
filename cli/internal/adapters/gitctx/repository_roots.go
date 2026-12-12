@@ -55,8 +55,10 @@ func ResolveRepositoryRoots(ctx context.Context, cwd string) (RepositoryRoots, e
 	shared := worktree
 	if filepath.Base(common) == ".git" {
 		shared = filepath.Dir(common)
-	} else if setUp := bareSetUpWorktree(ctx, cwd, worktree); setUp != "" {
-		shared = setUp
+	} else if bareRepository(ctx, common) {
+		if setUp := bareSetUpWorktree(ctx, cwd, worktree); setUp != "" {
+			shared = setUp
+		}
 	}
 	return RepositoryRoots{WorktreeRoot: worktree, SharedRoot: canonicalRoot(shared)}, nil
 }
@@ -80,11 +82,22 @@ func bareSetUpWorktree(ctx context.Context, cwd, worktree string) string {
 		if !ok || !filepath.IsAbs(path) {
 			continue
 		}
+		// A worktree whose branch tracks a .cxt brought it with a clone:
+		// it is not where cxt was set up.
 		if path = canonicalRoot(path); path != worktree && setUpAt(path) {
-			return path
+			if tracked, err := TrackedMarker(ctx, path); err == nil && tracked == "" {
+				return path
+			}
 		}
 	}
 	return ""
+}
+
+// bareRepository says whether the Git common directory is a bare
+// repository's (core.bare), as `git clone --bare` makes it.
+func bareRepository(ctx context.Context, common string) bool {
+	out, err := exec.CommandContext(ctx, "git", "--git-dir="+common, "rev-parse", "--is-bare-repository").Output()
+	return err == nil && strings.TrimSpace(string(out)) == "true"
 }
 
 // setUpAt says whether root holds a .cxt folder with HEAD, as cxt setup and

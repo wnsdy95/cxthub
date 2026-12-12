@@ -253,7 +253,7 @@ const codexItemBatch = 100
 func (r *CodexRecords) ReadSessionRecords(ctx context.Context, scope domain.SessionRecordScope) (domain.SessionRecordBatch, error) {
 	state := latestVersionedFile(r.home, "state_", ".sqlite")
 	if r.cache == "" || state == "" {
-		batch, _, err := r.read(ctx, scope)
+		batch, _, err := r.read(ctx, scope, newScopeMemo(scope))
 		return batch, err
 	}
 	return r.readWithCache(ctx, scope, state, latestVersionedFile(r.home, "thread_history_", ".sqlite"))
@@ -382,7 +382,7 @@ func readThreads(ctx context.Context, rows SQLiteRows, state string) ([]codexThr
 // reader without a cache does, and what the cache gives way to whenever it
 // cannot be sure of its answer. retry is whether a statement failed, so that
 // the answer depends on more than what the database files hold.
-func (r *CodexRecords) read(ctx context.Context, scope domain.SessionRecordScope) (batch domain.SessionRecordBatch, retry bool, err error) {
+func (r *CodexRecords) read(ctx context.Context, scope domain.SessionRecordScope, inScope *scopeMemo) (batch domain.SessionRecordBatch, retry bool, err error) {
 	unread := func(source, reason string) {
 		batch.Unread = append(batch.Unread, domain.UnreadSessionRecord{Provider: domain.ProviderCodex, Source: source, Reason: reason})
 	}
@@ -410,7 +410,6 @@ func (r *CodexRecords) read(ctx context.Context, scope domain.SessionRecordScope
 		return failed(state, err)
 	}
 
-	inScope := newScopeMemo(scope)
 	byFolder := map[string]bool{}
 	if history != "" {
 		var withRows []string

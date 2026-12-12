@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"strings"
 
@@ -82,13 +83,63 @@ func ProgramCommand(program, provider, event string, scope Scope) string {
 	return fmt.Sprintf("if [ -x %s ]; then exec %s%s; fi; exec %s", quoted, quoted, strings.TrimPrefix(plain, "cxt"), plain)
 }
 
-// IsCommand says whether command is one cxt wrote for the provider and
-// scope.
+// IsCommand says whether command mentions a cxt hook command for the
+// provider and scope: an entry that holds it runs cxt's hook, so nothing is
+// added beside it. The scope is read from the --event value itself, so that
+// "@user" elsewhere, as in the program's path, says nothing. Only a command
+// cxt owns (Owned) is ever rewritten or removed.
 func IsCommand(command, provider string, scope Scope) bool {
 	if !strings.Contains(command, "cxt hook --provider "+provider+" ") {
 		return false
 	}
-	return strings.Contains(command, UserSuffix) == (scope == ScopeUser)
+	return userEvent.MatchString(command) == (scope == ScopeUser)
+}
+
+// userEvent is an --event value of a user-level entry.
+var userEvent = regexp.MustCompile(`--event \S+@user(\s|;|$)`)
+
+// Owned returns the event of command when it is exactly a command cxt
+// writes for the provider and scope (Command, or ProgramCommand for some
+// program), and the program it names, if any.
+func Owned(command, provider string, scope Scope) (event, program string, ok bool) {
+	plain := "cxt hook --provider " + provider + " --event "
+	if rest, found := strings.CutPrefix(command, plain); found {
+		if event, ok := eventOf(rest, scope); ok && command == Command(provider, event, scope) {
+			return event, "", true
+		}
+		return "", "", false
+	}
+	at := strings.LastIndex(command, "; exec "+plain)
+	if at < 0 || !strings.HasPrefix(command, "if [ -x '") {
+		return "", "", false
+	}
+	event, ok = eventOf(command[at+len("; exec "+plain):], scope)
+	if !ok {
+		return "", "", false
+	}
+	program, ok = shellUnquote(strings.TrimPrefix(command, "if [ -x ")[:max(0, strings.Index(strings.TrimPrefix(command, "if [ -x "), " ]; then exec "))])
+	if !ok || command != ProgramCommand(program, provider, event, scope) {
+		return "", "", false
+	}
+	return event, program, true
+}
+
+// eventOf reads an event name, with the scope's suffix, that is the whole
+// of value.
+func eventOf(value string, scope Scope) (string, bool) {
+	event, user := ParseEvent(value)
+	if event == "" || strings.ContainsAny(event, " \t;'\"") || user != (scope == ScopeUser) {
+		return "", false
+	}
+	return event, true
+}
+
+// shellUnquote reads one single-quoted shell word as ProgramCommand writes it.
+func shellUnquote(word string) (string, bool) {
+	if len(word) < 2 || word[0] != '\'' || word[len(word)-1] != '\'' {
+		return "", false
+	}
+	return strings.ReplaceAll(word[1:len(word)-1], `'"'"'`, "'"), true
 }
 
 // jsonValue encodes v without escaping <, > and &, as a person writes them.
@@ -364,6 +415,16 @@ func entryItems(raw json.RawMessage) (*object, []json.RawMessage, bool) {
 	return entry, items, true
 }
 
+// itemOwned says whether an item is exactly a command cxt writes.
+func itemOwned(raw json.RawMessage, provider string, scope Scope) bool {
+	var item hookItem
+	if json.Unmarshal(raw, &item) != nil || item.Type != "command" {
+		return false
+	}
+	_, _, ok := Owned(item.Command, provider, scope)
+	return ok
+}
+
 func itemIsCxt(raw json.RawMessage, provider string, scope Scope) bool {
 	var item hookItem
 	return json.Unmarshal(raw, &item) == nil && item.Type == "command" && IsCommand(item.Command, provider, scope)
@@ -472,7 +533,7 @@ func Remove(path, provider string, scope Scope) (int, error) {
 			}
 			left := make([]json.RawMessage, 0, len(items))
 			for _, item := range items {
-				if itemIsCxt(item, provider, scope) {
+				if itemOwned(item, provider, scope) {
 					removed++
 					continue
 				}
@@ -513,97 +574,200 @@ type hookTimedCmd struct {
 	Timeout int    `json:"timeout"`
 }
 
+// RetiredEvents are events an earlier cxt wrote entries for and this one
+// no longer uses; Ensure removes cxt's own commands under them. A cxt
+// command under any other event this version does not know is left alone:
+// a newer cxt may have written it.
+var RetiredEvents = []string{}
+
+// EnsureMode says what Ensure may do.
+type EnsureMode int
+
+const (
+	// RepairOnly repairs cxt's own entries in events that already hold
+	// one, and adds nothing: cxt update and the collector.
+	RepairOnly EnsureMode = iota
+	// AddMissing adds an entry to each event that holds none, and leaves
+	// every existing one as it is: Codex, which asks for a changed hook to
+	// be approved again.
+	AddMissing
+	// AddAndRepair does both: cxt setup and cxt hooks install --user for
+	// Claude Code.
+	AddAndRepair
+)
+
+// EnsureResult counts what Ensure changed.
+type EnsureResult struct {
+	Added, Repaired, Removed int
+}
+
+// Changed says whether the file changed.
+func (r EnsureResult) Changed() bool { return r.Added+r.Repaired+r.Removed > 0 }
+
 // wantEntry is the entry this version writes for the event.
 func wantEntry(program, provider string, event struct{ Name, Matcher string }, scope Scope) json.RawMessage {
 	return jsonValue(hookEntry{Matcher: event.Matcher, Hooks: []hookTimedCmd{{"command", ProgramCommand(program, provider, event.Name, scope), hookTimeout}}})
 }
 
-// sameEntry says whether raw is the entry want, whatever its layout.
-func sameEntry(raw, want json.RawMessage) bool {
-	var a, b any
-	if json.Unmarshal(raw, &a) != nil || json.Unmarshal(want, &b) != nil {
+// executable says whether program is a file this computer can run.
+func executable(program string) bool {
+	info, err := os.Stat(program)
+	if err != nil || !info.Mode().IsRegular() {
 		return false
 	}
-	return bytes.Equal(jsonValue(a), jsonValue(b))
+	return runtime.GOOS == "windows" || info.Mode().Perm()&0o111 != 0
 }
 
-// Ensure makes the cxt entries for the provider and scope in the settings at
-// path the ones this version writes, and touches nothing else of the file:
-//
-//   - an event without a cxt entry gets one, as Merge adds it;
-//   - with rewrite, an event whose cxt entry is not this version's (another
-//     matcher, timeout or command, or more than one cxt entry) gets this
-//     version's in place of the first, and the cxt commands of an event cxt no
-//     longer uses go. An entry that also holds someone else's command keeps
-//     it and loses only cxt's.
-//
-// Without rewrite, an existing cxt entry is left as it is: Codex asks the
-// person to approve a hook again once its command changes. program is the
-// installed cxt the commands run (ProgramCommand); empty for a file the team
-// shares. It reports whether the file changed.
-func Ensure(path, provider string, scope Scope, program string, rewrite bool) (bool, error) {
-	file, err := readSettings(path, inHome(path))
-	if err != nil {
-		return false, err
+// entryState is what Ensure makes of an entry that holds only one command
+// cxt owns: current, stale (a shape an earlier version wrote, or a program
+// that is gone from this computer) or unknown (left alone: a person or a
+// newer cxt made it).
+type entryState int
+
+const (
+	entryUnknown entryState = iota
+	entryCurrent
+	entryStale
+)
+
+func classify(raw json.RawMessage, provider string, event struct{ Name, Matcher string }, scope Scope) entryState {
+	var entry struct {
+		Matcher string `json:"matcher"`
+		Hooks   []struct {
+			Type    string `json:"type"`
+			Command string `json:"command"`
+			Timeout int    `json:"timeout"`
+		} `json:"hooks"`
 	}
-	changed := false
-	wanted := map[string]bool{}
+	var keys map[string]json.RawMessage
+	if json.Unmarshal(raw, &entry) != nil || json.Unmarshal(raw, &keys) != nil || len(entry.Hooks) != 1 {
+		return entryUnknown
+	}
+	for key := range keys {
+		if key != "matcher" && key != "hooks" {
+			return entryUnknown
+		}
+	}
+	item := entry.Hooks[0]
+	owned, program, ok := Owned(item.Command, provider, scope)
+	if !ok || owned != event.Name || item.Type != "command" || item.Timeout != hookTimeout || entry.Matcher != event.Matcher {
+		// Every shape cxt has written (HooksVersion 1: the plain command,
+		// timeout 10, these matchers) is the current one with another
+		// command; anything else is not cxt's to change.
+		return entryUnknown
+	}
+	if program != "" && !executable(program) {
+		return entryStale
+	}
+	return entryCurrent
+}
+
+// Ensure keeps cxt's entries for the provider and scope in the settings at
+// path, and touches nothing else of the file. Depending on mode:
+//
+//   - an event that holds no cxt command gets this version's entry
+//     (AddMissing, AddAndRepair);
+//   - an entry of cxt's own that names a program no longer on this computer
+//     gets this version's (RepairOnly, AddAndRepair). The plain command and
+//     a program that is still here are current: a settings file a dotfile
+//     manager shares between computers is not rewritten back and forth;
+//   - a second identical cxt entry for an event goes, and so do cxt's own
+//     commands under RetiredEvents.
+//
+// Only a command that is exactly one cxt writes is ever rewritten or
+// removed, and only in an entry of the shape cxt writes; a command that only
+// mentions cxt counts as present, so nothing is added beside it. program is
+// the installed cxt new entries run (ProgramCommand); empty for a file the
+// team shares, and ignored for a file reached through a symbolic link.
+func Ensure(path, provider string, scope Scope, program string, mode EnsureMode) (EnsureResult, error) {
+	var result EnsureResult
+	follow := inHome(path)
+	file, err := readSettings(path, follow)
+	if err != nil {
+		return result, err
+	}
+	if filepath.Clean(file.target) != filepath.Clean(path) {
+		program = ""
+	}
+	repair := mode != AddMissing
 	for _, event := range Events {
-		wanted[event.Name] = true
 		list, err := file.entries(event.Name)
 		if err != nil {
-			return false, fmt.Errorf("%s: %v; nothing was changed", path, err)
+			return EnsureResult{}, fmt.Errorf("%s: %v; nothing was changed", path, err)
 		}
 		want := wantEntry(program, provider, event, scope)
-		ours := 0
-		current := false
-		for _, raw := range list {
-			if _, items, ok := entryItems(raw); ok {
-				for _, item := range items {
-					if itemIsCxt(item, provider, scope) {
-						ours++
-						current = sameEntry(raw, want)
-						break
-					}
-				}
+		if !holdsCxt(list, provider, scope) {
+			if mode == RepairOnly {
+				continue
 			}
-		}
-		switch {
-		case ours == 0:
-			list = append(list, want)
-		case !rewrite || ours == 1 && current:
+			file.hooks.set(event.Name, jsonList(append(list, want)))
+			result.Added++
 			continue
-		default:
-			list = replaceCxt(list, provider, scope, want)
 		}
-		file.hooks.set(event.Name, jsonList(list))
-		changed = true
+		if !repair {
+			continue
+		}
+		changed := false
+		out := make([]json.RawMessage, 0, len(list))
+		var kept []json.RawMessage
+		for _, raw := range list {
+			switch classify(raw, provider, event, scope) {
+			case entryStale:
+				raw = want
+				result.Repaired++
+				changed = true
+			case entryCurrent:
+			default:
+				out = append(out, raw)
+				continue
+			}
+			duplicate := false
+			for _, earlier := range kept {
+				duplicate = duplicate || sameEntry(earlier, raw)
+			}
+			if duplicate {
+				result.Removed++
+				changed = true
+				continue
+			}
+			kept = append(kept, raw)
+			out = append(out, raw)
+		}
+		if changed {
+			file.hooks.set(event.Name, jsonList(out))
+		}
 	}
-	if rewrite {
-		for _, event := range append([]string(nil), file.hooks.keys...) {
-			if wanted[event] {
-				continue
-			}
+	if repair {
+		for _, event := range RetiredEvents {
 			list, err := file.entries(event)
-			if err != nil {
+			if err != nil || len(list) == 0 {
 				continue
 			}
-			kept := replaceCxt(list, provider, scope, nil)
-			if len(kept) == len(list) && !holdsCxt(list, provider, scope) {
+			kept, removed := withoutOwned(list, provider, scope)
+			if removed == 0 {
 				continue
 			}
+			result.Removed += removed
 			if len(kept) == 0 {
 				file.hooks.remove(event)
 			} else {
 				file.hooks.set(event, jsonList(kept))
 			}
-			changed = true
 		}
 	}
-	if !changed {
-		return false, nil
+	if !result.Changed() {
+		return result, nil
 	}
-	return true, file.write()
+	return result, file.write()
+}
+
+// sameEntry says whether two entries are the same, whatever their layout.
+func sameEntry(a, b json.RawMessage) bool {
+	var x, y any
+	if json.Unmarshal(a, &x) != nil || json.Unmarshal(b, &y) != nil {
+		return false
+	}
+	return bytes.Equal(jsonValue(x), jsonValue(y))
 }
 
 // holdsCxt says whether one of the entries holds a cxt command.
@@ -620,11 +784,11 @@ func holdsCxt(list []json.RawMessage, provider string, scope Scope) bool {
 	return false
 }
 
-// replaceCxt takes the cxt commands out of the entries, drops an entry left
-// with none, and puts want, when given, where the first cxt entry was.
-func replaceCxt(list []json.RawMessage, provider string, scope Scope, want json.RawMessage) []json.RawMessage {
-	out := make([]json.RawMessage, 0, len(list)+1)
-	placed := want == nil
+// withoutOwned takes the commands cxt owns out of the entries and drops an
+// entry left with none.
+func withoutOwned(list []json.RawMessage, provider string, scope Scope) ([]json.RawMessage, int) {
+	out := make([]json.RawMessage, 0, len(list))
+	removed := 0
 	for _, raw := range list {
 		entry, items, ok := entryItems(raw)
 		if !ok {
@@ -633,26 +797,19 @@ func replaceCxt(list []json.RawMessage, provider string, scope Scope, want json.
 		}
 		left := make([]json.RawMessage, 0, len(items))
 		for _, item := range items {
-			if !itemIsCxt(item, provider, scope) {
+			if itemOwned(item, provider, scope) {
+				removed++
+			} else {
 				left = append(left, item)
 			}
 		}
-		if len(left) == len(items) {
+		switch {
+		case len(left) == len(items):
 			out = append(out, raw)
-			continue
-		}
-		if !placed && len(left) == 0 {
-			out = append(out, want)
-			placed = true
-			continue
-		}
-		if len(left) > 0 {
+		case len(left) > 0:
 			entry.set("hooks", jsonList(left))
 			out = append(out, entry.marshal())
 		}
 	}
-	if !placed {
-		out = append(out, want)
-	}
-	return out
+	return out, removed
 }

@@ -104,28 +104,25 @@ func AgentHookFindings(facts AgentHookFacts) []SegmentFinding {
 	return out
 }
 
-// AgentHookRunFinding says when each installed tool last ran a cxt hook in a
-// set-up repository, so that hooks that are installed but never run (a
-// desktop app that cannot find cxt, Codex hooks not approved yet) can be
-// told from hooks that run. It is something to know, not a problem; nil when
-// neither tool is installed or the hooks are off.
-func AgentHookRunFinding(facts AgentHookFacts) *SegmentFinding {
-	if facts.Off || !facts.ClaudeInstalled && !facts.CodexInstalled {
-		return nil
-	}
-	when := func(at time.Time) string {
-		if at.IsZero() {
-			return "never on this computer"
-		}
-		return at.Local().Format("2006-01-02 15:04")
+// AgentHookRuns says when each tool whose cxt hooks are installed and
+// readable last ran one in a set-up repository, so that hooks that are
+// installed but never run (a desktop app that cannot find cxt) can be told
+// from hooks that run. Codex is named only once it ran one: until then
+// codex-hooks-not-run speaks of it. Empty when there is nothing to say.
+func AgentHookRuns(facts AgentHookFacts) string {
+	if facts.Off {
+		return ""
 	}
 	var parts []string
-	if facts.ClaudeInstalled {
-		parts = append(parts, "Claude Code "+when(facts.ClaudeRan))
+	if facts.ClaudeInstalled && len(facts.ClaudeMissing) == 0 && facts.ClaudeError == "" {
+		when := "not recorded yet"
+		if !facts.ClaudeRan.IsZero() {
+			when = facts.ClaudeRan.Local().Format("2006-01-02 15:04")
+		}
+		parts = append(parts, "Claude Code "+when)
 	}
-	if facts.CodexInstalled {
-		parts = append(parts, "Codex "+when(facts.CodexRan))
+	if facts.CodexInstalled && len(facts.CodexMissing) == 0 && facts.CodexError == "" && !facts.CodexRan.IsZero() {
+		parts = append(parts, "Codex "+facts.CodexRan.Local().Format("2006-01-02 15:04"))
 	}
-	return &SegmentFinding{Code: "agent-hooks-last-run", What: "the last cxt hook run in a set-up repository: " + strings.Join(parts, "; "),
-		Why: "a tool that never runs cxt's hooks uploads its sessions only when a Git hook runs; Codex runs new hooks only once they are approved in /hooks"}
+	return strings.Join(parts, "; ")
 }
