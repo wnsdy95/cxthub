@@ -24,8 +24,14 @@ import (
 
 // windowsInstaller is an Installer of <bin>/cxt that installs the
 // windows_amd64 build, with smoke as its smoke test.
+//
+// The token check is left out: it is Windows' alone (TestWindowsTokenChecks),
+// and a runner of GitHub Actions, where these tests also run, is elevated.
 func windowsInstaller(t *testing.T, smoke func(ctx context.Context, program, version string, post bool) error) (*Installer, string) {
 	t.Helper()
+	oldProblem := systemProblem
+	t.Cleanup(func() { systemProblem = oldProblem })
+	systemProblem = func() string { return "" }
 	bin, err := filepath.EvalSymlinks(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
@@ -217,15 +223,11 @@ func TestInstallPutsTheProgramBackWhenTheNewOneVanishes(t *testing.T) {
 // Install, then undo, of a Windows zip: the swap of the installed program and
 // of the program put back.
 func TestInstallThenRestoreOfAWindowsZip(t *testing.T) {
-	oldProblem := systemProblem
-	t.Cleanup(func() { systemProblem = oldProblem })
-	systemProblem = func() string { return "" } // a runner's token is elevated
 	in, target := windowsInstaller(t, func(context.Context, string, string, bool) error { return nil })
 	program := fakeProgram("9.9.9")
 	archive := makeZip(t, zipEntry{name: "cxt.exe", body: program, method: zip.Deflate})
 	ctx := context.Background()
 	inspected := in.Inspect(ctx, false)
-	inspected.Problem = ""
 	receipt, err := in.Install(ctx, inspected, zipPlan(archive, program))
 	if err != nil {
 		t.Fatal(err)
