@@ -70,7 +70,7 @@ set -euo pipefail
 printf '%s\n' "go $* | cwd=${PWD##*/} GOENV=${GOENV-unset} GOWORK=${GOWORK-unset} GOFLAGS=[${GOFLAGS-unset}] GOTOOLCHAIN=${GOTOOLCHAIN-unset} CGO_ENABLED=${CGO_ENABLED-unset} GOOS=${GOOS-unset} GOARCH=${GOARCH-unset} GOAMD64=${GOAMD64-unset} GOARM64=${GOARM64-unset} GOEXPERIMENT=${GOEXPERIMENT-unset}" >>"$GO_LOG"
 case "$1" in
   env) [ "$2" = GOVERSION ] && printf '%s\n' "$GOTOOLCHAIN" ;;
-  version) [ "${2:-}" = -m ] && { printf '%s: go1.26.11 (stub)\n' "$3"; sed -n 2p "$3"; } ;;
+  version) [ "${2:-}" = -m ] && { printf '%s: go1.26.12 (stub)\n' "$3"; sed -n 2p "$3"; } ;;
   build)
     out="" version=""
     while [ $# -gt 0 ]; do
@@ -204,7 +204,7 @@ git init -q "$REPO_DIR"
 (
   cd "$REPO_DIR"
   mkdir -p cli/cmd/cxt scripts distrib
-  printf 'module github.com/wnsdy95/cxthub-cli\n\ngo 1.26.11\n' >cli/go.mod
+  printf 'module github.com/wnsdy95/cxthub-cli\n\ngo 1.26.12\n' >cli/go.mod
   printf 'package main\n\nfunc main() {}\n' >cli/cmd/cxt/main.go
   cp "$ROOT/.goreleaser.yaml" .goreleaser.yaml
   cp "$ROOT/LICENSE" "$ROOT/NOTICE" "$ROOT/THIRD_PARTY_NOTICES.md" .
@@ -388,7 +388,7 @@ for platform in $ALL_PLATFORMS; do
   goos="${platform%_*}" goarch="${platform#*_}"
   amd64=unset arm64=unset
   if [ "$goarch" = amd64 ]; then amd64=v1; else arm64=v8.0; fi
-  want_builds="${want_builds}go build -trimpath -buildvcs=false -ldflags=-s -w -X main.version=0.3.2 -o OUT/$platform/$(program_of "$platform") ./cmd/cxt | cwd=cli GOENV=off GOWORK=off GOFLAGS=[] GOTOOLCHAIN=go1.26.11 CGO_ENABLED=0 GOOS=$goos GOARCH=$goarch GOAMD64=$amd64 GOARM64=$arm64 GOEXPERIMENT=unset
+  want_builds="${want_builds}go build -trimpath -buildvcs=false -ldflags=-s -w -X main.version=0.3.2 -o OUT/$platform/$(program_of "$platform") ./cmd/cxt | cwd=cli GOENV=off GOWORK=off GOFLAGS=[] GOTOOLCHAIN=go1.26.12 CGO_ENABLED=0 GOOS=$goos GOARCH=$goarch GOAMD64=$amd64 GOARM64=$arm64 GOEXPERIMENT=unset
 "
 done
 grep '^go build' "$GO_LOG" | sed 's# -o [^ ]*/local/# -o OUT/#' >"$T/builds"
@@ -412,7 +412,7 @@ new_state v0.3.2 0.3.2 v0.3.1 linux_arm64
 log="$GH_STATE/out"
 if run_sign "$log" v0.3.2 --key "$T/keys/release1"; then fail "binary mismatch: refused" "$log"; else pass "binary mismatch: refused"; fi
 check "binary mismatch: names the platform" "$log" contains "$log" "linux_arm64: DIFFERENT"
-check "binary mismatch: prints go version -m of both" "$log" test "$(grep -c 'go1.26.11 (stub)' "$log")" = 2
+check "binary mismatch: prints go version -m of both" "$log" test "$(grep -c 'go1.26.12 (stub)' "$log")" = 2
 check "binary mismatch: says not to sign" "$log" contains "$log" "the rebuild does not match the draft for: linux_arm64. Do not sign"
 check "binary mismatch: nothing uploaded" "$log" no_statement_uploaded
 check "binary mismatch: not published" "$log" not_published v0.3.2
@@ -870,8 +870,8 @@ for want in "  draft: true" "  prerelease: auto" "  replace_existing_draft: true
   check "the real .goreleaser.yaml says '$want'" /dev/null grep -Fxq -- "$want" "$ROOT/.goreleaser.yaml"
 done
 check "the real cli/go.mod pins a full Go version" /dev/null test -n "$(fn pinned_toolchain "$ROOT/cli/go.mod")"
-printf 'module m\n\ngo 1.26.11\n\ntoolchain go1.26.12\n' >"$T/go.mod"
-check "a toolchain line wins over the go line" /dev/null test "$(fn pinned_toolchain "$T/go.mod")" = go1.26.12
+printf 'module m\n\ngo 1.26.12\n\ntoolchain go1.26.13\n' >"$T/go.mod"
+check "a toolchain line wins over the go line" /dev/null test "$(fn pinned_toolchain "$T/go.mod")" = go1.26.13
 printf 'module m\n\ngo 1.26\n' >"$T/go.mod"
 check "a go line without a patch version is refused" /dev/null not_fn pinned_toolchain "$T/go.mod"
 check "tag_version takes vX.Y.Z" /dev/null test "$(fn tag_version v0.3.2)" = 0.3.2

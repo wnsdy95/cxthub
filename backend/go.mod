@@ -6,7 +6,7 @@
 // and Sentry error tracking (internal/telemetry), which stays off unless SENTRY_DSN is set.
 module github.com/wnsdy95/cxthub/backend
 
-go 1.26.11
+go 1.26.12
 
 require (
 	github.com/beevik/etree v1.8.1

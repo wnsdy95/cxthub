@@ -13,7 +13,7 @@ implementation pull requests here: changes, reviews, and fixes belong in the
 
 ## Install
 
-With Go 1.26.11 or later:
+With Go 1.26.12 or later:
 
 ```bash
 go install github.com/wnsdy95/cxthub-cli/cmd/cxt@latest

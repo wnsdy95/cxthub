@@ -20,7 +20,7 @@ pure refactors that do not demonstrate a user or maintenance benefit.
 
 ## Development setup
 
-Prerequisites are Go 1.26.11+, Node.js 22+, npm, and Git 2.28+.
+Prerequisites are Go 1.26.12+, Node.js 22+, npm, and Git 2.28+.
 
 ```bash
 git clone https://github.com/wnsdy95/cxthub.git
