@@ -22,8 +22,8 @@ type NamespaceAdministration interface {
 func (s *Server) registerNamespaceAdministration(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/v1/organizations/{organizationID}/rename", s.requireUser(s.renameCollaborationSpace))
 	mux.HandleFunc("POST /api/v1/enterprises/{enterpriseID}/rename", s.requireUser(s.renameCollaborationSpace))
-	mux.HandleFunc("POST /api/v1/repositories/{repositoryID}/transfer-requests", s.requireUser(s.requestRepositoryTransfer))
-	mux.HandleFunc("GET /api/v1/repositories/{repositoryID}/transfer-request", s.requireUser(s.repositoryTransferRequest))
+	mux.HandleFunc("POST /api/v1/repositories/{repositoryID}/transfer-requests", s.repositoryUser(s.requestRepositoryTransfer))
+	mux.HandleFunc("GET /api/v1/repositories/{repositoryID}/transfer-request", s.repositoryUser(s.repositoryTransferRequest))
 	mux.HandleFunc("GET /api/v1/me/repository-transfers", s.requireUser(s.listRepositoryTransfers))
 	mux.HandleFunc("POST /api/v1/repository-transfers/{transferID}/accept", s.requireUser(s.acceptRepositoryTransfer))
 	mux.HandleFunc("POST /api/v1/repository-transfers/{transferID}/decline", s.requireUser(s.declineRepositoryTransfer))

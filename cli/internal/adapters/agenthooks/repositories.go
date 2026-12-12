@@ -42,9 +42,15 @@ const (
 // folder acts only for a listed repository whose origin is still the one
 // listed, so that a clone that brings a .cxt folder of its own, or another
 // clone at a listed path, is not acted for.
+//
+// GitOrigin is the address of the Git remote the folder followed then,
+// normalized as repository identities are: another checkout of the same Git
+// origin on this computer is connected to the same origin without being set
+// up again (cxt adopts it). Empty in an entry an earlier cxt wrote.
 type Repository struct {
-	Path   string `json:"path"`
-	Origin string `json:"origin,omitempty"`
+	Path      string `json:"path"`
+	Origin    string `json:"origin,omitempty"`
+	GitOrigin string `json:"git_origin,omitempty"`
 }
 
 // repositoriesDoc is the file's content.
@@ -142,12 +148,16 @@ func gone(path string) bool {
 	return os.IsNotExist(err)
 }
 
-// AddRepository lists root, with its origin, last, and drops every listed
-// folder that is surely gone. Writers take a lock of their own, so two
-// setups at once each keep the other's entry, and the file is replaced in
-// one rename, readable only by its owner.
-func AddRepository(ctx context.Context, root, origin string) error {
+// AddRepository lists root, with its origin and Git origin, last, and drops
+// every listed folder that is surely gone. Writers take a lock of their own,
+// so two setups at once each keep the other's entry, and the file is
+// replaced in one rename, readable only by its owner.
+func AddRepository(ctx context.Context, root, origin string, gitOrigin ...string) error {
 	root = Canonical(root)
+	entry := Repository{Path: root, Origin: origin}
+	if len(gitOrigin) > 0 {
+		entry.GitOrigin = gitOrigin[0]
+	}
 	return updateRepositories(ctx, func(list []Repository) []Repository {
 		out := make([]Repository, 0, len(list)+1)
 		for _, repo := range list {
@@ -156,11 +166,28 @@ func AddRepository(ctx context.Context, root, origin string) error {
 			}
 			out = append(out, repo)
 		}
-		out = append(out, Repository{Path: root, Origin: origin})
+		out = append(out, entry)
 		if len(out) > MaxRepositories {
 			out = out[len(out)-MaxRepositories:]
 		}
 		return out
+	})
+}
+
+// SetGitOrigins fills in the Git origin of listed entries an earlier cxt
+// wrote without one: known maps a listed path to its Git origin. An entry
+// that has one keeps it.
+func SetGitOrigins(ctx context.Context, known map[string]string) error {
+	if len(known) == 0 {
+		return nil
+	}
+	return updateRepositories(ctx, func(list []Repository) []Repository {
+		for i, repo := range list {
+			if repo.GitOrigin == "" && known[repo.Path] != "" {
+				list[i].GitOrigin = known[repo.Path]
+			}
+		}
+		return list
 	})
 }
 

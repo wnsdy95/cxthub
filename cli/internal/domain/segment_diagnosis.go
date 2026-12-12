@@ -33,6 +33,10 @@ type SegmentDiagnosis struct {
 	Checked  []string         `json:"checked"`
 	Problems int              `json:"problems"`
 	Findings []SegmentFinding `json:"findings"`
+	// AgentHookRuns says when each tool whose cxt hooks are installed last
+	// ran one in a set-up repository; empty when none is to say. It is
+	// neither a problem nor a finding.
+	AgentHookRuns string `json:"agent_hook_runs,omitempty"`
 }
 
 // AnchoredSessionListed is one of the caller's sessions as the server lists
@@ -185,6 +189,7 @@ func DiagnoseSegments(in SegmentDiagnosisInput) SegmentDiagnosis {
 		for _, finding := range AgentHookFindings(*in.AgentHooks) {
 			add(finding)
 		}
+		out.AgentHookRuns = AgentHookRuns(*in.AgentHooks)
 	}
 
 	// 2. What could not be read.

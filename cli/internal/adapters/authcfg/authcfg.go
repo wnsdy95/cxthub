@@ -12,6 +12,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"sort"
 
 	"github.com/wnsdy95/cxthub-cli/internal/adapters/providerfs"
 )
@@ -66,4 +67,16 @@ func Delete(host string) error {
 	}
 	delete(m, host)
 	return save(m)
+}
+
+// Hosts are the servers a login is stored for, in order.
+func Hosts() []string {
+	var out []string
+	for host, token := range load() {
+		if host != "" && token != "" {
+			out = append(out, host)
+		}
+	}
+	sort.Strings(out)
+	return out
 }

@@ -35,6 +35,8 @@ export type Route =
  | { kind: 'repositoryId'; id: string; tab?: RepositoryTab; anchored?: AnchoredSelection }
  | { kind: 'user'; username: string }
  | { kind: 'enterprise'; slug: string }
+ /** Where a person the enterprise's identity provider provisioned verifies and joins. */
+ | { kind: 'enterpriseJoin'; slug: string }
  | { kind: 'invite'; token: string }
  | { kind: 'settingRequest'; id: string }
  | { kind: 'device'; code: string }
@@ -114,6 +116,7 @@ function parseAnchoredSelection(query: URLSearchParams): AnchoredSelection | und
  return show === 'all' || show === 'held' || show === 'waiting' || show === 'archived' ? { kind: show } : undefined;
 }
 export function enterprisePath(slug: string): string { return `/enterprises/${encodeURIComponent(slug)}`; }
+export function enterpriseJoinPath(slug: string): string { return `${enterprisePath(slug)}/join`; }
 export function accountPath(section: AccountSection): string { return `/settings/${section}`; }
 export function repositoryCreationPath(): string { return '/settings/repositories/new'; }
 export function accountCreationPath(section: 'organizations' | 'enterprises'): string { return `${accountPath(section)}/new`; }
@@ -136,6 +139,7 @@ export function parseRoute(pathname: string = location.pathname, search: string 
  if (segments[0] === 'pricing' && segments.length === 1) return { kind: 'pricing' };
  if (segments[0] === 'legal' && segments.length === 2 && (segments[1] === 'terms' || segments[1] === 'refund')) return { kind: 'legal', doc: segments[1] };
  if (segments[0] === 'enterprises' && segments.length === 2) return { kind: 'enterprise', slug: segments[1] };
+ if (segments[0] === 'enterprises' && segments.length === 3 && segments[2] === 'join') return { kind: 'enterpriseJoin', slug: segments[1] };
  if (segments[0] === 'invite' && segments.length === 2) return { kind: 'invite', token: segments[1] };
  if (segments[0] === 'login' && segments[1] === 'device' && segments.length === 2) return { kind: 'device', code: query.get('code') ?? '' };
  if (segments[0] === 'connect' && segments[1] === 'github' && segments.length === 2) return { kind: 'githubConnections' };

@@ -24,6 +24,7 @@ import { collectorLabel, commitOrigin, mayRename, originNoteState, waitingPushes
 import { CollectorName, CollectorNaming, useCollectorText, WaitingSection, type CollectorContext } from './CollectorWaiting';
 import { gitWebUrl } from '../urls';
 import { when } from '../timeFormat';
+import { networkRefusal } from '../enterpriseIPAllowlist';
 import { NARROW_REPOSITORY } from '../store';
 import { Rich, useT } from '../i18n';
 import { AppLink } from './AppLink';
@@ -326,10 +327,12 @@ function navCurrent(shown: AnchoredSelection, t: ReturnType<typeof useT>): strin
  */
 function Failure({ message, error, retry }: { message: string; error: Error; retry?: () => void }) {
   const t = useT();
+  // A refusal by the enterprise's IP allowlist will not pass on a retry from the same network: say why instead.
+  const refused = networkRefusal(error);
   return (
     <div role="alert" className="anchor-failure">
       <p>
-        {message}
+        {refused ? t('accountErrors.networkNotAllowed', { address: refused.address || t('accountErrors.addressUnknown') }) : message}
         {retry && <> <button type="button" className="ghost mini" onClick={retry}>{t('context.retryRead')}</button></>}
       </p>
       {error.message && (

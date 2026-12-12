@@ -327,15 +327,16 @@ test('the plans side by side: prices follow the interval, and only Enterprise ha
   await expect(row('Teammates')).toHaveText(['Unlimited', 'Unlimited', 'Unlimited', 'Unlimited']);
   await page.getByRole('button', { name: 'Annual', exact: true }).click();
   await expect(row('Price')).toHaveText(['$0', '$60/seat/yr', '$80/seat/yr', '$1,900/10 people/yr']);
-  // The same six features the card says exist, and the four it says are coming.
+  // The same eight features the card says exist, and the two it says are coming.
   await expect(row('Domain verification').nth(3).getByRole('img', { name: 'Included', exact: true })).toBeVisible();
   await expect(row('Owner recovery').nth(0).getByRole('img', { name: 'Not included' })).toBeVisible();
   await expect(row('Owner recovery').nth(2).getByRole('img', { name: 'Not included' })).toBeVisible();
-  await expect(table.getByRole('img', { name: 'Included', exact: true })).toHaveCount(7);
-  await expect(table.locator('.pricing-soon')).toHaveCount(3);
-  await expect(row('Audit log export and SIEM delivery').nth(3).getByRole('img', { name: 'Included', exact: true })).toBeVisible();
+  await expect(table.getByRole('img', { name: 'Included', exact: true })).toHaveCount(9);
+  await expect(table.locator('.pricing-soon')).toHaveCount(1);
   await expect(row('Retention policies').nth(3).getByRole('img', { name: 'Included', exact: true })).toBeVisible();
-  await expect(row('SCIM provisioning').nth(3)).toHaveText('Coming');
+  await expect(row('Audit log export and SIEM delivery').nth(3).getByRole('img', { name: 'Included', exact: true })).toBeVisible();
+  await expect(row('Required SSO').nth(3).getByRole('img', { name: 'Included', exact: true })).toBeVisible();
+  await expect(row('SCIM provisioning').nth(3).getByRole('img', { name: 'Included', exact: true })).toBeVisible();
   await expect(row('SCIM provisioning').nth(1).getByRole('img', { name: 'Not included' })).toBeVisible();
   expect(pageErrors).toEqual([]);
   expect(unexpected).toEqual([]);
@@ -398,7 +399,7 @@ test('the table and the questions are in Korean', async ({ page }) => {
   await expect(table.locator('thead th[scope="col"]')).toHaveText([ko.pricing.compareFeature, 'Free', 'Basic', 'Pro', 'Enterprise']);
   await expect(table.locator('tbody tr', { has: page.getByRole('rowheader', { name: ko.pricing.table_price, exact: true }) }).locator('td'))
     .toHaveText(['$0', `$6${ko.pricing.perSeatMonth}`, `$8${ko.pricing.perSeatMonth}`, `$190${ko.pricing.perBundleMonth}`]);
-  await expect(table.getByRole('img', { name: ko.pricing.tableYes, exact: true })).toHaveCount(7);
+  await expect(table.getByRole('img', { name: ko.pricing.tableYes, exact: true })).toHaveCount(9);
   await expect(page.getByRole('heading', { name: ko.pricing.faqTitle })).toBeVisible();
   await expect(page.locator('.pricing-question summary').first()).toHaveText(ko.pricing.faq_seats_q);
   await page.locator('.pricing-question summary', { hasText: ko.pricing.faq_refund_q }).click();

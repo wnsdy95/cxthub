@@ -36,3 +36,33 @@ func TestAPIRefusesToStartWithoutTheAuditSinkRights(t *testing.T) {
 		t.Fatalf("a store without sinks: %v", err)
 	}
 }
+
+type scimRights struct {
+	missing []string
+	err     error
+}
+
+func (r scimRights) SCIMRightsMissing(context.Context) ([]string, error) {
+	return r.missing, r.err
+}
+
+// The API does not start while its account lacks a right of 0200's script,
+// and names the script; with every right, or on a store without SCIM, it
+// starts.
+func TestAPIRefusesToStartWithoutTheSCIMRights(t *testing.T) {
+	ctx := context.Background()
+	err := requireSCIMRights(ctx, scimRights{missing: []string{"SELECT on enterprise_scim_users"}})
+	if err == nil || !strings.Contains(err.Error(), "SELECT on enterprise_scim_users") || !strings.Contains(err.Error(), "runtime_rights/0200.sql") {
+		t.Fatalf("missing rights: %v", err)
+	}
+	failure := errors.New("connection lost")
+	if err := requireSCIMRights(ctx, scimRights{err: failure}); !errors.Is(err, failure) {
+		t.Fatalf("a failed check: %v", err)
+	}
+	if err := requireSCIMRights(ctx, scimRights{}); err != nil {
+		t.Fatalf("every right: %v", err)
+	}
+	if err := requireSCIMRights(ctx, struct{}{}); err != nil {
+		t.Fatalf("a store without SCIM: %v", err)
+	}
+}

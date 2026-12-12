@@ -16,14 +16,23 @@ func TestMigrationCatalogMatchesOnlyReleasedBundle(test *testing.T) {
 	if err != nil {
 		test.Fatal(err)
 	}
-	if len(manifest) != 197 {
-		test.Fatal("released source catalog must contain all 197 SQL files", len(manifest))
+	if len(manifest) != 200 {
+		test.Fatal("released source catalog must contain all 200 SQL files", len(manifest))
 	}
 	if err := verifyMigrationCatalog(manifest); err != nil {
 		test.Fatal("complete source catalog does not match the compiled release digest", err)
 	}
-	if err := verifyMigrationCatalog(manifest[:196]); !errors.Is(err, ErrSchemaMismatch) {
+	if err := verifyMigrationCatalog(manifest[:199]); !errors.Is(err, ErrSchemaMismatch) {
 		test.Fatal("the bundle without enterprise retention was accepted for the current image", err)
+	}
+	if err := verifyMigrationCatalog(manifest[:198]); !errors.Is(err, ErrSchemaMismatch) {
+		test.Fatal("the bundle without SCIM provisioning was accepted for the current image", err)
+	}
+	if err := verifyMigrationCatalog(manifest[:197]); !errors.Is(err, ErrSchemaMismatch) {
+		test.Fatal("the bundle without enterprise IP allowlists was accepted for the current image", err)
+	}
+	if err := verifyMigrationCatalog(manifest[:196]); !errors.Is(err, ErrSchemaMismatch) {
+		test.Fatal("the bundle without enterprise access policies was accepted for the current image", err)
 	}
 	if err := verifyMigrationCatalog(manifest[:195]); !errors.Is(err, ErrSchemaMismatch) {
 		test.Fatal("the bundle without moved document bodies was accepted for the current image", err)

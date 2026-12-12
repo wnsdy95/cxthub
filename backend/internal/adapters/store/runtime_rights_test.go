@@ -29,6 +29,9 @@ const (
 	runtimeRights0195 = "../../../../schemas/db/runtime_rights/0195.sql"
 	runtimeRights0196 = "../../../../schemas/db/runtime_rights/0196.sql"
 	runtimeRights0197 = "../../../../schemas/db/runtime_rights/0197.sql"
+	runtimeRights0198 = "../../../../schemas/db/runtime_rights/0198.sql"
+	runtimeRights0199 = "../../../../schemas/db/runtime_rights/0199.sql"
+	runtimeRights0200 = "../../../../schemas/db/runtime_rights/0200.sql"
 	runtimeRights0201 = "../../../../schemas/db/runtime_rights/0201.sql"
 )
 
@@ -659,6 +662,77 @@ func TestRuntimeRights0197NameTheTablesTheMigrationCreates(t *testing.T) {
 	checkRuntimeRightsDeletes(t, runtimeRights0197)
 }
 
+// The rights script of migration 0198 names the two tables 0198 creates, and
+// no other, lets an account that only reads repos (the MCP server's) read the
+// policies its repository authorization needs and nothing of the refusals it
+// never audits, and gives no account DELETE: the server deletes no row of
+// either table.
+func TestRuntimeRights0198NameTheTablesTheMigrationCreates(t *testing.T) {
+	want := migrationTables(t, 198, 198)
+	got := runtimeRightsTables(t, runtimeRights0198)
+	slices.Sort(got)
+	if !slices.Equal(want, []string{"enterprise_access_denials", "enterprise_access_policies"}) || !slices.Equal(got, want) {
+		t.Fatalf("the script gives rights on\n%v\nthe migration creates\n%v", got, want)
+	}
+	if writersOnly := runtimeRightsWritersOnly(t, runtimeRights0198); !slices.Equal(writersOnly, []string{"enterprise_access_denials"}) {
+		t.Fatalf("the script keeps %v from readers", writersOnly)
+	}
+	raw, err := os.ReadFile(runtimeRights0198)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(raw), "DELETE") || strings.Contains(string(raw), "deleted_from") {
+		t.Fatal("the script gives DELETE on tables the server never deletes from")
+	}
+	sources, err := filepath.Glob("postgres*.go")
+	if err != nil || len(sources) == 0 {
+		t.Fatalf("store sources: %v %v", sources, err)
+	}
+	deletes := regexp.MustCompile(`(?i)\b(?:DELETE\s+FROM|TRUNCATE(?:\s+TABLE)?)\s+(?:public\.)?enterprise_access_(?:policies|denials)\b`)
+	for _, source := range sources {
+		body, err := os.ReadFile(source)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if deletes.Match(body) {
+			t.Fatalf("%s deletes from an access policy table", source)
+		}
+	}
+}
+
+// The rights script of migration 0199 names the two tables 0199 creates, and
+// no other, lets writers delete where the server deletes (refusal records
+// older than a day), and gives an account that only reads repos the list of
+// networks but not the refusal records: the read-only MCP server applies
+// the lists and records nothing.
+func TestRuntimeRights0199NameTheTablesTheMigrationCreates(t *testing.T) {
+	want := migrationTables(t, 199, 199)
+	got := runtimeRightsTables(t, runtimeRights0199)
+	slices.Sort(got)
+	if !slices.Equal(want, []string{"enterprise_ip_denials", "enterprise_ip_policies"}) || !slices.Equal(got, want) {
+		t.Fatalf("the script gives rights on\n%v\nthe migration creates\n%v", got, want)
+	}
+	if writers := runtimeRightsWritersOnly(t, runtimeRights0199); !slices.Equal(writers, []string{"enterprise_ip_denials"}) {
+		t.Fatalf("only writers get rights on %v", writers)
+	}
+	checkRuntimeRightsDeletes(t, runtimeRights0199)
+}
+
+// The rights script of migration 0200 names the two tables 0200 creates, and
+// no other, lets writers delete only provisioned identities (tokens are
+// revoked, never deleted), and gives an account that only reads repos
+// nothing on them: the tokens' hashes stay with the API.
+func TestRuntimeRights0200NameTheTablesTheMigrationCreates(t *testing.T) {
+	want := migrationTables(t, 200, 200)
+	got := runtimeRightsTables(t, runtimeRights0200)
+	slices.Sort(got)
+	if !slices.Equal(want, []string{"enterprise_scim_tokens", "enterprise_scim_users"}) || !slices.Equal(got, want) {
+		t.Fatalf("the script gives rights on\n%v\nthe migration creates\n%v", got, want)
+	}
+	if writersOnly := runtimeRightsWritersOnly(t, runtimeRights0200); !slices.Equal(slices.Sorted(slices.Values(writersOnly)), want) {
+		t.Fatalf("the script lets readers read %v of %v", writersOnly, want)
+	}
+	checkRuntimeRightsDeletes(t, runtimeRights0200)
 // The rights script of migration 0201 names the two tables 0201 creates, and
 // no other, and lets writers delete from both: an owner removes a retention
 // period or releases a legal hold.
