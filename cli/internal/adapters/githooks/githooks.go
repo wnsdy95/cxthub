@@ -15,6 +15,7 @@ package githooks
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -108,6 +109,56 @@ func namesProgramAsHooksDo(text string) bool {
 // an earlier version that this one does not install are removed.
 func Install(repoRoot string) ([]string, error) { return install(repoRoot, "") }
 
+// ErrSharedHooks is the error of InstallLocal in a repository whose hooks
+// folder Git tracks or that sits in the worktree (core.hooksPath set to a
+// folder of the repository, as husky does): its scripts are the team's.
+var ErrSharedHooks = errors.New("the repository's hooks folder is in its worktree or tracked by Git; cxt leaves the team's hook scripts alone")
+
+// InstallLocal is Install for a checkout cxt connects without being asked
+// (cxt adopting another clone): it keeps .cxt out of Git with
+// .git/info/exclude only, never with the tracked .gitignore, and installs
+// nothing when the hooks folder is the team's (ErrSharedHooks).
+func InstallLocal(repoRoot string) ([]string, error) {
+	dir, err := hooksDir(repoRoot)
+	if err != nil {
+		return nil, err
+	}
+	top, err := exec.Command("git", "-C", repoRoot, "rev-parse", "--show-toplevel").Output()
+	if err != nil {
+		return nil, err
+	}
+	common, err := exec.Command("git", "-C", repoRoot, "rev-parse", "--path-format=absolute", "--git-common-dir").Output()
+	if err != nil {
+		return nil, err
+	}
+	worktree, gitDir, hooks := canonical(strings.TrimSpace(string(top))), canonical(strings.TrimSpace(string(common))), canonical(dir)
+	if inside(hooks, worktree) && !inside(hooks, gitDir) {
+		return nil, ErrSharedHooks
+	}
+	if tracked, err := exec.Command("git", "-C", repoRoot, "ls-files", "--", dir).Output(); err != nil || len(bytes.TrimSpace(tracked)) > 0 {
+		return nil, ErrSharedHooks
+	}
+	if err := EnsureExcluded(repoRoot); err != nil {
+		return nil, err
+	}
+	return installScripts(repoRoot, dir, "")
+}
+
+func canonical(path string) string {
+	if abs, err := filepath.Abs(path); err == nil {
+		path = abs
+	}
+	if real, err := filepath.EvalSymlinks(path); err == nil {
+		path = real
+	}
+	return filepath.Clean(path)
+}
+
+func inside(path, base string) bool {
+	rel, err := filepath.Rel(base, path)
+	return err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) && !filepath.IsAbs(rel)
+}
+
 // runningHookStays says whether a hook script that is running cannot be
 // replaced. On Windows the sh that runs it holds it open, and a file that is
 // open cannot be renamed over; trying would only wait out platform.Rename's
@@ -125,6 +176,11 @@ func install(repoRoot, running string) ([]string, error) {
 	if err := EnsureIgnored(repoRoot); err != nil {
 		return nil, err
 	}
+	return installScripts(repoRoot, dir, running)
+}
+
+// installScripts writes this version's scripts into the hooks folder dir.
+func installScripts(repoRoot, dir, running string) ([]string, error) {
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return nil, err
 	}

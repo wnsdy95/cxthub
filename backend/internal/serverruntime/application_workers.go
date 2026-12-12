@@ -63,6 +63,10 @@ func newApplicationWorkers(storage store.Store, config ApplicationWorkerConfig) 
 	if err != nil {
 		return nil, fmt.Errorf("configure maintenance workers: %w", err)
 	}
+	retentionWorker, err := app.NewRetentionWorker(app.RetentionWorkerConfig{Metadata: storage, Blobs: storage, Repositories: storage})
+	if err != nil {
+		return nil, fmt.Errorf("configure retention worker: %w", err)
+	}
 	var workers []workerBinding
 	if config.GitHubWorker != nil {
 		workers = append(workers, workerBinding{name: "github", run: config.GitHubWorker.Run})
@@ -77,5 +81,6 @@ func newApplicationWorkers(storage store.Store, config ApplicationWorkerConfig) 
 		{name: "chunk-maintenance", run: maintenanceWorkers.Chunks.Run},
 		{name: "replaced-report-maintenance", run: maintenanceWorkers.Replaced.Run},
 		{name: "deleted-repository-maintenance", run: maintenanceWorkers.Deleted.Run},
+		{name: "enterprise-retention", run: retentionWorker.Run},
 	}...), nil
 }

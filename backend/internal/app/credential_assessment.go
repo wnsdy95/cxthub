@@ -41,63 +41,80 @@ func (s *IdentityService) assessmentProof(ctx context.Context, st outbound.Crede
 }
 
 func (s *IdentityService) assessEnterpriseCredential(ctx context.Context, actor, ep, token string) (CredentialAssessment, error) {
+	out, _, err := s.evaluateEnterpriseCredential(ctx, actor, ep, token, true)
+	return out, err
+}
+
+// evaluateEnterpriseCredential answers the assessment and, when it is
+// "verified", the evidence it rests on (for the MFA check of an enforced
+// policy). lock serializes the credential with logout and revocation inside
+// an identity transaction; the repository gate reads without the row lock, so
+// that concurrent requests of one credential do not queue behind each other.
+func (s *IdentityService) evaluateEnterpriseCredential(ctx context.Context, actor, ep, token string, lock bool) (CredentialAssessment, domain.FederationSession, error) {
 	out := CredentialAssessment{State: "unverified"}
+	var none domain.FederationSession
 	if !s.canReadEnterprise(ctx, ep, actor) {
-		return out, domain.ErrForbidden
+		return out, none, domain.ErrForbidden
 	}
 	if !strings.HasPrefix(token, "sess_") {
-		return out, domain.ErrUnauthorized
+		return out, none, domain.ErrUnauthorized
 	}
 	st, err := s.assuranceStore()
 	if err != nil {
-		return out, err
+		return out, none, err
 	}
 	// Logout/revocation must serialize with an assessment used by a protected
 	// write in this transaction, including stores where logout is a row delete.
-	sess, err := st.LockFederationSession(ctx, domain.HashToken(token))
+	var sess domain.Session
+	if lock {
+		sess, err = st.LockFederationSession(ctx, domain.HashToken(token))
+	} else {
+		sess, err = s.repositories.GetSession(ctx, domain.HashToken(token))
+	}
 	now := time.Now().UTC()
 	if err != nil {
 		if errors.Is(err, domain.ErrNotFound) {
-			return out, domain.ErrUnauthorized
+			return out, none, domain.ErrUnauthorized
 		}
-		return out, err
+		return out, none, err
 	}
 	if sess.UserID != actor || !now.Before(sess.ExpiresAt) {
-		return out, domain.ErrUnauthorized
+		return out, none, domain.ErrUnauthorized
 	}
 	var proof domain.FederationSession
 	switch sess.Kind {
 	case "web":
 		proof, err = st.GetFederationSession(ctx, ep, sess.Token)
 		if errors.Is(err, domain.ErrNotFound) {
-			return out, nil
+			return out, none, nil
 		}
 		if err != nil {
-			return out, err
+			return out, none, err
 		}
 		if proof.SessionHash != sess.Token || proof.UserID != actor || proof.EnterpriseID != ep {
-			return out, domain.ErrIntegrity
+			return out, none, domain.ErrIntegrity
 		}
 	case "cli", "mcp_access":
 		target := sess.CredentialID
 		if sess.Kind == "mcp_access" {
 			if err = s.checkMCPGrant(ctx, sess); err != nil {
-				return out, err
+				return out, none, err
 			}
 			target = sess.GrantID
 		}
 		if target == "" {
-			return out, nil
+			return out, none, nil
 		}
 		records, err := st.ListCredentialAssurances(ctx, ep, actor)
 		if err != nil {
-			return out, err
+			return out, none, err
 		}
 		found := false
 		for _, r := range records {
 			if r.CredentialID == target {
 				if r.RevokedAt != nil {
-					return s.assessmentProof(ctx, st, r.Proof, true, now)
+					out, err = s.assessmentProof(ctx, st, r.Proof, true, now)
+					return out, none, err
 				}
 				proof = r.Proof
 				found = true
@@ -105,16 +122,22 @@ func (s *IdentityService) assessEnterpriseCredential(ctx context.Context, actor,
 			}
 		}
 		if !found {
-			return out, nil
+			return out, none, nil
 		}
 	default:
-		return out, domain.ErrUnauthorized
+		return out, none, domain.ErrUnauthorized
 	}
 	out, err = s.assessmentProof(ctx, st, proof, false, now)
-	if err == nil && out.VerifiedUntil != nil && sess.ExpiresAt.Before(*out.VerifiedUntil) {
+	if err != nil {
+		return out, none, err
+	}
+	if out.VerifiedUntil != nil && sess.ExpiresAt.Before(*out.VerifiedUntil) {
 		out.VerifiedUntil = &sess.ExpiresAt
 	}
-	return out, err
+	if out.State != "verified" {
+		return out, none, nil
+	}
+	return out, proof, nil
 }
 
 // The same internal evaluator can run inside a protected write transaction.

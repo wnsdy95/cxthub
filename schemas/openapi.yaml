@@ -39,6 +39,10 @@ security:
 # maintainer gate can narrow down to 'owner only'.
 components:
   securitySchemes:
+    scimBearer:
+      type: http
+      scheme: bearer
+      description: "A SCIM token an enterprise owner created (cxtscim_...). It authenticates only that enterprise's SCIM service."
     SessionCookie:
       type: apiKey
       in: cookie
@@ -193,6 +197,40 @@ components:
         protocol: {type: string, enum: [oidc, saml]}
         authenticated_at: {type: string, format: date-time}
         verified_until: {type: string, format: date-time}
+    EnterpriseAccessPolicy:
+      type: object
+      required: [enterprise_id, revision, require_sso, require_mfa, accepted_amr, accepted_acr]
+      properties:
+        enterprise_id: {type: string}
+        revision: {type: string}
+        require_sso: {type: boolean}
+        require_mfa: {type: boolean, description: Only with require_sso.}
+        accepted_amr: {type: array, maxItems: 16, items: {type: string, maxLength: 64}, description: Signed OIDC amr values accepted as MFA, compared exactly.}
+        accepted_acr: {type: array, maxItems: 16, items: {type: string, maxLength: 256}, description: SAML AuthnContextClassRef values accepted as MFA, compared exactly.}
+        updated_by: {type: string}
+        updated_at: {type: string, format: date-time}
+    EnterpriseAccessPolicyInput:
+      type: object
+      required: [revision, require_sso]
+      properties:
+        revision: {type: string}
+        require_sso: {type: boolean}
+        require_mfa: {type: boolean}
+        accepted_amr: {type: array, maxItems: 16, items: {type: string}}
+        accepted_acr: {type: array, maxItems: 16, items: {type: string}}
+    EnterpriseAccessPolicyView:
+      type: object
+      required: [available, policy, credential, credential_mfa, recovery_ready, recoverable_owners]
+      properties:
+        available: {type: boolean}
+        policy: {$ref: '#/components/schemas/EnterpriseAccessPolicy'}
+        credential: {$ref: '#/components/schemas/CredentialAssessment'}
+        credential_mfa: {type: boolean}
+        evidence_amr: {type: array, items: {type: string}}
+        evidence_acr: {type: string}
+        recovery_ready: {type: boolean}
+        recoverable_owners: {type: integer}
+        repair_until: {type: string, format: date-time}
     OwnerRecoveryView:
       type: object
       required: [available, revision, state, ready]
@@ -2140,6 +2178,77 @@ components:
       properties:
         events: { type: array, items: { $ref: "#/components/schemas/EnterpriseAuditEvent" } }
         next_cursor: { type: string }
+    IPAllowlistEntry:
+      type: object
+      required: [cidr]
+      properties:
+        cidr: { type: string, description: "An IPv4 or IPv6 CIDR prefix or single address; answered masked, in its shortest form (203.0.113.0/24, 2001:db8::/32, 198.51.100.7/32)." }
+        label: { type: string, maxLength: 64, description: One line describing the network. }
+    IPAllowlistView:
+      type: object
+      description: "An enterprise's IP allowlist and how it applies to the request that read it."
+      required: [available, revision, enabled, entries, current_address, current_allowed, address_resolved, can_edit, recovery_ready, max_entries]
+      properties:
+        available: { type: boolean, description: Whether this server keeps IP allowlists (PostgreSQL). }
+        revision: { type: string }
+        enabled: { type: boolean }
+        entries: { type: array, items: { $ref: "#/components/schemas/IPAllowlistEntry" } }
+        updated_by: { type: string }
+        updated_at: { type: string, format: date-time }
+        current_address: { type: string, description: "The client address the server determined for this request; empty when it could not." }
+        current_allowed: { type: boolean, description: Whether the list in force lets that address in (true while the list is off). }
+        address_resolved: { type: boolean }
+        can_edit: { type: boolean, description: The caller is an enterprise owner. }
+        recovery_ready: { type: boolean, description: "The owner holds a saved recovery code, so a list without their address may be confirmed." }
+        repair_until: { type: string, format: date-time, description: "Until then this browser may save the list from outside it (a redeemed owner recovery code)." }
+        max_entries: { type: integer }
+    RetentionView:
+      type: object
+      description: "An enterprise's retention period for session content, its last run that deleted or failed something, and the repositories of its organizations (at most 200) with their legal holds."
+      required: [available, configured, repositories]
+      properties:
+        available: { type: boolean, description: "Whether this server can keep a period: PostgreSQL." }
+        configured: { type: boolean }
+        revision: { type: string }
+        days: { type: integer }
+        previous_days: { type: integer, description: "The period that applies until effective_at; absent for none." }
+        effective_at: { type: string, format: date-time, description: "When days starts to delete." }
+        set_at: { type: string, format: date-time }
+        last_run_at: { type: string, format: date-time }
+        last_run_sessions: { type: integer }
+        last_run_replaced_reports: { type: integer }
+        last_run_failed: { type: integer }
+        more_repositories: { type: boolean }
+        repositories:
+          type: array
+          items:
+            type: object
+            required: [id, organization, slug]
+            properties:
+              id: { type: string }
+              organization: { type: string }
+              slug: { type: string }
+              hold:
+                type: object
+                properties:
+                  repository_id: { type: string }
+                  held_by: { type: string }
+                  held_at: { type: string, format: date-time }
+    RetentionPreview:
+      type: object
+      description: "What a retention period would delete at its first run (as_of), counts only."
+      required: [days, as_of, cutoff, sessions, replaced_reports, repositories, held_sessions, held_repositories, deletes_more, first_deletion_at]
+      properties:
+        days: { type: integer }
+        as_of: { type: string, format: date-time }
+        cutoff: { type: string, format: date-time }
+        sessions: { type: integer }
+        replaced_reports: { type: integer }
+        repositories: { type: integer }
+        held_sessions: { type: integer }
+        held_repositories: { type: integer }
+        deletes_more: { type: boolean, description: "Saving the period needs confirm, and waits seven days before it deletes." }
+        first_deletion_at: { type: string, format: date-time }
     AuditSinkView:
       type: object
       description: "An enterprise's audit sink and how its delivery goes. No sealed value, header value or signing key is ever returned, except signing_secret in the answer that generated it."
@@ -2165,6 +2274,44 @@ components:
         previous_key_until: { type: string, format: date-time, description: "After rotate_secret: until then the replaced key signs along with the new one (a second v1= value)." }
         updated_at: { type: string, format: date-time }
         signing_secret: { type: string, description: "The HMAC-SHA256 key that signs every batch (X-CXTHub-Signature: t=<unix seconds>,v1=<hex HMAC of '<t>.' and the body>; the key is the UTF-8 bytes of this whole string). Only in the answer that generated it: a new sink, or rotate_secret." }
+
+    SCIMToken:
+      type: object
+      description: "A SCIM token of an enterprise. The token itself is never returned after its creation."
+      required: [id, enterprise_id, name, created_by, created_at]
+      properties:
+        id: { type: string }
+        enterprise_id: { type: string }
+        name: { type: string }
+        created_by: { type: string }
+        created_at: { type: string, format: date-time }
+        last_used_at: { type: string, format: date-time, description: Recorded at most once a minute. }
+        revoked_at: { type: string, format: date-time }
+        revoked_by: { type: string }
+    SCIMIdentityView:
+      type: object
+      required: [id, user_name, active, state, updated_at]
+      properties:
+        id: { type: string }
+        user_name: { type: string }
+        display_name: { type: string }
+        active: { type: boolean }
+        state: { type: string, enum: [pending, linked, deactivated], description: "pending: active, no account linked yet. linked: active, its account is a member of the enterprise. deactivated: its account's access in the enterprise was removed." }
+        linked_user: { $ref: "#/components/schemas/User" }
+        linked_at: { type: string, format: date-time }
+        deprovisioned_at: { type: string, format: date-time }
+        remaining_access: { type: array, items: { type: string }, description: "For a deactivated identity: what its account still holds that deprovisioning keeps (enterprise:owner as the last owner, organization:<slug>:owner as an organization's last owner, repository:<org>/<repo>:creator)." }
+        updated_at: { type: string, format: date-time }
+    SCIMView:
+      type: object
+      required: [available, tokens, identities, total]
+      properties:
+        available: { type: boolean }
+        base_url: { type: string, description: The SCIM base URL to give the identity provider. }
+        join_url: { type: string, description: The page a provisioned person opens to verify and join. }
+        tokens: { type: array, items: { $ref: "#/components/schemas/SCIMToken" } }
+        identities: { type: array, items: { $ref: "#/components/schemas/SCIMIdentityView" } }
+        total: { type: integer }
 
   parameters:
     DocIdentities:
@@ -2253,6 +2400,48 @@ paths:
         '401': {description: Active exact credential required}
         '403': {description: Current membership required}
         '503': {description: Shared identity storage unavailable}
+  /enterprises/{enterpriseID}/access-policy:
+    get:
+      summary: Read the Enterprise's enforced identity policy (Require SSO, Require MFA)
+      description: Owners and admins. Includes whether the exact current credential passes it, the signed amr values or SAML authentication context class of the requester's own verified sign-in, and, for owners, the recovery state that guards activation. no-store.
+      parameters:
+        - {in: path, name: enterpriseID, required: true, schema: {type: string}}
+      responses:
+        '200':
+          description: Current policy; no-store
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/EnterpriseAccessPolicyView'}
+        '401': {description: Active credential required}
+        '403': {description: Enterprise owner or admin required}
+    put:
+      summary: Change the Enterprise's enforced identity policy
+      description: >-
+        Owners only, with the revision they read. The exact current credential must pass the policy
+        being saved (enterprise_sso_required or enterprise_mfa_required otherwise), and while Require
+        SSO is saved on an Enterprise owner must hold a saved recovery code (owner_recovery_required).
+        Turning Require SSO off also accepts this browser's recovery evidence (a redeemed owner
+        recovery code). A stricter policy needs the Enterprise plan; relaxing one never does.
+        While Require SSO is on, every repository request of the Enterprise's organizations needs a
+        credential that passes it, and is otherwise refused with 403 and the error code
+        enterprise_sso_required or enterprise_mfa_required, whose details carry enterprise,
+        reason and verify_path.
+      parameters:
+        - {in: path, name: enterpriseID, required: true, schema: {type: string}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/EnterpriseAccessPolicyInput'}
+      responses:
+        '200':
+          description: Saved policy
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/EnterpriseAccessPolicyView'}
+        '403': {description: Enterprise owner required, or the current credential does not pass the policy being saved}
+        '409': {description: Stale revision, or no Enterprise owner holds a saved recovery code}
+        '422': {description: Invalid policy}
   /enterprises/{enterpriseID}/owner-recovery:
     get:
       summary: Read the current owner's recovery readiness and this browser's repair evidence
@@ -6911,6 +7100,51 @@ paths:
         "401": { description: Authentication required }
         "403": { description: Current enterprise owner or admin required }
         "422": { description: Invalid limit, or a cursor of another enterprise or of an organization }
+  /enterprises/{enterpriseID}/ip-allowlist:
+    get:
+      operationId: getEnterpriseIPAllowlist
+      summary: Read the enterprise's IP allowlist (owner or admin, from any address)
+      parameters:
+        - {"name": "enterpriseID", "in": "path", "required": true, "schema": {"type": "string"}}
+      responses:
+        "200":
+          description: The list, the address the server sees for this request under its trusted-proxy rule, and whether the list in force lets it in; available false when this server keeps no lists. Not cached.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/IPAllowlistView" }
+        "401": { description: Authentication required }
+        "403": { description: Current enterprise owner or admin required }
+    put:
+      operationId: configureEnterpriseIPAllowlist
+      summary: Save the enterprise's IP allowlist (owner)
+      description: "While the list is on, every repository read and write (REST, cxt, MCP) on a repository of one of the enterprise's organizations is refused with 403 enterprise_ip_not_allowed to a client whose address is outside it; reads a public repository grants to everyone are not. Networks are IPv4 or IPv6 CIDR prefixes or single addresses, at most 100, stored masked and deduplicated; an IPv4-mapped IPv6 network is its IPv4 network. While a list is in force, only a request from an address on it, or a browser session within ten minutes of redeeming its owner's recovery code, may save. Turning a list on needs the Enterprise plan (402); changing or turning off a list in place does not. Recorded as enterprise.ip_allowlist.enabled, .disabled or .changed (the new revision), with .allow_all_confirmed, .lockout_confirmed (the address) and .repaired (the address) as they apply. At most 10 changes a minute."
+      parameters:
+        - {"name": "enterpriseID", "in": "path", "required": true, "schema": {"type": "string"}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                enabled: { type: boolean }
+                entries: { type: array, maxItems: 100, items: { $ref: "#/components/schemas/IPAllowlistEntry" } }
+                revision: { type: string, description: "The list's current revision; empty when the enterprise never had one. A stale one is refused (409)." }
+                confirm_allow_all: { type: boolean, description: "Accept a network that matches every address (0.0.0.0/0, ::/0); without it such a list is refused (422 ip_allowlist_allow_all)." }
+                confirm_lockout: { type: boolean, description: "Accept a list that leaves out the saving owner's current address. Only an owner holding a saved recovery code may; otherwise, or without it, such a list is refused (409 ip_allowlist_lockout)." }
+      responses:
+        "200":
+          description: The saved list. Not cached.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/IPAllowlistView" }
+        "401": { description: Authentication required }
+        "402": { description: "enterprise_subscription_required: turning a list on needs the Enterprise plan" }
+        "403": { description: "Current enterprise owner required; or enterprise_ip_not_allowed: the list in force leaves out this address and this browser holds no owner repair session" }
+        "409": { description: "The revision is not the list's current one; or ip_allowlist_lockout: the list leaves out this address" }
+        "422": { description: "An invalid network or description, more than 100 networks, a list turned on without networks; or ip_allowlist_allow_all" }
+        "429": { description: More than 10 changes in a minute }
+        "503": { description: "ip_allowlist_unavailable: no PostgreSQL" }
   /enterprises/{enterpriseID}/audit-sink:
     get:
       operationId: getEnterpriseAuditSink
@@ -7004,6 +7238,394 @@ paths:
         "404": { description: No sink }
         "429": { description: More than 10 tests in a minute }
         "503": { description: "audit_sink_unavailable" }
+
+  /enterprises/{enterpriseID}/scim:
+    get:
+      operationId: getEnterpriseSCIM
+      summary: Read the enterprise's SCIM settings (owner or admin)
+      description: "The SCIM base URL, the tokens (never the tokens themselves) and the first 200 provisioned identities with their link state. available is false where this server keeps no SCIM (no PostgreSQL). Not cached."
+      parameters:
+        - {"name": "enterpriseID", "in": "path", "required": true, "schema": {"type": "string"}}
+      responses:
+        "200":
+          description: The settings
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SCIMView" }
+        "401": { description: Authentication required }
+        "403": { description: Current enterprise owner or admin required }
+  /enterprises/{enterpriseID}/scim/tokens:
+    post:
+      operationId: createEnterpriseSCIMToken
+      summary: Create a SCIM token for the identity provider (owner)
+      description: "The token appears in this answer only; its SHA-256 hash is kept. At most 5 unrevoked tokens. Needs the Enterprise plan (402). Recorded as enterprise.scim.token_created. At most 10 a minute."
+      parameters:
+        - {"name": "enterpriseID", "in": "path", "required": true, "schema": {"type": "string"}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name]
+              properties:
+                name: { type: string, description: 1 to 100 printable characters }
+      responses:
+        "200":
+          description: The token, once. Not cached.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [token, record]
+                properties:
+                  token: { type: string, description: "cxtscim_ followed by 64 hexadecimal digits" }
+                  record: { $ref: "#/components/schemas/SCIMToken" }
+        "401": { description: Authentication required }
+        "402": { description: "enterprise_subscription_required" }
+        "403": { description: Current enterprise owner required }
+        "409": { description: Five unrevoked tokens already }
+        "422": { description: Invalid name }
+        "429": { description: More than 10 a minute }
+        "503": { description: "scim_unavailable" }
+  /enterprises/{enterpriseID}/scim/tokens/{tokenID}/revoke:
+    post:
+      operationId: revokeEnterpriseSCIMToken
+      summary: Revoke a SCIM token (owner)
+      description: "Never refused for the plan. The token never works again; it stays listed. Recorded as enterprise.scim.token_revoked. At most 10 a minute."
+      parameters:
+        - {"name": "enterpriseID", "in": "path", "required": true, "schema": {"type": "string"}}
+        - {"name": "tokenID", "in": "path", "required": true, "schema": {"type": "string"}}
+      responses:
+        "200": { description: Revoked }
+        "401": { description: Authentication required }
+        "403": { description: Current enterprise owner required }
+        "404": { description: No such unrevoked token }
+        "429": { description: More than 10 a minute }
+        "503": { description: "scim_unavailable" }
+  /enterprise-join/{slug}:
+    get:
+      operationId: getEnterpriseJoin
+      summary: Read what a provisioned person needs to verify with an enterprise's identity provider
+      description: "Answered to a member of the enterprise or one of its organizations, and to any signed-in account while the enterprise has an active provisioned identity no account is linked to; otherwise 404. The person then verifies with OIDC or SAML; only a verified subject equal to an identity's externalId links the account and makes it a member."
+      parameters:
+        - {"name": "slug", "in": "path", "required": true, "schema": {"type": "string"}}
+      responses:
+        "200":
+          description: The enterprise and the verifications it offers
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [enterprise_id, name, slug, member, oidc, saml]
+                properties:
+                  enterprise_id: { type: string }
+                  name: { type: string }
+                  slug: { type: string }
+                  member: { type: boolean }
+                  oidc: { type: boolean }
+                  saml: { type: boolean }
+        "401": { description: Authentication required }
+        "404": { description: No such enterprise, or nothing to join }
+  /scim/v2/enterprises/{enterpriseID}/ServiceProviderConfig:
+    get:
+      operationId: getSCIMServiceProviderConfig
+      summary: SCIM service provider configuration (RFC 7643 §5)
+      tags: [SCIM]
+      security: [{ scimBearer: [] }]
+      parameters:
+        - {"name": "enterpriseID", "in": "path", "required": true, "schema": {"type": "string"}}
+      responses:
+        "200": { description: "Patch, filter (eq on userName, externalId, id; 100 results) and ETags are supported; bulk, sort and password change are not" }
+        "401": { description: No valid SCIM token of this enterprise }
+        "429": { description: More than 600 requests a minute for this enterprise }
+  /scim/v2/enterprises/{enterpriseID}/ResourceTypes:
+    get:
+      operationId: listSCIMResourceTypes
+      summary: SCIM resource types: User only
+      tags: [SCIM]
+      security: [{ scimBearer: [] }]
+      parameters:
+        - {"name": "enterpriseID", "in": "path", "required": true, "schema": {"type": "string"}}
+      responses:
+        "200": { description: "The resource" }
+        "401": { description: No valid SCIM token of this enterprise }
+        "429": { description: More than 600 requests a minute for this enterprise }
+  /scim/v2/enterprises/{enterpriseID}/ResourceTypes/{name}:
+    get:
+      operationId: getSCIMResourceType
+      summary: One SCIM resource type
+      tags: [SCIM]
+      security: [{ scimBearer: [] }]
+      parameters:
+        - {"name": "enterpriseID", "in": "path", "required": true, "schema": {"type": "string"}}
+        - {"name": "name", "in": "path", "required": true, "schema": {"type": "string"}}
+      responses:
+        "200": { description: "The resource" }
+        "401": { description: No valid SCIM token of this enterprise }
+        "404": { description: Not User }
+        "429": { description: More than 600 requests a minute for this enterprise }
+  /scim/v2/enterprises/{enterpriseID}/Schemas:
+    get:
+      operationId: listSCIMSchemas
+      summary: SCIM schemas: the core User schema, with the attributes kept
+      tags: [SCIM]
+      security: [{ scimBearer: [] }]
+      parameters:
+        - {"name": "enterpriseID", "in": "path", "required": true, "schema": {"type": "string"}}
+      responses:
+        "200": { description: "The resource" }
+        "401": { description: No valid SCIM token of this enterprise }
+        "429": { description: More than 600 requests a minute for this enterprise }
+  /scim/v2/enterprises/{enterpriseID}/Schemas/{name}:
+    get:
+      operationId: getSCIMSchema
+      summary: One SCIM schema
+      tags: [SCIM]
+      security: [{ scimBearer: [] }]
+      parameters:
+        - {"name": "enterpriseID", "in": "path", "required": true, "schema": {"type": "string"}}
+        - {"name": "name", "in": "path", "required": true, "schema": {"type": "string"}}
+      responses:
+        "200": { description: "The resource" }
+        "401": { description: No valid SCIM token of this enterprise }
+        "404": { description: Not the core User schema }
+        "429": { description: More than 600 requests a minute for this enterprise }
+  /scim/v2/enterprises/{enterpriseID}/Users:
+    get:
+      operationId: listSCIMUsers
+      summary: List provisioned identities
+      tags: [SCIM]
+      security: [{ scimBearer: [] }]
+      parameters:
+        - {"name": "enterpriseID", "in": "path", "required": true, "schema": {"type": "string"}}
+        - {"name": "filter", "in": "query", "required": false, "schema": {"type": "string"}, "description": "userName, externalId or id eq \"value\""}
+        - {"name": "startIndex", "in": "query", "required": false, "schema": {"type": "integer"}}
+        - {"name": "count", "in": "query", "required": false, "schema": {"type": "integer", "maximum": 100}}
+      responses:
+        "200": { description: "A ListResponse" }
+        "401": { description: No valid SCIM token of this enterprise }
+        "400": { description: "SCIM error with scimType (invalidSyntax, invalidValue, invalidFilter, invalidPath, noTarget, mutability)" }
+        "429": { description: More than 600 requests a minute for this enterprise }
+    post:
+      operationId: createSCIMUser
+      summary: Provision an identity
+      tags: [SCIM]
+      security: [{ scimBearer: [] }]
+      parameters:
+        - {"name": "enterpriseID", "in": "path", "required": true, "schema": {"type": "string"}}
+      requestBody:
+        required: true
+        content:
+          application/scim+json:
+            schema: { type: object, description: "RFC 7643 / RFC 7644 body" }
+      responses:
+        "201": { description: "The identity, with Location and ETag. It is linked only to an account whose verified OIDC or SAML subject in this enterprise equals externalId; e-mail never links." }
+        "401": { description: No valid SCIM token of this enterprise }
+        "400": { description: "SCIM error with scimType (invalidSyntax, invalidValue, invalidFilter, invalidPath, noTarget, mutability)" }
+        "409": { description: "uniqueness: another identity has this userName or externalId" }
+        "413": { description: The body is larger than 64 KiB }
+        "429": { description: More than 600 requests a minute for this enterprise }
+  /scim/v2/enterprises/{enterpriseID}/Users/{id}:
+    get:
+      operationId: getSCIMUser
+      summary: Read an identity
+      tags: [SCIM]
+      security: [{ scimBearer: [] }]
+      parameters:
+        - {"name": "enterpriseID", "in": "path", "required": true, "schema": {"type": "string"}}
+        - {"name": "id", "in": "path", "required": true, "schema": {"type": "string"}}
+      responses:
+        "200": { description: "The resource" }
+        "401": { description: No valid SCIM token of this enterprise }
+        "404": { description: No such identity }
+        "429": { description: More than 600 requests a minute for this enterprise }
+    put:
+      operationId: replaceSCIMUser
+      summary: Replace an identity
+      tags: [SCIM]
+      security: [{ scimBearer: [] }]
+      parameters:
+        - {"name": "enterpriseID", "in": "path", "required": true, "schema": {"type": "string"}}
+        - {"name": "id", "in": "path", "required": true, "schema": {"type": "string"}}
+        - {"name": "If-Match", "in": "header", "required": false, "schema": {"type": "string"}, "description": "A weak ETag (W/\"<version>\"); another version is refused with 412"}
+      requestBody:
+        required: true
+        content:
+          application/scim+json:
+            schema: { type: object, description: "RFC 7643 / RFC 7644 body" }
+      responses:
+        "200": { description: "The resource" }
+        "401": { description: No valid SCIM token of this enterprise }
+        "400": { description: "SCIM error with scimType (invalidSyntax, invalidValue, invalidFilter, invalidPath, noTarget, mutability)" }
+        "404": { description: No such identity }
+        "409": { description: "uniqueness: another identity has this userName or externalId" }
+        "412": { description: If-Match names another version }
+        "413": { description: The body is larger than 64 KiB }
+        "429": { description: More than 600 requests a minute for this enterprise }
+    patch:
+      operationId: patchSCIMUser
+      summary: Change an identity, all operations or none; active false deprovisions
+      tags: [SCIM]
+      security: [{ scimBearer: [] }]
+      parameters:
+        - {"name": "enterpriseID", "in": "path", "required": true, "schema": {"type": "string"}}
+        - {"name": "id", "in": "path", "required": true, "schema": {"type": "string"}}
+        - {"name": "If-Match", "in": "header", "required": false, "schema": {"type": "string"}, "description": "A weak ETag (W/\"<version>\"); another version is refused with 412"}
+      requestBody:
+        required: true
+        content:
+          application/scim+json:
+            schema: { type: object, description: "RFC 7643 / RFC 7644 body" }
+      responses:
+        "200": { description: "The resource" }
+        "401": { description: No valid SCIM token of this enterprise }
+        "400": { description: "SCIM error with scimType (invalidSyntax, invalidValue, invalidFilter, invalidPath, noTarget, mutability)" }
+        "404": { description: No such identity }
+        "409": { description: "uniqueness: another identity has this userName or externalId" }
+        "412": { description: If-Match names another version }
+        "413": { description: The body is larger than 64 KiB }
+        "429": { description: More than 600 requests a minute for this enterprise }
+    delete:
+      operationId: deleteSCIMUser
+      summary: Delete an identity; its account's access in the enterprise is removed first
+      tags: [SCIM]
+      security: [{ scimBearer: [] }]
+      parameters:
+        - {"name": "enterpriseID", "in": "path", "required": true, "schema": {"type": "string"}}
+        - {"name": "id", "in": "path", "required": true, "schema": {"type": "string"}}
+        - {"name": "If-Match", "in": "header", "required": false, "schema": {"type": "string"}, "description": "A weak ETag (W/\"<version>\"); another version is refused with 412"}
+      responses:
+        "204": { description: "Deleted" }
+        "401": { description: No valid SCIM token of this enterprise }
+        "404": { description: No such identity }
+        "412": { description: If-Match names another version }
+        "429": { description: More than 600 requests a minute for this enterprise }
+
+  /enterprises/{enterpriseID}/retention:
+    get:
+      operationId: getEnterpriseRetention
+      summary: Read the enterprise's retention period, its last run and its repositories with their legal holds (owner or admin)
+      parameters:
+        - {"name": "enterpriseID", "in": "path", "required": true, "schema": {"type": "string"}}
+      responses:
+        "200":
+          description: The period, or configured false; available false when this server cannot keep one. Not cached.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RetentionView" }
+        "401": { description: Authentication required }
+        "403": { description: Current enterprise owner or admin required }
+    put:
+      operationId: saveEnterpriseRetention
+      summary: Set the enterprise's retention period for session content (owner)
+      description: "The server removes the sessions of the repositories of the enterprise's organizations that were last uploaded longer ago than the period, as a removal from the server does (the removal is remembered), and the reports kept after a replacement that were replaced longer ago. A period that deletes more than the one that applies now (a first one, or a shorter one) needs confirm true (400 confirmation_required otherwise) and the Enterprise plan (402), and deletes only seven days after it is saved; until then the period that applied when it was saved still applies. A longer period, or the same, takes effect at once and needs neither. Repositories under a legal hold keep everything. Recorded as enterprise.retention.set. At most 10 changes a minute."
+      parameters:
+        - {"name": "enterpriseID", "in": "path", "required": true, "schema": {"type": "string"}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [days]
+              properties:
+                days: { type: integer, minimum: 30, maximum: 3650 }
+                revision: { type: string, description: "The period's current revision; empty when there is none. A stale one is refused (409)." }
+                confirm: { type: boolean, description: "Required when the period deletes more than the one that applies now." }
+      responses:
+        "200":
+          description: The period saved. Not cached.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RetentionView" }
+        "400": { description: "confirmation_required: the period deletes more and confirm is not true" }
+        "401": { description: Authentication required }
+        "402": { description: "enterprise_subscription_required: a period that deletes more needs the Enterprise plan" }
+        "403": { description: Current enterprise owner required }
+        "409": { description: The revision is not the period's current one }
+        "422": { description: The period is not a whole number of days from 30 to 3650 }
+        "429": { description: More than 10 changes in a minute }
+        "503": { description: "retention_unavailable: no PostgreSQL" }
+  /enterprises/{enterpriseID}/retention/preview:
+    post:
+      operationId: previewEnterpriseRetention
+      summary: Count what a retention period would delete at its first run (owner)
+      description: "Changes nothing. as_of is the period's first deletion: seven days from now for a period that deletes more than the one that applies now, else now; cutoff is the upload time before which a session is past it then. Held repositories are counted apart. Sessions uploaded again before then are not deleted. At most 30 a minute."
+      parameters:
+        - {"name": "enterpriseID", "in": "path", "required": true, "schema": {"type": "string"}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [days]
+              properties:
+                days: { type: integer, minimum: 30, maximum: 3650 }
+      responses:
+        "200":
+          description: The counts
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RetentionPreview" }
+        "401": { description: Authentication required }
+        "403": { description: Current enterprise owner required }
+        "422": { description: The period is not a whole number of days from 30 to 3650 }
+        "429": { description: More than 30 previews in a minute }
+        "503": { description: "retention_unavailable" }
+  /enterprises/{enterpriseID}/retention/remove:
+    post:
+      operationId: removeEnterpriseRetention
+      summary: Remove the enterprise's retention period (owner)
+      description: "Never refused for the plan; nothing more is deleted from then on. Recorded as enterprise.retention.removed. At most 10 a minute."
+      parameters:
+        - {"name": "enterpriseID", "in": "path", "required": true, "schema": {"type": "string"}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [revision]
+              properties:
+                revision: { type: string }
+      responses:
+        "200": { description: Removed }
+        "401": { description: Authentication required }
+        "403": { description: Current enterprise owner required }
+        "404": { description: No period }
+        "409": { description: The revision is not the period's current one }
+        "429": { description: More than 10 removals in a minute }
+        "503": { description: "retention_unavailable" }
+  /enterprises/{enterpriseID}/retention/holds:
+    post:
+      operationId: setEnterpriseLegalHold
+      summary: Place or release a legal hold on a repository of the enterprise's organizations (owner)
+      description: "While held, no retention deletes what the repository holds (the enterprise's, or the repository's own retention of replaced reports) and no one may remove a session of it (409 legal_hold). Never refused for the plan. Recorded as enterprise.retention.hold_placed or hold_released with the repository's ID; placing a hold in place, or releasing none, records nothing. At most 30 a minute."
+      parameters:
+        - {"name": "enterpriseID", "in": "path", "required": true, "schema": {"type": "string"}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [repository_id, held]
+              properties:
+                repository_id: { type: string }
+                held: { type: boolean }
+      responses:
+        "200":
+          description: The retention settings with the hold. Not cached.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RetentionView" }
+        "401": { description: Authentication required }
+        "403": { description: Current enterprise owner required }
+        "404": { description: The repository does not belong to one of the enterprise's organizations }
+        "429": { description: More than 30 changes in a minute }
+        "503": { description: "retention_unavailable" }
 
   /organizations/{organizationID}/effective-policy:
     get:
@@ -7454,5 +8076,7 @@ tags:
     description: "repository settings (publicity/policy/GitHub sync) · members (5 roles) · invite · ownership transfer."
   - name: system
     description: Process health for deployment probes.
+  - name: SCIM
+    description: "SCIM 2.0 (RFC 7643, RFC 7644) service of an enterprise, called by its identity provider with a SCIM token: Users only. Errors use the SCIM error format (application/scim+json)."
   - name: organizations
     description: "Global Organization namespace, separate 3-role administration plane, enforced policy, audit, and owner-only break-glass."

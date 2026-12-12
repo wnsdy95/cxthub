@@ -268,7 +268,7 @@ func (s *IdentityService) checkSAMLAttempt(ctx context.Context, st outbound.SAML
 	if err != nil || sess.UserID != a.UserID || sess.Kind != "web" || !time.Now().Before(sess.ExpiresAt) {
 		return zero, sess, domain.ErrUnauthorized
 	}
-	if !s.canReadEnterprise(ctx, a.EnterpriseID, a.UserID) {
+	if !s.federationAdmits(ctx, a.EnterpriseID, a.UserID) {
 		return zero, sess, domain.ErrForbidden
 	}
 	c, err := st.GetSAMLConnection(ctx, a.EnterpriseID)
@@ -431,6 +431,9 @@ func (s *IdentityService) CompleteSAML(ctx context.Context, token, finish string
 		}
 		identity := domain.FederationIdentity{EnterpriseID: a.EnterpriseID, Protocol: "saml", Issuer: a.Proof.Issuer, Subject: a.Proof.Subject, UserID: a.UserID, CreatedAt: time.Now().UTC()}
 		if err = st.PutFederationIdentity(ctx, identity); err != nil {
+			return "", err
+		}
+		if err = s.admitFederationBinding(ctx, identity); err != nil {
 			return "", err
 		}
 		as, err := s.assuranceStore()

@@ -131,3 +131,57 @@ func TestContextRootRejectsSymlinkedStore(t *testing.T) {
 		t.Fatalf("symlinked store accepted: root=%q ok=%v", got, ok)
 	}
 }
+
+// A bare repository has no primary worktree: the worktree where cxt was set
+// up holds .cxt, and every other worktree shares it.
+func TestResolveRepositoryRootsSharesSetUpWorktreeOfBareRepository(t *testing.T) {
+	base := t.TempDir()
+	seed := filepath.Join(base, "seed")
+	if err := os.MkdirAll(seed, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	gitTestRun(t, seed, "init", "-b", "main")
+	gitTestRun(t, seed, "-c", "user.name=t", "-c", "user.email=t@example.test", "commit", "--allow-empty", "-m", "first")
+	bare := filepath.Join(base, "app.git")
+	gitTestRun(t, base, "clone", "--bare", seed, bare)
+	first, second := filepath.Join(base, "main"), filepath.Join(base, "topic")
+	gitTestRun(t, bare, "worktree", "add", first, "main")
+	gitTestRun(t, bare, "worktree", "add", "-b", "topic", second)
+	ctx := context.Background()
+
+	if roots, err := ResolveRepositoryRoots(ctx, second); err != nil || roots.SharedRoot != canonicalRoot(second) {
+		t.Fatalf("before setup: %+v %v", roots, err)
+	}
+	if err := os.MkdirAll(filepath.Join(first, ".cxt"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(first, ".cxt", "HEAD"), []byte("x\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, worktree := range []string{first, second} {
+		roots, err := ResolveRepositoryRoots(ctx, worktree)
+		if err != nil || roots.SharedRoot != canonicalRoot(first) || roots.WorktreeRoot != canonicalRoot(worktree) {
+			t.Fatalf("%s: %+v %v", worktree, roots, err)
+		}
+	}
+	if state := InspectContextRoot(ctx, second); !state.Initialized || state.Root != canonicalRoot(first) {
+		t.Fatalf("the other worktree is not set up: %+v", state)
+	}
+	// A sibling whose branch tracks a .cxt is not where cxt was set up.
+	third := filepath.Join(base, "tracked")
+	gitTestRun(t, bare, "worktree", "add", "-b", "tracked", third)
+	if err := os.RemoveAll(filepath.Join(first, ".cxt")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(third, ".cxt"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(third, ".cxt", "HEAD"), []byte("x\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	gitTestRun(t, third, "add", "-f", ".cxt/HEAD")
+	gitTestRun(t, third, "-c", "user.name=t", "-c", "user.email=t@example.test", "commit", "-q", "-m", "tracked cxt")
+	if roots, err := ResolveRepositoryRoots(ctx, second); err != nil || roots.SharedRoot != canonicalRoot(second) {
+		t.Fatalf("a tracked .cxt in a sibling was shared: %+v %v", roots, err)
+	}
+}

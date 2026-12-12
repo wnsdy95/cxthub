@@ -31,8 +31,14 @@ for path in sys.argv[1:]:
     for entries in json.load(open(path))["hooks"].values():
         for entry in entries:
             for hook in entry["hooks"]:
-                if hook["command"].startswith("cxt hook "):
-                    print(hook["command"])
+                command = hook["command"]
+                # The home folder's commands run the installed cxt by its
+                # path and fall back to "exec cxt hook ..." from PATH, which
+                # is what an older cxt first on PATH runs.
+                if " exec cxt hook " in command:
+                    command = command[command.rindex(" exec cxt hook ") + len(" exec "):]
+                if command.startswith("cxt hook "):
+                    print(command)
 PY
 count="$(wc -l <"$TMP/commands" | tr -d ' ')"
 if [ "$count" != 8 ]; then

@@ -75,3 +75,12 @@ var ErrRepositoryAddressInUse = errors.New("this address is the old address of a
 // ErrBillingRefundUnavailable is a payment the provider no longer refunds (it
 // is too old, or was refunded already): the operator refunds it by hand.
 var ErrBillingRefundUnavailable = errors.New("the payment provider no longer refunds this payment")
+
+// ErrEnterpriseCredentialRequired refuses a repository request whose credential
+// does not pass the owning Enterprise's Require SSO (and Require MFA) policy.
+var ErrEnterpriseCredentialRequired = errors.New("this repository's Enterprise requires a verified single sign-on credential")
+
+// ErrOwnerRecoveryRequired refuses turning on an enforced identity policy while
+// no Enterprise owner holds a saved recovery code: an identity-provider outage
+// would then leave nobody able to turn it off.
+var ErrOwnerRecoveryRequired = errors.New("save an owner recovery code first: an owner of the Enterprise must hold one before Require SSO is turned on")

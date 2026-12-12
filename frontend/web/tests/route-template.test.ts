@@ -18,6 +18,7 @@ const cases: Array<[string, string]> = [
   ['/invite/ci_0123456789abcdef0123456789abcdef', '/invite/:token'],
   ['/invite/some-token?x=1', '/invite/:token'],
   ['/enterprises/acme', '/enterprises/:slug'],
+  ['/enterprises/acme/join', '/enterprises/:slug/join'],
   ['/settings/account', '/settings/account'],
   ['/settings/organizations/new', '/settings/organizations/new'],
   ['/settings/repositories/new', '/settings/repositories/new'],

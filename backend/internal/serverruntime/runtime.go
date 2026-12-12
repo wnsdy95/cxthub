@@ -150,6 +150,10 @@ func openRuntime(ctx context.Context, addr, dataDir string, requirePostgres, que
 	}()
 	r.Identity = app.NewIdentityService(verifier, st).WithDomainResolver(net.DefaultResolver)
 	if queriesOnly {
+		// The MCP server's database account records no Enterprise audit
+		// event: it refuses under an Enterprise access policy without
+		// auditing the refusal (the API audits the same person's refusals).
+		r.Identity.WithoutAccessDenialAudit()
 		if err = r.configureMCPReads(); err != nil {
 			return nil, err
 		}

@@ -28,7 +28,22 @@ export interface OAuthConsentRequest {
 }
 
 export class ApiError extends Error {
-  constructor(message: string, public readonly code: string, public readonly status: number, public readonly retryAfterMs?: number) { super(message); }
+  constructor(message: string, public readonly code: string, public readonly status: number, public readonly retryAfterMs?: number, public readonly details?: Record<string, unknown>) { super(message); }
+}
+
+/** A repository request an Enterprise's Require SSO (or Require MFA) policy refused, with where to verify. */
+export interface EnterpriseAccessRefusal { enterprise: string; reason: 'sso' | 'mfa'; verifyPath: string }
+
+/**
+ * The refusal an error carries when an Enterprise access policy refused the request's credential.
+ * Only a same-site path under /enterprises/ is accepted as the verification page.
+ */
+export function enterpriseAccessRefusal(error: unknown): EnterpriseAccessRefusal | undefined {
+  if (!(error instanceof ApiError) || (error.code !== 'enterprise_sso_required' && error.code !== 'enterprise_mfa_required')) return undefined;
+  const enterprise = typeof error.details?.enterprise === 'string' ? error.details.enterprise : '';
+  const verifyPath = typeof error.details?.verify_path === 'string' ? error.details.verify_path : '';
+  if (!enterprise || !verifyPath.startsWith('/enterprises/') || verifyPath.startsWith('//')) return undefined;
+  return { enterprise, reason: error.code === 'enterprise_mfa_required' ? 'mfa' : 'sso', verifyPath };
 }
 
 /** The name asked for is the old address of a repository that moved away: giving it takes the address over. */
@@ -74,14 +89,16 @@ async function call<T>(method: string, path: string, body?: unknown, idpToken?: 
   if (!res.ok) {
     let detail = `${res.status} ${res.statusText}`;
     let code = '';
+    let details: Record<string, unknown> | undefined;
     try {
-      const e = (maxBytes === undefined ? await res.json() : JSON.parse(await readDocumentResponse(res, maxBytes))) as { error?: { message?: string; code?: string } };
+      const e = (maxBytes === undefined ? await res.json() : JSON.parse(await readDocumentResponse(res, maxBytes))) as { error?: { message?: string; code?: string; details?: unknown } };
       code = e?.error?.code ?? '';
       if (e?.error?.message) detail = e.error.message;
+      if (e?.error?.details && typeof e.error.details === 'object' && !Array.isArray(e.error.details)) details = e.error.details as Record<string, unknown>;
     } catch {
       /* non-JSON error body */
     }
-    throw new ApiError(detail, code, res.status, parseRetryAfter(res.headers.get('Retry-After')));
+    throw new ApiError(detail, code, res.status, parseRetryAfter(res.headers.get('Retry-After')), details);
   }
   const text = maxBytes === undefined ? await readTransport(() => res.text()) : await readDocumentResponse(res, maxBytes);
   return (text ? JSON.parse(text) : null) as T;
@@ -263,6 +280,8 @@ export const api = {
   samlSigning: (id: string, input: import('./federation').SAMLSigningInput) => call<import('./federation').SAMLView>('POST', `/enterprises/${encodeURIComponent(id)}/saml/signing`, input),
   credentialAssurances: (id: string) => call<import('./federation').CredentialAssurancesView>('GET', `/enterprises/${encodeURIComponent(id)}/credential-assurances`),
   credentialAssessment: (id: string) => call<import('./federation').CredentialAssessment>('GET', `/enterprises/${encodeURIComponent(id)}/credential-assessment`),
+  enterpriseAccessPolicy: (id: string) => call<import('./federation').EnterpriseAccessPolicyView>('GET', `/enterprises/${encodeURIComponent(id)}/access-policy`),
+  updateEnterpriseAccessPolicy: (id: string, input: import('./federation').EnterpriseAccessPolicyInput) => call<import('./federation').EnterpriseAccessPolicyView>('PUT', `/enterprises/${encodeURIComponent(id)}/access-policy`, input),
   ownerRecovery: (id: string) => call<import('./federation').OwnerRecoveryView>('GET', `/enterprises/${encodeURIComponent(id)}/owner-recovery`),
   prepareOwnerRecovery: (id: string, revision: string) => call<import('./federation').PreparedOwnerRecovery>('POST', `/enterprises/${encodeURIComponent(id)}/owner-recovery/prepare`, { revision }),
   confirmOwnerRecovery: (id: string, revision: string, code: string) => call('POST', `/enterprises/${encodeURIComponent(id)}/owner-recovery/confirm`, { revision, code }),
@@ -276,11 +295,26 @@ export const api = {
   oidcDisable: (id: string, revision: string) => call<{ status: string }>('POST', `/enterprises/${encodeURIComponent(id)}/oidc/disable`, { revision }),
   oidcAuthorize: (id: string) => call<{ url: string }>('POST', `/enterprises/${encodeURIComponent(id)}/oidc/authorize`, {}),
   enterpriseDomains: (id: string) => call<import('./enterpriseDomains').EnterpriseDomain[]>('GET', `/enterprises/${encodeURIComponent(id)}/domains`),
+  enterpriseIPAllowlist: (id: string) => call<import('./enterpriseIPAllowlist').IPAllowlistView>('GET', `/enterprises/${encodeURIComponent(id)}/ip-allowlist`),
+  configureEnterpriseIPAllowlist: (id: string, input: import('./enterpriseIPAllowlist').IPAllowlistInput) =>
+    call<import('./enterpriseIPAllowlist').IPAllowlistView>('PUT', `/enterprises/${encodeURIComponent(id)}/ip-allowlist`, input),
   enterpriseAuditSink: (id: string) => call<import('./enterpriseAuditSink').AuditSinkView>('GET', `/enterprises/${encodeURIComponent(id)}/audit-sink`),
   configureEnterpriseAuditSink: (id: string, input: import('./enterpriseAuditSink').AuditSinkInput) =>
     call<import('./enterpriseAuditSink').AuditSinkView>('PUT', `/enterprises/${encodeURIComponent(id)}/audit-sink`, input),
   removeEnterpriseAuditSink: (id: string, revision: string) => call<{ status: string }>('POST', `/enterprises/${encodeURIComponent(id)}/audit-sink/remove`, { revision }),
   testEnterpriseAuditSink: (id: string) => call<import('./enterpriseAuditSink').AuditSinkTest>('POST', `/enterprises/${encodeURIComponent(id)}/audit-sink/test`, {}),
+  enterpriseSCIM: (id: string) => call<import('./enterpriseSCIM').SCIMView>('GET', `/enterprises/${encodeURIComponent(id)}/scim`),
+  createEnterpriseSCIMToken: (id: string, name: string) => call<import('./enterpriseSCIM').SCIMTokenCreated>('POST', `/enterprises/${encodeURIComponent(id)}/scim/tokens`, { name }),
+  revokeEnterpriseSCIMToken: (id: string, token: string) => call<{ status: string }>('POST', `/enterprises/${encodeURIComponent(id)}/scim/tokens/${encodeURIComponent(token)}/revoke`, {}),
+  enterpriseJoin: (slug: string) => call<import('./enterpriseSCIM').SCIMJoin>('GET', `/enterprise-join/${encodeURIComponent(slug)}`),
+  enterpriseRetention: (id: string) => call<import('./enterpriseRetention').RetentionView>('GET', `/enterprises/${encodeURIComponent(id)}/retention`),
+  previewEnterpriseRetention: (id: string, days: number) =>
+    call<import('./enterpriseRetention').RetentionPreview>('POST', `/enterprises/${encodeURIComponent(id)}/retention/preview`, { days }),
+  saveEnterpriseRetention: (id: string, input: import('./enterpriseRetention').RetentionInput) =>
+    call<import('./enterpriseRetention').RetentionView>('PUT', `/enterprises/${encodeURIComponent(id)}/retention`, input),
+  removeEnterpriseRetention: (id: string, revision: string) => call<{ status: string }>('POST', `/enterprises/${encodeURIComponent(id)}/retention/remove`, { revision }),
+  setEnterpriseLegalHold: (id: string, repositoryID: string, held: boolean) =>
+    call<import('./enterpriseRetention').RetentionView>('POST', `/enterprises/${encodeURIComponent(id)}/retention/holds`, { repository_id: repositoryID, held }),
   enterpriseDomainCommand: (id: string, action: 'request' | 'verify' | 'release', domain: string, revision: string) => call<import('./enterpriseDomains').EnterpriseDomain | { status: string }>('POST', `/enterprises/${encodeURIComponent(id)}/domains${action === 'request' ? '' : `/${action}`}`, { domain, revision }),
   createEnterprise: (name: string, slug: string) => call<import('./types').Enterprise>('POST', '/enterprises', { name, slug }),
   getEnterprise: (slug: string) => call<import('./types').Enterprise>('GET', `/enterprises/${encodeURIComponent(slug)}`),

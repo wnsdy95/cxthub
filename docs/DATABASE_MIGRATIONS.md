@@ -55,10 +55,10 @@ and offline tooling; production roots do not receive its apply capability.
 
 ## Current release catalog
 
-This source release requires the complete 196-file SQL bundle, from
-`0001_init.sql` through `0197_blob_remote_bodies.sql` (0186 is not used).
+This source release requires the complete 200-file SQL bundle, from
+`0001_init.sql` through `0201_enterprise_retention.sql` (0186 is not used).
 Its catalog digest is
-`9123cfed5c018ddc0a1674e4a50aeba1af9a677ef5d5f1bbc619967c442971ce`, matching
+`499004ff9781b7639d25304237ea51e4022b322d6305b88f3ccd74e877e292e3`, matching
 `releasedMigrationCatalogSHA256` in
 `backend/internal/adapters/store/migration_manifest.go`. Ship that exact bundle
 with the corresponding API, MCP, worker and operator artifacts. The current
@@ -194,6 +194,13 @@ views and counting functions so that a moved body counts as before. A moved
 body keeps its `blobs` row, grants and ownership checks; only its bytes are
 emptied, after the body was written to the bucket. Its runtime rights script
 must run right after `--apply`. Follow [Upgrading to 0197](#upgrading-to-0197).
+
+**`0198_enterprise_access_policies.sql` only adds; it destroys nothing.** It
+creates `enterprise_access_policies`, an Enterprise's Require SSO / Require
+MFA policy, and `enterprise_access_denials`, when a person's refusal under it
+was last audited. Every repository request of an organization reads the
+first table, so its runtime rights script must run right after `--apply`.
+Follow [Upgrading to 0198](#upgrading-to-0198).
 
 There is no automatic destructive schema downgrade. Do not remove Codex
 settings, edit migration receipts, rewrite historical SQL, or point an old
@@ -583,6 +590,36 @@ nothing (the log says `permission denied for function
 cxt_release_deleted_repository`, or the organization's or enterprise's);
 every other request works.
 
+Migration 0198 creates two tables, `enterprise_access_policies` and
+`enterprise_access_denials`. Its script gives a principal that writes `repos`
+read, insert and update rights on both, and a principal that only reads
+`repos` (the MCP server's) read rights on `enterprise_access_policies`
+alone: its repository authorization reads the policy, and it records no
+enterprise audit event. No principal gets `DELETE`: rows go with their
+Enterprise through the foreign key.
+
+```sh
+psql "$CXT_POSTGRES_DSN" -v ON_ERROR_STOP=1 -f schemas/db/runtime_rights/0198.sql
+```
+
+Without it every request to a repository of an organization answers
+"internal server error" (the log says `permission denied for table
+enterprise_access_policies`); personal repositories keep working.
+
+Migration 0200 creates two tables, `enterprise_scim_tokens` and
+`enterprise_scim_users`: the tokens an enterprise's identity provider uses for
+SCIM (only their hashes) and the identities it provisioned. Its script gives a
+principal that writes `repos` read, insert and update rights on both and
+delete on `enterprise_scim_users` (the identity provider deletes identities;
+tokens are revoked, never deleted), and a principal that only reads `repos`
+(the MCP server's) nothing. The API checks these rights at start and refuses
+to start without them, naming this script: every OIDC or SAML verification
+reads the provisioned identities.
+
+```sh
+psql "$CXT_POSTGRES_DSN" -v ON_ERROR_STOP=1 -f schemas/db/runtime_rights/0200.sql
+```
+
 ## Operator image and invocation
 
 `deploy/Dockerfile.migrate` builds only the PostgreSQL-tagged `cxt-admin` executable
@@ -792,6 +829,172 @@ with its owners and rights, rotate the epoch of every restored repository as
 for [Upgrading to 0171](#upgrading-to-0171), and start the previous release
 against it. What was written after the backup is lost; the usage comes back
 when each cxt uploads its sessions again.
+
+### Upgrading to 0201
+
+A database that holds 0200 needs only 0201. It lets an Enterprise owner set a
+retention period for session content and place legal holds on repositories
+(see [Retention policy](ENTERPRISE_IDENTITY.md#retention-policy)). 0201 changes
+no row. It adds two empty tables:
+
+- `enterprise_retention_policies`, at most one row per enterprise: the period
+  in days (30 to 3650), the period that still applies during the seven-day
+  grace (`previous_days`), when the period takes effect (`effective_at`),
+  who saved it, and the worker's schedule, lease and last run.
+- `repository_legal_holds`, one row per held repository, naming the
+  enterprise that placed the hold.
+
+Creating them takes short locks on `enterprises` and `repositories` (their
+writes wait; reads do not), bounded by `lock_timeout`.
+
+Apply it in a maintenance window as for 0200, then run
+`schemas/db/runtime_rights/0201.sql` as the account that applied the
+migrations (or the rights job, which runs every script). Until the rights step
+has run, the removal of a session and the retention of replaced reports fail
+with `permission denied for table repository_legal_holds`, as both read the
+legal holds, and so do the enterprise's retention settings; run it right after
+`--apply`.
+
+Nothing is deleted until an owner saves a period, and then not for seven days.
+The `enterprise-retention` worker runs in the API process without external
+workers, and in `cxt-worker` with them; it logs each run that deleted or
+failed something as `enterprise retention: enterprise <id>, <days> days:
+removed ...`. To see the periods and holds, as the account that applied the
+migrations:
+
+```sql
+SELECT enterprise_id, retention_days, previous_days, effective_at, next_run_at, lease_until,
+       last_run_at, last_run_sessions, last_run_reports, last_run_failed
+  FROM enterprise_retention_policies;
+SELECT repository_id, enterprise_id, held_by, held_at FROM repository_legal_holds;
+```
+
+To stop deletion at once without the web app, delete the enterprise's row of
+`enterprise_retention_policies` (an owner's removal does the same and is
+audited). A removed session can be recovered only from a backup taken before
+its removal, as for any removal from the server.
+### Upgrading to 0200
+
+A database that holds 0199 needs only 0200. It adds two empty tables, `enterprise_scim_tokens` and
+`enterprise_scim_users`, and changes no row; from this release completing an
+OIDC or SAML verification also reads `enterprise_scim_users` (see [SCIM
+provisioning](ENTERPRISE_IDENTITY.md#scim-provisioning)). Creating two empty
+tables takes no lock on an existing table and runs in milliseconds at any
+database size, so the window is short, but it is a window: the API and MCP
+are stopped from before `--apply` until the rights step has run.
+
+The window is the one for [0187](#upgrading-to-0187) with this release's
+rights step: stop the API and MCP of the previous release, take a schema-only
+backup with rights, apply with the operator image of this release
+(`{"mode":"apply","applied":1,"verified":true}`), run
+`schemas/db/runtime_rights/0200.sql` as the migration principal (one `NOTICE`
+per principal with rights on `repos`), check without `--apply`, and deploy
+both services of this release. **Without the rights step the API of this
+release does not start**: it checks its account's rights on both tables at
+start and stops with `the API's database account lacks SELECT on
+enterprise_scim_tokens, ...: run schemas/db/runtime_rights/0200.sql`. Were it
+to run without them, no OIDC or SAML verification would complete. Run the
+script, then start the API again. SCIM needs no new configuration.
+
+To see that it worked, as the operator:
+
+```sql
+SELECT version FROM schema_migrations WHERE version = '0200_enterprise_scim.sql';
+SELECT r.rolname, has_table_privilege(r.oid, 'public.enterprise_scim_users', 'SELECT'),
+       has_table_privilege(r.oid, 'public.enterprise_scim_users', 'DELETE')
+  FROM pg_roles r
+ WHERE r.oid IN (SELECT (aclexplode(c.relacl)).grantee FROM pg_class c WHERE c.oid = 'public.repos'::regclass);
+```
+
+0200 cannot be rolled back by deploying the previous release: its API, MCP and
+`cxt-admin migrate` verify the migration catalog at start and refuse a
+database that holds 0200 (`schema mismatch`). Going back means restoring the
+backup taken before `--apply`.
+
+### Upgrading to 0199
+
+A database that holds 0198 needs only 0199. It adds two empty tables,
+`enterprise_ip_policies` (each enterprise's IP allowlist) and
+`enterprise_ip_denials` (when a refusal of one account and address was last
+recorded in the audit log), and changes no row. From this release the API and
+the MCP server read `enterprise_ip_policies` on every repository request (see
+[IP allowlist](ENTERPRISE_IDENTITY.md#ip-allowlist)). Creating two empty
+tables takes no lock on an existing table and runs in milliseconds, but the
+window is the one for [0187](#upgrading-to-0187): the API and MCP are stopped
+from before `--apply` until the rights step has run.
+
+Apply with the operator image of this release
+(`{"mode":"apply","applied":1,"verified":true}`), run
+`schemas/db/runtime_rights/0199.sql` as the migration principal (one `NOTICE`
+per principal with rights on `repos`), check without `--apply`, and deploy the
+API and MCP of this release. The script gives an account that writes `repos`
+(the API's, the worker's) `SELECT, INSERT, UPDATE` on both tables and `DELETE`
+on `enterprise_ip_denials`; an account that only reads `repos` (the MCP
+server's) `SELECT` on `enterprise_ip_policies` alone. **Without the rights
+step neither service starts**: the API stops with `the API's database account
+lacks SELECT on enterprise_ip_policies, ...: run
+schemas/db/runtime_rights/0199.sql`, the MCP server with the same sentence
+about its own account. Were they to run without them, every repository request
+would fail.
+
+No enterprise has a list after the migration, so nothing is restricted until
+an owner turns one on. Before anyone does, set `CXT_TRUSTED_PROXY_HOPS` on
+both services to the number of proxies in front of them (see [the
+trusted-proxy rule](ENTERPRISE_IDENTITY.md#which-address-counts)): until it
+matches, the servers see every client at a proxy's private address, answer
+that the address cannot be determined, and an enabled list refuses every
+repository request to the enterprise.
+
+To see that it worked, as the operator:
+
+```sql
+SELECT version FROM schema_migrations WHERE version = '0199_enterprise_ip_allowlists.sql';
+SELECT r.rolname, has_table_privilege(r.oid, 'public.enterprise_ip_policies', 'SELECT'),
+       has_table_privilege(r.oid, 'public.enterprise_ip_denials', 'INSERT')
+  FROM pg_roles r
+ WHERE r.oid IN (SELECT (aclexplode(c.relacl)).grantee FROM pg_class c WHERE c.oid = 'public.repos'::regclass);
+```
+
+0199 cannot be rolled back by deploying the previous release: its API, MCP and
+`cxt-admin migrate` verify the migration catalog at start and refuse a
+database that holds 0199 (`schema mismatch`). Going back means restoring the
+backup taken before `--apply`; the lists saved meanwhile are lost with it.
+
+### Upgrading to 0198
+
+A database that holds 0197 needs only 0198. From this release an Enterprise
+owner can turn on **Require SSO** (and **Require MFA**) under Enterprise
+Identity; see [Enterprise identity](ENTERPRISE_IDENTITY.md#require-sso-and-require-mfa).
+0198 changes no row. It adds:
+
+- `enterprise_access_policies(enterprise_id, require_sso, record)`, one row
+  per Enterprise that saved a policy, with a foreign key to `enterprises`
+  (`ON DELETE CASCADE`) and a partial index on the rows with `require_sso`.
+  An Enterprise without a row enforces nothing.
+- `enterprise_access_denials(enterprise_id, user_id, reason, recorded_at)`,
+  so that a person's refusals are audited at most once an hour per reason
+  across API replicas.
+
+Run `schemas/db/runtime_rights/0198.sql` as the migration principal right
+after `--apply` (one `NOTICE` per principal with rights on `repos`). Until it
+has run, every request to a repository of an organization fails with
+`permission denied for table enterprise_access_policies`. Locks: the foreign
+keys take `SHARE ROW EXCLUSIVE` locks on `enterprises` and `users` for the
+moment of `CREATE TABLE`; nothing is scanned. To see that it worked:
+
+```sql
+SELECT version FROM schema_migrations WHERE version = '0198_enterprise_access_policies.sql';
+SELECT r.rolname, has_table_privilege(r.oid, 'public.enterprise_access_policies', 'SELECT')
+  FROM pg_roles r
+ WHERE r.oid IN (SELECT (aclexplode(c.relacl)).grantee FROM pg_class c WHERE c.oid = 'public.repos'::regclass);
+SELECT count(*) FILTER (WHERE require_sso) FROM enterprise_access_policies;  -- Enterprises enforcing Require SSO
+```
+
+0198 cannot be rolled back by deploying the previous release (`schema
+mismatch`). Before any owner has turned the policy on, going back means
+restoring the backup taken before `--apply`. Once a policy is on, an earlier
+release does not enforce it: turn it off first (as an owner, from a verified
+browser), so that nobody believes it is still enforced.
 
 ### Upgrading to 0197
 
@@ -2462,6 +2665,10 @@ named, at once. A repository with no period, and a session of a `repos` row
 that belongs to no CXTHub repository, keep their reports until the session is
 removed. A change of the period applies at the next run: shortening it
 deletes, within a minute, the kept reports already older than the new period.
+A repository under a legal hold of its enterprise (migration 0201) keeps its
+kept reports whatever its period. An enterprise's retention period also
+deletes the kept reports of its organizations' repositories that were
+replaced longer ago than that period, whichever period is shorter.
 
 To find what the server keeps, as the account that applied the migrations
 (no account that only reads `repos` may read the table) or the server's

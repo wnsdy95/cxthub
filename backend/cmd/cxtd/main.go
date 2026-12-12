@@ -17,6 +17,7 @@ import (
 	"strings"
 	"syscall"
 
+	"github.com/wnsdy95/cxthub/backend/internal/adapters/delivery/clientaddress"
 	delivery "github.com/wnsdy95/cxthub/backend/internal/adapters/delivery/http"
 	"github.com/wnsdy95/cxthub/backend/internal/adapters/federation"
 	"github.com/wnsdy95/cxthub/backend/internal/adapters/gitevidence"
@@ -109,6 +110,18 @@ func serve(ctx context.Context, args []string) error {
 	if err := requireAuditSinkRights(ctx, st); err != nil {
 		return err
 	}
+	clientAddresses, err := clientaddress.FromEnv(os.Getenv)
+	if err != nil {
+		return err
+	}
+	if err := requireIPPolicyRights(ctx, idSvc); err != nil {
+		return err
+	}
+	idSvc.WithIPDenialAudit()
+	if err := requireSCIMRights(ctx, st); err != nil {
+		return err
+	}
+	idSvc.WithSCIM(publicURL)
 	vault, err := federation.ConfiguredVault(os.Getenv("CXT_IDENTITY_ENCRYPTION_KEY"), os.Getenv("CXT_IDENTITY_ENCRYPTION_KEYRING"))
 	if err != nil {
 		return fmt.Errorf("invalid identity encryption key configuration")
@@ -158,6 +171,7 @@ func serve(ctx context.Context, args []string) error {
 		return err
 	}
 	api.SetDeviceVerificationOrigin(publicURL)
+	api.SetClientAddressResolver(clientAddresses)
 	if githubConnections != nil {
 		returnURL, _ := githubReturnURL(publicURL) // validated during configuration
 		api.SetGitHubConnections(githubConnections, os.Getenv("CXT_GITHUB_APP_WEBHOOK_SECRET"), returnURL)
@@ -206,6 +220,12 @@ func serve(ctx context.Context, args []string) error {
 		}
 		// Setting change requests go out with the invitation e-mail sender.
 		settingChangeEmailWorker := idSvc.SettingChangeEmailWorker()
+		// Enterprise retention periods delete session content through the
+		// removal of a session, as the other maintenance does.
+		retentionWorker, err := app.NewRetentionWorker(app.RetentionWorkerConfig{Metadata: st, Blobs: st, Repositories: st})
+		if err != nil {
+			return fmt.Errorf("configure retention worker: %w", err)
+		}
 		var githubWorker *app.GitHubWorker
 		if githubConnections != nil {
 			githubWorkerProfile := app.GitHubWorkerCompatibility
@@ -236,6 +256,7 @@ func serve(ctx context.Context, args []string) error {
 		lifecycle.start(maintenanceWorkers.Replaced.Run)
 		lifecycle.start(maintenanceWorkers.Deleted.Run)
 		lifecycle.start(settingChangeEmailWorker.Run)
+		lifecycle.start(retentionWorker.Run)
 		documentBodies := runtime.DocumentBodyWorkers()
 		if documentBodies.Deletion != nil {
 			lifecycle.start(documentBodies.Deletion)
@@ -306,12 +327,50 @@ func buildReadIndexes(ctx context.Context, args []string) error {
 	return err
 }
 
+// requireIPPolicyRights refuses to start the API while its database account
+// lacks the rights of schemas/db/runtime_rights/0199.sql: every repository
+// request reads the enterprise IP allowlists, and refusals are recorded, so
+// without them every repository request would fail. A store without
+// allowlists (the FS development store) needs nothing.
+func requireIPPolicyRights(ctx context.Context, policies interface {
+	IPPolicyRightsMissing(context.Context, bool) ([]string, error)
+}) error {
+	missing, err := policies.IPPolicyRightsMissing(ctx, true)
+	if err != nil {
+		return fmt.Errorf("check the IP allowlist rights: %w", err)
+	}
+	if len(missing) > 0 {
+		return fmt.Errorf("the API's database account lacks %s: run schemas/db/runtime_rights/0199.sql as the migration principal (docs/DATABASE_MIGRATIONS.md, Upgrading to 0199)", strings.Join(missing, ", "))
+	}
+	return nil
+}
+
 // requireAuditSinkRights refuses to start the API while its database account
 // lacks the rights of schemas/db/runtime_rights/0193.sql: recording any
 // enterprise audit event, SSO sign-ins included, reads the audit sinks and
 // queues for them, so without them every enterprise change, and the sign-ins
 // of an enterprise that requires SSO, would fail. A store without audit
 // sinks (the FS development store) needs nothing.
+// requireSCIMRights refuses to start the API while its database account
+// lacks the rights of migration 0200's script: every OIDC or SAML
+// verification reads the provisioned identities.
+func requireSCIMRights(ctx context.Context, st any) error {
+	scim, ok := st.(interface {
+		SCIMRightsMissing(context.Context) ([]string, error)
+	})
+	if !ok {
+		return nil
+	}
+	missing, err := scim.SCIMRightsMissing(ctx)
+	if err != nil {
+		return fmt.Errorf("check the SCIM rights: %w", err)
+	}
+	if len(missing) > 0 {
+		return fmt.Errorf("the API's database account lacks %s: run schemas/db/runtime_rights/0200.sql as the migration principal (docs/DATABASE_MIGRATIONS.md, Upgrading to 0200)", strings.Join(missing, ", "))
+	}
+	return nil
+}
+
 func requireAuditSinkRights(ctx context.Context, st any) error {
 	sinks, ok := st.(interface {
 		AuditSinkRightsMissing(context.Context) ([]string, error)
