@@ -54,6 +54,10 @@ func TestAutomaticUpdateModeEverySwitch(t *testing.T) {
 		"root with CXT_AUTO_UPDATE=on":     {func(s *UpdateSwitches) { s.Root, s.Env = true, "on" }, UpdateNever},
 		"~/.cxt of another user":           {func(s *UpdateSwitches) { s.StateProblem = "~/.cxt belongs to another user" }, UpdateNever},
 		"system off beats CXT_AUTO_UPDATE": {func(s *UpdateSwitches) { s.SystemOff, s.Env = true, "on" }, UpdateNever},
+		// Windows: cxt update installs, and nothing does by itself.
+		"manual only, answered yes":            {func(s *UpdateSwitches) { s.ManualOnly = WindowsManualOnly }, UpdateCheckOnly},
+		"manual only with CXT_AUTO_UPDATE=on":  {func(s *UpdateSwitches) { s.ManualOnly, s.Consent, s.Env = WindowsManualOnly, ConsentUnanswered, "on" }, UpdateCheckOnly},
+		"manual only, the policy turns it off": {func(s *UpdateSwitches) { s.ManualOnly, s.SystemOff = WindowsManualOnly, true }, UpdateNever},
 	} {
 		sw := on
 		c.change(&sw)
@@ -67,6 +71,16 @@ func TestAutomaticUpdateModeEverySwitch(t *testing.T) {
 		if got != UpdateInstall && why == "" {
 			t.Errorf("%s: no reason given", name)
 		}
+		if strings.HasPrefix(name, "manual only,") && got == UpdateCheckOnly && why != WindowsManualOnly {
+			t.Errorf("%s: the reason is %q", name, why)
+		}
+	}
+	// The administrator's switch is named as it is on the system.
+	if _, why := AutomaticUpdateMode(UpdateSwitches{Kind: BuildRelease, SystemOff: true, SystemSwitch: SystemPolicyValue}); !strings.Contains(why, SystemPolicyValue) {
+		t.Errorf("the policy is not named: %s", why)
+	}
+	if _, why := AutomaticUpdateMode(UpdateSwitches{Kind: BuildRelease, SystemOff: true}); !strings.Contains(why, SystemSwitchPath) {
+		t.Errorf("the file is not named: %s", why)
 	}
 }
 

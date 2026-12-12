@@ -336,7 +336,7 @@ func writeUpdateStatus(w io.Writer, facts domain.UpdateFacts, report domain.Upda
 		fmt.Fprintln(w, "note: this is the Intel build running under Rosetta; its next update installs the Apple silicon build")
 	}
 	if facts.SystemNote != "" {
-		fmt.Fprintf(w, "note: %s %s\n", domain.SystemSwitchPath, facts.SystemNote)
+		fmt.Fprintf(w, "note: %s %s\n", domain.SystemSwitchName(facts.SystemSwitch), facts.SystemNote)
 	}
 	if failed := facts.State.RollbackFailed; failed != nil && failed.Version == facts.Running {
 		fmt.Fprintf(w, "warning: %s crashed twice, and cxt could not put %s back: %s\n", failed.Version, failed.Previous, failed.Reason)

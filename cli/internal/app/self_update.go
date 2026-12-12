@@ -121,7 +121,7 @@ func (s *SelfUpdateService) Facts(ctx context.Context) domain.UpdateFacts {
 	target := s.installer.Inspect(ctx, true)
 	state := s.store.Load()
 	facts := domain.UpdateFacts{Running: s.Running(), Kind: s.kind, Path: target.Path, Mode: mode, Off: off,
-		CannotInstall: target.Problem, State: state, Rosetta: target.Rosetta, SystemNote: sw.SystemNote}
+		CannotInstall: target.Problem, State: state, Rosetta: target.Rosetta, SystemNote: sw.SystemNote, SystemSwitch: sw.SystemSwitch}
 	now := s.now()
 	if s.kind != domain.BuildDev && s.store.HomeProblem() == "" {
 		if err := s.store.WriteCheck(); err != nil {

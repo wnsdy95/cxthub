@@ -512,6 +512,7 @@ func TestShouldAsk(t *testing.T) {
 		"CI":                  {CI: "true"},
 		"CXT_AUTO_UPDATE=off": {Env: "off"},
 		"/etc off":            {SystemOff: true},
+		"manual only":         {Consent: domain.ConsentUnanswered, ManualOnly: domain.WindowsManualOnly},
 	} {
 		h.store.sw = sw
 		if h.svc.ShouldAsk() {

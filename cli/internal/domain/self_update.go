@@ -74,6 +74,14 @@ type UpdateSwitches struct {
 	// although it does not say {"auto":"off"}; empty when there is nothing
 	// to say.
 	SystemNote string
+	// SystemSwitch names the switch SystemOff and SystemNote come from when
+	// it is not /etc/cxt/update.json: on Windows, the registry value
+	// SystemPolicyValue. Empty means SystemSwitchPath.
+	SystemSwitch string
+	// ManualOnly says why cxt installs updates only when a person runs
+	// `cxt update` on this system, never by itself; empty where it may. It
+	// keeps automatic updating to looking, and the consent question unasked.
+	ManualOnly string
 	// Consent is the person's answer; ConsentDamaged when the file could
 	// not be read as one. ConsentAt is when the answer was given (the
 	// file's modification time, which only an answer sets); zero when
@@ -123,7 +131,7 @@ func AutomaticUpdateMode(sw UpdateSwitches) (UpdateMode, string) {
 	case sw.Kind == BuildDev:
 		return UpdateNever, "this is a development build of cxt, which is never updated"
 	case sw.SystemOff:
-		return UpdateNever, "automatic updates are turned off for this computer in /etc/cxt/update.json"
+		return UpdateNever, "automatic updates are turned off for this computer in " + SystemSwitchName(sw.SystemSwitch)
 	case envOff:
 		return UpdateNever, "CXT_AUTO_UPDATE turns automatic updates off"
 	case !envOn && sw.CI != "" && !strings.EqualFold(sw.CI, "false"):
@@ -134,6 +142,8 @@ func AutomaticUpdateMode(sw UpdateSwitches) (UpdateMode, string) {
 		return UpdateNever, sw.StateProblem
 	case sw.Kind == BuildGoInstall:
 		return UpdateCheckOnly, "this cxt was built with go install, which cxt does not replace"
+	case sw.ManualOnly != "":
+		return UpdateCheckOnly, sw.ManualOnly
 	case sw.ConsentDamaged:
 		return UpdateCheckOnly, "~/.cxt/update-auto cannot be read, so it counts as off (set it again: cxt update auto on|off)"
 	case sw.Consent == ConsentOff:
@@ -562,8 +572,8 @@ type UpdateFacts struct {
 	State         UpdateState
 	// Rosetta is true for an amd64 cxt running under Rosetta.
 	Rosetta bool
-	// SystemNote is UpdateSwitches.SystemNote.
-	SystemNote string
+	// SystemNote and SystemSwitch are UpdateSwitches'.
+	SystemNote, SystemSwitch string
 	// WriteProblem says why cxt cannot write under ~/.cxt now, such as a full
 	// disk, a read-only home folder or a file system that does not lock
 	// files; empty when it can. WriteNoLocks is true for the last.
@@ -726,8 +736,12 @@ func UpdateFindings(f UpdateFacts) []SegmentFinding {
 				"this process does not ask and starts no update check"})
 	}
 	if f.SystemNote != "" {
-		out = append(out, SegmentFinding{Code: "cxt-update-switch", Problem: true, What: SystemSwitchPath + ": " + f.SystemNote,
-			Why: "it is the switch that turns automatic updates off for every user of this computer", Fix: `make it a file root owns that says {"auto":"off"} or {"auto":"on"}`})
+		fix := `make it a file root owns that says {"auto":"off"} or {"auto":"on"}`
+		if f.SystemSwitch != "" {
+			fix = "make it a DWORD: 0 turns automatic updates off, 1 leaves them on"
+		}
+		out = append(out, SegmentFinding{Code: "cxt-update-switch", Problem: true, What: SystemSwitchName(f.SystemSwitch) + ": " + f.SystemNote,
+			Why: "it is the switch that turns automatic updates off for every user of this computer", Fix: fix})
 	}
 	paths := map[string]bool{}
 	var listed []string
@@ -809,12 +823,26 @@ type UpdateReport struct {
 	Previous string
 }
 
+// SystemSwitchName names the switch that turns automatic updates off for
+// every user of a computer: switch, or SystemSwitchPath when it is empty.
+func SystemSwitchName(switchName string) string {
+	if switchName == "" {
+		return SystemSwitchPath
+	}
+	return switchName
+}
+
 // Texts the update messages share.
 const (
 	// SystemSwitchPath turns automatic updates off for every user.
 	SystemSwitchPath = "/etc/cxt/update.json"
-	ReleasesURL      = "https://github.com/wnsdy95/cxthub/releases/tag/"
-	IssuesURL        = "https://github.com/wnsdy95/cxthub/issues"
+	// SystemPolicyValue does on Windows: a DWORD that only an administrator
+	// can set, where 0 turns automatic updates off.
+	SystemPolicyValue = `HKLM\SOFTWARE\Policies\cxt\AutoUpdate`
+	// WindowsManualOnly is UpdateSwitches.ManualOnly on Windows.
+	WindowsManualOnly = "cxt does not install updates by itself on Windows yet; run cxt update to install one"
+	ReleasesURL       = "https://github.com/wnsdy95/cxthub/releases/tag/"
+	IssuesURL         = "https://github.com/wnsdy95/cxthub/issues"
 	// ReleaseKeysURL is the table of release key fingerprints, and
 	// CheckFailsURL what to do when a check of a release fails.
 	ReleaseKeysURL        = "https://github.com/wnsdy95/cxthub/blob/main/SECURITY.md#release-keys"

@@ -1974,6 +1974,29 @@ off too. A file root does not own is ignored. `cxt update --check` and
 `cxt doctor` (`cxt-update-switch`) say when the file is ignored or counts as
 off without saying `{"auto":"off"}`.
 
+On Windows, cxt installs an update only when you run `cxt update`, never by
+itself yet: the collector only looks once a day whether a newer release is
+out, the question above is not asked, and a version that crashed is put back
+only by `cxt update --undo`. `cxt update` takes `cxt.exe` from the release's
+zip, tries it next to the installed `cxt.exe` (as `.cxt-next-<r>.exe`, so
+that antivirus software, Smart App Control or AppLocker decide before
+anything is replaced), then moves the running `cxt.exe` aside as the hidden
+`.cxt-old-<r>.exe` and the new program in. A running program cannot be
+deleted on Windows: the old file stays until a later `cxt update` removes it.
+It refuses in an administrator's (elevated) terminal and as a service
+account, for a `cxt.exe` that is not yours, and for one under `Program
+Files`, `ProgramData` or the Windows folder, or that winget, the Microsoft
+Store, Scoop or Chocolatey installed; update those as they were installed.
+The registry value `HKLM\SOFTWARE\Policies\cxt\AutoUpdate` (a DWORD; `0`
+turns automatic updates off for every user) takes the place of
+`/etc/cxt/update.json`, which Windows does not read.
+
+Between the two moves the path of `cxt.exe` is empty for a moment. If the
+computer stops right there, `cxt.exe` is missing: run the install command
+again, which puts the newest `.cxt-old-*.exe` back first, or rename that file
+to `cxt.exe` yourself. A copy of the previous program is also kept as
+`%USERPROFILE%\.cxt\update\previous\cxt`.
+
 `sudo cxt update`, `sudo cxt update --check` and every other command run as
 root with the HOME of another user write nothing under that HOME, so they never
 leave root-owned files in that user's `~/.cxt`.
