@@ -173,7 +173,12 @@ func (s *Server) dispatch(r *http.Request, user domain.User, req rpcRequest) (an
 		if err := json.Unmarshal(req.Params, &call); err != nil || call.Name == "" {
 			return nil, &rpcError{Code: -32602, Message: "invalid tool call parameters"}
 		}
-		text, err := s.runTool(r.Context(), user, call.Name, call.Arguments)
+		// One line per call measures use; see usage_log.go for what it holds
+		// and what it never does.
+		record := &usageRecord{}
+		started := s.usageNow()
+		text, err := s.runTool(withUsageRecord(r.Context(), record), user, call.Name, call.Arguments)
+		s.logUsage(usageLine(s.usageKey, call.Name, err == nil, started, s.usageNow(), record, user.ID))
 		if err != nil {
 			if errors.Is(err, domain.ErrBreakGlassAuditUnavailable) {
 				return toolText("Error: "+domain.ErrBreakGlassAuditUnavailable.Error(), true), nil

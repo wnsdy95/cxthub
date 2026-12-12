@@ -4,6 +4,7 @@ package mcpserver
 import (
 	"fmt"
 	"net/http"
+	"os"
 
 	delivery "github.com/wnsdy95/cxthub/backend/internal/adapters/delivery/mcp"
 	"github.com/wnsdy95/cxthub/backend/internal/serverruntime"
@@ -25,5 +26,10 @@ func Handler(r *serverruntime.Runtime, resourceOrigin string) (http.Handler, err
 		return nil, err
 	}
 	s.SetAnchoredQueries(r.Anchored)
+	// The key of the caller pseudonym in the per-call usage line is optional;
+	// a key that is set but too short stops startup.
+	if err := s.SetUsageLogKey(os.Getenv(delivery.UsageLogKeyEnv)); err != nil {
+		return nil, err
+	}
 	return r.HealthHandler(s.Handler()), nil
 }
