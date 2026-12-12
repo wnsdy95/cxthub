@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"runtime"
 	"time"
 
 	"github.com/wnsdy95/cxthub-cli/internal/domain"
@@ -120,8 +121,8 @@ func (s *SelfUpdateService) Facts(ctx context.Context) domain.UpdateFacts {
 	mode, off := domain.AutomaticUpdateMode(sw)
 	target := s.installer.Inspect(ctx, true)
 	state := s.store.Load()
-	facts := domain.UpdateFacts{Running: s.Running(), Kind: s.kind, Path: target.Path, Mode: mode, Off: off,
-		CannotInstall: target.Problem, State: state, Rosetta: target.Rosetta, SystemNote: sw.SystemNote}
+	facts := domain.UpdateFacts{Running: s.Running(), Kind: s.kind, GOOS: domain.PlatformGOOS(target.Platform), Path: target.Path, Mode: mode, Off: off,
+		CannotInstall: target.Problem, State: state, Rosetta: target.Rosetta, SystemNote: sw.SystemNote, SystemSwitch: sw.SystemSwitch}
 	now := s.now()
 	if s.kind != domain.BuildDev && s.store.HomeProblem() == "" {
 		if err := s.store.WriteCheck(); err != nil {
@@ -314,7 +315,7 @@ func (s *SelfUpdateService) attempt(ctx context.Context, kind attemptKind) (doma
 	report := domain.UpdateReport{Kind: s.kind, Running: s.Running()}
 	switch s.kind {
 	case domain.BuildDev:
-		return report, fmt.Errorf("this is a development build of cxt, which cxt does not update; install a release with: %s", domain.InstallScriptLine)
+		return report, fmt.Errorf("this is a development build of cxt, which cxt does not update; install a release with: %s", domain.InstallLine(runtime.GOOS))
 	case domain.BuildGoInstall:
 		return s.moduleCheck(ctx, kind, report)
 	}
@@ -705,7 +706,7 @@ func (s *SelfUpdateService) noticeFor(state domain.UpdateState, now time.Time) (
 	facts := domain.UpdateFacts{Running: s.Running(), Kind: s.kind, State: state}
 	if refused, outcome, ok := facts.RefusedRelease(); ok && !shownToday(string(outcome)) {
 		// Never an install command: nothing verified this release.
-		return string(outcome), domain.FailureNotice(outcome, refused, s.Running(), "", state.LastReason, ""), false
+		return string(outcome), domain.FailureNotice("", outcome, refused, s.Running(), "", state.LastReason, ""), false
 	}
 	if asked, ok := domain.ServerAsked(state, now); ok && now.Sub(asked) < noticeEvery && !shownToday("server-asked") {
 		// Until a check found the newest release, `cxt update` is the answer.
@@ -726,7 +727,7 @@ func (s *SelfUpdateService) noticeFor(state domain.UpdateState, now time.Time) (
 		case domain.OutcomeDoesNotStart:
 			kind := "does-not-start-" + newest
 			if _, shown := state.Noticed[kind]; !shown {
-				return kind, domain.FailureNotice(outcome, newest, s.Running(), "", state.LastReason, ""), false
+				return kind, domain.FailureNotice("", outcome, newest, s.Running(), "", state.LastReason, ""), false
 			}
 		case domain.OutcomeCannotInstallHere, domain.OutcomeGoInstallNewer:
 			if !shownToday(string(outcome)) {
@@ -737,10 +738,12 @@ func (s *SelfUpdateService) noticeFor(state domain.UpdateState, now time.Time) (
 					version = state.LastNewest
 				}
 				target := s.installer.Inspect(context.Background(), true)
-				return string(outcome), domain.FailureNotice(outcome, version, s.Running(), target.Path, state.LastReason, state.NewestSHA256), false
+				return string(outcome), domain.FailureNotice(domain.PlatformGOOS(target.Platform), outcome, version, s.Running(), target.Path, state.LastReason, state.NewestSHA256), false
 			}
 		}
-		if mode == domain.UpdateCheckOnly && s.kind == domain.BuildRelease && (sw.Consent == domain.ConsentOff || sw.ConsentDamaged) &&
+		// The warning offers `cxt update auto on`, which turns nothing on
+		// where cxt installs updates only when a person asks.
+		if mode == domain.UpdateCheckOnly && s.kind == domain.BuildRelease && sw.ManualOnly == "" && (sw.Consent == domain.ConsentOff || sw.ConsentDamaged) &&
 			!shownToday("decline") && !answeredNoToday(sw, now) {
 			return "decline", domain.DeclineWarning, false
 		}
