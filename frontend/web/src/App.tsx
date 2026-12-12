@@ -12,6 +12,7 @@ import { useMe, useAcceptInvite, useRepositories } from './hooks';
 import { useLocale, useT } from './i18n';
 import { Login } from './components/Login';
 import { EnterpriseProfile } from './components/EnterpriseProfile';
+import { EnterpriseJoinPage } from './components/EnterpriseJoin';
 import { Dashboard } from './components/Dashboard';
 import { PublicBrowse } from './components/PublicBrowse';
 import { UserProfile } from './components/UserProfile';
@@ -186,6 +187,7 @@ function Root() {
     if (r?.kind === 'pricing') return <Pricing />;
     if (r?.kind === 'legal') return <LegalPage key={r.doc} doc={r.doc} />;
     if (r?.kind === 'enterprise') return <EnterpriseProfile slug={r.slug} />;
+    if (r?.kind === 'enterpriseJoin') return <EnterpriseJoinPage key={r.slug} slug={r.slug} />;
     if (r?.kind === 'repository') return <AuthenticatedRepository route={r} />;
     // Home (/) shows landing even in login state — clicking logo does not redirect to repository. (Dashboard mounts only in repository paths, so automatic redirects do not occur)
     if (r === null) return <Landing />;

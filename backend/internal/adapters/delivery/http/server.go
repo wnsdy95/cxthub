@@ -823,6 +823,8 @@ func mapError(err error) (code string, status int) {
 		return "ip_allowlist_lockout", http.StatusConflict
 	case errors.Is(err, domain.ErrIPPolicyAllowAll):
 		return "ip_allowlist_allow_all", http.StatusUnprocessableEntity
+	case errors.Is(err, domain.ErrSCIMUnavailable):
+		return "scim_unavailable", http.StatusServiceUnavailable
 	case errors.Is(err, domain.ErrVerifiedDomainRequired):
 		return "verified_domain_required", http.StatusConflict
 	case errors.Is(err, domain.ErrRecentIdentityLogin):

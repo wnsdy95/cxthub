@@ -370,6 +370,18 @@ Deleted content cannot be recovered except from a backup taken before its
 purge; Render's point-in-time recovery restores the whole database. See
 [Upgrading to 0196](../docs/DATABASE_MIGRATIONS.md#upgrading-to-0196).
 
+### Upgrading a 0199 database to 0200
+
+Migration 0200 adds the tables of SCIM provisioning (identity provider tokens
+and provisioned identities). The window is the one for 0187, with
+`schemas/db/runtime_rights/0200.sql` as the rights script (or the rights job,
+which runs every script). The API of this release checks those rights at
+start and does not start without them (its log names the script): completing
+an OIDC or SAML verification reads the provisioned identities. Run the rights
+step before starting it. Nothing new is configured. See
+[Upgrading to 0200](../docs/DATABASE_MIGRATIONS.md#upgrading-to-0200) and
+[SCIM provisioning](../docs/ENTERPRISE_IDENTITY.md#scim-provisioning).
+
 ### Upgrading a 0198 database to 0199
 
 Migration 0199 adds enterprises' IP allowlists. The window is the one for 0187

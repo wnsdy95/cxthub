@@ -39,6 +39,10 @@ security:
 # maintainer gate can narrow down to 'owner only'.
 components:
   securitySchemes:
+    scimBearer:
+      type: http
+      scheme: bearer
+      description: "A SCIM token an enterprise owner created (cxtscim_...). It authenticates only that enterprise's SCIM service."
     SessionCookie:
       type: apiKey
       in: cookie
@@ -2223,6 +2227,44 @@ components:
         previous_key_until: { type: string, format: date-time, description: "After rotate_secret: until then the replaced key signs along with the new one (a second v1= value)." }
         updated_at: { type: string, format: date-time }
         signing_secret: { type: string, description: "The HMAC-SHA256 key that signs every batch (X-CXTHub-Signature: t=<unix seconds>,v1=<hex HMAC of '<t>.' and the body>; the key is the UTF-8 bytes of this whole string). Only in the answer that generated it: a new sink, or rotate_secret." }
+
+    SCIMToken:
+      type: object
+      description: "A SCIM token of an enterprise. The token itself is never returned after its creation."
+      required: [id, enterprise_id, name, created_by, created_at]
+      properties:
+        id: { type: string }
+        enterprise_id: { type: string }
+        name: { type: string }
+        created_by: { type: string }
+        created_at: { type: string, format: date-time }
+        last_used_at: { type: string, format: date-time, description: Recorded at most once a minute. }
+        revoked_at: { type: string, format: date-time }
+        revoked_by: { type: string }
+    SCIMIdentityView:
+      type: object
+      required: [id, user_name, active, state, updated_at]
+      properties:
+        id: { type: string }
+        user_name: { type: string }
+        display_name: { type: string }
+        active: { type: boolean }
+        state: { type: string, enum: [pending, linked, deactivated], description: "pending: active, no account linked yet. linked: active, its account is a member of the enterprise. deactivated: its account's access in the enterprise was removed." }
+        linked_user: { $ref: "#/components/schemas/User" }
+        linked_at: { type: string, format: date-time }
+        deprovisioned_at: { type: string, format: date-time }
+        remaining_access: { type: array, items: { type: string }, description: "For a deactivated identity: what its account still holds that deprovisioning keeps (enterprise:owner as the last owner, organization:<slug>:owner as an organization's last owner, repository:<org>/<repo>:creator)." }
+        updated_at: { type: string, format: date-time }
+    SCIMView:
+      type: object
+      required: [available, tokens, identities, total]
+      properties:
+        available: { type: boolean }
+        base_url: { type: string, description: The SCIM base URL to give the identity provider. }
+        join_url: { type: string, description: The page a provisioned person opens to verify and join. }
+        tokens: { type: array, items: { $ref: "#/components/schemas/SCIMToken" } }
+        identities: { type: array, items: { $ref: "#/components/schemas/SCIMIdentityView" } }
+        total: { type: integer }
 
   parameters:
     DocIdentities:
@@ -7150,6 +7192,269 @@ paths:
         "429": { description: More than 10 tests in a minute }
         "503": { description: "audit_sink_unavailable" }
 
+  /enterprises/{enterpriseID}/scim:
+    get:
+      operationId: getEnterpriseSCIM
+      summary: Read the enterprise's SCIM settings (owner or admin)
+      description: "The SCIM base URL, the tokens (never the tokens themselves) and the first 200 provisioned identities with their link state. available is false where this server keeps no SCIM (no PostgreSQL). Not cached."
+      parameters:
+        - {"name": "enterpriseID", "in": "path", "required": true, "schema": {"type": "string"}}
+      responses:
+        "200":
+          description: The settings
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SCIMView" }
+        "401": { description: Authentication required }
+        "403": { description: Current enterprise owner or admin required }
+  /enterprises/{enterpriseID}/scim/tokens:
+    post:
+      operationId: createEnterpriseSCIMToken
+      summary: Create a SCIM token for the identity provider (owner)
+      description: "The token appears in this answer only; its SHA-256 hash is kept. At most 5 unrevoked tokens. Needs the Enterprise plan (402). Recorded as enterprise.scim.token_created. At most 10 a minute."
+      parameters:
+        - {"name": "enterpriseID", "in": "path", "required": true, "schema": {"type": "string"}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name]
+              properties:
+                name: { type: string, description: 1 to 100 printable characters }
+      responses:
+        "200":
+          description: The token, once. Not cached.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [token, record]
+                properties:
+                  token: { type: string, description: "cxtscim_ followed by 64 hexadecimal digits" }
+                  record: { $ref: "#/components/schemas/SCIMToken" }
+        "401": { description: Authentication required }
+        "402": { description: "enterprise_subscription_required" }
+        "403": { description: Current enterprise owner required }
+        "409": { description: Five unrevoked tokens already }
+        "422": { description: Invalid name }
+        "429": { description: More than 10 a minute }
+        "503": { description: "scim_unavailable" }
+  /enterprises/{enterpriseID}/scim/tokens/{tokenID}/revoke:
+    post:
+      operationId: revokeEnterpriseSCIMToken
+      summary: Revoke a SCIM token (owner)
+      description: "Never refused for the plan. The token never works again; it stays listed. Recorded as enterprise.scim.token_revoked. At most 10 a minute."
+      parameters:
+        - {"name": "enterpriseID", "in": "path", "required": true, "schema": {"type": "string"}}
+        - {"name": "tokenID", "in": "path", "required": true, "schema": {"type": "string"}}
+      responses:
+        "200": { description: Revoked }
+        "401": { description: Authentication required }
+        "403": { description: Current enterprise owner required }
+        "404": { description: No such unrevoked token }
+        "429": { description: More than 10 a minute }
+        "503": { description: "scim_unavailable" }
+  /enterprise-join/{slug}:
+    get:
+      operationId: getEnterpriseJoin
+      summary: Read what a provisioned person needs to verify with an enterprise's identity provider
+      description: "Answered to a member of the enterprise or one of its organizations, and to any signed-in account while the enterprise has an active provisioned identity no account is linked to; otherwise 404. The person then verifies with OIDC or SAML; only a verified subject equal to an identity's externalId links the account and makes it a member."
+      parameters:
+        - {"name": "slug", "in": "path", "required": true, "schema": {"type": "string"}}
+      responses:
+        "200":
+          description: The enterprise and the verifications it offers
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [enterprise_id, name, slug, member, oidc, saml]
+                properties:
+                  enterprise_id: { type: string }
+                  name: { type: string }
+                  slug: { type: string }
+                  member: { type: boolean }
+                  oidc: { type: boolean }
+                  saml: { type: boolean }
+        "401": { description: Authentication required }
+        "404": { description: No such enterprise, or nothing to join }
+  /scim/v2/enterprises/{enterpriseID}/ServiceProviderConfig:
+    get:
+      operationId: getSCIMServiceProviderConfig
+      summary: SCIM service provider configuration (RFC 7643 §5)
+      tags: [SCIM]
+      security: [{ scimBearer: [] }]
+      parameters:
+        - {"name": "enterpriseID", "in": "path", "required": true, "schema": {"type": "string"}}
+      responses:
+        "200": { description: "Patch, filter (eq on userName, externalId, id; 100 results) and ETags are supported; bulk, sort and password change are not" }
+        "401": { description: No valid SCIM token of this enterprise }
+        "429": { description: More than 600 requests a minute for this enterprise }
+  /scim/v2/enterprises/{enterpriseID}/ResourceTypes:
+    get:
+      operationId: listSCIMResourceTypes
+      summary: SCIM resource types: User only
+      tags: [SCIM]
+      security: [{ scimBearer: [] }]
+      parameters:
+        - {"name": "enterpriseID", "in": "path", "required": true, "schema": {"type": "string"}}
+      responses:
+        "200": { description: "The resource" }
+        "401": { description: No valid SCIM token of this enterprise }
+        "429": { description: More than 600 requests a minute for this enterprise }
+  /scim/v2/enterprises/{enterpriseID}/ResourceTypes/{name}:
+    get:
+      operationId: getSCIMResourceType
+      summary: One SCIM resource type
+      tags: [SCIM]
+      security: [{ scimBearer: [] }]
+      parameters:
+        - {"name": "enterpriseID", "in": "path", "required": true, "schema": {"type": "string"}}
+        - {"name": "name", "in": "path", "required": true, "schema": {"type": "string"}}
+      responses:
+        "200": { description: "The resource" }
+        "401": { description: No valid SCIM token of this enterprise }
+        "404": { description: Not User }
+        "429": { description: More than 600 requests a minute for this enterprise }
+  /scim/v2/enterprises/{enterpriseID}/Schemas:
+    get:
+      operationId: listSCIMSchemas
+      summary: SCIM schemas: the core User schema, with the attributes kept
+      tags: [SCIM]
+      security: [{ scimBearer: [] }]
+      parameters:
+        - {"name": "enterpriseID", "in": "path", "required": true, "schema": {"type": "string"}}
+      responses:
+        "200": { description: "The resource" }
+        "401": { description: No valid SCIM token of this enterprise }
+        "429": { description: More than 600 requests a minute for this enterprise }
+  /scim/v2/enterprises/{enterpriseID}/Schemas/{name}:
+    get:
+      operationId: getSCIMSchema
+      summary: One SCIM schema
+      tags: [SCIM]
+      security: [{ scimBearer: [] }]
+      parameters:
+        - {"name": "enterpriseID", "in": "path", "required": true, "schema": {"type": "string"}}
+        - {"name": "name", "in": "path", "required": true, "schema": {"type": "string"}}
+      responses:
+        "200": { description: "The resource" }
+        "401": { description: No valid SCIM token of this enterprise }
+        "404": { description: Not the core User schema }
+        "429": { description: More than 600 requests a minute for this enterprise }
+  /scim/v2/enterprises/{enterpriseID}/Users:
+    get:
+      operationId: listSCIMUsers
+      summary: List provisioned identities
+      tags: [SCIM]
+      security: [{ scimBearer: [] }]
+      parameters:
+        - {"name": "enterpriseID", "in": "path", "required": true, "schema": {"type": "string"}}
+        - {"name": "filter", "in": "query", "required": false, "schema": {"type": "string"}, "description": "userName, externalId or id eq \"value\""}
+        - {"name": "startIndex", "in": "query", "required": false, "schema": {"type": "integer"}}
+        - {"name": "count", "in": "query", "required": false, "schema": {"type": "integer", "maximum": 100}}
+      responses:
+        "200": { description: "A ListResponse" }
+        "401": { description: No valid SCIM token of this enterprise }
+        "400": { description: "SCIM error with scimType (invalidSyntax, invalidValue, invalidFilter, invalidPath, noTarget, mutability)" }
+        "429": { description: More than 600 requests a minute for this enterprise }
+    post:
+      operationId: createSCIMUser
+      summary: Provision an identity
+      tags: [SCIM]
+      security: [{ scimBearer: [] }]
+      parameters:
+        - {"name": "enterpriseID", "in": "path", "required": true, "schema": {"type": "string"}}
+      requestBody:
+        required: true
+        content:
+          application/scim+json:
+            schema: { type: object, description: "RFC 7643 / RFC 7644 body" }
+      responses:
+        "201": { description: "The identity, with Location and ETag. It is linked only to an account whose verified OIDC or SAML subject in this enterprise equals externalId; e-mail never links." }
+        "401": { description: No valid SCIM token of this enterprise }
+        "400": { description: "SCIM error with scimType (invalidSyntax, invalidValue, invalidFilter, invalidPath, noTarget, mutability)" }
+        "409": { description: "uniqueness: another identity has this userName or externalId" }
+        "413": { description: The body is larger than 64 KiB }
+        "429": { description: More than 600 requests a minute for this enterprise }
+  /scim/v2/enterprises/{enterpriseID}/Users/{id}:
+    get:
+      operationId: getSCIMUser
+      summary: Read an identity
+      tags: [SCIM]
+      security: [{ scimBearer: [] }]
+      parameters:
+        - {"name": "enterpriseID", "in": "path", "required": true, "schema": {"type": "string"}}
+        - {"name": "id", "in": "path", "required": true, "schema": {"type": "string"}}
+      responses:
+        "200": { description: "The resource" }
+        "401": { description: No valid SCIM token of this enterprise }
+        "404": { description: No such identity }
+        "429": { description: More than 600 requests a minute for this enterprise }
+    put:
+      operationId: replaceSCIMUser
+      summary: Replace an identity
+      tags: [SCIM]
+      security: [{ scimBearer: [] }]
+      parameters:
+        - {"name": "enterpriseID", "in": "path", "required": true, "schema": {"type": "string"}}
+        - {"name": "id", "in": "path", "required": true, "schema": {"type": "string"}}
+        - {"name": "If-Match", "in": "header", "required": false, "schema": {"type": "string"}, "description": "A weak ETag (W/\"<version>\"); another version is refused with 412"}
+      requestBody:
+        required: true
+        content:
+          application/scim+json:
+            schema: { type: object, description: "RFC 7643 / RFC 7644 body" }
+      responses:
+        "200": { description: "The resource" }
+        "401": { description: No valid SCIM token of this enterprise }
+        "400": { description: "SCIM error with scimType (invalidSyntax, invalidValue, invalidFilter, invalidPath, noTarget, mutability)" }
+        "404": { description: No such identity }
+        "409": { description: "uniqueness: another identity has this userName or externalId" }
+        "412": { description: If-Match names another version }
+        "413": { description: The body is larger than 64 KiB }
+        "429": { description: More than 600 requests a minute for this enterprise }
+    patch:
+      operationId: patchSCIMUser
+      summary: Change an identity, all operations or none; active false deprovisions
+      tags: [SCIM]
+      security: [{ scimBearer: [] }]
+      parameters:
+        - {"name": "enterpriseID", "in": "path", "required": true, "schema": {"type": "string"}}
+        - {"name": "id", "in": "path", "required": true, "schema": {"type": "string"}}
+        - {"name": "If-Match", "in": "header", "required": false, "schema": {"type": "string"}, "description": "A weak ETag (W/\"<version>\"); another version is refused with 412"}
+      requestBody:
+        required: true
+        content:
+          application/scim+json:
+            schema: { type: object, description: "RFC 7643 / RFC 7644 body" }
+      responses:
+        "200": { description: "The resource" }
+        "401": { description: No valid SCIM token of this enterprise }
+        "400": { description: "SCIM error with scimType (invalidSyntax, invalidValue, invalidFilter, invalidPath, noTarget, mutability)" }
+        "404": { description: No such identity }
+        "409": { description: "uniqueness: another identity has this userName or externalId" }
+        "412": { description: If-Match names another version }
+        "413": { description: The body is larger than 64 KiB }
+        "429": { description: More than 600 requests a minute for this enterprise }
+    delete:
+      operationId: deleteSCIMUser
+      summary: Delete an identity; its account's access in the enterprise is removed first
+      tags: [SCIM]
+      security: [{ scimBearer: [] }]
+      parameters:
+        - {"name": "enterpriseID", "in": "path", "required": true, "schema": {"type": "string"}}
+        - {"name": "id", "in": "path", "required": true, "schema": {"type": "string"}}
+        - {"name": "If-Match", "in": "header", "required": false, "schema": {"type": "string"}, "description": "A weak ETag (W/\"<version>\"); another version is refused with 412"}
+      responses:
+        "204": { description: "Deleted" }
+        "401": { description: No valid SCIM token of this enterprise }
+        "404": { description: No such identity }
+        "412": { description: If-Match names another version }
+        "429": { description: More than 600 requests a minute for this enterprise }
+
   /organizations/{organizationID}/effective-policy:
     get:
       summary: "Read organization policy after enterprise restrictions"
@@ -7599,5 +7904,7 @@ tags:
     description: "repository settings (publicity/policy/GitHub sync) · members (5 roles) · invite · ownership transfer."
   - name: system
     description: Process health for deployment probes.
+  - name: SCIM
+    description: "SCIM 2.0 (RFC 7643, RFC 7644) service of an enterprise, called by its identity provider with a SCIM token: Users only. Errors use the SCIM error format (application/scim+json)."
   - name: organizations
     description: "Global Organization namespace, separate 3-role administration plane, enforced policy, audit, and owner-only break-glass."

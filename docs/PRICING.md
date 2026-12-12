@@ -192,11 +192,13 @@ the audit log's delivery and new credentials for its sink, and turning a
 connection off or a sink off. An enterprise that existed before billing
 started keeps its settings open for `BILLING_ENTERPRISE_GRACE_DAYS` (default
 30). The enterprise IP allowlist is built (turning one on needs the plan;
-changing or turning off one in place does not). Required SSO, SCIM, MFA
+changing or turning off one in place does not). Required SSO, MFA
 enforcement and retention are not built yet: the pricing page shows them as
 coming, and its "MFA and IP policy enforcement" line stays marked as coming
 until MFA is enforced too; it claims nothing the server does not enforce (see
-COMPLETION_PLAN.md).
+COMPLETION_PLAN.md). SCIM provisioning is built: creating a SCIM token needs
+the subscription; tokens in place keep provisioning and deprovisioning while
+it has lapsed, and revoking one is always allowed.
 
 **Operator accounts.** Before billing is turned on, the operator gives its
 own spaces a plan without payment. A grant follows the billing units, as a

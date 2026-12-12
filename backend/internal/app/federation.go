@@ -226,7 +226,7 @@ func (s *IdentityService) checkFederationAttempt(ctx context.Context, st outboun
 	if err != nil || sess.UserID != a.UserID || sess.Kind != "web" || !time.Now().Before(sess.ExpiresAt) {
 		return zero, sess, domain.ErrUnauthorized
 	}
-	if !s.canReadEnterprise(ctx, a.EnterpriseID, a.UserID) {
+	if !s.federationAdmits(ctx, a.EnterpriseID, a.UserID) {
 		return zero, sess, domain.ErrForbidden
 	}
 	c, err := st.GetOIDCConnection(ctx, a.EnterpriseID)
@@ -264,7 +264,7 @@ func (s *IdentityService) BeginOIDC(ctx context.Context, actor, id, token string
 	if err != nil || sess.Kind != "web" || user.ID != actor {
 		return out, domain.ErrUnauthorized
 	}
-	if !s.canReadEnterprise(ctx, id, actor) {
+	if !s.federationAdmits(ctx, id, actor) {
 		return out, domain.ErrForbidden
 	}
 	c, err := st.GetOIDCConnection(ctx, id)
@@ -349,6 +349,9 @@ func (s *IdentityService) CompleteOIDC(ctx context.Context, token, state, code s
 		}
 		identity := domain.FederationIdentity{EnterpriseID: a.EnterpriseID, Protocol: "oidc", Issuer: proof.Issuer, Subject: proof.Subject, UserID: a.UserID, CreatedAt: time.Now().UTC()}
 		if err = st.PutFederationIdentity(ctx, identity); err != nil {
+			return "", err
+		}
+		if err = s.admitFederationBinding(ctx, identity); err != nil {
 			return "", err
 		}
 		evidence, err := s.makeFederationSession(ctx, a.EnterpriseID, "oidc", current.Revision, current.Domain, sess, proof)

@@ -30,6 +30,7 @@ type IdentityService struct {
 	federation               *federationConfig
 	saml                     *samlConfig
 	auditSink                *auditSinkConfig
+	scim                     *scimConfig
 	auditSinkMail            auditSinkMailLimiter
 	ipDenialAudit            bool
 	enterpriseSettings       EnterpriseSettingsPolicy
