@@ -785,6 +785,9 @@ not_fn() { ! fn "$@" >/dev/null 2>&1; }
 check "the real .goreleaser.yaml has the build section the script repeats" /dev/null fn check_build_config "$ROOT/.goreleaser.yaml"
 check "the real .goreleaser.yaml builds the four platforms and Windows" /dev/null bash -c 'source "$1"; check_build_config "$2"; [ "${ALL_PLATFORMS[*]}" = "$3" ]' _ "$ROOT/scripts/sign-release.sh" "$ROOT/.goreleaser.yaml" "$ALL_PLATFORMS"
 check "cxt-release.txt keeps exactly the four platforms" /dev/null bash -c 'source "$1"; [ "${PLATFORMS[*]}" = "$2" ]' _ "$ROOT/scripts/sign-release.sh" "$PLATFORMS"
+# The bridge rule applies to cxt-release-2.txt for the releases whose tree
+# has FORMAT2_READER: the reader must stay at that path.
+check "the real tree has the format 2 reader the script looks for" /dev/null bash -c 'source "$1"; [ -f "$2/$FORMAT2_READER" ] && grep -q "^func ParseReleaseStatementV2(" "$2/$FORMAT2_READER"' _ "$ROOT/scripts/sign-release.sh" "$ROOT"
 # The Windows zip check, on zips made by hand. Each must be refused before
 # anything in it is extracted or run.
 zip_case() { # zip_case NAME: a directory $T/zips/NAME with the four files

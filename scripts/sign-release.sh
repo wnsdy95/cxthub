@@ -86,9 +86,12 @@ WINDOWS_PLATFORMS=(windows_amd64 windows_arm64)
 ALL_PLATFORMS=("${PLATFORMS[@]}")
 # The files every archive holds besides the program, from the tag's tree.
 ARCHIVE_EXTRA_FILES=(LICENSE NOTICE THIRD_PARTY_NOTICES.md)
-# A file that only a tree whose cxt reads cxt-release-2.txt has. Until a
-# release with it is published, no computer reads cxt-release-2.txt, and
-# the bridge rule has no release to check it against.
+# The format 2 reader. The cxt for Windows of a release whose tree has it
+# reads cxt-release-2.txt (macOS and Linux keep reading cxt-release.txt), so
+# from that release's publication on, the bridge rule applies to
+# cxt-release-2.txt too. Until the first such release is published, no
+# computer reads cxt-release-2.txt, and the rule has no release to check it
+# against.
 FORMAT2_READER=cli/internal/domain/release_statement_v2.go
 STAGING_SECONDS=86400
 # The bridge rule: computers that run any stable release published in the
