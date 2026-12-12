@@ -133,7 +133,7 @@ broken_tree self-identity cli/internal/adapters/selfupdate/install.go \
 	if err != nil {
 		return Identity{}
 	}
-	return identityOf(info)' \
+	return identityAt(name, info)' \
   '	f, err := platform.OpenNoFollow(name, os.O_RDONLY, 0)
 	if err != nil {
 		return Identity{}
@@ -143,7 +143,7 @@ broken_tree self-identity cli/internal/adapters/selfupdate/install.go \
 	if err != nil {
 		return Identity{}
 	}
-	return identityOf(info)'
+	return identityAt(name, info)'
 control self-identity \
   "$hop2, computer A, [0-9.]+'s collector a day after [0-9.]+ was published: the automatic update check ended with: no-longer-this-program " \
   "$a_installs_n" "$a_finds_n_newest"

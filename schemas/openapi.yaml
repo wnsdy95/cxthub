@@ -5703,6 +5703,37 @@ paths:
         "422":
           description: Invalid request
 
+  /repository-connections/by-git-origin:
+    get:
+      summary: "Find the repositories a Git origin is connected to"
+      description: "Lists the repositories the signed-in person can write to (member or higher, not archived) whose connected Git origin equals git_origin after Git origin normalization (scheme, user, a trailing .git and slash, and letter case are ignored). A repository no clone has connected yet is not listed, and nothing is created. cxt uses it to connect another clone of a repository already on CXTHub: it connects only when exactly one repository is listed. Upload tokens are not accepted."
+      parameters:
+        - {"name": "git_origin", "in": "query", "required": true, "schema": {"type": "string", "maxLength": 2048}}
+      responses:
+        "200":
+          description: Successful operation
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [connections]
+                properties:
+                  connections:
+                    type: array
+                    items:
+                      type: object
+                      required: [repository_id, repo_id, canonical_path]
+                      properties:
+                        repository_id: {"type": "string"}
+                        repo_id: {"type": "string"}
+                        canonical_path: {"type": "string", "description": "/<owner>/<repository> on the server that answered"}
+        "401":
+          description: Authentication required
+        "422":
+          description: Invalid request
+        "429":
+          description: Too many requests
+
   /organizations/{organizationID}/teams:
     get:
       summary: "List organization teams"

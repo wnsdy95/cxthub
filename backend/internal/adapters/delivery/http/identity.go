@@ -25,6 +25,7 @@ type IdentityBackend interface {
 	ResolveRepositoryConnection(context.Context, string, string) (app.RepositoryConnection, error)
 	ResolveKeptRepositoryConnection(context.Context, string, string) (app.RepositoryConnection, error)
 	ConnectionAddressNames(context.Context, string, string) bool
+	RepositoryConnectionsForGitOrigin(ctx context.Context, actor, gitOrigin string) ([]app.GitOriginConnection, error)
 	// Session: IDP token exchange → server session issuance/revoke, Bearer interpretation.
 	// LoginAdmitted runs admit with the verified user ID before any write; its error is returned unchanged.
 	LoginAdmitted(ctx context.Context, idpToken, label string, admit func(context.Context, string) error) (domain.User, domain.Session, error)
@@ -269,6 +270,10 @@ func (s *Server) registerIdentity(mux *http.ServeMux) {
 	s.registerBillingRoutes(mux)
 	s.registerEnterpriseRoutes(mux)
 	mux.HandleFunc("GET /api/v1/repository-connections", s.optionalUser(s.resolveRepositoryConnection))
+	// cxt asks which repository a clone's Git origin belongs to, to connect
+	// a clone of a repository already on CXTHub without being told where.
+	// Only a signed-in person is answered, with what they can write to.
+	mux.HandleFunc("GET /api/v1/repository-connections/by-git-origin", s.requireUser(s.rateLimit(60, time.Minute, s.repositoryConnectionsForGitOrigin)))
 
 	// Organization administration plane. Organization roles administer namespaces,
 	// people, and policy; repository context still uses Repository membership.
@@ -955,4 +960,10 @@ func (s *Server) resolveRepositoryConnection(w http.ResponseWriter, r *http.Requ
 	}
 	out, err := resolve(r.Context(), user.ID, r.URL.Query().Get("remote_url"))
 	s.respond(w, out, err)
+}
+
+func (s *Server) repositoryConnectionsForGitOrigin(w http.ResponseWriter, r *http.Request) {
+	user, _ := userFrom(r.Context())
+	out, err := s.id.RepositoryConnectionsForGitOrigin(r.Context(), user.ID, r.URL.Query().Get("git_origin"))
+	s.respond(w, map[string]any{"connections": out}, err)
 }

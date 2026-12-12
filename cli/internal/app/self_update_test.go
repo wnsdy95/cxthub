@@ -539,6 +539,7 @@ func TestShouldAsk(t *testing.T) {
 		"CI":                  {CI: "true"},
 		"CXT_AUTO_UPDATE=off": {Env: "off"},
 		"/etc off":            {SystemOff: true},
+		"manual only":         {Consent: domain.ConsentUnanswered, ManualOnly: domain.WindowsManualOnly},
 	} {
 		h.store.sw = sw
 		if h.svc.ShouldAsk() {
@@ -1102,6 +1103,19 @@ func TestAServerAskDatedInTheFutureDoesNotCount(t *testing.T) {
 	h.svc.NoteServerCode("cxt_upgrade_required")
 	if !h.svc.CheckOverdue() || !strings.Contains(h.svc.Notice(ctx), "the server may need") {
 		t.Errorf("a server that asks now is not heard: %+v", h.store.state)
+	}
+}
+
+// Where cxt installs updates only when a person runs cxt update (Windows),
+// the warning that offers `cxt update auto on` is not shown: it would turn
+// nothing on.
+func TestNoDeclineWarningWhereUpdatesAreManualOnly(t *testing.T) {
+	ctx := context.Background()
+	h := newUpdateHarness(domain.BuildRelease, "0.3.2")
+	h.store.sw.Consent, h.store.sw.ManualOnly = domain.ConsentOff, domain.WindowsManualOnly
+	h.store.state = domain.UpdateState{Version: 1, Newest: "0.3.3"}
+	if got := h.svc.Notice(ctx); got == domain.DeclineWarning {
+		t.Fatalf("the decline warning on a manual-only system: %q", got)
 	}
 }
 

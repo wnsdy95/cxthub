@@ -74,6 +74,14 @@ type UpdateSwitches struct {
 	// although it does not say {"auto":"off"}; empty when there is nothing
 	// to say.
 	SystemNote string
+	// SystemSwitch names the switch SystemOff and SystemNote come from when
+	// it is not /etc/cxt/update.json: on Windows, the registry value
+	// SystemPolicyValue. Empty means SystemSwitchPath.
+	SystemSwitch string
+	// ManualOnly says why cxt installs updates only when a person runs
+	// `cxt update` on this system, never by itself; empty where it may. It
+	// keeps automatic updating to looking, and the consent question unasked.
+	ManualOnly string
 	// Consent is the person's answer; ConsentDamaged when the file could
 	// not be read as one. ConsentAt is when the answer was given (the
 	// file's modification time, which only an answer sets); zero when
@@ -123,7 +131,7 @@ func AutomaticUpdateMode(sw UpdateSwitches) (UpdateMode, string) {
 	case sw.Kind == BuildDev:
 		return UpdateNever, "this is a development build of cxt, which is never updated"
 	case sw.SystemOff:
-		return UpdateNever, "automatic updates are turned off for this computer in /etc/cxt/update.json"
+		return UpdateNever, "automatic updates are turned off for this computer in " + SystemSwitchName(sw.SystemSwitch)
 	case envOff:
 		return UpdateNever, "CXT_AUTO_UPDATE turns automatic updates off"
 	case !envOn && sw.CI != "" && !strings.EqualFold(sw.CI, "false"):
@@ -134,6 +142,8 @@ func AutomaticUpdateMode(sw UpdateSwitches) (UpdateMode, string) {
 		return UpdateNever, sw.StateProblem
 	case sw.Kind == BuildGoInstall:
 		return UpdateCheckOnly, "this cxt was built with go install, which cxt does not replace"
+	case sw.ManualOnly != "":
+		return UpdateCheckOnly, sw.ManualOnly
 	case sw.ConsentDamaged:
 		return UpdateCheckOnly, "~/.cxt/update-auto cannot be read, so it counts as off (set it again: cxt update auto on|off)"
 	case sw.Consent == ConsentOff:
@@ -549,6 +559,9 @@ var (
 type UpdateFacts struct {
 	Running string
 	Kind    BuildKind
+	// GOOS is the system the program runs on, which names the form of an
+	// install command.
+	GOOS string
 	// Path is the running program; LastCollectorPath the program of the
 	// collector's last run in this repository; HookScriptPath the program
 	// this repository's Git hook scripts run.
@@ -562,8 +575,8 @@ type UpdateFacts struct {
 	State         UpdateState
 	// Rosetta is true for an amd64 cxt running under Rosetta.
 	Rosetta bool
-	// SystemNote is UpdateSwitches.SystemNote.
-	SystemNote string
+	// SystemNote and SystemSwitch are UpdateSwitches'.
+	SystemNote, SystemSwitch string
 	// WriteProblem says why cxt cannot write under ~/.cxt now, such as a full
 	// disk, a read-only home folder or a file system that does not lock
 	// files; empty when it can. WriteNoLocks is true for the last.
@@ -667,7 +680,7 @@ func UpdateFindings(f UpdateFacts) []SegmentFinding {
 		if reason == "" {
 			reason = f.State.LastReason
 		}
-		fix := PinnedInstallLine(newest, f.State.NewestSHA256)
+		fix := PinnedInstallLine(f.GOOS, newest, f.State.NewestSHA256)
 		if fix == "" {
 			fix = "cxt update --check"
 		}
@@ -726,8 +739,12 @@ func UpdateFindings(f UpdateFacts) []SegmentFinding {
 				"this process does not ask and starts no update check"})
 	}
 	if f.SystemNote != "" {
-		out = append(out, SegmentFinding{Code: "cxt-update-switch", Problem: true, What: SystemSwitchPath + ": " + f.SystemNote,
-			Why: "it is the switch that turns automatic updates off for every user of this computer", Fix: `make it a file root owns that says {"auto":"off"} or {"auto":"on"}`})
+		fix := `make it a file root owns that says {"auto":"off"} or {"auto":"on"}`
+		if f.SystemSwitch != "" {
+			fix = "make it a DWORD: 0 turns automatic updates off, 1 leaves them on"
+		}
+		out = append(out, SegmentFinding{Code: "cxt-update-switch", Problem: true, What: SystemSwitchName(f.SystemSwitch) + ": " + f.SystemNote,
+			Why: "it is the switch that turns automatic updates off for every user of this computer", Fix: fix})
 	}
 	paths := map[string]bool{}
 	var listed []string
@@ -809,20 +826,37 @@ type UpdateReport struct {
 	Previous string
 }
 
+// SystemSwitchName names the switch that turns automatic updates off for
+// every user of a computer: switch, or SystemSwitchPath when it is empty.
+func SystemSwitchName(switchName string) string {
+	if switchName == "" {
+		return SystemSwitchPath
+	}
+	return switchName
+}
+
 // Texts the update messages share.
 const (
 	// SystemSwitchPath turns automatic updates off for every user.
 	SystemSwitchPath = "/etc/cxt/update.json"
-	ReleasesURL      = "https://github.com/wnsdy95/cxthub/releases/tag/"
-	IssuesURL        = "https://github.com/wnsdy95/cxthub/issues"
+	// SystemPolicyValue does on Windows: a DWORD that only an administrator
+	// can set, where 0 turns automatic updates off.
+	SystemPolicyValue = `HKLM\SOFTWARE\Policies\cxt\AutoUpdate`
+	// WindowsManualOnly is UpdateSwitches.ManualOnly on Windows.
+	WindowsManualOnly = "cxt does not install updates by itself on Windows yet; run cxt update to install one"
+	ReleasesURL       = "https://github.com/wnsdy95/cxthub/releases/tag/"
+	IssuesURL         = "https://github.com/wnsdy95/cxthub/issues"
 	// ReleaseKeysURL is the table of release key fingerprints, and
 	// CheckFailsURL what to do when a check of a release fails.
-	ReleaseKeysURL        = "https://github.com/wnsdy95/cxthub/blob/main/SECURITY.md#release-keys"
-	CheckFailsURL         = "https://github.com/wnsdy95/cxthub/blob/main/SECURITY.md#when-a-check-fails"
-	InstallScriptURL      = "https://raw.githubusercontent.com/wnsdy95/cxthub/main/distrib/install"
-	InstallScriptLine     = "curl -fsSL https://raw.githubusercontent.com/wnsdy95/cxthub/main/distrib/install | sh"
-	InstallScriptSudoLine = "curl -fsSL https://raw.githubusercontent.com/wnsdy95/cxthub/main/distrib/install | sudo sh"
-	GoInstallLine         = "go install github.com/wnsdy95/cxthub-cli/cmd/cxt@latest"
+	ReleaseKeysURL   = "https://github.com/wnsdy95/cxthub/blob/main/SECURITY.md#release-keys"
+	CheckFailsURL    = "https://github.com/wnsdy95/cxthub/blob/main/SECURITY.md#when-a-check-fails"
+	InstallScriptURL = "https://raw.githubusercontent.com/wnsdy95/cxthub/main/distrib/install"
+	// WindowsInstallScriptURL is install.ps1, the install script of Windows,
+	// which PowerShell runs.
+	WindowsInstallScriptURL = "https://raw.githubusercontent.com/wnsdy95/cxthub/main/distrib/install.ps1"
+	InstallScriptLine       = "curl -fsSL https://raw.githubusercontent.com/wnsdy95/cxthub/main/distrib/install | sh"
+	InstallScriptSudoLine   = "curl -fsSL https://raw.githubusercontent.com/wnsdy95/cxthub/main/distrib/install | sudo sh"
+	GoInstallLine           = "go install github.com/wnsdy95/cxthub-cli/cmd/cxt@latest"
 	// ConsentQuestion is asked once, in a terminal; the answer defaults to yes.
 	ConsentQuestion = "Install cxt updates automatically? cxt checks once a day and installs signed releases. [Y/n] "
 	// DeclineWarning is shown when automatic updates are off, and again at
@@ -859,13 +893,35 @@ func CrashedNotice(bad, previous string) string {
 		bad, previous, IssuesURL)
 }
 
-// PinnedInstallLine is the install script command for one release whose
-// statement cxt verified: it installs exactly that tag, and the script
-// refuses a program whose sha256 is not the one the signed statement gives.
+// PlatformGOOS is the system of a release platform: windows of
+// windows_amd64.
+func PlatformGOOS(platform string) string {
+	goos, _, _ := strings.Cut(platform, "_")
+	return goos
+}
+
+// InstallLine is the command that installs the newest release on the system
+// goos: install.ps1 through PowerShell on Windows, the install script through
+// sh elsewhere.
+func InstallLine(goos string) string {
+	if goos == "windows" {
+		return "irm " + WindowsInstallScriptURL + " | iex"
+	}
+	return InstallScriptLine
+}
+
+// PinnedInstallLine is the install script command, on the system goos, for
+// one release whose statement cxt verified: it installs exactly that tag,
+// and the script refuses a program whose sha256 is not the one the signed
+// statement gives. On Windows it is one line of PowerShell that sets the
+// variables install.ps1 reads, as docs/INSTALLATION.md pins a release.
 // Without a verified sha256 there is no command: empty.
-func PinnedInstallLine(version, programSHA256 string) string {
+func PinnedInstallLine(goos, version, programSHA256 string) string {
 	if !lowerHexSHA256(programSHA256) {
 		return ""
+	}
+	if goos == "windows" {
+		return fmt.Sprintf("$env:CXT_VERSION = 'v%s'; $env:CXT_SHA256 = '%s'; irm %s | iex", version, programSHA256, WindowsInstallScriptURL)
 	}
 	return fmt.Sprintf("curl -fsSL %s | CXT_VERSION=v%s CXT_SHA256=%s sh", InstallScriptURL, version, programSHA256)
 }
@@ -901,9 +957,10 @@ func refusedWhy(outcome UpdateOutcome) string {
 // FailureNotice is the daily line for an update that keeps failing while a
 // newer release exists; empty for outcomes that say nothing. programSHA256
 // is the verified statement's sha256 of this computer's program, which the
-// install command of a release cxt cannot install itself pins. A release that
-// did not verify is never pointed at an install command.
-func FailureNotice(outcome UpdateOutcome, newest, running, path, reason, programSHA256 string) string {
+// install command of a release cxt cannot install itself pins, in the form
+// of the system goos. A release that did not verify is never pointed at an
+// install command.
+func FailureNotice(goos string, outcome UpdateOutcome, newest, running, path, reason, programSHA256 string) string {
 	switch outcome {
 	case OutcomeUnknownSigner:
 		return RefusedWhat(outcome, newest, reason) + ". Nothing was changed. Do not run the install script for it: compare the key with the release keys in " +
@@ -915,7 +972,7 @@ func FailureNotice(outcome UpdateOutcome, newest, running, path, reason, program
 		return RefusedWhat(outcome, newest, reason) + ". Nothing was changed. Do not install it, also not with the install script; " +
 			"report it privately to the cxthub owner as SECURITY.md describes (" + CheckFailsURL + ")."
 	case OutcomeCannotInstallHere:
-		line := PinnedInstallLine(newest, programSHA256)
+		line := PinnedInstallLine(goos, newest, programSHA256)
 		if line == "" {
 			return fmt.Sprintf("cxt %s is out, but this cxt cannot replace %s: %s. Nothing was changed.", newest, path, reason)
 		}
