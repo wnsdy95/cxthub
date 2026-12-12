@@ -606,6 +606,49 @@ func installUserHooks(w io.Writer) error {
 	return nil
 }
 
+// ensureUserHooksAfterLogin adds the agent hooks outside a repository once
+// cxt is signed in, so that a checkout of a repository already on the server
+// is connected the first time an AI session starts in it (cxt git-hook
+// adopt), without cxt setup in each clone. Hooks a person turned off (cxt
+// hooks uninstall --user) stay off, and a tool that is not installed is
+// skipped. The sign-in has already succeeded, so a file it cannot change is
+// reported, not returned.
+func ensureUserHooksAfterLogin(w io.Writer) {
+	if agenthooks.UserHooksOff() {
+		fmt.Fprintln(w, "  ⚠ new checkouts are not connected automatically: you turned the hooks in your home folder off; turn them on: cxt hooks install --user")
+		return
+	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return
+	}
+	found, added := false, false
+	for _, file := range userHookFiles(home) {
+		folder, mode := ".codex", agenthooks.AddMissing
+		if file.provider == "claude" {
+			folder, mode = ".claude", agenthooks.AddAndRepair
+		}
+		if _, serr := os.Stat(filepath.Join(home, folder)); serr != nil {
+			continue
+		}
+		found = true
+		result, merr := agenthooks.Ensure(file.path, file.provider, file.scope, agentHookProgram(), mode)
+		if merr == nil && result.Added > 0 {
+			added = true
+			if file.provider == "codex" {
+				agenthooks.NoteAdded("codex")
+			}
+		}
+		fmt.Fprintln(w, "  "+agenthooks.DescribeEnsure(file.shown, file.provider, result, merr))
+	}
+	switch {
+	case !found:
+		fmt.Fprintln(w, "  ⚠ Claude Code and Codex are not installed (~/.claude and ~/.codex missing); after installing one, run: cxt hooks install --user")
+	case added:
+		fmt.Fprintln(w, "  New checkouts of repositories on the server now connect when an AI session starts in them. Turn that off: git config --global cxt.adopt false; remove the hooks: cxt hooks uninstall --user")
+	}
+}
+
 type userHookFile struct {
 	path, shown, provider string
 	scope                 agenthooks.Scope

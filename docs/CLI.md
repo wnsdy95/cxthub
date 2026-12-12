@@ -383,6 +383,17 @@ cxt login -t <token> [--server <server-url>]
 Without a token, starts the browser device flow. Use `--server https://<host>`
 to authenticate before a new connection; otherwise it uses the configured
 `origin`. `cxt setup <repository-url>` performs login and connection together.
+
+After a successful login, cxt adds its agent hooks to your home folder, as `cxt
+hooks install --user` does: `~/.claude/settings.json` (added or repaired) and
+`~/.codex/hooks.json` (added only; Codex asks you to approve them under
+`/hooks`). A tool that is not installed is skipped. With these hooks, a checkout
+of a repository already on the server is connected the first time an AI session
+starts in it (see "Other checkouts of a repository already on CXTHub"), with no
+`cxt setup` in that clone. Hooks you turned off with `cxt hooks uninstall
+--user` stay off, and `git config --global cxt.adopt false` keeps the hooks but
+stops connecting new checkouts.
+
 The manual token form is intended as a fallback and may leave the token in
 shell history. `CXT_TOKEN` is the non-interactive override.
 
