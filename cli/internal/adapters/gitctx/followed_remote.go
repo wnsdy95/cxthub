@@ -99,3 +99,16 @@ func FollowOnlyRemote(ctx context.Context, cwd string) (string, bool) {
 	followed := FollowedRemote(ctx, cwd)
 	return followed, has(followed)
 }
+
+// FollowedRemoteAddress is the address of the Git remote cxt follows in the
+// repository holding cwd: without credentials (SanitizeRemoteURL), as it may
+// be sent to the server, and normalized as repository identities are
+// (NormalizeRemoteURL). Both are empty when it has none; safe is empty for a
+// remote that is a local path.
+func FollowedRemoteAddress(ctx context.Context, cwd string) (safe, identity string) {
+	raw, err := git(ctx, cwd, "config", "--get", "remote."+FollowedRemote(ctx, cwd)+".url")
+	if err != nil || raw == "" {
+		return "", ""
+	}
+	return SanitizeRemoteURL(raw), NormalizeRemoteURL(raw)
+}

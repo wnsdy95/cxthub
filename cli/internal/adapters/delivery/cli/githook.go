@@ -73,6 +73,9 @@ func runGitHook(ctx context.Context, c *Container, cwd string, rest []string) er
 	if len(rest) > 0 && rest[0] == "segment-collect" {
 		return runSegmentCollector(ctx, c, cwd)
 	}
+	if len(rest) > 0 && rest[0] == adoptCommand {
+		return runAdopt(ctx, c, cwd)
+	}
 	if len(rest) == 2 && rest[0] == wakeAfterPush {
 		return runWakeAfterPush(ctx, c, cwd, rest[1])
 	}

@@ -42,6 +42,7 @@ func Facts() *domain.AgentHookFacts {
 	if info, err := os.Stat(filepath.Join(home, ".claude")); err == nil && info.IsDir() {
 		facts.ClaudeInstalled = true
 		facts.ClaudeMissing, facts.ClaudeError, facts.ClaudeNotJSON = missing(UserClaudeSettings(home), "claude", ScopeUser)
+		facts.ClaudeRan = stamp("claude-ran")
 	}
 	if info, err := os.Stat(filepath.Join(home, ".codex")); err == nil && info.IsDir() {
 		facts.CodexInstalled = true

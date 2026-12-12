@@ -246,3 +246,52 @@ func TestHandlerReadsAnUnexpectedPayloadAsEmpty(t *testing.T) {
 		t.Fatalf("woke %v", woken)
 	}
 }
+
+// A hook in a Git checkout where cxt is not set up starts its adoption, and
+// nothing else; a set-up repository and a folder outside Git start none.
+func TestHandlerStartsTheAdoptionOfACheckoutNotSetUp(t *testing.T) {
+	notSetUp := gitRepository(t, false)
+	setUp := gitRepository(t, true)
+	for name, want := range map[string]bool{notSetUp: true, setUp: false, t.TempDir(): false} {
+		var adopted []string
+		h := NewHandler().WithAdopt(func(worktree string) { adopted = append(adopted, worktree) }, nil)
+		if err := run(t, h, domain.ProviderCodex, "SessionStart", hookPayload{Cwd: name}, &bytes.Buffer{}); err != nil {
+			t.Fatal(err)
+		}
+		real, _ := filepath.EvalSymlinks(name)
+		if want && (len(adopted) != 1 || adopted[0] != real) || !want && len(adopted) != 0 {
+			t.Fatalf("%s: adopted %v", name, adopted)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(notSetUp, ".cxt")); !os.IsNotExist(err) {
+		t.Fatalf("the hook itself made .cxt: %v", err)
+	}
+}
+
+// The first session in a checkout cxt connected is told so once, beside the
+// summary it is given.
+func TestHandlerTellsTheSessionOfAnAdoption(t *testing.T) {
+	repo := gitRepository(t, true)
+	notices := map[string]string{}
+	real, _ := filepath.EvalSymlinks(repo)
+	notices[real] = "cxt connected this checkout"
+	take := func(worktree string) string {
+		text := notices[worktree]
+		delete(notices, worktree)
+		return text
+	}
+	summaries := &hookSummaries{text: "SUMMARY"}
+	h := NewHandler().WithBranchSummaries(summaries).WithAdopt(nil, take)
+	var out bytes.Buffer
+	if err := run(t, h, domain.ProviderClaude, "SessionStart", hookPayload{Cwd: repo, SessionID: "55555555-5555-4555-8555-555555555555"}, &out); err != nil {
+		t.Fatal(err)
+	}
+	if got := givenContext(t, out.Bytes(), "SessionStart"); !strings.HasPrefix(got, "cxt connected this checkout\n\n") || !strings.Contains(got, "SUMMARY") {
+		t.Fatalf("given %q", got)
+	}
+	out.Reset()
+	summaries.text = ""
+	if err := run(t, h, domain.ProviderClaude, "UserPromptSubmit", hookPayload{Cwd: repo}, &out); err != nil || out.Len() != 0 {
+		t.Fatalf("told twice: %q %v", out.String(), err)
+	}
+}

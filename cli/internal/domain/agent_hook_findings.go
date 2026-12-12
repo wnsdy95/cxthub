@@ -29,6 +29,9 @@ type AgentHookFacts struct {
 	// CodexAdded is when cxt setup last added Codex hooks here, CodexRan
 	// when Codex last ran one in a set-up repository; zero when not known.
 	CodexAdded, CodexRan time.Time
+	// ClaudeRan is when Claude Code last ran one in a set-up repository;
+	// zero when not known.
+	ClaudeRan time.Time
 	// NotListed says the set-up repository doctor runs in is not in
 	// ~/.cxt/repositories.json with the origin it is connected to: the
 	// hooks that run in every folder do not act for it.
@@ -99,4 +102,27 @@ func AgentHookFindings(facts AgentHookFacts) []SegmentFinding {
 			Fix: "run codex, open /hooks and approve the cxt entries"})
 	}
 	return out
+}
+
+// AgentHookRuns says when each tool whose cxt hooks are installed and
+// readable last ran one in a set-up repository, so that hooks that are
+// installed but never run (a desktop app that cannot find cxt) can be told
+// from hooks that run. Codex is named only once it ran one: until then
+// codex-hooks-not-run speaks of it. Empty when there is nothing to say.
+func AgentHookRuns(facts AgentHookFacts) string {
+	if facts.Off {
+		return ""
+	}
+	var parts []string
+	if facts.ClaudeInstalled && len(facts.ClaudeMissing) == 0 && facts.ClaudeError == "" {
+		when := "not recorded yet"
+		if !facts.ClaudeRan.IsZero() {
+			when = facts.ClaudeRan.Local().Format("2006-01-02 15:04")
+		}
+		parts = append(parts, "Claude Code "+when)
+	}
+	if facts.CodexInstalled && len(facts.CodexMissing) == 0 && facts.CodexError == "" && !facts.CodexRan.IsZero() {
+		parts = append(parts, "Codex "+facts.CodexRan.Local().Format("2006-01-02 15:04"))
+	}
+	return strings.Join(parts, "; ")
 }
