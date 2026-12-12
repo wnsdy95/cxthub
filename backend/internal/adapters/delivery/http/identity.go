@@ -200,7 +200,11 @@ func (s *Server) requireUser(fn http.HandlerFunc) http.HandlerFunc {
 			s.writeError(w, http.StatusUnauthorized, "unauthenticated", "invalid or expired token")
 			return
 		}
-		fn(w, r.WithContext(inbound.WithRepositoryActor(context.WithValue(r.Context(), userCtxKey, u), u.ID)))
+		r = r.WithContext(inbound.WithRepositoryActor(context.WithValue(r.Context(), userCtxKey, u), u.ID))
+		if !s.requirePathRepositoryNetwork(w, r) {
+			return
+		}
+		fn(w, r)
 	}
 }
 

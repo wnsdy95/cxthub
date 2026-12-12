@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"os"
 
+	"github.com/wnsdy95/cxthub/backend/internal/adapters/delivery/clientaddress"
 	delivery "github.com/wnsdy95/cxthub/backend/internal/adapters/delivery/mcp"
 	"github.com/wnsdy95/cxthub/backend/internal/serverruntime"
 )
@@ -31,5 +32,10 @@ func Handler(r *serverruntime.Runtime, resourceOrigin string) (http.Handler, err
 	if err := s.SetUsageLogKey(os.Getenv(delivery.UsageLogKeyEnv)); err != nil {
 		return nil, err
 	}
+	clientAddresses, err := clientaddress.FromEnv(os.Getenv)
+	if err != nil {
+		return nil, err
+	}
+	s.SetClientAddressResolver(clientAddresses)
 	return r.HealthHandler(s.Handler()), nil
 }

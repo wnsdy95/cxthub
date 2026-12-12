@@ -30,6 +30,7 @@ type IdentityService struct {
 	saml                     *samlConfig
 	auditSink                *auditSinkConfig
 	auditSinkMail            auditSinkMailLimiter
+	ipDenialAudit            bool
 	enterpriseSettings       EnterpriseSettingsPolicy
 	repositoryStorage        RepositoryStoragePolicy
 	deletionBilling          SpaceDeletionBilling

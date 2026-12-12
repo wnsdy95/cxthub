@@ -9,6 +9,22 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- Enterprise IP allowlist: an Enterprise owner keeps up to 100 IPv4 and IPv6
+  networks in **Settings → IP allowlist**. While it is on, repository reads
+  and writes (web, `cxt`, MCP) on the repositories of the enterprise's
+  organizations from other addresses are refused with 403
+  `enterprise_ip_not_allowed`, shown as a message naming the address in the
+  web, `cxt` (`network_not_allowed`, exit code 4) and MCP. Reads a public
+  repository gives everyone are not restricted. A list without the saving
+  owner's address needs a confirmation and a saved owner recovery code; from
+  outside a list in force only an owner repair session (a redeemed recovery
+  code, ten minutes, one browser) may change it. Changes and refusals (once
+  per account and address every ten minutes) are in the enterprise audit log.
+  The client address follows `CXT_TRUSTED_PROXY_HOPS` on the API and MCP
+  server; forwarding headers a client writes are never read. `GET` and `PUT
+  /api/v1/enterprises/{id}/ip-allowlist`. Migration 0199 adds the tables; run
+  `schemas/db/runtime_rights/0199.sql` after it: neither service starts
+  without its rights.
 - `GET /api/v1/repository-connections/by-git-origin?git_origin=` lists the
   repositories the signed-in person can write to whose connected Git origin
   is the one given, so that cxt can connect another clone of a repository
