@@ -15,9 +15,10 @@ type ReleaseSource interface {
 	// Newest is the newest stable release; found is false when there is
 	// none. A failure is a *domain.UpdateFailure of OutcomeTemporary.
 	Newest(ctx context.Context) (version domain.ReleaseVersion, found bool, err error)
-	// Statement reads the release statement of tag and the signatures that
-	// are published for it. statement is nil when the release has none.
-	Statement(ctx context.Context, tag string) (statement []byte, signatures [][]byte, err error)
+	// Statement reads the release statement files names of tag, and those
+	// of its signatures that are published. statement is nil when the
+	// release has none.
+	Statement(ctx context.Context, tag string, files domain.ReleaseStatementFiles) (statement []byte, signatures [][]byte, err error)
 	// Archive copies one asset of tag to w.
 	Archive(ctx context.Context, tag, asset string, w io.Writer) error
 	// ModuleLatest is the newest version of the CLI's Go module on the

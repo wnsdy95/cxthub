@@ -144,7 +144,7 @@ func TestDownloadsArePinnedAndCarryNoCredential(t *testing.T) {
 	})
 	src := rs.source()
 	ctx := context.Background()
-	text, sigs, err := src.Statement(ctx, "v0.3.3")
+	text, sigs, err := src.Statement(ctx, "v0.3.3", formatOne)
 	if err != nil || !bytes.Equal(text, statement) || len(sigs) != 1 {
 		t.Fatalf("%q %d %v", text, len(sigs), err)
 	}
@@ -184,11 +184,39 @@ func contains(list []string, s string) bool {
 	return false
 }
 
+// formatOne is what a cxt for macOS or Linux reads.
+var formatOne = domain.ReleaseStatementFilesFor("linux_amd64")
+
+// A cxt for Windows reads cxt-release-2.txt and its two signatures, up to
+// 64 KiB of statement, and never cxt-release.txt.
+func TestStatementOfFormat2(t *testing.T) {
+	statement := bytes.Repeat([]byte("x"), domain.ReleaseStatementLimit+1)
+	rs := newReleaseServer(t, "v0.4.0", map[string][]byte{
+		domain.ReleaseStatementName:         []byte("format 1\n"),
+		domain.ReleaseSignatureName:         []byte("sig 1"),
+		domain.ReleaseStatementV2Name:       statement,
+		domain.ReleaseSignatureV2Name:       []byte("sig 2"),
+		domain.ReleaseBridgeSignatureV2Name: []byte("bridge 2"),
+	})
+	src := rs.source()
+	ctx := context.Background()
+	text, sigs, err := src.Statement(ctx, "v0.4.0", domain.ReleaseStatementFilesFor("windows_arm64"))
+	if err != nil || !bytes.Equal(text, statement) || len(sigs) != 2 || string(sigs[0]) != "sig 2" || string(sigs[1]) != "bridge 2" {
+		t.Fatalf("%d bytes, %q, %v", len(text), sigs, err)
+	}
+	rs.mu.Lock()
+	rs.assets[domain.ReleaseStatementV2Name] = bytes.Repeat([]byte("x"), domain.ReleaseStatementV2Limit+1)
+	rs.mu.Unlock()
+	if _, _, err := src.Statement(ctx, "v0.4.0", domain.ReleaseStatementFilesFor("windows_amd64")); outcomeOf(err) != domain.OutcomeTemporary {
+		t.Errorf("an oversize cxt-release-2.txt: %v", err)
+	}
+}
+
 func TestDownloadRefusals(t *testing.T) {
 	rs := newReleaseServer(t, "v0.3.3", map[string][]byte{domain.ReleaseStatementName: bytes.Repeat([]byte("x"), domain.ReleaseStatementLimit+1)})
 	src := rs.source()
 	ctx := context.Background()
-	if _, _, err := src.Statement(ctx, "v0.3.3"); outcomeOf(err) != domain.OutcomeTemporary {
+	if _, _, err := src.Statement(ctx, "v0.3.3", formatOne); outcomeOf(err) != domain.OutcomeTemporary {
 		t.Errorf("an oversize statement (a proxy's page, say): %v", err)
 	}
 	// A web page answered with 200 in place of an asset is temporary.
@@ -198,7 +226,7 @@ func TestDownloadRefusals(t *testing.T) {
 		_, _ = w.Write([]byte("cxt-release 1\n"))
 	}
 	rs.mu.Unlock()
-	if _, _, err := src.Statement(ctx, "v0.3.3"); outcomeOf(err) != domain.OutcomeTemporary || !strings.Contains(err.Error(), "web page") {
+	if _, _, err := src.Statement(ctx, "v0.3.3", formatOne); outcomeOf(err) != domain.OutcomeTemporary || !strings.Contains(err.Error(), "web page") {
 		t.Errorf("a web page: %v", err)
 	}
 	if err := src.Archive(ctx, "v0.3.3", "cxt_linux_amd64.tar.gz", &bytes.Buffer{}); outcomeOf(err) != domain.OutcomeTemporary {
@@ -211,7 +239,7 @@ func TestDownloadRefusals(t *testing.T) {
 	rs.mu.Lock()
 	rs.assets = map[string][]byte{}
 	rs.mu.Unlock()
-	if text, sigs, err := src.Statement(ctx, "v0.3.3"); err != nil || text != nil || sigs != nil {
+	if text, sigs, err := src.Statement(ctx, "v0.3.3", formatOne); err != nil || text != nil || sigs != nil {
 		t.Errorf("no statement: %q %v %v", text, sigs, err)
 	}
 	if err := src.Archive(ctx, "v0.3.3", "cxt_linux_amd64.tar.gz", &bytes.Buffer{}); outcomeOf(err) != domain.OutcomeTemporary {

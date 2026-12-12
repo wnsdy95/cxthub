@@ -27,8 +27,8 @@ func (h *heldSource) Newest(ctx context.Context) (domain.ReleaseVersion, bool, e
 	})
 	return h.inner.Newest(ctx)
 }
-func (h *heldSource) Statement(ctx context.Context, tag string) ([]byte, [][]byte, error) {
-	return h.inner.Statement(ctx, tag)
+func (h *heldSource) Statement(ctx context.Context, tag string, files domain.ReleaseStatementFiles) ([]byte, [][]byte, error) {
+	return h.inner.Statement(ctx, tag, files)
 }
 func (h *heldSource) Archive(ctx context.Context, tag, asset string, w io.Writer) error {
 	return h.inner.Archive(ctx, tag, asset, w)

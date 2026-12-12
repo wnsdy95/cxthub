@@ -207,15 +207,16 @@ func (s *ReleaseSource) fetchSmall(ctx context.Context, tag, asset string, limit
 	return []byte(b.String()), true, nil
 }
 
-// Statement reads cxt-release.txt of tag and its signatures,
-// cxt-release.txt.sig and the optional cxt-release.txt.bridge.sig.
-func (s *ReleaseSource) Statement(ctx context.Context, tag string) ([]byte, [][]byte, error) {
-	statement, found, err := s.fetchSmall(ctx, tag, domain.ReleaseStatementName, domain.ReleaseStatementLimit)
+// Statement reads the statement files names of tag (cxt-release.txt or
+// cxt-release-2.txt) and its signatures: the owner's and the optional
+// bridge signature.
+func (s *ReleaseSource) Statement(ctx context.Context, tag string, files domain.ReleaseStatementFiles) ([]byte, [][]byte, error) {
+	statement, found, err := s.fetchSmall(ctx, tag, files.Statement, int64(files.Limit))
 	if err != nil || !found {
 		return nil, nil, err
 	}
 	var signatures [][]byte
-	for _, name := range []string{domain.ReleaseSignatureName, domain.ReleaseBridgeSignatureName} {
+	for _, name := range files.Signatures {
 		sig, found, err := s.fetchSmall(ctx, tag, name, domain.ReleaseSignatureLimit)
 		if err != nil {
 			return nil, nil, err
