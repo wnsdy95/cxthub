@@ -236,8 +236,12 @@ func serve(ctx context.Context, args []string) error {
 		lifecycle.start(maintenanceWorkers.Replaced.Run)
 		lifecycle.start(maintenanceWorkers.Deleted.Run)
 		lifecycle.start(settingChangeEmailWorker.Run)
-		for _, run := range runtime.DocumentBodyLoops() {
-			lifecycle.start(run)
+		documentBodies := runtime.DocumentBodyWorkers()
+		if documentBodies.Deletion != nil {
+			lifecycle.start(documentBodies.Deletion)
+		}
+		if documentBodies.Mover != nil {
+			lifecycle.start(documentBodies.Mover)
 		}
 	}
 	if billingService != nil {

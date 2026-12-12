@@ -24,6 +24,9 @@ const (
 	documentDeletionBatch    = 200
 	documentDeletionPause    = time.Minute
 	documentBodyFailurePause = 5 * time.Minute
+
+	documentBodyDeletionLoop = "document-body-deletion"
+	documentBodyMoverLoop    = "document-body-mover"
 )
 
 type documentBodyWorker interface {
@@ -31,21 +34,36 @@ type documentBodyWorker interface {
 	DeleteQueuedDocumentBodies(context.Context, int) (store.DocumentDeletionReport, error)
 }
 
-// DocumentBodyLoops are the loops for moved bodies that the API process runs
-// itself when no external worker runs them, as it runs its other workers:
-// cxtd alone would otherwise neither move cold bodies with
+// DocumentBodyWorkers are the loops for moved bodies that the API process
+// runs itself when no external worker runs them, as it runs its other
+// workers: cxtd alone would otherwise neither move cold bodies with
 // CXT_DOCUMENT_MOVER=on nor delete the objects of deleted bodies, whose
-// deletions would wait in their queue. None in the bounded workers profile
-// (cxt-worker runs them), for the MCP process, or without an object store.
-func (runtime *Runtime) DocumentBodyLoops() []func(context.Context) {
+// deletions would wait in their queue. A loop that does not run is nil.
+type DocumentBodyWorkers struct {
+	// Deletion deletes the bucket objects of deleted bodies; it runs with an
+	// object store.
+	Deletion func(context.Context)
+	// Mover moves cold chunk bodies; it runs with CXT_DOCUMENT_MOVER=on.
+	Mover func(context.Context)
+}
+
+// DocumentBodyWorkers answers the API process's loops for moved bodies: none
+// in the bounded workers profile (cxt-worker runs them), for the MCP process,
+// or without an object store.
+func (runtime *Runtime) DocumentBodyWorkers() DocumentBodyWorkers {
+	var workers DocumentBodyWorkers
 	if runtime == nil || runtime.Context == nil || runtime.ExternalWorkers() {
-		return nil
+		return workers
 	}
-	var loops []func(context.Context)
 	for _, binding := range documentBodyBindings(runtime.infrastructure) {
-		loops = append(loops, binding.run)
+		switch binding.name {
+		case documentBodyDeletionLoop:
+			workers.Deletion = binding.run
+		case documentBodyMoverLoop:
+			workers.Mover = binding.run
+		}
 	}
-	return loops
+	return workers
 }
 
 // documentBodyBindings are the loops the worker runs for moved bodies; none
@@ -58,7 +76,7 @@ func documentBodyBindings(infrastructure *Infrastructure) []workerBinding {
 	if !ok {
 		return nil
 	}
-	bindings := []workerBinding{{name: "document-body-deletion", run: func(ctx context.Context) {
+	bindings := []workerBinding{{name: documentBodyDeletionLoop, run: func(ctx context.Context) {
 		runDocumentBodyLoop(ctx, func(ctx context.Context) (time.Duration, error) {
 			report, err := bodies.DeleteQueuedDocumentBodies(ctx, documentDeletionBatch)
 			if report.Deleted+report.Failed > 0 {
@@ -71,7 +89,7 @@ func documentBodyBindings(infrastructure *Infrastructure) []workerBinding {
 		})
 	}}}
 	if infrastructure.DocumentMover {
-		bindings = append(bindings, workerBinding{name: "document-body-mover", run: func(ctx context.Context) {
+		bindings = append(bindings, workerBinding{name: documentBodyMoverLoop, run: func(ctx context.Context) {
 			runDocumentBodyLoop(ctx, func(ctx context.Context) (time.Duration, error) {
 				report, err := bodies.MoveColdDocumentBodies(ctx, store.DocumentMoveOptions{
 					ColdBefore: time.Now().Add(-documentMoverColdAge), Limit: documentMoverBatch})

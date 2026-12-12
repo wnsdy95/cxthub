@@ -81,33 +81,58 @@ func TestWorkerDocumentBodyLoopsFollowTheFlags(test *testing.T) {
 // cxt-worker runs them (the bounded workers profile); the MCP process never
 // runs them, and none run without an object store.
 func TestAPIRunsDocumentBodyLoopsWithoutExternalWorkers(test *testing.T) {
+	running := func(workers DocumentBodyWorkers) (deletion, mover bool) {
+		return workers.Deletion != nil, workers.Mover != nil
+	}
 	for _, mover := range []bool{false, true} {
 		infrastructure := &Infrastructure{Store: &recordingBodyStore{}, DocumentBodies: nopBodies{}, DocumentMover: mover}
 		api := &Runtime{Context: &app.Service{}, infrastructure: infrastructure}
-		if loops := api.DocumentBodyLoops(); len(loops) != map[bool]int{false: 1, true: 2}[mover] {
-			test.Fatalf("mover %v: the API runs %d loops", mover, len(loops))
+		if deletion, moving := running(api.DocumentBodyWorkers()); !deletion || moving != mover {
+			test.Fatalf("mover %v: the API runs deletion %v, mover %v", mover, deletion, moving)
 		}
 		bounded := &Runtime{Context: &app.Service{}, infrastructure: infrastructure,
 			execution: &executionProfile{budget: executionprofile.Budget{Profile: outbound.BoundedDocumentsProfile}}}
-		if loops := bounded.DocumentBodyLoops(); len(loops) != len(api.DocumentBodyLoops()) {
-			test.Fatalf("mover %v: the API in the bounded documents profile runs %d loops", mover, len(loops))
+		if deletion, moving := running(bounded.DocumentBodyWorkers()); !deletion || moving != mover {
+			test.Fatalf("mover %v: the API in the bounded documents profile runs deletion %v, mover %v", mover, deletion, moving)
 		}
 		external := &Runtime{Context: &app.Service{}, infrastructure: infrastructure,
 			execution: &executionProfile{budget: executionprofile.Budget{Profile: outbound.BoundedWorkersProfile}}}
-		if loops := external.DocumentBodyLoops(); len(loops) != 0 {
-			test.Fatalf("mover %v: the API runs %d loops beside cxt-worker", mover, len(loops))
+		if deletion, moving := running(external.DocumentBodyWorkers()); deletion || moving {
+			test.Fatalf("mover %v: the API runs loops beside cxt-worker", mover)
 		}
 		mcp := &Runtime{infrastructure: infrastructure}
-		if loops := mcp.DocumentBodyLoops(); len(loops) != 0 {
-			test.Fatalf("mover %v: the MCP process runs %d loops", mover, len(loops))
+		if deletion, moving := running(mcp.DocumentBodyWorkers()); deletion || moving {
+			test.Fatalf("mover %v: the MCP process runs loops", mover)
 		}
+		// The loops the API runs are the worker's own.
+		recording := infrastructure.Store.(*recordingBodyStore)
+		ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+		workers := api.DocumentBodyWorkers()
+		var loops sync.WaitGroup
+		for _, run := range []func(context.Context){workers.Deletion, workers.Mover} {
+			if run == nil {
+				continue
+			}
+			loops.Add(1)
+			go func() {
+				defer loops.Done()
+				run(ctx)
+			}()
+		}
+		loops.Wait()
+		cancel()
+		recording.mu.Lock()
+		if recording.deletes != 1 || len(recording.moves) != map[bool]int{false: 0, true: 1}[mover] {
+			test.Fatalf("mover %v: %d deletion passes, %d move passes", mover, recording.deletes, len(recording.moves))
+		}
+		recording.mu.Unlock()
 	}
 	postgresOnly := &Runtime{Context: &app.Service{}, infrastructure: &Infrastructure{Store: &recordingBodyStore{}}}
-	if loops := postgresOnly.DocumentBodyLoops(); len(loops) != 0 {
+	if deletion, moving := running(postgresOnly.DocumentBodyWorkers()); deletion || moving {
 		test.Fatal("the API runs body loops without an object store")
 	}
 	var missing *Runtime
-	if loops := missing.DocumentBodyLoops(); len(loops) != 0 {
+	if deletion, moving := running(missing.DocumentBodyWorkers()); deletion || moving {
 		test.Fatal("a nil runtime has body loops")
 	}
 }
