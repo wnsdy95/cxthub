@@ -44,6 +44,7 @@ func (s *Server) registerEnterpriseRoutes(mux *http.ServeMux) {
 	s.registerAuditSinkRoutes(mux)
 	s.registerIPPolicyRoutes(mux)
 	s.registerSCIMRoutes(mux)
+	s.registerRetentionRoutes(mux)
 	mux.HandleFunc("GET /api/v1/enterprises", s.requireUser(s.listEnterprises))
 	mux.HandleFunc("POST /api/v1/enterprises", s.requireUser(s.createEnterprise))
 	mux.HandleFunc("GET /api/v1/enterprises/{enterpriseID}", s.requireUser(s.getEnterprise))

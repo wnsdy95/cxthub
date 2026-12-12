@@ -220,6 +220,12 @@ func serve(ctx context.Context, args []string) error {
 		}
 		// Setting change requests go out with the invitation e-mail sender.
 		settingChangeEmailWorker := idSvc.SettingChangeEmailWorker()
+		// Enterprise retention periods delete session content through the
+		// removal of a session, as the other maintenance does.
+		retentionWorker, err := app.NewRetentionWorker(app.RetentionWorkerConfig{Metadata: st, Blobs: st, Repositories: st})
+		if err != nil {
+			return fmt.Errorf("configure retention worker: %w", err)
+		}
 		var githubWorker *app.GitHubWorker
 		if githubConnections != nil {
 			githubWorkerProfile := app.GitHubWorkerCompatibility
@@ -250,6 +256,7 @@ func serve(ctx context.Context, args []string) error {
 		lifecycle.start(maintenanceWorkers.Replaced.Run)
 		lifecycle.start(maintenanceWorkers.Deleted.Run)
 		lifecycle.start(settingChangeEmailWorker.Run)
+		lifecycle.start(retentionWorker.Run)
 		documentBodies := runtime.DocumentBodyWorkers()
 		if documentBodies.Deletion != nil {
 			lifecycle.start(documentBodies.Deletion)

@@ -130,6 +130,13 @@ starts.
    window**: migrations run in one transaction (no `CONCURRENTLY`), so the
    index on the session tables blocks writes while it is built.
 
+Slices 6 and 7 shipped together in migration 0201 (see
+[Retention policy](ENTERPRISE_IDENTITY.md#retention-policy)): a preview,
+confirmation and 7-day grace before the first deletion, legal holds, and a
+leased, bounded worker that removes sessions through the removal of a session.
+It adds no index on the session tables and no tombstones: a removed session is
+remembered, and recovery is from backups; a restore window remains open.
+
 An enforced policy keeps enforcing after the Enterprise plan lapses; only
 changes to it are refused, and SSO sign-in is never blocked by a lapse.
 

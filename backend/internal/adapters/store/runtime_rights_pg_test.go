@@ -54,7 +54,7 @@ func runtimeRight(t *testing.T, fixture *processAdmissionPGFixture, role, table,
 // rights on repos gets nothing. It grants nothing else, and running it again
 // changes nothing.
 func TestPGRuntimeRightsGiveTheNewTablesTheRightsOfRepos(t *testing.T) {
-	for _, script := range []string{runtimeRights0161, runtimeRights0172, runtimeRights0173, runtimeRights0176, runtimeRights0180, runtimeRights0182, runtimeRights0197} {
+	for _, script := range []string{runtimeRights0161, runtimeRights0172, runtimeRights0173, runtimeRights0176, runtimeRights0180, runtimeRights0182, runtimeRights0197, runtimeRights0201} {
 		t.Run(filepath.Base(script), func(t *testing.T) { checkPGRuntimeRights(t, script, true) })
 	}
 }
@@ -427,7 +427,7 @@ func TestPGRuntimeRights0179CountStorageByRepository(t *testing.T) {
 // or no account but the owner may use repos.
 func TestPGRuntimeRightsRefuseWhatTheyCannotDo(t *testing.T) {
 	fixture, storage := migrationVerificationStorePG(t)
-	scripts := map[string]string{runtimeRights0161: "apply migrations 0161 to 0170 first", runtimeRights0172: "apply migration 0172 first", runtimeRights0173: "apply migration 0173 first", runtimeRights0175: "apply migration 0175 first", runtimeRights0176: "apply migration 0176 first", runtimeRights0179: "apply migration 0179 first", runtimeRights0180: "apply migration 0180 first", runtimeRights0181: "apply migration 0181 first", runtimeRights0182: "apply migration 0182 first", runtimeRights0196: "apply migration 0196 first", runtimeRights0197: "apply migration 0197 first", runtimeRights0198: "apply migration 0198 first", runtimeRights0199: "apply migration 0199 first", runtimeRights0200: "apply migration 0200 first"}
+	scripts := map[string]string{runtimeRights0161: "apply migrations 0161 to 0170 first", runtimeRights0172: "apply migration 0172 first", runtimeRights0173: "apply migration 0173 first", runtimeRights0175: "apply migration 0175 first", runtimeRights0176: "apply migration 0176 first", runtimeRights0179: "apply migration 0179 first", runtimeRights0180: "apply migration 0180 first", runtimeRights0181: "apply migration 0181 first", runtimeRights0182: "apply migration 0182 first", runtimeRights0196: "apply migration 0196 first", runtimeRights0197: "apply migration 0197 first", runtimeRights0198: "apply migration 0198 first", runtimeRights0199: "apply migration 0199 first", runtimeRights0200: "apply migration 0200 first", runtimeRights0201: "apply migration 0201 first"}
 	for path, missing := range scripts {
 		script, err := os.ReadFile(path)
 		if err != nil {

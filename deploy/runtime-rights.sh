@@ -10,6 +10,6 @@ dsn=$CXT_POSTGRES_DSN
 if [ -n "${PGPASSWORD:-}" ]; then
   dsn=$(printf '%s' "$dsn" | sed -E 's#^([a-z]+://[^:/@]+):[^@]*@#\1@#')
 fi
-for script in /runtime_rights/0161_0170.sql /runtime_rights/0172.sql /runtime_rights/0173.sql /runtime_rights/0175.sql /runtime_rights/0176.sql /runtime_rights/0179.sql /runtime_rights/0180.sql /runtime_rights/0181.sql /runtime_rights/0182.sql /runtime_rights/0184.sql /runtime_rights/0187.sql /runtime_rights/0189.sql /runtime_rights/0190.sql /runtime_rights/0192.sql /runtime_rights/0193.sql /runtime_rights/0195.sql /runtime_rights/0196.sql /runtime_rights/0197.sql /runtime_rights/0198.sql /runtime_rights/0199.sql /runtime_rights/0200.sql; do
+for script in /runtime_rights/0161_0170.sql /runtime_rights/0172.sql /runtime_rights/0173.sql /runtime_rights/0175.sql /runtime_rights/0176.sql /runtime_rights/0179.sql /runtime_rights/0180.sql /runtime_rights/0181.sql /runtime_rights/0182.sql /runtime_rights/0184.sql /runtime_rights/0187.sql /runtime_rights/0189.sql /runtime_rights/0190.sql /runtime_rights/0192.sql /runtime_rights/0193.sql /runtime_rights/0195.sql /runtime_rights/0196.sql /runtime_rights/0197.sql /runtime_rights/0198.sql /runtime_rights/0199.sql /runtime_rights/0200.sql /runtime_rights/0201.sql; do
   psql "$dsn" -v ON_ERROR_STOP=1 -f "$script"
 done

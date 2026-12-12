@@ -55,10 +55,10 @@ and offline tooling; production roots do not receive its apply capability.
 
 ## Current release catalog
 
-This source release requires the complete 199-file SQL bundle, from
-`0001_init.sql` through `0200_enterprise_scim.sql` (0186 is not used).
+This source release requires the complete 200-file SQL bundle, from
+`0001_init.sql` through `0201_enterprise_retention.sql` (0186 is not used).
 Its catalog digest is
-`3cde2941375c07e13a6b16e557798add578b8837746f03298b8f0d5e3f169479`, matching
+`499004ff9781b7639d25304237ea51e4022b322d6305b88f3ccd74e877e292e3`, matching
 `releasedMigrationCatalogSHA256` in
 `backend/internal/adapters/store/migration_manifest.go`. Ship that exact bundle
 with the corresponding API, MCP, worker and operator artifacts. The current
@@ -830,6 +830,49 @@ for [Upgrading to 0171](#upgrading-to-0171), and start the previous release
 against it. What was written after the backup is lost; the usage comes back
 when each cxt uploads its sessions again.
 
+### Upgrading to 0201
+
+A database that holds 0200 needs only 0201. It lets an Enterprise owner set a
+retention period for session content and place legal holds on repositories
+(see [Retention policy](ENTERPRISE_IDENTITY.md#retention-policy)). 0201 changes
+no row. It adds two empty tables:
+
+- `enterprise_retention_policies`, at most one row per enterprise: the period
+  in days (30 to 3650), the period that still applies during the seven-day
+  grace (`previous_days`), when the period takes effect (`effective_at`),
+  who saved it, and the worker's schedule, lease and last run.
+- `repository_legal_holds`, one row per held repository, naming the
+  enterprise that placed the hold.
+
+Creating them takes short locks on `enterprises` and `repositories` (their
+writes wait; reads do not), bounded by `lock_timeout`.
+
+Apply it in a maintenance window as for 0200, then run
+`schemas/db/runtime_rights/0201.sql` as the account that applied the
+migrations (or the rights job, which runs every script). Until the rights step
+has run, the removal of a session and the retention of replaced reports fail
+with `permission denied for table repository_legal_holds`, as both read the
+legal holds, and so do the enterprise's retention settings; run it right after
+`--apply`.
+
+Nothing is deleted until an owner saves a period, and then not for seven days.
+The `enterprise-retention` worker runs in the API process without external
+workers, and in `cxt-worker` with them; it logs each run that deleted or
+failed something as `enterprise retention: enterprise <id>, <days> days:
+removed ...`. To see the periods and holds, as the account that applied the
+migrations:
+
+```sql
+SELECT enterprise_id, retention_days, previous_days, effective_at, next_run_at, lease_until,
+       last_run_at, last_run_sessions, last_run_reports, last_run_failed
+  FROM enterprise_retention_policies;
+SELECT repository_id, enterprise_id, held_by, held_at FROM repository_legal_holds;
+```
+
+To stop deletion at once without the web app, delete the enterprise's row of
+`enterprise_retention_policies` (an owner's removal does the same and is
+audited). A removed session can be recovered only from a backup taken before
+its removal, as for any removal from the server.
 ### Upgrading to 0200
 
 A database that holds 0199 needs only 0200. It adds two empty tables, `enterprise_scim_tokens` and
@@ -2622,6 +2665,10 @@ named, at once. A repository with no period, and a session of a `repos` row
 that belongs to no CXTHub repository, keep their reports until the session is
 removed. A change of the period applies at the next run: shortening it
 deletes, within a minute, the kept reports already older than the new period.
+A repository under a legal hold of its enterprise (migration 0201) keeps its
+kept reports whatever its period. An enterprise's retention period also
+deletes the kept reports of its organizations' repositories that were
+replaced longer ago than that period, whichever period is shorter.
 
 To find what the server keeps, as the account that applied the migrations
 (no account that only reads `repos` may read the table) or the server's

@@ -2202,6 +2202,53 @@ components:
         recovery_ready: { type: boolean, description: "The owner holds a saved recovery code, so a list without their address may be confirmed." }
         repair_until: { type: string, format: date-time, description: "Until then this browser may save the list from outside it (a redeemed owner recovery code)." }
         max_entries: { type: integer }
+    RetentionView:
+      type: object
+      description: "An enterprise's retention period for session content, its last run that deleted or failed something, and the repositories of its organizations (at most 200) with their legal holds."
+      required: [available, configured, repositories]
+      properties:
+        available: { type: boolean, description: "Whether this server can keep a period: PostgreSQL." }
+        configured: { type: boolean }
+        revision: { type: string }
+        days: { type: integer }
+        previous_days: { type: integer, description: "The period that applies until effective_at; absent for none." }
+        effective_at: { type: string, format: date-time, description: "When days starts to delete." }
+        set_at: { type: string, format: date-time }
+        last_run_at: { type: string, format: date-time }
+        last_run_sessions: { type: integer }
+        last_run_replaced_reports: { type: integer }
+        last_run_failed: { type: integer }
+        more_repositories: { type: boolean }
+        repositories:
+          type: array
+          items:
+            type: object
+            required: [id, organization, slug]
+            properties:
+              id: { type: string }
+              organization: { type: string }
+              slug: { type: string }
+              hold:
+                type: object
+                properties:
+                  repository_id: { type: string }
+                  held_by: { type: string }
+                  held_at: { type: string, format: date-time }
+    RetentionPreview:
+      type: object
+      description: "What a retention period would delete at its first run (as_of), counts only."
+      required: [days, as_of, cutoff, sessions, replaced_reports, repositories, held_sessions, held_repositories, deletes_more, first_deletion_at]
+      properties:
+        days: { type: integer }
+        as_of: { type: string, format: date-time }
+        cutoff: { type: string, format: date-time }
+        sessions: { type: integer }
+        replaced_reports: { type: integer }
+        repositories: { type: integer }
+        held_sessions: { type: integer }
+        held_repositories: { type: integer }
+        deletes_more: { type: boolean, description: "Saving the period needs confirm, and waits seven days before it deletes." }
+        first_deletion_at: { type: string, format: date-time }
     AuditSinkView:
       type: object
       description: "An enterprise's audit sink and how its delivery goes. No sealed value, header value or signing key is ever returned, except signing_secret in the answer that generated it."
@@ -7454,6 +7501,131 @@ paths:
         "404": { description: No such identity }
         "412": { description: If-Match names another version }
         "429": { description: More than 600 requests a minute for this enterprise }
+
+  /enterprises/{enterpriseID}/retention:
+    get:
+      operationId: getEnterpriseRetention
+      summary: Read the enterprise's retention period, its last run and its repositories with their legal holds (owner or admin)
+      parameters:
+        - {"name": "enterpriseID", "in": "path", "required": true, "schema": {"type": "string"}}
+      responses:
+        "200":
+          description: The period, or configured false; available false when this server cannot keep one. Not cached.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RetentionView" }
+        "401": { description: Authentication required }
+        "403": { description: Current enterprise owner or admin required }
+    put:
+      operationId: saveEnterpriseRetention
+      summary: Set the enterprise's retention period for session content (owner)
+      description: "The server removes the sessions of the repositories of the enterprise's organizations that were last uploaded longer ago than the period, as a removal from the server does (the removal is remembered), and the reports kept after a replacement that were replaced longer ago. A period that deletes more than the one that applies now (a first one, or a shorter one) needs confirm true (400 confirmation_required otherwise) and the Enterprise plan (402), and deletes only seven days after it is saved; until then the period that applied when it was saved still applies. A longer period, or the same, takes effect at once and needs neither. Repositories under a legal hold keep everything. Recorded as enterprise.retention.set. At most 10 changes a minute."
+      parameters:
+        - {"name": "enterpriseID", "in": "path", "required": true, "schema": {"type": "string"}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [days]
+              properties:
+                days: { type: integer, minimum: 30, maximum: 3650 }
+                revision: { type: string, description: "The period's current revision; empty when there is none. A stale one is refused (409)." }
+                confirm: { type: boolean, description: "Required when the period deletes more than the one that applies now." }
+      responses:
+        "200":
+          description: The period saved. Not cached.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RetentionView" }
+        "400": { description: "confirmation_required: the period deletes more and confirm is not true" }
+        "401": { description: Authentication required }
+        "402": { description: "enterprise_subscription_required: a period that deletes more needs the Enterprise plan" }
+        "403": { description: Current enterprise owner required }
+        "409": { description: The revision is not the period's current one }
+        "422": { description: The period is not a whole number of days from 30 to 3650 }
+        "429": { description: More than 10 changes in a minute }
+        "503": { description: "retention_unavailable: no PostgreSQL" }
+  /enterprises/{enterpriseID}/retention/preview:
+    post:
+      operationId: previewEnterpriseRetention
+      summary: Count what a retention period would delete at its first run (owner)
+      description: "Changes nothing. as_of is the period's first deletion: seven days from now for a period that deletes more than the one that applies now, else now; cutoff is the upload time before which a session is past it then. Held repositories are counted apart. Sessions uploaded again before then are not deleted. At most 30 a minute."
+      parameters:
+        - {"name": "enterpriseID", "in": "path", "required": true, "schema": {"type": "string"}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [days]
+              properties:
+                days: { type: integer, minimum: 30, maximum: 3650 }
+      responses:
+        "200":
+          description: The counts
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RetentionPreview" }
+        "401": { description: Authentication required }
+        "403": { description: Current enterprise owner required }
+        "422": { description: The period is not a whole number of days from 30 to 3650 }
+        "429": { description: More than 30 previews in a minute }
+        "503": { description: "retention_unavailable" }
+  /enterprises/{enterpriseID}/retention/remove:
+    post:
+      operationId: removeEnterpriseRetention
+      summary: Remove the enterprise's retention period (owner)
+      description: "Never refused for the plan; nothing more is deleted from then on. Recorded as enterprise.retention.removed. At most 10 a minute."
+      parameters:
+        - {"name": "enterpriseID", "in": "path", "required": true, "schema": {"type": "string"}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [revision]
+              properties:
+                revision: { type: string }
+      responses:
+        "200": { description: Removed }
+        "401": { description: Authentication required }
+        "403": { description: Current enterprise owner required }
+        "404": { description: No period }
+        "409": { description: The revision is not the period's current one }
+        "429": { description: More than 10 removals in a minute }
+        "503": { description: "retention_unavailable" }
+  /enterprises/{enterpriseID}/retention/holds:
+    post:
+      operationId: setEnterpriseLegalHold
+      summary: Place or release a legal hold on a repository of the enterprise's organizations (owner)
+      description: "While held, no retention deletes what the repository holds (the enterprise's, or the repository's own retention of replaced reports) and no one may remove a session of it (409 legal_hold). Never refused for the plan. Recorded as enterprise.retention.hold_placed or hold_released with the repository's ID; placing a hold in place, or releasing none, records nothing. At most 30 a minute."
+      parameters:
+        - {"name": "enterpriseID", "in": "path", "required": true, "schema": {"type": "string"}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [repository_id, held]
+              properties:
+                repository_id: { type: string }
+                held: { type: boolean }
+      responses:
+        "200":
+          description: The retention settings with the hold. Not cached.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RetentionView" }
+        "401": { description: Authentication required }
+        "403": { description: Current enterprise owner required }
+        "404": { description: The repository does not belong to one of the enterprise's organizations }
+        "429": { description: More than 30 changes in a minute }
+        "503": { description: "retention_unavailable" }
 
   /organizations/{organizationID}/effective-policy:
     get:

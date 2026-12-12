@@ -647,14 +647,25 @@ func (s *Service) SetAnchoredSessionArchived(ctx context.Context, repo domain.Co
 // dropAnchoredContent deletes a conversation document that no stored report
 // of the repository names. A document still in use is left as it is.
 func (s *Service) dropAnchoredContent(ctx context.Context, store outbound.AnchoredSessionStore, repo, doc domain.ContentHash) error {
+	return dropAnchoredContentIn(ctx, store, s.blobs, repo, doc)
+}
+
+// dropAnchoredContentIn is dropAnchoredContent with the stores given. The
+// document goes through the blob store's deletion, so that its chunks are
+// freed by the orphan chunk cleanup and an object store's bodies are queued
+// for deletion when their blobs rows go.
+func dropAnchoredContentIn(ctx context.Context, store outbound.AnchoredSessionStore, blobs outbound.BlobStore, repo, doc domain.ContentHash) error {
 	if doc == "" {
 		return nil
+	}
+	if blobs == nil {
+		return fmt.Errorf("%w: document storage unavailable", domain.ErrConflict)
 	}
 	used, err := store.AnchoredContentInUse(ctx, repo, doc)
 	if err != nil || used {
 		return err
 	}
-	return s.blobs.DeleteDoc(ctx, repo, doc)
+	return blobs.DeleteDoc(ctx, repo, doc)
 }
 
 func (s *Service) anchoredRemovalStore() (outbound.AnchoredRemovalStore, error) {
@@ -720,6 +731,16 @@ func (s *Service) RemoveAnchoredSession(ctx context.Context, repo domain.Content
 		if own && session.Uploader != actor {
 			return none, errAnchoredArchiveNotOwn
 		}
+		// A repository under a legal hold keeps its sessions.
+		if holds, ok := s.meta.(outbound.EnterpriseRetentionStore); ok {
+			held, err := holds.ContentUnderLegalHold(bound, repo)
+			if err != nil {
+				return none, err
+			}
+			if held {
+				return none, domain.ErrLegalHold
+			}
+		}
 		// The session, then the sessions it spawned, each after its parent.
 		owned, err := store.ListAnchoredSessions(bound, repo, session.Uploader)
 		if err != nil {
@@ -739,59 +760,13 @@ func (s *Service) RemoveAnchoredSession(ctx context.Context, repo domain.Content
 				}
 			}
 		}
-		now := time.Now().UTC()
-		receipt := domain.AnchoredSessionRemovalReceipt{Removed: make([]domain.AnchoredSessionRemovalView, 0, len(doomed))}
-		// The reports of a removed session kept after a replacement go with
-		// it, and so does every document only they named.
-		keeper, keeps := s.meta.(outbound.AnchoredReplacedReportStore)
-		var replaced []domain.ContentHash
-		for _, each := range doomed {
-			if err := store.DeleteAnchoredSession(bound, repo, each.Provider, each.SessionID); err != nil {
-				return none, err
-			}
-			if keeps {
-				docs, err := keeper.ForgetReplacedAnchoredReports(bound, repo, each.Provider, each.SessionID)
-				if err != nil {
-					return none, err
-				}
-				replaced = append(replaced, docs...)
-			}
-			removal := domain.AnchoredSessionRemoval{RepoID: repo, Provider: each.Provider, SessionID: each.SessionID, Uploader: each.Uploader, RemovedBy: actor, RemovedAt: now}
-			if err := removals.PutAnchoredSessionRemoval(bound, removal); err != nil {
-				return none, err
-			}
-			receipt.Removed = append(receipt.Removed, removal.View(actor))
-		}
-		// The documents go after every report that named them is gone. One
-		// that cannot be deleted fails the removal as a whole, so that what
-		// the caller asked to be removed is never reported as removed while
-		// its conversation is still stored.
-		for _, each := range doomed {
-			for _, doc := range each.Body.Content.Docs() {
-				if err := s.dropAnchoredContent(bound, store, repo, doc); err != nil {
-					return none, err
-				}
-			}
-		}
-		for _, doc := range replaced {
-			if err := s.dropAnchoredContent(bound, store, repo, doc); err != nil {
-				return none, err
-			}
-		}
-		// What another account spawned in a removed session, and what that
-		// spawned in turn, rested on a spawn point that is gone.
-		left, err := store.ListRepositoryAnchoredSessions(bound, repo)
+		removed, err := removeAnchoredSessions(bound, s.meta, s.blobs, repo, doomed, actor, time.Now().UTC())
 		if err != nil {
 			return none, err
 		}
-		orphans := anchoredDescendants(left, doomed)
-		if len(orphans) > 0 {
-			if err := openAnchoredSessions(bound, s.meta, repo, nil, now); err != nil {
-				return none, err
-			}
-			if err := refreshAnchoredUsageOf(bound, s.meta, repo, orphans); err != nil {
-				return none, err
-			}
+		receipt := domain.AnchoredSessionRemovalReceipt{Removed: make([]domain.AnchoredSessionRemovalView, 0, len(removed))}
+		for _, removal := range removed {
+			receipt.Removed = append(receipt.Removed, removal.View(actor))
 		}
 		return receipt, nil
 	}
@@ -938,3 +913,74 @@ func (s *Service) AnchoredSessionContentAccess(ctx context.Context, repo domain.
 }
 
 var _ inbound.AnchoredSessions = (*Service)(nil)
+
+// removeAnchoredSessions removes the sessions of a repository in the
+// repository transaction bound, each after the session it was spawned in when
+// both are there: its report with its commit links, summaries and open
+// ranges, the reports of it kept after a replacement, and then every
+// conversation document of theirs that no report of the repository names any
+// more. Each removal is remembered, by remover, so that no report is taken
+// for it again until it is allowed again. What another account spawned in a
+// removed session rested on a spawn point that is gone: the publication rule
+// runs again, and the open flags of its usage follow. One document that
+// cannot be deleted fails the whole removal, so that a session is never
+// reported removed while its conversation is still stored.
+func removeAnchoredSessions(bound context.Context, meta outbound.MetadataStore, blobs outbound.BlobStore, repo domain.ContentHash, doomed []domain.AnchoredSession, remover string, now time.Time) ([]domain.AnchoredSessionRemoval, error) {
+	store, ok := meta.(outbound.AnchoredSessionStore)
+	if !ok {
+		return nil, fmt.Errorf("%w: anchored session storage unavailable", domain.ErrConflict)
+	}
+	removals, ok := meta.(outbound.AnchoredRemovalStore)
+	if !ok {
+		return nil, fmt.Errorf("%w: removal storage unavailable", domain.ErrConflict)
+	}
+	removed := make([]domain.AnchoredSessionRemoval, 0, len(doomed))
+	// The reports of a removed session kept after a replacement go with
+	// it, and so does every document only they named.
+	keeper, keeps := meta.(outbound.AnchoredReplacedReportStore)
+	var replaced []domain.ContentHash
+	for _, each := range doomed {
+		if err := store.DeleteAnchoredSession(bound, repo, each.Provider, each.SessionID); err != nil {
+			return nil, err
+		}
+		if keeps {
+			docs, err := keeper.ForgetReplacedAnchoredReports(bound, repo, each.Provider, each.SessionID)
+			if err != nil {
+				return nil, err
+			}
+			replaced = append(replaced, docs...)
+		}
+		removal := domain.AnchoredSessionRemoval{RepoID: repo, Provider: each.Provider, SessionID: each.SessionID, Uploader: each.Uploader, RemovedBy: remover, RemovedAt: now}
+		if err := removals.PutAnchoredSessionRemoval(bound, removal); err != nil {
+			return nil, err
+		}
+		removed = append(removed, removal)
+	}
+	// The documents go after every report that named them is gone.
+	for _, each := range doomed {
+		for _, doc := range each.Body.Content.Docs() {
+			if err := dropAnchoredContentIn(bound, store, blobs, repo, doc); err != nil {
+				return nil, err
+			}
+		}
+	}
+	for _, doc := range replaced {
+		if err := dropAnchoredContentIn(bound, store, blobs, repo, doc); err != nil {
+			return nil, err
+		}
+	}
+	left, err := store.ListRepositoryAnchoredSessions(bound, repo)
+	if err != nil {
+		return nil, err
+	}
+	orphans := anchoredDescendants(left, doomed)
+	if len(orphans) > 0 {
+		if err := openAnchoredSessions(bound, meta, repo, nil, now); err != nil {
+			return nil, err
+		}
+		if err := refreshAnchoredUsageOf(bound, meta, repo, orphans); err != nil {
+			return nil, err
+		}
+	}
+	return removed, nil
+}

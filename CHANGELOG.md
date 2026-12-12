@@ -9,6 +9,22 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- Enterprise retention policy (migration 0201): an Enterprise owner sets a
+  retention period of 30 to 3650 days in **Settings → Retention period**, and
+  the server removes the sessions of the repositories of the enterprise's
+  organizations whose report was last uploaded longer ago, as a removal from
+  the server does (remembered, with their conversations; object store bodies
+  are queued for deletion), and the reports kept after a replacement that were
+  replaced longer ago. The page counts what a period would delete before it is
+  saved; a first or shorter period needs a confirmation and deletes nothing
+  for 7 days. An owner can place a legal hold on a repository: no retention
+  deletes what it holds and no one may remove a session of it (409
+  `legal_hold`). Runs take one enterprise at a time under a lease, at most 500
+  sessions each, and each change, hold and run that deleted something is in
+  the enterprise's audit log by counts. The worker runs in the API process
+  without external workers. The pricing page lists retention policies as
+  included. Apply 0201 and run `schemas/db/runtime_rights/0201.sql` right
+  after it.
 - SCIM 2.0 provisioning for an enterprise (RFC 7643, RFC 7644): an owner
   creates bearer tokens for the identity provider in **Settings → SCIM
   provisioning** (shown once, stored hashed, at most five, revocable, with
