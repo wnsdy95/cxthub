@@ -934,12 +934,120 @@ func claudeResultTokens(content json.RawMessage) []string {
 // scopeMemo remembers which folders are inside the repository: records name
 // the same few folders over and over.
 type scopeMemo struct {
-	scope domain.SessionRecordScope
-	known map[string]bool
+	scope     domain.SessionRecordScope
+	known     map[string]bool
+	elsewhere map[string]bool
+	// commons are the Git common directories of the repository's worktrees,
+	// read once; otherSeen says a folder was found in another checkout.
+	commons   []os.FileInfo
+	commonsOK bool
+	otherSeen bool
 }
 
 func newScopeMemo(scope domain.SessionRecordScope) *scopeMemo {
-	return &scopeMemo{scope: scope, known: map[string]bool{}}
+	return &scopeMemo{scope: scope, known: map[string]bool{}, elsewhere: map[string]bool{}}
+}
+
+// inOtherCheckout says whether folder is, now, inside a Git checkout of
+// another repository directory than this repository's (a second clone of
+// the same origin, say) that is set up with cxt itself, so that it uploads
+// its own sessions: such a folder is that checkout's, never a removed
+// worktree of this one. Checkouts are told apart by their Git common
+// directory, not by how a path is spelled, so a link or a file system that
+// ignores case does not make this repository's own folder another's. A
+// folder that no longer exists, one in a checkout not set up, and one whose
+// checkout cannot be read stay with the remote address fallback.
+func (m *scopeMemo) inOtherCheckout(folder string) bool {
+	if folder == "" || !filepath.IsAbs(folder) {
+		return false
+	}
+	if other, known := m.elsewhere[folder]; known {
+		return other
+	}
+	other := false
+	if info, err := os.Stat(folder); err == nil && info.IsDir() {
+		for dir := filepath.Clean(folder); ; {
+			if _, err := os.Lstat(filepath.Join(dir, ".git")); err == nil {
+				other = m.otherRepository(dir)
+				break
+			}
+			parent := filepath.Dir(dir)
+			if parent == dir {
+				break
+			}
+			dir = parent
+		}
+	}
+	m.elsewhere[folder] = other
+	m.otherSeen = m.otherSeen || other
+	return other
+}
+
+// otherRepository says whether the checkout at dir belongs to another Git
+// repository directory than the scope's, and is set up with cxt.
+func (m *scopeMemo) otherRepository(dir string) bool {
+	if !m.commonsOK {
+		m.commonsOK = true
+		for _, root := range m.scope.Folders {
+			if common := gitCommonDir(filepath.FromSlash(root)); common != "" {
+				if info, err := os.Stat(common); err == nil {
+					m.commons = append(m.commons, info)
+				}
+			}
+		}
+	}
+	if len(m.commons) == 0 {
+		return false
+	}
+	common := gitCommonDir(dir)
+	info, err := os.Stat(common)
+	if common == "" || err != nil {
+		return false
+	}
+	for _, mine := range m.commons {
+		if os.SameFile(mine, info) {
+			return false
+		}
+	}
+	setUp := func(root string) bool {
+		head, err := os.Lstat(filepath.Join(root, ".cxt", "HEAD"))
+		return err == nil && head.Mode().IsRegular()
+	}
+	return setUp(dir) || filepath.Base(common) == ".git" && setUp(filepath.Dir(common))
+}
+
+// gitCommonDir is the Git common directory of the checkout at dir, read
+// from its .git folder or file as Git writes them; empty when it cannot be
+// read.
+func gitCommonDir(dir string) string {
+	dotGit := filepath.Join(dir, ".git")
+	info, err := os.Lstat(dotGit)
+	if err != nil {
+		return ""
+	}
+	if info.IsDir() {
+		return dotGit
+	}
+	b, err := os.ReadFile(dotGit)
+	if err != nil || len(b) > 4096 {
+		return ""
+	}
+	gitDir, ok := strings.CutPrefix(strings.TrimSpace(string(b)), "gitdir:")
+	if !ok {
+		return ""
+	}
+	gitDir = strings.TrimSpace(gitDir)
+	if !filepath.IsAbs(gitDir) {
+		gitDir = filepath.Join(dir, gitDir)
+	}
+	if c, err := os.ReadFile(filepath.Join(gitDir, "commondir")); err == nil && len(c) < 4096 {
+		common := strings.TrimSpace(string(c))
+		if !filepath.IsAbs(common) {
+			common = filepath.Join(gitDir, common)
+		}
+		return filepath.Clean(common)
+	}
+	return filepath.Clean(gitDir)
 }
 
 func (m *scopeMemo) holds(folder string) bool {

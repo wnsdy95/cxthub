@@ -524,3 +524,63 @@ INSERT INTO thread_items VALUES ('unrelated','t3','a',1,3000,json_object('type',
 		t.Fatalf("changed layout: batch=%+v err=%v", batch, err)
 	}
 }
+
+// A thread recorded with the repository's origin, in a folder that is now
+// inside another Git checkout set up with cxt, is that checkout's: it is not
+// taken for a removed worktree of this one. A checkout not set up, and this
+// repository's own folder reached through a link, keep the fallback.
+func TestCodexRecordsLeavesAnotherCloneOfTheOrigin(t *testing.T) {
+	base := t.TempDir()
+	mkdir := func(parts ...string) string {
+		dir := filepath.Join(append([]string{base}, parts...)...)
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		return dir
+	}
+	mine := mkdir("mine")
+	mkdir("mine", ".git")
+	other := mkdir("other")
+	mkdir("other", ".git")
+	mkdir("other", ".cxt")
+	if err := os.WriteFile(filepath.Join(other, ".cxt", "HEAD"), []byte("cxt\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	mkdir("other", "pkg")
+	plain := mkdir("plain")
+	mkdir("plain", ".git")
+	link := filepath.Join(base, "link")
+	if err := os.Symlink(mine, link); err != nil {
+		t.Skip("no symbolic links here")
+	}
+	scope := domain.SessionRecordScope{Folders: []string{filepath.ToSlash(mine)}, Origin: testScope.Origin}
+	origin := "git@example.test:team/app.git"
+	home := codexHome(t, "state_5.sqlite", "thread_history_1.sqlite")
+	fixture := &codexFixture{
+		threads: []map[string]any{
+			codexThreadRow("removed-worktree", "/gone/app-old", origin, "paginated"),
+			codexThreadRow("set-up-clone", filepath.Join(other, "pkg"), origin, "paginated"),
+			codexThreadRow("plain-clone", plain, origin, "paginated"),
+			codexThreadRow("through-a-link", link, origin, "paginated"),
+		},
+	}
+	reader := &CodexRecords{home: home, rows: fixture.rows, normalize: testNormalize}
+	batch, err := reader.ReadSessionRecords(context.Background(), scope)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]domain.SessionScopeRule{}
+	for _, session := range batch.Sessions {
+		got[session.ID] = session.Scope
+	}
+	want := map[string]domain.SessionScopeRule{"removed-worktree": domain.SessionScopeOriginURL, "plain-clone": domain.SessionScopeOriginURL, "through-a-link": domain.SessionScopeOriginURL}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("scopes = %v", got)
+	}
+	// The reader with a cache decides by the same rule, and remembers it saw
+	// another checkout.
+	inScope := newScopeMemo(scope)
+	if rule := codexScopeRule(codexThread{ID: "t", Cwd: other, OriginURL: &origin}, nil, inScope, scope, testNormalize); rule != "" || !inScope.otherSeen {
+		t.Fatalf("rule %q, other seen %v", rule, inScope.otherSeen)
+	}
+}

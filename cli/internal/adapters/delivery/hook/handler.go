@@ -81,6 +81,13 @@ type Handler struct {
 	claim       func(ctx context.Context, provider, event string, input []byte) bool
 	projectHook func(provider, event string) bool
 	noteRun     func(provider string)
+	// adopt starts the detached connection of a Git checkout where cxt is
+	// not set up, when its Git origin belongs to a CXTHub repository.
+	adopt func(worktree string)
+	// notice takes, once, what a session in a checkout cxt just connected
+	// is told about it; pending holds it until it is written.
+	notice  func(worktree string) string
+	pending string
 	// user says the hook runs from the user-level settings (--event <Name>@user).
 	user   bool
 	stdin  io.Reader // for testing. nil means os.Stdin (no read from terminal)
@@ -110,6 +117,17 @@ func (h *Handler) WithRepositories(repositories func(ctx context.Context, cwd st
 // remembers that a tool ran a hook.
 func (h *Handler) WithOnce(claim func(ctx context.Context, provider, event string, input []byte) bool, projectHook func(provider, event string) bool, noteRun func(provider string)) *Handler {
 	h.claim, h.projectHook, h.noteRun = claim, projectHook, noteRun
+	return h
+}
+
+// WithAdopt makes a hook in a Git checkout where cxt is not set up start
+// the detached adoption of that checkout (cxt git-hook adopt). The hook
+// itself only starts it; the checkout is connected, if at all, for the next
+// event.
+// notice gives, once, what the first session in a checkout cxt connected
+// is told: which CXTHub repository and how to keep a checkout out.
+func (h *Handler) WithAdopt(adopt func(worktree string), notice func(worktree string) string) *Handler {
+	h.adopt, h.notice = adopt, notice
 	return h
 }
 
@@ -207,10 +225,24 @@ func (h *Handler) run(ctx context.Context, provider domain.ProviderKind, event s
 			return nil
 		}
 		_ = githooks.EnsureIgnored(state.Root)
-		return h.act(ctx, provider, event, cwd, input, p.SessionID, []string{cwd}, cwd, false)
+		if h.notice != nil && (event == "SessionStart" || event == "UserPromptSubmit") {
+			h.pending = h.notice(state.WorktreeRoot)
+		}
+		err := h.act(ctx, provider, event, cwd, input, p.SessionID, []string{cwd}, cwd, false)
+		if h.pending != "" {
+			if werr := h.writeContext(event, nil); err == nil {
+				err = werr
+			}
+		}
+		return err
 	}
 	if !everywhere && state.GitRepository && state.Exists {
 		_ = githooks.EnsureIgnored(state.Root)
+	}
+	// A checkout of a repository already on CXTHub is connected without
+	// setup; a .cxt that Git tracks came with the clone and is never adopted.
+	if h.adopt != nil && state.GitRepository && !state.Exists && state.WorktreeRoot != "" {
+		h.adopt(state.WorktreeRoot)
 	}
 	if h.repositories == nil {
 		return nil
@@ -306,6 +338,10 @@ func (h *Handler) giveSummary(ctx context.Context, summaries inbound.BranchSumma
 }
 
 func (h *Handler) writeContext(event string, entries []string) error {
+	if h.pending != "" {
+		entries = append([]string{h.pending}, entries...)
+		h.pending = ""
+	}
 	if len(entries) == 0 {
 		return nil
 	}

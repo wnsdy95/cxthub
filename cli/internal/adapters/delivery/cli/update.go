@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/wnsdy95/cxthub-cli/internal/adapters/agenthooks"
 	"github.com/wnsdy95/cxthub-cli/internal/adapters/platform"
 	"github.com/wnsdy95/cxthub-cli/internal/domain"
 	"github.com/wnsdy95/cxthub-cli/internal/ports/inbound"
@@ -75,6 +76,16 @@ func RunUpdate(ctx context.Context, u inbound.SelfUpdater, rest []string, uio Up
 		fmt.Fprintln(w, domain.FailureNotice(runtime.GOOS, report.Outcome, report.Newest, report.Running, "", "", ""))
 	default:
 		fmt.Fprintf(w, "cxt %s is the newest release and is installed.\n", report.Running)
+	}
+	// The agent hooks in the home folder are repaired by the cxt that runs
+	// from now on: after an install, the new program's collector does it
+	// (at once when it changed HooksVersion); otherwise this one does now.
+	if report.Outcome != domain.OutcomeInstalled {
+		for _, result := range agenthooks.EnsureUserHooks(agentHookProgram()) {
+			if result.Changed() || result.Err != nil {
+				fmt.Fprintln(w, result.Describe())
+			}
+		}
 	}
 	return nil
 }
