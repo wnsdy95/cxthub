@@ -29,6 +29,7 @@ type IdentityService struct {
 	federation               *federationConfig
 	saml                     *samlConfig
 	auditSink                *auditSinkConfig
+	scim                     *scimConfig
 	auditSinkMail            auditSinkMailLimiter
 	enterpriseSettings       EnterpriseSettingsPolicy
 	repositoryStorage        RepositoryStoragePolicy

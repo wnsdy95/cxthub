@@ -109,6 +109,10 @@ func serve(ctx context.Context, args []string) error {
 	if err := requireAuditSinkRights(ctx, st); err != nil {
 		return err
 	}
+	if err := requireSCIMRights(ctx, st); err != nil {
+		return err
+	}
+	idSvc.WithSCIM(publicURL)
 	vault, err := federation.ConfiguredVault(os.Getenv("CXT_IDENTITY_ENCRYPTION_KEY"), os.Getenv("CXT_IDENTITY_ENCRYPTION_KEYRING"))
 	if err != nil {
 		return fmt.Errorf("invalid identity encryption key configuration")
@@ -305,6 +309,26 @@ func buildReadIndexes(ctx context.Context, args []string) error {
 // queues for them, so without them every enterprise change, and the sign-ins
 // of an enterprise that requires SSO, would fail. A store without audit
 // sinks (the FS development store) needs nothing.
+// requireSCIMRights refuses to start the API while its database account
+// lacks the rights of migration 0200's script: every OIDC or SAML
+// verification reads the provisioned identities.
+func requireSCIMRights(ctx context.Context, st any) error {
+	scim, ok := st.(interface {
+		SCIMRightsMissing(context.Context) ([]string, error)
+	})
+	if !ok {
+		return nil
+	}
+	missing, err := scim.SCIMRightsMissing(ctx)
+	if err != nil {
+		return fmt.Errorf("check the SCIM rights: %w", err)
+	}
+	if len(missing) > 0 {
+		return fmt.Errorf("the API's database account lacks %s: run schemas/db/runtime_rights/0200.sql as the migration principal (docs/DATABASE_MIGRATIONS.md, Upgrading to 0200)", strings.Join(missing, ", "))
+	}
+	return nil
+}
+
 func requireAuditSinkRights(ctx context.Context, st any) error {
 	sinks, ok := st.(interface {
 		AuditSinkRightsMissing(context.Context) ([]string, error)

@@ -138,6 +138,52 @@ func TestPGAuditSinkRightsMissingUntilTheScriptRuns(t *testing.T) {
 	}
 }
 
+// The script of 0200 gives the SCIM tokens and provisioned identities only to
+// the account that writes repos: the MCP server neither serves SCIM nor
+// completes a verification.
+func TestPGRuntimeRights0200GiveSCIMOnlyToWriters(t *testing.T) {
+	checkPGRuntimeRights(t, runtimeRights0200, false)
+}
+
+// The API refuses to start while its account lacks the rights of 0200:
+// before the script the check names each one, after it none.
+func TestPGSCIMRightsMissingUntilTheScriptRuns(t *testing.T) {
+	fixture, storage := migrationVerificationStorePG(t)
+	if _, err := storage.ApplyPublicMigrations(fixture.ctx, migrationVerificationBundlePG); err != nil {
+		t.Fatal(err)
+	}
+	writer := runtimeRightsAccount(t, fixture, "cxt_rights_writer_")
+	if _, err := fixture.observer.Exec(fixture.ctx, "GRANT SELECT, INSERT, UPDATE ON public.repos TO "+pgx.Identifier{writer}.Sanitize()); err != nil {
+		t.Fatal(err)
+	}
+	config := fixture.config.Copy()
+	config.ConnConfig.RuntimeParams["search_path"] = "public"
+	config.ConnConfig.RuntimeParams["role"] = writer
+	pool, err := pgxpool.NewWithConfig(fixture.ctx, config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	account := &PostgresStore{pool: pool}
+	t.Cleanup(account.Close)
+	missing, err := account.SCIMRightsMissing(fixture.ctx)
+	if err != nil || len(missing) != 7 || missing[0] != "SELECT on enterprise_scim_tokens" || missing[6] != "DELETE on enterprise_scim_users" {
+		t.Fatalf("before the script: %q %v", missing, err)
+	}
+	script, err := os.ReadFile(runtimeRights0200)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := fixture.observer.Exec(fixture.ctx, string(script)); err != nil {
+		t.Fatal(err)
+	}
+	if missing, err = account.SCIMRightsMissing(fixture.ctx); err != nil || len(missing) != 0 {
+		t.Fatalf("after the script: %q %v", missing, err)
+	}
+	if missing, err = storage.SCIMRightsMissing(fixture.ctx); err != nil || len(missing) != 0 {
+		t.Fatalf("the owner: %q %v", missing, err)
+	}
+}
+
 // checkPGRuntimeRights runs the script twice; readersRead says whether an
 // account that only reads repos is to read the script's tables.
 func checkPGRuntimeRights(t *testing.T, path string, readersRead bool) {
@@ -380,7 +426,7 @@ func TestPGRuntimeRights0179CountStorageByRepository(t *testing.T) {
 // or no account but the owner may use repos.
 func TestPGRuntimeRightsRefuseWhatTheyCannotDo(t *testing.T) {
 	fixture, storage := migrationVerificationStorePG(t)
-	scripts := map[string]string{runtimeRights0161: "apply migrations 0161 to 0170 first", runtimeRights0172: "apply migration 0172 first", runtimeRights0173: "apply migration 0173 first", runtimeRights0175: "apply migration 0175 first", runtimeRights0176: "apply migration 0176 first", runtimeRights0179: "apply migration 0179 first", runtimeRights0180: "apply migration 0180 first", runtimeRights0181: "apply migration 0181 first", runtimeRights0182: "apply migration 0182 first", runtimeRights0196: "apply migration 0196 first", runtimeRights0197: "apply migration 0197 first"}
+	scripts := map[string]string{runtimeRights0161: "apply migrations 0161 to 0170 first", runtimeRights0172: "apply migration 0172 first", runtimeRights0173: "apply migration 0173 first", runtimeRights0175: "apply migration 0175 first", runtimeRights0176: "apply migration 0176 first", runtimeRights0179: "apply migration 0179 first", runtimeRights0180: "apply migration 0180 first", runtimeRights0181: "apply migration 0181 first", runtimeRights0182: "apply migration 0182 first", runtimeRights0196: "apply migration 0196 first", runtimeRights0197: "apply migration 0197 first", runtimeRights0200: "apply migration 0200 first"}
 	for path, missing := range scripts {
 		script, err := os.ReadFile(path)
 		if err != nil {

@@ -312,6 +312,18 @@ operator's machine with the migration principal's `CXT_POSTGRES_DSN`, as for
 [Upgrading to 0192](../docs/DATABASE_MIGRATIONS.md#upgrading-to-0192) and
 [custom contracts](../docs/PRICING.md#custom-contracts).
 
+### Upgrading to 0200
+
+Migration 0200 adds the tables of SCIM provisioning (identity provider tokens
+and provisioned identities). The window is the one for 0187, with
+`schemas/db/runtime_rights/0200.sql` as the rights script (or the rights job,
+which runs every script). The API of this release checks those rights at
+start and does not start without them (its log names the script): completing
+an OIDC or SAML verification reads the provisioned identities. Run the rights
+step before starting it. Nothing new is configured. See
+[Upgrading to 0200](../docs/DATABASE_MIGRATIONS.md#upgrading-to-0200) and
+[SCIM provisioning](../docs/ENTERPRISE_IDENTITY.md#scim-provisioning).
+
 ### Upgrading a 0192 database to 0193
 
 Migration 0193 adds the tables of enterprises' audit sinks (delivery of the

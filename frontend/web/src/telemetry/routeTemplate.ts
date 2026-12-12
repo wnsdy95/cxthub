@@ -30,6 +30,7 @@ function templateOfRoute(route: Route): string {
     case 'repositoryId': return '/w/:id';
     case 'user': return '/:username';
     case 'enterprise': return '/enterprises/:slug';
+    case 'enterpriseJoin': return '/enterprises/:slug/join';
     case 'invite': return '/invite/:token';
     case 'settingRequest': return '/settings/requests/:id';
     case 'device': return '/login/device';

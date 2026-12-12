@@ -55,10 +55,10 @@ and offline tooling; production roots do not receive its apply capability.
 
 ## Current release catalog
 
-This source release requires the complete 196-file SQL bundle, from
-`0001_init.sql` through `0197_blob_remote_bodies.sql` (0186 is not used).
-Its catalog digest is
-`9123cfed5c018ddc0a1674e4a50aeba1af9a677ef5d5f1bbc619967c442971ce`, matching
+This source release requires the complete 197-file SQL bundle, from
+`0001_init.sql` through `0200_enterprise_scim.sql` (0186, 0198 and 0199 are
+not used). Its catalog digest is
+`fa97ecf61fd08c8f0d5e341e7817e10ba0f6efc65f9e61fae13af68776f245f5`, matching
 `releasedMigrationCatalogSHA256` in
 `backend/internal/adapters/store/migration_manifest.go`. Ship that exact bundle
 with the corresponding API, MCP, worker and operator artifacts. The current
@@ -583,6 +583,20 @@ nothing (the log says `permission denied for function
 cxt_release_deleted_repository`, or the organization's or enterprise's);
 every other request works.
 
+Migration 0200 creates two tables, `enterprise_scim_tokens` and
+`enterprise_scim_users`: the tokens an enterprise's identity provider uses for
+SCIM (only their hashes) and the identities it provisioned. Its script gives a
+principal that writes `repos` read, insert and update rights on both and
+delete on `enterprise_scim_users` (the identity provider deletes identities;
+tokens are revoked, never deleted), and a principal that only reads `repos`
+(the MCP server's) nothing. The API checks these rights at start and refuses
+to start without them, naming this script: every OIDC or SAML verification
+reads the provisioned identities.
+
+```sh
+psql "$CXT_POSTGRES_DSN" -v ON_ERROR_STOP=1 -f schemas/db/runtime_rights/0200.sql
+```
+
 ## Operator image and invocation
 
 `deploy/Dockerfile.migrate` builds only the PostgreSQL-tagged `cxt-admin` executable
@@ -792,6 +806,45 @@ with its owners and rights, rotate the epoch of every restored repository as
 for [Upgrading to 0171](#upgrading-to-0171), and start the previous release
 against it. What was written after the backup is lost; the usage comes back
 when each cxt uploads its sessions again.
+
+### Upgrading to 0200
+
+A database that holds 0197 needs only 0200 (0198 and 0199 are not used in
+this bundle). It adds two empty tables, `enterprise_scim_tokens` and
+`enterprise_scim_users`, and changes no row; from this release completing an
+OIDC or SAML verification also reads `enterprise_scim_users` (see [SCIM
+provisioning](ENTERPRISE_IDENTITY.md#scim-provisioning)). Creating two empty
+tables takes no lock on an existing table and runs in milliseconds at any
+database size, so the window is short, but it is a window: the API and MCP
+are stopped from before `--apply` until the rights step has run.
+
+The window is the one for [0187](#upgrading-to-0187) with this release's
+rights step: stop the API and MCP of the previous release, take a schema-only
+backup with rights, apply with the operator image of this release
+(`{"mode":"apply","applied":1,"verified":true}`), run
+`schemas/db/runtime_rights/0200.sql` as the migration principal (one `NOTICE`
+per principal with rights on `repos`), check without `--apply`, and deploy
+both services of this release. **Without the rights step the API of this
+release does not start**: it checks its account's rights on both tables at
+start and stops with `the API's database account lacks SELECT on
+enterprise_scim_tokens, ...: run schemas/db/runtime_rights/0200.sql`. Were it
+to run without them, no OIDC or SAML verification would complete. Run the
+script, then start the API again. SCIM needs no new configuration.
+
+To see that it worked, as the operator:
+
+```sql
+SELECT version FROM schema_migrations WHERE version = '0200_enterprise_scim.sql';
+SELECT r.rolname, has_table_privilege(r.oid, 'public.enterprise_scim_users', 'SELECT'),
+       has_table_privilege(r.oid, 'public.enterprise_scim_users', 'DELETE')
+  FROM pg_roles r
+ WHERE r.oid IN (SELECT (aclexplode(c.relacl)).grantee FROM pg_class c WHERE c.oid = 'public.repos'::regclass);
+```
+
+0200 cannot be rolled back by deploying the previous release: its API, MCP and
+`cxt-admin migrate` verify the migration catalog at start and refuse a
+database that holds 0200 (`schema mismatch`). Going back means restoring the
+backup taken before `--apply`.
 
 ### Upgrading to 0197
 

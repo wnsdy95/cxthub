@@ -9,6 +9,28 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- SCIM 2.0 provisioning for an enterprise (RFC 7643, RFC 7644): an owner
+  creates bearer tokens for the identity provider in **Settings → SCIM
+  provisioning** (shown once, stored hashed, at most five, revocable, with
+  their last use), and the provider calls
+  `/api/v1/scim/v2/enterprises/{id}/Users` (list with `userName`,
+  `externalId` or `id eq` filters, create, get, replace, PATCH, delete) and
+  `ServiceProviderConfig`, `ResourceTypes` and `Schemas`, with ETags and
+  `If-Match`, the SCIM error format, a 64 KiB body limit and 600 requests a
+  minute per enterprise. A provisioned identity is not an account: it links
+  only to the account whose OIDC or SAML binding in the enterprise verified
+  the same subject as its `externalId` (never by e-mail), and that account is
+  an enterprise member while the identity is active. A provisioned person
+  verifies from the enterprise's join page. Deactivating or deleting the
+  identity removes the account's memberships in the enterprise and its
+  organizations and its direct grants on their repositories, and revokes its
+  CLI and MCP approvals for the enterprise; the last owner and repository
+  creators are kept and shown. Every change is audited. Groups are not
+  supported yet. Migration 0200 adds the tables; run
+  `schemas/db/runtime_rights/0200.sql` after it (the API does not start
+  without those rights). Setup for Okta and Microsoft Entra ID is in
+  `docs/ENTERPRISE_IDENTITY.md`.
+
 - The web app can delete a repository, an organization or an enterprise from
   its settings, for those the server allows, after the name is typed.
 - The web app shows the CXTHub logo as its browser tab icon and as the icon

@@ -40,7 +40,8 @@ through the outbound resolver port, never through a production bypass flag.
 The API can configure an Enterprise OIDC provider and explicitly link an existing
 CXTHub account to its signed issuer/subject. This is browser identity verification,
 not mandatory SSO enforcement or a new unauthenticated sign-in method. Existing
-repository grants remain authoritative. SCIM and enforced access policies remain separate work.
+repository grants remain authoritative. Enforced access policies remain separate work;
+[SCIM provisioning](#scim-provisioning) builds on these bindings.
 
 Operator setup: set `CXT_IDENTITY_ENCRYPTION_KEY` in the API service environment
 (or its private `.env`) to a cryptographically random, base64-encoded 32-byte key.
@@ -57,7 +58,10 @@ checks discovery and does not assert that client credentials have successfully
 logged in. A real authorization flow tests those credentials. Only public HTTPS
 provider endpoints on port 443 are supported; private-network IdPs are rejected.
 
-Members of the Enterprise or its organizations can verify their current browser.
+Members of the Enterprise or its organizations can verify their current browser,
+and so can a person the enterprise's identity provider provisioned (see
+[SCIM provisioning](#scim-provisioning)): their verification is kept only if its
+subject is a provisioned identity's `externalId`.
 The initial explicit account link requires a CXTHub login within 10 minutes.
 Subsequent verification must return the same external subject; matching email
 never merges accounts or replaces a binding. Reconfiguration changes the revision
@@ -443,6 +447,139 @@ process, which holds the identity key. The API is `GET` and `PUT
 `.../audit-sink/remove`; changes, tests and removals are limited to 10 a
 minute per account.
 
+## SCIM provisioning
+
+An Enterprise's identity provider provisions people over SCIM 2.0
+([RFC 7643](https://www.rfc-editor.org/rfc/rfc7643.html),
+[RFC 7644](https://www.rfc-editor.org/rfc/rfc7644.html)). Owners and admins find
+it in **Settings → SCIM provisioning**; only owners create and revoke tokens.
+
+**What a provisioned identity is.** The provider creates an identity (a SCIM
+User) with a `userName` and an `externalId`: the provider's subject for the
+person. It is not an account and grants nothing by itself. A CXTHub account is
+linked to it only through the existing verification: when the account's OIDC
+or SAML binding in this Enterprise has a verified subject equal to
+`externalId`. **Matching e-mail or user name never links an account or creates
+a binding**, as for OIDC and SAML. While the identity is active its linked
+account is a member of the Enterprise (role member; an account that already
+holds a role keeps it). An identity whose subject is already bound links at
+once; otherwise the person opens the join page (`/enterprises/<slug>/join`,
+shown in settings), signs in to CXTHub and verifies with OIDC or SAML there.
+Anyone signed in may start that verification while the Enterprise has an
+active identity without an account; it is kept only if the verified subject
+is one of those identities, otherwise it is rolled back and leaves no binding.
+One account links to at most one identity per Enterprise, and an identity to
+one account.
+
+**Deprovisioning.** `active: false` (PATCH or PUT) or DELETE removes the linked
+account's access in this Enterprise, in the same transaction as the change and
+its audit events:
+
+- its memberships in the Enterprise's organizations, with their teams, and its
+  direct grants on those organizations' repositories, so REST, the CLI and MCP
+  no longer reach them (organization audit `organization.member.removed`, with
+  the token in the reason);
+- its membership in the Enterprise (and its owner recovery code);
+- its CLI and MCP identity approvals for the Enterprise
+  (`enterprise.credential.revoked` for each).
+
+The account, its personal repositories, its data, its sessions and tokens, and
+its OIDC/SAML binding stay; nothing is deleted. Three things are kept on
+purpose and recorded as `enterprise.scim.deprovision_kept`: the last owner of
+the Enterprise, the last owner of an organization, and the creator of a
+repository in one of its organizations (creator access is not a grant to
+remove; transfer the repository). Settings show what a deactivated identity's
+account still holds, so an owner can resolve it. Reactivation gives back the
+Enterprise membership only; organization memberships are given again by their
+owners (SCIM Groups are not supported yet). An identity whose `externalId`
+changes is deprovisioned from its old account and relinked by the new subject.
+
+**Tokens.** A token (`cxtscim_` and 64 hexadecimal digits) is shown once; only
+its SHA-256 hash is stored. An Enterprise holds at most five unrevoked tokens,
+each with a name, its creator, its creation and last use (recorded at most once
+a minute) and, once revoked, who revoked it. A revoked token never works again,
+including a request it authenticated a moment before: every write rechecks the
+token in its transaction. A token works only for its own Enterprise's base
+URL. Creating a token needs the Enterprise subscription (402); tokens in place
+keep provisioning and deprovisioning while the plan has lapsed, and revoking is
+always allowed. Token changes are recorded as `enterprise.scim.token_created`
+and `.token_revoked`.
+
+**The service.** The base URL is `<origin>/api/v1/scim/v2/enterprises/<enterprise ID>`:
+
+- `Users`: list (`filter` with `userName eq`, `externalId eq` or `id eq`;
+  `startIndex`, `count` up to 100), create, get, replace (PUT), PATCH (`add`,
+  `replace`, `remove`; with or without a path, all operations or none) and
+  DELETE. `userName` is unique without regard to case, `externalId` exactly;
+  a repeat answers 409 `uniqueness`.
+- `ServiceProviderConfig`, `ResourceTypes` and `Schemas` describe exactly
+  that: patch, filter and ETags supported; bulk, sort and password change not.
+- Kept attributes: `userName`, `externalId`, `active`, `displayName`, `name`
+  (`formatted`, `givenName`, `familyName`) and `emails`, for display only.
+  Other attributes (the enterprise extension, roles, a password) are accepted
+  and ignored. `userName` and `externalId` cannot be removed.
+- Every resource carries `meta.version` and an `ETag` (`W/"<n>"`); PUT, PATCH
+  and DELETE honour `If-Match` (412 when it names another version).
+- Errors use the SCIM error format (`application/scim+json`, `status`,
+  `scimType`). Bodies are `application/scim+json` or `application/json` up to
+  64 KiB (413 beyond). Each Enterprise's service takes 600 requests a minute
+  (429 with `Retry-After`). Every resource, discovery included, needs the
+  token; session cookies are ignored. Groups answer 404.
+
+Audit events (never attribute values): `enterprise.scim.user_provisioned`,
+`.user_updated`, `.user_deactivated`, `.user_reactivated`, `.user_deleted`,
+`.user_linked`, `.member_added`, `.deprovisioned` and `.deprovision_kept`, with
+the token (`scim:<token ID>`) as the actor; a link made by a verification names
+the account. A provisioned identity without an account counts as no seat.
+
+This is PostgreSQL-only (the FS development store reports SCIM unavailable).
+Apply migration 0200 and run `schemas/db/runtime_rights/0200.sql` before the
+compatible API starts; the API refuses to start without those rights, because
+every OIDC or SAML verification reads the provisioned identities.
+
+### Identity provider setup
+
+`externalId` must be the subject your OIDC or SAML connection asserts for the
+person. Check one person end to end before provisioning everyone: provision
+them, open the join page as them, and see the identity become **Linked**.
+
+**Okta** (SCIM 2.0 app integration):
+
+1. In the app integration's **General** tab enable SCIM provisioning. Under
+   **Provisioning → Integration** set the SCIM connector base URL to the base
+   URL from CXTHub settings, the unique identifier field to `userName`, the
+   provisioning actions to push new users and profile updates, and the
+   authentication mode to HTTP header with the CXTHub token as the bearer
+   token. **Test Connector Configuration** reads `ServiceProviderConfig` and
+   lists users.
+2. Under **Provisioning → To App** enable Create Users, Update User Attributes
+   and Deactivate Users.
+3. Map `externalId` to the subject the connection sends. With CXTHub's OIDC
+   connection to the same Okta org that is the Okta user ID,
+   `user.getInternalProperty("id")`; with SAML it is the value configured as
+   the persistent Name ID.
+
+**Microsoft Entra ID** (enterprise application, automatic provisioning):
+
+1. Set **Provisioning → Admin credentials**: Tenant URL is the base URL from
+   CXTHub settings, Secret Token is the CXTHub token. **Test Connection** looks
+   up a random `userName`.
+2. In **Mappings → Provision Microsoft Entra ID Users**, map `userPrincipalName`
+   to `userName`, keep the default `Switch([IsSoftDeleted], ...)` mapping to
+   `active`, and map `objectId` to `externalId` (the default maps
+   `mailNickname`, which no protocol subject carries).
+3. Use CXTHub's SAML connection for these people, with the Name ID
+   (unique user identifier) set to `user.objectid` in the persistent format.
+   Entra's OIDC `sub` is pairwise per application and is not the `objectId`,
+   so an OIDC verification of an Entra identity does not match `objectId`.
+4. Entra sends `active` as the strings `"True"` and `"False"` in PATCH and
+   capitalises operations (`Replace`); both are accepted.
+
+Not supported yet: SCIM Groups (mapping groups to organizations or teams),
+bulk operations, sorting, and attributes beyond those above. Customer IdP
+acceptance remains a separate step; the protocol is tested with local fixtures
+of the requests Okta and Entra send.
+
 ## Remaining implementation slices
 
 The credential foundation now persists a separate MCP authorization per consent,
@@ -464,9 +601,10 @@ These are planned boundaries, not enabled policies or delivered SSO features:
 3. Enforce SSO/MFA/IP/session limits at reads and transaction-time writes. One
    browser's verification must not silently authorize unrelated long-lived tokens.
    Preserve a recoverable owner before enforcing or changing policy.
-4. Implement SCIM Users/Groups with conditional atomic PATCH and source-specific
-   membership grants. Deprovisioning must retain manual/GitHub grants and cannot
-   remove the last recovery owner. Advertise only supported SCIM operations.
+4. SCIM Users are implemented ([SCIM provisioning](#scim-provisioning)): atomic
+   PATCH with ETags, deprovisioning that never removes the last owner and
+   advertises only supported operations. SCIM Groups, mapped to organizations
+   and teams, remain.
 5. Add explicit retention/restore windows and durable security-audit delivery.
    Retention defaults preserve data. No live deletion policy is activated during
    development; billing counters never authorize deletion.

@@ -29,6 +29,7 @@ const (
 	runtimeRights0195 = "../../../../schemas/db/runtime_rights/0195.sql"
 	runtimeRights0196 = "../../../../schemas/db/runtime_rights/0196.sql"
 	runtimeRights0197 = "../../../../schemas/db/runtime_rights/0197.sql"
+	runtimeRights0200 = "../../../../schemas/db/runtime_rights/0200.sql"
 )
 
 var (
@@ -656,4 +657,21 @@ func TestRuntimeRights0197NameTheTablesTheMigrationCreates(t *testing.T) {
 		t.Fatalf("the script gives rights on\n%v\nthe migration creates\n%v", got, want)
 	}
 	checkRuntimeRightsDeletes(t, runtimeRights0197)
+}
+
+// The rights script of migration 0200 names the two tables 0200 creates, and
+// no other, lets writers delete only provisioned identities (tokens are
+// revoked, never deleted), and gives an account that only reads repos
+// nothing on them: the tokens' hashes stay with the API.
+func TestRuntimeRights0200NameTheTablesTheMigrationCreates(t *testing.T) {
+	want := migrationTables(t, 200, 200)
+	got := runtimeRightsTables(t, runtimeRights0200)
+	slices.Sort(got)
+	if !slices.Equal(want, []string{"enterprise_scim_tokens", "enterprise_scim_users"}) || !slices.Equal(got, want) {
+		t.Fatalf("the script gives rights on\n%v\nthe migration creates\n%v", got, want)
+	}
+	if writersOnly := runtimeRightsWritersOnly(t, runtimeRights0200); !slices.Equal(slices.Sorted(slices.Values(writersOnly)), want) {
+		t.Fatalf("the script lets readers read %v of %v", writersOnly, want)
+	}
+	checkRuntimeRightsDeletes(t, runtimeRights0200)
 }
