@@ -459,7 +459,7 @@ Every release signed with this script carries a second statement,
 `cxt-release-2.txt`, with `cxt-release-2.txt.sig` (and
 `cxt-release-2.txt.bridge.sig` with `--bridge-key`), signed by the same keys
 in the same namespace. It lists every platform the release builds, Windows
-included from cxt 0.4.0 on (a tag without the Windows build lists the four
+included from v0.3.5 on (a tag without the Windows build lists the four
 macOS and Linux platforms); `cxt-release.txt` keeps exactly the four macOS and Linux platforms,
 because v0.3.2 refuses any other line ([below](#compatibility-with-v032)).
 Fields are separated by one space:
@@ -478,13 +478,34 @@ platform windows_arm64 cxt_windows_arm64.zip <sha256> cxt.exe <sha256>
 ```
 
 The first sha256 of a line is the archive's, the second the program's inside
-it. No cxt reads this statement yet: Windows cxt is to read it once it
-installs releases by itself, and macOS and Linux cxt keep reading
-`cxt-release.txt`. Until then it is what a person checks a Windows program
-against ([SECURITY.md](../SECURITY.md#release-keys)). The format may still
-change until the first cxt that reads it is released; from then on, a
-platform line never gains a field (anything new gets a keyword of its own),
-and every release carries both statements. There is never a Windows-only
+it. A cxt for Windows reads this statement when it checks for an update
+(`cli/internal/domain/release_statement_v2.go`); macOS and Linux cxt keep
+reading `cxt-release.txt`, and neither falls back to the other. It is also
+what a person checks a Windows program against
+([SECURITY.md](../SECURITY.md#release-keys)).
+
+Its rules are frozen. A reader checks only its own platform's line, strictly
+(six fields, the archive and program names of its platform, lower-case
+sha256s, at most once), skips other platforms' lines and keywords it does not
+know, and refuses a `require <feature>` line it does not know (none is known
+yet). So a new platform is a new `platform` line, a new archive format for a
+platform is a new keyword next to the old line, and a platform line never
+gains a field. A release that needs a `require` line strands every reader
+that does not know it, and falls under the bridge rule like a change of key.
+`cli/internal/domain/testdata/frozen/release_statement_v2_r1.go.txt` is the
+first reader, never edited; a test builds it and checks that every statement
+this script writes parses with it (`release_statement_v2_shell_test.go`).
+Until the first release with a format 2 reader is tagged, the same test
+requires the tree's reader to be that copy byte for byte, and
+`scripts/sign-release.sh` refuses to sign the first such tag unless its
+reader is the frozen copy. After tagging it, set `firstFormat2ReaderTag` in
+`release_statement_v2_shell_test.go` to that tag: the frozen copy is then
+compared with the tag's file, and the tree's reader may change.
+
+A signed statement that requires a feature the reader does not know is no
+alarm: `cxt update` says the release cannot be installed by that cxt and is
+installed by hand with the install script.
+Every release carries both statements. There is never a Windows-only
 release: every release has the four `.tar.gz` and `cxt-release.txt`.
 
 The bridge rule applies to `cxt-release-2.txt` for the releases computers
