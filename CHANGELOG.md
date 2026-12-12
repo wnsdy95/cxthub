@@ -9,6 +9,13 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- `cxt login` adds cxt's agent hooks to your home folder after a successful
+  sign-in, as `cxt hooks install --user` does (Claude Code added or repaired,
+  Codex added only), so a checkout of a repository already on CXTHub connects
+  the first time an AI session starts in it without `cxt setup` in that clone.
+  Hooks turned off with `cxt hooks uninstall --user` stay off; a tool that is
+  not installed is skipped; `git config --global cxt.adopt false` stops the
+  connecting.
 - `cxt` for Windows 10 and 11, on x64 and Arm (cxt 0.4.0). Install it in
   PowerShell, not as administrator, with
   `irm https://raw.githubusercontent.com/wnsdy95/cxthub/main/distrib/install.ps1 | iex`

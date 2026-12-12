@@ -200,3 +200,54 @@ func TestMergeTeamHooksNamesNoProgram(t *testing.T) {
 		t.Fatalf("team file: %s", data)
 	}
 }
+
+func TestLoginAddsTheUserHooksOfInstalledTools(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	var out strings.Builder
+	ensureUserHooksAfterLogin(&out)
+	if !strings.Contains(out.String(), "not installed") {
+		t.Fatalf("no tool installed: %s", out.String())
+	}
+	for _, path := range []string{agenthooks.UserClaudeSettings(home), agenthooks.CodexHooks(home)} {
+		if _, err := os.Stat(path); !os.IsNotExist(err) {
+			t.Fatalf("%s was created for a tool that is not installed: %v", path, err)
+		}
+	}
+
+	for _, dir := range []string{".claude", ".codex"} {
+		if err := os.MkdirAll(filepath.Join(home, dir), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	out.Reset()
+	ensureUserHooksAfterLogin(&out)
+	if present, _ := agenthooks.Present(agenthooks.UserClaudeSettings(home), "claude", agenthooks.ScopeUser); len(present) == 0 {
+		t.Fatalf("claude user hooks missing: %s", out.String())
+	}
+	if present, _ := agenthooks.Present(agenthooks.CodexHooks(home), "codex", agenthooks.ScopeProject); len(present) != 4 {
+		t.Fatalf("codex hooks: %v (%s)", present, out.String())
+	}
+	if !strings.Contains(out.String(), "New checkouts") || !strings.Contains(out.String(), "approve them in Codex") {
+		t.Fatalf("output: %s", out.String())
+	}
+
+	out.Reset()
+	ensureUserHooksAfterLogin(&out)
+	if strings.Contains(out.String(), "New checkouts") || strings.Count(out.String(), "up to date") != 2 {
+		t.Fatalf("second login: %s", out.String())
+	}
+
+	// Hooks the person turned off stay off at the next login.
+	if err := uninstallUserHooks(&out); err != nil {
+		t.Fatal(err)
+	}
+	out.Reset()
+	ensureUserHooksAfterLogin(&out)
+	if !strings.Contains(out.String(), "cxt hooks install --user") {
+		t.Fatalf("output: %s", out.String())
+	}
+	if present, _ := agenthooks.Present(agenthooks.UserClaudeSettings(home), "claude", agenthooks.ScopeUser); len(present) != 0 {
+		t.Fatalf("login added hooks that were turned off: %v", present)
+	}
+}

@@ -344,9 +344,15 @@ func Run(c *Container, args []string) error {
 			return err
 		}
 		if tok != "" {
-			return c.loginWithToken(ctx, base, host, tok)
+			err = c.loginWithToken(ctx, base, host, tok)
+		} else {
+			err = c.deviceLogin(ctx, base, host)
 		}
-		return c.deviceLogin(ctx, base, host)
+		if err != nil {
+			return err
+		}
+		ensureUserHooksAfterLogin(os.Stdout)
+		return nil
 
 	case "logout":
 		if err := requireRemote(cwd); err != nil {
