@@ -171,6 +171,18 @@ func (fixture *moverFixture) move(t *testing.T, dryRun bool) DocumentMoveReport 
 	return report
 }
 
+func (fixture *moverFixture) moveWith(t *testing.T, options DocumentMoveOptions) DocumentMoveReport {
+	t.Helper()
+	if options.ColdBefore.IsZero() {
+		options.ColdBefore = time.Now().Add(-30 * 24 * time.Hour)
+	}
+	report, err := fixture.store.MoveColdDocumentBodies(fixture.ctx, options)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return report
+}
+
 func (fixture *moverFixture) storedLength(t *testing.T, hash domain.ContentHash) int64 {
 	t.Helper()
 	var n int64
@@ -203,8 +215,8 @@ func (fixture *moverFixture) reconcile(t *testing.T) {
 	}
 }
 
-// A pass moves the chunk bodies of a cold session, and only those: its
-// manifest and the hot session's chunks stay. A dry run counts the same
+// A pass moves the chunk bodies of a cold session: its manifest and the
+// chunks of the session updated within the cold period stay. A dry run counts the same
 // bodies and changes nothing. The space and the repository count the same
 // bytes before and after, with no ledger entry, also after a reconciliation.
 // Every read site reads a moved body back, a second pass moves nothing, and a
@@ -223,8 +235,8 @@ func TestPGDocumentMoverMovesTheChunkBodiesOfColdSessions(t *testing.T) {
 	}
 
 	dry := fixture.move(t, true)
-	if !dry.DryRun || dry.Bodies != len(fixture.coldChunks) || dry.Bytes != coldBytes || dry.Moved != 0 || len(dry.Sessions) != 1 ||
-		dry.Sessions[0].SessionID != "cold-session" || dry.Sessions[0].Bodies != len(fixture.coldChunks) || dry.Sessions[0].Bytes != coldBytes {
+	if !dry.DryRun || dry.Bodies != len(fixture.coldChunks) || dry.Bytes != coldBytes || dry.Moved != 0 || dry.Kept != len(fixture.hotChunks) ||
+		dry.RecentSessions < 1 || dry.RecentChunks < len(fixture.hotChunks) || dry.More || dry.Next != "" {
 		t.Fatalf("dry run %+v, want %d bodies of %d bytes", dry, len(fixture.coldChunks), coldBytes)
 	}
 	if objects, _ := fixture.bodies.count(); objects != 0 {
@@ -328,6 +340,123 @@ func TestPGDocumentMoverMovesTheChunkBodiesOfColdSessions(t *testing.T) {
 	}
 	if _, err := st.MoveColdDocumentBodies(ctx, DocumentMoveOptions{ColdBefore: time.Now(), Limit: 1, RepoID: repo, DryRun: true}); err != nil {
 		t.Fatal("a dry run needs no object store", err)
+	}
+}
+
+// Every body that only chunk grants name moves unless the current report of
+// a recent session names it: the chunks of a document no report names move,
+// and a chunk a cold report and a recent report both name stays. A pass for
+// one repository leaves the bodies only another repository holds.
+func TestPGDocumentMoverMovesWhatNoRecentReportNames(t *testing.T) {
+	fixture := newMoverFixture(t)
+	st, ctx, repo := fixture.store, fixture.ctx, fixture.repo
+	loose := fixture.conversation(t, "loose "+t.Name(), 20)
+	if _, err := st.PutVerifiedDoc(ctx, repo, loose); err != nil {
+		t.Fatal(err)
+	}
+	other := fixture.addRepo(t, "second")
+	elsewhere := fixture.conversation(t, "elsewhere "+t.Name(), 20)
+	if _, err := st.PutVerifiedDoc(ctx, other, elsewhere); err != nil {
+		t.Fatal(err)
+	}
+	// The recent session's report also names the cold conversation.
+	if _, err := st.pool.Exec(ctx, `UPDATE anchored_sessions SET body=jsonb_set(body,'{content,parts}',body->'content'->'parts' || jsonb_build_array(jsonb_build_object('doc',$2::text)))
+ WHERE repo_id=$1 AND session_id='hot-session'`, string(repo), string(fixture.cold.Hash())); err != nil {
+		t.Fatal(err)
+	}
+	looseChunks, elsewhereChunks := fixture.plan(t, loose).Order, fixture.plan(t, elsewhere).Order
+
+	moved := fixture.moveWith(t, DocumentMoveOptions{Limit: 1000, RepoID: repo})
+	if moved.Moved != len(looseChunks) || moved.Kept != len(fixture.coldChunks)+len(fixture.hotChunks) || moved.More {
+		t.Fatalf("pass %+v, want the %d chunks of the loose conversation moved", moved, len(looseChunks))
+	}
+	for _, chunk := range looseChunks {
+		if fixture.storedLength(t, chunk) != 0 || !fixture.bodies.holds(chunk) {
+			t.Fatalf("chunk %s of a conversation no report names was not moved", chunk)
+		}
+	}
+	for _, chunk := range append(append([]domain.ContentHash{}, fixture.coldChunks...), fixture.hotChunks...) {
+		if fixture.storedLength(t, chunk) == 0 {
+			t.Fatalf("chunk %s a recent report names was moved", chunk)
+		}
+	}
+	for _, chunk := range elsewhereChunks {
+		if fixture.storedLength(t, chunk) == 0 {
+			t.Fatalf("a pass for one repository moved chunk %s of another", chunk)
+		}
+	}
+	if err := fixture.readsBack(repo, loose); err != nil {
+		t.Fatal("the moved conversation does not read back", err)
+	}
+
+	// 0 days: no session is recent, and the cold conversation's chunks move.
+	all := fixture.moveWith(t, DocumentMoveOptions{ColdBefore: time.Now(), Limit: 1000, RepoID: repo})
+	if all.Moved != len(fixture.coldChunks)+len(fixture.hotChunks) || all.Kept != 0 {
+		t.Fatalf("a pass that keeps nothing did %+v", all)
+	}
+	if other := fixture.moveWith(t, DocumentMoveOptions{ColdBefore: time.Now(), Limit: 1000, RepoID: other}); other.Moved != len(elsewhereChunks) {
+		t.Fatalf("the other repository's pass did %+v", other)
+	}
+}
+
+// A pass that stops at its limit names where the next one resumes, and the
+// passes that follow it move each body once. A record kept across passes
+// adds a session that became recent after it was filled, so its chunks stop
+// moving at the next pass.
+func TestPGDocumentMoverResumesAndRefreshesItsRecord(t *testing.T) {
+	fixture := newMoverFixture(t)
+	passes, moved := 0, map[domain.ContentHash]bool{}
+	var after domain.ContentHash
+	for {
+		report := fixture.moveWith(t, DocumentMoveOptions{Limit: 2, RepoID: fixture.repo, After: after})
+		passes++
+		if report.Moved > 2 || report.Skipped != 0 || passes > len(fixture.coldChunks) {
+			t.Fatalf("pass %d did %+v", passes, report)
+		}
+		for _, chunk := range fixture.coldChunks {
+			if fixture.storedLength(t, chunk) == 0 && !moved[chunk] {
+				moved[chunk] = true
+			}
+		}
+		if !report.More {
+			if report.Next != "" {
+				t.Fatalf("a finished pass names %q", report.Next)
+			}
+			break
+		}
+		if report.Next <= after {
+			t.Fatalf("pass %d resumes at %q after %q", passes, report.Next, after)
+		}
+		after = report.Next
+	}
+	if len(moved) != len(fixture.coldChunks) || passes != (len(fixture.coldChunks)+1)/2 {
+		t.Fatalf("%d passes moved %d of %d chunks", passes, len(moved), len(fixture.coldChunks))
+	}
+
+	again := newMoverFixture(t)
+	recent := NewDocumentRecentChunks()
+	first := again.moveWith(t, DocumentMoveOptions{Limit: 1, RepoID: again.repo, Recent: recent})
+	if first.Moved != 1 || !first.More || len(recent.chunks) < len(again.hotChunks) {
+		t.Fatalf("the first pass did %+v", first)
+	}
+	if _, err := again.store.pool.Exec(again.ctx, `UPDATE anchored_sessions SET updated_at=now() WHERE repo_id=$1 AND session_id='cold-session'`, string(again.repo)); err != nil {
+		t.Fatal(err)
+	}
+	second := again.moveWith(t, DocumentMoveOptions{Limit: 1000, RepoID: again.repo, Recent: recent, After: first.Next})
+	if second.Moved != 0 || second.More {
+		t.Fatalf("after the cold session became recent, the next pass did %+v", second)
+	}
+	stored := 0
+	for _, chunk := range again.coldChunks {
+		if _, named := recent.chunks[chunk]; !named {
+			t.Fatalf("the record misses chunk %s of the session that became recent", chunk)
+		}
+		if again.storedLength(t, chunk) > 0 {
+			stored++
+		}
+	}
+	if stored != len(again.coldChunks)-1 {
+		t.Fatalf("%d of %d chunks stayed", stored, len(again.coldChunks))
 	}
 }
 

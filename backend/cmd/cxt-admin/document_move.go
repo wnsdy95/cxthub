@@ -18,22 +18,27 @@ import (
 	"github.com/wnsdy95/cxthub/backend/internal/domain"
 )
 
-const documentMoveUsage = `usage: cxt-admin document-move [--dry-run] [--limit N] [--cold-days N] [--repo ID]
-Moves the stored bodies of conversation chunks of cold sessions (stored
-reports not updated for --cold-days days, default 30) to the S3 bucket of the
-CXT_DOCUMENT_S3_* settings, at most --limit bodies (default 100). Only a body
-every grant names as a chunk moves; manifests, memory, session reports and the
-indexes stay in PostgreSQL. A body in use is skipped and moved on a later run.
-It needs CXT_POSTGRES_DSN and CXT_DOCUMENT_STORAGE=s3, and migration 0197.
---dry-run counts the bodies and stored bytes that would move, per session
-report, and writes nothing anywhere; it needs no bucket. It prints one JSON
-line per session report with bodies to move, then a summary line.`
+const documentMoveUsage = `usage: cxt-admin document-move [--dry-run] [--limit N] [--cold-days N] [--repo ID] [--after HASH]
+Moves stored chunk bodies to the S3 bucket of the CXT_DOCUMENT_S3_* settings,
+at most --limit bodies (default 100). The chunks that the current report of a
+session updated within --cold-days days (default 30) names stay in
+PostgreSQL; 0 keeps none. Every other body that only chunk grants name moves:
+the chunks of cold sessions and those of documents no stored report names.
+Manifests, memory, session reports and the indexes stay in PostgreSQL. A body
+in use is skipped and moved on a later run. --repo limits the run to the
+chunks of one context repository. Bodies are taken in hash order; a run that
+stops at its limit prints "more": true and "next", and --after next resumes
+there (a run from the start finds the same bodies, after reading past those
+already moved). It needs CXT_POSTGRES_DSN and CXT_DOCUMENT_STORAGE=s3, and
+migration 0197. --dry-run counts the bodies and stored bytes that would move
+and writes nothing anywhere; it needs no bucket. It prints one JSON line.`
 
 type documentMoveOptions struct {
 	dryRun   bool
 	limit    int
 	coldDays int
 	repo     domain.ContentHash
+	after    domain.ContentHash
 }
 
 func parseDocumentMoveOptions(args []string) (documentMoveOptions, error) {
@@ -44,6 +49,7 @@ func parseDocumentMoveOptions(args []string) (documentMoveOptions, error) {
 	flags.IntVar(&options.limit, "limit", 100, "")
 	flags.IntVar(&options.coldDays, "cold-days", 30, "")
 	repo := flags.String("repo", "", "")
+	after := flags.String("after", "", "")
 	if err := flags.Parse(args); err != nil {
 		return documentMoveOptions{}, err
 	}
@@ -53,13 +59,19 @@ func parseDocumentMoveOptions(args []string) (documentMoveOptions, error) {
 	if options.limit < 1 || options.limit > 100000 {
 		return documentMoveOptions{}, errors.New("--limit must be 1 to 100000")
 	}
-	if options.coldDays < 1 || options.coldDays > 3650 {
-		return documentMoveOptions{}, errors.New("--cold-days must be 1 to 3650")
+	if options.coldDays < 0 || options.coldDays > 3650 {
+		return documentMoveOptions{}, errors.New("--cold-days must be 0 to 3650")
 	}
 	if *repo != "" {
 		options.repo = domain.ContentHash(*repo)
 		if err := domain.ValidateContentHash(options.repo); err != nil {
 			return documentMoveOptions{}, errors.New("--repo must be a context repository ID (sha256:<64 hex digits>)")
+		}
+	}
+	if *after != "" {
+		options.after = domain.ContentHash(*after)
+		if err := domain.ValidateContentHash(options.after); err != nil {
+			return documentMoveOptions{}, errors.New("--after must be the next of an earlier run (sha256:<64 hex digits>)")
 		}
 	}
 	return options, nil
@@ -95,7 +107,7 @@ func runDocumentMove(ctx context.Context, args []string, stdout, stderr io.Write
 	}
 	report, err := storage.MoveColdDocumentBodies(ctx, store.DocumentMoveOptions{
 		ColdBefore: time.Now().Add(-time.Duration(options.coldDays) * 24 * time.Hour),
-		Limit:      options.limit, DryRun: options.dryRun, RepoID: options.repo})
+		Limit:      options.limit, DryRun: options.dryRun, RepoID: options.repo, After: options.after})
 	if writeErr := writeDocumentMoveReport(stdout, report); writeErr != nil && err == nil {
 		err = writeErr
 	}
@@ -117,17 +129,5 @@ func documentStorageS3() (*objectstore.S3, error) {
 }
 
 func writeDocumentMoveReport(stdout io.Writer, report store.DocumentMoveReport) error {
-	encoder := json.NewEncoder(stdout)
-	for _, session := range report.Sessions {
-		if err := encoder.Encode(session); err != nil {
-			return err
-		}
-	}
-	return encoder.Encode(struct {
-		Summary  bool `json:"summary"`
-		Sessions int  `json:"sessions"`
-		store.DocumentMoveReport
-	}{Summary: true, Sessions: len(report.Sessions), DocumentMoveReport: store.DocumentMoveReport{
-		DryRun: report.DryRun, Bodies: report.Bodies, Bytes: report.Bytes, Moved: report.Moved,
-		MovedBytes: report.MovedBytes, Skipped: report.Skipped, More: report.More}})
+	return json.NewEncoder(stdout).Encode(report)
 }

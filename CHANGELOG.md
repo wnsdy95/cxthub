@@ -187,19 +187,22 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   `schemas/db/runtime_rights/0196.sql` after it.
 
 - Cold conversation chunk bodies can be kept in the S3 bucket of
-  `CXT_DOCUMENT_STORAGE=s3`. Only the stored bodies of chunks of sessions
-  whose report has not changed for 30 days move, and only bodies every grant
-  names as a chunk: manifests, memory, session reports, summaries and the
-  indexes stay in PostgreSQL. A moved body keeps its `blobs` row, grants and
+  `CXT_DOCUMENT_STORAGE=s3`. The chunks that the report of a session updated
+  within 30 days names stay in PostgreSQL; every other stored chunk body can
+  move, including those of documents no stored report names any more, and
+  only bodies every grant names as a chunk: manifests, memory, session
+  reports, summaries and the indexes stay in PostgreSQL. A moved body keeps its `blobs` row, grants and
   ownership checks, and counts the same bytes toward storage. With `s3`, a
   read of a moved body checks S3's SHA-256, the length and SHA-256 kept in
   the database and the content hash, and fails on any mismatch; a writer
   that uploads a moved chunk again accepts it by hash; the worker deletes
   the objects of deleted bodies through a queue. Bodies move only with
-  `cxt-admin document-move` (`--dry-run` prints the bodies and bytes per
-  session report and writes nothing) or `CXT_DOCUMENT_MOVER=on` on the
+  `cxt-admin document-move` (`--dry-run` counts the bodies and bytes that
+  would move and writes nothing; `--cold-days 0` keeps none; `--after`
+  resumes a run that stopped at its limit) or `CXT_DOCUMENT_MOVER=on` on the
   process that runs the worker (`cxt-worker` in the bounded workers profile,
-  `cxtd` otherwise). `cxt-admin document-orphans` compares the bucket with the database,
+  `cxtd` otherwise), which walks the bodies once a day in batches of 500 and
+  reads only the manifests of recent sessions, each once a cycle. `cxt-admin document-orphans` compares the bucket with the database,
   read only. With `CXT_DOCUMENT_STORAGE` unset or `postgres`, nothing
   changes. Migration 0197 adds `blob_remote_bodies` and
   `blob_remote_deletions` and makes the storage counts read a moved body's

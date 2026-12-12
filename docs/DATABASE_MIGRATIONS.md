@@ -999,12 +999,17 @@ browser), so that nobody believes it is still enforced.
 ### Upgrading to 0197
 
 A database that holds 0196 needs only 0197. From this release the stored
-bodies of conversation chunks of cold sessions can be kept in the S3 bucket
-of `CXT_DOCUMENT_STORAGE=s3` instead of in PostgreSQL. A session is cold when
-its stored report has not been updated for 30 days (`--cold-days` of
-`cxt-admin document-move`). A body moves only when every grant of it in
-`repo_blobs` is a `chunk` grant: manifests, memory, session reports,
-summaries and the search, read and range indexes stay in PostgreSQL.
+bodies of conversation chunks can be kept in the S3 bucket of
+`CXT_DOCUMENT_STORAGE=s3` instead of in PostgreSQL. The chunks that the
+current report of a session updated within the last 30 days names stay in
+PostgreSQL (`--cold-days` of `cxt-admin document-move`). Every other chunk
+body can move: the chunks of sessions whose report has not changed for 30
+days, and those of documents no stored report names any more (the tails of
+earlier captures, documents kept for replaced reports). A body moves only
+when every grant of it in `repo_blobs` is a `chunk` grant: manifests, memory,
+session reports, summaries and the search, read and range indexes stay in
+PostgreSQL. A chunk that an upload in progress stored before its report
+exists can move too; it is read back from the bucket like any moved body.
 
 0197 changes no row. It adds:
 
@@ -1042,9 +1047,15 @@ What the server does with each value of `CXT_DOCUMENT_STORAGE`:
   A deleted object stays in the bucket as a noncurrent version for the
   bucket's lifecycle period; the server cannot delete a version.
 - **`s3` and `CXT_DOCUMENT_MOVER=on`** (on the process that runs the worker;
-  `on` without `s3` stops startup): the worker moves at most 500 bodies every
-  ten minutes (30 s after a full batch). Without it nothing moves unless the
-  operator runs `cxt-admin document-move`.
+  `on` without `s3` stops startup): the worker walks the stored bodies in
+  hash order once a day, at most 500 bodies a pass and 30 s between passes.
+  A cycle starts by reading the manifests of the sessions updated within 30
+  days; each later pass of the cycle reads only the sessions updated since
+  the pass before, and no pass decodes the manifest of a cold session. A
+  finished cycle waits a day; a restart starts the next cycle from the first
+  body. A body is moved once, so after the first cycle a cycle moves only
+  what turned cold since. Without it nothing moves unless the operator runs
+  `cxt-admin document-move`.
 
 The worker of moved bodies runs where the other workers do: in `cxt-worker` in
 the bounded workers profile, and otherwise in `cxtd serve` itself, as on a
@@ -1065,12 +1076,17 @@ needed. A move that does not commit leaves an object no row names; the next
 pass writes the same bytes again (accepted), and `cxt-admin
 document-orphans` lists it.
 
-`cxt-admin document-move [--dry-run] [--limit N] [--cold-days N] [--repo ID]`
-(defaults: 100 bodies, 30 days) needs `CXT_POSTGRES_DSN` and, except with
-`--dry-run`, `CXT_DOCUMENT_STORAGE=s3` and the bucket settings. It prints one
-JSON line per session report with bodies to move (`bodies`, `bytes`,
-`moved`, `moved_bytes`, `skipped`) and a summary line; `--dry-run` counts and
-writes nothing anywhere. `cxt-admin document-orphans` compares
+`cxt-admin document-move [--dry-run] [--limit N] [--cold-days N] [--repo ID]
+[--after HASH]` (defaults: 100 bodies, 30 days; `--cold-days 0` keeps no
+session's chunks) needs `CXT_POSTGRES_DSN` and, except with `--dry-run`,
+`CXT_DOCUMENT_STORAGE=s3` and the bucket settings. `--repo` limits the run to
+the chunks of one context repository. It prints one JSON line:
+`recent_sessions` and `recent_chunks` (the sessions updated within the period
+and the chunks their reports name), `kept` (bodies the run came to that a
+recent report names), `bodies`, `bytes`, `moved`, `moved_bytes`, `skipped`,
+and, when the run stopped at its limit, `"more": true` with `next`, which
+`--after` takes to resume there. `--dry-run` counts and writes nothing
+anywhere. `cxt-admin document-orphans` compares
 `blob_remote_bodies` with the bucket, read only, and needs `s3:ListBucket` on
 the prefix: it reports rows with no object or another size (and then exits
 with an error), objects with no row, objects whose deletion is queued, and

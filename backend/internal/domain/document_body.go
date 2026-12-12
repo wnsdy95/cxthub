@@ -10,7 +10,8 @@ import (
 // DocumentStorage names where the server may keep the stored bodies of
 // conversation document chunks (CXT_DOCUMENT_STORAGE). PostgreSQL keeps every
 // body in its row of blobs. S3 adds an object store: moved chunk bodies are
-// read from it, and the mover keeps the chunk bodies of cold sessions there.
+// read from it, and the mover keeps there the chunk bodies no recent session
+// names.
 type DocumentStorage string
 
 const (
