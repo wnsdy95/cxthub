@@ -295,8 +295,9 @@ test('pricing shows Free, Basic and Pro per seat and Enterprise bundles, with th
   await expect(page.locator('.pricing-tier-pro .pricing-unit')).toHaveText('A personal space or an organization, 10 GiB per seat, shared by all its repositories');
   await expect(page.locator('.pricing-tier-enterprise .pricing-unit')).toHaveText('Several teams, no storage limit, $190/mo per 10 people');
   await expect(page.locator('.pricing-tier-enterprise .pricing-includes')).toContainText('$19/mo per person');
-  await expect(page.locator('.pricing-tier-enterprise .pricing-features li.soon')).toHaveCount(4);
-  await expect(page.locator('.pricing-tier-enterprise .pricing-features li', { hasText: 'SCIM provisioning' })).toContainText('Coming');
+  await expect(page.locator('.pricing-tier-enterprise .pricing-features li.soon')).toHaveCount(3);
+  await expect(page.locator('.pricing-tier-enterprise .pricing-features li', { hasText: 'Required SSO' })).toContainText('Coming');
+  await expect(page.locator('.pricing-tier-enterprise .pricing-features li', { hasText: 'SCIM provisioning' }).locator('.pricing-soon')).toHaveCount(0);
   await expect(page.locator('.pricing-tier-enterprise .pricing-features li', { hasText: 'OIDC and SAML sign-in' }).locator('.pricing-soon')).toHaveCount(0);
   await expect(page.locator('.pricing-tier-enterprise .pricing-contact')).toContainText('custom contract');
   await expect(page.locator('.pricing-compare')).toHaveCount(0);
