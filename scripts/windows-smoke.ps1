@@ -10,9 +10,10 @@
 #
 # Each gets "{}" on standard input, as Claude Code gives a hook its event.
 # A hook must not print a "cxt hook:" line or a panic on standard error,
-# nor note a crash in the scratch home. Used by the release-windows-snapshot
-# job of .github/workflows/ci.yml on the Windows programs a release
-# snapshot publishes:
+# nor note a crash in the scratch home. Used by the cli-windows job of
+# .github/workflows/ci.yml on each change's own build, and by the
+# release-windows-snapshot job on the Windows programs a release snapshot
+# publishes:
 #
 #   pwsh -File scripts/windows-smoke.ps1 -Program C:\path\cxt.exe -Version X.Y.Z
 #
@@ -76,8 +77,11 @@ function Invoke-Smoke([string[]] $Arguments, [string] $Expected) {
     $process = [System.Diagnostics.Process]::Start($info)
     $stdout = $process.StandardOutput.ReadToEndAsync()
     $stderr = $process.StandardError.ReadToEndAsync()
-    $process.StandardInput.Write('{}')
-    $process.StandardInput.Close()
+    # A command that does not read its input, as `cxt version`, may end
+    # before "{}" is written; 0.3.2's smoke test (Go's os/exec) ignores
+    # that too. What counts is how the command ends and what it prints.
+    try { $process.StandardInput.Write('{}') } catch { }
+    try { $process.StandardInput.Close() } catch { }
     if (-not $process.WaitForExit($timeoutMilliseconds)) {
         $process.Kill()
         throw "``$line`` did not finish within $($timeoutMilliseconds / 1000) s"

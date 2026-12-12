@@ -555,7 +555,7 @@ function Install-Cxt {
     } catch {
         Write-Warning "could not check PATH: $($_.Exception.Message)"
     }
-    Write-Host 'To update cxt, run this install command again.'
+    Write-Host 'To update cxt, run: cxt update'
     Write-Host 'Next step: from a code repository, run cxt setup https://cxthub.io/<owner>/<repository>'
 }
 

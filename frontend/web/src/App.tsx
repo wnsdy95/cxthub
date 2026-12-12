@@ -4,12 +4,15 @@ import './account.css';
 import './activity-heatmap.css';
 import './repository.css';
 import { useEffect, useRef, useState } from 'react';
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { MutationCache, QueryCache, QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { enterpriseAccessRefusal } from './api';
+import { useUiStore } from './store';
 import { repositoryPath, parseRoute, replacePath, findByRoute, navigate } from './route';
 import { useMe, useAcceptInvite, useRepositories } from './hooks';
 import { useLocale, useT } from './i18n';
 import { Login } from './components/Login';
 import { EnterpriseProfile } from './components/EnterpriseProfile';
+import { EnterpriseJoinPage } from './components/EnterpriseJoin';
 import { Dashboard } from './components/Dashboard';
 import { PublicBrowse } from './components/PublicBrowse';
 import { UserProfile } from './components/UserProfile';
@@ -25,7 +28,16 @@ import { NotFound } from './components/NotFound';
 import { loginReason, markSignIn, signInEntry, type SignInMode } from './signIn';
 import { repositoryRoleLabel } from './accountText';
 
+// A request an Enterprise's Require SSO policy refused, from any query or mutation, is
+// announced once on the page with the link to verify, instead of only as each part's error.
+function noteEnterpriseAccess(error: unknown) {
+  const refusal = enterpriseAccessRefusal(error);
+  if (refusal) useUiStore.getState().setEnterpriseAccess(refusal);
+}
+
 const queryClient = new QueryClient({
+  queryCache: new QueryCache({ onError: noteEnterpriseAccess }),
+  mutationCache: new MutationCache({ onError: noteEnterpriseAccess }),
   defaultOptions: { queries: { staleTime: 30_000, refetchOnWindowFocus: false } },
 });
 
@@ -175,6 +187,7 @@ function Root() {
     if (r?.kind === 'pricing') return <Pricing />;
     if (r?.kind === 'legal') return <LegalPage key={r.doc} doc={r.doc} />;
     if (r?.kind === 'enterprise') return <EnterpriseProfile slug={r.slug} />;
+    if (r?.kind === 'enterpriseJoin') return <EnterpriseJoinPage key={r.slug} slug={r.slug} />;
     if (r?.kind === 'repository') return <AuthenticatedRepository route={r} />;
     // Home (/) shows landing even in login state — clicking logo does not redirect to repository. (Dashboard mounts only in repository paths, so automatic redirects do not occur)
     if (r === null) return <Landing />;

@@ -50,6 +50,7 @@ func (s *Server) mcpPost(w http.ResponseWriter, r *http.Request) {
 		s.mcpUnauthorized(w)
 		return
 	}
+	r = r.WithContext(s.withCredential(r.Context(), bearerToken(r)))
 	if !acceptsMediaType(r.Header.Get("Accept"), "application/json") ||
 		!acceptsMediaType(r.Header.Get("Accept"), "text/event-stream") {
 		writeJSON(w, http.StatusNotAcceptable, map[string]any{

@@ -479,8 +479,8 @@ check "planted cxt-release-2.txt: nothing built" "$log" nothing_built
 check "planted cxt-release-2.txt: not published" "$log" not_published v0.3.2
 
 # --- 7a. the Windows jobs of the tagged commit's CI run --------------------------
-# They have continue-on-error, so CI is green without them: the script
-# reads them, and refuses a Windows platform whose jobs did not pass.
+# CI can be green without them: the script reads them, and refuses a
+# Windows platform whose jobs did not pass.
 new_state v0.3.2 0.3.2 v0.3.1
 log="$GH_STATE/out"
 printf '%s\tsuccess\n' cli 'cli-windows (windows-latest)' 'release-windows-snapshot (amd64)' 'release-windows-snapshot (arm64)' >"$GH_STATE/checks"

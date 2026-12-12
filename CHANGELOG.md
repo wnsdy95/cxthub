@@ -16,6 +16,106 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   Hooks turned off with `cxt hooks uninstall --user` stay off; a tool that is
   not installed is skipped; `git config --global cxt.adopt false` stops the
   connecting.
+- `cxt` for Windows 10 and 11, on x64 and Arm (cxt 0.4.0). Install it in
+  PowerShell, not as administrator, with
+  `irm https://raw.githubusercontent.com/wnsdy95/cxthub/main/distrib/install.ps1 | iex`
+  (Windows PowerShell 5.1 or PowerShell 7). The script installs
+  `%LOCALAPPDATA%\Programs\cxt\cxt.exe` (or `CXT_INSTALL_DIR`) and adds
+  the folder to your user `PATH`. Before it replaces anything, it verifies
+  the release's signed statement `cxt-release-2.txt` against the cxt release
+  keys, checks the zip, its entries and `cxt.exe` against it (and
+  `CXT_SHA256` when given), and starts the new program. It moves a running
+  `cxt.exe` aside instead of overwriting it. Everything else works as on
+  macOS and Linux: `cxt setup`, the Git hooks (through Git for Windows),
+  Claude Code's hooks, the collector, uploads and `cxt doctor`. Codex
+  sessions need the `sqlite3` program (`winget install SQLite.SQLite`).
+  `cxt update` replaces a running `cxt.exe`; cxt does not install updates by
+  itself on Windows yet, and the collector only says once a day when a newer
+  release is out. `cxt update` refuses in an administrator's terminal, for a
+  `cxt.exe` that is not yours, and for one under `Program Files`,
+  `ProgramData` or the Windows folder or installed by winget, the Microsoft
+  Store, Scoop or Chocolatey (docs/CLI.md). In Git Bash, the macOS and Linux
+  installer prints the PowerShell command. docs/INSTALLATION.md has the details.
+- Since 0.3.5, releases have carried `cxt_windows_amd64.zip` and
+  `cxt_windows_arm64.zip`, which the owner rebuilds and compares byte for
+  byte before signing, as for macOS and Linux, and a second signed
+  statement, `cxt-release-2.txt`, which lists every platform, Windows
+  included; SECURITY.md shows how to check it by hand. `cxt-release.txt` and
+  the four `.tar.gz` archives are unchanged, so every cxt from 0.3.2 on keeps
+  updating as before.
+- Enterprise retention policy (migration 0201): an Enterprise owner sets a
+  retention period of 30 to 3650 days in **Settings → Retention period**, and
+  the server removes the sessions of the repositories of the enterprise's
+  organizations whose report was last uploaded longer ago, as a removal from
+  the server does (remembered, with their conversations; object store bodies
+  are queued for deletion), and the reports kept after a replacement that were
+  replaced longer ago. The page counts what a period would delete before it is
+  saved; a first or shorter period needs a confirmation and deletes nothing
+  for 7 days. An owner can place a legal hold on a repository: no retention
+  deletes what it holds and no one may remove a session of it (409
+  `legal_hold`). Runs take one enterprise at a time under a lease, at most 500
+  sessions each, and each change, hold and run that deleted something is in
+  the enterprise's audit log by counts. The worker runs in the API process
+  without external workers. The pricing page lists retention policies as
+  included. Apply 0201 and run `schemas/db/runtime_rights/0201.sql` right
+  after it.
+- SCIM 2.0 provisioning for an enterprise (RFC 7643, RFC 7644): an owner
+  creates bearer tokens for the identity provider in **Settings → SCIM
+  provisioning** (shown once, stored hashed, at most five, revocable, with
+  their last use), and the provider calls
+  `/api/v1/scim/v2/enterprises/{id}/Users` (list with `userName`,
+  `externalId` or `id eq` filters, create, get, replace, PATCH, delete) and
+  `ServiceProviderConfig`, `ResourceTypes` and `Schemas`, with ETags and
+  `If-Match`, the SCIM error format, a 64 KiB body limit and 600 requests a
+  minute per enterprise. A provisioned identity is not an account: it links
+  only to the account whose OIDC or SAML binding in the enterprise verified
+  the same subject as its `externalId` (never by e-mail), and that account is
+  an enterprise member while the identity is active. A provisioned person
+  verifies from the enterprise's join page. Deactivating or deleting the
+  identity removes the account's memberships in the enterprise and its
+  organizations and its direct grants on their repositories, and revokes its
+  CLI and MCP approvals for the enterprise; the last owner and repository
+  creators are kept and shown. Every change is audited. Groups are not
+  supported yet. Migration 0200 adds the tables; run
+  `schemas/db/runtime_rights/0200.sql` after it (the API does not start
+  without those rights). Setup for Okta and Microsoft Entra ID is in
+  `docs/ENTERPRISE_IDENTITY.md`.
+
+- Enterprise IP allowlist: an Enterprise owner keeps up to 100 IPv4 and IPv6
+  networks in **Settings → IP allowlist**. While it is on, repository reads
+  and writes (web, `cxt`, MCP) on the repositories of the enterprise's
+  organizations from other addresses are refused with 403
+  `enterprise_ip_not_allowed`, shown as a message naming the address in the
+  web, `cxt` (`network_not_allowed`, exit code 4) and MCP. Reads a public
+  repository gives everyone are not restricted. A list without the saving
+  owner's address needs a confirmation and a saved owner recovery code; from
+  outside a list in force only an owner repair session (a redeemed recovery
+  code, ten minutes, one browser) may change it. Changes and refusals (once
+  per account and address every ten minutes) are in the enterprise audit log.
+  The client address follows `CXT_TRUSTED_PROXY_HOPS` on the API and MCP
+  server; forwarding headers a client writes are never read. `GET` and `PUT
+  /api/v1/enterprises/{id}/ip-allowlist`. Migration 0199 adds the tables; run
+  `schemas/db/runtime_rights/0199.sql` after it: neither service starts
+  without its rights.
+- Enterprise **Require SSO** and **Require MFA** (Identity tab, owners;
+  `GET`/`PUT /api/v1/enterprises/{id}/access-policy`). While Require SSO is
+  on, every read and write of a repository of the Enterprise's organizations,
+  on the REST API (web and CLI), over MCP and inside transactional writes,
+  needs a credential whose credential assessment is verified for the
+  Enterprise: the verified browser, or a CLI or MCP connection approved under
+  CLI and MCP identity approvals. Anything else is refused with 403
+  `enterprise_sso_required` (`enterprise_mfa_required` under Require MFA),
+  with `details.verify_path`; the web shows a banner with the link, the CLI
+  prints the full address and MCP tools answer the same text. Upload tokens
+  are always refused for these repositories. Require MFA accepts only the
+  signed OIDC `amr` values or SAML authentication context classes the owner
+  lists. Activation needs the owner's own credential to pass the new policy
+  and an owner with a saved recovery code; a redeemed recovery code can only
+  turn Require SSO off. Changes, repairs and refusals (at most once an hour
+  per person and reason) go to the Enterprise audit log. A lapsed Enterprise
+  plan keeps the policy enforced and sign-in working. Migration 0198 adds
+  the policy tables; run `schemas/db/runtime_rights/0198.sql` right after it.
+  The pricing page lists Required SSO as included.
 - cxt connects another Git checkout of a repository already on CXTHub with no
   setup: when an agent hook runs in a checkout where cxt is not set up, a
   detached cxt process connects it if its Git origin belongs to
@@ -115,6 +215,12 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   exactly as before. The format 2 rules are frozen from this first reader
   on (docs/RELEASING.md).
 
+### Removed
+
+- `CXT_WINDOWS_PREVIEW`: a Windows build of `cxt` now runs every command.
+  Before, it ran only `version`, `help` and `doctor`, and its hooks ended at
+  once.
+
 ### Fixed
 
 - A Codex thread from a second clone of the same repository that is set up
@@ -137,6 +243,16 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   an abandoned checkout is older than 72 hours or a later subscription of the
   same space activated, and an organization removed from its enterprise no
   longer reads as still covered by its Enterprise plan.
+
+### Upgrade notes
+
+- macOS and Linux: nothing to do; computers with automatic updates on install
+  cxt 0.4.0 by themselves, as before.
+- Windows: install cxt with the PowerShell command above, open a new
+  terminal, restart Claude Code and your editor, and run `cxt setup` in each
+  repository. To update, run `cxt update`. Repositories in
+  folders OneDrive syncs, and a clone used from both Windows and WSL, are not
+  supported yet; `cxt doctor` says when either applies.
 
 ## [0.3.5] - 2026-12-06
 

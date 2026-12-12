@@ -11,6 +11,8 @@ import { MarketingFooter, MarketingHeader, type SignInMode } from './MarketingCh
 
 const INSTALL =
   'curl -fsSL https://raw.githubusercontent.com/wnsdy95/cxthub/main/distrib/install | sh';
+/** The same on Windows, in PowerShell (distrib/install.ps1). */
+const INSTALL_WINDOWS = 'irm https://raw.githubusercontent.com/wnsdy95/cxthub/main/distrib/install.ps1 | iex';
 
 /** Captures of the product as it is now, 1200×700, made from the e2e fixture data. */
 export const SHOTS = {
@@ -39,8 +41,8 @@ function ProductShot({ src, label }: { src: string; label: string }) {
   );
 }
 
-/** The install command with its own Copy button, which says what happened. */
-function InstallBox({ label }: { label?: string }) {
+/** An install command with its own Copy button, which says what happened, and the systems it is for. */
+function InstallBox({ label, command, platforms }: { label?: string; command: string; platforms: string }) {
   const t = useT();
   const code = useRef<HTMLElement>(null);
   const [outcome, setOutcome] = useState<CopyOutcome | null>(null);
@@ -48,7 +50,7 @@ function InstallBox({ label }: { label?: string }) {
   useEffect(() => () => window.clearTimeout(timer.current), []);
 
   async function copy() {
-    const result = await copyOrSelect(INSTALL, code.current);
+    const result = await copyOrSelect(command, code.current);
     setOutcome(result);
     window.clearTimeout(timer.current);
     if (result === 'copied') timer.current = window.setTimeout(() => setOutcome(null), 1500);
@@ -56,12 +58,10 @@ function InstallBox({ label }: { label?: string }) {
 
   return (
     <div className="install-box">
-      {label && (
-        <span className="install-label">
-          {label} <span className="install-platforms">{t('landing.installPlatforms')}</span>
-        </span>
-      )}
-      <code ref={code}>{INSTALL}</code>
+      <span className="install-label">
+        {label && <>{label} </>}<span className="install-platforms">{platforms}</span>
+      </span>
+      <code ref={code}>{command}</code>
       <button className="btn-primary" onClick={() => void copy()}>
         <span aria-live="polite">{outcome === 'copied' ? t('common.copied') : t('common.copy')}</span>
       </button>
@@ -114,7 +114,8 @@ export function Landing({ onSignIn }: { onSignIn?: (mode: SignInMode) => void })
         </div>
         <p className="hero-integrations-note">{t('landing.pillNote')}</p>
 
-        <InstallBox label={t('landing.installLabel')} />
+        <InstallBox label={t('landing.installLabel')} command={INSTALL} platforms={t('landing.installPlatforms')} />
+        <InstallBox label={t('landing.installLabel')} command={INSTALL_WINDOWS} platforms={t('landing.installPlatformsWindows')} />
         <ol className="get-started" aria-label={t('landing.stepsLabel')}>
           <li>{t('landing.step1')}</li>
           <li>{t('landing.step2')}</li>
@@ -237,7 +238,8 @@ export function Landing({ onSignIn }: { onSignIn?: (mode: SignInMode) => void })
         <span className="hero-eyebrow">{t('landing.ctaKicker')}</span>
         <h2>{t('landing.ctaTitle')}</h2>
         <p>{t('landing.ctaBody')}</p>
-        <InstallBox />
+        <InstallBox command={INSTALL} platforms={t('landing.installPlatforms')} />
+        <InstallBox command={INSTALL_WINDOWS} platforms={t('landing.installPlatformsWindows')} />
         {me ? signedInActions : (
           <button className="btn-primary lg" onClick={() => onSignIn?.('signup')}>
             {t('landing.ctaSignUp')}

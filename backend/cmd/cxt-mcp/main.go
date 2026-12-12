@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"os/signal"
+	"strings"
 	"syscall"
 
 	"github.com/wnsdy95/cxthub/backend/internal/mcpserver"
@@ -73,6 +74,14 @@ func serve(ctx context.Context, args []string) error {
 	}
 	defer runtime.Close()
 	ctx = runtime.ProcessContext(ctx)
+	// Every tool call on a repository reads the enterprise IP allowlists.
+	missing, err := runtime.Identity.IPPolicyRightsMissing(ctx, false)
+	if err != nil {
+		return fmt.Errorf("check the IP allowlist rights: %w", err)
+	}
+	if len(missing) > 0 {
+		return fmt.Errorf("the MCP server's database account lacks %s: run schemas/db/runtime_rights/0199.sql as the migration principal (docs/DATABASE_MIGRATIONS.md, Upgrading to 0199)", strings.Join(missing, ", "))
+	}
 	handler, err := mcpserver.Handler(runtime, resourceOrigin)
 	if err != nil {
 		return err

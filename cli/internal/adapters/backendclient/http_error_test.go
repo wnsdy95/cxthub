@@ -22,3 +22,26 @@ func TestHTTPErrorPreservesEndpointWithoutQueryCredentials(t *testing.T) {
 		}
 	}
 }
+
+// A Require SSO refusal names the server's verification page as a full
+// address on the server the request went to, never on another host.
+func TestHTTPErrorNamesTheEnterpriseVerificationPage(t *testing.T) {
+	body := `{"error":{"code":"enterprise_sso_required","message":"the Enterprise \"acme\" requires single sign-on for this repository: verify with its identity provider at /enterprises/acme?tab=identity","details":{"enterprise":"acme","reason":"sso","verify_path":"/enterprises/acme?tab=identity"}}}`
+	err := newHTTPError(403, "GET", "/repos/x", []byte(body))
+	err.resolveVerifyURL("https://cxthub.example.test/api/v1")
+	if err.VerifyURL != "https://cxthub.example.test/enterprises/acme?tab=identity" || !strings.Contains(err.Error(), "at https://cxthub.example.test/enterprises/acme?tab=identity") {
+		t.Fatal(err.VerifyURL, err.Error())
+	}
+	for _, path := range []string{"//evil.example/enterprises/acme", "https://evil.example/enterprises/acme", "/settings/account", "/enterprises/a b"} {
+		other := newHTTPError(403, "GET", "/repos/x", []byte(strings.Replace(body, `"verify_path":"/enterprises/acme?tab=identity"`, `"verify_path":"`+path+`"`, 1)))
+		other.resolveVerifyURL("https://cxthub.example.test/api/v1")
+		if other.VerifyURL != "" {
+			t.Fatal("accepted", path, other.VerifyURL)
+		}
+	}
+	plain := newHTTPError(403, "GET", "/repos/x", []byte(strings.Replace(body, "enterprise_sso_required", "forbidden", 1)))
+	plain.resolveVerifyURL("https://cxthub.example.test/api/v1")
+	if plain.VerifyURL != "" {
+		t.Fatal("a plain refusal named a verification page")
+	}
+}

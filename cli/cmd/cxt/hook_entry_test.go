@@ -46,11 +46,9 @@ func runCxtProcess(t *testing.T, home string, env []string, stdin string, args .
 	t.Helper()
 	cmd := exec.Command(os.Args[0], args...)
 	cmd.Dir = t.TempDir()
-	// HOME is the home folder on Unix, USERPROFILE on Windows. A Windows
-	// build runs these commands only as a preview, which this test is not
-	// about: TestWindowsPreviewGuard is.
+	// HOME is the home folder on Unix, USERPROFILE on Windows.
 	cmd.Env = append(os.Environ(), append([]string{"CXT_TEST_RUN_MAIN=1", "HOME=" + home, "USERPROFILE=" + home, "GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL=" + os.DevNull,
-		"GIT_CEILING_DIRECTORIES=" + filepath.Dir(cmd.Dir), "CXT_AUTO_UPDATE=off", "CXT_WINDOWS_PREVIEW=1"}, env...)...)
+		"GIT_CEILING_DIRECTORIES=" + filepath.Dir(cmd.Dir), "CXT_AUTO_UPDATE=off"}, env...)...)
 	cmd.Stdin = strings.NewReader(stdin)
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr

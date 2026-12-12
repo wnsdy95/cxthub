@@ -56,8 +56,10 @@ tables of this release (`schemas/db/runtime_rights/0161_0170.sql`,
 `schemas/db/runtime_rights/0190.sql`,
 `schemas/db/runtime_rights/0192.sql`,
 `schemas/db/runtime_rights/0193.sql`,
-`schemas/db/runtime_rights/0195.sql` and
-`schemas/db/runtime_rights/0196.sql`), verify,
+`schemas/db/runtime_rights/0195.sql`,
+`schemas/db/runtime_rights/0196.sql`,
+`schemas/db/runtime_rights/0197.sql` and
+`schemas/db/runtime_rights/0199.sql`), verify,
 then start runtime services with their separate DML credentials. On Render,
 [`render-runtime-rights.yaml`](render-runtime-rights.yaml) gives those rights
 from inside the database's private network, with the IP allow list closed:
@@ -367,6 +369,72 @@ and for `deleted repository purge failed` (taken again a minute later).
 Deleted content cannot be recovered except from a backup taken before its
 purge; Render's point-in-time recovery restores the whole database. See
 [Upgrading to 0196](../docs/DATABASE_MIGRATIONS.md#upgrading-to-0196).
+
+### Upgrading a 0200 database to 0201
+
+Migration 0201 adds the tables of enterprise retention periods and legal
+holds; it changes no row. The window is the one for 0200 with this release's
+rights step: after `--apply`, run `schemas/db/runtime_rights/0201.sql` as the
+migration principal (or the rights job, which runs every script). Until it has
+run, removing a session and the retention of replaced reports answer
+"internal server error" (the log says `permission denied for table
+repository_legal_holds`). No environment variable is needed: the
+`enterprise-retention` worker runs where the other maintenance workers run
+(`cxthub-api` without external workers, else `cxt-worker`), and nothing is deleted until an Enterprise owner saves a period, and then not
+for seven days. See
+[Upgrading to 0201](../docs/DATABASE_MIGRATIONS.md#upgrading-to-0201).
+### Upgrading a 0199 database to 0200
+
+Migration 0200 adds the tables of SCIM provisioning (identity provider tokens
+and provisioned identities). The window is the one for 0187, with
+`schemas/db/runtime_rights/0200.sql` as the rights script (or the rights job,
+which runs every script). The API of this release checks those rights at
+start and does not start without them (its log names the script): completing
+an OIDC or SAML verification reads the provisioned identities. Run the rights
+step before starting it. Nothing new is configured. See
+[Upgrading to 0200](../docs/DATABASE_MIGRATIONS.md#upgrading-to-0200) and
+[SCIM provisioning](../docs/ENTERPRISE_IDENTITY.md#scim-provisioning).
+
+### Upgrading a 0198 database to 0199
+
+Migration 0199 adds enterprises' IP allowlists. The window is the one for 0187
+with this release's rights step: after `--apply`, run
+`schemas/db/runtime_rights/0199.sql` as the migration principal (or the rights
+job, which runs every script). Both `cxthub-api` and `cxthub-mcp` check their
+account's rights at start and do not start without them (the log names the
+script): both read the lists on every repository request.
+
+Then set `CXT_TRUSTED_PROXY_HOPS` on both services, so that they see each
+client's own address rather than a proxy's. On the reference deployment a
+request passes two proxies, Vercel's rewrite and Render's own, so the value is
+expected to be `2`, provided each appends the address that connected to it to
+`X-Forwarded-For`. This release has not been measured on that path: confirm
+it before any enterprise turns a list on, by signing in from a known address
+and opening an enterprise's **Settings → IP allowlist**, which says the
+address CXTHub sees, and by checking that a request carrying a made-up
+`X-Forwarded-For` still shows the real one. Leave `CXT_TRUSTED_PROXY_CIDRS` unset unless Render's
+proxy connects from outside the private and shared ranges. A wrong value
+fails closed (an enabled list refuses everyone, the page says the address
+cannot be determined) or, when too high, reads an entry the client wrote. The
+Render origins must then be reachable only through Vercel: a client that
+calls `*.onrender.com` directly passes one proxy, not two, and could choose the
+address the server reads. See
+[Upgrading to 0199](../docs/DATABASE_MIGRATIONS.md#upgrading-to-0199) and
+[IP allowlist](../docs/ENTERPRISE_IDENTITY.md#ip-allowlist).
+
+### Upgrading a 0197 database to 0198
+
+Migration 0198 adds the Enterprise access policy (Require SSO, Require MFA).
+The window is the one for 0187 with this release's rights step: after
+`--apply`, run `schemas/db/runtime_rights/0198.sql` as the migration
+principal (or the rights job, which runs every script). The migration changes
+no row: it adds two empty tables. Until the rights step has run, every
+request to a repository of an organization answers "internal server error",
+as repository authorization reads the new policy table (the log says
+`permission denied for table enterprise_access_policies`); run it right after
+`--apply`. No environment variable changes: `cxthub-mcp` refuses under the
+policy as `cxthub-api` does, and only the API audits refusals. See
+[Upgrading to 0198](../docs/DATABASE_MIGRATIONS.md#upgrading-to-0198).
 
 ### Upgrading a 0196 database to 0197
 

@@ -6,10 +6,11 @@ import type { OIDCInput, OIDCView } from '../federation';
 import { EnterpriseSAML } from './EnterpriseSAML';
 import { EnterpriseCredentialAssurances } from './EnterpriseCredentialAssurances';
 import { EnterpriseOwnerRecovery } from './EnterpriseOwnerRecovery';
+import { EnterpriseAccessPolicy } from './EnterpriseAccessPolicy';
 import { useDateFormat } from './SpaceParts';
 
-export function EnterpriseIdentity({ id, owner }: { id: string; owner: boolean }) {
- return <><IdentityIntro /><OIDCIdentity id={id} owner={owner} /><EnterpriseSAML id={id} owner={owner} /><EnterpriseCredentialAssurances id={id} owner={owner} />{owner && <EnterpriseOwnerRecovery key={id} id={id} />}</>;
+export function EnterpriseIdentity({ id, owner, admin = owner }: { id: string; owner: boolean; admin?: boolean }) {
+ return <><IdentityIntro /><OIDCIdentity id={id} owner={owner} /><EnterpriseSAML id={id} owner={owner} /><EnterpriseCredentialAssurances id={id} owner={owner} />{admin && <EnterpriseAccessPolicy key={`access-${id}`} id={id} owner={owner} />}{owner && <EnterpriseOwnerRecovery key={id} id={id} />}</>;
 }
 /** What the Identity tab is for, said once above its parts. */
 function IdentityIntro() {

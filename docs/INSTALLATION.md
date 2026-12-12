@@ -26,8 +26,8 @@ Published `cxt` binaries support:
 
 - macOS on arm64 or amd64;
 - Linux on arm64 or amd64;
-- Windows 10 or 11 on x64 or Arm, from the first release with Windows
-  programs ([Install on Windows](#install-on-windows));
+- Windows 10 or 11 on x64 or Arm, from cxt 0.4.0
+  ([Install on Windows](#install-on-windows));
 - Git 2.28 or newer (on Windows, Git for Windows);
 - at least one supported coding agent, Claude Code or Codex, whose session
   records `cxt` reads; and
@@ -37,9 +37,6 @@ Published `cxt` binaries support:
 The installer also requires `curl`, `tar`, and either `sha256sum` or `shasum`;
 the Windows installer PowerShell and the `ssh-keygen` of OpenSSH 8.1 or later,
 which Git for Windows has ([Install on Windows](#install-on-windows)).
-Native Windows archives are not currently published. Until they are, a
-Windows build from source runs only `cxt version`, `cxt help` and
-`cxt doctor` (see `CXT_WINDOWS_PREVIEW` in [the CLI reference](CLI.md#environment-variables)).
 
 Source builds additionally require:
 
@@ -90,8 +87,8 @@ The version should match a published
 
 ## Install on Windows
 
-Releases from the first one with Windows programs carry
-`cxt_windows_amd64.zip` and `cxt_windows_arm64.zip`. Install with
+cxt runs on Windows from cxt 0.4.0 on, from the release's
+`cxt_windows_amd64.zip` or `cxt_windows_arm64.zip`. Install it with
 `distrib/install.ps1`, in PowerShell (Windows PowerShell 5.1 or PowerShell 7),
 **not** as administrator:
 
@@ -136,8 +133,18 @@ installs only the `cxt.exe` with that sha256, checking the zip against
 In an administrator's PowerShell it refuses unless `CXT_INSTALL_DIR` names
 the folder: files an administrator writes belong to the Administrators group,
 which would keep your own `cxt` from replacing them. It asks nothing about
-automatic updates: cxt does not install updates by itself on Windows yet. To
-update, run the same command again.
+automatic updates: cxt does not install updates by itself on Windows yet.
+
+To update, run `cxt update`. Once a day the collector looks whether a newer
+release is out and says so; it installs nothing by itself. `cxt update`
+refuses in an administrator's terminal and as a service account, for a
+`cxt.exe` that is not yours, and for one under `Program Files`,
+`ProgramData` or the Windows folder, or that winget, the Microsoft Store,
+Scoop or Chocolatey installed: update those as they were installed. The
+registry value `HKLM\SOFTWARE\Policies\cxt\AutoUpdate` takes the place of
+`/etc/cxt/update.json` ([Automatic updates](CLI.md#automatic-updates)).
+Running the install command again also updates cxt, and puts back a
+`cxt.exe` that an update stopped halfway left missing.
 
 Set the variables in the same PowerShell first, for example to pin a release
 and its program. Take the sha256 of `cxt.exe` only from a `cxt-release-2.txt`

@@ -425,9 +425,9 @@ func TestPGDropReadIndexV2AndDeleteWhatNothingUses(test *testing.T) {
 	}
 
 	// 0194: the views read v3 alone; the v2 tables are gone. The rest of
-	// the bundle (0195 to 0197) comes with it.
-	if n, err := storage.ApplyMigrations(ctx, bundle); err != nil || n != 4 {
-		test.Fatal("apply 0194 to 0197", n, err)
+	// the bundle (0195 to 0201) comes with it.
+	if n, err := storage.ApplyMigrations(ctx, bundle); err != nil || n != 8 {
+		test.Fatal("apply 0194 to 0201", n, err)
 	}
 	if left := text(`SELECT concat_ws(',', to_regclass('public.doc_read_indexes_v2'), to_regclass('public.doc_read_events_v2'))`); left != "" {
 		test.Fatal("0194 left", left)

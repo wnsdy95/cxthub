@@ -36,3 +36,14 @@ export interface OwnerRecoveryView {
  ready: boolean; pending_until?: string; repair_until?: string;
 }
 export interface PreparedOwnerRecovery { revision: string; code: string; pending_until: string }
+export interface EnterpriseAccessPolicy {
+ enterprise_id: string; revision: string; require_sso: boolean; require_mfa: boolean;
+ accepted_amr: string[]; accepted_acr: string[]; updated_by?: string; updated_at?: string;
+}
+export interface EnterpriseAccessPolicyInput {
+ revision: string; require_sso: boolean; require_mfa: boolean; accepted_amr: string[]; accepted_acr: string[];
+}
+export interface EnterpriseAccessPolicyView {
+ available: boolean; policy: EnterpriseAccessPolicy; credential: CredentialAssessment; credential_mfa: boolean;
+ evidence_amr?: string[]; evidence_acr?: string; recovery_ready: boolean; recoverable_owners: number; repair_until?: string;
+}

@@ -31,7 +31,11 @@ func ClassifyCommandFailure(err error) CommandFailure {
 	out := CommandFailure{Version: 1, Code: "needs_attention", Phase: "command", Message: err.Error(), ExitCode: 1, State: "inspect_receipts"}
 	var args argumentError
 	var status interface{ StatusCode() int }
+	var coded interface{ ErrorCode() string }
 	switch {
+	case errors.As(err, &coded) && coded.ErrorCode() == networkNotAllowedCode:
+		out.Code = "network_not_allowed"
+		out.ExitCode = 4
 	case errors.As(err, &args):
 		out.Code = "invalid_arguments"
 		out.Phase = "preflight"
@@ -100,6 +104,17 @@ func WriteCommandFailure(w io.Writer, args []string, err error) int {
 		}{failure})
 	} else {
 		_, _ = fmt.Fprintf(w, "cxt: %v\n", err)
+		if failure.Code == "network_not_allowed" {
+			_, _ = fmt.Fprintln(w, networkNotAllowedHint)
+		}
 	}
 	return failure.ExitCode
 }
+
+// networkNotAllowedCode is the server's refusal of a repository request
+// from an address outside the IP allowlist of the repository's enterprise.
+const networkNotAllowedCode = "enterprise_ip_not_allowed"
+
+const networkNotAllowedHint = "cxt: this repository's enterprise accepts connections only from its approved networks.\n" +
+	"     Connect from one (for example through the company VPN) and run the command again,\n" +
+	"     or ask an enterprise owner to add your address to the IP allowlist (Enterprise settings → IP allowlist)."

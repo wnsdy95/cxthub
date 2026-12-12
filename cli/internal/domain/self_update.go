@@ -857,6 +857,9 @@ const (
 	InstallScriptLine       = "curl -fsSL https://raw.githubusercontent.com/wnsdy95/cxthub/main/distrib/install | sh"
 	InstallScriptSudoLine   = "curl -fsSL https://raw.githubusercontent.com/wnsdy95/cxthub/main/distrib/install | sudo sh"
 	GoInstallLine           = "go install github.com/wnsdy95/cxthub-cli/cmd/cxt@latest"
+	// WindowsInstallScriptLine installs the newest release on Windows, in
+	// PowerShell.
+	WindowsInstallScriptLine = "irm " + WindowsInstallScriptURL + " | iex"
 	// ConsentQuestion is asked once, in a terminal; the answer defaults to yes.
 	ConsentQuestion = "Install cxt updates automatically? cxt checks once a day and installs signed releases. [Y/n] "
 	// DeclineWarning is shown when automatic updates are off, and again at
@@ -905,7 +908,7 @@ func PlatformGOOS(platform string) string {
 // sh elsewhere.
 func InstallLine(goos string) string {
 	if goos == "windows" {
-		return "irm " + WindowsInstallScriptURL + " | iex"
+		return WindowsInstallScriptLine
 	}
 	return InstallScriptLine
 }

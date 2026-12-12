@@ -39,8 +39,9 @@ through the outbound resolver port, never through a production bypass flag.
 
 The API can configure an Enterprise OIDC provider and explicitly link an existing
 CXTHub account to its signed issuer/subject. This is browser identity verification,
-not mandatory SSO enforcement or a new unauthenticated sign-in method. Existing
-repository grants remain authoritative. SCIM and enforced access policies remain separate work.
+not a new unauthenticated sign-in method. Existing repository grants remain
+authoritative; an owner can additionally require this verification for repository
+access ([Require SSO and Require MFA](#require-sso-and-require-mfa)). [SCIM provisioning](#scim-provisioning) builds on these bindings.
 
 Operator setup: set `CXT_IDENTITY_ENCRYPTION_KEY` in the API service environment
 (or its private `.env`) to a cryptographically random, base64-encoded 32-byte key.
@@ -57,7 +58,10 @@ checks discovery and does not assert that client credentials have successfully
 logged in. A real authorization flow tests those credentials. Only public HTTPS
 provider endpoints on port 443 are supported; private-network IdPs are rejected.
 
-Members of the Enterprise or its organizations can verify their current browser.
+Members of the Enterprise or its organizations can verify their current browser,
+and so can a person the enterprise's identity provider provisioned (see
+[SCIM provisioning](#scim-provisioning)): their verification is kept only if its
+subject is a provisioned identity's `externalId`.
 The initial explicit account link requires a CXTHub login within 10 minutes.
 Subsequent verification must return the same external subject; matching email
 never merges accounts or replaces a binding. Reconfiguration changes the revision
@@ -75,8 +79,9 @@ The initiating browser session, connection revision and membership are rechecked
 before state consumption and again after exchange. Concurrent callbacks exchange
 only once. State consumption remains durable if the exchange fails; start again
 instead of replaying a code. Binding, session evidence and audit commit together.
-A different browser, CLI or MCP token gains no approval from this flow. MFA claims
-are retained as evidence but are not advertised as an enforced MFA policy.
+A different browser, CLI or MCP token gains no approval from this flow. Signed
+`amr` values are retained as evidence; only an owner's explicit Require MFA list
+turns specific values into a requirement.
 
 Provider discovery, token and key requests have bounded time/body sizes. Every
 network connection pins a validated public IP; environment proxies, redirects,
@@ -126,11 +131,11 @@ No machine token/hash, external subject or bearer proof is returned to the UI.
 The UI refreshes on focus, manual refresh and displayed deadlines, without a
 periodic polling loop.
 
-This is explicit verification evidence, **not mandatory SSO/MFA enforcement**.
-No repository permission changes. ACR/AMR are retained without inferring MFA.
-Credential assessment is available as described below. Applying it to repository
-reads and transactional writes, recoverable-owner policy activation, SCIM and
-customer IdP acceptance remain separate delivery steps. No customer IdP or enforced policy is activated locally.
+This is explicit verification evidence. It changes no repository role. While an
+owner keeps Require SSO on, it is also what a CLI or MCP credential needs to reach
+the Enterprise's repositories ([Require SSO and Require MFA](#require-sso-and-require-mfa)).
+ACR/AMR are retained without inferring MFA. Customer IdP acceptance remains a
+separate delivery step. No customer IdP or enforced policy is activated locally.
 
 ## Credential assessment and owner recovery preparation
 
@@ -141,10 +146,10 @@ not renew approval. The REST boundary accepts browser/CLI credentials; the MCP
 application boundary can use the same evaluator for an MCP access token. Refresh
 tokens and raw identity-provider tokens are not assessment credentials.
 
-Assessment is **not authorization**. This prerequisite does not yet enforce SSO,
-MFA, IP or session restrictions on repository operations. Recovery evidence is
-never interpreted as federation evidence or membership. Ordinary role and
-repository permissions are unchanged.
+Assessment alone is not authorization: it grants no role. Require SSO (below)
+applies the same evaluator to repository operations. IP and session restrictions
+are separate work. Recovery evidence is never interpreted as federation evidence
+or membership. Ordinary role and repository permissions are unchanged.
 
 Migration 0071 adds PostgreSQL-only recovery records. In Enterprise **Identity →
 Owner recovery preparation**, a current Enterprise owner with an active browser
@@ -162,11 +167,11 @@ session and OIDC/SAML verification within the last ten minutes can:
    consumes the code exactly once and records recovery verification for this
    browser for at most ten minutes.
 
-This release prepares and verifies recovery. **It does not yet let recovery
-verification change an enforced identity policy**, and does not provide account
-login recovery when the owner cannot authenticate to CXTHub. The later enforcement
-slice must restrict its use to explicit identity repair commands, recheck ownership
-and validity inside their transaction, and guard last-owner policy activation.
+Recovery verification has exactly one use: the explicit identity repair command
+that turns Require SSO off ([below](#require-sso-and-require-mfa)), which rechecks
+ownership and the evidence inside its transaction and is audited. It passes no
+repository gate and cannot turn a policy on or make it stricter. It does not
+provide account login recovery when the owner cannot authenticate to CXTHub.
 
 Code consumption, browser-bound recovery evidence and audit commit together under
 the shared identity transaction. A server restart or another API replica cannot
@@ -192,12 +197,94 @@ credential assessment after MCP refresh/revocation, and browser UI transitions.
 The positive UI cases use explicit transport fixtures; signed protocol and
 transaction behavior are validated separately against PostgreSQL.
 
+## Require SSO and Require MFA
+
+An Enterprise owner turns these on in **Identity → Require SSO**. Owners and
+admins see the policy; only owners change it (`GET`/`PUT
+/api/v1/enterprises/{id}/access-policy`, migration 0198).
+
+**What it enforces.** While Require SSO is on, every read and write of a
+repository owned by one of the Enterprise's organizations needs a credential
+whose [credential assessment](#credential-assessment-and-owner-recovery-preparation)
+is `verified` for the Enterprise: this exact browser after OIDC or SAML
+verification, or a CLI token or MCP connection approved under **CLI and MCP
+identity approvals**. The check runs at every repository boundary:
+
+- the REST routes of a repository's content (`/api/v1/repos/{id}/...`, which the
+  CLI uses) and of a CXTHub repository (`/api/v1/repositories/{id}/...`), after
+  the role check, for the credential that authenticated the request;
+- transactional repository writes (sessions, notes, settings, secrets and every
+  other write through the repository authority) inside their own transaction,
+  so a caller that skipped the delivery check is still refused;
+- MCP tools that read a repository, for the MCP access token of the call.
+
+Anything else is refused with `403` and the error code `enterprise_sso_required`
+(or `enterprise_mfa_required`), whose `details` carry `enterprise`, `reason` and
+`verify_path` (`/enterprises/<slug>?tab=identity`). The web shows a banner with
+that link, the CLI prints the full address on its server, and MCP tools answer
+the same text. Refused for certain: upload tokens (no verification can be
+approved for them), raw identity-provider tokens, another person's credential,
+and anyone outside the Enterprise and its organizations, outside collaborators
+with a direct repository role included (they cannot verify with the
+Enterprise's provider). The check runs only after the role check, so a refusal
+never tells someone without a role that a repository or policy exists. What an
+anonymous visitor may do in a public repository is not refused; repository lists
+and metadata lookups are not gated, so members still see what to verify for.
+Personal repositories, and organizations outside an Enterprise, are unaffected.
+
+Approval and verification stay bound to the exact credential, Enterprise,
+connection revision, assurance policy revision and domain observation, so
+reconfiguring OIDC or SAML, changing the maximum approval duration, renewing the
+domain challenge or losing membership refuses the credential again until it is
+verified or approved again. Evidence expires at its recorded deadline (at most
+the maximum approval duration after the provider's signed authentication).
+
+**Require MFA** (only with Require SSO): the owner lists the accepted signed OIDC
+`amr` values and/or SAML authentication context classes, compared exactly
+(`mfa` is not `MFA`). Evidence passes only when it carries one of them; nothing
+else, such as the presence of `acr`, is read as MFA. The settings show the values
+the owner's own verified sign-in carries, to choose from. At most 16 values each.
+
+**Lockout guards.** Any change is made by an Enterprise owner with the exact
+credential of the request, under the policy revision they read. The owner's own
+credential must pass the policy being saved, so turning Require SSO or Require
+MFA on, or narrowing the accepted values, cannot lock the editor out. While
+Require SSO is saved on, at least one Enterprise owner must hold a saved
+(confirmed) owner recovery code, the activating owner or another
+(`owner_recovery_required` otherwise). During an identity-provider outage an
+owner redeems that code in an authenticated browser and, within its ten-minute
+window, turns Require SSO off; nothing else accepts recovery evidence. Turning
+it off from a verified browser needs no recovery.
+
+**Audit.** `enterprise.access_policy.sso_enabled`, `.sso_disabled` and
+`.updated` (MFA changes) name the new policy revision;
+`enterprise.recovery.policy_repaired` records a repair with recovery evidence;
+`enterprise.access_policy.sso_denied` and `.mfa_denied` record a refusal with the
+person as actor and the repository as target, at most once an hour per person,
+Enterprise and reason across API replicas (and at most once a minute per
+process before the database is asked), written outside the refused request's
+transaction so that it survives its rollback. They reach audit export and
+delivery like every Enterprise event. The MCP server's database account records
+no Enterprise audit event: its refusals are refused, not audited.
+
+**Plan lapse.** Turning a policy on or making it stricter is an Enterprise
+setting and needs the Enterprise plan. If the plan lapses, the policy **stays
+enforced** (the safer choice: a lapse never silently reopens repositories) and
+OIDC/SAML sign-in, verification and approvals keep working, so members are not
+locked out. Turning the policy off or relaxing it never consults the plan.
+
+**Compatibility.** An Enterprise without a saved policy enforces nothing; each
+repository request costs one indexed read. The FS
+development adapter has no policy store and enforces nothing. An earlier release
+does not enforce a saved policy: turn it off before rolling back.
+
 ## SAML browser verification
 
 SAML uses the same API-only `CXT_IDENTITY_ENCRYPTION_KEY` and PostgreSQL identity
 transaction boundary as OIDC. It links an existing, recently authenticated
-CXTHub account. Neither protocol currently enables mandatory SSO or grants
-organization/repository membership. No customer IdP is activated by this change.
+CXTHub account. Neither protocol grants organization/repository membership;
+Require SSO can make the verification mandatory for repository access. No customer
+IdP is activated by this change.
 
 An owner verifies the company domain, opens **Identity → Configure SAML**, and
 registers the displayed entity ID and assertion consumer URL with the IdP. Paste
@@ -247,8 +334,8 @@ no-referrer; operators must exclude callback query strings and form bodies from
 proxy/access logs. SP signing keys are generated in the API, encrypted at rest,
 and never returned. Certificates expire after three years; use the coordinated
 signing lifecycle below before expiry. Encryption-key rewrap preserves signing
-keys and certificates. Mandatory policy remains disabled until credential
-assurance, enforcement and owner recovery are implemented.
+keys and certificates. Require SSO accepts SAML evidence like OIDC evidence; Require
+MFA reads the retained `AuthnContextClassRef` only when the owner lists it.
 
 Local signed IdP fixtures exercise API/PostgreSQL, duplicate callbacks, wrong
 browser, restart, replay and revocation. These fixtures do not replace acceptance
@@ -336,7 +423,7 @@ checked on every page.
 
 The log holds the enterprise's own events: membership, organizations joining
 and leaving, domains, OIDC and SAML connections and sign-ins, credential
-approvals and owner recovery. An organization's own log (its members, teams,
+approvals, owner recovery, and Require SSO changes and refusals. An organization's own log (its members, teams,
 repositories and settings) is not included: an enterprise owner reads it only
 after joining the organization, which both logs record, as before. Records
 name IDs, actions and times only, never secrets, codes or provider tokens.
@@ -443,6 +530,329 @@ process, which holds the identity key. The API is `GET` and `PUT
 `.../audit-sink/remove`; changes, tests and removals are limited to 10 a
 minute per account.
 
+## Retention policy
+
+An Enterprise owner sets a **retention period** for session content in
+**Settings → Retention period**: a whole number of days from 30 to 3650. It
+applies to the repositories of the enterprise's organizations (an enterprise
+owns no repository itself), while they belong to one of them. Owners and
+admins see the period, its last run and the legal holds; only owners change
+them.
+
+- **What "older than" means.** A session is past the period when its report
+  was last uploaded longer ago than the period: the time its uploader's CLI
+  last stored the report (`anchored_sessions.updated_at`, set by the first
+  upload and by every replacement), not when the conversation began. A session
+  that is still being uploaded is never past the period. A report kept after a
+  replacement that dropped records is past the period when it was replaced
+  longer ago (`replaced_at`). The cutoff is the moment of the run minus the
+  period, in UTC.
+- **What is deleted.** A session past the period is removed as a removal from
+  the server removes it: its report, its commit links, summaries and open
+  ranges, the reports of it kept after a replacement, and its conversation
+  documents that no other report of the repository names (a document another
+  report still names stays). The removal is remembered, with `system` as its
+  remover, so no CLI uploads the session again until someone who may allow it
+  does. The chunks of a deleted document are freed by the orphan chunk
+  cleanup, and bodies kept in the object store (`CXT_DOCUMENT_STORAGE=s3`) are
+  queued in `blob_remote_deletions` and deleted by its worker. Nothing is
+  deleted by a table delete that skips these paths. Sessions spawned by a
+  removed session that are still within the period stay. Commits, notes, the
+  repositories and their settings stay.
+- **Preview and confirmation.** **Count what would be deleted** counts, before
+  anything is saved, the sessions and kept reports that would be deleted at
+  the period's first run, and those kept under legal holds. Saving a period
+  that deletes more than the one that applies now (a first period, or a
+  shorter one) asks the owner to confirm with those counts; the API refuses it
+  without `confirm: true` (400 `confirmation_required`).
+- **Grace.** Such a period deletes nothing for 7 days after it is saved; until
+  then the period that applied when it was saved still applies (none for a
+  first period). Saving again within that week a period that deletes no more
+  keeps the first deletion where it was. A longer period, or the same one,
+  takes effect at once. Removing the period stops deletion at once; what was
+  deleted stays deleted.
+- **Legal hold.** An owner places a hold on any of the listed repositories.
+  While held, no retention deletes what the repository holds (the
+  enterprise's, nor the repository's own retention of replaced reports), and
+  no one may remove a session of it (409 `legal_hold`). A hold belongs to the
+  enterprise that placed it and holds while the repository belongs to one of
+  its organizations. Deleting the repository, its organization or the
+  enterprise is not blocked by a hold.
+- **Runs and limits.** The worker takes one enterprise at a time under a
+  10-minute lease, so API replicas and workers never run the same enterprise
+  twice. A run removes at most 500 sessions, in batches of 50 with a pause
+  between them, and purges the kept reports of at most 50 repositories, within
+  2 minutes; an enterprise with more left runs again a minute later, one with
+  nothing left an hour later, one with a failure 15 minutes later. A session
+  that cannot be removed is left for the next run and does not stop the
+  others. The worker runs where the other maintenance runs: in the API process
+  (`cxtd serve`) without external workers, else in `cxt-worker`.
+- **Plan.** Saving a period that deletes more needs the Enterprise
+  subscription (402). Removing or lengthening the period, and placing or
+  releasing holds, never do. A period in place keeps deleting while the plan
+  has lapsed, as the owner set it.
+- **Audit.** `enterprise.retention.set` (the days, the previous period and
+  when the period takes effect), `enterprise.retention.removed` (the revision),
+  `enterprise.retention.hold_placed` and `.hold_released` (the repository's
+  ID), and, by `system`, `enterprise.retention.run` for each run that deleted
+  or failed something, with counts only:
+  `days=90 sessions=12 replaced_reports=3 repositories=2 failed=0`. Runs that
+  delete nothing are not recorded. No session, document or name is recorded.
+
+The API is `GET` and `PUT /api/v1/enterprises/{id}/retention`, `POST
+.../retention/preview`, `.../retention/remove` and `.../retention/holds`.
+Apply migration 0201 and run `schemas/db/runtime_rights/0201.sql` before the
+compatible API starts; see
+[Upgrading to 0201](DATABASE_MIGRATIONS.md#upgrading-to-0201).
+## IP allowlist
+
+An Enterprise owner keeps a list of networks in **Settings → IP allowlist**.
+While it is on, every repository read and write on a repository of one of the
+enterprise's organizations — on the web, with `cxt` and through MCP — from an
+address outside the list is refused with 403 `enterprise_ip_not_allowed`. The
+web, `cxt` and MCP turn it into a message that names the address the server
+saw and says what to do (connect from an approved network, or ask an
+enterprise owner); `cxt` reports it as `network_not_allowed` (exit code 4) to
+automation. Owners and admins see the list and the address CXTHub sees for
+their browser; only owners change it.
+
+- **The list:** IPv4 and IPv6 networks in CIDR form, or single addresses (a
+  /32 or /128), at most 100, each with an optional one-line description. The
+  server masks host bits and keeps the shortest form (`203.0.113.77/24` is
+  stored as `203.0.113.0/24`) and drops duplicates. An IPv4 address written in
+  IPv6 form (`::ffff:203.0.113.7`), in the list or in a request, is that IPv4
+  address. Zones (`fe80::1%eth0`) and networks wholly inside private, loopback,
+  link-local, shared (100.64.0.0/10), unique-local or multicast ranges are
+  refused: no client of the service is seen there. A network that matches
+  every address (`0.0.0.0/0`, `::/0`) is refused unless the owner confirms it
+  (422 `ip_allowlist_allow_all` until then), and the confirmation is recorded.
+  A list that is on holds at least one network.
+- **What it covers:** every route that names a repository the caller may
+  reach: its sessions, documents, notes, summaries, pushes and uploads (the
+  role-guarded `/api/v1/repos/{id}/...` routes), `cxt` push-origin waits after
+  a Git push, settings and secrets, and the signed-in routes under
+  `/api/v1/repositories/{id}/...` (settings, members, invitations, transfers,
+  notifications, storage, setting requests, team access); and every MCP tool
+  call on such a repository. It applies to people's browser sessions, CLI
+  credentials, MCP tokens, upload tokens and break-glass reads alike, after
+  the ordinary role check, so a caller who may not see a repository learns
+  nothing more. Uploads from cloud machines (CI, hosted agents) come from their
+  provider's addresses: list those too, or they are refused.
+- **What it does not cover:** reads that a public repository gives everyone
+  (anyone can make them from anywhere; writes to a public repository are still
+  covered); lists of repositories and a repository's public profile (its name
+  and description), so a refused member sees which repository refused and why;
+  GitHub's webhooks and the GitHub App's own calls, which come from GitHub, not
+  from people; PayPal's webhooks; repositories outside the enterprise's
+  organizations, personal ones included. Enterprise settings pages stay
+  reachable from any address so owners and admins can see why access fails,
+  but the list itself can be changed only from inside it (below).
+- **Lockout guard:** saving a list that is on and leaves out the saving
+  owner's current address — or saving it from an address the server cannot
+  determine — is refused with 409 `ip_allowlist_lockout`. The owner can add
+  their address (the page offers it), or confirm the list, which is accepted
+  only when the owner holds a saved [owner recovery
+  code](#credential-assessment-and-owner-recovery-preparation): their way back
+  if their network changes. The confirmed save is recorded with the address.
+- **Recovering when the owner's network changes:** while a list is in force,
+  a save from an address outside it is refused (403
+  `enterprise_ip_not_allowed`), whoever sends it. The one exception is an
+  owner repair session: the owner redeems their saved recovery code in
+  **Identity → Owner recovery preparation**, and for at most ten minutes that
+  browser session (not another browser, not a CLI or MCP credential) may save
+  the list. The code is consumed; the change is recorded as
+  `enterprise.ip_allowlist.repaired` with the address. Another owner inside
+  the network can also fix the list. There is no global or operator bypass in
+  the product: an enterprise whose every owner lost both their network and
+  their recovery code needs the operator to change the database row, which is
+  outside the product and not audited by it. Owners of an enterprise without
+  OIDC or SAML cannot prepare a recovery code, so they cannot confirm a list
+  without their own address at all.
+- **Plan:** turning a list on needs the Enterprise subscription (402
+  `enterprise_subscription_required`). Changing or turning off a list in place
+  does not, so a lapsed plan never strands a restriction nobody may lift; the
+  list keeps being enforced while the plan has lapsed.
+- **Audit:** `enterprise.ip_allowlist.enabled`, `.disabled` or `.changed`
+  (the new revision), `.allow_all_confirmed` (the revision),
+  `.lockout_confirmed` and `.repaired` (the address), and `.denied` (the
+  account and the address, or `unknown`). Refusals are recorded at most once
+  per account and address every ten minutes, on all API replicas together.
+  The MCP server's database account is read-only: its refusals are refused
+  and logged by the server, but not recorded in the audit log.
+- **Failure:** a list that cannot be read refuses the request (503
+  `ip_allowlist_unavailable`) rather than letting it through. The FS
+  development store keeps no lists: the page says the server cannot, and
+  nothing is restricted.
+
+### Which address counts
+
+The address is decided once per request, the same way by the API and the MCP
+server, under a trusted-proxy rule set by the operator:
+
+- `CXT_TRUSTED_PROXY_HOPS` is the number of proxies in front of the server
+  (0, the default, for none). Each proxy appends the address that connected to
+  it to `X-Forwarded-For`, so with N proxies the client's address is the Nth
+  entry from the right (all header lines joined in order). Entries further
+  left were written by the client and are never read, so a client cannot choose
+  its address by sending the header. The reference deployment (Vercel's rewrite,
+  then Render's proxy) is expected to need 2; see
+  [Render](../deploy/RENDER.md#upgrading-a-0198-database-to-0199) for how to
+  confirm it.
+- The connecting address must be a trusted proxy: one in
+  `CXT_TRUSTED_PROXY_CIDRS` (a comma-separated list), or by default in the
+  private, loopback, link-local and shared ranges. A request connecting from
+  anywhere else did not come through the proxies; its connecting address is
+  the client's.
+- A chain shorter than N, an entry that is not an IP address, or an address
+  that no client of the public service has (private, loopback, link-local,
+  shared, unique-local) leaves the address undetermined. An enabled list
+  refuses an undetermined address. This is the safe failure of a rule that does
+  not match the proxies: the server never takes a proxy's address for the
+  client's, so "add my address" cannot add the proxy and let everyone in.
+- An invalid setting stops the API and the MCP server at start.
+- The rule holds only if the servers are reachable through those proxies
+  alone. A client that reaches a Render origin (`*.onrender.com`) directly
+  passes fewer proxies than N and could choose the address the server reads.
+  Restricting the origins to the proxy (a private origin, inbound IP rules for
+  the proxy's egress, or a proxy that authenticates to the origin) is an
+  operator step outside this release.
+
+The anonymous request allowance keeps its own rule and still never reads
+forwarding headers.
+
+## SCIM provisioning
+
+An Enterprise's identity provider provisions people over SCIM 2.0
+([RFC 7643](https://www.rfc-editor.org/rfc/rfc7643.html),
+[RFC 7644](https://www.rfc-editor.org/rfc/rfc7644.html)). Owners and admins find
+it in **Settings → SCIM provisioning**; only owners create and revoke tokens.
+
+**What a provisioned identity is.** The provider creates an identity (a SCIM
+User) with a `userName` and an `externalId`: the provider's subject for the
+person. It is not an account and grants nothing by itself. A CXTHub account is
+linked to it only through the existing verification: when the account's OIDC
+or SAML binding in this Enterprise has a verified subject equal to
+`externalId`. **Matching e-mail or user name never links an account or creates
+a binding**, as for OIDC and SAML. While the identity is active its linked
+account is a member of the Enterprise (role member; an account that already
+holds a role keeps it). An identity whose subject is already bound links at
+once; otherwise the person opens the join page (`/enterprises/<slug>/join`,
+shown in settings), signs in to CXTHub and verifies with OIDC or SAML there.
+Anyone signed in may start that verification while the Enterprise has an
+active identity without an account; it is kept only if the verified subject
+is one of those identities, otherwise it is rolled back and leaves no binding.
+One account links to at most one identity per Enterprise, and an identity to
+one account.
+
+**Deprovisioning.** `active: false` (PATCH or PUT) or DELETE removes the linked
+account's access in this Enterprise, in the same transaction as the change and
+its audit events:
+
+- its memberships in the Enterprise's organizations, with their teams, and its
+  direct grants on those organizations' repositories, so REST, the CLI and MCP
+  no longer reach them (organization audit `organization.member.removed`, with
+  the token in the reason);
+- its membership in the Enterprise (and its owner recovery code);
+- its CLI and MCP identity approvals for the Enterprise
+  (`enterprise.credential.revoked` for each).
+
+The account, its personal repositories, its data, its sessions and tokens, and
+its OIDC/SAML binding stay; nothing is deleted. Three things are kept on
+purpose and recorded as `enterprise.scim.deprovision_kept`: the last owner of
+the Enterprise, the last owner of an organization, and the creator of a
+repository in one of its organizations (creator access is not a grant to
+remove; transfer the repository). Settings show what a deactivated identity's
+account still holds, so an owner can resolve it. Reactivation gives back the
+Enterprise membership only; organization memberships are given again by their
+owners (SCIM Groups are not supported yet). An identity whose `externalId`
+changes is deprovisioned from its old account and relinked by the new subject.
+
+**Tokens.** A token (`cxtscim_` and 64 hexadecimal digits) is shown once; only
+its SHA-256 hash is stored. An Enterprise holds at most five unrevoked tokens,
+each with a name, its creator, its creation and last use (recorded at most once
+a minute) and, once revoked, who revoked it. A revoked token never works again,
+including a request it authenticated a moment before: every write rechecks the
+token in its transaction. A token works only for its own Enterprise's base
+URL. Creating a token needs the Enterprise subscription (402); tokens in place
+keep provisioning and deprovisioning while the plan has lapsed, and revoking is
+always allowed. Token changes are recorded as `enterprise.scim.token_created`
+and `.token_revoked`.
+
+**The service.** The base URL is `<origin>/api/v1/scim/v2/enterprises/<enterprise ID>`:
+
+- `Users`: list (`filter` with `userName eq`, `externalId eq` or `id eq`;
+  `startIndex`, `count` up to 100), create, get, replace (PUT), PATCH (`add`,
+  `replace`, `remove`; with or without a path, all operations or none) and
+  DELETE. `userName` is unique without regard to case, `externalId` exactly;
+  a repeat answers 409 `uniqueness`.
+- `ServiceProviderConfig`, `ResourceTypes` and `Schemas` describe exactly
+  that: patch, filter and ETags supported; bulk, sort and password change not.
+- Kept attributes: `userName`, `externalId`, `active`, `displayName`, `name`
+  (`formatted`, `givenName`, `familyName`) and `emails`, for display only.
+  Other attributes (the enterprise extension, roles, a password) are accepted
+  and ignored. `userName` and `externalId` cannot be removed.
+- Every resource carries `meta.version` and an `ETag` (`W/"<n>"`); PUT, PATCH
+  and DELETE honour `If-Match` (412 when it names another version).
+- Errors use the SCIM error format (`application/scim+json`, `status`,
+  `scimType`). Bodies are `application/scim+json` or `application/json` up to
+  64 KiB (413 beyond). Each Enterprise's service takes 600 requests a minute
+  (429 with `Retry-After`). Every resource, discovery included, needs the
+  token; session cookies are ignored. Groups answer 404.
+
+Audit events (never attribute values): `enterprise.scim.user_provisioned`,
+`.user_updated`, `.user_deactivated`, `.user_reactivated`, `.user_deleted`,
+`.user_linked`, `.member_added`, `.deprovisioned` and `.deprovision_kept`, with
+the token (`scim:<token ID>`) as the actor; a link made by a verification names
+the account. A provisioned identity without an account counts as no seat.
+
+This is PostgreSQL-only (the FS development store reports SCIM unavailable).
+Apply migration 0200 and run `schemas/db/runtime_rights/0200.sql` before the
+compatible API starts; the API refuses to start without those rights, because
+every OIDC or SAML verification reads the provisioned identities.
+
+### Identity provider setup
+
+`externalId` must be the subject your OIDC or SAML connection asserts for the
+person. Check one person end to end before provisioning everyone: provision
+them, open the join page as them, and see the identity become **Linked**.
+
+**Okta** (SCIM 2.0 app integration):
+
+1. In the app integration's **General** tab enable SCIM provisioning. Under
+   **Provisioning → Integration** set the SCIM connector base URL to the base
+   URL from CXTHub settings, the unique identifier field to `userName`, the
+   provisioning actions to push new users and profile updates, and the
+   authentication mode to HTTP header with the CXTHub token as the bearer
+   token. **Test Connector Configuration** reads `ServiceProviderConfig` and
+   lists users.
+2. Under **Provisioning → To App** enable Create Users, Update User Attributes
+   and Deactivate Users.
+3. Map `externalId` to the subject the connection sends. With CXTHub's OIDC
+   connection to the same Okta org that is the Okta user ID,
+   `user.getInternalProperty("id")`; with SAML it is the value configured as
+   the persistent Name ID.
+
+**Microsoft Entra ID** (enterprise application, automatic provisioning):
+
+1. Set **Provisioning → Admin credentials**: Tenant URL is the base URL from
+   CXTHub settings, Secret Token is the CXTHub token. **Test Connection** looks
+   up a random `userName`.
+2. In **Mappings → Provision Microsoft Entra ID Users**, map `userPrincipalName`
+   to `userName`, keep the default `Switch([IsSoftDeleted], ...)` mapping to
+   `active`, and map `objectId` to `externalId` (the default maps
+   `mailNickname`, which no protocol subject carries).
+3. Use CXTHub's SAML connection for these people, with the Name ID
+   (unique user identifier) set to `user.objectid` in the persistent format.
+   Entra's OIDC `sub` is pairwise per application and is not the `objectId`,
+   so an OIDC verification of an Entra identity does not match `objectId`.
+4. Entra sends `active` as the strings `"True"` and `"False"` in PATCH and
+   capitalises operations (`Replace`); both are accepted.
+
+Not supported yet: SCIM Groups (mapping groups to organizations or teams),
+bulk operations, sorting, and attributes beyond those above. Customer IdP
+acceptance remains a separate step; the protocol is tested with local fixtures
+of the requests Okta and Entra send.
+
 ## Remaining implementation slices
 
 The credential foundation now persists a separate MCP authorization per consent,
@@ -461,15 +871,20 @@ These are planned boundaries, not enabled policies or delivered SSO features:
 2. Bind the external issuer/subject to an explicitly authenticated existing account;
    never merge accounts solely on matching email. Carry credential-specific
    authentication time and MFA evidence into API, CLI and MCP authorization.
-3. Enforce SSO/MFA/IP/session limits at reads and transaction-time writes. One
-   browser's verification must not silently authorize unrelated long-lived tokens.
-   Preserve a recoverable owner before enforcing or changing policy.
-4. Implement SCIM Users/Groups with conditional atomic PATCH and source-specific
-   membership grants. Deprovisioning must retain manual/GitHub grants and cannot
-   remove the last recovery owner. Advertise only supported SCIM operations.
-5. Add explicit retention/restore windows and durable security-audit delivery.
-   Retention defaults preserve data. No live deletion policy is activated during
-   development; billing counters never authorize deletion.
+3. Enforce SSO/MFA/session limits at reads and transaction-time writes (the
+   [IP allowlist](#ip-allowlist) is enforced). One browser's verification must
+   not silently authorize unrelated long-lived tokens. Preserve a recoverable
+   owner before enforcing or changing policy.
+4. SCIM Users are implemented ([SCIM provisioning](#scim-provisioning)): atomic
+   PATCH with ETags, deprovisioning that never removes the last owner and
+   advertises only supported operations. SCIM Groups, mapped to organizations
+   and teams, remain.
+5. Retention and durable security-audit delivery are implemented (see
+   [Retention policy](#retention-policy) and
+   [Audit log delivery](#audit-log-delivery)). Retention defaults preserve
+   data: nothing is deleted until an owner saves a period, and billing
+   counters never authorize deletion. A restore window for removed sessions
+   is not implemented; recovery is from backups.
 
 Protocol references: [OIDC Core](https://openid.net/specs/openid-connect-core-1_0.html),
 [SAML profiles](https://docs.oasis-open.org/security/saml/v2.0/saml-profiles-2.0-os.pdf),

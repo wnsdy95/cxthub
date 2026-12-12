@@ -2,6 +2,7 @@ import { expect, test, type Page } from '@playwright/test';
 import { capturePageErrors, installApiFixture } from './api-fixture';
 
 const INSTALL = 'curl -fsSL https://raw.githubusercontent.com/wnsdy95/cxthub/main/distrib/install | sh';
+const INSTALL_WINDOWS = 'irm https://raw.githubusercontent.com/wnsdy95/cxthub/main/distrib/install.ps1 | iex';
 
 /**
  * An owner with a public repository (nothing uploaded yet) and a private one, as the mock API answers them. They say
@@ -94,7 +95,8 @@ for (const width of [360, 375, 390]) {
     const errors = capturePageErrors(page);
     const unexpected = await ownerFixture(page);
     await page.goto('/alice/cxthub?tab=sessions');
-    await expect(page.locator('.anchor-setup .copy-command')).toHaveCount(2);
+    // Install (macOS and Linux, then Windows) and cxt setup.
+    await expect(page.locator('.anchor-setup .copy-command')).toHaveCount(3);
     for (const [index, box] of (await page.locator('.anchor-setup .copy-command').all()).entries()) {
       const rect = (await box.boundingBox())!;
       expect(rect.x + rect.width).toBeLessThanOrEqual(width - 15);
@@ -106,6 +108,7 @@ for (const width of [360, 375, 390]) {
       for (const line of lines.slice(0, -1)) expect(line, JSON.stringify(lines)).toMatch(/[ /.]$/);
     }
     expect((await drawnLines(page, '.anchor-setup .copy-command code')).join('')).toBe(INSTALL);
+    expect((await drawnLines(page, '.anchor-setup .copy-command code', 1)).join('')).toBe(INSTALL_WINDOWS);
     await expectInside(page, '.setup-address', 15);
     // The setup address keeps its label, the address (cut short) and Copy on one line.
     const tops = await page.locator('.setup-address').first().evaluate((chip) =>
