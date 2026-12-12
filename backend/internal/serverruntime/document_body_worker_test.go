@@ -7,6 +7,8 @@ import (
 	"time"
 
 	"github.com/wnsdy95/cxthub/backend/internal/adapters/store"
+	"github.com/wnsdy95/cxthub/backend/internal/app"
+	"github.com/wnsdy95/cxthub/backend/internal/executionprofile"
 	"github.com/wnsdy95/cxthub/backend/internal/ports/outbound"
 )
 
@@ -72,5 +74,40 @@ func TestWorkerDocumentBodyLoopsFollowTheFlags(test *testing.T) {
 	}
 	if bindings := documentBodyBindings(&Infrastructure{Store: &recordingBodyStore{}}); len(bindings) != 0 {
 		test.Fatal("loops run without an object store")
+	}
+}
+
+// cxtd runs the loops for moved bodies itself, as its other workers, unless
+// cxt-worker runs them (the bounded workers profile); the MCP process never
+// runs them, and none run without an object store.
+func TestAPIRunsDocumentBodyLoopsWithoutExternalWorkers(test *testing.T) {
+	for _, mover := range []bool{false, true} {
+		infrastructure := &Infrastructure{Store: &recordingBodyStore{}, DocumentBodies: nopBodies{}, DocumentMover: mover}
+		api := &Runtime{Context: &app.Service{}, infrastructure: infrastructure}
+		if loops := api.DocumentBodyLoops(); len(loops) != map[bool]int{false: 1, true: 2}[mover] {
+			test.Fatalf("mover %v: the API runs %d loops", mover, len(loops))
+		}
+		bounded := &Runtime{Context: &app.Service{}, infrastructure: infrastructure,
+			execution: &executionProfile{budget: executionprofile.Budget{Profile: outbound.BoundedDocumentsProfile}}}
+		if loops := bounded.DocumentBodyLoops(); len(loops) != len(api.DocumentBodyLoops()) {
+			test.Fatalf("mover %v: the API in the bounded documents profile runs %d loops", mover, len(loops))
+		}
+		external := &Runtime{Context: &app.Service{}, infrastructure: infrastructure,
+			execution: &executionProfile{budget: executionprofile.Budget{Profile: outbound.BoundedWorkersProfile}}}
+		if loops := external.DocumentBodyLoops(); len(loops) != 0 {
+			test.Fatalf("mover %v: the API runs %d loops beside cxt-worker", mover, len(loops))
+		}
+		mcp := &Runtime{infrastructure: infrastructure}
+		if loops := mcp.DocumentBodyLoops(); len(loops) != 0 {
+			test.Fatalf("mover %v: the MCP process runs %d loops", mover, len(loops))
+		}
+	}
+	postgresOnly := &Runtime{Context: &app.Service{}, infrastructure: &Infrastructure{Store: &recordingBodyStore{}}}
+	if loops := postgresOnly.DocumentBodyLoops(); len(loops) != 0 {
+		test.Fatal("the API runs body loops without an object store")
+	}
+	var missing *Runtime
+	if loops := missing.DocumentBodyLoops(); len(loops) != 0 {
+		test.Fatal("a nil runtime has body loops")
 	}
 }

@@ -10,7 +10,8 @@ import (
 
 // The worker's loops for moved chunk bodies (CXT_DOCUMENT_STORAGE=s3): the
 // deletion of the objects of deleted bodies always, and the mover of cold
-// chunk bodies with CXT_DOCUMENT_MOVER=on.
+// chunk bodies with CXT_DOCUMENT_MOVER=on. cxt-worker runs them in the bounded
+// workers profile; otherwise the API process runs them (DocumentBodyLoops).
 const (
 	// documentMoverColdAge is how long a session's stored report has not
 	// changed before its chunk bodies move.
@@ -28,6 +29,23 @@ const (
 type documentBodyWorker interface {
 	MoveColdDocumentBodies(context.Context, store.DocumentMoveOptions) (store.DocumentMoveReport, error)
 	DeleteQueuedDocumentBodies(context.Context, int) (store.DocumentDeletionReport, error)
+}
+
+// DocumentBodyLoops are the loops for moved bodies that the API process runs
+// itself when no external worker runs them, as it runs its other workers:
+// cxtd alone would otherwise neither move cold bodies with
+// CXT_DOCUMENT_MOVER=on nor delete the objects of deleted bodies, whose
+// deletions would wait in their queue. None in the bounded workers profile
+// (cxt-worker runs them), for the MCP process, or without an object store.
+func (runtime *Runtime) DocumentBodyLoops() []func(context.Context) {
+	if runtime == nil || runtime.Context == nil || runtime.ExternalWorkers() {
+		return nil
+	}
+	var loops []func(context.Context)
+	for _, binding := range documentBodyBindings(runtime.infrastructure) {
+		loops = append(loops, binding.run)
+	}
+	return loops
 }
 
 // documentBodyBindings are the loops the worker runs for moved bodies; none
