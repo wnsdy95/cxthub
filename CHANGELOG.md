@@ -36,6 +36,20 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   included; SECURITY.md shows how to check it by hand. `cxt-release.txt` and
   the four `.tar.gz` archives are unchanged, so every cxt from 0.3.2 on keeps
   updating as before.
+- The MCP server logs one line for each tool call, so that its use can be
+  measured: `mcp_call tool=session_read ok=true ms=84 record_age_h=312
+  caller=3f9a1c0b7e21`. `tool` is one of the six tool names, or `unknown` for
+  any other name; `ok` says whether the tool answered without error; `ms` is
+  the call's duration; `record_age_h` is the age in hours of the one record
+  read by `session_read` (the session), `session_commit` (its latest segment
+  end) or `session_summaries` (the latest summary), absent otherwise; `caller`
+  is the first 12 hexadecimal digits of HMAC-SHA256 over the UTC date and the
+  user ID, keyed with the new optional `CXT_MCP_USAGE_LOG_KEY` (at least 32
+  characters; a shorter value stops startup), and absent without it. The line
+  holds no user ID, name, e-mail address, token, IP address, argument or
+  answer. Render keeps application logs for about 7 days, so a longer
+  measurement needs the lines collected; see `docs/MCP.md#usage-log` and
+  `deploy/RENDER.md#measuring-mcp-use`.
 - The web app can delete a repository, an organization or an enterprise from
   its settings, for those the server allows, after the name is typed.
 - The web app shows the CXTHub logo as its browser tab icon and as the icon
