@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"runtime"
 	"time"
 
 	"github.com/wnsdy95/cxthub-cli/internal/domain"
@@ -314,8 +315,7 @@ func (s *SelfUpdateService) attempt(ctx context.Context, kind attemptKind) (doma
 	report := domain.UpdateReport{Kind: s.kind, Running: s.Running()}
 	switch s.kind {
 	case domain.BuildDev:
-		goos := domain.PlatformGOOS(s.installer.Inspect(ctx, false).Platform)
-		return report, fmt.Errorf("this is a development build of cxt, which cxt does not update; install a release with: %s", domain.InstallLine(goos))
+		return report, fmt.Errorf("this is a development build of cxt, which cxt does not update; install a release with: %s", domain.InstallLine(runtime.GOOS))
 	case domain.BuildGoInstall:
 		return s.moduleCheck(ctx, kind, report)
 	}

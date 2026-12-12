@@ -15,6 +15,7 @@ import (
 	"time"
 	"unsafe"
 
+	"github.com/wnsdy95/cxthub-cli/internal/adapters/platform"
 	"github.com/wnsdy95/cxthub-cli/internal/domain"
 	"github.com/wnsdy95/cxthub-cli/internal/testenv"
 )
@@ -335,6 +336,9 @@ func TestWindowsTokenChecks(t *testing.T) {
 	if _, ok := serviceAccounts[user]; ok && problem == "" {
 		t.Error("a service account is not refused")
 	}
+	if elevated, _ := platform.IsElevated(); elevated && problem == "" {
+		t.Error("an elevated token is not refused")
+	}
 }
 
 // The administrator's switch, written with reg.exe where the test may change
@@ -584,5 +588,31 @@ func TestWindowsLeftoversWaitForTheirAge(t *testing.T) {
 	in.removeLeftovers(dir)
 	if _, err := os.Lstat(old); !errors.Is(err, os.ErrNotExist) {
 		t.Errorf("an old leftover was not removed: %v", err)
+	}
+}
+
+// The test files of access left by a process that was killed are removed
+// an hour later, as the other leftovers next to the program.
+func TestWindowsLeftoverWriteChecksAreRemoved(t *testing.T) {
+	dir := t.TempDir()
+	check := filepath.Join(dir, ".cxt-write-check-123")
+	if err := os.WriteFile(check, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if !ownsFile(check, nil, 0) {
+		t.Fatal("a file this process created is not its user's")
+	}
+	fresh := filepath.Join(dir, ".cxt-write-check-456")
+	if err := os.WriteFile(fresh, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	long := time.Now().Add(-2 * time.Hour)
+	_ = os.Chtimes(check, long, long)
+	NewInstaller(InstallerOptions{StateDir: t.TempDir()}).removeLeftovers(dir)
+	if _, err := os.Lstat(check); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("an old write check was not removed: %v", err)
+	}
+	if _, err := os.Lstat(fresh); err != nil {
+		t.Errorf("a write check of now was removed: %v", err)
 	}
 }

@@ -74,10 +74,14 @@ type swapFS interface {
 // program at real (swapMissing), old is where the program moved aside is,
 // and backup a copy that may be put there instead; Error says so, and a
 // caller that moves backup says where it is with Missing.
+//
+// foreign is a file at old that is not known to be the program: only moving
+// it back is said, never copying a backup in its place.
 type swapError struct {
 	outcome           swapOutcome
 	why               error
 	real, old, backup string
+	foreign           bool
 }
 
 func (e *swapError) Error() string {
@@ -92,6 +96,9 @@ func (e *swapError) Unwrap() error { return e.why }
 // Missing says that nothing is at real, and that the program can be put
 // back from old or backup, either of which may be empty.
 func (e *swapError) Missing(old, backup string) string {
+	if e.foreign {
+		backup = ""
+	}
 	switch {
 	case old != "" && backup != "":
 		return fmt.Sprintf("%v, and nothing is at %s now: move %s back there, or copy %s there", e.why, e.real, old, backup)
@@ -175,6 +182,9 @@ func swapReplace(fsys swapFS, real, next string, expect Identity, backup string)
 		switch {
 		case err == nil:
 			_ = fsys.Remove(ready)
+			if !ours {
+				why = fmt.Errorf("%v; nothing was done", why)
+			}
 			return fail(outcome, why)
 		case fsys.Taken(err):
 			_ = fsys.Remove(ready)
@@ -188,16 +198,16 @@ func swapReplace(fsys swapFS, real, next string, expect Identity, backup string)
 		case ours:
 			return &swapError{outcome: swapMissing, why: why, real: real, old: old}
 		}
-		return &swapError{outcome: swapMissing, why: fmt.Errorf("%v; it could not be moved back", why), real: real, old: old}
+		return &swapError{outcome: swapMissing, why: fmt.Errorf("%v, and the file cxt moved aside could not be moved back", why), real: real, old: old, foreign: true}
 	}
 	// 3. A file that cannot be read now (held by a scanner) may be the
 	// program: a temporary failure, not a changed file.
 	id, err := fsys.Identity(old)
 	switch {
 	case err != nil:
-		return restore(swapNothingDone, fmt.Errorf("the program moved aside to %s cannot be read (%w); nothing was done", old, err), false)
+		return restore(swapNothingDone, fmt.Errorf("the program moved aside to %s cannot be read (%w)", old, err), false)
 	case !expect.Known || id != expect:
-		return restore(swapChangedMeanwhile, fmt.Errorf("%s changed meanwhile; nothing was done", real), false)
+		return restore(swapChangedMeanwhile, fmt.Errorf("%s changed meanwhile", real), false)
 	}
 	// 4.
 	if err := retryHeld(fsys, swapFillRetry, func() error { return fsys.Move(ready, real) }); err != nil {

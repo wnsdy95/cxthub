@@ -476,7 +476,7 @@ jobs:
           go build -trimpath -ldflags "-X main.version=9.9.9" -o "$RUNNER_TEMP/cxt-candidate.exe" ./cmd/cxt
           export CXT_TEST_CANDIDATE="$RUNNER_TEMP/cxt-candidate.exe"
           go test -count=1 -timeout 10m -v \
-            -run '^(TestWindows.*|TestPOSIXReplaceOfARunningProgram|TestSwap.*|TestExtractProgramZip.*|TestNamesWindowsProgram|TestSandboxedWriteAndFullDiskAreTemporary|TestPolicySwitch|TestStoreReadsThePolicyInsteadOfTheFile|TestInstallTakesTheProgramFromAWindowsZip|TestInstallRefusesAWindowsZipWithTheProgramInAFolder|TestInstallPutsTheProgramBackWhenTheNewOneVanishes|TestInstallThenRestoreOfAWindowsZip|TestInstallSwapFailures|TestRemoveLeftovers.*|TestSmokeEnvironmentOnWindows|TestSmokeStartErrorsOnWindows)$' \
+            -run '^(TestWindows.*|TestPOSIXReplaceOfARunningProgram|TestSwap.*|TestExtractProgramZip.*|TestNamesWindowsProgram|TestSandboxedWriteAndFullDiskAreTemporary|TestPolicySwitch|TestStoreReadsThePolicyInsteadOfTheFile|TestInstallTakesTheProgramFromAWindowsZip|TestInstallRefusesAWindowsZipWithTheProgramInAFolder|TestInstallPutsTheProgramBackWhenTheNewOneVanishes|TestInstallThenRestoreOfAWindowsZip|TestInstallSwapFailures|TestInstallSaysOnlyToMoveBackAFileItDoesNotKnow|TestRemoveLeftovers.*|TestSmokeEnvironmentOnWindows|TestSmokeStartErrorsOnWindows)$' \
             ./internal/adapters/selfupdate | tee "$RUNNER_TEMP/selfupdate.txt"
           status="${PIPESTATUS[0]}"
           {
@@ -501,7 +501,8 @@ jobs:
             TestWindowsInstallReplacesARunningProgram TestWindowsInstallPutsTheProgramBackAfterAFailedCheck TestWindowsRestorePutsTheKeptProgramBack \
             TestWindowsCopyNewNeverReplacesAFile TestWindowsSystemLocationFollowsJunctions TestWindowsLeftoversWaitForTheirAge \
             TestInstallPutsTheProgramBackWhenTheNewOneVanishes TestInstallThenRestoreOfAWindowsZip TestInstallSwapFailures \
-            TestRemoveLeftoversRemovesProgramsMovedAsideOnWindows TestRemoveLeftoversKeepsAProgramJustMovedAside; do
+            TestRemoveLeftoversRemovesProgramsMovedAsideOnWindows TestRemoveLeftoversKeepsAProgramJustMovedAside \
+            TestInstallSaysOnlyToMoveBackAFileItDoesNotKnow TestWindowsLeftoverWriteChecksAreRemoved; do
             if ! grep -q -- "--- PASS: $name" "$RUNNER_TEMP/selfupdate.txt"; then
               echo "::error::$name did not pass"
               exit 1

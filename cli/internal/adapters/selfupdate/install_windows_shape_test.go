@@ -96,9 +96,10 @@ func TestInstallRefusesAWindowsZipWithTheProgramInAFolder(t *testing.T) {
 	}
 }
 
-// On Windows the programs a swap moved aside are removed whatever their
-// age, and only when they are regular files of this user; elsewhere they are
-// not cxt's names, and are left alone.
+// On Windows the programs a swap moved aside are removed once they were moved
+// there long enough ago (leftoverOldAge, set to nothing here), and only when
+// they are regular files of this user; elsewhere they are not cxt's names,
+// and are left alone.
 func TestRemoveLeftoversRemovesProgramsMovedAsideOnWindows(t *testing.T) {
 	oldAge := leftoverOldAge
 	t.Cleanup(func() { leftoverOldAge = oldAge })
@@ -238,6 +239,32 @@ func TestInstallThenRestoreOfAWindowsZip(t *testing.T) {
 	}
 	if got, _ := os.ReadFile(target); !bytes.Equal(got, fakeProgram("1.0.0")) {
 		t.Errorf("the program is %q", got)
+	}
+}
+
+// A swap that moved aside a file that is not known to be the program, and
+// could not move it back, left the program's path empty: Install says so,
+// names only that file to move back, and suggests no copy in its place.
+func TestInstallSaysOnlyToMoveBackAFileItDoesNotKnow(t *testing.T) {
+	oldReplace := replaceProgram
+	t.Cleanup(func() { replaceProgram = oldReplace })
+	in, target := windowsInstaller(t, func(context.Context, string, string, bool) error { return nil })
+	old := filepath.Join(filepath.Dir(target), ".cxt-old-r.exe")
+	replaceProgram = func(_, real string, _ Identity, backup string) error {
+		return &swapError{outcome: swapMissing, why: errors.New(real + " changed meanwhile, and the file cxt moved aside could not be moved back"),
+			real: real, old: old, backup: backup, foreign: true}
+	}
+	program := fakeProgram("9.9.9")
+	archive := makeZip(t, zipEntry{name: "cxt.exe", body: program, method: zip.Deflate})
+	ctx := context.Background()
+	_, err := in.Install(ctx, in.Inspect(ctx, false), zipPlan(archive, program))
+	if err == nil {
+		t.Fatal("no error")
+	}
+	text := err.Error()
+	if !strings.Contains(text, "nothing is at "+target+" now: move "+old+" back there") || strings.Contains(text, "copy") ||
+		strings.Contains(text, filepath.Join(in.opt.StateDir, "previous")) || strings.Contains(text, "nothing was done") {
+		t.Errorf("%s", text)
 	}
 }
 

@@ -197,9 +197,9 @@ func fillEmpty(next, real string) error {
 
 // leftoverPatterns are what removeLeftovers removes next to the program, an
 // hour after an attempt that was killed made them: candidates, also ready to
-// move in. The programs moved aside, .cxt-old-*.exe, are removed whatever
-// their age (see removeLeftovers).
-// The test files of access, .cxt-write-check-*, are removed too.
+// move in, and the test files of access, .cxt-write-check-*. The programs
+// moved aside, .cxt-old-*.exe, are removed once they were moved there more
+// than leftoverOldAge ago (see removeLeftovers).
 var leftoverPatterns = []string{".cxt-next-*.exe", ".cxt-write-check-*"}
 
 // ownFix says how to give a folder back to its user.
