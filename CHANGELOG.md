@@ -11,7 +11,7 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 - cxt connects another Git checkout of a repository already on CXTHub with no
   setup: when an agent hook runs in a checkout where cxt is not set up, a
-  detached `cxt git-hook adopt` connects it if its Git origin belongs to
+  detached cxt process connects it if its Git origin belongs to
   exactly one CXTHub repository, either one set up on this computer
   (`~/.cxt/repositories.json` now keeps each repository's Git origin) or the
   one the signed-in servers list for that origin, asked once a day with a

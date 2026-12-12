@@ -178,7 +178,7 @@ collector. So `cxt setup` writes, on this computer, outside the repository:
   from `PATH` when that file is gone, because a desktop app may start hooks
   without a terminal's `PATH`:
   `if [ -x '/path/to/cxt' ]; then exec '/path/to/cxt' hook --provider claude --event <event>@user; fi; exec cxt hook --provider claude --event <event>@user`
-  (on Windows, the plain `cxt hook ...`). Every other key, hook and entry of the file is kept, in its order,
+  (on Windows, the plain `cxt hook --provider claude --event <event>@user`). Every other key, hook and entry of the file is kept, in its order,
   with the file's indentation and its characters as written; a file that is
   not plain JSON (comments included) is left as it is, and setup says so. A
   file, or a `~/.claude` folder, that is a symbolic link is changed where the
@@ -253,8 +253,8 @@ runs them uploads only at Git hooks.
 A new session should reach CXTHub without anyone running `cxt setup` again.
 When an agent hook runs in a Git checkout where cxt is not set up (Codex's
 hook and the user-level Claude Code entry run in every folder; a team's
-`.claude/settings.json` runs in every clone), it starts a detached
-`cxt git-hook adopt` for that checkout, at most once every ten minutes, and
+`.claude/settings.json` runs in every clone), it starts a detached cxt
+process that tries to connect that checkout, at most once every ten minutes, and
 once a day after an attempt that connected nothing. That process connects the
 checkout only when its Git remote (the one cxt follows, normally `origin`)
 belongs to exactly one CXTHub repository:
