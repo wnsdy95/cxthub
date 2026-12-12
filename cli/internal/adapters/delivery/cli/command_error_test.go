@@ -52,3 +52,27 @@ func TestMachineCommandFailureIsStable(t *testing.T) {
 		}
 	}
 }
+
+type codedRefusal struct{ status int }
+
+func (r codedRefusal) Error() string {
+	return "GET /api/v1/repos/x: enterprise_ip_not_allowed (403): this repository's enterprise accepts connections only from its approved networks; your address 192.0.2.1 is not on its IP allowlist"
+}
+func (r codedRefusal) StatusCode() int   { return r.status }
+func (r codedRefusal) ErrorCode() string { return "enterprise_ip_not_allowed" }
+
+// A refusal by an enterprise IP allowlist has its own automation code, and
+// tells a person what to do.
+func TestNetworkNotAllowedFailure(t *testing.T) {
+	err := fmt.Errorf("push: %w", codedRefusal{status: 403})
+	if failure := ClassifyCommandFailure(err); failure.Code != "network_not_allowed" || failure.ExitCode != 4 || failure.Retryable {
+		t.Fatalf("%+v", failure)
+	}
+	var b bytes.Buffer
+	if exit := WriteCommandFailure(&b, []string{"cxt", "push"}, err); exit != 4 {
+		t.Fatalf("exit=%d", exit)
+	}
+	if out := b.String(); !strings.Contains(out, "192.0.2.1") || !strings.Contains(out, "approved networks") || !strings.Contains(out, "IP allowlist") {
+		t.Fatalf("output %q", out)
+	}
+}

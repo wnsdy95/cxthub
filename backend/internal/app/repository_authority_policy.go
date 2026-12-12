@@ -62,7 +62,9 @@ func (authority *RepositoryAuthority) AuthorizeWrite(ctx context.Context, repo d
 	if !domain.CanWriteRepositoryContext(record, role, exists, action) {
 		return domain.ErrForbidden
 	}
-	return nil
+	// The Enterprise access policy is checked in the write's transaction, after
+	// the role, so that a refusal tells nothing to anyone without one.
+	return inbound.CheckRepositoryCredential(ctx, record.ID, actor)
 }
 
 func (authority *RepositoryAuthority) AuthorizeSecrets(ctx context.Context, repo domain.ContentHash, actor string) error {
@@ -76,7 +78,7 @@ func (authority *RepositoryAuthority) AuthorizeSecrets(ctx context.Context, repo
 	if !exists || !domain.CanEditSecrets(record, role) {
 		return domain.ErrForbidden
 	}
-	return nil
+	return inbound.CheckRepositoryCredential(ctx, record.ID, actor)
 }
 
 func (authority *RepositoryAuthority) loadAccess(ctx context.Context, repo domain.ContentHash, actor string, missingLock error) (domain.Repository, domain.MemberRole, bool, error) {

@@ -17,6 +17,7 @@ import (
 	"io"
 	"net/url"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 
@@ -30,11 +31,37 @@ import (
 	"github.com/wnsdy95/cxthub-cli/internal/ports/inbound"
 )
 
-// mergeAgentHooks merges the cxt entries into a project's hook settings or
-// ~/.codex/hooks.json, keeping everything else in the file. It reports
-// whether the file changed.
-func mergeAgentHooks(path, provider string) (bool, error) {
-	return agenthooks.Merge(path, provider, agenthooks.ScopeProject)
+// mergeAgentHooks makes the cxt entries in a project's hook settings, or in
+// ~/.codex/hooks.json, this version's, keeping everything else in the file
+// (agenthooks.Ensure). A project's file is the team's: its commands name no
+// program of this computer. A Codex entry that exists is left as it is,
+// since Codex asks for a changed hook to be approved again. It reports
+// what it changed.
+func mergeAgentHooks(path, provider string) (agenthooks.EnsureResult, error) {
+	if provider == "codex" {
+		return agenthooks.Ensure(path, provider, agenthooks.ScopeProject, agentHookProgram(), agenthooks.AddMissing)
+	}
+	return agenthooks.Ensure(path, provider, agenthooks.ScopeProject, "", agenthooks.AddAndRepair)
+}
+
+// agentHookProgram is the installed cxt that the agent hooks in the home
+// folder run; empty when it is not known, and the hooks then run cxt from
+// PATH. When the cxt on PATH is this same program, its PATH name is used:
+// that name (a link a package manager keeps) stays when an upgrade puts the
+// program in another versioned folder.
+var agentHookProgram = func() string {
+	program, err := os.Executable()
+	if err != nil {
+		return ""
+	}
+	if onPath, err := exec.LookPath("cxt"); err == nil && filepath.IsAbs(onPath) {
+		if a, err := filepath.EvalSymlinks(onPath); err == nil {
+			if b, err := filepath.EvalSymlinks(program); err == nil && a == b {
+				return onPath
+			}
+		}
+	}
+	return program
 }
 
 // listSetUpRepository adds the worktree holding cwd, with the origin it is
@@ -46,13 +73,19 @@ func listSetUpRepository(ctx context.Context, cwd string) error {
 		return nil
 	}
 	origin, _ := remotecfg.Origin(state.Root)
+	// The Git origin is kept beside it, so that another checkout of it on
+	// this computer is connected the same way (adopt.go).
+	safe, gitOrigin := gitctx.FollowedRemoteAddress(ctx, state.Root)
+	if safe == "" {
+		gitOrigin = "" // a local folder names no repository elsewhere
+	}
 	// The checkout that holds .cxt and the worktree cxt ran in, when it is
 	// a linked one: sessions run in either.
-	if err := agenthooks.AddRepository(ctx, state.Root, origin); err != nil {
+	if err := agenthooks.AddRepository(ctx, state.Root, origin, gitOrigin); err != nil {
 		return err
 	}
 	if state.WorktreeRoot != "" && agenthooks.Canonical(state.WorktreeRoot) != agenthooks.Canonical(state.Root) {
-		return agenthooks.AddRepository(ctx, state.WorktreeRoot, origin)
+		return agenthooks.AddRepository(ctx, state.WorktreeRoot, origin, gitOrigin)
 	}
 	return nil
 }
@@ -224,10 +257,12 @@ func runSetup(ctx context.Context, c *Container, cwd string, rest []string) erro
 		warn("CXTHub MCP server not added: %v", mcpErr)
 	}
 	claudePath := filepath.Join(cwd, ".claude", "settings.json")
-	if changed, merr := mergeAgentHooks(claudePath, "claude"); merr != nil {
+	if result, merr := mergeAgentHooks(claudePath, "claude"); merr != nil {
 		bad("claude hook(%s): %v", claudePath, merr)
-	} else if changed {
+	} else if result.Added > 0 {
 		ok("claude hook registered (.claude/settings.json — git commit to apply to team)")
+	} else if result.Changed() {
+		ok("claude hook repaired (.claude/settings.json — git commit to apply to team)")
 	} else {
 		ok("claude hook (.claude/settings.json — already registered)")
 	}
@@ -240,10 +275,12 @@ func runSetup(ctx context.Context, c *Container, cwd string, rest []string) erro
 		case serr != nil:
 			warn("claude user hook not added (~/.claude missing) — run cxt setup again once Claude Code is installed")
 		default:
-			if changed, merr := agenthooks.Merge(userPath, "claude", agenthooks.ScopeUser); merr != nil {
+			if result, merr := agenthooks.Ensure(userPath, "claude", agenthooks.ScopeUser, agentHookProgram(), agenthooks.AddAndRepair); merr != nil {
 				bad("claude user hook(%s): %v", userPath, merr)
-			} else if changed {
+			} else if result.Added > 0 {
 				ok("claude user hook registered (~/.claude/settings.json — a session started in a folder above this clone uploads too; remove: cxt hooks uninstall --user)")
+			} else if result.Changed() {
+				ok("claude user hook repaired (~/.claude/settings.json)")
 			} else {
 				ok("claude user hook (~/.claude/settings.json — already registered)")
 			}
@@ -261,10 +298,10 @@ func runSetup(ctx context.Context, c *Container, cwd string, rest []string) erro
 		} else {
 			if userHooksOff {
 				warn("codex hook not added: you turned the hooks in your home folder off (cxt hooks uninstall --user); turn them on: cxt hooks install --user")
-			} else if changed, merr := mergeAgentHooks(codexPath, "codex"); merr != nil {
+			} else if result, merr := mergeAgentHooks(codexPath, "codex"); merr != nil {
 				bad("codex hook(%s): %v", codexPath, merr)
 			} else {
-				if changed {
+				if result.Changed() {
 					agenthooks.NoteAdded("codex")
 					ok("codex hook registered (~/.codex/hooks.json — existing hooks merged)")
 				} else {
@@ -505,6 +542,11 @@ func uninstallUserHooks(w io.Writer) error {
 	if err != nil {
 		return err
 	}
+	// The choice is remembered first, so that a collector repairing the
+	// hooks at this moment does not put them back.
+	if err := agenthooks.SetUserHooksOff(true); err != nil {
+		return fmt.Errorf("cxt could not remember to keep the hooks off (%v); nothing was removed", err)
+	}
 	var failed []string
 	for _, file := range userHookFiles(home) {
 		removed, rerr := agenthooks.Remove(file.path, file.provider, file.scope)
@@ -517,9 +559,6 @@ func uninstallUserHooks(w io.Writer) error {
 		default:
 			fmt.Fprintf(w, "  ✓ %s: holds no cxt hook\n", file.shown)
 		}
-	}
-	if err := agenthooks.SetUserHooksOff(true); err != nil {
-		return fmt.Errorf("the hooks were removed, but cxt could not remember to keep them off (%v); cxt setup would add them back", err)
 	}
 	if len(failed) > 0 {
 		return fmt.Errorf("could not remove cxt's hooks from %s", strings.Join(failed, ", "))
@@ -548,19 +587,18 @@ func installUserHooks(w io.Writer) error {
 			fmt.Fprintf(w, "  ⚠ %s: skipped, %s is not installed (~/%s missing); run this again once it is\n", file.shown, tool, folder)
 			continue
 		}
-		changed, merr := agenthooks.Merge(file.path, file.provider, file.scope)
-		switch {
-		case merr != nil:
-			failed = append(failed, file.shown)
-			fmt.Fprintf(w, "  ✗ %s: %v\n", file.shown, merr)
-		case changed:
-			if file.provider == "codex" {
-				agenthooks.NoteAdded("codex")
-			}
-			fmt.Fprintf(w, "  ✓ %s: cxt hooks added\n", file.shown)
-		default:
-			fmt.Fprintf(w, "  ✓ %s: already holds the cxt hooks\n", file.shown)
+		mode := agenthooks.AddAndRepair
+		if file.provider == "codex" {
+			mode = agenthooks.AddMissing
 		}
+		result, merr := agenthooks.Ensure(file.path, file.provider, file.scope, agentHookProgram(), mode)
+		if merr != nil {
+			failed = append(failed, file.shown)
+		}
+		if result.Added > 0 && file.provider == "codex" {
+			agenthooks.NoteAdded("codex")
+		}
+		fmt.Fprintln(w, "  "+agenthooks.DescribeEnsure(file.shown, file.provider, result, merr))
 	}
 	if len(failed) > 0 {
 		return fmt.Errorf("could not add cxt's hooks to %s", strings.Join(failed, ", "))

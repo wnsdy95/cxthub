@@ -18,9 +18,9 @@ func TestMergeCodexHooksIncludesDesktopSessionEnd(t *testing.T) {
 	if err := os.WriteFile(path, []byte(`{"hooks":{"Stop":[{"hooks":[{"type":"command","command":"user-hook"}]}]}}`), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	changed, err := mergeAgentHooks(path, "codex")
-	if err != nil || !changed {
-		t.Fatalf("first merge changed=%v err=%v", changed, err)
+	result, err := mergeAgentHooks(path, "codex")
+	if err != nil || result.Added != 4 {
+		t.Fatalf("first merge %+v err=%v", result, err)
 	}
 	data, err := os.ReadFile(path)
 	if err != nil {
@@ -47,8 +47,8 @@ func TestMergeCodexHooksIncludesDesktopSessionEnd(t *testing.T) {
 	if !strings.Contains(string(data), "user-hook") {
 		t.Fatal("existing user hook was overwritten")
 	}
-	if changed, err := mergeAgentHooks(path, "codex"); err != nil || changed {
-		t.Fatalf("idempotent merge changed=%v err=%v", changed, err)
+	if result, err := mergeAgentHooks(path, "codex"); err != nil || result.Changed() {
+		t.Fatalf("idempotent merge %+v err=%v", result, err)
 	}
 }
 
@@ -183,5 +183,20 @@ func TestSetupFromALinkedWorktreeListsTheMainCheckout(t *testing.T) {
 	}
 	if !listed[agenthooks.Canonical(main)] || !listed[agenthooks.Canonical(linked)] || len(listed) != 2 {
 		t.Fatalf("listed %v", listed)
+	}
+}
+
+// The team's .claude/settings.json never names a program of this computer.
+func TestMergeTeamHooksNamesNoProgram(t *testing.T) {
+	old := agentHookProgram
+	agentHookProgram = func() string { return "/opt/cxt/bin/cxt" }
+	t.Cleanup(func() { agentHookProgram = old })
+	path := filepath.Join(t.TempDir(), "settings.json")
+	if result, err := mergeAgentHooks(path, "claude"); err != nil || result.Added != 4 {
+		t.Fatalf("%+v %v", result, err)
+	}
+	data, _ := os.ReadFile(path)
+	if strings.Contains(string(data), "/opt/cxt") || !strings.Contains(string(data), "cxt hook --provider claude --event Stop") {
+		t.Fatalf("team file: %s", data)
 	}
 }

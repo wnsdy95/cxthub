@@ -19,6 +19,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/wnsdy95/cxthub/backend/internal/adapters/delivery/clientaddress"
 	"github.com/wnsdy95/cxthub/backend/internal/domain"
 	"github.com/wnsdy95/cxthub/backend/internal/ports/inbound"
 	"github.com/wnsdy95/cxthub/backend/internal/ports/outbound"
@@ -112,6 +113,9 @@ type Server struct {
 	usageKey   []byte
 	usageLog   *log.Logger
 	usageClock func() time.Time
+	// clientAddresses is the trusted-proxy rule that names each request's
+	// client address, for enterprise IP allowlists.
+	clientAddresses clientaddress.Resolver
 }
 
 func NewServer(contextBackend RepositoryLister, identity IdentityBackend, oauth outbound.OAuthStore, publicURL string) (*Server, error) {
@@ -174,7 +178,7 @@ func NewServerWithOrigins(contextBackend RepositoryLister, identity IdentityBack
 	mux.HandleFunc("GET /mcp", s.mcpMethodNotAllowed)
 	mux.HandleFunc("DELETE /mcp", s.mcpMethodNotAllowed)
 	// Error tracking is on only when SENTRY_DSN is set; it wraps the mux itself so that the matched route names what it reports.
-	s.handler = s.withHeaders(telemetry.Handle(mux))
+	s.handler = s.withHeaders(s.withClientAddress(telemetry.Handle(mux)))
 	return s, nil
 }
 

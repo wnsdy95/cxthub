@@ -209,6 +209,7 @@ func (c *BackendClient) request(ctx context.Context, method, path string, body, 
 	if resp.StatusCode >= 300 {
 		b, readErr := io.ReadAll(io.LimitReader(resp.Body, 4096))
 		rejection := newHTTPError(resp.StatusCode, method, path, b)
+		rejection.resolveVerifyURL(endpoint)
 		noteRefusal(rejection.Code)
 		if uploadToken != "" && resp.StatusCode == http.StatusUnauthorized {
 			switch rejection.Code {
@@ -280,6 +281,11 @@ type HTTPError struct {
 	// Operation contains only the method and escaped path, never query values,
 	// credentials, headers or request bodies.
 	Operation string
+	// VerifyURL is where an Enterprise's Require SSO refusal
+	// (enterprise_sso_required, enterprise_mfa_required) says to verify and
+	// approve this CLI token: the server's page, on the server's origin.
+	VerifyURL  string
+	verifyPath string
 	// raw is the original text (for debugging) when envelope parsing fails.
 	raw string
 }
@@ -297,10 +303,32 @@ func (e *HTTPError) Error() string {
 	default:
 		message = fmt.Sprintf("Server error (%d): %s", e.Status, e.raw)
 	}
+	if e.VerifyURL != "" {
+		// The message was sanitized when it was read, its query included.
+		if shown := domain.SanitizeErrorText(e.verifyPath, maxErrorMessageBytes); shown != "" && strings.Contains(message, shown) {
+			message = strings.Replace(message, shown, e.VerifyURL, 1)
+		} else {
+			message += " (verify at " + e.VerifyURL + ")"
+		}
+	}
 	if e.Operation != "" {
 		return e.Operation + ": " + message
 	}
 	return message
+}
+
+// resolveVerifyURL turns the verification page a Require SSO refusal names
+// into an address on the server the request went to. Only a path under
+// /enterprises/ is accepted; anything else is left out.
+func (e *HTTPError) resolveVerifyURL(endpoint string) {
+	if e.verifyPath == "" {
+		return
+	}
+	base, err := url.Parse(endpoint)
+	if err != nil || base.Scheme == "" || base.Host == "" {
+		return
+	}
+	e.VerifyURL = base.Scheme + "://" + base.Host + e.verifyPath
 }
 
 // StatusCode lets use-case code classify terminal queue conflicts without
@@ -320,11 +348,17 @@ func newHTTPError(status int, method, path string, body []byte) *HTTPError {
 		Error struct {
 			Code    string `json:"code"`
 			Message string `json:"message"`
+			Details struct {
+				VerifyPath string `json:"verify_path"`
+			} `json:"details"`
 		} `json:"error"`
 	}
 	if json.Unmarshal(body, &env) == nil && env.Error.Code != "" {
 		he.Code = env.Error.Code
 		he.Message = domain.SanitizeErrorText(env.Error.Message, maxErrorMessageBytes)
+		if (he.Code == "enterprise_sso_required" || he.Code == "enterprise_mfa_required") && validVerifyPath(env.Error.Details.VerifyPath) {
+			he.verifyPath = env.Error.Details.VerifyPath
+		}
 	} else {
 		he.Message = he.raw
 	}
@@ -332,6 +366,20 @@ func newHTTPError(status int, method, path string, body []byte) *HTTPError {
 }
 
 const maxErrorMessageBytes = 300
+
+// validVerifyPath accepts /enterprises/<slug>?tab=identity: a short path of
+// printable characters, never another host.
+func validVerifyPath(p string) bool {
+	if len(p) > 200 || !strings.HasPrefix(p, "/enterprises/") || strings.HasPrefix(p, "//") {
+		return false
+	}
+	for _, r := range p {
+		if r <= 0x20 || r >= 0x7f || r == '\\' {
+			return false
+		}
+	}
+	return true
+}
 
 // responseBodySummary keeps a short, sanitized text body for diagnosis. A
 // non-JSON page from a proxy (HTML, challenge pages) can embed opaque tokens

@@ -40,7 +40,7 @@ var captureLeftoverChanged = []string{
 // and the columns they add to tables that stay, are left out of the image and
 // checked on their own.
 var (
-	captureLeftoverLaterTables  = []string{"anchored_session_usage", "billing_subscriptions", "billing_events", "billing_state", "repository_transfers", "storage_repository_accounts", "storage_repository_objects", "storage_repository_ledger", "enterprise_join_requests", "billing_coverage_refunds", "anchored_session_replaced_reports", "setting_change_requests", "setting_change_emails", "collector_names", "upload_tokens", "billing_contracts", "billing_contract_invoices", "billing_contract_events", "enterprise_audit_sinks", "enterprise_audit_outbox", "storage_kept_blobs", "blob_remote_bodies", "blob_remote_deletions", "enterprise_scim_tokens", "enterprise_scim_users"}
+	captureLeftoverLaterTables  = []string{"anchored_session_usage", "billing_subscriptions", "billing_events", "billing_state", "repository_transfers", "storage_repository_accounts", "storage_repository_objects", "storage_repository_ledger", "enterprise_join_requests", "billing_coverage_refunds", "anchored_session_replaced_reports", "setting_change_requests", "setting_change_emails", "collector_names", "upload_tokens", "billing_contracts", "billing_contract_invoices", "billing_contract_events", "enterprise_audit_sinks", "enterprise_audit_outbox", "storage_kept_blobs", "blob_remote_bodies", "blob_remote_deletions", "enterprise_access_policies", "enterprise_access_denials", "enterprise_ip_policies", "enterprise_ip_denials", "enterprise_scim_tokens", "enterprise_scim_users"}
 	captureLeftoverLaterColumns = map[string][]string{"users": {"show_token_activity"}, "repositories": {"replaced_report_retention_days", "deleted_at", "deleted_by", "purged_at"}, "repos": {"push_origin_wait_days"},
 		"namespaces": {"deleted_at"}, "organizations": {"deleted_at"}, "enterprises": {"deleted_at"},
 		"reported_collectors": {"short_lived", "cloud_provider", "cloud_session", "cloud_transcript", "stopped_at", "stopped_by"}}
@@ -196,7 +196,7 @@ func TestPGDropCaptureLeftoversKeepsWhatStays(test *testing.T) {
 	before := captureLeftoverImage(test, ctx, storage)
 
 	users := captureLeftoverText(test, ctx, storage, `SELECT count(*)::text FROM users`)
-	if n, err := storage.ApplyPublicMigrations(ctx, bundle); err != nil || n != 27 {
+	if n, err := storage.ApplyPublicMigrations(ctx, bundle); err != nil || n != 29 {
 		test.Fatal("apply 0171 to 0200 with the operator path", n, err)
 	}
 	// 0184 adds a column no repository has a value in: no retention period.
@@ -249,6 +249,14 @@ func TestPGDropCaptureLeftoversKeepsWhatStays(test *testing.T) {
 	// 0197 adds two empty tables: no body is moved.
 	if added := captureLeftoverText(test, ctx, storage, `SELECT (SELECT count(*) FROM blob_remote_bodies)||' '||(SELECT count(*) FROM blob_remote_deletions)||' '||(SELECT count(*) FROM blobs WHERE octet_length(bytes)=0)`); added != "0 0 0" {
 		test.Fatal("0197 moved a body", added)
+	}
+	// 0198 adds two empty tables: no Enterprise enforces Require SSO.
+	if policies := captureLeftoverText(test, ctx, storage, `SELECT (SELECT count(*) FROM enterprise_access_policies)||' '||(SELECT count(*) FROM enterprise_access_denials)`); policies != "0 0" {
+		test.Fatal("0198 saved a policy", policies)
+	}
+	// 0199 adds two empty tables: no enterprise has an IP allowlist.
+	if added := captureLeftoverText(test, ctx, storage, `SELECT (SELECT count(*) FROM enterprise_ip_policies)||' '||(SELECT count(*) FROM enterprise_ip_denials)`); added != "0 0" {
+		test.Fatal("0199 added an IP allowlist", added)
 	}
 	// 0200 adds two empty tables.
 	if added := captureLeftoverText(test, ctx, storage, `SELECT (SELECT count(*) FROM enterprise_scim_tokens)||' '||(SELECT count(*) FROM enterprise_scim_users)`); added != "0 0" {
