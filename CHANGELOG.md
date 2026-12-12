@@ -9,6 +9,11 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- `GET /api/v1/repository-connections/by-git-origin?git_origin=` lists the
+  repositories the signed-in person can write to whose connected Git origin
+  is the one given, so that cxt can connect another clone of a repository
+  already on CXTHub without being told where. It creates nothing and does
+  not accept upload tokens.
 - The web app can delete a repository, an organization or an enterprise from
   its settings, for those the server allows, after the name is typed.
 - The web app shows the CXTHub logo as its browser tab icon and as the icon
