@@ -99,15 +99,16 @@ var serviceAccounts = map[string]string{
 // systemProblem says why this process may not replace a program, whatever
 // the file: an administrator's (elevated) token, a service account's token,
 // or a token that gives the files it creates to another owner than its user,
-// such as the Administrators group. What such a process wrote would belong
-// to another user than the person's own cxt.
+// such as the Administrators group. What such a process wrote could belong
+// to another owner than the person's own cxt, and a cxt.exe an elevated
+// process replaced is one an administrator then runs.
 func systemProblem() string {
 	elevated, err := platform.IsElevated()
 	if err != nil {
 		return "cxt cannot tell whether it runs as an administrator: " + err.Error()
 	}
 	if elevated {
-		return "cxt does not replace itself in an administrator's (elevated) process, whose files would belong to the Administrators group; run cxt update in a terminal that is not elevated"
+		return "cxt does not replace itself in an administrator's (elevated) process; run cxt update in a terminal that is not elevated"
 	}
 	user, owner, err := tokenUserAndOwner()
 	if err != nil {
