@@ -785,6 +785,17 @@ not_fn() { ! fn "$@" >/dev/null 2>&1; }
 check "the real .goreleaser.yaml has the build section the script repeats" /dev/null fn check_build_config "$ROOT/.goreleaser.yaml"
 check "the real .goreleaser.yaml builds the four platforms and Windows" /dev/null bash -c 'source "$1"; check_build_config "$2"; [ "${ALL_PLATFORMS[*]}" = "$3" ]' _ "$ROOT/scripts/sign-release.sh" "$ROOT/.goreleaser.yaml" "$ALL_PLATFORMS"
 check "cxt-release.txt keeps exactly the four platforms" /dev/null bash -c 'source "$1"; [ "${PLATFORMS[*]}" = "$2" ]' _ "$ROOT/scripts/sign-release.sh" "$PLATFORMS"
+# has_line finds a line that is there however large the text: at the start
+# of a text larger than a pipe holds, `printf | grep -q` under pipefail
+# failed (printf: write error: Broken pipe).
+# The text is read from a file: it is larger than one argument may be.
+{ echo 'draft true'; awk 'BEGIN { for (i = 0; i < 20000; i++) print "asset filler-" i }'; echo 'asset checksums.txt'; } >"$T/big.txt"
+has_line_in() { bash -c 'source "$1"; has_line "$2" "$(cat "$3")"' _ "$ROOT/scripts/sign-release.sh" "$1" "$T/big.txt"; }
+check "has_line finds the first line of a large text" /dev/null has_line_in 'draft true'
+check "has_line finds the last line of a large text" /dev/null has_line_in 'asset checksums.txt'
+lacks_line_in() { ! has_line_in "$1"; }
+check "has_line refuses a line that is not there" /dev/null lacks_line_in 'asset cxt-release.txt'
+check "has_line matches whole lines only" /dev/null not_fn has_line 'asset filler-1' 'asset filler-10'
 # The bridge rule applies to cxt-release-2.txt for the releases whose tree
 # has FORMAT2_READER: the reader must stay at that path.
 check "the real tree has the format 2 reader the script looks for" /dev/null bash -c 'source "$1"; [ -f "$2/$FORMAT2_READER" ] && grep -q "^func ParseReleaseStatementV2(" "$2/$FORMAT2_READER"' _ "$ROOT/scripts/sign-release.sh" "$ROOT"

@@ -665,7 +665,18 @@ listed_keys() {
   ' "$1"
 }
 
-is_listed() { listed_keys "$2" | grep -Fxq -- "$1"; }
+# has_line LINE TEXT succeeds when TEXT has the line LINE. grep reads TEXT
+# from a here-string, never from a pipe: under pipefail, `printf | grep -q`
+# fails whenever grep exits at its match before printf has written all of
+# TEXT (printf: write error: Broken pipe), which turned a line that is there
+# into one that is not.
+has_line() { grep -Fxq -- "$1" <<<"$2"; }
+
+is_listed() {
+  local keys
+  keys="$(listed_keys "$2")" || return 1
+  has_line "$1" "$keys"
+}
 
 # verify_signature ALLOWED SIG STATEMENT checks one signature, prints
 # ssh-keygen's "Good ... signature" line when it verifies, and leaves
@@ -784,7 +795,7 @@ latest_release() {
   local output
   if output="$(gh release view --repo "$REPO" --json tagName --jq .tagName 2>&1)"; then
     printf '%s\n' "$output"
-  elif printf '%s\n' "$output" | grep -qi 'release not found'; then
+  elif grep -qi -- 'release not found' <<<"$output"; then
     return 0
   else
     say "$output"
@@ -998,11 +1009,11 @@ sign_release() {
   fi
   draft_info="$(gh release view "$tag" --repo "$REPO" --json isDraft,assets --jq '"draft " + (.isDraft | tostring), (.assets[] | "asset " + .name)')" ||
     die "there is no release for $tag yet; wait until the Release workflow of $tag is green"
-  printf '%s\n' "$draft_info" | grep -Fxq 'draft true' ||
+  has_line 'draft true' "$draft_info" ||
     die "$tag is already published, not a draft; a published release is never changed (docs/RELEASING.md)"
   # Any asset named like a statement: a statement uploaded by hand, or by
   # anyone else who can write releases, is never one this script signed.
-  if printf '%s\n' "$draft_info" | grep -q '^asset cxt-release'; then
+  if grep -q -- '^asset cxt-release' <<<"$draft_info"; then
     die "the draft of $tag already has a release statement; if an earlier run stopped before publishing, delete its cxt-release.txt and cxt-release-2.txt assets (gh release delete-asset $tag <name> --repo $REPO) and run this again"
   fi
   # The tag's build section says which archives its draft has.
@@ -1010,7 +1021,7 @@ sign_release() {
   add_worktree "$commit"
   expected="$(release_assets)"
   for name in $expected; do
-    printf '%s\n' "$draft_info" | grep -Fxq "asset $name" || die "the draft of $tag has no $name"
+    has_line "asset $name" "$draft_info" || die "the draft of $tag has no $name"
   done
   extra="$(printf '%s\n' "$draft_info" | sed -n 's/^asset //p' | grep -Fxv -- "$expected" || true)"
   if [ -n "$extra" ]; then
