@@ -40,9 +40,10 @@
 ./internal/adapters/remotecfg
 ./internal/adapters/storage
 
-# The Windows build's guard, and self-update failing closed on Windows.
+# The Windows build's guard, and the identity, owner and write checks of
+# self-update on Windows (the selfupdate-windows job runs the rest).
 ./cmd/cxt TestWindowsPreviewGuard
-./internal/adapters/selfupdate TestWindowsFailsClosed
+./internal/adapters/selfupdate TestWindowsIdentityOwnerAndAccess
 # Windows' own errors for a refused write and a full disk.
 ./internal/adapters/selfupdate TestSandboxedWriteAndFullDiskAreTemporary
 

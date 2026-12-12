@@ -202,6 +202,7 @@ func (s *Server) sessionReadPage(ctx context.Context, repo domain.Repo, cur page
 		if err != nil {
 			return "", err
 		}
+		noteSessionTime(ctx, session.Body)
 		part, origin, err := sessionPart(session.Body, a.Segment)
 		if err != nil {
 			return "", err
@@ -217,6 +218,7 @@ func (s *Server) sessionReadPage(ctx context.Context, repo domain.Repo, cur page
 		if err != nil {
 			return "", err
 		}
+		noteSessionTime(ctx, session.Body)
 		worked = workedInParts(session.Body)
 	}
 	if a.Cursor == "" {
@@ -255,6 +257,13 @@ func (s *Server) sessionReadPage(ctx context.Context, repo domain.Repo, cur page
 		out["next_cursor"] = encodeCursor(cur)
 	}
 	return pageJSON(out)
+}
+
+// noteSessionTime notes, for the usage log, when the session read was last
+// written: when it ended, or when it began if it has no end.
+func noteSessionTime(ctx context.Context, body domain.AnchoredSessionBody) {
+	noteRecordTime(ctx, body.StartedAt)
+	noteRecordTime(ctx, body.EndedAt)
 }
 
 // sessionPart finds the part of a session a segment argument names: a
@@ -319,6 +328,7 @@ func (s *Server) sessionCommitPage(ctx context.Context, repo domain.Repo, cur pa
 		}
 		if segment.Segment.EndedAt != nil {
 			row["ended_at"] = segment.Segment.EndedAt
+			noteRecordTime(ctx, segment.Segment.EndedAt)
 		}
 		if origin := workedInOf(segment.Segment.Origin); origin != nil {
 			row["worked_in"] = origin
@@ -350,6 +360,7 @@ func (s *Server) sessionSummariesPage(ctx context.Context, repo domain.Repo, cur
 	for _, summary := range memory.Summaries {
 		row := map[string]any{"commit": summary.Commit, "provider": summary.Provider, "session": summary.SessionID, "segment": summary.SegmentNo,
 			"written_at": summary.UpdatedAt, "summary": sessionSummaryOf(summary.Body)}
+		noteRecordTime(ctx, &summary.UpdatedAt)
 		if summary.UploaderName != "" {
 			row["uploader"] = summary.UploaderName
 		}

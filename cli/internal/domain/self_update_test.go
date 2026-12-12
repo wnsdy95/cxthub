@@ -54,6 +54,10 @@ func TestAutomaticUpdateModeEverySwitch(t *testing.T) {
 		"root with CXT_AUTO_UPDATE=on":     {func(s *UpdateSwitches) { s.Root, s.Env = true, "on" }, UpdateNever},
 		"~/.cxt of another user":           {func(s *UpdateSwitches) { s.StateProblem = "~/.cxt belongs to another user" }, UpdateNever},
 		"system off beats CXT_AUTO_UPDATE": {func(s *UpdateSwitches) { s.SystemOff, s.Env = true, "on" }, UpdateNever},
+		// Windows: cxt update installs, and nothing does by itself.
+		"manual only, answered yes":            {func(s *UpdateSwitches) { s.ManualOnly = WindowsManualOnly }, UpdateCheckOnly},
+		"manual only with CXT_AUTO_UPDATE=on":  {func(s *UpdateSwitches) { s.ManualOnly, s.Consent, s.Env = WindowsManualOnly, ConsentUnanswered, "on" }, UpdateCheckOnly},
+		"manual only, the policy turns it off": {func(s *UpdateSwitches) { s.ManualOnly, s.SystemOff = WindowsManualOnly, true }, UpdateNever},
 	} {
 		sw := on
 		c.change(&sw)
@@ -67,6 +71,16 @@ func TestAutomaticUpdateModeEverySwitch(t *testing.T) {
 		if got != UpdateInstall && why == "" {
 			t.Errorf("%s: no reason given", name)
 		}
+		if strings.HasPrefix(name, "manual only,") && got == UpdateCheckOnly && why != WindowsManualOnly {
+			t.Errorf("%s: the reason is %q", name, why)
+		}
+	}
+	// The administrator's switch is named as it is on the system.
+	if _, why := AutomaticUpdateMode(UpdateSwitches{Kind: BuildRelease, SystemOff: true, SystemSwitch: SystemPolicyValue}); !strings.Contains(why, SystemPolicyValue) {
+		t.Errorf("the policy is not named: %s", why)
+	}
+	if _, why := AutomaticUpdateMode(UpdateSwitches{Kind: BuildRelease, SystemOff: true}); !strings.Contains(why, SystemSwitchPath) {
+		t.Errorf("the file is not named: %s", why)
 	}
 }
 
@@ -253,15 +267,15 @@ func TestUpdateNoticeTexts(t *testing.T) {
 	if !strings.HasSuffix(ConsentQuestion, "[Y/n] ") {
 		t.Errorf("question: %q", ConsentQuestion)
 	}
-	if text := FailureNotice(OutcomeDoesNotStart, "0.3.3", "0.3.2", "", "killed, on macOS 12.7", ""); strings.Contains(text, "SECURITY") {
+	if text := FailureNotice("linux", OutcomeDoesNotStart, "0.3.3", "0.3.2", "", "killed, on macOS 12.7", ""); strings.Contains(text, "SECURITY") {
 		t.Errorf("a program that does not start is no security matter: %s", text)
 	}
-	if text := FailureNotice(OutcomeVerification, "0.3.3", "0.3.2", "", "archive checksum", ""); !strings.Contains(text, "SECURITY.md") {
+	if text := FailureNotice("linux", OutcomeVerification, "0.3.3", "0.3.2", "", "archive checksum", ""); !strings.Contains(text, "SECURITY.md") {
 		t.Errorf("a failed verification is: %s", text)
 	}
 	// A release signed by a key cxt does not trust is never pointed at an
 	// install path: the install script would install whatever is latest.
-	unknown := FailureNotice(OutcomeUnknownSigner, "0.4.0", "0.3.2", "", "statement signature: signed by SHA256:abc, a key this cxt does not trust", strings.Repeat("ab", 32))
+	unknown := FailureNotice("linux", OutcomeUnknownSigner, "0.4.0", "0.3.2", "", "statement signature: signed by SHA256:abc, a key this cxt does not trust", strings.Repeat("ab", 32))
 	for _, bad := range []string{"curl", "distrib/install", "probably", "key change", "Install it"} {
 		if strings.Contains(unknown, bad) {
 			t.Errorf("the unknown-signer notice says %q: %s", bad, unknown)
@@ -274,18 +288,18 @@ func TestUpdateNoticeTexts(t *testing.T) {
 		}
 	}
 	program := strings.Repeat("cd", 32)
-	cannot := FailureNotice(OutcomeCannotInstallHere, "0.3.3", "0.3.2", "/usr/local/bin/cxt", "/usr/local/bin/cxt belongs to another user", program)
+	cannot := FailureNotice("linux", OutcomeCannotInstallHere, "0.3.3", "0.3.2", "/usr/local/bin/cxt", "/usr/local/bin/cxt belongs to another user", program)
 	if !strings.Contains(cannot, "| CXT_VERSION=v0.3.3 CXT_SHA256="+program+" sh") || strings.Contains(cannot, InstallScriptLine) {
 		t.Errorf("cannot install here is not pinned to the verified release: %s", cannot)
 	}
 	// Without a verified sha256 there is no install command at all.
-	if line := PinnedInstallLine("0.3.3", ""); line != "" {
+	if line := PinnedInstallLine("linux", "0.3.3", ""); line != "" {
 		t.Errorf("without the program's sha256: %s", line)
 	}
-	if line := PinnedInstallLine("0.3.3", "ABC"); line != "" {
+	if line := PinnedInstallLine("linux", "0.3.3", "ABC"); line != "" {
 		t.Errorf("a malformed sha256: %s", line)
 	}
-	if text := FailureNotice(OutcomeCannotInstallHere, "0.3.3", "0.3.2", "/usr/local/bin/cxt", "it is root's", ""); strings.Contains(text, "curl") || strings.Contains(text, "CXT_VERSION") {
+	if text := FailureNotice("linux", OutcomeCannotInstallHere, "0.3.3", "0.3.2", "/usr/local/bin/cxt", "it is root's", ""); strings.Contains(text, "curl") || strings.Contains(text, "CXT_VERSION") {
 		t.Errorf("cannot install here without a verified program names a command: %s", text)
 	}
 	if text := NotReachedNotice("2026-12-01", "downloading cxt-release.txt: GitHub answered 403 Forbidden", "9.9.9"); !strings.Contains(text, "since 2026-12-01") || !strings.Contains(text, "names 9.9.9 as the newest release") || strings.Contains(text, "curl") {
@@ -573,7 +587,7 @@ func TestRefusedRelease(t *testing.T) {
 	if version, outcome, ok := f.RefusedRelease(); !ok || version != "0.3.4" || outcome != OutcomeUnsigned {
 		t.Errorf("unsigned: %s %s %v", version, outcome, ok)
 	}
-	unsigned := FailureNotice(OutcomeUnsigned, "0.3.4", "0.3.2", "", "release statement: release v0.3.4 has no signed release statement", "")
+	unsigned := FailureNotice("linux", OutcomeUnsigned, "0.3.4", "0.3.2", "", "release statement: release v0.3.4 has no signed release statement", "")
 	for _, want := range []string{"cxt did not install 0.3.4: the release on GitHub is not signed by a cxt release key (it has no signed release statement)",
 		"Nothing was changed", "Do not run the install script for it", "report it privately to the cxthub owner", CheckFailsURL} {
 		if !strings.Contains(unsigned, want) {
@@ -583,7 +597,7 @@ func TestRefusedRelease(t *testing.T) {
 	if strings.Contains(unsigned, "curl") || strings.Contains(unsigned, "CXT_SHA256") {
 		t.Errorf("the unsigned notice names an install command: %s", unsigned)
 	}
-	verification := FailureNotice(OutcomeVerification, "0.3.4", "0.3.2", "", "statement signature: the signature does not verify", strings.Repeat("ab", 32))
+	verification := FailureNotice("linux", OutcomeVerification, "0.3.4", "0.3.2", "", "statement signature: the signature does not verify", strings.Repeat("ab", 32))
 	for _, want := range []string{"cxt did not install 0.3.4", "did not pass cxt's checks (statement signature: the signature does not verify)", "Nothing was changed",
 		"Do not install it", "report it privately to the cxthub owner", CheckFailsURL} {
 		if !strings.Contains(verification, want) {
@@ -640,5 +654,49 @@ func TestUpdateFindingsForLocksAndASandbox(t *testing.T) {
 	sandbox.Kind = BuildDev
 	if got := UpdateFindings(sandbox); len(got) != 0 {
 		t.Errorf("a development build: %+v", got)
+	}
+}
+
+// On Windows every install command cxt names is PowerShell's: install.ps1
+// with the variables it reads, as docs/INSTALLATION.md pins a release;
+// elsewhere it is the install script through sh.
+func TestInstallLinesFollowTheSystem(t *testing.T) {
+	program := strings.Repeat("cd", 32)
+	windows := "$env:CXT_VERSION = 'v0.4.1'; $env:CXT_SHA256 = '" + program + "'; irm " + WindowsInstallScriptURL + " | iex"
+	if got := PinnedInstallLine("windows", "0.4.1", program); got != windows {
+		t.Errorf("windows: %s", got)
+	}
+	if got := PinnedInstallLine("darwin", "0.4.1", program); got != "curl -fsSL "+InstallScriptURL+" | CXT_VERSION=v0.4.1 CXT_SHA256="+program+" sh" {
+		t.Errorf("darwin: %s", got)
+	}
+	if got := PinnedInstallLine("windows", "0.4.1", "ABC"); got != "" {
+		t.Errorf("windows without a verified sha256: %s", got)
+	}
+	if got := InstallLine("windows"); got != "irm "+WindowsInstallScriptURL+" | iex" {
+		t.Errorf("windows: %s", got)
+	}
+	if got := InstallLine("linux"); got != InstallScriptLine {
+		t.Errorf("linux: %s", got)
+	}
+	notice := FailureNotice("windows", OutcomeCannotInstallHere, "0.4.1", "0.4.0", `C:\Program Files\cxt\cxt.exe`, "it is in %ProgramFiles%", program)
+	if !strings.Contains(notice, windows) || strings.Contains(notice, "curl") || strings.Contains(notice, " sh") {
+		t.Errorf("windows notice: %s", notice)
+	}
+	facts := UpdateFacts{Running: "0.4.0", Kind: BuildRelease, GOOS: "windows", Path: `C:\Program Files\cxt\cxt.exe`, CannotInstall: "it is in %ProgramFiles%",
+		State: UpdateState{Newest: "0.4.1", NewestSHA256: program}}
+	found := false
+	for _, f := range UpdateFindings(facts) {
+		if f.Code == "cxt-update-failing" {
+			found = true
+			if f.Fix != windows {
+				t.Errorf("doctor's fix on Windows: %s", f.Fix)
+			}
+		}
+	}
+	if !found {
+		t.Errorf("no finding: %+v", UpdateFindings(facts))
+	}
+	if got := PlatformGOOS("windows_arm64"); got != "windows" {
+		t.Errorf("PlatformGOOS: %s", got)
 	}
 }

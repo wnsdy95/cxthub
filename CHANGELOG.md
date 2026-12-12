@@ -9,6 +9,25 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- `GET /api/v1/repository-connections/by-git-origin?git_origin=` lists the
+  repositories the signed-in person can write to whose connected Git origin
+  is the one given, so that cxt can connect another clone of a repository
+  already on CXTHub without being told where. It creates nothing and does
+  not accept upload tokens.
+- The MCP server logs one line for each tool call, so that its use can be
+  measured: `mcp_call tool=session_read ok=true ms=84 record_age_h=312
+  caller=3f9a1c0b7e21`. `tool` is one of the six tool names, or `unknown` for
+  any other name; `ok` says whether the tool answered without error; `ms` is
+  the call's duration; `record_age_h` is the age in hours of the one record
+  read by `session_read` (the session), `session_commit` (its latest segment
+  end) or `session_summaries` (the latest summary), absent otherwise; `caller`
+  is the first 12 hexadecimal digits of HMAC-SHA256 over the UTC date and the
+  user ID, keyed with the new optional `CXT_MCP_USAGE_LOG_KEY` (at least 32
+  characters; a shorter value stops startup), and absent without it. The line
+  holds no user ID, name, e-mail address, token, IP address, argument or
+  answer. Render keeps application logs for about 7 days, so a longer
+  measurement needs the lines collected; see `docs/MCP.md#usage-log` and
+  `deploy/RENDER.md#measuring-mcp-use`.
 - The web app can delete a repository, an organization or an enterprise from
   its settings, for those the server allows, after the name is typed.
 - The web app shows the CXTHub logo as its browser tab icon and as the icon
@@ -45,18 +64,40 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   ownership checks, and counts the same bytes toward storage. With `s3`, a
   read of a moved body checks S3's SHA-256, the length and SHA-256 kept in
   the database and the content hash, and fails on any mismatch; a writer
-  that uploads a moved chunk again accepts it by hash; `cxt-worker` deletes
+  that uploads a moved chunk again accepts it by hash; the worker deletes
   the objects of deleted bodies through a queue. Bodies move only with
   `cxt-admin document-move` (`--dry-run` prints the bodies and bytes per
   session report and writes nothing) or `CXT_DOCUMENT_MOVER=on` on the
-  worker. `cxt-admin document-orphans` compares the bucket with the database,
+  process that runs the worker (`cxt-worker` in the bounded workers profile,
+  `cxtd` otherwise). `cxt-admin document-orphans` compares the bucket with the database,
   read only. With `CXT_DOCUMENT_STORAGE` unset or `postgres`, nothing
   changes. Migration 0197 adds `blob_remote_bodies` and
   `blob_remote_deletions` and makes the storage counts read a moved body's
   stored size; run `schemas/db/runtime_rights/0197.sql` right after it.
 
+### Changed
+
+- A cxt for Windows checks for updates against the release's second signed
+  statement, `cxt-release-2.txt`, which lists the Windows programs, instead
+  of `cxt-release.txt`, which does not; it never falls back to the other.
+  A release without a line for its platform has no build for it, which is
+  not a verification alarm. macOS and Linux keep reading `cxt-release.txt`
+  exactly as before. The format 2 rules are frozen from this first reader
+  on (docs/RELEASING.md).
+
 ### Fixed
 
+- The pricing page lists Enterprise audit log export and SIEM delivery as
+  included rather than coming: the export API and HTTPS delivery to a SIEM
+  are built.
+- `cxtd` without external workers now runs the worker of moved chunk bodies
+  itself, as its other workers: before, only `cxt-worker` ran it, so a
+  deployment of `cxtd` and `cxt-mcp` alone moved nothing with
+  `CXT_DOCUMENT_MOVER=on` and never deleted the bucket objects of deleted
+  bodies.
+- The guide and `deploy/render-cleanup.yaml` warn that cleanup step B can
+  delete the only copy of a conversation, and say to leave it out until the
+  owner has decided what to keep.
 - The billing page no longer says a payment waits for approval at PayPal after
   an abandoned checkout is older than 72 hours or a later subscription of the
   same space activated, and an organization removed from its enterprise no

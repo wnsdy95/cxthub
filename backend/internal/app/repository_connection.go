@@ -117,3 +117,61 @@ func (s *IdentityService) addressNames(ctx context.Context, address, repositoryI
 	repository, err := s.repositoryByNamespacePath(ctx, parts[0], strings.Join(parts[1:], "/"))
 	return err == nil && repository.ID == repositoryID
 }
+
+// GitOriginConnection is a CXTHub repository whose connected Git origin is
+// the one a cxt asked about. The address is the server's own path: cxt joins
+// it to the server it asked.
+type GitOriginConnection struct {
+	RepositoryID  string             `json:"repository_id"`
+	RepoID        domain.ContentHash `json:"repo_id"`
+	CanonicalPath string             `json:"canonical_path"`
+}
+
+// gitOriginLimit bounds the Git origin a lookup takes.
+const gitOriginLimit = 2048
+
+// RepositoryConnectionsForGitOrigin lists the repositories the actor can
+// write to whose connected Git origin is the one given, after the same
+// normalization the server compares origins with. It lets cxt connect a
+// clone of a repository that is already on CXTHub without being told where.
+// A repository the actor can only read, an archived one and one that no
+// clone has connected yet are not listed, and nothing is created.
+func (s *IdentityService) RepositoryConnectionsForGitOrigin(ctx context.Context, actor, raw string) ([]GitOriginConnection, error) {
+	want := normalizeGitURL(raw)
+	if actor == "" {
+		return nil, domain.ErrUnauthorized
+	}
+	if want == "" || len(raw) > gitOriginLimit {
+		return nil, domain.ErrValidation
+	}
+	bindings, ok := s.repositories.(outbound.RepositoryBindings)
+	if !ok {
+		return nil, domain.ErrIntegrity
+	}
+	list, err := s.ListRepositories(ctx, actor)
+	if err != nil {
+		return nil, err
+	}
+	out := []GitOriginConnection{}
+	for _, repository := range list {
+		if repository.Slug == "" || repository.OwnerUsername == "" {
+			continue
+		}
+		role, member := s.RoleOf(ctx, repository.ID, actor)
+		if !domain.CanWriteRepositoryContext(repository, role, member, "") {
+			continue
+		}
+		bound, err := bindings.GetBoundRepo(ctx, repository.ID)
+		if errors.Is(err, domain.ErrNotFound) {
+			continue
+		}
+		if err != nil {
+			return nil, err
+		}
+		if bound.GitRemoteURL == "" || normalizeGitURL(bound.GitRemoteURL) != want {
+			continue
+		}
+		out = append(out, GitOriginConnection{RepositoryID: repository.ID, RepoID: bound.ID, CanonicalPath: "/" + repository.OwnerUsername + "/" + repository.Slug})
+	}
+	return out, nil
+}

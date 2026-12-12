@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"log"
 	"mime"
 	"net"
 	"net/http"
@@ -105,6 +106,12 @@ type Server struct {
 	resourceOrigin     string
 	resource           string
 	handler            http.Handler
+	// usageKey keys the caller pseudonym of the line logged for each tool
+	// call; without it the line names no caller. usageLog and usageClock
+	// stand in for the standard log and the clock in tests.
+	usageKey   []byte
+	usageLog   *log.Logger
+	usageClock func() time.Time
 }
 
 func NewServer(contextBackend RepositoryLister, identity IdentityBackend, oauth outbound.OAuthStore, publicURL string) (*Server, error) {

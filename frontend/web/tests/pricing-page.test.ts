@@ -344,7 +344,7 @@ test('the comparison table says what docs/PRICING.md says each plan is bought fo
 test('the comparison table says which Enterprise features exist and which are coming, and Free, Basic and Pro have none', () => {
   const html = render(createElement(Pricing, {}), [signedOut, [['billing-plans'], live]]);
   const table = html.slice(html.indexOf('<table class="pricing-matrix">'), html.indexOf('</table>'));
-  const featureRows = [...table.matchAll(/<tr><th scope="row">(Domain verification|OIDC and SAML sign-in|SAML signing key management|CLI and MCP access approval|Owner recovery|Required SSO|SCIM provisioning|MFA and IP policy enforcement|Retention policies|External audit log export)<\/th>([\s\S]*?)<\/tr>/g)];
+  const featureRows = [...table.matchAll(/<tr><th scope="row">(Domain verification|OIDC and SAML sign-in|SAML signing key management|CLI and MCP access approval|Owner recovery|Required SSO|SCIM provisioning|MFA and IP policy enforcement|Retention policies|Audit log export and SIEM delivery)<\/th>([\s\S]*?)<\/tr>/g)];
   assert.equal(featureRows.length, ENTERPRISE_FEATURES.length, 'every Enterprise feature has a row');
   for (const [, , cells] of featureRows) {
     const marks = (cells!.match(/<td>[\s\S]*?<\/td>/g) ?? []);

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"runtime"
 	"strings"
 	"time"
 
@@ -71,7 +72,7 @@ func RunUpdate(ctx context.Context, u inbound.SelfUpdater, rest []string, uio Up
 			fmt.Fprintln(w, "It now runs as the Apple silicon build instead of under Rosetta.")
 		}
 	case domain.OutcomeGoInstallNewer:
-		fmt.Fprintln(w, domain.FailureNotice(report.Outcome, report.Newest, report.Running, "", "", ""))
+		fmt.Fprintln(w, domain.FailureNotice(runtime.GOOS, report.Outcome, report.Newest, report.Running, "", "", ""))
 	default:
 		fmt.Fprintf(w, "cxt %s is the newest release and is installed.\n", report.Running)
 	}
@@ -90,14 +91,14 @@ func updateFailure(report domain.UpdateReport, err error) error {
 	case domain.OutcomeTemporary:
 		return fmt.Errorf("cxt could not reach the newest release (%s). Nothing was changed; try again later", f.Error())
 	case domain.OutcomeUnknownSigner, domain.OutcomeUnsigned, domain.OutcomeVerification, domain.OutcomeDoesNotStart:
-		return errors.New(strings.TrimSuffix(domain.FailureNotice(f.Outcome, newest, report.Running, report.Path, f.Error(), ""), "."))
+		return errors.New(strings.TrimSuffix(domain.FailureNotice(runtime.GOOS, f.Outcome, newest, report.Running, report.Path, f.Error(), ""), "."))
 	case domain.OutcomeCannotInstallHere:
 		if report.NewestSHA256 == "" {
 			// No statement verified: there is no release to point at.
 			return fmt.Errorf("this cxt cannot replace %s: %s. Nothing was changed", report.Path, f.Error())
 		}
 		return fmt.Errorf("this cxt cannot replace %s: %s. Nothing was changed. Install v%s, whose signed statement cxt verified, with: %s",
-			report.Path, f.Error(), newest, domain.PinnedInstallLine(newest, report.NewestSHA256))
+			report.Path, f.Error(), newest, domain.PinnedInstallLine(runtime.GOOS, newest, report.NewestSHA256))
 	}
 	return fmt.Errorf("%s", strings.TrimSuffix(f.Error(), "."))
 }
@@ -279,7 +280,7 @@ func writeUpdateStatus(w io.Writer, facts domain.UpdateFacts, report domain.Upda
 	}
 	switch facts.Kind {
 	case domain.BuildDev:
-		fmt.Fprintf(w, "cxt %s at %s (a development build, which cxt never updates; install a release with: %s)\n", facts.Running, facts.Path, domain.InstallScriptLine)
+		fmt.Fprintf(w, "cxt %s at %s (a development build, which cxt never updates; install a release with: %s)\n", facts.Running, facts.Path, domain.InstallLine(runtime.GOOS))
 		return
 	case domain.BuildGoInstall:
 		fmt.Fprintf(w, "cxt %s at %s (built with go install, which cxt does not replace; update it with: %s)\n", facts.Running, facts.Path, domain.GoInstallLine)
@@ -336,7 +337,7 @@ func writeUpdateStatus(w io.Writer, facts domain.UpdateFacts, report domain.Upda
 		fmt.Fprintln(w, "note: this is the Intel build running under Rosetta; its next update installs the Apple silicon build")
 	}
 	if facts.SystemNote != "" {
-		fmt.Fprintf(w, "note: %s %s\n", domain.SystemSwitchPath, facts.SystemNote)
+		fmt.Fprintf(w, "note: %s %s\n", domain.SystemSwitchName(facts.SystemSwitch), facts.SystemNote)
 	}
 	if failed := facts.State.RollbackFailed; failed != nil && failed.Version == facts.Running {
 		fmt.Fprintf(w, "warning: %s crashed twice, and cxt could not put %s back: %s\n", failed.Version, failed.Previous, failed.Reason)

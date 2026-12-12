@@ -12,13 +12,16 @@
 # approval and the backups of the guide first. Without it the job only
 # measures and counts. Run it so first, then with CLEANUP_APPLY=true and one
 # step at a time (CLEANUP_STEPS=A, then B, then C after 0194), checking the
-# database's disk and write-ahead log between runs; CLEANUP_MAX_BATCHES stops
-# a step after that many batches, so that a run deletes a slice of it, and
-# CLEANUP_MEASURE=false leaves the measurement out. Set CLEANUP_APPLY=false after every apply run:
-# the jobs keep the yearly schedule below until they are deleted. Run
-# cxthub-read-index once 0194 is applied (it refuses an earlier schema) and C
-# has run; running it again indexes only what is still without an index.
-# Afterwards remove the jobs' CXT_POSTGRES_DSN and delete the jobs.
+# database's disk and write-ahead log between runs. B can delete the only copy
+# of a conversation (see the guide): run it only after the owner has decided
+# what to keep, and otherwise leave it out of CLEANUP_STEPS.
+# CLEANUP_MAX_BATCHES stops a step after that many batches, so that a run
+# deletes a slice of it, and CLEANUP_MEASURE=false leaves the measurement out.
+# Set CLEANUP_APPLY=false after every apply run: the jobs keep the yearly
+# schedule below until they are deleted. Run cxthub-read-index once 0194 is
+# applied (it refuses an earlier schema) and C has run; running it again
+# indexes only what is still without an index. Afterwards remove the jobs'
+# CXT_POSTGRES_DSN and delete the jobs.
 services:
   - type: cron
     name: cxthub-cleanup

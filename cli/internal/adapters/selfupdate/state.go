@@ -91,9 +91,12 @@ func (s *Store) Dir() string { return s.dir }
 // at all, is the administrator's and counts as off. A file root does not own
 // is ignored. note says why, when the file is ignored or counts as off
 // without saying {"auto":"off"}.
+//
+// On Windows the switch is the registry value domain.SystemPolicyValue
+// instead (see policySwitch).
 func (s *Store) systemSwitch() (off bool, note string) {
-	if notOnThisSystem != "" {
-		return false, ""
+	if systemPolicy != nil {
+		return policySwitch(systemPolicy)
 	}
 	cannotRead := func(err error) (bool, string) {
 		return true, fmt.Sprintf("cannot be read (%v), so it counts as off", err)
@@ -149,9 +152,6 @@ func (s *Store) systemSwitch() (off bool, note string) {
 
 // stateProblem says why ~/.cxt or ~/.cxt/update cannot be used.
 func (s *Store) stateProblem() string {
-	if notOnThisSystem != "" {
-		return notOnThisSystem
-	}
 	if s.home == "" || !filepath.IsAbs(s.home) {
 		return "the home folder is unknown"
 	}
@@ -166,8 +166,8 @@ func (s *Store) stateProblem() string {
 		if !info.IsDir() {
 			return dir + " is not a folder"
 		}
-		if uid, ok := ownerOf(info); !ok || uid != s.euid {
-			return dir + " belongs to another user (fix: sudo chown -R \"$(id -un)\" " + dir + ")"
+		if !ownsFile(dir, info, s.euid) {
+			return dir + " belongs to another user (" + ownFix(dir) + ")"
 		}
 	}
 	return ""
@@ -175,8 +175,11 @@ func (s *Store) stateProblem() string {
 
 // Switches reads every switch but the build kind.
 func (s *Store) Switches() domain.UpdateSwitches {
-	sw := domain.UpdateSwitches{Env: s.getenv("CXT_AUTO_UPDATE"), CI: s.getenv("CI"), Root: s.root, StateProblem: s.stateProblem()}
+	sw := domain.UpdateSwitches{Env: s.getenv("CXT_AUTO_UPDATE"), CI: s.getenv("CI"), Root: s.root, StateProblem: s.stateProblem(), ManualOnly: manualOnly}
 	sw.SystemOff, sw.SystemNote = s.systemSwitch()
+	if systemPolicy != nil {
+		sw.SystemSwitch = domain.SystemPolicyValue
+	}
 	name := filepath.Join(s.cxtDir, consentFile)
 	raw, err := providerfs.ReadRegularFile(name)
 	switch {
@@ -284,8 +287,7 @@ func permitsWrite(name string, euid int) bool {
 	if err != nil {
 		return false
 	}
-	uid, ok := ownerOf(info)
-	return ok && uid == euid && info.Mode().Perm()&0o200 != 0
+	return ownsFile(name, info, euid) && info.Mode().Perm()&0o200 != 0
 }
 
 // writeRefused is a write that the permissions allow and the system
@@ -469,7 +471,7 @@ func (s *Store) openLock(create bool) (*os.File, error) {
 	if info, err := lock.Stat(); err != nil || !info.Mode().IsRegular() {
 		_ = lock.Close()
 		return nil, os.ErrPermission
-	} else if uid, ok := ownerOf(info); !ok || uid != s.euid {
+	} else if !ownsOpen(lock, s.euid) {
 		_ = lock.Close()
 		return nil, os.ErrPermission
 	}
