@@ -43,7 +43,7 @@ Windows build from source runs only `cxt version`, `cxt help` and
 
 Source builds additionally require:
 
-- Go 1.26.11 or newer for `cxt` and `cxtd`;
+- Go 1.26.12 or newer for `cxt` and `cxtd`;
 - Node.js 22 and npm for the web application; and
 - PostgreSQL 16 for PostgreSQL adapter and migration testing.
 

@@ -3,4 +3,4 @@
 // Hexagonal architecture (ports & adapters); it uses only the Go standard library.
 module github.com/wnsdy95/cxthub-cli
 
-go 1.26.11
+go 1.26.12

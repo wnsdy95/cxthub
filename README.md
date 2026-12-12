@@ -120,7 +120,7 @@ you also need the `sqlite3` program: `cxt` reads Codex's thread databases
 through it. Without it `cxt` cannot read Codex sessions, so none of them is
 uploaded, and `cxt doctor` lists them as unread (`unread-records`).
 
-To build from source, install Go 1.26.11+ and Git 2.28+:
+To build from source, install Go 1.26.12+ and Git 2.28+:
 
 ```bash
 git clone https://github.com/wnsdy95/cxthub.git
@@ -347,7 +347,7 @@ The REST API contract is [schemas/openapi.yaml](schemas/openapi.yaml).
 
 ## Development
 
-Development needs Go 1.26.11+, Node.js 22+, Git 2.28+, `python3`, `curl` and
+Development needs Go 1.26.12+, Node.js 22+, Git 2.28+, `python3`, `curl` and
 ripgrep. Install the web dependencies before the first test run:
 
 ```bash
