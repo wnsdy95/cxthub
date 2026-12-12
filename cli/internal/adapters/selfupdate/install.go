@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -16,17 +17,21 @@ import (
 )
 
 // Identity is a file's device and inode: what tells the running program's
-// file apart from another file put at the same path.
+// file apart from another file put at the same path. On Windows Dev is the
+// volume serial number, and High and Ino the halves of the 128-bit file ID;
+// High is zero on Unix.
 type Identity struct {
-	Dev, Ino uint64
-	Known    bool
+	Dev, High, Ino uint64
+	Known          bool
 }
 
-// identityOf, ownerOf and access are in sys_unix.go and sys_windows.go.
+// identityAt, ownsFile, access and the other functions that differ by
+// system are in sys_unix.go and sys_windows.go.
 
 // SelfIdentity is the identity of the running program's file, read at the
 // start of main: /proc/self/exe on Linux still names the running file after
-// a rename, and on macOS the path is read before anything can replace it.
+// a rename, and on macOS and Windows the path is read before anything can
+// replace it.
 func SelfIdentity() Identity {
 	name := "/proc/self/exe"
 	if runtime.GOOS != "linux" {
@@ -40,7 +45,7 @@ func SelfIdentity() Identity {
 	if err != nil {
 		return Identity{}
 	}
-	return identityOf(info)
+	return identityAt(name, info)
 }
 
 // InstallerOptions configure an Installer; tests set every field.
@@ -57,6 +62,9 @@ type InstallerOptions struct {
 	// amd64 program under Rosetta.
 	GOOS, GOARCH string
 	Translated   func() bool
+	// Getenv reads the variables that name Windows' system folders;
+	// os.Getenv when nil.
+	Getenv func(string) string
 	// Smoke tries a candidate; runSmoke when nil.
 	Smoke func(ctx context.Context, program, version string, post bool) error
 	// EUID defaults to os.Geteuid(); Root, to whether it is 0.
@@ -81,6 +89,9 @@ func NewInstaller(opt InstallerOptions) *Installer {
 	}
 	if opt.Translated == nil {
 		opt.Translated = runningTranslated
+	}
+	if opt.Getenv == nil {
+		opt.Getenv = os.Getenv
 	}
 	in := &Installer{opt: opt, euid: os.Geteuid()}
 	if opt.EUID != nil {
@@ -148,10 +159,6 @@ func (in *Installer) Inspect(_ context.Context, automatic bool) domain.ProgramTa
 		return target
 	}
 	target.Path = real
-	if notOnThisSystem != "" {
-		target.Problem = notOnThisSystem
-		return target
-	}
 	target.Problem, target.Refused = in.problem(real, automatic)
 	return target
 }
@@ -164,6 +171,9 @@ func (in *Installer) problem(real string, automatic bool) (problem string, refus
 	if automatic && in.root {
 		return "cxt never replaces itself automatically as root", false
 	}
+	if problem := systemProblem(); problem != "" {
+		return problem, false
+	}
 	info, err := os.Lstat(real)
 	if err != nil {
 		return err.Error(), false
@@ -174,10 +184,13 @@ func (in *Installer) problem(real string, automatic bool) (problem string, refus
 	if info.Mode()&(os.ModeSetuid|os.ModeSetgid) != 0 {
 		return real + " has the setuid or setgid bit", false
 	}
-	if uid, ok := ownerOf(info); !ok || uid != in.euid {
+	if !ownsFile(real, info, in.euid) {
 		return real + " belongs to another user", false
 	}
 	if why := managedBy(real, in.opt.Version); why != "" {
+		return why, false
+	}
+	if why := in.systemLocation(real); why != "" {
 		return why, false
 	}
 	dir := filepath.Dir(real)
@@ -188,7 +201,7 @@ func (in *Installer) problem(real string, automatic bool) (problem string, refus
 		return "the folder " + dir + " is not writable by this user", false
 	}
 	if info, err := os.Lstat(in.opt.StateDir); err == nil {
-		if uid, ok := ownerOf(info); !ok || uid != in.euid || !info.IsDir() {
+		if !info.IsDir() || !ownsFile(in.opt.StateDir, info, in.euid) {
 			return in.opt.StateDir + " belongs to another user", false
 		}
 	}
@@ -242,26 +255,52 @@ func markOf(name string) (fileMark, error) {
 	if err != nil {
 		return fileMark{}, err
 	}
-	return fileMark{id: identityOf(info), size: info.Size(), mtime: info.ModTime()}, nil
+	return fileMark{id: identityAt(name, info), size: info.Size(), mtime: info.ModTime()}, nil
 }
 
 func syncDir(dir string) { _ = platform.SyncDir(dir) }
 
 // removeLeftovers removes what an earlier attempt that was killed may have
-// left, when it is older than an hour and this user's.
+// left, when it is older than an hour and this user's. It runs only under
+// update.lock (Install runs there), so no other cxt is replacing the program
+// meanwhile. The programs a swap moved aside on Windows, .cxt-old-*.exe, are
+// removed once they were moved there more than leftoverOldAge ago (their
+// change time, which a rename sets): one still running cannot be deleted and
+// stays for a later run, and install.ps1, which takes no update.lock, puts
+// back what it has just moved aside, so a younger one may still be needed.
+// Only regular files are removed there, so that nothing put next to the
+// program under such a name is followed.
+// leftoverOldAge is how long ago a program must have been moved aside to be
+// removed; a test sets it.
+var leftoverOldAge = 10 * time.Minute
+
 func (in *Installer) removeLeftovers(targetDir string) {
 	cutoff := time.Now().Add(-time.Hour)
-	for _, pattern := range []string{filepath.Join(targetDir, ".cxt-update-*"), filepath.Join(in.opt.StateDir, "download-*"),
-		filepath.Join(in.opt.StateDir, "smoke-*"), filepath.Join(in.opt.StateDir, "previous", "cxt.new"), filepath.Join(in.opt.StateDir, "previous", ".cxt-previous-*")} {
+	patterns := []string{filepath.Join(in.opt.StateDir, "download-*"), filepath.Join(in.opt.StateDir, "smoke-*"),
+		filepath.Join(in.opt.StateDir, "previous", "cxt.new"), filepath.Join(in.opt.StateDir, "previous", ".cxt-previous-*")}
+	for _, pattern := range leftoverPatterns {
+		patterns = append(patterns, filepath.Join(targetDir, pattern))
+	}
+	for _, pattern := range patterns {
 		matches, _ := filepath.Glob(pattern)
 		for _, name := range matches {
 			info, err := os.Lstat(name)
 			if err != nil || info.ModTime().After(cutoff) {
 				continue
 			}
-			if uid, ok := ownerOf(info); ok && uid == in.euid {
+			if ownsFile(name, info, in.euid) {
 				_ = os.RemoveAll(name)
 			}
+		}
+	}
+	if in.opt.GOOS != "windows" {
+		return
+	}
+	moved := time.Now().Add(-leftoverOldAge)
+	matches, _ := filepath.Glob(filepath.Join(targetDir, ".cxt-old-*.exe"))
+	for _, name := range matches {
+		if info, err := os.Lstat(name); err == nil && info.Mode().IsRegular() && ownsFile(name, info, in.euid) && changedBefore(name, info, moved) {
+			_ = os.Remove(name)
 		}
 	}
 }
@@ -333,7 +372,7 @@ func (in *Installer) Install(ctx context.Context, target domain.ProgramTarget, p
 
 	// The program, extracted next to the target so that the rename stays
 	// on one file system.
-	tmp, err := os.CreateTemp(dir, ".cxt-update-*")
+	tmp, err := os.CreateTemp(dir, candidatePattern)
 	if err != nil {
 		return domain.InstallReceipt{}, writeFailure(err)
 	}
@@ -344,7 +383,17 @@ func (in *Installer) Install(ctx context.Context, target domain.ProgramTarget, p
 			_ = os.Remove(tmpName)
 		}
 	}()
-	binary, err := extractProgram(download, tmp)
+	var binary string
+	if strings.HasPrefix(target.Platform, "windows_") {
+		var info os.FileInfo
+		if info, err = download.Stat(); err == nil {
+			binary, err = extractProgramZip(download, info.Size(), tmp)
+		} else {
+			err = writeFailure(err)
+		}
+	} else {
+		binary, err = extractProgram(download, tmp)
+	}
 	if err == nil {
 		err = tmp.Chmod(0o755)
 	}
@@ -393,9 +442,8 @@ func (in *Installer) Install(ctx context.Context, target domain.ProgramTarget, p
 		_ = os.Remove(staged)
 		return domain.InstallReceipt{}, domain.UpdateFailed(domain.OutcomeNotThisProgram, "", "%s changed meanwhile; nothing was done", real)
 	}
-	if err := os.Rename(tmpName, real); err != nil {
-		_ = os.Remove(staged)
-		return domain.InstallReceipt{}, writeFailure(err)
+	if err := replaceProgram(tmpName, real, before.id, staged); err != nil {
+		return domain.InstallReceipt{}, in.swapFailure(err, staged, real)
 	}
 	keep = true
 	syncDir(dir)
@@ -406,7 +454,15 @@ func (in *Installer) Install(ctx context.Context, target domain.ProgramTarget, p
 			// The previous program is then needed by hand, where the
 			// documentation says it is.
 			kept := filepath.Join(previousDir, "cxt")
-			_ = os.Rename(staged, kept)
+			if os.Rename(staged, kept) != nil {
+				kept = staged
+			}
+			// A swap that left nothing at the path moved aside the new
+			// program, which just failed: only the kept one is named.
+			var swap *swapError
+			if errors.As(rerr, &swap) && swap.outcome == swapMissing {
+				return domain.InstallReceipt{}, domain.UpdateFailed(domain.OutcomeDoesNotStart, "", "%v, and putting the previous program back failed: %s", err, swap.Missing("", kept))
+			}
 			return domain.InstallReceipt{}, domain.UpdateFailed(domain.OutcomeDoesNotStart, "", "%v, and putting the previous program back failed: %v (it is kept as %s)", err, rerr, kept)
 		}
 		_ = os.Remove(staged)
@@ -428,6 +484,33 @@ func (in *Installer) Install(ctx context.Context, target domain.ProgramTarget, p
 	return domain.InstallReceipt{SHA256: binary, Previous: domain.UpdatePrevious{Version: plan.From, SHA256: previousSHA, Path: real}}, nil
 }
 
+// swapFailure is the failure of an install whose replacing of real failed;
+// staged is the copy of the program that was at real. A swap that left no
+// program at real (see swapReplace) keeps the copy as previous/cxt, where the
+// documentation says the previous program is, and says where both are.
+func (in *Installer) swapFailure(err error, staged, real string) error {
+	switch swapOutcomeOf(err) {
+	case swapMissing:
+		kept := filepath.Join(filepath.Dir(staged), "cxt")
+		if os.Rename(staged, kept) != nil {
+			kept = staged
+		}
+		var swap *swapError
+		if errors.As(err, &swap) {
+			return domain.UpdateFailed(domain.OutcomeTemporary, "replacing the program", "%s", swap.Missing(swap.old, kept))
+		}
+		return domain.UpdateFailed(domain.OutcomeTemporary, "replacing the program", "%v (the previous program is kept as %s)", err, kept)
+	case swapChangedMeanwhile:
+		_ = os.Remove(staged)
+		return domain.UpdateFailed(domain.OutcomeNotThisProgram, "", "%v", err)
+	case swapRestoredFromCopy:
+		_ = os.Remove(staged)
+		return domain.UpdateFailed(domain.OutcomeTemporary, "replacing the program", "%v", err)
+	}
+	_ = os.Remove(staged)
+	return writeFailure(err)
+}
+
 // putBack copies the kept program into place by a temporary file and a rename.
 func (in *Installer) putBack(kept, real, wantSHA string) error {
 	src, err := openRegular(kept)
@@ -435,7 +518,11 @@ func (in *Installer) putBack(kept, real, wantSHA string) error {
 		return err
 	}
 	defer src.Close()
-	tmp, sum, err := copyInto(filepath.Dir(real), ".cxt-update-*", src)
+	installed, err := markOf(real)
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	tmp, sum, err := copyInto(filepath.Dir(real), candidatePattern, src)
 	if err != nil {
 		return err
 	}
@@ -443,8 +530,22 @@ func (in *Installer) putBack(kept, real, wantSHA string) error {
 		_ = os.Remove(tmp)
 		return fmt.Errorf("the kept previous program was changed")
 	}
-	if err := os.Rename(tmp, real); err != nil {
+	if installed == (fileMark{}) {
+		// The new program is gone (an antivirus program removed it, or
+		// the system did): the kept one fills the empty path.
+		if err := fillEmpty(tmp, real); err != nil {
+			_ = os.Remove(tmp)
+			return err
+		}
+		syncDir(filepath.Dir(real))
+		return nil
+	}
+	if err := replaceProgram(tmp, real, installed.id, kept); err != nil {
 		_ = os.Remove(tmp)
+		if swapOutcomeOf(err) == swapRestoredFromCopy {
+			// The copy written is the kept program itself.
+			return nil
+		}
 		return err
 	}
 	syncDir(filepath.Dir(real))
@@ -455,6 +556,9 @@ func (in *Installer) putBack(kept, real, wantSHA string) error {
 // that file is still the one cxt installed. The kept program is checked
 // against its sha256 and tried first, like a release.
 func (in *Installer) Restore(ctx context.Context, _ domain.ProgramTarget, installed domain.UpdateInstalled, previous domain.UpdatePrevious) error {
+	if problem := systemProblem(); problem != "" {
+		return fmt.Errorf("%s; nothing was done", problem)
+	}
 	real := installed.Path
 	sum, err := fileSHA256(real)
 	if err != nil || sum != installed.SHA256 {
@@ -464,7 +568,7 @@ func (in *Installer) Restore(ctx context.Context, _ domain.ProgramTarget, instal
 	if err != nil {
 		return err
 	}
-	if uid, ok := ownerOf(info); !ok || uid != in.euid {
+	if !ownsFile(real, info, in.euid) {
 		return fmt.Errorf("%s belongs to another user; nothing was done", real)
 	}
 	before, _ := markOf(real)
@@ -473,7 +577,7 @@ func (in *Installer) Restore(ctx context.Context, _ domain.ProgramTarget, instal
 	if err != nil {
 		return fmt.Errorf("the previous program is not kept any more (%v); nothing was done", err)
 	}
-	tmp, keptSHA, err := copyInto(filepath.Dir(real), ".cxt-update-*", src)
+	tmp, keptSHA, err := copyInto(filepath.Dir(real), candidatePattern, src)
 	_ = src.Close()
 	if err != nil {
 		return err
@@ -488,7 +592,9 @@ func (in *Installer) Restore(ctx context.Context, _ domain.ProgramTarget, instal
 	if after, err := markOf(real); err != nil || !after.same(before) {
 		return fmt.Errorf("%s changed meanwhile; nothing was done", real)
 	}
-	if err := os.Rename(tmp, real); err != nil {
+	// A swap that could not move the installed program back after a
+	// failure writes a copy of the kept program instead: what was asked.
+	if err := replaceProgram(tmp, real, before.id, kept); err != nil && swapOutcomeOf(err) != swapRestoredFromCopy {
 		return err
 	}
 	syncDir(filepath.Dir(real))

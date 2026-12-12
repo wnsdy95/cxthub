@@ -40,8 +40,9 @@
 ./internal/adapters/remotecfg
 ./internal/adapters/storage
 
-# Self-update failing closed on Windows.
-./internal/adapters/selfupdate TestWindowsFailsClosed
+# The identity, owner and write checks of self-update on Windows (the
+# selfupdate-windows job runs the rest).
+./internal/adapters/selfupdate TestWindowsIdentityOwnerAndAccess
 # Windows' own errors for a refused write and a full disk.
 ./internal/adapters/selfupdate TestSandboxedWriteAndFullDiskAreTemporary
 

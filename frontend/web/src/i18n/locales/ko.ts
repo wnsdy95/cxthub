@@ -1180,7 +1180,7 @@ export const ko = {
     feature_scim: "SCIM 프로비저닝",
     feature_policy: "MFA·IP 정책 강제",
     feature_retention: "보존 기간 정책",
-    feature_auditExport: "외부 감사 로그 내보내기",
+    feature_auditExport: "감사 로그 내보내기·SIEM 전송",
     soon: "준비 중",
     ctaAuthed: "내 레포지토리로",
     ctaGuest: "무료로 시작하기",

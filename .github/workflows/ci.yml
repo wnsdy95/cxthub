@@ -397,6 +397,90 @@ jobs:
             exit 1
           fi
 
+  # cxt update replacing a running cxt.exe on Windows: the swap that moves the
+  # program aside and the new one in (selfupdate/swap.go), against a running
+  # stand-in, with a holder that opens a file without FILE_SHARE_DELETE, as
+  # an antivirus scanner does, before the gap and inside it; putting the
+  # program back, and the copy when that fails; the leftovers; the token
+  # checks; the administrator's switch in the registry; and the smoke test
+  # of a real cxt.exe built here. It also records what decides later steps
+  # (lines with RESULT, in the job summary): whether a rename with POSIX
+  # semantics replaces a running program (TestPOSIXReplaceOfARunningProgram,
+  # which fails nothing), whether the runner's token is elevated, and
+  # Defender's state.
+  #
+  # Like cli-windows, a failure here shows on the job but does not fail the
+  # run until these tests have passed on main several times in a row.
+  selfupdate-windows:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    continue-on-error: true
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.cli != 'false' }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Check files out as committed
+        run: git config --global core.autocrlf false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: cli/go.mod
+          cache: false
+      - name: Record Defender's state
+        shell: pwsh
+        run: |
+          try {
+            Get-MpComputerStatus | Format-List AMServiceEnabled, AntivirusEnabled, RealTimeProtectionEnabled, BehaviorMonitorEnabled, OnAccessProtectionEnabled, IsTamperProtected, AMRunningMode, AMProductVersion, AntivirusSignatureVersion
+          } catch {
+            Write-Host "Get-MpComputerStatus failed: $_"
+          }
+      - name: Self-update tests
+        working-directory: cli
+        env:
+          # The test of the administrator's switch writes and deletes
+          # HKLM\SOFTWARE\Policies\cxt on the runner.
+          CXT_TEST_WRITE_POLICY: "1"
+        run: |
+          go build -trimpath -ldflags "-X main.version=9.9.9" -o "$RUNNER_TEMP/cxt-candidate.exe" ./cmd/cxt
+          export CXT_TEST_CANDIDATE="$RUNNER_TEMP/cxt-candidate.exe"
+          go test -count=1 -timeout 10m -v \
+            -run '^(TestWindows.*|TestPOSIXReplaceOfARunningProgram|TestSwap.*|TestExtractProgramZip.*|TestNamesWindowsProgram|TestSandboxedWriteAndFullDiskAreTemporary|TestPolicySwitch|TestStoreReadsThePolicyInsteadOfTheFile|TestInstallTakesTheProgramFromAWindowsZip|TestInstallRefusesAWindowsZipWithTheProgramInAFolder|TestInstallPutsTheProgramBackWhenTheNewOneVanishes|TestInstallThenRestoreOfAWindowsZip|TestInstallSwapFailures|TestInstallSaysOnlyToMoveBackAFileItDoesNotKnow|TestRemoveLeftovers.*|TestSmokeEnvironmentOnWindows|TestSmokeStartErrorsOnWindows)$' \
+            ./internal/adapters/selfupdate | tee "$RUNNER_TEMP/selfupdate.txt"
+          status="${PIPESTATUS[0]}"
+          {
+            echo '### Self-update on Windows'
+            echo '```'
+            grep -h 'RESULT' "$RUNNER_TEMP/selfupdate.txt" | sed 's/^ *//' || true
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+          if [ "$status" -ne 0 ]; then
+            exit "$status"
+          fi
+          # Every test this job runs must run: a skip hides a path no other
+          # job runs on Windows.
+          if grep -q -- '--- SKIP' "$RUNNER_TEMP/selfupdate.txt"; then
+            grep -- '--- SKIP' "$RUNNER_TEMP/selfupdate.txt"
+            echo "::error::a self-update test was skipped on Windows"
+            exit 1
+          fi
+          # A name that matched nothing would pass silently.
+          for name in TestWindowsSwapReplacesARunningProgram TestWindowsSwapPutsTheProgramBackWhenHeldInsideTheGap \
+            TestWindowsSwapRestoresFromTheCopyWhenBothAreHeld TestWindowsPolicyIsReadFromTheRegistry TestWindowsSmokeOfARealCandidate \
+            TestWindowsInstallReplacesARunningProgram TestWindowsInstallPutsTheProgramBackAfterAFailedCheck TestWindowsRestorePutsTheKeptProgramBack \
+            TestWindowsCopyNewNeverReplacesAFile TestWindowsSystemLocationFollowsJunctions TestWindowsLeftoversWaitForTheirAge \
+            TestInstallPutsTheProgramBackWhenTheNewOneVanishes TestInstallThenRestoreOfAWindowsZip TestInstallSwapFailures \
+            TestRemoveLeftoversRemovesProgramsMovedAsideOnWindows TestRemoveLeftoversKeepsAProgramJustMovedAside \
+            TestInstallSaysOnlyToMoveBackAFileItDoesNotKnow TestWindowsLeftoverWriteChecksAreRemoved; do
+            if ! grep -q -- "--- PASS: $name" "$RUNNER_TEMP/selfupdate.txt"; then
+              echo "::error::$name did not pass"
+              exit 1
+            fi
+          done
+
   # The owner signs a release only when a rebuild of its tag on the owner's own
   # computer is byte-identical to the Release workflow's draft
   # (scripts/sign-release.sh), so a change that makes the build depend on where

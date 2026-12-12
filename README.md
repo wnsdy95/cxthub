@@ -115,8 +115,8 @@ irm https://raw.githubusercontent.com/wnsdy95/cxthub/main/distrib/install.ps1 | 
 ```
 
 It installs `%LOCALAPPDATA%\Programs\cxt\cxt.exe` and adds that folder to
-your user `PATH`; run it again to update
-([Install on Windows](docs/INSTALLATION.md#install-on-windows)).
+your user `PATH`. On Windows, cxt updates when you run `cxt update`, not by
+itself yet ([Install on Windows](docs/INSTALLATION.md#install-on-windows)).
 
 Pin a version by passing the variable to the installer shell. A CLI older than
 v0.2.0 does not work with today's server.

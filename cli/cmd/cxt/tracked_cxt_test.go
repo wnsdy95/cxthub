@@ -124,7 +124,7 @@ func trackedCxtGetsNoToken(t *testing.T, brought string) {
 		cmd := exec.Command(os.Args[0], args...)
 		cmd.Dir = clone
 		cmd.Env = append(gitEnv, "CXT_TEST_RUN_MAIN=1", "HOME="+home, "USERPROFILE="+home, "CXT_AUTO_UPDATE=off",
-			"CXT_WINDOWS_PREVIEW=1", "CXT_TOKEN="+trackedCIToken, "CXT_UPLOAD_TOKEN="+trackedUploadToken)
+			"CXT_TOKEN="+trackedCIToken, "CXT_UPLOAD_TOKEN="+trackedUploadToken)
 		cmd.Stdin = strings.NewReader(stdin)
 		var stdout, stderr bytes.Buffer
 		cmd.Stdout, cmd.Stderr = &stdout, &stderr

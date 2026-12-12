@@ -1177,7 +1177,7 @@ export const en: Messages = {
     feature_scim: "SCIM provisioning",
     feature_policy: "MFA and IP policy enforcement",
     feature_retention: "Retention policies",
-    feature_auditExport: "External audit log export",
+    feature_auditExport: "Audit log export and SIEM delivery",
     soon: "Coming",
     ctaAuthed: "Go to my repositories",
     ctaGuest: "Start for free",
