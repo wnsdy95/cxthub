@@ -25,7 +25,7 @@ func (r *routeReleases) Newest(context.Context) (domain.ReleaseVersion, bool, er
 	v, _ := domain.ParseReleaseVersion("1.0.0")
 	return v, true, nil
 }
-func (r *routeReleases) Statement(context.Context, string) ([]byte, [][]byte, error) {
+func (r *routeReleases) Statement(context.Context, string, domain.ReleaseStatementFiles) ([]byte, [][]byte, error) {
 	return nil, nil, nil
 }
 func (r *routeReleases) Archive(context.Context, string, string, io.Writer) error { return nil }

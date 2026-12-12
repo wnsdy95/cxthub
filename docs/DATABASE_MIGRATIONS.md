@@ -886,15 +886,20 @@ What the server does with each value of `CXT_DOCUMENT_STORAGE`:
   `blob_remote_bodies`, then the chunk's content hash; any mismatch, or a
   missing object, is an integrity error. Ownership and permission are decided
   in SQL first, as before. A writer that uploads a chunk that was moved
-  accepts it by its hash and reads nothing from S3. `cxt-worker` deletes the
+  accepts it by its hash and reads nothing from S3. The worker deletes the
   queued objects (at most 200 a minute, each under the body's advisory lock;
   a failure waits one minute, then twice as long each time, and is logged).
   A deleted object stays in the bucket as a noncurrent version for the
   bucket's lifecycle period; the server cannot delete a version.
-- **`s3` and `CXT_DOCUMENT_MOVER=on`** (worker only; `on` without `s3` stops
-  startup): the worker moves at most 500 bodies every ten minutes (30 s after
-  a full batch). Without it nothing moves unless the operator runs
-  `cxt-admin document-move`.
+- **`s3` and `CXT_DOCUMENT_MOVER=on`** (on the process that runs the worker;
+  `on` without `s3` stops startup): the worker moves at most 500 bodies every
+  ten minutes (30 s after a full batch). Without it nothing moves unless the
+  operator runs `cxt-admin document-move`.
+
+The worker of moved bodies runs where the other workers do: in `cxt-worker` in
+the bounded workers profile, and otherwise in `cxtd serve` itself, as on a
+deployment of `cxtd` and `cxt-mcp` alone. `cxt-mcp` never runs it, so
+`CXT_DOCUMENT_MOVER` belongs on the API (or on `cxt-worker`), not on MCP.
 
 One body moves in one transaction, under the advisory lock that every writer
 of the body and the orphan chunk cleanup take, and under its row lock, both
@@ -1106,7 +1111,14 @@ What goes:
     names, stored (`anchored_sessions`) or kept after a replacement
     (`anchored_session_replaced_reports`): the rule by which the server itself
     deletes a document a replaced report no longer names. No server route
-    reads a document except through a report that names it. B keeps:
+    reads a document except through a report that names it, but such a
+    document can hold the only copy of a conversation: messages no document
+    of a current report holds, from a session whose report was replaced
+    before 0184 kept replaced reports or was never stored, and which the
+    machine that uploaded it may no longer have. Before B runs, compare what
+    it would delete with the documents current reports name, read only, and
+    leave B out of `CLEANUP_STEPS` (all of A, B and C when unset) until the
+    owner has decided what to keep. B keeps:
     - a document whose grant storage accounting recorded in the last 24 hours
       (`payload.insert` in the repository's or the space's ledger). cxt
       uploads a conversation's documents and sends the report that names them

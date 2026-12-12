@@ -121,3 +121,26 @@ func TestSmokeDeadlineOfTheCallerIsTemporary(t *testing.T) {
 		t.Fatalf("a hanging hook: %v", err)
 	}
 }
+
+// On Windows the first command gets its own, longer time, as a scan can hold
+// a new program's first start, and running out of it is temporary; a later
+// command that hangs still does not start. The rules are those of a Windows
+// cxt, run here with a shell stub.
+func TestSmokeFirstCommandOnWindowsMayTakeLongButNotForever(t *testing.T) {
+	oldGOOS, oldFirst, oldTimeout := smokeGOOS, smokeFirstTimeout, smokeTimeout
+	t.Cleanup(func() { smokeGOOS, smokeFirstTimeout, smokeTimeout = oldGOOS, oldFirst, oldTimeout })
+	smokeGOOS, smokeFirstTimeout, smokeTimeout = "windows", 2*time.Second, 300*time.Millisecond
+	slowFirst := stub(t, `case "$1" in version) sleep 1; echo "cxt 9.9.9" ;; esac`)
+	if err := runSmoke(context.Background(), slowFirst, "9.9.9", t.TempDir(), false); err != nil {
+		t.Fatalf("a slow first start: %v", err)
+	}
+	smokeFirstTimeout = 300 * time.Millisecond
+	if err := runSmoke(context.Background(), slowFirst, "9.9.9", t.TempDir(), false); outcomeOf(err) != domain.OutcomeTemporary {
+		t.Fatalf("a first start that ran out of time: %v", err)
+	}
+	smokeFirstTimeout = 2 * time.Second
+	hangingHook := stub(t, `case "$1" in version) echo "cxt 9.9.9" ;; hook) sleep 1 ;; esac`)
+	if err := runSmoke(context.Background(), hangingHook, "9.9.9", t.TempDir(), false); outcomeOf(err) != domain.OutcomeDoesNotStart {
+		t.Fatalf("a hanging hook: %v", err)
+	}
+}
