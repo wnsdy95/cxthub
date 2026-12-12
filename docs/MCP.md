@@ -62,6 +62,9 @@ PostgreSQL build and DSN, including during local development. See
 protected MCP resource, for example `https://mcp.cxthub.io`. Without it the
 resource origin is `CXT_PUBLIC_URL`.
 
+`CXT_MCP_USAGE_LOG_KEY`, optional and on the MCP service only, keys the daily
+caller pseudonym of the [usage log](#usage-log).
+
 ## Read-only tools
 
 There are exactly six tools. They read the structure that is cut at Git
@@ -355,6 +358,39 @@ supports compatible `2024-11-05` and `2025-03-26` clients:
 
 Transport specification:
 <https://modelcontextprotocol.io/specification/2025-06-18/basic/transports>
+
+## Usage log
+
+`cxt-mcp` writes one line to its standard error log for each `tools/call`
+request that names a tool, after Go's standard log date and time:
+
+```text
+mcp_call tool=session_read ok=true ms=84 record_age_h=312 caller=3f9a1c0b7e21
+```
+
+| Field | Meaning |
+|---|---|
+| `tool` | One of the six tool names above. Any other name a client sends is logged as `unknown`, so no text a client chose reaches the log. |
+| `ok` | `true` when the tool answered without error, `false` when its answer was an error. |
+| `ms` | How long the call took, in whole milliseconds. |
+| `record_age_h` | Whole hours between the call and the time of the one record it read: the session's end, or its beginning when it has no end, for `session_read` when the call reads the session (a call without `cursor`, or with `segment`); the latest end of the segments for `session_commit`; the latest `written_at` of the summaries for `session_summaries`. A time after the call counts as 0. Absent for `session_list`, `session_search` and `repository_list`, and when no time is known. |
+| `caller` | The first 12 hexadecimal digits of HMAC-SHA256, keyed with `CXT_MCP_USAGE_LOG_KEY`, over the UTC date (`2026-12-12`) followed by the caller's user ID. One caller has one value through a UTC day and another the next day, so callers can be counted per day but not followed across days or turned back into accounts without the key. Absent when the key is not set. |
+
+The line never holds a user ID, name, e-mail address, token, IP address,
+repository, session, argument, answer or error text. A request that is not a
+tool call, or whose parameters do not name a tool, writes no line.
+
+`CXT_MCP_USAGE_LOG_KEY` is optional. Set it only on the MCP service, to a
+random value of at least 32 characters (for example `openssl rand -hex 32`),
+and keep it secret: with the key and a user ID, anyone can work out that
+user's daily value. A shorter value stops startup. Changing or removing the
+key changes or removes the values from then on.
+
+The line goes to the service's own log only; nothing is sent to Sentry or any
+other service. Render keeps a service's application logs for about 7 days, so
+a measurement over a longer period needs the lines collected while they are
+there, for example by a log stream to storage the operator controls. See
+[Render operations](../deploy/RENDER.md#measuring-mcp-use).
 
 ## Uploading is separate
 

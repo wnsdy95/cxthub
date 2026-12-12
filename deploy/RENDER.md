@@ -702,6 +702,28 @@ References: [Render Blueprint specification](https://render.com/docs/blueprint-s
 [Render health checks](https://render.com/docs/health-checks),
 [Vercel external rewrites](https://vercel.com/docs/routing/rewrites).
 
+### Measuring MCP use
+
+Render keeps no request log and no request counts for `cxthub-mcp`, so
+`cxt-mcp` writes one `mcp_call` line to its application log for each tool
+call: the tool, whether it answered, how long it took, how old the record it
+read was, and, when `CXT_MCP_USAGE_LOG_KEY` is set, a caller pseudonym that
+changes every UTC day. It never names an account, a repository, an argument or
+an answer. The fields are described in
+[the MCP guide](../docs/MCP.md#usage-log).
+
+The lines are there with no setting. To count distinct callers per day, set
+`CXT_MCP_USAGE_LOG_KEY` in the MCP service's dashboard (not in the Blueprint)
+to a random secret of at least 32 characters, such as the output of
+`openssl rand -hex 32`, and let the service restart; a shorter value stops
+startup. Keep the same key for as long as a measurement runs.
+
+Render keeps application logs for about 7 days. To measure over a longer
+period, collect the lines before they expire: search the MCP service's logs
+for `mcp_call` and save the results at least weekly, or send the service's
+logs to storage you control with a Render log stream. Either way, the
+collected lines are as private as the service's logs.
+
 ### Conversation documents in S3
 
 The server can keep the stored bodies of cold conversation chunks in an S3
