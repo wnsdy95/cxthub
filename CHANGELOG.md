@@ -9,6 +9,26 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- cxt connects another Git checkout of a repository already on CXTHub with no
+  setup: when an agent hook runs in a checkout where cxt is not set up, a
+  detached `cxt git-hook adopt` connects it if its Git origin belongs to
+  exactly one CXTHub repository, either one set up on this computer
+  (`~/.cxt/repositories.json` now keeps each repository's Git origin) or the
+  one the signed-in servers list for that origin, asked once a day with a
+  backoff. It does what `cxt setup <url>` does on this computer, creates
+  nothing on the server, logs to `~/.cxt/adopt/log`, and is turned off in a
+  checkout with `git config cxt.adopt false`.
+- cxt repairs and upgrades its own agent hook entries: `cxt setup`,
+  `cxt hooks install --user`, `cxt update` and, once a day, the collector
+  replace a cxt entry with a stale matcher, timeout or command, and remove a
+  duplicate or one under an event cxt no longer uses, in
+  `~/.claude/settings.json`. In `~/.codex/hooks.json` a missing entry is added
+  but an existing one is not rewritten, since Codex asks to approve a changed
+  hook again.
+- The agent hook commands in the home folder run the installed cxt by its
+  absolute path, and cxt from `PATH` when that file is gone.
+- `cxt doctor` says when Claude Code and Codex last ran a cxt hook in a set-up
+  repository (`agent-hooks-last-run`).
 - The web app can delete a repository, an organization or an enterprise from
   its settings, for those the server allows, after the name is typed.
 - The web app shows the CXTHub logo as its browser tab icon and as the icon
@@ -57,6 +77,12 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- A Codex thread from a second clone of the same repository is no longer
+  uploaded as a thread of a removed worktree of the first: the remote address
+  fallback applies only to a thread whose folder no longer exists or is in no
+  Git checkout.
+- In a bare repository with linked worktrees, every worktree shares the `.cxt`
+  of the worktree where cxt was set up, instead of only that worktree working.
 - The billing page no longer says a payment waits for approval at PayPal after
   an abandoned checkout is older than 72 hours or a later subscription of the
   same space activated, and an organization removed from its enterprise no

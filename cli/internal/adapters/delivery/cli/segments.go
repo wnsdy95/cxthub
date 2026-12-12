@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/wnsdy95/cxthub-cli/internal/adapters/agenthooks"
 	"github.com/wnsdy95/cxthub-cli/internal/adapters/authcfg"
 	"github.com/wnsdy95/cxthub-cli/internal/adapters/backendclient"
 	"github.com/wnsdy95/cxthub-cli/internal/adapters/gitctx"
@@ -1153,6 +1154,9 @@ func runSegmentCollector(ctx context.Context, c *Container, cwd string) error {
 			}
 		}
 		if entered {
+			// The agent hooks an earlier version wrote are repaired, once
+			// a day and after an update (agenthooks.EnsureUserHooksLazily).
+			agenthooks.EnsureUserHooksLazily(agentHookProgram())
 			runCollectorUpdate(c, cwd)
 		}
 	}()

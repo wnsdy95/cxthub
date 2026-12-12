@@ -934,12 +934,43 @@ func claudeResultTokens(content json.RawMessage) []string {
 // scopeMemo remembers which folders are inside the repository: records name
 // the same few folders over and over.
 type scopeMemo struct {
-	scope domain.SessionRecordScope
-	known map[string]bool
+	scope     domain.SessionRecordScope
+	known     map[string]bool
+	elsewhere map[string]bool
 }
 
 func newScopeMemo(scope domain.SessionRecordScope) *scopeMemo {
-	return &scopeMemo{scope: scope, known: map[string]bool{}}
+	return &scopeMemo{scope: scope, known: map[string]bool{}, elsewhere: map[string]bool{}}
+}
+
+// inOtherCheckout says whether folder is, now, inside a Git checkout that is
+// not one of the repository's worktrees: another clone of the same
+// repository, say. Such a folder is that clone's, never a removed worktree
+// of this one. A folder that no longer exists is not: a removed worktree
+// went with its folder.
+func (m *scopeMemo) inOtherCheckout(folder string) bool {
+	if folder == "" || !filepath.IsAbs(folder) {
+		return false
+	}
+	if other, known := m.elsewhere[folder]; known {
+		return other
+	}
+	other := false
+	if info, err := os.Stat(folder); err == nil && info.IsDir() {
+		for dir := filepath.Clean(folder); ; {
+			if _, err := os.Lstat(filepath.Join(dir, ".git")); err == nil {
+				other = !m.holds(dir)
+				break
+			}
+			parent := filepath.Dir(dir)
+			if parent == dir {
+				break
+			}
+			dir = parent
+		}
+	}
+	m.elsewhere[folder] = other
+	return other
 }
 
 func (m *scopeMemo) holds(folder string) bool {

@@ -524,3 +524,42 @@ INSERT INTO thread_items VALUES ('unrelated','t3','a',1,3000,json_object('type',
 		t.Fatalf("changed layout: batch=%+v err=%v", batch, err)
 	}
 }
+
+// A thread recorded with the repository's origin, in a folder that is now a
+// Git checkout outside the repository's worktrees, is another clone's: it is
+// not taken for a removed worktree of this one, with or without the cache.
+func TestCodexRecordsLeavesAnotherCloneOfTheOrigin(t *testing.T) {
+	other := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(other, ".git"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(other, "pkg"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	home := codexHome(t, "state_5.sqlite", "thread_history_1.sqlite")
+	fixture := &codexFixture{
+		threads: []map[string]any{
+			codexThreadRow("removed-worktree", "/gone/app-old", "git@example.test:team/app.git", "paginated"),
+			codexThreadRow("second-clone", filepath.Join(other, "pkg"), "git@example.test:team/app.git", "paginated"),
+		},
+	}
+	batch := readCodex(t, home, fixture)
+	got := map[string]domain.SessionScopeRule{}
+	for _, session := range batch.Sessions {
+		got[session.ID] = session.Scope
+	}
+	if want := map[string]domain.SessionScopeRule{"removed-worktree": domain.SessionScopeOriginURL}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("scopes = %v", got)
+	}
+	// The reader with a cache decides by the same rule.
+	inScope := newScopeMemo(testScope)
+	for _, thread := range []struct {
+		cwd  string
+		want domain.SessionScopeRule
+	}{{"/gone/app-old", domain.SessionScopeOriginURL}, {filepath.Join(other, "pkg"), ""}, {other, ""}} {
+		origin := "git@example.test:team/app.git"
+		if rule := codexScopeRule(codexThread{ID: "t", Cwd: thread.cwd, OriginURL: &origin}, nil, inScope, testScope, testNormalize); rule != thread.want {
+			t.Fatalf("%s: rule %q, want %q", thread.cwd, rule, thread.want)
+		}
+	}
+}

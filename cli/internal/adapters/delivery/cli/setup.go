@@ -30,11 +30,28 @@ import (
 	"github.com/wnsdy95/cxthub-cli/internal/ports/inbound"
 )
 
-// mergeAgentHooks merges the cxt entries into a project's hook settings or
-// ~/.codex/hooks.json, keeping everything else in the file. It reports
+// mergeAgentHooks makes the cxt entries in a project's hook settings, or in
+// ~/.codex/hooks.json, this version's, keeping everything else in the file
+// (agenthooks.Ensure). A project's file is the team's: its commands name no
+// program of this computer. A Codex entry that exists is left as it is,
+// since Codex asks for a changed hook to be approved again. It reports
 // whether the file changed.
 func mergeAgentHooks(path, provider string) (bool, error) {
-	return agenthooks.Merge(path, provider, agenthooks.ScopeProject)
+	if provider == "codex" {
+		return agenthooks.Ensure(path, provider, agenthooks.ScopeProject, agentHookProgram(), false)
+	}
+	return agenthooks.Ensure(path, provider, agenthooks.ScopeProject, "", true)
+}
+
+// agentHookProgram is the installed cxt that the agent hooks in the home
+// folder run, as the Git hooks name it; empty when it is not known, and the
+// hooks then run cxt from PATH.
+var agentHookProgram = func() string {
+	program, err := os.Executable()
+	if err != nil {
+		return ""
+	}
+	return program
 }
 
 // listSetUpRepository adds the worktree holding cwd, with the origin it is
@@ -46,13 +63,16 @@ func listSetUpRepository(ctx context.Context, cwd string) error {
 		return nil
 	}
 	origin, _ := remotecfg.Origin(state.Root)
+	// The Git origin is kept beside it, so that another checkout of it on
+	// this computer is connected the same way (adopt.go).
+	_, gitOrigin := gitctx.FollowedRemoteAddress(ctx, state.Root)
 	// The checkout that holds .cxt and the worktree cxt ran in, when it is
 	// a linked one: sessions run in either.
-	if err := agenthooks.AddRepository(ctx, state.Root, origin); err != nil {
+	if err := agenthooks.AddRepository(ctx, state.Root, origin, gitOrigin); err != nil {
 		return err
 	}
 	if state.WorktreeRoot != "" && agenthooks.Canonical(state.WorktreeRoot) != agenthooks.Canonical(state.Root) {
-		return agenthooks.AddRepository(ctx, state.WorktreeRoot, origin)
+		return agenthooks.AddRepository(ctx, state.WorktreeRoot, origin, gitOrigin)
 	}
 	return nil
 }
@@ -240,7 +260,7 @@ func runSetup(ctx context.Context, c *Container, cwd string, rest []string) erro
 		case serr != nil:
 			warn("claude user hook not added (~/.claude missing) — run cxt setup again once Claude Code is installed")
 		default:
-			if changed, merr := agenthooks.Merge(userPath, "claude", agenthooks.ScopeUser); merr != nil {
+			if changed, merr := agenthooks.Ensure(userPath, "claude", agenthooks.ScopeUser, agentHookProgram(), true); merr != nil {
 				bad("claude user hook(%s): %v", userPath, merr)
 			} else if changed {
 				ok("claude user hook registered (~/.claude/settings.json — a session started in a folder above this clone uploads too; remove: cxt hooks uninstall --user)")
@@ -548,7 +568,7 @@ func installUserHooks(w io.Writer) error {
 			fmt.Fprintf(w, "  ⚠ %s: skipped, %s is not installed (~/%s missing); run this again once it is\n", file.shown, tool, folder)
 			continue
 		}
-		changed, merr := agenthooks.Merge(file.path, file.provider, file.scope)
+		changed, merr := agenthooks.Ensure(file.path, file.provider, file.scope, agentHookProgram(), file.provider == "claude")
 		switch {
 		case merr != nil:
 			failed = append(failed, file.shown)

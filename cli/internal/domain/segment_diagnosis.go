@@ -185,6 +185,9 @@ func DiagnoseSegments(in SegmentDiagnosisInput) SegmentDiagnosis {
 		for _, finding := range AgentHookFindings(*in.AgentHooks) {
 			add(finding)
 		}
+		if finding := AgentHookRunFinding(*in.AgentHooks); finding != nil {
+			add(*finding)
+		}
 	}
 
 	// 2. What could not be read.

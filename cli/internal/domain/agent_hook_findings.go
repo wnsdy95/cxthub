@@ -29,6 +29,9 @@ type AgentHookFacts struct {
 	// CodexAdded is when cxt setup last added Codex hooks here, CodexRan
 	// when Codex last ran one in a set-up repository; zero when not known.
 	CodexAdded, CodexRan time.Time
+	// ClaudeRan is when Claude Code last ran one in a set-up repository;
+	// zero when not known.
+	ClaudeRan time.Time
 	// NotListed says the set-up repository doctor runs in is not in
 	// ~/.cxt/repositories.json with the origin it is connected to: the
 	// hooks that run in every folder do not act for it.
@@ -99,4 +102,30 @@ func AgentHookFindings(facts AgentHookFacts) []SegmentFinding {
 			Fix: "run codex, open /hooks and approve the cxt entries"})
 	}
 	return out
+}
+
+// AgentHookRunFinding says when each installed tool last ran a cxt hook in a
+// set-up repository, so that hooks that are installed but never run (a
+// desktop app that cannot find cxt, Codex hooks not approved yet) can be
+// told from hooks that run. It is something to know, not a problem; nil when
+// neither tool is installed or the hooks are off.
+func AgentHookRunFinding(facts AgentHookFacts) *SegmentFinding {
+	if facts.Off || !facts.ClaudeInstalled && !facts.CodexInstalled {
+		return nil
+	}
+	when := func(at time.Time) string {
+		if at.IsZero() {
+			return "never on this computer"
+		}
+		return at.Local().Format("2006-01-02 15:04")
+	}
+	var parts []string
+	if facts.ClaudeInstalled {
+		parts = append(parts, "Claude Code "+when(facts.ClaudeRan))
+	}
+	if facts.CodexInstalled {
+		parts = append(parts, "Codex "+when(facts.CodexRan))
+	}
+	return &SegmentFinding{Code: "agent-hooks-last-run", What: "the last cxt hook run in a set-up repository: " + strings.Join(parts, "; "),
+		Why: "a tool that never runs cxt's hooks uploads its sessions only when a Git hook runs; Codex runs new hooks only once they are approved in /hooks"}
 }

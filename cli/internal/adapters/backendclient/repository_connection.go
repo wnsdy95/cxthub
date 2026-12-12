@@ -28,3 +28,21 @@ func (c *BackendClient) ResolveRepositoryConnection(ctx context.Context, remote 
 	err := c.request(ctx, "GET", "/repository-connections?remote_url="+url.QueryEscape(remote), nil, &out, 0, map[string]string{"X-Cxt-Repo-Id-Source": "server"})
 	return out, err
 }
+
+// GitOriginConnection is a repository the server lists for a Git origin:
+// its path on that server (/<owner>/<repository>).
+type GitOriginConnection struct {
+	RepositoryID  string `json:"repository_id"`
+	RepoID        string `json:"repo_id"`
+	CanonicalPath string `json:"canonical_path"`
+}
+
+// RepositoryConnectionsForGitOrigin asks the server which repositories the
+// signed-in person can write to are connected to the Git origin.
+func (c *BackendClient) RepositoryConnectionsForGitOrigin(ctx context.Context, gitOrigin string) ([]GitOriginConnection, error) {
+	var out struct {
+		Connections []GitOriginConnection `json:"connections"`
+	}
+	err := c.doLimited(ctx, http.MethodGet, "/repository-connections/by-git-origin?git_origin="+url.QueryEscape(gitOrigin), nil, &out, 1<<20)
+	return out.Connections, err
+}

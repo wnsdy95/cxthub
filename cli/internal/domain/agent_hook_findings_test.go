@@ -58,3 +58,14 @@ func TestAgentHookFindings(t *testing.T) {
 		t.Fatalf("off: %v", got)
 	}
 }
+
+func TestAgentHookRunFinding(t *testing.T) {
+	if AgentHookRunFinding(AgentHookFacts{}) != nil || AgentHookRunFinding(AgentHookFacts{Off: true, ClaudeInstalled: true}) != nil {
+		t.Fatal("a finding with no tool, or with the hooks off")
+	}
+	ran := time.Date(2026, 12, 6, 9, 30, 0, 0, time.Local)
+	f := AgentHookRunFinding(AgentHookFacts{ClaudeInstalled: true, ClaudeRan: ran, CodexInstalled: true})
+	if f == nil || f.Problem || f.Code != "agent-hooks-last-run" || !strings.Contains(f.What, "Claude Code 2026-12-06 09:30") || !strings.Contains(f.What, "Codex never") {
+		t.Fatalf("%+v", f)
+	}
+}

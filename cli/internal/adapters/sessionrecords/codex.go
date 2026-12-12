@@ -454,7 +454,7 @@ func (r *CodexRecords) read(ctx context.Context, scope domain.SessionRecordScope
 		switch {
 		case inScope.holds(thread.Cwd) || byFolder[thread.ID]:
 			rule = domain.SessionScopeFolder
-		case scope.Origin != "" && thread.OriginURL != nil && *thread.OriginURL != "" && r.normalize(*thread.OriginURL) == scope.Origin:
+		case scope.Origin != "" && thread.OriginURL != nil && *thread.OriginURL != "" && r.normalize(*thread.OriginURL) == scope.Origin && !inScope.inOtherCheckout(thread.Cwd):
 			rule = domain.SessionScopeOriginURL
 		default:
 			continue

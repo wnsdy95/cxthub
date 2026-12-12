@@ -246,3 +246,24 @@ func TestHandlerReadsAnUnexpectedPayloadAsEmpty(t *testing.T) {
 		t.Fatalf("woke %v", woken)
 	}
 }
+
+// A hook in a Git checkout where cxt is not set up starts its adoption, and
+// nothing else; a set-up repository and a folder outside Git start none.
+func TestHandlerStartsTheAdoptionOfACheckoutNotSetUp(t *testing.T) {
+	notSetUp := gitRepository(t, false)
+	setUp := gitRepository(t, true)
+	for name, want := range map[string]bool{notSetUp: true, setUp: false, t.TempDir(): false} {
+		var adopted []string
+		h := NewHandler().WithAdopt(func(worktree string) { adopted = append(adopted, worktree) })
+		if err := run(t, h, domain.ProviderCodex, "SessionStart", hookPayload{Cwd: name}, &bytes.Buffer{}); err != nil {
+			t.Fatal(err)
+		}
+		real, _ := filepath.EvalSymlinks(name)
+		if want && (len(adopted) != 1 || adopted[0] != real) || !want && len(adopted) != 0 {
+			t.Fatalf("%s: adopted %v", name, adopted)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(notSetUp, ".cxt")); !os.IsNotExist(err) {
+		t.Fatalf("the hook itself made .cxt: %v", err)
+	}
+}

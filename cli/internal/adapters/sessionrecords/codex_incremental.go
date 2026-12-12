@@ -891,7 +891,7 @@ func codexScopeRule(thread codexThread, entry *codexEntry, inScope *scopeMemo, s
 	switch {
 	case inScope.holds(thread.Cwd) || entry.holdsFolder(inScope):
 		return domain.SessionScopeFolder
-	case scope.Origin != "" && thread.OriginURL != nil && *thread.OriginURL != "" && normalize(*thread.OriginURL) == scope.Origin:
+	case scope.Origin != "" && thread.OriginURL != nil && *thread.OriginURL != "" && normalize(*thread.OriginURL) == scope.Origin && !inScope.inOtherCheckout(thread.Cwd):
 		return domain.SessionScopeOriginURL
 	}
 	return ""

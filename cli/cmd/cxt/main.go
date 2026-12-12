@@ -60,7 +60,7 @@ func main() {
 	}
 	// The Git hooks only wake the collector and ask the server nothing; the
 	// collector and every command a person runs hear the server's refusals.
-	if len(os.Args) < 3 || os.Args[1] != "git-hook" || os.Args[2] == "segment-collect" {
+	if len(os.Args) < 3 || os.Args[1] != "git-hook" || os.Args[2] == "segment-collect" || os.Args[2] == "adopt" {
 		listenForServerCodes()
 	}
 	code := 0
@@ -362,6 +362,9 @@ func buildContainer(cfg config) container {
 
 	// --- driving adapters (delivery; client-specific: hook/cli) ---
 	hookHdl := delivhook.NewHandler().WithSegmentCollector(delivcli.SpawnSegmentCollector)
+	// A Git checkout where cxt is not set up is connected when its Git
+	// origin belongs to exactly one CXTHub repository (adopt.go).
+	hookHdl.WithAdopt(delivcli.SpawnAdopt)
 	// A session is given the most recent summary along its branch, read from
 	// the server and from Git as they are when a hook wakes cxt.
 	hookHdl.WithBranchSummaries(branchSummaries(remote, gitCtx))
@@ -375,11 +378,8 @@ func buildContainer(cfg config) container {
 	})
 	// Claude Code runs the user-level and the project's entry together;
 	// one of them acts.
-	hookHdl.WithOnce(agenthooks.Claim, claudeProjectHook, func(provider string) {
-		if provider == string(domain.ProviderCodex) {
-			agenthooks.NoteRun(provider)
-		}
-	})
+	// Each run of a tool's hook is noted, for cxt doctor.
+	hookHdl.WithOnce(agenthooks.Claim, claudeProjectHook, agenthooks.NoteRun)
 	printed, _, _ := buildVersions()
 	clictr := &delivcli.Container{
 		Version:           printed,

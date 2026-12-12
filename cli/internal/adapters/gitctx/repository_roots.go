@@ -55,8 +55,42 @@ func ResolveRepositoryRoots(ctx context.Context, cwd string) (RepositoryRoots, e
 	shared := worktree
 	if filepath.Base(common) == ".git" {
 		shared = filepath.Dir(common)
+	} else if setUp := bareSetUpWorktree(ctx, cwd, worktree); setUp != "" {
+		shared = setUp
 	}
 	return RepositoryRoots{WorktreeRoot: worktree, SharedRoot: canonicalRoot(shared)}, nil
+}
+
+// bareSetUpWorktree is, for a repository whose Git directory is bare (its
+// worktrees are all linked ones, as `git clone --bare` and `git worktree add`
+// make), the worktree where cxt was set up: the one holding .cxt/HEAD. The
+// worktree cxt runs in comes first, then the others in Git's order. Such a
+// repository has no primary worktree, so without this every other worktree
+// would count as a repository that is not set up. Empty when none is.
+func bareSetUpWorktree(ctx context.Context, cwd, worktree string) string {
+	if setUpAt(worktree) {
+		return ""
+	}
+	out, err := exec.CommandContext(ctx, "git", "-C", cwd, "worktree", "list", "--porcelain").Output()
+	if err != nil {
+		return ""
+	}
+	for _, line := range strings.Split(string(out), "\n") {
+		path, ok := strings.CutPrefix(line, "worktree ")
+		if !ok || !filepath.IsAbs(path) {
+			continue
+		}
+		if path = canonicalRoot(path); path != worktree && setUpAt(path) {
+			return path
+		}
+	}
+	return ""
+}
+
+// setUpAt says whether root holds a .cxt folder with HEAD, as cxt setup and
+// cxt init write it.
+func setUpAt(root string) bool {
+	return contextDirectory(root) && regularPath(filepath.Join(root, ".cxt", "HEAD"))
 }
 
 // contextRootCandidates returns the primary and linked-worktree locations that

@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 
 	"github.com/wnsdy95/cxthub-cli/internal/adapters/providerfs"
@@ -56,6 +57,29 @@ func Command(provider, event string, scope Scope) string {
 		event += UserSuffix
 	}
 	return fmt.Sprintf("cxt hook --provider %s --event %s", provider, event)
+}
+
+// HooksVersion is the version of the hook entries cxt writes: their events,
+// matchers, timeouts and commands. A change to any of them raises it, so that
+// cxt update and the collector repair the entries an earlier version wrote.
+const HooksVersion = 2
+
+// hookTimeout is the time limit, in seconds, of every entry.
+const hookTimeout = 10
+
+// ProgramCommand is the hook command for the provider, event and scope that
+// runs program, the absolute path of the installed cxt, and cxt from PATH
+// when program is gone: a desktop app may start hooks without the PATH of
+// a terminal. It still holds Command's text, so that every cxt, this one and
+// earlier ones, finds and removes it. Without a program, and on Windows,
+// it is Command.
+func ProgramCommand(program, provider, event string, scope Scope) string {
+	plain := Command(provider, event, scope)
+	if program == "" || !filepath.IsAbs(program) || runtime.GOOS == "windows" || strings.ContainsAny(program, "\n\r") {
+		return plain
+	}
+	quoted := "'" + strings.ReplaceAll(program, "'", `'"'"'`) + "'"
+	return fmt.Sprintf("if [ -x %s ]; then exec %s%s; fi; exec %s", quoted, quoted, strings.TrimPrefix(plain, "cxt"), plain)
 }
 
 // IsCommand says whether command is one cxt wrote for the provider and
@@ -475,4 +499,160 @@ func Remove(path, provider string, scope Scope) (int, error) {
 		return 0, nil
 	}
 	return removed, file.write()
+}
+
+// hookEntry is an entry as cxt writes it.
+type hookEntry struct {
+	Matcher string         `json:"matcher,omitempty"`
+	Hooks   []hookTimedCmd `json:"hooks"`
+}
+
+type hookTimedCmd struct {
+	Type    string `json:"type"`
+	Command string `json:"command"`
+	Timeout int    `json:"timeout"`
+}
+
+// wantEntry is the entry this version writes for the event.
+func wantEntry(program, provider string, event struct{ Name, Matcher string }, scope Scope) json.RawMessage {
+	return jsonValue(hookEntry{Matcher: event.Matcher, Hooks: []hookTimedCmd{{"command", ProgramCommand(program, provider, event.Name, scope), hookTimeout}}})
+}
+
+// sameEntry says whether raw is the entry want, whatever its layout.
+func sameEntry(raw, want json.RawMessage) bool {
+	var a, b any
+	if json.Unmarshal(raw, &a) != nil || json.Unmarshal(want, &b) != nil {
+		return false
+	}
+	return bytes.Equal(jsonValue(a), jsonValue(b))
+}
+
+// Ensure makes the cxt entries for the provider and scope in the settings at
+// path the ones this version writes, and touches nothing else of the file:
+//
+//   - an event without a cxt entry gets one, as Merge adds it;
+//   - with rewrite, an event whose cxt entry is not this version's (another
+//     matcher, timeout or command, or more than one cxt entry) gets this
+//     version's in place of the first, and the cxt commands of an event cxt no
+//     longer uses go. An entry that also holds someone else's command keeps
+//     it and loses only cxt's.
+//
+// Without rewrite, an existing cxt entry is left as it is: Codex asks the
+// person to approve a hook again once its command changes. program is the
+// installed cxt the commands run (ProgramCommand); empty for a file the team
+// shares. It reports whether the file changed.
+func Ensure(path, provider string, scope Scope, program string, rewrite bool) (bool, error) {
+	file, err := readSettings(path, inHome(path))
+	if err != nil {
+		return false, err
+	}
+	changed := false
+	wanted := map[string]bool{}
+	for _, event := range Events {
+		wanted[event.Name] = true
+		list, err := file.entries(event.Name)
+		if err != nil {
+			return false, fmt.Errorf("%s: %v; nothing was changed", path, err)
+		}
+		want := wantEntry(program, provider, event, scope)
+		ours := 0
+		current := false
+		for _, raw := range list {
+			if _, items, ok := entryItems(raw); ok {
+				for _, item := range items {
+					if itemIsCxt(item, provider, scope) {
+						ours++
+						current = sameEntry(raw, want)
+						break
+					}
+				}
+			}
+		}
+		switch {
+		case ours == 0:
+			list = append(list, want)
+		case !rewrite || ours == 1 && current:
+			continue
+		default:
+			list = replaceCxt(list, provider, scope, want)
+		}
+		file.hooks.set(event.Name, jsonList(list))
+		changed = true
+	}
+	if rewrite {
+		for _, event := range append([]string(nil), file.hooks.keys...) {
+			if wanted[event] {
+				continue
+			}
+			list, err := file.entries(event)
+			if err != nil {
+				continue
+			}
+			kept := replaceCxt(list, provider, scope, nil)
+			if len(kept) == len(list) && !holdsCxt(list, provider, scope) {
+				continue
+			}
+			if len(kept) == 0 {
+				file.hooks.remove(event)
+			} else {
+				file.hooks.set(event, jsonList(kept))
+			}
+			changed = true
+		}
+	}
+	if !changed {
+		return false, nil
+	}
+	return true, file.write()
+}
+
+// holdsCxt says whether one of the entries holds a cxt command.
+func holdsCxt(list []json.RawMessage, provider string, scope Scope) bool {
+	for _, raw := range list {
+		if _, items, ok := entryItems(raw); ok {
+			for _, item := range items {
+				if itemIsCxt(item, provider, scope) {
+					return true
+				}
+			}
+		}
+	}
+	return false
+}
+
+// replaceCxt takes the cxt commands out of the entries, drops an entry left
+// with none, and puts want, when given, where the first cxt entry was.
+func replaceCxt(list []json.RawMessage, provider string, scope Scope, want json.RawMessage) []json.RawMessage {
+	out := make([]json.RawMessage, 0, len(list)+1)
+	placed := want == nil
+	for _, raw := range list {
+		entry, items, ok := entryItems(raw)
+		if !ok {
+			out = append(out, raw)
+			continue
+		}
+		left := make([]json.RawMessage, 0, len(items))
+		for _, item := range items {
+			if !itemIsCxt(item, provider, scope) {
+				left = append(left, item)
+			}
+		}
+		if len(left) == len(items) {
+			out = append(out, raw)
+			continue
+		}
+		if !placed && len(left) == 0 {
+			out = append(out, want)
+			placed = true
+			continue
+		}
+		if len(left) > 0 {
+			entry.set("hooks", jsonList(left))
+			out = append(out, entry.marshal())
+		}
+	}
+	if !placed {
+		out = append(out, want)
+	}
+	return out
 }
