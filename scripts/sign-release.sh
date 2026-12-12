@@ -869,8 +869,9 @@ release_assets() {
 }
 
 # windows_ci_jobs PLATFORM prints, one per line, the check runs of ci.yml that
-# run PLATFORM's program on Windows. Their failure does not fail CI
-# (continue-on-error), so this script reads them before it signs.
+# run PLATFORM's program on Windows. A CI run can be green without them
+# (they are skipped when no Go file changed, and did not gate CI at first),
+# so this script reads them before it signs.
 windows_ci_jobs() {
   case "$1" in
     windows_amd64) printf '%s\n' 'cli-windows (windows-latest)' 'release-windows-snapshot (amd64)' ;;

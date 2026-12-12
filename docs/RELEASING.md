@@ -187,11 +187,11 @@ After automation finishes:
    the draft. Verify that the draft has the four `.tar.gz` archives, the two
    Windows `.zip` archives and `checksums.txt`, and nothing else. Verify that
    the CI run of the tagged commit on `main` passed `cli-windows` and
-   `release-windows-snapshot`, on `amd64` and on Windows on Arm: they have
-   `continue-on-error`, so CI is green without them, and
-   `release-windows-snapshot` is the job that unpacks the release's Windows
-   zips on Windows and runs their `cxt.exe`. The signing script refuses
-   otherwise.
+   `release-windows-snapshot`, on `amd64` and on Windows on Arm. They gate CI
+   now, but a run can still be green without them (skipped when no Go file
+   changed), and `release-windows-snapshot` is the job that unpacks the
+   release's Windows zips on Windows and runs their `cxt.exe`. The signing
+   script refuses otherwise.
 2. Wait until the "Mirror release tag" run is green: its plan and go-proxy
    jobs succeed, and its tag job succeeds or, when the CLI repository already
    had the tag, is skipped. Then check the Go module. An earlier request for a
@@ -236,7 +236,17 @@ After automation finishes:
    applies.
 5. Install one published archive in a clean temporary directory, and run
    `cxt version` and `cxt --help`.
-6. Announce material compatibility or migration requirements.
+6. Windows canary. cxt does not install releases by itself on Windows yet,
+   so on one Windows computer, in a PowerShell that does not run as
+   administrator: run `cxt update` while the collector runs (right after a
+   commit), which must replace `cxt.exe` and leave the old one aside as
+   `.cxt-old-*.exe`; for the first Windows release, which no Windows cxt
+   can update to, install with the pinned PowerShell line the script printed
+   for its platform instead, and run that line again while the collector
+   runs. Then run `cxt setup` in a repository; let one Claude Code turn end;
+   make one commit and push it; run `cxt doctor`. Note anything Microsoft
+   Defender or Smart App Control showed.
+7. Announce material compatibility or migration requirements.
 
 A tag on a commit from before signed releases (v0.3.1 and earlier) is built
 with that commit's own `.goreleaser.yaml`, which publishes the release

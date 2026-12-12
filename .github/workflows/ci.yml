@@ -45,7 +45,7 @@ jobs:
             while IFS= read -r file; do
               # What the Windows job builds and tests (cli-windows).
               case "$file" in
-                cli/*|scripts/ci-windows-packages.txt|.github/workflows/ci.yml) cli=true ;;
+                cli/*|scripts/ci-windows-packages.txt|scripts/windows-smoke.ps1|.github/workflows/ci.yml) cli=true ;;
               esac
               # What a release is built, packed and signed from, and the check
               # that 0.3.2 installs it (v032-accepts-snapshot).
@@ -275,28 +275,20 @@ jobs:
           GOOS=windows GOARCH=amd64 go vet ./...
           GOOS=windows GOARCH=arm64 go vet ./...
 
-  # cxt is being ported to Windows, and until it is released there a Windows
-  # build runs only `cxt version`, `cxt help` and `cxt doctor`. Every change
-  # to the CLI must keep it building and vetting on Windows itself, and keep
-  # passing what already passes there: the platform package's tests, those of
-  # the packages listed in scripts/ci-windows-packages.txt (the others still
-  # fail there because of cxt itself, not its tests), and the guard that keeps
-  # a Windows build from collecting: hooks end at once with nothing printed,
-  # other commands refuse.
+  # cxt runs on Windows. Every change to the CLI must keep it building and
+  # vetting on Windows itself, and keep passing what passes there: the
+  # platform package's tests, those of the packages listed in
+  # scripts/ci-windows-packages.txt, and the commands cxt 0.3.2's update runs
+  # on a new program (scripts/windows-smoke.ps1): the hooks Claude Code,
+  # Codex and Git run exit 0 and print nothing on standard output.
   #
-  # The job is new and its tests have not yet run on a Windows runner, and a
-  # failed CI run on main stops Distribute repositories and Release tag. Until
-  # cli-windows has passed on main several times in a row, a failure here
-  # shows on the job but does not fail the run; then remove continue-on-error
-  # so that it gates like every other job.
-  #
-  # It runs on Windows on Arm as well: a release has a windows_arm64 program
-  # only while this job passes there (docs/RELEASING.md).
+  # It gates like every other job, on windows-latest and on Windows on Arm:
+  # both legs passed in each of the last 30 runs on main. A release has a
+  # windows_arm64 program only while it passes on Arm (docs/RELEASING.md).
   cli-windows:
     name: cli-windows (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
     timeout-minutes: 25
-    continue-on-error: true
     needs: changes
     if: ${{ !cancelled() && needs.changes.outputs.cli != 'false' }}
     strategy:
@@ -345,36 +337,13 @@ jobs:
             fi
             go test -count=1 -timeout 5m -run "^${name}\$" "$package"
           done
-      - name: A Windows build ends hooks silently and refuses other commands
+      - name: The hooks a Windows cxt runs exit 0 and print nothing
         working-directory: cli
-        env:
-          CXT_AUTO_UPDATE: "off"
         run: |
           cxt="$RUNNER_TEMP/cxt.exe"
-          go build -o "$cxt" ./cmd/cxt
-          cd "$RUNNER_TEMP"
-          "$cxt" version
+          go build -ldflags "-X main.version=0.0.0-ci" -o "$cxt" ./cmd/cxt
           "$cxt" help > /dev/null
-          # What Claude Code, Codex and Git run, as the 0.3.2 smoke test runs it.
-          silent() {
-            local out status=0
-            out="$(printf '{}' | "$cxt" "$@" 2>&1)" || status=$?
-            if [ "$status" -ne 0 ] || [ -n "$out" ]; then
-              echo "::error::cxt $* exited $status and printed: $out"
-              return 1
-            fi
-          }
-          silent hook --provider claude --event Stop
-          silent hook --provider claude --event UserPromptSubmit
-          silent git-hook wake post-commit 1
-          silent git-hook segment-collect
-          status=0
-          out="$("$cxt" setup 2>&1)" || status=$?
-          echo "cxt setup: exit $status: $out"
-          if [ "$status" -ne 1 ] || [[ "$out" != *"CXT_WINDOWS_PREVIEW=1"* ]]; then
-            echo "::error::cxt setup was not refused"
-            exit 1
-          fi
+          pwsh -NoProfile -File ../scripts/windows-smoke.ps1 -Program "$cxt" -Version 0.0.0-ci
 
   # Tests of the Windows port that need Windows itself with the programs cxt
   # works with there: Git for Windows running the hook scripts cxt installs,
@@ -386,12 +355,15 @@ jobs:
   # They carry the windowsintegration build tag, so that no other job builds
   # them, and are named TestWindows*.
   #
-  # Like cli-windows, a failure here shows on the job but does not fail the
-  # run until these tests have passed on main several times in a row.
+  # A failure here shows on the job but does not fail the run yet: it failed
+  # twice in the last 30 runs on main, both times because the test helper
+  # was killed after its input closed and it had ended (TerminateProcess:
+  # Access is denied), which #703 fixed. Remove continue-on-error once it
+  # has passed on main several times in a row since.
   cli-windows-integration:
     runs-on: windows-latest
-    timeout-minutes: 25
     continue-on-error: true
+    timeout-minutes: 25
     needs: changes
     if: ${{ !cancelled() && needs.changes.outputs.cli != 'false' }}
     defaults:
@@ -614,17 +586,14 @@ jobs:
   # scripts/windows-smoke.ps1 runs the commands cxt 0.3.2's update runs on a
   # new program before it installs it: `cxt version` must print the
   # snapshot's version, and the hooks Claude Code and Git run must exit 0 and
-  # print nothing. While a Windows build still has the preview guard, those
-  # hooks end at once, as the smoke test removes every CXT_ variable, so the
-  # job shows that cxt.exe starts and prints its version; without the guard
-  # it runs the hooks themselves. distrib/install.ps1's tests then run in
-  # Windows PowerShell 5.1 and PowerShell 7 (scripts/test-install-ps1.ps1),
-  # and it installs the snapshot twice, verifying a statement signed with a
-  # throwaway key as it verifies a release's. The Arm runner shows that
-  # windows_arm64 starts and installs on Windows on Arm. Like cli-windows, a
-  # failure here shows on the job but does not fail the run until it has
-  # passed on main several times in a row; scripts/sign-release.sh refuses to
-  # sign a release whose commit did not pass it.
+  # print nothing; a Windows build runs them for real. distrib/install.ps1's
+  # tests then run in Windows PowerShell 5.1 and PowerShell 7
+  # (scripts/test-install-ps1.ps1), and it installs the snapshot twice,
+  # verifying a statement signed with a throwaway key as it verifies a
+  # release's. The Arm runner shows that windows_arm64 starts and installs on
+  # Windows on Arm. It gates like every other job (both legs passed in each
+  # of the last 30 runs on main), and scripts/sign-release.sh refuses to sign
+  # a release whose commit did not pass it.
   release-windows-snapshot:
     name: release-windows-snapshot (${{ matrix.arch }})
     runs-on: ${{ matrix.os }}
@@ -632,7 +601,6 @@ jobs:
     # takes about 20 seconds to start, so the job takes about 20 minutes
     # there; on windows-latest, 2.
     timeout-minutes: 40
-    continue-on-error: true
     needs: [changes, release-reproducibility]
     if: ${{ !cancelled() && needs.changes.outputs.go != 'false' && needs.release-reproducibility.result == 'success' }}
     strategy:

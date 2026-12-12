@@ -9,6 +9,33 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- `cxt` for Windows 10 and 11, on x64 and Arm (cxt 0.4.0). Install it in
+  PowerShell, not as administrator, with
+  `irm https://raw.githubusercontent.com/wnsdy95/cxthub/main/distrib/install.ps1 | iex`
+  (Windows PowerShell 5.1 or PowerShell 7). The script installs
+  `%LOCALAPPDATA%\Programs\cxt\cxt.exe` (or `CXT_INSTALL_DIR`) and adds
+  the folder to your user `PATH`. Before it replaces anything, it verifies
+  the release's signed statement `cxt-release-2.txt` against the cxt release
+  keys, checks the zip, its entries and `cxt.exe` against it (and
+  `CXT_SHA256` when given), and starts the new program. It moves a running
+  `cxt.exe` aside instead of overwriting it. Everything else works as on
+  macOS and Linux: `cxt setup`, the Git hooks (through Git for Windows),
+  Claude Code's hooks, the collector, uploads and `cxt doctor`. Codex
+  sessions need the `sqlite3` program (`winget install SQLite.SQLite`).
+  `cxt update` replaces a running `cxt.exe`; cxt does not install updates by
+  itself on Windows yet, and the collector only says once a day when a newer
+  release is out. `cxt update` refuses in an administrator's terminal, for a
+  `cxt.exe` that is not yours, and for one under `Program Files`,
+  `ProgramData` or the Windows folder or installed by winget, the Microsoft
+  Store, Scoop or Chocolatey (docs/CLI.md). In Git Bash, the macOS and Linux
+  installer prints the PowerShell command. docs/INSTALLATION.md has the details.
+- Since 0.3.5, releases have carried `cxt_windows_amd64.zip` and
+  `cxt_windows_arm64.zip`, which the owner rebuilds and compares byte for
+  byte before signing, as for macOS and Linux, and a second signed
+  statement, `cxt-release-2.txt`, which lists every platform, Windows
+  included; SECURITY.md shows how to check it by hand. `cxt-release.txt` and
+  the four `.tar.gz` archives are unchanged, so every cxt from 0.3.2 on keeps
+  updating as before.
 - Enterprise retention policy (migration 0201): an Enterprise owner sets a
   retention period of 30 to 3650 days in **Settings → Retention period**, and
   the server removes the sessions of the repositories of the enterprise's
@@ -181,6 +208,12 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   exactly as before. The format 2 rules are frozen from this first reader
   on (docs/RELEASING.md).
 
+### Removed
+
+- `CXT_WINDOWS_PREVIEW`: a Windows build of `cxt` now runs every command.
+  Before, it ran only `version`, `help` and `doctor`, and its hooks ended at
+  once.
+
 ### Fixed
 
 - A Codex thread from a second clone of the same repository that is set up
@@ -203,6 +236,16 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   an abandoned checkout is older than 72 hours or a later subscription of the
   same space activated, and an organization removed from its enterprise no
   longer reads as still covered by its Enterprise plan.
+
+### Upgrade notes
+
+- macOS and Linux: nothing to do; computers with automatic updates on install
+  cxt 0.4.0 by themselves, as before.
+- Windows: install cxt with the PowerShell command above, open a new
+  terminal, restart Claude Code and your editor, and run `cxt setup` in each
+  repository. To update, run `cxt update`. Repositories in
+  folders OneDrive syncs, and a clone used from both Windows and WSL, are not
+  supported yet; `cxt doctor` says when either applies.
 
 ## [0.3.5] - 2026-12-06
 
