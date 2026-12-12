@@ -2,6 +2,7 @@ package domain
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -45,6 +46,11 @@ const (
 // reader knows. A release that requires one strands every reader that does
 // not, so a new one falls under the bridge rule like a change of key.
 var releaseStatementV2Features = map[string]bool{}
+
+// ErrReleaseNeedsNewerCxt is wrapped by the error of a statement that
+// requires a feature this reader does not know. Its signature verified, so
+// it is no alarm: the release is for a newer cxt, installed by hand.
+var ErrReleaseNeedsNewerCxt = errors.New("a newer cxt is needed")
 
 // ReleaseArchiveNameV2 is the archive of one platform in a format 2
 // statement: cxt_<os>_<arch>.zip for Windows, cxt_<os>_<arch>.tar.gz else.
@@ -165,7 +171,7 @@ func ParseReleaseStatementV2(text []byte, platform string) (ReleaseStatementV2, 
 				return fail("line %d names no feature", n)
 			}
 			if !releaseStatementV2Features[fields[1]] {
-				return fail("the release requires %q, which this cxt does not know; install a newer cxt by hand", fields[1])
+				return fail("it requires %q, which this cxt does not know: %w", fields[1], ErrReleaseNeedsNewerCxt)
 			}
 		case "platform":
 			if len(fields) < 2 || fields[1] != platform {

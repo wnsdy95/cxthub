@@ -195,8 +195,10 @@ export PATH="$T/bin:$PATH"
 #       D (an empty key list, as the production list starts: v0.3.5)
 #       E (a changed build section: v0.3.6)
 #       F (keys 3 and 2 again: v0.3.7)
-#       G (a cxt that reads cxt-release-2.txt: v0.3.10)
+#       G (a cxt that reads cxt-release-2.txt, the frozen first reader:
+#          v0.3.10)
 #       H (the build section from before Windows: v0.3.11)
+#       I (a format 2 reader that is not the frozen copy: v0.3.12)
 # From B on, the tree has distrib/install.ps1, which the Windows install
 # lines run.
 REPO_DIR="$T/repo"
@@ -227,12 +229,15 @@ git init -q "$REPO_DIR"
   cp "$ROOT/.goreleaser.yaml" .goreleaser.yaml
   { echo "# test keys"; signer_line release3; signer_line release2; } >distrib/allowed_signers
   git add -A && git commit -qm F && git tag -s -m "CXTHub v0.3.7" v0.3.7
-  mkdir -p cli/internal/domain
+  mkdir -p cli/internal/domain/testdata/frozen
   printf 'package domain\n' >cli/internal/domain/release_statement_v2.go
+  cp cli/internal/domain/release_statement_v2.go cli/internal/domain/testdata/frozen/release_statement_v2_r1.go.txt
   git add -A && git commit -qm G && git tag -s -m "CXTHub v0.3.10" v0.3.10
   # The build entry and archive entry of Windows taken out again.
   awk '/^  - id: cxt-windows$/ { skip = 1; next } skip && /^    / { next } { skip = 0; print }' "$ROOT/.goreleaser.yaml" >.goreleaser.yaml
   git add -A && git commit -qm H && git tag -s -m "CXTHub v0.3.11" v0.3.11
+  printf 'package domain\n\n// changed after it was frozen\n' >cli/internal/domain/release_statement_v2.go
+  git add -A && git commit -qm I && git tag -s -m "CXTHub v0.3.12" v0.3.12
   git checkout -q v0.3.3
 )
 # The platforms of cxt-release.txt, and every platform a release builds.
@@ -717,6 +722,28 @@ if run_sign "$log" v0.3.11 --key "$T/keys/release3"; then fail "Windows zips wit
 check "Windows zips without a Windows build: names them" "$log" contains "$log" "has assets that no release has: cxt_windows_amd64.zip cxt_windows_arm64.zip"
 check "Windows zips without a Windows build: nothing built" "$log" nothing_built
 
+# --- 16d. the first release that reads cxt-release-2.txt -------------------
+# While no release computers run reads cxt-release-2.txt, a tag that has the
+# format 2 reader is the first one: it must ship the frozen first reader.
+new_state v0.3.10 0.3.10 v0.3.7
+printf 'v0.3.7 %s\n' "$(utc $((NOW - 10 * 86400)))" >"$GH_STATE/published"
+log="$GH_STATE/out"
+if run_sign "$log" v0.3.10 --key "$T/keys/release3"; then pass "first format 2 reader, frozen: signs and publishes"; else fail "first format 2 reader, frozen: signs and publishes" "$log"; fi
+check "first format 2 reader, frozen: says so" "$log" contains "$log" "v0.3.10 is the first release whose cxt reads cxt-release-2.txt, and its reader is the frozen first one"
+ASSET_PLATFORMS="$PLATFORMS" new_state v0.3.12 0.3.12 v0.3.7
+printf 'v0.3.7 %s\n' "$(utc $((NOW - 10 * 86400)))" >"$GH_STATE/published"
+log="$GH_STATE/out"
+if run_sign "$log" v0.3.12 --key "$T/keys/release3"; then fail "first format 2 reader, not frozen: refused" "$log"; else pass "first format 2 reader, not frozen: refused"; fi
+check "first format 2 reader, not frozen: says why" "$log" contains "$log" "v0.3.12 is the first release whose cxt reads cxt-release-2.txt, but its cli/internal/domain/release_statement_v2.go is not cli/internal/domain/testdata/frozen/release_statement_v2_r1.go.txt"
+check "first format 2 reader, not frozen: nothing built" "$log" nothing_built
+check "first format 2 reader, not frozen: not published" "$log" not_published v0.3.12
+# Once a release computers run reads it, the reader may change.
+ASSET_PLATFORMS="$PLATFORMS" new_state v0.3.12 0.3.12 v0.3.10
+printf 'v0.3.10 %s\n' "$(utc $((NOW - 10 * 86400)))" >"$GH_STATE/published"
+log="$GH_STATE/out"
+if run_sign "$log" v0.3.12 --key "$T/keys/release3"; then pass "a later format 2 reader: signs and publishes"; else fail "a later format 2 reader: signs and publishes" "$log"; fi
+check "a later format 2 reader: no frozen check" "$log" lacks "$log" "is the first release whose cxt reads cxt-release-2.txt"
+
 # --- 17. --check-reproducible ----------------------------------------------
 export GO_LOG="$T/check-go.log" CXT_TEST_RUN_LOG="$T/check-run.log"
 : >"$GO_LOG" && : >"$CXT_TEST_RUN_LOG"
@@ -799,6 +826,7 @@ check "has_line matches whole lines only" /dev/null not_fn has_line 'asset fille
 # The bridge rule applies to cxt-release-2.txt for the releases whose tree
 # has FORMAT2_READER: the reader must stay at that path.
 check "the real tree has the format 2 reader the script looks for" /dev/null bash -c 'source "$1"; [ -f "$2/$FORMAT2_READER" ] && grep -q "^func ParseReleaseStatementV2(" "$2/$FORMAT2_READER"' _ "$ROOT/scripts/sign-release.sh" "$ROOT"
+check "the real tree has the frozen first format 2 reader" /dev/null bash -c 'source "$1"; [ -f "$2/$FORMAT2_FROZEN" ]' _ "$ROOT/scripts/sign-release.sh" "$ROOT"
 # The Windows zip check, on zips made by hand. Each must be refused before
 # anything in it is extracted or run.
 zip_case() { # zip_case NAME: a directory $T/zips/NAME with the four files

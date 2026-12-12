@@ -93,6 +93,10 @@ ARCHIVE_EXTRA_FILES=(LICENSE NOTICE THIRD_PARTY_NOTICES.md)
 # computer reads cxt-release-2.txt, and the rule has no release to check it
 # against.
 FORMAT2_READER=cli/internal/domain/release_statement_v2.go
+# The frozen copy of the first format 2 reader, which every later statement
+# must parse with: the first release whose cxt reads cxt-release-2.txt must
+# ship exactly this reader.
+FORMAT2_FROZEN=cli/internal/domain/testdata/frozen/release_statement_v2_r1.go.txt
 STAGING_SECONDS=86400
 # The bridge rule: computers that run any stable release published in the
 # last 12 months must accept the next one.
@@ -1053,6 +1057,13 @@ sign_release() {
       die "computers that run $release trust neither --key nor --bridge-key; add --bridge-key with a key that distrib/allowed_signers of $release lists (docs/RELEASING.md, changing a key)"
     fi
   done
+  # The first release whose cxt reads cxt-release-2.txt ships the frozen
+  # first reader, which every later statement is tested against.
+  if [ -z "$trusted2" ] && [ -f "$WORKTREE/$FORMAT2_READER" ]; then
+    cmp -s "$WORKTREE/$FORMAT2_READER" "$WORKTREE/$FORMAT2_FROZEN" ||
+      die "$tag is the first release whose cxt reads cxt-release-2.txt, but its $FORMAT2_READER is not $FORMAT2_FROZEN, the frozen first reader; computers would run a reader that no later statement is tested against"
+    say "$tag is the first release whose cxt reads cxt-release-2.txt, and its reader is the frozen first one"
+  fi
   if [ -n "$bridge_key" ]; then
     listed_anywhere=false
     if is_listed "$bridge_key" "$allowed"; then listed_anywhere=true; fi

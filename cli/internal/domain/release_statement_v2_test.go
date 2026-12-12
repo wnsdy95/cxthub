@@ -1,6 +1,7 @@
 package domain
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -254,5 +255,20 @@ func TestPublishedV035Statement2Reads(t *testing.T) {
 	}
 	if _, err := ParseReleaseStatement(published); err == nil {
 		t.Error("format 1 reads v0.3.5's cxt-release-2.txt")
+	}
+}
+
+// A require line this reader does not know is told apart from a malformed
+// statement: the release is for a newer cxt.
+func TestReleaseStatementV2NeedsNewerCxt(t *testing.T) {
+	own := "platform windows_amd64 cxt_windows_amd64.zip " + v2Hash1 + " cxt.exe " + v2Hash2 + "\n"
+	_, err := ParseReleaseStatementV2([]byte(statementV2Head+"require zstd\n"+own), "windows_amd64")
+	if !errors.Is(err, ErrReleaseNeedsNewerCxt) || !strings.Contains(err.Error(), `requires "zstd"`) {
+		t.Fatalf("require zstd: %v", err)
+	}
+	for _, v := range releaseStatementV2Vectors() {
+		if _, err := ParseReleaseStatementV2([]byte(v.text), v.platform); errors.Is(err, ErrReleaseNeedsNewerCxt) != (v.name == "a required feature") {
+			t.Errorf("%s: %v", v.name, err)
+		}
 	}
 }

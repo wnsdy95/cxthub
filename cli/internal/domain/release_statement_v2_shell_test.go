@@ -10,6 +10,7 @@ package domain
 // invariant I6).
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
@@ -32,7 +33,61 @@ const frozenV2R1 = "testdata/frozen/release_statement_v2_r1.go.txt"
 // frozenV2R1SHA256 pins the frozen copy: it is never edited, also not to fix
 // it. A reader that cannot read what the signing script writes is fixed in
 // the script.
-const frozenV2R1SHA256 = "f291cad50dd4b314275efaf22ad8d4846270e3d45a62aaee092958fb0985db2e"
+const frozenV2R1SHA256 = "60ff77d8e6abd1066bca511991d22951a4f76f59929029ff8fdb34acb2658220"
+
+// firstFormat2ReaderTag is the first release tag whose tree has
+// release_statement_v2.go. While it is empty, no computer runs a format 2
+// reader yet, and what this tree would ship is the frozen first reader byte
+// for byte: the reader itself, and the files of this tree it is compiled
+// with, which the frozen copy is built with from testdata/v0.3.2.
+//
+// Once that release is tagged, set this to its tag. The frozen files are
+// then compared with that tag's (as TestFrozenV032ParserIsTheTaggedCode
+// compares 0.3.2's), and this tree's reader may change, as long as it reads
+// what the signing script writes. scripts/sign-release.sh refuses to sign
+// that first tag unless its reader is the frozen copy.
+const firstFormat2ReaderTag = ""
+
+// frozenV2Files are the files the frozen first reader is built from, each
+// with the file of cli/internal/domain it must be.
+var frozenV2Files = map[string]string{
+	frozenV2R1: "release_statement_v2.go",
+	filepath.Join("testdata", "v0.3.2", "release_statement.go.txt"): "release_statement.go",
+	filepath.Join("testdata", "v0.3.2", "release_version.go.txt"):   "release_version.go",
+}
+
+func TestFrozenV2ParserIsWhatShips(t *testing.T) {
+	for frozenPath, name := range frozenV2Files {
+		frozen, err := os.ReadFile(frozenPath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var shipped []byte
+		if firstFormat2ReaderTag == "" {
+			if shipped, err = os.ReadFile(name); err != nil {
+				t.Fatal(err)
+			}
+		} else {
+			if _, err := exec.LookPath("git"); err != nil {
+				t.Skip("git is not installed")
+			}
+			root := repositoryRoot(t)
+			if err := exec.Command("git", "-C", root, "cat-file", "-e", firstFormat2ReaderTag+"^{commit}").Run(); err != nil {
+				t.Skipf("tag %s is not in this clone; fetch it with: git fetch origin tag %s", firstFormat2ReaderTag, firstFormat2ReaderTag)
+			}
+			if shipped, err = exec.Command("git", "-C", root, "show", firstFormat2ReaderTag+":cli/internal/domain/"+name).Output(); err != nil {
+				t.Fatalf("git show %s: %v", name, err)
+			}
+		}
+		if !bytes.Equal(frozen, shipped) {
+			where := "this tree's " + name
+			if firstFormat2ReaderTag != "" {
+				where = name + " of " + firstFormat2ReaderTag
+			}
+			t.Errorf("%s is not %s: the frozen first format 2 reader must be the code the first release with it ships (firstFormat2ReaderTag)", frozenPath, where)
+		}
+	}
+}
 
 func TestFrozenV2ParserIsUnchanged(t *testing.T) {
 	b, err := os.ReadFile(frozenV2R1)

@@ -26,8 +26,8 @@ func (yesReleases) Newest(context.Context) (domain.ReleaseVersion, bool, error) 
 func (yesReleases) Statement(context.Context, string, domain.ReleaseStatementFiles) ([]byte, [][]byte, error) {
 	return nil, nil, nil
 }
-func (yesReleases) Archive(context.Context, string, string, io.Writer) error    { return nil }
-func (yesReleases) ModuleLatest(context.Context) (string, error)                { return "", nil }
+func (yesReleases) Archive(context.Context, string, string, io.Writer) error { return nil }
+func (yesReleases) ModuleLatest(context.Context) (string, error)             { return "", nil }
 
 type yesVerifier struct{}
 

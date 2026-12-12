@@ -1201,3 +1201,38 @@ func TestWindowsDoesNotFallBackToFormat1(t *testing.T) {
 		t.Fatalf("a statement of v0.3.4 for v0.3.3: %v", err)
 	}
 }
+
+// A signed cxt-release-2.txt that requires a feature this cxt does not know
+// is for a newer cxt: nothing is installed, and it is no verification alarm.
+func TestASignedRequireOfAnUnknownFeatureIsNoAlarm(t *testing.T) {
+	ctx := context.Background()
+	h := newUpdateHarness(domain.BuildRelease, "0.3.2")
+	h.installer.platform = "windows_amd64"
+	h.releases.statement2 = append(statementV2For("0.3.3", "windows_amd64"), []byte("require zstd\n")...)
+	for name, run := range map[string]func(context.Context) (domain.UpdateReport, error){"check": h.svc.Check, "install": h.svc.Install} {
+		_, err := run(ctx)
+		var f *domain.UpdateFailure
+		if !errors.As(err, &f) || f.Outcome != domain.OutcomeCannotInstallHere || !strings.Contains(err.Error(), `requires "zstd"`) ||
+			!strings.Contains(err.Error(), "install it by hand") {
+			t.Fatalf("%s: %v", name, err)
+		}
+		if h.store.state.LastOutcome != domain.OutcomeCannotInstallHere {
+			t.Fatalf("%s: recorded %s", name, h.store.state.LastOutcome)
+		}
+	}
+	if h.installer.installs != 0 {
+		t.Fatal("installed a release for a newer cxt")
+	}
+	// The same statement with a broken own line is still an alarm.
+	h = newUpdateHarness(domain.BuildRelease, "0.3.2")
+	h.installer.platform = "windows_amd64"
+	h.releases.statement2 = []byte(strings.Replace(string(statementV2For("0.3.3", "windows_amd64")), " cxt.exe ", " CXT.EXE ", 1))
+	if _, err := h.svc.Check(ctx); err == nil || !strings.Contains(err.Error(), "not a platform line") {
+		t.Fatalf("a broken own line: %v", err)
+	} else {
+		var f *domain.UpdateFailure
+		if !errors.As(err, &f) || f.Outcome != domain.OutcomeVerification {
+			t.Fatalf("a broken own line: %v", err)
+		}
+	}
+}

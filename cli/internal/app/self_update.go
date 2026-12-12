@@ -390,6 +390,10 @@ func (s *SelfUpdateService) attemptLocked(ctx context.Context, kind attemptKind,
 	}
 	report.Fingerprint = fingerprint
 	statement, err := readStatement(text, files.Format, target.Platform)
+	if errors.Is(err, domain.ErrReleaseNeedsNewerCxt) {
+		// Signed, but for a newer cxt than this one: no alarm.
+		return report, domain.UpdateFailed(domain.OutcomeCannotInstallHere, "", "release %s cannot be installed by this cxt (%v); install it by hand with the install script", newest.Tag(), err)
+	}
 	if err != nil {
 		return report, domain.UpdateFailed(domain.OutcomeVerification, "release statement", "%v", err)
 	}

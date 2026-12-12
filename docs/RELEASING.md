@@ -495,6 +495,16 @@ that does not know it, and falls under the bridge rule like a change of key.
 `cli/internal/domain/testdata/frozen/release_statement_v2_r1.go.txt` is the
 first reader, never edited; a test builds it and checks that every statement
 this script writes parses with it (`release_statement_v2_shell_test.go`).
+Until the first release with a format 2 reader is tagged, the same test
+requires the tree's reader to be that copy byte for byte, and
+`scripts/sign-release.sh` refuses to sign the first such tag unless its
+reader is the frozen copy. After tagging it, set `firstFormat2ReaderTag` in
+`release_statement_v2_shell_test.go` to that tag: the frozen copy is then
+compared with the tag's file, and the tree's reader may change.
+
+A signed statement that requires a feature the reader does not know is no
+alarm: `cxt update` says the release cannot be installed by that cxt and is
+installed by hand with the install script.
 Every release carries both statements. There is never a Windows-only
 release: every release has the four `.tar.gz` and `cxt-release.txt`.
 
