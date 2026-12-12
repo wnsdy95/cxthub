@@ -68,6 +68,9 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- The pricing page lists Enterprise audit log export and SIEM delivery as
+  included rather than coming: the export API and HTTPS delivery to a SIEM
+  are built.
 - `cxtd` without external workers now runs the worker of moved chunk bodies
   itself, as its other workers: before, only `cxt-worker` ran it, so a
   deployment of `cxtd` and `cxt-mcp` alone moved nothing with
