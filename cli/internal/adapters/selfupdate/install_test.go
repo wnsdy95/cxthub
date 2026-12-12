@@ -308,7 +308,7 @@ func TestFailedSecondInstallKeepsThePreviousProgram(t *testing.T) {
 		t.Fatal(err)
 	}
 	opt := f.opt
-	opt.Self, opt.Version = identityOf(info), "9.9.9"
+	opt.Self, opt.Version = identityAt(f.target, info), "9.9.9"
 	opt.Smoke = func(ctx context.Context, program, version string, post bool) error {
 		if post {
 			return domain.UpdateFailed(domain.OutcomeDoesNotStart, "", "killed by the system at its real path")
