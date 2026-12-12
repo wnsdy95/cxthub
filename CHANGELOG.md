@@ -57,6 +57,9 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- The pricing page lists Enterprise audit log export and SIEM delivery as
+  included rather than coming: the export API and HTTPS delivery to a SIEM
+  are built.
 - The billing page no longer says a payment waits for approval at PayPal after
   an abandoned checkout is older than 72 hours or a later subscription of the
   same space activated, and an organization removed from its enterprise no
