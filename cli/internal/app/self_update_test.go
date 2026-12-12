@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"strings"
 	"testing"
@@ -71,6 +72,12 @@ type fakeReleases struct {
 	moduleLatest string
 	// statement, when set, is the statement every release answers with.
 	statement []byte
+	// statement2 is the format 2 statement every release answers with;
+	// nil is none.
+	statement2 []byte
+	// files are the statement files asked for, in order, and assets the
+	// archives.
+	files, assets []string
 }
 
 func (f *fakeReleases) Newest(context.Context) (domain.ReleaseVersion, bool, error) {
@@ -81,7 +88,14 @@ func (f *fakeReleases) Newest(context.Context) (domain.ReleaseVersion, bool, err
 	v, err := domain.ParseReleaseVersion(f.newest)
 	return v, err == nil, nil
 }
-func (f *fakeReleases) Statement(_ context.Context, tag string) ([]byte, [][]byte, error) {
+func (f *fakeReleases) Statement(_ context.Context, tag string, files domain.ReleaseStatementFiles) ([]byte, [][]byte, error) {
+	f.files = append(f.files, files.Statement)
+	if files.Format == 2 {
+		if f.statement2 == nil {
+			return nil, nil, nil
+		}
+		return f.statement2, [][]byte{[]byte("sig")}, nil
+	}
 	if f.statement != nil {
 		return f.statement, [][]byte{[]byte("sig")}, nil
 	}
@@ -92,7 +106,10 @@ func (f *fakeReleases) Statement(_ context.Context, tag string) ([]byte, [][]byt
 	}
 	return domain.FormatReleaseStatement(st), [][]byte{[]byte("sig")}, nil
 }
-func (f *fakeReleases) Archive(context.Context, string, string, io.Writer) error { return nil }
+func (f *fakeReleases) Archive(_ context.Context, _ string, asset string, _ io.Writer) error {
+	f.assets = append(f.assets, asset)
+	return nil
+}
 func (f *fakeReleases) ModuleLatest(context.Context) (string, error) {
 	f.calls++
 	return f.moduleLatest, nil
@@ -108,8 +125,10 @@ type fakeInstaller struct {
 	// restoreErr, when set, fails only Restore.
 	restoreErr error
 	// path and problem, when set, are the program's file and why it cannot
-	// be replaced.
-	path, problem string
+	// be replaced; platform, when set, is its platform (else linux_amd64).
+	path, problem, platform string
+	// plan is the plan of the last install.
+	plan domain.InstallPlan
 }
 
 func (f *fakeInstaller) Inspect(context.Context, bool) domain.ProgramTarget {
@@ -117,10 +136,18 @@ func (f *fakeInstaller) Inspect(context.Context, bool) domain.ProgramTarget {
 	if path == "" {
 		path = "/home/u/.local/bin/cxt"
 	}
-	return domain.ProgramTarget{Path: path, Platform: "linux_amd64", Problem: f.problem}
+	platform := f.platform
+	if platform == "" {
+		platform = "linux_amd64"
+	}
+	return domain.ProgramTarget{Path: path, Platform: platform, Problem: f.problem}
 }
-func (f *fakeInstaller) Install(_ context.Context, _ domain.ProgramTarget, plan domain.InstallPlan) (domain.InstallReceipt, error) {
+func (f *fakeInstaller) Install(ctx context.Context, _ domain.ProgramTarget, plan domain.InstallPlan) (domain.InstallReceipt, error) {
 	f.installs++
+	f.plan = plan
+	if plan.Archive != nil {
+		_ = plan.Archive(ctx, io.Discard)
+	}
 	if f.err != nil {
 		return domain.InstallReceipt{}, f.err
 	}
@@ -1075,5 +1102,137 @@ func TestAServerAskDatedInTheFutureDoesNotCount(t *testing.T) {
 	h.svc.NoteServerCode("cxt_upgrade_required")
 	if !h.svc.CheckOverdue() || !strings.Contains(h.svc.Notice(ctx), "the server may need") {
 		t.Errorf("a server that asks now is not heard: %+v", h.store.state)
+	}
+}
+
+// statementV2For is a format 2 statement of version that lists platforms,
+// each with the archive sha256 "a…" and the program sha256 "c…".
+func statementV2For(version string, platforms ...string) []byte {
+	var b strings.Builder
+	fmt.Fprintf(&b, "cxt-release 2\nversion %s\ntag v%s\nauto-after 2026-12-01T00:00:00Z\n", version, version)
+	for _, p := range platforms {
+		fmt.Fprintf(&b, "platform %s %s %s %s %s\n", p, domain.ReleaseArchiveNameV2(p), strings.Repeat("a", 64), domain.ReleaseProgramNameV2(p), strings.Repeat("c", 64))
+	}
+	return []byte(b.String())
+}
+
+// A cxt for macOS or Linux reads cxt-release.txt only, as every cxt from
+// 0.3.2 on does, and installs the .tar.gz it lists.
+func TestMacOSAndLinuxReadFormat1(t *testing.T) {
+	ctx := context.Background()
+	h := newUpdateHarness(domain.BuildRelease, "0.3.2")
+	h.releases.statement2 = statementV2For("0.3.3", "linux_amd64")
+	if _, err := h.svc.Install(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Join(h.releases.files, " ") != "cxt-release.txt" || strings.Join(h.releases.assets, " ") != "cxt_linux_amd64.tar.gz" {
+		t.Fatalf("read %v, downloaded %v", h.releases.files, h.releases.assets)
+	}
+	if h.installer.plan.BinarySHA256 != strings.Repeat("b", 64) {
+		t.Fatalf("%+v", h.installer.plan)
+	}
+}
+
+// A cxt for Windows reads cxt-release-2.txt: its own platform line says the
+// zip and the sha256s, which `cxt update --check` records.
+func TestWindowsReadsFormat2(t *testing.T) {
+	ctx := context.Background()
+	h := newUpdateHarness(domain.BuildRelease, "0.3.2")
+	h.installer.platform = "windows_arm64"
+	h.releases.statement2 = statementV2For("0.3.3", "linux_amd64", "windows_amd64", "windows_arm64")
+	report, err := h.svc.Check(ctx)
+	if err != nil || report.Outcome != domain.OutcomeNewerAvailable || report.NewestSHA256 != strings.Repeat("c", 64) {
+		t.Fatalf("%+v %v", report, err)
+	}
+	if strings.Join(h.releases.files, " ") != "cxt-release-2.txt" || h.store.state.NewestSHA256 != strings.Repeat("c", 64) {
+		t.Fatalf("read %v, state %+v", h.releases.files, h.store.state)
+	}
+	if _, err := h.svc.Install(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Join(h.releases.assets, " ") != "cxt_windows_arm64.zip" ||
+		h.installer.plan.ArchiveSHA256 != strings.Repeat("a", 64) || h.installer.plan.BinarySHA256 != strings.Repeat("c", 64) {
+		t.Fatalf("downloaded %v, plan %+v", h.releases.assets, h.installer.plan)
+	}
+}
+
+// A release whose cxt-release-2.txt has no line for this computer has no
+// build for it: nothing is installed, and it is no alarm.
+func TestWindowsWithoutOwnLineCannotInstallHere(t *testing.T) {
+	ctx := context.Background()
+	h := newUpdateHarness(domain.BuildRelease, "0.3.2")
+	h.installer.platform = "windows_arm64"
+	h.releases.statement2 = statementV2For("0.3.3", "linux_amd64", "windows_amd64")
+	if report, err := h.svc.Check(ctx); err != nil || report.Outcome != domain.OutcomeNewerAvailable || report.NewestSHA256 != "" {
+		t.Fatalf("check: %+v %v", report, err)
+	}
+	_, err := h.svc.Install(ctx)
+	var f *domain.UpdateFailure
+	if !errors.As(err, &f) || f.Outcome != domain.OutcomeCannotInstallHere || !strings.Contains(err.Error(), "has no build for windows_arm64") || h.installer.installs != 0 {
+		t.Fatalf("%v, %d installs", err, h.installer.installs)
+	}
+}
+
+// A cxt for Windows never falls back to cxt-release.txt: a release without
+// cxt-release-2.txt is unsigned for it, and one whose cxt-release-2.txt is
+// format 1 fails verification.
+func TestWindowsDoesNotFallBackToFormat1(t *testing.T) {
+	ctx := context.Background()
+	h := newUpdateHarness(domain.BuildRelease, "0.3.2")
+	h.installer.platform = "windows_amd64"
+	_, err := h.svc.Check(ctx)
+	var f *domain.UpdateFailure
+	if !errors.As(err, &f) || f.Outcome != domain.OutcomeUnsigned || strings.Join(h.releases.files, " ") != "cxt-release-2.txt" {
+		t.Fatalf("no cxt-release-2.txt: %v, read %v", err, h.releases.files)
+	}
+	h = newUpdateHarness(domain.BuildRelease, "0.3.2")
+	h.installer.platform = "windows_amd64"
+	format1, _, _ := h.releases.Statement(ctx, "v0.3.3", domain.ReleaseStatementFilesFor("linux_amd64"))
+	h.releases.statement2 = format1
+	_, err = h.svc.Check(ctx)
+	if !errors.As(err, &f) || f.Outcome != domain.OutcomeVerification || !strings.Contains(err.Error(), `the first line is not "cxt-release 2"`) {
+		t.Fatalf("format 1 as cxt-release-2.txt: %v", err)
+	}
+	// A statement of another release fails verification too.
+	h = newUpdateHarness(domain.BuildRelease, "0.3.2")
+	h.installer.platform = "windows_amd64"
+	h.releases.statement2 = statementV2For("0.3.4", "windows_amd64")
+	if _, err := h.svc.Check(ctx); !errors.As(err, &f) || f.Outcome != domain.OutcomeVerification {
+		t.Fatalf("a statement of v0.3.4 for v0.3.3: %v", err)
+	}
+}
+
+// A signed cxt-release-2.txt that requires a feature this cxt does not know
+// is for a newer cxt: nothing is installed, and it is no verification alarm.
+func TestASignedRequireOfAnUnknownFeatureIsNoAlarm(t *testing.T) {
+	ctx := context.Background()
+	h := newUpdateHarness(domain.BuildRelease, "0.3.2")
+	h.installer.platform = "windows_amd64"
+	h.releases.statement2 = append(statementV2For("0.3.3", "windows_amd64"), []byte("require zstd\n")...)
+	for name, run := range map[string]func(context.Context) (domain.UpdateReport, error){"check": h.svc.Check, "install": h.svc.Install} {
+		_, err := run(ctx)
+		var f *domain.UpdateFailure
+		if !errors.As(err, &f) || f.Outcome != domain.OutcomeCannotInstallHere || !strings.Contains(err.Error(), `requires "zstd"`) ||
+			!strings.Contains(err.Error(), "install it by hand") {
+			t.Fatalf("%s: %v", name, err)
+		}
+		if h.store.state.LastOutcome != domain.OutcomeCannotInstallHere {
+			t.Fatalf("%s: recorded %s", name, h.store.state.LastOutcome)
+		}
+	}
+	if h.installer.installs != 0 {
+		t.Fatal("installed a release for a newer cxt")
+	}
+	// The same statement with a broken own line is still an alarm.
+	h = newUpdateHarness(domain.BuildRelease, "0.3.2")
+	h.installer.platform = "windows_amd64"
+	h.releases.statement2 = []byte(strings.Replace(string(statementV2For("0.3.3", "windows_amd64")), " cxt.exe ", " CXT.EXE ", 1))
+	if _, err := h.svc.Check(ctx); err == nil || !strings.Contains(err.Error(), "not a platform line") {
+		t.Fatalf("a broken own line: %v", err)
+	} else {
+		var f *domain.UpdateFailure
+		if !errors.As(err, &f) || f.Outcome != domain.OutcomeVerification {
+			t.Fatalf("a broken own line: %v", err)
+		}
 	}
 }

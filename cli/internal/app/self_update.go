@@ -371,7 +371,8 @@ func (s *SelfUpdateService) attemptLocked(ctx context.Context, kind attemptKind,
 		report.Outcome, report.Reason = domain.OutcomeSkipped, fmt.Sprintf("%s is skipped on this computer", newest)
 		return report, nil
 	}
-	text, signatures, err := s.source.Statement(ctx, newest.Tag())
+	files := domain.ReleaseStatementFilesFor(target.Platform)
+	text, signatures, err := s.source.Statement(ctx, newest.Tag(), files)
 	if err != nil {
 		return report, asFailure(err, domain.OutcomeTemporary, "reading the release statement")
 	}
@@ -388,21 +389,25 @@ func (s *SelfUpdateService) attemptLocked(ctx context.Context, kind attemptKind,
 		return report, asFailure(err, domain.OutcomeVerification, "statement signature")
 	}
 	report.Fingerprint = fingerprint
-	statement, err := domain.ParseReleaseStatement(text)
+	statement, err := readStatement(text, files.Format, target.Platform)
+	if errors.Is(err, domain.ErrReleaseNeedsNewerCxt) {
+		// Signed, but for a newer cxt than this one: no alarm.
+		return report, domain.UpdateFailed(domain.OutcomeCannotInstallHere, "", "release %s cannot be installed by this cxt (%v); install it by hand with the install script", newest.Tag(), err)
+	}
 	if err != nil {
 		return report, domain.UpdateFailed(domain.OutcomeVerification, "release statement", "%v", err)
 	}
-	if err := statement.MatchesTag(newest.Tag()); err != nil || statement.Version.Compare(newest) != 0 {
+	if statement.Tag != newest.Tag() || statement.Version.Compare(newest) != 0 {
 		return report, domain.UpdateFailed(domain.OutcomeVerification, "release statement", "the statement is for %s, not for %s", statement.Tag, newest.Tag())
 	}
 	report.AutoAfter = statement.AutoAfter
-	report.NewestSHA256 = statement.Binaries[target.Platform]
+	report.NewestSHA256 = statement.Binary
 	state.Newest, state.NewestAutoAfter, state.NewestSHA256 = newest.String(), statement.AutoAfter.UTC().Format(time.RFC3339), report.NewestSHA256
 	switch {
 	case kind == attemptCheck || kind == attemptAutomaticLook:
 		report.Outcome = domain.OutcomeNewerAvailable
 		return report, nil
-	case kind == attemptAutomatic && !statement.AutomaticInstallAllowed(now):
+	case kind == attemptAutomatic && now.Before(statement.AutoAfter):
 		report.Outcome = domain.OutcomeWaiting
 		report.Reason = "it may be installed automatically after " + statement.AutoAfter.UTC().Format(time.RFC3339)
 		return report, nil
@@ -412,11 +417,10 @@ func (s *SelfUpdateService) attemptLocked(ctx context.Context, kind attemptKind,
 		report.Outcome, report.Reason = domain.OutcomeSkipped, fmt.Sprintf("%s did not start on this computer", newest)
 		return report, nil
 	}
-	archive, binary := statement.Archives[target.Platform], statement.Binaries[target.Platform]
+	archive, binary, asset := statement.Archive, statement.Binary, statement.Asset
 	if archive == "" || binary == "" {
 		return report, domain.UpdateFailed(domain.OutcomeCannotInstallHere, "", "release %s has no build for %s", newest.Tag(), target.Platform)
 	}
-	asset := domain.ReleaseArchiveName(target.Platform)
 	plan := domain.InstallPlan{From: s.Running(), To: newest.String(), ArchiveSHA256: archive, BinarySHA256: binary,
 		Archive: func(ctx context.Context, w io.Writer) error { return s.source.Archive(ctx, newest.Tag(), asset, w) }}
 	receipt, err := s.installer.Install(ctx, target, plan)
@@ -434,6 +438,37 @@ func (s *SelfUpdateService) attemptLocked(ctx context.Context, kind attemptKind,
 		state.Notice = &domain.UpdateNotice{Kind: "installed", Text: domain.InstalledNotice(installed)}
 	}
 	return report, nil
+}
+
+// verifiedStatement is what a verified release statement says to this
+// computer: the release, and its platform's archive and the sha256 of the
+// archive and of the program inside it, empty when the release has no build
+// for the platform.
+type verifiedStatement struct {
+	Version         domain.ReleaseVersion
+	Tag             string
+	AutoAfter       time.Time
+	Asset           string
+	Archive, Binary string
+}
+
+// readStatement reads a statement of format (1 or 2) for platform. Format 1
+// is what every cxt from 0.3.2 on reads; format 2 lists every platform.
+func readStatement(text []byte, format int, platform string) (verifiedStatement, error) {
+	if format == 1 {
+		st, err := domain.ParseReleaseStatement(text)
+		if err != nil {
+			return verifiedStatement{}, err
+		}
+		return verifiedStatement{Version: st.Version, Tag: st.Tag, AutoAfter: st.AutoAfter, Asset: domain.ReleaseArchiveName(platform),
+			Archive: st.Archives[platform], Binary: st.Binaries[platform]}, nil
+	}
+	st, err := domain.ParseReleaseStatementV2(text, platform)
+	if err != nil {
+		return verifiedStatement{}, err
+	}
+	return verifiedStatement{Version: st.Version, Tag: st.Tag, AutoAfter: st.AutoAfter, Asset: st.Archive,
+		Archive: st.ArchiveSHA256, Binary: st.ProgramSHA256}, nil
 }
 
 // asFailure keeps an update failure as it is and makes any other error one
