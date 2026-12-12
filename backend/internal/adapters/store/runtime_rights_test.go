@@ -733,6 +733,8 @@ func TestRuntimeRights0200NameTheTablesTheMigrationCreates(t *testing.T) {
 		t.Fatalf("the script lets readers read %v of %v", writersOnly, want)
 	}
 	checkRuntimeRightsDeletes(t, runtimeRights0200)
+}
+
 // The rights script of migration 0201 names the two tables 0201 creates, and
 // no other, and lets writers delete from both: an owner removes a retention
 // period or releases a legal hold.

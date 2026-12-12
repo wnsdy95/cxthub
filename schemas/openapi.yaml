@@ -7244,10 +7244,6 @@ paths:
       operationId: getEnterpriseSCIM
       summary: Read the enterprise's SCIM settings (owner or admin)
       description: "The SCIM base URL, the tokens (never the tokens themselves) and the first 200 provisioned identities with their link state. available is false where this server keeps no SCIM (no PostgreSQL). Not cached."
-  /enterprises/{enterpriseID}/retention:
-    get:
-      operationId: getEnterpriseRetention
-      summary: Read the enterprise's retention period, its last run and its repositories with their legal holds (owner or admin)
       parameters:
         - {"name": "enterpriseID", "in": "path", "required": true, "schema": {"type": "string"}}
       responses:
@@ -7505,6 +7501,15 @@ paths:
         "404": { description: No such identity }
         "412": { description: If-Match names another version }
         "429": { description: More than 600 requests a minute for this enterprise }
+
+  /enterprises/{enterpriseID}/retention:
+    get:
+      operationId: getEnterpriseRetention
+      summary: Read the enterprise's retention period, its last run and its repositories with their legal holds (owner or admin)
+      parameters:
+        - {"name": "enterpriseID", "in": "path", "required": true, "schema": {"type": "string"}}
+      responses:
+        "200":
           description: The period, or configured false; available false when this server cannot keep one. Not cached.
           content:
             application/json:

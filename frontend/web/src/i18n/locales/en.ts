@@ -303,6 +303,7 @@ export const en: Messages = {
   held: 'Held since {date}', notHeld: 'Not held',
   hold: 'Place a legal hold', release: 'Release the hold',
   releaseConfirm: 'Release the legal hold on {name}? Its content past the retention period can then be deleted.',
+ },
  enterpriseIPAllowlist: {
   title: 'IP allowlist',
   note: "While the list is on, repository reads and writes on the repositories of this enterprise's organizations — on the web, with cxt and through MCP — are refused from any address outside it. Reads that a public repository gives everyone stay open. Enterprise settings stay reachable from anywhere so owners and admins can see why; only an address on the list may change it. GitHub's webhooks are not affected. Uploads from cloud machines come from their provider's addresses: add those networks too.",
