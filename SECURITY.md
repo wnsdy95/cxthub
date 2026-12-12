@@ -37,7 +37,7 @@ each platform's archive and of the `cxt` program inside it, and
 signature by a second key while a key is being changed. `cxt-release.txt`
 lists the four macOS and Linux platforms. Every release signed since
 Windows support was added also carries `cxt-release-2.txt`, which lists every
-platform the release builds (Windows from cxt 0.4.0 on), with
+platform the release builds (Windows from v0.3.5 on), with
 `cxt-release-2.txt.sig` (and `.bridge.sig`), signed by the same keys in the
 same namespace
 ([its format](docs/RELEASING.md#cxt-release-2txt-every-platform)).
