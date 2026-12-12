@@ -368,6 +368,20 @@ Deleted content cannot be recovered except from a backup taken before its
 purge; Render's point-in-time recovery restores the whole database. See
 [Upgrading to 0196](../docs/DATABASE_MIGRATIONS.md#upgrading-to-0196).
 
+### Upgrading a 0197 database to 0201
+
+Migration 0201 adds the tables of enterprise retention periods and legal
+holds; it changes no row. The window is the one for 0197 with this release's
+rights step: after `--apply`, run `schemas/db/runtime_rights/0201.sql` as the
+migration principal (or the rights job, which runs every script). Until it has
+run, removing a session and the retention of replaced reports answer
+"internal server error" (the log says `permission denied for table
+repository_legal_holds`). No environment variable is needed: the
+`enterprise-retention` worker runs where the other maintenance workers run
+(`cxthub-api` without external workers, else `cxt-worker`), and nothing is deleted until an Enterprise owner saves a period, and then not
+for seven days. See
+[Upgrading to 0201](../docs/DATABASE_MIGRATIONS.md#upgrading-to-0201).
+
 ### Upgrading a 0196 database to 0197
 
 Migration 0197 lets cold conversation chunk bodies be kept in the S3 bucket of

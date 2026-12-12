@@ -281,6 +281,14 @@ export const api = {
     call<import('./enterpriseAuditSink').AuditSinkView>('PUT', `/enterprises/${encodeURIComponent(id)}/audit-sink`, input),
   removeEnterpriseAuditSink: (id: string, revision: string) => call<{ status: string }>('POST', `/enterprises/${encodeURIComponent(id)}/audit-sink/remove`, { revision }),
   testEnterpriseAuditSink: (id: string) => call<import('./enterpriseAuditSink').AuditSinkTest>('POST', `/enterprises/${encodeURIComponent(id)}/audit-sink/test`, {}),
+  enterpriseRetention: (id: string) => call<import('./enterpriseRetention').RetentionView>('GET', `/enterprises/${encodeURIComponent(id)}/retention`),
+  previewEnterpriseRetention: (id: string, days: number) =>
+    call<import('./enterpriseRetention').RetentionPreview>('POST', `/enterprises/${encodeURIComponent(id)}/retention/preview`, { days }),
+  saveEnterpriseRetention: (id: string, input: import('./enterpriseRetention').RetentionInput) =>
+    call<import('./enterpriseRetention').RetentionView>('PUT', `/enterprises/${encodeURIComponent(id)}/retention`, input),
+  removeEnterpriseRetention: (id: string, revision: string) => call<{ status: string }>('POST', `/enterprises/${encodeURIComponent(id)}/retention/remove`, { revision }),
+  setEnterpriseLegalHold: (id: string, repositoryID: string, held: boolean) =>
+    call<import('./enterpriseRetention').RetentionView>('POST', `/enterprises/${encodeURIComponent(id)}/retention/holds`, { repository_id: repositoryID, held }),
   enterpriseDomainCommand: (id: string, action: 'request' | 'verify' | 'release', domain: string, revision: string) => call<import('./enterpriseDomains').EnterpriseDomain | { status: string }>('POST', `/enterprises/${encodeURIComponent(id)}/domains${action === 'request' ? '' : `/${action}`}`, { domain, revision }),
   createEnterprise: (name: string, slug: string) => call<import('./types').Enterprise>('POST', '/enterprises', { name, slug }),
   getEnterprise: (slug: string) => call<import('./types').Enterprise>('GET', `/enterprises/${encodeURIComponent(slug)}`),

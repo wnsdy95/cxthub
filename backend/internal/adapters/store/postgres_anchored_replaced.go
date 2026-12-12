@@ -177,8 +177,15 @@ const anchoredReplacedJoin = `anchored_session_replaced_reports k JOIN repos r O
 // report was replaced longer ago at $2 than the retention period of w. A
 // repository with no period, and a repos row with no CXTHub repository, keep
 // their reports with no time limit.
+// A repository under a legal hold (repositoryLegallyHeld) keeps them too.
 const anchoredReplacedExpired = `w.replaced_report_retention_days IS NOT NULL
- AND k.replaced_at <= $2::timestamptz - make_interval(days => w.replaced_report_retention_days)`
+ AND k.replaced_at <= $2::timestamptz - make_interval(days => w.replaced_report_retention_days)
+ AND NOT ` + repositoryLegallyHeld
+
+// anchoredReplacedRetained is the condition, on anchoredReplacedJoin, that
+// the report was replaced before $2, the cutoff of an enterprise's retention
+// period, in a repository that is not held.
+const anchoredReplacedRetained = `k.replaced_at < $2::timestamptz AND NOT ` + repositoryLegallyHeld
 
 // PurgeNextReplacedAnchoredReports deletes, in the first repository after
 // after, in identifier order, that holds kept reports replaced longer ago at
@@ -210,8 +217,17 @@ func (s *PostgresStore) PurgeNextReplacedAnchoredReports(ctx context.Context, no
 	if err := validateHash(repo); err != nil {
 		return domain.AnchoredReplacedPurge{}, err
 	}
+	return s.purgeReplacedIn(ctx, repo, anchoredReplacedExpired, now)
+}
+
+// purgeReplacedIn deletes, in one repository transaction, the repository's
+// kept reports for which expired holds with $2 = at, oldest first, each
+// after every document it named that no stored report and no other kept
+// report names: at most anchoredReplacedPurgeLimit reports and
+// anchoredReplacedPurgeDocuments documents, and Left says that more is due.
+func (s *PostgresStore) purgeReplacedIn(ctx context.Context, repo domain.ContentHash, expired string, at time.Time) (domain.AnchoredReplacedPurge, error) {
 	purge := domain.AnchoredReplacedPurge{Repo: repo}
-	err = s.WithinRepository(ctx, repo, func(bound context.Context) error {
+	err := s.WithinRepository(ctx, repo, func(bound context.Context) error {
 		purge = domain.AnchoredReplacedPurge{Repo: repo}
 		// One kept report at a time, oldest first: its documents nothing
 		// else names go first, at most what is left of the budget, and the
@@ -220,8 +236,8 @@ func (s *PostgresStore) PurgeNextReplacedAnchoredReports(ctx context.Context, no
 		for purge.Reports < anchoredReplacedPurgeLimit && purge.Documents < anchoredReplacedPurgeDocuments {
 			var provider, sessionID string
 			var revision int64
-			err := s.db(bound).QueryRow(bound, `SELECT k.provider,k.session_id,k.revision FROM `+anchoredReplacedJoin+` WHERE k.repo_id=$1 AND `+anchoredReplacedExpired+`
- ORDER BY k.replaced_at,k.provider,k.session_id,k.revision LIMIT 1`, repo, now).Scan(&provider, &sessionID, &revision)
+			err := s.db(bound).QueryRow(bound, `SELECT k.provider,k.session_id,k.revision FROM `+anchoredReplacedJoin+` WHERE k.repo_id=$1 AND `+expired+`
+ ORDER BY k.replaced_at,k.provider,k.session_id,k.revision LIMIT 1`, repo, at).Scan(&provider, &sessionID, &revision)
 			if errors.Is(err, pgx.ErrNoRows) {
 				return nil
 			}
@@ -255,7 +271,7 @@ func (s *PostgresStore) PurgeNextReplacedAnchoredReports(ctx context.Context, no
 			}
 			purge.Reports++
 		}
-		return s.db(bound).QueryRow(bound, `SELECT EXISTS (SELECT 1 FROM `+anchoredReplacedJoin+` WHERE k.repo_id=$1 AND `+anchoredReplacedExpired+`)`, repo, now).Scan(&purge.Left)
+		return s.db(bound).QueryRow(bound, `SELECT EXISTS (SELECT 1 FROM `+anchoredReplacedJoin+` WHERE k.repo_id=$1 AND `+expired+`)`, repo, at).Scan(&purge.Left)
 	})
 	if err != nil {
 		return domain.AnchoredReplacedPurge{Repo: repo}, err

@@ -186,7 +186,7 @@ export const ENTERPRISE_FEATURES: { key: EnterpriseFeature; ready: boolean }[] =
   { key: 'requiredSso', ready: false },
   { key: 'scim', ready: false },
   { key: 'policy', ready: false },
-  { key: 'retention', ready: false },
+  { key: 'retention', ready: true },
   { key: 'auditExport', ready: true },
 ];
 

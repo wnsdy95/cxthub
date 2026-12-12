@@ -443,6 +443,81 @@ process, which holds the identity key. The API is `GET` and `PUT
 `.../audit-sink/remove`; changes, tests and removals are limited to 10 a
 minute per account.
 
+## Retention policy
+
+An Enterprise owner sets a **retention period** for session content in
+**Settings → Retention period**: a whole number of days from 30 to 3650. It
+applies to the repositories of the enterprise's organizations (an enterprise
+owns no repository itself), while they belong to one of them. Owners and
+admins see the period, its last run and the legal holds; only owners change
+them.
+
+- **What "older than" means.** A session is past the period when its report
+  was last uploaded longer ago than the period: the time its uploader's CLI
+  last stored the report (`anchored_sessions.updated_at`, set by the first
+  upload and by every replacement), not when the conversation began. A session
+  that is still being uploaded is never past the period. A report kept after a
+  replacement that dropped records is past the period when it was replaced
+  longer ago (`replaced_at`). The cutoff is the moment of the run minus the
+  period, in UTC.
+- **What is deleted.** A session past the period is removed as a removal from
+  the server removes it: its report, its commit links, summaries and open
+  ranges, the reports of it kept after a replacement, and its conversation
+  documents that no other report of the repository names (a document another
+  report still names stays). The removal is remembered, with `system` as its
+  remover, so no CLI uploads the session again until someone who may allow it
+  does. The chunks of a deleted document are freed by the orphan chunk
+  cleanup, and bodies kept in the object store (`CXT_DOCUMENT_STORAGE=s3`) are
+  queued in `blob_remote_deletions` and deleted by its worker. Nothing is
+  deleted by a table delete that skips these paths. Sessions spawned by a
+  removed session that are still within the period stay. Commits, notes, the
+  repositories and their settings stay.
+- **Preview and confirmation.** **Count what would be deleted** counts, before
+  anything is saved, the sessions and kept reports that would be deleted at
+  the period's first run, and those kept under legal holds. Saving a period
+  that deletes more than the one that applies now (a first period, or a
+  shorter one) asks the owner to confirm with those counts; the API refuses it
+  without `confirm: true` (400 `confirmation_required`).
+- **Grace.** Such a period deletes nothing for 7 days after it is saved; until
+  then the period that applied when it was saved still applies (none for a
+  first period). Saving again within that week a period that deletes no more
+  keeps the first deletion where it was. A longer period, or the same one,
+  takes effect at once. Removing the period stops deletion at once; what was
+  deleted stays deleted.
+- **Legal hold.** An owner places a hold on any of the listed repositories.
+  While held, no retention deletes what the repository holds (the
+  enterprise's, nor the repository's own retention of replaced reports), and
+  no one may remove a session of it (409 `legal_hold`). A hold belongs to the
+  enterprise that placed it and holds while the repository belongs to one of
+  its organizations. Deleting the repository, its organization or the
+  enterprise is not blocked by a hold.
+- **Runs and limits.** The worker takes one enterprise at a time under a
+  10-minute lease, so API replicas and workers never run the same enterprise
+  twice. A run removes at most 500 sessions, in batches of 50 with a pause
+  between them, and purges the kept reports of at most 50 repositories, within
+  2 minutes; an enterprise with more left runs again a minute later, one with
+  nothing left an hour later, one with a failure 15 minutes later. A session
+  that cannot be removed is left for the next run and does not stop the
+  others. The worker runs where the other maintenance runs: in the API process
+  (`cxtd serve`) without external workers, else in `cxt-worker`.
+- **Plan.** Saving a period that deletes more needs the Enterprise
+  subscription (402). Removing or lengthening the period, and placing or
+  releasing holds, never do. A period in place keeps deleting while the plan
+  has lapsed, as the owner set it.
+- **Audit.** `enterprise.retention.set` (the days, the previous period and
+  when the period takes effect), `enterprise.retention.removed` (the revision),
+  `enterprise.retention.hold_placed` and `.hold_released` (the repository's
+  ID), and, by `system`, `enterprise.retention.run` for each run that deleted
+  or failed something, with counts only:
+  `days=90 sessions=12 replaced_reports=3 repositories=2 failed=0`. Runs that
+  delete nothing are not recorded. No session, document or name is recorded.
+
+The API is `GET` and `PUT /api/v1/enterprises/{id}/retention`, `POST
+.../retention/preview`, `.../retention/remove` and `.../retention/holds`.
+Apply migration 0201 and run `schemas/db/runtime_rights/0201.sql` before the
+compatible API starts; see
+[Upgrading to 0201](DATABASE_MIGRATIONS.md#upgrading-to-0201).
+
 ## Remaining implementation slices
 
 The credential foundation now persists a separate MCP authorization per consent,
@@ -467,9 +542,12 @@ These are planned boundaries, not enabled policies or delivered SSO features:
 4. Implement SCIM Users/Groups with conditional atomic PATCH and source-specific
    membership grants. Deprovisioning must retain manual/GitHub grants and cannot
    remove the last recovery owner. Advertise only supported SCIM operations.
-5. Add explicit retention/restore windows and durable security-audit delivery.
-   Retention defaults preserve data. No live deletion policy is activated during
-   development; billing counters never authorize deletion.
+5. Retention and durable security-audit delivery are implemented (see
+   [Retention policy](#retention-policy) and
+   [Audit log delivery](#audit-log-delivery)). Retention defaults preserve
+   data: nothing is deleted until an owner saves a period, and billing
+   counters never authorize deletion. A restore window for removed sessions
+   is not implemented; recovery is from backups.
 
 Protocol references: [OIDC Core](https://openid.net/specs/openid-connect-core-1_0.html),
 [SAML profiles](https://docs.oasis-open.org/security/saml/v2.0/saml-profiles-2.0-os.pdf),

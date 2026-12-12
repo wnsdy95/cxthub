@@ -21,6 +21,7 @@ COPY schemas/db/runtime_rights/0193.sql /runtime_rights/0193.sql
 COPY schemas/db/runtime_rights/0195.sql /runtime_rights/0195.sql
 COPY schemas/db/runtime_rights/0196.sql /runtime_rights/0196.sql
 COPY schemas/db/runtime_rights/0197.sql /runtime_rights/0197.sql
+COPY schemas/db/runtime_rights/0201.sql /runtime_rights/0201.sql
 COPY deploy/runtime-rights.sh /runtime_rights/run.sh
 USER postgres
 ENTRYPOINT ["sh", "/runtime_rights/run.sh"]

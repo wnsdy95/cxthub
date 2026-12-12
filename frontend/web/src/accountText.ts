@@ -81,6 +81,7 @@ export const AUDIT_ACTIONS = [
   'enterprise.recovery.prepared', 'enterprise.recovery.confirmed', 'enterprise.recovery.redeemed', 'enterprise.recovery.revoked',
   'enterprise.contract.recorded', 'enterprise.contract.renewed', 'enterprise.contract.ended',
   'enterprise.contract.invoice_recorded', 'enterprise.contract.invoice_paid', 'enterprise.contract.invoice_voided',
+  'enterprise.retention.set', 'enterprise.retention.removed', 'enterprise.retention.hold_placed', 'enterprise.retention.hold_released', 'enterprise.retention.run',
 ] as const;
 
 /** The key that names an audit action, or null for an action this page does not know. */
