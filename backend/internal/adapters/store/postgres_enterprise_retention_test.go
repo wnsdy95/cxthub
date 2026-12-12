@@ -93,6 +93,10 @@ func TestPGEnterpriseRetentionQueuesMovedBodies(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// Other tests' enterprises in the same database are not this one's.
+	if _, err := st.pool.Exec(ctx, `UPDATE enterprise_retention_policies SET next_run_at=now()+interval '1 day' WHERE enterprise_id<>$1`, enterprise.ID); err != nil {
+		t.Fatal(err)
+	}
 	if runs, err := worker.Process(ctx); err != nil || runs != 1 {
 		t.Fatalf("the worker ran %d: %v", runs, err)
 	}

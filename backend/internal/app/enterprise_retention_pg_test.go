@@ -127,6 +127,10 @@ func (f *retentionPGFixture) due(t *testing.T, effective bool) {
 	if _, err := f.pool.Exec(context.Background(), query, f.enterprise.ID); err != nil {
 		t.Fatal(err)
 	}
+	// Other tests' enterprises in the same database are not this one's.
+	if _, err := f.pool.Exec(context.Background(), `UPDATE enterprise_retention_policies SET next_run_at=now()+interval '1 day' WHERE enterprise_id<>$1`, f.enterprise.ID); err != nil {
+		t.Fatal(err)
+	}
 }
 
 func (f *retentionPGFixture) audit(t *testing.T, action string) []string {
