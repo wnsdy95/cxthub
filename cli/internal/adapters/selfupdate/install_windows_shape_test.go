@@ -1,6 +1,7 @@
 package selfupdate
 
 import (
+	"archive/zip"
 	"bytes"
 	"context"
 	"errors"
@@ -11,6 +12,7 @@ import (
 	"strings"
 	"syscall"
 	"testing"
+	"time"
 
 	"github.com/wnsdy95/cxthub-cli/internal/domain"
 )
@@ -24,7 +26,6 @@ import (
 // windows_amd64 build, with smoke as its smoke test.
 func windowsInstaller(t *testing.T, smoke func(ctx context.Context, program, version string, post bool) error) (*Installer, string) {
 	t.Helper()
-	requireUpdateState(t)
 	bin, err := filepath.EvalSymlinks(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
@@ -93,6 +94,9 @@ func TestInstallRefusesAWindowsZipWithTheProgramInAFolder(t *testing.T) {
 // age, and only when they are regular files of this user; elsewhere they are
 // not cxt's names, and are left alone.
 func TestRemoveLeftoversRemovesProgramsMovedAsideOnWindows(t *testing.T) {
+	oldAge := leftoverOldAge
+	t.Cleanup(func() { leftoverOldAge = oldAge })
+	leftoverOldAge = -time.Minute
 	for _, goos := range []string{"windows", "linux"} {
 		in, target := windowsInstaller(t, nil)
 		in.opt.GOOS = goos
@@ -168,5 +172,118 @@ func TestSmokeStartErrorsOnWindows(t *testing.T) {
 	smokeGOOS = "linux"
 	if startRefused(syscall.Errno(225)) != "" || startBusy(syscall.Errno(32)) {
 		t.Error("Windows' codes count elsewhere")
+	}
+}
+
+// A program just moved aside may still be put back by the install that
+// moved it (install.ps1 takes no update.lock): it is kept.
+func TestRemoveLeftoversKeepsAProgramJustMovedAside(t *testing.T) {
+	in, target := windowsInstaller(t, nil)
+	old := filepath.Join(filepath.Dir(target), ".cxt-old-just.exe")
+	if err := os.WriteFile(old, []byte("old"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	in.removeLeftovers(filepath.Dir(target))
+	if _, err := os.Lstat(old); err != nil {
+		t.Errorf("a program just moved aside was removed: %v", err)
+	}
+}
+
+// When the new program is gone from the path after the swap (an antivirus
+// program removed it, as with error 226), the previous one is put back at
+// the empty path.
+func TestInstallPutsTheProgramBackWhenTheNewOneVanishes(t *testing.T) {
+	in, target := windowsInstaller(t, func(_ context.Context, program, _ string, post bool) error {
+		if post {
+			if err := os.Remove(program); err != nil {
+				return err
+			}
+			return domain.UpdateFailed(domain.OutcomeDoesNotStart, "", "an antivirus program deleted it")
+		}
+		return nil
+	})
+	program := fakeProgram("9.9.9")
+	archive := makeZip(t, zipEntry{name: "cxt.exe", body: program, method: zip.Deflate})
+	ctx := context.Background()
+	_, err := in.Install(ctx, in.Inspect(ctx, false), zipPlan(archive, program))
+	if outcomeOf(err) != domain.OutcomeDoesNotStart || !strings.Contains(err.Error(), "the previous program was put back") {
+		t.Fatalf("%v", err)
+	}
+	if got, rerr := os.ReadFile(target); rerr != nil || !bytes.Equal(got, fakeProgram("1.0.0")) {
+		t.Fatalf("the program is %q, %v", got, rerr)
+	}
+}
+
+// Install, then undo, of a Windows zip: the swap of the installed program and
+// of the program put back.
+func TestInstallThenRestoreOfAWindowsZip(t *testing.T) {
+	oldProblem := systemProblem
+	t.Cleanup(func() { systemProblem = oldProblem })
+	systemProblem = func() string { return "" } // a runner's token is elevated
+	in, target := windowsInstaller(t, func(context.Context, string, string, bool) error { return nil })
+	program := fakeProgram("9.9.9")
+	archive := makeZip(t, zipEntry{name: "cxt.exe", body: program, method: zip.Deflate})
+	ctx := context.Background()
+	inspected := in.Inspect(ctx, false)
+	inspected.Problem = ""
+	receipt, err := in.Install(ctx, inspected, zipPlan(archive, program))
+	if err != nil {
+		t.Fatal(err)
+	}
+	installed := domain.UpdateInstalled{From: "1.0.0", To: "9.9.9", Path: target, SHA256: receipt.SHA256}
+	if err := in.Restore(ctx, inspected, installed, receipt.Previous); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := os.ReadFile(target); !bytes.Equal(got, fakeProgram("1.0.0")) {
+		t.Errorf("the program is %q", got)
+	}
+}
+
+// What Install says for each way the swap can fail, and where it keeps the
+// copy of the program it replaced.
+func TestInstallSwapFailures(t *testing.T) {
+	oldReplace := replaceProgram
+	t.Cleanup(func() { replaceProgram = oldReplace })
+	for _, c := range []struct {
+		name    string
+		err     func(real string) error
+		outcome domain.UpdateOutcome
+		kept    bool
+	}{
+		{"missing", func(real string) error {
+			return &swapError{outcome: swapMissing, why: errors.New("the new program cannot be moved"), real: real, old: real + ".old", backup: "staged"}
+		}, domain.OutcomeTemporary, true},
+		{"changed meanwhile", func(real string) error {
+			return &swapError{outcome: swapChangedMeanwhile, why: errors.New(real + " changed meanwhile"), real: real}
+		}, domain.OutcomeNotThisProgram, false},
+		{"restored from the copy", func(real string) error {
+			return &swapError{outcome: swapRestoredFromCopy, why: errors.New("the copy was written"), real: real}
+		}, domain.OutcomeTemporary, false},
+		{"nothing done", func(real string) error {
+			return &swapError{outcome: swapNothingDone, why: errors.New("held"), real: real}
+		}, domain.OutcomeTemporary, false},
+	} {
+		in, target := windowsInstaller(t, func(context.Context, string, string, bool) error { return nil })
+		replaceProgram = func(next, real string, _ Identity, _ string) error { return c.err(real) }
+		program := fakeProgram("9.9.9")
+		archive := makeZip(t, zipEntry{name: "cxt.exe", body: program, method: zip.Deflate})
+		ctx := context.Background()
+		_, err := in.Install(ctx, in.Inspect(ctx, false), zipPlan(archive, program))
+		if outcomeOf(err) != c.outcome {
+			t.Errorf("%s: %v", c.name, err)
+			continue
+		}
+		previous := filepath.Join(in.opt.StateDir, "previous")
+		kept := filepath.Join(previous, "cxt")
+		_, keptErr := os.Stat(kept)
+		if c.kept != (keptErr == nil) {
+			t.Errorf("%s: previous/cxt: %v", c.name, keptErr)
+		}
+		if c.kept && (!strings.Contains(err.Error(), kept) || strings.Contains(err.Error(), "staged") || !strings.Contains(err.Error(), target+".old")) {
+			t.Errorf("%s: the message does not name the files that are left: %v", c.name, err)
+		}
+		if _, err := os.Stat(filepath.Join(previous, "cxt.new")); err == nil {
+			t.Errorf("%s: previous/cxt.new was left", c.name)
+		}
 	}
 }

@@ -5,6 +5,7 @@ package selfupdate
 import (
 	"os"
 	"syscall"
+	"time"
 )
 
 // manualOnly is UpdateSwitches.ManualOnly: on Unix cxt may install updates
@@ -56,15 +57,22 @@ var access = syscall.Access
 
 // systemProblem says why this process may not replace a program on this
 // system, whatever the file; on Unix the checks of the file decide.
-func systemProblem() string { return "" }
+var systemProblem = func() string { return "" }
 
 // systemLocation says why path is in a folder of the system or of a package
 // manager that the checks of the file do not see; on Unix managedBy does.
 func (in *Installer) systemLocation(string) string { return "" }
 
 // replaceProgram renames next over real, in one step: a running program's
-// file may be replaced on Unix.
-func replaceProgram(next, real string, _ Identity, _ string) error { return os.Rename(next, real) }
+// file may be replaced on Unix. A test replaces it.
+var replaceProgram = func(next, real string, _ Identity, _ string) error { return os.Rename(next, real) }
+
+// fillEmpty puts next at real, where no file is: as replaceProgram on Unix.
+func fillEmpty(next, real string) error { return os.Rename(next, real) }
+
+// changedBefore reports whether the file at name, which info describes, was
+// last changed before t: its modification time on Unix.
+func changedBefore(_ string, info os.FileInfo, t time.Time) bool { return info.ModTime().Before(t) }
 
 // leftoverPatterns are what removeLeftovers removes next to the program:
 // names only cxt gives its own files.

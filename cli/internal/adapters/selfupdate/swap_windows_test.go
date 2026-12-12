@@ -1,6 +1,8 @@
 package selfupdate
 
 import (
+	"archive/zip"
+	"bytes"
 	"context"
 	"errors"
 	"os"
@@ -13,6 +15,7 @@ import (
 	"time"
 	"unsafe"
 
+	"github.com/wnsdy95/cxthub-cli/internal/domain"
 	"github.com/wnsdy95/cxthub-cli/internal/testenv"
 )
 
@@ -121,6 +124,9 @@ func TestWindowsLeftoversAreRemovedOnceTheyEnd(t *testing.T) {
 	if err := os.WriteFile(foreign, []byte("not cxt's name"), 0o755); err != nil {
 		t.Fatal(err)
 	}
+	oldAge := leftoverOldAge
+	t.Cleanup(func() { leftoverOldAge = oldAge })
+	leftoverOldAge = -time.Minute
 	if !ownsFile(old, nil, 0) {
 		// An elevated process, as on a runner of GitHub Actions, gives
 		// its files to the Administrators group: they are not this
@@ -404,4 +410,179 @@ func TestWindowsSmokeOfARealCandidate(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Logf("RESULT the smoke test of a real candidate took %s", time.Since(start).Round(time.Millisecond))
+}
+
+// runningInstaller is an Installer of a running stand-in, dir\cxt.exe, that
+// installs the windows build with smoke as its smoke test. Its target is made
+// here, not by Inspect, which refuses an elevated runner's token.
+func runningInstaller(t *testing.T, smoke func(ctx context.Context, program, version string, post bool) error) (*Installer, domain.ProgramTarget, []byte) {
+	t.Helper()
+	dir := t.TempDir()
+	real, id := runningStandIn(t, dir)
+	before, err := os.ReadFile(real)
+	if err != nil {
+		t.Fatal(err)
+	}
+	in := NewInstaller(InstallerOptions{Self: id, Version: "1.0.0", StateDir: filepath.Join(t.TempDir(), ".cxt", "update"),
+		Executable: func() (string, error) { return real, nil }, Smoke: smoke})
+	return in, domain.ProgramTarget{Path: real, Platform: "windows_amd64"}, before
+}
+
+func newProgramPlan(t *testing.T, body string) domain.InstallPlan {
+	t.Helper()
+	program := []byte(body)
+	return zipPlan(makeZip(t, zipEntry{name: "cxt.exe", body: program, method: zip.Deflate}), program)
+}
+
+// Install over a running cxt.exe: the new program is at the path, the old
+// one is moved aside, and a copy of it is kept as previous\cxt.
+func TestWindowsInstallReplacesARunningProgram(t *testing.T) {
+	in, target, before := runningInstaller(t, func(context.Context, string, string, bool) error { return nil })
+	receipt, err := in.Install(context.Background(), target, newProgramPlan(t, "new program"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if raw, _ := os.ReadFile(target.Path); string(raw) != "new program" {
+		t.Fatalf("cxt.exe is %d bytes, not the new program", len(raw))
+	}
+	if raw, err := os.ReadFile(filepath.Join(in.opt.StateDir, "previous", "cxt")); err != nil || !bytes.Equal(raw, before) || receipt.Previous.SHA256 != sha(before) {
+		t.Errorf("the kept previous program: %v", err)
+	}
+}
+
+// When the installed program fails its check, the previous one is put back
+// by a second swap; also when the new one is gone from the path.
+func TestWindowsInstallPutsTheProgramBackAfterAFailedCheck(t *testing.T) {
+	for _, vanish := range []bool{false, true} {
+		in, target, before := runningInstaller(t, func(_ context.Context, program, _ string, post bool) error {
+			if !post {
+				return nil
+			}
+			if vanish {
+				if err := os.Remove(program); err != nil {
+					return err
+				}
+			}
+			return domain.UpdateFailed(domain.OutcomeDoesNotStart, "", "it does not start here")
+		})
+		_, err := in.Install(context.Background(), target, newProgramPlan(t, "new program"))
+		if outcomeOf(err) != domain.OutcomeDoesNotStart || !strings.Contains(err.Error(), "the previous program was put back") {
+			t.Fatalf("vanish %v: %v", vanish, err)
+		}
+		if raw, _ := os.ReadFile(target.Path); !bytes.Equal(raw, before) {
+			t.Errorf("vanish %v: cxt.exe is not the previous program", vanish)
+		}
+	}
+}
+
+// Undo on Windows: the version cxt installed is swapped for the kept one.
+func TestWindowsRestorePutsTheKeptProgramBack(t *testing.T) {
+	oldProblem := systemProblem
+	t.Cleanup(func() { systemProblem = oldProblem })
+	systemProblem = func() string { return "" } // a runner's token is elevated
+	in, target, before := runningInstaller(t, func(context.Context, string, string, bool) error { return nil })
+	receipt, err := in.Install(context.Background(), target, newProgramPlan(t, "new program"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	installed := domain.UpdateInstalled{From: "1.0.0", To: "9.9.9", Path: target.Path, SHA256: receipt.SHA256}
+	if err := in.Restore(context.Background(), target, installed, receipt.Previous); err != nil {
+		t.Fatal(err)
+	}
+	if raw, _ := os.ReadFile(target.Path); !bytes.Equal(raw, before) {
+		t.Error("cxt.exe is not the previous program")
+	}
+}
+
+// A copy never fills a path that is taken, and leaves no partial file.
+func TestWindowsCopyNewNeverReplacesAFile(t *testing.T) {
+	dir := t.TempDir()
+	from, to := filepath.Join(dir, "from.exe"), filepath.Join(dir, "cxt.exe")
+	for name, body := range map[string]string{from: "the copy", to: "the program"} {
+		if err := os.WriteFile(name, []byte(body), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := (windowsSwap{}).CopyNew(from, to); err == nil || !(windowsSwap{}).Taken(err) {
+		t.Fatalf("a copy onto a file: %v", err)
+	}
+	if raw, _ := os.ReadFile(to); string(raw) != "the program" {
+		t.Errorf("cxt.exe is %q", raw)
+	}
+	if left, _ := filepath.Glob(filepath.Join(dir, ".cxt-next-*")); len(left) != 0 {
+		t.Errorf("left behind: %v", left)
+	}
+	if err := os.Remove(to); err != nil {
+		t.Fatal(err)
+	}
+	if err := (windowsSwap{}).CopyNew(from, to); err != nil {
+		t.Fatal(err)
+	}
+	if raw, _ := os.ReadFile(to); string(raw) != "the copy" {
+		t.Errorf("cxt.exe is %q", raw)
+	}
+}
+
+// A system folder reached through a junction is still a system folder.
+func TestWindowsSystemLocationFollowsJunctions(t *testing.T) {
+	root := t.TempDir()
+	system := filepath.Join(root, "ProgramData")
+	if err := os.MkdirAll(filepath.Join(system, "cxt"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(root, "tools")
+	if out, err := exec.Command("cmd", "/c", "mklink", "/J", link, system).CombinedOutput(); err != nil {
+		t.Skipf("no junction: %v: %s", err, out)
+	}
+	exe := filepath.Join(link, "cxt", "cxt.exe")
+	if err := os.WriteFile(exe, []byte("program"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	in := NewInstaller(InstallerOptions{StateDir: t.TempDir(), Getenv: func(name string) string {
+		if name == "ProgramData" {
+			return system
+		}
+		return ""
+	}})
+	if why := in.systemLocation(exe); !strings.Contains(why, "ProgramData") {
+		t.Errorf("through a junction: %q (final path %q)", why, finalPath(exe))
+	}
+	other := filepath.Join(root, "elsewhere", "cxt.exe")
+	_ = os.MkdirAll(filepath.Dir(other), 0o755)
+	_ = os.WriteFile(other, []byte("program"), 0o755)
+	if why := in.systemLocation(other); why != "" {
+		t.Errorf("another folder: %q", why)
+	}
+}
+
+// A program moved aside just now (its change time, which a rename sets) is
+// kept; one moved long enough ago is removed.
+func TestWindowsLeftoversWaitForTheirAge(t *testing.T) {
+	dir := t.TempDir()
+	if !ownsFile(dir, nil, 0) {
+		t.Skip("files this process creates are not its user's (an elevated process?)")
+	}
+	program := filepath.Join(dir, "program.exe")
+	if err := os.WriteFile(program, []byte("old"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	// An old modification time, as the program moved aside keeps.
+	long := time.Now().Add(-48 * time.Hour)
+	_ = os.Chtimes(program, long, long)
+	old := filepath.Join(dir, ".cxt-old-age.exe")
+	if err := os.Rename(program, old); err != nil {
+		t.Fatal(err)
+	}
+	in := NewInstaller(InstallerOptions{StateDir: t.TempDir()})
+	in.removeLeftovers(dir)
+	if _, err := os.Lstat(old); err != nil {
+		t.Fatalf("a program just moved aside was removed: %v", err)
+	}
+	oldAge := leftoverOldAge
+	t.Cleanup(func() { leftoverOldAge = oldAge })
+	leftoverOldAge = -time.Minute
+	in.removeLeftovers(dir)
+	if _, err := os.Lstat(old); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("an old leftover was not removed: %v", err)
+	}
 }

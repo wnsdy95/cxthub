@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -263,10 +264,16 @@ func syncDir(dir string) { _ = platform.SyncDir(dir) }
 // left, when it is older than an hour and this user's. It runs only under
 // update.lock (Install runs there), so no other cxt is replacing the program
 // meanwhile. The programs a swap moved aside on Windows, .cxt-old-*.exe, are
-// removed whatever their age: one still running cannot be deleted and stays
-// for a later run, and one that does not run any more is nobody's. Only
-// regular files are removed there, so that nothing put next to the program
-// under such a name is followed.
+// removed once they were moved there more than leftoverOldAge ago (their
+// change time, which a rename sets): one still running cannot be deleted and
+// stays for a later run, and install.ps1, which takes no update.lock, puts
+// back what it has just moved aside, so a younger one may still be needed.
+// Only regular files are removed there, so that nothing put next to the
+// program under such a name is followed.
+// leftoverOldAge is how long ago a program must have been moved aside to be
+// removed; a test sets it.
+var leftoverOldAge = 10 * time.Minute
+
 func (in *Installer) removeLeftovers(targetDir string) {
 	cutoff := time.Now().Add(-time.Hour)
 	patterns := []string{filepath.Join(in.opt.StateDir, "download-*"), filepath.Join(in.opt.StateDir, "smoke-*"),
@@ -289,9 +296,10 @@ func (in *Installer) removeLeftovers(targetDir string) {
 	if in.opt.GOOS != "windows" {
 		return
 	}
+	moved := time.Now().Add(-leftoverOldAge)
 	matches, _ := filepath.Glob(filepath.Join(targetDir, ".cxt-old-*.exe"))
 	for _, name := range matches {
-		if info, err := os.Lstat(name); err == nil && info.Mode().IsRegular() && ownsFile(name, info, in.euid) {
+		if info, err := os.Lstat(name); err == nil && info.Mode().IsRegular() && ownsFile(name, info, in.euid) && changedBefore(name, info, moved) {
 			_ = os.Remove(name)
 		}
 	}
@@ -446,7 +454,15 @@ func (in *Installer) Install(ctx context.Context, target domain.ProgramTarget, p
 			// The previous program is then needed by hand, where the
 			// documentation says it is.
 			kept := filepath.Join(previousDir, "cxt")
-			_ = os.Rename(staged, kept)
+			if os.Rename(staged, kept) != nil {
+				kept = staged
+			}
+			// A swap that left nothing at the path moved aside the new
+			// program, which just failed: only the kept one is named.
+			var swap *swapError
+			if errors.As(rerr, &swap) && swap.outcome == swapMissing {
+				return domain.InstallReceipt{}, domain.UpdateFailed(domain.OutcomeDoesNotStart, "", "%v, and putting the previous program back failed: %s", err, swap.Missing("", kept))
+			}
 			return domain.InstallReceipt{}, domain.UpdateFailed(domain.OutcomeDoesNotStart, "", "%v, and putting the previous program back failed: %v (it is kept as %s)", err, rerr, kept)
 		}
 		_ = os.Remove(staged)
@@ -476,10 +492,14 @@ func (in *Installer) swapFailure(err error, staged, real string) error {
 	switch swapOutcomeOf(err) {
 	case swapMissing:
 		kept := filepath.Join(filepath.Dir(staged), "cxt")
-		if rerr := os.Rename(staged, kept); rerr == nil {
-			return domain.UpdateFailed(domain.OutcomeTemporary, "replacing the program", "%v (the previous program is also kept as %s)", err, kept)
+		if os.Rename(staged, kept) != nil {
+			kept = staged
 		}
-		return domain.UpdateFailed(domain.OutcomeTemporary, "replacing the program", "%v", err)
+		var swap *swapError
+		if errors.As(err, &swap) {
+			return domain.UpdateFailed(domain.OutcomeTemporary, "replacing the program", "%s", swap.Missing(swap.old, kept))
+		}
+		return domain.UpdateFailed(domain.OutcomeTemporary, "replacing the program", "%v (the previous program is kept as %s)", err, kept)
 	case swapChangedMeanwhile:
 		_ = os.Remove(staged)
 		return domain.UpdateFailed(domain.OutcomeNotThisProgram, "", "%v", err)
@@ -499,7 +519,7 @@ func (in *Installer) putBack(kept, real, wantSHA string) error {
 	}
 	defer src.Close()
 	installed, err := markOf(real)
-	if err != nil {
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return err
 	}
 	tmp, sum, err := copyInto(filepath.Dir(real), candidatePattern, src)
@@ -509,6 +529,16 @@ func (in *Installer) putBack(kept, real, wantSHA string) error {
 	if sum != wantSHA {
 		_ = os.Remove(tmp)
 		return fmt.Errorf("the kept previous program was changed")
+	}
+	if installed == (fileMark{}) {
+		// The new program is gone (an antivirus program removed it, or
+		// the system did): the kept one fills the empty path.
+		if err := fillEmpty(tmp, real); err != nil {
+			_ = os.Remove(tmp)
+			return err
+		}
+		syncDir(filepath.Dir(real))
+		return nil
 	}
 	if err := replaceProgram(tmp, real, installed.id, kept); err != nil {
 		_ = os.Remove(tmp)

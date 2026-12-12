@@ -476,7 +476,7 @@ jobs:
           go build -trimpath -ldflags "-X main.version=9.9.9" -o "$RUNNER_TEMP/cxt-candidate.exe" ./cmd/cxt
           export CXT_TEST_CANDIDATE="$RUNNER_TEMP/cxt-candidate.exe"
           go test -count=1 -timeout 10m -v \
-            -run '^(TestWindows|TestPOSIXReplaceOfARunningProgram|TestSwap|TestExtractProgramZip|TestNamesWindowsProgram|TestSandboxedWriteAndFullDisk|TestPolicySwitch|TestStoreReadsThePolicy|TestWindowsLocation)' \
+            -run '^(TestWindows.*|TestPOSIXReplaceOfARunningProgram|TestSwap.*|TestExtractProgramZip.*|TestNamesWindowsProgram|TestSandboxedWriteAndFullDiskAreTemporary|TestPolicySwitch|TestStoreReadsThePolicyInsteadOfTheFile|TestInstallTakesTheProgramFromAWindowsZip|TestInstallRefusesAWindowsZipWithTheProgramInAFolder|TestInstallPutsTheProgramBackWhenTheNewOneVanishes|TestInstallThenRestoreOfAWindowsZip|TestInstallSwapFailures|TestRemoveLeftovers.*|TestSmokeEnvironmentOnWindows|TestSmokeStartErrorsOnWindows)$' \
             ./internal/adapters/selfupdate | tee "$RUNNER_TEMP/selfupdate.txt"
           status="${PIPESTATUS[0]}"
           {
@@ -488,9 +488,20 @@ jobs:
           if [ "$status" -ne 0 ]; then
             exit "$status"
           fi
+          # Every test this job runs must run: a skip hides a path no other
+          # job runs on Windows.
+          if grep -q -- '--- SKIP' "$RUNNER_TEMP/selfupdate.txt"; then
+            grep -- '--- SKIP' "$RUNNER_TEMP/selfupdate.txt"
+            echo "::error::a self-update test was skipped on Windows"
+            exit 1
+          fi
           # A name that matched nothing would pass silently.
           for name in TestWindowsSwapReplacesARunningProgram TestWindowsSwapPutsTheProgramBackWhenHeldInsideTheGap \
-            TestWindowsSwapRestoresFromTheCopyWhenBothAreHeld TestWindowsPolicyIsReadFromTheRegistry TestWindowsSmokeOfARealCandidate; do
+            TestWindowsSwapRestoresFromTheCopyWhenBothAreHeld TestWindowsPolicyIsReadFromTheRegistry TestWindowsSmokeOfARealCandidate \
+            TestWindowsInstallReplacesARunningProgram TestWindowsInstallPutsTheProgramBackAfterAFailedCheck TestWindowsRestorePutsTheKeptProgramBack \
+            TestWindowsCopyNewNeverReplacesAFile TestWindowsSystemLocationFollowsJunctions TestWindowsLeftoversWaitForTheirAge \
+            TestInstallPutsTheProgramBackWhenTheNewOneVanishes TestInstallThenRestoreOfAWindowsZip TestInstallSwapFailures \
+            TestRemoveLeftoversRemovesProgramsMovedAsideOnWindows TestRemoveLeftoversKeepsAProgramJustMovedAside; do
             if ! grep -q -- "--- PASS: $name" "$RUNNER_TEMP/selfupdate.txt"; then
               echo "::error::$name did not pass"
               exit 1

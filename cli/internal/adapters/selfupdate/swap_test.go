@@ -356,10 +356,55 @@ func TestSwapRefusesAnUnknownIdentity(t *testing.T) {
 	if s.fs.content(s.real) != "old" {
 		t.Errorf("cxt.exe %q", s.fs.content(s.real))
 	}
-	s = newSwapSetup()
+}
+
+// A program moved aside that cannot be read now, as while a scanner holds
+// it, is moved back: a temporary failure, not a changed file.
+func TestSwapMovesBackAProgramThatCannotBeRead(t *testing.T) {
+	s := newSwapSetup()
 	s.fs.fail = failing("identity", s.old, fmt.Errorf("cannot open"), -1)
-	expectOutcome(t, swapReplace(s.fs, s.real, s.next, s.expect, s.backup), swapChangedMeanwhile)
-	if s.fs.content(s.real) != "old" {
-		t.Errorf("cxt.exe %q", s.fs.content(s.real))
+	expectOutcome(t, swapReplace(s.fs, s.real, s.next, s.expect, s.backup), swapNothingDone)
+	if s.fs.content(s.real) != "old" || s.fs.names() != "cxt.exe cxt.new" {
+		t.Errorf("files %s, cxt.exe %q", s.fs.names(), s.fs.content(s.real))
+	}
+}
+
+// A file moved aside that is not known to be the program is never replaced
+// by the backup: when it cannot be moved back, it stays where the error says,
+// and the path stays empty.
+func TestSwapNeverPutsTheBackupInPlaceOfAnotherFile(t *testing.T) {
+	for name, fail := range map[string]func(*swapSetup) func(string, string, string) error{
+		"another file": func(s *swapSetup) func(string, string, string) error {
+			s.fs.put(s.real, "another program")
+			return failing("move", s.old, errFakeOther, -1)
+		},
+		"a file that cannot be read": func(s *swapSetup) func(string, string, string) error {
+			return func(op, from, _ string) error {
+				if (op == "identity" || op == "move") && from == s.old {
+					return errFakeOther
+				}
+				return nil
+			}
+		},
+	} {
+		s := newSwapSetup()
+		s.fs.fail = fail(&s)
+		err := swapReplace(s.fs, s.real, s.next, s.expect, s.backup)
+		expectOutcome(t, err, swapMissing)
+		if _, ok := s.fs.files[s.real]; ok || !strings.Contains(err.Error(), s.old) || strings.Contains(err.Error(), s.backup) {
+			t.Errorf("%s: files %s: %v", name, s.fs.names(), err)
+		}
+	}
+}
+
+// What a swap that left the path empty says, and what a caller that moved
+// the backup says instead.
+func TestSwapErrorSaysWhereTheProgramIs(t *testing.T) {
+	e := &swapError{outcome: swapMissing, why: errors.New("the new program cannot be moved"), real: `C:\tools\cxt.exe`, old: `C:\tools\.cxt-old-r.exe`, backup: "cxt.new"}
+	if got := e.Error(); !strings.Contains(got, "move "+e.old+" back there, or copy cxt.new there") {
+		t.Errorf("%s", got)
+	}
+	if got := e.Missing("", "previous\\cxt"); strings.Contains(got, e.old) || !strings.Contains(got, "copy previous\\cxt there") {
+		t.Errorf("%s", got)
 	}
 }

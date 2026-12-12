@@ -4,6 +4,7 @@ import (
 	"errors"
 	"io"
 	"os"
+	"path/filepath"
 	"strings"
 	"syscall"
 	"time"
@@ -13,8 +14,10 @@ import (
 )
 
 var (
-	kernel32        = syscall.NewLazyDLL("kernel32.dll")
-	procMoveFileExW = kernel32.NewProc("MoveFileExW")
+	kernel32                         = syscall.NewLazyDLL("kernel32.dll")
+	procMoveFileExW                  = kernel32.NewProc("MoveFileExW")
+	procGetFinalPathNameByHandleW    = kernel32.NewProc("GetFinalPathNameByHandleW")
+	procGetFileInformationByHandleEx = kernel32.NewProc("GetFileInformationByHandleEx")
 )
 
 const (
@@ -61,16 +64,21 @@ func (windowsSwap) Identity(name string) (Identity, error) {
 	return Identity{Dev: id.Volume, High: id.Index[0], Ino: id.Index[1], Known: true}, nil
 }
 
-func (windowsSwap) CopyNew(from, to string) error {
+// CopyNew writes the copy to a candidate next to to, then moves it there
+// without replacing a file: a copy that stops halfway never leaves a
+// truncated program at to, where install.ps1 would take it for the program
+// and put no program moved aside back.
+func (s windowsSwap) CopyNew(from, to string) error {
 	src, err := platform.OpenSharedNoFollow(from)
 	if err != nil {
 		return err
 	}
 	defer src.Close()
-	dst, err := os.OpenFile(to, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o755)
+	dst, err := os.CreateTemp(filepath.Dir(to), candidatePattern)
 	if err != nil {
 		return err
 	}
+	tmp := dst.Name()
 	_, err = io.Copy(dst, src)
 	if err == nil {
 		err = dst.Sync()
@@ -78,8 +86,11 @@ func (windowsSwap) CopyNew(from, to string) error {
 	if cerr := dst.Close(); err == nil {
 		err = cerr
 	}
+	if err == nil {
+		err = s.Move(tmp, to)
+	}
 	if err != nil {
-		_ = os.Remove(to)
+		_ = os.Remove(tmp)
 	}
 	return err
 }

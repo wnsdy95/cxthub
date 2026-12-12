@@ -1994,8 +1994,12 @@ turns automatic updates off for every user) takes the place of
 Between the two moves the path of `cxt.exe` is empty for a moment. If the
 computer stops right there, `cxt.exe` is missing: run the install command
 again, which puts the newest `.cxt-old-*.exe` back first, or rename that file
-to `cxt.exe` yourself. A copy of the previous program is also kept as
-`%USERPROFILE%\.cxt\update\previous\cxt`.
+to `cxt.exe` yourself. While `cxt update` runs, a copy of the program it
+replaces is kept as `%USERPROFILE%\.cxt\update\previous\cxt.new`; it
+becomes `previous\cxt`, the program `cxt update --undo` puts back, once the
+new program has passed its check (until then `previous\cxt` is the program
+of the update before, or missing). When cxt itself leaves no `cxt.exe`, its
+message names the files to move or copy back.
 
 `sudo cxt update`, `sudo cxt update --check` and every other command run as
 root with the HOME of another user write nothing under that HOME, so they never
