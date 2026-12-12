@@ -36,6 +36,11 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   included; SECURITY.md shows how to check it by hand. `cxt-release.txt` and
   the four `.tar.gz` archives are unchanged, so every cxt from 0.3.2 on keeps
   updating as before.
+- `GET /api/v1/repository-connections/by-git-origin?git_origin=` lists the
+  repositories the signed-in person can write to whose connected Git origin
+  is the one given, so that cxt can connect another clone of a repository
+  already on CXTHub without being told where. It creates nothing and does
+  not accept upload tokens.
 - The MCP server logs one line for each tool call, so that its use can be
   measured: `mcp_call tool=session_read ok=true ms=84 record_age_h=312
   caller=3f9a1c0b7e21`. `tool` is one of the six tool names, or `unknown` for

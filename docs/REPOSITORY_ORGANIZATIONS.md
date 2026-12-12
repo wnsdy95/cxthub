@@ -121,6 +121,14 @@ modify their own grant or acquire organization administration privileges.
   still names the repository, and `409 client_update_required` otherwise. The
   CLI authenticates and verifies this response before persisting a new
   connection. Existing `.cxt` remotes and offline operations remain usable.
+- `GET /api/v1/repository-connections/by-git-origin?git_origin=...` lists the
+  repositories a signed-in person can write to (member or higher, not
+  archived) whose connected Git origin is the one given, compared after Git
+  origin normalization, as `{"connections": [{repository_id, repo_id,
+  canonical_path}]}`. A repository no clone has connected yet is not listed,
+  and nothing is created. cxt asks it to connect another clone of a
+  repository that is already on CXTHub, and connects only when exactly one
+  repository is listed. Upload tokens are not accepted on it.
 - A repository's old address leads to it until another repository of the
   namespace takes the address over. Creating a repository, or renaming one, to
   the old address of a repository that moved away answers `409
