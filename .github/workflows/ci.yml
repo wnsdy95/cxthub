@@ -502,7 +502,8 @@ jobs:
             TestWindowsCopyNewNeverReplacesAFile TestWindowsSystemLocationFollowsJunctions TestWindowsLeftoversWaitForTheirAge \
             TestInstallPutsTheProgramBackWhenTheNewOneVanishes TestInstallThenRestoreOfAWindowsZip TestInstallSwapFailures \
             TestRemoveLeftoversRemovesProgramsMovedAsideOnWindows TestRemoveLeftoversKeepsAProgramJustMovedAside \
-            TestInstallSaysOnlyToMoveBackAFileItDoesNotKnow TestWindowsLeftoverWriteChecksAreRemoved; do
+            TestInstallSaysOnlyToMoveBackAFileItDoesNotKnow TestWindowsLeftoverWriteChecksAreRemoved \
+            TestWindowsUpdateAndUndoEndToEnd; do
             if ! grep -q -- "--- PASS: $name" "$RUNNER_TEMP/selfupdate.txt"; then
               echo "::error::$name did not pass"
               exit 1
