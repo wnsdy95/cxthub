@@ -39,8 +39,9 @@ through the outbound resolver port, never through a production bypass flag.
 
 The API can configure an Enterprise OIDC provider and explicitly link an existing
 CXTHub account to its signed issuer/subject. This is browser identity verification,
-not mandatory SSO enforcement or a new unauthenticated sign-in method. Existing
-repository grants remain authoritative. SCIM and enforced access policies remain separate work.
+not a new unauthenticated sign-in method. Existing repository grants remain
+authoritative; an owner can additionally require this verification for repository
+access ([Require SSO and Require MFA](#require-sso-and-require-mfa)). SCIM remains separate work.
 
 Operator setup: set `CXT_IDENTITY_ENCRYPTION_KEY` in the API service environment
 (or its private `.env`) to a cryptographically random, base64-encoded 32-byte key.
@@ -75,8 +76,9 @@ The initiating browser session, connection revision and membership are rechecked
 before state consumption and again after exchange. Concurrent callbacks exchange
 only once. State consumption remains durable if the exchange fails; start again
 instead of replaying a code. Binding, session evidence and audit commit together.
-A different browser, CLI or MCP token gains no approval from this flow. MFA claims
-are retained as evidence but are not advertised as an enforced MFA policy.
+A different browser, CLI or MCP token gains no approval from this flow. Signed
+`amr` values are retained as evidence; only an owner's explicit Require MFA list
+turns specific values into a requirement.
 
 Provider discovery, token and key requests have bounded time/body sizes. Every
 network connection pins a validated public IP; environment proxies, redirects,
@@ -126,11 +128,11 @@ No machine token/hash, external subject or bearer proof is returned to the UI.
 The UI refreshes on focus, manual refresh and displayed deadlines, without a
 periodic polling loop.
 
-This is explicit verification evidence, **not mandatory SSO/MFA enforcement**.
-No repository permission changes. ACR/AMR are retained without inferring MFA.
-Credential assessment is available as described below. Applying it to repository
-reads and transactional writes, recoverable-owner policy activation, SCIM and
-customer IdP acceptance remain separate delivery steps. No customer IdP or enforced policy is activated locally.
+This is explicit verification evidence. It changes no repository role. While an
+owner keeps Require SSO on, it is also what a CLI or MCP credential needs to reach
+the Enterprise's repositories ([Require SSO and Require MFA](#require-sso-and-require-mfa)).
+ACR/AMR are retained without inferring MFA. SCIM and customer IdP acceptance remain
+separate delivery steps. No customer IdP or enforced policy is activated locally.
 
 ## Credential assessment and owner recovery preparation
 
@@ -141,10 +143,10 @@ not renew approval. The REST boundary accepts browser/CLI credentials; the MCP
 application boundary can use the same evaluator for an MCP access token. Refresh
 tokens and raw identity-provider tokens are not assessment credentials.
 
-Assessment is **not authorization**. This prerequisite does not yet enforce SSO,
-MFA, IP or session restrictions on repository operations. Recovery evidence is
-never interpreted as federation evidence or membership. Ordinary role and
-repository permissions are unchanged.
+Assessment alone is not authorization: it grants no role. Require SSO (below)
+applies the same evaluator to repository operations. IP and session restrictions
+are separate work. Recovery evidence is never interpreted as federation evidence
+or membership. Ordinary role and repository permissions are unchanged.
 
 Migration 0071 adds PostgreSQL-only recovery records. In Enterprise **Identity →
 Owner recovery preparation**, a current Enterprise owner with an active browser
@@ -162,11 +164,11 @@ session and OIDC/SAML verification within the last ten minutes can:
    consumes the code exactly once and records recovery verification for this
    browser for at most ten minutes.
 
-This release prepares and verifies recovery. **It does not yet let recovery
-verification change an enforced identity policy**, and does not provide account
-login recovery when the owner cannot authenticate to CXTHub. The later enforcement
-slice must restrict its use to explicit identity repair commands, recheck ownership
-and validity inside their transaction, and guard last-owner policy activation.
+Recovery verification has exactly one use: the explicit identity repair command
+that turns Require SSO off ([below](#require-sso-and-require-mfa)), which rechecks
+ownership and the evidence inside its transaction and is audited. It passes no
+repository gate and cannot turn a policy on or make it stricter. It does not
+provide account login recovery when the owner cannot authenticate to CXTHub.
 
 Code consumption, browser-bound recovery evidence and audit commit together under
 the shared identity transaction. A server restart or another API replica cannot
@@ -192,12 +194,94 @@ credential assessment after MCP refresh/revocation, and browser UI transitions.
 The positive UI cases use explicit transport fixtures; signed protocol and
 transaction behavior are validated separately against PostgreSQL.
 
+## Require SSO and Require MFA
+
+An Enterprise owner turns these on in **Identity → Require SSO**. Owners and
+admins see the policy; only owners change it (`GET`/`PUT
+/api/v1/enterprises/{id}/access-policy`, migration 0198).
+
+**What it enforces.** While Require SSO is on, every read and write of a
+repository owned by one of the Enterprise's organizations needs a credential
+whose [credential assessment](#credential-assessment-and-owner-recovery-preparation)
+is `verified` for the Enterprise: this exact browser after OIDC or SAML
+verification, or a CLI token or MCP connection approved under **CLI and MCP
+identity approvals**. The check runs at every repository boundary:
+
+- the REST routes of a repository's content (`/api/v1/repos/{id}/...`, which the
+  CLI uses) and of a CXTHub repository (`/api/v1/repositories/{id}/...`), after
+  the role check, for the credential that authenticated the request;
+- transactional repository writes (sessions, notes, settings, secrets and every
+  other write through the repository authority) inside their own transaction,
+  so a caller that skipped the delivery check is still refused;
+- MCP tools that read a repository, for the MCP access token of the call.
+
+Anything else is refused with `403` and the error code `enterprise_sso_required`
+(or `enterprise_mfa_required`), whose `details` carry `enterprise`, `reason` and
+`verify_path` (`/enterprises/<slug>?tab=identity`). The web shows a banner with
+that link, the CLI prints the full address on its server, and MCP tools answer
+the same text. Refused for certain: upload tokens (no verification can be
+approved for them), raw identity-provider tokens, another person's credential,
+and anyone outside the Enterprise and its organizations, outside collaborators
+with a direct repository role included (they cannot verify with the
+Enterprise's provider). The check runs only after the role check, so a refusal
+never tells someone without a role that a repository or policy exists. What an
+anonymous visitor may do in a public repository is not refused; repository lists
+and metadata lookups are not gated, so members still see what to verify for.
+Personal repositories, and organizations outside an Enterprise, are unaffected.
+
+Approval and verification stay bound to the exact credential, Enterprise,
+connection revision, assurance policy revision and domain observation, so
+reconfiguring OIDC or SAML, changing the maximum approval duration, renewing the
+domain challenge or losing membership refuses the credential again until it is
+verified or approved again. Evidence expires at its recorded deadline (at most
+the maximum approval duration after the provider's signed authentication).
+
+**Require MFA** (only with Require SSO): the owner lists the accepted signed OIDC
+`amr` values and/or SAML authentication context classes, compared exactly
+(`mfa` is not `MFA`). Evidence passes only when it carries one of them; nothing
+else, such as the presence of `acr`, is read as MFA. The settings show the values
+the owner's own verified sign-in carries, to choose from. At most 16 values each.
+
+**Lockout guards.** Any change is made by an Enterprise owner with the exact
+credential of the request, under the policy revision they read. The owner's own
+credential must pass the policy being saved, so turning Require SSO or Require
+MFA on, or narrowing the accepted values, cannot lock the editor out. While
+Require SSO is saved on, at least one Enterprise owner must hold a saved
+(confirmed) owner recovery code, the activating owner or another
+(`owner_recovery_required` otherwise). During an identity-provider outage an
+owner redeems that code in an authenticated browser and, within its ten-minute
+window, turns Require SSO off; nothing else accepts recovery evidence. Turning
+it off from a verified browser needs no recovery.
+
+**Audit.** `enterprise.access_policy.sso_enabled`, `.sso_disabled` and
+`.updated` (MFA changes) name the new policy revision;
+`enterprise.recovery.policy_repaired` records a repair with recovery evidence;
+`enterprise.access_policy.sso_denied` and `.mfa_denied` record a refusal with the
+person as actor and the repository as target, at most once an hour per person,
+Enterprise and reason across API replicas (and at most once a minute per
+process before the database is asked), written outside the refused request's
+transaction so that it survives its rollback. They reach audit export and
+delivery like every Enterprise event. The MCP server's database account records
+no Enterprise audit event: its refusals are refused, not audited.
+
+**Plan lapse.** Turning a policy on or making it stricter is an Enterprise
+setting and needs the Enterprise plan. If the plan lapses, the policy **stays
+enforced** (the safer choice: a lapse never silently reopens repositories) and
+OIDC/SAML sign-in, verification and approvals keep working, so members are not
+locked out. Turning the policy off or relaxing it never consults the plan.
+
+**Compatibility.** An Enterprise without a saved policy enforces nothing; each
+repository request costs one indexed read. The FS
+development adapter has no policy store and enforces nothing. An earlier release
+does not enforce a saved policy: turn it off before rolling back.
+
 ## SAML browser verification
 
 SAML uses the same API-only `CXT_IDENTITY_ENCRYPTION_KEY` and PostgreSQL identity
 transaction boundary as OIDC. It links an existing, recently authenticated
-CXTHub account. Neither protocol currently enables mandatory SSO or grants
-organization/repository membership. No customer IdP is activated by this change.
+CXTHub account. Neither protocol grants organization/repository membership;
+Require SSO can make the verification mandatory for repository access. No customer
+IdP is activated by this change.
 
 An owner verifies the company domain, opens **Identity → Configure SAML**, and
 registers the displayed entity ID and assertion consumer URL with the IdP. Paste
@@ -247,8 +331,8 @@ no-referrer; operators must exclude callback query strings and form bodies from
 proxy/access logs. SP signing keys are generated in the API, encrypted at rest,
 and never returned. Certificates expire after three years; use the coordinated
 signing lifecycle below before expiry. Encryption-key rewrap preserves signing
-keys and certificates. Mandatory policy remains disabled until credential
-assurance, enforcement and owner recovery are implemented.
+keys and certificates. Require SSO accepts SAML evidence like OIDC evidence; Require
+MFA reads the retained `AuthnContextClassRef` only when the owner lists it.
 
 Local signed IdP fixtures exercise API/PostgreSQL, duplicate callbacks, wrong
 browser, restart, replay and revocation. These fixtures do not replace acceptance
@@ -336,7 +420,7 @@ checked on every page.
 
 The log holds the enterprise's own events: membership, organizations joining
 and leaving, domains, OIDC and SAML connections and sign-ins, credential
-approvals and owner recovery. An organization's own log (its members, teams,
+approvals, owner recovery, and Require SSO changes and refusals. An organization's own log (its members, teams,
 repositories and settings) is not included: an enterprise owner reads it only
 after joining the organization, which both logs record, as before. Records
 name IDs, actions and times only, never secrets, codes or provider tokens.

@@ -357,7 +357,7 @@ func (s *Server) guard(min domain.MemberRole, fn http.HandlerFunc) http.HandlerF
 	return func(w http.ResponseWriter, r *http.Request) {
 		if token := s.requestToken(r); token != "" {
 			if u, err := s.id.ResolveUser(r.Context(), token); err == nil {
-				r = r.WithContext(inbound.WithRepositoryActor(context.WithValue(r.Context(), userCtxKey, u), u.ID))
+				r = r.WithContext(s.withCredential(inbound.WithRepositoryActor(context.WithValue(r.Context(), userCtxKey, u), u.ID), token))
 			}
 		}
 		if !s.requireRepoRole(w, r, min) {
@@ -493,11 +493,21 @@ func (s *Server) authorizeRepoRole(ctx context.Context, repoID domain.ContentHas
 					message: "break-glass audit unavailable"}
 			}
 			if allowed {
-				return repo, repositoryRecord, nil
+				return s.passRepositoryCredential(ctx, repo, repositoryRecord, u.ID)
 			}
 		}
 		return domain.Repo{}, domain.Repository{}, &httpAccessError{status: http.StatusForbidden, code: "forbidden", cause: domain.ErrForbidden,
 			message: "insufficient role permissions — at least " + string(min) + " required"}
+	}
+	return s.passRepositoryCredential(ctx, repo, repositoryRecord, u.ID)
+}
+
+// passRepositoryCredential applies the access policy of the repository's
+// Enterprise to the request's credential, after the role check: what an
+// anonymous visitor may do in a public repository is never refused for it.
+func (s *Server) passRepositoryCredential(ctx context.Context, repo domain.Repo, repositoryRecord domain.Repository, actor string) (domain.Repo, domain.Repository, error) {
+	if err := inbound.CheckRepositoryCredential(ctx, repositoryRecord.ID, actor); err != nil {
+		return domain.Repo{}, domain.Repository{}, err
 	}
 	return repo, repositoryRecord, nil
 }
@@ -756,6 +766,12 @@ func (s *Server) writeDecodeError(w http.ResponseWriter, err error) {
 }
 
 func (s *Server) respond(w http.ResponseWriter, v any, err error) {
+	var credential *domain.EnterpriseCredentialError
+	if errors.As(err, &credential) {
+		s.writeErrorDetails(w, http.StatusForbidden, credential.Code(), credential.Error(), map[string]any{
+			"enterprise": credential.EnterpriseSlug, "reason": credential.Reason, "verify_path": credential.VerifyPath()})
+		return
+	}
 	if err != nil {
 		code, status := mapError(err)
 		s.writeError(w, status, code, err.Error())
@@ -775,7 +791,15 @@ func mapError(err error) (code string, status int) {
 	if errors.As(err, &accessErr) {
 		return accessErr.code, accessErr.status
 	}
+	var credential *domain.EnterpriseCredentialError
+	if errors.As(err, &credential) {
+		return credential.Code(), http.StatusForbidden
+	}
 	switch {
+	case errors.Is(err, domain.ErrEnterpriseCredentialRequired):
+		return "enterprise_sso_required", http.StatusForbidden
+	case errors.Is(err, domain.ErrOwnerRecoveryRequired):
+		return "owner_recovery_required", http.StatusConflict
 	case errors.Is(err, domain.ErrResourceOverloaded):
 		return "resource_overloaded", http.StatusServiceUnavailable
 	case errors.Is(err, domain.ErrDocRangeIndexUnavailable):
@@ -900,10 +924,16 @@ func (s *Server) writeError(w http.ResponseWriter, status int, code, msg string)
 	if code == "audit_unavailable" {
 		msg = domain.ErrBreakGlassAuditUnavailable.Error()
 	}
+	s.writeErrorDetails(w, status, code, msg, map[string]any{})
+}
+
+// writeErrorDetails writes the error envelope with details a client acts on,
+// such as the verification page of an Enterprise access policy refusal.
+func (s *Server) writeErrorDetails(w http.ResponseWriter, status int, code, msg string, details map[string]any) {
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	w.WriteHeader(status)
 	_ = json.NewEncoder(w).Encode(map[string]any{
-		"error": map[string]any{"code": code, "message": msg, "details": map[string]any{}},
+		"error": map[string]any{"code": code, "message": msg, "details": details},
 	})
 }
 

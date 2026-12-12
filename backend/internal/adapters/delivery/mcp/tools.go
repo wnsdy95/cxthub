@@ -3,6 +3,7 @@ package mcp
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/url"
 	"sort"
@@ -119,7 +120,7 @@ func (s *Server) resolveRepository(ctx context.Context, user domain.User, select
 	}
 	for _, repo := range repos {
 		if selector == string(repo.ID) || strings.EqualFold(selector, repositoryPath(repo)) {
-			return repo.Repo, nil
+			return s.passRepositoryCredential(ctx, user, repo.Repo)
 		}
 	}
 	parts := strings.SplitN(selector, "/", 2)
@@ -128,12 +129,49 @@ func (s *Server) resolveRepository(ctx context.Context, user domain.User, select
 		if err == nil {
 			for _, repo := range repos {
 				if repo.RepositoryID == metadata.ID {
-					return repo.Repo, nil
+					return s.passRepositoryCredential(ctx, user, repo.Repo)
 				}
 			}
 		}
 	}
 	return domain.Repo{}, fmt.Errorf("repository not found or not authorized")
+}
+
+// credentialChecker is the identity backend's Enterprise access policy check.
+type credentialChecker interface {
+	RepositoryCredentialCheck() inbound.RepositoryCredentialCheck
+}
+
+// withCredential records the MCP access token that authenticated the request
+// for the Enterprise access policy check.
+func (s *Server) withCredential(ctx context.Context, token string) context.Context {
+	if checker, ok := s.identity.(credentialChecker); ok {
+		return inbound.WithRepositoryCredential(ctx, token, checker.RepositoryCredentialCheck())
+	}
+	return ctx
+}
+
+// passRepositoryCredential applies the access policy of the repository's
+// Enterprise to this MCP connection. A repository the caller reads only
+// because it is public is never refused for it. The listing still names
+// every readable repository, as the web's lists do; its content needs an
+// approved connection.
+func (s *Server) passRepositoryCredential(ctx context.Context, user domain.User, repo domain.Repo) (domain.Repo, error) {
+	repository, err := s.identity.GetRepository(ctx, repo.RepositoryID)
+	if err != nil {
+		return domain.Repo{}, fmt.Errorf("repository authorization unavailable")
+	}
+	if repository.IsPublic() {
+		return repo, nil
+	}
+	if err := inbound.CheckRepositoryCredential(ctx, repo.RepositoryID, user.ID); err != nil {
+		var credential *domain.EnterpriseCredentialError
+		if errors.As(err, &credential) {
+			return domain.Repo{}, credential
+		}
+		return domain.Repo{}, fmt.Errorf("repository authorization unavailable")
+	}
+	return repo, nil
 }
 
 func defaultBranch(repo domain.Repo) string {

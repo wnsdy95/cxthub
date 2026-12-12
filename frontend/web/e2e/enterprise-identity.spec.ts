@@ -1,7 +1,7 @@
 import { expect, test } from '@playwright/test';
 import { capturePageErrors } from './api-fixture';
 import type { SAMLConnection } from '../src/federation';
-import type { CredentialAssurancesView } from '../src/federation';
+import type { CredentialAssurancesView, EnterpriseAccessPolicyInput, EnterpriseAccessPolicyView } from '../src/federation';
 
 test('credential approvals require recent verification, isolate a target and recover from stale state', async ({ page }, testInfo) => {
  test.skip(!process.env.CXT_E2E_FULLSTACK, 'requires PostgreSQL identity API');
@@ -227,5 +227,53 @@ test('owner recovery confirms saved codes, rejects stale state and never restore
  await page.setViewportSize({ width: 390, height: 844 }); await section.scrollIntoViewIfNeeded();
  expect(await section.evaluate(el => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
  await section.screenshot({ path: testInfo.outputPath('owner-recovery.png') });
+ expect(errors).toEqual([]);
+});
+
+test('Require SSO is changed only from a verified browser, with recovery in place, and says what it enforces', async ({ page }, testInfo) => {
+ test.skip(!process.env.CXT_E2E_FULLSTACK, 'requires PostgreSQL identity API');
+ const errors = capturePageErrors(page); const headers = { Origin: 'http://127.0.0.1:4174', 'X-Cxt-CSRF': '1' };
+ const client = page.context().request; const suffix = `${Date.now()}-${testInfo.retry}`;
+ expect((await client.post('/api/v1/auth/session', { headers: { ...headers, Authorization: `Bearer dev:access-${suffix}@example.test:Access` } })).ok()).toBeTruthy();
+ await client.patch('/api/v1/me', { headers, data: { locale: 'en' } });
+ const e = await (await client.post('/api/v1/enterprises', { headers, data: { name: 'Access Group', slug: `access-${suffix}` } })).json();
+ const endpoint = `/api/v1/enterprises/${e.id}/access-policy`;
+ const initial = await client.get(endpoint); expect(initial.ok()).toBeTruthy();
+ let view = await initial.json() as EnterpriseAccessPolicyView;
+ expect(view.policy.require_sso).toBe(false); expect(view.credential.state).toBe('unverified');
+ // The real server refuses activation from an unverified browser.
+ expect((await client.put(endpoint, { headers, data: { revision: view.policy.revision, require_sso: true, require_mfa: false, accepted_amr: [], accepted_acr: [] } })).status()).toBe(403);
+ await page.goto(`/enterprises/${e.slug}?tab=identity`);
+ const section = page.getByRole('region', { name: 'Require SSO' });
+ await expect(section.getByRole('status')).toContainText('Require SSO is off.');
+ await expect(section).toContainText('This browser is not verified for this Enterprise');
+ await expect(section).toContainText('an owner must save a recovery code');
+ await expect(section.getByRole('button', { name: 'Save policy' })).toBeDisabled();
+ // Explicit UI transport fixture: verification, MFA evidence and the lockout
+ // guards are exercised against real PostgreSQL in Go.
+ view = { ...view, credential: { state: 'verified', protocol: 'oidc' }, evidence_amr: ['pwd', 'mfa'], recovery_ready: true, recoverable_owners: 1 };
+ let saved: EnterpriseAccessPolicyInput | undefined;
+ await page.route(`**${endpoint}`, async route => {
+  if (route.request().method() === 'PUT') {
+   saved = route.request().postDataJSON() as EnterpriseAccessPolicyInput;
+   view = { ...view, policy: { ...view.policy, revision: 'ap_saved', require_sso: saved.require_sso, require_mfa: saved.require_mfa, accepted_amr: saved.accepted_amr, accepted_acr: saved.accepted_acr }, credential_mfa: saved.require_mfa };
+  }
+  await route.fulfill({ headers: { 'Cache-Control': 'no-store' }, json: view });
+ });
+ await page.reload();
+ await expect(section).toContainText('This browser passes the policy.');
+ await expect(section.getByText('pwd, mfa')).toBeVisible();
+ await expect(section).toContainText('Owners with a saved recovery code: 1.');
+ await section.getByLabel('Require SSO for repository access').check();
+ await section.getByLabel('Also require multi-factor sign-in').check();
+ await section.getByLabel('Accepted OIDC amr values (one per line)').fill(' mfa \nmfa\nhwk');
+ page.once('dialog', dialog => { expect(dialog.message()).toContain('CLI tokens and MCP connections'); void dialog.accept(); });
+ await section.getByRole('button', { name: 'Save policy' }).click();
+ await expect(section.getByRole('status').first()).toContainText('Require SSO is on.');
+ expect(saved).toMatchObject({ require_sso: true, require_mfa: true, accepted_amr: ['mfa', 'hwk'], accepted_acr: [] });
+ expect(saved?.revision).toBeTruthy();
+ await page.setViewportSize({ width: 390, height: 844 }); await section.scrollIntoViewIfNeeded();
+ expect(await section.evaluate(el => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
+ await section.screenshot({ path: testInfo.outputPath('require-sso.png') });
  expect(errors).toEqual([]);
 });

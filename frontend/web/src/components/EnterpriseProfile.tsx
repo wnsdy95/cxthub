@@ -79,7 +79,7 @@ function EnterpriseBody({ enterprise }: { enterprise: Enterprise }) {
   <main className="profile-main"><p className="organization-access-note">{t('enterprise.note')}</p>
    <nav className="tabs organization-tabs" aria-label={t('enterprise.tabsAria')}>{tabs.map((item) => <button key={item} type="button" className={`tab${tab === item ? ' on' : ''}`} aria-current={tab === item ? 'page' : undefined} onClick={() => select(item)}>{t(`enterprise.${item}`)}</button>)}</nav>
    {canAdmin && tab !== 'settings' && <EnterpriseAuditSinkBanner id={enterprise.id} onOpen={() => select('settings')} />}
-   {tab === 'identity' && <EnterpriseIdentity id={enterprise.id} owner={role === 'owner'} />}
+   {tab === 'identity' && <EnterpriseIdentity id={enterprise.id} owner={role === 'owner'} admin={canAdmin} />}
    <ErrorText error={error} />
    {tab === 'organizations' && <section><EnterpriseGitHubConnections id={enterprise.id} />
     {role === 'owner' && <JoinRequestForm enterpriseId={enterprise.id} />}
