@@ -2174,6 +2174,30 @@ components:
       properties:
         events: { type: array, items: { $ref: "#/components/schemas/EnterpriseAuditEvent" } }
         next_cursor: { type: string }
+    IPAllowlistEntry:
+      type: object
+      required: [cidr]
+      properties:
+        cidr: { type: string, description: "An IPv4 or IPv6 CIDR prefix or single address; answered masked, in its shortest form (203.0.113.0/24, 2001:db8::/32, 198.51.100.7/32)." }
+        label: { type: string, maxLength: 64, description: One line describing the network. }
+    IPAllowlistView:
+      type: object
+      description: "An enterprise's IP allowlist and how it applies to the request that read it."
+      required: [available, revision, enabled, entries, current_address, current_allowed, address_resolved, can_edit, recovery_ready, max_entries]
+      properties:
+        available: { type: boolean, description: Whether this server keeps IP allowlists (PostgreSQL). }
+        revision: { type: string }
+        enabled: { type: boolean }
+        entries: { type: array, items: { $ref: "#/components/schemas/IPAllowlistEntry" } }
+        updated_by: { type: string }
+        updated_at: { type: string, format: date-time }
+        current_address: { type: string, description: "The client address the server determined for this request; empty when it could not." }
+        current_allowed: { type: boolean, description: Whether the list in force lets that address in (true while the list is off). }
+        address_resolved: { type: boolean }
+        can_edit: { type: boolean, description: The caller is an enterprise owner. }
+        recovery_ready: { type: boolean, description: "The owner holds a saved recovery code, so a list without their address may be confirmed." }
+        repair_until: { type: string, format: date-time, description: "Until then this browser may save the list from outside it (a redeemed owner recovery code)." }
+        max_entries: { type: integer }
     AuditSinkView:
       type: object
       description: "An enterprise's audit sink and how its delivery goes. No sealed value, header value or signing key is ever returned, except signing_secret in the answer that generated it."
@@ -6987,6 +7011,51 @@ paths:
         "401": { description: Authentication required }
         "403": { description: Current enterprise owner or admin required }
         "422": { description: Invalid limit, or a cursor of another enterprise or of an organization }
+  /enterprises/{enterpriseID}/ip-allowlist:
+    get:
+      operationId: getEnterpriseIPAllowlist
+      summary: Read the enterprise's IP allowlist (owner or admin, from any address)
+      parameters:
+        - {"name": "enterpriseID", "in": "path", "required": true, "schema": {"type": "string"}}
+      responses:
+        "200":
+          description: The list, the address the server sees for this request under its trusted-proxy rule, and whether the list in force lets it in; available false when this server keeps no lists. Not cached.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/IPAllowlistView" }
+        "401": { description: Authentication required }
+        "403": { description: Current enterprise owner or admin required }
+    put:
+      operationId: configureEnterpriseIPAllowlist
+      summary: Save the enterprise's IP allowlist (owner)
+      description: "While the list is on, every repository read and write (REST, cxt, MCP) on a repository of one of the enterprise's organizations is refused with 403 enterprise_ip_not_allowed to a client whose address is outside it; reads a public repository grants to everyone are not. Networks are IPv4 or IPv6 CIDR prefixes or single addresses, at most 100, stored masked and deduplicated; an IPv4-mapped IPv6 network is its IPv4 network. While a list is in force, only a request from an address on it, or a browser session within ten minutes of redeeming its owner's recovery code, may save. Turning a list on needs the Enterprise plan (402); changing or turning off a list in place does not. Recorded as enterprise.ip_allowlist.enabled, .disabled or .changed (the new revision), with .allow_all_confirmed, .lockout_confirmed (the address) and .repaired (the address) as they apply. At most 10 changes a minute."
+      parameters:
+        - {"name": "enterpriseID", "in": "path", "required": true, "schema": {"type": "string"}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                enabled: { type: boolean }
+                entries: { type: array, maxItems: 100, items: { $ref: "#/components/schemas/IPAllowlistEntry" } }
+                revision: { type: string, description: "The list's current revision; empty when the enterprise never had one. A stale one is refused (409)." }
+                confirm_allow_all: { type: boolean, description: "Accept a network that matches every address (0.0.0.0/0, ::/0); without it such a list is refused (422 ip_allowlist_allow_all)." }
+                confirm_lockout: { type: boolean, description: "Accept a list that leaves out the saving owner's current address. Only an owner holding a saved recovery code may; otherwise, or without it, such a list is refused (409 ip_allowlist_lockout)." }
+      responses:
+        "200":
+          description: The saved list. Not cached.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/IPAllowlistView" }
+        "401": { description: Authentication required }
+        "402": { description: "enterprise_subscription_required: turning a list on needs the Enterprise plan" }
+        "403": { description: "Current enterprise owner required; or enterprise_ip_not_allowed: the list in force leaves out this address and this browser holds no owner repair session" }
+        "409": { description: "The revision is not the list's current one; or ip_allowlist_lockout: the list leaves out this address" }
+        "422": { description: "An invalid network or description, more than 100 networks, a list turned on without networks; or ip_allowlist_allow_all" }
+        "429": { description: More than 10 changes in a minute }
+        "503": { description: "ip_allowlist_unavailable: no PostgreSQL" }
   /enterprises/{enterpriseID}/audit-sink:
     get:
       operationId: getEnterpriseAuditSink

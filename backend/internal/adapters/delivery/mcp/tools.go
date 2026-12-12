@@ -57,6 +57,9 @@ func (s *Server) runTool(ctx context.Context, user domain.User, name string, raw
 	if err != nil {
 		return "", err
 	}
+	if err := s.checkRepositoryNetwork(ctx, user, repo); err != nil {
+		return "", networkToolError(err)
+	}
 	return s.sessionTool(ctx, user, repo, name, args)
 }
 

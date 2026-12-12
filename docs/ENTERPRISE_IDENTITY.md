@@ -527,6 +527,122 @@ process, which holds the identity key. The API is `GET` and `PUT
 `.../audit-sink/remove`; changes, tests and removals are limited to 10 a
 minute per account.
 
+## IP allowlist
+
+An Enterprise owner keeps a list of networks in **Settings → IP allowlist**.
+While it is on, every repository read and write on a repository of one of the
+enterprise's organizations — on the web, with `cxt` and through MCP — from an
+address outside the list is refused with 403 `enterprise_ip_not_allowed`. The
+web, `cxt` and MCP turn it into a message that names the address the server
+saw and says what to do (connect from an approved network, or ask an
+enterprise owner); `cxt` reports it as `network_not_allowed` (exit code 4) to
+automation. Owners and admins see the list and the address CXTHub sees for
+their browser; only owners change it.
+
+- **The list:** IPv4 and IPv6 networks in CIDR form, or single addresses (a
+  /32 or /128), at most 100, each with an optional one-line description. The
+  server masks host bits and keeps the shortest form (`203.0.113.77/24` is
+  stored as `203.0.113.0/24`) and drops duplicates. An IPv4 address written in
+  IPv6 form (`::ffff:203.0.113.7`), in the list or in a request, is that IPv4
+  address. Zones (`fe80::1%eth0`) and networks wholly inside private, loopback,
+  link-local, shared (100.64.0.0/10), unique-local or multicast ranges are
+  refused: no client of the service is seen there. A network that matches
+  every address (`0.0.0.0/0`, `::/0`) is refused unless the owner confirms it
+  (422 `ip_allowlist_allow_all` until then), and the confirmation is recorded.
+  A list that is on holds at least one network.
+- **What it covers:** every route that names a repository the caller may
+  reach: its sessions, documents, notes, summaries, pushes and uploads (the
+  role-guarded `/api/v1/repos/{id}/...` routes), `cxt` push-origin waits after
+  a Git push, settings and secrets, and the signed-in routes under
+  `/api/v1/repositories/{id}/...` (settings, members, invitations, transfers,
+  notifications, storage, setting requests, team access); and every MCP tool
+  call on such a repository. It applies to people's browser sessions, CLI
+  credentials, MCP tokens, upload tokens and break-glass reads alike, after
+  the ordinary role check, so a caller who may not see a repository learns
+  nothing more. Uploads from cloud machines (CI, hosted agents) come from their
+  provider's addresses: list those too, or they are refused.
+- **What it does not cover:** reads that a public repository gives everyone
+  (anyone can make them from anywhere; writes to a public repository are still
+  covered); lists of repositories and a repository's public profile (its name
+  and description), so a refused member sees which repository refused and why;
+  GitHub's webhooks and the GitHub App's own calls, which come from GitHub, not
+  from people; PayPal's webhooks; repositories outside the enterprise's
+  organizations, personal ones included. Enterprise settings pages stay
+  reachable from any address so owners and admins can see why access fails,
+  but the list itself can be changed only from inside it (below).
+- **Lockout guard:** saving a list that is on and leaves out the saving
+  owner's current address — or saving it from an address the server cannot
+  determine — is refused with 409 `ip_allowlist_lockout`. The owner can add
+  their address (the page offers it), or confirm the list, which is accepted
+  only when the owner holds a saved [owner recovery
+  code](#credential-assessment-and-owner-recovery-preparation): their way back
+  if their network changes. The confirmed save is recorded with the address.
+- **Recovering when the owner's network changes:** while a list is in force,
+  a save from an address outside it is refused (403
+  `enterprise_ip_not_allowed`), whoever sends it. The one exception is an
+  owner repair session: the owner redeems their saved recovery code in
+  **Identity → Owner recovery preparation**, and for at most ten minutes that
+  browser session (not another browser, not a CLI or MCP credential) may save
+  the list. The code is consumed; the change is recorded as
+  `enterprise.ip_allowlist.repaired` with the address. Another owner inside
+  the network can also fix the list. There is no global or operator bypass in
+  the product: an enterprise whose every owner lost both their network and
+  their recovery code needs the operator to change the database row, which is
+  outside the product and not audited by it. Owners of an enterprise without
+  OIDC or SAML cannot prepare a recovery code, so they cannot confirm a list
+  without their own address at all.
+- **Plan:** turning a list on needs the Enterprise subscription (402
+  `enterprise_subscription_required`). Changing or turning off a list in place
+  does not, so a lapsed plan never strands a restriction nobody may lift; the
+  list keeps being enforced while the plan has lapsed.
+- **Audit:** `enterprise.ip_allowlist.enabled`, `.disabled` or `.changed`
+  (the new revision), `.allow_all_confirmed` (the revision),
+  `.lockout_confirmed` and `.repaired` (the address), and `.denied` (the
+  account and the address, or `unknown`). Refusals are recorded at most once
+  per account and address every ten minutes, on all API replicas together.
+  The MCP server's database account is read-only: its refusals are refused
+  and logged by the server, but not recorded in the audit log.
+- **Failure:** a list that cannot be read refuses the request (503
+  `ip_allowlist_unavailable`) rather than letting it through. The FS
+  development store keeps no lists: the page says the server cannot, and
+  nothing is restricted.
+
+### Which address counts
+
+The address is decided once per request, the same way by the API and the MCP
+server, under a trusted-proxy rule set by the operator:
+
+- `CXT_TRUSTED_PROXY_HOPS` is the number of proxies in front of the server
+  (0, the default, for none). Each proxy appends the address that connected to
+  it to `X-Forwarded-For`, so with N proxies the client's address is the Nth
+  entry from the right (all header lines joined in order). Entries further
+  left were written by the client and are never read, so a client cannot choose
+  its address by sending the header. The reference deployment (Vercel's rewrite,
+  then Render's proxy) is expected to need 2; see
+  [Render](../deploy/RENDER.md#upgrading-a-0198-database-to-0199) for how to
+  confirm it.
+- The connecting address must be a trusted proxy: one in
+  `CXT_TRUSTED_PROXY_CIDRS` (a comma-separated list), or by default in the
+  private, loopback, link-local and shared ranges. A request connecting from
+  anywhere else did not come through the proxies; its connecting address is
+  the client's.
+- A chain shorter than N, an entry that is not an IP address, or an address
+  that no client of the public service has (private, loopback, link-local,
+  shared, unique-local) leaves the address undetermined. An enabled list
+  refuses an undetermined address. This is the safe failure of a rule that does
+  not match the proxies: the server never takes a proxy's address for the
+  client's, so "add my address" cannot add the proxy and let everyone in.
+- An invalid setting stops the API and the MCP server at start.
+- The rule holds only if the servers are reachable through those proxies
+  alone. A client that reaches a Render origin (`*.onrender.com`) directly
+  passes fewer proxies than N and could choose the address the server reads.
+  Restricting the origins to the proxy (a private origin, inbound IP rules for
+  the proxy's egress, or a proxy that authenticates to the origin) is an
+  operator step outside this release.
+
+The anonymous request allowance keeps its own rule and still never reads
+forwarding headers.
+
 ## Remaining implementation slices
 
 The credential foundation now persists a separate MCP authorization per consent,
@@ -545,9 +661,10 @@ These are planned boundaries, not enabled policies or delivered SSO features:
 2. Bind the external issuer/subject to an explicitly authenticated existing account;
    never merge accounts solely on matching email. Carry credential-specific
    authentication time and MFA evidence into API, CLI and MCP authorization.
-3. Enforce SSO/MFA/IP/session limits at reads and transaction-time writes. One
-   browser's verification must not silently authorize unrelated long-lived tokens.
-   Preserve a recoverable owner before enforcing or changing policy.
+3. Enforce SSO/MFA/session limits at reads and transaction-time writes (the
+   [IP allowlist](#ip-allowlist) is enforced). One browser's verification must
+   not silently authorize unrelated long-lived tokens. Preserve a recoverable
+   owner before enforcing or changing policy.
 4. Implement SCIM Users/Groups with conditional atomic PATCH and source-specific
    membership grants. Deprovisioning must retain manual/GitHub grants and cannot
    remove the last recovery owner. Advertise only supported SCIM operations.

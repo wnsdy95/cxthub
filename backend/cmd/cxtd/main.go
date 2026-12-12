@@ -17,6 +17,7 @@ import (
 	"strings"
 	"syscall"
 
+	"github.com/wnsdy95/cxthub/backend/internal/adapters/delivery/clientaddress"
 	delivery "github.com/wnsdy95/cxthub/backend/internal/adapters/delivery/http"
 	"github.com/wnsdy95/cxthub/backend/internal/adapters/federation"
 	"github.com/wnsdy95/cxthub/backend/internal/adapters/gitevidence"
@@ -109,6 +110,14 @@ func serve(ctx context.Context, args []string) error {
 	if err := requireAuditSinkRights(ctx, st); err != nil {
 		return err
 	}
+	clientAddresses, err := clientaddress.FromEnv(os.Getenv)
+	if err != nil {
+		return err
+	}
+	if err := requireIPPolicyRights(ctx, idSvc); err != nil {
+		return err
+	}
+	idSvc.WithIPDenialAudit()
 	vault, err := federation.ConfiguredVault(os.Getenv("CXT_IDENTITY_ENCRYPTION_KEY"), os.Getenv("CXT_IDENTITY_ENCRYPTION_KEYRING"))
 	if err != nil {
 		return fmt.Errorf("invalid identity encryption key configuration")
@@ -158,6 +167,7 @@ func serve(ctx context.Context, args []string) error {
 		return err
 	}
 	api.SetDeviceVerificationOrigin(publicURL)
+	api.SetClientAddressResolver(clientAddresses)
 	if githubConnections != nil {
 		returnURL, _ := githubReturnURL(publicURL) // validated during configuration
 		api.SetGitHubConnections(githubConnections, os.Getenv("CXT_GITHUB_APP_WEBHOOK_SECRET"), returnURL)
@@ -304,6 +314,24 @@ func buildReadIndexes(ctx context.Context, args []string) error {
 		log.Printf("read indexes ready: %d documents checked", n)
 	}
 	return err
+}
+
+// requireIPPolicyRights refuses to start the API while its database account
+// lacks the rights of schemas/db/runtime_rights/0199.sql: every repository
+// request reads the enterprise IP allowlists, and refusals are recorded, so
+// without them every repository request would fail. A store without
+// allowlists (the FS development store) needs nothing.
+func requireIPPolicyRights(ctx context.Context, policies interface {
+	IPPolicyRightsMissing(context.Context, bool) ([]string, error)
+}) error {
+	missing, err := policies.IPPolicyRightsMissing(ctx, true)
+	if err != nil {
+		return fmt.Errorf("check the IP allowlist rights: %w", err)
+	}
+	if len(missing) > 0 {
+		return fmt.Errorf("the API's database account lacks %s: run schemas/db/runtime_rights/0199.sql as the migration principal (docs/DATABASE_MIGRATIONS.md, Upgrading to 0199)", strings.Join(missing, ", "))
+	}
+	return nil
 }
 
 // requireAuditSinkRights refuses to start the API while its database account

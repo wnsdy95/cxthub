@@ -18,6 +18,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/wnsdy95/cxthub/backend/internal/adapters/delivery/clientaddress"
 	"github.com/wnsdy95/cxthub/backend/internal/app"
 	"github.com/wnsdy95/cxthub/backend/internal/domain"
 	"github.com/wnsdy95/cxthub/backend/internal/ports/inbound"
@@ -61,6 +62,9 @@ type Server struct {
 	id           IdentityBackend
 	cookie       cookieCfg // session cookie attributes (env injected; tuned per deployment topology)
 	cors         []string  // allowed Origin whitelist (empty reflects requested Origin — dev convenience)
+	// clientAddresses is the trusted-proxy rule that names each request's
+	// client address, for enterprise IP allowlists.
+	clientAddresses clientaddress.Resolver
 }
 
 // cookieCfg are security attributes for session cookies (HttpOnly). Tokens are passed as cookies that JS cannot read.
@@ -158,7 +162,7 @@ func splitCSV(s string) []string {
 // Handler returns an http.Handler with all routes registered (go 1.22+ method-pattern routing).
 func (s *Server) Handler() http.Handler {
 	mux := s.routes()
-	return s.withSecurityHeaders(s.withCORS(s.withCSRF(s.withCorrelation(s.withDocumentIdentityPeer(withRepoIDSource(s.withUploadToken(trackErrors(mux))))))))
+	return s.withSecurityHeaders(s.withCORS(s.withCSRF(s.withCorrelation(s.clientAddresses.Middleware(s.withDocumentIdentityPeer(withRepoIDSource(s.withUploadToken(trackErrors(mux)))))))))
 }
 
 // routes registers every route on a new mux.
@@ -405,6 +409,9 @@ func (err *httpAccessError) Unwrap() error { return err.cause }
 func (s *Server) checkRepoRole(ctx context.Context, repoID domain.ContentHash, min domain.MemberRole) error {
 	repo, repositoryRecord, err := s.authorizeRepoRole(ctx, repoID, min)
 	if err != nil {
+		return err
+	}
+	if err := s.checkRepositoryNetwork(ctx, repositoryRecord, min); err != nil {
 		return err
 	}
 	return s.checkConnectionAddress(ctx, repo, repositoryRecord)
@@ -808,6 +815,14 @@ func mapError(err error) (code string, status int) {
 		return "identity_connection_unavailable", http.StatusServiceUnavailable
 	case errors.Is(err, domain.ErrAuditSinkUnavailable):
 		return "audit_sink_unavailable", http.StatusServiceUnavailable
+	case errors.Is(err, domain.ErrEnterpriseIPNotAllowed):
+		return "enterprise_ip_not_allowed", http.StatusForbidden
+	case errors.Is(err, domain.ErrIPPolicyUnavailable), errors.Is(err, domain.ErrIPPolicyUnreadable):
+		return "ip_allowlist_unavailable", http.StatusServiceUnavailable
+	case errors.Is(err, domain.ErrIPPolicyLockout):
+		return "ip_allowlist_lockout", http.StatusConflict
+	case errors.Is(err, domain.ErrIPPolicyAllowAll):
+		return "ip_allowlist_allow_all", http.StatusUnprocessableEntity
 	case errors.Is(err, domain.ErrVerifiedDomainRequired):
 		return "verified_domain_required", http.StatusConflict
 	case errors.Is(err, domain.ErrRecentIdentityLogin):

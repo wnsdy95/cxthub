@@ -295,6 +295,9 @@ export const api = {
   oidcDisable: (id: string, revision: string) => call<{ status: string }>('POST', `/enterprises/${encodeURIComponent(id)}/oidc/disable`, { revision }),
   oidcAuthorize: (id: string) => call<{ url: string }>('POST', `/enterprises/${encodeURIComponent(id)}/oidc/authorize`, {}),
   enterpriseDomains: (id: string) => call<import('./enterpriseDomains').EnterpriseDomain[]>('GET', `/enterprises/${encodeURIComponent(id)}/domains`),
+  enterpriseIPAllowlist: (id: string) => call<import('./enterpriseIPAllowlist').IPAllowlistView>('GET', `/enterprises/${encodeURIComponent(id)}/ip-allowlist`),
+  configureEnterpriseIPAllowlist: (id: string, input: import('./enterpriseIPAllowlist').IPAllowlistInput) =>
+    call<import('./enterpriseIPAllowlist').IPAllowlistView>('PUT', `/enterprises/${encodeURIComponent(id)}/ip-allowlist`, input),
   enterpriseAuditSink: (id: string) => call<import('./enterpriseAuditSink').AuditSinkView>('GET', `/enterprises/${encodeURIComponent(id)}/audit-sink`),
   configureEnterpriseAuditSink: (id: string, input: import('./enterpriseAuditSink').AuditSinkInput) =>
     call<import('./enterpriseAuditSink').AuditSinkView>('PUT', `/enterprises/${encodeURIComponent(id)}/audit-sink`, input),

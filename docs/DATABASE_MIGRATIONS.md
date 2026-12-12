@@ -55,10 +55,10 @@ and offline tooling; production roots do not receive its apply capability.
 
 ## Current release catalog
 
-This source release requires the complete 197-file SQL bundle, from
-`0001_init.sql` through `0198_enterprise_access_policies.sql` (0186 is not used).
+This source release requires the complete 198-file SQL bundle, from
+`0001_init.sql` through `0199_enterprise_ip_allowlists.sql` (0186 is not used).
 Its catalog digest is
-`f03f8e2c2b2fdca99254808204d81dbf4545661dbcc32981e834622bafb4c072`, matching
+`889e8514791e0db097a76c6947ac3a457815953bdc8cb498c29f86f745f6db14`, matching
 `releasedMigrationCatalogSHA256` in
 `backend/internal/adapters/store/migration_manifest.go`. Ship that exact bundle
 with the corresponding API, MCP, worker and operator artifacts. The current
@@ -815,6 +815,55 @@ with its owners and rights, rotate the epoch of every restored repository as
 for [Upgrading to 0171](#upgrading-to-0171), and start the previous release
 against it. What was written after the backup is lost; the usage comes back
 when each cxt uploads its sessions again.
+
+### Upgrading to 0199
+
+A database that holds 0198 needs only 0199. It adds two empty tables,
+`enterprise_ip_policies` (each enterprise's IP allowlist) and
+`enterprise_ip_denials` (when a refusal of one account and address was last
+recorded in the audit log), and changes no row. From this release the API and
+the MCP server read `enterprise_ip_policies` on every repository request (see
+[IP allowlist](ENTERPRISE_IDENTITY.md#ip-allowlist)). Creating two empty
+tables takes no lock on an existing table and runs in milliseconds, but the
+window is the one for [0187](#upgrading-to-0187): the API and MCP are stopped
+from before `--apply` until the rights step has run.
+
+Apply with the operator image of this release
+(`{"mode":"apply","applied":1,"verified":true}`), run
+`schemas/db/runtime_rights/0199.sql` as the migration principal (one `NOTICE`
+per principal with rights on `repos`), check without `--apply`, and deploy the
+API and MCP of this release. The script gives an account that writes `repos`
+(the API's, the worker's) `SELECT, INSERT, UPDATE` on both tables and `DELETE`
+on `enterprise_ip_denials`; an account that only reads `repos` (the MCP
+server's) `SELECT` on `enterprise_ip_policies` alone. **Without the rights
+step neither service starts**: the API stops with `the API's database account
+lacks SELECT on enterprise_ip_policies, ...: run
+schemas/db/runtime_rights/0199.sql`, the MCP server with the same sentence
+about its own account. Were they to run without them, every repository request
+would fail.
+
+No enterprise has a list after the migration, so nothing is restricted until
+an owner turns one on. Before anyone does, set `CXT_TRUSTED_PROXY_HOPS` on
+both services to the number of proxies in front of them (see [the
+trusted-proxy rule](ENTERPRISE_IDENTITY.md#which-address-counts)): until it
+matches, the servers see every client at a proxy's private address, answer
+that the address cannot be determined, and an enabled list refuses every
+repository request to the enterprise.
+
+To see that it worked, as the operator:
+
+```sql
+SELECT version FROM schema_migrations WHERE version = '0199_enterprise_ip_allowlists.sql';
+SELECT r.rolname, has_table_privilege(r.oid, 'public.enterprise_ip_policies', 'SELECT'),
+       has_table_privilege(r.oid, 'public.enterprise_ip_denials', 'INSERT')
+  FROM pg_roles r
+ WHERE r.oid IN (SELECT (aclexplode(c.relacl)).grantee FROM pg_class c WHERE c.oid = 'public.repos'::regclass);
+```
+
+0199 cannot be rolled back by deploying the previous release: its API, MCP and
+`cxt-admin migrate` verify the migration catalog at start and refuse a
+database that holds 0199 (`schema mismatch`). Going back means restoring the
+backup taken before `--apply`; the lists saved meanwhile are lost with it.
 
 ### Upgrading to 0198
 

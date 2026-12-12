@@ -30,6 +30,7 @@ const (
 	runtimeRights0196 = "../../../../schemas/db/runtime_rights/0196.sql"
 	runtimeRights0197 = "../../../../schemas/db/runtime_rights/0197.sql"
 	runtimeRights0198 = "../../../../schemas/db/runtime_rights/0198.sql"
+	runtimeRights0199 = "../../../../schemas/db/runtime_rights/0199.sql"
 )
 
 var (
@@ -695,4 +696,22 @@ func TestRuntimeRights0198NameTheTablesTheMigrationCreates(t *testing.T) {
 			t.Fatalf("%s deletes from an access policy table", source)
 		}
 	}
+}
+
+// The rights script of migration 0199 names the two tables 0199 creates, and
+// no other, lets writers delete where the server deletes (refusal records
+// older than a day), and gives an account that only reads repos the list of
+// networks but not the refusal records: the read-only MCP server applies
+// the lists and records nothing.
+func TestRuntimeRights0199NameTheTablesTheMigrationCreates(t *testing.T) {
+	want := migrationTables(t, 199, 199)
+	got := runtimeRightsTables(t, runtimeRights0199)
+	slices.Sort(got)
+	if !slices.Equal(want, []string{"enterprise_ip_denials", "enterprise_ip_policies"}) || !slices.Equal(got, want) {
+		t.Fatalf("the script gives rights on\n%v\nthe migration creates\n%v", got, want)
+	}
+	if writers := runtimeRightsWritersOnly(t, runtimeRights0199); !slices.Equal(writers, []string{"enterprise_ip_denials"}) {
+		t.Fatalf("only writers get rights on %v", writers)
+	}
+	checkRuntimeRightsDeletes(t, runtimeRights0199)
 }
