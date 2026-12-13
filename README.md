@@ -306,7 +306,12 @@ the clone. `cxt setup` does not create that file: create it yourself, or run
 `cxt init` once in that folder, which, when the file does not exist yet, fills
 it with the values of 4 or more characters from the folder's `.env`. The CLI
 masks those values, and then applies the pattern scrub of the configured tier,
-before a conversation is uploaded. The file is ignored by Git and is not
+before a conversation is uploaded. Save the file as UTF-8 (a byte order mark
+is fine) or as UTF-16 with a byte order mark, which Windows PowerShell 5.1
+writes with `>`. When the file exists but cannot be read, because another
+program holds it, it is a link or a folder, or it is in another encoding such
+as CP949, no conversation is uploaded until it can be: the session's report
+goes up without it and `cxt push` and `cxt doctor` say why. The file is ignored by Git and is not
 uploaded in plaintext. Shared secret-mask lists are end-to-end encrypted;
 conversations are not, so you trust the server's operator with them.
 

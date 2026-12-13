@@ -241,6 +241,19 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- **Security:** a `.cxtsecrets` that cxt could not read no longer lets a
+  conversation go up with its listed values in the clear. Before, a file
+  saved with a UTF-8 byte order mark left its first value unmasked, one
+  saved as UTF-16 (what Windows PowerShell 5.1 writes with `>`) or in a
+  legacy code page such as CP949 left every value or the non-ASCII ones
+  unmasked, and a file another program held open, a link or a folder in its
+  place counted as no list at all, all without a warning. cxt now reads
+  UTF-8 with or without a byte order mark and UTF-16 with one; any other
+  file that exists but cannot be read stops the upload of the conversation
+  (the report goes up without it, and `cxt push` and `cxt doctor` say why),
+  and the tool's own memory is then left out of the commit summaries.
+  `cxt init` reads a UTF-16 `.env`, and says so instead of writing
+  unreadable bytes into `.cxtsecrets` when `.env` is in another encoding.
 - `cxt doctor` (`cxt segments doctor`) asks Git which of the server's
   commits origin holds with four Git commands in all instead of one for
   each commit. A repository with many sessions took more than a minute on

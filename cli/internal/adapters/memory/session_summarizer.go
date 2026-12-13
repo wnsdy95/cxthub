@@ -14,15 +14,16 @@ import (
 type SessionSummarizer struct {
 	sources   map[domain.ProviderKind]outbound.MemorySource
 	distiller outbound.MemoryDistiller
-	mask      func(folder string, native domain.NativeMemory) domain.NativeMemory
+	mask      func(folder string, native domain.NativeMemory) (domain.NativeMemory, error)
 	// homes are the ways tools write the writer's home folder
 	// (domain.HomeSpellings), each written as ~ in what is summarized.
 	homes []string
 }
 
 // NewSessionSummarizer creates the summarizer. mask hides secret values in
-// the tool's own memory the way the conversation was masked.
-func NewSessionSummarizer(sources map[domain.ProviderKind]outbound.MemorySource, distiller outbound.MemoryDistiller, mask func(folder string, native domain.NativeMemory) domain.NativeMemory) *SessionSummarizer {
+// the tool's own memory the way the conversation was masked; a memory it
+// cannot mask is not used.
+func NewSessionSummarizer(sources map[domain.ProviderKind]outbound.MemorySource, distiller outbound.MemoryDistiller, mask func(folder string, native domain.NativeMemory) (domain.NativeMemory, error)) *SessionSummarizer {
 	home, _ := os.UserHomeDir()
 	return &SessionSummarizer{sources: sources, distiller: distiller, mask: mask, homes: domain.HomeSpellings(home)}
 }
@@ -48,8 +49,9 @@ func (s *SessionSummarizer) Summarize(ctx context.Context, folder string, provid
 	var native *domain.NativeMemory
 	if source := s.sources[provider]; source != nil && folder != "" {
 		if read, found, err := source.ReadNative(ctx, folder, sessionID); err == nil && found {
-			masked := s.mask(folder, read)
-			native = &masked
+			if masked, err := s.mask(folder, read); err == nil {
+				native = &masked
+			}
 		}
 	}
 	digests := make([]domain.MemoryDigest, 0, len(segments))
