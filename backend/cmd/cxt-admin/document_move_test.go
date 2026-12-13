@@ -18,15 +18,19 @@ import (
 
 func TestDocumentMoveOptionsDefaultAndBounds(test *testing.T) {
 	options, err := parseDocumentMoveOptions(nil)
-	if err != nil || options.dryRun || options.limit != 100 || options.coldDays != 30 || options.repo != "" {
+	if err != nil || options.dryRun || options.limit != 100 || options.coldDays != 30 || options.repo != "" || options.after != "" {
 		test.Fatalf("defaults %+v %v", options, err)
 	}
-	repo := domain.HashContent([]byte("repo"))
-	options, err = parseDocumentMoveOptions([]string{"--dry-run", "--limit", "7", "--cold-days", "90", "--repo", string(repo)})
-	if err != nil || !options.dryRun || options.limit != 7 || options.coldDays != 90 || options.repo != repo {
+	repo, after := domain.HashContent([]byte("repo")), domain.HashContent([]byte("after"))
+	options, err = parseDocumentMoveOptions([]string{"--dry-run", "--limit", "7", "--cold-days", "90", "--repo", string(repo), "--after", string(after)})
+	if err != nil || !options.dryRun || options.limit != 7 || options.coldDays != 90 || options.repo != repo || options.after != after {
 		test.Fatalf("options %+v %v", options, err)
 	}
-	for _, args := range [][]string{{"--limit", "0"}, {"--limit", "100001"}, {"--cold-days", "0"}, {"--repo", "repo"}, {"extra"}} {
+	// 0 days keeps no recent session's chunks.
+	if options, err = parseDocumentMoveOptions([]string{"--cold-days", "0"}); err != nil || options.coldDays != 0 {
+		test.Fatalf("--cold-days 0: %+v %v", options, err)
+	}
+	for _, args := range [][]string{{"--limit", "0"}, {"--limit", "100001"}, {"--cold-days", "-1"}, {"--cold-days", "3651"}, {"--repo", "repo"}, {"--after", "next"}, {"extra"}} {
 		if _, err := parseDocumentMoveOptions(args); err == nil {
 			test.Fatal("refused nothing for", args)
 		}
@@ -50,27 +54,26 @@ func TestDocumentMoveNeedsS3UnlessDryRun(test *testing.T) {
 	}
 }
 
-func TestDocumentMoveReportPrintsSessionsThenASummary(test *testing.T) {
+func TestDocumentMoveReportPrintsOneLine(test *testing.T) {
 	var out bytes.Buffer
-	report := store.DocumentMoveReport{DryRun: true, Bodies: 3, Bytes: 300, Sessions: []store.DocumentMoveSession{
-		{RepoID: domain.HashContent([]byte("r")), Provider: domain.ProviderClaude, SessionID: "a", Bodies: 2, Bytes: 200},
-		{RepoID: domain.HashContent([]byte("r")), Provider: domain.ProviderClaude, SessionID: "b", Bodies: 1, Bytes: 100},
-	}}
+	next := domain.HashContent([]byte("next"))
+	report := store.DocumentMoveReport{DryRun: true, RecentSessions: 4, RecentChunks: 40, Kept: 2, Bodies: 3, Bytes: 300, More: true, Next: next}
 	if err := writeDocumentMoveReport(&out, report); err != nil {
 		test.Fatal(err)
 	}
 	lines := strings.Split(strings.TrimSpace(out.String()), "\n")
-	if len(lines) != 3 {
+	if len(lines) != 1 {
 		test.Fatalf("%d lines: %s", len(lines), out.String())
 	}
-	var session map[string]any
-	if err := json.Unmarshal([]byte(lines[0]), &session); err != nil || session["session_id"] != "a" || session["bytes"] != float64(200) {
-		test.Fatal("session line", lines[0], err)
-	}
 	var summary map[string]any
-	if err := json.Unmarshal([]byte(lines[2]), &summary); err != nil || summary["summary"] != true || summary["sessions"] != float64(2) ||
-		summary["bodies"] != float64(3) || summary["bytes"] != float64(300) || summary["dry_run"] != true || summary["moved"] != float64(0) {
-		test.Fatal("summary line", lines[2], err)
+	if err := json.Unmarshal([]byte(lines[0]), &summary); err != nil || summary["dry_run"] != true || summary["recent_sessions"] != float64(4) ||
+		summary["recent_chunks"] != float64(40) || summary["kept"] != float64(2) || summary["bodies"] != float64(3) || summary["bytes"] != float64(300) ||
+		summary["moved"] != float64(0) || summary["more"] != true || summary["next"] != string(next) {
+		test.Fatal("the line", lines[0], err)
+	}
+	out.Reset()
+	if err := writeDocumentMoveReport(&out, store.DocumentMoveReport{Moved: 1}); err != nil || strings.Contains(out.String(), "next") {
+		test.Fatal("a finished run names where to resume", out.String(), err)
 	}
 }
 

@@ -2,12 +2,14 @@ package serverruntime
 
 import (
 	"context"
+	"errors"
 	"sync"
 	"testing"
 	"time"
 
 	"github.com/wnsdy95/cxthub/backend/internal/adapters/store"
 	"github.com/wnsdy95/cxthub/backend/internal/app"
+	"github.com/wnsdy95/cxthub/backend/internal/domain"
 	"github.com/wnsdy95/cxthub/backend/internal/executionprofile"
 	"github.com/wnsdy95/cxthub/backend/internal/ports/outbound"
 )
@@ -36,8 +38,8 @@ func (recording *recordingBodyStore) DeleteQueuedDocumentBodies(context.Context,
 type nopBodies struct{ outbound.DocumentBodyStore }
 
 // With s3 the worker deletes the objects of deleted bodies; it moves bodies
-// only with CXT_DOCUMENT_MOVER=on, and then only those of sessions cold for
-// 30 days, a bounded batch at a time.
+// only with CXT_DOCUMENT_MOVER=on, and then keeps the chunks of sessions
+// updated within 30 days, a bounded batch at a time.
 func TestWorkerDocumentBodyLoopsFollowTheFlags(test *testing.T) {
 	for _, mover := range []bool{false, true} {
 		recording := &recordingBodyStore{}
@@ -66,7 +68,8 @@ func TestWorkerDocumentBodyLoopsFollowTheFlags(test *testing.T) {
 		}
 		for _, options := range recording.moves {
 			cold := time.Since(options.ColdBefore)
-			if options.DryRun || options.Limit != documentMoverBatch || cold < 30*24*time.Hour || cold > 30*24*time.Hour+time.Minute {
+			if options.DryRun || options.Limit != documentMoverBatch || cold < 30*24*time.Hour || cold > 30*24*time.Hour+time.Minute ||
+				options.Recent == nil || options.After != "" || options.RepoID != "" {
 				test.Fatalf("a move pass ran with %+v", options)
 			}
 		}
@@ -134,5 +137,55 @@ func TestAPIRunsDocumentBodyLoopsWithoutExternalWorkers(test *testing.T) {
 	var missing *Runtime
 	if deletion, moving := running(missing.DocumentBodyWorkers()); deletion || moving {
 		test.Fatal("a nil runtime has body loops")
+	}
+}
+
+type scriptedMoves struct {
+	documentBodyWorker
+	reports []store.DocumentMoveReport
+	errs    []error
+	seen    []store.DocumentMoveOptions
+}
+
+func (scripted *scriptedMoves) MoveColdDocumentBodies(_ context.Context, options store.DocumentMoveOptions) (store.DocumentMoveReport, error) {
+	scripted.seen = append(scripted.seen, options)
+	n := len(scripted.seen) - 1
+	return scripted.reports[n], scripted.errs[n]
+}
+
+// The mover keeps its cycle from pass to pass: a full batch resumes after the
+// pass's Next 30 s later with the same record of recent chunks; a pass that
+// fails is tried again from the same place; a finished cycle waits a day and
+// the next one starts from the first body with a new record.
+func TestDocumentMoverPassKeepsItsCycle(test *testing.T) {
+	first, second := domain.HashContent([]byte("first")), domain.HashContent([]byte("second"))
+	failure := errors.New("bucket unavailable")
+	scripted := &scriptedMoves{
+		reports: []store.DocumentMoveReport{{More: true, Next: first}, {}, {More: true, Next: second}, {}, {}},
+		errs:    []error{nil, failure, nil, nil, nil},
+	}
+	pass := documentMoverPass(scripted)
+	want := []struct {
+		pause time.Duration
+		err   error
+	}{{documentMoverBusyPause, nil}, {documentBodyFailurePause, failure}, {documentMoverBusyPause, nil}, {documentMoverCyclePause, nil}, {documentMoverCyclePause, nil}}
+	for i, step := range want {
+		pause, err := pass(context.Background())
+		if pause != step.pause || !errors.Is(err, step.err) {
+			test.Fatalf("pass %d: pause %v, error %v; want %v, %v", i, pause, err, step.pause, step.err)
+		}
+	}
+	seen := scripted.seen
+	afters := []domain.ContentHash{"", first, first, second, ""}
+	for i, options := range seen {
+		if options.After != afters[i] || options.Recent == nil || options.Limit != documentMoverBatch {
+			test.Fatalf("pass %d ran with %+v, want after %q", i, options, afters[i])
+		}
+	}
+	if seen[1].Recent != seen[0].Recent || seen[2].Recent != seen[0].Recent || seen[3].Recent != seen[0].Recent {
+		test.Fatal("a cycle did not keep its record of recent chunks")
+	}
+	if seen[4].Recent == seen[0].Recent {
+		test.Fatal("a new cycle kept the record of the last one")
 	}
 }

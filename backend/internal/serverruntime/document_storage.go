@@ -15,8 +15,8 @@ import (
 type DocumentStorageConfig struct {
 	Storage domain.DocumentStorage
 	S3      objectstore.S3Config
-	// Mover runs the worker's mover of cold chunk bodies
-	// (CXT_DOCUMENT_MOVER=on). It needs s3.
+	// Mover runs the worker's mover of the chunk bodies no recent session
+	// names (CXT_DOCUMENT_MOVER=on). It needs s3.
 	Mover bool
 }
 
