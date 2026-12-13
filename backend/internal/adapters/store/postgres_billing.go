@@ -196,20 +196,22 @@ func (s *PostgresStore) ActiveCountedSubscriptions(ctx context.Context) ([]domai
 		ORDER BY subscription_id`)
 }
 
-func (s *PostgresStore) BillingPromotionUsedByPayer(ctx context.Context, payerID, except string) (bool, error) {
+func (s *PostgresStore) BillingPromotionUsedByPayer(ctx context.Context, payerID, except, environment string) (bool, error) {
 	if payerID == "" {
 		return false, nil
 	}
 	var used bool
 	err := s.db(ctx).QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM billing_subscriptions
-		WHERE provider='paypal' AND payer_id=$1 AND subscription_id<>$2 AND promo AND activated_at IS NOT NULL)`, payerID, except).Scan(&used)
+		WHERE provider='paypal' AND payer_id=$1 AND subscription_id<>$2 AND promo AND activated_at IS NOT NULL
+		  AND ($3<>'live' OR paypal_env IS DISTINCT FROM 'sandbox'))`, payerID, except, environment).Scan(&used)
 	return used, err
 }
 
-func (s *PostgresStore) BillingPromotionUsed(ctx context.Context, account, except string) (bool, error) {
+func (s *PostgresStore) BillingPromotionUsed(ctx context.Context, account, except, environment string) (bool, error) {
 	var used bool
 	err := s.db(ctx).QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM billing_subscriptions
-		WHERE provider='paypal' AND created_by=$1 AND subscription_id<>$2 AND promo AND activated_at IS NOT NULL)`, account, except).Scan(&used)
+		WHERE provider='paypal' AND created_by=$1 AND subscription_id<>$2 AND promo AND activated_at IS NOT NULL
+		  AND ($3<>'live' OR paypal_env IS DISTINCT FROM 'sandbox'))`, account, except, environment).Scan(&used)
 	return used, err
 }
 

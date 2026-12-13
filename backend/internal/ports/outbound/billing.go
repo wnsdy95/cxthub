@@ -187,8 +187,11 @@ type BillingStore interface {
 	// pays.
 	// BillingPromotionUsedByPayer answers whether a PayPal payer had the
 	// launch promotion on a subscription other than except.
-	BillingPromotionUsedByPayer(ctx context.Context, payerID, except string) (bool, error)
-	BillingPromotionUsed(ctx context.Context, account, except string) (bool, error)
+	// Both take billing's PayPal environment: billing that runs in live does
+	// not count the subscriptions recorded as made in the sandbox, which
+	// charged nobody.
+	BillingPromotionUsedByPayer(ctx context.Context, payerID, except, environment string) (bool, error)
+	BillingPromotionUsed(ctx context.Context, account, except, environment string) (bool, error)
 	// BillingStartedAt answers when billing first ran on this database,
 	// storing now the first time.
 	BillingStartedAt(ctx context.Context, now time.Time) (time.Time, error)
