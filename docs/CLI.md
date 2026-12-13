@@ -659,7 +659,11 @@ The conversation is uploaded in documents, one or more per session:
 - The records are read back from where the tool keeps them, converted to one
   format for both tools, and masked by two steps: the values listed
   in `.cxtsecrets`, then the pattern scrub of the repository's `secrets.scrub`
-  tier.
+  tier. `.cxtsecrets` is read as UTF-8, with or without a byte order mark,
+  or as UTF-16 with one. A `.cxtsecrets` that exists but cannot be read (held
+  by another program, a link, a folder, or text in another encoding) stops
+  the conversation: the report is uploaded without it and says why, and the
+  next run uploads it once the file can be read.
 - Each document goes through the existing document path. The server says
   which chunks it lacks, only those are sent, and the server verifies the
   whole document. A session that did not change sends nothing.

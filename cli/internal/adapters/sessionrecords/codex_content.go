@@ -99,7 +99,11 @@ func (c *CodexContent) ReadSessionParts(ctx context.Context, repoRoot string, re
 			// The same two masking steps capture applies: the repository's
 			// listed secret values on the tool's bytes, then the pattern scrub
 			// on events.
-			item.JSON, _ = capture.ScrubSecrets(item.JSON, repoRoot)
+			scrubbed, _, err := capture.ScrubSecrets(item.JSON, repoRoot)
+			if err != nil {
+				return domain.SessionPartsRead{}, err
+			}
+			item.JSON = scrubbed
 			chosen = append(chosen, item)
 		}
 		doc, counts, err := codec.DecodeCodexItemsCounted(chosen, envelope, events)
