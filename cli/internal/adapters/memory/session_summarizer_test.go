@@ -51,9 +51,9 @@ func summarizerConversation(events int) domain.CIRDocument {
 func TestSessionSummarizerDistillsEachSegment(t *testing.T) {
 	source := &summarizerSourceFake{native: domain.NativeMemory{Provider: domain.ProviderClaude, Text: "secret notes"}, found: true}
 	distiller := &summarizerDistillerFake{}
-	mask := func(_ string, native domain.NativeMemory) domain.NativeMemory {
+	mask := func(_ string, native domain.NativeMemory) (domain.NativeMemory, error) {
 		native.Text = "masked notes"
-		return native
+		return native, nil
 	}
 	summarizer := NewSessionSummarizer(map[domain.ProviderKind]outbound.MemorySource{domain.ProviderClaude: source}, distiller, mask)
 	conversation := summarizerConversation(5)
@@ -86,7 +86,7 @@ func TestSessionSummarizerMasksTheWritersHome(t *testing.T) {
 		OpenTasks:          []string{"Clean /home/q/tmp."},
 		TasksAuthoritative: true,
 	}}
-	summarizer := NewSessionSummarizer(nil, distiller, func(_ string, native domain.NativeMemory) domain.NativeMemory { return native })
+	summarizer := NewSessionSummarizer(nil, distiller, func(_ string, native domain.NativeMemory) (domain.NativeMemory, error) { return native, nil })
 	summarizer.homes = []string{"/srv/people/q"}
 	digests, err := summarizer.Summarize(context.Background(), "", domain.ProviderClaude, "session-1", summarizerConversation(1), []domain.EventSpan{{End: 1}})
 	if err != nil || len(digests) != 1 {
@@ -108,7 +108,7 @@ func TestSessionSummarizerMasksTheWritersHome(t *testing.T) {
 	// on a Windows drive also as Git Bash writes it.
 	testenv.SetHome(t, `D:\people\q`)
 	if home, err := os.UserHomeDir(); err == nil && home == `D:\people\q` {
-		windows := NewSessionSummarizer(nil, summarizerDigestFake{digest: domain.MemoryDigest{Summary: `Ran go test in /d/people/q/app and D:\people\q\app.`}}, func(_ string, native domain.NativeMemory) domain.NativeMemory { return native })
+		windows := NewSessionSummarizer(nil, summarizerDigestFake{digest: domain.MemoryDigest{Summary: `Ran go test in /d/people/q/app and D:\people\q\app.`}}, func(_ string, native domain.NativeMemory) (domain.NativeMemory, error) { return native, nil })
 		if digests, err := windows.Summarize(context.Background(), "", domain.ProviderClaude, "session-1", summarizerConversation(1), []domain.EventSpan{{End: 1}}); err != nil || len(digests) != 1 || digests[0].Summary != `Ran go test in ~/app and ~\app.` {
 			t.Fatalf("a Windows home: %+v %v", digests, err)
 		}
@@ -121,21 +121,21 @@ func TestSessionSummarizerGoesOnWithoutTheToolsMemory(t *testing.T) {
 		"it cannot be read": {err: errors.New("unreadable")},
 	} {
 		distiller := &summarizerDistillerFake{}
-		summarizer := NewSessionSummarizer(map[domain.ProviderKind]outbound.MemorySource{domain.ProviderClaude: source}, distiller, func(_ string, native domain.NativeMemory) domain.NativeMemory { return native })
+		summarizer := NewSessionSummarizer(map[domain.ProviderKind]outbound.MemorySource{domain.ProviderClaude: source}, distiller, func(_ string, native domain.NativeMemory) (domain.NativeMemory, error) { return native, nil })
 		if _, err := summarizer.Summarize(context.Background(), "/work/app", domain.ProviderClaude, "session-1", summarizerConversation(3), []domain.EventSpan{{End: 3}}); err != nil || !reflect.DeepEqual(distiller.native, []string{"none"}) {
 			t.Fatalf("%s: %v with %v", name, err, distiller.native)
 		}
 	}
 	// A tool with no memory source, and a session with no folder, are distilled from the conversation alone.
 	distiller := &summarizerDistillerFake{}
-	summarizer := NewSessionSummarizer(nil, distiller, func(_ string, native domain.NativeMemory) domain.NativeMemory { return native })
+	summarizer := NewSessionSummarizer(nil, distiller, func(_ string, native domain.NativeMemory) (domain.NativeMemory, error) { return native, nil })
 	if _, err := summarizer.Summarize(context.Background(), "", domain.ProviderCodex, "thread-1", summarizerConversation(1), []domain.EventSpan{{End: 1}}); err != nil || !reflect.DeepEqual(distiller.native, []string{"none"}) {
 		t.Fatalf("no source: %v with %v", err, distiller.native)
 	}
 }
 
 func TestSessionSummarizerRefusesWhatItCannotWriteDown(t *testing.T) {
-	keep := func(_ string, native domain.NativeMemory) domain.NativeMemory { return native }
+	keep := func(_ string, native domain.NativeMemory) (domain.NativeMemory, error) { return native, nil }
 	for name, span := range map[string]domain.EventSpan{
 		"a segment with no event":              {Start: 1, End: 1},
 		"a segment before the conversation":    {Start: -1, End: 2},
@@ -157,5 +157,19 @@ func TestSessionSummarizerRefusesWhatItCannotWriteDown(t *testing.T) {
 	cancel()
 	if _, err := NewSessionSummarizer(nil, &summarizerDistillerFake{}, keep).Summarize(cancelled, "/work/app", domain.ProviderClaude, "session-1", summarizerConversation(3), []domain.EventSpan{{End: 3}}); !errors.Is(err, context.Canceled) {
 		t.Fatalf("a cancelled run: %v", err)
+	}
+}
+
+// A memory that cannot be masked is not given to the distiller: the segment
+// alone is summarized.
+func TestSessionSummarizerLeavesOutAMemoryItCannotMask(t *testing.T) {
+	source := &summarizerSourceFake{native: domain.NativeMemory{Provider: domain.ProviderClaude, Text: "secret notes"}, found: true}
+	distiller := &summarizerDistillerFake{}
+	unmaskable := func(_ string, _ domain.NativeMemory) (domain.NativeMemory, error) {
+		return domain.NativeMemory{}, errors.New(".cxtsecrets could not be read")
+	}
+	digests, err := NewSessionSummarizer(map[domain.ProviderKind]outbound.MemorySource{domain.ProviderClaude: source}, distiller, unmaskable).Summarize(context.Background(), "/work/app", domain.ProviderClaude, "session-1", summarizerConversation(3), []domain.EventSpan{{End: 3}})
+	if err != nil || len(digests) != 1 || !reflect.DeepEqual(distiller.native, []string{"none"}) {
+		t.Fatalf("digests %+v, distilled with %v, %v", digests, distiller.native, err)
 	}
 }
