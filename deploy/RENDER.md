@@ -564,7 +564,7 @@ References: [Render free limits](https://render.com/docs/free),
 
 1. Import the root `render.yaml` as a Render Blueprint. It declares two paid
    web services (`pro`: API 4 GB; `standard`: MCP 2 GB) and a PostgreSQL 16
-   `0.1c-256mb` instance in Singapore.
+   `0.1c-256mb` instance in Oregon.
    Review current plans before provisioning; these are starting sizes, not a
    production load guarantee. Use the same region for services and database.
 2. Enter `CXT_FIREBASE_PROJECT` and `CXT_PUBLIC_URL` on the API service. The latter
