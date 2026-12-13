@@ -29,7 +29,7 @@ services:
     dockerfilePath: ./deploy/cleanup.Dockerfile
     dockerContext: .
     plan: starter
-    region: singapore
+    region: oregon
     # Once a year at most; it is meant to be run by hand and then deleted.
     schedule: "0 0 1 1 *"
     envVars:
@@ -56,7 +56,7 @@ services:
     dockerfilePath: ./deploy/read-index.Dockerfile
     dockerContext: .
     plan: starter
-    region: singapore
+    region: oregon
     # Once a year at most; it is meant to be run by hand and then deleted.
     schedule: "0 0 1 1 *"
     envVars:

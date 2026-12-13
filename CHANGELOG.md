@@ -211,6 +211,11 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- The Render Blueprints (`render.yaml` and the one-off jobs in `deploy/`)
+  name the Oregon region, where the hosted API, MCP server and database now
+  run, and the database's real name, `cxthub_postgres_sjxc`. A job in
+  another region than the database cannot reach it over Render's private
+  network.
 - A cxt for Windows checks for updates against the release's second signed
   statement, `cxt-release-2.txt`, which lists the Windows programs, instead
   of `cxt-release.txt`, which does not; it never falls back to the other.
