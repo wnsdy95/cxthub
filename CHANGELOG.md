@@ -277,6 +277,20 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   saved as UTF-8 with a byte order mark or as UTF-16 with one (as Windows
   PowerShell 5 writes it); the file is written back as UTF-8. UTF-16 without a byte order
   mark is said to be so instead of "not JSON".
+- When Git refuses to work in a folder, `cxt setup`, `cxt push`, `cxt doctor`
+  and the other commands that read the repository now say why, in Git's own
+  words, instead of "not a git repository". The common case is a checkout
+  owned by another user account, which Git refuses as "dubious ownership"
+  and which `git config --global --add safe.directory <folder>` allows, as
+  Git's message says. A missing `git` program is said as such.
+- Sessions that Claude Code or Codex recorded in a worktree reached through
+  a link are found: on Windows, a junction to the repository's folder or to
+  a folder above it (`C:\work` pointing at `D:\src`), and on macOS and Linux,
+  a symbolic link. cxt compares the folder that holds the session's `.git`
+  with the repository's worktrees as folders, not by how their paths are
+  spelled, and reports the session in that worktree. A link to a folder
+  inside a worktree, and a folder that no longer exists, are still not
+  found this way; network folders (`\\server\share`) are not looked at.
 - Billing that runs in live no longer counts a launch promotion had on a
   subscription recorded as made in the PayPal sandbox, which charged nobody:
   the account that bought it, its PayPal payer and its space keep the

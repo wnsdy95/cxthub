@@ -2,6 +2,7 @@ package gitctx
 
 import (
 	"context"
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -28,7 +29,7 @@ func ResolveRepositoryRoots(ctx context.Context, cwd string) (RepositoryRoots, e
 		return RepositoryRoots{}, ctx.Err()
 	}
 	if err != nil || worktree == "" {
-		return RepositoryRoots{}, domain.ErrNotGitRepo
+		return RepositoryRoots{}, notGitRepo(err)
 	}
 	worktree = canonicalRoot(worktree)
 
@@ -44,7 +45,7 @@ func ResolveRepositoryRoots(ctx context.Context, cwd string) (RepositoryRoots, e
 			return RepositoryRoots{}, ctx.Err()
 		}
 		if err != nil || common == "" {
-			return RepositoryRoots{}, domain.ErrNotGitRepo
+			return RepositoryRoots{}, notGitRepo(err)
 		}
 		if !filepath.IsAbs(common) {
 			common = filepath.Join(worktree, common)
@@ -212,4 +213,40 @@ func canonicalRoot(path string) string {
 		path = real
 	}
 	return filepath.Clean(path)
+}
+
+// gitRefusal is a folder Git does not work in although it may be in a
+// repository, with Git's own words. It is still domain.ErrNotGitRepo to
+// the code that asks, which does what it does outside a repository, but
+// what a person reads names the cause: most often Git's check that the
+// repository belongs to the user running it ("dubious ownership"), which a
+// repository made by another account, an administrator's shell or a drive
+// from another computer trips, and whose message says how to trust it.
+type gitRefusal struct{ reason string }
+
+func (e *gitRefusal) Error() string {
+	return "Git does not work in this folder: " + e.reason
+}
+
+func (e *gitRefusal) Unwrap() error { return domain.ErrNotGitRepo }
+
+// notGitRepo is the error of a rev-parse that failed: domain.ErrNotGitRepo
+// when Git says the folder is in no repository, and otherwise the reason
+// Git gave, or that Git could not be run.
+func notGitRepo(err error) error {
+	if errors.Is(err, exec.ErrNotFound) {
+		return &gitRefusal{reason: "the git program was not found; install Git and make sure it is on PATH"}
+	}
+	var exit *exec.ExitError
+	if !errors.As(err, &exit) {
+		return domain.ErrNotGitRepo
+	}
+	said := strings.TrimSpace(string(exit.Stderr))
+	if said == "" || strings.Contains(said, "not a git repository") {
+		return domain.ErrNotGitRepo
+	}
+	if len(said) > 2000 {
+		said = said[:2000] + "..."
+	}
+	return &gitRefusal{reason: said}
 }

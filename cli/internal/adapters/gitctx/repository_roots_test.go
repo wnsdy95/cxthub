@@ -6,6 +6,8 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
+	"strings"
 	"testing"
 	"time"
 
@@ -183,5 +185,40 @@ func TestResolveRepositoryRootsSharesSetUpWorktreeOfBareRepository(t *testing.T)
 	gitTestRun(t, third, "-c", "user.name=t", "-c", "user.email=t@example.test", "commit", "-q", "-m", "tracked cxt")
 	if roots, err := ResolveRepositoryRoots(ctx, second); err != nil || roots.SharedRoot != canonicalRoot(second) {
 		t.Fatalf("a tracked .cxt in a sibling was shared: %+v %v", roots, err)
+	}
+}
+
+// A repository Git refuses to work in, because another user owns it, is
+// said with Git's own reason and the way to trust it, not as no repository;
+// to the code that asks it is still no repository.
+func TestRepositoryRootsSayWhyGitRefusesAFolder(t *testing.T) {
+	if runtime.GOOS == "windows" || os.Geteuid() != 0 {
+		t.Skip("needs to make a folder another user owns")
+	}
+	t.Setenv("GIT_CONFIG_GLOBAL", os.DevNull)
+	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
+	t.Setenv("SUDO_UID", "")
+	repo := t.TempDir()
+	if out, err := exec.Command("git", "init", "-q", repo).CombinedOutput(); err != nil {
+		t.Fatalf("git init: %v %s", err, out)
+	}
+	if err := filepath.Walk(repo, func(path string, _ os.FileInfo, err error) error {
+		if err != nil {
+			return err
+		}
+		return os.Lchown(path, 65534, 65534)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	_, err := ResolveRepositoryRoots(context.Background(), repo)
+	if !errors.Is(err, domain.ErrNotGitRepo) {
+		t.Fatalf("not taken as no repository by the code that asks: %v", err)
+	}
+	if !strings.Contains(err.Error(), "dubious ownership") || !strings.Contains(err.Error(), "safe.directory") {
+		t.Fatalf("the reason is not said: %v", err)
+	}
+	// A folder in no repository is said as before.
+	if _, err := ResolveRepositoryRoots(context.Background(), t.TempDir()); err != domain.ErrNotGitRepo {
+		t.Fatalf("no repository: %v", err)
 	}
 }

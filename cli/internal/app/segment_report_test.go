@@ -73,3 +73,29 @@ func TestSegmentReportStopsOnAReadError(t *testing.T) {
 		t.Fatalf("cancelled: %v", err)
 	}
 }
+
+func TestSegmentReportPlacesWorkInAFolderAToolReachedThroughALink(t *testing.T) {
+	git := &segmentGitFake{records: domain.GitRecords{Root: "/work/app", Worktrees: []domain.RecordedWorktree{
+		{Root: "/work/app", Main: true, Current: "main"},
+		{Root: "/work/app-feature", Current: "feature"},
+	}}}
+	session := domain.RecordedSession{Provider: domain.ProviderClaude, ID: "c1", Scope: domain.SessionScopeFolder,
+		Items: []domain.RecordedItem{{ID: "m1", AtMs: 1000, Folder: "/links/feature/pkg"}}}
+	batch := domain.SessionRecordBatch{Sessions: []domain.RecordedSession{session}}
+	batch.AddFolderAliases(domain.FolderAlias{Folder: "/links/feature", Root: "/work/app-feature"})
+	service := NewSegmentReportService(git, &segmentSourceFake{batch: batch})
+	inputs, err := service.read(context.Background(), "/work/app")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := inputs.Git.Worktrees[1].Aliases; !reflect.DeepEqual(got, []string{"/links/feature"}) || len(inputs.Git.Worktrees[0].Aliases) != 0 {
+		t.Fatalf("worktrees = %+v", inputs.Git.Worktrees)
+	}
+	report := domain.BuildSegmentReport(inputs)
+	if len(report.Sessions) != 1 || report.Sessions[0].Uncommitted == nil {
+		t.Fatalf("report sessions = %+v", report.Sessions)
+	}
+	if places := report.Sessions[0].Uncommitted.Places; len(places) != 1 || places[0].Worktree != "/work/app-feature" || places[0].Branch != "feature" {
+		t.Fatalf("places = %+v", places)
+	}
+}

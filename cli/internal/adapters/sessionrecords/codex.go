@@ -253,7 +253,9 @@ const codexItemBatch = 100
 func (r *CodexRecords) ReadSessionRecords(ctx context.Context, scope domain.SessionRecordScope) (domain.SessionRecordBatch, error) {
 	state := latestVersionedFile(r.home, "state_", ".sqlite")
 	if r.cache == "" || state == "" {
-		batch, _, err := r.read(ctx, scope, newScopeMemo(scope))
+		inScope := newScopeMemo(scope)
+		batch, _, err := r.read(ctx, scope, inScope)
+		inScope.giveAliases(&batch)
 		return batch, err
 	}
 	return r.readWithCache(ctx, scope, state, latestVersionedFile(r.home, "thread_history_", ".sqlite"))
