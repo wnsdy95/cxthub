@@ -1246,10 +1246,12 @@ said. `checked` lists what was looked at, so that no finding means something.
 | `weak-link` | a commit is linked to a session by the fallback rule, not by a printed commit number | none: it is something to check |
 | `not-on-server` | a session of this computer is not on the server, and the refusal when the server refused its last upload from here | `cxt segments push <tool> <session>`; none when that refusal is one another upload meets again |
 | `server-behind` | the server holds fewer records of a session than this computer | `cxt segments push <tool> <session>` |
+| `conversation-not-uploaded` | the last upload of a session from this computer could not send its conversation, and why, as the log under `.cxt/sessions` says: the report went up without it, or the server kept its earlier report and conversation; such a session is not said `server-behind` or `summary-missing` besides | `cxt segments push <tool> <session>` once what stops it is put right |
 | `not-replaced` | the server's report of a session holds records the report built now leaves out, how many, from when to when and why, so no upload replaces it; for records that belong to a session the server did not take, what the log here last says of that session | `git worktree add <folder>` when a file of the session that worked in a removed worktree holds them all, `cxt segments push` when they belong to a session the run did not send, none when they belong to a session the server did not store for a reason the next upload or that session's own fix puts right (put that session right first), otherwise `cxt segments push <tool> <session> --drop-missing`, only to give those records up: so too when they belong to a session the server refused for a reason another upload meets again, or one removed from the server (allowing that one again also keeps them, and uploads it) |
 | `server-differs` | the report on the server is not the one this computer last sent | `cxt segments push <tool> <session>` |
 | `converted-on-server` | the server converted conversations this computer sent in the earlier manifest-root format (something to know) | `cxt segments push` |
 | `push-not-seen` | a commit is on origin here, but the server has not seen it on GitHub | `cxt segments refresh` |
+| `push-not-read-yet` | a commit came onto origin here less than 2 minutes ago, as Git's records of origin's branches say by this computer's clock, and the server has not read it from GitHub yet (something to know) | none: the doctor run again in a minute says whether it has |
 | `github-not-connected` | the server has a GitHub App and this repository is not connected to it | none: a maintainer of the repository opens the page the finding names |
 | `summary-missing` | a session has no summary at one of its commits | `cxt segments push <tool> <session>` |
 | `removed` | a session was removed from the server | `cxt segments allow <tool> <session>` |
@@ -1270,9 +1272,10 @@ said. `checked` lists what was looked at, so that no finding means something.
 | `agent-hooks-off` | `cxt hooks uninstall --user` took the hooks in the home folder out, and setup leaves them out (something to know) | `cxt hooks install --user` |
 | `cxt-rosetta` | this is the Intel build running under Rosetta; its next update installs the Apple silicon build | `cxt update` |
 
-More than ten sessions that are not on the server, or more than ten whose
-report on the server is not the one this computer last sent, are counted in
-one finding whose command is `cxt segments push`, not listed one by one; in
+More than ten sessions that are not on the server, more than ten whose
+report on the server is not the one this computer last sent, or more than ten
+whose last upload could not send the conversation, are counted in one finding
+whose command is `cxt segments push`, not listed one by one; in
 `--json` such a finding names each session in `sessions`.
 
 `converted-on-server` is one finding for every session whose report the server

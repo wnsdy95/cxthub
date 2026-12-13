@@ -24,6 +24,8 @@ type SegmentCareService struct {
 	reports  inbound.SegmentReporter
 	facts    func(ctx context.Context, cwd string) SegmentLocalFacts
 	onOrigin func(ctx context.Context, cwd string, commits []string) map[string]bool
+	// recentlyOnOrigin is set by WithRecentlyOnOrigin.
+	recentlyOnOrigin func(ctx context.Context, cwd string, commits []string, within time.Duration, now time.Time) map[string]bool
 }
 
 // SegmentLocalFacts is what this computer says about uploading from the
@@ -63,6 +65,15 @@ func (s *SegmentCareService) WithServer(removals outbound.SegmentCareRemote, rep
 // which commits a remote-tracking branch of origin holds through onOrigin.
 func (s *SegmentCareService) WithLocalFacts(reports inbound.SegmentReporter, facts func(context.Context, string) SegmentLocalFacts, onOrigin func(context.Context, string, []string) map[string]bool) *SegmentCareService {
 	s.reports, s.facts, s.onOrigin = reports, facts, onOrigin
+	return s
+}
+
+// WithRecentlyOnOrigin adds what says which of the commits a branch of origin
+// holds came onto it in this clone within a time before now, by this
+// computer's clock, so that a push the server has not read a moment after it
+// is not yet a problem.
+func (s *SegmentCareService) WithRecentlyOnOrigin(recently func(context.Context, string, []string, time.Duration, time.Time) map[string]bool) *SegmentCareService {
+	s.recentlyOnOrigin = recently
 	return s
 }
 
@@ -114,6 +125,19 @@ func (s *SegmentCareService) Diagnose(ctx context.Context, cwd string) (domain.S
 					}
 				}
 				in.OnOrigin = s.onOrigin(ctx, cwd, commits)
+				// Only the commits the server has not seen on origin are
+				// asked about, so Git runs for this only when one is.
+				var unseen []string
+				for _, session := range server.Sessions {
+					for _, commit := range session.Commits {
+						if in.OnOrigin[commit.SHA] && !domain.SeenOnRemote(commit.OnRemote, commit.Copies) {
+							unseen = append(unseen, commit.SHA)
+						}
+					}
+				}
+				if len(unseen) > 0 && s.recentlyOnOrigin != nil {
+					in.RecentlyOnOrigin = s.recentlyOnOrigin(ctx, cwd, unseen, domain.PushReadGrace, in.Now)
+				}
 			}
 		}
 	}
