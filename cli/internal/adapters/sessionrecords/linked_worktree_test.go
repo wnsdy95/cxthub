@@ -9,8 +9,15 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/wnsdy95/cxthub-cli/internal/adapters/platform"
 	"github.com/wnsdy95/cxthub-cli/internal/domain"
 )
+
+// key spells a folder as cxt gives folders to the readers and in scopes
+// (platform.FolderKey): C:/... on Windows.
+func key(parts ...string) string {
+	return platform.FolderKey(filepath.Join(parts...))
+}
 
 // linkedCheckouts makes, under a new folder, a repository with a main
 // worktree app and a linked worktree feature, another repository other, and
@@ -48,7 +55,7 @@ func linkedCheckouts(t *testing.T) (real, link string) {
 
 func TestClaudeRecordsFindSessionsInAWorktreeReachedThroughALink(t *testing.T) {
 	real, link := linkedCheckouts(t)
-	app, feature := filepath.Join(real, "app"), filepath.Join(real, "feature")
+	app, feature := key(real, "app"), key(real, "feature")
 	projects := t.TempDir()
 	writeClaudeFile(t, filepath.Join(projects, "-link-app", "linked.jsonl"),
 		claudeUser("l1", "linked", "p1", 0, filepath.Join(link, "app", "pkg"), "main", "work through the link"),
@@ -63,7 +70,7 @@ func TestClaudeRecordsFindSessionsInAWorktreeReachedThroughALink(t *testing.T) {
 		claudeUser("g1", "gone", "p1", 0, filepath.Join(link, "gone"), "main", "a folder that is not there"),
 	)
 	writeClaudeFile(t, filepath.Join(projects, "-real-app", "direct.jsonl"),
-		claudeUser("d1", "direct", "p1", 0, app, "main", "the worktree as Git names it"),
+		claudeUser("d1", "direct", "p1", 0, filepath.Join(real, "app"), "main", "the worktree as Git names it"),
 	)
 	scope := domain.SessionRecordScope{Folders: []string{app, feature}}
 	batch, err := NewClaudeRecords(projects).ReadSessionRecords(context.Background(), scope)
@@ -80,7 +87,7 @@ func TestClaudeRecordsFindSessionsInAWorktreeReachedThroughALink(t *testing.T) {
 	}
 	aliases := batch.FolderAliases()
 	slices.SortFunc(aliases, func(a, b domain.FolderAlias) int { return strings.Compare(a.Folder, b.Folder) })
-	want := []domain.FolderAlias{{Folder: filepath.Join(link, "app"), Root: app}, {Folder: filepath.Join(link, "feature"), Root: feature}}
+	want := []domain.FolderAlias{{Folder: key(link, "app"), Root: app}, {Folder: key(link, "feature"), Root: feature}}
 	if !reflect.DeepEqual(aliases, want) {
 		t.Fatalf("aliases = %+v, want %+v", aliases, want)
 	}
@@ -89,7 +96,7 @@ func TestClaudeRecordsFindSessionsInAWorktreeReachedThroughALink(t *testing.T) {
 	direct := domain.SessionRecordScope{Folders: []string{app, feature}}
 	only := t.TempDir()
 	writeClaudeFile(t, filepath.Join(only, "-real-app", "direct.jsonl"),
-		claudeUser("d1", "direct", "p1", 0, filepath.Join(app, "pkg"), "main", "inside"),
+		claudeUser("d1", "direct", "p1", 0, filepath.Join(real, "app", "pkg"), "main", "inside"),
 	)
 	batch, err = NewClaudeRecords(only).ReadSessionRecords(context.Background(), direct)
 	if err != nil {
@@ -102,21 +109,21 @@ func TestClaudeRecordsFindSessionsInAWorktreeReachedThroughALink(t *testing.T) {
 
 func TestALinkToAnotherRepositoryIsNotAWorktree(t *testing.T) {
 	real, link := linkedCheckouts(t)
-	memo := newScopeMemo(domain.SessionRecordScope{Folders: []string{filepath.Join(real, "app")}})
-	if memo.holds(filepath.Join(link, "other")) || memo.holds(filepath.Join(link, "feature")) {
+	memo := newScopeMemo(domain.SessionRecordScope{Folders: []string{key(real, "app")}})
+	if memo.holds(key(link, "other")) || memo.holds(key(link, "feature")) {
 		t.Fatal("a folder outside the scope's worktrees was held")
 	}
-	if !memo.holds(filepath.Join(link, "app", "pkg")) {
+	if !memo.holds(key(link, "app", "pkg")) {
 		t.Fatal("the scope's worktree through the link was not held")
 	}
-	if len(memo.aliases) != 1 || memo.aliases[0] != (domain.FolderAlias{Folder: filepath.Join(link, "app"), Root: filepath.Join(real, "app")}) {
+	if len(memo.aliases) != 1 || memo.aliases[0] != (domain.FolderAlias{Folder: key(link, "app"), Root: key(real, "app")}) {
 		t.Fatalf("aliases = %+v", memo.aliases)
 	}
 }
 
 func TestCodexRecordsFindThreadsInAWorktreeReachedThroughALink(t *testing.T) {
 	real, link := linkedCheckouts(t)
-	app, feature := filepath.Join(real, "app"), filepath.Join(real, "feature")
+	app, feature := key(real, "app"), key(real, "feature")
 	home := codexHome(t, "state_5.sqlite", "thread_history_1.sqlite")
 	fixture := &codexFixture{
 		threads: []map[string]any{
@@ -143,7 +150,7 @@ func TestCodexRecordsFindThreadsInAWorktreeReachedThroughALink(t *testing.T) {
 	}
 	aliases := batch.FolderAliases()
 	slices.SortFunc(aliases, func(a, b domain.FolderAlias) int { return strings.Compare(a.Folder, b.Folder) })
-	want := []domain.FolderAlias{{Folder: filepath.Join(link, "app"), Root: app}, {Folder: filepath.Join(link, "feature"), Root: feature}}
+	want := []domain.FolderAlias{{Folder: key(link, "app"), Root: app}, {Folder: key(link, "feature"), Root: feature}}
 	if !reflect.DeepEqual(aliases, want) {
 		t.Fatalf("aliases = %+v, want %+v", aliases, want)
 	}
