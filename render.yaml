@@ -6,7 +6,7 @@ services:
     runtime: docker
     # Large verified documents exceed 512 MB; review staging headroom before launch.
     plan: pro
-    region: singapore
+    region: oregon
     dockerfilePath: ./deploy/Dockerfile
     dockerContext: .
     healthCheckPath: /healthz
@@ -43,7 +43,7 @@ services:
     runtime: docker
     # Includes headroom for cold document-index reads after a data transfer.
     plan: standard
-    region: singapore
+    region: oregon
     dockerfilePath: ./deploy/Dockerfile.mcp
     dockerContext: .
     healthCheckPath: /healthz
@@ -70,9 +70,9 @@ services:
           property: connectionString
 databases:
   - name: cxthub-postgres
-    region: singapore
+    region: oregon
     plan: 0.1c-256mb
     postgresMajorVersion: "16"
-    databaseName: cxthub_postgres
+    databaseName: cxthub_postgres_sjxc
     user: cxthub_postgres_user
     ipAllowList: []
