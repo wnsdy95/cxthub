@@ -188,7 +188,8 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 - Cold conversation chunk bodies can be kept in the S3 bucket of
   `CXT_DOCUMENT_STORAGE=s3`. The chunks that the report of a session updated
-  within 30 days names stay in PostgreSQL; every other stored chunk body can
+  within 30 days names stay in PostgreSQL (`CXT_DOCUMENT_MOVER_COLD_DAYS`, 0
+  to 3650, sets the days for the worker; 0 keeps none); every other stored chunk body can
   move, including those of documents no stored report names any more, and
   only bodies every grant names as a chunk: manifests, memory, session
   reports, summaries and the indexes stay in PostgreSQL. A moved body keeps its `blobs` row, grants and

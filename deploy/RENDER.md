@@ -459,7 +459,8 @@ document-move` (first with `--dry-run`, which counts the bodies and bytes
 that would move and writes nothing) or sets `CXT_DOCUMENT_MOVER=on` on the
 worker, which then walks the bodies once a day, at most 500 a pass, 30 s
 apart, and moves every chunk body that no session updated within 30 days
-names. Setting it back to `off` stops moving; moved bodies stay in the bucket and keep being
+names (`CXT_DOCUMENT_MOVER_COLD_DAYS`, 0 to 3650, sets the days; 0 keeps
+none). Setting it back to `off` stops moving; moved bodies stay in the bucket and keep being
 read from it, so `s3` must stay on every service from the first move on.
 `cxt-admin document-orphans` compares the rows with the bucket, read only,
 and needs `s3:ListBucket` on the prefix. See
@@ -802,7 +803,7 @@ settings at startup, logs `document storage: s3 (...)`, reads moved bodies
 from the bucket, and lets the worker delete the objects of deleted ones. Bodies
 move only with `cxt-admin document-move` or `CXT_DOCUMENT_MOVER=on` on the
 worker: every chunk body that the report of no session updated within 30
-days names, and only bodies every grant names as a chunk. Manifests, memory,
+days (`CXT_DOCUMENT_MOVER_COLD_DAYS`) names, and only bodies every grant names as a chunk. Manifests, memory,
 session reports, summaries and the search, read and range indexes stay in
 PostgreSQL, and a moved body keeps counting toward storage.
 `cxt-admin document-storage-check` checks a bucket and its credentials from
