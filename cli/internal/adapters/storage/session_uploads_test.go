@@ -225,6 +225,59 @@ func TestSessionUploadFilesKeepWhatWasSent(t *testing.T) {
 	}
 }
 
+// The folder that holds .cxt is asked once for a folder while cxt is set up
+// there: a run reads and writes the records of every session through it, and
+// each question runs Git. A folder where cxt is not set up is asked again,
+// since setup may set it up during the run, and so is one whose .cxt/HEAD
+// is gone.
+func TestSessionUploadFilesAskForTheirFolderOnceWhileSetUp(t *testing.T) {
+	root := t.TempDir()
+	asked, setUp := 0, false
+	files := NewSessionUploadFiles(func(context.Context, string) (string, bool) {
+		asked++
+		return root, setUp
+	})
+	ctx := context.Background()
+	for range 3 {
+		if keys, err := files.ListSessionUploads(ctx, "/work/app"); err != nil || keys != nil {
+			t.Fatalf("not set up: %v %v", keys, err)
+		}
+	}
+	if asked != 3 {
+		t.Fatalf("not set up, asked %d times", asked)
+	}
+	if err := os.MkdirAll(filepath.Join(root, ".cxt"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, ".cxt", "HEAD"), []byte("ref: refs/heads/main\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	asked, setUp = 0, true
+	key := domain.SessionUploadKey{Provider: domain.ProviderClaude, SessionID: "session-1"}
+	for range 3 {
+		if _, err := files.ListSessionUploads(ctx, "/work/app"); err != nil {
+			t.Fatal(err)
+		}
+		// No record is kept of the session: only the question counts.
+		_, _ = files.ReadSessionUpload(ctx, "/work/app", key, false)
+	}
+	if asked != 1 {
+		t.Fatalf("set up, asked %d times", asked)
+	}
+	// Another folder is asked about on its own.
+	if _, err := files.ListSessionUploads(ctx, "/work/other"); err != nil || asked != 2 {
+		t.Fatalf("another folder: asked %d times, %v", asked, err)
+	}
+	// Once .cxt/HEAD is gone, the folder is asked about again.
+	if err := os.Remove(filepath.Join(root, ".cxt", "HEAD")); err != nil {
+		t.Fatal(err)
+	}
+	setUp = false
+	if keys, err := files.ListSessionUploads(ctx, "/work/app"); err != nil || keys != nil || asked != 3 {
+		t.Fatalf("after .cxt/HEAD is gone: asked %d times, %v %v", asked, keys, err)
+	}
+}
+
 // The documents of a copy are written before the report that names them,
 // and the files of the documents it no longer names are removed only after
 // the report: a copy that cannot be written stays the copy kept before,

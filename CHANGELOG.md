@@ -258,6 +258,14 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   commits origin holds with four Git commands in all instead of one for
   each commit. A repository with many sessions took more than a minute on
   Windows, where starting a process is slow.
+- `cxt push`, `cxt doctor`, `cxt log` and the collector ask Git where the
+  repository and its `.cxt` folder are once for each folder in a run,
+  instead of three times for every session whose records they read or
+  write. In a repository with 420 sessions `cxt log` ran Git 1,260 times and
+  now 4, and `cxt doctor` 1,309 times and now 23; on Windows, where starting
+  a process takes about 50 ms, that was a minute. What Git said is asked
+  again when the folder, its worktree or the Git directory is gone, and a
+  folder where cxt is not set up is asked each time.
 - `cxt doctor` no longer says a push is unseen when the server
   finished reading GitHub while the diagnosis was reading the server: when
   the server last read GitHub is read before its sessions, so the time it

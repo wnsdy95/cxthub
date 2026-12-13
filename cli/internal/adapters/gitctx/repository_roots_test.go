@@ -222,3 +222,58 @@ func TestRepositoryRootsSayWhyGitRefusesAFolder(t *testing.T) {
 		t.Fatalf("no repository: %v", err)
 	}
 }
+
+// What Git says of a folder is asked once in a run: the answer is kept while
+// the folder, its worktree and the Git directory are there, and a folder
+// that was never answered, or whose worktree is gone, is asked again. With no
+// git program to ask, only what was answered before is known.
+func TestResolveRepositoryRootsAsksGitOncePerFolder(t *testing.T) {
+	base := t.TempDir()
+	primary, linked := filepath.Join(base, "primary"), filepath.Join(base, "linked")
+	if err := os.MkdirAll(filepath.Join(primary, "sub"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	gitTestRun(t, primary, "init", "-q", "-b", "main")
+	gitTestRun(t, primary, "-c", "user.name=cxt test", "-c", "user.email=cxt@example.test", "commit", "-q", "--allow-empty", "-m", "first")
+	gitTestRun(t, primary, "worktree", "add", "-q", linked)
+	ctx := context.Background()
+	first, err := ResolveRepositoryRoots(ctx, primary)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fromLinked, err := ResolveRepositoryRoots(ctx, linked)
+	if err != nil || fromLinked.SharedRoot != first.SharedRoot || fromLinked.WorktreeRoot == first.WorktreeRoot {
+		t.Fatalf("linked worktree: %+v %v (primary %+v)", fromLinked, err, first)
+	}
+
+	t.Setenv("PATH", t.TempDir())
+	for _, folder := range []string{primary, linked} {
+		again, err := ResolveRepositoryRoots(ctx, folder)
+		if err != nil {
+			t.Fatalf("%s was asked of Git again: %v", folder, err)
+		}
+		if folder == primary && again != first || folder == linked && again != fromLinked {
+			t.Fatalf("%s: %+v", folder, again)
+		}
+	}
+	// A folder never asked about is asked, and without Git that fails.
+	if _, err := ResolveRepositoryRoots(ctx, filepath.Join(primary, "sub")); err == nil {
+		t.Fatal("a folder never asked about was answered without Git")
+	}
+	// A cancelled run gets its cancellation, not what is known.
+	cancelled, cancel := context.WithCancel(ctx)
+	cancel()
+	if _, err := ResolveRepositoryRoots(cancelled, primary); !errors.Is(err, context.Canceled) {
+		t.Fatalf("cancelled: %v", err)
+	}
+	// A worktree that is gone is asked about again.
+	if err := os.RemoveAll(linked); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(linked, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ResolveRepositoryRoots(ctx, linked); err == nil {
+		t.Fatal("a removed worktree was answered from what was known")
+	}
+}

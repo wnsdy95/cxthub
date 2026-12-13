@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"sync"
 
 	"github.com/wnsdy95/cxthub-cli/internal/adapters/providerfs"
 	"github.com/wnsdy95/cxthub-cli/internal/domain"
@@ -35,11 +36,42 @@ type SessionUploadFiles struct {
 	// root gives the folder that holds the repository's .cxt folder, and
 	// false where cxt is not set up.
 	root func(ctx context.Context, cwd string) (string, bool)
+	// found is, for each folder asked about, the folder root named while
+	// cxt is set up there. A run reads and writes the records of every
+	// session through the same folder, and asking root again runs Git three
+	// times for each: more than a minute for a repository with hundreds of
+	// sessions on Windows, where starting a process is slow. A folder where
+	// cxt is not set up is asked again, since cxt setup may set it up during
+	// the run.
+	mu    sync.Mutex
+	found map[string]string
 }
 
 // NewSessionUploadFiles keeps records under the folder root names.
 func NewSessionUploadFiles(root func(ctx context.Context, cwd string) (string, bool)) *SessionUploadFiles {
-	return &SessionUploadFiles{root: root}
+	return &SessionUploadFiles{root: root, found: map[string]string{}}
+}
+
+// rootOf is root, asked once for each folder while the folder it named
+// still holds .cxt/HEAD.
+func (f *SessionUploadFiles) rootOf(ctx context.Context, cwd string) (string, bool) {
+	f.mu.Lock()
+	root, found := f.found[cwd]
+	f.mu.Unlock()
+	if found && ctx.Err() == nil {
+		if info, err := os.Lstat(filepath.Join(root, ".cxt", "HEAD")); err == nil && info.Mode().IsRegular() {
+			return root, true
+		}
+	}
+	root, ok := f.root(ctx, cwd)
+	f.mu.Lock()
+	if ok {
+		f.found[cwd] = root
+	} else {
+		delete(f.found, cwd)
+	}
+	f.mu.Unlock()
+	return root, ok
 }
 
 const (
@@ -209,7 +241,7 @@ func sessionUploadDir(key domain.SessionUploadKey) (string, error) {
 }
 
 func (f *SessionUploadFiles) place(ctx context.Context, cwd string, key domain.SessionUploadKey) (root, dir string, ok bool, err error) {
-	root, ok = f.root(ctx, cwd)
+	root, ok = f.rootOf(ctx, cwd)
 	if !ok {
 		return "", "", false, nil
 	}
@@ -333,7 +365,7 @@ func (f *SessionUploadFiles) LogSessionAction(ctx context.Context, cwd string, k
 // ListSessionUploads names every session a record is kept for, by tool then
 // identifier.
 func (f *SessionUploadFiles) ListSessionUploads(ctx context.Context, cwd string) ([]domain.SessionUploadKey, error) {
-	root, ok := f.root(ctx, cwd)
+	root, ok := f.rootOf(ctx, cwd)
 	if !ok {
 		return nil, nil
 	}
