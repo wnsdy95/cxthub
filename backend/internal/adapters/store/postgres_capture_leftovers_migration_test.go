@@ -196,8 +196,8 @@ func TestPGDropCaptureLeftoversKeepsWhatStays(test *testing.T) {
 	before := captureLeftoverImage(test, ctx, storage)
 
 	users := captureLeftoverText(test, ctx, storage, `SELECT count(*)::text FROM users`)
-	if n, err := storage.ApplyPublicMigrations(ctx, bundle); err != nil || n != 30 {
-		test.Fatal("apply 0171 to 0201 with the operator path", n, err)
+	if n, err := storage.ApplyPublicMigrations(ctx, bundle); err != nil || n != 31 {
+		test.Fatal("apply 0171 to 0202 with the operator path", n, err)
 	}
 	// 0184 adds a column no repository has a value in: no retention period.
 	if set := captureLeftoverText(test, ctx, storage, `SELECT count(*)::text FROM repositories WHERE replaced_report_retention_days IS NOT NULL`); set != "0" {
