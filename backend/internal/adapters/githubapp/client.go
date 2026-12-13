@@ -406,16 +406,21 @@ func (c *Client) InstallationToken(ctx context.Context, id int64) (string, error
 	if err != nil {
 		return "", err
 	}
-	var out struct {
-		Token   string    `json:"token"`
-		Expires time.Time `json:"expires_at"`
+	out, err := c.mintReadToken(ctx, jwt, id, installationTokenPermissions)
+	var failure *domain.GitHubError
+	if errors.As(err, &failure) && failure.Status == http.StatusUnprocessableEntity {
+		// The installation was not granted every permission asked for: an
+		// account that is not an organization has no organization Members,
+		// and an installation can lag behind new App permissions until its
+		// owner accepts them. Ask for read access within what it holds.
+		var granted installation
+		err = c.appAuthFailure(c.request(ctx, "GET", fmt.Sprintf("%s/app/installations/%d", c.api, id), jwt, "app", nil, &granted), "installation")
+		if err == nil {
+			out, err = c.mintReadToken(ctx, jwt, id, readWithin(granted.Permissions))
+		}
 	}
-	err = c.request(ctx, "POST", fmt.Sprintf("%s/app/installations/%d/access_tokens", c.api, id), jwt, "installation:"+strconv.FormatInt(id, 10), map[string]any{}, &out)
 	if err != nil {
 		return "", c.appAuthFailure(err, "installation_token")
-	}
-	if out.Token == "" || !out.Expires.After(time.Now()) {
-		return "", domain.ErrIntegrity
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -430,16 +435,59 @@ func (c *Client) InstallationToken(ctx context.Context, id int64) (string, error
 	return out.Token, nil
 }
 
+// installationTokenPermissions is what every installation token asks for:
+// read access, and only to what the server reads. Metadata reads a repository
+// and the installation's repository list, Contents its branches and commits,
+// Pull requests its pull requests, and organization Members its teams. The App
+// may hold more, or write access; a token the server uses never does.
+var installationTokenPermissions = map[string]string{"metadata": "read", "contents": "read", "pull_requests": "read", "members": "read"}
+
+// readWithin narrows installationTokenPermissions to what an installation was
+// granted. Metadata is always asked for: GitHub grants it to every App.
+func readWithin(granted map[string]string) map[string]string {
+	out := map[string]string{"metadata": "read"}
+	for name := range installationTokenPermissions {
+		switch granted[name] {
+		case "read", "write", "admin":
+			out[name] = "read"
+		}
+	}
+	return out
+}
+
+// mintReadToken asks GitHub for an installation token with permissions and
+// refuses one that GitHub says can do more than read.
+func (c *Client) mintReadToken(ctx context.Context, jwt string, id int64, permissions map[string]string) (out struct {
+	Token       string            `json:"token"`
+	Expires     time.Time         `json:"expires_at"`
+	Permissions map[string]string `json:"permissions"`
+}, err error) {
+	err = c.request(ctx, "POST", fmt.Sprintf("%s/app/installations/%d/access_tokens", c.api, id), jwt, "installation:"+strconv.FormatInt(id, 10), map[string]any{"permissions": permissions}, &out)
+	if err != nil {
+		return out, err
+	}
+	if out.Token == "" || !out.Expires.After(time.Now()) {
+		return out, domain.ErrIntegrity
+	}
+	for _, level := range out.Permissions {
+		if level != "read" {
+			return out, domain.ErrIntegrity
+		}
+	}
+	return out, nil
+}
+
 type account struct {
 	ID    int64  `json:"id"`
 	Login string `json:"login"`
 	Type  string `json:"type"`
 }
 type installation struct {
-	ID        int64      `json:"id"`
-	AppID     int64      `json:"app_id"`
-	Account   account    `json:"account"`
-	Suspended *time.Time `json:"suspended_at"`
+	ID          int64             `json:"id"`
+	AppID       int64             `json:"app_id"`
+	Account     account           `json:"account"`
+	Suspended   *time.Time        `json:"suspended_at"`
+	Permissions map[string]string `json:"permissions"`
 }
 
 func (i installation) domain() domain.GitHubInstallation {
