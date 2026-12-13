@@ -226,6 +226,12 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - The pricing page and the checkout say that a PayPal account registered in
   South Korea cannot pay for now: PayPal does not allow payments between two
   accounts registered in Korea.
+- The server asks GitHub for read-only installation tokens, limited to
+  Metadata, Contents, Pull requests and organization Members, even when its
+  GitHub App holds more. An installation without one of these (a personal
+  account has no organization Members) gets read access to what it holds. A
+  token GitHub issues with more than read access is refused and not used.
+  The server only ever reads from GitHub, so nothing it does changes.
 
 ### Removed
 
