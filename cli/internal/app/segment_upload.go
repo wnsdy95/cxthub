@@ -140,7 +140,8 @@ func (s *SegmentUploadService) WithRecordGuard(remote outbound.AnchoredStoredRem
 
 // WithUploadRecords also keeps, in the repository's .cxt folder, a copy of
 // what is sent for each session and a log of the uploads. The copies are a
-// record to compare the server with; no run reads them.
+// record to compare the server with. The collector reads only the log, for a
+// refusal that pauses a session (domain.PausedByRefusal).
 func (s *SegmentUploadService) WithUploadRecords(records outbound.SessionUploadRecords, clock func() time.Time) *SegmentUploadService {
 	s.uploadRecords, s.clock = records, clock
 	return s
@@ -484,6 +485,19 @@ func refusedSessionReport(err error) bool {
 	}
 	code := status.StatusCode()
 	return code == 409 || code == 413 || code == 422
+}
+
+// refusalCode names a refusal of a report for the session's log: the
+// server's code, or its HTTP status when it gave none.
+func refusalCode(err error) string {
+	if code := serverCode(err); code != "" {
+		return code
+	}
+	var status statusCodeError
+	if errors.As(err, &status) {
+		return fmt.Sprintf("status %d", status.StatusCode())
+	}
+	return "refused"
 }
 
 // serverCode is the server's code for a refusal, such as content_not_held
@@ -1053,6 +1067,44 @@ func (s *SegmentUploadService) push(ctx context.Context, cwd string, auto *colle
 		if auto != nil {
 			remembered = auto.state.Sessions[key]
 		}
+		// refusal is the server's code for a refusal of the report that
+		// another upload meets again, which the session's log keeps.
+		refusal := ""
+		// paused holds the session back, before anything of it is sent, when
+		// the run is automatic and the session's log says the server refused
+		// its report for a reason another upload meets again: uploading its
+		// conversation again would only leave documents on the server that
+		// no report names (domain.PausedByRefusal).
+		pausedAsked, pausedNow := false, false
+		paused := func() bool {
+			if pausedAsked {
+				return pausedNow
+			}
+			pausedAsked = true
+			if auto == nil || s.uploadRecords == nil {
+				return false
+			}
+			sessionKey := domain.SessionUploadKey{Provider: upload.Provider, SessionID: upload.SessionID}
+			kept, err := s.uploadRecords.ReadSessionUpload(ctx, cwd, sessionKey, false)
+			if err != nil {
+				return false
+			}
+			entry, until, ok := domain.PausedByRefusal(kept.Log, s.timeNow(), s.version)
+			if !ok {
+				return false
+			}
+			pausedNow = true
+			if session.Content == domain.SegmentContentNotUploaded {
+				result.ContentNotUploaded--
+			}
+			session.Content, session.ContentReason = "", ""
+			session.State, session.Reason = domain.SegmentPushRefused, domain.PausedReason(sessionKey, entry, until)
+			result.Refused++
+			result.Paused++
+			refusedForGood[key] = true
+			result.Sessions = append(result.Sessions, session)
+			return true
+		}
 		// A server that refused where reports were worked is sent them
 		// without it, and they are remembered so, until it is asked again.
 		if withoutOrigin {
@@ -1127,7 +1179,7 @@ func (s *SegmentUploadService) push(ctx context.Context, cwd string, auto *colle
 			}
 			if !reused {
 				// The conversation is about to be read back and sent.
-				if heldAgain() {
+				if paused() || heldAgain() {
 					continue
 				}
 				if rebuilt, err := consider(); err != nil {
@@ -1194,7 +1246,7 @@ func (s *SegmentUploadService) push(ctx context.Context, cwd string, auto *colle
 		var receipt domain.AnchoredSessionReceipt
 		if !known {
 			// The report is about to be sent.
-			if heldAgain() {
+			if paused() || heldAgain() {
 				continue
 			}
 			if rebuilt, err := consider(); err != nil {
@@ -1286,6 +1338,9 @@ func (s *SegmentUploadService) push(ctx context.Context, cwd string, auto *colle
 			session.State, session.Reason = domain.SegmentPushRefused, err.Error()
 			result.Refused++
 			refusedForGood[key] = serverCode(err) != "content_not_held"
+			if refusedForGood[key] {
+				refusal = refusalCode(err)
+			}
 			// The report did not go up, so it is no report on the server
 			// without its conversation.
 			if session.Content == domain.SegmentContentNotUploaded {
@@ -1346,6 +1401,9 @@ func (s *SegmentUploadService) push(ctx context.Context, cwd string, auto *colle
 				At: s.clock().UTC().Format(time.RFC3339Nano), Automatic: auto != nil,
 				Report: session.State, Revision: session.Revision, ReportHash: domain.Fingerprint(upload.Body), ServerHash: receipt.BodyHash, Reason: session.Reason,
 				Content: session.Content, ContentReason: session.ContentReason, Summaries: session.Summaries, SummaryReason: session.SummaryReason,
+			}
+			if refusal != "" {
+				entry.Refusal, entry.Cxt = refusal, s.version
 			}
 			if session.Lacking != nil && (session.State == domain.SegmentPushStored || session.State == domain.SegmentPushUnchanged) {
 				// What replacing the report dropped from the server.

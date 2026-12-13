@@ -394,6 +394,9 @@ func DiagnoseSegments(in SegmentDiagnosisInput) SegmentDiagnosis {
 	}
 	sort.Slice(keys, func(i, j int) bool { return name(keys[i]) < name(keys[j]) })
 	var absent, differs, converted []SessionUploadKey
+	// pausedKeys names the sessions a finding already says the collector
+	// sends nothing of, after a refusal.
+	pausedKeys := map[SessionUploadKey]bool{}
 	noCopy := 0
 	for _, key := range keys {
 		session := local[key]
@@ -522,7 +525,26 @@ func DiagnoseSegments(in SegmentDiagnosisInput) SegmentDiagnosis {
 					why, fix = why+"; another upload meets the same refusal", ""
 				}
 			}
+			if _, until, paused := RefusalPause(kept[key].Log, in.Now); paused {
+				pausedKeys[key] = true
+				why, fix = why+"; "+pausedWhy(until), "cxt segments push "+name(key)
+			}
 			add(SegmentFinding{Code: "not-on-server", Problem: true, Session: ptrKey(key), What: name(key) + " is not on the server", Why: why, Fix: fix})
+		}
+	}
+	// A session the server holds an earlier report of, whose newer report
+	// it refused: the collector sends nothing of it for now.
+	for _, key := range keys {
+		if pausedKeys[key] {
+			continue
+		}
+		if _, there := listed[key]; !there {
+			continue
+		}
+		if line, until, paused := RefusalPause(kept[key].Log, in.Now); paused {
+			add(SegmentFinding{Code: "upload-paused", Problem: true, Session: ptrKey(key),
+				What: "the server keeps an earlier report of " + name(key) + " and refused the last upload from this computer: " + line.Reason,
+				Why:  pausedWhy(until), Fix: "cxt segments push " + name(key)})
 		}
 	}
 	if noCopy > 0 {
@@ -546,6 +568,13 @@ func DiagnoseSegments(in SegmentDiagnosisInput) SegmentDiagnosis {
 	}
 	sort.SliceStable(out.Findings, func(i, j int) bool { return out.Findings[i].Problem && !out.Findings[j].Problem })
 	return out
+}
+
+// pausedWhy says what the collector does with a session after the server
+// refused its report for a reason another upload meets again.
+func pausedWhy(until time.Time) string {
+	return "the collector uploads nothing more of it, so that no conversation document goes up that no report names, until " + until.UTC().Format(time.RFC3339) +
+		" or a newer cxt; once the cause is fixed (the session's owner, its size, or the server's limit), a push by hand sends it at once"
 }
 
 func ptrKey(key SessionUploadKey) *SessionUploadKey { return &key }
