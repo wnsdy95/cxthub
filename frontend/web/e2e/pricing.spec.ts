@@ -369,11 +369,11 @@ test('the questions open and close from the keyboard and answer what the terms a
   const unexpected = await installApiFixture(page, signedOutApi({ body: live }));
   await page.goto('/pricing');
   const questions = page.locator('.pricing-question');
-  await expect(questions).toHaveCount(6);
+  await expect(questions).toHaveCount(7);
   await expect(page.locator('.pricing-question summary')).toHaveText([
-    'How do I add seats?', 'Does my plan renew automatically?', 'How do I cancel?', 'Can I get a refund?', 'What happens when I go over the storage limit?', 'How do I pay?',
+    'Are public repositories free?', 'How do I add seats?', 'Does my plan renew automatically?', 'How do I cancel?', 'Can I get a refund?', 'What happens when I go over the storage limit?', 'How do I pay?',
   ]);
-  for (let i = 0; i < 6; i++) await expect(questions.nth(i)).not.toHaveAttribute('open', '');
+  for (let i = 0; i < 7; i++) await expect(questions.nth(i)).not.toHaveAttribute('open', '');
   const refund = questions.filter({ hasText: 'Can I get a refund?' });
   await expect(refund.getByText('Payments are not refunded')).toBeHidden();
   await tabTo(page, refund.locator('summary'));
