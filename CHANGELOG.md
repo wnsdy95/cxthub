@@ -254,7 +254,14 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   and the tool's own memory is then left out of the commit summaries.
   `cxt init` reads a UTF-16 `.env`, and says so instead of writing
   unreadable bytes into `.cxtsecrets` when `.env` is in another encoding.
-
+- `cxt doctor` (`cxt segments doctor`) asks Git which of the server's
+  commits origin holds with four Git commands in all instead of one for
+  each commit. A repository with many sessions took more than a minute on
+  Windows, where starting a process is slow.
+- `cxt doctor` no longer says a push is unseen when the server
+  finished reading GitHub while the diagnosis was reading the server: when
+  the server last read GitHub is read before its sessions, so the time it
+  names is never newer than the sessions it compares.
 - Billing that runs in live no longer counts a launch promotion had on a
   subscription recorded as made in the PayPal sandbox, which charged nobody:
   the account that bought it, its PayPal payer and its space keep the

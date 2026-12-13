@@ -131,13 +131,17 @@ func (s *SegmentCareService) readServer(ctx context.Context, cwd string, report 
 	}
 	id := string(repo.ID)
 	server := &domain.SegmentDiagnosisServer{Summarized: map[string]map[string]bool{}}
+	// When the server last read GitHub is read before the sessions, so the
+	// sessions are at least as new as that read. Read after them, a read
+	// that finished in between gave a time after the push next to sessions
+	// from before it, and a push the server had seen was said unseen.
+	if server.RemoteSyncedAt, err = s.removals.ReadRemoteGitSyncedAt(ctx, id); err != nil {
+		return nil, err
+	}
 	if server.Sessions, err = s.removals.ListAnchoredSessions(ctx, id); err != nil {
 		return nil, err
 	}
 	if server.Removed, err = s.removals.ListRemovedAnchoredSessions(ctx, id); err != nil {
-		return nil, err
-	}
-	if server.RemoteSyncedAt, err = s.removals.ReadRemoteGitSyncedAt(ctx, id); err != nil {
 		return nil, err
 	}
 	if server.GitHub, err = s.removals.ReadGitHubConnection(ctx, id); err != nil {
