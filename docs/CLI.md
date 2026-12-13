@@ -659,7 +659,11 @@ The conversation is uploaded in documents, one or more per session:
 - The records are read back from where the tool keeps them, converted to one
   format for both tools, and masked by two steps: the values listed
   in `.cxtsecrets`, then the pattern scrub of the repository's `secrets.scrub`
-  tier.
+  tier. `.cxtsecrets` is read as UTF-8, with or without a byte order mark,
+  or as UTF-16 with one. A `.cxtsecrets` that exists but cannot be read (held
+  by another program, a link, a folder, or text in another encoding) stops
+  the conversation: the report is uploaded without it and says why, and the
+  next run uploads it once the file can be read.
 - Each document goes through the existing document path. The server says
   which chunks it lacks, only those are sent, and the server verifies the
   whole document. A session that did not change sends nothing.
@@ -1768,6 +1772,19 @@ write errors stop the command with a nonzero exit and preserve their typed
 cause. Bundles applied before a later failure remain applied; the error reports
 that partial progress. Other HTTP failures, including an unclassified 404,
 are not treated as an empty settings bundle.
+
+A folder is replaced whole: the team's copy is written beside it and then
+moved into place, so a failure leaves the folder as it was. On Windows a
+folder cannot be moved while a program has a file in it open, or while a
+terminal or editor has its current folder inside it; the error says so, and
+the command can be run again once that program is closed.
+
+When the team's `.claude/` replaces one whose `settings.json` held cxt's
+hooks, `pull` (and `cxt setup`) put the hooks back in the team's
+`settings.json`, so that sessions are still read. A `.claude/` without cxt's
+hooks is not given them by `pull`.
+
+`restore` names each folder it could not restore, and exits nonzero.
 
 ### `cxt secrets`
 

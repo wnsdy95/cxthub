@@ -10,10 +10,13 @@ package cli
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"path/filepath"
+	"strings"
 	"time"
 
+	"github.com/wnsdy95/cxthub-cli/internal/adapters/agenthooks"
 	"github.com/wnsdy95/cxthub-cli/internal/adapters/capture"
 	"github.com/wnsdy95/cxthub-cli/internal/adapters/providerfs"
 	"github.com/wnsdy95/cxthub-cli/internal/domain"
@@ -76,6 +79,73 @@ func rememberSettings(ctx context.Context, c *Container, cwd, note string) func(
 	}
 }
 
+// teamSettings is what applyTeamSettings did.
+type teamSettings struct {
+	// Applied counts the files written, Kinds the folders replaced, in order.
+	Applied int
+	Kinds   []string
+	Files   map[string]int
+	// Err is the folder that could not be replaced, with why; the folders
+	// before it stay replaced.
+	Err error
+	// Hooks is set when the team's .claude replaced one that held cxt's
+	// hooks: what putting them back did, and HooksErr why it failed.
+	Hooks    *agenthooks.EnsureResult
+	HooksErr error
+}
+
+// applyTeamSettings replaces the settings folders with the team's, keeps
+// the folders as they were on the stack of backups when anything was
+// replaced, and keeps cxt's hooks: a team's .claude made before cxt was set
+// up holds none, and replacing the folder took away the hooks this
+// computer's .claude/settings.json had, so that no session was read
+// any more. A folder the team has none of is not an error.
+func applyTeamSettings(ctx context.Context, c *Container, cwd, repoID, note string) teamSettings {
+	out := teamSettings{Files: map[string]int{}}
+	claudeSettings := filepath.Join(cwd, ".claude", "settings.json")
+	present, _ := agenthooks.Present(claudeSettings, "claude", agenthooks.ScopeProject)
+	keep := rememberSettings(ctx, c, cwd, note)
+	for _, kind := range []string{"claude", "agents", "codex"} {
+		n, err := applySettings(ctx, c, cwd, repoID, kind)
+		if errors.Is(err, domain.ErrNotFound) {
+			continue
+		}
+		if err != nil {
+			out.Err = fmt.Errorf(".%s: %w", kind, err)
+			break
+		}
+		if n > 0 {
+			out.Applied += n
+			out.Kinds = append(out.Kinds, kind)
+			out.Files[kind] = n
+		}
+	}
+	if out.Applied == 0 {
+		return out
+	}
+	keep()
+	if out.Files["claude"] > 0 && len(present) > 0 {
+		result, err := mergeAgentHooks(claudeSettings, "claude")
+		out.Hooks, out.HooksErr = &result, err
+	}
+	return out
+}
+
+// describeKeptHooks is the line that says what putting cxt's hooks back in
+// the team's .claude/settings.json did, with its mark; empty when nothing
+// was to be put back.
+func describeKeptHooks(r teamSettings) (mark, line string) {
+	switch {
+	case r.Hooks == nil:
+		return "", ""
+	case r.HooksErr != nil:
+		return setupMissing, fmt.Sprintf("cxt's hooks were not put back in the team's .claude/settings.json: %v; run cxt setup again", r.HooksErr)
+	case r.Hooks.Changed():
+		return setupDone, "cxt's hooks put back in .claude/settings.json: the team's has none (git commit to share them with the team)"
+	}
+	return setupDone, "cxt's hooks are in the team's .claude/settings.json"
+}
+
 // currentSettingsHashes stores the current folder state as an object and returns the hash (returns "" if none).
 func currentSettingsHashes(ctx context.Context, c *Container, cwd string) (claude, agents, codex domain.ContentHash) {
 	put := func(kind string) domain.ContentHash {
@@ -118,7 +188,10 @@ func restoreSettingsBackup(ctx context.Context, c *Container, cwd string, idx in
 	target := backups[idx]
 	curClaude, curAgents, curCodex := currentSettingsHashes(ctx, c, cwd)
 	backups = append([]settingsBackup{{At: time.Now().UTC(), Note: "restore previous state", Claude: curClaude, Agents: curAgents, Codex: curCodex}}, backups...)
-	_ = saveBackups(cwd, backups)
+	if err := saveBackups(cwd, backups); err != nil {
+		return fmt.Errorf("nothing was restored: the folders as they are now could not be kept first: %w", err)
+	}
+	var failed []string
 	for _, pair := range []struct {
 		kind string
 		h    domain.ContentHash
@@ -128,11 +201,20 @@ func restoreSettingsBackup(ctx context.Context, c *Container, cwd string, idx in
 		}
 		bundle, err := c.SettingsObjects.GetSettingsObject(ctx, pair.h)
 		if err != nil {
+			fmt.Printf("✗ .%s/ was not restored: its backup %s could not be read: %v\n", pair.kind, shortHash(pair.h), err)
+			failed = append(failed, "."+pair.kind)
 			continue
 		}
-		if n, werr := capture.WriteSettingsDir(cwd, pair.kind, pair.h, bundle); werr == nil {
-			fmt.Printf("restored .%s/ (%d files)\n", pair.kind, n)
+		n, werr := capture.WriteSettingsDir(cwd, pair.kind, pair.h, bundle)
+		if werr != nil {
+			fmt.Printf("✗ .%s/ was not restored: %v\n", pair.kind, werr)
+			failed = append(failed, "."+pair.kind)
+			continue
 		}
+		fmt.Printf("restored .%s/ (%d files)\n", pair.kind, n)
+	}
+	if len(failed) > 0 {
+		return fmt.Errorf("not restored: %s (said above); the folders as they were before this restore are backup@{0}", strings.Join(failed, ", "))
 	}
 	return nil
 }

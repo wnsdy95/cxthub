@@ -3,12 +3,18 @@ package capture
 import (
 	"bytes"
 	"crypto/sha256"
+	"encoding/binary"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
+	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"sort"
 	"strings"
+	"unicode/utf16"
+	"unicode/utf8"
 
 	"github.com/wnsdy95/cxthub-cli/internal/adapters/providerfs"
 )
@@ -29,32 +35,98 @@ type ScrubOptions struct {
 // LoadScrubOptions is a loader for the masking policy in repoRoot (default: always use the default value). It replaces the implementation that reads remotecfg with the composition root (cmd/cxt).
 var LoadScrubOptions = func(repoRoot string) ScrubOptions { return ScrubOptions{} }
 
-// LoadSecrets reads the list of secret values from repoRoot/.cxtsecrets. Returns nil if the file does not exist.
-func LoadSecrets(repoRoot string) []string {
+// LoadSecrets reads the list of secret values from repoRoot/.cxtsecrets. It
+// returns nil and no error only when the file does not exist. A file that
+// exists but cannot be read (another program holds it, a symlink, no
+// permission) or is not text this reader understands is an error: masking
+// with fewer values than the file lists would upload the rest in the clear.
+// UTF-8, with or without a byte order mark, and UTF-16 with a byte order
+// mark (what Windows PowerShell 5.1 writes with >) are read.
+func LoadSecrets(repoRoot string) ([]string, error) {
 	b, err := providerfs.ReadRepoFile(repoRoot, SecretsFile)
 	if err != nil {
-		return nil
+		if errors.Is(err, fs.ErrNotExist) {
+			return nil, nil
+		}
+		return nil, fmt.Errorf("%s could not be read, so nothing is uploaded until it can: %w", SecretsFile, err)
+	}
+	text, err := decodeTextFile(b)
+	if err != nil {
+		return nil, fmt.Errorf("%s %v, so nothing is uploaded until it is saved as UTF-8", SecretsFile, err)
 	}
 	var out []string
-	for _, line := range strings.Split(string(b), "\n") {
+	for _, line := range strings.Split(text, "\n") {
 		v := strings.TrimSpace(line)
 		if v == "" || strings.HasPrefix(v, "#") {
 			continue
 		}
 		out = append(out, v)
 	}
-	return out
+	return out, nil
+}
+
+// decodeTextFile returns the text of a file a person saved: UTF-8 with or
+// without a byte order mark, or UTF-16 with one. Anything else, a legacy code
+// page such as CP949 among it, is refused rather than guessed: a value read
+// with the wrong encoding would not match the conversation and stay unmasked.
+func decodeTextFile(b []byte) (string, error) {
+	var text string
+	switch {
+	case bytes.HasPrefix(b, []byte{0xEF, 0xBB, 0xBF}):
+		text = string(b[3:])
+	case bytes.HasPrefix(b, []byte{0xFF, 0xFE}), bytes.HasPrefix(b, []byte{0xFE, 0xFF}):
+		body := b[2:]
+		if len(body)%2 != 0 {
+			return "", errors.New("is UTF-16 with an odd number of bytes")
+		}
+		units := make([]uint16, len(body)/2)
+		for i := range units {
+			if b[0] == 0xFF {
+				units[i] = binary.LittleEndian.Uint16(body[2*i:])
+			} else {
+				units[i] = binary.BigEndian.Uint16(body[2*i:])
+			}
+		}
+		text = string(utf16.Decode(units))
+		if strings.ContainsRune(text, utf8.RuneError) {
+			return "", errors.New("is not valid UTF-16")
+		}
+	default:
+		if !utf8.Valid(b) {
+			return "", errors.New("is not UTF-8 text")
+		}
+		text = string(b)
+	}
+	if strings.ContainsRune(text, 0) {
+		return "", errors.New("is not text (it holds NUL characters; UTF-16 without a byte order mark?)")
+	}
+	return text, nil
 }
 
 // ScrubSecrets replaces .cxtsecrets values in raw session bytes with RedactedToken. The local CLI applies
 // this deterministically before storing context through snapshot, stash, or memorize. It is pure string
 // replacement, not an AI decision. Escaped JSONL forms (json.Marshal output) are replaced too, covering
 // secrets that contain special characters. It returns the scrubbed bytes and replacement count.
-func ScrubSecrets(raw []byte, repoRoot string) ([]byte, int) {
-	secrets := LoadSecrets(repoRoot)
+func ScrubSecrets(raw []byte, repoRoot string) ([]byte, int, error) {
+	secrets, err := LoadSecrets(repoRoot)
+	if err != nil {
+		return nil, 0, err
+	}
+	raw, n := scrubListed(raw, secrets, repoRoot)
+	return raw, n, nil
+}
+
+// scrubValues replaces the listed values in raw, as ScrubSecrets does.
+func scrubValues(raw []byte, secrets []string, repoRoot string) []byte {
+	raw, _ = scrubListed(raw, secrets, repoRoot)
+	return raw
+}
+
+func scrubListed(raw []byte, secrets []string, repoRoot string) ([]byte, int) {
 	if len(secrets) == 0 {
 		return raw, 0
 	}
+	secrets = append([]string(nil), secrets...)
 	opt := LoadScrubOptions(repoRoot)
 	redact := opt.Redact
 	if redact == "" {
@@ -92,22 +164,30 @@ func ScrubSecrets(raw []byte, repoRoot string) ([]byte, int) {
 
 // GenerateFromEnv extracts values from repoRoot/.env (= after the = sign) to create .cxtsecrets.
 // Does not modify if already exists (idempotent). Does not create if .env does not exist (prevents empty file — manually create or pull via web About ⚙ → cxt secrets pull).
-// Returns: (number of extracted values, whether created).
-func GenerateFromEnv(repoRoot string) (int, bool) {
+// A .env in UTF-16 is read as text; one that is not text this reader understands is an error, and nothing is created.
+// Returns: (number of extracted values, whether created, why it could not be created).
+func GenerateFromEnv(repoRoot string) (int, bool, error) {
 	target := filepath.Join(repoRoot, SecretsFile)
 	if _, err := os.Lstat(target); err == nil {
-		return 0, false // Preserve
+		return 0, false, nil // Preserve
 	}
-	b, err := providerfs.ReadRepoFile(repoRoot, ".env")
+	raw, err := providerfs.ReadRepoFile(repoRoot, ".env")
 	if err != nil {
-		return 0, false // No .env — do not create
+		if errors.Is(err, fs.ErrNotExist) {
+			return 0, false, nil // No .env — do not create
+		}
+		return 0, false, fmt.Errorf(".env could not be read: %w", err)
+	}
+	b, err := decodeTextFile(raw)
+	if err != nil {
+		return 0, false, fmt.Errorf(".env %v", err)
 	}
 	header := "# .cxtsecrets — List of secret values to mask before context is saved (one per line)\n" +
 		"# This file does not upload to git or cxthub (plaintext prohibition).\n" +
 		"# Team sharing is via web About ⚙ encrypted storage → cxt secrets pull.\n"
 	var vals []string
 	seen := map[string]bool{}
-	for _, line := range strings.Split(string(b), "\n") {
+	for _, line := range strings.Split(b, "\n") {
 		line = strings.TrimSpace(line)
 		if line == "" || strings.HasPrefix(line, "#") {
 			continue
@@ -129,9 +209,9 @@ func GenerateFromEnv(repoRoot string) (int, bool) {
 		content += "\n" + strings.Join(vals, "\n") + "\n"
 	}
 	if err := providerfs.WriteRepoFileAtomic(repoRoot, SecretsFile, []byte(content), 0o600); err != nil { // Owner-only permissions
-		return 0, false
+		return 0, false, err
 	}
-	return len(vals), true
+	return len(vals), true, nil
 }
 
 // ScrubPolicyFingerprint invalidates reusable projections when secrets or masking options change.

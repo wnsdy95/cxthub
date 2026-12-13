@@ -241,6 +241,42 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- **Security:** a `.cxtsecrets` that cxt could not read no longer lets a
+  conversation go up with its listed values in the clear. Before, a file
+  saved with a UTF-8 byte order mark left its first value unmasked, one
+  saved as UTF-16 (what Windows PowerShell 5.1 writes with `>`) or in a
+  legacy code page such as CP949 left every value or the non-ASCII ones
+  unmasked, and a file another program held open, a link or a folder in its
+  place counted as no list at all, all without a warning. cxt now reads
+  UTF-8 with or without a byte order mark and UTF-16 with one; any other
+  file that exists but cannot be read stops the upload of the conversation
+  (the report goes up without it, and `cxt push` and `cxt doctor` say why),
+  and the tool's own memory is then left out of the commit summaries.
+  `cxt init` reads a UTF-16 `.env`, and says so instead of writing
+  unreadable bytes into `.cxtsecrets` when `.env` is in another encoding.
+- `cxt doctor` (`cxt segments doctor`) asks Git which of the server's
+  commits origin holds with four Git commands in all instead of one for
+  each commit. A repository with many sessions took more than a minute on
+  Windows, where starting a process is slow.
+- `cxt doctor` no longer says a push is unseen when the server
+  finished reading GitHub while the diagnosis was reading the server: when
+  the server last read GitHub is read before its sessions, so the time it
+  names is never newer than the sessions it compares.
+- `cxt setup` and `cxt settings pull` no longer take cxt's hooks away when
+  they replace `.claude/` with the team's folder: when the folder held the
+  hooks and the team's `settings.json` has none, they are put back, so the
+  sessions of this clone are still read.
+- `cxt setup` reports a team settings folder it could not replace instead of
+  saying there are no team settings, and exits with status 1 when any step
+  failed (each marked ✗) after running the remaining steps. `cxt settings
+  restore` names a folder it could not restore and exits nonzero instead of
+  saying nothing. A settings folder that Windows cannot move, because a
+  program has a file in it open or a terminal has its current folder inside
+  it, is said to be so; a hold of a moment is waited out.
+- The Claude Code and Codex hooks go into a `settings.json` or `hooks.json`
+  saved as UTF-8 with a byte order mark or as UTF-16 with one (as Windows
+  PowerShell 5 writes it); the file is written back as UTF-8. UTF-16 without a byte order
+  mark is said to be so instead of "not JSON".
 - When Git refuses to work in a folder, `cxt setup`, `cxt push`, `cxt doctor`
   and the other commands that read the repository now say why, in Git's own
   words, instead of "not a git repository". The common case is a checkout

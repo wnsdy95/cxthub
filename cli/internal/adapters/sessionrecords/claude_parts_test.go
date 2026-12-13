@@ -354,3 +354,20 @@ func TestClaudePartsMaskLikeCapture(t *testing.T) {
 		t.Fatalf("masking markers are absent: %s", raw)
 	}
 }
+
+// A list of secret values that exists but cannot be read stops the read: the
+// conversation is not uploaded with its listed values in the clear.
+func TestClaudePartsStopWhenTheSecretListCannotBeRead(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, ".cxtsecrets"), []byte{'k', 0xC7, 0xD5, '\n'}, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(dir, "session-1.jsonl")
+	if err := os.WriteFile(path, []byte(claudeContentLine(t, "user", "m1", "the value is synthetic-listed-value-123")), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	read, err := NewClaudeContent().ReadSessionParts(context.Background(), dir, domain.SessionRecordRanges{Provider: domain.ProviderClaude, ID: "session-1", Source: path}, []string{"m1"}, domain.SessionPartResume{})
+	if err == nil || !strings.Contains(err.Error(), ".cxtsecrets") || len(read.Parts) != 0 {
+		t.Fatalf("parts=%d %v", len(read.Parts), err)
+	}
+}
