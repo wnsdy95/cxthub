@@ -115,6 +115,18 @@ func TestDiagnosisNamesEachThingThatDoesNotFitWithItsFix(t *testing.T) {
 		"no copy is kept":                               {func(in *SegmentDiagnosisInput) { in.Kept = nil }, "no-copy", false, "cxt segments push", "no copy is kept under .cxt/sessions for 1 sessions"},
 		"a pushed commit the server has not seen":       {func(in *SegmentDiagnosisInput) { in.Server.Sessions[0].Commits[0].OnRemote = nil }, "push-not-seen", true, "cxt segments refresh", "is on origin here, but the server has not seen it there: its last read of GitHub was at 2031-01-02T03:59:30Z"},
 		"a commit without a summary":                    {func(in *SegmentDiagnosisInput) { in.Server.Summarized[sha] = map[string]bool{} }, "summary-missing", false, "cxt segments push claude session-1", "has no summary on the server at commit aaaaaaaaaa"},
+		"a commit pushed a moment ago the server has not read yet": {func(in *SegmentDiagnosisInput) {
+			in.Server.Sessions[0].Commits[0].OnRemote = nil
+			in.RecentlyOnOrigin = map[string]bool{sha: true}
+		}, "push-not-read-yet", false, "", "came onto origin here less than 2 minutes ago, and the server has not read it from GitHub yet: its last read of GitHub was at 2031-01-02T03:59:30Z"},
+		"an upload without its conversation": {func(in *SegmentDiagnosisInput) {
+			in.Kept[0].Log = append(in.Kept[0].Log, SessionUploadLogEntry{At: "2031-01-02T03:59:10Z", Report: SegmentPushStored, ServerHash: "sha256:server",
+				Content: SegmentContentNotUploaded, ContentReason: ".cxtsecrets is not UTF-8 text, so nothing is uploaded until it is saved as UTF-8"})
+		}, "conversation-not-uploaded", true, "cxt segments push claude session-1", "the last upload of claude session-1 from this computer went up without its conversation: .cxtsecrets is not UTF-8 text"},
+		"an upload the server kept for want of its conversation": {func(in *SegmentDiagnosisInput) {
+			in.Kept[0].Log = append(in.Kept[0].Log, SessionUploadLogEntry{At: "2031-01-02T03:59:10Z", Report: SegmentPushKept, Reason: "the server keeps the earlier report",
+				Content: SegmentContentNotUploaded, ContentReason: ".cxtsecrets could not be read, so nothing is uploaded until it can: permission denied"})
+		}, "conversation-not-uploaded", true, "cxt segments push claude session-1", "could not upload its conversation, so the server keeps its earlier report and conversation, without what was recorded since: .cxtsecrets could not be read"},
 		"a session left only in its copy": {func(in *SegmentDiagnosisInput) {
 			in.Kept = append(in.Kept, SessionUploadListing{Provider: ProviderCodex, SessionID: "thread-9", ReportKept: true})
 		}, "only-in-copy", true, "cxt segments resend codex thread-9", "only the copy under .cxt/sessions is left"},
@@ -483,5 +495,106 @@ func TestDiagnosisSaysWhichReportsNoUploadReplaces(t *testing.T) {
 		Lacking: RecordsLacking{Records: 4, From: "2031-01-01T10:00:00Z", To: "2031-01-01T11:00:00Z"}})
 	if diagnosis := DiagnoseSegments(in); len(diagnosis.Findings) != 0 {
 		t.Fatalf("after the report was replaced: %v", diagnosisCodes(diagnosis))
+	}
+}
+
+// A conversation the last upload could not send is said with the reason the
+// log here holds, whether the report went up without it or the server kept
+// the earlier one, and with or without the server. What follows from it, a
+// server behind and a commit without a summary, is not said besides, as if
+// it had another cause. A later upload that sent it ends the finding.
+func TestDiagnosisSaysWhyAConversationWasNotUploaded(t *testing.T) {
+	sha := strings.Repeat("a", 40)
+	reason := ".cxtsecrets is not UTF-8 text, so nothing is uploaded until it is saved as UTF-8"
+	kept := SessionUploadLogEntry{At: "2031-01-02T03:59:10Z", Automatic: true, Report: SegmentPushKept, Reason: "the server keeps the earlier report",
+		Content: SegmentContentNotUploaded, ContentReason: reason}
+
+	in := diagnosisHealthy()
+	in.Kept[0].Log = append(in.Kept[0].Log, kept)
+	in.Server.Sessions[0].Records = 3
+	in.Server.Summarized[sha] = map[string]bool{}
+	diagnosis := DiagnoseSegments(in)
+	if codes := diagnosisCodes(diagnosis); len(codes) != 1 || codes[0] != "conversation-not-uploaded" || diagnosis.Problems != 1 {
+		t.Fatalf("findings: %v", codes)
+	}
+	if finding := diagnosis.Findings[0]; finding.Session == nil || finding.Session.SessionID != "session-1" || !strings.HasSuffix(finding.What, reason) {
+		t.Fatalf("finding: %+v", finding)
+	}
+	found := false
+	for _, checked := range diagnosis.Checked {
+		found = found || checked == "conversations"
+	}
+	if !found {
+		t.Fatalf("conversations are not among what was checked: %v", diagnosis.Checked)
+	}
+
+	// Without the server, the log here still says it.
+	in.Server, in.ServerError = nil, "server answered 503"
+	if codes := diagnosisCodes(DiagnoseSegments(in)); len(codes) != 2 || codes[0] != "conversation-not-uploaded" || codes[1] != "server-not-read" {
+		t.Fatalf("without the server: %v", codes)
+	}
+
+	// A later upload that sent the conversation ends it; so does one whose
+	// records hold no conversation to send.
+	for _, later := range []SessionUploadLogEntry{
+		{At: "2031-01-02T03:59:20Z", Report: SegmentPushUnchanged, Content: SegmentContentStored},
+		{At: "2031-01-02T03:59:20Z", Report: SegmentPushStored, Content: SegmentContentNone},
+	} {
+		in := diagnosisHealthy()
+		in.Kept[0].Log = append(in.Kept[0].Log, kept, later)
+		if diagnosis := DiagnoseSegments(in); len(diagnosis.Findings) != 0 {
+			t.Fatalf("after %+v: %v", later, diagnosisCodes(diagnosis))
+		}
+		if !later.EndsWithoutConversation(in.Kept[0].Log[:2]) {
+			t.Fatalf("%+v does not end the line before it", later)
+		}
+	}
+	// A line about something else than the report says nothing of it.
+	in = diagnosisHealthy()
+	in.Kept[0].Log = append(in.Kept[0].Log, kept, SessionUploadLogEntry{At: "2031-01-02T03:59:20Z", Summaries: 1})
+	if codes := diagnosisCodes(DiagnoseSegments(in)); len(codes) != 1 || codes[0] != "conversation-not-uploaded" {
+		t.Fatalf("after a line of summaries: %v", codes)
+	}
+	// A report refused or held back is said by its own finding.
+	for _, report := range []SegmentPushState{SegmentPushRefused, SegmentPushProtected} {
+		if _, without := LastWithoutConversation([]SessionUploadLogEntry{{Report: report, Content: SegmentContentNotUploaded, ContentReason: reason}}); without {
+			t.Fatalf("%s is taken for a conversation not uploaded", report)
+		}
+	}
+
+	// More than ten such sessions are counted in one finding.
+	in = diagnosisHealthy()
+	in.Server = nil
+	in.Report.Sessions, in.Kept = nil, nil
+	for i := 0; i < segmentDiagnosisListLimit+1; i++ {
+		id := fmt.Sprintf("many-%02d", i)
+		in.Report.Sessions = append(in.Report.Sessions, SegmentedSession{Provider: ProviderClaude, ID: id, Records: 1, EndedAt: "2031-01-02T03:58:00Z"})
+		in.Kept = append(in.Kept, SessionUploadListing{Provider: ProviderClaude, SessionID: id, Log: []SessionUploadLogEntry{kept}})
+	}
+	finding := diagnosisFinding(t, DiagnoseSegments(in), "conversation-not-uploaded")
+	if finding.Session != nil || len(finding.Sessions) != segmentDiagnosisListLimit+1 || finding.Fix != "cxt segments push" || !strings.Contains(finding.What, "11 sessions") {
+		t.Fatalf("many: %+v", finding)
+	}
+}
+
+// A commit on origin here that the server has not seen is not yet a problem
+// while it came onto origin less than PushReadGrace ago by this computer's
+// clock; after that it is.
+func TestDiagnosisGivesTheServerTimeToReadAPush(t *testing.T) {
+	sha := strings.Repeat("a", 40)
+	in := diagnosisHealthy()
+	in.Server.Sessions[0].Commits[0].OnRemote = nil
+	in.RecentlyOnOrigin = map[string]bool{sha: true}
+	diagnosis := DiagnoseSegments(in)
+	if codes := diagnosisCodes(diagnosis); len(codes) != 1 || codes[0] != "push-not-read-yet" || diagnosis.Problems != 0 {
+		t.Fatalf("a moment after the push: %v, %d problems", codes, diagnosis.Problems)
+	}
+	if finding := diagnosis.Findings[0]; finding.Commit != sha || finding.Session == nil {
+		t.Fatalf("finding: %+v", finding)
+	}
+	in.RecentlyOnOrigin = nil
+	diagnosis = DiagnoseSegments(in)
+	if codes := diagnosisCodes(diagnosis); len(codes) != 1 || codes[0] != "push-not-seen" || diagnosis.Problems != 1 {
+		t.Fatalf("later: %v, %d problems", codes, diagnosis.Problems)
 	}
 }
