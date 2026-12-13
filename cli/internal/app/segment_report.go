@@ -48,6 +48,9 @@ func (s *SegmentReportService) read(ctx context.Context, cwd string) (domain.Seg
 		inputs.Sessions = append(inputs.Sessions, batch.Sessions...)
 		inputs.Calls = append(inputs.Calls, batch.Calls...)
 		inputs.Unread = append(inputs.Unread, batch.Unread...)
+		// A folder a tool reached a worktree through, by a link or
+		// junction, is that worktree's for the report.
+		inputs.Git.AddFolderAliases(batch.FolderAliases())
 	}
 	if err := ctx.Err(); err != nil {
 		return domain.SegmentInputs{}, err
