@@ -241,6 +241,21 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- `cxt setup` and `cxt settings pull` no longer take cxt's hooks away when
+  they replace `.claude/` with the team's folder: when the folder held the
+  hooks and the team's `settings.json` has none, they are put back, so the
+  sessions of this clone are still read.
+- `cxt setup` reports a team settings folder it could not replace instead of
+  saying there are no team settings, and exits with status 1 when any step
+  failed (each marked ✗) after running the remaining steps. `cxt settings
+  restore` names a folder it could not restore and exits nonzero instead of
+  saying nothing. A settings folder that Windows cannot move, because a
+  program has a file in it open or a terminal has its current folder inside
+  it, is said to be so; a hold of a moment is waited out.
+- The Claude Code and Codex hooks go into a `settings.json` or `hooks.json`
+  saved as UTF-8 with a byte order mark or as UTF-16 with one (as Windows
+  PowerShell 5 writes it); the file is written back as UTF-8. UTF-16 without a byte order
+  mark is said to be so instead of "not JSON".
 - Billing that runs in live no longer counts a launch promotion had on a
   subscription recorded as made in the PayPal sandbox, which charged nobody:
   the account that bought it, its PayPal payer and its space keep the
