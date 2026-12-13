@@ -14,10 +14,6 @@ import (
 // chunk bodies with CXT_DOCUMENT_MOVER=on. cxt-worker runs them in the bounded
 // workers profile; otherwise the API process runs them (DocumentBodyLoops).
 const (
-	// documentMoverColdAge is how long a session's stored report has not
-	// changed before the chunks it names may move; the chunks of the other
-	// sessions stay, and every other chunk body may move.
-	documentMoverColdAge = 30 * 24 * time.Hour
 	// documentMoverBatch bounds the bodies one pass moves.
 	documentMoverBatch = 500
 	// A cycle walks every body once, a batch per pass; a full batch is
@@ -94,7 +90,7 @@ func documentBodyBindings(infrastructure *Infrastructure) []workerBinding {
 	}}}
 	if infrastructure.DocumentMover {
 		bindings = append(bindings, workerBinding{name: documentBodyMoverLoop, run: func(ctx context.Context) {
-			runDocumentBodyLoop(ctx, documentMoverPass(bodies))
+			runDocumentBodyLoop(ctx, documentMoverPass(bodies, infrastructure.DocumentMoverColdAge))
 		}})
 	}
 	return bindings
@@ -103,8 +99,10 @@ func documentBodyBindings(infrastructure *Infrastructure) []workerBinding {
 // documentMoverPass answers the mover's pass, which keeps its cycle between
 // passes: the record of the chunks recent sessions name, refreshed by each
 // pass with the sessions updated since, and where the walk of the bodies
-// resumes. A pass that fails keeps both and is tried again.
-func documentMoverPass(bodies documentBodyWorker) func(context.Context) (time.Duration, error) {
+// resumes. A pass that fails keeps both and is tried again. The chunks of the
+// sessions whose report changed within coldAge stay, and every other chunk
+// body may move.
+func documentMoverPass(bodies documentBodyWorker, coldAge time.Duration) func(context.Context) (time.Duration, error) {
 	var recent *store.DocumentRecentChunks
 	var next domain.ContentHash
 	return func(ctx context.Context) (time.Duration, error) {
@@ -112,7 +110,7 @@ func documentMoverPass(bodies documentBodyWorker) func(context.Context) (time.Du
 			recent, next = store.NewDocumentRecentChunks(), ""
 		}
 		report, err := bodies.MoveColdDocumentBodies(ctx, store.DocumentMoveOptions{
-			ColdBefore: time.Now().Add(-documentMoverColdAge), Limit: documentMoverBatch, After: next, Recent: recent})
+			ColdBefore: time.Now().Add(-coldAge), Limit: documentMoverBatch, After: next, Recent: recent})
 		if report.Moved+report.Skipped > 0 {
 			log.Printf("document bodies: moved %d chunk bodies (%d bytes), skipped %d; %d recent sessions keep %d chunks", report.Moved, report.MovedBytes, report.Skipped, report.RecentSessions, report.RecentChunks)
 		}

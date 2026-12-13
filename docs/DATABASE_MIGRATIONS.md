@@ -1050,7 +1050,8 @@ What the server does with each value of `CXT_DOCUMENT_STORAGE`:
   `on` without `s3` stops startup): the worker walks the stored bodies in
   hash order once a day, at most 500 bodies a pass and 30 s between passes.
   A cycle starts by reading the manifests of the sessions updated within 30
-  days; each later pass of the cycle reads only the sessions updated since
+  days (`CXT_DOCUMENT_MOVER_COLD_DAYS`, a whole number from 0 to 3650, checked
+  at startup even with the mover off; 0 keeps no chunk); each later pass of the cycle reads only the sessions updated since
   the pass before, and no pass decodes the manifest of a cold session. A
   finished cycle waits a day; a restart starts the next cycle from the first
   body. A body is moved once, so after the first cycle a cycle moves only
