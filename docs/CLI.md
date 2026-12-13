@@ -1773,6 +1773,19 @@ cause. Bundles applied before a later failure remain applied; the error reports
 that partial progress. Other HTTP failures, including an unclassified 404,
 are not treated as an empty settings bundle.
 
+A folder is replaced whole: the team's copy is written beside it and then
+moved into place, so a failure leaves the folder as it was. On Windows a
+folder cannot be moved while a program has a file in it open, or while a
+terminal or editor has its current folder inside it; the error says so, and
+the command can be run again once that program is closed.
+
+When the team's `.claude/` replaces one whose `settings.json` held cxt's
+hooks, `pull` (and `cxt setup`) put the hooks back in the team's
+`settings.json`, so that sessions are still read. A `.claude/` without cxt's
+hooks is not given them by `pull`.
+
+`restore` names each folder it could not restore, and exits nonzero.
+
 ### `cxt secrets`
 
 ```text

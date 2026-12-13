@@ -463,30 +463,25 @@ func Run(c *Container, args []string) error {
 		if err != nil {
 			return err
 		}
-		applied := 0
-		keep := rememberSettings(ctx, c, cwd, "before settings pull")
-		for _, kind := range []string{"claude", "agents", "codex"} {
-			n, aerr := applySettings(ctx, c, cwd, string(repo.Repo.ID), kind)
-			if aerr != nil {
-				if errors.Is(aerr, domain.ErrNotFound) {
-					continue
-				}
-				if applied > 0 {
-					keep()
-					return fmt.Errorf("settings pull %s failed after applying %d file(s); earlier bundles remain applied: %w", kind, applied, aerr)
-				}
-				return fmt.Errorf("settings pull %s: %w", kind, aerr)
-			}
-			if n > 0 {
-				fmt.Printf("applied .%s/ — %d files overwritten\n", kind, n)
-				applied += n
-			}
+		team := applyTeamSettings(ctx, c, cwd, string(repo.Repo.ID), "before settings pull")
+		for _, kind := range team.Kinds {
+			fmt.Printf("applied .%s/ — %d files overwritten\n", kind, team.Files[kind])
 		}
-		if applied > 0 {
-			keep()
+		if team.Applied > 0 {
 			fmt.Println("the folders as they were are kept: cxt settings list, cxt settings restore")
 		}
-		if applied == 0 {
+		mark, line := describeKeptHooks(team)
+		if mark != "" {
+			fmt.Printf("%s %s\n", mark, line)
+		}
+		switch {
+		case team.Err != nil && team.Applied > 0:
+			return fmt.Errorf("settings pull failed after applying %d file(s); earlier folders remain applied: %w", team.Applied, team.Err)
+		case team.Err != nil:
+			return fmt.Errorf("settings pull %w", team.Err)
+		case mark == setupMissing:
+			return fmt.Errorf("the team's settings were applied, but %s", line)
+		case team.Applied == 0:
 			fmt.Println("no team settings to apply — upload claude/agents/codex folder to web About ⚙")
 		}
 		return nil

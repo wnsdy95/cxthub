@@ -174,9 +174,12 @@ When the repository has team settings, setup then replaces this clone's
 `.claude/`, `.agents/` and `.codex/` folders with them; the folders as they
 were are kept (`cxt settings list`, `cxt settings restore`). Team settings can
 carry agent hooks and other agent configuration, which then apply in every
-member's clone. It is safe to rerun: completed steps are reported and left as
-they are. If the repository is not connected to GitHub yet, setup prints the
-page where a maintainer connects it and exits with status 1.
+member's clone; cxt's own hooks are put back in the team's
+`.claude/settings.json` when it has none. It is safe to rerun: completed steps
+are reported and left as they are. A step that fails is marked ✗ and setup
+exits with status 1 after the remaining steps. If the repository is not
+connected to GitHub yet, setup prints the page where a maintainer connects it
+and exits with status 1.
 Commit the `.claude/settings.json` and `.mcp.json` it writes so that teammates
 get the Claude Code hooks and the MCP server, and keep those hooks in the team
 settings when the repository has them, since team settings replace
