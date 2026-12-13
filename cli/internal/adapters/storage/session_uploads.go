@@ -291,8 +291,10 @@ func (f *SessionUploadFiles) KeepSessionUpload(ctx context.Context, cwd string, 
 	log, err := readSessionUploadLog(root, dir)
 	if err == nil {
 		// A report the server holds again after the log said it was held
-		// back is always said, even when nothing else of the run is new.
-		repeated := len(log) > 0 && !changed && !entry.EndsHoldingBack(log) && (!entry.Eventful() || log[len(log)-1].SameOutcome(entry))
+		// back, or with its conversation again after the log said a run
+		// could not upload it, is always said, even when nothing else of the
+		// run is new.
+		repeated := len(log) > 0 && !changed && !entry.EndsHoldingBack(log) && !entry.EndsWithoutConversation(log) && (!entry.Eventful() || log[len(log)-1].SameOutcome(entry))
 		if !repeated {
 			err = appendSessionUploadLog(root, dir, entry)
 		}

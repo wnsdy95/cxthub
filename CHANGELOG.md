@@ -262,6 +262,21 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   finished reading GitHub while the diagnosis was reading the server: when
   the server last read GitHub is read before its sessions, so the time it
   names is never newer than the sessions it compares.
+- `cxt doctor` says when the last upload of a session could not send its
+  conversation, with the reason that upload logged, such as a `.cxtsecrets`
+  it could not read (`conversation-not-uploaded`). Before, it said nothing
+  when the server kept the earlier report and conversation of a session
+  uploaded before, and for a session that went up without its conversation
+  it said `summary-missing`, as if the conversation had nothing to write
+  down; for such a session neither `summary-missing` nor `server-behind` is
+  said now. The upload that sends the conversation again is logged even when
+  nothing else of it is new, so the finding ends with it.
+- `cxt doctor` gives the server time to read a push: a commit that came onto
+  origin in this clone less than 2 minutes before, as Git's own records of
+  origin's branches say, is something to know (`push-not-read-yet`) instead
+  of the problem `push-not-seen`. Run right after `git push`, it said most
+  times that the server had not seen a push the server read seconds later.
+  Only this computer's clock is read, never compared with the server's.
 - `cxt setup` and `cxt settings pull` no longer take cxt's hooks away when
   they replace `.claude/` with the team's folder: when the folder held the
   hooks and the team's `settings.json` has none, they are put back, so the

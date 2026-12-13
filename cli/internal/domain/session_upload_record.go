@@ -76,6 +76,37 @@ func LastHeldBack(log []SessionUploadLogEntry) (SessionUploadLogEntry, bool) {
 	return entry, ok && entry.Report == SegmentPushProtected
 }
 
+// LastWithoutConversation gives the newest line of a session's log that says
+// what happened to its report, when that line says the run could not upload
+// the session's conversation, and why: the report went up without it, or the
+// server kept its earlier report and conversation rather than take a report
+// without it.
+func LastWithoutConversation(log []SessionUploadLogEntry) (SessionUploadLogEntry, bool) {
+	entry, ok := lastReportLine(log)
+	if !ok || entry.ContentReason == "" {
+		return entry, false
+	}
+	switch entry.Report {
+	case SegmentPushKept:
+		return entry, true
+	case SegmentPushStored, SegmentPushUnchanged:
+		return entry, entry.Content == SegmentContentNotUploaded
+	}
+	return entry, false
+}
+
+// EndsWithoutConversation reports whether entry says the session's report is
+// on the server with its conversation again after the log said a run could
+// not upload it. Such a line is kept although nothing else of it is new, so
+// that the log, and the doctor that reads it, no longer say so.
+func (e SessionUploadLogEntry) EndsWithoutConversation(log []SessionUploadLogEntry) bool {
+	if (e.Report != SegmentPushStored && e.Report != SegmentPushUnchanged) || e.Content == SegmentContentNotUploaded {
+		return false
+	}
+	_, without := LastWithoutConversation(log)
+	return without
+}
+
 // EndsHoldingBack reports whether entry says the server holds the session's
 // report again after the log said it was held back. Such a line is kept
 // although nothing else of it is new, so that the log, and the doctor that

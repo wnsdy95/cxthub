@@ -261,6 +261,38 @@ func TestSessionUploadFilesSayWhenAHeldBackReportIsHeldAgain(t *testing.T) {
 	}
 }
 
+// A run that sends the conversation again after the log said a run could not
+// upload it is logged, though nothing else of it is new: the doctor reads the
+// log, and it must no longer say the conversation is not on the server. Once
+// said, an uneventful run is not logged again.
+func TestSessionUploadFilesSayWhenTheConversationIsUploadedAgain(t *testing.T) {
+	files, root, upload, built := sessionUploadFixture(t)
+	ctx := context.Background()
+	key := domain.SessionUploadKey{Provider: domain.ProviderClaude, SessionID: "session-1"}
+	if err := files.KeepSessionUpload(ctx, root, upload, built, sessionUploadEntry("2031-01-02T03:00:00Z", upload, domain.SegmentPushStored, 1)); err != nil {
+		t.Fatal(err)
+	}
+	kept := domain.SessionUploadLogEntry{At: "2031-01-02T03:01:00Z", Automatic: true, Report: domain.SegmentPushKept, ReportHash: domain.Fingerprint(upload.Body),
+		Reason: "the server keeps the earlier report", Content: domain.SegmentContentNotUploaded, ContentReason: ".cxtsecrets is not UTF-8 text"}
+	if err := files.KeepSessionUpload(ctx, root, upload, nil, kept); err != nil {
+		t.Fatal(err)
+	}
+	unchanged := domain.SessionUploadLogEntry{Automatic: true, Report: domain.SegmentPushUnchanged, ReportHash: domain.Fingerprint(upload.Body), Content: domain.SegmentContentStored}
+	for _, at := range []string{"2031-01-02T03:02:00Z", "2031-01-02T03:03:00Z"} {
+		unchanged.At = at
+		if err := files.KeepSessionUpload(ctx, root, upload, nil, unchanged); err != nil {
+			t.Fatal(err)
+		}
+	}
+	record, err := files.ReadSessionUpload(ctx, root, key, false)
+	if err != nil || len(record.Log) != 3 || record.Log[2].Report != domain.SegmentPushUnchanged || record.Log[2].At != "2031-01-02T03:02:00Z" {
+		t.Fatalf("log: %+v %v", record.Log, err)
+	}
+	if _, without := domain.LastWithoutConversation(record.Log); without {
+		t.Fatal("the log still says the conversation is not on the server")
+	}
+}
+
 func TestSessionUploadFilesKeepTheEarlierCopyWholeWhenTheNewOneCannotBeWritten(t *testing.T) {
 	files, root, upload, built := sessionUploadFixture(t)
 	ctx := context.Background()
