@@ -825,6 +825,15 @@ logs, remove the job's `CXT_POSTGRES_DSN`, then delete the job. The services
 keep running while it measures; on the `0.1c-256mb` database the reads slow
 other requests for the minutes it takes.
 
+[`unnamed_documents.sql`](../schemas/db/maintenance/unnamed_documents.sql)
+counts the conversation documents no session report names, by their likely
+cause: uploaded before 2026-11-28 (capture era); after, with no stored report
+of the session, with a later report of it that was taken, or with a report not
+changed since; and how many each session left. Run it the same way, on a
+read-only connection (`psql "$CXT_POSTGRES_DSN" -X -P pager=off -f
+unnamed_documents.sql`). It writes nothing and deletes nothing, and its counts
+are estimates for a decision, never a list to delete by.
+
 ### Converting the earlier conversation documents
 
 Conversations uploaded while the server published the manifest-root format

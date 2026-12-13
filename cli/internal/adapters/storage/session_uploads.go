@@ -325,8 +325,10 @@ func (f *SessionUploadFiles) KeepSessionUpload(ctx context.Context, cwd string, 
 		// A report the server holds again after the log said it was held
 		// back, or with its conversation again after the log said a run
 		// could not upload it, is always said, even when nothing else of the
-		// run is new.
-		repeated := len(log) > 0 && !changed && !entry.EndsHoldingBack(log) && !entry.EndsWithoutConversation(log) && (!entry.Eventful() || log[len(log)-1].SameOutcome(entry))
+		// run is new. So is a refusal another upload meets again: its time
+		// is when the collector's pause of the session starts
+		// (domain.PausedByRefusal).
+		repeated := len(log) > 0 && !changed && !entry.EndsHoldingBack(log) && !entry.EndsWithoutConversation(log) && entry.Refusal == "" && (!entry.Eventful() || log[len(log)-1].SameOutcome(entry))
 		if !repeated {
 			err = appendSessionUploadLog(root, dir, entry)
 		}
