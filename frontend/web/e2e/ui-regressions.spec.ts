@@ -291,7 +291,7 @@ test('pricing shows Free, Basic and Pro per seat and Enterprise bundles, with th
   await expect(page.locator('.pricing-tier-pro .pricing-includes')).toContainText('People who only read are free');
   await expect(page.locator('.pricing-tier-enterprise .pricing-price')).toContainText('$190');
   // Each card names its unit.
-  await expect(page.locator('.pricing-tier-free .pricing-unit')).toHaveText('1 GiB for each repository');
+  await expect(page.locator('.pricing-tier-free .pricing-unit')).toHaveText('1 GiB for each private repository');
   await expect(page.locator('.pricing-tier-pro .pricing-unit')).toHaveText('A personal space or an organization, 10 GiB per seat, shared by all its repositories');
   await expect(page.locator('.pricing-tier-enterprise .pricing-unit')).toHaveText('Several teams, no storage limit, $190/mo per 10 people');
   await expect(page.locator('.pricing-tier-enterprise .pricing-includes')).toContainText('$19/mo per person');

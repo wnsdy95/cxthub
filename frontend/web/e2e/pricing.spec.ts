@@ -284,7 +284,7 @@ for (const scheme of ['light', 'dark'] as const) {
     // The cards draw before the price list arrives; the launch notice needs the list.
     await expect(page.locator('.pricing-notice')).toBeVisible();
     const results = await contrasts(page, [
-      '.pricing-hero h1', '.pricing-hero > p', '.pricing-notice', '.pricing-tier-pro h2', '.pricing-tier-pro .pricing-summary',
+      '.pricing-hero h1', '.pricing-hero > p', '.pricing-public', '.pricing-notice', '.pricing-tier-pro h2', '.pricing-tier-pro .pricing-summary',
       '.pricing-tier-pro .pricing-price strong', '.pricing-tier-pro .pricing-price span', '.pricing-tier-pro .pricing-first',
       '.pricing-tier-pro .pricing-includes li', '.pricing-tier-pro .pricing-badge', '.pricing-tier-pro button', '.pricing-tier-free button',
       '.pricing-tier-enterprise .pricing-features li.soon', '.pricing-tier-enterprise .pricing-contact', '.pricing-legal',
@@ -322,7 +322,7 @@ test('the plans side by side: prices follow the interval, and only Enterprise ha
   await expect(table.locator('thead th[scope="col"]')).toHaveText(['Plan feature', 'Free', 'Basic', 'Pro', 'Enterprise']);
   const row = (name: string) => table.locator('tbody tr', { has: page.getByRole('rowheader', { name, exact: true }) }).locator('td');
   await expect(row('Price')).toHaveText(['$0', '$6/seat/mo', '$8/seat/mo', '$190/10 people/mo']);
-  await expect(row('Storage')).toHaveText(['1 GiB for each repository', '10 GiB for the repository', '10 GiB per seat, shared by the space', 'No limit']);
+  await expect(row('Storage')).toHaveText(['1 GiB for each private repository; public ones have no limit', '10 GiB for the repository', '10 GiB per seat, shared by the space', 'No limit']);
   await expect(row('Bought for')).toHaveText(['Each repository', 'One repository', 'A personal space or an organization', 'An enterprise account']);
   await expect(row('Teammates')).toHaveText(['Unlimited', 'Unlimited', 'Unlimited', 'Unlimited']);
   await page.getByRole('button', { name: 'Annual', exact: true }).click();
@@ -401,7 +401,7 @@ test('the table and the questions are in Korean', async ({ page }) => {
     .toHaveText(['$0', `$6${ko.pricing.perSeatMonth}`, `$8${ko.pricing.perSeatMonth}`, `$190${ko.pricing.perBundleMonth}`]);
   await expect(table.getByRole('img', { name: ko.pricing.tableYes, exact: true })).toHaveCount(9);
   await expect(page.getByRole('heading', { name: ko.pricing.faqTitle })).toBeVisible();
-  await expect(page.locator('.pricing-question summary').first()).toHaveText(ko.pricing.faq_seats_q);
+  await expect(page.locator('.pricing-question summary').first()).toHaveText(ko.pricing.faq_public_q);
   await page.locator('.pricing-question summary', { hasText: ko.pricing.faq_refund_q }).click();
   await expect(page.getByText(ko.pricing.faq_refund_a.split('. ')[0]!)).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);

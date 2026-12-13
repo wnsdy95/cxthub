@@ -115,6 +115,7 @@ function Checkout({ space, tier, preset }: { space: BillingSpace; tier: PaidTier
       ? t('billing.seatsHint', { count: required, people: space.people ?? 0, required })
       : t('billing.bundlesHint', { people: space.people ?? 0, required })}</p>
     {bySeat(tier) && <WritersNote space={space} />}
+    {tier === 'basic' && <p className="hint">{t('billing.basicPrivateOnly')}</p>}
     <p className="hint">{included <= 0 ? t('billing.includesUnlimited')
       : plan.terms.storage_per_unit ? t('billing.includesSeats', { size: bytesLabel(included), each: bytesLabel(plan.terms.storage_bytes) })
         : t('billing.includes_basic', { size: bytesLabel(included) })}</p>
@@ -235,6 +236,7 @@ function PlanControls({ space, preset, open: openFirst }: { space: BillingSpace;
     {space.ends_at && <p>{t('billing.endsAt', { date: date(space.ends_at) })}</p>}
     {space.pending_approval && <p className="hint">{t('billing.pending')}</p>}
     {space.covered_by && <p className="hint">{t(`billing.coveredBy_${space.covered_by}`)}</p>}
+    {!space.covered_by && space.kind === 'repository' && space.public && <p className="hint">{t('billing.publicRepository')}</p>}
     {space.coverage_refund && space.kind === 'organization' && <p className="hint" role="status">{t(`billing.${space.covered_by === 'enterprise' ? 'coverageRefund' : 'coverageRefundPast'}_${space.coverage_refund.state}`, {
       date: date(space.coverage_refund.ended_at),
       amount: refundAmount(space.coverage_refund.refund_cents),
@@ -263,7 +265,7 @@ function RepositoryRow({ space, preset, open }: { space: BillingSpace; preset: P
   const t = useT();
   const id = `billing-space-${space.subject.kind}-${space.subject.id}`;
   return <li className="billing-repository" aria-labelledby={id}>
-    <p className="billing-repository-head"><code id={id}>{space.slug}</code> <span>{space.covered_by === 'operator' ? t('billing.operatorGrant') : t(`pricing.name_${space.covered_by ?? space.entitlement.tier}`)}</span></p>
+    <p className="billing-repository-head"><code id={id}>{space.slug}</code> <span>{space.covered_by === 'operator' ? t('billing.operatorGrant') : !space.covered_by && space.public ? t('billing.publicLabel') : t(`pricing.name_${space.covered_by ?? space.entitlement.tier}`)}</span></p>
     {!space.covered_by && <StorageBar storage={space.storage} label={space.slug} />}
     <PlanControls space={space} preset={preset} open={open} />
   </li>;

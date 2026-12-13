@@ -9,6 +9,21 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- Public repositories are free, with unlimited storage (fair use), so
+  open-source repositories cost nothing. Billing puts no storage limit on a
+  public CXTHub repository (with GitHub sync on, its visibility follows the
+  GitHub repository's), with or without Basic. Basic is not sold for a public
+  repository (409), and Pro and Enterprise no longer count a person whose only
+  write access is to public repositories. Changing a repository's visibility,
+  in its settings or through the GitHub sync, puts its new limit at once;
+  making it private brings back its plan's limit (Free's 1 GiB: reads keep
+  working, only new uploads past it are refused), and the settings warn
+  before that change. Nothing is refused for size: the existing operator
+  alert for a space that pays nothing, public repositories included, watches
+  fair use, and the size limit of one upload stays. The pricing page, its
+  questions, the billing page and the repository settings say so. For now a
+  public repository of a space on Pro still counts toward the space's shared
+  storage (docs/PRICING.md).
 - `cxt login` adds cxt's agent hooks to your home folder after a successful
   sign-in, as `cxt hooks install --user` does (Claude Code added or repaired,
   Codex added only), so a checkout of a repository already on CXTHub connects
