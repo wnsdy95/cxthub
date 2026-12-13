@@ -7,6 +7,7 @@ import (
 	"log"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/wnsdy95/cxthub/backend/internal/adapters/objectstore"
 	"github.com/wnsdy95/cxthub/backend/internal/adapters/store"
@@ -38,10 +39,15 @@ type Infrastructure struct {
 	DocumentBodies outbound.DocumentBodyStore
 	// DocumentMover is CXT_DOCUMENT_MOVER=on.
 	DocumentMover bool
-	ownedStore    store.Store
-	closeOnce     sync.Once
-	closeErr      error
-	execution     *executionProfile
+	// DocumentMoverColdAge is how long a session's report has not changed
+	// before the mover may move the chunks it names
+	// (CXT_DOCUMENT_MOVER_COLD_DAYS).
+	DocumentMoverColdAge time.Duration
+
+	ownedStore store.Store
+	closeOnce  sync.Once
+	closeErr   error
+	execution  *executionProfile
 }
 
 func OpenInfrastructure(ctx context.Context, config InfrastructureConfig) (_ *Infrastructure, err error) {
@@ -109,9 +115,10 @@ func OpenInfrastructure(ctx context.Context, config InfrastructureConfig) (_ *In
 		remote.UseDocumentBodyStore(bodies)
 		infrastructure.DocumentBodies = bodies
 		infrastructure.DocumentMover = config.DocumentStorage.Mover
+		infrastructure.DocumentMoverColdAge = config.DocumentStorage.ColdAge
 		mover := "off"
 		if infrastructure.DocumentMover {
-			mover = "on"
+			mover = fmt.Sprintf("on, keeping the chunks of sessions updated within %d days", int(infrastructure.DocumentMoverColdAge/(24*time.Hour)))
 		}
 		log.Printf("document storage: s3 (%s); moved chunk bodies are read from it; mover %s", bodies, mover)
 	}

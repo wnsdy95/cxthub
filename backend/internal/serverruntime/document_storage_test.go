@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/wnsdy95/cxthub/backend/internal/adapters/objectstore"
 	"github.com/wnsdy95/cxthub/backend/internal/domain"
@@ -124,6 +125,30 @@ func TestDocumentMoverIsOffUnlessTurnedOnWithS3(test *testing.T) {
 		test.Setenv("CXT_DOCUMENT_MOVER", configured)
 		if _, err := DocumentStorageFromEnvironment(); !errors.Is(err, domain.ErrValidation) || !strings.Contains(err.Error(), "CXT_DOCUMENT_MOVER must be on or off") {
 			test.Fatal("an unknown mover value was taken", configured, err)
+		}
+	}
+}
+
+// CXT_DOCUMENT_MOVER_COLD_DAYS sets how recent a session keeps its chunks:
+// 30 days unset, 0 keeps none, up to ten years; it is checked with the mover
+// off too, and a wrong value names the setting.
+func TestDocumentMoverColdDays(test *testing.T) {
+	setS3Environment(test)
+	test.Setenv("CXT_DOCUMENT_STORAGE", "s3")
+	for _, mover := range []string{"off", "on"} {
+		test.Setenv("CXT_DOCUMENT_MOVER", mover)
+		for configured, want := range map[string]time.Duration{"": 30 * 24 * time.Hour, " ": 30 * 24 * time.Hour, "7": 7 * 24 * time.Hour, " 30 ": 30 * 24 * time.Hour, "0": 0, "3650": 3650 * 24 * time.Hour} {
+			test.Setenv("CXT_DOCUMENT_MOVER_COLD_DAYS", configured)
+			if config, err := DocumentStorageFromEnvironment(); err != nil || config.ColdAge != want {
+				test.Fatalf("mover %s, CXT_DOCUMENT_MOVER_COLD_DAYS=%q: %v %v, want %v", mover, configured, config.ColdAge, err, want)
+			}
+		}
+		for _, configured := range []string{"-1", "3651", "30d", "1.5", "thirty", "0x10"} {
+			test.Setenv("CXT_DOCUMENT_MOVER_COLD_DAYS", configured)
+			if _, err := DocumentStorageFromEnvironment(); !errors.Is(err, domain.ErrValidation) ||
+				!strings.Contains(err.Error(), "CXT_DOCUMENT_MOVER_COLD_DAYS must be a whole number of days from 0 to 3650") || strings.Contains(err.Error(), configured) {
+				test.Fatalf("mover %s took CXT_DOCUMENT_MOVER_COLD_DAYS=%q: %v", mover, configured, err)
+			}
 		}
 	}
 }

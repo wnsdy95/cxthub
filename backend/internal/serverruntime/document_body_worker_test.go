@@ -39,11 +39,11 @@ type nopBodies struct{ outbound.DocumentBodyStore }
 
 // With s3 the worker deletes the objects of deleted bodies; it moves bodies
 // only with CXT_DOCUMENT_MOVER=on, and then keeps the chunks of sessions
-// updated within 30 days, a bounded batch at a time.
+// updated within the configured days, a bounded batch at a time.
 func TestWorkerDocumentBodyLoopsFollowTheFlags(test *testing.T) {
 	for _, mover := range []bool{false, true} {
 		recording := &recordingBodyStore{}
-		bindings := documentBodyBindings(&Infrastructure{Store: recording, DocumentBodies: nopBodies{}, DocumentMover: mover})
+		bindings := documentBodyBindings(&Infrastructure{Store: recording, DocumentBodies: nopBodies{}, DocumentMover: mover, DocumentMoverColdAge: 7 * 24 * time.Hour})
 		names := map[string]bool{}
 		for _, binding := range bindings {
 			names[binding.name] = true
@@ -68,7 +68,7 @@ func TestWorkerDocumentBodyLoopsFollowTheFlags(test *testing.T) {
 		}
 		for _, options := range recording.moves {
 			cold := time.Since(options.ColdBefore)
-			if options.DryRun || options.Limit != documentMoverBatch || cold < 30*24*time.Hour || cold > 30*24*time.Hour+time.Minute ||
+			if options.DryRun || options.Limit != documentMoverBatch || cold < 7*24*time.Hour || cold > 7*24*time.Hour+time.Minute ||
 				options.Recent == nil || options.After != "" || options.RepoID != "" {
 				test.Fatalf("a move pass ran with %+v", options)
 			}
@@ -164,7 +164,7 @@ func TestDocumentMoverPassKeepsItsCycle(test *testing.T) {
 		reports: []store.DocumentMoveReport{{More: true, Next: first}, {}, {More: true, Next: second}, {}, {}},
 		errs:    []error{nil, failure, nil, nil, nil},
 	}
-	pass := documentMoverPass(scripted)
+	pass := documentMoverPass(scripted, 30*24*time.Hour)
 	want := []struct {
 		pause time.Duration
 		err   error
