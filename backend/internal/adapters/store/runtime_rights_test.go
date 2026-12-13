@@ -33,6 +33,7 @@ const (
 	runtimeRights0199 = "../../../../schemas/db/runtime_rights/0199.sql"
 	runtimeRights0200 = "../../../../schemas/db/runtime_rights/0200.sql"
 	runtimeRights0201 = "../../../../schemas/db/runtime_rights/0201.sql"
+	runtimeRights0202 = "../../../../schemas/db/runtime_rights/0202.sql"
 )
 
 var (
@@ -746,4 +747,17 @@ func TestRuntimeRights0201NameTheTablesTheMigrationCreates(t *testing.T) {
 		t.Fatalf("the script gives rights on\n%v\nthe migration creates\n%v", got, want)
 	}
 	checkRuntimeRightsDeletes(t, runtimeRights0201)
+}
+
+// The rights script of migration 0202 names the one table 0202 creates and
+// lets no account delete from it: a row goes with its blob.
+func TestRuntimeRights0202NameTheTableTheMigrationCreates(t *testing.T) {
+	want := migrationTables(t, 202, 202)
+	got := runtimeRightsTables(t, runtimeRights0202)
+	if !slices.Equal(want, []string{"blob_rewrites"}) || !slices.Equal(got, want) {
+		t.Fatalf("the script gives rights on\n%v\nthe migration creates\n%v", got, want)
+	}
+	if deleted := runtimeRightsDeleted(t, runtimeRights0202); len(deleted) != 0 {
+		t.Fatal("the script lets accounts delete from", deleted)
+	}
 }

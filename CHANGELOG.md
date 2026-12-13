@@ -241,6 +241,19 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- The orphan chunk cleanup now finishes on very large repositories. Under the
+  repository lock it used to list every document of the repository again, and
+  gave up after two seconds (`chunk cleanup failed: ... listing the
+  repository's documents again (limit 2s)`), so a repository of more than
+  roughly 250,000 documents was never cleaned or reported; its own listing
+  could also run past the visit's 20 seconds (`timeout: context deadline
+  exceeded`). Migration 0202 stamps each write of a document with its
+  transaction, so the check under the lock reads only the documents written
+  since the listing began. The listing outside the lock pauses when the
+  visit's reading budget is spent and goes on in the next visit, logging
+  `chunk cleanup: repository <id>: listed N stored document(s) so far ...`,
+  and the listing of chunk ownership rows stops in time for a deletion batch.
+  `report` mode still deletes nothing and logs the same lines.
 - **Security:** a `.cxtsecrets` that cxt could not read no longer lets a
   conversation go up with its listed values in the clear. Before, a file
   saved with a UTF-8 byte order mark left its first value unmasked, one
@@ -341,6 +354,11 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Upgrade notes
 
+- Server: migration 0202 (document change stamps for the orphan chunk
+  cleanup) must be applied, and `schemas/db/runtime_rights/0202.sql` run, in
+  the maintenance window before the new API, MCP and worker start. It adds a
+  column and an index to `repo_blobs` and the table `blob_rewrites`, and
+  changes no row. See "Upgrading to 0202" in docs/DATABASE_MIGRATIONS.md.
 - macOS and Linux: nothing to do; computers with automatic updates on install
   cxt 0.4.0 by themselves, as before.
 - Windows: install cxt with the PowerShell command above, open a new
