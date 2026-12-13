@@ -342,7 +342,7 @@ func TestPGBillingBasicApprovedAfterCoverIsRefused(t *testing.T) {
 			t.Fatalf("the operator was not told about %s: %s", id, logged.String())
 		}
 	}
-	if used, err := f.st.BillingPromotionUsed(f.ctx, alice.ID, ""); err != nil || used {
+	if used, err := f.st.BillingPromotionUsed(f.ctx, alice.ID, "", ""); err != nil || used {
 		t.Fatalf("a refused Basic used the promotion: %v %v", used, err)
 	}
 }

@@ -121,6 +121,7 @@ function Checkout({ space, tier, preset }: { space: BillingSpace; tier: PaidTier
     {total && <p className="billing-total"><strong>{total}</strong><span className="hint">{each}</span>{promo && <span className="pricing-badge">{t('billing.promoApplied')}</span>}</p>}
     {!plan.available && <p className="warn-red">{t('billing.planUnavailable')}</p>}
     {quantity > plan.terms.max_quantity && <p className="warn-red">{t(bySeat(tier) ? 'billing.seatsPastPlan' : 'billing.bundlesPastPlan')} <ContactLink /></p>}
+    <p className="hint">{t('billing.paypalRegion')}</p>
     <p className="hint">{t('billing.consent')}</p>
     <LegalLinks />
     <button className="btn-primary" type="submit" disabled={!ready || checkout.isPending}>{t(checkout.isPending ? 'billing.subscribing' : 'billing.subscribe')}</button>

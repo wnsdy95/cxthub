@@ -217,6 +217,9 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   not a verification alarm. macOS and Linux keep reading `cxt-release.txt`
   exactly as before. The format 2 rules are frozen from this first reader
   on (docs/RELEASING.md).
+- The pricing page and the checkout say that a PayPal account registered in
+  South Korea cannot pay for now: PayPal does not allow payments between two
+  accounts registered in Korea.
 
 ### Removed
 
@@ -226,6 +229,10 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- Billing that runs in live no longer counts a launch promotion had on a
+  subscription recorded as made in the PayPal sandbox, which charged nobody:
+  the account that bought it, its PayPal payer and its space keep the
+  promotion for a live purchase. Billing in sandbox counts it as before.
 - A Codex thread from a second clone of the same repository that is set up
   with cxt is no longer uploaded as a thread of a removed worktree of the
   first: checkouts are told apart by their Git directory.

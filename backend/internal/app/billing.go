@@ -333,23 +333,33 @@ func awaitingApproval(s domain.BillingSubscription, subs []domain.BillingSubscri
 	return true
 }
 
-func everActivated(subs []domain.BillingSubscription) bool {
+// everActivated says whether a subject had a subscription that became
+// active, which ends its launch promotion. Billing that runs in live leaves
+// out the subscriptions recorded as made in the sandbox, which charged
+// nobody.
+func (b *BillingService) everActivated(subs []domain.BillingSubscription) bool {
 	for _, s := range subs {
-		if s.ActivatedAt != nil {
+		if s.ActivatedAt != nil && b.countsForPromotion(s) {
 			return true
 		}
 	}
 	return false
 }
 
+// countsForPromotion says whether a subscription counts as having had the
+// launch promotion: in live, one recorded as made in the sandbox does not.
+func (b *BillingService) countsForPromotion(s domain.BillingSubscription) bool {
+	return b.config.Environment != "live" || s.Environment != "sandbox"
+}
+
 // promotionFor says whether a checkout by an account for a subject gets the
 // launch promotion: while it runs, for the subject's first subscription that
 // becomes active, once for each account that pays.
 func (b *BillingService) promotionFor(ctx context.Context, account string, subs []domain.BillingSubscription) (bool, error) {
-	if !b.config.Promotion.Active(b.now()) || everActivated(subs) {
+	if !b.config.Promotion.Active(b.now()) || b.everActivated(subs) {
 		return false, nil
 	}
-	used, err := b.store.BillingPromotionUsed(ctx, account, "")
+	used, err := b.store.BillingPromotionUsed(ctx, account, "", b.config.Environment)
 	return !used, err
 }
 
@@ -378,7 +388,7 @@ func (b *BillingService) Overview(ctx context.Context, account string) (domain.B
 		return domain.BillingOverview{}, err
 	}
 	out := domain.BillingOverview{Spaces: []domain.BillingSpace{}, PromotionUntil: b.config.Promotion.Until}
-	promotionUsed, err := b.store.BillingPromotionUsed(ctx, account, "")
+	promotionUsed, err := b.store.BillingPromotionUsed(ctx, account, "", b.config.Environment)
 	if err != nil {
 		return domain.BillingOverview{}, err
 	}
@@ -417,7 +427,7 @@ func (b *BillingService) space(ctx context.Context, info outbound.BillingSubject
 			return domain.BillingSpace{}, err
 		}
 	}
-	out.PromotionEligible = b.config.Promotion.Active(now) && !everActivated(subs) && !promotionUsed
+	out.PromotionEligible = b.config.Promotion.Active(now) && !b.everActivated(subs) && !promotionUsed
 	for i := range subs {
 		s := subs[i]
 		if awaitingApproval(s, subs, now) {
@@ -823,12 +833,12 @@ func (b *BillingService) activationRefusal(ctx context.Context, read outbound.Bi
 		case other.SubscriptionID == read.ID:
 		case other.Status == domain.BillingActive:
 			return "another subscription of the space is active", nil
-		case key.Promo && other.ActivatedAt != nil:
+		case key.Promo && other.ActivatedAt != nil && b.countsForPromotion(other):
 			reason = "the space already had the launch promotion"
 		}
 	}
 	if reason == "" && key.Promo && buyer != "" {
-		used, err := b.store.BillingPromotionUsed(ctx, buyer, read.ID)
+		used, err := b.store.BillingPromotionUsed(ctx, buyer, read.ID, b.config.Environment)
 		if err != nil {
 			return "", err
 		}
@@ -839,7 +849,7 @@ func (b *BillingService) activationRefusal(ctx context.Context, read outbound.Bi
 	// And once for each PayPal account that pays, whichever CXTHub account
 	// started the checkout.
 	if reason == "" && key.Promo && read.PayerID != "" {
-		used, err := b.store.BillingPromotionUsedByPayer(ctx, read.PayerID, read.ID)
+		used, err := b.store.BillingPromotionUsedByPayer(ctx, read.PayerID, read.ID, b.config.Environment)
 		if err != nil {
 			return "", err
 		}

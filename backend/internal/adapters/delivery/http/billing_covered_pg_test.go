@@ -412,6 +412,58 @@ func TestPGBillingEndsSandboxSubscriptionsOnlyInLive(t *testing.T) {
 	}
 }
 
+// A launch promotion had on a subscription recorded as made in the sandbox
+// charged nobody: billing in live counts it neither for the account that
+// bought it, nor for its PayPal payer, nor for its space, while billing in
+// sandbox still does.
+func TestPGLivePromotionLeavesOutSandboxSubscriptions(t *testing.T) {
+	until := time.Now().Add(30 * 24 * time.Hour)
+	f := newBillingPG(t, until)
+	alice, token := f.login("promo-env")
+	_, bought := f.organization(alice, "Sandbox Promo")
+	id := f.subscribe(token, bought, "pro", "monthly", 0)
+	stored, err := f.st.GetBillingSubscription(f.ctx, "paypal", id)
+	if err != nil || !stored.Promo || stored.ActivatedAt == nil || stored.PayerID == "" {
+		t.Fatalf("the promotion subscription %+v %v", stored, err)
+	}
+	recordEnvironment(t, f, id, "sandbox")
+	in := func(env string) *app.BillingService {
+		t.Helper()
+		client, err := paypal.New(paypal.Config{Environment: paypal.Sandbox, ClientID: paypaltest.ClientID, ClientSecret: paypaltest.ClientSecret, WebhookID: paypaltest.WebhookID, APIBase: f.fake.URL})
+		if err != nil {
+			t.Fatal(err)
+		}
+		billing, err := app.NewBillingService(client, f.st, app.BillingConfig{Plans: paypaltest.Plans(), Promotion: domain.BillingPromotion{Until: until}, ReturnURL: "https://cxthub.test/settings/billing", EnterpriseGrace: app.DefaultEnterpriseGrace, Environment: env})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return billing
+	}
+	for env, had := range map[string]bool{"sandbox": true, "live": false} {
+		if used, err := f.st.BillingPromotionUsed(f.ctx, alice.ID, "", env); err != nil || used != had {
+			t.Fatalf("billing in %s: the account had the promotion %v %v, want %v", env, used, err, had)
+		}
+		if used, err := f.st.BillingPromotionUsedByPayer(f.ctx, stored.PayerID, "", env); err != nil || used != had {
+			t.Fatalf("billing in %s: the payer had the promotion %v %v, want %v", env, used, err, had)
+		}
+		overview, err := in(env).Overview(f.ctx, alice.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if p := personalSpace(t, overview); p.PromotionEligible == had {
+			t.Fatalf("billing in %s: the personal space is eligible %v", env, p.PromotionEligible)
+		}
+		if s, ok := space(overview, bought); !ok || s.PromotionEligible == had {
+			t.Fatalf("billing in %s: the space that bought it is eligible %v (%v)", env, s.PromotionEligible, ok)
+		}
+	}
+	// A subscription recorded as a live one counts in live.
+	recordEnvironment(t, f, id, "live")
+	if used, err := f.st.BillingPromotionUsed(f.ctx, alice.ID, "", "live"); err != nil || !used {
+		t.Fatalf("a live promotion was not counted in live: %v %v", used, err)
+	}
+}
+
 // What cannot be refunded at PayPal: nothing paid (a free first month) and a
 // grant end with nothing to refund; a payment older than 180 days, or one
 // PayPal refuses, is left to the operator. An organization that leaves before
