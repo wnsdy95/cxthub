@@ -325,9 +325,9 @@ func (s *PostgresStore) ApplyBillingPolicies(ctx context.Context, subject *domai
 	return changed + repositories, err
 }
 
-// ApplyRepositoryStoragePolicy puts one repository's storage policy: Basic's
-// 10 GiB with its own Basic, else Free's 1 GiB, or none where its space's
-// plan covers it.
+// ApplyRepositoryStoragePolicy puts one repository's storage policy: none
+// for a public repository, else Basic's 10 GiB with its own Basic, else
+// Free's 1 GiB, or none where its space's plan covers it.
 func (s *PostgresStore) ApplyRepositoryStoragePolicy(ctx context.Context, repositoryID string, now time.Time) (int, error) {
 	if repositoryID == "" {
 		return 0, domain.ErrValidation
@@ -342,17 +342,19 @@ type billingRepositoryRow struct {
 	plan                                         string
 	included                                     int64
 	predates, account                            bool
+	public                                       bool
 }
 
 // applyBillingRepositoryPolicies puts each repository's storage policy in
 // the scope of subject (nil: every repository), or of one repository: Basic
-// or Free, or none where its space's Pro, its enterprise's Enterprise or the
-// operator's plan on its space covers it. It calls the policy function only for a repository whose
+// or Free, or none for a public repository or where its space's Pro, its
+// enterprise's Enterprise or the operator's plan on its space covers it. It calls the policy function only for a repository whose
 // policy changes, or whose first policy decides whether it predates the
 // limits.
 func (s *PostgresStore) applyBillingRepositoryPolicies(ctx context.Context, subject *domain.BillingSubject, repository string, now time.Time) (int, error) {
 	query := `SELECT w.id, coalesce(w.owner_namespace_id,''), coalesce(eo.enterprise_id,''), coalesce(sa.plan,''),
-		coalesce(ra.plan,''), coalesce(ra.included_bytes,0), coalesce(ra.predates_limits,false), ra.repository_id IS NOT NULL
+		coalesce(ra.plan,''), coalesce(ra.included_bytes,0), coalesce(ra.predates_limits,false), ra.repository_id IS NOT NULL,
+		coalesce(w.visibility,'')='public'
 		FROM repositories w
 		LEFT JOIN namespaces n ON n.id=w.owner_namespace_id
 		LEFT JOIN enterprise_organizations eo ON n.kind='organization' AND eo.organization_id=n.organization_id
@@ -380,7 +382,7 @@ func (s *PostgresStore) applyBillingRepositoryPolicies(ctx context.Context, subj
 	var repositories []billingRepositoryRow
 	for rows.Next() {
 		var r billingRepositoryRow
-		if err := rows.Scan(&r.repository, &r.namespace, &r.enterprise, &r.spacePlan, &r.plan, &r.included, &r.predates, &r.account); err != nil {
+		if err := rows.Scan(&r.repository, &r.namespace, &r.enterprise, &r.spacePlan, &r.plan, &r.included, &r.predates, &r.account, &r.public); err != nil {
 			rows.Close()
 			return 0, err
 		}
@@ -427,7 +429,7 @@ func billingRepositoryPolicyFor(r billingRepositoryRow, subs map[domain.BillingS
 			cover = domain.RepositoryCoveredBySpace
 		}
 	}
-	return domain.RepositoryStoragePolicy(cover, domain.BestEntitlement(subs[domain.BillingSubject{Kind: domain.BillingSubjectRepository, ID: r.repository}], now))
+	return domain.RepositoryStoragePolicy(cover, domain.BestEntitlement(subs[domain.BillingSubject{Kind: domain.BillingSubjectRepository, ID: r.repository}], now), r.public)
 }
 
 // billingPolicyFor decides a space's storage policy: its enterprise's while
@@ -468,22 +470,23 @@ func (s *PostgresStore) putBillingPolicy(ctx context.Context, ns string, p domai
 // other spaces it holds the owner role on (every owner of a repository may
 // pay for it: its primary owner, owner_id, as domain.RepositoryRole has it,
 // or an owner through its own membership), and the enterprises it owns. The
-// last column is a repository's space. A repository appears once: one of a
-// space the account manages is not repeated for its membership.
+// sixth column is a repository's space, the last whether it is public. A
+// repository appears once: one of a space the account manages is not
+// repeated for its membership.
 const billingManaged = `WITH spaces AS (
 	  SELECT n.id, 'user' AS kind, n.slug, coalesce(nullif(u.name,''), n.slug) AS name FROM namespaces n JOIN users u ON u.id=n.user_id WHERE n.kind='user' AND n.user_id=$1 AND n.deleted_at IS NULL
 	  UNION ALL
 	  SELECT n.id, 'organization', n.slug, o.name FROM organization_memberships m JOIN organizations o ON o.id=m.organization_id JOIN namespaces n ON n.id=o.namespace_id
 	  WHERE m.user_id=$1 AND m.role='owner' AND o.deleted_at IS NULL AND n.deleted_at IS NULL)
-	SELECT 'namespace', sp.id, sp.kind, sp.slug, sp.name, '' FROM spaces sp
+	SELECT 'namespace', sp.id, sp.kind, sp.slug, sp.name, '', false FROM spaces sp
 	UNION ALL
-	SELECT 'repository', r.id, 'repository', sp.slug||'/'||r.slug, r.name, sp.id FROM repositories r JOIN spaces sp ON sp.id=r.owner_namespace_id WHERE r.deleted_at IS NULL
+	SELECT 'repository', r.id, 'repository', sp.slug||'/'||r.slug, r.name, sp.id, coalesce(r.visibility,'')='public' FROM repositories r JOIN spaces sp ON sp.id=r.owner_namespace_id WHERE r.deleted_at IS NULL
 	UNION ALL
-	SELECT 'repository', r.id, 'repository', n.slug||'/'||r.slug, r.name, n.id FROM repositories r JOIN namespaces n ON n.id=r.owner_namespace_id
+	SELECT 'repository', r.id, 'repository', n.slug||'/'||r.slug, r.name, n.id, coalesce(r.visibility,'')='public' FROM repositories r JOIN namespaces n ON n.id=r.owner_namespace_id
 	WHERE r.deleted_at IS NULL AND (r.owner_id=$1 OR EXISTS (SELECT 1 FROM memberships rm WHERE rm.repository_id=r.id AND rm.user_id=$1 AND rm.role='owner'))
 	  AND NOT EXISTS (SELECT 1 FROM spaces sp WHERE sp.id=r.owner_namespace_id)
 	UNION ALL
-	SELECT 'enterprise', e.id, 'enterprise', e.slug, coalesce(e.record->>'name', e.slug), '' FROM enterprise_memberships em JOIN enterprises e ON e.id=em.enterprise_id
+	SELECT 'enterprise', e.id, 'enterprise', e.slug, coalesce(e.record->>'name', e.slug), '', false FROM enterprise_memberships em JOIN enterprises e ON e.id=em.enterprise_id
 	WHERE em.user_id=$1 AND em.role='owner' AND e.deleted_at IS NULL`
 
 func (s *PostgresStore) BillingManagedSubjects(ctx context.Context, account string) ([]outbound.BillingSubjectInfo, error) {
@@ -499,7 +502,7 @@ func (s *PostgresStore) BillingManagedSubjects(ctx context.Context, account stri
 	for rows.Next() {
 		var info outbound.BillingSubjectInfo
 		var kind, parent string
-		if err := rows.Scan(&kind, &info.Subject.ID, &info.Kind, &info.Slug, &info.Name, &parent); err != nil {
+		if err := rows.Scan(&kind, &info.Subject.ID, &info.Kind, &info.Slug, &info.Name, &parent, &info.Public); err != nil {
 			return nil, err
 		}
 		info.Subject.Kind = domain.BillingSubjectKind(kind)
@@ -557,8 +560,8 @@ func (s *PostgresStore) BillingFindSubject(ctx context.Context, kind domain.Bill
 		}
 		info.Kind = "repository"
 		var parent string
-		err = s.db(ctx).QueryRow(ctx, `SELECT r.id, n.slug||'/'||r.slug, r.name, n.id FROM repositories r JOIN namespaces n ON n.id=r.owner_namespace_id
-			WHERE lower(n.slug)=lower($1) AND lower(r.slug)=lower($2) AND r.deleted_at IS NULL AND n.deleted_at IS NULL`, owner, name).Scan(&info.Subject.ID, &info.Slug, &info.Name, &parent)
+		err = s.db(ctx).QueryRow(ctx, `SELECT r.id, n.slug||'/'||r.slug, r.name, n.id, coalesce(r.visibility,'')='public' FROM repositories r JOIN namespaces n ON n.id=r.owner_namespace_id
+			WHERE lower(n.slug)=lower($1) AND lower(r.slug)=lower($2) AND r.deleted_at IS NULL AND n.deleted_at IS NULL`, owner, name).Scan(&info.Subject.ID, &info.Slug, &info.Name, &parent, &info.Public)
 		info.Parent = &domain.BillingSubject{Kind: domain.BillingSubjectNamespace, ID: parent}
 	default:
 		return outbound.BillingSubjectInfo{}, domain.ErrValidation
@@ -583,7 +586,7 @@ func (s *PostgresStore) BillingDescribeSubject(ctx context.Context, subject doma
 	case domain.BillingSubjectRepository:
 		info.Kind = "repository"
 		var parent string
-		err = s.db(ctx).QueryRow(ctx, `SELECT n.slug||'/'||r.slug, r.name, n.id FROM repositories r JOIN namespaces n ON n.id=r.owner_namespace_id WHERE r.id=$1`, subject.ID).Scan(&info.Slug, &info.Name, &parent)
+		err = s.db(ctx).QueryRow(ctx, `SELECT n.slug||'/'||r.slug, r.name, n.id, coalesce(r.visibility,'')='public' FROM repositories r JOIN namespaces n ON n.id=r.owner_namespace_id WHERE r.id=$1`, subject.ID).Scan(&info.Slug, &info.Name, &parent, &info.Public)
 		info.Parent = &domain.BillingSubject{Kind: domain.BillingSubjectNamespace, ID: parent}
 	default:
 		return outbound.BillingSubjectInfo{}, domain.ErrValidation
@@ -656,7 +659,7 @@ func billingKindOrder(kind string) int {
 
 func (s *PostgresStore) BillingCanManage(ctx context.Context, account string, subject domain.BillingSubject) (bool, error) {
 	var ok bool
-	err := s.db(ctx).QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM (`+billingManaged+`) m(kind,id,space_kind,slug,name,parent) WHERE m.kind=$2 AND m.id=$3)`, account, string(subject.Kind), subject.ID).Scan(&ok)
+	err := s.db(ctx).QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM (`+billingManaged+`) m(kind,id,space_kind,slug,name,parent,public) WHERE m.kind=$2 AND m.id=$3)`, account, string(subject.Kind), subject.ID).Scan(&ok)
 	return ok, err
 }
 
@@ -755,6 +758,15 @@ func (s *PostgresStore) BillingSubjectStorage(ctx context.Context, subject domai
 // grants, within its space), or an enterprise's organizations ($2
 // 'enterprise'). The user of a personal space always counts for the space
 // and for each of its repositories, as an organization's owners do.
+//
+// For a space or an enterprise (Pro, Enterprise) a person whose only write
+// access is to public repositories, which are free, is not counted: a
+// creator, a direct member or a team member counts through a private
+// repository only, and an organization's owners (and its members, when its
+// default role grants write access) are left out only while every
+// repository of the organization is public (an organization without
+// repositories still counts its owners). For one repository (Basic) every writer counts; Basic
+// is not sold for a public repository.
 const billingPeople = `WITH target AS (
 	  SELECT id AS ns FROM namespaces WHERE $2='namespace' AND id=$1
 	  UNION SELECT owner_namespace_id FROM repositories WHERE $2='repository' AND id=$1),
@@ -764,13 +776,15 @@ const billingPeople = `WITH target AS (
 	     OR ($2<>'enterprise' AND o.namespace_id IN (SELECT ns FROM target))),
 	spaces AS (SELECT ns FROM orgs UNION SELECT ns FROM target),
 	r AS (SELECT w.id, w.owner_id, orgs.org FROM repositories w JOIN spaces ON spaces.ns=w.owner_namespace_id LEFT JOIN orgs ON orgs.ns=w.owner_namespace_id
-	      WHERE $2<>'repository' OR w.id=$1),
+	      WHERE ($2='repository' AND w.id=$1) OR ($2<>'repository' AND coalesce(w.visibility,'')<>'public')),
 	writers AS (
 	  SELECT n.user_id AS u FROM namespaces n WHERE n.id IN (SELECT ns FROM target) AND n.kind='user'
 	  UNION SELECT owner_id FROM r
 	  UNION SELECT m.user_id FROM memberships m JOIN r ON r.id=m.repository_id WHERE m.role IN ('member','maintainer','owner')
 	  UNION SELECT om.user_id FROM organization_memberships om LEFT JOIN organization_policies p ON p.organization_id=om.organization_id
 	        WHERE om.organization_id IN (SELECT org FROM orgs) AND (om.role='owner' OR coalesce(p.default_repository_role,'') IN ('member','maintainer','owner'))
+          AND (EXISTS (SELECT 1 FROM r WHERE r.org=om.organization_id)
+               OR NOT EXISTS (SELECT 1 FROM orgs o2 JOIN repositories w2 ON w2.owner_namespace_id=o2.ns WHERE o2.org=om.organization_id))
 	  UNION SELECT tm.user_id FROM team_repository_grants g
 	        JOIN r ON r.id=g.repository_id AND r.org=g.organization_id
 	        JOIN effective_team_memberships tm ON tm.team_id=g.team_id AND tm.organization_id=g.organization_id
@@ -838,8 +852,9 @@ func (s *PostgresStore) BillingOperatorAlerts(ctx context.Context, now time.Time
 	// whenever its Free repositories are, so only such a space is read
 	// further.
 	//
-	// The number has one source: the objects of the space's Free
-	// repositories (not on Basic, which pays for its own 10 GiB) that hold
+	// The number has one source: the objects of the space's Free and public
+	// repositories (not on Basic, which pays for its own 10 GiB; a public
+	// repository has no limit, so fair use is watched here) that hold
 	// something, each object once (a document two of them share counts
 	// once), read in one grouped pass over the candidates' repositories.
 	// The repositories counted are the same ones. A space with a Free

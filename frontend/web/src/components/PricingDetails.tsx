@@ -55,6 +55,7 @@ export function PlanComparison({ catalog, prices }: { catalog: BillingCatalog; p
 
 /** The questions people ask before paying, answered as the terms and the refund policy answer them. */
 const QUESTIONS = [
+  { id: 'public' },
   { id: 'seats' },
   { id: 'renew', policy: 'refund' },
   { id: 'cancel', policy: 'refund' },

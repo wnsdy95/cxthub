@@ -12,8 +12,12 @@ import (
 // subscriptions, each attached to a repository, a space or an enterprise
 // account, not to the person who paid.
 //
-//   - Free: $0, 1 GiB for each repository, any number of repositories, no
-//     limit for a space as a whole.
+//   - Free: $0, 1 GiB for each private repository, any number of
+//     repositories, no limit for a space as a whole. A public repository is
+//     free with no storage limit at all (user decision, 2026-12-13), so open
+//     source costs nothing: fair use, watched by the operator alert below,
+//     never refused. One upload's own size limit still applies, and a
+//     repository made private again has Free's 1 GiB again.
 //   - Basic: $6 a month or $60 a year for each writer of one repository:
 //     10 GiB for the repository, whatever its seats.
 //   - Pro: $8 a month or $80 a year for each writer of one space (a personal
@@ -25,12 +29,15 @@ import (
 //
 // Basic, Pro and Enterprise count people: the people with write access to
 // the repository, in the space, or across the enterprise's organizations,
-// each once. A checkout buys at least the seats
+// each once. Basic is not sold for a public repository, which is already
+// free, and Pro and Enterprise leave out a person whose only write access is
+// to public repositories. A checkout buys at least the seats
 // (or bundles) that cover them. People beyond what was bought are never
 // refused: before the next payment the owners are asked to approve the
 // quantity that covers them. Storage is counted by repository for Free's
 // 1 GiB and Basic's 10 GiB (RepositoryStoragePolicy), and by space for Pro's 10 GiB a seat
-// (BillingEntitlement.StoragePolicy).
+// (BillingEntitlement.StoragePolicy). Until a later change, a public
+// repository of a space on Pro still counts toward the space's sum.
 //
 // Amounts never come from a client. A checkout names a space, a tier and an
 // interval (and at least the quantity its people need); the server picks the
@@ -42,11 +49,12 @@ import (
 // TiB is a tebibyte.
 const TiB int64 = 1 << 40
 
-// FreeSpaceAlertBytes is what the Free repositories of a space without a
-// paid plan may hold together, counted once, before the operator is told
-// (at most once a day for each space): someone may be spreading what they
-// store over many repositories, each within Free's 1 GiB. It is no limit:
-// nothing is refused.
+// FreeSpaceAlertBytes is what the Free and public repositories of a space
+// without a paid plan may hold together, counted once, before the operator
+// is told (at most once a day for each space): someone may be spreading what
+// they store over many repositories, each within Free's 1 GiB, or storing a
+// lot in public repositories, which have no limit. It is no limit: nothing
+// is refused.
 const FreeSpaceAlertBytes = 10 * GiB
 
 // EnterpriseAlertBytesPerBundle is what an enterprise may hold for each
@@ -547,10 +555,11 @@ const (
 )
 
 // RepositoryStoragePolicy is the storage policy billing puts on a
-// repository: none when something covers it, else Basic's 10 GiB with a
-// Basic subscription and Free's 1 GiB without one.
-func RepositoryStoragePolicy(cover RepositoryStorageCover, own BillingEntitlement) StoragePolicy {
-	if cover != RepositoryNotCovered {
+// repository: none when it is public (free, no storage limit) or something
+// covers it, else Basic's 10 GiB with a Basic subscription and Free's 1 GiB
+// without one.
+func RepositoryStoragePolicy(cover RepositoryStorageCover, own BillingEntitlement, public bool) StoragePolicy {
+	if public || cover != RepositoryNotCovered {
 		return StoragePolicy{}
 	}
 	if own.Tier == BillingTierBasic {
@@ -614,6 +623,9 @@ type BillingSpace struct {
 	// Elsewhere marks a repository the account owns in a space it does not
 	// manage. It is listed on its own.
 	Elsewhere bool `json:"elsewhere,omitempty"`
+	// Public marks a public repository: free, with no storage limit (fair
+	// use), so it buys no Basic.
+	Public bool `json:"public,omitempty"`
 	// CoveredBy names the plan that already covers the subject from above:
 	// "pro" for a repository of a space on Pro, "enterprise" for an
 	// organization (or its repository) of an enterprise on Enterprise,

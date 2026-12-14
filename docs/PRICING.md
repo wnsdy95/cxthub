@@ -1,6 +1,40 @@
 # Pricing status and plans
 
-## Current decision — 2026-12-06 (Basic by seat)
+## Public repositories are free — 2026-12-13
+
+A public CXTHub repository is free and has no storage limit, so open-source
+repositories cost nothing (the owner's decision of 2026-12-13). The defaults
+chosen with it, which the owner may change later:
+
+- **Public** is the CXTHub repository's visibility. With GitHub sync on it
+  follows the GitHub repository's.
+- **Unlimited** is the repository's total storage. The size limit of one
+  upload stays.
+- **Fair use, no blocking.** Nothing is refused for a public repository's
+  size. The existing operator alert watches it: a space that pays nothing
+  whose Free and public repositories hold more than 10 GiB together is
+  reported to the operator (at most once a day for each space).
+- **Made private again**, a repository has its plan's limit again (Free's
+  1 GiB, Basic's 10 GiB): reads keep working, and past the limit only new
+  uploads are refused (with the grace below when it is first past it). The
+  repository settings warn before the change.
+- **Basic** is not sold for a public repository (409, with a message that it
+  is already free). A Basic bought while it was private keeps its renewal;
+  its owners may cancel it.
+- **Pro and Enterprise seats** leave out a person whose only write access is
+  to public repositories. An organization's owners (and its members, when
+  its default role writes) are left out only while every repository of the
+  organization is public; an organization without repositories still counts
+  its owners. Basic still counts every writer of its one repository.
+- A visibility change puts the repository's new limit in the same
+  transaction, from the settings or from the GitHub sync; billing's periodic
+  pass corrects anything missed.
+- **Not yet:** a public repository of a space on Pro still counts toward the
+  space's shared storage sum (`storage_accounts`, the
+  `storage_source_objects` view and its triggers). Taking it out needs a
+  migration and comes in a later change.
+
+## Decision — 2026-12-06 (Basic by seat)
 
 The 2026-12-05 decision moved Pro to seats and, with it, took Basic off sale.
 Taking Basic off was not the user's decision: individuals and small teams
@@ -17,7 +51,7 @@ enterprise, never for the person who pays:
 
 | Plan | Monthly | Annual | Bought for | Storage |
 |---|---|---|---|---|
-| Free | $0 | – | – | 1 GiB for each repository; any number of repositories, private ones included |
+| Free | $0 | – | – | 1 GiB for each private repository, and no limit for a public one (fair use); any number of repositories, private ones included |
 | Basic | $6 a seat | $60 a seat | one repository, one seat for each person with write access to it (at least one) | 10 GiB for the repository, whatever its seats |
 | Pro | $8 a seat | $80 a seat | a personal space or an organization, one seat for each person with write access | 10 GiB for each seat, shared by the space's repositories |
 | Enterprise | $190 per 10 people ($19 a person) | $1,900 per 10 people | one enterprise account | several organizations (teams), any number of repositories, no storage limit |
