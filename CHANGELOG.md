@@ -24,6 +24,12 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   questions, the billing page and the repository settings say so. For now a
   public repository of a space on Pro still counts toward the space's shared
   storage (docs/PRICING.md).
+- `schemas/db/maintenance/unnamed_documents.sql`, read only, counts the
+  conversation documents no session report names by their likely cause (the
+  capture era before 2026-11-28; after it, a session with no stored report,
+  one with a later accepted report, or one whose report did not change since),
+  and how many each session left, for an operator to run on a read-only
+  connection (deploy/RENDER.md).
 - `cxt login` adds cxt's agent hooks to your home folder after a successful
   sign-in, as `cxt hooks install --user` does (Claude Code added or repaired,
   Codex added only), so a checkout of a repository already on CXTHub connects
@@ -269,6 +275,21 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   `chunk cleanup: repository <id>: listed N stored document(s) so far ...`,
   and the listing of chunk ownership rows stops in time for a deletion batch.
   `report` mode still deletes nothing and logs the same lines.
+- The collector no longer uploads a session's conversation documents again
+  and again while the server refuses its report. When the server refuses a
+  report for a reason another upload meets again (`409` another account or
+  removed, `413` too large, `422` over a limit or not well formed), the
+  documents that went up before the refusal stayed on the server with no
+  report naming them, and every new turn of the session uploaded more. The
+  session's log under `.cxt/sessions` now keeps the server's code for the
+  refusal and the cxt version that met it, and the collector uploads nothing
+  of that session, neither documents nor report, for 7 days or until cxt is
+  updated. `cxt push` and `cxt segments push` by a person always try again.
+  The run lists such a session as `refused` with the reason and counts it in
+  `paused`; `cxt segments doctor` says it under `not-on-server`, or under the
+  new `upload-paused` when the server keeps an earlier report of it. A refusal
+  the next upload puts right (`content_not_held`) pauses nothing. Nothing on
+  the server is deleted.
 - **Security:** a `.cxtsecrets` that cxt could not read no longer lets a
   conversation go up with its listed values in the clear. Before, a file
   saved with a UTF-8 byte order mark left its first value unmasked, one

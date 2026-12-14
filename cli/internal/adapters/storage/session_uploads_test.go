@@ -12,6 +12,7 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/wnsdy95/cxthub-cli/internal/domain"
 	"github.com/wnsdy95/cxthub-cli/internal/testenv"
@@ -463,5 +464,30 @@ func TestSessionUploadFilesListReadAndRefuse(t *testing.T) {
 	}
 	if keys, err := nowhere.ListSessionUploads(ctx, root); err != nil || len(keys) != 0 {
 		t.Fatalf("not set up: %v %v", keys, err)
+	}
+}
+
+// A refusal another upload meets again is logged each time it is met, though
+// it repeats: its time starts the collector's pause of the session.
+func TestSessionUploadFilesLogEachRefusalThatPausesTheCollector(t *testing.T) {
+	files, root, upload, built := sessionUploadFixture(t)
+	ctx := context.Background()
+	key := domain.SessionUploadKey{Provider: domain.ProviderClaude, SessionID: "session-1"}
+	if err := files.KeepSessionUpload(ctx, root, upload, built, sessionUploadEntry("2031-01-02T03:00:00Z", upload, domain.SegmentPushStored, 1)); err != nil {
+		t.Fatal(err)
+	}
+	for _, at := range []string{"2031-01-02T03:01:00Z", "2031-01-09T03:02:00Z"} {
+		entry := domain.SessionUploadLogEntry{At: at, Automatic: true, Report: domain.SegmentPushRefused, ReportHash: domain.Fingerprint(upload.Body), Reason: "synthetic refusal",
+			Refusal: "validation", Cxt: "1.2.3"}
+		if err := files.KeepSessionUpload(ctx, root, upload, nil, entry); err != nil {
+			t.Fatal(err)
+		}
+	}
+	record, err := files.ReadSessionUpload(ctx, root, key, false)
+	if err != nil || len(record.Log) != 3 || record.Log[2].At != "2031-01-09T03:02:00Z" || record.Log[2].Refusal != "validation" || record.Log[2].Cxt != "1.2.3" {
+		t.Fatalf("log: %+v %v", record.Log, err)
+	}
+	if _, _, paused := domain.PausedByRefusal(record.Log, time.Date(2031, 1, 10, 0, 0, 0, 0, time.UTC), "1.2.3"); !paused {
+		t.Fatal("the second refusal does not start the pause again")
 	}
 }
