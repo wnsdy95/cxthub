@@ -787,7 +787,7 @@ func (s *SegmentUploadService) push(ctx context.Context, cwd string, auto *colle
 		}
 		if s.uploadRecords != nil && s.clock != nil {
 			_ = s.uploadRecords.LogSessionAction(context.WithoutCancel(ctx), cwd, domain.SessionUploadKey{Provider: session.Provider, SessionID: session.ID},
-				domain.SessionUploadLogEntry{At: s.clock().UTC().Format(time.RFC3339Nano), Automatic: auto != nil, Action: "not sent", Reason: session.Reason})
+				domain.SessionUploadLogEntry{At: s.clock().UTC().Format(time.RFC3339Nano), Automatic: auto != nil, Action: domain.SessionActionNotSent, Reason: session.Reason})
 		}
 		result.Sessions = append(result.Sessions, session)
 	}

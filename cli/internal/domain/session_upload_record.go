@@ -148,6 +148,32 @@ func LastWithoutConversation(log []SessionUploadLogEntry) (SessionUploadLogEntry
 	return entry, false
 }
 
+// The actions a session's log names when it is removed from the server,
+// found removed by a run that then sent nothing of it, or allowed again.
+const (
+	SessionActionRemoved      = "removed from the server"
+	SessionActionNotSent      = "not sent"
+	SessionActionAllowedAgain = "allowed again on the server"
+)
+
+// RemovedSinceLastReport reports whether the log says the session was
+// removed from the server after its last report line, and not allowed again
+// since: a removal from this computer, or a run that found it removed and
+// sent nothing of it.
+func RemovedSinceLastReport(log []SessionUploadLogEntry) bool {
+	for index := len(log) - 1; index >= 0; index-- {
+		switch {
+		case log[index].Report != "":
+			return false
+		case log[index].Action == SessionActionAllowedAgain:
+			return false
+		case log[index].Action == SessionActionRemoved || log[index].Action == SessionActionNotSent:
+			return true
+		}
+	}
+	return false
+}
+
 // EndsWithoutConversation reports whether entry says the session's report is
 // on the server with its conversation again after the log said a run could
 // not upload it. Such a line is kept although nothing else of it is new, so
