@@ -757,7 +757,9 @@ func TestPGDocChunkSweepReportBatchesGrowLikeADeletion(t *testing.T) {
 func TestPGDocChunkSweepReportCoversABacklogLargerThanItTracks(t *testing.T) {
 	fixture := newChunkSweepFixture(t)
 	st, ctx, repo := fixture.store, fixture.ctx, fixture.repo
-	st.chunkSweep.perRepo = 2
+	// Two grants per statement, so the listing after the last orphan reported
+	// and its wrap to the first span several statements.
+	st.chunkSweep.perRepo, st.chunkSweep.chunkPage = 2, 2
 	chunks := make(map[domain.ContentHash][]byte)
 	for index := 0; index < 5; index++ {
 		body := []byte(fmt.Sprint(t.Name(), repo, index))
