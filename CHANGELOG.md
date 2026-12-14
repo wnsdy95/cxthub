@@ -293,7 +293,10 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   it said `summary-missing`, as if the conversation had nothing to write
   down; for such a session neither `summary-missing` nor `server-behind` is
   said now. The upload that sends the conversation again is logged even when
-  nothing else of it is new, so the finding ends with it.
+  nothing else of it is new, so the finding ends with it. A session removed
+  from the server is left out of it, since nothing of it is uploaded until
+  it is allowed again (`removed` says so), whether the server or, when the
+  server is not read, this computer's log says it was removed.
 - `cxt doctor` gives the server time to read a push: a commit that came onto
   origin in this clone less than 2 minutes before, as Git's own records of
   origin's branches say, is something to know (`push-not-read-yet`) instead

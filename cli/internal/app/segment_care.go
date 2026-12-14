@@ -256,7 +256,7 @@ func (s *SegmentCareService) RemoveSession(ctx context.Context, cwd string, key 
 		return result, fmt.Errorf("%s %s was not removed: %w", key.Provider, key.SessionID, err)
 	}
 	for _, each := range removed {
-		s.logAction(ctx, cwd, domain.SessionUploadKey{Provider: each.Provider, SessionID: each.SessionID}, "removed from the server")
+		s.logAction(ctx, cwd, domain.SessionUploadKey{Provider: each.Provider, SessionID: each.SessionID}, domain.SessionActionRemoved)
 	}
 	result.Removed = append(result.Removed, removed...)
 	return result, nil
@@ -277,7 +277,7 @@ func (s *SegmentCareService) AllowSession(ctx context.Context, cwd string, key d
 	if err := s.removals.AllowAnchoredSession(ctx, string(repo.ID), key.Provider, key.SessionID); err != nil {
 		return result, fmt.Errorf("%s %s was not allowed again: %w", key.Provider, key.SessionID, err)
 	}
-	s.logAction(ctx, cwd, key, "allowed again on the server")
+	s.logAction(ctx, cwd, key, domain.SessionActionAllowedAgain)
 	// Nothing comes back by itself; the session is sent again now.
 	result.Upload, err = s.uploader.PushSegmentsOf(ctx, cwd, []domain.SessionUploadKey{key})
 	if err != nil {
