@@ -150,8 +150,9 @@ const (
 	// RepositoryStorageShared: its space's limit, shared by the space's
 	// repositories: Pro's, or a plan the operator provisioned.
 	RepositoryStorageShared = "space"
-	// RepositoryStorageUnlimited: no limit (an enterprise on Enterprise, or a
-	// server that sells no plans).
+	// RepositoryStorageUnlimited: no limit (a public repository outside a
+	// space with a plan, an enterprise on Enterprise, or a server that sells
+	// no plans).
 	RepositoryStorageUnlimited = "none"
 )
 

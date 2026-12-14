@@ -9,6 +9,21 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- Public repositories are free, with unlimited storage (fair use), so
+  open-source repositories cost nothing. Billing puts no storage limit on a
+  public CXTHub repository (with GitHub sync on, its visibility follows the
+  GitHub repository's), with or without Basic. Basic is not sold for a public
+  repository (409), and Pro and Enterprise no longer count a person whose only
+  write access is to public repositories. Changing a repository's visibility,
+  in its settings or through the GitHub sync, puts its new limit at once;
+  making it private brings back its plan's limit (Free's 1 GiB: reads keep
+  working, only new uploads past it are refused), and the settings warn
+  before that change. Nothing is refused for size: the existing operator
+  alert for a space that pays nothing, public repositories included, watches
+  fair use, and the size limit of one upload stays. The pricing page, its
+  questions, the billing page and the repository settings say so. For now a
+  public repository of a space on Pro still counts toward the space's shared
+  storage (docs/PRICING.md).
 - `schemas/db/maintenance/unnamed_documents.sql`, read only, counts the
   conversation documents no session report names by their likely cause (the
   capture era before 2026-11-28; after it, a session with no stored report,
@@ -247,6 +262,19 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- The orphan chunk cleanup now finishes on very large repositories. Under the
+  repository lock it used to list every document of the repository again, and
+  gave up after two seconds (`chunk cleanup failed: ... listing the
+  repository's documents again (limit 2s)`), so a repository of more than
+  roughly 250,000 documents was never cleaned or reported; its own listing
+  could also run past the visit's 20 seconds (`timeout: context deadline
+  exceeded`). Migration 0202 stamps each write of a document with its
+  transaction, so the check under the lock reads only the documents written
+  since the listing began. The listing outside the lock pauses when the
+  visit's reading budget is spent and goes on in the next visit, logging
+  `chunk cleanup: repository <id>: listed N stored document(s) so far ...`,
+  and the listing of chunk ownership rows stops in time for a deletion batch.
+  `report` mode still deletes nothing and logs the same lines.
 - The collector no longer uploads a session's conversation documents again
   and again while the server refuses its report. When the server refuses a
   report for a reason another upload meets again (`409` another account or
@@ -362,6 +390,11 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Upgrade notes
 
+- Server: migration 0202 (document change stamps for the orphan chunk
+  cleanup) must be applied, and `schemas/db/runtime_rights/0202.sql` run, in
+  the maintenance window before the new API, MCP and worker start. It adds a
+  column and an index to `repo_blobs` and the table `blob_rewrites`, and
+  changes no row. See "Upgrading to 0202" in docs/DATABASE_MIGRATIONS.md.
 - macOS and Linux: nothing to do; computers with automatic updates on install
   cxt 0.4.0 by themselves, as before.
 - Windows: install cxt with the PowerShell command above, open a new

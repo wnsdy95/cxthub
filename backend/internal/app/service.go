@@ -31,6 +31,17 @@ type Service struct {
 	// tokenActivityClock replaces the time a token activity read is made at;
 	// nil is the clock.
 	tokenActivityClock func() time.Time
+	// repositoryStorage puts a repository's storage limit when the GitHub
+	// sync changes whether it is public (billing on). Configured before
+	// serving; nil where billing is off.
+	repositoryStorage RepositoryStoragePolicy
+}
+
+// SetRepositoryStoragePolicy has a repository whose visibility the GitHub
+// sync changes get its storage limit in the same transaction: a public
+// repository is free with no storage limit, a private one has its plan's.
+func (s *Service) SetRepositoryStoragePolicy(policy RepositoryStoragePolicy) {
+	s.repositoryStorage = policy
 }
 
 // NewService creates a Service with an outbound port injected.

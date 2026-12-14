@@ -92,6 +92,11 @@ func (s *IdentityService) UpdateRepositorySettings(ctx context.Context, userID, 
 			err = appendRepositoryAuditReason(ctx, s.repositories, userID, repositoryID, "repository.replaced_report_retention.updated",
 				replacedReportRetentionAuditReason(before.ReplacedReportRetentionDays, result.ReplacedReportRetentionDays))
 		}
+		// A public repository is free with no storage limit; a private one
+		// has its plan's. The new limit is put in the same transaction.
+		if err == nil && result.IsPublic() != before.IsPublic() {
+			err = s.putRepositoryStoragePolicy(ctx, repositoryID)
+		}
 		return result, err
 	})
 }

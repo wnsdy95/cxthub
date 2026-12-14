@@ -55,10 +55,10 @@ and offline tooling; production roots do not receive its apply capability.
 
 ## Current release catalog
 
-This source release requires the complete 200-file SQL bundle, from
-`0001_init.sql` through `0201_enterprise_retention.sql` (0186 is not used).
+This source release requires the complete 201-file SQL bundle, from
+`0001_init.sql` through `0202_doc_change_xids.sql` (0186 is not used).
 Its catalog digest is
-`499004ff9781b7639d25304237ea51e4022b322d6305b88f3ccd74e877e292e3`, matching
+`28038de5ae4a7eceab5676622c97c2b6ec38bc060ef0271c6f94c60bd66a5558`, matching
 `releasedMigrationCatalogSHA256` in
 `backend/internal/adapters/store/migration_manifest.go`. Ship that exact bundle
 with the corresponding API, MCP, worker and operator artifacts. The current
@@ -201,6 +201,16 @@ MFA policy, and `enterprise_access_denials`, when a person's refusal under it
 was last audited. Every repository request of an organization reads the
 first table, so its runtime rights script must run right after `--apply`.
 Follow [Upgrading to 0198](#upgrading-to-0198).
+
+**`0202_doc_change_xids.sql` only adds; it destroys nothing and changes no
+row.** It adds the column `repo_blobs.change_xid` (NULL in every existing row,
+no rewrite) with a trigger that stamps each grant inserted or updated with its
+transaction, a partial index on `(repo_id, change_xid)` for documents, and the
+empty table `blob_rewrites` that a trigger on `blobs` keeps for objects
+rewritten in place. The orphan chunk cleanup uses them to read, under the
+repository lock, only the documents written since it listed them. Building
+the index reads `repo_blobs` once under a lock that makes its writes wait.
+Follow [Upgrading to 0202](#upgrading-to-0202).
 
 There is no automatic destructive schema downgrade. Do not remove Codex
 settings, edit migration receipts, rewrite historical SQL, or point an old
@@ -620,6 +630,21 @@ reads the provisioned identities.
 psql "$CXT_POSTGRES_DSN" -v ON_ERROR_STOP=1 -f schemas/db/runtime_rights/0200.sql
 ```
 
+Migration 0202 creates one table, `blob_rewrites`, which only a trigger on
+`blobs` writes, with the rights of the principal that applied the migration.
+Its script gives every principal that reads or writes `repos` `SELECT` on it
+and nothing else: no principal may insert, update or delete, and a row goes
+with its blob through the foreign key. The column 0202 adds to `repo_blobs`
+needs no grant.
+
+```sh
+psql "$CXT_POSTGRES_DSN" -v ON_ERROR_STOP=1 -f schemas/db/runtime_rights/0202.sql
+```
+
+Without it the orphan chunk cleanup fails on every repository that has a
+document (the log says `chunk cleanup failed: ... permission denied for table
+blob_rewrites`) and removes and reports nothing; every request works.
+
 ## Operator image and invocation
 
 `deploy/Dockerfile.migrate` builds only the PostgreSQL-tagged `cxt-admin` executable
@@ -829,6 +854,70 @@ with its owners and rights, rotate the epoch of every restored repository as
 for [Upgrading to 0171](#upgrading-to-0171), and start the previous release
 against it. What was written after the backup is lost; the usage comes back
 when each cxt uploads its sessions again.
+
+### Upgrading to 0202
+
+A database that holds 0201 needs only 0202. It lets the orphan chunk cleanup
+find the documents of a repository written since it listed them without
+listing them all again under the repository lock, which a repository of more
+than roughly 250,000 documents never finished (see [Orphan chunk cleanup on
+PostgreSQL](CONVERSATION_MEMORY_STORAGE.md#repository-size)). 0202 changes no
+row:
+
+- `repo_blobs.change_xid` (`xid8`, NULL) is added without a default, so the
+  table is not rewritten. Existing rows stay NULL and are not filled: they
+  were written before any listing a 0202 server makes, which therefore sees
+  them. The trigger `stamp_repo_blob_change` sets it to the writing
+  transaction (`pg_current_xact_id()`) on every insert and update from then
+  on.
+- `repo_blobs_doc_change_idx` on `(repo_id, change_xid)` where `kind = 'doc'`
+  and `change_xid IS NOT NULL` holds no row of the existing table, but
+  building it reads all of `repo_blobs` once under a `SHARE` lock: writes to
+  `repo_blobs` wait for it, reads do not. On PostgreSQL 16 it took 0.25 s for
+  3 million rows already in memory; a table read from disk adds one sequential
+  read of `repo_blobs`. To estimate it beforehand:
+  `SELECT pg_size_pretty(pg_relation_size('repo_blobs')), count(*) FROM repo_blobs;`
+- `blob_rewrites` (`hash`, `change_xid`) starts empty. The trigger
+  `record_blob_rewrite` on `blobs` records the transaction that rewrote a
+  blob's bytes in place, except a rewrite to empty bytes (a body moved to the
+  object store), with the rights of the account that applied the migration.
+
+`ADD COLUMN` and the two triggers take short `ACCESS EXCLUSIVE` locks on
+`repo_blobs` and `blobs`, bounded by `lock_timeout` (5 s).
+
+In order, in the maintenance window with every API, MCP and worker process
+stopped (the offline sequence above):
+
+1. Take the backup the offline sequence requires.
+2. Apply the migrations with this release's operator image
+   (`cxt-admin migrate --apply`, as the migration principal).
+3. Run `schemas/db/runtime_rights/0202.sql` as the same principal (or the
+   rights job, which runs every script); it prints one `NOTICE` per account.
+4. Start this release's API, MCP and worker. Each verifies the 201-file
+   catalog; one of the previous release refuses the database.
+
+Until step 3 has run, the cleanup fails on every repository with `permission
+denied for table blob_rewrites`; uploads and reads are not affected, since
+the triggers write with the owner's rights. To check afterwards:
+
+```sql
+SELECT version FROM schema_migrations WHERE version = '0202_doc_change_xids.sql';
+SELECT count(*) FROM repo_blobs WHERE change_xid IS NOT NULL;  -- grows with new writes
+SELECT count(*) FROM blob_rewrites;
+```
+
+After the deploy the cleanup's first visit of each repository lists it again
+(a restart forgets what was read). A repository whose listing takes more than
+one visit logs `chunk cleanup: repository <id>: listed N stored document(s) so
+far and read M; the listing goes on in the next visit ...` until it is done.
+The `chunk cleanup failed: ... (limit 2s)` lines for large repositories should
+stop; with `CXT_CHUNK_CLEANUP=report` the cleanup still deletes nothing and
+logs `chunk cleanup report:` lines for them instead.
+
+0202 cannot be rolled back by deploying the previous release: its API, MCP and
+`cxt-admin migrate` verify the migration catalog at start and refuse a
+database that holds 0202 (`schema mismatch`). Going back means restoring the
+backup taken before `--apply`.
 
 ### Upgrading to 0201
 

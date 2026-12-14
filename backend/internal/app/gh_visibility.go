@@ -113,6 +113,9 @@ func (s *Service) SyncRepositoryVisibility(ctx context.Context, repositoryID str
 		}
 	}
 	identity := NewIdentityService(nil, s.repositories)
+	if s.repositoryStorage != nil {
+		identity.SetRepositoryStoragePolicy(s.repositoryStorage)
+	}
 	return identityResult(ctx, identity, func(ctx context.Context) (domain.Repository, error) {
 		current, err := s.repositories.GetRepository(ctx, repositoryID)
 		if err != nil {
@@ -140,10 +143,19 @@ func (s *Service) SyncRepositoryVisibility(ctx context.Context, repositoryID str
 			return domain.Repository{}, err
 		}
 		now := time.Now().UTC()
+		wasPublic := current.IsPublic()
 		current.Visibility = vis
 		current.GHSyncedAt = &now
 		if err := s.repositories.CreateRepository(ctx, current); err != nil {
 			return domain.Repository{}, err
+		}
+		// A public repository is free with no storage limit; a private one
+		// has its plan's again. The periodic billing pass corrects anything
+		// missed.
+		if current.IsPublic() != wasPublic {
+			if err := identity.putRepositoryStoragePolicy(ctx, repositoryID); err != nil {
+				return domain.Repository{}, err
+			}
 		}
 		return current, nil
 	})

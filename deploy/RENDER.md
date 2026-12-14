@@ -370,6 +370,21 @@ Deleted content cannot be recovered except from a backup taken before its
 purge; Render's point-in-time recovery restores the whole database. See
 [Upgrading to 0196](../docs/DATABASE_MIGRATIONS.md#upgrading-to-0196).
 
+### Upgrading a 0201 database to 0202
+
+Migration 0202 lets the orphan chunk cleanup check, under the repository
+lock, only the documents written since it listed them; it adds a column and
+an index to `repo_blobs` and the empty table `blob_rewrites`, and changes no
+row. The window is the one for 0201 with this release's rights step: after
+`--apply`, run `schemas/db/runtime_rights/0202.sql` as the migration principal
+(or the rights job, which runs every script), then start the services. The
+index reads all of `repo_blobs` once while its writes wait, so keep the
+services stopped until `--apply` has finished. Until the rights step has run,
+the cleanup logs `chunk cleanup failed: ... permission denied for table
+blob_rewrites` and does nothing else; uploads and reads are not affected.
+`CXT_CHUNK_CLEANUP` keeps its value (`report` deletes nothing). See
+[Upgrading to 0202](../docs/DATABASE_MIGRATIONS.md#upgrading-to-0202).
+
 ### Upgrading a 0200 database to 0201
 
 Migration 0201 adds the tables of enterprise retention periods and legal
