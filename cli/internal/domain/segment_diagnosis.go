@@ -333,13 +333,30 @@ func DiagnoseSegments(in SegmentDiagnosisInput) SegmentDiagnosis {
 	// 5b. The conversations the last uploads from this computer could not
 	// send. The log here says why; the server only holds less than it could.
 	out.Checked = append(out.Checked, "conversations")
+	// An upload the server kept as it was leaves the server what it had.
+	// Where that is every record this computer has of the session, nothing
+	// is missing there until something new is recorded.
+	caughtUp := func(key SessionUploadKey) bool {
+		if in.Server == nil {
+			return false
+		}
+		for _, listed := range in.Server.Sessions {
+			if !listed.Shared && keyOf(listed.Provider, listed.SessionID) == key {
+				return listed.Records >= local[key].Records
+			}
+		}
+		return false
+	}
 	withoutConversation := map[SessionUploadKey]bool{}
 	var lacking []SessionUploadKey
 	for key := range local {
 		if removedHere(key) {
 			continue
 		}
-		if _, ok := LastWithoutConversation(kept[key].Log); ok {
+		if line, ok := LastWithoutConversation(kept[key].Log); ok {
+			if line.Report == SegmentPushKept && caughtUp(key) {
+				continue
+			}
 			withoutConversation[key] = true
 			lacking = append(lacking, key)
 		}

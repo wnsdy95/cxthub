@@ -330,7 +330,10 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   nothing else of it is new, so the finding ends with it. A session removed
   from the server is left out of it, since nothing of it is uploaded until
   it is allowed again (`removed` says so), whether the server or, when the
-  server is not read, this computer's log says it was removed.
+  server is not read, this computer's log says it was removed. So is a
+  session whose earlier report and conversation the server kept where it
+  already holds every record this computer has of it, since nothing is
+  missing there until something new is recorded.
 - `cxt doctor` gives the server time to read a push: a commit that came onto
   origin in this clone less than 2 minutes before, as Git's own records of
   origin's branches say, is something to know (`push-not-read-yet`) instead
