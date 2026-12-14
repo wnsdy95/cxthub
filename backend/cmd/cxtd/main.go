@@ -187,6 +187,7 @@ func serve(ctx context.Context, args []string) error {
 		api.SetBilling(billingService)
 		idSvc.SetEnterpriseSettingsPolicy(billingService)
 		idSvc.SetRepositoryStoragePolicy(billingService)
+		svc.SetRepositoryStoragePolicy(billingService)
 		idSvc.SetSpaceDeletionBilling(billingService)
 	}
 	handler := api.Handler()

@@ -10,16 +10,17 @@ import { useDateFormat } from './SpaceParts';
  * A repository's storage in its settings: what counts against its limit,
  * the limit and the plan it comes from, and whether the limit is the
  * repository's own (Free, Basic) or shared by its space's repositories (Pro,
- * or a plan the operator provisioned).
+ * or a plan the operator provisioned). A public repository is free, with
+ * unlimited storage (fair use).
  */
-export function RepositoryStorageUsage({ repositoryId }: { repositoryId: string }) {
+export function RepositoryStorageUsage({ repositoryId, isPublic = false }: { repositoryId: string; isPublic?: boolean }) {
   const t = useT();
   const usage = useQuery({ queryKey: ['repository-storage', repositoryId], queryFn: ({ signal }) => api.repositoryStorage(repositoryId, signal), retry: false });
   return <section className="settings-upload repository-storage" aria-label={t('repositoryStorage.title')}>
     <span className="label">{t('repositoryStorage.title')}</span>
     {usage.isPending ? <p className="hint" aria-live="polite">{t('repositoryStorage.loading')}</p>
       : usage.isError ? <RepositoryStorageError error={usage.error} retry={() => void usage.refetch()} />
-        : <RepositoryStorageView storage={usage.data} />}
+        : <RepositoryStorageView storage={usage.data} isPublic={isPublic} />}
   </section>;
 }
 
@@ -36,7 +37,7 @@ const PLAN_NAMES = {
   enterprise: 'storage.plan_enterprise', enterprise_pool: 'storage.plan_enterprise_pool',
 } as const;
 
-export function RepositoryStorageView({ storage }: { storage: RepositoryStorage }) {
+export function RepositoryStorageView({ storage, isPublic = false }: { storage: RepositoryStorage; isPublic?: boolean }) {
   const t = useT();
   const { date } = useDateFormat();
   const shared = storage.scope === 'space';
@@ -63,7 +64,9 @@ export function RepositoryStorageView({ storage }: { storage: RepositoryStorage 
       : hidden ? t(storage.plan === 'enterprise' ? 'repositoryStorage.enterpriseHidden' : 'repositoryStorage.sharedHidden')
         : shared && storage.plan === 'enterprise' ? t('repositoryStorage.enterprise', { repository })
           : shared ? t('repositoryStorage.shared', { repository })
-            : t('repositoryStorage.none')}</p>
+            : isPublic ? t('repositoryStorage.publicFree')
+              : t('repositoryStorage.none')}</p>
+    {isPublic && shared && storage.plan !== 'enterprise' && <p className="hint">{t('repositoryStorage.publicInSpace')}</p>}
     {limited && storage.state === 'metering' && <p className="hint">{t('repositoryStorage.metering')}</p>}
     {storage.state === 'warning' && <p className="hint">{t('repositoryStorage.warning')}</p>}
     {storage.grace_until && storage.grace_limit_bytes

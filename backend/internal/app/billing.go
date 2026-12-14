@@ -408,7 +408,7 @@ func (b *BillingService) space(ctx context.Context, info outbound.BillingSubject
 	if err != nil {
 		return domain.BillingSpace{}, err
 	}
-	out := domain.BillingSpace{Subject: info.Subject, Kind: info.Kind, Slug: info.Slug, Name: info.Name, Parent: info.Parent, Elsewhere: info.Elsewhere,
+	out := domain.BillingSpace{Subject: info.Subject, Kind: info.Kind, Slug: info.Slug, Name: info.Name, Parent: info.Parent, Elsewhere: info.Elsewhere, Public: info.Public,
 		Entitlement: domain.BestEntitlement(subs, now)}
 	if out.CoveredBy, err = b.store.BillingCoveredBy(ctx, info.Subject, now); err != nil {
 		return domain.BillingSpace{}, err
@@ -454,7 +454,7 @@ func (b *BillingService) space(ctx context.Context, info outbound.BillingSubject
 	if out.Storage, err = b.store.BillingSubjectStorage(ctx, info.Subject); err != nil {
 		return domain.BillingSpace{}, err
 	}
-	if tier, ok := domain.BillingKindTier(info.Kind); ok && out.CoveredBy == "" {
+	if tier, ok := domain.BillingKindTier(info.Kind); ok && out.CoveredBy == "" && !info.Public {
 		if out.People, err = b.store.BillingPeople(ctx, info.Subject); err != nil {
 			return domain.BillingSpace{}, err
 		}
@@ -500,7 +500,8 @@ func (b *BillingService) returnURLs() (string, string) {
 // or an organization, Enterprise for an enterprise account. A subject already
 // covered from above (a repository of a space on Pro or with a plan the
 // operator provisioned; an organization, or its repository, of an enterprise
-// on Enterprise) buys nothing. The promotion plan is used while the promotion
+// on Enterprise) buys nothing, nor does a public repository, which is
+// already free with no storage limit. The promotion plan is used while the promotion
 // runs, for a subject that never had an active subscription and an account
 // that never had the promotion. A checkout buys at least the seats or bundles
 // the subject's people need.
@@ -518,6 +519,9 @@ func (b *BillingService) Checkout(ctx context.Context, account string, checkout 
 	}
 	if tier, ok := domain.BillingKindTier(info.Kind); !ok || tier != checkout.Tier {
 		return domain.BillingRedirect{}, fmt.Errorf("%w: %s buys %s", domain.ErrValidation, billingKindName(info.Kind), tier)
+	}
+	if info.Public {
+		return domain.BillingRedirect{}, fmt.Errorf("%w: this repository is public, so it is already free with no storage limit; Basic is for a private repository", domain.ErrConflict)
 	}
 	covered, err := b.store.BillingCoveredBy(ctx, checkout.Subject, now)
 	if err != nil {
