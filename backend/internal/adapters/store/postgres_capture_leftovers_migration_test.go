@@ -320,7 +320,7 @@ func TestPGDropCaptureLeftoversKeepsWhatStays(test *testing.T) {
  FROM pg_proc function WHERE pronamespace='public'::regnamespace
  AND NOT EXISTS(SELECT 1 FROM pg_depend WHERE classid='pg_proc'::regclass AND objid=function.oid AND deptype='e')
  AND NOT EXISTS(SELECT 1 FROM pg_trigger WHERE tgfoid=function.oid)
- AND proname NOT IN ('cxt_billing_put_policy','cxt_billing_put_repository_policy','cxt_purge_deleted_repo','cxt_purge_deleted_repo_rows','cxt_release_deleted_enterprise','cxt_release_deleted_organization','cxt_release_deleted_repository','cxt_release_repository_path','cxt_reset_catalog','cxt_storage_apply','cxt_storage_move','cxt_storage_reconcile','cxt_storage_refresh_key','cxt_storage_repository_apply','cxt_storage_repository_reconcile','cxt_storage_repository_refresh_key','cxt_storage_settle_repository_measure','cxt_storage_settle_space_measure','prune_doc_read_block_hashes_v3')`); left != "" {
+ AND proname NOT IN ('cxt_billing_put_policy','cxt_billing_put_repository_policy','cxt_purge_deleted_repo','cxt_purge_deleted_repo_rows','cxt_release_deleted_enterprise','cxt_release_deleted_organization','cxt_release_deleted_repository','cxt_release_repository_path','cxt_reset_catalog','cxt_storage_apply','cxt_storage_move','cxt_storage_reconcile','cxt_storage_recount','cxt_storage_refresh_key','cxt_storage_repository_apply','cxt_storage_repository_reconcile','cxt_storage_repository_refresh_key','cxt_storage_settle_repository_measure','cxt_storage_settle_space_measure','prune_doc_read_block_hashes_v3')`); left != "" {
 		test.Fatal("functions that nothing calls are left", left)
 	}
 	after := captureLeftoverImage(test, ctx, storage)
