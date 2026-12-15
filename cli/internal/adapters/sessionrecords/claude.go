@@ -18,6 +18,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -366,6 +367,7 @@ func (r *ClaudeRecords) ReadSessionRecords(ctx context.Context, scope domain.Ses
 		}
 		addClaudeSession(&batch, session, inScope, file)
 	}
+	inScope.giveAliases(&batch)
 	return batch, nil
 }
 
@@ -938,10 +940,17 @@ type scopeMemo struct {
 	known     map[string]bool
 	elsewhere map[string]bool
 	// commons are the Git common directories of the repository's worktrees,
-	// read once; otherSeen says a folder was found in another checkout.
+	// and roots the worktree folders, with rootNames their names in the
+	// scope, read once; otherSeen says a folder was found in another
+	// checkout.
 	commons   []os.FileInfo
+	roots     []os.FileInfo
+	rootNames []string
 	commonsOK bool
 	otherSeen bool
+	// aliases are the folders found to be a worktree reached through a link
+	// (linkedWorktree), in the order found.
+	aliases []domain.FolderAlias
 }
 
 func newScopeMemo(scope domain.SessionRecordScope) *scopeMemo {
@@ -965,50 +974,77 @@ func (m *scopeMemo) inOtherCheckout(folder string) bool {
 		return other
 	}
 	other := false
-	if info, err := os.Stat(folder); err == nil && info.IsDir() {
-		for dir := filepath.Clean(folder); ; {
-			if _, err := os.Lstat(filepath.Join(dir, ".git")); err == nil {
-				other = m.otherRepository(dir)
-				break
-			}
-			parent := filepath.Dir(dir)
-			if parent == dir {
-				break
-			}
-			dir = parent
-		}
+	if dir := checkoutHolding(folder); dir != "" {
+		other = m.otherRepository(dir)
 	}
 	m.elsewhere[folder] = other
 	m.otherSeen = m.otherSeen || other
 	return other
 }
 
-// otherRepository says whether the checkout at dir belongs to another Git
-// repository directory than the scope's, and is set up with cxt.
-func (m *scopeMemo) otherRepository(dir string) bool {
-	if !m.commonsOK {
-		m.commonsOK = true
-		for _, root := range m.scope.Folders {
-			if common := gitCommonDir(filepath.FromSlash(root)); common != "" {
-				if info, err := os.Stat(common); err == nil {
-					m.commons = append(m.commons, info)
-				}
+// checkoutHolding is the folder of the Git checkout that holds folder now:
+// the nearest folder at or above it with a .git. It is empty when folder is
+// not an existing folder or no checkout holds it.
+func checkoutHolding(folder string) string {
+	if info, err := os.Stat(folder); err != nil || !info.IsDir() {
+		return ""
+	}
+	for dir := filepath.Clean(folder); ; {
+		if _, err := os.Lstat(filepath.Join(dir, ".git")); err == nil {
+			return dir
+		}
+		parent := filepath.Dir(dir)
+		if parent == dir {
+			return ""
+		}
+		dir = parent
+	}
+}
+
+// readRepository reads, once, the Git common directories of the scope's
+// worktrees and the worktree folders themselves.
+func (m *scopeMemo) readRepository() {
+	if m.commonsOK {
+		return
+	}
+	m.commonsOK = true
+	for _, root := range m.scope.Folders {
+		folder := filepath.FromSlash(root)
+		if info, err := os.Stat(folder); err == nil && info.IsDir() {
+			m.roots = append(m.roots, info)
+			m.rootNames = append(m.rootNames, root)
+		}
+		if common := gitCommonDir(folder); common != "" {
+			if info, err := os.Stat(common); err == nil {
+				m.commons = append(m.commons, info)
 			}
 		}
 	}
+}
+
+// sharesRepository says whether the checkout at dir has the Git common
+// directory of the scope's worktrees, compared as files; known is false when
+// dir's cannot be read or the scope's are not known.
+func (m *scopeMemo) sharesRepository(dir string) (shares, known bool) {
+	m.readRepository()
 	if len(m.commons) == 0 {
-		return false
+		return false, false
 	}
 	common := gitCommonDir(dir)
 	info, err := os.Stat(common)
 	if common == "" || err != nil {
+		return false, false
+	}
+	return slices.ContainsFunc(m.commons, func(mine os.FileInfo) bool { return os.SameFile(mine, info) }), true
+}
+
+// otherRepository says whether the checkout at dir belongs to another Git
+// repository directory than the scope's, and is set up with cxt.
+func (m *scopeMemo) otherRepository(dir string) bool {
+	if shares, known := m.sharesRepository(dir); shares || !known {
 		return false
 	}
-	for _, mine := range m.commons {
-		if os.SameFile(mine, info) {
-			return false
-		}
-	}
+	common := gitCommonDir(dir)
 	setUp := func(root string) bool {
 		head, err := os.Lstat(filepath.Join(root, ".cxt", "HEAD"))
 		return err == nil && head.Mode().IsRegular()
@@ -1056,10 +1092,55 @@ func (m *scopeMemo) holds(folder string) bool {
 	}
 	held, known := m.known[folder]
 	if !known {
-		held = m.scope.Holds(platform.FolderKey(folder))
+		held = m.scope.Holds(platform.FolderKey(folder)) || m.linkedWorktree(folder)
 		m.known[folder] = held
 	}
 	return held
+}
+
+// linkedWorktree says whether folder is in one of the repository's
+// worktrees reached through a link: a symbolic link, or on Windows a
+// junction, to the worktree or to a folder above it. Claude Code and Codex
+// on Windows record the folder as it was opened, and since Go 1.23
+// filepath.EvalSymlinks does not resolve a junction, so the worktrees' own
+// aliases do not cover it. The checkout holding folder is found by its .git
+// and compared with the worktrees as files, by its Git common directory and
+// by its own folder, never by how a path is spelled; its spelling is then
+// kept as an alias of that worktree, so that the report places its records
+// there. A folder that no longer exists is not found this way, and network
+// folders (//server/share) are not looked at: an unreachable one can keep
+// each look waiting for long.
+func (m *scopeMemo) linkedWorktree(folder string) bool {
+	if !filepath.IsAbs(folder) || strings.HasPrefix(filepath.ToSlash(folder), "//") {
+		return false
+	}
+	dir := checkoutHolding(folder)
+	if dir == "" {
+		return false
+	}
+	if shares, _ := m.sharesRepository(dir); !shares {
+		return false
+	}
+	here, err := os.Stat(dir)
+	if err != nil {
+		return false
+	}
+	for index, root := range m.roots {
+		if !os.SameFile(root, here) {
+			continue
+		}
+		alias := domain.FolderAlias{Folder: platform.FolderKey(dir), Root: m.rootNames[index]}
+		if !slices.Contains(m.aliases, alias) {
+			m.aliases = append(m.aliases, alias)
+		}
+		return true
+	}
+	return false
+}
+
+// giveAliases adds to batch the aliases found while reading it.
+func (m *scopeMemo) giveAliases(batch *domain.SessionRecordBatch) {
+	batch.AddFolderAliases(m.aliases...)
 }
 
 // claudeOrigin reads where a record was written from the entrypoint Claude

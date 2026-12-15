@@ -105,6 +105,7 @@ function PlanCard({ plan, interval, promo, offer, onChoose, signedIn }: { plan: 
       : interval === 'annual' && tier !== 'free' ? t('pricing.annualSave') : ' '}</p>
     <ul className="pricing-includes">
       <li><strong>{t('pricing.peopleUnlimited')}</strong></li>
+      {tier === 'free' && <li className="pricing-public-line">{t('pricing.publicFreeShort')}</li>}
       <li className="pricing-unit">{t(`pricing.unit_${tier}`, { size: bytesLabel(plan.terms.storage_bytes), bundle: usd(base), period })}</li>
       {enterprise && <li>{t('pricing.perPerson', { person: usd(perPerson(plan, interval)), period })}</li>}
       {(tier === 'basic' || tier === 'pro') && <li>{t('pricing.seatMeans')}</li>}
@@ -165,6 +166,7 @@ export function Pricing({ onSignIn }: { onSignIn?: (mode: SignInMode) => void })
           <span className="hero-eyebrow">{t('pricing.eyebrow')}</span>
           <h1>{t('pricing.title')}</h1>
           <p>{t('pricing.subtitle')}</p>
+          <p className="pricing-public" role="note">{t('pricing.publicFree')}</p>
           <div className="auth-tabs pricing-interval" role="group" aria-label={t('pricing.intervalAria')}>
             {(['monthly', 'annual'] as const).map((value) => <button key={value} type="button" className={interval === value ? 'on' : ''} aria-pressed={interval === value} onClick={() => setBillingInterval(value)}>{t(`pricing.${value}`)}</button>)}
           </div>

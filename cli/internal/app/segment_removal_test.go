@@ -31,6 +31,16 @@ type removalRemoteFake struct {
 	githubErr      error
 	refreshes      int
 	archives       []string
+	// serverReads counts the reads of the sessions and of when the server
+	// last read GitHub; afterFirstRead runs once the first of them answered.
+	serverReads    int
+	afterFirstRead func()
+}
+
+func (f *removalRemoteFake) serverRead() {
+	if f.serverReads++; f.serverReads == 1 && f.afterFirstRead != nil {
+		f.afterFirstRead()
+	}
 }
 
 func (f *removalRemoteFake) ListRemovedAnchoredSessions(_ context.Context, repo string) ([]domain.AnchoredSessionRemoval, error) {
@@ -46,7 +56,9 @@ func (f *removalRemoteFake) RemoveAnchoredSession(_ context.Context, repo string
 }
 
 func (f *removalRemoteFake) ListAnchoredSessions(context.Context, string) ([]domain.AnchoredSessionListed, error) {
-	return f.sessions, f.serverErr
+	sessions, err := f.sessions, f.serverErr
+	f.serverRead()
+	return sessions, err
 }
 
 func (f *removalRemoteFake) ListAnchoredCommitSummaries(_ context.Context, _ string, commit string) ([]domain.AnchoredSummary, error) {
@@ -55,7 +67,9 @@ func (f *removalRemoteFake) ListAnchoredCommitSummaries(_ context.Context, _ str
 }
 
 func (f *removalRemoteFake) ReadRemoteGitSyncedAt(context.Context, string) (string, error) {
-	return f.syncedAt, nil
+	syncedAt := f.syncedAt
+	f.serverRead()
+	return syncedAt, nil
 }
 
 func (f *removalRemoteFake) ReadGitHubConnection(context.Context, string) (domain.GitHubRepositoryConnection, error) {
@@ -542,5 +556,109 @@ func TestResendOfACopyWithoutConversationLeavesTheServersReport(t *testing.T) {
 	}
 	if len(records.entries) != 1 || records.entries[0].Report != domain.SegmentPushKept {
 		t.Fatalf("log: %+v", records.entries)
+	}
+}
+
+// A GitHub read the server finishes while the diagnosis reads the server does
+// not make a push it has seen look unseen: the time of its last read is read
+// before the sessions, so the sessions are never older than that time.
+func TestDiagnoseDoesNotSayAPushUnseenThatTheServerSawMeanwhile(t *testing.T) {
+	sha := strings.Repeat("a", 40)
+	listed := domain.AnchoredSessionListed{Provider: domain.ProviderClaude, SessionID: "with-commit", Revision: 1, BodyHash: "sha256:server", Records: 3, Segments: 1}
+	listed.Commits = append(listed.Commits, struct {
+		SHA      string   `json:"sha"`
+		OnRemote *bool    `json:"on_remote,omitempty"`
+		Copies   []string `json:"copies,omitempty"`
+	}{SHA: sha})
+	removals := &removalRemoteFake{sessions: []domain.AnchoredSessionListed{listed}, syncedAt: "2031-01-02T03:00:00Z"}
+	// The server finishes reading GitHub, which holds the commit, right after
+	// it answers the first of the two reads.
+	removals.afterFirstRead = func() {
+		seen, onRemote := listed, true
+		seen.Commits = append(seen.Commits[:0:0], seen.Commits...)
+		seen.Commits[0].OnRemote = &onRemote
+		removals.sessions, removals.syncedAt = []domain.AnchoredSessionListed{seen}, "2031-01-02T03:59:00Z"
+	}
+	store := &uploadRecordsStore{records: map[domain.SessionUploadKey]domain.SessionUploadRecord{}}
+	uploader := segmentUploadFixture(&segmentRemoteFake{})
+	repo := func(context.Context, string) (domain.Repo, error) {
+		return domain.Repo{ID: domain.HashContent([]byte("synthetic repository"))}, nil
+	}
+	facts := SegmentLocalFacts{SetUp: true, AutoOn: true, Connected: true}
+	care := NewSegmentCareService(store).WithServer(removals, repo, uploader, func() time.Time { return time.Date(2031, 1, 2, 4, 0, 0, 0, time.UTC) }).
+		WithLocalFacts(uploader.reports, func(context.Context, string) SegmentLocalFacts { return facts },
+			func(context.Context, string, []string) map[string]bool { return map[string]bool{sha: true} })
+	diagnosis, err := care.Diagnose(context.Background(), "/work/app")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if finding := diagnosisCode(diagnosis, "push-not-seen"); finding != nil {
+		t.Fatalf("a push the server saw is said unseen: %+v", finding)
+	}
+	// A push the server has not seen is still said, with the time of the read
+	// the sessions are as new as.
+	removals.serverReads, removals.afterFirstRead = 0, nil
+	removals.sessions, removals.syncedAt = []domain.AnchoredSessionListed{listed}, "2031-01-02T03:00:00Z"
+	if diagnosis, err = care.Diagnose(context.Background(), "/work/app"); err != nil {
+		t.Fatal(err)
+	}
+	if finding := diagnosisCode(diagnosis, "push-not-seen"); finding == nil || !strings.Contains(finding.What, "its last read of GitHub was at 2031-01-02T03:00:00Z") {
+		t.Fatalf("an unseen push: %+v", diagnosis.Findings)
+	}
+}
+
+// Which commits came onto origin a moment ago is asked only of those the
+// server has not seen, with the time it waits for a push to be read and this
+// computer's clock; such a commit is said as something to know, not as a
+// push the server did not see.
+func TestDiagnoseAsksWhichUnseenCommitsWerePushedAMomentAgo(t *testing.T) {
+	seenSHA, unseenSHA := strings.Repeat("a", 40), strings.Repeat("b", 40)
+	onRemote := true
+	listed := domain.AnchoredSessionListed{Provider: domain.ProviderClaude, SessionID: "with-commit", Revision: 1, BodyHash: "sha256:server", Records: 3, Segments: 1}
+	type listedCommit = struct {
+		SHA      string   `json:"sha"`
+		OnRemote *bool    `json:"on_remote,omitempty"`
+		Copies   []string `json:"copies,omitempty"`
+	}
+	listed.Commits = append(listed.Commits, listedCommit{SHA: seenSHA, OnRemote: &onRemote}, listedCommit{SHA: unseenSHA})
+	removals := &removalRemoteFake{sessions: []domain.AnchoredSessionListed{listed}, syncedAt: "2031-01-02T03:59:00Z"}
+	store := &uploadRecordsStore{records: map[domain.SessionUploadKey]domain.SessionUploadRecord{}}
+	uploader := segmentUploadFixture(&segmentRemoteFake{})
+	repo := func(context.Context, string) (domain.Repo, error) {
+		return domain.Repo{ID: domain.HashContent([]byte("synthetic repository"))}, nil
+	}
+	now := time.Date(2031, 1, 2, 4, 0, 0, 0, time.UTC)
+	facts := SegmentLocalFacts{SetUp: true, AutoOn: true, Connected: true}
+	var asked [][]string
+	var askedWithin time.Duration
+	var askedNow time.Time
+	care := NewSegmentCareService(store).WithServer(removals, repo, uploader, func() time.Time { return now }).
+		WithLocalFacts(uploader.reports, func(context.Context, string) SegmentLocalFacts { return facts },
+			func(context.Context, string, []string) map[string]bool {
+				return map[string]bool{seenSHA: true, unseenSHA: true}
+			}).
+		WithRecentlyOnOrigin(func(_ context.Context, _ string, commits []string, within time.Duration, at time.Time) map[string]bool {
+			asked, askedWithin, askedNow = append(asked, commits), within, at
+			return map[string]bool{unseenSHA: true}
+		})
+	diagnosis, err := care.Diagnose(context.Background(), "/work/app")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(asked, [][]string{{unseenSHA}}) || askedWithin != domain.PushReadGrace || !askedNow.Equal(now) {
+		t.Fatalf("asked %v within %s at %s", asked, askedWithin, askedNow)
+	}
+	if finding := diagnosisCode(diagnosis, "push-not-read-yet"); finding == nil || finding.Problem || finding.Commit != unseenSHA {
+		t.Fatalf("a push a moment ago: %+v", diagnosis.Findings)
+	}
+	if finding := diagnosisCode(diagnosis, "push-not-seen"); finding != nil {
+		t.Fatalf("a push a moment ago is said unseen: %+v", finding)
+	}
+	// When the server has seen every commit, Git is not asked.
+	asked = nil
+	listed.Commits = listed.Commits[:1]
+	removals.sessions = []domain.AnchoredSessionListed{listed}
+	if _, err := care.Diagnose(context.Background(), "/work/app"); err != nil || asked != nil {
+		t.Fatalf("asked %v when all was seen (%v)", asked, err)
 	}
 }

@@ -7,6 +7,19 @@ if ! command -v rg >/dev/null 2>&1; then
   exit 1
 fi
 
+# rg exits 0 when it finds something, 1 when it finds nothing and 2 when it could
+# not search. The checks below fail only when something is found, so reading 2 as
+# "nothing found" would pass a check that never looked. search stops instead.
+search() {
+  local status=0
+  rg "$@" || status=$?
+  if [ "$status" -gt 1 ]; then
+    echo "[public-check] rg could not search (exit $status), so nothing was checked." >&2
+    exit 1
+  fi
+  return "$status"
+}
+
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 MODE="${1:-tree}"
 cd "$ROOT"
@@ -169,7 +182,7 @@ while IFS= read -r -d '' file; do
   # fragments cannot enter the English-only public source tree.
   if [ "$file" != "frontend/web/src/i18n/locales/ko.ts" ] &&
      [ -f "$file" ] && LC_ALL=C grep -Iq . -- "$file" &&
-     rg -q '[\p{Hangul}\p{Han}\p{Hiragana}\p{Katakana}]' -- "$file"; then
+     search -q '[\p{Hangul}\p{Han}\p{Hiragana}\p{Katakana}]' -- "$file"; then
     echo "[public-check] non-English CJK text outside the ko.ts locale: $file" >&2
     exit 1
   fi
@@ -183,21 +196,30 @@ fi
 # A lockfile integrity value is random base64, so a case-insensitive term can occur
 # inside one by chance; a Dependabot package-lock.json sha512 once did. Matching
 # lines that consist only of such a value are not text and are ignored; every other
-# match still fails.
+# match still fails. The matches go in as a here-string, not through a pipe, so the
+# search runs in this shell (where search can stop the check) and an early match
+# cannot end the pipe's writer with SIGPIPE, which pipefail would read as no match.
 integrity_only='^[[:space:]]*"integrity":[[:space:]]*"sha(256|384|512)-[A-Za-z0-9+/]+=*",?[[:space:]]*$'
 has_text_match() {
-  [ -n "$1" ] && printf '%s\n' "$1" | rg -v -q -e "$integrity_only"
+  [ -n "$1" ] && search -v -q -e "$integrity_only" <<<"$1"
 }
 
+# xargs exits the same way when one rg call found nothing and when one could not
+# search, so each call keeps "found nothing" as success and turns "could not
+# search" into 255, which stops xargs with a failure.
 for term in 's''wyg' 'rii''do' 'team-context-save-''fork' 'jy''min'; do
-  matches="$(xargs -0 rg -i --no-filename --no-line-number -- "$term" <"$candidate_list" 2>/dev/null || true)"
+  if ! matches="$(xargs -0 sh -c 'rg "$@"; status=$?; [ "$status" -le 1 ] || exit 255' rg \
+      -i --no-filename --no-line-number -- "$term" <"$candidate_list")"; then
+    echo "[public-check] rg could not search for a forbidden identifier, so nothing was checked." >&2
+    exit 1
+  fi
   if has_text_match "$matches"; then
     echo "[public-check] forbidden legacy identifier found: $term" >&2
     exit 1
   fi
 done
 
-if rg -q 'RELEASE_TOKEN|secrets\.RELEASE_TOKEN' .github .goreleaser.yaml; then
+if search -q 'RELEASE_TOKEN|secrets\.RELEASE_TOKEN' .github .goreleaser.yaml; then
   echo "[public-check] a cross-repository release PAT reference remains." >&2
   exit 1
 fi
@@ -211,7 +233,13 @@ if [ "$MODE" = full ]; then
   python3 scripts/check-public-git-metadata.py
   legacy_re='s''wyg|rii''do|team-context-save-''fork|jy''min'
   while IFS= read -r rev; do
-    matches="$(git grep -I -i -h -E "$legacy_re" "$rev" -- 2>/dev/null || true)"
+    # git grep exits 1 when it finds nothing and above 1 when it could not search.
+    status=0
+    matches="$(git grep -I -i -h -E "$legacy_re" "$rev" --)" || status=$?
+    if [ "$status" -gt 1 ]; then
+      echo "[public-check] git grep could not search $rev (exit $status), so nothing was checked." >&2
+      exit 1
+    fi
     if has_text_match "$matches"; then
       echo "[public-check] Git blob history contains a forbidden identifier: $rev" >&2
       exit 1

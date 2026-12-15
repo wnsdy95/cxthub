@@ -198,9 +198,18 @@ in `cxtd` when the API runs its own workers, otherwise in the worker process.
   repository with more documents than one visit reads is read over several,
   one a minute, and each such visit logs
   `chunk cleanup: repository <id>: read N stored document(s), M left to read;
-  ...`. Its orphans are listed only by a visit that left no document unread,
+  ...`. A listing that is not done when the reading budget is spent pauses
+  after its current page, and the next visit goes on from the last document
+  it listed, logging `chunk cleanup: repository <id>: listed N stored
+  document(s) so far and read M; the listing goes on in the next visit ...`,
+  so the visit's 20 seconds never cut a large repository's listing short. Its
+  orphans are listed only after a listing that left no document unread,
   against the documents the repository owns then. A restart forgets what was
   read, so the first visits after it read everything again.
+- The repository's chunk ownership rows are then listed 16,384 per statement.
+  Once less than seven seconds of the visit are left the listing starts no
+  further statement and the visit uses the orphans found so far; a report
+  goes on after them next time.
 - One transaction deletes at most 256 chunks. It starts with 16 and is resized
   from the measured cost so that the delete statements take about a second; no
   statement in it may run longer than five seconds. A report is sized the same
@@ -232,12 +241,17 @@ per-chunk locks that `PutDoc` and the chunk upload take, in the order those
 writers take them. A writer that relies on an ownership row without holding
 the per-chunk lock share-locks that row instead. The cleanup does not wait for
 a chunk lock or a row lock: a chunk another transaction is using is left for a
-later visit. With the locks held it reads the pending jobs again and lists the
-repository's documents again, a page per statement, reading every one whose
-object is not in the exact version (incarnation and source version) the
-orphans were listed against, so a manifest or job committed in the meantime
-keeps its chunks, and so does a document rewritten, or deleted and stored
-again, since. A writer that names a chunk while it is being deleted waits for
+later visit. With the locks held it reads the pending jobs again and the
+documents written since the listing began, a page per statement, reading every
+one whose object is not in the exact version (incarnation and source version)
+the orphans were listed against, so a manifest or job committed in the
+meantime keeps its chunks, and so does a document rewritten, or deleted and
+stored again, since. "Written since" is exact, not a guess from the clock:
+before its first page the listing takes a PostgreSQL snapshot, every write of
+a document's ownership row or object stamps the writing transaction
+(migration 0202), and the check reads the documents whose stamp that snapshot
+does not see, including a transaction that was already running when the
+listing began and committed later. A writer that names a chunk while it is being deleted waits for
 the transaction and then stores the chunk again.
 
 The grace period belongs to the ownership row, not to an upload. An upload
@@ -256,23 +270,24 @@ chunks before finalization`, and the next sync uploads the missing chunks.
 
 ### Repository size
 
-Listing the documents again under the locks costs the same for every batch
-and grows with the number of documents, all of it while the repository lock
-is held. Measured on PostgreSQL 16 with small manifests: about 0.2 s for
-25,000 documents, 0.75 s for 100,000 and 2.5 s for 300,000. A transaction
-therefore stops that check once it has held the lock for two seconds, rolls
-back, and fails the visit with `chunk cleanup failed: repository <id>: the
-check under the repository lock ran out of time listing the repository's
-documents again (limit 2s): ...`. Nothing is removed or reported; the orphans
-stay tracked and the repository is tried again on a later pass, about once an
-hour. A repository with more than roughly 250,000 documents is thus never
-cleaned or reported, and the lock is held for at most about two seconds an
-hour for it. The visit's own listing, outside the locks, grows the same way
-(about 2.5 s for 300,000 documents, 9 to 11 s for 800,000), so somewhere past
-a million documents a 20-second visit cannot even list them. Lifting either
-limit needs a way to find the documents changed since a listing without
-listing them all, which means a schema migration (for example a
-per-repository change sequence kept by a trigger, with an index).
+The check under the locks reads only the documents written since the listing
+began (0202), through an index on the repository and the writing transaction,
+so the time it holds the repository lock follows the writes to the repository
+in that time, not its size. It still stops once it has held the lock for two
+seconds, rolls back, and fails the visit with `chunk cleanup failed:
+repository <id>: the check under the repository lock ran out of time listing
+the repository's documents again (limit 2s): ...`; nothing is removed or
+reported, the orphans stay tracked and the repository is tried again on a
+later pass. Before 0202 the check listed every document again (about 2.5 s for
+300,000 on PostgreSQL 16), so a repository of more than roughly 250,000
+documents was never cleaned or reported.
+
+The visit's own listing, outside the locks, still goes through every document
+(about 2.5 s for 300,000, 9 to 11 s for 800,000), but it is spread over as
+many visits as it needs, one a minute, and holds no lock. A repository whose
+listing takes several visits is checked and cleaned once per listing. The
+listing of the chunk ownership rows that follows stops when seven seconds of
+the visit are left, and the visit works with the orphans it found by then.
 
 ### Repositories that are skipped
 

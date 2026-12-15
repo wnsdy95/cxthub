@@ -659,7 +659,11 @@ The conversation is uploaded in documents, one or more per session:
 - The records are read back from where the tool keeps them, converted to one
   format for both tools, and masked by two steps: the values listed
   in `.cxtsecrets`, then the pattern scrub of the repository's `secrets.scrub`
-  tier.
+  tier. `.cxtsecrets` is read as UTF-8, with or without a byte order mark,
+  or as UTF-16 with one. A `.cxtsecrets` that exists but cannot be read (held
+  by another program, a link, a folder, or text in another encoding) stops
+  the conversation: the report is uploaded without it and says why, and the
+  next run uploads it once the file can be read.
 - Each document goes through the existing document path. The server says
   which chunks it lacks, only those are sent, and the server verifies the
   whole document. A session that did not change sends nothing.
@@ -1067,7 +1071,19 @@ session identifier, when the tool's identifier cannot be used as a key, or when
 the server finds the report too large or not well formed. When the server
 answers that the report names a part of the conversation it no longer holds
 (`content_not_held`), the collector forgets the parts it sealed for that
-session, and the next run uploads the whole conversation again. The other sessions
+session, and the next run uploads the whole conversation again. Any other
+refusal (`409` another account or removed, `413` too large, `422` over a
+limit or not well formed) is one another upload meets again until a person
+acts, and the server holds the conversation documents that went up before it
+with no report naming them. The session's log under `.cxt/sessions` keeps the
+server's code for it and the cxt version that met it, and the collector then
+uploads nothing of that session, neither its conversation nor its report, so
+that each new turn does not leave more such documents: it lists the session as
+`refused` (and counts it in `paused`), with the reason and what uploads it
+again. It tries once more on its own 7 days after the refusal or after cxt is
+updated; `cxt push` and `cxt segments push`, run by a person, always try, and a
+refusal they meet starts the 7 days again. `cxt segments doctor` says the same
+(`not-on-server` or `upload-paused`). The other sessions
 are still uploaded, and the command then exits with a failure so that the gap
 is noticed. A caller the server does not accept, such as a missing login or no
 member access, stops the run at the first request. Records that could not be
@@ -1076,7 +1092,7 @@ of agent calls recorded by a session outside this repository, which are
 uploaded with no session.
 
 `--json` prints one JSON object with `version`, `stored`, `unchanged`,
-`refused`, `removed`, `kept` and `protected` (when not zero),
+`refused`, `paused` (the refused sessions an automatic run held back after an earlier refusal), `removed`, `kept` and `protected` (when not zero),
 `content_not_uploaded` (the reports that went up without their conversation; kept and refused sessions
 are not counted), `sessions`, `unread`,
 `agent_calls_without_sender` and `branches` (`with_id`, `assigned`,
@@ -1240,12 +1256,15 @@ said. `checked` lists what was looked at, so that no finding means something.
 | `onedrive-folder` | the repository is in a OneDrive folder, which is not supported yet (Windows) | clone it into a folder OneDrive does not sync |
 | `wsl-shared-clone` | the clone is in a folder both Windows and WSL open, and cxt on each side does not see the other's locks (something to know) | use it from one side, or keep a clone on each |
 | `weak-link` | a commit is linked to a session by the fallback rule, not by a printed commit number | none: it is something to check |
-| `not-on-server` | a session of this computer is not on the server, and the refusal when the server refused its last upload from here | `cxt segments push <tool> <session>`; none when that refusal is one another upload meets again |
+| `not-on-server` | a session of this computer is not on the server, and the refusal when the server refused its last upload from here; while the collector uploads nothing of it after that refusal, until when | `cxt segments push <tool> <session>` once the cause is fixed while the collector holds it; none when the refusal is one another upload meets again and the hold is over |
+| `upload-paused` | the server keeps an earlier report of a session and refused the last upload from here for a reason another upload meets again, so the collector uploads nothing of it until a date or a newer cxt | `cxt segments push <tool> <session>` once the cause (the session's owner, its size, the server's limit) is fixed |
 | `server-behind` | the server holds fewer records of a session than this computer | `cxt segments push <tool> <session>` |
+| `conversation-not-uploaded` | the last upload of a session from this computer could not send its conversation, and why, as the log under `.cxt/sessions` says: the report went up without it, or the server kept its earlier report and conversation; such a session is not said `server-behind` or `summary-missing` besides | `cxt segments push <tool> <session>` once what stops it is put right |
 | `not-replaced` | the server's report of a session holds records the report built now leaves out, how many, from when to when and why, so no upload replaces it; for records that belong to a session the server did not take, what the log here last says of that session | `git worktree add <folder>` when a file of the session that worked in a removed worktree holds them all, `cxt segments push` when they belong to a session the run did not send, none when they belong to a session the server did not store for a reason the next upload or that session's own fix puts right (put that session right first), otherwise `cxt segments push <tool> <session> --drop-missing`, only to give those records up: so too when they belong to a session the server refused for a reason another upload meets again, or one removed from the server (allowing that one again also keeps them, and uploads it) |
 | `server-differs` | the report on the server is not the one this computer last sent | `cxt segments push <tool> <session>` |
 | `converted-on-server` | the server converted conversations this computer sent in the earlier manifest-root format (something to know) | `cxt segments push` |
 | `push-not-seen` | a commit is on origin here, but the server has not seen it on GitHub | `cxt segments refresh` |
+| `push-not-read-yet` | a commit came onto origin here less than 2 minutes ago, as Git's records of origin's branches say by this computer's clock, and the server has not read it from GitHub yet (something to know) | none: the doctor run again in a minute says whether it has |
 | `github-not-connected` | the server has a GitHub App and this repository is not connected to it | none: a maintainer of the repository opens the page the finding names |
 | `summary-missing` | a session has no summary at one of its commits | `cxt segments push <tool> <session>` |
 | `removed` | a session was removed from the server | `cxt segments allow <tool> <session>` |
@@ -1266,9 +1285,10 @@ said. `checked` lists what was looked at, so that no finding means something.
 | `agent-hooks-off` | `cxt hooks uninstall --user` took the hooks in the home folder out, and setup leaves them out (something to know) | `cxt hooks install --user` |
 | `cxt-rosetta` | this is the Intel build running under Rosetta; its next update installs the Apple silicon build | `cxt update` |
 
-More than ten sessions that are not on the server, or more than ten whose
-report on the server is not the one this computer last sent, are counted in
-one finding whose command is `cxt segments push`, not listed one by one; in
+More than ten sessions that are not on the server, more than ten whose
+report on the server is not the one this computer last sent, or more than ten
+whose last upload could not send the conversation, are counted in one finding
+whose command is `cxt segments push`, not listed one by one; in
 `--json` such a finding names each session in `sessions`.
 
 `converted-on-server` is one finding for every session whose report the server
@@ -1501,7 +1521,10 @@ removed (its own file, or another session's file that holds records its last
 report named), each run asks once which sessions are removed, since the
 collector forgot that session or the other session's records read differ
 from what it was sent or held back with; a session whose report the server
-refused is compared with the server's report and sent again by each run; and
+refused for a reason the next upload puts right (`content_not_held`) is
+compared with the server's report and sent again by each run, while one
+refused for another reason is not sent again by the collector for 7 days or
+until cxt is updated (see "A report is refused" above); and
 a server from before token counts: each run that has counts to send sends one
 session's, and the server's 404 says again that it does not take them.
 
@@ -1510,7 +1533,12 @@ it. A wake that arrives while one runs is answered by one more run afterwards.
 Two runs start at least 10 seconds apart. A run that took long is followed by
 a longer pause, six times what it took and at most 10 minutes. A run converts
 and sends only what follows the last sealed part of a session that went on,
-which takes about a second also for a session file of more than 100 MB. It
+which takes about a second also for a session file of more than 100 MB. A
+run cut between a session's documents and its report (a time limit, a
+container that ends) leaves those documents on the server with no report; the
+next run builds the same sealed parts from the same records, sends no chunk the
+server already holds, and names them in its report, so only the open last part
+of a session that went on since stays unnamed. It
 reads a session from its beginning, which takes about ten seconds for such a
 file, when it sees the session for the first time, when a summary is written
 (a summary is written from the whole conversation), when the masking rules
@@ -1768,6 +1796,19 @@ write errors stop the command with a nonzero exit and preserve their typed
 cause. Bundles applied before a later failure remain applied; the error reports
 that partial progress. Other HTTP failures, including an unclassified 404,
 are not treated as an empty settings bundle.
+
+A folder is replaced whole: the team's copy is written beside it and then
+moved into place, so a failure leaves the folder as it was. On Windows a
+folder cannot be moved while a program has a file in it open, or while a
+terminal or editor has its current folder inside it; the error says so, and
+the command can be run again once that program is closed.
+
+When the team's `.claude/` replaces one whose `settings.json` held cxt's
+hooks, `pull` (and `cxt setup`) put the hooks back in the team's
+`settings.json`, so that sessions are still read. A `.claude/` without cxt's
+hooks is not given them by `pull`.
+
+`restore` names each folder it could not restore, and exits nonzero.
 
 ### `cxt secrets`
 

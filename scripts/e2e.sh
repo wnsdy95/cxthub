@@ -301,7 +301,7 @@ expect "an account outside the repository cannot read the conversation" "$(code 
 expect "the same report again changes nothing" "$(cxt segments push --json 2>/dev/null | python3 -c 'import json,sys;r=json.load(sys.stdin);print(r["stored"],r["unchanged"],r["refused"],r["content_not_uploaded"],r["sessions"][0]["content"])')" "0 1 0 0 stored"
 # A copy of what was sent is kept under .cxt/sessions and read back without the server.
 SEGKEPT=".cxt/sessions/claude/e2e-segments"
-expect "the upload keeps the report, the conversation and a log for the session" "$(ls "$SEGKEPT" | sort | tr '\n' ' ') $(ls "$SEGKEPT/conversation" | grep -c '^[0-9a-f]\{64\}\.json\.gz$')" "conversation log.jsonl report.json  1"
+expect "the upload keeps the report, the conversation and a log for the session" "$(ls "$SEGKEPT" | LC_ALL=C sort | tr '\n' ' ') $(ls "$SEGKEPT/conversation" | grep -c '^[0-9a-f]\{64\}\.json\.gz$')" "conversation log.jsonl report.json  1"
 SEGCOPY="$SEGKEPT/conversation/$(ls "$SEGKEPT/conversation" | head -1)"
 expect "the conversation copy is the document that was sent" "$(python3 -c "import gzip,json;d=json.load(gzip.open('$SEGCOPY'));print(len(d['events']),d['events'][4]['blocks'][0]['text'],d['envelope']['session_origin_id'])")" "5 one more thing e2e-segments"
 expect "the copy is named by the hash the report names the document by" "$(basename "$SEGCOPY" .json.gz)" "${SEGDOC#sha256:}"

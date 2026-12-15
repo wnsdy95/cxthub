@@ -107,7 +107,9 @@ func TestCommitSummaryIsNotTheCompactionSummary(t *testing.T) {
 	}
 }
 
-func keepNative(_ string, native domain.NativeMemory) domain.NativeMemory { return native }
+func keepNative(_ string, native domain.NativeMemory) (domain.NativeMemory, error) {
+	return native, nil
+}
 
 // A Codex thread compacted between two commits. Codex keeps the summary it
 // compacted into out of the thread's items, and a compaction event that

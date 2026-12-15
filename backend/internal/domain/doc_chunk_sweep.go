@@ -71,4 +71,11 @@ type DocChunkSweep struct {
 	// over several visits; until a visit leaves none unread it lists no
 	// orphans, and Orphans and every count of them stay zero.
 	Unread int
+	// Listing is set when the visit ran out of its reading budget before it
+	// had listed every stored document of the repository: a large
+	// repository's listing goes on in the next visit, from the last document
+	// it listed. Listed counts the documents that listing has gone through so
+	// far. While Listing is set no orphan is listed.
+	Listing bool
+	Listed  int
 }

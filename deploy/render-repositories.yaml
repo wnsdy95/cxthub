@@ -6,7 +6,7 @@ services:
     branch: main
     autoDeployTrigger: "off"
     plan: free
-    region: singapore
+    region: oregon
     dockerfilePath: ./Dockerfile
     dockerContext: .
     healthCheckPath: /healthz
@@ -45,7 +45,7 @@ services:
     branch: main
     autoDeployTrigger: "off"
     plan: free
-    region: singapore
+    region: oregon
     dockerfilePath: ./Dockerfile
     dockerContext: .
     healthCheckPath: /healthz
@@ -72,11 +72,11 @@ services:
           property: connectionString
 databases:
   - name: cxthub-postgres
-    region: singapore
+    region: oregon
     plan: 0.1c-256mb
     diskSizeGB: 20
     storageAutoscalingEnabled: false
     postgresMajorVersion: "16"
-    databaseName: cxthub_postgres
+    databaseName: cxthub_postgres_sjxc
     user: cxthub_postgres_user
     ipAllowList: []

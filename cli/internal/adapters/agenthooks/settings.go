@@ -2,6 +2,7 @@ package agenthooks
 
 import (
 	"bytes"
+	"encoding/binary"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -11,6 +12,8 @@ import (
 	"regexp"
 	"runtime"
 	"strings"
+	"unicode/utf16"
+	"unicode/utf8"
 
 	"github.com/wnsdy95/cxthub-cli/internal/adapters/providerfs"
 )
@@ -333,6 +336,9 @@ func readSettings(path string, follow bool) (*settingsFile, error) {
 			return nil, err
 		}
 		file.mode = file.read.Mode().Perm()
+		if data, err = settingsText(data); err != nil {
+			return nil, fmt.Errorf("%s %v; nothing was changed, save it as UTF-8 and run the command again", path, err)
+		}
 		file.indent = indentOf(data)
 	case errors.Is(err, os.ErrNotExist):
 	default:
@@ -348,6 +354,40 @@ func readSettings(path string, follow bool) (*settingsFile, error) {
 		}
 	}
 	return file, nil
+}
+
+// settingsText is the text of a settings file as an editor saved it.
+// Windows editors save UTF-8 with a byte order mark, and Windows PowerShell
+// 5 writes UTF-16 with one (`>`, Out-File): both are read, and the file is
+// written back as UTF-8 without a mark, which every tool reads. UTF-16
+// without a mark cannot be told from other bytes for sure and is refused,
+// said so, rather than said not to be JSON.
+func settingsText(data []byte) ([]byte, error) {
+	switch {
+	case bytes.HasPrefix(data, []byte{0xEF, 0xBB, 0xBF}):
+		return data[3:], nil
+	case bytes.HasPrefix(data, []byte{0xFF, 0xFE}), bytes.HasPrefix(data, []byte{0xFE, 0xFF}):
+		var order binary.ByteOrder = binary.LittleEndian
+		if data[0] == 0xFE {
+			order = binary.BigEndian
+		}
+		body := data[2:]
+		if len(body)%2 != 0 {
+			return nil, errors.New("is not valid UTF-16 (it has an odd number of bytes)")
+		}
+		units := make([]uint16, len(body)/2)
+		for i := range units {
+			units[i] = order.Uint16(body[2*i:])
+		}
+		text := string(utf16.Decode(units))
+		if strings.ContainsRune(text, utf8.RuneError) {
+			return nil, errors.New("is not valid UTF-16")
+		}
+		return []byte(text), nil
+	case bytes.IndexByte(data, 0) >= 0:
+		return nil, errors.New("is not UTF-8 text (it holds NUL characters: UTF-16 without a byte order mark?)")
+	}
+	return data, nil
 }
 
 // indentOf is the indentation of the first indented line of data, which is
