@@ -85,6 +85,8 @@ test('Basic is a seat for each writer of a repository with 10 GiB for it; Pro a 
   assert.equal(tierFor({ kind: 'organization', covered_by: 'enterprise' }), undefined, 'what Enterprise covers buys nothing');
   assert.equal(tierFor({ kind: 'repository' }), 'basic', 'a repository buys Basic');
   for (const covered_by of ['pro', 'enterprise', 'operator'] as const) assert.equal(tierFor({ kind: 'repository', covered_by }), undefined, `what ${covered_by} covers buys nothing`);
+  assert.equal(tierFor({ kind: 'repository', public: true }), undefined, 'a public repository is already free');
+  assert.equal(tierFor({ kind: 'repository', public: false }), 'basic', 'a private repository buys Basic');
 });
 
 test('a typed seat count never goes below what the people need', () => {

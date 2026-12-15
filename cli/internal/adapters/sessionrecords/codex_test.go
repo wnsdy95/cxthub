@@ -573,7 +573,9 @@ func TestCodexRecordsLeavesAnotherCloneOfTheOrigin(t *testing.T) {
 	for _, session := range batch.Sessions {
 		got[session.ID] = session.Scope
 	}
-	want := map[string]domain.SessionScopeRule{"removed-worktree": domain.SessionScopeOriginURL, "plain-clone": domain.SessionScopeOriginURL, "through-a-link": domain.SessionScopeOriginURL}
+	// A link to this repository's own checkout is its worktree, found by
+	// the folder (linkedWorktree), and never another checkout.
+	want := map[string]domain.SessionScopeRule{"removed-worktree": domain.SessionScopeOriginURL, "plain-clone": domain.SessionScopeOriginURL, "through-a-link": domain.SessionScopeFolder}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("scopes = %v", got)
 	}

@@ -147,6 +147,7 @@ func (r *CodexRecords) readWithCache(ctx context.Context, scope domain.SessionRe
 		return r.giveWay(ctx, scope, answer, run.before, run.inScope)
 	}
 	batch := next.batch(scope, r.normalize, run.inScope)
+	run.inScope.giveAliases(&batch)
 	if !run.torn {
 		storeCodexCache(path, stored, from, next, run.threadsChanged)
 	}
@@ -162,13 +163,14 @@ func (r *CodexRecords) readWithCache(ctx context.Context, scope domain.SessionRe
 // say the same.
 func (r *CodexRecords) giveWay(ctx context.Context, scope domain.SessionRecordScope, answer string, before []sourceStamp, inScope *scopeMemo) (domain.SessionRecordBatch, error) {
 	batch, retry, err := r.read(ctx, scope, inScope)
+	inScope.giveAliases(&batch)
 	if err != nil || retry {
 		return batch, err
 	}
-	// An answer that left a thread to another checkout depends on the
-	// folders as they are now, which the database stamps do not cover: it
-	// is not kept.
-	if !inScope.otherSeen && sameStamps(databaseStamps(latestVersionedFile(r.home, "state_", ".sqlite"), latestVersionedFile(r.home, "thread_history_", ".sqlite")), before) {
+	// An answer that left a thread to another checkout, or found a worktree
+	// through a link, depends on the folders as they are now, which the
+	// database stamps do not cover: it is not kept.
+	if !inScope.otherSeen && len(inScope.aliases) == 0 && sameStamps(databaseStamps(latestVersionedFile(r.home, "state_", ".sqlite"), latestVersionedFile(r.home, "thread_history_", ".sqlite")), before) {
 		storeCache(answer, codexAnswer{Version: recordCacheVersion, Before: before, Scope: SessionRecordScope{Folders: scope.Folders, Origin: scope.Origin}, Batch: batch})
 	}
 	return batch, nil

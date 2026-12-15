@@ -7,8 +7,42 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Fixed
+
+- The Windows install script makes a download again when the connection
+  drops or GitHub answers with a server error, three tries in all, instead of
+  stopping the install. One dropped request for a signature file that the
+  release does not have (and need not have) stopped an install of 0.4.0. A
+  file is still taken as missing only when GitHub answers that it is not
+  there; a download that has no answer after the last try still stops the
+  install, before anything is replaced. The script is read from the main
+  branch, so this holds for installs of 0.4.0 too.
+
+## [0.4.0] - 2026-12-15
+
 ### Added
 
+- Public repositories are free, with unlimited storage (fair use), so
+  open-source repositories cost nothing. Billing puts no storage limit on a
+  public CXTHub repository (with GitHub sync on, its visibility follows the
+  GitHub repository's), with or without Basic. Basic is not sold for a public
+  repository (409), and Pro and Enterprise no longer count a person whose only
+  write access is to public repositories. Changing a repository's visibility,
+  in its settings or through the GitHub sync, puts its new limit at once;
+  making it private brings back its plan's limit (Free's 1 GiB: reads keep
+  working, only new uploads past it are refused), and the settings warn
+  before that change. Nothing is refused for size: the existing operator
+  alert for a space that pays nothing, public repositories included, watches
+  fair use, and the size limit of one upload stays. The pricing page, its
+  questions, the billing page and the repository settings say so. For now a
+  public repository of a space on Pro still counts toward the space's shared
+  storage (docs/PRICING.md).
+- `schemas/db/maintenance/unnamed_documents.sql`, read only, counts the
+  conversation documents no session report names by their likely cause (the
+  capture era before 2026-11-28; after it, a session with no stored report,
+  one with a later accepted report, or one whose report did not change since),
+  and how many each session left, for an operator to run on a read-only
+  connection (deploy/RENDER.md).
 - `cxt login` adds cxt's agent hooks to your home folder after a successful
   sign-in, as `cxt hooks install --user` does (Claude Code added or repaired,
   Codex added only), so a checkout of a repository already on CXTHub connects
@@ -211,6 +245,11 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- The Render Blueprints (`render.yaml` and the one-off jobs in `deploy/`)
+  name the Oregon region, where the hosted API, MCP server and database now
+  run, and the database's real name, `cxthub_postgres_sjxc`. A job in
+  another region than the database cannot reach it over Render's private
+  network.
 - A cxt for Windows checks for updates against the release's second signed
   statement, `cxt-release-2.txt`, which lists the Windows programs, instead
   of `cxt-release.txt`, which does not; it never falls back to the other.
@@ -221,6 +260,12 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - The pricing page and the checkout say that a PayPal account registered in
   South Korea cannot pay for now: PayPal does not allow payments between two
   accounts registered in Korea.
+- The server asks GitHub for read-only installation tokens, limited to
+  Metadata, Contents, Pull requests and organization Members, even when its
+  GitHub App holds more. An installation without one of these (a personal
+  account has no organization Members) gets read access to what it holds. A
+  token GitHub issues with more than read access is refused and not used.
+  The server only ever reads from GitHub, so nothing it does changes.
 
 ### Removed
 
@@ -230,6 +275,113 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- The orphan chunk cleanup now finishes on very large repositories. Under the
+  repository lock it used to list every document of the repository again, and
+  gave up after two seconds (`chunk cleanup failed: ... listing the
+  repository's documents again (limit 2s)`), so a repository of more than
+  roughly 250,000 documents was never cleaned or reported; its own listing
+  could also run past the visit's 20 seconds (`timeout: context deadline
+  exceeded`). Migration 0202 stamps each write of a document with its
+  transaction, so the check under the lock reads only the documents written
+  since the listing began. The listing outside the lock pauses when the
+  visit's reading budget is spent and goes on in the next visit, logging
+  `chunk cleanup: repository <id>: listed N stored document(s) so far ...`,
+  and the listing of chunk ownership rows stops in time for a deletion batch.
+  `report` mode still deletes nothing and logs the same lines.
+- The collector no longer uploads a session's conversation documents again
+  and again while the server refuses its report. When the server refuses a
+  report for a reason another upload meets again (`409` another account or
+  removed, `413` too large, `422` over a limit or not well formed), the
+  documents that went up before the refusal stayed on the server with no
+  report naming them, and every new turn of the session uploaded more. The
+  session's log under `.cxt/sessions` now keeps the server's code for the
+  refusal and the cxt version that met it, and the collector uploads nothing
+  of that session, neither documents nor report, for 7 days or until cxt is
+  updated. `cxt push` and `cxt segments push` by a person always try again.
+  The run lists such a session as `refused` with the reason and counts it in
+  `paused`; `cxt segments doctor` says it under `not-on-server`, or under the
+  new `upload-paused` when the server keeps an earlier report of it. A refusal
+  the next upload puts right (`content_not_held`) pauses nothing. Nothing on
+  the server is deleted.
+- **Security:** a `.cxtsecrets` that cxt could not read no longer lets a
+  conversation go up with its listed values in the clear. Before, a file
+  saved with a UTF-8 byte order mark left its first value unmasked, one
+  saved as UTF-16 (what Windows PowerShell 5.1 writes with `>`) or in a
+  legacy code page such as CP949 left every value or the non-ASCII ones
+  unmasked, and a file another program held open, a link or a folder in its
+  place counted as no list at all, all without a warning. cxt now reads
+  UTF-8 with or without a byte order mark and UTF-16 with one; any other
+  file that exists but cannot be read stops the upload of the conversation
+  (the report goes up without it, and `cxt push` and `cxt doctor` say why),
+  and the tool's own memory is then left out of the commit summaries.
+  `cxt init` reads a UTF-16 `.env`, and says so instead of writing
+  unreadable bytes into `.cxtsecrets` when `.env` is in another encoding.
+- `cxt doctor` (`cxt segments doctor`) asks Git which of the server's
+  commits origin holds with four Git commands in all instead of one for
+  each commit. A repository with many sessions took more than a minute on
+  Windows, where starting a process is slow.
+- `cxt push`, `cxt doctor`, `cxt log` and the collector ask Git where the
+  repository and its `.cxt` folder are once for each folder in a run,
+  instead of three times for every session whose records they read or
+  write. In a repository with 420 sessions `cxt log` ran Git 1,260 times and
+  now 4, and `cxt doctor` 1,309 times and now 23; on Windows, where starting
+  a process takes about 50 ms, that was a minute. What Git said is asked
+  again when the folder, its worktree or the Git directory is gone, and a
+  folder where cxt is not set up is asked each time.
+- `cxt doctor` no longer says a push is unseen when the server
+  finished reading GitHub while the diagnosis was reading the server: when
+  the server last read GitHub is read before its sessions, so the time it
+  names is never newer than the sessions it compares.
+- `cxt doctor` says when the last upload of a session could not send its
+  conversation, with the reason that upload logged, such as a `.cxtsecrets`
+  it could not read (`conversation-not-uploaded`). Before, it said nothing
+  when the server kept the earlier report and conversation of a session
+  uploaded before, and for a session that went up without its conversation
+  it said `summary-missing`, as if the conversation had nothing to write
+  down; for such a session neither `summary-missing` nor `server-behind` is
+  said now. The upload that sends the conversation again is logged even when
+  nothing else of it is new, so the finding ends with it. A session removed
+  from the server is left out of it, since nothing of it is uploaded until
+  it is allowed again (`removed` says so), whether the server or, when the
+  server is not read, this computer's log says it was removed. So is a
+  session whose earlier report and conversation the server kept where it
+  already holds every record this computer has of it, since nothing is
+  missing there until something new is recorded.
+- `cxt doctor` gives the server time to read a push: a commit that came onto
+  origin in this clone less than 2 minutes before, as Git's own records of
+  origin's branches say, is something to know (`push-not-read-yet`) instead
+  of the problem `push-not-seen`. Run right after `git push`, it said most
+  times that the server had not seen a push the server read seconds later.
+  Only this computer's clock is read, never compared with the server's.
+- `cxt setup` and `cxt settings pull` no longer take cxt's hooks away when
+  they replace `.claude/` with the team's folder: when the folder held the
+  hooks and the team's `settings.json` has none, they are put back, so the
+  sessions of this clone are still read.
+- `cxt setup` reports a team settings folder it could not replace instead of
+  saying there are no team settings, and exits with status 1 when any step
+  failed (each marked ✗) after running the remaining steps. `cxt settings
+  restore` names a folder it could not restore and exits nonzero instead of
+  saying nothing. A settings folder that Windows cannot move, because a
+  program has a file in it open or a terminal has its current folder inside
+  it, is said to be so; a hold of a moment is waited out.
+- The Claude Code and Codex hooks go into a `settings.json` or `hooks.json`
+  saved as UTF-8 with a byte order mark or as UTF-16 with one (as Windows
+  PowerShell 5 writes it); the file is written back as UTF-8. UTF-16 without a byte order
+  mark is said to be so instead of "not JSON".
+- When Git refuses to work in a folder, `cxt setup`, `cxt push`, `cxt doctor`
+  and the other commands that read the repository now say why, in Git's own
+  words, instead of "not a git repository". The common case is a checkout
+  owned by another user account, which Git refuses as "dubious ownership"
+  and which `git config --global --add safe.directory <folder>` allows, as
+  Git's message says. A missing `git` program is said as such.
+- Sessions that Claude Code or Codex recorded in a worktree reached through
+  a link are found: on Windows, a junction to the repository's folder or to
+  a folder above it (`C:\work` pointing at `D:\src`), and on macOS and Linux,
+  a symbolic link. cxt compares the folder that holds the session's `.git`
+  with the repository's worktrees as folders, not by how their paths are
+  spelled, and reports the session in that worktree. A link to a folder
+  inside a worktree, and a folder that no longer exists, are still not
+  found this way; network folders (`\\server\share`) are not looked at.
 - Billing that runs in live no longer counts a launch promotion had on a
   subscription recorded as made in the PayPal sandbox, which charged nobody:
   the account that bought it, its PayPal payer and its space keep the
@@ -257,6 +409,11 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Upgrade notes
 
+- Server: migration 0202 (document change stamps for the orphan chunk
+  cleanup) must be applied, and `schemas/db/runtime_rights/0202.sql` run, in
+  the maintenance window before the new API, MCP and worker start. It adds a
+  column and an index to `repo_blobs` and the table `blob_rewrites`, and
+  changes no row. See "Upgrading to 0202" in docs/DATABASE_MIGRATIONS.md.
 - macOS and Linux: nothing to do; computers with automatic updates on install
   cxt 0.4.0 by themselves, as before.
 - Windows: install cxt with the PowerShell command above, open a new
@@ -2087,7 +2244,8 @@ the upgrade notes before deploying.
 - Workspace access control, pending-session review, shared settings, and
   end-to-end encrypted secret-mask distribution.
 
-[Unreleased]: https://github.com/wnsdy95/cxthub/compare/v0.3.5...HEAD
+[Unreleased]: https://github.com/wnsdy95/cxthub/compare/v0.4.0...HEAD
+[0.4.0]: https://github.com/wnsdy95/cxthub/compare/v0.3.5...v0.4.0
 [0.3.5]: https://github.com/wnsdy95/cxthub/compare/v0.3.4...v0.3.5
 [0.3.4]: https://github.com/wnsdy95/cxthub/compare/v0.3.3...v0.3.4
 [0.3.3]: https://github.com/wnsdy95/cxthub/compare/v0.3.2...v0.3.3

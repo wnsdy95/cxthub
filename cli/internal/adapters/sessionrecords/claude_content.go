@@ -180,7 +180,10 @@ func (c *ClaudeContent) ReadSessionParts(ctx context.Context, repoRoot string, r
 		}
 		// The same two masking steps capture applies: the repository's listed
 		// secret values on the tool's bytes, then the pattern scrub on events.
-		scrubbed, _ := capture.ScrubSecrets(raw.Bytes(), repoRoot)
+		scrubbed, _, err := capture.ScrubSecrets(raw.Bytes(), repoRoot)
+		if err != nil {
+			return domain.SessionPartsRead{}, err
+		}
 		doc, perLine, err := c.codec.DecodeAppendCounted(ctx, scrubbed, envelope, events)
 		if err != nil {
 			return domain.SessionPartsRead{}, fmt.Errorf("session %s: %w", records.ID, err)

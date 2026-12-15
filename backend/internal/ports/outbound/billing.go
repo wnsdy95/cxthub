@@ -328,6 +328,9 @@ type BillingSubjectInfo struct {
 	// Elsewhere marks a repository the account owns while its space is one
 	// the account does not manage.
 	Elsewhere bool `json:"elsewhere,omitempty"`
+	// Public marks a public repository: free, with no storage limit, so it
+	// buys no Basic.
+	Public bool `json:"public,omitempty"`
 }
 
 // BillingAlert is a space or an enterprise past the operator's alert size.

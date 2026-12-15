@@ -66,7 +66,7 @@ function Run([string] $File, [string] $Arguments) {
 
 # --- the install script's own functions -------------------------------------
 $parsed = [System.Management.Automation.Language.Parser]::ParseFile($installScript, [ref]$null, [ref]$null)
-foreach ($name in @('Get-CxtReleaseSigners', 'Get-CxtLatestTag', 'Read-CxtStatement', 'Test-CxtZipEntries', 'New-CxtToken', 'Move-CxtHeld', 'Install-CxtProgram')) {
+foreach ($name in @('Get-CxtReleaseSigners', 'Get-CxtLatestTag', 'Read-CxtStatement', 'Test-CxtZipEntries', 'New-CxtToken', 'Move-CxtHeld', 'Install-CxtProgram', 'Save-CxtDownload')) {
     $definition = $parsed.Find({ param($node) $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq $name }, $false)
     if (-not $definition) { throw "distrib/install.ps1 has no function $name" }
     . ([ScriptBlock]::Create($definition.Extent.Text))
@@ -127,6 +127,57 @@ try {
 Check 'swap: a new program that cannot be moved in puts the old one back' ($rolledBack -and [IO.File]::ReadAllText("$swap\cxt.exe") -ceq 'old' -and @(Get-ChildItem -LiteralPath $swap -Filter '.cxt-old-*' -Force).Count -eq 0) ((Get-ChildItem -LiteralPath $swap -Force | ForEach-Object Name) -join ', ')
 $old = Install-CxtProgram "$swap\.cxt-next-x.exe" "$swap\cxt.exe"
 Check 'swap: otherwise the new program is in, and the old one aside' ([IO.File]::ReadAllText("$swap\cxt.exe") -ceq 'new' -and $old -and [IO.File]::ReadAllText($old) -ceq 'old') ''
+
+# Downloads: a request with no answer, or a server error, is made again; a
+# file the release lacks is missing only when the server says so (404). The
+# requests are stand-ins: each takes the next of $script:answers, where
+# 'ok' writes the file, 'none' fails as a closed connection does, and a
+# number is that HTTP answer.
+class CxtTestHttpError : System.Exception {
+    [object] $Response
+    CxtTestHttpError([int] $Status) : base("The remote server returned an error: ($Status).") {
+        $this.Response = [pscustomobject]@{ StatusCode = $Status }
+    }
+}
+$script:answers = @()
+$script:requests = 0
+$fakeRequest = {
+    param($Uri, $File)
+    $answer = $script:answers[$script:requests]
+    $script:requests++
+    if ($answer -ceq 'ok') { [IO.File]::WriteAllText($File, 'downloaded'); return }
+    if ($answer -ceq 'none') { throw [System.Net.WebException]::new('The connection was closed unexpectedly.', [System.Net.WebExceptionStatus]::ConnectionClosed) }
+    throw [CxtTestHttpError]::new([int]$answer)
+}
+$downloaded = Join-Path $T 'downloaded'
+$downloadCases = [ordered]@{
+    'an optional file the release lacks is missing'                 = @{ Answers = @('404'); Optional = $true; Result = $false; Requests = 1 }
+    'a closed connection before a 404 is tried again, then missing' = @{ Answers = @('none', '404'); Optional = $true; Result = $false; Requests = 2 }
+    'a closed connection is tried again'                            = @{ Answers = @('none', 'ok'); Optional = $false; Result = $true; Requests = 2 }
+    'server errors are tried again'                                 = @{ Answers = @('503', '502', 'ok'); Optional = $false; Result = $true; Requests = 3 }
+    'no answer three times is an error, also for an optional file'  = @{ Answers = @('none', 'none', 'none', 'ok'); Optional = $true; Says = 'closed unexpectedly'; Requests = 3 }
+    'a required file the release lacks is an error at once'         = @{ Answers = @('404', 'ok'); Optional = $false; Says = '\(404\)'; Requests = 1 }
+    'any other answer is an error at once'                          = @{ Answers = @('403', 'ok'); Optional = $true; Says = '\(403\)'; Requests = 1 }
+}
+foreach ($case in $downloadCases.Keys) {
+    $c = $downloadCases[$case]
+    $script:answers = $c.Answers
+    $script:requests = 0
+    Remove-Item -LiteralPath $downloaded -Force -ErrorAction SilentlyContinue
+    $result = $null
+    $said = $null
+    try {
+        $result = Save-CxtDownload 'https://example.invalid/releases/download/v0.4.0/file' $downloaded -Optional:$c.Optional -Request $fakeRequest -Wait 0 6>$null
+    } catch {
+        $said = $_.Exception.Message
+    }
+    if ($c.ContainsKey('Says')) {
+        $ok = $null -ne $said -and $said -match $c.Says -and $script:requests -eq $c.Requests
+    } else {
+        $ok = $null -eq $said -and $result -eq $c.Result -and $script:requests -eq $c.Requests -and ((Test-Path -LiteralPath $downloaded) -eq $c.Result)
+    }
+    Check "download: $case" $ok "result '$result', error '$said', $($script:requests) requests"
+}
 
 # The release keys it trusts are distrib/allowed_signers' (also checked by
 # scripts/test-install.sh).

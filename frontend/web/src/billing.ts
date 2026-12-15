@@ -108,6 +108,8 @@ export interface BillingSpace {
    * (a repository of a space with a plan the operator provisioned).
    */
   covered_by?: 'pro' | 'enterprise' | 'operator';
+  /** A public repository: free, with unlimited storage (fair use); it buys no Basic. */
+  public?: boolean;
   entitlement: { tier: BillingTier; quantity: number; storage_bytes: number; subscription_id?: string };
   subscription: BillingSubscription | null;
   next_billing_at: string | null;
@@ -193,10 +195,10 @@ export const ENTERPRISE_FEATURES: { key: EnterpriseFeature; ready: boolean }[] =
 /**
  * The tier a subject buys: Basic for a repository, Pro for a personal space
  * or an organization, Enterprise for an enterprise account; none for what a
- * plan already covers from above.
+ * plan already covers from above, nor for a public repository, which is free.
  */
-export function tierFor(space: Pick<BillingSpace, 'kind' | 'covered_by'>): PaidTier | undefined {
-  if (space.covered_by) return undefined;
+export function tierFor(space: Pick<BillingSpace, 'kind' | 'covered_by' | 'public'>): PaidTier | undefined {
+  if (space.covered_by || (space.kind === 'repository' && space.public)) return undefined;
   switch (space.kind) {
     case 'repository': return 'basic';
     case 'user': case 'organization': return 'pro';

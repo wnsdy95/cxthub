@@ -1368,6 +1368,7 @@ components:
         name: { type: string }
         parent: { oneOf: [{ $ref: '#/components/schemas/BillingSubject' }, { type: 'null' }], description: The space a repository belongs to. }
         elsewhere: { type: boolean, description: 'A repository the account owns (its creator, or the owner role) in a space it does not manage. Every owner of a repository may pay for it; such repositories are listed after the account''s spaces.' }
+        public: { type: boolean, description: 'A public repository: free, with unlimited storage (fair use). It buys no Basic, and its checkout is refused (409).' }
         covered_by: { type: string, enum: [pro, enterprise, operator], description: 'The plan that already covers the subject from above: pro for a repository of a space on Pro; enterprise for an organization or repository of an enterprise on Enterprise; operator for a repository of a space with a plan the operator provisioned. Such a subject buys nothing of its own.' }
         entitlement:
           type: object
@@ -4702,7 +4703,7 @@ paths:
     post:
       tags: [billing]
       summary: Create a subscription for a repository, a space or an enterprise at PayPal and answer where to approve it
-      description: 'A subscription belongs to its unit, never to the payer: a repository buys Basic, a personal space or an organization Pro, an enterprise account Enterprise. Only a manager checks out: the owners of a repository''s space (the user of a personal space) and the repository''s owners, the user of a personal space, an organization''s owners, an enterprise''s owners. A subject a plan already covers from above (a repository of a space on Pro or with a plan the operator provisioned; an organization or repository of an enterprise on Enterprise) buys nothing (409 conflict). The server picks the PayPal plan from the tier and interval: the launch promotion plan while it runs, for a subject that never had an active subscription and an account that never had the promotion. Basic buys a seat for each person with write access to the repository, Pro for each in the space, Enterprise bundles of ten people; a checkout buys at least what the subject''s people need. No plan limits the people with write access. Rate limited to ten requests per minute.'
+      description: 'A subscription belongs to its unit, never to the payer: a repository buys Basic, a personal space or an organization Pro, an enterprise account Enterprise. Only a manager checks out: the owners of a repository''s space (the user of a personal space) and the repository''s owners, the user of a personal space, an organization''s owners, an enterprise''s owners. A subject a plan already covers from above (a repository of a space on Pro or with a plan the operator provisioned; an organization or repository of an enterprise on Enterprise) buys nothing (409 conflict), nor does a public repository, which is already free with unlimited storage (409 conflict). The server picks the PayPal plan from the tier and interval: the launch promotion plan while it runs, for a subject that never had an active subscription and an account that never had the promotion. Basic buys a seat for each person with write access to the repository, Pro for each in the space, Enterprise bundles of ten people; a checkout buys at least what the subject''s people need. No plan limits the people with write access. Rate limited to ten requests per minute.'
       requestBody:
         required: true
         content:
@@ -4724,7 +4725,7 @@ paths:
               schema: { $ref: '#/components/schemas/BillingRedirect' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { description: The account does not manage the space. }
-        '409': { description: 'The subject already has an active subscription or an operator''s grant (subscription_exists), or a plan from above already covers it (conflict).' }
+        '409': { description: 'The subject already has an active subscription or an operator''s grant (subscription_exists), or a plan from above already covers it, or the repository is public (conflict).' }
         '422': { description: 'No space, a tier the space does not buy, an unknown interval, a negative quantity, or more than a checkout sells (validation).' }
         '429': { description: Retry later. }
         '502': { description: PayPal did not answer (billing_provider_unavailable). }

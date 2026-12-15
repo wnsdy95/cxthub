@@ -478,6 +478,11 @@ type SegmentPushResult struct {
 	Stored          int  `json:"stored"`
 	Unchanged       int  `json:"unchanged"`
 	Refused         int  `json:"refused"`
+	// Paused counts, among Refused, the sessions an automatic run did not
+	// send at all because the server refused their report before for a
+	// reason another upload meets again (PausedByRefusal). Nothing of them
+	// was uploaded.
+	Paused int `json:"paused,omitempty"`
 	// Removed counts sessions that were removed from the server and are
 	// therefore not sent. It is no failure.
 	Removed int `json:"removed,omitempty"`

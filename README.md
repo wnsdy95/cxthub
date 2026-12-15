@@ -174,9 +174,12 @@ When the repository has team settings, setup then replaces this clone's
 `.claude/`, `.agents/` and `.codex/` folders with them; the folders as they
 were are kept (`cxt settings list`, `cxt settings restore`). Team settings can
 carry agent hooks and other agent configuration, which then apply in every
-member's clone. It is safe to rerun: completed steps are reported and left as
-they are. If the repository is not connected to GitHub yet, setup prints the
-page where a maintainer connects it and exits with status 1.
+member's clone; cxt's own hooks are put back in the team's
+`.claude/settings.json` when it has none. It is safe to rerun: completed steps
+are reported and left as they are. A step that fails is marked ✗ and setup
+exits with status 1 after the remaining steps. If the repository is not
+connected to GitHub yet, setup prints the page where a maintainer connects it
+and exits with status 1.
 Commit the `.claude/settings.json` and `.mcp.json` it writes so that teammates
 get the Claude Code hooks and the MCP server, and keep those hooks in the team
 settings when the repository has them, since team settings replace
@@ -306,7 +309,12 @@ the clone. `cxt setup` does not create that file: create it yourself, or run
 `cxt init` once in that folder, which, when the file does not exist yet, fills
 it with the values of 4 or more characters from the folder's `.env`. The CLI
 masks those values, and then applies the pattern scrub of the configured tier,
-before a conversation is uploaded. The file is ignored by Git and is not
+before a conversation is uploaded. Save the file as UTF-8 (a byte order mark
+is fine) or as UTF-16 with a byte order mark, which Windows PowerShell 5.1
+writes with `>`. When the file exists but cannot be read, because another
+program holds it, it is a link or a folder, or it is in another encoding such
+as CP949, no conversation is uploaded until it can be: the session's report
+goes up without it and `cxt push` and `cxt doctor` say why. The file is ignored by Git and is not
 uploaded in plaintext. Shared secret-mask lists are end-to-end encrypted;
 conversations are not, so you trust the server's operator with them.
 

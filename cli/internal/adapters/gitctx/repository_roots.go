@@ -2,10 +2,12 @@ package gitctx
 
 import (
 	"context"
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 
 	"github.com/wnsdy95/cxthub-cli/internal/domain"
 )
@@ -23,44 +25,114 @@ type RepositoryRoots struct {
 // tree that owns repository-wide cxt state. A normal checkout returns the same
 // path for both fields.
 func ResolveRepositoryRoots(ctx context.Context, cwd string) (RepositoryRoots, error) {
+	dirs, err := repositoryGitDirs(ctx, cwd)
+	if err != nil {
+		return RepositoryRoots{}, err
+	}
+	shared := dirs.worktree
+	if filepath.Base(dirs.common) == ".git" {
+		shared = filepath.Dir(dirs.common)
+	} else if dirs.bare {
+		// Where cxt is set up can change during a run, so it is looked for
+		// each time.
+		if setUp := bareSetUpWorktree(ctx, cwd, dirs.worktree); setUp != "" {
+			shared = setUp
+		}
+	}
+	return RepositoryRoots{WorktreeRoot: dirs.worktree, SharedRoot: canonicalRoot(shared)}, nil
+}
+
+// gitDirs is what Git says of a folder in a repository: the worktree that
+// holds it, the Git directory its worktrees share, and whether that
+// directory is a bare repository's (asked only when it is not a .git).
+type gitDirs struct {
+	worktree, common string
+	bare             bool
+}
+
+// knownGitDirs keeps, for the run of this process, what Git said of each
+// folder it was asked about. One run asks it again and again of the same
+// folder: through the copies under .cxt/sessions and the configuration, for
+// every session, which ran Git hundreds of times in a repository with many
+// sessions and took more than a minute on Windows, where starting a process
+// is slow. Only answers are kept, never a failure: a folder that becomes a
+// repository during the run is asked again.
+var knownGitDirs sync.Map // absolute folder -> gitDirs
+
+// repositoryGitDirs is what Git says of the folder cwd, from Git the first
+// time and from knownGitDirs after, while the folder, its worktree with its
+// .git and the shared Git directory are still there.
+func repositoryGitDirs(ctx context.Context, cwd string) (gitDirs, error) {
+	// A cancelled run gets its cancellation, as from Git, not what is known.
+	if err := ctx.Err(); err != nil {
+		return gitDirs{}, err
+	}
+	key := cwd
+	if abs, err := filepath.Abs(cwd); err == nil {
+		key = abs
+	}
+	if known, ok := knownGitDirs.Load(key); ok {
+		dirs := known.(gitDirs)
+		if folderThere(key) && worktreeThere(dirs.worktree) && folderThere(dirs.common) {
+			return dirs, nil
+		}
+		knownGitDirs.Delete(key)
+	}
 	worktree, err := git(ctx, cwd, "rev-parse", "--show-toplevel")
 	if ctx.Err() != nil {
-		return RepositoryRoots{}, ctx.Err()
+		return gitDirs{}, ctx.Err()
 	}
 	if err != nil || worktree == "" {
-		return RepositoryRoots{}, domain.ErrNotGitRepo
+		return gitDirs{}, notGitRepo(err)
 	}
 	worktree = canonicalRoot(worktree)
 
 	common, err := git(ctx, cwd, "rev-parse", "--path-format=absolute", "--git-common-dir")
 	if ctx.Err() != nil {
-		return RepositoryRoots{}, ctx.Err()
+		return gitDirs{}, ctx.Err()
 	}
 	if err != nil || common == "" {
 		// Older Git versions do not support --path-format. The ordinary form is
 		// relative to the worktree when it is not already absolute.
 		common, err = git(ctx, cwd, "rev-parse", "--git-common-dir")
 		if ctx.Err() != nil {
-			return RepositoryRoots{}, ctx.Err()
+			return gitDirs{}, ctx.Err()
 		}
 		if err != nil || common == "" {
-			return RepositoryRoots{}, domain.ErrNotGitRepo
+			return gitDirs{}, notGitRepo(err)
 		}
 		if !filepath.IsAbs(common) {
 			common = filepath.Join(worktree, common)
 		}
 	}
-	common = canonicalRoot(common)
-
-	shared := worktree
-	if filepath.Base(common) == ".git" {
-		shared = filepath.Dir(common)
-	} else if bareRepository(ctx, common) {
-		if setUp := bareSetUpWorktree(ctx, cwd, worktree); setUp != "" {
-			shared = setUp
+	dirs := gitDirs{worktree: worktree, common: canonicalRoot(common)}
+	if filepath.Base(dirs.common) != ".git" {
+		dirs.bare = bareRepository(ctx, dirs.common)
+		if ctx.Err() != nil {
+			return gitDirs{}, ctx.Err()
 		}
 	}
-	return RepositoryRoots{WorktreeRoot: worktree, SharedRoot: canonicalRoot(shared)}, nil
+	knownGitDirs.Store(key, dirs)
+	return dirs, nil
+}
+
+// folderThere says whether path is a folder now.
+func folderThere(path string) bool {
+	info, err := os.Stat(path)
+	return err == nil && info.IsDir()
+}
+
+// worktreeThere says whether root is a folder that still holds the .git of
+// a worktree: a folder for the primary one, a file for a linked one. A
+// worktree removed and a plain folder made in its place has none. A
+// worktree Git was pointed at without a .git (GIT_DIR) is asked about each
+// time.
+func worktreeThere(root string) bool {
+	if !folderThere(root) {
+		return false
+	}
+	_, err := os.Lstat(filepath.Join(root, ".git"))
+	return err == nil
 }
 
 // bareSetUpWorktree is, for a repository whose Git directory is bare (its
@@ -212,4 +284,40 @@ func canonicalRoot(path string) string {
 		path = real
 	}
 	return filepath.Clean(path)
+}
+
+// gitRefusal is a folder Git does not work in although it may be in a
+// repository, with Git's own words. It is still domain.ErrNotGitRepo to
+// the code that asks, which does what it does outside a repository, but
+// what a person reads names the cause: most often Git's check that the
+// repository belongs to the user running it ("dubious ownership"), which a
+// repository made by another account, an administrator's shell or a drive
+// from another computer trips, and whose message says how to trust it.
+type gitRefusal struct{ reason string }
+
+func (e *gitRefusal) Error() string {
+	return "Git does not work in this folder: " + e.reason
+}
+
+func (e *gitRefusal) Unwrap() error { return domain.ErrNotGitRepo }
+
+// notGitRepo is the error of a rev-parse that failed: domain.ErrNotGitRepo
+// when Git says the folder is in no repository, and otherwise the reason
+// Git gave, or that Git could not be run.
+func notGitRepo(err error) error {
+	if errors.Is(err, exec.ErrNotFound) {
+		return &gitRefusal{reason: "the git program was not found; install Git and make sure it is on PATH"}
+	}
+	var exit *exec.ExitError
+	if !errors.As(err, &exit) {
+		return domain.ErrNotGitRepo
+	}
+	said := strings.TrimSpace(string(exit.Stderr))
+	if said == "" || strings.Contains(said, "not a git repository") {
+		return domain.ErrNotGitRepo
+	}
+	if len(said) > 2000 {
+		said = said[:2000] + "..."
+	}
+	return &gitRefusal{reason: said}
 }

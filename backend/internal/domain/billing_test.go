@@ -193,15 +193,24 @@ func TestBillingEntitlementFollowsTheSubscriptionState(t *testing.T) {
 	if p := be.StoragePolicy(); p != (StoragePolicy{}) {
 		t.Fatalf("basic puts %+v on a space", p)
 	}
-	if p := RepositoryStoragePolicy(RepositoryNotCovered, be); p.Plan != RepositoryStorageBasic || p.IncludedBytes != 10*GiB || p.Validate() != nil {
+	if p := RepositoryStoragePolicy(RepositoryNotCovered, be, false); p.Plan != RepositoryStorageBasic || p.IncludedBytes != 10*GiB || p.Validate() != nil {
 		t.Fatalf("basic repository policy %+v", p)
 	}
-	if p := RepositoryStoragePolicy(RepositoryNotCovered, FreeEntitlement()); p.Plan != RepositoryStorageFree || p.IncludedBytes != GiB {
+	if p := RepositoryStoragePolicy(RepositoryNotCovered, FreeEntitlement(), false); p.Plan != RepositoryStorageFree || p.IncludedBytes != GiB {
 		t.Fatalf("free repository policy %+v", p)
 	}
 	for _, cover := range []RepositoryStorageCover{RepositoryCoveredBySpace, RepositoryCoveredByOperator} {
-		if p := RepositoryStoragePolicy(cover, be); p != (StoragePolicy{}) {
+		if p := RepositoryStoragePolicy(cover, be, false); p != (StoragePolicy{}) {
 			t.Fatalf("covered repository policy %+v", p)
+		}
+	}
+	// A public repository is free with no storage limit, with or without a
+	// Basic subscription and whatever covers it.
+	for _, cover := range []RepositoryStorageCover{RepositoryNotCovered, RepositoryCoveredBySpace, RepositoryCoveredByOperator} {
+		for _, own := range []BillingEntitlement{FreeEntitlement(), be} {
+			if p := RepositoryStoragePolicy(cover, own, true); p != (StoragePolicy{}) {
+				t.Fatalf("public repository policy %+v (cover %d, own %s)", p, cover, own.Tier)
+			}
 		}
 	}
 	if e := BestEntitlement([]BillingSubscription{basic, pro}, now); e.Tier != BillingTierPro {

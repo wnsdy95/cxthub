@@ -88,6 +88,10 @@ type SegmentDiagnosisInput struct {
 	// OnOrigin names commits that a remote-tracking branch of origin holds
 	// in this clone.
 	OnOrigin map[string]bool
+	// RecentlyOnOrigin names those of OnOrigin that came onto a branch of
+	// origin in this clone less than PushReadGrace before Now, by the clock
+	// of this computer only.
+	RecentlyOnOrigin map[string]bool
 	// Server is nil when the server was not read; ServerError then says why.
 	Server      *SegmentDiagnosisServer
 	ServerError string
@@ -105,6 +109,11 @@ type SegmentDiagnosisInput struct {
 // segmentDiagnosisListLimit bounds how many sessions one kind of finding
 // names one by one; beyond it they are counted.
 const segmentDiagnosisListLimit = 10
+
+// PushReadGrace is how long after a commit came onto origin in this clone
+// the server not having seen it there is not yet a problem: the server reads
+// GitHub soon after it is told of a push, but not in the same moment.
+const PushReadGrace = 2 * time.Minute
 
 // collectorBehindAfter is how long after a session's last record the
 // collector may still not have run before that is a finding.
@@ -303,6 +312,73 @@ func DiagnoseSegments(in SegmentDiagnosisInput) SegmentDiagnosis {
 		}
 	}
 
+	// The sessions removed from the server: the server's word where it was
+	// read, else this computer's log. A removed session is not uploaded, so
+	// what its last upload lacked is not something to put right; the
+	// removal is said below.
+	removed := map[SessionUploadKey]AnchoredSessionRemoval{}
+	if in.Server != nil {
+		for _, removal := range in.Server.Removed {
+			removed[keyOf(removal.Provider, removal.SessionID)] = removal
+		}
+	}
+	removedHere := func(key SessionUploadKey) bool {
+		if in.Server != nil {
+			_, gone := removed[key]
+			return gone
+		}
+		return RemovedSinceLastReport(kept[key].Log)
+	}
+
+	// 5b. The conversations the last uploads from this computer could not
+	// send. The log here says why; the server only holds less than it could.
+	out.Checked = append(out.Checked, "conversations")
+	// An upload the server kept as it was leaves the server what it had.
+	// Where that is every record this computer has of the session, nothing
+	// is missing there until something new is recorded.
+	caughtUp := func(key SessionUploadKey) bool {
+		if in.Server == nil {
+			return false
+		}
+		for _, listed := range in.Server.Sessions {
+			if !listed.Shared && keyOf(listed.Provider, listed.SessionID) == key {
+				return listed.Records >= local[key].Records
+			}
+		}
+		return false
+	}
+	withoutConversation := map[SessionUploadKey]bool{}
+	var lacking []SessionUploadKey
+	for key := range local {
+		if removedHere(key) {
+			continue
+		}
+		if line, ok := LastWithoutConversation(kept[key].Log); ok {
+			if line.Report == SegmentPushKept && caughtUp(key) {
+				continue
+			}
+			withoutConversation[key] = true
+			lacking = append(lacking, key)
+		}
+	}
+	sort.Slice(lacking, func(i, j int) bool { return name(lacking[i]) < name(lacking[j]) })
+	const conversationWhy = "teammates see what the server holds of the session without what was said in it since; once what stops it is put right, the next upload sends the conversation"
+	if len(lacking) > segmentDiagnosisListLimit {
+		add(SegmentFinding{Code: "conversation-not-uploaded", Problem: true, Sessions: lacking,
+			What: fmt.Sprintf("the last uploads of %d sessions from this computer could not upload their conversations; cxt segments push says why for each", len(lacking)),
+			Why:  conversationWhy, Fix: "cxt segments push"})
+	} else {
+		for _, key := range lacking {
+			line, _ := LastWithoutConversation(kept[key].Log)
+			what := fmt.Sprintf("the last upload of %s from this computer went up without its conversation: %s", name(key), line.ContentReason)
+			if line.Report == SegmentPushKept {
+				what = fmt.Sprintf("the last upload of %s from this computer could not upload its conversation, so the server keeps the report and conversation it had, and nothing recorded since then is uploaded: %s", name(key), line.ContentReason)
+			}
+			add(SegmentFinding{Code: "conversation-not-uploaded", Problem: true, Session: ptrKey(key), What: what,
+				Why: conversationWhy, Fix: "cxt segments push " + name(key)})
+		}
+	}
+
 	if in.Server == nil {
 		// What the last upload found is all there is to go by.
 		keys := make([]SessionUploadKey, 0, len(protected))
@@ -346,16 +422,15 @@ func DiagnoseSegments(in SegmentDiagnosisInput) SegmentDiagnosis {
 			listed[keyOf(session.Provider, session.SessionID)] = session
 		}
 	}
-	removed := map[SessionUploadKey]AnchoredSessionRemoval{}
-	for _, removal := range in.Server.Removed {
-		removed[keyOf(removal.Provider, removal.SessionID)] = removal
-	}
 	keys := make([]SessionUploadKey, 0, len(local))
 	for key := range local {
 		keys = append(keys, key)
 	}
 	sort.Slice(keys, func(i, j int) bool { return name(keys[i]) < name(keys[j]) })
 	var absent, differs, converted []SessionUploadKey
+	// pausedKeys names the sessions a finding already says the collector
+	// sends nothing of, after a refusal.
+	pausedKeys := map[SessionUploadKey]bool{}
 	noCopy := 0
 	for _, key := range keys {
 		session := local[key]
@@ -387,7 +462,9 @@ func DiagnoseSegments(in SegmentDiagnosisInput) SegmentDiagnosis {
 		if held {
 			notReplaced(key, entry)
 		}
-		if server.Records < session.Records && !held {
+		// A session whose last upload could not send its conversation is
+		// behind for that reason, which conversation-not-uploaded says.
+		if server.Records < session.Records && !held && !withoutConversation[key] {
 			add(SegmentFinding{Code: "server-behind", Problem: true, Session: ptrKey(key),
 				What: fmt.Sprintf("the server holds %d of the %d records this computer has of %s", server.Records, session.Records, name(key)),
 				Why:  "the collector has not sent what was recorded since, or its memory says it did", Fix: "cxt segments push " + name(key)})
@@ -407,11 +484,18 @@ func DiagnoseSegments(in SegmentDiagnosisInput) SegmentDiagnosis {
 		}
 		// A commit this clone shows on origin that the server has not seen there.
 		for _, commit := range server.Commits {
-			seen := (commit.OnRemote != nil && *commit.OnRemote) || len(commit.Copies) > 0
-			if in.OnOrigin[commit.SHA] && !seen {
+			if in.OnOrigin[commit.SHA] && !SeenOnRemote(commit.OnRemote, commit.Copies) {
 				read := "it never read the repository from GitHub"
 				if in.Server.RemoteSyncedAt != "" {
 					read = "its last read of GitHub was at " + in.Server.RemoteSyncedAt
+				}
+				if in.RecentlyOnOrigin[commit.SHA] {
+					// Pushed a moment ago: the server has not read it yet,
+					// which is how it should be.
+					add(SegmentFinding{Code: "push-not-read-yet", Session: ptrKey(key), Commit: commit.SHA,
+						What: fmt.Sprintf("commit %s of %s came onto origin here less than %d minutes ago, and the server has not read it from GitHub yet: %s", short(commit.SHA), name(key), int(PushReadGrace/time.Minute), read),
+						Why:  "the server reads GitHub soon after a push, not in the same moment; the part of the session that explains the commit opens to teammates once it has, and the doctor run again in a minute says whether it has"})
+					continue
 				}
 				add(SegmentFinding{Code: "push-not-seen", Problem: true, Session: ptrKey(key), Commit: commit.SHA,
 					What: fmt.Sprintf("commit %s of %s is on origin here, but the server has not seen it there: %s", short(commit.SHA), name(key), read),
@@ -422,7 +506,9 @@ func DiagnoseSegments(in SegmentDiagnosisInput) SegmentDiagnosis {
 		for _, segment := range session.Segments {
 			for _, commit := range segment.Commits {
 				sessions, asked := in.Server.Summarized[commit.SHA]
-				if asked && !sessions[string(key.Provider)+"/"+key.SessionID] {
+				// A session whose conversation was not uploaded has nothing
+				// to summarize from it: conversation-not-uploaded says why.
+				if asked && !sessions[string(key.Provider)+"/"+key.SessionID] && !withoutConversation[key] {
 					add(SegmentFinding{Code: "summary-missing", Session: ptrKey(key), Commit: commit.SHA,
 						What: fmt.Sprintf("%s has no summary on the server at commit %s", name(key), short(commit.SHA)),
 						Why:  "a session is given the summaries along its branch; a conversation that says nothing to write down has none", Fix: "cxt segments push " + name(key)})
@@ -473,7 +559,26 @@ func DiagnoseSegments(in SegmentDiagnosisInput) SegmentDiagnosis {
 					why, fix = why+"; another upload meets the same refusal", ""
 				}
 			}
+			if _, until, paused := RefusalPause(kept[key].Log, in.Now); paused {
+				pausedKeys[key] = true
+				why, fix = why+"; "+pausedWhy(until), "cxt segments push "+name(key)
+			}
 			add(SegmentFinding{Code: "not-on-server", Problem: true, Session: ptrKey(key), What: name(key) + " is not on the server", Why: why, Fix: fix})
+		}
+	}
+	// A session the server holds an earlier report of, whose newer report
+	// it refused: the collector sends nothing of it for now.
+	for _, key := range keys {
+		if pausedKeys[key] {
+			continue
+		}
+		if _, there := listed[key]; !there {
+			continue
+		}
+		if line, until, paused := RefusalPause(kept[key].Log, in.Now); paused {
+			add(SegmentFinding{Code: "upload-paused", Problem: true, Session: ptrKey(key),
+				What: "the server keeps an earlier report of " + name(key) + " and refused the last upload from this computer: " + line.Reason,
+				Why:  pausedWhy(until), Fix: "cxt segments push " + name(key)})
 		}
 	}
 	if noCopy > 0 {
@@ -499,7 +604,21 @@ func DiagnoseSegments(in SegmentDiagnosisInput) SegmentDiagnosis {
 	return out
 }
 
+// pausedWhy says what the collector does with a session after the server
+// refused its report for a reason another upload meets again.
+func pausedWhy(until time.Time) string {
+	return "the collector uploads nothing more of it, so that no conversation document goes up that no report names, until " + until.UTC().Format(time.RFC3339) +
+		" or a newer cxt; once the cause is fixed (the session's owner, its size, or the server's limit), a push by hand sends it at once"
+}
+
 func ptrKey(key SessionUploadKey) *SessionUploadKey { return &key }
+
+// SeenOnRemote says whether the server has seen a commit of a session on
+// GitHub, as its session list says: the commit itself, or a copy of it there
+// with the same author time, author and subject.
+func SeenOnRemote(onRemote *bool, copies []string) bool {
+	return (onRemote != nil && *onRemote) || len(copies) > 0
+}
 
 // convertedOnServer says whether the report the server holds of a session
 // differs from the one this computer last sent only by the server's

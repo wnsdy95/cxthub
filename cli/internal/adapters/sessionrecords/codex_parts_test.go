@@ -92,3 +92,17 @@ func TestCodexPartsReadAfterASealedPartAreThePartsOfAWholeRead(t *testing.T) {
 		return reader.ReadSessionParts(ctx, repo, records, ids, domain.SessionPartResume{})
 	}, ids)
 }
+
+// A list of secret values that exists but cannot be read stops the read of a
+// Codex thread as it stops a Claude session's.
+func TestCodexPartsStopWhenTheSecretListCannotBeRead(t *testing.T) {
+	home := codexContentHome(t, codexContentInsert("lead", "t1", "u", 1, map[string]any{"type": "userMessage", "content": []any{map[string]any{"type": "text", "text": "the value is abc1234"}}}))
+	repo := t.TempDir()
+	if err := os.Mkdir(filepath.Join(repo, ".cxtsecrets"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	read, err := NewCodexContent(home).ReadSessionParts(context.Background(), repo, domain.SessionRecordRanges{Provider: domain.ProviderCodex, ID: "lead"}, []string{"t1/u"}, domain.SessionPartResume{})
+	if err == nil || !strings.Contains(err.Error(), ".cxtsecrets") || len(read.Parts) != 0 {
+		t.Fatalf("parts=%d %v", len(read.Parts), err)
+	}
+}

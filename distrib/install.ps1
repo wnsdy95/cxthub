@@ -239,6 +239,43 @@ function Test-CxtWritableByOthers([string] $Dir) {
     return $false
 }
 
+# Save-CxtDownload URI FILE [-Optional] downloads URI into FILE and returns
+# $true. A request that got no answer (the connection was closed, reset or
+# timed out) or got a server error (5xx) is made again, three tries in all,
+# so that one dropped connection does not stop an install. With -Optional, a
+# file the release does not have (404) is $false. Any other answer, and a
+# request that has no answer after the last try, throws: a file that could
+# not be read is never taken for one the release does not have. Request
+# makes one request and Wait is the seconds before the second try (twice
+# that before the third); the tests give their own.
+function Save-CxtDownload {
+    param(
+        [string] $Uri,
+        [string] $File,
+        [switch] $Optional,
+        [scriptblock] $Request = { param($Uri, $File) Invoke-WebRequest -UseBasicParsing -Uri $Uri -OutFile $File },
+        [int] $Tries = 3,
+        [int] $Wait = 2
+    )
+    for ($try = 1; ; $try++) {
+        try {
+            & $Request $Uri $File
+            return $true
+        } catch {
+            $failure = $_
+            # Windows PowerShell 5.1 and PowerShell 7 both give the answer, if
+            # there was one, as Response.StatusCode; there is none when the
+            # connection failed.
+            $status = 0
+            try { $status = [int]$failure.Exception.Response.StatusCode } catch { $status = 0 }
+            if ($Optional -and $status -eq 404) { return $false }
+            if (($status -gt 0 -and $status -lt 500) -or $try -ge $Tries) { throw $failure }
+            Write-Host "-> $($Uri.Substring($Uri.LastIndexOf('/') + 1)): $($failure.Exception.Message) Trying again."
+            Start-Sleep -Seconds ($Wait * $try)
+        }
+    }
+}
+
 function Install-Cxt {
     Set-StrictMode -Version 3.0
     $ErrorActionPreference = 'Stop'
@@ -360,11 +397,8 @@ function Install-Cxt {
                 throw "cannot download $Name of release $version of ${repo}: it is not there"
             }
             try {
-                Invoke-WebRequest -UseBasicParsing -Uri "$base/$Name" -OutFile $to
+                if (-not (Save-CxtDownload "$base/$Name" $to -Optional:$Optional)) { return $null }
             } catch {
-                $missing = $false
-                try { $missing = [int]$_.Exception.Response.StatusCode -eq 404 } catch { $missing = $false }
-                if ($Optional -and $missing) { return $null }
                 throw "cannot download $Name of release $version of ${repo}: $($_.Exception.Message)"
             }
             return $to

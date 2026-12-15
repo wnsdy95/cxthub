@@ -370,6 +370,21 @@ Deleted content cannot be recovered except from a backup taken before its
 purge; Render's point-in-time recovery restores the whole database. See
 [Upgrading to 0196](../docs/DATABASE_MIGRATIONS.md#upgrading-to-0196).
 
+### Upgrading a 0201 database to 0202
+
+Migration 0202 lets the orphan chunk cleanup check, under the repository
+lock, only the documents written since it listed them; it adds a column and
+an index to `repo_blobs` and the empty table `blob_rewrites`, and changes no
+row. The window is the one for 0201 with this release's rights step: after
+`--apply`, run `schemas/db/runtime_rights/0202.sql` as the migration principal
+(or the rights job, which runs every script), then start the services. The
+index reads all of `repo_blobs` once while its writes wait, so keep the
+services stopped until `--apply` has finished. Until the rights step has run,
+the cleanup logs `chunk cleanup failed: ... permission denied for table
+blob_rewrites` and does nothing else; uploads and reads are not affected.
+`CXT_CHUNK_CLEANUP` keeps its value (`report` deletes nothing). See
+[Upgrading to 0202](../docs/DATABASE_MIGRATIONS.md#upgrading-to-0202).
+
 ### Upgrading a 0200 database to 0201
 
 Migration 0201 adds the tables of enterprise retention periods and legal
@@ -564,7 +579,7 @@ References: [Render free limits](https://render.com/docs/free),
 
 1. Import the root `render.yaml` as a Render Blueprint. It declares two paid
    web services (`pro`: API 4 GB; `standard`: MCP 2 GB) and a PostgreSQL 16
-   `0.1c-256mb` instance in Singapore.
+   `0.1c-256mb` instance in Oregon.
    Review current plans before provisioning; these are starting sizes, not a
    production load guarantee. Use the same region for services and database.
 2. Enter `CXT_FIREBASE_PROJECT` and `CXT_PUBLIC_URL` on the API service. The latter
@@ -824,6 +839,15 @@ Blueprint from the file, run its one cron job, read its output in the job's
 logs, remove the job's `CXT_POSTGRES_DSN`, then delete the job. The services
 keep running while it measures; on the `0.1c-256mb` database the reads slow
 other requests for the minutes it takes.
+
+[`unnamed_documents.sql`](../schemas/db/maintenance/unnamed_documents.sql)
+counts the conversation documents no session report names, by their likely
+cause: uploaded before 2026-11-28 (capture era); after, with no stored report
+of the session, with a later report of it that was taken, or with a report not
+changed since; and how many each session left. Run it the same way, on a
+read-only connection (`psql "$CXT_POSTGRES_DSN" -X -P pager=off -f
+unnamed_documents.sql`). It writes nothing and deletes nothing, and its counts
+are estimates for a decision, never a list to delete by.
 
 ### Converting the earlier conversation documents
 

@@ -16,7 +16,7 @@ services:
     dockerfilePath: ./deploy/content-measure.Dockerfile
     dockerContext: .
     plan: starter
-    region: singapore
+    region: oregon
     # Once a year at most; it is meant to be run by hand and then deleted.
     schedule: "0 0 1 1 *"
     envVars:

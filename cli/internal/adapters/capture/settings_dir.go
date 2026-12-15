@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"sort"
 	"strings"
 
@@ -107,21 +108,35 @@ func WriteSettingsDir(repoRoot, expectedKind string, expectedHash domain.Content
 	old := tmp + "-old"
 	hadOld := false
 	if _, err := os.Lstat(root); err == nil {
-		if err := os.Rename(root, old); err != nil {
-			return 0, err
+		if err := platform.Rename(root, old); err != nil {
+			return 0, fmt.Errorf("the .%s folder was left as it was: it could not be moved aside to be replaced: %w%s", expectedKind, err, heldFolderHint(expectedKind))
 		}
 		hadOld = true
 	} else if !os.IsNotExist(err) {
 		return 0, err
 	}
-	if err := os.Rename(tmp, root); err != nil {
+	if err := platform.Rename(tmp, root); err != nil {
 		if hadOld {
-			_ = os.Rename(old, root)
+			if back := platform.Rename(old, root); back != nil {
+				return 0, fmt.Errorf("the team's .%s folder could not be put in place (%v), and the folder as it was could not be put back either (%v): it is at %s; move it back to %s by hand", expectedKind, err, back, old, root)
+			}
 		}
-		return 0, err
+		return 0, fmt.Errorf("the .%s folder was left as it was: the team's could not be put in place: %w%s", expectedKind, err, heldFolderHint(expectedKind))
 	}
 	if hadOld {
 		_ = os.RemoveAll(old)
 	}
 	return len(bundle.Files), nil
+}
+
+// heldFolderHint says, on Windows, what keeps a folder from being moved: a
+// folder cannot be renamed there while a program has a file in it open
+// without sharing, or while a process (a terminal, an editor, the tool
+// itself) has its current folder inside it. platform.Rename has already
+// waited for a hold of a moment, such as a virus scanner's.
+func heldFolderHint(kind string) string {
+	if runtime.GOOS != "windows" {
+		return ""
+	}
+	return fmt.Sprintf(" (on Windows a folder cannot be moved while a program has a file in it open, or while a terminal or editor has its current folder inside it: close what uses .%s and run the command again)", kind)
 }

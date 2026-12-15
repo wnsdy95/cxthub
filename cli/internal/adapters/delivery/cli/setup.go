@@ -110,7 +110,11 @@ func setupGitRemote(args []string) (string, bool) {
 func runSetup(ctx context.Context, c *Container, cwd string, rest []string) error {
 	remoteURL := firstPositional(rest)
 	ok := func(f string, a ...interface{}) { fmt.Printf("  ✓ "+f+"\n", a...) }
-	bad := func(f string, a ...interface{}) { fmt.Printf("  ✗ "+f+"\n", a...) }
+	// A step that failed makes setup fail at its end: whoever runs it (a
+	// person, a script, an AI tool) learns from the exit code that it is not
+	// set up, and the rest of the steps still run.
+	failed := 0
+	bad := func(f string, a ...interface{}) { failed++; fmt.Printf("  ✗ "+f+"\n", a...) }
 	warn := func(f string, a ...interface{}) { fmt.Printf("  ⚠ "+f+"\n", a...) }
 
 	// A .cxt that Git tracks came with the clone, and so did the origin it
@@ -345,28 +349,47 @@ func runSetup(ctx context.Context, c *Container, cwd string, rest []string) erro
 			if conn.Repo.RepositoryID == "" {
 				warn("connection has no repository ownership record and will not appear on the web — check <owner>/<repository> in the URL: %s", origin)
 			}
-			applied := 0
-			keep := rememberSettings(ctx, c, cwd, "before cxt setup")
-			for _, kind := range []string{"claude", "agents", "codex"} {
-				if n, aerr := applySettings(ctx, c, cwd, string(conn.Repo.ID), kind); aerr == nil && n > 0 {
-					applied += n
-				}
-			}
-			if applied > 0 {
-				keep()
-				ok("Team default settings pulled (%d files applied; the folders as they were: cxt settings list)", applied)
-			} else {
+			team := applyTeamSettings(ctx, c, cwd, string(conn.Repo.ID), "before cxt setup")
+			switch {
+			case team.Err != nil && team.Applied > 0:
+				bad("Team default settings pulled in part (%d files applied; the folders as they were: cxt settings list); %v", team.Applied, team.Err)
+			case team.Err != nil:
+				bad("Team default settings not applied: %v", team.Err)
+			case team.Applied > 0:
+				ok("Team default settings pulled (%d files applied; the folders as they were: cxt settings list)", team.Applied)
+			default:
 				ok("No team default settings (upload possible in web About ⚙)")
+			}
+			if mark, line := describeKeptHooks(team); mark == setupMissing {
+				bad("%s", line)
+			} else if mark != "" {
+				ok("%s", line)
 			}
 		} else {
 			warn("Team setup pull deferred: %v", cerr)
 		}
 	}
 
+	if err := setupOutcome(failed, githubMissing, connectGitHubAt); err != nil {
+		return err
+	}
+	fmt.Println("Complete — use Claude Code/Codex as usual; your sessions are read from their own records and shown with your commits once you push them. Check with: cxt doctor")
+	return nil
+}
+
+// setupOutcome is how cxt setup ends: with an error when a step failed, or
+// when the repository is not connected to GitHub, and nil when it is set up.
+func setupOutcome(failed int, githubMissing bool, connectGitHubAt string) error {
+	if failed > 0 {
+		also := ""
+		if githubMissing {
+			also = fmt.Sprintf("; and this repository is not connected to GitHub — a maintainer of the repository connects it at %s", connectGitHubAt)
+		}
+		return fmt.Errorf("not complete: %d step(s) failed, each marked ✗ above; fix what each says and run cxt setup again%s", failed, also)
+	}
 	if githubMissing {
 		return fmt.Errorf("not complete: this repository is not connected to GitHub — a maintainer of the repository connects it at %s; everything on this computer is set up", connectGitHubAt)
 	}
-	fmt.Println("Complete — use Claude Code/Codex as usual; your sessions are read from their own records and shown with your commits once you push them. Check with: cxt doctor")
 	return nil
 }
 
