@@ -7,6 +7,17 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Fixed
+
+- The Windows install script makes a download again when the connection
+  drops or GitHub answers with a server error, three tries in all, instead of
+  stopping the install. One dropped request for a signature file that the
+  release does not have (and need not have) stopped an install of 0.4.0. A
+  file is still taken as missing only when GitHub answers that it is not
+  there; a download that has no answer after the last try still stops the
+  install, before anything is replaced. The script is read from the main
+  branch, so this holds for installs of 0.4.0 too.
+
 ## [0.4.0] - 2026-12-15
 
 ### Added
