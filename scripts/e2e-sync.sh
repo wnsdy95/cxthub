@@ -455,7 +455,7 @@ for removed in save status checkout pull commit stash load claude codex mcp capt
   cxt "$removed" >"$TMP/removed.out" 2>&1
   expect "cxt $removed is an unknown command" "$? $(grep -c 'unknown command' "$TMP/removed.out")" "2 1"
 done
-expect "this computer keeps the mark, the connection, its lock and the copies of what was sent" "$(ls .cxt | sort | tr '\n' ' ')" "HEAD config locks sessions "
+expect "this computer keeps the mark, the connection, its lock and the copies of what was sent" "$(ls .cxt | LC_ALL=C sort | tr '\n' ' ')" "HEAD config locks sessions "
 if [ -z "${CXT_E2E_DSN:-}" ]; then
   expect "the server has no routes that take or list captures" "$(curl -sb "$J" -o /dev/null -w '%{http_code}' "$B/repos/$RID/snapshots") $(curl -sb "$J" -o /dev/null -w '%{http_code}' "$B/repos/$RID/refs")" "404 404"
 fi
