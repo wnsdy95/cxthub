@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/wnsdy95/cxthub-cli/internal/adapters/capture"
 	"github.com/wnsdy95/cxthub-cli/internal/domain"
 )
 
@@ -272,5 +273,42 @@ func TestClaudeLeadCountsFoldOnlyWhatTheLinesAre(t *testing.T) {
 		if counts, ok := foldLeadCounts(perLine, ids, lines); ok {
 			t.Fatalf("%v folded as %v", perLine, counts)
 		}
+	}
+}
+
+// A message from another Claude session keeps its words, masked like the
+// rest, unless the repository's policy asks for the stub
+// (segments.peer_messages off); either way it is that session's message.
+func TestClaudePartsKeepAnotherSessionsWordsUnlessThePolicyAsksForStubs(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "session-1.jsonl")
+	words := "Another Claude session sent a message:\n<cross-session-message from=\"bridge:session_X\" from-name=\"n\">\nRebase onto main; key sk-ant-api03-" + strings.Repeat("A", 90) + "\n</cross-session-message>"
+	raw, err := json.Marshal(map[string]any{"type": "user", "uuid": "p1", "sessionId": "session-1", "timestamp": "2031-01-02T03:00:00.000Z", "cwd": "/work/app",
+		"isMeta": true, "origin": map[string]any{"kind": "peer", "from": "bridge:session_X", "name": "n"}, "message": map[string]any{"role": "user", "content": words}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeClaudeContent(t, path, claudeContentLine(t, "user", "m0", "go"), string(raw)+"\n", claudeContentLine(t, "assistant", "a0", "rebased"))
+	records := domain.SessionRecordRanges{Provider: domain.ProviderClaude, ID: "session-1", Source: path}
+	read := func() domain.Event {
+		t.Helper()
+		parts, err := NewClaudeContent().ReadSessionParts(context.Background(), dir, records, []string{"m0", "p1", "a0"}, domain.SessionPartResume{})
+		if err != nil || len(parts.Parts) != 1 || len(parts.Parts[0].Events) != 3 {
+			t.Fatalf("read: %+v %v", parts, err)
+		}
+		peer := parts.Parts[0].Events[1]
+		if !peer.AgentMessage || peer.AgentAuthor != "bridge:session_X" || peer.AgentRecipient != "" {
+			t.Fatalf("not that session's message: %+v", peer)
+		}
+		return peer
+	}
+	kept := read().Blocks[0].Text
+	if !strings.Contains(kept, "Rebase onto main") || strings.Contains(kept, strings.Repeat("A", 90)) {
+		t.Fatalf("the words are not kept, or not masked: %q", kept)
+	}
+	defer func(load func(string) capture.ScrubOptions) { capture.LoadScrubOptions = load }(capture.LoadScrubOptions)
+	capture.LoadScrubOptions = func(string) capture.ScrubOptions { return capture.ScrubOptions{PeerStubs: true} }
+	if got := read().Blocks[0].Text; got != "[A message from another Claude session: n]" {
+		t.Fatalf("with stubs: %q", got)
 	}
 }

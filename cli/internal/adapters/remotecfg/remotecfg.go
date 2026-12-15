@@ -48,6 +48,10 @@ type fileConfig struct {
 	// SegmentsComputer is "on" when session reports say which computer a
 	// segment was worked on. Absent (default) = the name is never sent.
 	SegmentsComputer string `json:"segments_computer,omitempty"`
+	// SegmentsPeerMessages is "off" when a message from another Claude
+	// session is uploaded as a one-line stub that names the session.
+	// Absent (default) = its words are uploaded, masked like the rest.
+	SegmentsPeerMessages string `json:"segments_peer_messages,omitempty"`
 }
 
 // sharedConfigRoot makes remotes and capture policy repository-wide even when
@@ -179,6 +183,28 @@ func SetSegmentsComputer(ctx context.Context, repoRoot, value string) error {
 		return fmt.Errorf("segments.computer must be on|off: %q", value)
 	}
 	return setField(ctx, repoRoot, "segments_computer", value)
+}
+
+// SegmentsPeerMessages reports whether a message from another Claude session
+// is uploaded with its words (default true). A repository whose settings
+// cannot be read gets the stub, so words that were to stay out are never
+// sent by mistake.
+func SegmentsPeerMessages(repoRoot string) bool {
+	fc, err := loadFile(repoRoot)
+	return err == nil && fc.SegmentsPeerMessages != "off"
+}
+
+// SetSegmentsPeerMessages turns uploading the words of another Claude
+// session's message on or off ("" = default on).
+func SetSegmentsPeerMessages(ctx context.Context, repoRoot, value string) error {
+	switch value {
+	case "", "on":
+		value = ""
+	case "off":
+	default:
+		return fmt.Errorf("segments.peer_messages must be on|off: %q", value)
+	}
+	return setField(ctx, repoRoot, "segments_peer_messages", value)
 }
 
 // Origin returns the origin remote URL. Returns ("", false) if not set.

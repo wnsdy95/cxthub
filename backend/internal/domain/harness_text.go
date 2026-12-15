@@ -48,7 +48,9 @@ const (
 	crossSessionMessageOpen = `<cross-session-message from="`
 	coordinatorMessage      = "The coordinator sent a message while you were working:"
 	// crossSessionStub begins the one-line stub the CLI keeps in place of
-	// another Claude session's message, whose words are never uploaded.
+	// another Claude session's message where its words are not uploaded
+	// (the repository's segments.peer_messages is off, or the CLI is from
+	// before they were).
 	crossSessionStub = "[A message from another Claude session"
 )
 

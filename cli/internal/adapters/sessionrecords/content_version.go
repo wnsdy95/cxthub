@@ -12,4 +12,9 @@ package sessionrecords
 // session is kept as a stub, a tool result keeps the mark that the tool
 // refused or failed the call, and a session written into several files is
 // read as one.
-const ContentVersion = "content-2"
+//
+// content-3: a message from another Claude session keeps its words, in the
+// frame that names the session, unless the repository's
+// segments.peer_messages is off (the masking policy, which is part of the
+// content epoch too, says which).
+const ContentVersion = "content-3"

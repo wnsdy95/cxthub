@@ -2,6 +2,8 @@ package remotecfg
 
 import (
 	"context"
+	"os"
+	"path/filepath"
 	"testing"
 )
 
@@ -68,5 +70,45 @@ func TestSegmentsComputerIsOffUnlessTurnedOn(t *testing.T) {
 	}
 	if err := SetSegmentsComputer(ctx, root, "yes"); err == nil || SegmentsComputer(root) {
 		t.Fatalf("an unknown value: %v", err)
+	}
+}
+
+// Another Claude session's words are uploaded unless the user turned them
+// off; a repository whose settings cannot be read gets the stub.
+func TestSegmentsPeerMessagesAreOnUnlessTurnedOff(t *testing.T) {
+	ctx := context.Background()
+	root := t.TempDir()
+	if !SegmentsPeerMessages(root) {
+		t.Fatal("the default must be on")
+	}
+	if err := configFixtureSave(root, Remotes{"origin": "http://127.0.0.1:8907/acme/demo"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := SetSegmentsPeerMessages(ctx, root, "off"); err != nil || SegmentsPeerMessages(root) {
+		t.Fatalf("turned off: %v words=%v", err, SegmentsPeerMessages(root))
+	}
+	if remotes, err := Load(root); err != nil || remotes["origin"] == "" {
+		t.Fatalf("remotes after the change: %v %v", remotes, err)
+	}
+	for _, on := range []string{"on", ""} {
+		if err := SetSegmentsPeerMessages(ctx, root, "off"); err != nil {
+			t.Fatal(err)
+		}
+		if err := SetSegmentsPeerMessages(ctx, root, on); err != nil || !SegmentsPeerMessages(root) {
+			t.Fatalf("turned on with %q: %v", on, err)
+		}
+	}
+	if err := SetSegmentsPeerMessages(ctx, root, "maybe"); err == nil || !SegmentsPeerMessages(root) {
+		t.Fatalf("an unknown value: %v", err)
+	}
+	broken := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(broken, ".cxt"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(broken, ".cxt", "config"), []byte("{"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if SegmentsPeerMessages(broken) {
+		t.Fatal("settings that cannot be read must give the stub")
 	}
 }
