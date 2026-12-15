@@ -7,6 +7,21 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Changed
+
+- A message from another Claude session is uploaded with its words, masked
+  like the rest of the conversation, so the conversation view shows what that
+  session said rather than one line that names it. It is still stored as that
+  session's message, never as the person's words or a tool notice, and branch
+  and session summaries still leave it out. Words Claude Code wrote without
+  the frame that names the session are put in it. That session may work in
+  another repository: `cxt config segments.peer_messages off` keeps the
+  one-line stub instead, as before. The readers' content version is now
+  `content-3`, so the next automatic run builds once more the conversations
+  of the sessions whose records are still on the computer, and earlier
+  messages of those sessions show their words too; changing the setting
+  builds them again the same way.
+
 ### Fixed
 
 - The Windows install script makes a download again when the connection

@@ -160,6 +160,9 @@ func (c *ClaudeContent) ReadSessionParts(ctx context.Context, repoRoot string, r
 	}
 	cut, sealed := domain.CutSessionParts(sizes, c.partBytes)
 	envelope, events, at := from.Envelope, from.Events, 0
+	// Another Claude session's message keeps its words unless the
+	// repository's policy asks for the stub (segments.peer_messages off).
+	decoder := c.codec.WithPeerStubs(capture.LoadScrubOptions(repoRoot).PeerStubs)
 	// The pattern scrub of each part runs beside the conversion of the parts
 	// after it; the parts are returned once every one is scrubbed.
 	parts := make([]domain.SessionPartRead, len(cut))
@@ -184,7 +187,7 @@ func (c *ClaudeContent) ReadSessionParts(ctx context.Context, repoRoot string, r
 		if err != nil {
 			return domain.SessionPartsRead{}, err
 		}
-		doc, perLine, err := c.codec.DecodeAppendCounted(ctx, scrubbed, envelope, events)
+		doc, perLine, err := decoder.DecodeAppendCounted(ctx, scrubbed, envelope, events)
 		if err != nil {
 			return domain.SessionPartsRead{}, fmt.Errorf("session %s: %w", records.ID, err)
 		}

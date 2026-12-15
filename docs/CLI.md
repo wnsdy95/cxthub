@@ -631,11 +631,16 @@ The conversation is uploaded in documents, one or more per session:
 - Every message on the user's side says who wrote it: you; the coding tool
   itself (a notice, reminder, hook output, interrupt or local command output),
   kept as written; or another agent (a sub-agent's report, or the parent's
-  request or message to a sub-agent). A message from another Claude session,
-  which may work in another repository, is never uploaded as written, however
-  the tool marked it: it is a one-line stub that names the session that sent
-  it, and it is always stored as that session's message, never as yours or
-  as a notice.
+  request or message to a sub-agent). A message from another Claude session
+  is always stored as that session's message, never as yours or as a notice,
+  however the tool marked it. It is uploaded with its words, masked like the
+  rest, in the frame Claude Code writes it in, which names the session; words
+  the tool wrote without that frame are put in it. That session may work in
+  another repository, and everyone who can read this one can read what it
+  sent. With `cxt config segments.peer_messages off` such a message is
+  uploaded as a one-line stub that names the session instead. Changing the
+  setting builds the conversations again, as a change of the masking policy
+  does.
 - A part of the conversation is sealed where the bytes of its records, as the
   tool keeps them and with the messages queued before them, reach 4 MiB. A
   sealed part is one document and never changes while records are read the
@@ -1862,6 +1867,7 @@ Reading a key prints its effective local value. Supported keys are:
 |---|---|---|---|
 | `segments.auto` | `on`, `off`, `default` | `on` | Whether hooks wake the collector. `off` leaves uploads to `cxt push`. |
 | `segments.computer` | `on`, `off`, `default` | `off` | Whether session reports name this computer as where a local or Codex segment was worked. Only the session's uploader reads the name. |
+| `segments.peer_messages` | `on`, `off`, `default` | `on` | Whether a message from another Claude session is uploaded with its words, masked like the rest. `off` uploads a one-line stub that names the session instead. Changing it uploads the conversations again. |
 | `secrets.scrub` | `off`, `standard`, `strict`, `default` | `standard` | Pattern-based scrub tier for uploaded conversations |
 | `secrets.redact` | replacement text, `default` | built-in redaction token | Exact-secret replacement text |
 | `secrets.minlen` | `0` through `64` | `4` | Minimum exact-secret length; `0` restores the default |

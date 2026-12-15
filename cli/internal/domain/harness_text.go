@@ -52,7 +52,8 @@ const (
 )
 
 // CrossSessionStub begins the one-line stub the CLI keeps in place of
-// another Claude session's message, whose words are never uploaded:
+// another Claude session's message where its words are not uploaded
+// (segments.peer_messages off, or a CLI from before they were):
 // "[A message from another Claude session: <its name>]", or the same without
 // a name.
 const CrossSessionStub = "[A message from another Claude session"
