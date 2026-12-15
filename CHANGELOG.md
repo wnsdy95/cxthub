@@ -7,6 +7,8 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-15
+
 ### Added
 
 - Public repositories are free, with unlimited storage (fair use), so
@@ -2231,7 +2233,8 @@ the upgrade notes before deploying.
 - Workspace access control, pending-session review, shared settings, and
   end-to-end encrypted secret-mask distribution.
 
-[Unreleased]: https://github.com/wnsdy95/cxthub/compare/v0.3.5...HEAD
+[Unreleased]: https://github.com/wnsdy95/cxthub/compare/v0.4.0...HEAD
+[0.4.0]: https://github.com/wnsdy95/cxthub/compare/v0.3.5...v0.4.0
 [0.3.5]: https://github.com/wnsdy95/cxthub/compare/v0.3.4...v0.3.5
 [0.3.4]: https://github.com/wnsdy95/cxthub/compare/v0.3.3...v0.3.4
 [0.3.3]: https://github.com/wnsdy95/cxthub/compare/v0.3.2...v0.3.3
