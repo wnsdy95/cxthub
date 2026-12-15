@@ -29,10 +29,14 @@ chosen with it, which the owner may change later:
 - A visibility change puts the repository's new limit in the same
   transaction, from the settings or from the GitHub sync; billing's periodic
   pass corrects anything missed.
-- **Not yet:** a public repository of a space on Pro still counts toward the
-  space's shared storage sum (`storage_accounts`, the
-  `storage_source_objects` view and its triggers). Taking it out needs a
-  migration and comes in a later change.
+- A public repository does not count toward its space's shared storage
+  either (Pro's 10 GiB a seat; migration 0204): its uploads are not held by
+  the space's limit. Made private, it counts in the space again at once; the
+  change is never refused for storage, and a space then past its limit takes
+  no upload that grows it until it holds less (no grace). The operator alert
+  for Free spaces keeps counting public repositories, from their own
+  accounts. An enterprise's total, which only sizes the operator's
+  Enterprise alert, leaves them out like any space's sum.
 
 ## Decision — 2026-12-06 (Basic by seat)
 
@@ -121,9 +125,9 @@ repository holds. How to get more is shown to those who may buy it.
 - Free's 1 GiB and Basic's 10 GiB limit one repository. A repository counts
   everything it holds, a document it shares with another repository of its
   space included.
-- Pro's 10 GiB for each seat is shared by its space's repositories (a
-  personal space's or an organization's), and a document they share counts
-  once. A repository of a space on Pro, of an organization of an enterprise
+- Pro's 10 GiB for each seat is shared by its space's private repositories
+  (a personal space's or an organization's), and a document they share
+  counts once; public repositories do not count. A repository of a space on Pro, of an organization of an enterprise
   on Enterprise, or of a space with a plan the operator provisioned has no
   limit of its own.
 - Counted (the owner's decision of 2026-12-03): conversation documents,

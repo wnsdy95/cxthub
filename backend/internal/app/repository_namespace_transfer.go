@@ -137,6 +137,11 @@ func (s *IdentityService) repositoryTransferView(ctx context.Context, actor stri
 	if source, err := s.organization.GetNamespace(ctx, t.SourceNamespaceID); err == nil {
 		v.CanCancel = s.speaksFor(ctx, actor, source)
 	}
+	// A public repository counts nothing in a space's storage (migration
+	// 0204): there is no size to weigh against the destination's limit.
+	if repo, err := s.repositories.GetRepository(ctx, t.RepositoryID); err == nil && repo.IsPublic() {
+		return v
+	}
 	if sizes, ok := s.repositories.(outbound.StorageSizeReader); ok {
 		if bytes, err := sizes.RepositoryStorageBytes(ctx, t.RepositoryID); err == nil {
 			v.RepositoryBytes = &bytes

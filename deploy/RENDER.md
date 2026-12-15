@@ -370,6 +370,16 @@ Deleted content cannot be recovered except from a backup taken before its
 purge; Render's point-in-time recovery restores the whole database. See
 [Upgrading to 0196](../docs/DATABASE_MIGRATIONS.md#upgrading-to-0196).
 
+### Upgrading a 0203 database to 0204
+
+Migration 0204 takes public repositories out of their space's shared storage
+sum: the space accounts stop counting them, a repository made public or
+private counts its space again in the same transaction, and the migration
+counts every measured space with a public repository again once. It deletes
+nothing and needs no rights step: the window is backup, `--apply`, then start
+the services. It can share a window with 0202 and 0203. See
+[Upgrading to 0204](../docs/DATABASE_MIGRATIONS.md#upgrading-to-0204).
+
 ### Upgrading a 0202 database to 0203
 
 Migration 0203 lets a session report link a commit by the files the session

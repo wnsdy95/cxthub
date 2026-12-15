@@ -43,6 +43,22 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   messages of those sessions show their words too; changing the setting
   builds them again the same way.
 
+- A public repository no longer counts toward its space's shared storage
+  (Pro's 10 GiB a seat, or a plan the operator provisioned), as it already
+  had no limit of its own: its uploads are no longer refused when the space
+  is full, and its settings show its own count with no limit. A document it
+  shares with a private repository of the space still counts once. Made
+  private, it counts in the space again in the same transaction; the change
+  is never refused for storage, and a space then past its limit takes no
+  upload that grows it until it holds less. The operator alert for Free
+  spaces still watches public repositories, now from the repositories' own
+  counts, and a transfer of a public repository no longer weighs its size
+  against the destination's limit. Migration 0204 changes the space's
+  counting (the view `storage_source_objects`, the counting functions, and
+  a new trigger on `repositories.visibility`) and counts every measured
+  space with a public repository again once; it deletes nothing and needs no
+  rights script.
+
 ### Fixed
 
 - The Windows install script makes a download again when the connection

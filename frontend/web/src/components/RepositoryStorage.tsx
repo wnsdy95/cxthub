@@ -66,7 +66,6 @@ export function RepositoryStorageView({ storage, isPublic = false }: { storage: 
           : shared ? t('repositoryStorage.shared', { repository })
             : isPublic ? t('repositoryStorage.publicFree')
               : t('repositoryStorage.none')}</p>
-    {isPublic && shared && storage.plan !== 'enterprise' && <p className="hint">{t('repositoryStorage.publicInSpace')}</p>}
     {limited && storage.state === 'metering' && <p className="hint">{t('repositoryStorage.metering')}</p>}
     {storage.state === 'warning' && <p className="hint">{t('repositoryStorage.warning')}</p>}
     {storage.grace_until && storage.grace_limit_bytes

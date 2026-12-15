@@ -139,8 +139,8 @@ test('a public repository says it is free, with unlimited storage, and that maki
   assert.ok(says(shown, 'repositoryStorage.publicFree'), shown);
   assert.ok(!says(shown, 'repositoryStorage.none'));
   assert.doesNotMatch(shown, /role="meter"/);
-  // In a space on Pro it still counts toward the space's shared storage, for now.
-  const inPro = render({ scope: 'space', plan: 'pro', limit_bytes: 10 * GiB, current_bytes: GiB, repository_bytes: GiB, space_visible: true }, true);
-  assert.ok(says(inPro, 'repositoryStorage.publicInSpace'), inPro);
+  // In a space on Pro too: the server answers it with no limit of the
+  // space's (migration 0204), and nothing says it counts there.
+  assert.ok(!says(shown, 'repositoryStorage.shared'), shown);
   assert.ok(!says(render({ scope: 'none', plan: '', limit_bytes: 0 }), 'repositoryStorage.publicFree'), 'a private repository says nothing of it');
 });
