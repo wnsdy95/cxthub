@@ -351,7 +351,12 @@ func (worker *Chunks) Process(ctx context.Context) (int, error) {
 		if sweep.Repo == "" {
 			return visited, errors.Join(failures...)
 		}
-		if sweep.Unread > 0 {
+		if sweep.Listing {
+			// A repository whose documents one visit cannot list is listed
+			// over several; say how far it got.
+			log.Printf("chunk cleanup: repository %s: listed %d stored document(s) so far and read %d; the listing goes on in the next visit, and the orphans are listed once it is done",
+				sweep.Repo, sweep.Listed, sweep.Read)
+		} else if sweep.Unread > 0 {
 			// A repository with more documents than one visit can read is
 			// read over several; say how far it got.
 			log.Printf("chunk cleanup: repository %s: read %d stored document(s), %d left to read; its orphans are listed once every document is read",

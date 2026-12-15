@@ -248,6 +248,53 @@ type SessionRecordBatch struct {
 	Sessions []RecordedSession
 	Calls    []RecordedAgentCall
 	Unread   []UnreadSessionRecord
+	// aliases are the folders through which the records reached a
+	// worktree (FolderAliases). They are unexported so that gob, which keeps
+	// the Codex reader's answers, neither writes nor reads them: they depend
+	// on the folders as they are now, and an answer that found one is not
+	// kept.
+	aliases []FolderAlias
+}
+
+// FolderAlias says that Folder is the root of a worktree, Root, reached
+// another way: through a symbolic link, or on Windows a junction, to the
+// worktree or to a folder above it. Root is spelled as the worktree's Root
+// or one of its Aliases.
+type FolderAlias struct {
+	Folder string
+	Root   string
+}
+
+// AddFolderAliases adds aliases the records reached a worktree through.
+func (b *SessionRecordBatch) AddFolderAliases(aliases ...FolderAlias) {
+	b.aliases = append(b.aliases, aliases...)
+}
+
+// FolderAliases returns the aliases the records reached a worktree through.
+func (b SessionRecordBatch) FolderAliases() []FolderAlias {
+	return b.aliases
+}
+
+// AddFolderAliases adds each alias to the worktree whose root it names, so
+// that records made in the alias are that worktree's.
+func (g *GitRecords) AddFolderAliases(aliases []FolderAlias) {
+	for _, alias := range aliases {
+		root, folder := strings.TrimRight(alias.Root, "/"), strings.TrimRight(alias.Folder, "/")
+		if root == "" || folder == "" {
+			continue
+		}
+		for index := range g.Worktrees {
+			worktree := &g.Worktrees[index]
+			names := append([]string{worktree.Root}, worktree.Aliases...)
+			if !slices.ContainsFunc(names, func(name string) bool { return strings.TrimRight(name, "/") == root }) {
+				continue
+			}
+			if !slices.ContainsFunc(names, func(name string) bool { return strings.TrimRight(name, "/") == folder }) {
+				worktree.Aliases = append(worktree.Aliases, folder)
+			}
+			break
+		}
+	}
 }
 
 // SegmentInputs is everything a report is computed from.

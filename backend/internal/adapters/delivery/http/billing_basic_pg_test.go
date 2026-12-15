@@ -389,3 +389,37 @@ func TestPGBillingFollowsASubscriptionOnAnUnknownPlan(t *testing.T) {
 		t.Fatalf("the cancellation did not land: %+v %v", stored, err)
 	}
 }
+
+// A public repository is already free with no storage limit: billing shows
+// it as public with no seats to buy, and refuses its Basic checkout (409).
+// Made private, it may buy Basic again.
+func TestPGBillingRefusesBasicForAPublicRepository(t *testing.T) {
+	f := newBillingPG(t, time.Now().Add(30*24*time.Hour))
+	alice, aliceToken := f.login("public-basic")
+	repo, err := f.ids.CreateRepository(f.ctx, alice, "public-basic-"+domain.NewID("")[:8])
+	if err != nil {
+		t.Fatal(err)
+	}
+	visibility := domain.VisibilityPublic
+	if _, err := f.ids.UpdateRepositorySettings(f.ctx, alice.ID, repo.ID, app.RepositoryPatch{Visibility: &visibility}); err != nil {
+		t.Fatal(err)
+	}
+	s := f.mustSpace(aliceToken, repositoryOf(repo.ID))
+	if !s.Public || s.People != 0 || s.RequiredQuantity != 0 {
+		t.Fatalf("a public repository: %+v", s)
+	}
+	status, out := f.checkout(aliceToken, repositoryOf(repo.ID), "basic", "monthly", 0)
+	if status != http.StatusConflict || !strings.Contains(errorMessage(out), "public") {
+		t.Fatalf("Basic for a public repository: %d %v", status, out)
+	}
+	visibility = domain.VisibilityPrivate
+	if _, err := f.ids.UpdateRepositorySettings(f.ctx, alice.ID, repo.ID, app.RepositoryPatch{Visibility: &visibility}); err != nil {
+		t.Fatal(err)
+	}
+	if s := f.mustSpace(aliceToken, repositoryOf(repo.ID)); s.Public {
+		t.Fatalf("a private repository: %+v", s)
+	}
+	if status, out := f.checkout(aliceToken, repositoryOf(repo.ID), "basic", "monthly", 0); status != http.StatusOK && status != http.StatusCreated {
+		t.Fatalf("Basic for a private repository: %d %v", status, out)
+	}
+}

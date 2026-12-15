@@ -1,6 +1,9 @@
 package domain
 
-import "reflect"
+import (
+	"reflect"
+	"time"
+)
 
 // SessionUploadLogEntry is one line of the log kept on this computer for a
 // session: what one run sent for it and what the server answered. A run in
@@ -23,6 +26,15 @@ type SessionUploadLogEntry struct {
 	// that sent no report.
 	ServerHash ContentHash `json:"server_hash,omitempty"`
 	Reason     string      `json:"reason,omitempty"`
+	// Refusal is set when the server refused the report for a reason
+	// another upload of the session meets again until a person acts: the
+	// server's code for it (such as validation or conflict), or its HTTP
+	// status when it gave none. Cxt is the version of cxt that met it. While
+	// the line is the session's newest report line, the collector uploads
+	// nothing of the session (PausedByRefusal), so that no conversation
+	// document goes up that no report names.
+	Refusal string `json:"refusal,omitempty"`
+	Cxt     string `json:"cxt,omitempty"`
 	// Content is what happened to the conversation. The report names Parts
 	// documents for it, of which Doc is the last, the one that is another
 	// when the session goes on; Events is how many events they hold.
@@ -74,6 +86,104 @@ func (e SessionUploadLogEntry) SameOutcome(other SessionUploadLogEntry) bool {
 func LastHeldBack(log []SessionUploadLogEntry) (SessionUploadLogEntry, bool) {
 	entry, ok := lastReportLine(log)
 	return entry, ok && entry.Report == SegmentPushProtected
+}
+
+// RefusalRetryAfter is how long the collector uploads nothing of a session
+// whose report the server refused for a reason another upload meets again,
+// before it tries once more on its own: the server's limit or the session's
+// owner may have changed without this computer knowing.
+const RefusalRetryAfter = 7 * 24 * time.Hour
+
+// PausedByRefusal gives the newest line of a session's log that says what
+// happened to its report, and until when the collector uploads nothing of the
+// session, when that line says the server refused the report for a reason
+// another upload meets again (Refusal), the refusal is less than
+// RefusalRetryAfter old, and it was met by this version of cxt. A run a
+// person asks for is not paused; it tries again, and its own line starts the
+// pause again when it is refused again.
+func PausedByRefusal(log []SessionUploadLogEntry, now time.Time, version string) (SessionUploadLogEntry, time.Time, bool) {
+	entry, until, ok := RefusalPause(log, now)
+	return entry, until, ok && entry.Cxt == version
+}
+
+// RefusalPause is PausedByRefusal for any version of cxt: what the doctor
+// says, as it cannot tell how the collector names its version.
+func RefusalPause(log []SessionUploadLogEntry, now time.Time) (SessionUploadLogEntry, time.Time, bool) {
+	entry, ok := lastReportLine(log)
+	if !ok || entry.Report != SegmentPushRefused || entry.Refusal == "" {
+		return entry, time.Time{}, false
+	}
+	at, err := time.Parse(time.RFC3339Nano, entry.At)
+	if err != nil {
+		return entry, time.Time{}, false
+	}
+	until := at.Add(RefusalRetryAfter)
+	return entry, until, now.Before(until)
+}
+
+// PausedReason says why the collector did not upload a session whose report
+// the server refused, and what uploads it again.
+func PausedReason(key SessionUploadKey, entry SessionUploadLogEntry, until time.Time) string {
+	return "the server refused this session's report on " + entry.At + ": " + entry.Reason +
+		"; the collector uploads nothing of it, so that no conversation document goes up without a report, until " + until.UTC().Format(time.RFC3339) +
+		", a newer cxt, or cxt segments push " + string(key.Provider) + " " + key.SessionID + " once the cause is fixed"
+}
+
+// LastWithoutConversation gives the newest line of a session's log that says
+// what happened to its report, when that line says the run could not upload
+// the session's conversation, and why: the report went up without it, or the
+// server kept its earlier report and conversation rather than take a report
+// without it.
+func LastWithoutConversation(log []SessionUploadLogEntry) (SessionUploadLogEntry, bool) {
+	entry, ok := lastReportLine(log)
+	if !ok || entry.ContentReason == "" {
+		return entry, false
+	}
+	switch entry.Report {
+	case SegmentPushKept:
+		return entry, true
+	case SegmentPushStored, SegmentPushUnchanged:
+		return entry, entry.Content == SegmentContentNotUploaded
+	}
+	return entry, false
+}
+
+// The actions a session's log names when it is removed from the server,
+// found removed by a run that then sent nothing of it, or allowed again.
+const (
+	SessionActionRemoved      = "removed from the server"
+	SessionActionNotSent      = "not sent"
+	SessionActionAllowedAgain = "allowed again on the server"
+)
+
+// RemovedSinceLastReport reports whether the log says the session was
+// removed from the server after its last report line, and not allowed again
+// since: a removal from this computer, or a run that found it removed and
+// sent nothing of it.
+func RemovedSinceLastReport(log []SessionUploadLogEntry) bool {
+	for index := len(log) - 1; index >= 0; index-- {
+		switch {
+		case log[index].Report != "":
+			return false
+		case log[index].Action == SessionActionAllowedAgain:
+			return false
+		case log[index].Action == SessionActionRemoved || log[index].Action == SessionActionNotSent:
+			return true
+		}
+	}
+	return false
+}
+
+// EndsWithoutConversation reports whether entry says the session's report is
+// on the server with its conversation again after the log said a run could
+// not upload it. Such a line is kept although nothing else of it is new, so
+// that the log, and the doctor that reads it, no longer say so.
+func (e SessionUploadLogEntry) EndsWithoutConversation(log []SessionUploadLogEntry) bool {
+	if (e.Report != SegmentPushStored && e.Report != SegmentPushUnchanged) || e.Content == SegmentContentNotUploaded {
+		return false
+	}
+	_, without := LastWithoutConversation(log)
+	return without
 }
 
 // EndsHoldingBack reports whether entry says the server holds the session's

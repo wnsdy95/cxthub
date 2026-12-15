@@ -63,7 +63,8 @@ test('the built-in prices are the monthly and annual prices of docs/PRICING.md',
 test('the built-in storage and what each plan is bought for are those of docs/PRICING.md', { skip: noDocs }, () => {
   const gib = (cell: string) => Number(/(\d+) GiB/.exec(cell)?.[1]) * GiB;
   const free = planRow('Free')[4]!, basic = planRow('Basic')[4]!, pro = planRow('Pro')[4]!, enterprise = planRow('Enterprise')[4]!;
-  assert.match(free, /for each repository/);
+  assert.match(free, /for each private repository/);
+  assert.match(free, /no limit for a public one/);
   assert.equal(planOf(DEFAULT_CATALOG, 'free').terms.storage_bytes, gib(free));
   assert.equal(planOf(DEFAULT_CATALOG, 'free').terms.scope, 'repository');
   assert.match(basic, /for the repository/);
@@ -324,7 +325,7 @@ test('the comparison table lines the four plans up with the prices and storage o
   const table = html.slice(html.indexOf('<table class="pricing-matrix">'), html.indexOf('</table>'));
   assert.deepEqual([...table.matchAll(/<th scope="col">([^<]+)<\/th>/g)].map((m) => m[1]), ['Free', 'Basic', 'Pro', 'Enterprise']);
   assert.deepEqual(tableRow(table, 'Price'), ['$0', '$6/seat/mo', '$8/seat/mo', '$190/10 people/mo']);
-  assert.deepEqual(tableRow(table, 'Storage'), ['1 GiB for each repository', '10 GiB for the repository', '10 GiB per seat, shared by the space', 'No limit']);
+  assert.deepEqual(tableRow(table, 'Storage'), ['1 GiB for each private repository; public ones have no limit', '10 GiB for the repository', '10 GiB per seat, shared by the space', 'No limit']);
   assert.deepEqual(tableRow(table, 'Bought for'), ['Each repository', 'One repository', 'A personal space or an organization', 'An enterprise account']);
   assert.deepEqual(tableRow(table, 'Teammates'), ['Unlimited', 'Unlimited', 'Unlimited', 'Unlimited']);
   assert.deepEqual(tableRow(table, 'People who only read'), ['Free', 'Free', 'Free', 'Free']);
@@ -366,7 +367,7 @@ test('the comparison table follows the interval and the storage of the server\'s
 /** How React writes text into markup. */
 const escaped = (text: string) => text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#x27;');
 
-const QUESTION_IDS = ['seats', 'renew', 'cancel', 'refund', 'storage', 'pay'] as const;
+const QUESTION_IDS = ['public', 'seats', 'renew', 'cancel', 'refund', 'storage', 'pay'] as const;
 
 for (const locale of ['en', 'ko'] as const) {
   test(`${locale}: the questions are answered, one open by itself with the keyboard`, () => {
@@ -427,5 +428,14 @@ test('the answers about storage and seats say what docs/PRICING.md says', { skip
   for (const [label, phrase, answer] of same) {
     assert.ok(flat.includes(phrase), `${label}: "${phrase}" is in docs/PRICING.md`);
     assert.ok(answer.includes(phrase), `${label}: the answer says it`);
+  }
+});
+
+test('the pricing page says public repositories are free, with unlimited storage (fair use), and the Free card says it too', () => {
+  for (const locale of ['en', 'ko'] as const) {
+    const html = render(createElement(Pricing, {}), [signedOut, [['billing-plans'], live]], locale);
+    assert.ok(html.includes(escaped(translate(locale, 'pricing.publicFree'))), `${locale} notice`);
+    assert.ok(cardOf(html, 'free').includes(escaped(translate(locale, 'pricing.publicFreeShort'))), `${locale} Free card`);
+    for (const tier of ['basic', 'pro', 'enterprise'] as const) assert.ok(!cardOf(html, tier).includes(escaped(translate(locale, 'pricing.publicFreeShort'))), `${locale} ${tier}`);
   }
 });

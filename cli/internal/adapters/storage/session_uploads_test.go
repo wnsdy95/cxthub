@@ -12,6 +12,7 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/wnsdy95/cxthub-cli/internal/domain"
 	"github.com/wnsdy95/cxthub-cli/internal/testenv"
@@ -225,6 +226,59 @@ func TestSessionUploadFilesKeepWhatWasSent(t *testing.T) {
 	}
 }
 
+// The folder that holds .cxt is asked once for a folder while cxt is set up
+// there: a run reads and writes the records of every session through it, and
+// each question runs Git. A folder where cxt is not set up is asked again,
+// since setup may set it up during the run, and so is one whose .cxt/HEAD
+// is gone.
+func TestSessionUploadFilesAskForTheirFolderOnceWhileSetUp(t *testing.T) {
+	root := t.TempDir()
+	asked, setUp := 0, false
+	files := NewSessionUploadFiles(func(context.Context, string) (string, bool) {
+		asked++
+		return root, setUp
+	})
+	ctx := context.Background()
+	for range 3 {
+		if keys, err := files.ListSessionUploads(ctx, "/work/app"); err != nil || keys != nil {
+			t.Fatalf("not set up: %v %v", keys, err)
+		}
+	}
+	if asked != 3 {
+		t.Fatalf("not set up, asked %d times", asked)
+	}
+	if err := os.MkdirAll(filepath.Join(root, ".cxt"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, ".cxt", "HEAD"), []byte("ref: refs/heads/main\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	asked, setUp = 0, true
+	key := domain.SessionUploadKey{Provider: domain.ProviderClaude, SessionID: "session-1"}
+	for range 3 {
+		if _, err := files.ListSessionUploads(ctx, "/work/app"); err != nil {
+			t.Fatal(err)
+		}
+		// No record is kept of the session: only the question counts.
+		_, _ = files.ReadSessionUpload(ctx, "/work/app", key, false)
+	}
+	if asked != 1 {
+		t.Fatalf("set up, asked %d times", asked)
+	}
+	// Another folder is asked about on its own.
+	if _, err := files.ListSessionUploads(ctx, "/work/other"); err != nil || asked != 2 {
+		t.Fatalf("another folder: asked %d times, %v", asked, err)
+	}
+	// Once .cxt/HEAD is gone, the folder is asked about again.
+	if err := os.Remove(filepath.Join(root, ".cxt", "HEAD")); err != nil {
+		t.Fatal(err)
+	}
+	setUp = false
+	if keys, err := files.ListSessionUploads(ctx, "/work/app"); err != nil || keys != nil || asked != 3 {
+		t.Fatalf("after .cxt/HEAD is gone: asked %d times, %v %v", asked, keys, err)
+	}
+}
+
 // The documents of a copy are written before the report that names them,
 // and the files of the documents it no longer names are removed only after
 // the report: a copy that cannot be written stays the copy kept before,
@@ -258,6 +312,38 @@ func TestSessionUploadFilesSayWhenAHeldBackReportIsHeldAgain(t *testing.T) {
 	}
 	if _, held := domain.LastHeldBack(record.Log); held {
 		t.Fatal("the log still says the report is held back")
+	}
+}
+
+// A run that sends the conversation again after the log said a run could not
+// upload it is logged, though nothing else of it is new: the doctor reads the
+// log, and it must no longer say the conversation is not on the server. Once
+// said, an uneventful run is not logged again.
+func TestSessionUploadFilesSayWhenTheConversationIsUploadedAgain(t *testing.T) {
+	files, root, upload, built := sessionUploadFixture(t)
+	ctx := context.Background()
+	key := domain.SessionUploadKey{Provider: domain.ProviderClaude, SessionID: "session-1"}
+	if err := files.KeepSessionUpload(ctx, root, upload, built, sessionUploadEntry("2031-01-02T03:00:00Z", upload, domain.SegmentPushStored, 1)); err != nil {
+		t.Fatal(err)
+	}
+	kept := domain.SessionUploadLogEntry{At: "2031-01-02T03:01:00Z", Automatic: true, Report: domain.SegmentPushKept, ReportHash: domain.Fingerprint(upload.Body),
+		Reason: "the server keeps the earlier report", Content: domain.SegmentContentNotUploaded, ContentReason: ".cxtsecrets is not UTF-8 text"}
+	if err := files.KeepSessionUpload(ctx, root, upload, nil, kept); err != nil {
+		t.Fatal(err)
+	}
+	unchanged := domain.SessionUploadLogEntry{Automatic: true, Report: domain.SegmentPushUnchanged, ReportHash: domain.Fingerprint(upload.Body), Content: domain.SegmentContentStored}
+	for _, at := range []string{"2031-01-02T03:02:00Z", "2031-01-02T03:03:00Z"} {
+		unchanged.At = at
+		if err := files.KeepSessionUpload(ctx, root, upload, nil, unchanged); err != nil {
+			t.Fatal(err)
+		}
+	}
+	record, err := files.ReadSessionUpload(ctx, root, key, false)
+	if err != nil || len(record.Log) != 3 || record.Log[2].Report != domain.SegmentPushUnchanged || record.Log[2].At != "2031-01-02T03:02:00Z" {
+		t.Fatalf("log: %+v %v", record.Log, err)
+	}
+	if _, without := domain.LastWithoutConversation(record.Log); without {
+		t.Fatal("the log still says the conversation is not on the server")
 	}
 }
 
@@ -378,5 +464,30 @@ func TestSessionUploadFilesListReadAndRefuse(t *testing.T) {
 	}
 	if keys, err := nowhere.ListSessionUploads(ctx, root); err != nil || len(keys) != 0 {
 		t.Fatalf("not set up: %v %v", keys, err)
+	}
+}
+
+// A refusal another upload meets again is logged each time it is met, though
+// it repeats: its time starts the collector's pause of the session.
+func TestSessionUploadFilesLogEachRefusalThatPausesTheCollector(t *testing.T) {
+	files, root, upload, built := sessionUploadFixture(t)
+	ctx := context.Background()
+	key := domain.SessionUploadKey{Provider: domain.ProviderClaude, SessionID: "session-1"}
+	if err := files.KeepSessionUpload(ctx, root, upload, built, sessionUploadEntry("2031-01-02T03:00:00Z", upload, domain.SegmentPushStored, 1)); err != nil {
+		t.Fatal(err)
+	}
+	for _, at := range []string{"2031-01-02T03:01:00Z", "2031-01-09T03:02:00Z"} {
+		entry := domain.SessionUploadLogEntry{At: at, Automatic: true, Report: domain.SegmentPushRefused, ReportHash: domain.Fingerprint(upload.Body), Reason: "synthetic refusal",
+			Refusal: "validation", Cxt: "1.2.3"}
+		if err := files.KeepSessionUpload(ctx, root, upload, nil, entry); err != nil {
+			t.Fatal(err)
+		}
+	}
+	record, err := files.ReadSessionUpload(ctx, root, key, false)
+	if err != nil || len(record.Log) != 3 || record.Log[2].At != "2031-01-09T03:02:00Z" || record.Log[2].Refusal != "validation" || record.Log[2].Cxt != "1.2.3" {
+		t.Fatalf("log: %+v %v", record.Log, err)
+	}
+	if _, _, paused := domain.PausedByRefusal(record.Log, time.Date(2031, 1, 10, 0, 0, 0, 0, time.UTC), "1.2.3"); !paused {
+		t.Fatal("the second refusal does not start the pause again")
 	}
 }

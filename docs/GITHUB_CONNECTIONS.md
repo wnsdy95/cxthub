@@ -138,6 +138,10 @@ Register an App installable by the intended personal and organization accounts:
 - Leave **Request user authorization (OAuth) during installation** disabled. The
   setup endpoint starts a separate PKCE authorization flow after installation.
 - Repository permissions: Metadata read, Contents read, Pull requests read.
+  Grant nothing else: no write access, and no Workflows. Every installation
+  token the server asks for is read-only and limited to Metadata, Contents,
+  Pull requests and organization Members, whatever the App holds. A token
+  GitHub issues with more than read access is refused.
 - Organization Members read is required to verify an organization administrator
   during organization connection and to read its teams. Personal installations
   do not require this organization permission. If it is later withdrawn, team

@@ -564,12 +564,14 @@ export function RepositorySettings({ repositoryMetadata }: { repositoryMetadata:
     const days = patch.replaced_report_retention_days;
     if (days !== undefined && retentionShortens(repositoryMetadata.replaced_report_retention_days ?? 0, days)
       && !window.confirm(t('settings.replacedRetentionConfirm', { days }))) return;
+    // A public repository is free with unlimited storage; a private one has its plan's limit again.
+    if (patch.visibility === 'private' && !window.confirm(t('settings.privateStorageConfirm'))) return;
     save.mutate({ repositoryId: repositoryMetadata.id, patch });
   }
 
   return (
     <form onSubmit={submit} className="form repository-settings-form">
-              <RepositoryStorageUsage repositoryId={repositoryMetadata.id} />
+              <RepositoryStorageUsage repositoryId={repositoryMetadata.id} isPublic={savedPublic} />
               <div className="settings-upload visibility-settings">
                 <span id={visibilityLabel} className={visibilityChanged ? 'warn-red-label' : 'label'}>{t('settings.visibility')}</span>
                 <p className="hint">{t('settings.visibilityHint')}</p>
@@ -587,6 +589,7 @@ export function RepositorySettings({ repositoryMetadata }: { repositoryMetadata:
                   ))}
                 </div>
                 {visibilityChanged && pub && <p className="warn-red">{t('settings.publicWarn')}</p>}
+                {visibilityChanged && !pub && <p className="warn-red">{t('settings.privateStorageWarn')}</p>}
                 <label className="vis-sync">
                   <input type="checkbox" checked={ghSync} onChange={(e) => setGhSync(e.target.checked)} />
                   {t('settings.ghSync')}

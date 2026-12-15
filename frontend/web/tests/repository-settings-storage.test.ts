@@ -10,10 +10,10 @@ import { usageLabel, type RepositoryStorage } from '../src/billing.ts';
 const GiB = 1024 ** 3;
 const LOCALES: Locale[] = ['en', 'ko'];
 
-function render(storage: Partial<RepositoryStorage>): string {
+function render(storage: Partial<RepositoryStorage>, isPublic = false): string {
   const full: RepositoryStorage = { scope: 'repository', plan: 'free', current_bytes: 0, limit_bytes: GiB, state: 'active', repository_bytes: 0,
     space_visible: false, can_upgrade: true, ...storage };
-  return renderToStaticMarkup(createElement(I18nProvider, null, createElement(RepositoryStorageView, { storage: full })));
+  return renderToStaticMarkup(createElement(I18nProvider, null, createElement(RepositoryStorageView, { storage: full, isPublic })));
 }
 
 // The rendered text in whichever locale the test environment picked.
@@ -132,4 +132,15 @@ test('Korean names the plan once and reads the line as a person would', () => {
   assert.equal(translate('en', 'repositoryStorage.plan', { plan: translate('en', 'storage.plan_free') }), 'Free plan');
   assert.doesNotMatch(translate('ko', 'repositoryStorage.none'), /\uD50C\uB79C/);
   assert.doesNotMatch(translate('ko', 'repositoryStorage.enterprise'), /\uD50C\uB79C/);
+});
+
+test('a public repository says it is free, with unlimited storage, and that making it private brings its limit back', () => {
+  const shown = render({ scope: 'none', plan: '', limit_bytes: 0, current_bytes: 3 * GiB, repository_bytes: 3 * GiB, can_upgrade: false }, true);
+  assert.ok(says(shown, 'repositoryStorage.publicFree'), shown);
+  assert.ok(!says(shown, 'repositoryStorage.none'));
+  assert.doesNotMatch(shown, /role="meter"/);
+  // In a space on Pro it still counts toward the space's shared storage, for now.
+  const inPro = render({ scope: 'space', plan: 'pro', limit_bytes: 10 * GiB, current_bytes: GiB, repository_bytes: GiB, space_visible: true }, true);
+  assert.ok(says(inPro, 'repositoryStorage.publicInSpace'), inPro);
+  assert.ok(!says(render({ scope: 'none', plan: '', limit_bytes: 0 }), 'repositoryStorage.publicFree'), 'a private repository says nothing of it');
 });

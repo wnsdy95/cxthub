@@ -176,7 +176,7 @@ func newSegmentCareWithServer(cfg config) (*app.SegmentCareService, error) {
 	}
 	remote := backendclient.NewResolvedBackendClient(func() (string, string, error) { return configuredTransport(cfg) }).WithOrigin(configuredOrigin(cfg)).WithUploadToken(uploadTokenFor(cfg))
 	return newSegmentCare().WithServer(remote, remotecfg.Wrap(cfg.RepoRoot, gitctx.NewGitContextAdapter()).CurrentRepo, uploader, time.Now).
-		WithLocalFacts(reporter, segmentLocalFacts, gitctx.CommitsOnOrigin), nil
+		WithLocalFacts(reporter, segmentLocalFacts, gitctx.CommitsOnOrigin).WithRecentlyOnOrigin(gitctx.RecentlyOnOrigin), nil
 }
 
 // segmentLocalFacts reads what this computer says about uploading from the
