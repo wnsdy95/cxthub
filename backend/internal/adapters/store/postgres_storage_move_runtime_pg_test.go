@@ -32,7 +32,8 @@ var runtimeStorageRightsPG = []string{
 // on the storage tables and what the rights scripts of 0175 and 0179 to 0182
 // add, and nothing more on them. The account may write every other table, so
 // only the storage rights decide. A move into a space not yet measured is the
-// space's first, corrective reconciliation.
+// space's first, corrective reconciliation. Then the repository is made
+// public and private again, which counts its space again (0204).
 func TestPGStorageMoveAsTheRuntimeAccount(test *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
 	defer cancel()
@@ -140,4 +141,24 @@ func TestPGStorageMoveAsTheRuntimeAccount(test *testing.T) {
 	run("the repo back", `UPDATE repos SET repository_id=$1 WHERE id=$2`, repository, string(repo))
 	exec(`UPDATE storage_accounts SET measured=false WHERE namespace_id=$1`, away)
 	run("a transfer into a space not yet measured", `UPDATE repositories SET owner_namespace_id=$1, slug='runtime-mover-unmeasured' WHERE id=$2`, away, repository)
+
+	// Made public, the repository leaves its space's sum; private, it comes
+	// back (0204).
+	held := func() int64 {
+		test.Helper()
+		var n int64
+		if err := storage.pool.QueryRow(ctx, `SELECT current_bytes FROM storage_accounts WHERE namespace_id=$1`, away).Scan(&n); err != nil {
+			test.Fatal(err)
+		}
+		return n
+	}
+	before := held()
+	run("a repository made public", `UPDATE repositories SET visibility='public' WHERE id=$1`, repository)
+	if held() >= before {
+		test.Fatalf("made public: the space holds %d, before %d", held(), before)
+	}
+	run("a repository made private", `UPDATE repositories SET visibility='private' WHERE id=$1`, repository)
+	if held() != before {
+		test.Fatalf("made private: the space holds %d, before %d", held(), before)
+	}
 }

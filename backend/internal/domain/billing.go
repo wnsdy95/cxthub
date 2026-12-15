@@ -36,8 +36,8 @@ import (
 // refused: before the next payment the owners are asked to approve the
 // quantity that covers them. Storage is counted by repository for Free's
 // 1 GiB and Basic's 10 GiB (RepositoryStoragePolicy), and by space for Pro's 10 GiB a seat
-// (BillingEntitlement.StoragePolicy). Until a later change, a public
-// repository of a space on Pro still counts toward the space's sum.
+// (BillingEntitlement.StoragePolicy). A public repository counts toward
+// neither: its space's sum leaves it out (migration 0204).
 //
 // Amounts never come from a client. A checkout names a space, a tier and an
 // interval (and at least the quantity its people need); the server picks the

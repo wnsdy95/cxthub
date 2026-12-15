@@ -95,6 +95,16 @@ func TestPGOperatorAlertCountsTheFreeRepositoriesOfASpace(t *testing.T) {
 	undo = append(undo, func() { _ = f.exec(`SELECT cxt_storage_repository_apply($1,'blob:alert-shared',0,'test',true)`, c) })
 	fill(sharingSpace.ID, own, held{"blob:alert-own", 2 * domain.GiB})
 
+	// A public repository of 12 GiB: its space's account leaves it out
+	// (0204), but fair use is watched here.
+	public, publicSpace := billingStoreUser(t, f.ids, "alert-public")
+	open := repository(public, "open")
+	f.must(`UPDATE repositories SET visibility='public' WHERE id=$1`, open)
+	policies(open)
+	f.must(`SELECT cxt_storage_repository_apply($1,'blob:alert-open',$2,'test',true)`, open, 12*domain.GiB)
+	undo = append(undo, func() { _ = f.exec(`SELECT cxt_storage_repository_apply($1,'blob:alert-open',0,'test',true)`, open) })
+	f.must(`INSERT INTO storage_accounts(namespace_id) VALUES ($1) ON CONFLICT DO NOTHING`, publicSpace.ID)
+
 	// A space the storage worker has not measured yet, and one whose Free
 	// repository it has not: their counts are not whole, so they wait.
 	unmeasured, unmeasuredSpace := billingStoreUser(t, f.ids, "alert-unmeasured")
@@ -162,6 +172,9 @@ func TestPGOperatorAlertCountsTheFreeRepositoriesOfASpace(t *testing.T) {
 	}
 	if got, ok := seen[payingSpace.ID]; ok {
 		t.Fatalf("a space whose Free repository holds 3 GiB beside a Basic one was told about: %+v", got)
+	}
+	if got := seen[publicSpace.ID]; got != (told{12 * domain.GiB, 1}) {
+		t.Fatalf("a public repository of 12 GiB: %+v", got)
 	}
 	if got := seen[sharingSpace.ID]; got != (told{11 * domain.GiB, 2}) {
 		t.Fatalf("two Free repositories sharing an 11 GiB document beside a Basic one: %+v", got)

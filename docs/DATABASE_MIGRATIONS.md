@@ -55,10 +55,10 @@ and offline tooling; production roots do not receive its apply capability.
 
 ## Current release catalog
 
-This source release requires the complete 202-file SQL bundle, from
-`0001_init.sql` through `0203_anchored_held_work_rule.sql` (0186 is not used).
+This source release requires the complete 203-file SQL bundle, from
+`0001_init.sql` through `0204_public_storage_out_of_space.sql` (0186 is not used).
 Its catalog digest is
-`82167e7913776b413e0fdf00dab9f91e5e73d0f8e519216e14209a80e5fa6c54`, matching
+`e85e172b4e03c5496b7177513557bf392f36cd2b35036479862d0cef384fe950`, matching
 `releasedMigrationCatalogSHA256` in
 `backend/internal/adapters/store/migration_manifest.go`. Ship that exact bundle
 with the corresponding API, MCP, worker and operator artifacts. The current
@@ -217,6 +217,16 @@ replaces the check on `anchored_session_commits.rule` with one that also takes
 `holds-written-files`, the rule by which cxt links a commit that no session
 made to the session whose written files it holds. Every row the old check took
 is taken by the new one. Follow [Upgrading to 0203](#upgrading-to-0203).
+
+**`0204_public_storage_out_of_space.sql` destroys nothing; it changes only
+storage counts.** A space's storage account (`storage_accounts`) stops
+counting its public repositories: the view `storage_source_objects`, the
+function that counts one object of a space and the trigger of session reports
+and notes leave them out, and a new trigger on `repositories.visibility`
+counts a space again when one of its repositories is made public or private.
+A repository's own account is unchanged. Last, every measured space with a
+public repository is counted again once (one `visibility.changed` row in its
+ledger). Follow [Upgrading to 0204](#upgrading-to-0204).
 
 There is no automatic destructive schema downgrade. Do not remove Codex
 settings, edit migration receipts, rewrite historical SQL, or point an old
@@ -861,6 +871,55 @@ for [Upgrading to 0171](#upgrading-to-0171), and start the previous release
 against it. What was written after the backup is lost; the usage comes back
 when each cxt uploads its sessions again.
 
+### Upgrading to 0204
+
+A database that holds 0203 needs only 0204. A public repository is free with
+no storage limit; from 0204 it no longer counts toward its space's shared
+storage either (Pro's 10 GiB a seat, or a plan the operator provisioned). What
+0204 does:
+
+- `storage_source_objects`, `cxt_storage_refresh_key` and
+  `cxt_storage_document_change` leave out the repositories whose
+  `visibility` is `public`; an object that a public and a private repository
+  of one space both hold still counts once;
+- `cxt_storage_recount` is 0185's `cxt_storage_move` with the ledger reason
+  and the kind of write given, and `cxt_storage_move` calls it unchanged;
+- the trigger `meter_repository_visibility` counts a space again, in the same
+  transaction, when one of its repositories is made public or private, with
+  one `visibility.changed` row in its ledger. It is written as a
+  reconciliation, so the space's limit never refuses making a repository
+  private (the GitHub sync must follow GitHub); a space past its limit after
+  takes no upload that grows it until it holds less, as before;
+- every measured space with a public repository is counted again once. Each
+  reads what its space holds once, as the daily reconciliation does, under a
+  lock on that space's account row only. To see which spaces beforehand:
+  `SELECT count(DISTINCT w.owner_namespace_id) FROM repositories w JOIN storage_accounts a ON a.namespace_id=w.owner_namespace_id WHERE a.measured AND w.visibility='public';`
+
+It needs no runtime rights script: the new functions are executable by every
+account, as `cxt_storage_move` is, and write only what it writes. In order, in
+the maintenance window with every API, MCP and worker process stopped (the
+offline sequence above):
+
+1. Take the backup the offline sequence requires.
+2. Apply the migrations with this release's operator image
+   (`cxt-admin migrate --apply`, as the migration principal).
+3. Start this release's API, MCP and worker. Each verifies the 203-file
+   catalog; one of the previous release refuses the database.
+
+This release's server also stops holding a public repository's uploads to
+its space's limit, shows a public repository's own count with no limit in its
+settings, and keeps watching public repositories in the operator alert for
+Free spaces from the repositories' own accounts. To check afterwards:
+
+```sql
+SELECT version FROM schema_migrations WHERE version = '0204_public_storage_out_of_space.sql';
+SELECT count(*) FROM storage_accounts a
+ WHERE a.current_bytes <> (SELECT coalesce(sum(bytes),0) FROM storage_usage_objects u WHERE u.namespace_id=a.namespace_id);
+SELECT count(*) FROM storage_usage_ledger WHERE reason = 'visibility.changed' AND object_key LIKE 'migration:0204;%';
+```
+
+The second query shows 0; the third, how many spaces 0204 counted again.
+
 ### Upgrading to 0203
 
 A database that holds 0202 needs only 0203. It lets a session report name a
@@ -885,8 +944,8 @@ every API, MCP and worker process stopped (the offline sequence above):
 1. Take the backup the offline sequence requires.
 2. Apply the migrations with this release's operator image
    (`cxt-admin migrate --apply`, as the migration principal).
-3. Start this release's API, MCP and worker. Each verifies the 202-file
-   catalog; one of the previous release refuses the database.
+3. Start this release's API, MCP and worker. Each verifies the catalog;
+   one of the previous release refuses the database.
 
 Deploy the server before the cxt release that sends the rule. To check
 afterwards:

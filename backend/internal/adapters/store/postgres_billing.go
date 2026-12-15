@@ -847,10 +847,11 @@ func (s *PostgresStore) BillingOperatorAlerts(ctx context.Context, now time.Time
 	// What is excluded before anything is counted: a space on Pro (its own
 	// entitlement), an organization of an enterprise on Enterprise, a space
 	// with Pro's storage or a plan the operator provisioned, and a space the
-	// storage worker has not measured yet. A space's own account, which
-	// counts what all its repositories hold once, is past the threshold
-	// whenever its Free repositories are, so only such a space is read
-	// further.
+	// storage worker has not measured yet. A space's own account leaves out
+	// its public repositories (migration 0204), so the candidates come from
+	// the repositories' accounts: their sum counts a document two of them
+	// share twice, so it is past the threshold whenever the count below is,
+	// and only such a space is read further.
 	//
 	// The number has one source: the objects of the space's Free and public
 	// repositories (not on Basic, which pays for its own 10 GiB; a public
@@ -872,11 +873,15 @@ func (s *PostgresStore) BillingOperatorAlerts(ctx context.Context, now time.Time
 			enterprises = append(enterprises, subject.ID)
 		}
 	}
-	rows, err := s.db(ctx).Query(ctx, `WITH spaces AS MATERIALIZED (
+	rows, err := s.db(ctx).Query(ctx, `WITH held AS (
+		SELECT w.owner_namespace_id AS ns, sum(ra.current_bytes) AS bytes
+		FROM repositories w JOIN storage_repository_accounts ra ON ra.repository_id=w.id
+		WHERE w.owner_namespace_id IS NOT NULL AND ra.plan IS DISTINCT FROM 'basic' GROUP BY w.owner_namespace_id),
+	spaces AS MATERIALIZED (
 		SELECT n.id, CASE WHEN n.kind='organization' THEN n.slug ELSE '' END AS slug
-		FROM namespaces n JOIN storage_accounts a ON a.namespace_id=n.id
+		FROM namespaces n JOIN storage_accounts a ON a.namespace_id=n.id JOIN held h ON h.ns=n.id
 		LEFT JOIN enterprise_organizations eo ON n.kind='organization' AND eo.organization_id=n.organization_id
-		WHERE a.current_bytes>$1 AND a.measured
+		WHERE h.bytes>$1 AND a.measured
 		  AND coalesce(a.plan,'') NOT IN ('pro','team','enterprise','enterprise_pool')
 		  AND n.id <> ALL($2::text[]) AND (eo.enterprise_id IS NULL OR eo.enterprise_id <> ALL($3::text[]))),
 	free AS MATERIALIZED (
@@ -957,7 +962,8 @@ func (s *PostgresStore) BillingOperatorAlerts(ctx context.Context, now time.Time
 }
 
 // StorageWriteState answers the storage of the space that owns a
-// repository.
+// repository, or the repository's own when it has a limit that refuses, or
+// when it is public.
 func (s *PostgresStore) StorageWriteState(ctx context.Context, repo domain.ContentHash) (domain.StorageUsage, bool, error) {
 	now := time.Now().UTC()
 	// The repository's own limit (Free, Basic) first: it is the one an upload
@@ -972,10 +978,12 @@ func (s *PostgresStore) StorageWriteState(ctx context.Context, repo domain.Conte
 			return own, true, nil
 		}
 	}
+	// A public repository counts nothing in its space (migration 0204), so
+	// its space's limit does not hold its uploads.
 	var u domain.StorageUsage
 	err = s.db(ctx).QueryRow(ctx, `SELECT a.namespace_id, coalesce(a.plan,''), a.included_bytes, a.payg, a.max_bytes, a.grace_bytes, a.grace_until, a.current_bytes, NOT a.measured
 		FROM repos r JOIN repositories w ON w.id=r.repository_id JOIN storage_accounts a ON a.namespace_id=w.owner_namespace_id
-		WHERE r.id=$1`, string(repo)).
+		WHERE r.id=$1 AND w.visibility IS DISTINCT FROM 'public'`, string(repo)).
 		Scan(&u.NamespaceID, &u.Policy.Plan, &u.Policy.IncludedBytes, &u.Policy.PayAsYouGo, &u.Policy.MaxBytes, &u.Policy.GraceBytes, &u.Policy.GraceUntil, &u.CurrentBytes, &u.Unmeasured)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return own, ownFound, nil
