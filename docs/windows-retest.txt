@@ -4,3 +4,4 @@ recheck 3
 recheck 4
 recheck 5
 canary 0.4.0
+canary 0.4.0 claude turn
