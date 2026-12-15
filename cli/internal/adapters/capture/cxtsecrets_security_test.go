@@ -1,6 +1,8 @@
 package capture
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"os"
 	"path/filepath"
 	"testing"
@@ -36,5 +38,30 @@ func TestGenerateFromEnvRejectsSymlink(t *testing.T) {
 	}
 	if _, err := os.Lstat(filepath.Join(repo, SecretsFile)); !os.IsNotExist(err) {
 		t.Fatalf("secrets file unexpectedly created: %v", err)
+	}
+}
+
+// Asking for stubs in place of another Claude session's words is part of the
+// masking policy, so turning it on or off builds the conversations again; the
+// default leaves the fingerprint as it was before the setting existed.
+func TestScrubPolicyFingerprintFollowsThePeerMessageSetting(t *testing.T) {
+	root := t.TempDir()
+	defer func(load func(string) ScrubOptions) { LoadScrubOptions = load }(LoadScrubOptions)
+	LoadScrubOptions = func(string) ScrubOptions { return ScrubOptions{} }
+	words, err := ScrubPolicyFingerprint(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := sha256.New()
+	h.Write([]byte("capture-projection-v1\x00"))
+	h.Write([]byte(`{"Redact":"","MinLen":0,"Tier":""}`))
+	h.Write([]byte{0})
+	if words != hex.EncodeToString(h.Sum(nil)) {
+		t.Fatal("the default policy's fingerprint changed")
+	}
+	LoadScrubOptions = func(string) ScrubOptions { return ScrubOptions{PeerStubs: true} }
+	stubs, err := ScrubPolicyFingerprint(root)
+	if err != nil || stubs == words {
+		t.Fatalf("stubs %q, words %q, %v", stubs, words, err)
 	}
 }

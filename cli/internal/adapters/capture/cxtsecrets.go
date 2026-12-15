@@ -30,6 +30,11 @@ type ScrubOptions struct {
 	Redact string    // Replacement text ("": RedactedToken)
 	MinLen int       // Minimum length (0 = 4)
 	Tier   ScrubTier // Pattern scrub tier (off|standard|strict, "" = standard)
+	// PeerStubs keeps a message from another Claude session as a one-line
+	// stub that names the session, in place of its words
+	// (segments.peer_messages off). It is part of the policy's fingerprint
+	// only when set, so the default leaves the fingerprint as it was.
+	PeerStubs bool `json:",omitempty"`
 }
 
 // LoadScrubOptions is a loader for the masking policy in repoRoot (default: always use the default value). It replaces the implementation that reads remotecfg with the composition root (cmd/cxt).

@@ -296,6 +296,9 @@ func injectScrubOptions() {
 			Redact: remotecfg.SecretsRedact(repoRoot),
 			MinLen: remotecfg.SecretsMinLen(repoRoot),
 			Tier:   capture.ScrubTier(remotecfg.SecretsScrub(repoRoot)),
+			// What is read and masked is uploaded, so a message from another
+			// Claude session keeps its words unless the repository says not to.
+			PeerStubs: !remotecfg.SegmentsPeerMessages(repoRoot),
 		}
 	}
 }

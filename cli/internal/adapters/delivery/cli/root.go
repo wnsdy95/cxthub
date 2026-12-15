@@ -281,6 +281,24 @@ func Run(c *Container, args []string) error {
 				fmt.Println("segments.computer = off (default)")
 			}
 			return nil
+		case "segments.peer_messages":
+			// Whether a message from another Claude session is uploaded
+			// with its words (on) or as a one-line stub that names the
+			// session (off). "default" returns to on.
+			if hasVal {
+				if val == "default" {
+					val = ""
+				}
+				if err := remotecfg.SetSegmentsPeerMessages(ctx, cwd, val); err != nil {
+					return err
+				}
+			}
+			if remotecfg.SegmentsPeerMessages(cwd) {
+				fmt.Println("segments.peer_messages = on (default)")
+			} else {
+				fmt.Println("segments.peer_messages = off")
+			}
+			return nil
 		case "secrets.scrub":
 			// Pattern scrub tier (off|standard|strict). Use "default" to return to standard.
 			if hasVal {
@@ -331,7 +349,7 @@ func Run(c *Container, args []string) error {
 			}
 			return nil
 		default:
-			return fmt.Errorf("supported keys: segments.auto | capture.identity | secrets.scrub | secrets.redact | secrets.minlen")
+			return fmt.Errorf("supported keys: segments.auto | segments.computer | segments.peer_messages | capture.identity | secrets.scrub | secrets.redact | secrets.minlen")
 		}
 
 	case "login":
