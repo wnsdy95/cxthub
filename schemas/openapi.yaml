@@ -476,7 +476,7 @@ components:
       description: A commit a segment ends at. The author time, author and subject are what a rebase or cherry-pick keeps, so the commit's copies can be found without the uploader's repository.
       properties:
         sha: { type: string, pattern: '^[0-9a-f]{40}([0-9a-f]{24})?$' }
-        rule: { type: string, enum: [printed-number, same-folder-and-time] }
+        rule: { type: string, enum: [printed-number, same-folder-and-time, holds-written-files] }
         created_at: { type: string, format: date-time }
         authored_at: { type: string, format: date-time }
         author_email: { type: string }
@@ -889,7 +889,7 @@ components:
       properties:
         sha: { type: string, pattern: '^[0-9a-f]{40}([0-9a-f]{24})?$' }
         segment_no: { type: integer, minimum: 1 }
-        rule: { type: string, enum: [printed-number, same-folder-and-time] }
+        rule: { type: string, enum: [printed-number, same-folder-and-time, holds-written-files] }
         subject: { type: string }
         created_at: { type: string, format: date-time }
         authored_at: { type: string, format: date-time }
@@ -1257,7 +1257,7 @@ components:
         provider: { type: string }
         session_id: { type: string }
         segment_no: { type: integer, minimum: 1 }
-        rule: { type: string, enum: [printed-number, same-folder-and-time] }
+        rule: { type: string, enum: [printed-number, same-folder-and-time, holds-written-files] }
         segment: { $ref: '#/components/schemas/AnchoredSegment' }
     ContentHash:
       type: string

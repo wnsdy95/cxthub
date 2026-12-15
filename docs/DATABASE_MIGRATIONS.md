@@ -55,10 +55,10 @@ and offline tooling; production roots do not receive its apply capability.
 
 ## Current release catalog
 
-This source release requires the complete 201-file SQL bundle, from
-`0001_init.sql` through `0202_doc_change_xids.sql` (0186 is not used).
+This source release requires the complete 202-file SQL bundle, from
+`0001_init.sql` through `0203_anchored_held_work_rule.sql` (0186 is not used).
 Its catalog digest is
-`28038de5ae4a7eceab5676622c97c2b6ec38bc060ef0271c6f94c60bd66a5558`, matching
+`82167e7913776b413e0fdf00dab9f91e5e73d0f8e519216e14209a80e5fa6c54`, matching
 `releasedMigrationCatalogSHA256` in
 `backend/internal/adapters/store/migration_manifest.go`. Ship that exact bundle
 with the corresponding API, MCP, worker and operator artifacts. The current
@@ -211,6 +211,12 @@ rewritten in place. The orphan chunk cleanup uses them to read, under the
 repository lock, only the documents written since it listed them. Building
 the index reads `repo_blobs` once under a lock that makes its writes wait.
 Follow [Upgrading to 0202](#upgrading-to-0202).
+
+**`0203_anchored_held_work_rule.sql` destroys nothing and changes no row.** It
+replaces the check on `anchored_session_commits.rule` with one that also takes
+`holds-written-files`, the rule by which cxt links a commit that no session
+made to the session whose written files it holds. Every row the old check took
+is taken by the new one. Follow [Upgrading to 0203](#upgrading-to-0203).
 
 There is no automatic destructive schema downgrade. Do not remove Codex
 settings, edit migration receipts, rewrite historical SQL, or point an old
@@ -854,6 +860,44 @@ with its owners and rights, rotate the epoch of every restored repository as
 for [Upgrading to 0171](#upgrading-to-0171), and start the previous release
 against it. What was written after the backup is lost; the usage comes back
 when each cxt uploads its sessions again.
+
+### Upgrading to 0203
+
+A database that holds 0202 needs only 0203. It lets a session report name a
+commit linked by the files the session wrote (`holds-written-files`): cxt
+links a commit that no session made, and that changed every file of the
+repository a session's writing calls named since the session's last link, to
+the end of that session's last such turn. A server from before 0203 refuses
+such a report with `validation` ("names a commit without a full number or a
+known rule"); cxt then sends the report without such links (see [cxt
+segments](CLI.md#cxt-segments)). 0203 changes no row:
+
+- the check `anchored_session_commits_rule_check` is dropped and added again
+  with the three rules, `NOT VALID`, under a short `ACCESS EXCLUSIVE` lock on
+  `anchored_session_commits` bounded by `lock_timeout` (5 s);
+- `VALIDATE CONSTRAINT` then reads the table once under a `SHARE UPDATE
+  EXCLUSIVE` lock, which lets reads and writes go on. To estimate it
+  beforehand: `SELECT pg_size_pretty(pg_relation_size('anchored_session_commits')), count(*) FROM anchored_session_commits;`
+
+It needs no runtime rights script. In order, in the maintenance window with
+every API, MCP and worker process stopped (the offline sequence above):
+
+1. Take the backup the offline sequence requires.
+2. Apply the migrations with this release's operator image
+   (`cxt-admin migrate --apply`, as the migration principal).
+3. Start this release's API, MCP and worker. Each verifies the 202-file
+   catalog; one of the previous release refuses the database.
+
+Deploy the server before the cxt release that sends the rule. To check
+afterwards:
+
+```sql
+SELECT version FROM schema_migrations WHERE version = '0203_anchored_held_work_rule.sql';
+SELECT convalidated, pg_get_constraintdef(oid) FROM pg_constraint
+ WHERE conname = 'anchored_session_commits_rule_check';
+```
+
+The second query shows `t` and the three rules.
 
 ### Upgrading to 0202
 

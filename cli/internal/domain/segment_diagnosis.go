@@ -231,6 +231,12 @@ func DiagnoseSegments(in SegmentDiagnosisInput) SegmentDiagnosis {
 					What: fmt.Sprintf("commit %s is linked to %s because a command of that session was running in the same folder when the commit was made, or ran a git commit giving the commit's subject at that time, not because the session printed the commit's number", short(commit.SHA), name(key)),
 					Why:  "another session working in the same folder at that moment could be the one that made the commit; nothing re-links a commit by hand"})
 			}
+			if session.Rule == SegmentLinkHeldWork {
+				key := keyOf(session.Provider, session.ID)
+				add(SegmentFinding{Code: "held-work-link", Session: &key, Commit: commit.SHA,
+					What: fmt.Sprintf("commit %s is linked to %s because no session made it and it changed every file that session wrote since its last commit", short(commit.SHA), name(key)),
+					Why:  "the commit holds the files, not necessarily what the session wrote in them; once the commit is pushed, the session's turns up to it open with it"})
+			}
 		}
 	}
 

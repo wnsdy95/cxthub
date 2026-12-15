@@ -370,6 +370,17 @@ Deleted content cannot be recovered except from a backup taken before its
 purge; Render's point-in-time recovery restores the whole database. See
 [Upgrading to 0196](../docs/DATABASE_MIGRATIONS.md#upgrading-to-0196).
 
+### Upgrading a 0202 database to 0203
+
+Migration 0203 lets a session report link a commit by the files the session
+wrote (`holds-written-files`): it replaces the check on
+`anchored_session_commits.rule` and changes no row. It needs no rights step:
+the window is backup, `--apply`, then start the services. Validating the new
+check reads `anchored_session_commits` once while reads and writes go on.
+Deploy the server before the cxt release that sends the rule; until then an
+older server refuses such a report and cxt sends it without these links. See
+[Upgrading to 0203](../docs/DATABASE_MIGRATIONS.md#upgrading-to-0203).
+
 ### Upgrading a 0201 database to 0202
 
 Migration 0202 lets the orphan chunk cleanup check, under the repository

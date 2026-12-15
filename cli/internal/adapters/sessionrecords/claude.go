@@ -98,10 +98,13 @@ func cacheOfClaudeFile(file claudeFile, stamp sourceStamp) claudeFileCache {
 	// Where each record was written is kept beside the records, which gob
 	// writes without it (domain.RecordedItem.Origin).
 	origins := make([]domain.SessionOrigin, len(file.items))
+	// So are the files each record's calls wrote.
+	wrote := make([][]string, len(file.items))
 	for index, item := range file.items {
 		origins[index] = item.Origin()
+		wrote[index] = item.Wrote()
 	}
-	return claudeFileCache{Version: recordCacheVersion, Layout: claudeCacheLayout, Stamp: stamp, Session: file.session, Items: file.items, Origins: origins, Calls: file.calls, Runs: file.runs,
+	return claudeFileCache{Version: recordCacheVersion, Layout: claudeCacheLayout, Stamp: stamp, Session: file.session, Items: file.items, Origins: origins, Wrote: wrote, Calls: file.calls, Runs: file.runs,
 		BadLines: file.badLines, FirstBadLine: file.firstBadLine, BadEntries: file.badEntries,
 		Offset: file.end.offset, PrefixHash: file.end.hash, Lines: file.end.lines, Turn: file.end.turn, Pending: pending}
 }
@@ -117,6 +120,9 @@ func (c claudeFileCache) file(path string) claudeFile {
 		items = make([]domain.RecordedItem, len(c.Items))
 		for index, item := range c.Items {
 			item.SetOrigin(c.Origins[index])
+			if len(c.Wrote) == len(c.Items) {
+				item.SetWrote(c.Wrote[index])
+			}
 			items[index] = item
 		}
 	}
@@ -205,10 +211,12 @@ type claudeBlock struct {
 	Input     claudeToolInput `json:"input"`
 }
 
-// claudeToolInput is the one thing read of a tool call's input: the command
-// a Bash call runs. Nothing in an input fails the record.
+// claudeToolInput is what is read of a tool call's input: the command a Bash
+// call runs, and the file a file-writing call writes. Nothing in an input
+// fails the record.
 type claudeToolInput struct {
 	Command string
+	File    string
 }
 
 func (in *claudeToolInput) UnmarshalJSON(raw []byte) error {
@@ -216,12 +224,38 @@ func (in *claudeToolInput) UnmarshalJSON(raw []byte) error {
 		return nil
 	}
 	var named struct {
-		Command claudeLenientString `json:"command"`
+		Command  claudeLenientString `json:"command"`
+		FilePath claudeLenientString `json:"file_path"`
+		Notebook claudeLenientString `json:"notebook_path"`
 	}
 	if json.Unmarshal(raw, &named) == nil {
 		in.Command = string(named.Command)
+		in.File = string(named.FilePath)
+		if in.File == "" {
+			in.File = string(named.Notebook)
+		}
 	}
 	return nil
+}
+
+// claudeWritingTools are the Claude Code tools whose calls write the file
+// their input names (domain.RecordedItem.Wrote).
+var claudeWritingTools = map[string]bool{"Edit": true, "MultiEdit": true, "Write": true, "NotebookEdit": true}
+
+// claudeWrittenFile is the folder key of the file a writing call names, read
+// against the record's working folder when it is not absolute; empty when
+// there is none.
+func claudeWrittenFile(file, cwd string) string {
+	if file == "" {
+		return ""
+	}
+	if !filepath.IsAbs(file) {
+		if cwd == "" {
+			return ""
+		}
+		file = filepath.Join(cwd, file)
+	}
+	return platform.FolderKey(filepath.Clean(file))
 }
 
 type claudeFile struct {
@@ -800,6 +834,11 @@ func continueClaudeFile(earlier claudeFile, wanted map[string]struct{}, all bool
 		for _, block := range message.blocks() {
 			switch block.Type {
 			case "tool_use":
+				if claudeWritingTools[block.Name] {
+					if file := claudeWrittenFile(block.Input.File, entry.Cwd); file != "" {
+						item.SetWrote(append(item.Wrote(), file))
+					}
+				}
 				if block.Name == "Bash" && block.ID != "" {
 					// What the command's text says of where it ran is read
 					// now, and only that is kept of the text.

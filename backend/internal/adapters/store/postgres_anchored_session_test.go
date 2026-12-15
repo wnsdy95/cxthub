@@ -74,6 +74,12 @@ func TestPGAnchoredSessionTableConstraints(t *testing.T) {
 			t.Errorf("%s was accepted by the table", name)
 		}
 	}
+	// Every rule a report may name is taken (0203 added holds-written-files).
+	for _, rule := range []string{domain.AnchoredLinkFolderAndTime, domain.AnchoredLinkHeldWork, domain.AnchoredLinkPrintedNumber} {
+		if _, err := st.pool.Exec(ctx, `UPDATE anchored_session_commits SET rule=$2 WHERE repo_id=$1`, repo, rule); err != nil {
+			t.Errorf("the rule %s was refused by the table: %v", rule, err)
+		}
+	}
 	if _, err := st.pool.Exec(ctx, `INSERT INTO anchored_session_commits(repo_id,provider,session_id,commit_sha,segment_no,rule) VALUES($1,'claude','no-such-session',$2,1,'printed-number')`, repo, anchoredStoreSHA("b")); err == nil {
 		t.Error("an index entry without its report was accepted")
 	}

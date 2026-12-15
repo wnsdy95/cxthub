@@ -154,6 +154,19 @@ func (b AnchoredSessionBody) NamesOrigin() bool {
 	return false
 }
 
+// NamesHeldWork reports whether a segment of the body ends at a commit linked
+// by the files it holds (SegmentLinkHeldWork).
+func (b AnchoredSessionBody) NamesHeldWork() bool {
+	for _, segment := range b.Segments {
+		for _, commit := range segment.Commits {
+			if commit.Rule == SegmentLinkHeldWork {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 // WithoutOrigin is the body without where it was worked: what a server from
 // before those fields takes.
 func (b AnchoredSessionBody) WithoutOrigin() AnchoredSessionBody {

@@ -14,6 +14,17 @@ type segmentGitFake struct {
 	unread  []domain.UnreadSessionRecord
 	err     error
 	cwd     string
+	// files are the files each commit changed; a commit without an entry
+	// cannot be read.
+	files map[string][]string
+}
+
+func (f *segmentGitFake) CommitFiles(_ context.Context, _ string, sha string) ([]string, error) {
+	files, ok := f.files[sha]
+	if !ok {
+		return nil, domain.ErrNotFound
+	}
+	return files, nil
 }
 
 func (f *segmentGitFake) ReadGitRecords(_ context.Context, cwd string) (domain.GitRecords, []domain.UnreadSessionRecord, error) {

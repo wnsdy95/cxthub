@@ -27,6 +27,10 @@ const (
 
 	AnchoredLinkPrintedNumber = "printed-number"
 	AnchoredLinkFolderAndTime = "same-folder-and-time"
+	// AnchoredLinkHeldWork links a commit no session made to the turns of a
+	// session whose writing calls named only files the commit changed: the
+	// work was committed later, by hand or by another tool.
+	AnchoredLinkHeldWork = "holds-written-files"
 
 	AnchoredScopeFolder    = "working-folder"
 	AnchoredScopeOriginURL = "origin-url"
@@ -591,7 +595,7 @@ func (b AnchoredSessionBody) Validate() error {
 			return anchoredInvalid("segment %d must end at 1 to %d commits", index+1, anchoredCommitLimit)
 		}
 		for _, commit := range segment.Commits {
-			if !ValidAnchoredCommitSHA(commit.SHA) || !anchoredOneOf(commit.Rule, AnchoredLinkPrintedNumber, AnchoredLinkFolderAndTime) {
+			if !ValidAnchoredCommitSHA(commit.SHA) || !anchoredOneOf(commit.Rule, AnchoredLinkPrintedNumber, AnchoredLinkFolderAndTime, AnchoredLinkHeldWork) {
 				return anchoredInvalid("segment %d names a commit without a full number or a known rule", index+1)
 			}
 			if _, dup := seen[commit.SHA]; dup {

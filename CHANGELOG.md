@@ -7,6 +7,27 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- A commit that no session made, by hand or by another tool, now opens the
+  work it holds: cxt links it to a session whose Claude Code writing calls
+  (`Edit`, `MultiEdit`, `Write`, `NotebookEdit`) named only files of the
+  repository that the commit changed, in the turns after the session's last
+  link that ended before the commit (`holds-written-files`). The first turn
+  that wrote a file the commit did not change stops it; files outside the
+  repository do not count. Before, such work stayed in the session's
+  uncommitted part and never opened, though its files were on GitHub.
+  `cxt segments` counts these links, and `cxt segments doctor` names each as
+  `held-work-link`, something to check: the commit holds the files, not
+  necessarily what the session wrote in them. Codex's `apply_patch` is not
+  read for this yet. The server takes the rule from migration 0203 (it
+  replaces the check on `anchored_session_commits.rule`; no row changes), so
+  deploy the server before this cxt. A server from before refuses such a
+  report (`validation`); the collector then sends its reports without these
+  links for a day before it offers them again, and `cxt segments push` says
+  that it needs a newer server. Claude Code's read cache moves to layout 4,
+  so the first run after the update reads every Claude Code file once.
+
 ### Fixed
 
 - The Windows install script makes a download again when the connection

@@ -500,6 +500,13 @@ func refusalCode(err error) string {
 	return "refused"
 }
 
+// refusesHeldWork reports whether a server from before
+// domain.SegmentLinkHeldWork refused a report that names a commit linked by
+// it, for that rule: it names no other rule it does not know.
+func refusesHeldWork(err error, body domain.AnchoredSessionBody) bool {
+	return serverCode(err) == "validation" && strings.Contains(err.Error(), "names a commit without a full number or a known rule") && body.NamesHeldWork()
+}
+
 // serverCode is the server's code for a refusal, such as content_not_held
 // (the report names a conversation document the repository does not hold) or
 // conversation_kept (a report without the conversation was not taken over one
@@ -652,6 +659,10 @@ func (s *SegmentUploadService) push(ctx context.Context, cwd string, auto *colle
 	inputs, err := s.reports.read(ctx, cwd)
 	if err != nil {
 		return result, err
+	}
+	if auto != nil && auto.state.HeldWorkRefusedSince(s.timeNow()) {
+		// The server refused a link by held work not long ago.
+		inputs.CommitFiles = nil
 	}
 	if s.worktreeRemote != nil {
 		if result.Worktrees, err = s.pushWorktrees(ctx, string(repo.ID), inputs.Git.Worktrees, auto); err != nil {
@@ -1334,6 +1345,19 @@ func (s *SegmentUploadService) push(ctx context.Context, cwd string, auto *colle
 			// Whatever this run made of the records, the next one reads
 			// them again.
 			remembered.ContentKey, remembered.Content, remembered.FirstEvent, remembered.Events = "", nil, nil, nil
+		case refusesHeldWork(err, upload.Body):
+			// A server from before the rule refuses the whole report. It is
+			// not refused for good: runs build reports without the rule for
+			// a while (CollectorState.HeldWorkRefusedAt) and send it again.
+			session.State, session.Reason = domain.SegmentPushRefused, "the server does not take a commit linked by the files the session wrote yet (holds-written-files); it needs a newer server"
+			result.Refused++
+			if auto != nil {
+				session.Reason = "the server does not take a commit linked by the files the session wrote yet (holds-written-files); the next automatic runs send the report without such links"
+				auto.state.HeldWorkRefusedAt = s.timeNow().UTC().Format(time.RFC3339Nano)
+			}
+			if session.Content == domain.SegmentContentNotUploaded {
+				result.ContentNotUploaded--
+			}
 		case refusedSessionReport(err):
 			session.State, session.Reason = domain.SegmentPushRefused, err.Error()
 			result.Refused++
