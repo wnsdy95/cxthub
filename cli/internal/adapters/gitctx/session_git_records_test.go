@@ -359,3 +359,49 @@ func TestReadGitRecordsReadsTheSessionACommitNames(t *testing.T) {
 		}
 	}
 }
+
+// A commit's changed files are named against its first parent, a rename as
+// both of its names, and only a full commit number is read.
+func TestCommitFilesNamesWhatACommitChanged(t *testing.T) {
+	repo := t.TempDir()
+	gitTestRun(t, repo, "init", "-b", "main")
+	for _, setting := range [][2]string{{"user.name", "cxt test"}, {"user.email", "cxt@example.test"}, {"gc.auto", "0"}, {"commit.gpgsign", "false"}} {
+		gitTestRun(t, repo, "config", setting[0], setting[1])
+	}
+	write := func(name, text string) {
+		t.Helper()
+		path := filepath.Join(repo, filepath.FromSlash(name))
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(text), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("a.txt", "a\n")
+	write("dir/b.txt", "a file long enough to be found again after a rename\n")
+	write("kept.txt", "kept\n")
+	gitTestRun(t, repo, "add", "-A")
+	gitTestRun(t, repo, "commit", "-m", "first")
+	write("a.txt", "changed\n")
+	gitTestRun(t, repo, "mv", "dir/b.txt", "c.txt")
+	write("sp ace.txt", "new\n")
+	gitTestRun(t, repo, "add", "-A")
+	gitTestRun(t, repo, "commit", "-m", "second")
+	second := sessionGitOutput(t, repo, "rev-parse", "HEAD")
+
+	records := NewSessionGitRecords()
+	files, err := records.CommitFiles(context.Background(), repo, second)
+	sort.Strings(files)
+	if want := []string{"a.txt", "c.txt", "dir/b.txt", "sp ace.txt"}; err != nil || !reflect.DeepEqual(files, want) {
+		t.Fatalf("changed files = %q, %v; want %q", files, err, want)
+	}
+	for _, name := range []string{"HEAD", second[:12], "--output=x", strings.ToUpper(second)} {
+		if _, err := records.CommitFiles(context.Background(), repo, name); !errors.Is(err, domain.ErrInvalidRef) {
+			t.Fatalf("%q: %v", name, err)
+		}
+	}
+	if _, err := records.CommitFiles(context.Background(), repo, strings.Repeat("0", 40)); err == nil {
+		t.Fatal("a commit that is not there was read")
+	}
+}

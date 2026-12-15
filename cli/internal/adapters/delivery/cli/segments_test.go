@@ -61,7 +61,7 @@ func TestRunSegmentsPrintsEveryLinkWithItsRule(t *testing.T) {
 		"Session segments for /work/app (origin example.test/team/app) · worktrees: 1",
 		"Nothing was written or uploaded.",
 		"sessions          3 (claude 1, claude sub 1, codex 1, codex sub 0)",
-		"linked commits    1 (1 by printed-number, 0 by same-folder-and-time) · 1 with one session, 0 with more",
+		"linked commits    1 (1 by printed-number, 0 by same-folder-and-time, 0 by holds-written-files) · 1 with one session, 0 with more",
 		"HEAD-log commits  1 made in a worktree, 1 of them without a session",
 		"Unread session records (1)",
 		"[codex] /home/dev/.codex/state_9.sqlite: thread database could not be read: synthetic",

@@ -63,9 +63,9 @@ func writeSegmentReport(w io.Writer, report domain.SegmentReport) {
 	fmt.Fprintf(w, "  without commits   %s\n", segmentCounts(summary.SessionsWithoutCommits))
 	fmt.Fprintf(w, "  segments          %s\n", segmentCounts(summary.Segments))
 	fmt.Fprintf(w, "  segment endings   %d at one commit, %d at more than one\n", summary.SegmentsWithOneCommit, summary.SegmentsWithMoreCommits)
-	fmt.Fprintf(w, "  linked commits    %d (%d by %s, %d by %s) · %d with one session, %d with more\n", summary.LinkedCommits,
+	fmt.Fprintf(w, "  linked commits    %d (%d by %s, %d by %s, %d by %s) · %d with one session, %d with more\n", summary.LinkedCommits,
 		summary.LinkedByPrintedNumber, domain.SegmentLinkPrintedNumber, summary.LinkedByFolderAndTime, domain.SegmentLinkFolderAndTime,
-		summary.CommitsWithOneSession, summary.CommitsWithMoreSessions)
+		summary.LinkedByHeldWork, domain.SegmentLinkHeldWork, summary.CommitsWithOneSession, summary.CommitsWithMoreSessions)
 	fmt.Fprintf(w, "  HEAD-log commits  %d made in a worktree, %d of them without a session\n", summary.HeadLogCommits, summary.HeadLogCommitsNoSession)
 	fmt.Fprintf(w, "  copied records    %d counted once for their first session · %d copied sub-session files read once\n", summary.CopiedRecords, summary.SessionFileCopies)
 	fmt.Fprintf(w, "  relations         %d spawns, %d agent calls\n", summary.Spawns, summary.AgentCalls)

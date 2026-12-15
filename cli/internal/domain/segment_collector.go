@@ -41,6 +41,11 @@ type CollectorState struct {
 	// before those fields. Until OriginProbeAfter has passed since, reports
 	// are sent and compared without them; empty once the server takes them.
 	OriginRefusedAt string `json:"origin_refused_at,omitempty"`
+	// HeldWorkRefusedAt is when the server last refused a report because it
+	// names a commit linked by the files it holds (SegmentLinkHeldWork): a
+	// server from before that rule. Until OriginProbeAfter has passed since,
+	// reports are built without it; empty until a server refuses it.
+	HeldWorkRefusedAt string `json:"held_work_refused_at,omitempty"`
 }
 
 // OriginProbeAfter is how long reports go without where they were worked
@@ -51,6 +56,13 @@ const OriginProbeAfter = 24 * time.Hour
 // worked less than OriginProbeAfter before now.
 func (s CollectorState) OriginRefusedSince(now time.Time) bool {
 	at, err := time.Parse(time.RFC3339Nano, s.OriginRefusedAt)
+	return err == nil && now.Sub(at) < OriginProbeAfter
+}
+
+// HeldWorkRefusedSince reports whether the server refused a link by held
+// work less than OriginProbeAfter before now.
+func (s CollectorState) HeldWorkRefusedSince(now time.Time) bool {
+	at, err := time.Parse(time.RFC3339Nano, s.HeldWorkRefusedAt)
 	return err == nil && now.Sub(at) < OriginProbeAfter
 }
 

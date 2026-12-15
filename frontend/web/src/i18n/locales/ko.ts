@@ -1693,6 +1693,7 @@ export const ko = {
     segmentNo: '조각 {no}',
     'rule_printed-number': '출력된 커밋 번호로 연결',
     'rule_same-folder-and-time': '같은 폴더와 시각으로 연결',
+    'rule_holds-written-files': '세션이 고친 파일을 담은 나중 커밋으로 연결',
     'spawn_tool-call': '이 세션을 띄운 호출로 찾았습니다',
     'spawn_start-time': '시작 시각으로 찾았습니다',
     commandCount: '명령 {count}',

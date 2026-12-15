@@ -399,7 +399,7 @@ export interface AccountAuditEvent { grant_id?:string; id:string; user_id:string
 // Anchored sessions: a coding-agent session cut at the commits it made, as the
 // uploader's CLI read it from the records the tools and Git left behind.
 export type AnchoredProvider = 'claude' | 'codex';
-export type AnchoredLinkRule = 'printed-number' | 'same-folder-and-time';
+export type AnchoredLinkRule = 'printed-number' | 'same-folder-and-time' | 'holds-written-files';
 type AnchoredSpawnRule = 'tool-call' | 'start-time';
 type AnchoredPlaceRule = 'recorded-by-tool' | 'head-log' | 'current-branch' | 'folder-no-longer-a-worktree';
 /** A part of one session. `first_event` and `events` are absent when zero. */

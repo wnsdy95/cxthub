@@ -1690,6 +1690,7 @@ export const en: Messages = {
     segmentNo: 'Segment {no}',
     'rule_printed-number': 'linked by the printed commit number',
     'rule_same-folder-and-time': 'linked by the same folder and time',
+    'rule_holds-written-files': 'linked by a later commit that holds the files the session wrote',
     'spawn_tool-call': 'Found by the call that started it',
     'spawn_start-time': 'Found by its start time',
     commandCount: '{count} command|{count} commands',

@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"sync"
 
 	"github.com/wnsdy95/cxthub-cli/internal/domain"
 	"github.com/wnsdy95/cxthub-cli/internal/ports/inbound"
@@ -39,6 +40,9 @@ func (s *SegmentReportService) read(ctx context.Context, cwd string) (domain.Seg
 		return domain.SegmentInputs{}, err
 	}
 	inputs := domain.SegmentInputs{Git: git, Unread: unread}
+	if source, ok := s.git.(outbound.CommitFileSource); ok {
+		inputs.CommitFiles = commitFilesOf(ctx, source, git.Root)
+	}
 	scope := git.ScopeOf()
 	for _, source := range s.sources {
 		batch, err := source.ReadSessionRecords(ctx, scope)
@@ -56,4 +60,26 @@ func (s *SegmentReportService) read(ctx context.Context, cwd string) (domain.Seg
 		return domain.SegmentInputs{}, err
 	}
 	return inputs, nil
+}
+
+// commitFilesOf reads the files of each commit once, however often a report
+// is built from the same inputs. A commit whose files cannot be read links
+// nothing by them.
+func commitFilesOf(ctx context.Context, source outbound.CommitFileSource, root string) func(sha string) ([]string, bool) {
+	type read struct {
+		files []string
+		ok    bool
+	}
+	var mu sync.Mutex
+	known := map[string]read{}
+	return func(sha string) ([]string, bool) {
+		mu.Lock()
+		defer mu.Unlock()
+		if kept, done := known[sha]; done {
+			return kept.files, kept.ok
+		}
+		files, err := source.CommitFiles(ctx, root, sha)
+		known[sha] = read{files, err == nil}
+		return files, err == nil
+	}
 }

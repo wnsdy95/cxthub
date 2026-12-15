@@ -30,6 +30,12 @@ const (
 	// the one session whose command ran git commit or git merge giving the
 	// commit's subject at that time.
 	SegmentLinkFolderAndTime SegmentLinkRule = "same-folder-and-time"
+	// SegmentLinkHeldWork links a commit no session made, such as one made
+	// in a terminal after the session ended, to the session whose work it
+	// holds: every file the session's own file-writing calls wrote since its
+	// last commit, up to the end of a turn that ended before the commit was
+	// made, is a file the commit changed (linkHeldWork).
+	SegmentLinkHeldWork SegmentLinkRule = "holds-written-files"
 )
 
 // SessionScopeRule names why a session belongs to the repository being read.
@@ -122,6 +128,11 @@ type RecordedItem struct {
 	// exported field's name into a read cache, leaves it out: the Codex
 	// cache stays the bytes it was, and the Claude cache keeps it apart.
 	origin SessionOrigin
+	// wrote are the files the tool's own file-writing calls on this item
+	// name, as folder keys: Claude Code's Edit, MultiEdit, Write and
+	// NotebookEdit. A call that failed is named too. Shell commands are not
+	// read for files. Unexported for the same reason as origin.
+	wrote []string
 }
 
 // Origin is where the tool says the item was written (SetOrigin).
@@ -129,6 +140,12 @@ func (i RecordedItem) Origin() SessionOrigin { return i.origin }
 
 // SetOrigin records where the tool says the item was written.
 func (i *RecordedItem) SetOrigin(origin SessionOrigin) { i.origin = origin }
+
+// Wrote is the files the item's file-writing calls name (SetWrote).
+func (i RecordedItem) Wrote() []string { return i.wrote }
+
+// SetWrote records the files the item's file-writing calls name.
+func (i *RecordedItem) SetWrote(files []string) { i.wrote = files }
 
 // RecordedSession is one session as a tool recorded it. A session spawned by
 // another session is a session of its own.
@@ -318,6 +335,11 @@ type SegmentInputs struct {
 	// already, as the history of a session a fork took over before the fork
 	// was removed.
 	Reclaimed map[string]map[string]bool
+	// CommitFiles names the files a commit of one parent changed, as paths
+	// relative to the repository with forward slashes; false when they
+	// cannot be read. Nil leaves SegmentLinkHeldWork out, as for a server
+	// that does not take it.
+	CommitFiles func(sha string) ([]string, bool)
 }
 
 // SegmentRange is a part of one session. It names the first and last record by
@@ -478,6 +500,7 @@ type SegmentSummary struct {
 	LinkedCommits            int                  `json:"linked_commits"`
 	LinkedByPrintedNumber    int                  `json:"linked_by_printed_number"`
 	LinkedByFolderAndTime    int                  `json:"linked_by_folder_and_time"`
+	LinkedByHeldWork         int                  `json:"linked_by_held_work"`
 	CommitsWithOneSession    int                  `json:"commits_with_one_session"`
 	CommitsWithMoreSessions  int                  `json:"commits_with_more_sessions"`
 	HeadLogCommits           int                  `json:"head_log_commits"`
@@ -628,6 +651,7 @@ func BuildSegmentReportWithRecords(in SegmentInputs) (SegmentReport, []SessionRe
 	printed := linkPrintedNumbers(states, commits)
 	linkByFolderAndTime(states, in.Git.Worktrees, roots, commits, printed)
 	linkGoneWorktreeCommits(states, in.Git.Worktrees, roots, commits, printed)
+	linkHeldWork(states, in.Git.Worktrees, roots, commits, in.CommitFiles)
 	for _, state := range states {
 		state.cut()
 	}
@@ -1584,10 +1608,14 @@ func assembleSegmentCommits(worktrees []RecordedWorktree, commits commitIndex, l
 		}
 		summary.LinkedCommits++
 		// Every link to one commit comes from the same rule: the fallback is
-		// used only when no session printed the commit.
-		if entry.Sessions[0].Rule == SegmentLinkPrintedNumber {
+		// used only when no session printed the commit, and held work only
+		// when neither linked it.
+		switch entry.Sessions[0].Rule {
+		case SegmentLinkPrintedNumber:
 			summary.LinkedByPrintedNumber++
-		} else {
+		case SegmentLinkHeldWork:
+			summary.LinkedByHeldWork++
+		default:
 			summary.LinkedByFolderAndTime++
 		}
 		if len(entry.Sessions) == 1 {

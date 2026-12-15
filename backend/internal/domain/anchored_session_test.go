@@ -415,3 +415,13 @@ func TestAnchoredSessionContentCoversItsDocumentExactly(t *testing.T) {
 		t.Fatalf("the documents of a conversation: %v", docs)
 	}
 }
+
+// A commit linked by the files the session wrote, which no session made, is
+// a known rule.
+func TestAnchoredSessionBodyTakesACommitLinkedByHeldWork(t *testing.T) {
+	body := anchoredTestBody()
+	body.Segments[1].Commits = []AnchoredCommit{{SHA: anchoredTestSHA("b"), Rule: AnchoredLinkHeldWork}}
+	if err := body.Validate(); err != nil {
+		t.Fatalf("a commit linked by held work was rejected: %v", err)
+	}
+}

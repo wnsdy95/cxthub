@@ -17,3 +17,11 @@ type SessionRecordSource interface {
 type GitRecordSource interface {
 	ReadGitRecords(ctx context.Context, cwd string) (domain.GitRecords, []domain.UnreadSessionRecord, error)
 }
+
+// CommitFileSource names the files a commit changed against its first parent,
+// as paths relative to the repository with forward slashes. A GitRecordSource
+// that is one lets a report link the work a later commit holds
+// (domain.SegmentLinkHeldWork).
+type CommitFileSource interface {
+	CommitFiles(ctx context.Context, cwd, sha string) ([]string, error)
+}

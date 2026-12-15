@@ -316,3 +316,37 @@ func readCommitObjects(ctx context.Context, worktree string) ([]domain.RecordedC
 	sort.Slice(commits, func(i, j int) bool { return commits[i].SHA < commits[j].SHA })
 	return commits, nil
 }
+
+// CommitFiles names the files a commit changed against its first parent, as
+// paths relative to the repository with forward slashes. A rename is read as
+// a removal and an addition, so both names are given.
+func (*SessionGitRecords) CommitFiles(ctx context.Context, cwd, sha string) ([]string, error) {
+	if !fullCommitName(sha) {
+		return nil, domain.ErrInvalidRef
+	}
+	out, err := gitRead(ctx, cwd, nil, "diff-tree", "--no-commit-id", "-r", "--name-only", "--no-renames", "-z", sha)
+	if err != nil {
+		return nil, err
+	}
+	var files []string
+	for _, name := range strings.Split(string(out), "\x00") {
+		if name != "" {
+			files = append(files, name)
+		}
+	}
+	return files, nil
+}
+
+// fullCommitName reports whether sha is a full commit number, so that it is
+// never read as an option or a revision expression.
+func fullCommitName(sha string) bool {
+	if len(sha) != 40 && len(sha) != 64 {
+		return false
+	}
+	for _, c := range sha {
+		if (c < '0' || c > '9') && (c < 'a' || c > 'f') {
+			return false
+		}
+	}
+	return true
+}

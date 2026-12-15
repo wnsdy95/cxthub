@@ -504,6 +504,20 @@ How the report is computed:
   read. A
   copy of an earlier commit, as a rebase writes, is not linked on its own: it
   is found as a copy of its original.
+- **Work committed later.** A commit made in a worktree that no session
+  made, by hand or by another tool, is linked to a session whose work it holds
+  (`holds-written-files`). Only commits of one parent count. For each session
+  that is not a sub-session, the turns after its last link that ended before
+  the commit are read in order: a turn whose Claude Code writing calls (`Edit`,
+  `MultiEdit`, `Write`, `NotebookEdit`) named files of that worktree, every one
+  of them changed by the commit, extends the link to the end of that turn; the
+  first turn that wrote a file the commit did not change, or a file of another
+  worktree, stops it. Files outside the repository do not count either way.
+  Several sessions can be linked to one commit this way. The link says the
+  commit holds the files, not that it holds what the session wrote in them:
+  once the commit is on the remote, those turns open with it. Codex's
+  `apply_patch` is not read for this yet.
+
 - **Segments.** A session is cut at every command that made a commit. The last
   commit of a turn keeps the rest of that turn; earlier commits of the same
   turn close right after their command. A command that made several commits
@@ -1261,6 +1275,7 @@ said. `checked` lists what was looked at, so that no finding means something.
 | `onedrive-folder` | the repository is in a OneDrive folder, which is not supported yet (Windows) | clone it into a folder OneDrive does not sync |
 | `wsl-shared-clone` | the clone is in a folder both Windows and WSL open, and cxt on each side does not see the other's locks (something to know) | use it from one side, or keep a clone on each |
 | `weak-link` | a commit is linked to a session by the fallback rule, not by a printed commit number | none: it is something to check |
+| `held-work-link` | a commit no session made is linked to a session because it changed every file that session wrote since its last commit | none: it is something to check |
 | `not-on-server` | a session of this computer is not on the server, and the refusal when the server refused its last upload from here; while the collector uploads nothing of it after that refusal, until when | `cxt segments push <tool> <session>` once the cause is fixed while the collector holds it; none when the refusal is one another upload meets again and the hold is over |
 | `upload-paused` | the server keeps an earlier report of a session and refused the last upload from here for a reason another upload meets again, so the collector uploads nothing of it until a date or a newer cxt | `cxt segments push <tool> <session>` once the cause (the session's owner, its size, the server's limit) is fixed |
 | `server-behind` | the server holds fewer records of a session than this computer | `cxt segments push <tool> <session>` |
@@ -1323,8 +1338,8 @@ sessions, one request each. Whether a commit is on origin is read from this
 clone's remote-tracking branches, without asking the remote.
 
 What it cannot find: a conversation linked to the wrong commit is not
-detectable from records; `weak-link` only names the links made by the weaker
-rule. Nothing re-links a commit by hand.
+detectable from records; `weak-link` and `held-work-link` only name the links
+made by the weaker rules. Nothing re-links a commit by hand.
 
 ### `cxt segments refresh`, `archive`, `unarchive` and `resend`
 
