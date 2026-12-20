@@ -83,8 +83,8 @@ export function captureEvent(event: string, properties: Record<string, string | 
   posthog.capture(event, properties);
 }
 
-/** Sends a page view for the route template of the page. */
-export function capturePageView(template: string): void {
+/** Sends a page view for the route template of the page, with its language and, on a repository page, its tab. */
+export function capturePageView(template: string, properties: { locale: string; tab?: string }): void {
   const base = typeof location === 'undefined' ? '' : location.origin;
-  posthog.capture('$pageview', { $current_url: `${base}${template}`, $pathname: template });
+  posthog.capture('$pageview', { $current_url: `${base}${template}`, $pathname: template, ...properties });
 }

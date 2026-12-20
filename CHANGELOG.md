@@ -78,6 +78,14 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- A first sign-in with Google or GitHub that creates the account now counts
+  as a sign-up in product analytics (`signup_completed` with method `google`
+  or `github`), and every `login_completed` says whether the sign-in created
+  the account (`new_account`). The server's answer to `POST
+  /api/v1/auth/session` carries `account_created: true` on the sign-in that
+  created the account, and nothing new otherwise. Page views now carry the
+  page's language and, on a repository page, its tab, and a change of tab is
+  a page view. Needs a cxthub-api deploy for the sign-up count.
 - The analytics banner now says plainly what is never sent (e-mail
   addresses, names, repository names, paths, search text and uploaded
   context) and that without consent each page load is still counted on its

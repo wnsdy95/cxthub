@@ -606,7 +606,13 @@ export function useLogin() {
     onSuccess: (res, input) => {
       qc.setQueryData<User>(['me'], res.user);
       void qc.invalidateQueries({ queryKey: ['publicNamespace'] });
-      if (input.mode !== 'dev') track('login_completed', { method: input.mode === 'verification' ? 'email' : input.mode });
+      if (input.mode === 'dev') return;
+      // The server says when this sign-in created the account. An e-mail sign-up is counted when its form is
+      // accepted (useSignUp); a first Google or GitHub sign-in creates the account, so it is a sign-up too.
+      const method = input.mode === 'verification' ? 'email' : input.mode;
+      const created = res.account_created === true;
+      if (created && method !== 'email') track('signup_completed', { method });
+      track('login_completed', { method, new_account: created });
     },
   });
 }

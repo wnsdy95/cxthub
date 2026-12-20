@@ -3,7 +3,7 @@
 // repository names, session and invitation identifiers and tokens are in paths, queries, fragments, the referrer and
 // the document title. A product event keeps only the properties events.ts lists for it, each with a listed value.
 import type { CaptureResult } from 'posthog-js';
-import { allowedValue, isProductEvent } from './events';
+import { allowedPageViewValue, allowedValue, isProductEvent } from './events';
 import { routeTemplate } from './routeTemplate';
 
 /** What PostHog calls a visit with no referrer. */
@@ -53,7 +53,7 @@ export function scrubPageAddress(address: string, ownOrigin: string = appOrigin(
  * A page view or a product event reduced to what is listed, or null for any other event. Addresses become route
  * templates; the title of the document, query strings, fragments and anything the library adds that is not listed are
  * dropped, and so is everything set on a person. A product event's own properties stay only when events.ts lists
- * them for that event with that value.
+ * them for that event with that value; a page view keeps only its language and tab (PAGE_VIEW_PROPERTIES).
  */
 export function scrubCapture(result: CaptureResult | null, ownOrigin: string = appOrigin()): CaptureResult | null {
   if (!result || (result.event !== PAGE_VIEW && !isProductEvent(result.event))) return null;
@@ -66,7 +66,7 @@ export function scrubCapture(result: CaptureResult | null, ownOrigin: string = a
       if (reduced !== '') properties[name] = reduced;
     } else if (ALLOWED_PROPERTIES.has(name)) {
       properties[name] = value;
-    } else if (product && allowedValue(result.event, name, value)) {
+    } else if (product ? allowedValue(result.event, name, value) : allowedPageViewValue(name, value)) {
       properties[name] = value;
     }
   }

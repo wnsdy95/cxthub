@@ -69,20 +69,33 @@ func (service *IdentityService) Authenticate(ctx context.Context, idToken string
 	if err != nil {
 		return domain.User{}, err
 	}
-	return service.authenticateVerified(ctx, verified)
+	user, _, err := service.authenticateVerified(ctx, verified)
+	return user, err
 }
 
-// authenticateVerified upserts the user of an already verified token.
-func (service *IdentityService) authenticateVerified(ctx context.Context, verified domain.User) (domain.User, error) {
-	return identityResult(ctx, service, func(ctx context.Context) (domain.User, error) {
+// authenticatedUser is the user a verified token signed in as, and whether
+// that sign-in created the account.
+type authenticatedUser struct {
+	user    domain.User
+	created bool
+}
+
+// authenticateVerified upserts the user of an already verified token. It also
+// says whether the account was created by this call: no user with the
+// token's ID was stored before it.
+func (service *IdentityService) authenticateVerified(ctx context.Context, verified domain.User) (domain.User, bool, error) {
+	result, err := identityResult(ctx, service, func(ctx context.Context) (authenticatedUser, error) {
 		user := verified
 		existing, readErr := service.repositories.GetUser(ctx, verified.ID)
+		created := false
 		if readErr == nil {
 			user = existing
 			user.Email = verified.Email
 			user.Name = verified.Name
-		} else if !errors.Is(readErr, domain.ErrNotFound) {
-			return domain.User{}, readErr
+		} else if errors.Is(readErr, domain.ErrNotFound) {
+			created = true
+		} else {
+			return authenticatedUser{}, readErr
 		}
 		if user.CreatedAt.IsZero() {
 			user.CreatedAt = time.Now().UTC()
@@ -91,19 +104,20 @@ func (service *IdentityService) authenticateVerified(ctx context.Context, verifi
 			var err error
 			user.Username, err = service.uniqueUsername(ctx, user)
 			if err != nil {
-				return domain.User{}, err
+				return authenticatedUser{}, err
 			}
 		}
 		if err := service.repositories.UpsertUser(ctx, user); err != nil {
-			return domain.User{}, err
+			return authenticatedUser{}, err
 		}
 		if service.organization != nil {
 			if _, err := service.ensurePersonalNamespace(ctx, user); err != nil {
-				return domain.User{}, err
+				return authenticatedUser{}, err
 			}
 		}
-		return user, nil
+		return authenticatedUser{user: user, created: created}, nil
 	})
+	return result.user, result.created, err
 }
 
 // reservedUsernames are reserved words that conflict with URL segments (routing disruption prevention — sync with front RESERVED).
@@ -1130,32 +1144,34 @@ const sessionTTL = 30 * 24 * time.Hour
 // Login validates and upserts an IDP token (Firebase ID token / dev token), issuing a server session (stored in DB).
 // label is the device display name (browser/OS summary — derived from UA in the delivery layer).
 func (s *IdentityService) Login(ctx context.Context, idpToken, label string) (domain.User, domain.Session, error) {
-	return s.LoginAdmitted(ctx, idpToken, label, nil)
+	u, sess, _, err := s.LoginAdmitted(ctx, idpToken, label, nil)
+	return u, sess, err
 }
 
 // LoginAdmitted is Login with an admission check between token verification and
 // the first write. admit receives the verified user ID, so a caller can limit
 // logins per account without trusting client-supplied addresses. An admit error is
-// returned unchanged and nothing is written.
-func (s *IdentityService) LoginAdmitted(ctx context.Context, idpToken, label string, admit func(context.Context, string) error) (domain.User, domain.Session, error) {
+// returned unchanged and nothing is written. The boolean says whether this sign-in
+// created the account.
+func (s *IdentityService) LoginAdmitted(ctx context.Context, idpToken, label string, admit func(context.Context, string) error) (domain.User, domain.Session, bool, error) {
 	verified, err := s.verifier.Verify(ctx, idpToken)
 	if err != nil {
-		return domain.User{}, domain.Session{}, err
+		return domain.User{}, domain.Session{}, false, err
 	}
 	if admit != nil {
 		if err := admit(ctx, verified.ID); err != nil {
-			return domain.User{}, domain.Session{}, err
+			return domain.User{}, domain.Session{}, false, err
 		}
 	}
-	u, err := s.authenticateVerified(ctx, verified)
+	u, created, err := s.authenticateVerified(ctx, verified)
 	if err != nil {
-		return domain.User{}, domain.Session{}, err
+		return domain.User{}, domain.Session{}, false, err
 	}
 	sess, err := s.issueSession(ctx, u.ID, "sess_", "web", label, sessionTTL)
 	if err != nil {
-		return domain.User{}, domain.Session{}, err
+		return domain.User{}, domain.Session{}, false, err
 	}
-	return u, sess, nil
+	return u, sess, created, nil
 }
 
 // Logout deletes the session (idempotent — deletes hash record and legacy plaintext record).
