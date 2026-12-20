@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { countedRun, setAnalyticsSink, trackedOutcome } from '../src/telemetry/events';
+import { allowedValue, countedRun, setAnalyticsSink, trackedOutcome } from '../src/telemetry/events';
 
 const sent: [string, Record<string, unknown>][] = [];
 setAnalyticsSink((event, properties) => sent.push([event, properties]));
@@ -39,3 +39,9 @@ test('a wrapped run counts its outcome and keeps its result and error', async ()
   ]);
   setAnalyticsSink(null);
 });
+
+// A member's new role and a repository setting's value are sent only where they apply, and only listed values pass.
+assert.equal(allowedValue('member_changed', 'role', 'maintainer'), true);
+assert.equal(allowedValue('member_changed', 'role', 'alice'), false);
+assert.equal(allowedValue('repository_setting_changed', 'value', 'public'), true);
+assert.equal(allowedValue('repository_setting_changed', 'value', 'https://example.com/hook'), false);

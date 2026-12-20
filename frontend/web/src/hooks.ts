@@ -2,7 +2,7 @@
 //
 // Authentication status is represented by the `me` query: success (200) → logged in, failure (401) → logged out.
 // Tokens are stored in HttpOnly cookies, which JS cannot read, so cookie validity is determined by the single judge, the `me` query on the server.
-import { errorCategory, track, trackedOutcome, type ErrorCategory, type REPOSITORY_SETTINGS } from './telemetry/events';
+import { errorCategory, track, trackedOutcome, type ErrorCategory, type EventProperties } from './telemetry/events';
 import { useEffect, useRef } from 'react';
 import { useQuery, useInfiniteQuery, useMutation, useQueryClient, keepPreviousData, queryOptions } from '@tanstack/react-query';
 import { api, type UserPatch } from './api';
@@ -66,7 +66,7 @@ export function useOrganizationMembers(organizationId: string | null) {
 export function useUpdateOrganizationMember() {
   const qc = useQueryClient();
   return useMutation({
-    ...trackedOutcome('member_changed', { scope: 'organization', action: 'role_changed' }),
+    ...trackedOutcome('member_changed', (v: { role: import('./types').OrganizationRole }) => ({ scope: 'organization', action: 'role_changed', role: v.role })),
     mutationFn: (v: { organizationId: string; userId: string; role: import('./types').OrganizationRole }) =>
       api.updateOrganizationMember(v.organizationId, v.userId, v.role),
     onSuccess: (_result, v) => {
@@ -169,9 +169,9 @@ export function useUpdateMe() {
  * The setting a repository change saves, as product analytics names it, or null for one it does not name. A change of
  * several settings at once is named by the first of them in this order.
  */
-function repositorySetting(patch: import('./types').RepositoryPatch): { setting: typeof REPOSITORY_SETTINGS[number] } | null {
-  if (patch.visibility) return { setting: patch.visibility === 'public' ? 'visibility_public' : 'visibility_private' };
-  if (patch.archived !== undefined) return { setting: patch.archived ? 'archived' : 'unarchived' };
+function repositorySetting(patch: import('./types').RepositoryPatch): EventProperties<'repository_setting_changed'> extends infer P ? Omit<P, 'result' | 'error_category'> | null : never {
+  if (patch.visibility) return { setting: 'visibility', value: patch.visibility === 'public' ? 'public' : 'private' };
+  if (patch.archived !== undefined) return { setting: 'archived', value: patch.archived ? 'true' : 'false' };
   if (patch.secrets_policy) return { setting: 'secrets_policy' };
   if (patch.settings_policy) return { setting: 'settings_policy' };
   if (patch.public_role) return { setting: 'public_role' };
@@ -257,7 +257,7 @@ export function useRevokeCliToken() {
 export function useUpdateMemberRole() {
   const qc = useQueryClient();
   return useMutation({
-    ...trackedOutcome('member_changed', { scope: 'repository', action: 'role_changed' }),
+    ...trackedOutcome('member_changed', (v: { role: 'owner' | 'member' }) => ({ scope: 'repository', action: 'role_changed', role: v.role })),
     mutationFn: (v: { repositoryId: string; userId: string; role: 'owner' | 'member' }) =>
       api.updateMemberRole(v.repositoryId, v.userId, v.role),
     onSuccess: (_r, v) => qc.invalidateQueries({ queryKey: ['members', v.repositoryId] }),

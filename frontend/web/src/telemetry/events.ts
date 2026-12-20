@@ -28,7 +28,7 @@ export const COPIED_COMMANDS = ['install_unix', 'install_windows', 'login', 'upl
 const SCOPES = ['repository', 'organization', 'enterprise'] as const;
 
 /** A repository setting that was saved; visibility and archiving name the value they were set to. */
-export const REPOSITORY_SETTINGS = ['visibility_public', 'visibility_private', 'archived', 'unarchived', 'secrets_policy', 'settings_policy', 'public_role', 'webhook', 'github_visibility_sync', 'about', 'agent_settings', 'secrets'] as const;
+export const REPOSITORY_SETTINGS = ['visibility', 'archived', 'secrets_policy', 'settings_policy', 'public_role', 'webhook', 'github_visibility_sync', 'about', 'agent_settings', 'secrets'] as const;
 
 /** What the sessions tab shows; a conversation and a search are counted by their own events. */
 export const SESSIONS_VIEWS = ['all', 'held', 'waiting', 'archived', 'commit', 'compare', 'branch', 'worktree', 'pull'] as const;
@@ -66,12 +66,14 @@ export const ANALYTICS_EVENTS = {
   locale_changed: { locale_to: ['en', 'ko'], signed_in: BOOLEAN },
   profile_changed: { field: ['username', 'nickname', 'avatar', 'token_activity'], result: RESULTS, error_category: ERROR_CATEGORIES },
   invitation_changed: { scope: SCOPES, action: ['created', 'accepted', 'declined', 'cancelled', 'resent'], result: RESULTS, error_category: ERROR_CATEGORIES },
-  member_changed: { scope: SCOPES, action: ['role_changed', 'removed', 'assigned', 'unassigned'], result: RESULTS, error_category: ERROR_CATEGORIES },
+  /** `role` is the new role, only on a role change: a repository role, or an organization's `admin`. */
+  member_changed: { scope: SCOPES, action: ['role_changed', 'removed', 'assigned', 'unassigned'], role: ['viewer', 'puller', 'member', 'maintainer', 'owner', 'admin'], result: RESULTS, error_category: ERROR_CATEGORIES },
   team_changed: { action: ['created', 'updated', 'deleted', 'member_added', 'member_removed'], result: RESULTS, error_category: ERROR_CATEGORIES },
   space_created: { kind: ['organization', 'enterprise'], result: RESULTS, error_category: ERROR_CATEGORIES },
   space_deleted: { kind: SCOPES, result: RESULTS, error_category: ERROR_CATEGORIES },
   space_renamed: { kind: SCOPES, result: RESULTS, error_category: ERROR_CATEGORIES },
-  repository_setting_changed: { setting: REPOSITORY_SETTINGS, result: RESULTS, error_category: ERROR_CATEGORIES },
+  /** `value` only for visibility (private, public) and archiving (true, false). */
+  repository_setting_changed: { setting: REPOSITORY_SETTINGS, value: ['private', 'public', 'true', 'false'], result: RESULTS, error_category: ERROR_CATEGORIES },
   repository_transferred: { to: ['user', 'organization'], action: ['requested', 'accepted', 'declined', 'completed'], result: RESULTS, error_category: ERROR_CATEGORIES },
   join_request_changed: { direction: ['to_enterprise', 'to_organization'], action: ['requested', 'accepted', 'declined', 'cancelled'], result: RESULTS, error_category: ERROR_CATEGORIES },
   enterprise_setting_changed: {
@@ -99,10 +101,13 @@ export const PAGE_VIEW_PROPERTIES = { locale: SHARED_PROPERTIES.locale, tab: REP
 
 export type AnalyticsEvent = keyof typeof ANALYTICS_EVENTS;
 type Schema<E extends AnalyticsEvent> = typeof ANALYTICS_EVENTS[E];
-/** What a caller passes: each listed property with one of its values; an error category only where one applies. */
+/** Properties sent only where they apply: an error's category, a member's new role, a repository setting's value. */
+type OptionalProperty = 'error_category' | 'role' | 'value';
+/** What a caller passes: each listed property with one of its values, and the optional ones only where they apply. */
 export type EventProperties<E extends AnalyticsEvent> =
-  { [P in Exclude<keyof Schema<E>, 'error_category'>]: Schema<E>[P] extends readonly (infer V)[] ? V : never }
-  & { [P in Extract<keyof Schema<E>, 'error_category'>]?: ErrorCategory };
+  { [P in Exclude<keyof Schema<E>, OptionalProperty>]: Schema<E>[P] extends readonly (infer V)[] ? V : never }
+  & { [P in Extract<keyof Schema<E>, 'error_category'>]?: ErrorCategory }
+  & { [P in Extract<keyof Schema<E>, 'role' | 'value'>]?: Schema<E>[P] extends readonly (infer V)[] ? V : never };
 
 type Sink = (event: string, properties: Record<string, string | boolean>) => void;
 
