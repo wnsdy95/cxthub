@@ -401,3 +401,15 @@ test('the reads rows make by themselves go one at a time, so the next page is re
   await page;
   assert.deepEqual(started, ['row 1', 'page', 'row 2'], 'a read given up while it waited never starts');
 });
+
+test('the first message of a session another session started reads as that session\'s message', () => {
+  // As the CLI uploads it: the starting session's background and task in the frame of another session's message, with
+  // the bare bridge sender, since the record does not name that session. The notes folder line is not uploaded.
+  const words = 'Background (from the session that started this one):\nThe parser lives in parse/.\n\nTask:\nAdd a test for empty tables.';
+  const framed = `Another Claude session sent a message:\n<cross-session-message from="bridge:">\n${words}\n</cross-session-message>`;
+  const context: ConversationContext = { provider: 'claude' };
+  const read = (text: string, extra: Partial<DocViewEvent> = {}) => agentExchangeOf(event({ role: 'user', blocks: [{ type: 'text', text }], ...extra }), context);
+  assert.deepEqual(read(framed, { agent_message: true, agent_author: 'bridge:' }), { kind: 'received', direction: 'in', label: 'fromSession', peer: 'bridge:', text: words });
+  assert.deepEqual(read('[A message from another Claude session]', { agent_message: true, agent_author: 'bridge:' }),
+    { kind: 'received', direction: 'in', label: 'fromSession', peer: 'bridge:', text: '[A message from another Claude session]' });
+});

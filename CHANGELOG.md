@@ -133,6 +133,17 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   It comes with the same content version, `content-4`, as the change to paths
   above, so the conversations are built once more only once for both.
 
+- When a session starts another in the Claude desktop app, the new session's
+  first message ("Background (from the session that started this one)", the
+  starting session's background and task, and the shared notes folder) is
+  uploaded as a message from another Claude session instead of a prompt the
+  person typed. It keeps its words, or is one stub line when
+  `segments.peer_messages` is off, and the line naming the shared notes
+  folder (a path of this computer) is left out either way. Branch and session
+  summaries leave it out. It comes with the same content version,
+  `content-4`, as the changes to paths and to Codex's context above, so the
+  conversations are built once more only once for all three.
+
 - A public repository no longer counts toward its space's shared storage
   (Pro's 10 GiB a seat, or a plan the operator provisioned), as it already
   had no limit of its own: its uploads are no longer refused when the space

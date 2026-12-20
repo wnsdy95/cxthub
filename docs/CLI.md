@@ -664,6 +664,16 @@ The conversation is uploaded in documents, one or more per session:
   the personal one in the Codex home included. The instructions a repository
   holds are already in it. The conversation view shows the line collapsed like
   any other notice. What you typed in the same message stays yours.
+- When a session starts another in the Claude desktop app, the new session's
+  first message is written by the app: "Background (from the session that
+  started this one)", the starting session's background and task, and a line
+  naming a shared notes folder on this computer. Nothing of it is typed by
+  you, so it is uploaded as a message from another Claude session, like the
+  ones above: with its words, or as a one-line stub when
+  `segments.peer_messages` is off. The notes folder line is never uploaded.
+  The reminders Claude Code puts before it stay notices. Only a message of
+  exactly that shape is read this way; one that merely quotes its lines stays
+  yours.
 - A part of the conversation is sealed where the bytes of its records, as the
   tool keeps them and with the messages queued before them, reach 4 MiB. A
   sealed part is one document and never changes while records are read the
