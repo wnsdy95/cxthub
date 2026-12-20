@@ -145,8 +145,9 @@ would need both added to `Access-Control-Allow-Headers` in
 
 ## Product analytics (PostHog)
 
-The web app sends **page views** and the **product events** listed below, and
-nothing else. Events are sent from the web app only; the servers send none.
+The web app sends **page views**, the **product events** listed below and,
+from the date below, **web vitals**, and nothing else. Events are sent from
+the web app only; the servers send none.
 
 A page view is sent when the visitor opens a page, each time its path
 changes, and when a repository page changes tab. Every event carries the
@@ -156,6 +157,43 @@ on another site is reduced to that site's origin.
 The rest of an event is the browser and system family (`Chrome`, `Linux`,
 `Desktop`), the SDK's version, random identifiers of the visit and the page
 view, and, for a product event, the properties listed for it.
+
+### Location
+
+PostHog derives an approximate location from the connection an event
+arrives on (its GeoIP enrichment, `$geoip_*`), and the IP address is
+discarded (**Discard client IP data**, below). The web app sends no location
+of its own. The banner and the terms say so.
+
+- **Events from 20 December 2026 on** keep only the **country** (and its
+  continent), the **region** (first-level subdivision) and the **time zone**:
+  a transformation in the PostHog project drops every other `$geoip_*`
+  property, and its `$set` and `$set_once` copies.
+- **Events recorded before then** may also hold an approximate city-level
+  location (city, postal code, coordinates). PostHog cannot remove single
+  properties from stored events, so they stay until they expire under the
+  project's retention period (one year on the current plan, and PostHog's
+  cleanup can take up to about two more months).
+
+### Web vitals
+
+From the date the collection begins (below), every visitor's page loads
+report web vitals (`$web_vitals`): LCP, CLS, FCP, INP and TTFB, each with its
+value, delta, rating (`good`, `needs-improvement`, `poor`), navigation type
+and the page's route template. Attribution, which would name page elements,
+and network timing are off; the metric's own ID, the navigation URL and its
+entries are dropped. The observers are bundled with the SDK's chunk
+(`posthog-js/dist/web-vitals`), so nothing is fetched from PostHog. Do Not
+Track and Global Privacy Control turn them off with everything else.
+
+### When the new collection begins
+
+Web vitals, and the clicks, heatmaps and masked screen recording that the
+terms describe for visitors who consent, begin on the date the current terms
+take effect (`LEGAL_EFFECTIVE_DATE` in `frontend/web/src/legal.ts`), at
+midnight in Seoul (`frontend/web/src/telemetry/collectionStart.ts`). A build
+merged and deployed earlier collects none of it until then. The page reads
+the date when it loads.
 
 ### Event taxonomy
 
@@ -240,7 +278,7 @@ there, and the scrubber reads the same list. Change this table with it.
   which posthog-js applies to both): with either, nothing is sent, and the
   banner is not shown.
 - **Off:** autocapture, page-leave events, rage and dead clicks, heatmaps,
-  exception capture, web vitals, Session Recording, surveys, product tours,
+  exception capture, web vitals until the date above, Session Recording, surveys, product tours,
   conversations, web experiments, feature flags and remote configuration, the
   toolbar, URL fragments, referrer and campaign storage, and loading any script
   from PostHog (`disable_external_dependency_loading`).
@@ -249,7 +287,10 @@ there, and the scrubber reads the same list. Change this table with it.
 
 `frontend/web/src/telemetry/analyticsScrub.ts` is a `before_send` allow-list:
 
-- an event that is neither a page view nor listed in `events.ts` is dropped;
+- an event that is neither a page view, web vitals nor listed in `events.ts`
+  is dropped;
+- web vitals keep, for each listed metric, only its numbers, rating,
+  navigation type and route template;
 - an event is rebuilt from the listed SDK properties, with every address a
   route template;
 - a product event keeps only the properties `events.ts` lists **for that
@@ -259,15 +300,19 @@ there, and the scrubber reads the same list. Change this table with it.
 
 `frontend/web/tests/analytics-scrub.test.ts` fails if `/alice/private-repo`, a
 query value, a fragment, a title, an e-mail address or a property that is not
-listed appears in what is sent; `analytics-consent.test.ts` covers the choice
-and the privacy signals.
+listed appears in what is sent; `analytics-web-vitals.test.ts` does the same
+for web vitals and covers the start date; `analytics-consent.test.ts` covers
+the choice and the privacy signals.
 
 The Content Security Policy is unchanged: events go to the same PostHog host,
 and no script is loaded from it.
 
 In the PostHog project, turn on **Discard client IP data**: the SDK's `ip`
 option no longer has an effect, and the address a request came from is stored
-unless the project is told not to.
+unless the project is told not to. GeoIP still fills `$geoip_*` with it on
+(checked). Keep the project's transformation that drops every `$geoip_*`
+property except the country and continent codes and names, the first
+subdivision's code and name and the time zone (see Location).
 
 ## Operating the Sentry project
 

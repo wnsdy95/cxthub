@@ -9,6 +9,18 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- The analytics banner, the terms' personal-data article and
+  `docs/TELEMETRY.md` now say that PostHog derives an approximate location
+  (country, region and time zone) from the connection and that the IP address
+  is discarded, which is already the case. The web app reports page-load
+  timings (web vitals: LCP, CLS, FCP, INP, TTFB) for every visitor, by route
+  template and without attribution, from the day the terms take effect,
+  which moves to 2026-12-28 (seven days after this change). The terms also
+  describe, for visitors who consent, clicks, heatmaps and a
+  masked screen recording, which later releases turn on from the same day.
+  The observers are bundled, so nothing is loaded from PostHog and the
+  Content Security Policy does not change.
+
 - cxthub.io now tells search engines and link previews what each page is. The
   page declares English and carries a title, a description and Open Graph
   and Twitter card text; on each navigation the public
@@ -55,7 +67,7 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   and withdrawing deletes the stored ID. Still no cookie, no `identify` and
   no person profile. The terms' personal-data article (art. 11) describes
   the ID, the choice and how to withdraw it, and the terms' effective date
-  moves to 2026-12-27, seven days after this change. No server or
+  moves to a week after this change (2026-12-28, see above). No server or
   environment variable changes.
 - A commit that no session made, by hand or by another tool, now opens the
   work it holds: cxt links it to a session whose Claude Code writing calls
