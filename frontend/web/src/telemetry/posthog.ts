@@ -5,14 +5,22 @@ import type { AnalyticsConfig } from './analytics';
 import { scrubCapture } from './analyticsScrub';
 
 /**
- * Starts the SDK with everything that stores, records, loads or captures on its own turned off. Page views are sent by
- * hand (capturePageView), never identified, and cut down by scrubCapture before they leave.
+ * Where the SDK keeps its anonymous identity. Without the visitor's consent (consent.ts) it is page memory only, for
+ * one page load. With it, localStorage, so that a funnel can span visits; never a cookie.
  */
-export function initPostHog(config: AnalyticsConfig): void {
+function persistenceFor(storesId: boolean): 'localStorage' | 'memory' {
+  return storesId ? 'localStorage' : 'memory';
+}
+
+/**
+ * Starts the SDK with everything that stores, records, loads or captures on its own turned off. Page views and the
+ * product events of events.ts are sent by hand, never identified, and cut down by scrubCapture before they leave.
+ */
+export function initPostHog(config: AnalyticsConfig, storesId: boolean): void {
   posthog.init(config.key, {
     api_host: config.host,
-    // Cookieless without a project setting: identity lives in page memory for one page load. No cookie, no localStorage.
-    persistence: 'memory',
+    // Cookieless without a project setting. Memory until the visitor consents; then localStorage, never a cookie.
+    persistence: persistenceFor(storesId),
     person_profiles: 'identified_only', // and identify() is never called
     respect_dnt: true,
     autocapture: false,
@@ -38,6 +46,41 @@ export function initPostHog(config: AnalyticsConfig): void {
     save_campaign_params: false,
     before_send: (result) => scrubCapture(result),
   });
+}
+
+/**
+ * Follows a change of the visitor's choice in this page. posthog-js 1.458 migrates its stored properties when
+ * `persistence` changes through set_config (PostHogPersistence.update_config): memory to localStorage keeps the
+ * current anonymous ID and writes it; localStorage to memory clears the stored entry and its sessionStorage companion.
+ * Withdrawing also starts a new anonymous ID (reset) and removes any key the SDK left behind.
+ */
+export function setStoresId(storesId: boolean): void {
+  posthog.set_config({ persistence: persistenceFor(storesId) });
+  if (storesId) return;
+  posthog.reset(true);
+  removeStoredIds();
+}
+
+/** Removes every key posthog-js writes to localStorage or sessionStorage ("ph_<key>_…", "__ph_opt_in_out_<key>"). */
+export function removeStoredIds(): void {
+  for (const store of [globalThis.localStorage, globalThis.sessionStorage]) {
+    try {
+      if (!store) continue;
+      const keys: string[] = [];
+      for (let i = 0; i < store.length; i++) {
+        const key = store.key(i);
+        if (key && (key.startsWith('ph_') || key.startsWith('__ph_'))) keys.push(key);
+      }
+      for (const key of keys) store.removeItem(key);
+    } catch {
+      // Storage blocked: nothing was stored in it either.
+    }
+  }
+}
+
+/** Sends a product event (events.ts); scrubCapture keeps only its listed properties. */
+export function captureEvent(event: string, properties: Record<string, string | boolean>): void {
+  posthog.capture(event, properties);
 }
 
 /** Sends a page view for the route template of the page. */

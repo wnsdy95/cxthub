@@ -1,7 +1,11 @@
 import { useEffect } from 'react';
 import { useLocale, useT } from '../i18n';
 import { LEGAL_DOCUMENTS, LEGAL_EFFECTIVE_DATE, LEGAL_PATHS, LEGAL_VARS, OPERATOR, legalBlocks, legalDateVars, type LegalDocument } from '../legal';
+import { ConsentLink } from './ConsentBanner';
 import { MarketingFooter, MarketingHeader, MarketingLink, type SignInMode } from './MarketingChrome';
+
+/** The section on personal data, which describes the analytics choice and offers it again. */
+const PRIVACY_SECTION = 'legal.terms.s11Title';
 
 function Body({ text }: { text: string }) {
   return <>{legalBlocks(text).map((block, index) => block.list
@@ -44,6 +48,7 @@ export function LegalPage({ doc, onSignIn }: { doc: LegalDocument; onSignIn?: (m
           {document.sections.map(([title, body]) => <section key={title}>
             <h2>{t(title)}</h2>
             <Body text={t(body, LEGAL_VARS)} />
+            {title === PRIVACY_SECTION && <p><ConsentLink /></p>}
           </section>)}
           <OperatorDetails />
           <p className="legal-other">

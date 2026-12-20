@@ -42,6 +42,7 @@ import { EnterpriseAccessBanner } from './EnterpriseAccessPolicy';
 import { repositorySettingChoices, SettingChangeRequest } from './SettingChangeRequest';
 import { RepositorySidebar, RepositorySidebarToggle } from './RepositorySidebar';
 import { CopyButton, CopyCommand } from './CopyCommand';
+import { copiedSetup } from '../telemetry/events';
 import { primaryOwnerLabelKey } from '../accountText';
 
 /** Each role as the invite and role menus name it: the role and what it adds. */
@@ -277,7 +278,7 @@ export function Dashboard() {
                     <span className="setup-address">
                       <span>{t('dashboard.setupAddress')}</span>
                       <code className="repo-tag">{setupAddress}</code>
-                      <CopyButton text={setupAddress} label={t('dashboard.setupAddress')} />
+                      <CopyButton text={setupAddress} label={t('dashboard.setupAddress')} onCopy={copiedSetup('setup_address')} />
                     </span>
                   </div>
                   {activeRepo ? (
@@ -287,7 +288,7 @@ export function Dashboard() {
                     <div className="empty-box">
                       {t('dashboard.sessionsEmptyLead')}
                       <br />
-                      <CopyCommand text={`cxt setup ${setupAddress}`} />
+                      <CopyCommand text={`cxt setup ${setupAddress}`} onCopy={copiedSetup('sessions_empty')} />
                       <br />
                       {t('dashboard.sessionsEmptyTail')}
                     </div>
@@ -338,7 +339,7 @@ export function Dashboard() {
                               <span className="repo-label">{t('dashboard.setupAddress')}</span>
                               <span className="remote">{address}</span>
                             </button>
-                            <CopyButton text={address} label={t('dashboard.setupAddress')} target={(button) => button.closest('li')?.querySelector('.remote') ?? null} />
+                            <CopyButton text={address} label={t('dashboard.setupAddress')} target={(button) => button.closest('li')?.querySelector('.remote') ?? null} onCopy={copiedSetup('setup_address')} />
                             {gh && (
                               <a
                                 className="gh-link"
@@ -358,7 +359,7 @@ export function Dashboard() {
                   ) : (
                     <div className="empty-box">
                       {t('dashboard.connEmptyPre')}
-                      <CopyCommand text={`cxt setup ${setupAddress}`} />
+                      <CopyCommand text={`cxt setup ${setupAddress}`} onCopy={copiedSetup('connections_empty')} />
                       {t('dashboard.connEmptyTail')}
                     </div>
                   )}

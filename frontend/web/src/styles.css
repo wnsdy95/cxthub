@@ -1301,3 +1301,17 @@ details.memory-box > summary { cursor: pointer; color: #8957e5; list-style: reve
   .anchor-search input { flex: 1 1 0; width: 0; max-width: none; min-width: 0; }
 }
 .pricing-includes .pricing-unit { color: var(--ink); font-weight: 600; }
+
+/* The analytics choice (ConsentBanner.tsx): a bar at the foot of the page, never a modal. */
+.consent-banner { position: fixed; left: 16px; right: 16px; bottom: 16px; z-index: 60; max-width: 640px; margin: 0 auto;
+  box-sizing: border-box; padding: 16px 18px; background: var(--bg); color: var(--text); border: 1px solid var(--line);
+  border-radius: 10px; box-shadow: 0 8px 28px rgba(0, 0, 0, 0.12); }
+.consent-banner h2 { margin: 0 0 6px; font-size: 0.95rem; }
+.consent-banner h2:focus { outline: none; }
+.consent-banner h2:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
+.consent-banner p { margin: 0 0 10px; font-size: 0.85rem; }
+.consent-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.landing-footer .consent-link { background: none; border: 0; padding: 0; cursor: pointer; color: var(--muted);
+  font-family: var(--mono); font-size: 0.7rem; margin-left: 12px; }
+.landing-footer .consent-link:hover { color: var(--text); }
+.legal-document .consent-link { background: none; border: 0; padding: 0; cursor: pointer; color: inherit; font: inherit; text-decoration: underline; }

@@ -9,6 +9,7 @@ import { AppLink } from './AppLink';
 import { HeaderActions } from './HeaderActions';
 import { Logo } from './Logo';
 import { ErrorText } from './SpaceParts';
+import { track } from '../telemetry/events';
 import { canCreateInOrganization, newRepositoryVisibility, requestedOwner } from '../accountText';
 
 export function CreateRepositoryPage({ user }: { user: User }) {
@@ -40,7 +41,8 @@ export function CreateRepositoryPage({ user }: { user: User }) {
   function create(takeOverAddress: boolean) {
     if (!valid || busy || !allowed) return;
     // Read the repository list again first, so the new repository's page finds it there.
-    const open = { onSuccess: async (repository: Parameters<typeof repositoryPath>[0]) => {
+    const open = { onSuccess: async (repository: Parameters<typeof repositoryPath>[0] & { visibility?: 'private' | 'public' }) => {
+      track('repository_created', { owner_type: organization ? 'organization' : 'personal', visibility: repository.visibility === 'public' ? 'public' : 'private' });
       await qc.invalidateQueries({ queryKey: ['repositories'], refetchType: 'all' });
       navigate(repositoryPath(repository));
     } };

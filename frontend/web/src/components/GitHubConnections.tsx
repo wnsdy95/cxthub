@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '../api';
 import { githubResultKey, type GitHubOwner, type GitHubEdit } from '../github';
@@ -8,6 +8,7 @@ import { Logo } from './Logo';
 import { HeaderActions } from './HeaderActions';
 import { useMe } from '../hooks';
 import { AppLink } from './AppLink';
+import { errorCategory, track, type ErrorCategory } from '../telemetry/events';
 import { ErrorText, LoadingNote, useDateFormat } from './SpaceParts';
 
 function statusKey(status: string) {
@@ -18,6 +19,14 @@ export function GitHubConnectionsLink({ namespace }: { namespace?: string }) {
  const t = useT();
  return <button type="button" className="ghost" onClick={() => navigate('/connect/github' + (namespace ? '?namespace=' + encodeURIComponent(namespace) : ''))}>{t('github.title')}</button>;
 }
+/** The category of a failed GitHub callback, by the reason the server gave (github.ts names them). */
+export function githubFailureCategory(result: string, reason: string | null): ErrorCategory {
+ if (result === 'cancelled' || reason === 'cancelled') return 'cancelled';
+ if (reason === 'code_refused' || reason === 'app_auth' || reason === 'installation' || reason === 'permission') return 'refused';
+ if (reason === 'github_unavailable') return 'server';
+ if (reason === 'state' || reason === 'changed') return 'client';
+ return 'unknown';
+}
 export function GitHubConnectionsPage() {
  const t = useT();
  const me = useMe().data;
@@ -25,6 +34,15 @@ export function GitHubConnectionsPage() {
   refetchInterval: q => q.state.data?.owners.some(o => o.connection?.enabled && (o.connection.status === 'pending' || Date.parse(o.connection.next_sync) <= Date.now() + 30_000)) ? 30_000 : false });
  const identity = useMutation({ mutationFn: () => api.githubStart(), onSuccess: v => location.assign(v.url) });
  const params = new URLSearchParams(location.search), selected = params.get('namespace'), result = params.get('result'), resultKey = githubResultKey(result, params.get('reason'));
+ // GitHub sends the browser back here with the result of a connection: counted once per return.
+ const counted = useRef(false);
+ useEffect(() => {
+  if (counted.current || !result || !resultKey) return;
+  counted.current = true;
+  if (result === 'connected') track('github_connected', { result: 'success' });
+  else if (result === 'approval-required') track('github_connected', { result: 'pending' });
+  else track('github_connected', { result: 'failure', error_category: githubFailureCategory(result, params.get('reason')) });
+ }, [result, resultKey, params]);
  return <div className="page github-connections"><header className="topbar"><AppLink className="linkish-logo" aria-label={t('common.home')} href={me ? `/${encodeURIComponent(me.username)}` : '/'}><span className="brand sm"><Logo /></span></AppLink><div className="who">{me && <HeaderActions user={me} />}</div></header>
   <main className="github-connections-body"><h1>{t('github.title')}</h1><p className="hint">{t('github.intro')}</p>
    {resultKey && <p role="status" className={result === 'failed' ? 'err' : 'hint'}>{t(resultKey)}</p>}
@@ -69,7 +87,7 @@ function OwnerConnection({ owner }: { owner: GitHubOwner }) {
    {available && <div className="github-controls">
     <label>{t('github.remoteRepository')}<select value={external} onChange={e => setExternal(e.target.value)}><option value="">{t('github.choose')}</option>{c.repositories.filter(r => !c.bindings.some(b => b.external_id === r.id)).map(r => <option key={r.id} value={r.id}>{r.full_name}</option>)}</select></label>
     <label>{t('github.localRepository')}<select value={local} onChange={e => setLocal(e.target.value)}><option value="">{t('github.choose')}</option>{owner.context_repos.filter(r => !c.bindings.some(b => b.context_repo_id === r.id)).map(r => <option key={r.id} value={r.id}>{repositoryPath(owner.repositories.find(local => local.id === r.repository_id))} · {r.git_remote_url}</option>)}</select></label>
-    <button type="button" disabled={busy || !external || !repo?.repository_id} onClick={() => repo?.repository_id && edit.mutate({ action: 'bind', binding: { repository_id: repo.repository_id, context_repo_id: repo.id, external_id: Number(external) } })}>{t('github.bind')}</button>
+    <button type="button" disabled={busy || !external || !repo?.repository_id} onClick={() => repo?.repository_id && edit.mutate({ action: 'bind', binding: { repository_id: repo.repository_id, context_repo_id: repo.id, external_id: Number(external) } }, { onSuccess: () => track('github_repository_paired', { result: 'success' }), onError: (error) => track('github_repository_paired', { result: 'failure', error_category: errorCategory(error) }) })}>{t('github.bind')}</button>
    </div>}
    {available && !owner.context_repos.some(r => !c.bindings.some(b => b.context_repo_id === r.id)) && <p className="hint">{t('github.noLocalRepositories')}</p>}
    {owner.namespace.kind === 'organization' && <>

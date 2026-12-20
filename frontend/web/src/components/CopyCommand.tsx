@@ -41,7 +41,7 @@ export function commandBreaks(text: string): string[] {
  * permission), the text on the page is selected and the button says how to copy it with the keyboard.
  * `target` finds that text from the button; by default it is the `code` beside the button.
  */
-export function CopyButton({ text, label, target }: { text: string; label?: string; target?: (button: HTMLButtonElement) => Element | null }) {
+export function CopyButton({ text, label, target, onCopy }: { text: string; label?: string; target?: (button: HTMLButtonElement) => Element | null; onCopy?: (outcome: CopyOutcome) => void }) {
   const t = useT();
   const [outcome, setOutcome] = useState<CopyOutcome | null>(null);
   useEffect(() => {
@@ -55,7 +55,7 @@ export function CopyButton({ text, label, target }: { text: string; label?: stri
         onClick={(event) => {
           const button = event.currentTarget;
           const element = target ? target(button) : button.parentElement?.querySelector('code') ?? null;
-          void copyOrSelect(text, element).then(setOutcome);
+          void copyOrSelect(text, element).then((result) => { setOutcome(result); onCopy?.(result); });
         }}>
         {outcome === 'copied' ? t('common.copied') : t('common.copy')}
       </button>
@@ -67,11 +67,11 @@ export function CopyButton({ text, label, target }: { text: string; label?: stri
 }
 
 /** A command in its own box: it wraps after slashes on a narrow screen, and Copy stays beside it. */
-export function CopyCommand({ text }: { text: string }) {
+export function CopyCommand({ text, onCopy }: { text: string; onCopy?: (outcome: CopyOutcome) => void }) {
   return (
     <span className="copy-command">
       <code>{commandBreaks(text).map((part, index) => <Fragment key={index}>{index > 0 && <wbr />}{part}</Fragment>)}</code>
-      <CopyButton text={text} label={text} />
+      <CopyButton text={text} label={text} onCopy={onCopy} />
     </span>
   );
 }

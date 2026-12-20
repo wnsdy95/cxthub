@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
+import { errorCategory, track } from '../telemetry/events';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ApiError, api } from '../api';
 import {
@@ -91,10 +92,20 @@ function Checkout({ space, tier, preset }: { space: BillingSpace; tier: PaidTier
   const unit = t(interval === 'monthly' ? 'pricing.perMonth' : 'pricing.perYear');
   const checkout = useMutation({
     mutationFn: () => api.billingCheckout(space.subject, tier, interval, quantity),
-    onSuccess: (redirect) => { if (!goToPayPal(redirect.approve_url)) setRefused(true); },
+    onSuccess: (redirect) => {
+      if (goToPayPal(redirect.approve_url)) return;
+      setRefused(true);
+      track('checkout_failed', { stage: 'redirect', error_category: 'refused' });
+    },
+    onError: (error) => track('checkout_failed', { stage: 'start', error_category: errorCategory(error) }),
   });
   const ready = legalLinksReady() && plan.available && quantity <= plan.terms.max_quantity;
-  const submit = (event: FormEvent) => { event.preventDefault(); if (ready) checkout.mutate(); };
+  const submit = (event: FormEvent) => {
+    event.preventDefault();
+    if (!ready) return;
+    track('checkout_started', { plan: tier, billing_period: interval, subject_type: space.subject.kind === 'namespace' ? 'space' : space.subject.kind });
+    checkout.mutate();
+  };
   let total = '', each = '';
   if (schedule) {
     const regular = usd(cycleTotal(schedule.regular, quantity));
@@ -153,6 +164,7 @@ function Quantity({ space }: { space: BillingSpace }) {
   const change = useMutation({
     mutationFn: (n: number) => api.billingQuantity(space.subject, n),
     onSuccess: async (redirect) => {
+      track('plan_changed', { plan: sub.tier, change: 'quantity_changed' });
       if (redirect.approve_url) { if (!goToPayPal(redirect.approve_url)) setRefused(true); return; }
       await qc.invalidateQueries({ queryKey: ['billing'] });
     },
@@ -222,7 +234,10 @@ function PlanControls({ space, preset, open: openFirst }: { space: BillingSpace;
   const entitled = tier !== 'free';
   const paypal = sub?.provider === 'paypal';
   const [choosing, setChoosing] = useState(openFirst);
-  const cancel = useMutation({ mutationFn: () => api.billingCancel(space.subject), onSuccess: (data) => qc.setQueryData(['billing'], data) });
+  const cancel = useMutation({ mutationFn: () => api.billingCancel(space.subject), onSuccess: (data) => {
+    qc.setQueryData(['billing'], data);
+    if (sub) track('plan_changed', { plan: sub.tier, change: 'cancelled' });
+  } });
   const active = paypal && sub.status === 'ACTIVE';
   const buys = tierFor(space);
   const canBuy = !!buys && (!entitled || (paypal && sub?.status === 'CANCELLED'));
@@ -322,7 +337,13 @@ export function BillingSettings() {
   });
   const confirm = useMutation({
     mutationFn: (id: string) => api.billingConfirm(id),
-    onSuccess: (data) => { qc.setQueryData(['billing'], data); setNotice('confirmed'); },
+    onSuccess: (data, id) => {
+      qc.setQueryData(['billing'], data);
+      setNotice('confirmed');
+      const confirmed = data.spaces.find((space) => space.subscription?.subscription_id === id)?.subscription;
+      if (confirmed) track('checkout_completed', { plan: confirmed.tier, billing_period: confirmed.interval });
+    },
+    onError: (error) => track('checkout_failed', { stage: 'confirm', error_category: errorCategory(error) }),
   });
   // PayPal sends the browser back with the subscription it approved; the
   // server reads it from PayPal before anything changes. A development
@@ -336,7 +357,10 @@ export function BillingSettings() {
     const id = query.get('subscription_id');
     const back = query.get('paypal');
     if (id) confirm.mutate(id);
-    else if (back === 'cancel') setNotice('cancelled');
+    else if (back === 'cancel') {
+      setNotice('cancelled');
+      track('checkout_failed', { stage: 'approval', error_category: 'cancelled' });
+    }
     if (id || back || query.has('tier')) replacePath('/settings/billing');
   }, [confirm]);
 

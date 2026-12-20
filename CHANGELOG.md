@@ -9,6 +9,24 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- Product analytics now counts a short list of product events from the web app
+  besides page views: sign-up and sign-in completed, repository created,
+  GitHub connected and repository paired, setup command copied, conversation
+  opened, search performed, fork started and completed, checkout started,
+  completed and failed, and plan changed. Each carries only fixed values (the
+  plan, the billing period, the result and an error category, the language
+  of the page), never a name, a path, search text or an identifier; the
+  `before_send` allow-list drops any other event, property or value. The
+  taxonomy is in `docs/TELEMETRY.md`. A banner (English and Korean) asks the
+  visitor whether PostHog may keep one random anonymous ID in `localStorage`
+  so that funnels can span visits; until they accept, after they decline,
+  and with Do Not Track or Global Privacy Control, nothing is stored, as
+  before. An “Analytics choice” link in the footer shows the choice again,
+  and withdrawing deletes the stored ID. Still no cookie, no `identify` and
+  no person profile. The terms' personal-data article (art. 11) describes
+  the ID, the choice and how to withdraw it, and the terms' effective date
+  moves to 2026-12-27, seven days after this change. No server or
+  environment variable changes.
 - A commit that no session made, by hand or by another tool, now opens the
   work it holds: cxt links it to a session whose Claude Code writing calls
   (`Edit`, `MultiEdit`, `Write`, `NotebookEdit`) named only files of the
