@@ -148,10 +148,11 @@ would need both added to `Access-Control-Allow-Headers` in
 The web app sends **page views** and the **product events** listed below, and
 nothing else. Events are sent from the web app only; the servers send none.
 
-A page view is sent when the visitor opens a page and each time its path
-changes. Every event carries the page's **route template** (`/:owner/:repo`,
-`/pricing`), never its address; the query, the fragment and the document title
-are not sent, and a referrer on another site is reduced to that site's origin.
+A page view is sent when the visitor opens a page, each time its path
+changes, and when a repository page changes tab. Every event carries the
+page's **route template** (`/:owner/:repo`, `/pricing`), never its address;
+the query, the fragment and the document title are not sent, and a referrer
+on another site is reduced to that site's origin.
 The rest of an event is the browser and system family (`Chrome`, `Linux`,
 `Desktop`), the SDK's version, random identifiers of the visit and the page
 view, and, for a product event, the properties listed for it.
@@ -172,6 +173,12 @@ one of the fixed values below; a value that is not listed is dropped.
 language of the page. PostHog's own `$pathname` and `$current_url` are the
 route template.
 
+**Page view** (`$pageview`): `locale`, as above, and on a repository page
+`tab` — `sessions`, `members`, `connections` or `settings` (the route
+template drops the query that names it; an address without one shows the
+sessions tab). A page view is sent for each new path and for each change of
+tab on the same repository page.
+
 **Error category** (`error_category`, on failures): `cancelled` (the visitor
 stopped it), `refused` (401 or 403, or the browser refused a redirect),
 `client` (another 4xx), `server` (5xx), `network`, `unknown`. It never carries
@@ -179,8 +186,8 @@ the error's text.
 
 | Event | When | Properties |
 |---|---|---|
-| `signup_completed` | An e-mail sign-up was accepted (the verification e-mail is on its way). A first sign-in with Google or GitHub cannot be told apart from a later one in the browser and counts as `login_completed`. | `method`: `email` |
-| `login_completed` | A sign-in finished and the session started. | `method`: `email`, `google`, `github` |
+| `signup_completed` | An e-mail sign-up was accepted (the verification e-mail is on its way), or a first sign-in with Google or GitHub created the account. The server says which sign-in created an account (`account_created` in its answer to `POST /api/v1/auth/session`). | `method`: `email`, `google`, `github` |
+| `login_completed` | A sign-in finished and the session started. | `method`: `email`, `google`, `github`; `new_account`: whether this sign-in created the account (for e-mail, the first sign-in after verification) |
 | `repository_created` | A CXTHub repository was created from the web app. | `owner_type`: `personal`, `organization`; `visibility`: `private`, `public` |
 | `github_connected` | GitHub sent the browser back to `/connect/github` after a connection. | `result`: `success`, `pending` (an organization owner must approve), `failure`; `error_category` |
 | `github_repository_paired` | A GitHub repository was linked to a CXTHub repository. | `result`: `success`, `failure`; `error_category` |

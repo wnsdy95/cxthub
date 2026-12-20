@@ -18,8 +18,8 @@ const BOOLEAN = [true, false] as const;
 
 /** Each event and, for each of its properties, the values it may take. */
 export const ANALYTICS_EVENTS = {
-  signup_completed: { method: ['email'] },
-  login_completed: { method: ['email', 'google', 'github'] },
+  signup_completed: { method: ['email', 'google', 'github'] },
+  login_completed: { method: ['email', 'google', 'github'], new_account: BOOLEAN },
   repository_created: { owner_type: ['personal', 'organization'], visibility: ['private', 'public'] },
   github_connected: { result: ['success', 'pending', 'failure'], error_category: ERROR_CATEGORIES },
   github_repository_paired: { result: ['success', 'failure'], error_category: ERROR_CATEGORIES },
@@ -36,6 +36,13 @@ export const ANALYTICS_EVENTS = {
 
 /** Properties every product event carries, set here rather than by the caller. */
 export const SHARED_PROPERTIES = { locale: ['en', 'ko'] } as const;
+
+/** The tabs of a repository page, which its route template does not show (they are in the query). */
+export const REPOSITORY_TABS = ['sessions', 'members', 'connections', 'settings'] as const;
+export type RepositoryTabName = typeof REPOSITORY_TABS[number];
+
+/** Properties of the page view and the values each may take: the page's language and, on a repository page, its tab. */
+export const PAGE_VIEW_PROPERTIES = { locale: SHARED_PROPERTIES.locale, tab: REPOSITORY_TABS } as const;
 
 export type AnalyticsEvent = keyof typeof ANALYTICS_EVENTS;
 type Schema<E extends AnalyticsEvent> = typeof ANALYTICS_EVENTS[E];
@@ -60,7 +67,8 @@ export function setAnalyticsSink(next: Sink | null): void {
   for (const [event, properties] of pending) next(event, properties);
 }
 
-function currentLocale(): 'en' | 'ko' {
+/** The language of the page, as every event reports it. */
+export function currentLocale(): 'en' | 'ko' {
   if (typeof document === 'undefined') return 'en';
   return document.documentElement.lang === 'ko' ? 'ko' : 'en';
 }
@@ -101,6 +109,12 @@ export function allowedValue(event: string, property: string, value: unknown): b
     Object.prototype.hasOwnProperty.call(table, key) ? (table as Record<string, readonly unknown[]>)[key] : undefined;
   const values = own(ANALYTICS_EVENTS[event], property) ?? own(SHARED_PROPERTIES, property);
   return !!values && values.includes(value);
+}
+
+/** Whether a value is one the page view's property may take. */
+export function allowedPageViewValue(property: string, value: unknown): boolean {
+  if (!Object.prototype.hasOwnProperty.call(PAGE_VIEW_PROPERTIES, property)) return false;
+  return (PAGE_VIEW_PROPERTIES as Record<string, readonly unknown[]>)[property].includes(value);
 }
 
 /** Whether this is a product event of the app. */

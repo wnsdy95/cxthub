@@ -58,3 +58,14 @@ export function routeTemplate(address: string): string {
   // The query is never given to the router: it holds session identifiers, search text and codes.
   return templateOfRoute(parseRoute(path, ''));
 }
+
+/**
+ * The tab a repository page shows, read from its address by the router: a page view names it, since the route
+ * template drops the query that holds it. A repository address that names no tab shows the sessions tab. Any other
+ * page has none.
+ */
+export function routeTab(path: string, search: string): 'sessions' | 'members' | 'connections' | 'settings' | undefined {
+  const route = parseRoute(pathOf(path), search);
+  if (route?.kind !== 'repository' && route?.kind !== 'repositoryId') return undefined;
+  return route.tab ?? 'sessions';
+}

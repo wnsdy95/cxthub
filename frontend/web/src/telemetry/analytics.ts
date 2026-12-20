@@ -5,8 +5,8 @@
 // self-hosted build stays silent by leaving them unset. What is sent is listed in docs/TELEMETRY.md: the page view,
 // named by route template, and the product events of events.ts.
 import { onConsentChange, storesAnonymousId } from './consent';
-import { setAnalyticsSink } from './events';
-import { routeTemplate } from './routeTemplate';
+import { currentLocale, setAnalyticsSink } from './events';
+import { routeTab, routeTemplate } from './routeTemplate';
 
 export interface AnalyticsConfig {
   key: string;
@@ -71,11 +71,14 @@ export function startAnalytics(): void {
       setAnalyticsSink(module.captureEvent);
       let last = '';
       // The app announces every change of address with a popstate event (route.ts), the browser's own history moves too.
+      // A new path is a new page view, and so is another tab of the same repository page.
       const view = () => {
         const path = location.pathname;
-        if (path === last) return;
-        last = path;
-        module.capturePageView(routeTemplate(path));
+        const tab = routeTab(path, location.search);
+        const key = `${path}\n${tab ?? ''}`;
+        if (key === last) return;
+        last = key;
+        module.capturePageView(routeTemplate(path), { locale: currentLocale(), ...(tab ? { tab } : {}) });
       };
       view();
       window.addEventListener('popstate', view);

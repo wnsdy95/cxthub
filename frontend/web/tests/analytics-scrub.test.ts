@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import type { CaptureResult } from 'posthog-js';
 import { PAGE_VIEW, scrubCapture, scrubPageAddress } from '../src/telemetry/analyticsScrub';
 import { ANALYTICS_EVENTS, allowedValue, errorCategory, setAnalyticsSink, track } from '../src/telemetry/events';
+import { routeTab } from '../src/telemetry/routeTemplate';
 
 const origin = 'https://cxthub.io';
 const CANARIES = ['alice', 'private-repo', 'sess-4f3a9c', 'abc123secret', 'fragment-secret', 'Secret Document Title', 'cookievalue123', 'Mozilla', 'bob@example.com'];
@@ -160,4 +161,26 @@ assert.equal(errorCategory({ status: 409 }), 'client');
 assert.equal(errorCategory(new TypeError('Failed to fetch')), 'network');
 assert.equal(errorCategory(new Error('alice')), 'unknown');
 assert.equal(allowedValue('checkout_failed', 'error_category', 'alice'), false);
+// A page view keeps its language and a repository page's tab, each only with a listed value, and nothing else of its own.
+const tabbed = scrubCapture(dirty({ properties: { ...dirty().properties, locale: 'ko', tab: 'settings' } }), origin)!;
+assert.equal(tabbed.properties.locale, 'ko');
+assert.equal(tabbed.properties.tab, 'settings');
+const oddView = scrubCapture(dirty({ properties: { ...dirty().properties, locale: 'fr', tab: 'alice', plan: 'pro' } }), origin)!;
+for (const dropped of ['locale', 'tab', 'plan']) assert.equal(dropped in oddView.properties, false, `page view ${dropped} must be dropped`);
+assert.deepEqual(leaked(tabbed), []);
+
+// The tab comes from the router: a repository page without one shows the sessions tab; other pages have none.
+assert.equal(routeTab('/alice/private-repo', ''), 'sessions');
+assert.equal(routeTab('/alice/private-repo', '?tab=members'), 'members');
+assert.equal(routeTab('/alice/private-repo', '?tab=sessions&session=claude:sess-4f3a9c'), 'sessions');
+assert.equal(routeTab('/w/abc123', '?tab=connections'), 'connections');
+assert.equal(routeTab('/pricing', '?tab=settings'), undefined);
+assert.equal(routeTab('/alice', ''), undefined);
+
+// A first Google or GitHub sign-in is a sign-up; every sign-in says whether it created the account.
+assert.equal(allowedValue('signup_completed', 'method', 'google'), true);
+assert.equal(allowedValue('signup_completed', 'method', 'github'), true);
+assert.equal(allowedValue('login_completed', 'new_account', true), true);
+assert.equal(allowedValue('login_completed', 'new_account', 'yes'), false);
+
 console.log('analytics scrub: ok');

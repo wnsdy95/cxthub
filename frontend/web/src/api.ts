@@ -16,6 +16,8 @@ const BASE = (import.meta.env.VITE_API_BASE as string | undefined) ?? '/api/v1';
 interface SessionResponse {
   user: User;
   expires_at: string;
+  /** Present, and true, only when this sign-in created the account. */
+  account_created?: boolean;
 }
 
 export interface OAuthConsentRequest {

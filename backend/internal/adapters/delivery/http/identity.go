@@ -28,7 +28,8 @@ type IdentityBackend interface {
 	RepositoryConnectionsForGitOrigin(ctx context.Context, actor, gitOrigin string) ([]app.GitOriginConnection, error)
 	// Session: IDP token exchange → server session issuance/revoke, Bearer interpretation.
 	// LoginAdmitted runs admit with the verified user ID before any write; its error is returned unchanged.
-	LoginAdmitted(ctx context.Context, idpToken, label string, admit func(context.Context, string) error) (domain.User, domain.Session, error)
+	// The boolean says whether this sign-in created the account.
+	LoginAdmitted(ctx context.Context, idpToken, label string, admit func(context.Context, string) error) (domain.User, domain.Session, bool, error)
 	Logout(ctx context.Context, sessionToken string) error
 	ResolveUser(ctx context.Context, bearer string) (domain.User, error)
 
@@ -392,9 +393,14 @@ func (s *Server) admitLogin(path string) func(context.Context, string) error {
 // --- Handlers ---
 
 // sessionResponse is the response to POST /auth/session. Session tokens are passed only via HttpOnly cookies and are not included in the body (to prevent JS exposure). The client only sees user/expires_at.
+//
+// AccountCreated is true, and only present, when this sign-in created the
+// account, so that the web app can count a first sign-in with Google or GitHub
+// as a sign-up. It names nothing but that fact.
 type sessionResponse struct {
-	User      domain.User `json:"user"`
-	ExpiresAt time.Time   `json:"expires_at"`
+	User           domain.User `json:"user"`
+	ExpiresAt      time.Time   `json:"expires_at"`
+	AccountCreated bool        `json:"account_created,omitempty"`
 }
 
 // createSession exchanges an IDP token (Authorization: Bearer) for a server session and stores it as an HttpOnly cookie (for login). If relogging (if the request includes a previous session cookie), the previous session is discarded — the cookie is overwritten by the new token, leaving an orphan session on the server without creating a new one. Other device sessions are not affected.
@@ -408,7 +414,7 @@ func (s *Server) createSession(w http.ResponseWriter, r *http.Request) {
 	if c, cerr := r.Cookie(sessionCookie); cerr == nil {
 		replaced = c.Value
 	}
-	u, sess, err := s.id.LoginAdmitted(r.Context(), idp, uaLabel(r.UserAgent()), s.admitLogin(r.URL.Path))
+	u, sess, created, err := s.id.LoginAdmitted(r.Context(), idp, uaLabel(r.UserAgent()), s.admitLogin(r.URL.Path))
 	switch {
 	case errors.Is(err, errLoginRateLimited):
 		writeRateLimited(s, w, time.Minute)
@@ -429,7 +435,7 @@ func (s *Server) createSession(w http.ResponseWriter, r *http.Request) {
 		_ = s.id.Logout(r.Context(), replaced) // clean up replaced previous session (idempotent — no-op if invalid cookie)
 	}
 	s.setSessionCookie(w, sess.Token, sess.ExpiresAt)
-	s.respond(w, sessionResponse{User: u.WithTokenActivitySetting(), ExpiresAt: sess.ExpiresAt}, nil)
+	s.respond(w, sessionResponse{User: u.WithTokenActivitySetting(), ExpiresAt: sess.ExpiresAt, AccountCreated: created}, nil)
 }
 
 // logout deletes the current session and expires the cookie.
