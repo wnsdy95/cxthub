@@ -197,3 +197,30 @@ func TestCodexContentReadsAndMasksManyParts(t *testing.T) {
 		}
 	}
 }
+
+// Read the way an upload reads it, a thread whose first turn carries Codex's
+// context gives the person's prompt as the only user message, and one line
+// for each piece of context.
+func TestCodexContentLeavesOutCodexContext(t *testing.T) {
+	home := codexContentHome(t,
+		codexContentInsert("lead", "t1", "i", 1, map[string]any{"type": "userMessage", "content": []any{map[string]any{"type": "text", "text": "# AGENTS.md instructions for /home/alex/app\n\n<INSTRUCTIONS>\nUse tabs.\n</INSTRUCTIONS>"}}})+
+			codexContentInsert("lead", "t1", "e", 2, map[string]any{"type": "userMessage", "content": []any{map[string]any{"type": "text", "text": "<environment_context>\n  <cwd>/home/alex/app</cwd>\n</environment_context>"}}})+
+			codexContentInsert("lead", "t1", "u", 3, map[string]any{"type": "userMessage", "content": []any{map[string]any{"type": "text", "text": "Add the parser."}}}))
+	read, err := NewCodexContent(home).ReadSessionParts(context.Background(), t.TempDir(), domain.SessionRecordRanges{Provider: domain.ProviderCodex, ID: "lead"},
+		[]string{"t1/i", "t1/e", "t1/u"}, domain.SessionPartResume{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	doc := domain.SessionPartsConversation(read.Parts)
+	var roles []string
+	for _, event := range doc.Events {
+		roles = append(roles, event.Role)
+	}
+	if !reflect.DeepEqual(roles, []string{"system", "system", "user"}) || doc.Events[2].Blocks[0].Text != "Add the parser." {
+		t.Fatalf("events: %+v", doc.Events)
+	}
+	raw, _ := json.Marshal(doc)
+	if strings.Contains(string(raw), "/home/alex") || strings.Contains(string(raw), "Use tabs.") {
+		t.Fatalf("the body of Codex context reached the document: %s", raw)
+	}
+}

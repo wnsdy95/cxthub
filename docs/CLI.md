@@ -655,6 +655,14 @@ The conversation is uploaded in documents, one or more per session:
   uploaded as a one-line stub that names the session instead. Changing the
   setting builds the conversations again, as a change of the masking policy
   does.
+- For Codex, the context Codex writes on your side of the conversation is a
+  notice of one line, never your prompt, and its text is not uploaded: the
+  environment context (`<environment_context>`: the working folder, shell,
+  date and network of this computer) and the instructions read from
+  `AGENTS.md` files (`# AGENTS.md instructions for …`, `<user_instructions>`),
+  the personal one in the Codex home included. The instructions a repository
+  holds are already in it. The conversation view shows the line collapsed like
+  any other notice. What you typed in the same message stays yours.
 - A part of the conversation is sealed where the bytes of its records, as the
   tool keeps them and with the messages queued before them, reach 4 MiB. A
   sealed part is one document and never changes while records are read the
