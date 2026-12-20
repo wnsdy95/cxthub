@@ -12,9 +12,9 @@ require (
 	github.com/beevik/etree v1.8.1
 	github.com/coreos/go-oidc/v3 v3.22.0
 	github.com/crewjam/saml v0.6.3
-	github.com/getsentry/sentry-go v0.50.0
+	github.com/getsentry/sentry-go v0.50.1
 	github.com/jackc/pgx/v5 v5.13.0
-	github.com/klauspost/compress v1.20.5
+	github.com/klauspost/compress v1.21.0
 	github.com/mattermost/xml-roundtrip-validator v0.1.0
 	github.com/russellhaering/goxmldsig v1.6.1
 	golang.org/x/oauth2 v0.38.0
