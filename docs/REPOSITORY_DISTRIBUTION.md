@@ -108,7 +108,7 @@ Do not replace this with skipped checks or a timeout increase.
 
 ## Authentication and owner bootstrap
 
-The dedicated `cxthub-repository-sync` GitHub App is installed on the four target
+The dedicated `cxthub-mirror-sync` GitHub App is installed on the four target
 repositories. Its App ID and private key are configured only in the source
 repository, and `REPOSITORY_SYNC_ENABLED=true` enables the gated workflow.
 Do not repurpose the product's GitHub integration App or copy an owner's PAT
@@ -535,7 +535,7 @@ before step 6, which turns the mirror on.
    move or delete a release tag.
 2. On `wnsdy95/cxthub-cli`, add two tag rulesets for `v*`: "immutable", with
    *Restrict updates* and *Restrict deletions* and no bypass; and "creation",
-   with *Restrict creations* and only the sync App `cxthub-repository-sync` in
+   with *Restrict creations* and only the sync App `cxthub-mirror-sync` in
    its bypass list. Check them with
    `gh api repos/wnsdy95/cxthub-cli/rulesets`.
 3. On this repository, limit the sync App's key to main's reviewed workflows,
