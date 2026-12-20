@@ -34,7 +34,7 @@ func (s *Server) SetGitHubConnections(g GitHubConnections, secret, returnURL str
 func (s *Server) registerGitHubRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/v1/github/connections", s.requireUser(s.githubConnectionsView))
 	mux.HandleFunc("POST /api/v1/github/requests", s.requireUser(s.githubConnectStart))
-	mux.HandleFunc("GET /api/v1/github/setup", s.requireUser(s.githubConnectSetup))
+	mux.HandleFunc("GET /api/v1/github/setup", s.githubSetupURL)
 	mux.HandleFunc("GET /api/v1/github/callback", s.requireUser(s.githubConnectCallback))
 	mux.HandleFunc("POST /api/v1/github/connections/{namespaceID}", s.requireUser(s.githubConnectionEdit))
 	mux.HandleFunc("GET /api/v1/enterprises/{enterpriseID}/github-connections", s.requireUser(s.githubEnterpriseConnections))
@@ -93,6 +93,25 @@ func (s *Server) githubConnectStart(w http.ResponseWriter, r *http.Request) {
 	u, _ := userFrom(r.Context())
 	out, err := s.githubConnections.Start(r.Context(), u.ID, body.NamespaceID, body.InstallationID)
 	s.respond(w, out, err)
+}
+
+// githubSetupURL is the App's setup URL. GitHub sends the browser here after
+// an installation, and, with "Redirect on update" on, after anyone saves the
+// installation's settings: then setup_action is update and there is no state,
+// signed in or not. That return changes nothing, and the installation_id it
+// carries, which can be forged, is not used: the browser is sent to the
+// connections page with result=updated, which says the tab can be closed.
+func (s *Server) githubSetupURL(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
+	if q.Get("setup_action") == "update" && q.Get("state") == "" {
+		if !s.githubAvailable(w) {
+			return
+		}
+		w.Header().Set("Referrer-Policy", "no-referrer")
+		http.Redirect(w, r, s.githubReturnURL+"?result=updated", http.StatusSeeOther)
+		return
+	}
+	s.requireUser(s.githubConnectSetup)(w, r)
 }
 func (s *Server) githubConnectSetup(w http.ResponseWriter, r *http.Request) {
 	if !s.githubAvailable(w) {

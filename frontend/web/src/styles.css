@@ -1114,6 +1114,21 @@ details.memory-box > summary { cursor: pointer; color: var(--purple); list-style
 .github-controls select { max-width: 100%; width: 100%; border: 1px solid var(--control-line); border-radius: 6px; background: var(--bg); color: var(--text); padding: 9px 12px; font: inherit; }
 .github-controls .github-sync-choice { flex-direction: row; align-items: center; }
 .github-missing { margin: 8px 0 0; font-size: 0.8rem; }
+.github-picker { position: relative; display: flex; flex: 1 1 230px; flex-direction: column; gap: 8px; min-width: 0; }
+.github-picker-button { display: flex; justify-content: space-between; align-items: center; gap: 8px; width: 100%; min-width: 0; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); color: var(--text); padding: 9px 12px; font: inherit; text-align: left; cursor: pointer; }
+.github-picker-button > span:first-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.github-picker-menu { position: absolute; top: 100%; left: 0; right: 0; z-index: 20; margin: 4px 0 0; padding: 4px 0; list-style: none; max-height: 280px; overflow-y: auto; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); box-shadow: 0 6px 20px rgba(0, 0, 0, 0.12); }
+.github-picker-menu button, .github-picker-menu a { display: block; width: 100%; padding: 10px 12px; border: 0; border-radius: 0; background: none; color: var(--text); font: inherit; text-align: left; text-decoration: none; overflow-wrap: anywhere; cursor: pointer; }
+.github-picker-menu button[aria-checked="true"] { font-weight: 600; }
+.github-picker-menu button:hover, .github-picker-menu button:focus, .github-picker-menu a:hover, .github-picker-menu a:focus { background: var(--hover); outline: none; }
+.github-picker-menu .github-picker-add { border-top: 1px solid var(--line); margin-top: 4px; padding-top: 4px; }
+.github-picker-empty { padding: 10px 12px; color: var(--muted, inherit); font-size: 0.85rem; }
+.github-suggestions, .github-to-add { margin-top: 20px; }
+.github-saved p { max-width: 640px; }
+.github-suggestions h4, .github-to-add h4 { margin: 0 0 4px; }
+.github-binding-list li span { min-width: 0; overflow-wrap: anywhere; }
+.github-to-add .button-link { display: inline-block; margin-top: 8px; padding: 6px 14px; border: 1px solid var(--ink); border-radius: 6px; color: var(--ink); font-weight: 500; text-decoration: none; }
+.github-to-add .button-link:hover { background: var(--hover); }
 .github-sync-choice input { width: auto; }
 .github-binding-list { list-style: none; padding: 0; }
 .github-binding-list li { display: flex; justify-content: space-between; gap: 16px; align-items: center; padding: 12px 0; border-bottom: 1px solid var(--line); }
