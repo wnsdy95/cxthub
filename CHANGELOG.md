@@ -48,6 +48,26 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- An uploaded conversation no longer shows the home folder, whose name is
+  often the person's own name, or where the repository is kept. A path inside
+  a checkout of the repository (the main working tree, a linked worktree, or
+  a Claude Code worktree under `.claude/worktrees/<name>`) is written
+  relative to that checkout's root (`src/a.go`), and any other path under the
+  home folder as `~/...`, in message text, tool inputs, tool outputs,
+  summaries and the tool's own memory, for Claude Code and Codex alike. This
+  covers the paths Claude Code adds of its own after a summary ("read the
+  full transcript at: ...") and for a large output ("saved to ..."), macOS,
+  Linux and Windows spellings, and the forms JSON escapes. Locked reasoning
+  and image bytes are not touched, and secrets are still masked. An account
+  name outside a path, such as the owner column of `ls -l`, is not hidden:
+  list it in `.cxtsecrets`. A `.cxtsecrets` that already writes the home
+  folder as `~` (`secrets.redact '~'`) gets the same result, with nothing
+  replaced twice. `cxt config segments.hide_paths off` uploads paths as the
+  tools wrote them. A session continued with `cxt segments fork` holds the
+  relative and `~` paths. The readers' content version is now `content-4`,
+  so the next automatic run builds once more the conversations of the
+  sessions whose records are still on the computer.
+
 - A message from another Claude session is uploaded with its words, masked
   like the rest of the conversation, so the conversation view shows what that
   session said rather than one line that names it. It is still stored as that

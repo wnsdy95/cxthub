@@ -17,4 +17,8 @@ package sessionrecords
 // frame that names the session, unless the repository's
 // segments.peer_messages is off (the masking policy, which is part of the
 // content epoch too, says which).
-const ContentVersion = "content-3"
+//
+// content-4: a path is written relative to the repository checkout that
+// holds it, and any other path under the home folder as ~/..., unless the
+// repository's segments.hide_paths is off (the masking policy says which).
+const ContentVersion = "content-4"

@@ -35,6 +35,10 @@ type ScrubOptions struct {
 	// (segments.peer_messages off). It is part of the policy's fingerprint
 	// only when set, so the default leaves the fingerprint as it was.
 	PeerStubs bool `json:",omitempty"`
+	// KeepLocalPaths uploads paths as the tools wrote them, home folder and
+	// all (segments.hide_paths off). It is part of the policy's fingerprint
+	// only when set, as PeerStubs is.
+	KeepLocalPaths bool `json:",omitempty"`
 }
 
 // LoadScrubOptions is a loader for the masking policy in repoRoot (default: always use the default value). It replaces the implementation that reads remotecfg with the composition root (cmd/cxt).

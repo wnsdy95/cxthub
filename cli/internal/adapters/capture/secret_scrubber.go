@@ -72,55 +72,114 @@ var entropyRunRe = regexp.MustCompile(`[A-Za-z0-9+/_=-]{40,}`)
 // redacted_summary. reasoning.locked.blob is not masked because it is already opaque
 // signature/ciphertext data, and modifying it would break full-fidelity rehydration.
 func Scrub(cir domain.CIRDocument, tier ScrubTier) domain.CIRDocument {
+	return scrubWith(cir, tier, nil)
+}
+
+// scrubWith is Scrub that also writes local paths as paths says (nil keeps
+// them). Paths are hidden whatever the tier: secrets.scrub off trusts the
+// computer with secrets, not the readers of the upload with its folders.
+func scrubWith(cir domain.CIRDocument, tier ScrubTier, paths *domain.UploadPaths) domain.CIRDocument {
 	switch tier {
 	case ScrubOff:
-		return cir
+		if paths == nil {
+			return cir
+		}
 	case ScrubStandard, ScrubStrict:
 	default:
 		tier = ScrubStandard // Default to safe base value
 	}
-	mask := func(s string) string { return maskString(s, tier) }
+	secrets := func(s string) string {
+		if tier == ScrubOff {
+			return s
+		}
+		return maskString(s, tier)
+	}
+	m := masks{text: secrets, media: secrets}
+	if paths != nil {
+		m.text = func(s string) string { return secrets(hidePaths(paths, s)) }
+	}
 	out := cir
-	out.Events = scrubEvents(cir.Events, mask)
+	out.Events = scrubEvents(cir.Events, m)
 	return out
 }
 
-func scrubEvents(input []domain.Event, mask func(string) string) []domain.Event {
+// masks are what a scrub does to a string: text to every string but the
+// bytes of an image or a document, which get media, so that a path the
+// scrub hides is never looked for in them.
+type masks struct {
+	text, media func(string) string
+}
+
+// hidePaths hides the local paths in s, except in a data: URL, whose bytes
+// are no text.
+func hidePaths(paths *domain.UploadPaths, s string) string {
+	if strings.HasPrefix(s, "data:") && strings.Contains(s[:min(len(s), 128)], ";base64,") {
+		return s
+	}
+	return paths.Hide(s)
+}
+
+func scrubEvents(input []domain.Event, m masks) []domain.Event {
 	evs := make([]domain.Event, len(input))
 	copy(evs, input)
 	for i := range evs {
 		ev := &evs[i]
 		if ev.Replacement != nil {
-			ev.Replacement = scrubEvents(ev.Replacement, mask)
+			ev.Replacement = scrubEvents(ev.Replacement, m)
 		}
 		if len(ev.Blocks) > 0 {
 			bs := make([]domain.ContentBlock, len(ev.Blocks))
 			copy(bs, ev.Blocks)
 			for j := range bs {
-				bs[j].Text = mask(bs[j].Text)
+				bs[j].Text = m.text(bs[j].Text)
 			}
 			ev.Blocks = bs
 		}
 		if ev.RedactedSummary != "" {
-			ev.RedactedSummary = mask(ev.RedactedSummary)
+			ev.RedactedSummary = m.text(ev.RedactedSummary)
 		}
 		if ev.Input != nil {
-			ev.Input = maskValue(ev.Input, mask).(map[string]interface{})
+			ev.Input = maskValue(ev.Input, m).(map[string]interface{})
 		}
 		if ev.Output != nil {
-			ev.Output = maskValue(ev.Output, mask)
+			ev.Output = maskValue(ev.Output, m)
 		}
 	}
 	return evs
 }
 
 // ScrubDoc is a common entry point for executing Scrub based on the repoRoot setting (secrets.scrub — off|standard|strict, default standard).
+// It also writes the local paths in what is uploaded relative to the
+// repository's checkouts or under ~ (domain.UploadPaths), unless the
+// repository keeps them (segments.hide_paths off).
 func ScrubDoc(cir domain.CIRDocument, repoRoot string) domain.CIRDocument {
-	tier := LoadScrubOptions(repoRoot).Tier
+	opt := LoadScrubOptions(repoRoot)
+	tier := opt.Tier
 	if tier == "" {
 		tier = ScrubStandard
 	}
-	return Scrub(cir, tier)
+	var paths *domain.UploadPaths
+	if !opt.KeepLocalPaths {
+		paths = UploadPathsFor(repoRoot)
+	}
+	return scrubWith(cir, tier, paths)
+}
+
+// LoadLocalPaths names, for repoRoot, the roots of the repository's
+// checkouts (its main working tree and linked worktrees) and the home folder
+// of the person on this computer. The composition root (cmd/cxt) replaces
+// it with one that asks Git and the system; the default knows only repoRoot.
+var LoadLocalPaths = func(repoRoot string) (roots []string, home string) {
+	if repoRoot == "" {
+		return nil, ""
+	}
+	return []string{repoRoot}, ""
+}
+
+// UploadPathsFor is what hides the local paths of repoRoot's conversations.
+func UploadPathsFor(repoRoot string) *domain.UploadPaths {
+	roots, home := LoadLocalPaths(repoRoot)
+	return domain.NewUploadPaths(roots, home)
 }
 
 func maskString(s string, tier ScrubTier) string {
@@ -192,20 +251,26 @@ func shannonEntropy(s string) float64 {
 	return e
 }
 
-func maskValue(v interface{}, mask func(string) string) interface{} {
+func maskValue(v interface{}, m masks) interface{} {
 	switch t := v.(type) {
 	case string:
-		return mask(t)
+		return m.text(t)
 	case map[string]interface{}:
-		m := make(map[string]interface{}, len(t))
+		_, media := t["media_type"]
+		out := make(map[string]interface{}, len(t))
 		for k, vv := range t {
-			m[k] = maskValue(vv, mask)
+			if data, ok := vv.(string); ok && media && k == "data" {
+				// The bytes of an image or a document (base64).
+				out[k] = m.media(data)
+				continue
+			}
+			out[k] = maskValue(vv, m)
 		}
-		return m
+		return out
 	case []interface{}:
 		l := make([]interface{}, len(t))
 		for i, vv := range t {
-			l[i] = maskValue(vv, mask)
+			l[i] = maskValue(vv, m)
 		}
 		return l
 	default:

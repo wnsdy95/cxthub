@@ -184,7 +184,11 @@ the same rules and sends only what changed. A hook cannot stop a Git command
 or an agent.
 
 Conversations are masked before they leave the computer: first the values
-listed in `.cxtsecrets`, then the pattern scrub of the configured tier.
+listed in `.cxtsecrets`, then the local paths (a path in a checkout of the
+repository is written relative to it, any other path under the home folder as
+`~/...`, unless `segments.hide_paths` is off), then the pattern scrub of the
+configured tier. Paths are hidden whatever the tier. All three steps run in
+`capture.ScrubDoc` for Claude Code and Codex alike.
 
 The CLI and backend are separate Go modules with no shared package. A parity
 test (`go test -tags monorepo ./internal/domain` in `cli/`) keeps the files

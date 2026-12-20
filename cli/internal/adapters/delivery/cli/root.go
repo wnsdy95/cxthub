@@ -299,6 +299,24 @@ func Run(c *Container, args []string) error {
 				fmt.Println("segments.peer_messages = off")
 			}
 			return nil
+		case "segments.hide_paths":
+			// Whether a path in an uploaded conversation is written relative
+			// to the repository's checkout or under ~ (on), or as the tools
+			// wrote it, home folder and all (off). "default" returns to on.
+			if hasVal {
+				if val == "default" {
+					val = ""
+				}
+				if err := remotecfg.SetSegmentsHidePaths(ctx, cwd, val); err != nil {
+					return err
+				}
+			}
+			if remotecfg.SegmentsHidePaths(cwd) {
+				fmt.Println("segments.hide_paths = on (default)")
+			} else {
+				fmt.Println("segments.hide_paths = off")
+			}
+			return nil
 		case "secrets.scrub":
 			// Pattern scrub tier (off|standard|strict). Use "default" to return to standard.
 			if hasVal {
@@ -349,7 +367,7 @@ func Run(c *Container, args []string) error {
 			}
 			return nil
 		default:
-			return fmt.Errorf("supported keys: segments.auto | segments.computer | segments.peer_messages | capture.identity | secrets.scrub | secrets.redact | secrets.minlen")
+			return fmt.Errorf("supported keys: segments.auto | segments.computer | segments.peer_messages | segments.hide_paths | capture.identity | secrets.scrub | secrets.redact | secrets.minlen")
 		}
 
 	case "login":

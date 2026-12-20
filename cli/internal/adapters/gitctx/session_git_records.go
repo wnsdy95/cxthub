@@ -350,3 +350,20 @@ func fullCommitName(sha string) bool {
 	}
 	return true
 }
+
+// WorktreeRoots names the working folders of the repository that holds dir:
+// its main worktree first, then its linked worktrees, as Git lists them and
+// as the system names them. A folder Git cannot read gives none.
+func WorktreeRoots(ctx context.Context, dir string) []string {
+	listed, err := gitRead(ctx, dir, nil, "worktree", "list", "--porcelain")
+	if err != nil {
+		return nil
+	}
+	var roots []string
+	for _, line := range strings.Split(string(listed), "\n") {
+		if root, ok := strings.CutPrefix(strings.TrimRight(line, "\r"), "worktree "); ok && root != "" {
+			roots = append(roots, filepath.Clean(filepath.FromSlash(root)))
+		}
+	}
+	return roots
+}

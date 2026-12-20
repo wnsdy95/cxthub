@@ -2,6 +2,7 @@ package domain
 
 import (
 	"regexp"
+	"slices"
 	"strings"
 )
 
@@ -405,8 +406,37 @@ func WithoutLocalPaths(text string, homes ...string) string {
 		text = withoutHome(text, home)
 	}
 	text = encodedFolderName.ReplaceAllString(text, "${1}<project>")
-	text = driveHome.ReplaceAllString(text, "${1}~")
-	return unixHome.ReplaceAllString(text, "${1}~")
+	text = withoutAnyHome(driveHome, text)
+	return withoutAnyHome(unixHome, text)
+}
+
+// sharedFolders are folders under /Users or C:\Users that hold no account:
+// macOS puts files every account shares in /Users/Shared, and Windows its
+// Public and Default profiles beside the accounts.
+var sharedFolders = []string{"shared", "public", "default", "all users"}
+
+// withoutAnyHome writes the homes home matches as ~, its first group kept,
+// and leaves a folder in sharedFolders as it is.
+func withoutAnyHome(home *regexp.Regexp, text string) string {
+	matches := home.FindAllStringSubmatchIndex(text, -1)
+	if matches == nil {
+		return text
+	}
+	var out strings.Builder
+	out.Grow(len(text))
+	last := 0
+	for _, m := range matches {
+		match := text[m[0]:m[1]]
+		name := match[strings.LastIndexAny(match, `/\`)+1:]
+		if slices.ContainsFunc(sharedFolders, func(shared string) bool { return strings.EqualFold(name, shared) }) {
+			continue
+		}
+		out.WriteString(text[last:m[3]])
+		out.WriteByte('~')
+		last = m[1]
+	}
+	out.WriteString(text[last:])
+	return out.String()
 }
 
 // HomeSpellings returns the ways tools write a home folder: as the system
