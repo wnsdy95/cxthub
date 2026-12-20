@@ -559,9 +559,14 @@ export interface PushOriginView { collectors: PushCollector[]; pushes: PushOrigi
 /**
  * Whether the server reads the repository on GitHub through the GitHub App. `connected`: an installation in
  * use was told to read it. `not_connected`: it is not. `not_configured`: the server has
- * no GitHub App. `connect_url` is the page where a maintainer of the repository connects it.
+ * no GitHub App. `connect_url` is the page where the repository is paired. A maintainer of the repository is also told,
+ * while it is connected, `github_repository` (the repository on GitHub it is read from) and `connected_through` (the
+ * CXTHub owner space whose connection pairs it); older servers send neither.
  */
-export interface GitHubRepositoryConnection { state: 'connected' | 'not_connected' | 'not_configured'; connect_url?: string }
+export interface GitHubRepositoryConnection {
+  state: 'connected' | 'not_connected' | 'not_configured'; connect_url?: string;
+  github_repository?: string; connected_through?: string;
+}
 export interface RemoteBranch { name: string; sha: string }
 export interface RemotePull {
   number: number; title: string; state: 'open' | 'closed' | 'merged'; head_ref: string; head_sha: string; base_ref: string;

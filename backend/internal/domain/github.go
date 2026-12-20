@@ -73,9 +73,24 @@ const (
 // GitHubRepositoryConnection is what a reader of a repository is told about
 // its connection with GitHub. ConnectURL is the page where a maintainer of
 // the repository connects it; a server without a GitHub App has no such page.
+//
+// GitHubRepository and ConnectedThrough are told to a maintainer of the
+// repository only, and only while it is connected: the repository on GitHub
+// it is read from, and the CXTHub owner space (a person or an organization)
+// whose connection pairs it. Older servers send neither.
 type GitHubRepositoryConnection struct {
-	State      GitHubRepositoryState `json:"state"`
-	ConnectURL string                `json:"connect_url,omitempty"`
+	State            GitHubRepositoryState `json:"state"`
+	ConnectURL       string                `json:"connect_url,omitempty"`
+	GitHubRepository string                `json:"github_repository,omitempty"`
+	ConnectedThrough string                `json:"connected_through,omitempty"`
+}
+
+// GitHubRepositoryPairing is the pairing through which the server reads a
+// repository on GitHub, and the CXTHub owner space whose connection pairs it.
+type GitHubRepositoryPairing struct {
+	Connected        bool
+	GitHubRepository string
+	ConnectedThrough string
 }
 
 // These records never cross the HTTP boundary. PKCE/state are server-side,

@@ -218,15 +218,31 @@ that gives the reader of GitHub its credential, so a repository is told as
 connected exactly while the server reads it with the installation.
 
 Except on a server without a GitHub App the answer carries `connect_url`, the
-GitHub connections page, where a maintainer of the repository connects it
-through an installation they manage. A repository that is not connected is
-said in three places:
+GitHub connections page, where the repository is paired through an
+installation the person manages. While the repository is connected, a
+maintainer of it is also told `github_repository` (the repository on GitHub it
+is read from) and `connected_through` (the slug of the CXTHub owner space,
+a person or an organization, whose connection pairs it); anyone else, and a
+server from before, gets neither. Settings shows them in its GitHub section.
+
+A repository is paired per person: whoever pairs it does so under their own
+connection, where their installation reaches the repository on GitHub. An
+organization without an installation of its own needs none for that, and the
+connections page says so on its row, pointing to the person's own connection.
+Until `cxt setup` has run once in a clone, the repository is not offered for
+pairing; the page and Settings show the order instead: clone, `cxt setup`
+(which registers the repository and ends as not connected), pair it, run
+`cxt setup` again, and make the repository public in Settings if wanted (new
+repositories start private).
+
+A repository that is not connected is said in four places:
 
 - the Sessions tab shows a member a notice with a link to that page; one who
   only views the repository is not told, and is not asked for;
 - `cxt setup` prints the line with the address and ends as not complete, with
   exit status 1, after it set up everything on the computer;
-- `cxt doctor` reports the problem `github-not-connected` with the address.
+- `cxt doctor` reports the problem `github-not-connected` with the address;
+- the repository's Settings show the steps and a link to the page.
 
 A server without a GitHub App says nothing in those places: it reads GitHub as
 the next section describes. A server from before this route answers 404, which

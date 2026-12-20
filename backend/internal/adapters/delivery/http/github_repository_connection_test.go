@@ -18,13 +18,18 @@ type repositoryGitHubConnections struct {
 	err       error
 }
 
-func (g *repositoryGitHubConnections) RepositoryConnection(_ context.Context, repo domain.ContentHash) (bool, error) {
+func (g *repositoryGitHubConnections) RepositoryPairing(_ context.Context, repo domain.ContentHash) (domain.GitHubRepositoryPairing, error) {
 	g.asked = append(g.asked, repo)
-	return g.connected, g.err
+	if !g.connected {
+		return domain.GitHubRepositoryPairing{}, g.err
+	}
+	return domain.GitHubRepositoryPairing{Connected: true, GitHubRepository: "acme/api", ConnectedThrough: "alex"}, g.err
 }
 
 // Whoever may view a repository is told whether the server reads it on GitHub
-// through the GitHub App, and where a maintainer connects it.
+// through the GitHub App, and where a maintainer connects it. Only a
+// maintainer is told which GitHub repository it is and through whose
+// connection.
 func TestGitHubRepositoryConnectionHTTP(t *testing.T) {
 	const page = "https://example.test/connect/github"
 	for _, test := range []struct {
@@ -45,6 +50,12 @@ func TestGitHubRepositoryConnectionHTTP(t *testing.T) {
 			answer: map[string]any{"state": "not_configured"}},
 		{name: "connected", method: http.MethodGet, role: domain.RoleViewer, authed: true, app: true, connected: true, status: 200,
 			answer: map[string]any{"state": "connected", "connect_url": page}},
+		{name: "connected_to_a_member", method: http.MethodGet, role: domain.RoleMember, authed: true, app: true, connected: true, status: 200,
+			answer: map[string]any{"state": "connected", "connect_url": page}},
+		{name: "connected_to_a_maintainer", method: http.MethodGet, role: domain.RoleMaintainer, authed: true, app: true, connected: true, status: 200,
+			answer: map[string]any{"state": "connected", "connect_url": page, "github_repository": "acme/api", "connected_through": "alex"}},
+		{name: "not_connected_to_a_maintainer", method: http.MethodGet, role: domain.RoleMaintainer, authed: true, app: true, status: 200,
+			answer: map[string]any{"state": "not_connected", "connect_url": page}},
 		{name: "not_connected", method: http.MethodGet, role: domain.RoleMember, authed: true, app: true, status: 200,
 			answer: map[string]any{"state": "not_connected", "connect_url": page}},
 		{name: "the_service_failed", method: http.MethodGet, role: domain.RoleViewer, authed: true, app: true, connected: true, err: domain.ErrConflict, status: 409},

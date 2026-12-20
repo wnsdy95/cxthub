@@ -37,6 +37,21 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   the ID, the choice and how to withdraw it, and the terms' effective date
   moves to 2026-12-27, seven days after this change. No server or
   environment variable changes.
+- Connecting a new repository with GitHub is now guided. The GitHub
+  connections page shows the order (clone, `cxt setup`, pair, `cxt setup`
+  again, make it public in Settings) with copy buttons where nothing is
+  waiting to be paired, naming the repository when the link carries it.
+  Repository Settings have a GitHub section: the GitHub repository it is
+  paired with and whose connection pairs it, or the steps and a link to the
+  connections page. An organization without an installation of its own no
+  longer reads as "Not connected": its row says each person pairs repositories
+  under their own connection and links to it. `cxt setup` that ends not
+  connected now prints the page and says to pair the repository there and run
+  it again. `GET /api/v1/repos/{repoID}/github-connection` adds
+  `github_repository` and `connected_through` for maintainers; older clients
+  ignore them, and a web app on an older server shows the pairing without its
+  name. The server needs a deploy for these fields.
+
 - A commit that no session made, by hand or by another tool, now opens the
   work it holds: cxt links it to a session whose Claude Code writing calls
   (`Edit`, `MultiEdit`, `Write`, `NotebookEdit`) named only files of the
@@ -124,6 +139,12 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   rights script.
 
 ### Fixed
+
+- `cxt segments doctor` reports a session that was removed from the server as
+  `removed` even after its folder moved, instead of counting it among
+  `records-gone`. The web's Archive explains that archiving only hides a
+  session, which still opens by its address, and gives the
+  `cxt segments remove` command that takes it off the server.
 
 - The Windows install script makes a download again when the connection
   drops or GitHub answers with a server error, three tries in all, instead of

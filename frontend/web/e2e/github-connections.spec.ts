@@ -40,3 +40,84 @@ test('unconfigured GitHub App reports configuration status instead of a dead ins
  await expect(page.getByText('GitHub App connections are not enabled on this server yet.')).toBeVisible();
  await expect(page.getByRole('button', { name: 'Connect GitHub App', exact: true })).toHaveCount(0);
 });
+
+const personalConnection = { namespace_id: 'ns_alex', generation: 2, enabled: true, status: 'connected', checked_at: '2026-09-25T00:00:00Z', next_sync: '2099-01-01T00:00:00Z', installation: { id: 18, account_id: 22, login: 'alex', kind: 'User', suspended: false }, repositories: [{ id: 31, account_id: 22, full_name: 'alex/demo', private: false }], bindings: [], teams: [], mappings: [], unresolved_members: 0 };
+
+test('an empty pairing list shows the steps, and an organization without an installation points to the person\'s own connection', async ({ page }, testInfo) => {
+ const errors = capturePageErrors(page);
+ const unexpected = await installApiFixture(page, ({ pathname }) => {
+  if (pathname === '/api/v1/me') return { body: { id: 'alex', email: 'alex@example.test', name: 'Alex', username: 'alex', locale: 'en' } };
+  if (pathname === '/api/v1/github/connections') return { body: { enabled: true, identity: null, owners: [
+   { namespace: { id: 'ns_alex', slug: 'alex', kind: 'user' }, connection: personalConnection, repositories: [], context_repos: [], teams: [] },
+   { namespace: { id: 'ns_dlyks', slug: 'dlyks', kind: 'organization' }, connection: null, repositories: [], context_repos: [], teams: [] },
+  ] } };
+ });
+ await page.goto('/connect/github?repository=dlyks/demo');
+ const personal = page.getByRole('region', { name: 'alex', exact: true });
+ await expect(personal.getByText('No CXTHub repository is waiting to be paired.')).toBeVisible();
+ await expect(personal.getByRole('heading', { name: 'How to pair a repository with GitHub' })).toBeVisible();
+ await expect(personal.getByText('Repository: dlyks/demo')).toBeVisible();
+ await expect(personal.locator('.copy-command code').first()).toHaveText(/^cxt setup http:\/\/127\.0\.0\.1:\d+\/dlyks\/demo$/);
+ await expect(personal.locator('.copy-command code').last()).toHaveText('cxt setup');
+ const organization = page.getByRole('region', { name: 'dlyks', exact: true });
+ await expect(organization.getByText('No installation for this organization')).toBeVisible();
+ await expect(organization.getByText('Not connected', { exact: true })).toHaveCount(0);
+ await expect(organization.getByText('You don’t need to install the GitHub App for /dlyks')).toBeVisible();
+ await expect(organization.getByRole('button', { name: 'Install for this organization' })).toBeVisible();
+ for (const scheme of ['light', 'dark'] as const) {
+  await page.emulateMedia({ colorScheme: scheme });
+  for (const [name, width, height] of [['desktop', 1280, 900], ['phone', 390, 844]] as const) {
+   await page.setViewportSize({ width, height });
+   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBeTruthy();
+   await page.screenshot({ path: testInfo.outputPath(`github-steps-${name}-${scheme}.png`), fullPage: true });
+  }
+ }
+ await organization.getByRole('button', { name: 'Go to your connection (/alex)' }).click();
+ await expect(page).toHaveURL(/\/connect\/github\?namespace=ns_alex&repository=dlyks%2Fdemo$/);
+ await expect(page.getByRole('region', { name: 'dlyks', exact: true })).toHaveCount(0);
+ expect(unexpected).toEqual([]); expect(errors).toEqual([]);
+});
+
+test('repository Settings say which GitHub repository it is paired with, or how to pair it', async ({ page }, testInfo) => {
+ const errors = capturePageErrors(page);
+ const repository = { id: 'repository-demo', name: 'demo', slug: 'demo', owner_id: 'alex', effective_role: 'owner', owner_username: 'alex', visibility: 'private' };
+ let paired = false;
+ const unexpected = await installApiFixture(page, ({ method, pathname }) => {
+  if (method !== 'GET') return undefined;
+  if (pathname === '/api/v1/me') return { body: { id: 'alex', username: 'alex', locale: 'en', email: 'alex@example.test' } };
+  if (pathname === '/api/v1/repositories') return { body: [repository] };
+  if (pathname.endsWith('/members')) return { body: [{ repository_id: repository.id, user_id: 'alex', role: 'owner' }] };
+  if (pathname.endsWith('/invites')) return { body: [] };
+  if (pathname === '/api/v1/repos') return { body: [{ id: 'repo-demo', remote_url: 'https://cxthub.example/alex/demo', git_remote_url: 'https://github.com/alex/demo', default_branch: 'main' }] };
+  if (pathname === '/api/v1/repos/repo-demo/github-connection') return { body: paired
+   ? { state: 'connected', connect_url: 'https://cxthub.example/connect/github', github_repository: 'alex/demo', connected_through: 'alex' }
+   : { state: 'not_connected', connect_url: 'https://cxthub.example/connect/github' } };
+  if (pathname === `/api/v1/repositories/${repository.id}/storage`) return { body: { scope: 'repository', plan: 'free', current_bytes: 0, limit_bytes: 2 ** 30, state: 'active', repository_bytes: 0, space_visible: false, can_upgrade: true } };
+  if (pathname.includes('/settings/') || pathname.endsWith('/secrets')) return { body: null };
+  if (pathname === '/api/v1/github/connections') return { body: { enabled: true, identity: null, owners: [] } };
+  return undefined;
+ });
+ await page.goto('/alex/demo?tab=settings');
+ const section = page.locator('.repository-github');
+ await expect(section.getByText('Not paired with a GitHub repository yet.')).toBeVisible();
+ await expect(section.getByRole('heading', { name: 'How to pair a repository with GitHub' })).toBeVisible();
+ for (const scheme of ['light', 'dark'] as const) {
+  await page.emulateMedia({ colorScheme: scheme });
+  for (const [name, width, height] of [['desktop', 1280, 900], ['phone', 390, 844]] as const) {
+   await page.setViewportSize({ width, height });
+   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBeTruthy();
+   await section.screenshot({ path: testInfo.outputPath(`settings-github-${name}-${scheme}.png`) });
+  }
+ }
+ paired = true;
+ await page.reload();
+ await expect(section.getByText('Paired with alex/demo · Connected by /alex')).toBeVisible();
+ await section.screenshot({ path: testInfo.outputPath('settings-github-paired.png') });
+ await page.emulateMedia({ colorScheme: 'light' });
+ await page.setViewportSize({ width: 1280, height: 900 });
+ paired = false;
+ await page.reload();
+ await section.getByRole('button', { name: 'Open GitHub connections' }).click();
+ await expect(page).toHaveURL(/\/connect\/github\?repository=alex%2Fdemo$/);
+ expect(unexpected).toEqual([]); expect(errors).toEqual([]);
+});

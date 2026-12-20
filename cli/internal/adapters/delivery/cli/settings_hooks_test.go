@@ -106,8 +106,8 @@ func TestSetupFailsWhenAStepFailed(t *testing.T) {
 	}{
 		{0, false, ""},
 		{2, false, "not complete: 2 step(s) failed"},
-		{0, true, "not connected to GitHub — a maintainer of the repository connects it at https://example.test/connect; everything on this computer is set up"},
-		{1, true, "1 step(s) failed, each marked ✗ above; fix what each says and run cxt setup again; and this repository is not connected to GitHub"},
+		{0, true, "not connected to GitHub — open https://example.test/connect, pair the repository there, then run cxt setup again; everything on this computer is set up"},
+		{1, true, "1 step(s) failed, each marked ✗ above; fix what each says and run cxt setup again; and this repository is not connected to GitHub — open https://example.test/connect, pair the repository there, then run cxt setup again"},
 	} {
 		err := setupOutcome(tc.failed, tc.githubMissing, "https://example.test/connect")
 		if (tc.want == "") != (err == nil) || (err != nil && !strings.Contains(err.Error(), tc.want)) {

@@ -383,12 +383,12 @@ func setupOutcome(failed int, githubMissing bool, connectGitHubAt string) error 
 	if failed > 0 {
 		also := ""
 		if githubMissing {
-			also = fmt.Sprintf("; and this repository is not connected to GitHub — a maintainer of the repository connects it at %s", connectGitHubAt)
+			also = fmt.Sprintf("; and this repository is not connected to GitHub — open %s, pair the repository there, then run cxt setup again", connectGitHubAt)
 		}
 		return fmt.Errorf("not complete: %d step(s) failed, each marked ✗ above; fix what each says and run cxt setup again%s", failed, also)
 	}
 	if githubMissing {
-		return fmt.Errorf("not complete: this repository is not connected to GitHub — a maintainer of the repository connects it at %s; everything on this computer is set up", connectGitHubAt)
+		return fmt.Errorf("not complete: this repository is not connected to GitHub — open %s, pair the repository there, then run cxt setup again; everything on this computer is set up", connectGitHubAt)
 	}
 	return nil
 }
@@ -411,7 +411,7 @@ func setupGitHubLine(connection domain.GitHubRepositoryConnection, err error) (s
 	case connection.State == domain.GitHubRepositoryConnected:
 		return setupDone, "GitHub connected (the server reads what is pushed through the GitHub App)"
 	case connection.State == domain.GitHubRepositoryNotConnected:
-		return setupMissing, "GitHub is not connected — a maintainer of the repository connects it at " + connection.ConnectURL
+		return setupMissing, "GitHub is not connected — the repository is registered on the server; open " + connection.ConnectURL + ", pair the repository there (under your own GitHub connection), then run cxt setup again"
 	}
 	return "", ""
 }

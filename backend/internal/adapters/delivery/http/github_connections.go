@@ -23,7 +23,7 @@ type GitHubConnections interface {
 	Edit(context.Context, string, string, int64, string, domain.GitHubBinding, domain.GitHubTeamMapping) error
 	Enterprise(context.Context, string, string) ([]app.GitHubEnterpriseConnection, error)
 	Receive(context.Context, string, string, []byte) error
-	RepositoryConnection(context.Context, domain.ContentHash) (bool, error)
+	RepositoryPairing(context.Context, domain.ContentHash) (domain.GitHubRepositoryPairing, error)
 }
 
 func (s *Server) SetGitHubConnections(g GitHubConnections, secret, returnURL string) {
@@ -66,10 +66,16 @@ func (s *Server) getGitHubConnection(w http.ResponseWriter, r *http.Request) {
 		s.respond(w, domain.GitHubRepositoryConnection{State: domain.GitHubAppNotConfigured}, nil)
 		return
 	}
-	connected, err := s.githubConnections.RepositoryConnection(r.Context(), s.repoID(r))
+	pairing, err := s.githubConnections.RepositoryPairing(r.Context(), s.repoID(r))
 	view := domain.GitHubRepositoryConnection{State: domain.GitHubRepositoryNotConnected, ConnectURL: s.githubReturnURL}
-	if connected {
+	if pairing.Connected {
 		view.State = domain.GitHubRepositoryConnected
+		// Which GitHub repository it is, and through whose connection, is
+		// told to whoever maintains the repository: a reader of a public
+		// repository is told only that it is connected.
+		if err == nil && s.checkRepoRole(r.Context(), s.repoID(r), domain.RoleMaintainer) == nil {
+			view.GitHubRepository, view.ConnectedThrough = pairing.GitHubRepository, pairing.ConnectedThrough
+		}
 	}
 	s.respond(w, view, err)
 }

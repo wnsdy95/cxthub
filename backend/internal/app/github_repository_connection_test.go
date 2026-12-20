@@ -103,6 +103,14 @@ func TestRepositoryConnectionIsWhatTheReaderOfGitHubIsGiven(t *testing.T) {
 	}
 	expect("a bound repository", repo.ID, true)
 	expect("another repository of the same owner", other.ID, false)
+	// A maintainer is told which repository on GitHub it is read from, and
+	// through whose connection.
+	if pairing, err := g.RepositoryPairing(ctx, repo.ID); err != nil || pairing != (domain.GitHubRepositoryPairing{Connected: true, GitHubRepository: "acme/api", ConnectedThrough: f.organization.Slug}) {
+		t.Fatalf("the pairing of a bound repository: %+v %v", pairing, err)
+	}
+	if pairing, err := g.RepositoryPairing(ctx, other.ID); err != nil || pairing != (domain.GitHubRepositoryPairing{}) {
+		t.Fatalf("the pairing of a repository that is not bound: %+v %v", pairing, err)
+	}
 
 	// The installation is used only while GitHub was heard from lately.
 	edit(func(c *domain.GitHubConnection) { c.CheckedAt = time.Now().Add(-11 * time.Minute) })
