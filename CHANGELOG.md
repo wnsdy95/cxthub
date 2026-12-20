@@ -9,6 +9,16 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- cxthub.io now tells search engines and link previews what each page is. The
+  page declares English and carries a title, a description and Open Graph
+  and Twitter card text; on each navigation the public
+  pages (landing, pricing, the legal pages, profiles and public repositories)
+  set their own title, description and canonical address, and settings,
+  invitations, sign-in and other screens for one person are marked
+  `noindex`. `robots.txt` and a sitemap of the static public pages are served,
+  and a reader without JavaScript sees a short page saying what CXTHub is,
+  with links to sign up, pricing and the documentation.
+
 - Product analytics now counts a short list of product events from the web app
   besides page views: sign-up and sign-in completed, repository created,
   GitHub connected and repository paired, setup command copied, conversation
@@ -47,6 +57,10 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   so the first run after the update reads every Claude Code file once.
 
 ### Changed
+
+- The web app opens in English for everyone, whatever the browser's language.
+  Korean is still one choice away in the language switcher, which remembers
+  it, and a signed-in person's saved language still applies.
 
 - An uploaded conversation no longer shows the home folder, whose name is
   often the person's own name, or where the repository is kept. A path inside

@@ -27,6 +27,7 @@ import { MCPConsent } from './components/MCPConsent';
 import { NotFound } from './components/NotFound';
 import { loginReason, markSignIn, signInEntry, type SignInMode } from './signIn';
 import { repositoryRoleLabel } from './accountText';
+import { applyPageMeta, pageMeta } from './pageMeta';
 
 // A request an Enterprise's Require SSO policy refused, from any query or mutation, is
 // announced once on the page with the link to verify, instead of only as each part's error.
@@ -130,8 +131,14 @@ function Root() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [authed]);
 
+  // The title, description, canonical address and robots rule of the page this render shows (see pageMeta.ts).
+  // routedContent() notes whether it drew the sign-in card in place of the page; the boot loader keeps the route's own.
+  const signInShown = useRef(false);
+  useEffect(() => { applyPageMeta(pageMeta(parseRoute(), signInShown.current)); });
+
   // Boot loader only during initial session check. Without isFetched, background re-fetches (status='pending' on no data) will unmount the entire subtree, causing a remount loop.
   // A profile address (/<name>) does not wait for it: the page asks for the name alongside /me and fills in its header when /me answers.
+  signInShown.current = false;
   if (me.isLoading && !me.isFetched && parseRoute()?.kind !== 'user') return <div className="loading">…</div>;
   const content = routedContent();
   return (
@@ -148,6 +155,10 @@ function Root() {
   function routedContent() {
     const r = parseRoute();
     const reason = loginReason(r, repositoryUnavailable);
+    const signIn = () => {
+      signInShown.current = true;
+      return login;
+    };
     const login = (
       <Login
         key={forceLogin || 'login'}
@@ -156,12 +167,12 @@ function Root() {
         onBack={leaveSignIn}
       />
     );
-    if (r?.kind === 'notFound') return !authed && forceLogin ? login : <NotFound onSignIn={openSignIn} />;
+    if (r?.kind === 'notFound') return !authed && forceLogin ? signIn() : <NotFound onSignIn={openSignIn} />;
     // The same element before /me answers, signed in and signed out, so that /me answering does not draw the page again.
     if (r?.kind === 'user' && (authed || !forceLogin)) return <UserProfile username={r.username} onLogin={() => openSignIn('login')} />;
     if (!authed) {
       // Non-logged in + /<username>/<slug> → public repository: read-only view (determined by server). /login/device re-renders to approval page after login.
-      if (r?.kind === 'mcpConsent') return login;
+      if (r?.kind === 'mcpConsent') return signIn();
       if (!forceLogin && r?.kind === 'repository') {
         return <PublicBrowse route={r} onLogin={(why) => (why === 'unavailable' ? openSignInForUnavailable() : openSignIn('login'))} />;
       }
@@ -175,7 +186,7 @@ function Root() {
         // Home (/) — non-logged in: landing (CLI installation + Sign in/up + feature description). Click Login.
         return <Landing onSignIn={openSignIn} />;
       }
-      return login;
+      return signIn();
     }
     if (r?.kind === 'account') return <AccountPage user={me.data!} section={r.section} create={r.create} />;
     if (r?.kind === 'repositoryCreate') return <CreateRepositoryPage user={me.data!} />;
