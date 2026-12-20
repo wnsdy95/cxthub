@@ -2,13 +2,14 @@
 //
 // Authentication status is represented by the `me` query: success (200) → logged in, failure (401) → logged out.
 // Tokens are stored in HttpOnly cookies, which JS cannot read, so cookie validity is determined by the single judge, the `me` query on the server.
-import { errorCategory, track } from './telemetry/events';
+import { errorCategory, track, type ErrorCategory } from './telemetry/events';
 import { useEffect, useRef } from 'react';
 import { useQuery, useInfiniteQuery, useMutation, useQueryClient, keepPreviousData, queryOptions } from '@tanstack/react-query';
 import { api, type UserPatch } from './api';
 import { documentReadRetry } from './readRetry';
 import type { User } from './types';
-import { firebaseEnabled, devIdpToken, firebaseEmailIdToken, firebaseEmailSignUp, firebaseSocialIdToken, firebaseVerification, firebaseSignOut } from './auth';
+import { AuthFailure, firebaseEnabled, devIdpToken, firebaseEmailIdToken, firebaseEmailSignUp, firebaseSocialIdToken, firebaseVerification, firebaseSignOut } from './auth';
+import { AuthStepError } from './auth-flow';
 import { useT } from './i18n';
 import { useDocumentReadScope } from './documentReadScope';
 import { useDocumentEventReader } from './documentEventReader';
@@ -131,12 +132,27 @@ export function useCreateOrganizationRepository() {
     },
   });
 }
+/** The profile fields a change sets, as product analytics names them; the language is counted as locale_changed. */
+function profileFields(patch: UserPatch): ('username' | 'nickname' | 'avatar' | 'token_activity')[] {
+  const fields: ('username' | 'nickname' | 'avatar' | 'token_activity')[] = [];
+  if (patch.username !== undefined) fields.push('username');
+  if (patch.nickname !== undefined) fields.push('nickname');
+  if (patch.avatar !== undefined) fields.push('avatar');
+  if (patch.show_token_activity !== undefined) fields.push('token_activity');
+  return fields;
+}
+
 // Account settings: nickname is lightweight, while username changes URLs and repository paths.
 export function useUpdateMe() {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: (patch: UserPatch) => api.updateMe(patch),
-    onSuccess: (u) => {
+    onError: (error, patch) => {
+      const category = errorCategory(error);
+      for (const field of profileFields(patch)) track('profile_changed', { field, result: 'failure', error_category: category });
+    },
+    onSuccess: (u, patch) => {
+      for (const field of profileFields(patch)) track('profile_changed', { field, result: 'success' });
       qc.setQueryData(['me'], u);
       void qc.invalidateQueries({ queryKey: ['publicNamespace'] });
       void qc.invalidateQueries({ queryKey: ['publicUser'] }); // token activity, which a setting can hide
@@ -173,7 +189,11 @@ export function useCreateCliToken() {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: api.createCliToken,
-    onSuccess: () => qc.invalidateQueries({ queryKey: ['cli-tokens'] }),
+    onError: (error) => track('token_changed', { token_type: 'cli', action: 'created', result: 'failure', error_category: errorCategory(error) }),
+    onSuccess: () => {
+      track('token_changed', { token_type: 'cli', action: 'created', result: 'success' });
+      return qc.invalidateQueries({ queryKey: ['cli-tokens'] });
+    },
   });
 }
 export function useCliTokens(enabled: boolean) {
@@ -187,7 +207,9 @@ export function useRevokeWebSession() {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: (suffix: string) => api.revokeSession(suffix),
+    onError: (error) => track('token_changed', { token_type: 'web_session', action: 'revoked', result: 'failure', error_category: errorCategory(error) }),
     onSuccess: () => {
+      track('token_changed', { token_type: 'web_session', action: 'revoked', result: 'success' });
       qc.invalidateQueries({ queryKey: ['web-sessions'] });
       qc.invalidateQueries({ queryKey: ['me'] }); // Invalidate current session on logout.
     },
@@ -197,7 +219,11 @@ export function useRevokeCliToken() {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: (suffix: string) => api.revokeCliToken(suffix),
-    onSuccess: () => qc.invalidateQueries({ queryKey: ['cli-tokens'] }),
+    onError: (error) => track('token_changed', { token_type: 'cli', action: 'revoked', result: 'failure', error_category: errorCategory(error) }),
+    onSuccess: () => {
+      track('token_changed', { token_type: 'cli', action: 'revoked', result: 'success' });
+      return qc.invalidateQueries({ queryKey: ['cli-tokens'] });
+    },
   });
 }
 // Member management (role change · removal — owner only, allow self-exit).
@@ -614,7 +640,26 @@ export function useLogin() {
       if (created && method !== 'email') track('signup_completed', { method });
       track('login_completed', { method, new_account: created });
     },
+    onError: (error, input) => {
+      if (input.mode === 'dev') return;
+      // Asking for the verification e-mail again ends in the step that says it was sent.
+      if (input.mode === 'verification' && input.action === 'resend') {
+        const sent = error instanceof AuthStepError && error.step === 'verify-email' && error.sent;
+        track('verification_email_resent', sent ? { result: 'success' } : { result: 'failure', error_category: authErrorCategory(error) });
+        return;
+      }
+      // A step that asks for more (verify the address, give one, link the other provider) is not a failure.
+      if (error instanceof AuthStepError && (error.step === 'verify-email' || error.step === 'missing-email' || error.step === 'link-required')) return;
+      track('login_failed', { method: input.mode === 'verification' ? 'email' : input.mode, error_category: authErrorCategory(error) });
+    },
   });
+}
+
+/** The category of a sign-in error: Firebase's code (AuthFailure), the server's status, or a step that was refused. */
+function authErrorCategory(error: unknown): ErrorCategory {
+  if (error instanceof AuthFailure) return error.category;
+  if (error instanceof AuthStepError) return 'refused';
+  return errorCategory(error);
 }
 
 // useSignUp — Email sign-up. Creates account + sends authentication email only; no session exchange.
@@ -624,10 +669,11 @@ export function useSignUp() {
   return useMutation({
     mutationFn: (input: { email: string; password: string }) => firebaseEmailSignUp(input.email, input.password, t),
     onSuccess: () => track('signup_completed', { method: 'email' }),
+    onError: (error) => track('signup_failed', { method: 'email', error_category: authErrorCategory(error) }),
   });
 }
 
-export function useLogout() {
+export function useLogout(surface: 'account_menu' | 'device_page' = 'account_menu') {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: async () => {
@@ -639,6 +685,7 @@ export function useLogout() {
       if (firebaseEnabled) await firebaseSignOut();
     },
     onSuccess: async () => {
+      track('logout_completed', { surface });
       await qc.cancelQueries();
       qc.setQueryData(['me'], null);
       qc.removeQueries({ predicate: (query) => query.queryKey[0] !== 'me' });

@@ -15,6 +15,15 @@ export type ErrorCategory = typeof ERROR_CATEGORIES[number];
 const PLANS = ['basic', 'pro', 'enterprise'] as const;
 const BILLING_PERIODS = ['monthly', 'annual'] as const;
 const BOOLEAN = [true, false] as const;
+const RESULTS = ['success', 'failure'] as const;
+const SIGN_IN_METHODS = ['email', 'google', 'github'] as const;
+
+/** Where the sign-in card was opened from: a button, a page that needs an account, or its own login/sign-up switch. */
+export const AUTH_SOURCES = ['header', 'hero', 'cta_bottom', 'pricing_plan', 'profile', 'gate', 'switch'] as const;
+export type AuthSource = typeof AUTH_SOURCES[number];
+
+/** The commands and values a copy button copies, other than the setup commands and fork commands counted on their own. */
+export const COPIED_COMMANDS = ['install_unix', 'install_windows', 'login', 'upload_token', 'upload_token_env', 'upload_script', 'segments_remove', 'invitation_link'] as const;
 
 /** Each event and, for each of its properties, the values it may take. */
 export const ANALYTICS_EVENTS = {
@@ -22,8 +31,8 @@ export const ANALYTICS_EVENTS = {
   login_completed: { method: ['email', 'google', 'github'], new_account: BOOLEAN },
   repository_created: { owner_type: ['personal', 'organization'], visibility: ['private', 'public'] },
   github_connected: { result: ['success', 'pending', 'failure'], error_category: ERROR_CATEGORIES },
-  github_repository_paired: { result: ['success', 'failure'], error_category: ERROR_CATEGORIES },
-  setup_command_copied: { surface: ['sessions_empty', 'connections_empty', 'setup_guide', 'setup_address'], result: ['copied', 'selected'] },
+  github_repository_paired: { result: ['success', 'failure'], action: ['paired', 'unpaired'], error_category: ERROR_CATEGORIES },
+  setup_command_copied: { surface: ['sessions_empty', 'connections_empty', 'setup_guide', 'setup_address', 'github_setup', 'github_setup_again'], result: ['copied', 'selected'] },
   conversation_opened: { provider: ['claude', 'codex'], to_event: BOOLEAN },
   search_performed: { result: ['success', 'failure'], has_results: BOOLEAN, error_category: ERROR_CATEGORIES },
   fork_started: { has_conversations: BOOLEAN },
@@ -32,6 +41,22 @@ export const ANALYTICS_EVENTS = {
   checkout_completed: { plan: PLANS, billing_period: BILLING_PERIODS },
   checkout_failed: { stage: ['start', 'redirect', 'approval', 'confirm'], error_category: ERROR_CATEGORIES },
   plan_changed: { plan: PLANS, change: ['cancelled', 'quantity_changed'] },
+  auth_opened: { mode: ['login', 'signup'], source: AUTH_SOURCES },
+  login_failed: { method: SIGN_IN_METHODS, error_category: ERROR_CATEGORIES },
+  signup_failed: { method: ['email'], error_category: ERROR_CATEGORIES },
+  verification_email_resent: { result: RESULTS, error_category: ERROR_CATEGORIES },
+  logout_completed: { surface: ['account_menu', 'device_page'] },
+  device_approved: { result: RESULTS, error_category: ERROR_CATEGORIES },
+  mcp_app_changed: { action: ['approved', 'declined', 'revoked'], result: RESULTS, error_category: ERROR_CATEGORIES },
+  token_changed: { token_type: ['cli', 'upload', 'web_session', 'scim'], action: ['created', 'revoked'], result: RESULTS, error_category: ERROR_CATEGORIES },
+  command_copied: { command: COPIED_COMMANDS, result: ['copied', 'selected'] },
+  github_connect_started: { surface: ['identity', 'owner'] },
+  github_account_linked: { result: RESULTS, error_category: ERROR_CATEGORIES },
+  plan_selected: { plan: ['free', 'basic', 'pro', 'enterprise'], billing_period: BILLING_PERIODS, signed_in: BOOLEAN },
+  billing_period_toggled: { billing_period: BILLING_PERIODS },
+  contact_clicked: { surface: ['pricing', 'billing'] },
+  locale_changed: { locale_to: ['en', 'ko'], signed_in: BOOLEAN },
+  profile_changed: { field: ['username', 'nickname', 'avatar', 'token_activity'], result: RESULTS, error_category: ERROR_CATEGORIES },
 } as const;
 
 /** Properties every product event carries, set here rather than by the caller. */
@@ -87,6 +112,11 @@ export function track<E extends AnalyticsEvent>(event: E, properties: EventPrope
 /** The copy handler of a setup command or address: counts it with where it was and whether the browser copied it. */
 export function copiedSetup(surface: EventProperties<'setup_command_copied'>['surface']): (outcome: 'copied' | 'selected') => void {
   return (outcome) => track('setup_command_copied', { surface, result: outcome });
+}
+
+/** The copy handler of any other command or value: counts it with what it was and whether the browser copied it. */
+export function copiedCommand(command: EventProperties<'command_copied'>['command']): (outcome: 'copied' | 'selected') => void {
+  return (outcome) => track('command_copied', { command, result: outcome });
 }
 
 /** The category of an error: an API answer by its status, a network failure as such, anything else as unknown. */

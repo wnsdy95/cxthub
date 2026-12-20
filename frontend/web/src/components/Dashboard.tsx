@@ -42,7 +42,7 @@ import { EnterpriseAccessBanner } from './EnterpriseAccessPolicy';
 import { repositorySettingChoices, SettingChangeRequest } from './SettingChangeRequest';
 import { RepositorySidebar, RepositorySidebarToggle } from './RepositorySidebar';
 import { CopyButton, CopyCommand } from './CopyCommand';
-import { copiedSetup } from '../telemetry/events';
+import { copiedSetup, track } from '../telemetry/events';
 import { primaryOwnerLabelKey } from '../accountText';
 
 /** Each role as the invite and role menus name it: the role and what it adds. */
@@ -411,7 +411,7 @@ function InvitePanel({ repositoryId }: { repositoryId: string }) {
   }
 
   function copy(token: string) {
-    navigator.clipboard?.writeText(location.origin + invitePath(token));
+    void navigator.clipboard?.writeText(location.origin + invitePath(token)).then(() => track('command_copied', { command: 'invitation_link', result: 'copied' }), () => undefined);
     setCopiedTok(token);
     setTimeout(() => setCopiedTok(null), 1600);
   }

@@ -132,7 +132,7 @@ function Checkout({ space, tier, preset }: { space: BillingSpace; tier: PaidTier
         : t('billing.includes_basic', { size: bytesLabel(included) })}</p>
     {total && <p className="billing-total"><strong>{total}</strong><span className="hint">{each}</span>{promo && <span className="pricing-badge">{t('billing.promoApplied')}</span>}</p>}
     {!plan.available && <p className="warn-red">{t('billing.planUnavailable')}</p>}
-    {quantity > plan.terms.max_quantity && <p className="warn-red">{t(bySeat(tier) ? 'billing.seatsPastPlan' : 'billing.bundlesPastPlan')} <ContactLink /></p>}
+    {quantity > plan.terms.max_quantity && <p className="warn-red">{t(bySeat(tier) ? 'billing.seatsPastPlan' : 'billing.bundlesPastPlan')} <ContactLink surface="billing" /></p>}
     <p className="hint">{t('billing.paypalRegion')}</p>
     <p className="hint">{t('billing.consent')}</p>
     <LegalLinks />
@@ -185,7 +185,7 @@ function Quantity({ space }: { space: BillingSpace }) {
       <QuantityField tier={sub.tier} text={text} setText={setText} required={required} max={plan.terms.max_quantity} />
       <button type="submit" className="ghost" disabled={change.isPending || quantity === sub.quantity || quantity > plan.terms.max_quantity}>{t(change.isPending ? 'billing.applyingQuantity' : pro ? 'billing.applySeats' : 'billing.applyBundles')}</button>
     </form>
-    {quantity > plan.terms.max_quantity && <p className="warn-red">{t(pro ? 'billing.seatsPastPlan' : 'billing.bundlesPastPlan')} <ContactLink /></p>}
+    {quantity > plan.terms.max_quantity && <p className="warn-red">{t(pro ? 'billing.seatsPastPlan' : 'billing.bundlesPastPlan')} <ContactLink surface="billing" /></p>}
     <ErrorText error={change.error} />
     {refused && <p className="err" role="alert">{t('billing.redirectRefused')}</p>}
   </div>;

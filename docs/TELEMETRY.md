@@ -228,8 +228,8 @@ the error's text.
 | `login_completed` | A sign-in finished and the session started. | `method`: `email`, `google`, `github`; `new_account`: whether this sign-in created the account (for e-mail, the first sign-in after verification) |
 | `repository_created` | A CXTHub repository was created from the web app. | `owner_type`: `personal`, `organization`; `visibility`: `private`, `public` |
 | `github_connected` | GitHub sent the browser back to `/connect/github` after a connection. | `result`: `success`, `pending` (an organization owner must approve), `failure`; `error_category` |
-| `github_repository_paired` | A GitHub repository was linked to a CXTHub repository. | `result`: `success`, `failure`; `error_category` |
-| `setup_command_copied` | A `cxt setup` command or the setup address was copied. | `surface`: `sessions_empty`, `connections_empty`, `setup_guide`, `setup_address`; `result`: `copied`, `selected` (the browser did not allow copying, so the text was selected) |
+| `github_repository_paired` | A GitHub repository was linked to a CXTHub repository, or unlinked. | `result`: `success`, `failure`; `action`: `paired`, `unpaired` (events before this property was added are pairings); `error_category` |
+| `setup_command_copied` | A `cxt setup` command or the setup address was copied. | `surface`: `sessions_empty`, `connections_empty`, `setup_guide`, `setup_address`, `github_setup` and `github_setup_again` (the two steps on `/connect/github`); `result`: `copied`, `selected` (the browser did not allow copying, so the text was selected) |
 | `conversation_opened` | A conversation was opened in the sessions tab (once per conversation, not per message picked in it). | `provider`: `claude`, `codex`; `to_event`: whether it opened at a message (a search hit or a link to one) |
 | `search_performed` | A search of the sessions tab answered. | `result`: `success`, `failure`; `has_results`: boolean; `error_category` |
 | `fork_started` | The "Fork from this commit" box was opened. | `has_conversations`: whether a conversation can be continued from the commit |
@@ -238,6 +238,22 @@ the error's text.
 | `checkout_completed` | PayPal sent the browser back and the server confirmed the subscription. | `plan`; `billing_period` |
 | `checkout_failed` | Checkout did not finish. | `stage`: `start` (the server refused to start it), `redirect` (the browser refused to go to PayPal), `approval` (the visitor cancelled at PayPal), `confirm` (the server could not confirm it); `error_category` |
 | `plan_changed` | The server accepted a cancellation, or a change of seats or bundles (PayPal may still ask the subscriber to approve the change). | `plan`; `change`: `cancelled`, `quantity_changed` |
+| `auth_opened` | The sign-in card opened, or switched between sign-in and sign-up. | `mode`: `login`, `signup`; `source`: `header`, `hero`, `cta_bottom`, `pricing_plan`, `profile`, `gate` (a page that needs an account), `switch` |
+| `login_failed` | A sign-in did not finish. A step that asks for more (verify the address, give one, link the other provider) is not counted. | `method`: `email`, `google`, `github`; `error_category` (a closed popup is `cancelled`, refused credentials `refused`) |
+| `signup_failed` | An e-mail sign-up was refused. | `method`: `email`; `error_category` |
+| `verification_email_resent` | The verification e-mail was asked for again. | `result`; `error_category` |
+| `logout_completed` | The visitor signed out. | `surface`: `account_menu`, `device_page` |
+| `device_approved` | A `cxt login` device code was approved on `/login/device`, or the approval failed. | `result`; `error_category` |
+| `mcp_app_changed` | An MCP application's request was approved or declined, or the application was revoked. | `action`: `approved`, `declined`, `revoked`; `result`; `error_category` |
+| `token_changed` | A CLI token, upload token or web session was created or revoked. | `token_type`: `cli`, `upload`, `web_session`, `scim`; `action`: `created`, `revoked`; `result`; `error_category` |
+| `command_copied` | Any other command or value was copied. | `command`: `install_unix`, `install_windows`, `login` (`cxt login <token>`), `upload_token`, `upload_token_env`, `upload_script`, `segments_remove`, `invitation_link`; `result`: `copied`, `selected` |
+| `github_connect_started` | The browser left for GitHub to connect. | `surface`: `identity` (the account's GitHub identity), `owner` (an installation on a personal or organization owner) |
+| `github_account_linked` | GitHub was linked to the account as a sign-in method. | `result`; `error_category` |
+| `plan_selected` | A plan's button on `/pricing` was pressed. | `plan`: `free`, `basic`, `pro`, `enterprise`; `billing_period`; `signed_in`: boolean |
+| `billing_period_toggled` | The monthly/annual switch on `/pricing` changed. | `billing_period` |
+| `contact_clicked` | The contact link for a custom contract was followed. | `surface`: `pricing`, `billing` |
+| `locale_changed` | The language switch changed the page's language. | `locale_to`: `en`, `ko`; `signed_in`: boolean (`locale` is the language before) |
+| `profile_changed` | A profile setting was saved. One event per field changed. | `field`: `username`, `nickname`, `avatar`, `token_activity`; `result`; `error_category` |
 
 The events and their properties are defined once, in
 `frontend/web/src/telemetry/events.ts`; `track()` only accepts what is listed

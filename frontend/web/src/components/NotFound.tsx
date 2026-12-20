@@ -2,10 +2,10 @@
 import { useMe } from '../hooks';
 import { useT } from '../i18n';
 import { navigate } from '../route';
-import type { SignInMode } from '../signIn';
+import type { OpenSignIn } from './MarketingChrome';
 import { MarketingFooter, MarketingHeader } from './MarketingChrome';
 
-export function NotFound({ onSignIn }: { onSignIn?: (mode: SignInMode) => void }) {
+export function NotFound({ onSignIn }: { onSignIn?: OpenSignIn }) {
   const t = useT();
   const me = useMe().data;
   return (

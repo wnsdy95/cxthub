@@ -1,14 +1,15 @@
-import { useState, type FormEvent } from 'react';
+import { useEffect, useState, type FormEvent } from 'react';
 import { firebaseEnabled, githubLoginEnabled, AuthStepError } from '../auth';
 import { useLogin, useSignUp } from '../hooks';
 import { useT, Rich } from '../i18n';
 import { LocaleSwitcher } from './LocaleSwitcher';
+import { track, type AuthSource } from '../telemetry/events';
 
 /**
  * The sign-in card. `reason` says why it appeared (a link that needs an
  * account); `onBack` leaves it for the page the person came from.
  */
-export function Login({ initialMode = 'login', reason, onBack }: { initialMode?: 'login' | 'signup'; reason?: string; onBack?: () => void } = {}) {
+export function Login({ initialMode = 'login', source = 'gate', reason, onBack }: { initialMode?: 'login' | 'signup'; source?: AuthSource; reason?: string; onBack?: () => void } = {}) {
   const t = useT();
   const login = useLogin();
   const signUp = useSignUp();
@@ -17,12 +18,16 @@ export function Login({ initialMode = 'login', reason, onBack }: { initialMode?:
   const [password, setPassword] = useState('');
   const [name, setName] = useState('');
   const [signedUp, setSignedUp] = useState(false); // show the email-verification notice after sign-up
+  // Counted once each time the card opens (App gives it a new key for each opening).
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  useEffect(() => { track('auth_opened', { mode: initialMode, source }); }, []);
 
   const busy = login.isPending || signUp.isPending;
   const err = login.error || signUp.error;
   const step = err instanceof AuthStepError ? err.step : null;
 
   function switchMode(mode: 'login' | 'signup') {
+    if (mode !== authMode) track('auth_opened', { mode, source: 'switch' });
     setAuthMode(mode);
     setSignedUp(false);
     login.reset();

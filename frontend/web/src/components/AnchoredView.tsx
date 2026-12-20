@@ -30,7 +30,7 @@ import { Rich, useT } from '../i18n';
 import { AppLink } from './AppLink';
 import { MadeBySession, WorkedIn } from './WorkedIn';
 import { CopyCommand } from './CopyCommand';
-import { copiedSetup, track } from '../telemetry/events';
+import { copiedCommand, copiedSetup, track } from '../telemetry/events';
 import { AnchoredSessionView } from './AnchoredSessionView';
 import { Markdown } from './Markdown';
 
@@ -274,8 +274,8 @@ export function AnchoredView({ repo, member = true, manage = false, archived = f
             <p>{t('anchored.emptySetupLead')}</p>
             <ol>
               <li>
-                {t('anchored.emptySetupInstall')} <CopyCommand text={CXT_INSTALL} />{' '}
-                {t('anchored.emptySetupInstallWindows')} <CopyCommand text={CXT_INSTALL_WINDOWS} />
+                {t('anchored.emptySetupInstall')} <CopyCommand text={CXT_INSTALL} onCopy={copiedCommand('install_unix')} />{' '}
+                {t('anchored.emptySetupInstallWindows')} <CopyCommand text={CXT_INSTALL_WINDOWS} onCopy={copiedCommand('install_windows')} />
               </li>
               <li>{t('anchored.emptySetupRun')} <CopyCommand text={`cxt setup ${setupAddress ?? '<address>'}`} onCopy={copiedSetup('setup_guide')} /></li>
             </ol>

@@ -6,6 +6,7 @@ import type { CreatedUploadToken } from '../types';
 import { UPLOAD_TOKEN_ENV, UPLOAD_TOKEN_HEADER, cloudSetupScript, uploadTokenHost } from '../uploadTokens';
 import { CopyCommand } from './CopyCommand';
 import { ErrorText, useDateFormat } from './SpaceParts';
+import { copiedCommand, errorCategory, track } from '../telemetry/events';
 
 /** Upload tokens: make one (shown once), list, revoke. A token only uploads sessions. */
 export function UploadTokens() {
@@ -18,7 +19,9 @@ export function UploadTokens() {
   const [made, setMade] = useState<CreatedUploadToken | null>(null);
   const create = useMutation({
     mutationFn: (tokenName: string) => api.createUploadToken(tokenName),
+    onError: (error) => track('token_changed', { token_type: 'upload', action: 'created', result: 'failure', error_category: errorCategory(error) }),
     onSuccess: async (token) => {
+      track('token_changed', { token_type: 'upload', action: 'created', result: 'success' });
       setMade(token);
       setName('');
       await qc.invalidateQueries({ queryKey: ['upload-tokens'] });
@@ -26,7 +29,9 @@ export function UploadTokens() {
   });
   const revoke = useMutation({
     mutationFn: (id: string) => api.revokeUploadToken(id),
+    onError: (error) => track('token_changed', { token_type: 'upload', action: 'revoked', result: 'failure', error_category: errorCategory(error) }),
     onSuccess: async (_, id) => {
+      track('token_changed', { token_type: 'upload', action: 'revoked', result: 'success' });
       if (made?.id === id) setMade(null);
       await qc.invalidateQueries({ queryKey: ['upload-tokens'] });
     },
@@ -85,7 +90,7 @@ function MadeToken({ token, repositories, onDone }: { token: CreatedUploadToken;
   return (
     <div className="upload-token-made" role="status">
       <p className="warn-red">{t('uploadTokens.once')}</p>
-      <CopyCommand text={token.token} />
+      <CopyCommand text={token.token} onCopy={copiedCommand('upload_token')} />
       <h4>{t('uploadTokens.claudeTitle')}</h4>
       <ol>
         <li>{t('uploadTokens.claudeSecret')}
@@ -102,13 +107,13 @@ function MadeToken({ token, repositories, onDone }: { token: CreatedUploadToken;
               {repositories.map((r, index) => <option key={`${r.owner_username}/${r.slug}`} value={index}>{r.owner_username}/{r.slug}</option>)}
             </select>
           )}
-          <CopyCommand text={script} />
+          <CopyCommand text={script} onCopy={copiedCommand('upload_script')} />
           <p className="hint">{t('uploadTokens.claudeFolder')}</p>
         </li>
       </ol>
       <h4>{t('uploadTokens.otherTitle')}</h4>
       <p>{t('uploadTokens.otherBody', { env: UPLOAD_TOKEN_ENV })}</p>
-      <CopyCommand text={`${UPLOAD_TOKEN_ENV}=${token.token}`} />
+      <CopyCommand text={`${UPLOAD_TOKEN_ENV}=${token.token}`} onCopy={copiedCommand('upload_token_env')} />
       <button type="button" className="ghost mini" onClick={onDone}>{t('uploadTokens.done')}</button>
     </div>
   );

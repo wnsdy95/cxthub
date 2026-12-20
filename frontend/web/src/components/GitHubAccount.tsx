@@ -1,10 +1,13 @@
 import { useMutation } from '@tanstack/react-query';
-import { firebaseLinkGitHub, githubLoginEnabled } from '../auth';
+import { AuthFailure, firebaseLinkGitHub, githubLoginEnabled } from '../auth';
 import { useT } from '../i18n';
+import { errorCategory, track } from '../telemetry/events';
 
 export function GitHubAccount({ uid }: { uid: string }) {
   const t = useT();
-  const link = useMutation({ mutationFn: () => firebaseLinkGitHub(uid, t) });
+  const link = useMutation({ mutationFn: () => firebaseLinkGitHub(uid, t),
+    onSuccess: () => track('github_account_linked', { result: 'success' }),
+    onError: (error) => track('github_account_linked', { result: 'failure', error_category: error instanceof AuthFailure ? error.category : errorCategory(error) }) });
   if (!githubLoginEnabled) return null;
   return <section className="account-github-login">
     <p className="hint">{t('auth.linkGitHubHint')}</p>
