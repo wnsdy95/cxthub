@@ -1,0 +1,121 @@
+// The document title, meta description, canonical address and robots rule of each page, set on every navigation.
+//
+// Public pages (the landing page, pricing, the legal pages, profiles and public repository pages) get an English title,
+// description and canonical address, since search engines and link previews read them. Every other screen is for a
+// signed-in person or one visit (settings, invitations, device sign-in, consent, not found) and is marked noindex.
+//
+// The text is English only: it is what search results and link previews show, and the site targets English readers.
+// Analytics and error tracking drop the document title (telemetry/analyticsScrub.ts, telemetry/scrub.ts), so a
+// repository name in a title never reaches them.
+import type { Route } from './route';
+
+/** The public origin that canonical addresses name. */
+export const SITE_ORIGIN = 'https://cxthub.io';
+export const SITE_NAME = 'CXTHub';
+export const DEFAULT_TITLE = 'CXTHub — Coding-agent sessions beside your Git commits';
+export const DEFAULT_DESCRIPTION =
+  'CXTHub keeps each Claude Code and Codex session with the Git commits it produced, so your team reads the conversation behind every pushed commit, right beside the code.';
+
+export interface PageMeta {
+  title: string;
+  description: string;
+  /** The canonical address, or null for a page that is not indexed. */
+  canonical: string | null;
+  noindex: boolean;
+}
+
+function indexed(path: string, title: string, description: string): PageMeta {
+  return { title, description, canonical: `${SITE_ORIGIN}${path}`, noindex: false };
+}
+
+function hidden(title: string): PageMeta {
+  return { title, description: DEFAULT_DESCRIPTION, canonical: null, noindex: true };
+}
+
+function segment(value: string): string {
+  return encodeURIComponent(value);
+}
+
+/**
+ * The head of the page an address shows. `signInShown` is true when the sign-in card is drawn in place of the page
+ * (a signed-out visit to a screen that needs an account, or to a repository that cannot be shown).
+ */
+export function pageMeta(route: Route, signInShown = false): PageMeta {
+  if (signInShown) return hidden(`Sign in · ${SITE_NAME}`);
+  if (route === null) return indexed('/', DEFAULT_TITLE, DEFAULT_DESCRIPTION);
+  switch (route.kind) {
+    case 'pricing':
+      return indexed(
+        '/pricing',
+        `Pricing · ${SITE_NAME}`,
+        'CXTHub pricing: start free and pay only for the people with write access. Everyone who only reads is free, and so are public repositories.',
+      );
+    case 'legal':
+      return route.doc === 'terms'
+        ? indexed('/legal/terms', `Terms of Service · ${SITE_NAME}`, 'The terms of service of CXTHub, the hosted service at cxthub.io.')
+        : indexed('/legal/refund', `Refund Policy · ${SITE_NAME}`, 'The refund policy of CXTHub, the hosted service at cxthub.io.');
+    case 'repository': {
+      const name = `${route.username}/${route.slug}`;
+      // Members, connections and settings are for the people who run the repository; the sessions tab is the page.
+      if (route.tab && route.tab !== 'sessions') return hidden(`${name} · ${SITE_NAME}`);
+      return indexed(
+        `/${segment(route.username)}/${route.slug.split('/').map(segment).join('/')}`,
+        `${name} · ${SITE_NAME}`,
+        `Read the Claude Code and Codex sessions behind the commits of ${name} on CXTHub.`,
+      );
+    }
+    case 'user':
+      return indexed(`/${segment(route.username)}`, `${route.username} · ${SITE_NAME}`, `${route.username}'s repositories on CXTHub.`);
+    case 'enterprise':
+      return indexed(`/enterprises/${segment(route.slug)}`, `${route.slug} · ${SITE_NAME}`, `${route.slug} on CXTHub.`);
+    case 'account':
+    case 'repositoryCreate':
+    case 'settingRequest':
+      return hidden(`Settings · ${SITE_NAME}`);
+    case 'invite':
+      return hidden(`Invitation · ${SITE_NAME}`);
+    case 'notFound':
+      return hidden(`Page not found · ${SITE_NAME}`);
+    // A repository by its identifier (the address redirects to its canonical one), GitHub connections, device
+    // sign-in, MCP consent and enterprise sign-up are screens for one person.
+    default:
+      return hidden(SITE_NAME);
+  }
+}
+
+function setMeta(doc: Document, attribute: 'name' | 'property', key: string, content: string | null): void {
+  let el = doc.head.querySelector<HTMLMetaElement>(`meta[${attribute}="${key}"]`);
+  if (content === null) {
+    el?.remove();
+    return;
+  }
+  if (!el) {
+    el = doc.createElement('meta');
+    el.setAttribute(attribute, key);
+    doc.head.appendChild(el);
+  }
+  el.setAttribute('content', content);
+}
+
+/** Writes the page's head: title, description, canonical link, robots rule and the matching Open Graph and Twitter text. */
+export function applyPageMeta(meta: PageMeta, doc: Document = document): void {
+  doc.title = meta.title;
+  setMeta(doc, 'name', 'description', meta.description);
+  setMeta(doc, 'name', 'robots', meta.noindex ? 'noindex' : null);
+  setMeta(doc, 'property', 'og:title', meta.title);
+  setMeta(doc, 'property', 'og:description', meta.description);
+  setMeta(doc, 'property', 'og:url', meta.canonical);
+  setMeta(doc, 'name', 'twitter:title', meta.title);
+  setMeta(doc, 'name', 'twitter:description', meta.description);
+  let link = doc.head.querySelector<HTMLLinkElement>('link[rel="canonical"]');
+  if (meta.canonical === null) {
+    link?.remove();
+    return;
+  }
+  if (!link) {
+    link = doc.createElement('link');
+    link.rel = 'canonical';
+    doc.head.appendChild(link);
+  }
+  link.href = meta.canonical;
+}

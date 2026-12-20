@@ -1,16 +1,38 @@
 <!doctype html>
-<html lang="ko">
+<html lang="en">
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>cxthub — team session browser</title>
+    <title>CXTHub — Coding-agent sessions beside your Git commits</title>
+    <meta name="description" content="CXTHub keeps each Claude Code and Codex session with the Git commits it produced, so your team reads the conversation behind every pushed commit, right beside the code." />
+    <!-- No canonical link or og:url here: this file is served for every address, so src/pageMeta.ts sets them per page. -->
+    <meta property="og:type" content="website" />
+    <meta property="og:site_name" content="CXTHub" />
+    <meta property="og:locale" content="en_US" />
+    <meta property="og:title" content="CXTHub — Coding-agent sessions beside your Git commits" />
+    <meta property="og:description" content="CXTHub keeps each Claude Code and Codex session with the Git commits it produced, so your team reads the conversation behind every pushed commit, right beside the code." />
+    <meta name="twitter:card" content="summary" />
+    <meta name="twitter:title" content="CXTHub — Coding-agent sessions beside your Git commits" />
+    <meta name="twitter:description" content="CXTHub keeps each Claude Code and Codex session with the Git commits it produced, so your team reads the conversation behind every pushed commit, right beside the code." />
     <link rel="icon" href="/favicon.ico" sizes="16x16 32x32 48x48" />
     <link rel="icon" href="/favicon-32.png" type="image/png" sizes="32x32" />
     <link rel="icon" href="/icon-192.png" type="image/png" sizes="192x192" />
     <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
+    <!-- The page below #root is for readers without JavaScript only: hidden unless scripts are off. React replaces it when it mounts. -->
+    <style>.static-fallback{display:none}</style>
+    <noscript><style>.static-fallback{display:block;max-width:40rem;margin:3rem auto;padding:0 1rem;font-family:system-ui,sans-serif;line-height:1.5}</style></noscript>
   </head>
   <body>
-    <div id="root"></div>
+    <div id="root"><div class="static-fallback">
+      <h1>CXTHub: coding-agent sessions beside your Git commits</h1>
+      <p>CXTHub keeps each Claude Code and Codex session with the Git commits it produced. Once a commit is pushed, your teammates read the conversation behind it, right beside the code.</p>
+      <p>The CXTHub web app needs JavaScript. Turn it on to sign up and read sessions.</p>
+      <ul>
+        <li><a href="/">Sign up</a></li>
+        <li><a href="/pricing">Pricing</a></li>
+        <li><a href="https://github.com/wnsdy95/cxthub/tree/main/docs">Documentation</a></li>
+      </ul>
+    </div></div>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>

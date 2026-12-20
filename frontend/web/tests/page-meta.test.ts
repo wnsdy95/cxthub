@@ -1,0 +1,40 @@
+import assert from 'node:assert/strict';
+import { parseRoute } from '../src/route';
+import { DEFAULT_DESCRIPTION, DEFAULT_TITLE, pageMeta } from '../src/pageMeta';
+
+const meta = (path: string, search = '', signInShown = false) => pageMeta(parseRoute(path, search), signInShown);
+
+// Public pages: an English title and description, and a canonical address on cxthub.io without the query.
+assert.deepEqual(meta('/'), { title: DEFAULT_TITLE, description: DEFAULT_DESCRIPTION, canonical: 'https://cxthub.io/', noindex: false });
+assert.equal(meta('/pricing').canonical, 'https://cxthub.io/pricing');
+assert.equal(meta('/pricing').title, 'Pricing · CXTHub');
+assert.equal(meta('/legal/terms').canonical, 'https://cxthub.io/legal/terms');
+assert.equal(meta('/legal/refund').title, 'Refund Policy · CXTHub');
+assert.deepEqual(meta('/alex/notes', '?tab=sessions&session=claude:abc'), {
+  title: 'alex/notes · CXTHub',
+  description: 'Read the Claude Code and Codex sessions behind the commits of alex/notes on CXTHub.',
+  canonical: 'https://cxthub.io/alex/notes',
+  noindex: false,
+});
+assert.equal(meta('/alex').canonical, 'https://cxthub.io/alex');
+for (const page of ['/', '/pricing', '/legal/terms', '/alex/notes']) {
+  const { title, description } = meta(page);
+  assert.ok(description.length >= 50 && description.length <= 170, `${page}: description length ${description.length}`);
+  assert.ok(title.length <= 70, `${page}: title length ${title.length}`);
+  // English only.
+  assert.ok(/^[\x20-\x7e\u00b7\u2014]+$/.test(title + description), `${page}: non-English text`);
+}
+
+// Screens for one signed-in person, and the sign-in card drawn over a page, are not indexed and name no canonical address.
+for (const [path, search] of [
+  ['/settings/account', ''], ['/settings/billing', ''], ['/settings/organizations/new', ''], ['/settings/repositories/new', ''],
+  ['/settings/requests/r1', ''], ['/invite/ci_0123', ''], ['/login/device', '?code=ABCD'], ['/connect/github', ''],
+  ['/connect/mcp', '?request=x'], ['/w/0123456789abcdef', ''], ['/enterprises/acme/join', ''], ['/settings', ''],
+  ['/alex/notes', '?tab=settings'], ['/alex/notes', '?tab=members'], ['/alex/notes', '?tab=connections'],
+] as const) {
+  const m = meta(path, search);
+  assert.equal(m.noindex, true, `${path}${search} must be noindex`);
+  assert.equal(m.canonical, null, `${path}${search} must have no canonical`);
+}
+assert.equal(meta('/alex/private', '', true).noindex, true);
+assert.equal(meta('/', '', true).title, 'Sign in · CXTHub');

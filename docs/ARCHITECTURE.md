@@ -299,6 +299,30 @@ worktrees, notes, a search, a comparison of two commits and the list of
 archived sessions. The selection is part of the address. A conversation is
 read through the session routes, page by page.
 
+### Language and search
+
+The web app is in English unless a person chose Korean: the language switcher
+saves the choice in the browser (`cxt.locale`), and a signed-in person's
+account keeps it and applies it when they sign in on another device. The
+browser's own language is not consulted. `index.html` declares `lang="en"`;
+the app declares Korean once it starts with that choice.
+
+`index.html` carries the site's title, description and Open Graph and
+Twitter card text (no preview image yet), but no canonical link or `og:url`:
+it is served for every address, so a fixed one would name the landing page
+as the canonical address of every page. It also holds a short page for
+readers without JavaScript inside `#root`. That page is hidden by a style
+unless scripts are off, so it never shows while the app loads, and React
+replaces it when it mounts. On each navigation `src/pageMeta.ts` sets the
+title, description and canonical address of the public pages (landing,
+pricing, the legal pages, profiles and the sessions tab of a repository), in
+English, and marks every other screen, and the sign-in card drawn over a
+page, `noindex`. `public/robots.txt` keeps crawlers out of settings,
+invitations, sign-in and consent screens and the API, and names
+`public/sitemap.xml`, which lists the static public pages; public repository
+pages are not listed yet. Analytics and error tracking drop the document title,
+so a repository name in it reaches neither.
+
 ## Continuous checks
 
 - Backend `internal/architecture` parses non-test Go imports in both modules:

@@ -1,0 +1,83 @@
+import { expect, test } from '@playwright/test';
+import { capturePageErrors, installApiFixture, type ApiRequest, type ApiResponse } from './api-fixture';
+import { en } from '../src/i18n/locales/en';
+import { ko } from '../src/i18n/locales/ko';
+
+const anonymous: ApiResponse = { status: 401, body: { error: { message: 'anonymous fixture' } } };
+const signedOut = ({ method, pathname }: ApiRequest): ApiResponse | undefined =>
+  method === 'GET' && pathname === '/api/v1/me' ? anonymous : undefined;
+
+test.describe('a browser set to Korean', () => {
+  test.use({ locale: 'ko-KR' });
+
+  test('sees English on a first visit, and a switch to Korean is remembered', async ({ page }) => {
+    const pageErrors = capturePageErrors(page);
+    const unexpected = await installApiFixture(page, signedOut);
+    await page.goto('/');
+    expect(await page.evaluate(() => navigator.language)).toBe('ko-KR');
+    await expect(page.getByText(en.landing.heroTitle1)).toBeVisible();
+    await expect(page.locator('html')).toHaveAttribute('lang', 'en');
+
+    await page.locator('select.locale-switch').first().selectOption('ko');
+    await expect(page.getByText(ko.landing.heroTitle1)).toBeVisible();
+    await expect(page.locator('html')).toHaveAttribute('lang', 'ko');
+
+    await page.reload();
+    await expect(page.getByText(ko.landing.heroTitle1)).toBeVisible();
+    await expect(page.locator('html')).toHaveAttribute('lang', 'ko');
+    expect(pageErrors).toEqual([]);
+    expect(unexpected).toEqual([]);
+  });
+});
+
+test('each public page names its title, description and canonical address; private screens are noindex', async ({ page }) => {
+  const unexpected = await installApiFixture(page, (request) => {
+    if (request.method === 'GET' && request.pathname === '/api/v1/billing/plans') return { status: 503, body: { error: { code: 'billing_unavailable', message: 'off' } } };
+    return signedOut(request);
+  });
+  const canonical = page.locator('link[rel="canonical"]');
+  const robots = page.locator('meta[name="robots"]');
+
+  await page.goto('/');
+  await expect(page).toHaveTitle('CXTHub — Coding-agent sessions beside your Git commits');
+  await expect(canonical).toHaveAttribute('href', 'https://cxthub.io/');
+  await expect(robots).toHaveCount(0);
+  // React replaced the static page for readers without JavaScript.
+  await expect(page.locator('.static-fallback')).toHaveCount(0);
+
+  await page.goto('/pricing');
+  await expect(page).toHaveTitle('Pricing · CXTHub');
+  await expect(canonical).toHaveAttribute('href', 'https://cxthub.io/pricing');
+  await expect(page.locator('meta[name="description"]')).toHaveAttribute('content', /pay only for the people with write access/);
+  await expect(page.locator('meta[property="og:url"]')).toHaveAttribute('content', 'https://cxthub.io/pricing');
+
+  await page.goto('/legal/terms');
+  await expect(page).toHaveTitle('Terms of Service · CXTHub');
+  await expect(canonical).toHaveAttribute('href', 'https://cxthub.io/legal/terms');
+
+  // Signed out, a settings screen shows the sign-in card: not indexed, no canonical address.
+  await page.goto('/settings/account');
+  await expect(robots).toHaveAttribute('content', 'noindex');
+  await expect(canonical).toHaveCount(0);
+  expect(unexpected).toEqual([]);
+});
+
+test('without JavaScript the page shows what CXTHub is, with links to sign up, pricing and docs', async ({ browser }) => {
+  const context = await browser.newContext({ javaScriptEnabled: false });
+  const page = await context.newPage();
+  await page.goto('/pricing');
+  await expect(page.locator('html')).toHaveAttribute('lang', 'en');
+  await expect(page.getByRole('heading', { level: 1 })).toContainText('CXTHub');
+  await expect(page.getByRole('link', { name: 'Sign up' })).toBeVisible();
+  await expect(page.getByRole('link', { name: 'Pricing' })).toHaveAttribute('href', '/pricing');
+  await expect(page.getByRole('link', { name: 'Documentation' })).toBeVisible();
+  await context.close();
+});
+
+test('with JavaScript on, the static page never shows, even before the app has loaded', async ({ page }) => {
+  // Hold the app's script back: the page is what a reader sees while it downloads.
+  await page.route('**/src/main.tsx', (route) => route.abort());
+  await page.goto('/pricing');
+  await expect(page.locator('.static-fallback')).toHaveCount(1);
+  await expect(page.locator('.static-fallback')).toBeHidden();
+});

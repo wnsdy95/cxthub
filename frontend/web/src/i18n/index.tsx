@@ -1,8 +1,9 @@
 // Lightweight type-safe i18n — no dependencies. Infers key types from ko.ts tree, catches missing keys or typos at compile time.
 //
-// Detection priority: localStorage('cxt.locale') > Browser language (ko → ko) > en.
-// Fallback (key missing): en. Persistence: localStorage + (login sync) handled by LocaleSwitcher/Root.
-import { createContext, useCallback, useContext, useState, type ReactNode } from 'react';
+// Locale: the saved choice (localStorage 'cxt.locale', written by the language switcher and by the signed-in account's
+// synced choice in Root) or else English. The browser's language is not consulted: English is the default for everyone.
+// Fallback (key missing): en.
+import { createContext, useCallback, useContext, useEffect, useState, type ReactNode } from 'react';
 import { ko, type Messages } from './locales/ko';
 import { en } from './locales/en';
 
@@ -18,14 +19,14 @@ type Leaves<T> = {
 export type MsgKey = Leaves<Messages>;
 export type Vars = Record<string, string | number>;
 
-function detectLocale(): Locale {
+export function initialLocale(): Locale {
   try {
     const saved = localStorage.getItem(STORAGE_KEY);
     if (saved === 'ko' || saved === 'en') return saved;
   } catch {
-/* Block environment — fallback to browser language */
+    /* Storage blocked — English */
   }
-  return typeof navigator !== 'undefined' && navigator.language?.toLowerCase().startsWith('ko') ? 'ko' : FALLBACK;
+  return FALLBACK;
 }
 
 function lookup(locale: Locale, key: string): string | undefined {
@@ -64,7 +65,7 @@ interface Ctx {
 const I18nContext = createContext<Ctx | null>(null);
 
 export function I18nProvider({ children }: { children: ReactNode }) {
-  const [locale, setLocaleState] = useState<Locale>(detectLocale);
+  const [locale, setLocaleState] = useState<Locale>(initialLocale);
   const setLocale = useCallback((l: Locale) => {
     setLocaleState(l);
     try {
@@ -72,8 +73,11 @@ export function I18nProvider({ children }: { children: ReactNode }) {
     } catch {
 /* Ignore block environment — maintain state within session */
     }
-    if (typeof document !== 'undefined') document.documentElement.lang = l;
   }, []);
+  // index.html declares English; a saved Korean choice is declared once the app starts, and every switch after that.
+  useEffect(() => {
+    if (typeof document !== 'undefined') document.documentElement.lang = locale;
+  }, [locale]);
   const t = useCallback((key: MsgKey, vars?: Vars) => translate(locale, key, vars), [locale]);
   return <I18nContext.Provider value={{ locale, setLocale, t }}>{children}</I18nContext.Provider>;
 }
