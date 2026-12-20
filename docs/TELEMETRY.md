@@ -186,6 +186,38 @@ entries are dropped. The observers are bundled with the SDK's chunk
 (`posthog-js/dist/web-vitals`), so nothing is fetched from PostHog. Do Not
 Track and Global Privacy Control turn them off with everything else.
 
+### Clicks and heatmaps (with consent)
+
+From the date the collection begins (below), a visitor who accepted the banner
+also sends:
+
+- **clicks** (`$autocapture`): `click`, `submit` and `change` events;
+- **rage clicks** (`$rageclick`) and **dead clicks** (`$dead_click`, a click
+  after which nothing changed on the page);
+- **heatmaps** (`$$heatmap`): click positions with the viewport's size.
+
+Each carries only:
+
+- the kind of DOM event;
+- the path of the clicked element as tags and positions among siblings
+  (`button:nth-child="2"nth-of-type="1";section:…`);
+- the page's route template;
+- a heatmap's points (x, y, whether the element was fixed, and the kind of
+  point), keyed by route template;
+- a dead click's timings.
+
+Never sent: an element's text, classes, id, link target or other attributes,
+copied text, or a field's value. The SDK masks text and attribute names at
+the source (`mask_all_text`, `mask_all_element_attributes`, no copied text, no
+field values), and `analyticsScrub.ts` rebuilds each event from what is
+listed, whatever the SDK sends.
+
+Without consent, after it is withdrawn, and before the date, none of these
+events leaves the page: the scrubber drops them at once, and the SDK's
+observers are stopped. The dead-click observer is bundled with the SDK's chunk
+(`posthog-js/dist/dead-clicks-autocapture`), so nothing is fetched from
+PostHog.
+
 ### When the new collection begins
 
 Web vitals, and the clicks, heatmaps and masked screen recording that the
@@ -309,8 +341,12 @@ there, and the scrubber reads the same list. Change this table with it.
 - **Do Not Track and Global Privacy Control are respected** (`respect_dnt`,
   which posthog-js applies to both): with either, nothing is sent, and the
   banner is not shown.
-- **Off:** autocapture, page-leave events, rage and dead clicks, heatmaps,
-  exception capture, web vitals until the date above, Session Recording, surveys, product tours,
+- **Clicks and heatmaps need the same consent** as the stored ID (see Clicks
+  and heatmaps). Accepting turns them on in the page; declining turns them off
+  at once.
+- **Off:** page-leave events, exception capture, web vitals and (for a
+  consenting visitor) clicks and heatmaps until the date above, Session
+  Recording, surveys, product tours,
   conversations, web experiments, feature flags and remote configuration, the
   toolbar, URL fragments, referrer and campaign storage, and loading any script
   from PostHog (`disable_external_dependency_loading`).
@@ -319,8 +355,11 @@ there, and the scrubber reads the same list. Change this table with it.
 
 `frontend/web/src/telemetry/analyticsScrub.ts` is a `before_send` allow-list:
 
-- an event that is neither a page view, web vitals nor listed in `events.ts`
-  is dropped;
+- an event that is neither a page view, web vitals, a click or heatmap event
+  nor listed in `events.ts` is dropped;
+- click and heatmap events are dropped without consent; with it, they keep
+  only tags and positions, the route template and heatmap points (see Clicks
+  and heatmaps);
 - web vitals keep, for each listed metric, only its numbers, rating,
   navigation type and route template;
 - an event is rebuilt from the listed SDK properties, with every address a
@@ -333,8 +372,13 @@ there, and the scrubber reads the same list. Change this table with it.
 `frontend/web/tests/analytics-scrub.test.ts` fails if `/alice/private-repo`, a
 query value, a fragment, a title, an e-mail address or a property that is not
 listed appears in what is sent; `analytics-web-vitals.test.ts` does the same
-for web vitals and covers the start date; `analytics-consent.test.ts` covers
-the choice and the privacy signals.
+for web vitals and covers the start date; `analytics-interactions.test.ts`
+does the same for clicks and heatmaps; `analytics-consent.test.ts` covers
+the choice and the privacy signals. `e2e/analytics-payload.spec.ts` runs the
+app's PostHog setup in Chromium on a page full of private-looking text,
+clicks, types, rage-clicks and dead-clicks through it, and fails if any of
+that text reaches the requests, if a click or heatmap leaves without consent,
+or if one leaves after consent is withdrawn.
 
 The Content Security Policy is unchanged: events go to the same PostHog host,
 and no script is loaded from it.

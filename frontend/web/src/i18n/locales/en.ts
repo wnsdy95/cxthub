@@ -1853,10 +1853,10 @@ export const en: Messages = {
   },
   analyticsConsent: {
     title: "Product analytics",
-    body: "To improve the experience, this site uses an outside analytics service (PostHog) to analyze page views, a few actions and how fast pages load. An approximate location (country, region and time zone) is derived from the connection, and the IP address is discarded. Sensitive information such as e-mail addresses, names, repository names, paths, search text, and uploaded context is never sent. With your consent, one random anonymous ID is kept in this browser's local storage so that visits can be analyzed together. It is not a cookie and is never linked to your account, e-mail or name. Without consent, nothing is stored in your browser, and each page load is counted on its own.",
+    body: "To improve the experience, this site uses an outside analytics service (PostHog) to analyze page views, a few actions and how fast pages load. An approximate location (country, region and time zone) is derived from the connection, and the IP address is discarded. Sensitive information such as e-mail addresses, names, repository names, paths, search text, and uploaded context is never sent. With your consent, one random anonymous ID is kept in this browser's local storage so that visits can be analyzed together. It is not a cookie and is never linked to your account, e-mail or name. With your consent, where you click is also analyzed, including repeated and unresponsive clicks, and shown as heatmaps: only the kind of element and its position on the page are sent, never its text, its link or what you type. Without consent, nothing is stored in your browser, clicks are not analyzed, and each page load is counted on its own.",
     signal: "Your browser sends Do Not Track or Global Privacy Control, so nothing is stored and nothing is sent.",
-    current_granted: "You have allowed the anonymous ID.",
-    current_denied: "You have declined the anonymous ID.",
+    current_granted: "You have allowed the anonymous ID and click analysis.",
+    current_denied: "You have declined the anonymous ID and click analysis.",
     accept: "Accept",
     decline: "Decline",
     close: "Close",

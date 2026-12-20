@@ -4,8 +4,29 @@ import posthog from 'posthog-js';
 // The web-vitals observers, bundled with the SDK's chunk: posthog-js uses them when they are present and would otherwise
 // fetch them from PostHog, which disable_external_dependency_loading forbids. Importing them registers them only.
 import 'posthog-js/dist/web-vitals';
+// The dead-click observer, bundled for the same reason; it runs only when interactions are on (see interactionOptions).
+import 'posthog-js/dist/dead-clicks-autocapture';
 import type { AnalyticsConfig } from './analytics';
 import { scrubCapture } from './analyticsScrub';
+
+/**
+ * Whether clicks, heatmaps, rage clicks and dead clicks may leave: the visitor consented (consent.ts) and the new
+ * collection has begun (collectionStart.ts). Read by every capture, so withdrawing stops them at once.
+ */
+let interactions = false;
+
+/**
+ * The SDK options that observe clicks. Text and attribute names are masked at the source; scrubCapture then keeps only
+ * the element's tag and position, the kind of event and the page's route template. No copied text, no field value.
+ */
+function interactionOptions(on: boolean) {
+  return {
+    autocapture: on ? { dom_event_allowlist: ['click', 'submit', 'change'] as ('click' | 'submit' | 'change')[], capture_copied_text: false, capture_value_css_selector_allowlist: [] } : false,
+    rageclick: on,
+    capture_dead_clicks: on,
+    capture_heatmaps: on,
+  };
+}
 
 /**
  * Where the SDK keeps its anonymous identity. Without the visitor's consent (consent.ts) it is page memory only, for
@@ -19,21 +40,22 @@ function persistenceFor(storesId: boolean): 'localStorage' | 'memory' {
  * Starts the SDK with everything that stores, records, loads or captures on its own turned off. Page views and the
  * product events of events.ts are sent by hand, never identified, and cut down by scrubCapture before they leave.
  * `webVitals` turns on the page-load timings (collectionStart.ts says from when), for every visitor: without
- * attribution, so no element is named, and without network timing.
+ * attribution, so no element is named, and without network timing. `clicks` turns on the interactions above, for a
+ * visitor who consented, from the same date.
  */
-export function initPostHog(config: AnalyticsConfig, storesId: boolean, webVitals: boolean): void {
+export function initPostHog(config: AnalyticsConfig, storesId: boolean, webVitals: boolean, clicks: boolean): void {
+  interactions = clicks;
   posthog.init(config.key, {
     api_host: config.host,
     // Cookieless without a project setting. Memory until the visitor consents; then localStorage, never a cookie.
     persistence: persistenceFor(storesId),
     person_profiles: 'identified_only', // and identify() is never called
     respect_dnt: true,
-    autocapture: false,
+    ...interactionOptions(clicks),
+    mask_all_text: true,
+    mask_all_element_attributes: true,
     capture_pageview: false, // sent by hand, by route template
     capture_pageleave: false,
-    rageclick: false,
-    capture_dead_clicks: false,
-    capture_heatmaps: false,
     capture_exceptions: false,
     capture_performance: webVitals ? { web_vitals: true, network_timing: false, web_vitals_attribution: false } : false,
     disable_session_recording: true,
@@ -49,7 +71,7 @@ export function initPostHog(config: AnalyticsConfig, storesId: boolean, webVital
     disable_capture_url_hashes: true,
     save_referrer: false,
     save_campaign_params: false,
-    before_send: (result) => scrubCapture(result),
+    before_send: (result) => scrubCapture(result, undefined, interactions),
   });
 }
 
@@ -64,6 +86,15 @@ export function setStoresId(storesId: boolean): void {
   if (storesId) return;
   posthog.reset(true);
   removeStoredIds();
+}
+
+/**
+ * Turns the interactions on or off in this page. Off takes effect at the next capture whatever the SDK does, since
+ * scrubCapture drops them; the SDK's own observers are stopped too.
+ */
+export function setInteractions(on: boolean): void {
+  interactions = on;
+  posthog.set_config(interactionOptions(on));
 }
 
 /** Removes every key posthog-js writes to localStorage or sessionStorage ("ph_<key>_…", "__ph_opt_in_out_<key>"). */
