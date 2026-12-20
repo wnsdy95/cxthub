@@ -3,7 +3,8 @@
 // Without both VITE_POSTHOG_KEY and VITE_POSTHOG_HOST nothing here loads, runs or reaches the network: posthog-js is a
 // separate chunk that is imported only when both are set, and a build without them does not contain it. A fork or a
 // self-hosted build stays silent by leaving them unset. What is sent is listed in docs/TELEMETRY.md: the page view,
-// named by route template, and the product events of events.ts.
+// named by route template, the product events of events.ts and, from the date collectionStart.ts gives, web vitals.
+import { newCollectionStarted } from './collectionStart';
 import { onConsentChange, storesAnonymousId } from './consent';
 import { currentLocale, setAnalyticsSink } from './events';
 import { routeTab, routeTemplate } from './routeTemplate';
@@ -60,7 +61,7 @@ export function startAnalytics(): void {
   void import('./posthog')
     .then((module) => {
       let stores = storesAnonymousId();
-      module.initPostHog(config, stores);
+      module.initPostHog(config, stores, newCollectionStarted());
       // A choice made in this page takes effect at once: see setStoresId.
       onConsentChange(() => {
         const next = storesAnonymousId();

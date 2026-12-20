@@ -9,6 +9,17 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- The analytics banner, the terms' personal-data article and
+  `docs/TELEMETRY.md` now say that PostHog derives an approximate location
+  (country, region and time zone) from the connection and that the IP address
+  is discarded, which is already the case. The web app reports page-load
+  timings (web vitals: LCP, CLS, FCP, INP, TTFB) for every visitor, by route
+  template and without attribution, from the day the terms take effect. The
+  terms also describe, for visitors who consent, clicks, heatmaps and a
+  masked screen recording, which later releases turn on from the same day.
+  The observers are bundled, so nothing is loaded from PostHog and the
+  Content Security Policy does not change.
+
 - cxthub.io now tells search engines and link previews what each page is. The
   page declares English and carries a title, a description and Open Graph
   and Twitter card text; on each navigation the public

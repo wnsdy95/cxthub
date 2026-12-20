@@ -1,6 +1,9 @@
 // The PostHog SDK and its configuration. Only analytics.ts imports this file, and only when the build has a key and a
 // host: keep every `posthog-js` import in here, or a build without them would bundle the SDK.
 import posthog from 'posthog-js';
+// The web-vitals observers, bundled with the SDK's chunk: posthog-js uses them when they are present and would otherwise
+// fetch them from PostHog, which disable_external_dependency_loading forbids. Importing them registers them only.
+import 'posthog-js/dist/web-vitals';
 import type { AnalyticsConfig } from './analytics';
 import { scrubCapture } from './analyticsScrub';
 
@@ -15,8 +18,10 @@ function persistenceFor(storesId: boolean): 'localStorage' | 'memory' {
 /**
  * Starts the SDK with everything that stores, records, loads or captures on its own turned off. Page views and the
  * product events of events.ts are sent by hand, never identified, and cut down by scrubCapture before they leave.
+ * `webVitals` turns on the page-load timings (collectionStart.ts says from when), for every visitor: without
+ * attribution, so no element is named, and without network timing.
  */
-export function initPostHog(config: AnalyticsConfig, storesId: boolean): void {
+export function initPostHog(config: AnalyticsConfig, storesId: boolean, webVitals: boolean): void {
   posthog.init(config.key, {
     api_host: config.host,
     // Cookieless without a project setting. Memory until the visitor consents; then localStorage, never a cookie.
@@ -30,7 +35,7 @@ export function initPostHog(config: AnalyticsConfig, storesId: boolean): void {
     capture_dead_clicks: false,
     capture_heatmaps: false,
     capture_exceptions: false,
-    capture_performance: false,
+    capture_performance: webVitals ? { web_vitals: true, network_timing: false, web_vitals_attribution: false } : false,
     disable_session_recording: true,
     disable_surveys: true,
     disable_product_tours: true,
