@@ -419,7 +419,7 @@ func DiagnoseSegments(in SegmentDiagnosisInput) SegmentDiagnosis {
 		if state == GitHubRepositoryNotConnected {
 			add(SegmentFinding{Code: "github-not-connected", Problem: true, What: "this repository is not connected to GitHub on the server",
 				Why: "without the connection the server does not read this repository on GitHub, so no session is shown with its commits and none opens to the team",
-				Fix: "pair the repository at " + in.Server.GitHub.ConnectURL + ", then run cxt setup again"})
+				Fix: "pair the repository at " + in.Server.GitHub.ConnectURL + ", then run cxt setup again; if the repository is not in the list there, add it to the repository access of the GitHub App on GitHub"})
 		}
 	}
 

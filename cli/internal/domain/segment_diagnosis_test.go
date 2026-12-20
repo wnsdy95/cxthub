@@ -103,7 +103,7 @@ func TestDiagnosisNamesEachThingThatDoesNotFitWithItsFix(t *testing.T) {
 		"the server cannot be read": {func(in *SegmentDiagnosisInput) { in.Server, in.ServerError = nil, "server answered 401: token expired" }, "server-not-read", true, "cxt login", "could not be read"},
 		"the repository is not connected to GitHub": {func(in *SegmentDiagnosisInput) {
 			in.Server.GitHub = GitHubRepositoryConnection{State: GitHubRepositoryNotConnected, ConnectURL: "https://example.test/connect/github"}
-		}, "github-not-connected", true, "pair the repository at https://example.test/connect/github, then run cxt setup again", "not connected to GitHub"},
+		}, "github-not-connected", true, "pair the repository at https://example.test/connect/github, then run cxt setup again; if the repository is not in the list there, add it to the repository access of the GitHub App on GitHub", "not connected to GitHub"},
 		"a removed session": {func(in *SegmentDiagnosisInput) {
 			in.Server.Sessions = nil
 			in.Server.Removed = []AnchoredSessionRemoval{{Provider: ProviderClaude, SessionID: "session-1", RemovedAt: "2031-01-02T03:00:00Z", ByYou: true}}

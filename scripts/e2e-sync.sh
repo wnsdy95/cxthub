@@ -505,7 +505,7 @@ expect "the server says the same to whoever may view the repository" "$(curl -sb
 expect "the diagnosis names the connection that is missing, with where to connect" "$(cxt doctor --json | python3 -c 'import json,sys
 d = json.load(sys.stdin)
 found = [f for f in d["findings"] if f["code"] == "github-not-connected"]
-print("github-connection" in d["checked"], len(found), found and found[0]["problem"], found and found[0]["fix"] == "pair the repository at " + sys.argv[1] + ", then run cxt setup again")' "$ORIGIN2/connect/github")" "True 1 True True"
+print("github-connection" in d["checked"], len(found), found and found[0]["problem"], found and found[0]["fix"] == "pair the repository at " + sys.argv[1] + ", then run cxt setup again; if the repository is not in the list there, add it to the repository access of the GitHub App on GitHub")' "$ORIGIN2/connect/github")" "True 1 True True"
 cd "$TMP/repo" || exit 1
 
 echo "── J. a repository stored under another address than the server's is moved there, and setup follows it"

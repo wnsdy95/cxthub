@@ -13,6 +13,7 @@ test('GitHub repository and optional team mapping keep separate choices and gene
  await page.goto('/connect/github');
  await expect(page.getByRole('heading', { name: 'GitHub connections', exact: true })).toBeVisible();
  await expect(page.getByLabel('Synchronize team members')).not.toBeChecked();
+ await expect(page.getByRole('link', { name: 'Missing a repository?' })).toHaveAttribute('href', 'https://github.com/organizations/acme/settings/installations/17');
  await page.getByRole('combobox', { name: 'GitHub repository', exact: true }).selectOption('25');
  // A repository the person maintains in another owner's space is offered with that owner's name.
  await expect(page.getByRole('combobox', { name: 'CXTHub repository', exact: true }).locator('option')).toHaveText(['Choose…', 'api · https://github.com/acme/api', 'jane/side · https://github.com/acme/side']);
@@ -119,5 +120,33 @@ test('repository Settings say which GitHub repository it is paired with, or how 
  await page.reload();
  await section.getByRole('button', { name: 'Open GitHub connections' }).click();
  await expect(page).toHaveURL(/\/connect\/github\?repository=alex%2Fdemo$/);
+ expect(unexpected).toEqual([]); expect(errors).toEqual([]);
+});
+
+test('an empty GitHub list says how to add the repository to the installation, and the select always links there', async ({ page }) => {
+ const errors = capturePageErrors(page);
+ let status = 'connected', repositories = [{ id: 31, account_id: 22, full_name: 'alex/demo', private: false }];
+ const unexpected = await installApiFixture(page, ({ pathname }) => {
+  if (pathname === '/api/v1/me') return { body: { id: 'alex', email: 'alex@example.test', name: 'Alex', username: 'alex', locale: 'en' } };
+  if (pathname === '/api/v1/github/connections') return { body: { enabled: true, identity: null, owners: [
+   { namespace: { id: 'ns_alex', slug: 'alex', kind: 'user' }, connection: { ...personalConnection, status, repositories },
+     repositories: [{ id: 'local-demo', slug: 'demo', owner_username: 'alex' }], context_repos: [{ id: 'context-demo', repository_id: 'local-demo', git_remote_url: 'https://github.com/alex/new' }], teams: [] },
+  ] } };
+ });
+ const settings = 'https://github.com/settings/installations/18';
+ await page.goto('/connect/github');
+ const personal = page.getByRole('region', { name: 'alex', exact: true });
+ // A list that is not empty can still lack the repository wanted.
+ await expect(personal.getByRole('link', { name: 'Missing a repository?' })).toHaveAttribute('href', settings);
+ await expect(personal.getByText('No GitHub repository is left to pair.')).toHaveCount(0);
+ repositories = [];
+ await page.reload();
+ await expect(personal.getByText('No GitHub repository is left to pair.')).toBeVisible();
+ await expect(personal.getByRole('link', { name: 'Open the installation settings on GitHub' })).toHaveAttribute('href', settings);
+ await expect(personal.getByRole('link', { name: 'Missing a repository?' })).toHaveAttribute('href', settings);
+ status = 'pending';
+ await page.reload();
+ await expect(personal.getByText('The repository lists come back when the check finishes')).toBeVisible();
+ await expect(personal.getByRole('combobox', { name: 'GitHub repository', exact: true })).toHaveCount(0);
  expect(unexpected).toEqual([]); expect(errors).toEqual([]);
 });

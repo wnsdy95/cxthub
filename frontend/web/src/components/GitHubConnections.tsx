@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '../api';
-import { githubResultKey, type GitHubOwner, type GitHubEdit } from '../github';
+import { githubResultKey, installationSettingsURL, type GitHubOwner, type GitHubEdit } from '../github';
 import { navigate } from '../route';
 import { useT } from '../i18n';
 import { Logo } from './Logo';
@@ -106,6 +106,10 @@ function OwnerConnection({ owner, personal, repository, me }: { owner: GitHubOwn
  const busy = edit.isPending || connect.isPending;
  const repo = owner.context_repos.find(r => r.id === local);
  const available = c?.enabled && (c.status === 'connected' || c.status === 'team_access_required');
+ // The GitHub repositories still to pair. An installation on selected repositories only reaches none that was
+ // created, or left out, after it was set up: GitHub's settings of the installation add it.
+ const remaining = c ? c.repositories.filter(r => !c.bindings.some(b => b.external_id === r.id)) : [];
+ const installationSettings = c && installationSettingsURL(c.installation);
  // An organization is paired through each person's own connection: one without an installation of its own is not
  // something to fix, so its row points to the person's connection instead of asking to install the App again.
  const organizationWithout = owner.namespace.kind === 'organization' && !c?.enabled;
@@ -124,10 +128,13 @@ function OwnerConnection({ owner, personal, repository, me }: { owner: GitHubOwn
    <h3>{t('github.repositories')}</h3><p className="hint">{t('github.repositoriesHint')}</p>
    <ul className="github-binding-list">{c.bindings.map(b => <li key={b.context_repo_id}><span>{c.repositories.find(r => r.id === b.external_id)?.full_name ?? `GitHub #${b.external_id}`} → {repositoryPath(owner.repositories.find(r => r.id === b.repository_id)) ?? b.repository_id}</span><button type="button" className="ghost mini" disabled={busy} onClick={() => { if (confirm(t('github.unbindConfirm'))) edit.mutate({ action: 'unbind', binding: b }); }}>{t('github.unlink')}</button></li>)}</ul>
    {available && <div className="github-controls">
-    <label>{t('github.remoteRepository')}<select value={external} onChange={e => setExternal(e.target.value)}><option value="">{t('github.choose')}</option>{c.repositories.filter(r => !c.bindings.some(b => b.external_id === r.id)).map(r => <option key={r.id} value={r.id}>{r.full_name}</option>)}</select></label>
+    <label>{t('github.remoteRepository')}<select value={external} onChange={e => setExternal(e.target.value)}><option value="">{t('github.choose')}</option>{remaining.map(r => <option key={r.id} value={r.id}>{r.full_name}</option>)}</select></label>
     <label>{t('github.localRepository')}<select value={local} onChange={e => setLocal(e.target.value)}><option value="">{t('github.choose')}</option>{owner.context_repos.filter(r => !c.bindings.some(b => b.context_repo_id === r.id)).map(r => <option key={r.id} value={r.id}>{repositoryPath(owner.repositories.find(local => local.id === r.repository_id))} · {r.git_remote_url}</option>)}</select></label>
     <button type="button" disabled={busy || !external || !repo?.repository_id} onClick={() => repo?.repository_id && edit.mutate({ action: 'bind', binding: { repository_id: repo.repository_id, context_repo_id: repo.id, external_id: Number(external) } }, { onSuccess: () => track('github_repository_paired', { result: 'success' }), onError: (error) => track('github_repository_paired', { result: 'failure', error_category: errorCategory(error) }) })}>{t('github.bind')}</button>
    </div>}
+   {available && installationSettings && <p className="github-missing"><a href={installationSettings} target="_blank" rel="noreferrer">{t('github.missingRepository')}</a></p>}
+   {c.enabled && c.status === 'pending' && <p className="hint" role="status">{t('github.pendingLists')}</p>}
+   {available && remaining.length === 0 && <p className="hint github-no-remote">{t('github.noRemoteRepositories')} {installationSettings && <a href={installationSettings} target="_blank" rel="noreferrer">{t('github.installationSettings')}</a>}</p>}
    {available && !owner.context_repos.some(r => !c.bindings.some(b => b.context_repo_id === r.id)) && <><p className="hint">{t('github.noLocalRepositories')}</p><GitHubPairingSteps repository={repository} /></>}
    {owner.namespace.kind === 'organization' && <>
     <h3>{t('github.teams')}</h3><p className="hint">{t('github.teamsHint')}</p>

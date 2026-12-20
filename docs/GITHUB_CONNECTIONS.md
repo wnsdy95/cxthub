@@ -229,6 +229,15 @@ A repository is paired per person: whoever pairs it does so under their own
 connection, where their installation reaches the repository on GitHub. An
 organization without an installation of its own needs none for that, and the
 connections page says so on its row, pointing to the person's own connection.
+An installation set to "Only select repositories" offers only those. A GitHub
+repository created later, or left out, is not in the GitHub list until it is
+added in the installation's settings on GitHub; the page says so when the list
+is empty and links there (`/settings/installations/{id}` for a personal
+account, `/organizations/{login}/settings/installations/{id}` for an
+organization), and a "Missing a repository?" link under the list goes there
+too. While the connection is being checked the lists are hidden; the page reads
+it again every 30 seconds.
+
 Until `cxt setup` has run once in a clone, the repository is not offered for
 pairing; the page and Settings show the order instead: clone, `cxt setup`
 (which registers the repository and ends as not connected), pair it, run

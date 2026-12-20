@@ -18,7 +18,27 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   `noindex`. `robots.txt` and a sitemap of the static public pages are served,
   and a reader without JavaScript sees a short page saying what CXTHub is,
   with links to sign up, pricing and the documentation.
-
+- Connecting a new repository with GitHub is now guided. The GitHub
+  connections page shows the order (clone, `cxt setup`, pair, `cxt setup`
+  again, make it public in Settings) with copy buttons where nothing is
+  waiting to be paired, naming the repository when the link carries it.
+  Repository Settings have a GitHub section: the GitHub repository it is
+  paired with and whose connection pairs it, or the steps and a link to the
+  connections page. An organization without an installation of its own no
+  longer reads as "Not connected": its row says each person pairs repositories
+  under their own connection and links to it. `cxt setup` that ends not
+  connected now prints the page and says to pair the repository there and run
+  it again. Where no GitHub repository is left to pair, the page says that
+  an installation on selected repositories only must be given the new one
+  on GitHub, and links to that installation's settings (under the person or
+  the organization it is installed on); a "Missing a repository?" link under
+  the list goes there too, and a connection being checked says that the lists
+  come back once the check ends. `cxt doctor`'s `github-not-connected` fix
+  adds that a repository missing from the list is added to the App's
+  repository access on GitHub. `GET /api/v1/repos/{repoID}/github-connection` adds
+  `github_repository` and `connected_through` for maintainers; older clients
+  ignore them, and a web app on an older server shows the pairing without its
+  name. The server needs a deploy for these fields.
 - Product analytics now counts a short list of product events from the web app
   besides page views: sign-up and sign-in completed, repository created,
   GitHub connected and repository paired, setup command copied, conversation
@@ -37,21 +57,6 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   the ID, the choice and how to withdraw it, and the terms' effective date
   moves to 2026-12-27, seven days after this change. No server or
   environment variable changes.
-- Connecting a new repository with GitHub is now guided. The GitHub
-  connections page shows the order (clone, `cxt setup`, pair, `cxt setup`
-  again, make it public in Settings) with copy buttons where nothing is
-  waiting to be paired, naming the repository when the link carries it.
-  Repository Settings have a GitHub section: the GitHub repository it is
-  paired with and whose connection pairs it, or the steps and a link to the
-  connections page. An organization without an installation of its own no
-  longer reads as "Not connected": its row says each person pairs repositories
-  under their own connection and links to it. `cxt setup` that ends not
-  connected now prints the page and says to pair the repository there and run
-  it again. `GET /api/v1/repos/{repoID}/github-connection` adds
-  `github_repository` and `connected_through` for maintainers; older clients
-  ignore them, and a web app on an older server shows the pairing without its
-  name. The server needs a deploy for these fields.
-
 - A commit that no session made, by hand or by another tool, now opens the
   work it holds: cxt links it to a session whose Claude Code writing calls
   (`Edit`, `MultiEdit`, `Write`, `NotebookEdit`) named only files of the
