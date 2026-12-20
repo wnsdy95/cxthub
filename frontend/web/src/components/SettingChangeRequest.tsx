@@ -5,6 +5,7 @@ import { useMutation, useQuery } from '@tanstack/react-query';
 import { ApiError, api } from '../api';
 import { repositoryRoleLabel } from '../accountText';
 import { useT } from '../i18n';
+import { trackedOutcome } from '../telemetry/events';
 import type { SettingChangeKind } from '../types';
 import { AppLink } from './AppLink';
 import { LoadingNote, useDateFormat } from './SpaceParts';
@@ -106,6 +107,7 @@ export function SettingChangeRequest({ kind, targetId, choices }: { kind: Settin
   const [message, setMessage] = useState('');
   const send = useMutation({
     mutationFn: () => api.requestSettingChange(kind, targetId, { setting, value, message }),
+    ...trackedOutcome('setting_change_requested', { scope: kind }),
     onSuccess: () => setMessage(''),
   });
   if (!choice) return null;

@@ -9,15 +9,20 @@ import { invitedSomeoneElse, spaceRoleLabel } from '../accountText';
 import type { CollaborationInvitation, OrganizationRole } from '../types';
 import { AppLink } from './AppLink';
 import { ErrorText, LoadingNote, useDateFormat } from './SpaceParts';
+import { trackedOutcome } from '../telemetry/events';
 
 function useInvitationAction() {
  const qc = useQueryClient();
- return useMutation({ mutationFn: ({ id, action }: { id: string; action: 'accept' | 'decline' | 'revoke' | 'resend' }) => api.actOnCollaborationInvitation(id, action),
+ return useMutation({ mutationFn: ({ id, action }: { id: string; action: 'accept' | 'decline' | 'revoke' | 'resend'; scope?: 'organization' | 'enterprise' }) => api.actOnCollaborationInvitation(id, action),
+  ...trackedOutcome('invitation_changed', (v: { action: 'accept' | 'decline' | 'revoke' | 'resend'; scope?: 'organization' | 'enterprise' }) => v.scope ? { scope: v.scope, action: INVITATION_ACTIONS[v.action] } : null),
   onSuccess: async () => { await Promise.all(['invitations', 'invitation', 'organizations', 'enterprises', 'repositories', 'organization-members', 'enterpriseMembers', 'organization-audit', 'enterpriseAudit', 'publicNamespace'].map(key => qc.invalidateQueries({queryKey:[key]}))); },
   // A 409: the invitation was answered, cancelled or expired meanwhile. Read it again, so what is shown is what it is now.
   onError: async (error) => { if (isClosed(error)) await Promise.all(['invitations', 'invitation'].map(key => qc.invalidateQueries({queryKey:[key]}))); },
  });
 }
+/** The invitation actions as product analytics names them. */
+const INVITATION_ACTIONS = { accept: 'accepted', decline: 'declined', revoke: 'cancelled', resend: 'resent' } as const;
+
 /** The server's answer when an invitation is no longer open to the action asked. */
 function isClosed(error: unknown): boolean {
  return error instanceof ApiError && error.status === 409;
@@ -27,7 +32,7 @@ export function InvitationManager({ kind, spaceId, owner }: { kind: 'organizatio
  const t = useT(); const qc = useQueryClient();
  const query = useQuery({queryKey:['invitations',kind,spaceId],queryFn:()=>api.listCollaborationInvitations(kind,spaceId)});
  const [recipient,setRecipient] = useState(''); const [role,setRole] = useState<OrganizationRole>('member');
- const create = useMutation({mutationFn:()=>api.createCollaborationInvitation(kind,spaceId,recipient,role),onSuccess:async()=>{setRecipient('');await qc.invalidateQueries({queryKey:['invitations',kind,spaceId]});}});
+ const create = useMutation({mutationFn:()=>api.createCollaborationInvitation(kind,spaceId,recipient,role),...trackedOutcome('invitation_changed',{scope:kind,action:'created'}),onSuccess:async()=>{setRecipient('');await qc.invalidateQueries({queryKey:['invitations',kind,spaceId]});}});
  const action = useInvitationAction();
  const error = query.error ?? create.error ?? action.error;
  return <section className="collaboration-invitations"><h3>{t('invitations.title')}</h3>
@@ -43,8 +48,8 @@ export function InvitationManager({ kind, spaceId, owner }: { kind: 'organizatio
    <InvitationDescription invite={invite} audience="inviter" />
    {invite.status === 'pending' && <CopyInvitation invite={invite} />}
    {(invite.status === 'pending' || invite.status === 'expired') && (owner || invite.role === 'member') && <>
-    <button className="ghost mini" disabled={action.isPending} onClick={()=>action.mutate({id:invite.id,action:'resend'})}>{t('invitations.resend')}</button>
-    <button className="ghost mini" disabled={action.isPending} onClick={()=>action.mutate({id:invite.id,action:'revoke'})}>{t('invitations.revoke')}</button>
+    <button className="ghost mini" disabled={action.isPending} onClick={()=>action.mutate({id:invite.id,action:'resend',scope:kind})}>{t('invitations.resend')}</button>
+    <button className="ghost mini" disabled={action.isPending} onClick={()=>action.mutate({id:invite.id,action:'revoke',scope:kind})}>{t('invitations.revoke')}</button>
    </>}
   </li>)}</ul>
  </section>;
@@ -95,7 +100,7 @@ export function InvitationPage({id}:{id:string}) {
  const closed = isClosed(action.error);
  const open = invite?.status === 'pending' && !closed;
  const error=query.error??(closed ? null : action.error);
- const decline = () => { if (invite && confirm(t('invitations.declineConfirm',{space:invite.space_name}))) action.mutate({id,action:'decline'}); };
+ const decline = () => { if (invite && confirm(t('invitations.declineConfirm',{space:invite.space_name}))) action.mutate({id,action:'decline',scope:invite.kind}); };
  return <main className="invitation-page"><h1>{t('invitations.title')}</h1>
   {query.error && isGone(query.error) ? <p className="err" role="alert">{entryErrorMessage(query.error, 'invitation', t)}</p> : <ErrorText error={error} />}
   {closed && invite?.status !== 'accepted' && <p className="err" role="alert">{t('invitations.notOpen')} {t('invitations.askAgain')}</p>}
@@ -104,7 +109,7 @@ export function InvitationPage({id}:{id:string}) {
   {invite && <><InvitationDescription invite={invite} audience="recipient"/>
    {open && <p>{t(`invitations.pendingIntro_${invite.kind}`,{space:invite.space_name})}</p>}
    {open && me && invitedSomeoneElse(invite, me) && <p className="warn-red">{t('invitations.otherAccount',{me:me.email || `@${me.username}`,email:invite.email})}</p>}
-   {open && <div className="management-form"><button className="primary" disabled={action.isPending} onClick={()=>action.mutate({id,action:'accept'})}>{t('invitations.accept')}</button><button className="ghost" disabled={action.isPending} onClick={decline}>{t('invitations.decline')}</button></div>}
+   {open && <div className="management-form"><button className="primary" disabled={action.isPending} onClick={()=>action.mutate({id,action:'accept',scope:invite?.kind})}>{t('invitations.accept')}</button><button className="ghost" disabled={action.isPending} onClick={decline}>{t('invitations.decline')}</button></div>}
    {invite.status==='accepted' && <p className="invitation-next" role="status"><span className="hint">{t('invitations.joined')}</span> <button onClick={()=>navigate(invite.space_path)}>{t('invitations.open')}</button></p>}
   </>}
  </main>;

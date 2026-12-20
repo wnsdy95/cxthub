@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api, type EnterpriseAccessRefusal } from '../api';
 import { useT } from '../i18n';
+import { trackedOutcome } from '../telemetry/events';
 import { useUiStore } from '../store';
 import type { EnterpriseAccessPolicyInput, EnterpriseAccessPolicyView } from '../federation';
 import { AppLink } from './AppLink';
@@ -44,7 +45,7 @@ function AccessPolicyEditor({ id, view }: { id: string; view: EnterpriseAccessPo
  const [amr, setAmr] = useState(policy.accepted_amr.join('\n'));
  const [acr, setAcr] = useState(policy.accepted_acr.join('\n'));
  const refresh = () => Promise.all([qc.invalidateQueries({ queryKey: ['enterpriseAccessPolicy', id] }), qc.invalidateQueries({ queryKey: ['enterpriseAudit', id] })]);
- const save = useMutation({ mutationFn: (input: EnterpriseAccessPolicyInput) => api.updateEnterpriseAccessPolicy(id, input), onSettled: refresh });
+ const save = useMutation({ mutationFn: (input: EnterpriseAccessPolicyInput) => api.updateEnterpriseAccessPolicy(id, input), ...trackedOutcome('enterprise_setting_changed', { setting: 'access_policy', action: 'configured' }, refresh) });
  const input = (requireSso: boolean): EnterpriseAccessPolicyInput => ({
   revision: policy.revision, require_sso: requireSso, require_mfa: requireSso && mfa,
   accepted_amr: requireSso && mfa ? acceptedValues(amr) : [], accepted_acr: requireSso && mfa ? acceptedValues(acr) : [],

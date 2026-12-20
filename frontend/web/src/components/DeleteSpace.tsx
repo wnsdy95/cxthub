@@ -5,6 +5,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '../api';
 import { useOrganizationRepositories } from '../hooks';
 import { useT } from '../i18n';
+import { trackedOutcome } from '../telemetry/events';
 import { navigate } from '../route';
 import type { Enterprise, Organization, Repository } from '../types';
 import { ErrorText } from './SpaceParts';
@@ -30,7 +31,7 @@ function Listed({ label, count, names }: { label: string; count: number; names: 
 /** What is deleted, the typed name and the button; `remove` sends the request with the typed name. */
 export function DeleteForm({ kind, name, remove, children }: { kind: 'repository' | 'organization' | 'enterprise'; name: string; remove: (confirm: string) => Promise<unknown>; children?: ReactNode }) {
   const t = useT(); const qc = useQueryClient(); const confirmId = useId(); const [confirm, setConfirm] = useState('');
-  const mutation = useMutation({ mutationFn: () => remove(confirm), onSuccess: async () => {
+  const mutation = useMutation({ mutationFn: () => remove(confirm), ...trackedOutcome('space_deleted', { kind }), onSuccess: async () => {
     // Home first: asking again for the page just deleted would answer 404.
     navigate('/');
     await qc.invalidateQueries();

@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api, ApiError } from '../api';
 import { useT } from '../i18n';
+import { trackedOutcome } from '../telemetry/events';
 import { formatAllowlist, parseAllowlist, singleAddressNetwork, type IPAllowlistView } from '../enterpriseIPAllowlist';
 import { useDateFormat } from './SpaceParts';
 
@@ -21,7 +22,7 @@ export function EnterpriseIPAllowlist({ id }: { id: string }) {
  const save = useMutation({
   mutationFn: () => api.configureEnterpriseIPAllowlist(id, { enabled: form.enabled, entries: parseAllowlist(form.text), revision: data?.revision ?? '', confirm_lockout: confirm.lockout, confirm_allow_all: confirm.allowAll }),
   onSuccess: (saved) => { setDraft(null); setConfirm({ lockout: false, allowAll: false }); qc.setQueryData<IPAllowlistView>(key, saved); },
-  onSettled: () => Promise.all([qc.invalidateQueries({ queryKey: key }), qc.invalidateQueries({ queryKey: ['enterpriseAudit', id] })]),
+  ...trackedOutcome('enterprise_setting_changed', { setting: 'ip_allowlist', action: 'configured' }, () => Promise.all([qc.invalidateQueries({ queryKey: key }), qc.invalidateQueries({ queryKey: ['enterpriseAudit', id] })])),
  });
  const edit = (patch: Partial<typeof form>) => { setDraft({ ...form, ...patch }); setConfirm({ lockout: false, allowAll: false }); };
  const code = save.error instanceof ApiError ? save.error.code : '';

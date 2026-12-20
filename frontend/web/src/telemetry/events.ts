@@ -25,6 +25,14 @@ export type AuthSource = typeof AUTH_SOURCES[number];
 /** The commands and values a copy button copies, other than the setup commands and fork commands counted on their own. */
 export const COPIED_COMMANDS = ['install_unix', 'install_windows', 'login', 'upload_token', 'upload_token_env', 'upload_script', 'segments_remove', 'invitation_link'] as const;
 
+const SCOPES = ['repository', 'organization', 'enterprise'] as const;
+
+/** A repository setting that was saved; visibility and archiving name the value they were set to. */
+export const REPOSITORY_SETTINGS = ['visibility_public', 'visibility_private', 'archived', 'unarchived', 'secrets_policy', 'settings_policy', 'public_role', 'webhook', 'github_visibility_sync', 'about', 'agent_settings', 'secrets'] as const;
+
+/** What the sessions tab shows; a conversation and a search are counted by their own events. */
+export const SESSIONS_VIEWS = ['all', 'held', 'waiting', 'archived', 'commit', 'compare', 'branch', 'worktree', 'pull'] as const;
+
 /** Each event and, for each of its properties, the values it may take. */
 export const ANALYTICS_EVENTS = {
   signup_completed: { method: ['email', 'google', 'github'] },
@@ -57,6 +65,26 @@ export const ANALYTICS_EVENTS = {
   contact_clicked: { surface: ['pricing', 'billing'] },
   locale_changed: { locale_to: ['en', 'ko'], signed_in: BOOLEAN },
   profile_changed: { field: ['username', 'nickname', 'avatar', 'token_activity'], result: RESULTS, error_category: ERROR_CATEGORIES },
+  invitation_changed: { scope: SCOPES, action: ['created', 'accepted', 'declined', 'cancelled', 'resent'], result: RESULTS, error_category: ERROR_CATEGORIES },
+  member_changed: { scope: SCOPES, action: ['role_changed', 'removed', 'assigned', 'unassigned'], result: RESULTS, error_category: ERROR_CATEGORIES },
+  team_changed: { action: ['created', 'updated', 'deleted', 'member_added', 'member_removed'], result: RESULTS, error_category: ERROR_CATEGORIES },
+  space_created: { kind: ['organization', 'enterprise'], result: RESULTS, error_category: ERROR_CATEGORIES },
+  space_deleted: { kind: SCOPES, result: RESULTS, error_category: ERROR_CATEGORIES },
+  space_renamed: { kind: SCOPES, result: RESULTS, error_category: ERROR_CATEGORIES },
+  repository_setting_changed: { setting: REPOSITORY_SETTINGS, result: RESULTS, error_category: ERROR_CATEGORIES },
+  repository_transferred: { to: ['user', 'organization'], action: ['requested', 'accepted', 'declined', 'completed'], result: RESULTS, error_category: ERROR_CATEGORIES },
+  join_request_changed: { direction: ['to_enterprise', 'to_organization'], action: ['requested', 'accepted', 'declined', 'cancelled'], result: RESULTS, error_category: ERROR_CATEGORIES },
+  enterprise_setting_changed: {
+    setting: ['saml', 'oidc', 'scim', 'domain', 'retention', 'legal_hold', 'audit_sink', 'ip_allowlist', 'access_policy', 'credential_assurance', 'owner_recovery', 'profile', 'policy'],
+    action: ['configured', 'removed', 'verified', 'tested', 'enabled', 'disabled', 'requested', 'released', 'approved', 'revoked', 'redeemed'],
+    result: RESULTS, error_category: ERROR_CATEGORIES,
+  },
+  organization_setting_changed: { setting: ['profile', 'policy'], result: RESULTS, error_category: ERROR_CATEGORIES },
+  setting_change_requested: { scope: ['repository', 'organization'], result: RESULTS, error_category: ERROR_CATEGORIES },
+  sessions_view_changed: { selection: SESSIONS_VIEWS },
+  note_changed: { action: ['created', 'edited', 'deleted'], result: RESULTS, error_category: ERROR_CATEGORIES },
+  session_archived: { action: ['archived', 'restored'], result: RESULTS, error_category: ERROR_CATEGORIES },
+  collector_changed: { action: ['named', 'stopped_waiting', 'wait_changed'], result: RESULTS, error_category: ERROR_CATEGORIES },
 } as const;
 
 /** Properties every product event carries, set here rather than by the caller. */
@@ -117,6 +145,52 @@ export function copiedSetup(surface: EventProperties<'setup_command_copied'>['su
 /** The copy handler of any other command or value: counts it with what it was and whether the browser copied it. */
 export function copiedCommand(command: EventProperties<'command_copied'>['command']): (outcome: 'copied' | 'selected') => void {
   return (outcome) => track('command_copied', { command, result: outcome });
+}
+
+type OutcomeEvent = { [E in AnalyticsEvent]: 'result' extends keyof Schema<E> ? E : never }[AnalyticsEvent];
+type WithoutOutcome<E extends AnalyticsEvent> = Omit<EventProperties<E>, 'result' | 'error_category'>;
+
+/** Counts a change that succeeded. */
+export function trackSuccess<E extends OutcomeEvent>(event: E, properties: WithoutOutcome<E>): void {
+  track(event, { ...properties, result: 'success' } as unknown as EventProperties<E>);
+}
+
+/** Counts a change that failed, with the category of its error. */
+export function trackFailure<E extends OutcomeEvent>(event: E, properties: WithoutOutcome<E>, error: unknown): void {
+  track(event, { ...properties, result: 'failure', error_category: errorCategory(error) } as unknown as EventProperties<E>);
+}
+
+/** `run`, counting its outcome: for a mutation whose variables are the work to do. */
+export function countedRun<E extends OutcomeEvent, T>(event: E, properties: WithoutOutcome<E>, run: () => Promise<T>): () => Promise<T> {
+  return async () => {
+    try {
+      const result = await run();
+      trackSuccess(event, properties);
+      return result;
+    } catch (error) {
+      trackFailure(event, properties, error);
+      throw error;
+    }
+  };
+}
+
+/**
+ * A useMutation `onSettled` handler that counts the outcome of a change. `properties` may depend on the mutation's
+ * variables and result, and returns null for a change that is not counted. `then` is the mutation's own `onSettled`, run after.
+ */
+export function trackedOutcome<E extends OutcomeEvent, V = unknown>(
+  event: E, properties: WithoutOutcome<E> | ((variables: V, data: unknown) => WithoutOutcome<E> | null), then?: () => unknown,
+) {
+  return {
+    onSettled: (data: unknown, error: Error | null, variables: V) => {
+      const p = typeof properties === 'function' ? (properties as (v: V, d: unknown) => WithoutOutcome<E> | null)(variables, data) : properties;
+      if (p) {
+        if (error) trackFailure(event, p, error);
+        else trackSuccess(event, p);
+      }
+      return then?.();
+    },
+  };
 }
 
 /** The category of an error: an API answer by its status, a network failure as such, anything else as unknown. */

@@ -2,8 +2,11 @@ import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '../api';
 import { useT } from '../i18n';
+import { trackedOutcome } from '../telemetry/events';
 import type { EnterpriseDomain } from '../enterpriseDomains';
 import { useDateFormat } from './SpaceParts';
+
+const DOMAIN_ACTIONS = { request: 'requested', verify: 'verified', release: 'released' } as const;
 
 export function EnterpriseDomains({ id, owner }: { id: string; owner: boolean }) {
  const t = useT(); const qc = useQueryClient(); const [name, setName] = useState(''); const { dateTime } = useDateFormat();
@@ -12,7 +15,7 @@ export function EnterpriseDomains({ id, owner }: { id: string; owner: boolean })
  const mutation = useMutation({
   mutationFn: ({ action, domain, revision }: { action: 'request' | 'verify' | 'release'; domain: string; revision: string }) => api.enterpriseDomainCommand(id, action, domain, revision),
   onSuccess: () => setName(''),
-  onSettled: async () => { await Promise.all([qc.invalidateQueries({ queryKey: key }), qc.invalidateQueries({ queryKey: ['enterpriseAudit', id] })]); },
+  ...trackedOutcome('enterprise_setting_changed', ({ action }: { action: 'request' | 'verify' | 'release' }) => ({ setting: 'domain', action: DOMAIN_ACTIONS[action] }), async () => { await Promise.all([qc.invalidateQueries({ queryKey: key }), qc.invalidateQueries({ queryKey: ['enterpriseAudit', id] })]); }),
  });
  const run = (action: 'request' | 'verify' | 'release', row: EnterpriseDomain) => mutation.mutate({ action, domain: row.domain, revision: row.revision });
  const error = mutation.error || list.error;

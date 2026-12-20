@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '../api';
 import { useT } from '../i18n';
+import { trackedOutcome } from '../telemetry/events';
 import { SCIM_ACTIVE_TOKENS, scimActiveTokens, scimRemainingAccess } from '../enterpriseSCIM';
 import { useDateFormat } from './SpaceParts';
 
@@ -17,8 +18,8 @@ export function EnterpriseSCIM({ id, owner }: { id: string; owner: boolean }) {
  const [name, setName] = useState('');
  const [secret, setSecret] = useState('');
  const refresh = () => Promise.all([qc.invalidateQueries({ queryKey: key }), qc.invalidateQueries({ queryKey: ['enterpriseAudit', id] })]);
- const create = useMutation({ mutationFn: () => api.createEnterpriseSCIMToken(id, name.trim()), onSuccess: (created) => { setSecret(created.token); setName(''); }, onSettled: refresh });
- const revoke = useMutation({ mutationFn: (token: string) => api.revokeEnterpriseSCIMToken(id, token), onSettled: refresh });
+ const create = useMutation({ mutationFn: () => api.createEnterpriseSCIMToken(id, name.trim()), onSuccess: (created) => { setSecret(created.token); setName(''); }, ...trackedOutcome('enterprise_setting_changed', { setting: 'scim', action: 'configured' }, refresh) });
+ const revoke = useMutation({ mutationFn: (token: string) => api.revokeEnterpriseSCIMToken(id, token), ...trackedOutcome('enterprise_setting_changed', { setting: 'scim', action: 'revoked' }, refresh) });
  const data = view.data;
  const busy = create.isPending || revoke.isPending;
  const error = create.error || revoke.error || view.error;

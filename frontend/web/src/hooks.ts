@@ -2,7 +2,7 @@
 //
 // Authentication status is represented by the `me` query: success (200) → logged in, failure (401) → logged out.
 // Tokens are stored in HttpOnly cookies, which JS cannot read, so cookie validity is determined by the single judge, the `me` query on the server.
-import { errorCategory, track, type ErrorCategory } from './telemetry/events';
+import { errorCategory, track, trackedOutcome, type ErrorCategory, type REPOSITORY_SETTINGS } from './telemetry/events';
 import { useEffect, useRef } from 'react';
 import { useQuery, useInfiniteQuery, useMutation, useQueryClient, keepPreviousData, queryOptions } from '@tanstack/react-query';
 import { api, type UserPatch } from './api';
@@ -38,6 +38,7 @@ export function useOrganizations(enabled = true) {
 export function useCreateOrganization() {
   const qc = useQueryClient();
   return useMutation({
+    ...trackedOutcome('space_created', { kind: 'organization' }),
     mutationFn: (v: { name: string; slug: string }) => api.createOrganization(v.name, v.slug),
     onSuccess: () => qc.invalidateQueries({ queryKey: ['organizations'] }),
   });
@@ -45,6 +46,7 @@ export function useCreateOrganization() {
 export function useUpdateOrganization() {
   const qc = useQueryClient();
   return useMutation({
+    ...trackedOutcome('organization_setting_changed', { setting: 'profile' }),
     mutationFn: (v: { organizationId: string; patch: { name?: string; logo?: string } }) =>
       api.updateOrganization(v.organizationId, v.patch),
     onSuccess: (organization) => {
@@ -64,6 +66,7 @@ export function useOrganizationMembers(organizationId: string | null) {
 export function useUpdateOrganizationMember() {
   const qc = useQueryClient();
   return useMutation({
+    ...trackedOutcome('member_changed', { scope: 'organization', action: 'role_changed' }),
     mutationFn: (v: { organizationId: string; userId: string; role: import('./types').OrganizationRole }) =>
       api.updateOrganizationMember(v.organizationId, v.userId, v.role),
     onSuccess: (_result, v) => {
@@ -79,6 +82,7 @@ export function useUpdateOrganizationMember() {
 export function useRemoveOrganizationMember() {
   const qc = useQueryClient();
   return useMutation({
+    ...trackedOutcome('member_changed', { scope: 'organization', action: 'removed' }),
     mutationFn: (v: { organizationId: string; userId: string; access: 'revoke' | 'retain' }) => api.removeOrganizationMember(v.organizationId, v.userId, v.access),
     onSuccess: (_result, v) => {
       void qc.invalidateQueries({ queryKey: ['organization-members', v.organizationId] });
@@ -101,6 +105,7 @@ export function useOrganizationPolicy(organizationId: string | null) {
 export function useUpdateOrganizationPolicy() {
   const qc = useQueryClient();
   return useMutation({
+    ...trackedOutcome('organization_setting_changed', { setting: 'policy' }),
     mutationFn: (v: {
       organizationId: string;
       patch: Partial<Omit<import('./types').OrganizationPolicy, 'organization_id' | 'updated_by' | 'updated_at'>> & { expected_updated_at?: string };
@@ -160,10 +165,30 @@ export function useUpdateMe() {
     },
   });
 }
+/**
+ * The setting a repository change saves, as product analytics names it, or null for one it does not name. A change of
+ * several settings at once is named by the first of them in this order.
+ */
+function repositorySetting(patch: import('./types').RepositoryPatch): { setting: typeof REPOSITORY_SETTINGS[number] } | null {
+  if (patch.visibility) return { setting: patch.visibility === 'public' ? 'visibility_public' : 'visibility_private' };
+  if (patch.archived !== undefined) return { setting: patch.archived ? 'archived' : 'unarchived' };
+  if (patch.secrets_policy) return { setting: 'secrets_policy' };
+  if (patch.settings_policy) return { setting: 'settings_policy' };
+  if (patch.public_role) return { setting: 'public_role' };
+  if (patch.webhook_url !== undefined) return { setting: 'webhook' };
+  if (patch.gh_visibility_sync !== undefined) return { setting: 'github_visibility_sync' };
+  return null;
+}
+
 // Repository settings (public scope · permission policy — owner exclusive, partial PATCH).
 export function useUpdateRepository() {
   const qc = useQueryClient();
   return useMutation({
+    // A new address is a rename; any other change names the setting it saved.
+    onSettled: (_data: unknown, error: Error | null, v: { repositoryId: string; patch: import('./types').RepositoryPatch }) => {
+      if (v.patch.slug !== undefined) trackedOutcome('space_renamed', { kind: 'repository' }).onSettled(_data, error, v);
+      else trackedOutcome('repository_setting_changed', () => repositorySetting(v.patch)).onSettled(_data, error, v);
+    },
     mutationFn: (v: { repositoryId: string; patch: import('./types').RepositoryPatch }) => api.updateRepository(v.repositoryId, v.patch),
     onSuccess: () => qc.invalidateQueries({ queryKey: ['repositories'] }),
   });
@@ -172,6 +197,7 @@ export function useUpdateRepository() {
 export function useTransferRepository() {
   const qc = useQueryClient();
   return useMutation({
+    ...trackedOutcome('repository_transferred', { to: 'user', action: 'completed' }),
     mutationFn: (v: { repositoryId: string; toUserId: string }) => api.transferRepository(v.repositoryId, v.toUserId),
     onSuccess: () => qc.invalidateQueries({ queryKey: ['repositories'] }),
   });
@@ -180,6 +206,7 @@ export function useTransferRepository() {
 export function useSyncVisibility() {
   const qc = useQueryClient();
   return useMutation({
+    ...trackedOutcome('repository_setting_changed', { setting: 'github_visibility_sync' }),
     mutationFn: (repositoryId: string) => api.syncVisibility(repositoryId),
     onSuccess: () => qc.invalidateQueries({ queryKey: ['repositories'] }),
   });
@@ -230,6 +257,7 @@ export function useRevokeCliToken() {
 export function useUpdateMemberRole() {
   const qc = useQueryClient();
   return useMutation({
+    ...trackedOutcome('member_changed', { scope: 'repository', action: 'role_changed' }),
     mutationFn: (v: { repositoryId: string; userId: string; role: 'owner' | 'member' }) =>
       api.updateMemberRole(v.repositoryId, v.userId, v.role),
     onSuccess: (_r, v) => qc.invalidateQueries({ queryKey: ['members', v.repositoryId] }),
@@ -238,6 +266,7 @@ export function useUpdateMemberRole() {
 export function useRemoveMember() {
   const qc = useQueryClient();
   return useMutation({
+    ...trackedOutcome('member_changed', { scope: 'repository', action: 'removed' }),
     mutationFn: (v: { repositoryId: string; userId: string }) => api.removeMember(v.repositoryId, v.userId),
     onSuccess: (_r, v) => {
       qc.invalidateQueries({ queryKey: ['members', v.repositoryId] });
@@ -310,6 +339,7 @@ export function useCreateRepository() {
 export function useCreateInvite() {
   const qc = useQueryClient();
   return useMutation({
+    ...trackedOutcome('invitation_changed', { scope: 'repository', action: 'created' }),
     mutationFn: (v: { repositoryId: string; role?: string; email?: string; expiresInDays?: number }) =>
       api.createInvite(v.repositoryId, v.email ?? '', v.role ?? 'member', v.expiresInDays ?? 0),
     onSuccess: (_r, v) => qc.invalidateQueries({ queryKey: ['invites', v.repositoryId] }),
@@ -458,6 +488,7 @@ export function useAnchoredNotes(repoId: string | null) {
 export function useSetAnchoredSessionArchived() {
   const qc = useQueryClient();
   return useMutation({
+    ...trackedOutcome('session_archived', (value: { archived: boolean }) => ({ action: value.archived ? 'archived' : 'restored' })),
     mutationFn: (value: { repoId: string; provider: string; sessionId: string; archived: boolean }) =>
       api.setAnchoredSessionArchived(value.repoId, value.provider, value.sessionId, value.archived),
     onSuccess: (_result, value) => Promise.all(['anchored-sessions', 'anchored-session', 'anchored-commit', 'anchored-commit-summaries', 'anchored-search']
@@ -467,6 +498,7 @@ export function useSetAnchoredSessionArchived() {
 export function useSaveAnchoredNote() {
   const qc = useQueryClient();
   return useMutation({
+    ...trackedOutcome('note_changed', (value: { noteId?: string }) => ({ action: value.noteId ? 'edited' : 'created' })),
     mutationFn: (value: { repoId: string; noteId?: string; target: import('./types').AnchoredNoteTarget; body: string }) =>
       value.noteId ? api.updateAnchoredNote(value.repoId, value.noteId, value.body) : api.createAnchoredNote(value.repoId, value.target, value.body),
     onSuccess: (_note, value) => qc.invalidateQueries({ queryKey: ['anchored-notes', value.repoId] }),
@@ -475,6 +507,7 @@ export function useSaveAnchoredNote() {
 export function useDeleteAnchoredNote() {
   const qc = useQueryClient();
   return useMutation({
+    ...trackedOutcome('note_changed', { action: 'deleted' }),
     mutationFn: (value: { repoId: string; noteId: string }) => api.deleteAnchoredNote(value.repoId, value.noteId),
     onSuccess: (_result, value) => qc.invalidateQueries({ queryKey: ['anchored-notes', value.repoId] }),
   });
@@ -495,6 +528,7 @@ export function usePushOrigins(repoId: string | null) {
 export function useStopWaitingForCollector() {
   const qc = useQueryClient();
   return useMutation({
+    ...trackedOutcome('collector_changed', { action: 'stopped_waiting' }),
     mutationFn: (value: { repoId: string; collectorId: string }) => api.stopWaitingForCollector(value.repoId, value.collectorId),
     onSuccess: (_result, value) => qc.invalidateQueries({ queryKey: ['push-origins', value.repoId] }),
   });
@@ -502,6 +536,7 @@ export function useStopWaitingForCollector() {
 export function useSetPushOriginWait() {
   const qc = useQueryClient();
   return useMutation({
+    ...trackedOutcome('collector_changed', { action: 'wait_changed' }),
     mutationFn: (value: { repoId: string; days: number }) => api.setPushOriginWait(value.repoId, value.days),
     onSuccess: (_result, value) => qc.invalidateQueries({ queryKey: ['push-origins', value.repoId] }),
   });
@@ -509,6 +544,7 @@ export function useSetPushOriginWait() {
 export function useNameCollector() {
   const qc = useQueryClient();
   return useMutation({
+    ...trackedOutcome('collector_changed', { action: 'named' }),
     mutationFn: (value: { repoId: string; collectorId: string; name: string }) => api.nameCollector(value.repoId, value.collectorId, value.name),
     // The name is the account's, in every repository: every repository's pushes are read again.
     onSuccess: () => qc.invalidateQueries({ queryKey: ['push-origins'] }),
@@ -548,6 +584,7 @@ export function useInvites(repositoryId: string | null, enabled: boolean) {
 export function useRevokeInvite() {
   const qc = useQueryClient();
   return useMutation({
+    ...trackedOutcome('invitation_changed', { scope: 'repository', action: 'cancelled' }),
     mutationFn: (v: { repositoryId: string; token: string }) => api.revokeInvite(v.repositoryId, v.token),
     onSuccess: (_r, v) => qc.invalidateQueries({ queryKey: ['invites', v.repositoryId] }),
   });
@@ -555,6 +592,7 @@ export function useRevokeInvite() {
 export function useAcceptInvite() {
   const qc = useQueryClient();
   return useMutation({
+    ...trackedOutcome('invitation_changed', { scope: 'repository', action: 'accepted' }),
     mutationFn: (token: string) => api.acceptInvite(token),
     onSuccess: async () => {
       await qc.cancelQueries({ queryKey: ['repositories'] });
@@ -566,6 +604,7 @@ export function useAcceptInvite() {
 export function useUpdateAbout() {
   const qc = useQueryClient();
   return useMutation({
+    ...trackedOutcome('repository_setting_changed', { setting: 'about' }),
     // Real PATCH — only update passed fields (fields without a server keep their original values).
     mutationFn: (v: {
       repoId: string;
@@ -601,6 +640,7 @@ export function useSecretsEnvelope(repoId: string | null) {
 export function usePutSettings() {
   const qc = useQueryClient();
   return useMutation({
+    ...trackedOutcome('repository_setting_changed', { setting: 'agent_settings' }),
     mutationFn: (v: { repoId: string; kind: 'claude' | 'agents' | 'codex'; files: { path: string; content_b64: string }[] }) =>
       api.putSettings(v.repoId, v.kind, { files: v.files }),
     onSuccess: (_r, v) => qc.invalidateQueries({ queryKey: ['settings', v.repoId, v.kind] }),

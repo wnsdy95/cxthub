@@ -7,6 +7,7 @@ import { ROLES, type Role } from '../roles';
 import type { Team, TeamMembership } from '../types';
 import { repositoryRoleLabel } from '../accountText';
 import { ErrorText, LoadingNote } from './SpaceParts';
+import { countedRun, trackedOutcome } from '../telemetry/events';
 
 export function OrganizationTeams({ organizationId, canCreate }: { organizationId: string; canCreate: boolean }) {
  const t = useT();
@@ -46,7 +47,7 @@ export function OrganizationTeams({ organizationId, canCreate }: { organizationI
   <p className="hint">{t('teams.note')}</p>
   <ErrorText error={error} />
   {canCreate && <form className="management-form" onSubmit={(event) => {
-   event.preventDefault(); mutation.mutate(async () => { const created = await api.createTeam(organizationId, name, slug, description); setSelected(created.id); setName(''); setSlug(''); setDescription(''); });
+   event.preventDefault(); mutation.mutate(countedRun('team_changed', { action: 'created' }, async () => { const created = await api.createTeam(organizationId, name, slug, description); setSelected(created.id); setName(''); setSlug(''); setDescription(''); }));
   }}>
    <label>{t('teams.name')}<input value={name} onChange={(event) => setName(event.target.value)} required maxLength={100} /></label>
    <label>{t('teams.slug')}<input value={slug} onChange={(event) => setSlug(event.target.value)} placeholder="backend" maxLength={64} /></label>
@@ -58,25 +59,25 @@ export function OrganizationTeams({ organizationId, canCreate }: { organizationI
     {teams.data?.map((item) => <button key={item.id} className={`ghost${teamId === item.id ? ' on' : ''}`} aria-current={teamId === item.id ? 'page' : undefined} onClick={() => setSelected(item.id)}><strong>{item.name}</strong><small>{item.slug}</small></button>)}
    </nav>
    {team && <div className="management-detail">
-    <div className="panel-head"><h3>{team.name}</h3>{team.can_delete && <button className="ghost mini danger" disabled={busy} onClick={() => { if (confirm(t('teams.deleteConfirm', { name: team.name }))) mutation.mutate(() => api.deleteTeam(organizationId, teamId)); }}>{t('teams.delete')}</button>}</div>
+    <div className="panel-head"><h3>{team.name}</h3>{team.can_delete && <button className="ghost mini danger" disabled={busy} onClick={() => { if (confirm(t('teams.deleteConfirm', { name: team.name }))) mutation.mutate(countedRun('team_changed', { action: 'deleted' }, () => api.deleteTeam(organizationId, teamId))); }}>{t('teams.delete')}</button>}</div>
     {team.description && <p>{team.description}</p>}
     {team.can_manage && <TeamProfileEditor key={team.id} organizationId={organizationId} team={team} />}
     <section><h4>{t('teams.members')}</h4>
-     {team.can_manage && <form className="management-form" onSubmit={(event) => { event.preventDefault(); mutation.mutate(() => api.setTeamMember(organizationId, teamId, person, memberRole)); }}>
+     {team.can_manage && <form className="management-form" onSubmit={(event) => { event.preventDefault(); mutation.mutate(countedRun('team_changed', { action: 'member_added' }, () => api.setTeamMember(organizationId, teamId, person, memberRole))); }}>
       <select aria-label={t('teams.chooseMember')} value={person} onChange={(event) => setPerson(event.target.value)} required><option value="">{t('teams.chooseMember')}</option>{people.data?.filter((item) => !members.data?.some((member) => member.user_id === item.user_id)).map((item) => <option key={item.user_id} value={item.user_id}>{personLabel(item.user_id)}</option>)}</select>
       <select aria-label={t('dashboard.roleChangeAria')} value={memberRole} onChange={(event) => setMemberRole(event.target.value as TeamMembership['role'])}><option value="member">{t('teams.member')}</option><option value="maintainer">{t('teams.maintainer')}</option></select>
       <button disabled={busy || !person}>{t('teams.addMember')}</button>
      </form>}
-     <ul className="management-rows">{members.data?.map((member) => <li key={member.user_id}><span>{personLabel(member.user_id)}{member.source === 'github' && <span className="ref-badge team-github-badge" title={t('teams.syncedFromGitHub')}>GitHub</span>}</span>{team.can_manage ? <select aria-label={`${personLabel(member.user_id)} ${t('dashboard.roleChangeAria')}`} value={member.role} disabled={busy} onChange={(event) => { const role = event.target.value as TeamMembership['role']; mutation.mutate(() => api.setTeamMember(organizationId, teamId, member.user_id, role)); }}><option value="member">{t('teams.member')}</option><option value="maintainer">{t('teams.maintainer')}</option></select>  : <span>{t(member.role === 'maintainer' ? 'teams.maintainer' : 'teams.member')}</span>}{team.can_manage && member.source !== 'github' && <button className="ghost mini" disabled={busy} onClick={() => mutation.mutate(() => api.removeTeamMember(organizationId, teamId, member.user_id))}>{t('common.remove')}</button>}</li>)}</ul>
+     <ul className="management-rows">{members.data?.map((member) => <li key={member.user_id}><span>{personLabel(member.user_id)}{member.source === 'github' && <span className="ref-badge team-github-badge" title={t('teams.syncedFromGitHub')}>GitHub</span>}</span>{team.can_manage ? <select aria-label={`${personLabel(member.user_id)} ${t('dashboard.roleChangeAria')}`} value={member.role} disabled={busy} onChange={(event) => { const role = event.target.value as TeamMembership['role']; mutation.mutate(countedRun('team_changed', { action: 'updated' }, () => api.setTeamMember(organizationId, teamId, member.user_id, role))); }}><option value="member">{t('teams.member')}</option><option value="maintainer">{t('teams.maintainer')}</option></select>  : <span>{t(member.role === 'maintainer' ? 'teams.maintainer' : 'teams.member')}</span>}{team.can_manage && member.source !== 'github' && <button className="ghost mini" disabled={busy} onClick={() => mutation.mutate(countedRun('team_changed', { action: 'member_removed' }, () => api.removeTeamMember(organizationId, teamId, member.user_id)))}>{t('common.remove')}</button>}</li>)}</ul>
     </section>
     <section><h4>{t('teams.repository')}</h4>
-     {team.can_manage && <form className="management-form" onSubmit={(event) => { event.preventDefault(); mutation.mutate(() => api.setTeamRepository(organizationId, teamId, repositoryId, grantRole)); }}>
+     {team.can_manage && <form className="management-form" onSubmit={(event) => { event.preventDefault(); mutation.mutate(countedRun('team_changed', { action: 'updated' }, () => api.setTeamRepository(organizationId, teamId, repositoryId, grantRole))); }}>
       <select aria-label={t('teams.chooseRepository')} value={repositoryId} onChange={(event) => setRepositoryId(event.target.value)} required><option value="">{t('teams.chooseRepository')}</option>{repositories.data?.filter((item) => item.effective_role === 'owner').map((item) => <option key={item.id} value={item.id}>{item.owner_username}/{item.slug}</option>)}</select>
       <select aria-label={t('dashboard.roleChangeAria')} value={grantRole} onChange={(event) => setGrantRole(event.target.value as Role)}>{ROLES.map((role) => <option key={role} value={role}>{repositoryRoleLabel(t, role)}</option>)}</select><button disabled={busy || !repositoryId}>{t('teams.grant')}</button>
      </form>}
      <ul className="management-rows">{grants.data?.map((grant) => {
       const repository = repositories.data?.find((item) => item.id === grant.repository_id);
-      return <li key={grant.repository_id}><span>{repository ? `${repository.owner_username}/${repository.slug}` : grant.repository_id}</span><span className="role">{repositoryRoleLabel(t, grant.role)}</span>{team.can_manage && repository?.effective_role === 'owner' && <button className="ghost mini" disabled={busy} onClick={() => mutation.mutate(() => api.removeTeamRepository(organizationId, teamId, grant.repository_id))}>{t('common.remove')}</button>}</li>;
+      return <li key={grant.repository_id}><span>{repository ? `${repository.owner_username}/${repository.slug}` : grant.repository_id}</span><span className="role">{repositoryRoleLabel(t, grant.role)}</span>{team.can_manage && repository?.effective_role === 'owner' && <button className="ghost mini" disabled={busy} onClick={() => mutation.mutate(countedRun('team_changed', { action: 'updated' }, () => api.removeTeamRepository(organizationId, teamId, grant.repository_id)))}>{t('common.remove')}</button>}</li>;
      })}</ul>
     </section>
    </div>}
@@ -96,6 +97,7 @@ function TeamProfileEditor({ organizationId, team }: { organizationId: string; t
  } });
  const save = useMutation({
   mutationFn: () => api.updateTeam(organizationId, team.id, baseline, { name, description }),
+  ...trackedOutcome('team_changed', { action: 'updated' }),
   onSuccess: async (updated) => {
    const next = { name: updated.name, description: updated.description ?? '' };
    setBaseline(next); setName(next.name); setDescription(next.description);

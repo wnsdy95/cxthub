@@ -3,9 +3,17 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '../api';
 import { bytesLabel } from '../billing';
 import { useT } from '../i18n';
+import { trackedOutcome } from '../telemetry/events';
 import type { EnterpriseAssignment, EnterpriseJoinRequest, Organization } from '../types';
 import { AppLink } from './AppLink';
 import { ErrorText, useDateFormat } from './SpaceParts';
+
+const JOIN_ACTIONS = { accept: 'accepted', decline: 'declined', cancel: 'cancelled' } as const;
+
+/** The request with this id, from either list: who asked decides the direction. */
+function rowsById(data: { incoming?: EnterpriseJoinRequest[]; sent?: EnterpriseJoinRequest[] } | undefined, id: string) {
+  return [...(data?.incoming ?? []), ...(data?.sent ?? [])].find((r) => r.id === id);
+}
 
 /** The join requests of one enterprise, or of one organization, that the viewer owns a side of. */
 export function JoinRequests({ enterpriseId, organizationId }: { enterpriseId?: string; organizationId?: string }) {
@@ -15,6 +23,10 @@ export function JoinRequests({ enterpriseId, organizationId }: { enterpriseId?: 
   const joins = useQuery({ queryKey: ['enterpriseJoins'], queryFn: api.listEnterpriseJoins });
   const answer = useMutation({
     mutationFn: ({ id, action }: { id: string; action: 'accept' | 'decline' | 'cancel' }) => api.answerEnterpriseJoin(id, action),
+    ...trackedOutcome('join_request_changed', ({ id, action }: { id: string; action: 'accept' | 'decline' | 'cancel' }) => {
+      const asked = rowsById(joins.data, id)?.asked_by;
+      return { direction: asked === 'enterprise' ? 'to_organization' : 'to_enterprise', action: JOIN_ACTIONS[action] };
+    }),
     onSuccess: async () => {
       await Promise.all([qc.invalidateQueries({ queryKey: ['enterpriseJoins'] }), qc.invalidateQueries({ queryKey: ['enterpriseOrganizations'] }),
         qc.invalidateQueries({ queryKey: ['enterpriseOrganizationUsage'] }), qc.invalidateQueries({ queryKey: ['enterprises'] })]);
@@ -49,6 +61,7 @@ export function JoinRequestForm({ enterpriseId, organizationId }: { enterpriseId
   const [slug, setSlug] = useState('');
   const ask = useMutation({
     mutationFn: () => (enterpriseId ? api.requestOrganizationJoin(enterpriseId, slug.trim()) : api.requestEnterpriseJoin(organizationId!, slug.trim())),
+    ...trackedOutcome('join_request_changed', { direction: enterpriseId ? 'to_organization' : 'to_enterprise', action: 'requested' }),
     onSuccess: async () => {
       setSlug('');
       await Promise.all([qc.invalidateQueries({ queryKey: ['enterpriseJoins'] }), qc.invalidateQueries({ queryKey: ['enterpriseOrganizations'] }),
@@ -92,6 +105,7 @@ export function MemberAssignment({ enterpriseId, userId, organizations, assignme
   const [choice, setChoice] = useState('');
   const change = useMutation({
     mutationFn: ({ organization, assign }: { organization: string; assign: boolean }) => api.assignEnterpriseMember(enterpriseId, organization, userId, assign),
+    ...trackedOutcome('member_changed', ({ assign }: { organization: string; assign: boolean }) => ({ scope: 'enterprise', action: assign ? 'assigned' : 'unassigned' })),
     onSuccess: async () => {
       setChoice('');
       await Promise.all([qc.invalidateQueries({ queryKey: ['enterpriseAssignments', enterpriseId] }), qc.invalidateQueries({ queryKey: ['enterpriseOrganizationUsage', enterpriseId] })]);

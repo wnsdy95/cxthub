@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '../api';
 import { useT } from '../i18n';
+import { trackedOutcome } from '../telemetry/events';
 import type { PreparedOwnerRecovery } from '../federation';
 import { useDateFormat } from './SpaceParts';
 
@@ -16,9 +17,9 @@ export function EnterpriseOwnerRecovery({ id }: { id: string }) {
  // Secrets stay only in mounted component state; never in query/mutation data,
  // persistent storage, URLs or error text. Commands recheck all displayed state.
  const prepare = useMutation({ gcTime: 0, mutationFn: async () => { const p = await api.prepareOwnerRecovery(id, query.data!.revision); setDraft(p); setConfirmation(''); }, onSettled: refresh });
- const confirm = useMutation({ gcTime: 0, mutationFn: async () => { if (draft) await api.confirmOwnerRecovery(id, draft.revision, confirmation); }, onSuccess: () => { setDraft(undefined); setConfirmation(''); }, onSettled: refresh });
- const revoke = useMutation({ gcTime: 0, mutationFn: () => api.revokeOwnerRecovery(id, query.data!.revision), onSuccess: () => { setDraft(undefined); setConfirmation(''); }, onSettled: refresh });
- const redeem = useMutation({ gcTime: 0, mutationFn: async () => { const value = code; setCode(''); await api.redeemOwnerRecovery(id, value); }, onSettled: refresh });
+ const confirm = useMutation({ gcTime: 0, mutationFn: async () => { if (draft) await api.confirmOwnerRecovery(id, draft.revision, confirmation); }, onSuccess: () => { setDraft(undefined); setConfirmation(''); }, ...trackedOutcome('enterprise_setting_changed', { setting: 'owner_recovery', action: 'configured' }, refresh) });
+ const revoke = useMutation({ gcTime: 0, mutationFn: () => api.revokeOwnerRecovery(id, query.data!.revision), onSuccess: () => { setDraft(undefined); setConfirmation(''); }, ...trackedOutcome('enterprise_setting_changed', { setting: 'owner_recovery', action: 'revoked' }, refresh) });
+ const redeem = useMutation({ gcTime: 0, mutationFn: async () => { const value = code; setCode(''); await api.redeemOwnerRecovery(id, value); }, ...trackedOutcome('enterprise_setting_changed', { setting: 'owner_recovery', action: 'redeemed' }, refresh) });
  const data = query.data; const proof = assessment.data;
  const until = proof?.state === 'verified' && proof.authenticated_at && proof.verified_until ? Math.min(new Date(proof.authenticated_at).getTime() + 600_000, new Date(proof.verified_until).getTime()) : 0;
  const fresh = until > Date.now(); const busy = prepare.isPending || confirm.isPending || revoke.isPending || redeem.isPending;

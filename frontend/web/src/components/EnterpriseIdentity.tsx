@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '../api';
 import { useT } from '../i18n';
+import { trackedOutcome } from '../telemetry/events';
 import type { OIDCInput, OIDCView } from '../federation';
 import { EnterpriseSAML } from './EnterpriseSAML';
 import { EnterpriseCredentialAssurances } from './EnterpriseCredentialAssurances';
@@ -23,7 +24,7 @@ function OIDCIdentity({ id, owner }: { id: string; owner: boolean }) {
  const query = useQuery({ queryKey: key, queryFn: () => api.oidcView(id) });
  const refresh = () => Promise.all([qc.invalidateQueries({ queryKey: key }), qc.invalidateQueries({ queryKey: ['enterpriseAudit', id] })]);
  const verify = useMutation({ mutationFn: () => api.oidcAuthorize(id), onSuccess: ({ url }) => { window.location.assign(url); } });
- const disable = useMutation({ mutationFn: (revision: string) => api.oidcDisable(id, revision), onSettled: refresh });
+ const disable = useMutation({ mutationFn: (revision: string) => api.oidcDisable(id, revision), ...trackedOutcome('enterprise_setting_changed', { setting: 'oidc', action: 'disabled' }, refresh) });
  const error = query.error || verify.error || disable.error;
  const view = query.data;
  return <section className="management-policy enterprise-identity" aria-label={t('enterpriseIdentity.title')}>
@@ -48,7 +49,7 @@ function OIDCIdentity({ id, owner }: { id: string; owner: boolean }) {
 function OIDCEditor({ id, view, onSaved }: { id: string; view: OIDCView; onSaved: () => Promise<unknown> }) {
  const t = useT();
  const [form, setForm] = useState<OIDCInput>({ domain: view.connection?.domain ?? '', issuer: view.connection?.issuer ?? '', client_id: view.connection?.client_id ?? '', client_secret: '', auth_method: view.connection?.auth_method ?? 'client_secret_basic', revision: view.connection?.revision ?? '' });
- const mutation = useMutation({ mutationFn: () => api.oidcConfigure(id, form), onSuccess: async () => { setForm((f) => ({ ...f, client_secret: '' })); await onSaved(); } });
+ const mutation = useMutation({ mutationFn: () => api.oidcConfigure(id, form), ...trackedOutcome('enterprise_setting_changed', { setting: 'oidc', action: 'configured' }), onSuccess: async () => { setForm((f) => ({ ...f, client_secret: '' })); await onSaved(); } });
  return <details className="identity-editor"><summary>{t('enterpriseIdentity.configure')}</summary><form onSubmit={(e) => { e.preventDefault(); mutation.mutate(); }}>
   <p className="hint">{t('enterpriseIdentity.setupNote')}</p>
   <label>{t('enterpriseIdentity.callback')}<input readOnly value={view.callback_uri} /></label>

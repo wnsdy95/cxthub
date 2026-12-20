@@ -3,6 +3,7 @@ import { queryOptions, useMutation, useMutationState, useQuery, useQueryClient, 
 import { api, ApiError } from '../api';
 import { useMe, useOrganizations } from '../hooks';
 import { useT } from '../i18n';
+import { trackedOutcome } from '../telemetry/events';
 import { bytesLabel, GiB } from '../billing';
 import { navigate, repositoryPath } from '../route';
 import type { Repository, RepositoryTransfer } from '../types';
@@ -11,7 +12,7 @@ import { ErrorText, useDateFormat } from './SpaceParts';
 export function RenameSpace({kind,id,slug}:{kind:'organization'|'enterprise';id:string;slug:string}) {
  const t=useT();const qc=useQueryClient();const [next,setNext]=useState(slug);const [confirmed,setConfirmed]=useState(false);
  const target=next.trim();const changed=target!==''&&target!==slug;
- const mutation=useMutation({mutationFn:()=>api.renameSpace(kind,id,slug,next),onSuccess:async result=>{await qc.invalidateQueries();navigate(result.path);}});
+ const mutation=useMutation({mutationFn:()=>api.renameSpace(kind,id,slug,next),...trackedOutcome('space_renamed',{kind}),onSuccess:async result=>{await qc.invalidateQueries();navigate(result.path);}});
  return <section className="danger-zone"><h3>{t(`namespace.rename_${kind}`)}</h3><p className="hint">{t(`namespace.renameHint_${kind}`)}</p>
   <form className="management-form" onSubmit={event=>{event.preventDefault();mutation.mutate();}}>
    <label>{t('namespace.slug')}<input value={next} onChange={event=>{setNext(event.target.value);setConfirmed(false);}} pattern="[a-z0-9][a-z0-9-]*" maxLength={64} required /></label>
@@ -62,6 +63,8 @@ export async function sendTransferAnswer({id,action}:TransferAnswer): Promise<Re
 function useTransferAnswer(answered:(result:Repository|RepositoryTransfer|null,answer:TransferAnswer)=>Promise<unknown>) {
  const qc=useQueryClient();
  const mutation=useMutation({mutationKey:transferAnswerKey,mutationFn:sendTransferAnswer,retry:false,onSuccess:answered,
+  // A withdrawn request is not a transfer step, so it is not counted.
+  ...trackedOutcome('repository_transferred',({action}:TransferAnswer)=>action==='cancel'?null:{to:'organization',action:action==='accept'?'accepted':'declined'}),
   // A request that can no longer be answered (it expired, say) leaves the list, and the error says why.
   onError:()=>refreshTransfers(qc)});
  const waiting=useMutationState({filters:{mutationKey:transferAnswerKey,status:'pending'},select:item=>item.state.variables as TransferAnswer})[0];
@@ -82,7 +85,7 @@ export function TransferNamespace({repository}:{repository:Repository}) {
  const current=useQuery({queryKey:transferRequestKey(repository.id),queryFn:()=>api.repositoryTransferRequest(repository.id),enabled:canTransfer});
  const refresh=async()=>{await qc.invalidateQueries({queryKey:transferRequestKey(repository.id)});await qc.invalidateQueries({queryKey:repositoryTransfersQuery.queryKey});};
  const sendKey=transferSendKey(repository.id);
- const request=useMutation({mutationKey:sendKey,mutationFn:(to:string)=>api.requestRepositoryTransfer(repository,to),retry:false,onSuccess:async()=>{setDestination('');setConfirmed(false);await refresh();}});
+ const request=useMutation({mutationKey:sendKey,mutationFn:(to:string)=>api.requestRepositoryTransfer(repository,to),retry:false,...trackedOutcome('repository_transferred',{to:'organization',action:'requested'}),onSuccess:async()=>{setDestination('');setConfirmed(false);await refresh();}});
  const sending=useMutationState({filters:{mutationKey:sendKey,status:'pending'}}).length>0;
  const send=()=>{if(qc.isMutating({mutationKey:sendKey})===0)request.mutate(destination.trim());};
  const cancel=useTransferAnswer(refresh);
