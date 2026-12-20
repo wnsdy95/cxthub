@@ -137,6 +137,9 @@ Register an App installable by the intended personal and organization accounts:
 - Webhook URL: `<public-origin>/api/v1/github/webhook`, with a strong webhook secret.
 - Leave **Request user authorization (OAuth) during installation** disabled. The
   setup endpoint starts a separate PKCE authorization flow after installation.
+- Turn on **Redirect on update**, but only once a server with the update
+  redirect described in [Adding repositories](#adding-repositories) is
+  deployed. A server from before answers that return as a failed connection.
 - Repository permissions: Metadata read, Contents read, Pull requests read.
   Grant nothing else: no write access, and no Workflows. Every installation
   token the server asks for is read-only and limited to Metadata, Contents,
@@ -201,6 +204,48 @@ create an App, issue credentials, or run `terraform apply`.
    only where the actor has local organization management authority. Enterprise
    membership does not grant repository access.
 
+## Adding repositories
+
+An installation set to "Only select repositories" reads only the repositories
+picked on GitHub. GitHub gives the App no way to add one from CXTHub without
+the installation-repositories write permission, which the App does not ask
+for: it stays read-only. So the connections page sends the person to GitHub
+for that one step and picks up the result:
+
+1. For each connection in use, the page lists by name the CXTHub
+   repositories the person maintains, not paired in any connection, whose Git
+   remote (`git_remote_url`) is a GitHub.com repository in the installation's
+   account that is not among the installation's repositories. Remotes in
+   another account are not listed: this installation cannot be given them.
+   Private GitHub repositories the installation was not granted cannot be
+   listed from GitHub itself; the list comes from CXTHub's own remotes.
+2. **Add on GitHub** opens the installation's settings on GitHub
+   (`/settings/installations/{id}` or
+   `/organizations/{login}/settings/installations/{id}`) in the same tab, as do
+   "Missing a repository?" and the link shown when nothing is left to pair.
+3. When the person saves there, GitHub sends the browser to the setup URL with
+   `setup_action=update`, an `installation_id` and no `state`, if **Redirect
+   on update** is on. The server changes nothing for it, signed in or not, and
+   sends the browser to the connections page with `result=updated` (and
+   `installation=<id>` when the ID is a positive number). A signed-out visitor
+   is asked to sign in there and then sees the page. The `installation_id` can
+   be forged: the page only uses it to mark a connection the person already
+   sees. People who change the installation from GitHub's own settings land on
+   the same page.
+4. GitHub also sends the `installation_repositories` webhook, which marks the
+   connection pending; the worker reads the installation again within about 20
+   seconds. After `result=updated` the page reads every 5 seconds for 2
+   minutes, then every 30 seconds while a connection is pending or due.
+5. Each GitHub repository not paired yet, with exactly one unpaired CXTHub
+   repository of the same Git remote, is offered under **Ready to pair** with
+   a **Pair** button. Choosing a GitHub repository in the pairing form also
+   preselects that CXTHub repository. Nothing is paired without the click.
+
+Before the App is installed, the page says that choosing "All repositories"
+means nothing has to be added later, but lets the App read every repository of
+that account. `setup_action=request` (organization approval pending) is
+answered as before with `result=approval-required`.
+
 ## What readers of a repository are told
 
 `GET /api/v1/repos/{repoID}/github-connection` answers, to whoever may view the
@@ -235,8 +280,10 @@ added in the installation's settings on GitHub; the page says so when the list
 is empty and links there (`/settings/installations/{id}` for a personal
 account, `/organizations/{login}/settings/installations/{id}` for an
 organization), and a "Missing a repository?" link under the list goes there
-too. While the connection is being checked the lists are hidden; the page reads
-it again every 30 seconds.
+too; both open in the same tab so that GitHub can send the person back (see
+[Adding repositories](#adding-repositories)). While the connection is being
+checked the lists are hidden; the page reads it again every 30 seconds, and
+every 5 seconds for 2 minutes after GitHub sent the person back.
 
 Until `cxt setup` has run once in a clone, the repository is not offered for
 pairing; the page and Settings show the order instead: clone, `cxt setup`

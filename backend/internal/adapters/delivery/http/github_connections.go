@@ -34,7 +34,7 @@ func (s *Server) SetGitHubConnections(g GitHubConnections, secret, returnURL str
 func (s *Server) registerGitHubRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/v1/github/connections", s.requireUser(s.githubConnectionsView))
 	mux.HandleFunc("POST /api/v1/github/requests", s.requireUser(s.githubConnectStart))
-	mux.HandleFunc("GET /api/v1/github/setup", s.requireUser(s.githubConnectSetup))
+	mux.HandleFunc("GET /api/v1/github/setup", s.githubSetupURL)
 	mux.HandleFunc("GET /api/v1/github/callback", s.requireUser(s.githubConnectCallback))
 	mux.HandleFunc("POST /api/v1/github/connections/{namespaceID}", s.requireUser(s.githubConnectionEdit))
 	mux.HandleFunc("GET /api/v1/enterprises/{enterpriseID}/github-connections", s.requireUser(s.githubEnterpriseConnections))
@@ -93,6 +93,31 @@ func (s *Server) githubConnectStart(w http.ResponseWriter, r *http.Request) {
 	u, _ := userFrom(r.Context())
 	out, err := s.githubConnections.Start(r.Context(), u.ID, body.NamespaceID, body.InstallationID)
 	s.respond(w, out, err)
+}
+
+// githubSetupURL is the App's setup URL. GitHub sends the browser here after
+// an installation, and, with "Redirect on update" on, after anyone saves the
+// installation's settings: then setup_action is update and there is no state,
+// signed in or not. That return changes nothing; it sends the browser to the
+// connections page, which signs a signed-out visitor in first and then reads
+// the installation's repositories again. The installation_id it carries can
+// be forged, so it is passed on only as a number the page may use to point at
+// a connection it already shows to that person.
+func (s *Server) githubSetupURL(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
+	if q.Get("setup_action") == "update" && q.Get("state") == "" {
+		if !s.githubAvailable(w) {
+			return
+		}
+		w.Header().Set("Referrer-Policy", "no-referrer")
+		target := s.githubReturnURL + "?result=updated"
+		if id, err := strconv.ParseInt(q.Get("installation_id"), 10, 64); err == nil && id > 0 {
+			target += "&installation=" + strconv.FormatInt(id, 10)
+		}
+		http.Redirect(w, r, target, http.StatusSeeOther)
+		return
+	}
+	s.requireUser(s.githubConnectSetup)(w, r)
 }
 func (s *Server) githubConnectSetup(w http.ResponseWriter, r *http.Request) {
 	if !s.githubAvailable(w) {

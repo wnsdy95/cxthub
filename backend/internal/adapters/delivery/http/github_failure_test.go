@@ -109,3 +109,70 @@ func TestGitHubConnectionFailuresAreToldAndLogged(t *testing.T) {
 		t.Fatalf("malformed setup: %s", location)
 	}
 }
+
+type untouchedGitHubConnections struct {
+	GitHubConnections
+	calls int
+}
+
+func (g *untouchedGitHubConnections) Setup(context.Context, string, string, int64) (app.GitHubStart, error) {
+	g.calls++
+	return app.GitHubStart{}, errors.New("setup must not run")
+}
+func (g *untouchedGitHubConnections) Complete(context.Context, string, string, string) (string, error) {
+	g.calls++
+	return "", errors.New("complete must not run")
+}
+
+// After someone saves an installation's settings on GitHub ("Redirect on
+// update"), GitHub sends the browser to the setup URL with setup_action=update
+// and no state. Signed in or not, it is sent to the connections page with
+// result=updated, and nothing is changed for the installation it names.
+func TestGitHubSetupUpdateReturnsToConnections(t *testing.T) {
+	st := store.NewFSStore(t.TempDir())
+	server := NewServer(app.NewService(st, st, st), app.NewIdentityService(auth.NewDevVerifier(), st))
+	fake := &untouchedGitHubConnections{}
+	server.SetGitHubConnections(fake, "fixture-secret", "https://example.test/connect/github")
+	h := server.Handler()
+	visit := func(path string, signedIn bool) *httptest.ResponseRecorder {
+		r := httptest.NewRequest(http.MethodGet, path, nil)
+		if signedIn {
+			r.Header.Set("Authorization", "Bearer dev:github-update@t.io:Person")
+		}
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, r)
+		return w
+	}
+	for _, c := range []struct {
+		path, want string
+		signedIn   bool
+	}{
+		{"/api/v1/github/setup?installation_id=987654&setup_action=update", "https://example.test/connect/github?result=updated&installation=987654", true},
+		{"/api/v1/github/setup?installation_id=987654&setup_action=update", "https://example.test/connect/github?result=updated&installation=987654", false},
+		{"/api/v1/github/setup?setup_action=update", "https://example.test/connect/github?result=updated", false},
+		{"/api/v1/github/setup?installation_id=x%26result%3Dconnected&setup_action=update", "https://example.test/connect/github?result=updated", true},
+		{"/api/v1/github/setup?installation_id=-3&setup_action=update", "https://example.test/connect/github?result=updated", false},
+	} {
+		w := visit(c.path, c.signedIn)
+		if w.Code != http.StatusSeeOther || w.Header().Get("Location") != c.want {
+			t.Fatalf("%s (signed in %v): %d %q", c.path, c.signedIn, w.Code, w.Header().Get("Location"))
+		}
+		if w.Header().Get("Referrer-Policy") != "no-referrer" {
+			t.Fatalf("%s: referrer policy %q", c.path, w.Header().Get("Referrer-Policy"))
+		}
+	}
+	if fake.calls != 0 {
+		t.Fatalf("an update return reached the connection service %d times", fake.calls)
+	}
+	// An approval request is answered as before, and a setup with a state
+	// still needs a signed-in person.
+	if w := visit("/api/v1/github/setup?setup_action=request", true); w.Header().Get("Location") != "https://example.test/connect/github?result=approval-required" {
+		t.Fatalf("request: %d %q", w.Code, w.Header().Get("Location"))
+	}
+	if w := visit("/api/v1/github/setup?installation_id=987654&setup_action=install&state=s", false); w.Code != http.StatusUnauthorized {
+		t.Fatalf("signed-out install: %d", w.Code)
+	}
+	if w := visit("/api/v1/github/setup?installation_id=987654&setup_action=update&state=s", false); w.Code != http.StatusUnauthorized {
+		t.Fatalf("signed-out update with a state: %d", w.Code)
+	}
+}

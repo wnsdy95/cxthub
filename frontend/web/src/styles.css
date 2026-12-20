@@ -1114,6 +1114,12 @@ details.memory-box > summary { cursor: pointer; color: var(--purple); list-style
 .github-controls select { max-width: 100%; width: 100%; border: 1px solid var(--control-line); border-radius: 6px; background: var(--bg); color: var(--text); padding: 9px 12px; font: inherit; }
 .github-controls .github-sync-choice { flex-direction: row; align-items: center; }
 .github-missing { margin: 8px 0 0; font-size: 0.8rem; }
+.github-owner.returned { border-color: var(--ink); }
+.github-suggestions, .github-to-add { margin-top: 20px; }
+.github-suggestions h4, .github-to-add h4 { margin: 0 0 4px; }
+.github-binding-list li span { min-width: 0; overflow-wrap: anywhere; }
+.github-to-add .button-link { display: inline-block; margin-top: 8px; padding: 6px 14px; border: 1px solid var(--ink); border-radius: 6px; color: var(--ink); font-weight: 500; text-decoration: none; }
+.github-to-add .button-link:hover { background: var(--hover); }
 .github-sync-choice input { width: auto; }
 .github-binding-list { list-style: none; padding: 0; }
 .github-binding-list li { display: flex; justify-content: space-between; gap: 16px; align-items: center; padding: 12px 0; border-bottom: 1px solid var(--line); }
