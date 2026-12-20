@@ -60,6 +60,10 @@ installs `cxt`:
 curl -fsSL https://raw.githubusercontent.com/wnsdy95/cxthub/main/distrib/install | sh
 ```
 
+`https://cxthub.io/install` and `https://cxthub.io/install.ps1` lead to the
+same two scripts: each answers with a temporary redirect (307) to the file in
+`distrib/` on the main branch, which `curl -L` and PowerShell's `irm` follow.
+
 The destination is selected in this order:
 
 1. `CXT_INSTALL_DIR`, when set;

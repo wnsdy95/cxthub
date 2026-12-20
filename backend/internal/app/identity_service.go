@@ -107,10 +107,14 @@ func (service *IdentityService) authenticateVerified(ctx context.Context, verifi
 }
 
 // reservedUsernames are reserved words that conflict with URL segments (routing disruption prevention — sync with front RESERVED).
+// They are the first segments the site serves itself: its pages, the API and MCP, the install scripts (/install,
+// /install.ps1) and the files under public/ (/landing/...). Names with a dot need no entry, since no name may hold one.
+// A reservation stops new claims only: an account or organization that already holds the name keeps it.
 var reservedUsernames = map[string]bool{
 	"api": true, "invite": true, "w": true, "login": true, "settings": true,
 	"assets": true, "public": true, "admin": true, "static": true, "cxt": true,
 	"pricing": true, "legal": true, "connect": true, "oauth": true, "mcp": true, "enterprises": true,
+	"install": true, "landing": true,
 }
 
 // uniqueUsername creates a global unique handle from the email local part (or name if none) — collision handling (-2, -3, ...).

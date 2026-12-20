@@ -281,16 +281,17 @@ function ArchiveSection({ repositoryMetadata }: { repositoryMetadata: Repository
 function SlugSection({ repositoryMetadata }: { repositoryMetadata: Repository }) {
   const t = useT();
   const [slug, setSlug] = useState(repositoryMetadata.slug);
+  const slugId = useId();
   const save = useUpdateRepository();
   const changed = slug.trim() !== repositoryMetadata.slug;
   return (
     <div className="danger-zone">
-      <span className="warn-red-label">{t('settings.slugChange')}</span>
+      <label className="warn-red-label" htmlFor={slugId}>{t('settings.slugChange')}</label>
       <p className="warn-red">
         <Rich>{t('settings.slugWarn', { owner: repositoryMetadata.owner_username, slug: repositoryMetadata.slug })}</Rich>
       </p>
       <div className="settings-row">
-        <input value={slug} onChange={(e) => { setSlug(e.target.value); save.reset(); }} spellCheck={false} />
+        <input id={slugId} value={slug} onChange={(e) => { setSlug(e.target.value); save.reset(); }} spellCheck={false} />
         <button
           type="button"
           className="danger-btn"
@@ -392,10 +393,11 @@ function PolicyControl({
   setPolicy: (p: Policy) => void;
 }) {
   const t = useT();
+  const id = useId();
   return (
     <div className="policy-row">
-      <span>{label}</span>
-      <select value={policy} onChange={(e) => setPolicy(e.target.value as Policy)}>
+      <label htmlFor={id}>{label}</label>
+      <select id={id} value={policy} onChange={(e) => setPolicy(e.target.value as Policy)}>
         <option value="members">{t('settings.policyMaintainer')}</option>
         <option value="owner">{t('settings.policyOwner')}</option>
       </select>
@@ -506,6 +508,7 @@ export function RepositorySettings({ repositoryMetadata }: { repositoryMetadata:
   const [secretsPolicy, setSecretsPolicy] = useState<Policy>(asPolicy(repositoryMetadata.secrets_policy));
   const [settingsPolicy, setSettingsPolicy] = useState<Policy>(asPolicy(repositoryMetadata.settings_policy));
   const [webhook, setWebhook] = useState(repositoryMetadata.webhook_url ?? '');
+  const webhookId = useId();
   const [publicRole, setPublicRole] = useState<'viewer' | 'puller'>(repositoryMetadata.public_role === 'puller' ? 'puller' : 'viewer');
   const [retention, setRetention] = useState(retentionDaysText(repositoryMetadata.replaced_report_retention_days));
   const retentionDays = parseRetentionDays(retention);
@@ -653,11 +656,12 @@ export function RepositorySettings({ repositoryMetadata }: { repositoryMetadata:
               </div>
 
               <div className="settings-upload">
-                <span className="label">{t('settings.webhook')}</span>
+                <label className="label" htmlFor={webhookId}>{t('settings.webhook')}</label>
                 <p className="hint">
                   <Rich>{t('settings.webhookHint')}</Rich>
                 </p>
                 <input
+                  id={webhookId}
                   value={webhook}
                   onChange={(e) => setWebhook(e.target.value)}
                   placeholder="https://hooks.slack.com/services/…"

@@ -1,5 +1,6 @@
 import { test, expect } from '@playwright/test';
 import { installApiFixture, type ApiRequest, type ApiResponse } from './api-fixture';
+import { expectAccessible } from './axe';
 
 const GiB = 2 ** 30;
 const repository = { id: 'repository-storage', name: 'cxthub', slug: 'cxthub', owner_id: 'owner', effective_role: 'owner', owner_username: 'alice', visibility: 'private' };
@@ -31,6 +32,10 @@ test('the settings tab says how much of its own Free limit the repository uses',
   await expect(storage).toContainText("This limit is this repository's own");
   await expect(storage.getByRole('meter')).toHaveAttribute('aria-valuemax', String(GiB));
   await expect(storage.getByRole('link', { name: 'Billing' })).toHaveAttribute('href', '/settings/billing');
+  // The settings tab names every control: the slug, the webhook and each policy have a visible label.
+  await expect(page.getByLabel('Change URL (slug)', { exact: true })).toHaveValue('cxthub');
+  await expect(page.getByLabel('Notification webhook', { exact: true })).toBeVisible();
+  await expectAccessible(page, 'the repository settings tab');
   expect(reads.length).toBeGreaterThan(0);
   expect(unexpected).toEqual([]);
 });

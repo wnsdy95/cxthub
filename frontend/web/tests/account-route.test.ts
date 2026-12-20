@@ -20,3 +20,7 @@ for (const path of ['/settings', '/settings/unknown', '/settings/account/new', '
 assert.deepEqual(parseRoute('/alice', ''), { kind: 'user', username: 'alice' });
 assert.deepEqual(parseRoute('/alice/settings', ''), { kind: 'repository', username: 'alice', slug: 'settings' });
 assert.deepEqual(parseRoute('/enterprises/acme', ''), { kind: 'enterprise', slug: 'acme' });
+// The site serves the install scripts at /install and the landing page's images under /landing/: neither is a profile.
+for (const path of ['/install', '/landing', '/install/x', '/landing/commit']) {
+  assert.deepEqual(parseRoute(path, ''), { kind: 'notFound' });
+}

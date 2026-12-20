@@ -3,6 +3,7 @@ import { createHash } from 'node:crypto';
 import { capturePageErrors, installApiFixture, renderedAnswer, type ApiRequest, type ApiResponse } from './api-fixture';
 import { ko } from '../src/i18n/locales/ko';
 import { DEFAULT_CATALOG } from '../src/billing';
+import { expectAccessible } from './axe';
 
 const repoId = 'repo-1';
 const repositoryId = 'repository-1';
@@ -492,6 +493,13 @@ test('public repository management controls deny non-maintainers without opening
   await page.goto('/alice/cxthub?tab=settings');
   await expect(page.locator('.access-denied')).toContainText('Repository settings require owner access');
   await expect(page.locator('.repository-settings-form')).toHaveCount(0);
+  // The denial is not a dead end: it leads to the person's repositories, home, or another account.
+  const denied = page.locator('.access-denied');
+  await expect(denied.getByRole('link', { name: 'My repositories', exact: true })).toBeVisible();
+  await expect(denied.getByRole('link', { name: 'Home', exact: true })).toHaveAttribute('href', '/');
+  await expect(denied.getByRole('button', { name: 'Sign in with another account', exact: true })).toBeVisible();
+  await expect(page.locator('header.topbar')).toBeVisible();
+  await expectAccessible(page, 'the repository settings denial');
   expect(pageErrors).toEqual([]);
   expect(unexpected).toEqual([]);
 });
@@ -503,6 +511,10 @@ test('anonymous public settings URL renders access denial instead of repository 
   await page.goto('/alice/cxthub?tab=settings');
   await expect(page.locator('.access-denied')).toContainText('Repository settings require owner access');
   await expect(page.locator('.anchor-view')).toHaveCount(0);
+  const denied = page.locator('.access-denied');
+  await expect(denied.getByRole('link', { name: 'Home', exact: true })).toHaveAttribute('href', '/');
+  await denied.getByRole('button', { name: 'Sign in', exact: true }).click();
+  await expect(page.locator('.auth-card')).toBeVisible();
   expect(pageErrors).toEqual([]);
   expect(unexpected).toEqual([]);
 });
@@ -533,7 +545,8 @@ test('signed-in non-member stays on the public repository route and gets setting
   await expect(page.getByText('Public view', { exact: true })).toBeVisible();
   await expect(page.locator('.access-denied')).toContainText('Repository settings require owner access');
   await expect(page.locator('.app-side-left')).toHaveCount(0);
-  await expect(page.getByRole('button', { name: 'Sign in' })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Sign in', exact: true })).toHaveCount(0);
+  await expect(page.locator('.access-denied').getByRole('link', { name: 'My repositories', exact: true })).toHaveAttribute('href', '/outsider');
   expect(pageErrors).toEqual([]);
   expect(unexpected).toEqual([]);
 });
@@ -831,4 +844,37 @@ test('independent API and MCP complete remote OAuth consent, PKCE, read-only cal
   });
   expect(afterRevoke.status()).toBe(401);
   expect(pageErrors).toEqual([]);
+});
+
+// A signed-in person who opens a repository that is private to them, or does not exist, is told the same thing in
+// both cases, inside the app's header, with a way on.
+test('signed-in person on an unavailable repository gets the app header and next steps', async ({ page }) => {
+  const pageErrors = capturePageErrors(page);
+  let signedIn = true;
+  const unexpected = await installApiFixture(page, ({ method, pathname }) => {
+    if (method === 'DELETE' && pathname === '/api/v1/auth/session') { signedIn = false; return { body: { status: 'ok' } }; }
+    if (method !== 'GET') return undefined;
+    if (pathname === '/api/v1/me') return signedIn
+      ? { body: { id: 'outsider-1', email: 'outsider@example.test', name: 'Outsider', username: 'outsider', nickname: 'Outsider', locale: 'en' } }
+      : { status: 401, body: { error: { message: 'Sign in required' } } };
+    if (pathname === '/api/v1/repositories') return { body: [] };
+    if (pathname === '/api/v1/public/repositories/alice/secret') return { status: 404, body: { error: { code: 'not_found', message: 'not found' } } };
+    return undefined;
+  });
+
+  await page.goto('/alice/secret');
+  const denied = page.locator('.access-denied');
+  await expect(denied).toContainText('This repository is unavailable or private.');
+  await expect(page.locator('header.topbar')).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Profile menu', exact: true })).toBeVisible();
+  await expect(denied.getByRole('link', { name: 'My repositories', exact: true })).toHaveAttribute('href', '/outsider');
+  await expect(denied.getByRole('link', { name: 'Home', exact: true })).toHaveAttribute('href', '/');
+  await expectAccessible(page, 'the unavailable repository page');
+  // Another account: signing out leads to sign-in, which says the repository may need another account.
+  await denied.getByRole('button', { name: 'Sign in with another account', exact: true }).click();
+  await expect(page).toHaveURL(/\/alice\/secret$/);
+  await expect(page.locator('.access-denied')).toHaveCount(0);
+  await expect(page.locator('.auth-card')).toBeVisible();
+  expect(pageErrors).toEqual([]);
+  expect(unexpected).toEqual([]);
 });

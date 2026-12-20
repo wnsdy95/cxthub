@@ -4,7 +4,7 @@ import type { Repo, Repository } from './types';
 import type { LegalDocument } from './legal';
 
 type RepositoryAddress = Pick<Repository, 'id' | 'owner_username' | 'slug'>;
-const RESERVED = new Set(['invite', 'w', 'login', 'settings', 'pricing', 'legal', 'api', 'assets', 'public', 'admin', 'static', 'cxt', 'connect', 'oauth', 'mcp', 'enterprises']);
+const RESERVED = new Set(['invite', 'w', 'login', 'settings', 'pricing', 'legal', 'api', 'assets', 'public', 'admin', 'static', 'cxt', 'connect', 'oauth', 'mcp', 'enterprises', 'install', 'landing']);
 /** The tabs of a repository. An address that names none shows the sessions tab. */
 type RepositoryTab = 'members' | 'connections' | 'sessions' | 'settings';
 export type AccountSection = 'organizations' | 'enterprises' | 'account' | 'billing';

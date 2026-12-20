@@ -1,5 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
 import { capturePageErrors, installApiFixture } from './api-fixture';
+import { expectAccessible } from './axe';
 import { DEFAULT_CATALOG, type BillingOverview, type BillingSpace, type BillingSubscription } from '../src/billing';
 
 const user = { id: 'billing-user', username: 'alice', name: 'Alice', nickname: '', email: 'alice@example.test', locale: 'en', show_token_activity: true, created_at: '2026-01-01T00:00:00Z' };
@@ -202,6 +203,7 @@ test('a repository on Basic with more writers than seats is asked to approve sea
   await page.goto('/settings/billing');
   const mine = row(page, notes);
   await expect(mine.locator('.billing-repository-head')).toContainText('Basic');
+  await expectAccessible(page, 'the billing settings');
   await expect(mine.locator('[role="meter"]')).toHaveAttribute('aria-valuemax', String(10 * GiB));
   await expect(mine.locator('.billing-quantity')).toContainText('People with write access: 3 · seats needed: 3 · seats subscribed: 2');
   await expect(mine.locator('.billing-shortfall')).toContainText('Approve 3 seats at PayPal before the next payment');
