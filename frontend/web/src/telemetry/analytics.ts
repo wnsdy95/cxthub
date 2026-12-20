@@ -2,8 +2,10 @@
 //
 // Without both VITE_POSTHOG_KEY and VITE_POSTHOG_HOST nothing here loads, runs or reaches the network: posthog-js is a
 // separate chunk that is imported only when both are set, and a build without them does not contain it. A fork or a
-// self-hosted build stays silent by leaving them unset. What is sent is listed in docs/TELEMETRY.md: one event, the page
-// view, named by route template.
+// self-hosted build stays silent by leaving them unset. What is sent is listed in docs/TELEMETRY.md: the page view,
+// named by route template, and the product events of events.ts.
+import { onConsentChange, storesAnonymousId } from './consent';
+import { setAnalyticsSink } from './events';
 import { routeTemplate } from './routeTemplate';
 
 export interface AnalyticsConfig {
@@ -36,6 +38,12 @@ export function analyticsConfig(env: Env): AnalyticsConfig | null {
   return key && host ? { key, host } : null;
 }
 
+/** Whether this build sends analytics at all; without it, the consent choice is not offered, since nothing would be stored. */
+export function analyticsAvailable(): boolean {
+  if (!import.meta.env.VITE_POSTHOG_KEY || !import.meta.env.VITE_POSTHOG_HOST) return false;
+  return analyticsConfig({ VITE_POSTHOG_KEY: import.meta.env.VITE_POSTHOG_KEY, VITE_POSTHOG_HOST: import.meta.env.VITE_POSTHOG_HOST }) !== null;
+}
+
 /**
  * Starts analytics if the build has a key and a host. Call it once, before the app renders. It never throws and never
  * waits: if the chunk cannot load (offline, blocked) the app runs without it. A page view is sent for the page the
@@ -51,7 +59,16 @@ export function startAnalytics(): void {
   if (!config) return;
   void import('./posthog')
     .then((module) => {
-      module.initPostHog(config);
+      let stores = storesAnonymousId();
+      module.initPostHog(config, stores);
+      // A choice made in this page takes effect at once: see setStoresId.
+      onConsentChange(() => {
+        const next = storesAnonymousId();
+        if (next === stores) return;
+        stores = next;
+        module.setStoresId(next);
+      });
+      setAnalyticsSink(module.captureEvent);
       let last = '';
       // The app announces every change of address with a popstate event (route.ts), the browser's own history moves too.
       const view = () => {

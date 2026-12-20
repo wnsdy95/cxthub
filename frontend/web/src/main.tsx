@@ -2,6 +2,7 @@ import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { App } from './App';
 import { AppErrorBoundary } from './components/AppErrorBoundary';
+import { ConsentBanner } from './components/ConsentBanner';
 import { I18nProvider } from './i18n';
 import { upgradeLegacyHash } from './route';
 import { startAnalytics } from './telemetry/analytics';
@@ -24,6 +25,7 @@ createRoot(el).render(
       <AppErrorBoundary>
         <App />
       </AppErrorBoundary>
+      <ConsentBanner />
     </I18nProvider>
   </StrictMode>,
 );

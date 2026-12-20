@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import type { CaptureResult } from 'posthog-js';
 import { PAGE_VIEW, scrubCapture, scrubPageAddress } from '../src/telemetry/analyticsScrub';
+import { ANALYTICS_EVENTS, allowedValue, errorCategory, setAnalyticsSink, track } from '../src/telemetry/events';
 
 const origin = 'https://cxthub.io';
 const CANARIES = ['alice', 'private-repo', 'sess-4f3a9c', 'abc123secret', 'fragment-secret', 'Secret Document Title', 'cookievalue123', 'Mozilla', 'bob@example.com'];
@@ -68,8 +69,8 @@ assert.equal('$unset' in kept!, false);
 assert.equal(kept!.uuid, '01a24aed-3dfe-74a2-a596-ea6d22f4cefa');
 assert.deepEqual(kept!.timestamp, new Date('2026-12-06T10:36:31.614Z'));
 
-// The only event is a page view.
-for (const event of ['$autocapture', '$pageleave', '$web_vitals', '$exception', '$identify', '$set', '$feature_flag_called', '$snapshot', 'signed_up', '$opt_in']) {
+// A page view and the product events of events.ts are the only events.
+for (const event of ['$autocapture', '$pageleave', '$web_vitals', '$exception', '$identify', '$set', '$feature_flag_called', '$snapshot', 'signed_up', '$opt_in', 'constructor', '__proto__', 'toString']) {
   assert.equal(scrubCapture(dirty({ event }), origin), null, `${event} must not be sent`);
 }
 assert.equal(scrubCapture(null, origin), null);
@@ -92,4 +93,71 @@ assert.equal(scrubPageAddress('mailto:bob@example.com', origin), '');
 // An event of any shape survives.
 assert.doesNotThrow(() => scrubCapture({ uuid: 'u', event: PAGE_VIEW, properties: {} } as CaptureResult, origin));
 assert.doesNotThrow(() => scrubCapture({ uuid: 'u', event: PAGE_VIEW } as CaptureResult, origin));
+// A product event keeps the page's template, what a visit needs, and only the properties events.ts lists for it, each
+// with a listed value.
+function productEvent(event: string, own: Record<string, unknown>): CaptureResult {
+  return dirty({ event, properties: { ...dirty().properties, ...own } });
+}
+const checkout = scrubCapture(productEvent('checkout_started', {
+  plan: 'pro', billing_period: 'annual', subject_type: 'space', locale: 'ko',
+  // Not listed for this event, or not a property of any: each is dropped.
+  repository: 'alice/private-repo', email: 'bob@example.com', query: 'Secret Document Title', subscription_id: 'abc123secret',
+  error_category: 'server', has_results: true, owner_type: 'personal',
+}), origin)!;
+assert.ok(checkout, 'a product event is kept');
+assert.deepEqual(leaked(checkout), [], `the product event still holds ${JSON.stringify(leaked(checkout))}`);
+assert.equal(checkout.event, 'checkout_started');
+assert.equal(checkout.properties.plan, 'pro');
+assert.equal(checkout.properties.billing_period, 'annual');
+assert.equal(checkout.properties.subject_type, 'space');
+assert.equal(checkout.properties.locale, 'ko');
+assert.equal(checkout.properties.$pathname, '/:owner/:repo');
+for (const dropped of ['repository', 'email', 'query', 'subscription_id', 'error_category', 'has_results', 'owner_type', 'title', '$title']) {
+  assert.equal(dropped in checkout.properties, false, `${dropped} must not be sent with checkout_started`);
+}
+assert.equal('$set' in checkout, false);
+
+// A listed property with a value that is not listed is dropped: a name, a path or free text never passes as a plan.
+const odd = scrubCapture(productEvent('checkout_completed', { plan: 'alice/private-repo', billing_period: 'weekly', locale: 'fr' }), origin)!;
+for (const dropped of ['plan', 'billing_period', 'locale']) assert.equal(dropped in odd.properties, false, `${dropped} with an unlisted value must not be sent`);
+const typed = scrubCapture(productEvent('search_performed', { result: 'success', has_results: 'true', text: 'Secret Document Title' }), origin)!;
+assert.equal(typed.properties.result, 'success');
+assert.equal('has_results' in typed.properties, false, 'a boolean property takes only a boolean');
+assert.equal('text' in typed.properties, false);
+assert.deepEqual(leaked(typed), []);
+
+// A property inherited from Object is not a listed one.
+const inherited = scrubCapture(productEvent('fork_started', { has_conversations: false, constructor: 'x', toString: 'y', __proto__: 'z' }), origin)!;
+assert.equal(inherited.properties.has_conversations, false);
+for (const dropped of ['constructor', 'toString']) assert.equal(Object.prototype.hasOwnProperty.call(inherited.properties, dropped), false);
+
+// Every listed event passes with each of its listed values, and every value is a fixed word or a boolean.
+for (const [event, schema] of Object.entries(ANALYTICS_EVENTS)) {
+  assert.match(event, /^[a-z]+(_[a-z]+)+$/, `${event} is snake_case object_action`);
+  for (const [property, values] of Object.entries(schema as Record<string, readonly unknown[]>)) {
+    assert.match(property, /^[a-z]+(_[a-z]+)*$/, `${event}.${property} is snake_case`);
+    for (const value of values) {
+      assert.ok(typeof value === 'boolean' || (typeof value === 'string' && /^[a-z]+(_[a-z]+)*$/.test(value)), `${event}.${property}: ${String(value)}`);
+      assert.equal(scrubCapture(productEvent(event, { [property]: value }), origin)!.properties[property], value, `${event}.${property}=${String(value)} passes`);
+    }
+  }
+}
+
+// track() sends what the caller passes plus the locale, to the SDK once it is there, and queues a few until then.
+const sent: [string, Record<string, unknown>][] = [];
+track('signup_completed', { method: 'email' });
+setAnalyticsSink((event, properties) => sent.push([event, properties]));
+track('fork_completed', { fork_kind: 'branch' });
+assert.deepEqual(sent, [['signup_completed', { method: 'email', locale: 'en' }], ['fork_completed', { fork_kind: 'branch', locale: 'en' }]]);
+setAnalyticsSink(() => { throw new Error('the SDK failed'); });
+assert.doesNotThrow(() => track('fork_started', { has_conversations: true }), 'analytics never breaks the app');
+setAnalyticsSink(null);
+
+// Error categories never carry the error's text.
+assert.equal(errorCategory({ status: 503, message: 'alice/private-repo' }), 'server');
+assert.equal(errorCategory({ status: 403 }), 'refused');
+assert.equal(errorCategory({ status: 409 }), 'client');
+assert.equal(errorCategory(new TypeError('Failed to fetch')), 'network');
+assert.equal(errorCategory(new Error('alice')), 'unknown');
+assert.equal(allowedValue('checkout_failed', 'error_category', 'alice'), false);
 console.log('analytics scrub: ok');

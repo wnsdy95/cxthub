@@ -2,6 +2,7 @@
 //
 // Authentication status is represented by the `me` query: success (200) → logged in, failure (401) → logged out.
 // Tokens are stored in HttpOnly cookies, which JS cannot read, so cookie validity is determined by the single judge, the `me` query on the server.
+import { errorCategory, track } from './telemetry/events';
 import { useEffect, useRef } from 'react';
 import { useQuery, useInfiniteQuery, useMutation, useQueryClient, keepPreviousData, queryOptions } from '@tanstack/react-query';
 import { api, type UserPatch } from './api';
@@ -384,7 +385,16 @@ export function useAnchoredSearch(repoId: string | null, query: string) {
   const asked = query.trim();
   return useQuery({
     queryKey: ['anchored-search', repoId, asked],
-    queryFn: ({ signal }) => api.anchoredSearch(repoId as string, asked, signal),
+    queryFn: async ({ signal }) => {
+      try {
+        const found = await api.anchoredSearch(repoId as string, asked, signal);
+        track('search_performed', { result: 'success', has_results: (found.hits?.length ?? 0) > 0 });
+        return found;
+      } catch (error) {
+        if (!signal.aborted) track('search_performed', { result: 'failure', has_results: false, error_category: errorCategory(error) });
+        throw error;
+      }
+    },
     enabled: Boolean(repoId) && asked.length >= 2,
     retry: false,
   });
@@ -593,9 +603,10 @@ export function useLogin() {
     },
     // Immediately fill me cache to transition gate to logged-in state (cookie is already set).
     // A profile's answer depends on who reads it: an organization's tells the viewer's role.
-    onSuccess: (res) => {
+    onSuccess: (res, input) => {
       qc.setQueryData<User>(['me'], res.user);
       void qc.invalidateQueries({ queryKey: ['publicNamespace'] });
+      if (input.mode !== 'dev') track('login_completed', { method: input.mode === 'verification' ? 'email' : input.mode });
     },
   });
 }
@@ -606,6 +617,7 @@ export function useSignUp() {
   const t = useT();
   return useMutation({
     mutationFn: (input: { email: string; password: string }) => firebaseEmailSignUp(input.email, input.password, t),
+    onSuccess: () => track('signup_completed', { method: 'email' }),
   });
 }
 

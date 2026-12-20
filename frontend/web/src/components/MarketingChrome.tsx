@@ -9,6 +9,7 @@ import { AppLink } from './AppLink';
 import type { SignInMode } from '../signIn';
 import { LEGAL_LINKS, legalLinksReady } from '../billing';
 import { OPERATOR, ownTermsPage } from '../legal';
+import { ConsentLink } from './ConsentBanner';
 
 export type { SignInMode };
 
@@ -75,6 +76,7 @@ export function MarketingFooter() {
       {legal && <a href={LEGAL_LINKS.terms}>{t('pricing.legalTerms')}</a>}
       {legal && <a href={LEGAL_LINKS.refund}>{t('pricing.legalRefund')}</a>}
       <a href="https://github.com/wnsdy95/cxthub" target="_blank" rel="noreferrer">GitHub ↗</a>
+      <ConsentLink />
       {legal && ownTermsPage(LEGAL_LINKS.terms) && <p className="landing-footer-operator">
         {t('legal.footerOperator', { name: OPERATOR.name, registration: OPERATOR.registration, address: t('legal.address'), contact: OPERATOR.contact })}
       </p>}

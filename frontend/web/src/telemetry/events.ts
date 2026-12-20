@@ -1,0 +1,109 @@
+// The product events the web app sends to PostHog, and the only values each of their properties may take.
+//
+// Naming: snake_case `object_action`, the object first and the action as a past-tense verb ("repository_created",
+// "checkout_failed"), so that an event names something that has happened. Properties are snake_case too.
+//
+// Every property is a fixed enumeration or a boolean: no e-mail, name, repository, file, path, search text, free text
+// or identifier is ever a property. analyticsScrub.ts drops any event not listed here, any property not listed for its
+// event, and any value not in the property's list, so a call that passes something else loses it rather than sends it.
+// docs/TELEMETRY.md has the same table; change both together.
+
+/** Why something failed, in words that never carry what the request named. */
+export const ERROR_CATEGORIES = ['cancelled', 'refused', 'client', 'server', 'network', 'unknown'] as const;
+export type ErrorCategory = typeof ERROR_CATEGORIES[number];
+
+const PLANS = ['basic', 'pro', 'enterprise'] as const;
+const BILLING_PERIODS = ['monthly', 'annual'] as const;
+const BOOLEAN = [true, false] as const;
+
+/** Each event and, for each of its properties, the values it may take. */
+export const ANALYTICS_EVENTS = {
+  signup_completed: { method: ['email'] },
+  login_completed: { method: ['email', 'google', 'github'] },
+  repository_created: { owner_type: ['personal', 'organization'], visibility: ['private', 'public'] },
+  github_connected: { result: ['success', 'pending', 'failure'], error_category: ERROR_CATEGORIES },
+  github_repository_paired: { result: ['success', 'failure'], error_category: ERROR_CATEGORIES },
+  setup_command_copied: { surface: ['sessions_empty', 'connections_empty', 'setup_guide', 'setup_address'], result: ['copied', 'selected'] },
+  conversation_opened: { provider: ['claude', 'codex'], to_event: BOOLEAN },
+  search_performed: { result: ['success', 'failure'], has_results: BOOLEAN, error_category: ERROR_CATEGORIES },
+  fork_started: { has_conversations: BOOLEAN },
+  fork_completed: { fork_kind: ['branch', 'conversation'] },
+  checkout_started: { plan: PLANS, billing_period: BILLING_PERIODS, subject_type: ['repository', 'space', 'enterprise'] },
+  checkout_completed: { plan: PLANS, billing_period: BILLING_PERIODS },
+  checkout_failed: { stage: ['start', 'redirect', 'approval', 'confirm'], error_category: ERROR_CATEGORIES },
+  plan_changed: { plan: PLANS, change: ['cancelled', 'quantity_changed'] },
+} as const;
+
+/** Properties every product event carries, set here rather than by the caller. */
+export const SHARED_PROPERTIES = { locale: ['en', 'ko'] } as const;
+
+export type AnalyticsEvent = keyof typeof ANALYTICS_EVENTS;
+type Schema<E extends AnalyticsEvent> = typeof ANALYTICS_EVENTS[E];
+/** What a caller passes: each listed property with one of its values; an error category only where one applies. */
+export type EventProperties<E extends AnalyticsEvent> =
+  { [P in Exclude<keyof Schema<E>, 'error_category'>]: Schema<E>[P] extends readonly (infer V)[] ? V : never }
+  & { [P in Extract<keyof Schema<E>, 'error_category'>]?: ErrorCategory };
+
+type Sink = (event: string, properties: Record<string, string | boolean>) => void;
+
+/** Events sent before the SDK has loaded, kept for it; a build without analytics never loads it, so the queue is capped. */
+const QUEUE_LIMIT = 20;
+let queue: [string, Record<string, string | boolean>][] = [];
+let sink: Sink | null = null;
+
+/** Hands events to the SDK (analytics.ts, once it has loaded), first those sent while it was loading. */
+export function setAnalyticsSink(next: Sink | null): void {
+  sink = next;
+  if (!next) return;
+  const pending = queue;
+  queue = [];
+  for (const [event, properties] of pending) next(event, properties);
+}
+
+function currentLocale(): 'en' | 'ko' {
+  if (typeof document === 'undefined') return 'en';
+  return document.documentElement.lang === 'ko' ? 'ko' : 'en';
+}
+
+/** Sends a product event. It never throws; without analytics in the build it does nothing that leaves the page. */
+export function track<E extends AnalyticsEvent>(event: E, properties: EventProperties<E>): void {
+  const payload: Record<string, string | boolean> = { ...(properties as Record<string, string | boolean>), locale: currentLocale() };
+  try {
+    if (sink) sink(event, payload);
+    else if (queue.length < QUEUE_LIMIT) queue.push([event, payload]);
+  } catch {
+    // Analytics never breaks the app.
+  }
+}
+
+/** The copy handler of a setup command or address: counts it with where it was and whether the browser copied it. */
+export function copiedSetup(surface: EventProperties<'setup_command_copied'>['surface']): (outcome: 'copied' | 'selected') => void {
+  return (outcome) => track('setup_command_copied', { surface, result: outcome });
+}
+
+/** The category of an error: an API answer by its status, a network failure as such, anything else as unknown. */
+export function errorCategory(error: unknown): ErrorCategory {
+  if (error && typeof error === 'object' && 'status' in error && typeof (error as { status: unknown }).status === 'number') {
+    const status = (error as { status: number }).status;
+    if (status === 0) return 'network';
+    if (status >= 500) return 'server';
+    if (status === 401 || status === 403) return 'refused';
+    if (status >= 400) return 'client';
+  }
+  if (error instanceof TypeError) return 'network';
+  return 'unknown';
+}
+
+/** Whether a value is one the property may take on this event (or on every event). */
+export function allowedValue(event: string, property: string, value: unknown): boolean {
+  if (!isProductEvent(event)) return false;
+  const own = (table: object, key: string): readonly unknown[] | undefined =>
+    Object.prototype.hasOwnProperty.call(table, key) ? (table as Record<string, readonly unknown[]>)[key] : undefined;
+  const values = own(ANALYTICS_EVENTS[event], property) ?? own(SHARED_PROPERTIES, property);
+  return !!values && values.includes(value);
+}
+
+/** Whether this is a product event of the app. */
+export function isProductEvent(event: string): event is AnalyticsEvent {
+  return Object.prototype.hasOwnProperty.call(ANALYTICS_EVENTS, event);
+}

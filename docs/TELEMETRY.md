@@ -2,8 +2,8 @@
 
 CXTHub can report errors and performance timings of its own servers and web
 app to [Sentry](https://sentry.io), so the people who run it can find and fix
-faults, and the web app can count page views in [PostHog](https://posthog.com),
-so they can see which pages are used. Both are **off unless an operator turns
+faults, and the web app can count page views and a few product events in
+[PostHog](https://posthog.com), so they can see which pages and steps are used. Both are **off unless an operator turns
 them on**: a build or a process with none of the variables below set sends
 nothing, loads no third-party code and makes no network call. A fork or a
 self-hosted server stays silent by leaving them unset.
@@ -145,38 +145,118 @@ would need both added to `Access-Control-Allow-Headers` in
 
 ## Product analytics (PostHog)
 
-One event is sent: a **page view**, when the visitor opens a page of the web
-app and each time its path changes. It carries the page's **route template**
-(`/:owner/:repo`, `/pricing`), never its address; the query, the fragment and
-the document title are not sent, and a referrer on another site is reduced to
-that site's origin. The rest of an event is the browser and system family
-(`Chrome`, `Linux`, `Desktop`), the SDK's version, and random identifiers of the
-visit and the page view.
+The web app sends **page views** and the **product events** listed below, and
+nothing else. Events are sent from the web app only; the servers send none.
 
-- **Cookieless, with no project setting.** `persistence: 'memory'`: the
-  visitor's identity lives in the page for one page load. No cookie and no
-  `localStorage` or `sessionStorage` entry is written, so each page load is a
-  new anonymous visitor.
+A page view is sent when the visitor opens a page and each time its path
+changes. Every event carries the page's **route template** (`/:owner/:repo`,
+`/pricing`), never its address; the query, the fragment and the document title
+are not sent, and a referrer on another site is reduced to that site's origin.
+The rest of an event is the browser and system family (`Chrome`, `Linux`,
+`Desktop`), the SDK's version, random identifiers of the visit and the page
+view, and, for a product event, the properties listed for it.
+
+### Event taxonomy
+
+**Naming.** Events and properties are `snake_case`. An event is
+`object_action`: the object first, then a past-tense verb for what has
+happened (`repository_created`, `checkout_failed`). A property value is a fixed
+lower-case word or a boolean.
+
+**Never sent:** e-mail addresses, names of people, repositories, files or
+organizations, paths, search text, any free text, and any identifier
+(account, repository, session, subscription or invitation). Every property is
+one of the fixed values below; a value that is not listed is dropped.
+
+**Shared property** (on every product event): `locale` — `en` or `ko`, the
+language of the page. PostHog's own `$pathname` and `$current_url` are the
+route template.
+
+**Error category** (`error_category`, on failures): `cancelled` (the visitor
+stopped it), `refused` (401 or 403, or the browser refused a redirect),
+`client` (another 4xx), `server` (5xx), `network`, `unknown`. It never carries
+the error's text.
+
+| Event | When | Properties |
+|---|---|---|
+| `signup_completed` | An e-mail sign-up was accepted (the verification e-mail is on its way). A first sign-in with Google or GitHub cannot be told apart from a later one in the browser and counts as `login_completed`. | `method`: `email` |
+| `login_completed` | A sign-in finished and the session started. | `method`: `email`, `google`, `github` |
+| `repository_created` | A CXTHub repository was created from the web app. | `owner_type`: `personal`, `organization`; `visibility`: `private`, `public` |
+| `github_connected` | GitHub sent the browser back to `/connect/github` after a connection. | `result`: `success`, `pending` (an organization owner must approve), `failure`; `error_category` |
+| `github_repository_paired` | A GitHub repository was linked to a CXTHub repository. | `result`: `success`, `failure`; `error_category` |
+| `setup_command_copied` | A `cxt setup` command or the setup address was copied. | `surface`: `sessions_empty`, `connections_empty`, `setup_guide`, `setup_address`; `result`: `copied`, `selected` (the browser did not allow copying, so the text was selected) |
+| `conversation_opened` | A conversation was opened in the sessions tab (once per conversation, not per message picked in it). | `provider`: `claude`, `codex`; `to_event`: whether it opened at a message (a search hit or a link to one) |
+| `search_performed` | A search of the sessions tab answered. | `result`: `success`, `failure`; `has_results`: boolean; `error_category` |
+| `fork_started` | The "Fork from this commit" box was opened. | `has_conversations`: whether a conversation can be continued from the commit |
+| `fork_completed` | A fork command was copied from that box. The fork itself runs in `cxt` on the visitor's computer, which the web app does not see. | `fork_kind`: `branch`, `conversation` |
+| `checkout_started` | A plan's checkout form was submitted. | `plan`: `basic`, `pro`, `enterprise`; `billing_period`: `monthly`, `annual`; `subject_type`: `repository`, `space`, `enterprise` |
+| `checkout_completed` | PayPal sent the browser back and the server confirmed the subscription. | `plan`; `billing_period` |
+| `checkout_failed` | Checkout did not finish. | `stage`: `start` (the server refused to start it), `redirect` (the browser refused to go to PayPal), `approval` (the visitor cancelled at PayPal), `confirm` (the server could not confirm it); `error_category` |
+| `plan_changed` | The server accepted a cancellation, or a change of seats or bundles (PayPal may still ask the subscriber to approve the change). | `plan`; `change`: `cancelled`, `quantity_changed` |
+
+The events and their properties are defined once, in
+`frontend/web/src/telemetry/events.ts`; `track()` only accepts what is listed
+there, and the scrubber reads the same list. Change this table with it.
+
+### Consent and storage
+
+- **No cookie, ever.** The SDK never writes one.
+- **Without consent: nothing is stored.** Until the visitor answers the banner,
+  after they decline, and always when the browser sends Do Not Track or Global
+  Privacy Control, `persistence` is `'memory'`: the anonymous identity lives
+  in the page for one page load, and each page load is a new anonymous
+  visitor.
+- **With consent: one anonymous ID in `localStorage`**, so that a funnel can
+  span visits. `persistence` becomes `'localStorage'`; posthog-js keeps one
+  entry, `ph_<project key>_posthog` (the random anonymous `distinct_id` and
+  `$device_id`, and SDK bookkeeping), plus a companion in `sessionStorage` for
+  the current visit. No URL, referrer or person property is stored there.
+- **The choice** is kept in `localStorage` under `cxt.analytics-consent`
+  (`granted` or `denied`). The banner (`ConsentBanner.tsx`, in English and
+  Korean) offers Accept and Decline; the **Analytics choice** link at the foot
+  of the home, pricing and legal pages, and in the terms' personal-data
+  article, shows it again.
+- **Withdrawing** (Decline after Accept) switches back to `'memory'`, calls
+  `posthog.reset()` for a new anonymous ID, and removes every `ph_*` and
+  `__ph_*` key from `localStorage` and `sessionStorage`.
+- **Takes effect at once.** posthog-js 1.458 migrates its stored properties
+  when `persistence` changes through `set_config`
+  (`PostHogPersistence.update_config`): memory to localStorage keeps the
+  current anonymous ID and writes it; localStorage to memory clears the entry
+  and its `sessionStorage` companion. Checked in a browser against a local
+  capture endpoint: the same ID across reloads after Accept, a new one and no
+  `ph_` key after Decline, no banner and no event with Global Privacy Control.
+  If an SDK update changes this, re-check it before relying on it.
 - **No person.** `person_profiles: 'identified_only'`, and `identify` is never
   called, so no person profile exists and nothing is set on a person.
-- **Do Not Track is respected** (`respect_dnt`): with the header, nothing is
-  sent.
+- **Do Not Track and Global Privacy Control are respected** (`respect_dnt`,
+  which posthog-js applies to both): with either, nothing is sent, and the
+  banner is not shown.
 - **Off:** autocapture, page-leave events, rage and dead clicks, heatmaps,
   exception capture, web vitals, Session Recording, surveys, product tours,
   conversations, web experiments, feature flags and remote configuration, the
   toolbar, URL fragments, referrer and campaign storage, and loading any script
   from PostHog (`disable_external_dependency_loading`).
-- **Enforced** by `frontend/web/src/telemetry/analyticsScrub.ts`, a
-  `before_send` allow-list: any event but a page view is dropped, a page view
-  is rebuilt from the listed properties, and every address in it is a route
-  template. The test fails if `/alice/private-repo`, a query value, a fragment
-  or a title appears in what is sent
-  (`frontend/web/tests/analytics-scrub.test.ts`).
 
-No custom event is sent today. **Candidate events for later**, each to be
-added only with the same review: sign-up completed and checkout started (their
-properties would be fixed values, such as the plan, never a name or an
-identifier).
+### How it is enforced
+
+`frontend/web/src/telemetry/analyticsScrub.ts` is a `before_send` allow-list:
+
+- an event that is neither a page view nor listed in `events.ts` is dropped;
+- an event is rebuilt from the listed SDK properties, with every address a
+  route template;
+- a product event keeps only the properties `events.ts` lists **for that
+  event**, and only with a listed value; anything else (a name, a path, an
+  identifier, a value of the wrong type) is dropped;
+- nothing is set on a person (`$set`, `$set_once`, `$unset` are dropped).
+
+`frontend/web/tests/analytics-scrub.test.ts` fails if `/alice/private-repo`, a
+query value, a fragment, a title, an e-mail address or a property that is not
+listed appears in what is sent; `analytics-consent.test.ts` covers the choice
+and the privacy signals.
+
+The Content Security Policy is unchanged: events go to the same PostHog host,
+and no script is loaded from it.
 
 In the PostHog project, turn on **Discard client IP data**: the SDK's `ip`
 option no longer has an effect, and the address a request came from is stored

@@ -30,6 +30,7 @@ import { Rich, useT } from '../i18n';
 import { AppLink } from './AppLink';
 import { MadeBySession, WorkedIn } from './WorkedIn';
 import { CopyCommand } from './CopyCommand';
+import { copiedSetup, track } from '../telemetry/events';
 import { AnchoredSessionView } from './AnchoredSessionView';
 import { Markdown } from './Markdown';
 
@@ -113,6 +114,15 @@ export function AnchoredView({ repo, member = true, manage = false, archived = f
     const target = selection?.kind === 'session' ? body.current : body.current?.querySelector('.anchor-detail') ?? body.current;
     target?.scrollIntoView({ block: 'start' });
   }, [selectionKey, sessionsQ.isLoading, selection?.kind, aimed]);
+  // A conversation is counted once each time it is opened, not again when a message inside it is picked.
+  const conversation = selection?.kind === 'session' ? selection : undefined;
+  const conversationKey = conversation ? `${conversation.provider}:${conversation.id}` : '';
+  const countedConversation = useRef('');
+  useEffect(() => {
+    if (!conversation || countedConversation.current === conversationKey) return;
+    countedConversation.current = conversationKey;
+    track('conversation_opened', { provider: conversation.provider, to_event: conversation.event !== undefined });
+  }, [conversationKey, conversation]);
 
   if (sessionsQ.isLoading) return <div className="skel" role="status" aria-label={t('anchored.loading')} style={{ height: 120 }} />;
   // The list of work before a push is a member's own; anyone else is shown every session instead.
@@ -267,7 +277,7 @@ export function AnchoredView({ repo, member = true, manage = false, archived = f
                 {t('anchored.emptySetupInstall')} <CopyCommand text={CXT_INSTALL} />{' '}
                 {t('anchored.emptySetupInstallWindows')} <CopyCommand text={CXT_INSTALL_WINDOWS} />
               </li>
-              <li>{t('anchored.emptySetupRun')} <CopyCommand text={`cxt setup ${setupAddress ?? '<address>'}`} /></li>
+              <li>{t('anchored.emptySetupRun')} <CopyCommand text={`cxt setup ${setupAddress ?? '<address>'}`} onCopy={copiedSetup('setup_guide')} /></li>
             </ol>
             <p><Rich>{t('anchored.emptyPushHint')}</Rich></p>
           </div>
@@ -807,14 +817,15 @@ function ForkBox({ sha, sessions }: { sha: string; sessions: { provider: string;
     return true;
   });
   return (
-    <details className="anchor-fork" data-fork={sha}>
+    <details className="anchor-fork" data-fork={sha}
+      onToggle={(event) => { if (event.currentTarget.open) track('fork_started', { has_conversations: continued.length > 0 }); }}>
       <summary className="ghost mini">{t('anchored.fork')}</summary>
       <p className="anchor-card-meta">{t('anchored.forkLead')}</p>
       <p className="anchor-card-meta">{t('anchored.forkBranch')}</p>
-      <pre className="anchor-fork-command"><code>{`cxt segments fork --at ${sha} --branch <name>`}</code></pre>
+      <pre className="anchor-fork-command" onCopy={() => track('fork_completed', { fork_kind: 'branch' })}><code>{`cxt segments fork --at ${sha} --branch <name>`}</code></pre>
       {continued.length > 0 && <p className="anchor-card-meta">{t('anchored.forkConversation')}</p>}
       {continued.map(session => (
-        <pre key={`${session.provider}:${session.id}`} className="anchor-fork-command"><code>{`cxt segments fork ${session.provider} ${session.id} --at ${session.at}`}</code></pre>
+        <pre key={`${session.provider}:${session.id}`} className="anchor-fork-command" onCopy={() => track('fork_completed', { fork_kind: 'conversation' })}><code>{`cxt segments fork ${session.provider} ${session.id} --at ${session.at}`}</code></pre>
       ))}
     </details>
   );
