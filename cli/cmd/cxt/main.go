@@ -10,9 +10,12 @@ import (
 	"fmt"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"runtime/debug"
 	"slices"
 	"strings"
+	"sync"
+	"time"
 
 	"github.com/wnsdy95/cxthub-cli/internal/adapters/agenthooks"
 	"github.com/wnsdy95/cxthub-cli/internal/adapters/backendclient"
@@ -299,8 +302,35 @@ func injectScrubOptions() {
 			// What is read and masked is uploaded, so a message from another
 			// Claude session keeps its words unless the repository says not to.
 			PeerStubs: !remotecfg.SegmentsPeerMessages(repoRoot),
+			// A conversation is uploaded with its paths relative to the
+			// repository's checkouts and under ~, unless the repository
+			// keeps them as the tools wrote them.
+			KeepLocalPaths: !remotecfg.SegmentsHidePaths(repoRoot),
 		}
 	}
+	capture.LoadLocalPaths = localPaths
+}
+
+// knownLocalPaths keeps, for the run of this process, the checkout roots
+// found for each repository folder: one run scrubs many parts of many
+// sessions of the same repository.
+var knownLocalPaths sync.Map // repository folder -> []string
+
+// localPaths names the checkouts of the repository at repoRoot, as Git lists
+// them with repoRoot itself, and the home folder of this computer's person.
+func localPaths(repoRoot string) ([]string, string) {
+	home, _ := os.UserHomeDir()
+	if repoRoot == "" {
+		return nil, home
+	}
+	if roots, ok := knownLocalPaths.Load(repoRoot); ok {
+		return roots.([]string), home
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	roots := append([]string{filepath.Clean(repoRoot)}, gitctx.WorktreeRoots(ctx, repoRoot)...)
+	knownLocalPaths.Store(repoRoot, roots)
+	return roots, home
 }
 
 // branchSummaries is the service that gives a session the most recent

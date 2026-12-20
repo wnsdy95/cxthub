@@ -676,9 +676,9 @@ The conversation is uploaded in documents, one or more per session:
   the file store, run `cxtd repack` after the rebuild; the PostgreSQL store
   has no such step yet.
 - The records are read back from where the tool keeps them, converted to one
-  format for both tools, and masked by two steps: the values listed
-  in `.cxtsecrets`, then the pattern scrub of the repository's `secrets.scrub`
-  tier. `.cxtsecrets` is read as UTF-8, with or without a byte order mark,
+  format for both tools, and masked in three steps: the values listed
+  in `.cxtsecrets`, then the local paths (see Local paths below), then the
+  pattern scrub of the repository's `secrets.scrub` tier. `.cxtsecrets` is read as UTF-8, with or without a byte order mark,
   or as UTF-16 with one. A `.cxtsecrets` that exists but cannot be read (held
   by another program, a link, a folder, or text in another encoding) stops
   the conversation: the report is uploaded without it and says why, and the
@@ -690,8 +690,63 @@ The conversation is uploaded in documents, one or more per session:
   uncommitted part, where it starts in the conversation and how many events
   it holds.
 - A document's own header names the session, and no folder or branch. What
-  the conversation itself says, including paths in commands and their output,
-  is uploaded as recorded, after masking.
+  the conversation itself says, including commands and their output, is
+  uploaded as recorded, after masking.
+
+Local paths. The tools write absolute paths into a conversation: Claude Code's
+file tools name `/Users/<name>/code/repo/src/a.go`, and Claude Code adds paths
+under the home folder of its own, as in "read the full transcript at:
+<home>/.claude/projects/..." after a summary or "saved to
+<home>/.claude/projects/.../tool-results/..." for a large output. The home
+folder's name is often the person's own name, so before a conversation is
+uploaded cxt writes:
+
+- a path inside a checkout of the repository relative to that checkout's
+  root: `src/a.go`, and `.` for the root itself. The checkouts are the main
+  working tree and every worktree `git worktree list` names, and any folder
+  under a checkout's `.claude/worktrees/<name>` (where Claude Code makes its
+  worktrees), whether or not it is still there. The longest root is taken
+  first, so a worktree's path is relative to the worktree. A root of one
+  folder name outside the home folder (`/app`, `/workspace`, `C:\app`)
+  holds nothing private and is common in code (`WORKDIR /app`), so it is
+  left as written;
+- any other path under the home folder as `~/...`, and the folder name Claude
+  Code derives from a working folder (the name under `~/.claude/projects/`,
+  the working folder with each separator written as a dash) as `<project>`. The home folders of other accounts, `/Users/<name>`,
+  `/home/<name>` and `C:\Users\<name>` (also as Git Bash and WSL write it),
+  are written `~` too, but not `/Users/Shared` or Windows' `Public`, `Default`
+  and `All Users`.
+
+Every spelling is covered: `/` and `\`, a `\\` as JSON writes it inside a
+string, a drive letter in either case, `/c/...` and `/mnt/c/...`. A path is
+taken only where it starts and where its last folder name ends, so
+`/srv/repo2` keeps its name when the repository is `/srv/repo`, and
+`app/home/page.tsx` stays a project path. Message text, tool inputs (every
+string, `file_path`, `command` and `cwd` among them), tool outputs, summaries
+and the tool's own memory are rewritten; locked reasoning and the bytes of an
+image or a document are not. The result is the same every time for the same
+records, the same checkouts and the same home, and rewriting it again changes
+nothing. A worktree made outside `.claude/worktrees` and removed before its
+conversation is uploaded is no longer a known root; its paths are then
+written under `~`.
+
+A repository whose `.cxtsecrets` lists the home folder with `secrets.redact`
+`~` keeps working: such a path reaches this step as `~/code/repo/src/a.go`
+and is written `src/a.go`, and nothing is replaced twice.
+
+Only paths are rewritten. An account name outside a path, as in the owner
+column of `ls -l`, a `whoami` or a Git author line, is uploaded as recorded;
+list it in `.cxtsecrets` to hide it. `cxt config segments.hide_paths off`
+uploads paths as the tools wrote them. Changing the setting builds the
+conversations again, as a change of the masking policy does.
+
+A session continued from the server (`cxt segments fork`) holds these paths
+as they were uploaded: relative ones and `~/...`. The new session's working
+folder is the folder the command runs in, so a relative path in it names the
+same file of that checkout, and `~` names the home folder. The paths are
+history only: the fork opens none of them, and a tool that takes only an
+absolute path, such as Claude Code's `Read`, is given one by the model in the
+new session as in any other.
 
 A Codex thread's conversation is read from the thread history database its
 records were listed from, one record per item of the thread:
@@ -1883,6 +1938,7 @@ Reading a key prints its effective local value. Supported keys are:
 | `segments.auto` | `on`, `off`, `default` | `on` | Whether hooks wake the collector. `off` leaves uploads to `cxt push`. |
 | `segments.computer` | `on`, `off`, `default` | `off` | Whether session reports name this computer as where a local or Codex segment was worked. Only the session's uploader reads the name. |
 | `segments.peer_messages` | `on`, `off`, `default` | `on` | Whether a message from another Claude session is uploaded with its words, masked like the rest. `off` uploads a one-line stub that names the session instead. Changing it uploads the conversations again. |
+| `segments.hide_paths` | `on`, `off`, `default` | `on` | Whether a path in an uploaded conversation is written relative to the repository's checkout, or `~/...` under the home folder. `off` uploads paths as the tools wrote them, home folder and all. Changing it uploads the conversations again. |
 | `secrets.scrub` | `off`, `standard`, `strict`, `default` | `standard` | Pattern-based scrub tier for uploaded conversations |
 | `secrets.redact` | replacement text, `default` | built-in redaction token | Exact-secret replacement text |
 | `secrets.minlen` | `0` through `64` | `4` | Minimum exact-secret length; `0` restores the default |

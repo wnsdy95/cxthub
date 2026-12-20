@@ -52,6 +52,11 @@ type fileConfig struct {
 	// session is uploaded as a one-line stub that names the session.
 	// Absent (default) = its words are uploaded, masked like the rest.
 	SegmentsPeerMessages string `json:"segments_peer_messages,omitempty"`
+	// SegmentsHidePaths is "off" when conversations are uploaded with the
+	// paths the tools wrote, home folder and all. Absent (default) = a path
+	// in a checkout of the repository is uploaded relative to its root and
+	// any other path under the home folder as ~/...
+	SegmentsHidePaths string `json:"segments_hide_paths,omitempty"`
 }
 
 // sharedConfigRoot makes remotes and capture policy repository-wide even when
@@ -205,6 +210,27 @@ func SetSegmentsPeerMessages(ctx context.Context, repoRoot, value string) error 
 		return fmt.Errorf("segments.peer_messages must be on|off: %q", value)
 	}
 	return setField(ctx, repoRoot, "segments_peer_messages", value)
+}
+
+// SegmentsHidePaths reports whether local paths are hidden in what is
+// uploaded (default true). A repository whose settings cannot be read hides
+// them, so a home folder that was to stay out is never sent by mistake.
+func SegmentsHidePaths(repoRoot string) bool {
+	fc, err := loadFile(repoRoot)
+	return err != nil || fc.SegmentsHidePaths != "off"
+}
+
+// SetSegmentsHidePaths turns hiding local paths in what is uploaded on or
+// off ("" = default on).
+func SetSegmentsHidePaths(ctx context.Context, repoRoot, value string) error {
+	switch value {
+	case "", "on":
+		value = ""
+	case "off":
+	default:
+		return fmt.Errorf("segments.hide_paths must be on|off: %q", value)
+	}
+	return setField(ctx, repoRoot, "segments_hide_paths", value)
 }
 
 // Origin returns the origin remote URL. Returns ("", false) if not set.
