@@ -98,6 +98,10 @@ export function posthogHostOrigin(raw, name = 'VITE_POSTHOG_HOST') {
   return parsed.origin;
 }
 
+/** The install scripts in distrib/, served from the main branch of the public repository. */
+export const INSTALL_SCRIPTS = ['install', 'install.ps1'];
+export const INSTALL_SCRIPT_ORIGIN = 'https://raw.githubusercontent.com/wnsdy95/cxthub/main/distrib';
+
 function createVercelConfig() {
   const apiOrigin = normalizeApiOrigin(process.env.CXT_API_ORIGIN);
   const mcpOrigin = normalizeApiOrigin(process.env.CXT_MCP_ORIGIN, 'CXT_MCP_ORIGIN');
@@ -111,6 +115,11 @@ function createVercelConfig() {
   ].filter(Boolean);
 
   return {
+    // The install scripts, at short addresses: `curl -fsSL https://cxthub.io/install | sh` and
+    // `irm https://cxthub.io/install.ps1 | iex`. Vercel applies redirects before any rewrite, so the catch-all below
+    // never answers these two with the app's HTML. They are temporary (307) and lead to the files in distrib/ on main,
+    // which stay the one copy; curl -L and PowerShell's irm follow them.
+    redirects: INSTALL_SCRIPTS.map((name) => ({ source: `/${name}`, destination: `${INSTALL_SCRIPT_ORIGIN}/${name}`, permanent: false })),
     rewrites: [
       { source: '/api/v1/oauth/requests/:path*', destination: `${mcpOrigin}/api/v1/oauth/requests/:path*` },
       { source: '/api/:path*', destination: `${apiOrigin}/api/:path*` },

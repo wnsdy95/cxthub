@@ -711,6 +711,8 @@ export const en: Messages = {
     close: 'Close',
     accessDenied: 'Access denied',
     repositoryUnavailable: 'This repository is unavailable or private.',
+    repositoryUnavailableHint: 'Check the address. If the repository is private, ask an owner to add you, or sign in with an account that has access.',
+    signInAnotherAccount: 'Sign in with another account',
     expand: 'Expand',
   },
   context: {

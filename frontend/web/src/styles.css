@@ -5,10 +5,19 @@
   --ink: #16181d;
   --text: #24272e;
   --muted: #667085;
-  --faint: #b6bcc6;
-  /* Small readable text that must stay legible: 5.8:1 on the page background. --faint is for lines only. */
+  /* The quietest text: at least 4.5:1 on white, the page background and --hover (WCAG 1.4.3). */
+  --faint: #666d7a;
+  /* Small readable text that must stay legible: 5.8:1 on the page background. */
   --text-muted: #5f6673;
+  /* Decorative dividers and the edges of cards; not the edge that shows where a control is. */
   --line: #e8eaee;
+  /* The border of an input, select, textarea or switch: at least 3:1 on white, the page background and --hover (WCAG 1.4.11). */
+  --control-line: #858c99;
+  /* The keyboard focus ring: at least 3:1 on every background it is drawn over. */
+  --focus-ring: var(--ink);
+  /* Warning text, and the purple of compression marks and badges: at least 4.5:1 on white, the page and their tints. */
+  --warning-text: #8a5a00;
+  --purple: #6f42c1;
   --bg: #fcfcfd;
   --hover: #f3f4f6;
   --ok: #2e7d5b;
@@ -49,8 +58,8 @@ button.crumb-trigger:hover, button.crumb-trigger[aria-expanded="true"] { backgro
   background: #fff; border: 1px solid var(--line); border-radius: 12px; box-shadow: 0 8px 28px rgba(20, 24, 29, 0.12); }
 .crumb-menu-head { padding: 16px 16px 12px; font: 600 0.94rem var(--sans); color: var(--ink); }
 .crumb-search { display: block; width: calc(100% - 32px); margin: 0 16px 12px; padding: 9px 12px; font-family: var(--sans); font-size: 0.88rem;
-  border: 1px solid var(--line); border-radius: 6px; background: var(--bg); color: var(--text); }
-.crumb-search:focus { border-color: var(--ink); outline: none; }
+  border: 1px solid var(--control-line); border-radius: 6px; background: var(--bg); color: var(--text); }
+.crumb-search:focus { border-color: var(--ink); }
 .crumb-menu-list { list-style: none; margin: 0; padding: 4px; max-height: 50vh; overflow-y: auto; border-top: 1px solid var(--line); }
 .crumb-menu-item { display: flex; align-items: center; gap: 8px; width: 100%; text-align: left; background: none; border: 0;
   padding: 11px 12px; border-radius: 6px; cursor: pointer; font-family: var(--sans); font-size: 0.88rem; color: var(--text); }
@@ -72,7 +81,9 @@ button.crumb-trigger:hover, button.crumb-trigger[aria-expanded="true"] { backgro
 .app[lang="ko"] .ref-badge:not(.branch) { font-family: var(--sans); }
 .loading { min-height: 100vh; display: grid; place-items: center; color: var(--muted); font-family: var(--mono); }
 
-:focus-visible { outline: 1.5px solid var(--ink); outline-offset: 2px; border-radius: 2px; }
+:focus-visible { outline: 1.5px solid var(--focus-ring); outline-offset: 2px; border-radius: 2px; }
+/* Every form control shows where the keyboard is, also when a rule below changes its border on focus. */
+input:focus-visible, select:focus-visible, textarea:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 1px; }
 
 /* ── Authentication ─────────────────────────────────────────── */
 .auth-wrap { min-height: 100vh; display: grid; place-items: center; padding: 24px; background: var(--bg); }
@@ -112,11 +123,11 @@ button.auth-link { background: none; border: 0; padding: 0; color: var(--ink); f
 .auth-tabs button.on { background: var(--ink); color: #fff; }
 .form { display: flex; flex-direction: column; gap: 10px; }
 
-input { background: transparent; border: 1px solid var(--line); color: var(--text); padding: 10px 12px;
+input { background: transparent; border: 1px solid var(--control-line); color: var(--text); padding: 10px 12px;
   border-radius: 6px; font-size: 0.9rem; font-family: var(--sans); transition: border-color 0.15s; }
 input::placeholder { color: var(--faint); }
 input:hover { border-color: var(--faint); }
-input:focus { border-color: var(--ink); outline: none; }
+input:focus { border-color: var(--ink); }
 
 button { cursor: pointer; border: 1px solid var(--ink); border-radius: 6px; padding: 9px 14px;
   font-size: 0.85rem; font-weight: 500; background: var(--ink); color: #fff; font-family: var(--sans);
@@ -184,7 +195,7 @@ a.ghost:hover, summary.ghost:hover { color: var(--ink); background: var(--hover)
 .role { font-family: var(--mono); font-size: 0.68rem; color: var(--muted); flex: none; margin-left: auto; }
 .members em + .role { margin-left: 0; }
 .role.owner { color: var(--ink); }
-.role-select { font-family: var(--mono); font-size: 0.7rem; color: var(--muted); border: 1px solid var(--line);
+.role-select { font-family: var(--mono); font-size: 0.7rem; color: var(--muted); border: 1px solid var(--control-line);
   border-radius: 6px; padding: 3px 6px; background: transparent; margin-left: auto; flex: none; }
 .members li .mini { flex: none; }
 /* A member's name with the email under it, so the role and the action line up on the right. */
@@ -254,6 +265,10 @@ a.ghost:hover, summary.ghost:hover { color: var(--ink); background: var(--hover)
 .access-denied-mark { color: var(--danger); font-family: var(--mono); font-size: 1.05rem; line-height: 1.25; }
 .access-denied strong { display: block; color: var(--ink); font-size: 0.86rem; }
 .access-denied p { margin: 4px 0 0; color: var(--muted); font-size: 0.82rem; line-height: 1.5; }
+/* The way on from a denial: the person's repositories or home, and another account. */
+.access-denied-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
+.access-denied-actions > a { display: inline-flex; align-items: center; text-decoration: none; font-size: 0.85rem; }
+.access-denied-actions > button { font-size: 0.85rem; }
 
 /* Invitation */
 .invite { margin-top: 2px; }
@@ -359,7 +374,7 @@ button.copy.done { color: var(--ok); border-color: var(--ok); }
 
 /* Context compression — compression points within the same session (purple variation, distinguishes session boundaries). */
 .compaction-divider { display: flex; align-items: center; gap: 8px; padding: 2px 12px; font-family: var(--mono);
-  font-size: 0.64rem; letter-spacing: 0.04em; color: #8957e5; }
+  font-size: 0.64rem; letter-spacing: 0.04em; color: var(--purple); }
 .compaction-divider::before, .compaction-divider::after { content: ''; flex: 1; border-top: 1px dashed rgba(137, 87, 229, 0.5); }
 
 /* Show prompt only — keep user prompt, click to open AI event for that turn. */
@@ -455,12 +470,12 @@ h4.session-divider { margin: 10px 0; font-size: 0.72rem; font-weight: 500; color
 .setting-change-request .profile-section { margin: 0 0 4px; }
 .setting-change-note { white-space: pre-wrap; overflow-wrap: anywhere; margin: 6px 0 14px; padding: 8px 12px; border-left: 3px solid var(--line); }
 .setting-change-message { display: flex; flex-direction: column; gap: 4px; font-size: 0.82rem; padding: 7px 0; border-top: 1px solid var(--line); }
-.setting-change-message textarea { width: 100%; box-sizing: border-box; resize: vertical; font: inherit; border: 1px solid var(--line);
+.setting-change-message textarea { width: 100%; box-sizing: border-box; resize: vertical; font: inherit; border: 1px solid var(--control-line);
   border-radius: 6px; padding: 6px 8px; background: transparent; color: var(--text); }
 .policy-row { display: flex; align-items: center; justify-content: space-between; gap: 10px;
   font-size: 0.82rem; padding: 7px 0; border-top: 1px solid var(--line); }
 .policy-row:first-of-type { border-top: 0; }
-.policy-row select { font-family: var(--mono); font-size: 0.76rem; border: 1px solid var(--line);
+.policy-row select { font-family: var(--mono); font-size: 0.76rem; border: 1px solid var(--control-line);
   border-radius: 6px; padding: 5px 8px; background: transparent; color: var(--text); max-width: 100%; }
 /* On a phone the choice goes under its name when both do not fit: a select is as wide as its longest
    option in whichever monospace font the device has, so it must never push the page sideways. */
@@ -495,7 +510,7 @@ h4.session-divider { margin: 10px 0; font-size: 0.72rem; font-weight: 500; color
 .invites .role { margin-left: 0; }
 .invites .inv-target { font-size: 0.84rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .invite-row.fresh { margin-bottom: 12px; }
-.invite-make select { font-family: var(--mono); font-size: 0.74rem; border: 1px solid var(--line);
+.invite-make select { font-family: var(--mono); font-size: 0.74rem; border: 1px solid var(--control-line);
   border-radius: 6px; padding: 6px 8px; background: transparent; color: var(--text); }
 .danger-zone { border: 1px solid rgba(180, 69, 44, 0.45); border-radius: 8px; padding: 12px 14px;
   display: grid; gap: 8px; }
@@ -520,7 +535,7 @@ h4.session-divider { margin: 10px 0; font-size: 0.72rem; font-weight: 500; color
   .settings-danger .danger-zone .settings-row input { flex-basis: 100%; }
 }
 .danger-zone .settings-row select, .danger-zone .settings-row input { flex: 1; min-width: 0;
-  font-size: 0.8rem; border: 1px solid var(--line); border-radius: 6px; padding: 7px 10px;
+  font-size: 0.8rem; border: 1px solid var(--control-line); border-radius: 6px; padding: 7px 10px;
   background: transparent; color: var(--text); }
 .danger-btn { background: #b4452c; color: #fff; border: 0; border-radius: 6px; padding: 7px 14px;
   font-size: 0.8rem; flex: none; }
@@ -580,7 +595,7 @@ h4.session-divider { margin: 10px 0; font-size: 0.72rem; font-weight: 500; color
    visibly separate from Repository context permissions. */
 .organization-logo { border-radius: 22%; }
 .organization-badge { align-self: flex-start; font-family: var(--mono); font-size: 0.68rem; font-weight: 700;
-  color: #8250df; border: 1px solid rgba(130, 80, 223, 0.35); background: rgba(130, 80, 223, 0.08);
+  color: var(--purple); border: 1px solid rgba(130, 80, 223, 0.35); background: rgba(130, 80, 223, 0.08);
   border-radius: 99px; padding: 3px 9px; }
 .organization-access-note { margin: 0; padding: 11px 13px; border: 1px solid rgba(130, 80, 223, 0.24);
   border-radius: 8px; color: var(--muted); background: rgba(130, 80, 223, 0.05); font-size: 0.8rem; line-height: 1.5; }
@@ -664,7 +679,7 @@ h4.session-divider { margin: 10px 0; font-size: 0.72rem; font-weight: 500; color
 .settings-upload { border-top: 1px solid var(--line); padding-top: 14px; }
 .settings-upload .hint { margin: 6px 0 10px; }
 .settings-row { display: flex; gap: 8px; align-items: center; }
-.settings-row select { font-family: var(--mono); font-size: 0.78rem; border: 1px solid var(--line);
+.settings-row select { font-family: var(--mono); font-size: 0.78rem; border: 1px solid var(--control-line);
   border-radius: 6px; padding: 7px 10px; background: transparent; color: var(--text); }
 .file-btn { display: inline-block; border: 1px solid var(--line); border-radius: 6px; padding: 7px 12px;
   font-size: 0.8rem; color: var(--text); cursor: pointer; }
@@ -687,9 +702,9 @@ h4.session-divider { margin: 10px 0; font-size: 0.72rem; font-weight: 500; color
 .slot-msg { width: 100%; margin: 2px 0 0; }
 
 /* Secret section */
-.secrets-area { width: 100%; font-family: var(--mono); font-size: 0.78rem; border: 1px solid var(--line);
+.secrets-area { width: 100%; font-family: var(--mono); font-size: 0.78rem; border: 1px solid var(--control-line);
   border-radius: 6px; padding: 9px 11px; background: transparent; color: var(--text); resize: vertical; }
-.secrets-area:focus { border-color: var(--ink); outline: none; }
+.secrets-area:focus { border-color: var(--ink); }
 .settings-row input[type="password"] { flex: 1; }
 
 /* Tool call log — Edit=diff, Write=+, Bash=$, result/reasoning is collapsible */
@@ -770,6 +785,8 @@ h4.session-divider { margin: 10px 0; font-size: 0.72rem; font-weight: 500; color
 .install-box .install-manual { flex-basis: 100%; color: #e8eaee; font-size: 0.76rem; }
 .install-box code { flex: 1; min-width: 0; color: #e8eaee; font-size: 0.82rem; overflow-x: auto; white-space: nowrap; }
 .install-box .btn-primary { background: #fff; color: var(--ink); border-color: #fff; padding: 8px 13px; }
+/* On the dark box the focus ring is light, so it still stands out. */
+.install-box :focus-visible { outline-color: #fff; }
 .get-started { max-width: 640px; margin: 26px auto 0; padding-left: 1.4em; text-align: left; color: var(--text); font-size: 0.9rem; line-height: 1.65; }
 .get-started li + li { margin-top: 8px; }
 .get-started li::marker { color: var(--muted); font-family: var(--mono); font-size: 0.8rem; }
@@ -1000,10 +1017,10 @@ h4.session-divider { margin: 10px 0; font-size: 0.72rem; font-weight: 500; color
 }
 
 /* compression summary block — ◈ purple variant (same series as compression marker). */
-.compact-summary .tool-more summary { color: #8957e5; }
+.compact-summary .tool-more summary { color: var(--purple); }
 
 /* A session's summary at a commit stays collapsible. */
-details.memory-box > summary { cursor: pointer; color: #8957e5; list-style: revert; }
+details.memory-box > summary { cursor: pointer; color: var(--purple); list-style: revert; }
 
 /* An answer reads in the text colour; the provider's ink marks its edge and its label, darkened to stay legible. */
 .msg.assistant { box-shadow: inset 2px 0 var(--assistant-ink, var(--line)); }
@@ -1038,7 +1055,7 @@ details.memory-box > summary { cursor: pointer; color: #8957e5; list-style: reve
 .storage-totals dt { color: var(--muted); font-size: .78rem; }
 .storage-totals dd { margin: 4px 0; font-size: 1.2rem; font-weight: 600; }
 .storage-state { color: var(--ok); }
-.storage-state.warning, .storage-state.grace, .storage-state.overage { color: #ad7300; }
+.storage-state.warning, .storage-state.grace, .storage-state.overage { color: var(--warning-text); }
 .storage-state.read_only { color: #c44141; }
 .storage-state.metering { color: var(--muted); }
 .storage-ledger { list-style: none; padding: 0; max-height: 320px; overflow-y: auto; }
@@ -1070,7 +1087,7 @@ details.memory-box > summary { cursor: pointer; color: #8957e5; list-style: reve
 .management-policy label>select{margin-left:auto;max-width:100%}
 @media(max-width:700px){.management-grid{grid-template-columns:minmax(0,1fr)}.management-list{flex-direction:row;overflow-x:auto}.management-list>button{flex:0 0 auto}.management-form>select{flex:1 1 180px}}
 
-.management-form select,.management-rows select,.management-policy select { min-height:36px; padding:7px 10px; border:1px solid var(--line); border-radius:6px; background:var(--paper,#fff); color:var(--ink); font:inherit; font-size:.85rem; }
+.management-form select,.management-rows select,.management-policy select { min-height:36px; padding:7px 10px; border:1px solid var(--control-line); border-radius:6px; background:var(--paper,#fff); color:var(--ink); font:inherit; font-size:.85rem; }
 .management-list>button { padding:10px 12px; font-size:.9rem; color:var(--ink); }
 .management-list>button small { color:var(--muted); font-weight:400; }
 .management-policy>button { justify-self:start; min-width:100px; }
@@ -1094,7 +1111,7 @@ details.memory-box > summary { cursor: pointer; color: #8957e5; list-style: reve
 .github-actions { justify-content: flex-start; }
 .github-controls { display: flex; flex-wrap: wrap; align-items: end; gap: 16px; margin-top: 16px; }
 .github-controls label { display: flex; flex: 1 1 230px; flex-direction: column; gap: 8px; min-width: 0; }
-.github-controls select { max-width: 100%; width: 100%; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); color: var(--text); padding: 9px 12px; font: inherit; }
+.github-controls select { max-width: 100%; width: 100%; border: 1px solid var(--control-line); border-radius: 6px; background: var(--bg); color: var(--text); padding: 9px 12px; font: inherit; }
 .github-controls .github-sync-choice { flex-direction: row; align-items: center; }
 .github-missing { margin: 8px 0 0; font-size: 0.8rem; }
 .github-sync-choice input { width: auto; }
@@ -1128,8 +1145,8 @@ details.memory-box > summary { cursor: pointer; color: #8957e5; list-style: reve
 .identity-editor form { display: grid; gap: 12px; margin-top: 12px; }
 .identity-editor label { display: grid; gap: 6px; }
 .identity-editor input, .identity-editor select, .identity-editor textarea { width: 100%; min-width: 0; box-sizing: border-box; }
-.identity-editor textarea { resize: vertical; background: transparent; border: 1px solid var(--line); border-radius: 6px; color: var(--text); padding: 10px 12px; font: inherit; }
-.identity-editor textarea:focus { border-color: var(--ink); outline: none; }
+.identity-editor textarea { resize: vertical; background: transparent; border: 1px solid var(--control-line); border-radius: 6px; color: var(--text); padding: 10px 12px; font: inherit; }
+.identity-editor textarea:focus { border-color: var(--ink); }
 
 .credential-assurances { list-style: none; padding: 0; }
 .credential-assurances li { display: flex; flex-wrap: wrap; gap: 1rem; justify-content: space-between; padding: 1rem 0; border-bottom: 1px solid var(--border); }
@@ -1202,7 +1219,7 @@ details.memory-box > summary { cursor: pointer; color: #8957e5; list-style: reve
 .anchor-refs li { padding: 3px 0; border-bottom: 1px solid var(--line); }
 .anchor-refs .ref-badge { margin-left: 4px; text-decoration: none; }
 .anchor-search { display: flex; gap: 6px; margin-left: auto; }
-.anchor-search input { width: 290px; max-width: 40vw; padding: 3px 8px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); color: var(--text); font: inherit; }
+.anchor-search input { width: 290px; max-width: 40vw; padding: 3px 8px; border: 1px solid var(--control-line); border-radius: 6px; background: var(--bg); color: var(--text); font: inherit; }
 .anchor-hits li { padding: 6px 0; }
 .anchor-hits .ref-badge { margin: 0 2px 0 0; color: var(--ink); }
 .anchor-hits .anchor-card-meta { margin: 2px 0 0; }
@@ -1222,7 +1239,7 @@ details.memory-box > summary { cursor: pointer; color: #8957e5; list-style: reve
 .anchor-notes { margin-top: 10px; }
 .anchor-note { margin-bottom: 8px; padding: 8px 10px; border: 1px dashed rgba(210, 153, 34, 0.55); border-radius: 8px; }
 .anchor-note-body { margin: 6px 0; font-size: 0.86rem; white-space: pre-wrap; overflow-wrap: anywhere; }
-.anchor-note-form textarea { width: 100%; box-sizing: border-box; font: inherit; font-size: 0.86rem; padding: 6px 8px; border: 1px solid var(--line); border-radius: 6px; resize: vertical; }
+.anchor-note-form textarea { width: 100%; box-sizing: border-box; font: inherit; font-size: 0.86rem; padding: 6px 8px; border: 1px solid var(--control-line); border-radius: 6px; resize: vertical; }
 .anchor-note-actions { display: flex; gap: 6px; align-items: center; }
 .anchor-nav-item code { color: var(--muted); font-size: 0.74rem; }
 .anchor-commit:hover { background: var(--hover); }

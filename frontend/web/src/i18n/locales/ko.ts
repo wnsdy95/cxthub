@@ -714,6 +714,8 @@ export const ko = {
     close: '닫기',
     accessDenied: '접근할 수 없음',
     repositoryUnavailable: '이 레포지토리는 없거나 비공개입니다.',
+    repositoryUnavailableHint: '주소를 확인하세요. 비공개 레포지토리라면 소유자에게 추가해 달라고 부탁하거나, 접근할 수 있는 계정으로 로그인하세요.',
+    signInAnotherAccount: '다른 계정으로 로그인',
     expand: '펼치기',
   },
   context: {

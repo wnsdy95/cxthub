@@ -1,7 +1,7 @@
 // About mirrors GitHub's repository About panel at the top of the right rail. It shows
 // description, website, and topics, with an edit modal. TeamSettings and SecretsPanel
 // are independent sections below it, each with its own settings modal.
-import { useEffect, useState, type FormEvent } from 'react';
+import { useEffect, useId, useState, type FormEvent } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import type { Repo } from '../types';
 import { useUpdateAbout, usePutSettings, useSettingsBundle, useSecretsEnvelope } from '../hooks';
@@ -372,6 +372,8 @@ export function SecretsPanel({
   nameOf: NameOf;
 }) {
   const t = useT();
+  const passId = useId();
+  const newPassId = useId();
   const [open, setOpen] = useState(false);
   const [lines, setLines] = useState('');
   const [pass, setPass] = useState('');
@@ -629,8 +631,10 @@ export function SecretsPanel({
               {previousDrafts.map((draft, index) => <textarea key={index} readOnly className="secrets-area" aria-label={`${t('secrets.previousDraft')} ${index + 1}`} value={draft} />)}
               <button type="button" className="ghost" onClick={() => setPreviousDrafts([])}>{t('secrets.clearDraft')}</button>
             </details>}
+            <label className="label" htmlFor={passId}>{rotate ? t('secrets.curPassPlaceholder') : t('about.passPlaceholder')}</label>
             <div className="settings-row">
               <input
+                id={passId}
                 type={showPass ? 'text' : 'password'}
                 placeholder={rotate ? t('secrets.curPassPlaceholder') : t('about.passPlaceholder')}
                 value={pass}
@@ -662,9 +666,11 @@ export function SecretsPanel({
                 </button>
               )}
             </div>
-            {rotate && (
+            {rotate && (<>
+              <label className="label" htmlFor={newPassId}>{t('secrets.newPassPlaceholder')}</label>
               <div className="settings-row">
                 <input
+                  id={newPassId}
                   type={showPass ? 'text' : 'password'}
                   placeholder={t('secrets.newPassPlaceholder')}
                   value={newPass}
@@ -686,7 +692,7 @@ export function SecretsPanel({
                   </button>
                 )}
               </div>
-            )}
+            </>)}
             {canWrite && envelope.data?.fingerprint && (
               <label className="rotate-row">
                 <input

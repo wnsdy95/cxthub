@@ -1,6 +1,7 @@
 import { test, expect, type Page } from '@playwright/test';
 import { createCipheriv, createHash, pbkdf2Sync } from 'node:crypto';
 import { installApiFixture, capturePageErrors, type ApiRequest, type ApiResponse } from './api-fixture';
+import { expectAccessible } from './axe';
 const pass = 'amber orbit violet meadow', repo = 'repo-secrets';
 function envelope(plain: string, revision: string) {
   const salt = Buffer.alloc(16, 1), nonce = Buffer.alloc(12, 2);
@@ -66,6 +67,10 @@ test('rotation submits the decrypted revision instead of the passphrase generati
   });
   const dialog = await openSecrets(page);
   await dialog.locator('input[type="checkbox"]').check();
+  // Both passphrases have a visible label, and every control of the dialog has a name.
+  await expect(dialog.getByLabel('Current team passphrase', { exact: true })).toBeVisible();
+  await expect(dialog.getByLabel('New team passphrase', { exact: true })).toBeVisible();
+  await expectAccessible(page, 'the .cxtsecrets settings dialog');
   await dialog.locator('input[type="password"]').nth(1).fill('quiet forest copper comet'); race = true;
   await dialog.getByRole('button', { name: /rotate/i }).click();
   await expect(dialog).toContainText('Someone saved a newer version'); expect(attempted).toBe('revision-1');

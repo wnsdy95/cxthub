@@ -52,6 +52,23 @@ for (const [index, rewrite] of serializedConfig.rewrites.entries()) {
   assert.ok(rewrite.destination.length > 0, `rewrites[${index}].destination must not be empty`);
 }
 
+// The install scripts: two temporary redirects to the files in distrib/ on main. Vercel applies redirects before
+// rewrites, so the catch-all rewrite to index.html, which would match both addresses, never answers them.
+assert.deepEqual(config.redirects, [
+  { source: '/install', destination: 'https://raw.githubusercontent.com/wnsdy95/cxthub/main/distrib/install', permanent: false },
+  { source: '/install.ps1', destination: 'https://raw.githubusercontent.com/wnsdy95/cxthub/main/distrib/install.ps1', permanent: false },
+]);
+// The web app's own export has no distrib/; beside the rest of the repository, each redirect names a file there.
+const distrib = new URL('../../../distrib/', import.meta.url);
+for (const redirect of config.redirects) {
+  if (existsSync(distrib)) assert.ok(existsSync(new URL(redirect.source.slice(1), distrib)), `${redirect.source} leads to a file in distrib/`);
+  assert.ok(!config.rewrites.some((rewrite) => rewrite.source === redirect.source), `${redirect.source} is not also rewritten`);
+}
+const catchAll = new RegExp(`^${config.rewrites.at(-1).source}$`);
+assert.ok(catchAll.test('/install') && catchAll.test('/install.ps1'),
+  'the catch-all rewrite matches the install addresses, which is why they must be redirects');
+if (existsSync(distrib)) assert.ok(readFileSync(new URL('install', distrib), 'utf8').startsWith('#!'), 'distrib/install is a script');
+
 assert.deepEqual(config.rewrites.slice(0, 5), [
   { source: '/api/v1/oauth/requests/:path*', destination: 'https://cxthub-mcp.onrender.com/api/v1/oauth/requests/:path*' },
   { source: '/api/:path*', destination: 'https://cxthub-api.onrender.com/api/:path*' },

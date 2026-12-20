@@ -1,5 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
 import { capturePageErrors, installApiFixture } from './api-fixture';
+import { expectAccessible } from './axe';
 import { ko } from '../src/i18n/locales/ko';
 
 async function accountFixture(page: Page, options: { empty?: boolean; anonymous?: boolean; failList?: boolean; populated?: boolean; locale?: 'en' | 'ko' } = {}) {
@@ -324,3 +325,22 @@ for (const width of [1280, 390]) {
     expect(fixture.unexpected).toEqual([]);
   });
 }
+
+// Every control on the settings screens has an accessible name, and their text and control borders meet WCAG AA contrast.
+test('settings screens name every control and meet contrast', async ({ page }) => {
+  const errors = capturePageErrors(page);
+  await accountFixture(page, { populated: true });
+  for (const [path, heading] of [
+    ['/settings/account', 'Account settings'],
+    ['/settings/organizations', 'My organizations'],
+    ['/settings/enterprises', 'My enterprises'],
+    ['/acme?tab=settings', 'Settings'],
+    ['/acme?tab=policies', 'Policies'],
+    ['/acme?tab=people', 'Members'],
+  ] as const) {
+    await page.goto(path);
+    await expect(page.getByRole('heading', { name: heading, exact: true })).toBeVisible();
+    await expectAccessible(page, path);
+  }
+  expect(errors).toEqual([]);
+});

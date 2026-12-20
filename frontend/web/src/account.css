@@ -71,21 +71,21 @@ button.create-menu-trigger:hover, button.create-menu-trigger[aria-expanded="true
 .account-field { min-width: 0; display: flex; flex-direction: column; align-items: stretch; gap: 7px; }
 .account-field label, .account-field-label { color: var(--text); font-size: 0.82rem; font-weight: 500; }
 .account-field > .hint { margin: 0; font-size: 0.76rem; }
-.account-field input, .account-preference-row select { width: 100%; min-width: 0; min-height: 40px; background: #fff; color: var(--text); border: 1px solid #dce0e6; border-radius: 7px; padding: 9px 12px; font: 0.85rem var(--sans); }
-.account-field input:focus, .account-preference-row select:focus-visible { border-color: #747e8c; outline: 3px solid #e9ecf1; outline-offset: 1px; }
+.account-field input, .account-preference-row select { width: 100%; min-width: 0; min-height: 40px; background: #fff; color: var(--text); border: 1px solid var(--control-line); border-radius: 7px; padding: 9px 12px; font: 0.85rem var(--sans); }
+.account-field input:focus, .account-preference-row select:focus-visible { border-color: #747e8c; outline: 2px solid var(--focus-ring); outline-offset: 1px; }
 .account-preference-row { display: flex; align-items: center; justify-content: space-between; gap: 20px; }
 .account-preference-row select { width: 160px; flex: none; }
 .account-preference-row + .account-preference-row { margin-top: 18px; padding-top: 18px; border-top: 1px solid var(--line); }
 /* An on/off switch: a native checkbox with role="switch", drawn as a track and a knob. */
 input.account-switch { appearance: none; -webkit-appearance: none; position: relative; flex: none; width: 40px; height: 24px; margin: 0; padding: 0;
-  border: 1px solid #c9ced6; border-radius: 99px; background: #e4e7ec; cursor: pointer; transition: background-color 0.15s, border-color 0.15s; }
+  border: 1px solid var(--control-line); border-radius: 99px; background: #e4e7ec; cursor: pointer; transition: background-color 0.15s, border-color 0.15s; }
 input.account-switch::before { content: ''; position: absolute; top: 2px; left: 2px; width: 18px; height: 18px; border-radius: 50%; background: #fff;
   box-shadow: 0 1px 2px rgba(20, 24, 29, 0.25); transition: transform 0.15s; }
-input.account-switch:hover { border-color: #b6bec9; }
+input.account-switch:hover { border-color: var(--muted); }
 input.account-switch:checked { background: var(--ok); border-color: var(--ok); }
 input.account-switch:checked::before { transform: translateX(16px); }
 input.account-switch:focus { outline: none; }
-input.account-switch:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
+input.account-switch:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
 input.account-switch:disabled { opacity: 0.5; cursor: default; }
 @media (prefers-reduced-motion: reduce) { input.account-switch, input.account-switch::before { transition: none; } }
 @media (forced-colors: active) { input.account-switch { forced-color-adjust: none; border-color: CanvasText; } input.account-switch:checked { background: Highlight; } }
@@ -99,7 +99,7 @@ input.account-switch:disabled { opacity: 0.5; cursor: default; }
 .account-card-toolbar { display: flex; justify-content: space-between; align-items: flex-start; gap: 24px; }
 .account-card-toolbar > div { min-width: 0; }
 .account-card-toolbar > button, .account-card-toolbar > a { flex: none; }
-.account-settings button.ghost, .account-secondary-button, .account-settings .file-btn { display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-height: 34px; padding: 7px 12px; border: 1px solid #dce0e6; border-radius: 7px; background: #fff; color: var(--text); font: 500 0.78rem var(--sans); text-decoration: none; }
+.account-settings button.ghost, .account-secondary-button, .account-settings .file-btn { display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-height: 34px; padding: 7px 12px; border: 1px solid var(--control-line); border-radius: 7px; background: #fff; color: var(--text); font: 500 0.78rem var(--sans); text-decoration: none; }
 .account-settings button.ghost:hover, .account-secondary-button:hover, .account-settings .file-btn:hover { border-color: #b6bec9; background: #f7f8fa; }
 .account-settings button:disabled { cursor: not-allowed; }
 .account-settings .management-rows { margin: 14px 0 0; }
@@ -161,7 +161,7 @@ a.account-secondary-button { color: var(--text); }
 .storage-reconcile { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .storage-reconcile .hint { margin: 0; }
 .storage-reconcile button.ghost { border: 1px solid var(--line); border-radius: 6px; padding: 6px 12px; color: var(--text); }
-.settings-select { min-height: 36px; padding: 7px 10px; border: 1px solid var(--line); border-radius: 6px; background: #fff; color: var(--ink); font: inherit; font-size: 0.85rem; }
+.settings-select { min-height: 36px; padding: 7px 10px; border: 1px solid var(--control-line); border-radius: 6px; background: #fff; color: var(--ink); font: inherit; font-size: 0.85rem; }
 .invitation-next { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; }
 .invitation-next .hint { margin: 0; }
 .invitation-page .management-form { align-items: center; }

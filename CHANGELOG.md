@@ -168,6 +168,27 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   session, which still opens by its address, and gives the
   `cxt segments remove` command that takes it off the server.
 
+- The web app no longer leaves a person at a dead end when they may not see or
+  change something. Signed in, a repository that is private to them or does
+  not exist now shows the app's header and the same words in both cases, with
+  links to their repositories and home and a way to sign in with another
+  account; the repository settings denial offers the same, or sign-in when
+  signed out.
+- Text and form controls meet WCAG AA contrast. The faint text token, the
+  warning text and the purple of compression marks and badges now reach 4.5:1
+  on white, the page and their tinted backgrounds; inputs, selects, textareas
+  and switches have a new control border token at 3:1, while dividers keep
+  their light line. Inputs show a keyboard focus ring again, and the
+  repository settings and the secrets dialog label every field. End-to-end
+  tests run axe (`@axe-core/playwright`) on the settings screens, and a unit
+  test measures every token pair.
+- `install` and `landing` are reserved: no new user or organization can take
+  them, since the site serves them itself. An account that already holds one
+  keeps it.
+- `https://cxthub.io/install` and `https://cxthub.io/install.ps1` redirect
+  (307) to the install scripts on the main branch, instead of answering with
+  the web app's HTML. The install commands shown in the README and the web
+  app are unchanged.
 - The Windows install script makes a download again when the connection
   drops or GitHub answers with a server error, three tries in all, instead of
   stopping the install. One dropped request for a signature file that the

@@ -69,7 +69,29 @@ export function PublicBrowse({
   }, [notFound]);
 
   if (repositoryQuery.isLoading || (notFound && onLogin)) return <div className="loading">…</div>;
-  if (notFound) return <div className="loading">{t('common.repositoryUnavailable')}</div>;
+  // Signed in: the same words for a private and a missing repository, in the app's header, with a way on.
+  if (notFound) {
+    return (
+      <div className="app" lang={locale}>
+        <header className="topbar public-topbar">
+          <div className="topbar-left">
+            <AppLink className="linkish-logo" href="/" aria-label={t('common.home')}>
+              <div className="brand sm">
+                <Logo />
+              </div>
+            </AppLink>
+          </div>
+          <div className="who">
+            <LocaleSwitcher />
+            {me && <HeaderActions user={me} />}
+          </div>
+        </header>
+        <main className="main repository-unavailable">
+          <AccessDenied title={t('common.repositoryUnavailable')} message={t('common.repositoryUnavailableHint')} />
+        </main>
+      </div>
+    );
+  }
   if (!repositoryMetadata) return null;
 
   return (
@@ -145,7 +167,8 @@ export function PublicBrowse({
 
           <section className="panel">
             {tab === 'settings' ? (
-              <AccessDenied message={onLogin ? `${t('dashboard.repositoryAccessDenied')} ${t('dashboard.signInAsOwner')}` : t('dashboard.repositoryAccessDenied')} />
+              <AccessDenied message={onLogin ? `${t('dashboard.repositoryAccessDenied')} ${t('dashboard.signInAsOwner')}` : t('dashboard.repositoryAccessDenied')}
+                onSignIn={onLogin ? () => onLogin() : undefined} />
             ) : activeRepo && (tab === 'sessions' || tab === undefined) ? (
               // Whoever may view the repository reads its sessions as far as they are pushed.
               <AnchoredView key={activeRepo.id} repo={activeRepo} member={false} selection={route.anchored} href={(selection) => anchoredPath(repositoryMetadata, selection)} />
