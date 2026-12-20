@@ -161,12 +161,19 @@ view, and, for a product event, the properties listed for it.
 ### Location
 
 PostHog derives an approximate location from the connection an event
-arrives on (its GeoIP enrichment, `$geoip_*`). Only the **country**, the
-**region** (subdivision) and the **time zone** are kept; the city, the postal
-code, the latitude and longitude and the accuracy radius are removed in the
-PostHog project, and the IP address is discarded (**Discard client IP data**,
-below). The web app sends no location of its own. The banner and the terms
-say so.
+arrives on (its GeoIP enrichment, `$geoip_*`), and the IP address is
+discarded (**Discard client IP data**, below). The web app sends no location
+of its own. The banner and the terms say so.
+
+- **Events from 20 December 2026 on** keep only the **country** (and its
+  continent), the **region** (first-level subdivision) and the **time zone**:
+  a transformation in the PostHog project drops every other `$geoip_*`
+  property, and its `$set` and `$set_once` copies.
+- **Events recorded before then** may also hold an approximate city-level
+  location (city, postal code, coordinates). PostHog cannot remove single
+  properties from stored events, so they stay until they expire under the
+  project's retention period (one year on the current plan, and PostHog's
+  cleanup can take up to about two more months).
 
 ### Web vitals
 
@@ -303,9 +310,9 @@ and no script is loaded from it.
 In the PostHog project, turn on **Discard client IP data**: the SDK's `ip`
 option no longer has an effect, and the address a request came from is stored
 unless the project is told not to. GeoIP still fills `$geoip_*` with it on
-(checked); remove the city, postal code, latitude, longitude and accuracy
-radius properties in the project, so that only the country, the region and
-the time zone remain.
+(checked). Keep the project's transformation that drops every `$geoip_*`
+property except the country and continent codes and names, the first
+subdivision's code and name and the time zone (see Location).
 
 ## Operating the Sentry project
 
