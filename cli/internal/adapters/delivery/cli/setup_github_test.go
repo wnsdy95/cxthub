@@ -21,7 +21,7 @@ func TestSetupGitHubLine(t *testing.T) {
 		"connected": {domain.GitHubRepositoryConnection{State: domain.GitHubRepositoryConnected, ConnectURL: page}, nil,
 			"✓", "GitHub connected (the server reads what is pushed through the GitHub App)"},
 		"not connected": {domain.GitHubRepositoryConnection{State: domain.GitHubRepositoryNotConnected, ConnectURL: page}, nil,
-			"✗", "GitHub is not connected — a maintainer of the repository connects it at " + page},
+			"✗", "GitHub is not connected — the repository is registered on the server; open " + page + ", pair the repository there (under your own GitHub connection), then run cxt setup again"},
 		"a server without a GitHub App": {domain.GitHubRepositoryConnection{State: "not_configured"}, nil, "", ""},
 		"a server that does not say":    {domain.GitHubRepositoryConnection{}, nil, "", ""},
 		"a server that failed to say": {domain.GitHubRepositoryConnection{State: domain.GitHubRepositoryNotConnected, ConnectURL: page}, errors.New("synthetic status 500"),

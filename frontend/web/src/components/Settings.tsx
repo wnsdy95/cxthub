@@ -2,6 +2,7 @@ import { AppLink } from './AppLink';
 import { MCPApplications } from './MCPApplications';
 import { UploadTokens } from './UploadTokens';
 import { GitHubAccount } from './GitHubAccount';
+import { RepositoryGitHub } from './GitHubConnections';
 import { TransferNamespace } from './NamespaceAdministration';
 import { DeleteRepository } from './DeleteSpace';
 import { NotificationHistory } from './NotificationHistory';
@@ -615,6 +616,8 @@ export function RepositorySettings({ repositoryMetadata }: { repositoryMetadata:
                   </div>
                 )}
               </div>
+
+              <RepositoryGitHub repository={repositoryMetadata} repos={repos} />
 
               {shownPublic && (
                 <div className="settings-upload">

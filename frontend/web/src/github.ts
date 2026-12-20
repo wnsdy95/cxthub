@@ -26,3 +26,15 @@ export function githubResultKey(result: string | null, reason: string | null) {
  return failureKeys[reason as keyof typeof failureKeys] ?? 'github.callbackFailed';
 }
 export interface EnterpriseGitHubConnection { organization_id: string; namespace_id: string; slug: string; status: string; checked_at: string; can_manage: boolean }
+/**
+ * The page on GitHub where an installation of the GitHub App chooses the repositories it reaches ("Only select
+ * repositories" → add one). GitHub keeps it under the account the App is installed on: the person's settings for a
+ * personal account, the organization's settings for an organization. An installation whose kind is not known is sent
+ * to the person's list of installations, from which either is opened.
+ */
+export function installationSettingsURL(installation: { id: number; login: string; kind: string }) {
+ const id = encodeURIComponent(String(installation.id));
+ if (installation.kind === 'Organization' && installation.login) return `https://github.com/organizations/${encodeURIComponent(installation.login)}/settings/installations/${id}`;
+ if (installation.kind === 'User') return `https://github.com/settings/installations/${id}`;
+ return 'https://github.com/settings/installations';
+}

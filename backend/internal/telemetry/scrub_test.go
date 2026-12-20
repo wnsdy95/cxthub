@@ -77,7 +77,7 @@ func dirtyEvent() *sentry.Event {
 		Breadcrumbs: []*sentry.Breadcrumb{
 			{Type: "http", Category: "http", Message: "GET /" + privateOwner + "/" + privateRepo, Data: map[string]interface{}{"url": "https://cxthub.io/" + privateOwner + "/" + privateRepo + "?token=abc123secret", "status_code": 200}},
 			{Category: "query", Message: "SELECT * FROM repos WHERE slug = '" + privateRepo + "'", Data: map[string]interface{}{"args": []string{privateRepo}}},
-			{Category: "log", Message: "opened https://cxthub.io/" + privateOwner + "/" + privateRepo, Timestamp: time.Now()},
+			{Category: "log", Message: "opened https://cxthub.io/" + privateOwner + "/" + privateRepo, Timestamp: time.Date(2031, 1, 2, 3, 4, 0, 0, time.UTC)}, // fixed: a clock time can hold a canary such as "5555"
 			nil,
 		},
 		Exception: []sentry.Exception{{

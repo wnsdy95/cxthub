@@ -15,6 +15,7 @@ import { DocumentEventReaderContext, type DocumentEventReader } from '../documen
 import { when } from '../timeFormat';
 import { useT } from '../i18n';
 import { AppLink } from './AppLink';
+import { CopyCommand } from './CopyCommand';
 import { WorkedIn } from './WorkedIn';
 import { EventStream } from './EventStream';
 import { AgentExchangeContext, type AgentExchangeLinks } from './AgentExchangeRow';
@@ -145,6 +146,7 @@ export function AnchoredSessionView({ repo, provider, sessionId, segment, rest, 
         {mayArchive && (confirming ? (
           <p className="anchor-archive-confirm" role="group" aria-label={t(archivedAt ? 'anchored.restoreSession' : 'anchored.archiveSession')}>
             {t(archivedAt ? 'anchored.restoreWarning' : 'anchored.archiveWarning')}{' '}
+            {!archivedAt && <span className="anchor-archive-remove">{t('anchored.archiveNotRemove')} <CopyCommand text={`cxt segments remove ${provider} ${sessionId} --yes`} /></span>}{' '}
             <button type="button" disabled={archive.isPending} onClick={() => setArchived(!archivedAt)}>
               {archive.isPending ? t('anchored.archiveSaving') : t(archivedAt ? 'anchored.restoreSession' : 'anchored.archiveSession')}
             </button>{' '}

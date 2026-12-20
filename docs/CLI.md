@@ -95,10 +95,11 @@ the move, setup with the new address says that the server keeps the repository
 under the clone's address, and changes nothing.
 
 Where the server has a GitHub App and says the repository is not connected to
-it, setup prints the page where a maintainer of the repository connects it and ends
-as not complete, with exit status 1, after everything on the computer was set
-up: the server sees what is pushed through that connection. Run setup again once
-it is connected. A server without a GitHub App is not asked for more; see
+it, setup prints the GitHub connections page and ends as not complete, with exit
+status 1, after everything on the computer was set up. The repository is
+registered on the server by then: open the page, pair the repository there under
+your own GitHub connection (or one you manage), then run `cxt setup` again, which
+ends complete. The server sees what is pushed through that connection. A server without a GitHub App is not asked for more; see
 [GitHub connections](https://github.com/wnsdy95/cxthub/blob/main/docs/GITHUB_CONNECTIONS.md#what-readers-of-a-repository-are-told).
 
 Nothing is uploaded by setup itself. From then on the hooks wake the collector
@@ -1353,7 +1354,7 @@ said. `checked` lists what was looked at, so that no finding means something.
 | `removed` | a session was removed from the server | `cxt segments allow <tool> <session>` |
 | `archived` | a session is archived on the server | `cxt segments unarchive <tool> <session>` |
 | `no-copy` | sessions on the server have no copy under `.cxt/sessions` | `cxt segments push` |
-| `records-gone` | the tool no longer holds the records of sessions uploaded from here | none: the copies are what is left |
+| `records-gone` | the tool no longer holds the records of sessions uploaded from here (a session the server says was removed is reported as `removed` instead, even after its folder moved) | none: the copies are what is left |
 | `only-in-copy` | a session is neither on the server nor among the tool's records | `cxt segments resend <tool> <session>` |
 | `server-not-read` | the server could not be read, with the error | `cxt login` for a missing login |
 | `cxt-update-available` | a newer cxt release is out than this computer runs, and why it is not installed yet | `cxt update` |

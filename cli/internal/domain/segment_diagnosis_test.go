@@ -103,11 +103,15 @@ func TestDiagnosisNamesEachThingThatDoesNotFitWithItsFix(t *testing.T) {
 		"the server cannot be read": {func(in *SegmentDiagnosisInput) { in.Server, in.ServerError = nil, "server answered 401: token expired" }, "server-not-read", true, "cxt login", "could not be read"},
 		"the repository is not connected to GitHub": {func(in *SegmentDiagnosisInput) {
 			in.Server.GitHub = GitHubRepositoryConnection{State: GitHubRepositoryNotConnected, ConnectURL: "https://example.test/connect/github"}
-		}, "github-not-connected", true, "a maintainer of the repository connects it at https://example.test/connect/github", "not connected to GitHub"},
+		}, "github-not-connected", true, "pair the repository at https://example.test/connect/github, then run cxt setup again; if the repository is not in the list there, add it to the repository access of the GitHub App on GitHub", "not connected to GitHub"},
 		"a removed session": {func(in *SegmentDiagnosisInput) {
 			in.Server.Sessions = nil
 			in.Server.Removed = []AnchoredSessionRemoval{{Provider: ProviderClaude, SessionID: "session-1", RemovedAt: "2031-01-02T03:00:00Z", ByYou: true}}
 		}, "removed", false, "cxt segments allow claude session-1", "you removed it on 2031-01-02T03:00:00Z"},
+		"a removed session whose records moved away": {func(in *SegmentDiagnosisInput) {
+			in.Kept = append(in.Kept, SessionUploadListing{Provider: ProviderClaude, SessionID: "moved", ReportKept: true})
+			in.Server.Removed = []AnchoredSessionRemoval{{Provider: ProviderClaude, SessionID: "moved", RemovedAt: "2031-01-02T03:00:00Z", ByYou: true}}
+		}, "removed", false, "cxt segments allow claude moved", "claude moved is not on the server: you removed it"},
 		"a session that is not on the server":           {func(in *SegmentDiagnosisInput) { in.Server.Sessions = nil }, "not-on-server", true, "cxt segments push claude session-1", "claude session-1 is not on the server"},
 		"an archived session":                           {func(in *SegmentDiagnosisInput) { in.Server.Sessions[0].ArchivedAt = "2031-01-02T03:00:00Z" }, "archived", false, "cxt segments unarchive claude session-1", "archived on the server"},
 		"the server holds fewer records":                {func(in *SegmentDiagnosisInput) { in.Server.Sessions[0].Records = 3 }, "server-behind", true, "cxt segments push claude session-1", "holds 3 of the 5 records"},
@@ -654,5 +658,22 @@ func TestDiagnosisLeavesOutAKeptUploadThatLackedNothing(t *testing.T) {
 	}
 	if !found {
 		t.Fatal("server not read: want conversation-not-uploaded, for nothing says the server holds every record")
+	}
+}
+
+// A removed session is said as removed, not as records the tools no longer
+// hold, after its folder moved and its records are no longer where they were.
+func TestDiagnosisSaysARemovedSessionWhoseRecordsMovedAsRemoved(t *testing.T) {
+	in := diagnosisHealthy()
+	in.Kept = append(in.Kept, SessionUploadListing{Provider: ProviderClaude, SessionID: "moved", ReportKept: true})
+	in.Server.Removed = []AnchoredSessionRemoval{{Provider: ProviderClaude, SessionID: "moved", RemovedAt: "2031-01-02T03:00:00Z", ByYou: true}}
+	diagnosis := DiagnoseSegments(in)
+	for _, finding := range diagnosis.Findings {
+		if finding.Code == "records-gone" || finding.Code == "only-in-copy" {
+			t.Fatalf("a removed session was said as %s: %+v", finding.Code, diagnosis.Findings)
+		}
+	}
+	if finding := diagnosisFinding(t, diagnosis, "removed"); finding.Session == nil || finding.Session.SessionID != "moved" {
+		t.Fatalf("the removal: %+v", finding)
 	}
 }

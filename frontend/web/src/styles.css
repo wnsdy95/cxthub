@@ -1096,10 +1096,18 @@ details.memory-box > summary { cursor: pointer; color: #8957e5; list-style: reve
 .github-controls label { display: flex; flex: 1 1 230px; flex-direction: column; gap: 8px; min-width: 0; }
 .github-controls select { max-width: 100%; width: 100%; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); color: var(--text); padding: 9px 12px; font: inherit; }
 .github-controls .github-sync-choice { flex-direction: row; align-items: center; }
+.github-missing { margin: 8px 0 0; font-size: 0.8rem; }
 .github-sync-choice input { width: auto; }
 .github-binding-list { list-style: none; padding: 0; }
 .github-binding-list li { display: flex; justify-content: space-between; gap: 16px; align-items: center; padding: 12px 0; border-bottom: 1px solid var(--line); }
 .github-binding-list li span { overflow-wrap: anywhere; }
+.github-steps { margin-top: 16px; }
+.github-steps ol { padding-left: 20px; display: grid; gap: 10px; }
+.github-steps li { overflow-wrap: anywhere; }
+.github-steps li .copy-command, .anchor-archive-remove .copy-command { display: flex; margin-top: 4px; }
+.repository-github-row { display: grid; gap: 4px; margin-top: 8px; min-width: 0; }
+.repository-github-row code, .repository-github-row p { overflow-wrap: anywhere; }
+.anchor-archive-remove { display: block; margin: 6px 0; overflow-wrap: anywhere; }
 .github-enterprise { padding: 16px 0; }
 .enterprise-domains { margin-bottom: 24px; }
 .enterprise-domains > h2, .enterprise-domains > .hint, .enterprise-domains .management-form { margin: 0; }

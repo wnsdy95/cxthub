@@ -345,7 +345,7 @@ func TestDiagnoseReadsThisComputerAndTheServer(t *testing.T) {
 	}
 	removals.github = domain.GitHubRepositoryConnection{State: domain.GitHubRepositoryNotConnected, ConnectURL: "https://example.test/connect/github"}
 	if diagnosis, err = care.Diagnose(context.Background(), "/work/app"); err != nil || diagnosisCode(diagnosis, "github-not-connected") == nil ||
-		diagnosisCode(diagnosis, "github-not-connected").Fix != "a maintainer of the repository connects it at https://example.test/connect/github" {
+		diagnosisCode(diagnosis, "github-not-connected").Fix != "pair the repository at https://example.test/connect/github, then run cxt setup again; if the repository is not in the list there, add it to the repository access of the GitHub App on GitHub" {
 		t.Fatalf("a repository that is not connected to GitHub: %+v %v", diagnosis.Findings, err)
 	}
 	removals.githubErr = errors.New("synthetic status 500")

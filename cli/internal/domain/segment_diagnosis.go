@@ -303,21 +303,6 @@ func DiagnoseSegments(in SegmentDiagnosisInput) SegmentDiagnosis {
 		}
 	}
 
-	// 5. The copies kept on this computer.
-	if in.SetUp {
-		out.Checked = append(out.Checked, "copies")
-		gone := 0
-		for key := range kept {
-			if _, held := local[key]; !held {
-				gone++
-			}
-		}
-		if gone > 0 {
-			add(SegmentFinding{Code: "records-gone", What: fmt.Sprintf("the tools no longer hold the records of %d sessions that were uploaded from this computer", gone),
-				Why: "their copies under .cxt/sessions are the only ones on this computer; cxt segments resend sends such a copy again if the server lost the session"})
-		}
-	}
-
 	// The sessions removed from the server: the server's word where it was
 	// read, else this computer's log. A removed session is not uploaded, so
 	// what its last upload lacked is not something to put right; the
@@ -328,6 +313,24 @@ func DiagnoseSegments(in SegmentDiagnosisInput) SegmentDiagnosis {
 			removed[keyOf(removal.Provider, removal.SessionID)] = removal
 		}
 	}
+
+	// 5. The copies kept on this computer. A session the server says was
+	// removed is said as removed below, wherever its records went.
+	if in.SetUp {
+		out.Checked = append(out.Checked, "copies")
+		gone := 0
+		for key := range kept {
+			_, held := local[key]
+			if _, isRemoved := removed[key]; !held && !isRemoved {
+				gone++
+			}
+		}
+		if gone > 0 {
+			add(SegmentFinding{Code: "records-gone", What: fmt.Sprintf("the tools no longer hold the records of %d sessions that were uploaded from this computer", gone),
+				Why: "their copies under .cxt/sessions are the only ones on this computer; cxt segments resend sends such a copy again if the server lost the session"})
+		}
+	}
+
 	removedHere := func(key SessionUploadKey) bool {
 		if in.Server != nil {
 			_, gone := removed[key]
@@ -416,7 +419,7 @@ func DiagnoseSegments(in SegmentDiagnosisInput) SegmentDiagnosis {
 		if state == GitHubRepositoryNotConnected {
 			add(SegmentFinding{Code: "github-not-connected", Problem: true, What: "this repository is not connected to GitHub on the server",
 				Why: "without the connection the server does not read this repository on GitHub, so no session is shown with its commits and none opens to the team",
-				Fix: "a maintainer of the repository connects it at " + in.Server.GitHub.ConnectURL})
+				Fix: "pair the repository at " + in.Server.GitHub.ConnectURL + ", then run cxt setup again; if the repository is not in the list there, add it to the repository access of the GitHub App on GitHub"})
 		}
 	}
 
@@ -431,6 +434,15 @@ func DiagnoseSegments(in SegmentDiagnosisInput) SegmentDiagnosis {
 	keys := make([]SessionUploadKey, 0, len(local))
 	for key := range local {
 		keys = append(keys, key)
+	}
+	// A removed session whose records the tools no longer hold where they
+	// were (its folder moved, or the tool removed them) is still said as
+	// removed, from the copy kept here.
+	for key := range kept {
+		_, held := local[key]
+		if _, isRemoved := removed[key]; isRemoved && !held {
+			keys = append(keys, key)
+		}
 	}
 	sort.Slice(keys, func(i, j int) bool { return name(keys[i]) < name(keys[j]) })
 	var absent, differs, converted []SessionUploadKey
