@@ -89,6 +89,28 @@ func TestUploadPathsHidesCheckoutsAndHomeOnEveryOS(t *testing.T) {
 	}
 }
 
+func TestUploadPathsLeavesARootOfOneFolderName(t *testing.T) {
+	for _, c := range []struct {
+		roots   []string
+		home    string
+		in, out string
+	}{
+		{[]string{"/app"}, "/home/alex", "WORKDIR /app\nCOPY . /app", "WORKDIR /app\nCOPY . /app"},
+		{[]string{"/app"}, "/home/alex", "/app/src/a.go", "/app/src/a.go"},
+		{[]string{"/workspace"}, "", "cd /workspace && make", "cd /workspace && make"},
+		{[]string{`C:\app`}, `C:\Users\alex`, `C:\app\src\a.go`, `C:\app\src\a.go`},
+		// Two folder names, or under home, are roots.
+		{[]string{"/srv/app"}, "/home/alex", "/srv/app/src/a.go", "src/a.go"},
+		{[]string{"/home/alex"}, "/home/alex", "/home/alex/src/a.go", "src/a.go"},
+		// The home rule still applies.
+		{[]string{"/app"}, "/home/alex", "/home/alex/notes.md", "~/notes.md"},
+	} {
+		if got := NewUploadPaths(c.roots, c.home).Hide(c.in); got != c.out {
+			t.Errorf("roots %v: Hide(%q) = %q, want %q", c.roots, c.in, got, c.out)
+		}
+	}
+}
+
 func TestUploadPathsWithoutRootsOrHome(t *testing.T) {
 	var none *UploadPaths
 	if got := none.Hide("/Users/alex/a"); got != "/Users/alex/a" {

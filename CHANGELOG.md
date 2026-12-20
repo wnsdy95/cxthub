@@ -52,8 +52,9 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   often the person's own name, or where the repository is kept. A path inside
   a checkout of the repository (the main working tree, a linked worktree, or
   a Claude Code worktree under `.claude/worktrees/<name>`) is written
-  relative to that checkout's root (`src/a.go`), and any other path under the
-  home folder as `~/...`, in message text, tool inputs, tool outputs,
+  relative to that checkout's root (`src/a.go`; a root of one folder name
+  outside the home folder, such as `/app`, is left as written, as code uses
+  it), and any other path under the home folder as `~/...`, in message text, tool inputs, tool outputs,
   summaries and the tool's own memory, for Claude Code and Codex alike. This
   covers the paths Claude Code adds of its own after a summary ("read the
   full transcript at: ...") and for a large output ("saved to ..."), macOS,

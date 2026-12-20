@@ -706,7 +706,10 @@ uploaded cxt writes:
   working tree and every worktree `git worktree list` names, and any folder
   under a checkout's `.claude/worktrees/<name>` (where Claude Code makes its
   worktrees), whether or not it is still there. The longest root is taken
-  first, so a worktree's path is relative to the worktree;
+  first, so a worktree's path is relative to the worktree. A root of one
+  folder name outside the home folder (`/app`, `/workspace`, `C:\app`)
+  holds nothing private and is common in code (`WORKDIR /app`), so it is
+  left as written;
 - any other path under the home folder as `~/...`, and the folder name Claude
   Code derives from a working folder (the name under `~/.claude/projects/`,
   the working folder with each separator written as a dash) as `<project>`. The home folders of other accounts, `/Users/<name>`,

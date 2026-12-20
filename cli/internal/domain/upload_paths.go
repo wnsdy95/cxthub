@@ -39,6 +39,9 @@ func NewUploadPaths(roots []string, home string) *UploadPaths {
 		}
 	}
 	for _, root := range roots {
+		if !privateRoot(root, homes) {
+			continue
+		}
 		for _, spelling := range driveCaseSpellings(HomeSpellings(root)) {
 			add(spelling)
 			// A root under home, as a repository whose .cxtsecrets lists the
@@ -57,6 +60,29 @@ func NewUploadPaths(roots []string, home string) *UploadPaths {
 		return spellings[i] < spellings[j]
 	})
 	return &UploadPaths{roots: spellings, homes: homes}
+}
+
+// privateRoot says whether a root tells where something private is kept: it
+// is under the home folder, or it has at least two folder names. A root of
+// one folder name (/app, /workspace, C:\app) names nothing private and is
+// common in code itself (WORKDIR /app), so it is left as written.
+func privateRoot(root string, homes []string) bool {
+	root = strings.TrimRight(root, `/\`)
+	for _, h := range homes {
+		if rest, ok := strings.CutPrefix(root, h); ok && (rest == "" || rest[0] == '/' || rest[0] == '\\') {
+			return true
+		}
+	}
+	if len(root) >= 2 && root[1] == ':' && asciiLetter(root[0]) {
+		root = root[2:]
+	}
+	names := 0
+	for _, name := range strings.FieldsFunc(root, func(r rune) bool { return r == '/' || r == '\\' }) {
+		if name != "" {
+			names++
+		}
+	}
+	return names >= 2
 }
 
 // driveCaseSpellings adds, for a spelling on a Windows drive, the same
