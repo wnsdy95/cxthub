@@ -52,10 +52,10 @@ assert.deepEqual(badRating.properties.$web_vitals_CLS_event, { name: 'CLS', valu
 assert.equal(scrubCapture({ uuid: 'u', event: WEB_VITALS, properties: { $current_url: page } } as CaptureResult, origin), null, 'no metric, no event');
 
 // The new collection begins on the effective date of the terms, at midnight in Seoul, and never on a date that is not one.
-const start = collectionStart('2026-12-27');
-assert.equal(new Date(start).toISOString(), '2026-12-26T15:00:00.000Z');
-assert.equal(newCollectionStarted(start - 1, '2026-12-27'), false);
-assert.equal(newCollectionStarted(start, '2026-12-27'), true);
+const start = collectionStart('2026-12-28');
+assert.equal(new Date(start).toISOString(), '2026-12-27T15:00:00.000Z');
+assert.equal(newCollectionStarted(start - 1, '2026-12-28'), false);
+assert.equal(newCollectionStarted(start, '2026-12-28'), true);
 assert.equal(newCollectionStarted(Date.now(), 'soon'), false);
 assert.ok(Number.isFinite(collectionStart(LEGAL_EFFECTIVE_DATE)), 'the effective date is a date');
 console.log('analytics web vitals: ok');
