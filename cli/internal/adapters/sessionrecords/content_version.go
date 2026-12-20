@@ -24,4 +24,8 @@ package sessionrecords
 // It also reads the context Codex writes on the user's side (the
 // environment context and the AGENTS.md instructions) as a notice of one
 // line, role system, without its text.
+// And it reads the first message of a session another session started in
+// the Claude desktop app (its "Background (from the session that started
+// this one)" block) as that session's message, without the shared notes
+// folder line.
 const ContentVersion = "content-4"

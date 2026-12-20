@@ -580,6 +580,19 @@ func (c *ClaudeCodec) DecodeAppendCounted(_ context.Context, raw []byte, previou
 						read := readClaudeMarks(line)
 						marks = &read
 					}
+					// The first message of a session another session
+					// started: the starting session's words, never the
+					// person's (claude_started.go).
+					if speakers, started := claudeStartedSpeakers(b.Text, c.peerStubs); started && !marks.IsSidechain {
+						for _, speaker := range speakers {
+							if speaker.stub && stubbed {
+								continue
+							}
+							stubbed = stubbed || speaker.stub
+							events = append(events, claudeMessageEvent(rec.Timestamp, speaker))
+						}
+						continue
+					}
 					speaker := claudeUserSpeaker(*marks, rec.SessionID, b.Text, c.peerStubs)
 					if speaker.stub && stubbed {
 						continue
