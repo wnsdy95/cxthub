@@ -27,6 +27,15 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   setting, notes, archived sessions, and the computers that report pushes. The
   sessions tab also counts a switch between its lists. Nothing names the
   repository, person, team or value changed. See `docs/TELEMETRY.md`.
+- With the visitor's consent, and from the date the current terms take effect,
+  product analytics also keep a masked session recording: the page's layout,
+  the pointer and scrolling, with every text and everything typed replaced
+  by asterisks, every link, image, label and other attribute that is not
+  layout masked, and every address a route template. Console logs, network
+  requests and other recorder data are not sent. The recorder is fetched
+  from this site only when a consenting visitor's recording starts. The banner
+  says so in English and Korean, and the browser test now also checks that no
+  private text on the page reaches a recording. See `docs/TELEMETRY.md`.
 - With the visitor's consent, product analytics also count clicks, rage
   clicks and dead clicks, and draw heatmaps, from the date the current terms
   take effect. Only the kind of element, its position on the page and the

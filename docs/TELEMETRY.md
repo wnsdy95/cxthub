@@ -218,6 +218,50 @@ observers are stopped. The dead-click observer is bundled with the SDK's chunk
 (`posthog-js/dist/dead-clicks-autocapture`), so nothing is fetched from
 PostHog.
 
+### Masked session recording (with consent)
+
+From the same date, a visitor who accepted the banner is also recorded: a
+masked session recording (`$snapshot`) of how they moved through the page.
+It is the same consent as clicks and heatmaps, and starts and stops with
+them.
+
+What a recording keeps:
+
+- the page's layout: element tags, classes, layout styles and SVG drawing.
+  Class names come from the app's code, never from what a visitor stores;
+- the app's own style sheets;
+- the pointer, clicks, scrolling and the viewport's size.
+
+What a recording masks or drops:
+
+- **Text:** every text, including the title, becomes asterisks of the same
+  length.
+- **Inputs:** everything typed is masked.
+- **Attributes:** every attribute that does not lay the page out is masked:
+  links, image sources, titles, labels, `data-*`, values, placeholders, and
+  any style with an address or a quote.
+- **Addresses:** every address (the page's, and each change of page) is its
+  route template.
+- **Everything else is dropped:** console logs, network requests, headers and
+  bodies, canvas, fonts, style-sheet edits, JSON-LD, and every custom or
+  plugin event but the change of page.
+
+The SDK masks text, inputs and attributes at the source (`maskTextSelector:
+'*'`, `maskAllInputs`, `maskAttributeFn`). `analyticsScrub.ts` then rebuilds
+each rrweb event from what is listed (`scrubSnapshot`), whatever the SDK
+sends. Events are left uncompressed so that it can.
+
+The recorder (`posthog-js/dist/posthog-recorder`) is a separate chunk of this
+site, fetched only when a consenting visitor's recording starts. The page asks
+PostHog for no configuration: `posthog.ts` gives the SDK the few remote-config
+answers it would otherwise fetch (recording allowed; autocapture, dead clicks
+and heatmaps as configured). Declining stops the recording at once, and any
+batch still queued is dropped.
+
+For PostHog to keep the recordings, session replay must be turned on in the
+project. The masking above is set in the page and takes precedence over the
+project's own masking settings.
+
 ### When the new collection begins
 
 Web vitals, and the clicks, heatmaps and masked screen recording that the
@@ -341,12 +385,12 @@ there, and the scrubber reads the same list. Change this table with it.
 - **Do Not Track and Global Privacy Control are respected** (`respect_dnt`,
   which posthog-js applies to both): with either, nothing is sent, and the
   banner is not shown.
-- **Clicks and heatmaps need the same consent** as the stored ID (see Clicks
-  and heatmaps). Accepting turns them on in the page; declining turns them off
-  at once.
+- **Clicks, heatmaps and the masked recording need the same consent** as the
+  stored ID (see Clicks and heatmaps, and Masked session recording).
+  Accepting turns them on in the page; declining turns them off at once.
 - **Off:** page-leave events, exception capture, web vitals and (for a
-  consenting visitor) clicks and heatmaps until the date above, Session
-  Recording, surveys, product tours,
+  consenting visitor) clicks, heatmaps and the masked recording until the
+  date above, surveys, product tours,
   conversations, web experiments, feature flags and remote configuration, the
   toolbar, URL fragments, referrer and campaign storage, and loading any script
   from PostHog (`disable_external_dependency_loading`).
@@ -360,6 +404,9 @@ there, and the scrubber reads the same list. Change this table with it.
 - click and heatmap events are dropped without consent; with it, they keep
   only tags and positions, the route template and heatmap points (see Clicks
   and heatmaps);
+- recording batches are dropped without consent; with it, each rrweb event
+  is rebuilt with masked text, layout attributes only and route templates (see
+  Masked session recording);
 - web vitals keep, for each listed metric, only its numbers, rating,
   navigation type and route template;
 - an event is rebuilt from the listed SDK properties, with every address a
@@ -373,12 +420,14 @@ there, and the scrubber reads the same list. Change this table with it.
 query value, a fragment, a title, an e-mail address or a property that is not
 listed appears in what is sent; `analytics-web-vitals.test.ts` does the same
 for web vitals and covers the start date; `analytics-interactions.test.ts`
-does the same for clicks and heatmaps; `analytics-consent.test.ts` covers
+does the same for clicks and heatmaps, and `analytics-replay.test.ts` for
+recordings, with the SDK's masking bypassed; `analytics-consent.test.ts` covers
 the choice and the privacy signals. `e2e/analytics-payload.spec.ts` runs the
 app's PostHog setup in Chromium on a page full of private-looking text,
-clicks, types, rage-clicks and dead-clicks through it, and fails if any of
-that text reaches the requests, if a click or heatmap leaves without consent,
-or if one leaves after consent is withdrawn.
+clicks, types, rage-clicks, dead-clicks, changes the page and moves to another
+address through it, and fails if any of that text reaches the requests
+(recordings included), if a click, heatmap or recording leaves without
+consent, or if one leaves after consent is withdrawn.
 
 The Content Security Policy is unchanged: events go to the same PostHog host,
 and no script is loaded from it.

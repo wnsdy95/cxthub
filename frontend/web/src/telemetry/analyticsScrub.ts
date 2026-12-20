@@ -27,6 +27,9 @@ const METRIC_WORDS: Record<string, readonly string[]> = {
 const METRIC_NUMBERS = new Set(['value', 'delta', 'timestamp']);
 const METRIC_IDS = new Set(['$session_id', '$window_id']);
 
+/** The masked session recording's batches of rrweb events: sent only with consent, and rebuilt by scrubSnapshot. */
+export const SNAPSHOT = '$snapshot';
+
 /** Clicks (autocapture), rage clicks, dead clicks and heatmaps: sent only with consent, and reduced by scrubInteraction. */
 export const INTERACTIONS = new Set(['$autocapture', '$rageclick', '$dead_click', '$$heatmap']);
 
@@ -85,6 +88,7 @@ export function scrubPageAddress(address: string, ownOrigin: string = appOrigin(
  */
 export function scrubCapture(result: CaptureResult | null, ownOrigin: string = appOrigin(), interactions = false): CaptureResult | null {
   if (result?.event === WEB_VITALS) return scrubWebVitals(result, ownOrigin);
+  if (result?.event === SNAPSHOT) return interactions ? scrubSnapshot(result, ownOrigin) : null;
   if (result && INTERACTIONS.has(result.event)) return interactions ? scrubInteraction(result, ownOrigin) : null;
   if (!result || (result.event !== PAGE_VIEW && !isProductEvent(result.event))) return null;
   const product = result.event !== PAGE_VIEW;
@@ -235,5 +239,185 @@ function scrubInteraction(result: CaptureResult, ownOrigin: string): CaptureResu
     properties.$elements = elements;
     properties.$elements_chain = elementsChain(elements);
   }
+  return { uuid: result.uuid, event: result.event, properties, ...(result.timestamp ? { timestamp: result.timestamp } : {}) };
+}
+
+// ── The masked session recording ─────────────────────────────────────────────────────────────────────────────────────
+// A recording is a list of rrweb events: the page's DOM once (a full snapshot), then its changes, the pointer and
+// scrolling. scrubSnapshot rebuilds each event from what is listed below, so a recording shows the page's layout and
+// how the visitor moved through it, with every text and input replaced by asterisks of the same length, every attribute
+// that is not layout masked, and every address a route template. Anything rrweb or posthog-js adds that is not listed
+// (console logs, network requests, canvas, fonts, style-sheet edits, custom and plugin events) is dropped.
+
+/** Attributes that lay a page out and come from the app's own code; any other attribute is masked. */
+const LAYOUT_ATTRIBUTES = new Set([
+  'class', 'style', 'type', 'rel', 'media', 'role', 'width', 'height', 'viewbox', 'd', 'fill', 'stroke', 'stroke-width',
+  'stroke-linecap', 'stroke-linejoin', 'fill-rule', 'clip-rule', 'points', 'x', 'y', 'x1', 'y1', 'x2', 'y2', 'cx', 'cy',
+  'r', 'rx', 'ry', 'transform', 'xmlns', 'colspan', 'rowspan', 'disabled', 'checked', 'selected', 'hidden', 'open',
+  'aria-hidden', 'aria-expanded', 'aria-selected', 'aria-pressed', 'aria-checked', 'aria-current', 'rr_width', 'rr_height',
+]);
+
+/** A layout value: words, numbers and punctuation of CSS and SVG, never a quote, an address or `url(`. */
+const LAYOUT_VALUE = /^[A-Za-z0-9 .,%#()+\-:;!_]{0,4000}$/;
+
+/** Whether a recorded attribute keeps its value (posthog.ts masks every other one at the source too). */
+export function recordedAttribute(name: string, value: unknown): boolean {
+  if (typeof value !== 'string' || !LAYOUT_ATTRIBUTES.has(name.toLowerCase())) return false;
+  return LAYOUT_VALUE.test(value) && !/url\(|\/\//i.test(value);
+}
+
+/** Text as a recording may show it: each character but white space an asterisk, so the layout keeps its shape. */
+function maskText(value: unknown): string {
+  return typeof value === 'string' ? value.replace(/\S/g, '*') : '';
+}
+
+function attributesOf(value: unknown): Record<string, unknown> {
+  const out: Record<string, unknown> = {};
+  if (!value || typeof value !== 'object') return out;
+  for (const [name, attribute] of Object.entries(value as Record<string, unknown>)) {
+    // A removed attribute is null; the app's own style sheets are inlined as _cssText.
+    if (attribute === null || typeof attribute === 'boolean') out[name] = attribute;
+    else if (name === '_cssText' && typeof attribute === 'string') out[name] = attribute;
+    else if (recordedAttribute(name, attribute)) out[name] = attribute;
+    else if (typeof attribute === 'string' || typeof attribute === 'number') out[name] = '*';
+  }
+  return out;
+}
+
+const NODE_IDS = ['id', 'rootId', 'parentId', 'nextId', 'previousId'] as const;
+
+/** One serialized DOM node and its children, rebuilt: element tags, layout attributes, masked text. */
+function scrubNode(node: unknown, depth = 0): Record<string, unknown> | null {
+  if (!node || typeof node !== 'object' || depth > 500) return null;
+  const n = node as Record<string, unknown>;
+  const out: Record<string, unknown> = { type: n.type };
+  for (const key of NODE_IDS) if (count(n[key])) out[key] = n[key];
+  switch (n.type) {
+    case 0: // document
+      if (n.compatMode === 'CSS1Compat' || n.compatMode === 'BackCompat') out.compatMode = n.compatMode;
+      break;
+    case 1: // doctype
+      Object.assign(out, { name: 'html', publicId: '', systemId: '' });
+      break;
+    case 2: { // element
+      const tag = typeof n.tagName === 'string' ? n.tagName.toLowerCase() : '';
+      if (!TAG.test(tag)) return null;
+      out.tagName = tag;
+      out.attributes = attributesOf(n.attributes);
+      if (n.isSVG === true) out.isSVG = true;
+      if (n.needBlock === true) out.needBlock = true;
+      break;
+    }
+    case 3: // text: a style element's text is the app's CSS; any other is masked
+      out.textContent = n.isStyle === true ? String(n.textContent ?? '') : maskText(n.textContent);
+      if (n.isStyle === true) out.isStyle = true;
+      break;
+    case 4: // CDATA
+    case 5: // comment
+      out.textContent = '';
+      break;
+    default:
+      return null;
+  }
+  if (Array.isArray(n.childNodes)) {
+    out.childNodes = n.childNodes.map((child) => scrubNode(child, depth + 1)).filter((child) => child !== null);
+  }
+  return out;
+}
+
+function numbersOf(record: Record<string, unknown>, keys: readonly string[]): Record<string, number> {
+  const out: Record<string, number> = {};
+  for (const key of keys) if (finiteNumber(record[key])) out[key] = record[key] as number;
+  return out;
+}
+
+function listOf(value: unknown): Record<string, unknown>[] {
+  return Array.isArray(value) ? value.filter((v): v is Record<string, unknown> => !!v && typeof v === 'object') : [];
+}
+
+/** The rrweb sources an incremental event may have, and what each keeps. */
+function scrubIncremental(data: Record<string, unknown>): Record<string, unknown> | null {
+  const source = data.source;
+  switch (source) {
+    case 0: // mutation
+      return {
+        source,
+        texts: listOf(data.texts).map((t) => ({ ...numbersOf(t, ['id']), value: t.value === null ? null : maskText(t.value) })),
+        attributes: listOf(data.attributes).map((a) => ({ ...numbersOf(a, ['id']), attributes: attributesOf(a.attributes) })),
+        removes: listOf(data.removes).map((r) => ({ ...numbersOf(r, ['parentId', 'id']), ...(r.isShadow === true ? { isShadow: true } : {}) })),
+        adds: listOf(data.adds).flatMap((a) => {
+          const node = scrubNode(a.node);
+          return node ? [{ ...numbersOf(a, ['parentId', 'nextId', 'previousId']), ...(a.nextId === null ? { nextId: null } : {}), node }] : [];
+        }),
+      };
+    case 1: // mouse move
+    case 6: // touch move
+    case 12: // drag
+      return { source, positions: listOf(data.positions).map((p) => numbersOf(p, ['x', 'y', 'id', 'timeOffset'])) };
+    case 2: // mouse interaction
+      return { source, ...numbersOf(data, ['type', 'id', 'x', 'y', 'pointerType']) };
+    case 3: // scroll
+      return { source, ...numbersOf(data, ['id', 'x', 'y']) };
+    case 4: // viewport resize
+      return { source, ...numbersOf(data, ['width', 'height']) };
+    case 5: // input: masked, whether checked
+      return { source, ...numbersOf(data, ['id']), text: maskText(data.text), ...(typeof data.isChecked === 'boolean' ? { isChecked: data.isChecked } : {}), ...(typeof data.userTriggered === 'boolean' ? { userTriggered: data.userTriggered } : {}) };
+    case 7: // media interaction
+      return { source, ...numbersOf(data, ['id', 'type', 'currentTime']) };
+    default:
+      // Style-sheet edits, canvas, fonts, logs, selections and anything newer are not recorded.
+      return null;
+  }
+}
+
+/** One rrweb event rebuilt, or null for a kind that is not recorded. */
+function scrubRecordingEvent(event: unknown, ownOrigin: string): Record<string, unknown> | null {
+  if (!event || typeof event !== 'object') return null;
+  const e = event as Record<string, unknown>;
+  const data = e.data && typeof e.data === 'object' ? (e.data as Record<string, unknown>) : {};
+  const base = { type: e.type, ...(finiteNumber(e.timestamp) ? { timestamp: e.timestamp } : {}) };
+  switch (e.type) {
+    case 0: // DOM content loaded
+    case 1: // load
+      return { ...base, data: {} };
+    case 2: { // full snapshot
+      const node = scrubNode(data.node);
+      if (!node) return null;
+      const offset = data.initialOffset && typeof data.initialOffset === 'object' ? numbersOf(data.initialOffset as Record<string, unknown>, ['top', 'left']) : {};
+      return { ...base, data: { node, initialOffset: offset } };
+    }
+    case 3: {
+      const incremental = scrubIncremental(data);
+      return incremental ? { ...base, data: incremental } : null;
+    }
+    case 4: { // meta: the page's address, as its route template
+      const href = typeof data.href === 'string' ? scrubPageAddress(data.href, ownOrigin) : '';
+      return { ...base, data: { href, ...numbersOf(data, ['width', 'height']) } };
+    }
+    case 5: { // custom: only a change of page, as its route template
+      if (data.tag !== '$url_changed') return null;
+      const payload = data.payload && typeof data.payload === 'object' ? (data.payload as Record<string, unknown>) : {};
+      const href = typeof payload.href === 'string' ? scrubPageAddress(payload.href, ownOrigin) : '';
+      return href ? { ...base, data: { tag: '$url_changed', payload: { href } } } : null;
+    }
+    default:
+      return null;
+  }
+}
+
+/** Properties a recording batch keeps besides its events. */
+const SNAPSHOT_PROPERTIES = new Set(['$snapshot_bytes', '$session_id', '$window_id', '$lib', '$lib_version', 'token', 'distinct_id', '$config_defaults']);
+
+/** A batch of the masked recording, rebuilt event by event (see above), or null when nothing in it is recorded. */
+function scrubSnapshot(result: CaptureResult, ownOrigin: string): CaptureResult | null {
+  const properties: Record<string, unknown> = {};
+  for (const [name, value] of Object.entries(result.properties ?? {})) {
+    if (SNAPSHOT_PROPERTIES.has(name)) properties[name] = value;
+  }
+  const raw = result.properties?.$snapshot_data;
+  const events = (Array.isArray(raw) ? raw : []).map((event) => scrubRecordingEvent(event, ownOrigin)).filter((e) => e !== null);
+  if (!events.length) return null;
+  properties.$snapshot_data = events;
+  if (ownOrigin !== '') properties.$snapshot_host = new URL(ownOrigin).host;
   return { uuid: result.uuid, event: result.event, properties, ...(result.timestamp ? { timestamp: result.timestamp } : {}) };
 }
