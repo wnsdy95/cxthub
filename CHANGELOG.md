@@ -96,6 +96,17 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   messages of those sessions show their words too; changing the setting
   builds them again the same way.
 
+- Codex's own context on the user's side of a conversation is uploaded as a
+  notice of one line instead of its text: the environment context
+  (`<environment_context>`, which names this computer's working folder, shell
+  and date) and the instructions read from `AGENTS.md` files
+  (`# AGENTS.md instructions for …`, `<user_instructions>`), including the
+  personal ones in the Codex home. Before, a Codex user message that held it
+  was uploaded word for word as the person's prompt. The conversation view
+  shows the line collapsed like other notices, and summaries leave it out.
+  It comes with the same content version, `content-4`, as the change to paths
+  above, so the conversations are built once more only once for both.
+
 - A public repository no longer counts toward its space's shared storage
   (Pro's 10 GiB a seat, or a plan the operator provisioned), as it already
   had no limit of its own: its uploads are no longer refused when the space

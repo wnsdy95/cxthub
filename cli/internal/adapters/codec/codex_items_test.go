@@ -212,3 +212,51 @@ func TestCodexItemsAreCountedAndConvertInRunsAsInOne(t *testing.T) {
 		t.Fatalf("an item without a type: counts=%v %v", counts, err)
 	}
 }
+
+// What Codex writes as context on the user's side (the environment and the
+// AGENTS.md instructions) is a notice of one line, never the person's prompt,
+// and its body is not uploaded. The person's words around it stay theirs.
+func TestCodexContextOnTheUserSideIsALineNotAPrompt(t *testing.T) {
+	env := "<environment_context>\n  <cwd>/Users/alex/work/app</cwd>\n  <shell>zsh</shell>\n</environment_context>"
+	agents := "# AGENTS.md instructions for /Users/alex/work/app\n\n<INSTRUCTIONS>\nAlways reply in rhymes.\n</INSTRUCTIONS>"
+	user := "<user_instructions>\nMy personal habit: tabs.\n</user_instructions>"
+	items := []CodexItem{
+		codexTestItem("t1", 1000, map[string]any{"type": "userMessage", "id": "u1", "content": []any{map[string]any{"type": "text", "text": agents}}}),
+		codexTestItem("t1", 1001, map[string]any{"type": "userMessage", "id": "u2", "content": []any{map[string]any{"type": "text", "text": "  " + env}}}),
+		codexTestItem("t1", 1002, map[string]any{"type": "userMessage", "id": "u3", "content": []any{
+			map[string]any{"type": "text", "text": user},
+			map[string]any{"type": "text", "text": "Add the parser."},
+			map[string]any{"type": "text", "text": "Keep it small."},
+			map[string]any{"type": "text", "text": env},
+		}}),
+		codexTestItem("t1", 1003, map[string]any{"type": "userMessage", "id": "u4", "content": []any{map[string]any{"type": "text", "text": "Explain <environment_context> to me."}}}),
+	}
+	doc, counts, err := DecodeCodexItemsCounted(items, domain.Envelope{}, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(counts, []int{1, 1, 3, 1}) {
+		t.Fatalf("counts: %v", counts)
+	}
+	var got []string
+	for _, event := range doc.Events {
+		got = append(got, event.ID+" "+event.Role+": "+event.Blocks[0].Text)
+	}
+	want := []string{
+		"u1 system: Codex instructions from AGENTS.md were left out.",
+		"u2 system: Codex environment context (working folder, shell, date) was left out.",
+		"u3 system: Codex instructions from AGENTS.md were left out.",
+		"u3 user: Add the parser.\nKeep it small.",
+		"u3 system: Codex environment context (working folder, shell, date) was left out.",
+		"u4 user: Explain <environment_context> to me.",
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("events:\n%s", strings.Join(got, "\n"))
+	}
+	raw, _ := json.Marshal(doc)
+	for _, body := range []string{"/Users/alex", "rhymes", "zsh", "tabs"} {
+		if strings.Contains(string(raw), body) {
+			t.Fatalf("the body of Codex context reached the document (%q): %s", body, raw)
+		}
+	}
+}

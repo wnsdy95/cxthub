@@ -21,4 +21,7 @@ package sessionrecords
 // content-4: a path is written relative to the repository checkout that
 // holds it, and any other path under the home folder as ~/..., unless the
 // repository's segments.hide_paths is off (the masking policy says which).
+// It also reads the context Codex writes on the user's side (the
+// environment context and the AGENTS.md instructions) as a notice of one
+// line, role system, without its text.
 const ContentVersion = "content-4"

@@ -101,7 +101,7 @@ func codexItemEvents(kind, id string, fields map[string]json.RawMessage) []domai
 	}
 	switch kind {
 	case "userMessage":
-		return text("user", codexUserInputs(fields["content"])...)
+		return codexUserMessageEvents(codexUserInputs(fields["content"]))
 	case "agentMessage":
 		return text("assistant", codexString(fields["text"]))
 	case "hookPrompt":
@@ -266,6 +266,60 @@ func codexUserInputs(raw json.RawMessage) []string {
 		}
 	}
 	return parts
+}
+
+// codexContextLabels names the context Codex writes on the user's side of a
+// conversation, by how its text begins, with the one line that stands for it
+// in what is uploaded. The text is Codex's, not the person's: the working
+// folder, shell, date and network of this computer, and the instructions read
+// from AGENTS.md files, the personal one in the Codex home included. Only the
+// line is kept: the instructions a repository holds are already in it, and
+// the rest says where and how this computer works.
+var codexContextLabels = []struct{ prefix, label string }{
+	{"<environment_context>", "Codex environment context (working folder, shell, date) was left out."},
+	{"# AGENTS.md instructions for ", "Codex instructions from AGENTS.md were left out."},
+	{"<user_instructions>", "Codex instructions from AGENTS.md were left out."},
+}
+
+// CodexContextLabel gives the line that stands for text Codex wrote as
+// context on the user's side, or false for any other text.
+func CodexContextLabel(text string) (string, bool) {
+	trimmed := strings.TrimLeft(text, " \t\r\n")
+	for _, context := range codexContextLabels {
+		if strings.HasPrefix(trimmed, context.prefix) {
+			return context.label, true
+		}
+	}
+	return "", false
+}
+
+// codexUserMessageEvents gives the events of a user message's inputs, in
+// order: the person's words as user messages, and each piece of context
+// Codex wrote among them as a notice (role system) of one line. Inputs next
+// to each other that are the person's are one message, as before.
+func codexUserMessageEvents(parts []string) []domain.Event {
+	message := func(role string, parts []string) domain.Event {
+		joined := strings.TrimSpace(strings.Join(parts, "\n"))
+		return domain.Event{Kind: domain.EventMessage, Role: role, Blocks: []domain.ContentBlock{{Type: "text", Text: joined}}}
+	}
+	var events []domain.Event
+	var words []string
+	for _, part := range parts {
+		label, context := CodexContextLabel(part)
+		if !context {
+			words = append(words, part)
+			continue
+		}
+		if len(words) > 0 {
+			events = append(events, message("user", words))
+			words = nil
+		}
+		events = append(events, message("system", []string{label}))
+	}
+	if len(words) > 0 || len(events) == 0 {
+		events = append(events, message("user", words))
+	}
+	return events
 }
 
 // codexFragments reads the text of a hook prompt's fragments.
