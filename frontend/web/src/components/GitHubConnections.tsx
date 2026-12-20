@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { GitHubRepositoryPicker } from './GitHubRepositoryPicker';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '../api';
 import { connectionsPollInterval, githubResultKey, installationSettingsURL, repositoriesToAdd, suggestedPairings, type GitHubOwner, type GitHubEdit } from '../github';
@@ -61,14 +62,24 @@ export function GitHubConnectionsPage() {
  const t = useT();
  const me = useMe().data;
  const params = new URLSearchParams(location.search), selected = params.get('namespace'), result = params.get('result'), resultKey = githubResultKey(result, params.get('reason'));
- // After the installation's settings were saved on GitHub, the repositories it now reaches arrive within a webhook and
- // a worker pass (about 20 seconds): the page reads again every 5 seconds for 2 minutes, then every 30 seconds.
- const [updatedAt] = useState(() => result === 'updated' ? Date.now() : null);
- // The installation GitHub named on that return. It is not proof of anything: it only points at a connection this
- // person already sees.
- const returnedInstallation = result === 'updated' ? Number(params.get('installation')) || null : null;
+ // The installation's settings on GitHub open in a new tab. When this tab is seen again the page reads the
+ // connections at once, and, if GitHub was opened from here, every 5 seconds for 2 minutes: the repositories added
+ // there arrive with a webhook and a worker pass (about 20 seconds). Then every 30 seconds while one is due.
+ const [returnedAt, setReturnedAt] = useState<number | null>(null);
+ const openedGitHub = useRef(false);
  const query = useQuery({ queryKey: ['github-connections'], queryFn: api.githubOverview,
-  refetchInterval: q => connectionsPollInterval(updatedAt, Date.now(), Boolean(q.state.data?.owners.some(o => o.connection?.enabled && (o.connection.status === 'pending' || Date.parse(o.connection.next_sync) <= Date.now() + 30_000)))) });
+  refetchInterval: q => connectionsPollInterval(returnedAt, Date.now(), Boolean(q.state.data?.owners.some(o => o.connection?.enabled && (o.connection.status === 'pending' || Date.parse(o.connection.next_sync) <= Date.now() + 30_000)))) });
+ const { refetch } = query;
+ useEffect(() => {
+  const seen = () => {
+   if (document.visibilityState !== 'visible') return;
+   if (openedGitHub.current) { openedGitHub.current = false; setReturnedAt(Date.now()); }
+   void refetch();
+  };
+  document.addEventListener('visibilitychange', seen);
+  return () => document.removeEventListener('visibilitychange', seen);
+ }, [refetch]);
+ const onOpenGitHub = () => { openedGitHub.current = true; };
  const identity = useMutation({ mutationFn: () => api.githubStart(), onSuccess: v => location.assign(v.url) });
  // GitHub sends the browser back here with the result of a connection: counted once per return.
  const counted = useRef(false);
@@ -95,8 +106,24 @@ export function GitHubConnectionsPage() {
     {query.data.identity ? <strong>@{query.data.identity.login}</strong> : <button type="button" disabled={identity.isPending} onClick={() => identity.mutate()}>{t('github.verifyIdentity')}</button>}
     <ErrorText error={identity.error} />
    </section>}
-   {query.data?.owners.filter(o => !selected || o.namespace.id === selected).map(owner => <OwnerConnection key={owner.namespace.id} owner={owner} personal={personal} repository={repository} me={me?.username} paired={paired} returned={returnedInstallation !== null && owner.connection?.installation.id === returnedInstallation} />)}
+   {query.data?.owners.filter(o => !selected || o.namespace.id === selected).map(owner => <OwnerConnection key={owner.namespace.id} owner={owner} personal={personal} repository={repository} me={me?.username} paired={paired} onOpenGitHub={onOpenGitHub} />)}
    {selected && <button className="ghost" onClick={() => navigate('/connect/github')}>{t('github.allOwners')}</button>}
+  </main>
+ </div>;
+}
+/**
+ * The page GitHub sends a tab to after the App's installation settings were saved there ("Redirect on update"). That
+ * tab was opened from the connections page, which reads the new repositories itself once it is seen again, so this
+ * one only says it can be closed. Someone who changed the App from GitHub's own settings opens the connections page
+ * from here; signed out, they sign in first.
+ */
+export function GitHubSettingsSaved() {
+ const t = useT();
+ return <div className="page github-connections"><header className="topbar"><span className="brand sm"><Logo /></span></header>
+  <main className="github-connections-body github-saved"><h1>{t('github.savedTitle')}</h1>
+   <p role="status">{t('github.savedClose')}</p>
+   <p className="hint">{t('github.savedElsewhere')}</p>
+   <button type="button" className="ghost" onClick={() => navigate('/connect/github')}>{t('github.openConnections')}</button>
   </main>
  </div>;
 }
@@ -105,7 +132,7 @@ export function GitHubConnectionsPage() {
 function repositoryPath(repository?: { slug: string; owner_username?: string }) {
  return repository && (repository.owner_username ? repository.owner_username + '/' + repository.slug : repository.slug);
 }
-function OwnerConnection({ owner, personal, repository, me, paired, returned }: { owner: GitHubOwner; personal: GitHubOwner | null; repository: string | null; me?: string; paired: Set<string>; returned: boolean }) {
+function OwnerConnection({ owner, personal, repository, me, paired, onOpenGitHub }: { owner: GitHubOwner; personal: GitHubOwner | null; repository: string | null; me?: string; paired: Set<string>; onOpenGitHub: () => void }) {
  const t = useT(), qc = useQueryClient(), c = owner.connection; const { dateTime } = useDateFormat();
  const [external, setExternal] = useState(''), [local, setLocal] = useState('');
  const [team, setTeam] = useState(''), [remoteTeam, setRemoteTeam] = useState(''), [sync, setSync] = useState(false);
@@ -135,10 +162,9 @@ function OwnerConnection({ owner, personal, repository, me, paired, returned }: 
  // something to fix, so its row points to the person's connection instead of asking to install the App again.
  const organizationWithout = owner.namespace.kind === 'organization' && !c?.enabled;
  const personalConnected = Boolean(personal?.connection?.enabled);
- return <section className={returned ? 'github-owner returned' : 'github-owner'} aria-label={owner.namespace.slug}>
+ return <section className="github-owner" aria-label={owner.namespace.slug}>
   <div className="github-owner-heading"><h2>/{owner.namespace.slug}</h2><span className="ref-badge">{organizationWithout ? t('github.orgNotInstalled') : t(statusKey(c?.status ?? 'not_connected'))}</span></div>
   {organizationWithout && <p className="hint">{t('github.orgPersonalHint', { org: owner.namespace.slug })}</p>}
-  {returned && <p className="hint" role="status">{t('github.updatedHere')}</p>}
   {c && <p className="hint">GitHub: {c.installation.login}{c.checked_at && !c.checked_at.startsWith('0001') && <> · {t('github.checked')} {dateTime(c.checked_at)}</>}</p>}
   <div className="github-actions">
    {organizationWithout && personal && personalConnected && <button type="button" onClick={() => navigate(githubConnectionsPath({ namespace: personal.namespace.id, repository: repository ?? undefined }))}>{t('github.orgPersonalLink', { me: me ?? personal.namespace.slug })}</button>}
@@ -151,7 +177,9 @@ function OwnerConnection({ owner, personal, repository, me, paired, returned }: 
    <h3>{t('github.repositories')}</h3><p className="hint">{t('github.repositoriesHint')}</p>
    <ul className="github-binding-list">{c.bindings.map(b => <li key={b.context_repo_id}><span>{c.repositories.find(r => r.id === b.external_id)?.full_name ?? `GitHub #${b.external_id}`} → {repositoryPath(owner.repositories.find(r => r.id === b.repository_id)) ?? b.repository_id}</span><button type="button" className="ghost mini" disabled={busy} onClick={() => { if (confirm(t('github.unbindConfirm'))) edit.mutate({ action: 'unbind', binding: b }); }}>{t('github.unlink')}</button></li>)}</ul>
    {available && <div className="github-controls">
-    <label>{t('github.remoteRepository')}<select value={external} onChange={e => chooseRemote(e.target.value)}><option value="">{t('github.choose')}</option>{remaining.map(r => <option key={r.id} value={r.id}>{r.full_name}</option>)}</select></label>
+    <GitHubRepositoryPicker label={t('github.remoteRepository')} value={external} placeholder={t('github.choose')} empty={t('github.pickerEmpty')}
+     options={remaining.map(r => ({ value: String(r.id), label: r.full_name }))} onChange={chooseRemote}
+     add={installationSettings ? { label: t('github.addRepository'), href: installationSettings, onOpen: onOpenGitHub } : null} />
     <label>{t('github.localRepository')}<select value={local} onChange={e => setLocal(e.target.value)}><option value="">{t('github.choose')}</option>{owner.context_repos.filter(r => !c.bindings.some(b => b.context_repo_id === r.id)).map(r => <option key={r.id} value={r.id}>{repositoryPath(owner.repositories.find(local => local.id === r.repository_id))} · {r.git_remote_url}</option>)}</select></label>
     <button type="button" disabled={busy || !external || !repo?.repository_id} onClick={() => repo?.repository_id && pair({ repository_id: repo.repository_id, context_repo_id: repo.id, external_id: Number(external) })}>{t('github.bind')}</button>
    </div>}
@@ -160,11 +188,11 @@ function OwnerConnection({ owner, personal, repository, me, paired, returned }: 
    </div>}
    {available && toAdd.length > 0 && installationSettings && <div className="github-to-add"><h4>{t('github.toAddTitle')}</h4><p className="hint">{t('github.toAddHint', { account: c.installation.login })}</p>
     <ul className="github-binding-list">{toAdd.map(r => <li key={r.id}><span>{repositoryPath(owner.repositories.find(local => local.id === r.repository_id)) ?? r.id} · {sanitizeRemoteUrl(r.git_remote_url) || r.git_remote_url}</span></li>)}</ul>
-    <a className="button-link" href={installationSettings}>{t('github.addOnGitHub')}</a>
+    <a className="button-link" href={installationSettings} target="_blank" rel="noreferrer" onClick={onOpenGitHub}>{t('github.addOnGitHub')}</a>
    </div>}
-   {available && installationSettings && <p className="github-missing"><a href={installationSettings}>{t('github.missingRepository')}</a></p>}
+   {available && installationSettings && <p className="github-missing"><a href={installationSettings} target="_blank" rel="noreferrer" onClick={onOpenGitHub}>{t('github.missingRepository')}</a></p>}
    {c.enabled && c.status === 'pending' && <p className="hint" role="status">{t('github.pendingLists')}</p>}
-   {available && remaining.length === 0 && <p className="hint github-no-remote">{t('github.noRemoteRepositories')} {installationSettings && <a href={installationSettings}>{t('github.installationSettings')}</a>}</p>}
+   {available && remaining.length === 0 && <p className="hint github-no-remote">{t('github.noRemoteRepositories')} {installationSettings && <a href={installationSettings} target="_blank" rel="noreferrer" onClick={onOpenGitHub}>{t('github.installationSettings')}</a>}</p>}
    {available && !owner.context_repos.some(r => !c.bindings.some(b => b.context_repo_id === r.id)) && <><p className="hint">{t('github.noLocalRepositories')}</p><GitHubPairingSteps repository={repository} /></>}
    {owner.namespace.kind === 'organization' && <>
     <h3>{t('github.teams')}</h3><p className="hint">{t('github.teamsHint')}</p>

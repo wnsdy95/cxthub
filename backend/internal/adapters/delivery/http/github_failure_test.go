@@ -147,8 +147,8 @@ func TestGitHubSetupUpdateReturnsToConnections(t *testing.T) {
 		path, want string
 		signedIn   bool
 	}{
-		{"/api/v1/github/setup?installation_id=987654&setup_action=update", "https://example.test/connect/github?result=updated&installation=987654", true},
-		{"/api/v1/github/setup?installation_id=987654&setup_action=update", "https://example.test/connect/github?result=updated&installation=987654", false},
+		{"/api/v1/github/setup?installation_id=987654&setup_action=update", "https://example.test/connect/github?result=updated", true},
+		{"/api/v1/github/setup?installation_id=987654&setup_action=update", "https://example.test/connect/github?result=updated", false},
 		{"/api/v1/github/setup?setup_action=update", "https://example.test/connect/github?result=updated", false},
 		{"/api/v1/github/setup?installation_id=x%26result%3Dconnected&setup_action=update", "https://example.test/connect/github?result=updated", true},
 		{"/api/v1/github/setup?installation_id=-3&setup_action=update", "https://example.test/connect/github?result=updated", false},

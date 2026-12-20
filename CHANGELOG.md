@@ -24,19 +24,21 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - GitHub repositories can be added from the GitHub connections page. A
   connection lists by name the CXTHub repositories you maintain whose GitHub
   remote lies in the installation's account but that the installation cannot
-  read yet, with an "Add on GitHub" button that opens the installation's
-  settings on GitHub in the same tab. Once the settings are saved, GitHub
-  sends you back (with "Redirect on update" on in the App's settings), the
-  page reads again every 5 seconds for 2 minutes, and each newly reachable
-  GitHub repository is offered with the CXTHub repository of the same Git
-  remote, to pair with one click; nothing is paired without that click.
-  Choosing a GitHub repository in the pairing form also preselects that
-  repository. Before the App is installed, the page says what choosing "All
-  repositories" means. The App asks for no new permission.
-  `/api/v1/github/setup` now answers `setup_action=update` without a state by
+  read yet. The GitHub repository picker is now a keyboard- and
+  screen-reader-friendly menu whose last item, "Add repository…", opens the
+  installation's settings on GitHub in a new tab, as do "Add on GitHub" and
+  "Missing a repository?"; choosing it keeps the repository already chosen.
+  When you come back to the tab, the page reads the connections at once and
+  then every 5 seconds for 2 minutes, and each newly reachable GitHub
+  repository is offered with the CXTHub repository of the same Git remote,
+  to pair with one click; nothing is paired without that click. Choosing a
+  GitHub repository in the form also preselects that repository. Before the
+  App is installed, the page says what choosing "All repositories" means.
+  The App asks for no new permission. `/api/v1/github/setup` now answers
+  `setup_action=update` without a state (GitHub's "Redirect on update") by
   sending the browser to the connections page with `result=updated`, signed
-  in or not; it changes nothing, and the `installation_id` it carries only
-  highlights a connection the person already sees.
+  in or not, which says "Saved on GitHub. You can close this tab."; it
+  changes nothing and ignores the `installation_id`.
 - cxthub.io now tells search engines and link previews what each page is. The
   page declares English and carries a title, a description and Open Graph
   and Twitter card text; on each navigation the public

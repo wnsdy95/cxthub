@@ -1,5 +1,5 @@
 import { SettingChangeRequestPage } from './components/SettingChangeRequest';
-import { GitHubConnectionsPage } from './components/GitHubConnections';
+import { GitHubConnectionsPage, GitHubSettingsSaved } from './components/GitHubConnections';
 import './account.css';
 import './activity-heatmap.css';
 import './repository.css';
@@ -170,6 +170,8 @@ function Root() {
     if (r?.kind === 'notFound') return !authed && forceLogin ? signIn() : <NotFound onSignIn={openSignIn} />;
     // The same element before /me answers, signed in and signed out, so that /me answering does not draw the page again.
     if (r?.kind === 'user' && (authed || !forceLogin)) return <UserProfile username={r.username} onLogin={() => openSignIn('login')} />;
+    // The tab GitHub sends back after its App settings were saved: a short note, signed in or not, not a second copy of the connections page.
+    if (r?.kind === 'githubConnections' && !forceLogin && new URLSearchParams(location.search).get('result') === 'updated') return <GitHubSettingsSaved />;
     if (!authed) {
       // Non-logged in + /<username>/<slug> → public repository: read-only view (determined by server). /login/device re-renders to approval page after login.
       if (r?.kind === 'mcpConsent') return signIn();

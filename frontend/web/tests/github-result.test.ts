@@ -45,7 +45,7 @@ test('the installation settings on GitHub are linked under the account the App i
 // GitHub sends the browser back after the installation's settings were saved ("Redirect on update").
 test('a return after the installation settings were saved is told in both languages', () => {
   assert.equal(githubResultKey('updated', null), 'github.updated');
-  for (const key of ['updated', 'updatedHere', 'installChoiceHint', 'suggestedTitle', 'suggestedHint', 'pair', 'pairOne', 'toAddTitle', 'toAddHint', 'addOnGitHub'] as const) {
+  for (const key of ['updated', 'savedTitle', 'savedClose', 'savedElsewhere', 'addRepository', 'pickerEmpty', 'installChoiceHint', 'suggestedTitle', 'suggestedHint', 'pair', 'pairOne', 'toAddTitle', 'toAddHint', 'addOnGitHub'] as const) {
     assert.ok(en.github[key] && ko.github[key], key);
   }
   assert.match(en.github.installChoiceHint, /All repositories/);

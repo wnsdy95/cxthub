@@ -98,11 +98,9 @@ func (s *Server) githubConnectStart(w http.ResponseWriter, r *http.Request) {
 // githubSetupURL is the App's setup URL. GitHub sends the browser here after
 // an installation, and, with "Redirect on update" on, after anyone saves the
 // installation's settings: then setup_action is update and there is no state,
-// signed in or not. That return changes nothing; it sends the browser to the
-// connections page, which signs a signed-out visitor in first and then reads
-// the installation's repositories again. The installation_id it carries can
-// be forged, so it is passed on only as a number the page may use to point at
-// a connection it already shows to that person.
+// signed in or not. That return changes nothing, and the installation_id it
+// carries, which can be forged, is not used: the browser is sent to the
+// connections page with result=updated, which says the tab can be closed.
 func (s *Server) githubSetupURL(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
 	if q.Get("setup_action") == "update" && q.Get("state") == "" {
@@ -110,11 +108,7 @@ func (s *Server) githubSetupURL(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		w.Header().Set("Referrer-Policy", "no-referrer")
-		target := s.githubReturnURL + "?result=updated"
-		if id, err := strconv.ParseInt(q.Get("installation_id"), 10, 64); err == nil && id > 0 {
-			target += "&installation=" + strconv.FormatInt(id, 10)
-		}
-		http.Redirect(w, r, target, http.StatusSeeOther)
+		http.Redirect(w, r, s.githubReturnURL+"?result=updated", http.StatusSeeOther)
 		return
 	}
 	s.requireUser(s.githubConnectSetup)(w, r)

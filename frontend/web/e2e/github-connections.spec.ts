@@ -14,7 +14,15 @@ test('GitHub repository and optional team mapping keep separate choices and gene
  await expect(page.getByRole('heading', { name: 'GitHub connections', exact: true })).toBeVisible();
  await expect(page.getByLabel('Synchronize team members')).not.toBeChecked();
  await expect(page.getByRole('link', { name: 'Missing a repository?' })).toHaveAttribute('href', 'https://github.com/organizations/acme/settings/installations/17');
- await page.getByRole('combobox', { name: 'GitHub repository', exact: true }).selectOption('25');
+ // The GitHub repository menu ends with a link to the installation's settings on GitHub, in a new tab.
+ const picker = page.getByRole('button', { name: /^GitHub repository/ });
+ await picker.click();
+ await expect(page.getByRole('menuitem', { name: 'Add repository…' })).toHaveAttribute('href', 'https://github.com/organizations/acme/settings/installations/17');
+ await expect(page.getByRole('menuitem', { name: 'Add repository…' })).toHaveAttribute('target', '_blank');
+ await page.getByRole('menuitemradio', { name: 'acme/api' }).click();
+ await expect(picker).toHaveText(/acme\/api/);
+ // The CXTHub repository with the same Git remote is chosen with it.
+ await expect(page.getByRole('combobox', { name: 'CXTHub repository', exact: true })).toHaveValue('context-id');
  // A repository the person maintains in another owner's space is offered with that owner's name.
  await expect(page.getByRole('combobox', { name: 'CXTHub repository', exact: true }).locator('option')).toHaveText(['Choose…', 'api · https://github.com/acme/api', 'jane/side · https://github.com/acme/side']);
  await page.getByRole('combobox', { name: 'CXTHub repository', exact: true }).selectOption('context-id');
@@ -144,9 +152,74 @@ test('an empty GitHub list says how to add the repository to the installation, a
  await expect(personal.getByText('No GitHub repository is left to pair.')).toBeVisible();
  await expect(personal.getByRole('link', { name: 'Open the installation settings on GitHub' })).toHaveAttribute('href', settings);
  await expect(personal.getByRole('link', { name: 'Missing a repository?' })).toHaveAttribute('href', settings);
+ // With nothing left to pair, the menu still offers to add a repository on GitHub.
+ await personal.getByRole('button', { name: /^GitHub repository/ }).click();
+ await expect(personal.getByRole('menuitem', { name: 'Add repository…' })).toHaveAttribute('href', settings);
+ await page.keyboard.press('Escape');
  status = 'pending';
  await page.reload();
  await expect(personal.getByText('The repository lists come back when the check finishes')).toBeVisible();
- await expect(personal.getByRole('combobox', { name: 'GitHub repository', exact: true })).toHaveCount(0);
+ await expect(personal.getByRole('button', { name: /^GitHub repository/ })).toHaveCount(0);
+ expect(unexpected).toEqual([]); expect(errors).toEqual([]);
+});
+
+test('a repository added on GitHub in a new tab is offered for pairing when this tab is seen again', async ({ page, context }) => {
+ const errors = capturePageErrors(page);
+ let reads = 0, repositories = [{ id: 31, account_id: 22, full_name: 'alex/demo', private: false }];
+ const mutations: unknown[] = [];
+ const unexpected = await installApiFixture(page, ({ method, pathname }) => {
+  if (pathname === '/api/v1/me') return { body: { id: 'alex', email: 'alex@example.test', name: 'Alex', username: 'alex', locale: 'en' } };
+  if (pathname === '/api/v1/github/connections') { reads++; return { body: { enabled: true, identity: null, owners: [
+   { namespace: { id: 'ns_alex', slug: 'alex', kind: 'user' }, connection: { ...personalConnection, repositories, bindings: [{ repository_id: 'local-demo', context_repo_id: 'context-demo', external_id: 31 }] },
+     repositories: [{ id: 'local-demo', slug: 'demo', owner_username: 'alex' }, { id: 'local-new', slug: 'new', owner_username: 'alex' }],
+     context_repos: [{ id: 'context-demo', repository_id: 'local-demo', git_remote_url: 'https://github.com/alex/demo' }, { id: 'context-new', repository_id: 'local-new', git_remote_url: 'https://github.com/alex/new.git' }], teams: [] },
+  ] } }; }
+  if (method === 'POST' && pathname === '/api/v1/github/connections/ns_alex') return { body: { saved: true } };
+ });
+ page.on('request', r => { if (r.method() === 'POST' && r.url().endsWith('/github/connections/ns_alex')) mutations.push(r.postDataJSON()); });
+ await context.route('https://github.com/**', route => route.fulfill({ status: 200, contentType: 'text/html', body: '<title>GitHub</title>' }));
+ await page.goto('/connect/github');
+ const personal = page.getByRole('region', { name: 'alex', exact: true });
+ // The CXTHub repository whose remote the installation cannot read yet is listed by name.
+ const toAdd = personal.locator('.github-to-add');
+ await expect(toAdd.getByText('alex/new · https://github.com/alex/new.git')).toBeVisible();
+ await expect(personal.getByRole('heading', { name: 'Ready to pair' })).toHaveCount(0);
+ // The keyboard reaches the last item of the menu, which opens GitHub in a new tab and keeps the choice.
+ const picker = personal.getByRole('button', { name: /^GitHub repository/ });
+ await picker.focus();
+ await page.keyboard.press('ArrowUp');
+ await expect(personal.getByRole('menuitem', { name: 'Add repository…' })).toBeFocused();
+ const opened = context.waitForEvent('page');
+ await page.keyboard.press('Enter');
+ const github = await opened;
+ await expect(picker).toHaveText(/Choose…/);
+ // Saved on GitHub; this tab is seen again and reads the connections at once.
+ repositories = [...repositories, { id: 32, account_id: 22, full_name: 'alex/new', private: true }];
+ const before = reads;
+ await github.close();
+ await page.bringToFront();
+ await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+ await expect.poll(() => reads).toBeGreaterThan(before);
+ await expect(personal.getByRole('heading', { name: 'Ready to pair' })).toBeVisible();
+ await expect(toAdd).toHaveCount(0);
+ await personal.getByRole('button', { name: 'Pair alex/new' }).click();
+ await expect.poll(() => mutations.length).toBe(1);
+ expect(mutations[0]).toEqual({ generation: personalConnection.generation, action: 'bind', binding: { repository_id: 'local-new', context_repo_id: 'context-new', external_id: 32 } });
+ expect(unexpected).toEqual([]); expect(errors).toEqual([]);
+});
+
+test('the tab GitHub sends back after saving says it can be closed, signed in or not', async ({ page }) => {
+ const errors = capturePageErrors(page);
+ let signedIn = false;
+ const unexpected = await installApiFixture(page, ({ pathname }) => {
+  if (pathname === '/api/v1/me') return signedIn ? { body: { id: 'alex', username: 'alex', locale: 'en' } } : { status: 401, body: { error: { code: 'unauthenticated', message: 'missing' } } };
+ });
+ await page.goto('/connect/github?result=updated');
+ await expect(page.getByRole('heading', { name: 'Saved on GitHub' })).toBeVisible();
+ await expect(page.getByText('You can close this tab.', { exact: false })).toBeVisible();
+ await expect(page.getByRole('heading', { name: 'GitHub connections', exact: true })).toHaveCount(0);
+ signedIn = true;
+ await page.reload();
+ await expect(page.getByRole('heading', { name: 'Saved on GitHub' })).toBeVisible();
  expect(unexpected).toEqual([]); expect(errors).toEqual([]);
 });
