@@ -78,6 +78,12 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- The analytics banner now says plainly what is never sent (e-mail
+  addresses, names, repository names, paths, search text and uploaded
+  context) and that without consent each page load is still counted on its
+  own while nothing is stored in the browser. The Korean text is formal.
+  What is sent and stored is unchanged.
+
 - The web app opens in English for everyone, whatever the browser's language.
   Korean is still one choice away in the language switcher, which remembers
   it, and a signed-in person's saved language still applies.

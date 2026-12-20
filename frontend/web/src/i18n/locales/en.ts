@@ -1837,7 +1837,7 @@ export const en: Messages = {
   },
   analyticsConsent: {
     title: "Product analytics",
-    body: "To see which steps of sign-up and checkout work, this site counts page views and a few actions with PostHog. With your consent, a random anonymous ID is kept in this browser's local storage so that visits can be counted together. It is not a cookie and is never linked to your account, e-mail or name. Without consent, nothing is stored.",
+    body: "To improve the experience, this site uses an outside analytics service (PostHog) to analyze page views and a few actions. Sensitive information such as e-mail addresses, names, repository names, paths, search text, and uploaded context is never sent. With your consent, one random anonymous ID is kept in this browser's local storage so that visits can be analyzed together. It is not a cookie and is never linked to your account, e-mail or name. Without consent, nothing is stored in your browser, and each page load is counted on its own.",
     signal: "Your browser sends Do Not Track or Global Privacy Control, so nothing is stored and nothing is sent.",
     current_granted: "You have allowed the anonymous ID.",
     current_denied: "You have declined the anonymous ID.",
