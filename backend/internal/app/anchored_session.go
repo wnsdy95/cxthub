@@ -130,6 +130,12 @@ func (s *Service) PutAnchoredSession(ctx context.Context, repo domain.ContentHas
 		case existing.Uploader != actor:
 			return domain.AnchoredSessionReceipt{}, fmt.Errorf("%w: this identifier is already reported by another account", domain.ErrConflict)
 		case existing.BodyHash == hash:
+			// The same report sent again still numbers its computer: one
+			// first uploaded from while the server did not number computers
+			// (before 0205's release) gets its number on the next run.
+			if err := s.numberComputer(bound, actor, body.Machine); err != nil {
+				return domain.AnchoredSessionReceipt{}, err
+			}
 			return domain.AnchoredSessionReceipt{Revision: existing.Revision, BodyHash: hash}, nil
 		case len(existing.Body.Content.Docs()) > 0 && len(body.Content.Docs()) == 0 && body.Records > 0:
 			// A report without the conversation does not replace one with
@@ -159,6 +165,9 @@ func (s *Service) PutAnchoredSession(ctx context.Context, repo domain.ContentHas
 			}
 		}
 		if err := store.PutAnchoredSession(bound, next); err != nil {
+			return domain.AnchoredSessionReceipt{}, err
+		}
+		if err := s.numberComputer(bound, actor, body.Machine); err != nil {
 			return domain.AnchoredSessionReceipt{}, err
 		}
 		// A report that leaves out records the earlier one held is what a CLI
@@ -315,6 +324,9 @@ type anchoredReader struct {
 	store    outbound.AnchoredSessionStore
 	open     outbound.AnchoredPublicationStore
 	counting map[domain.ContentHash]*anchoredCounting
+	// computers says what the reader is told of the computers of the
+	// sessions it reads that are not its own.
+	computers *anchoredComputers
 }
 
 func (s *Service) anchoredReader(ctx context.Context) (anchoredReader, error) {
@@ -330,7 +342,8 @@ func (s *Service) anchoredReader(ctx context.Context) (anchoredReader, error) {
 	if err != nil {
 		return anchoredReader{}, err
 	}
-	return anchoredReader{actor: actor, store: store, open: open, counting: map[domain.ContentHash]*anchoredCounting{}}, nil
+	computers := &anchoredComputers{service: s, names: domain.ComputerNames{Reader: actor, Settings: map[string]domain.ComputerNameSetting{}}, asked: map[string]struct{}{}}
+	return anchoredReader{actor: actor, store: store, open: open, counting: map[domain.ContentHash]*anchoredCounting{}, computers: computers}, nil
 }
 
 // counted answers what counts of what is stored of a session: what another
@@ -381,7 +394,16 @@ func (r anchoredReader) view(ctx context.Context, repo domain.ContentHash, sessi
 		return domain.AnchoredSession{}, false, err
 	}
 	view, ok := session.OpenView(ranges)
-	return view, ok, nil
+	if !ok {
+		return view, false, nil
+	}
+	// The computer's name is the uploader's alone unless the uploader shows
+	// it; otherwise the reader is told a hidden computer.
+	label, origins, err := r.computerShown(ctx, session)
+	if err != nil {
+		return domain.AnchoredSession{}, false, err
+	}
+	return session.ShowComputer(view, label, origins), true, nil
 }
 
 // GetAnchoredSession returns a report in full to the account that uploaded
@@ -461,6 +483,14 @@ func (s *Service) ListAnchoredSessions(ctx context.Context, repo domain.ContentH
 			}
 		}
 		ruled := anchoredRuledOpen(bound, sessions, owned, stored, facts)
+		// What the caller is told of other uploaders' computers, read once.
+		uploaders := map[string]struct{}{}
+		for _, session := range sessions {
+			uploaders[session.Uploader] = struct{}{}
+		}
+		if err := reader.computers.load(bound, uploaders); err != nil {
+			return nil, err
+		}
 		summaries := make([]domain.AnchoredSessionSummary, 0, len(sessions))
 		for _, session := range sessions {
 			own := anchoredOwn(reader.actor, session.Uploader)
@@ -473,7 +503,11 @@ func (s *Service) ListAnchoredSessions(ctx context.Context, repo domain.ContentH
 				if !ok {
 					continue
 				}
-				summary = shared
+				label, origins, err := reader.computerShown(bound, session)
+				if err != nil {
+					return nil, err
+				}
+				summary = session.ShowComputerInSummary(shared, label, origins)
 			}
 			// Where each commit is now: on the remote itself, or as copies.
 			// While the read of the remote is unfinished, a commit that was
@@ -522,10 +556,11 @@ func (s *Service) ListAnchoredSessions(ctx context.Context, repo domain.ContentH
 			accounts[summary.Uploader] = struct{}{}
 		}
 	}
-	names := s.anchoredAccountNames(ctx, accounts)
+	names, shown := s.anchoredPublicNames(ctx, accounts)
 	for index := range summaries {
 		if summaries[index].Shared {
 			summaries[index].UploaderName = names[summaries[index].Uploader]
+			summaries[index].UploaderDisplayName = shown[summaries[index].Uploader]
 		}
 	}
 	return summaries, nil
@@ -535,16 +570,26 @@ func (s *Service) ListAnchoredSessions(ctx context.Context, repo domain.ContentH
 // one: who a session or a note is by, for a reader who may not read the
 // member list. An account whose handle cannot be read is left out.
 func (s *Service) anchoredAccountNames(ctx context.Context, accounts map[string]struct{}) map[string]string {
-	names := map[string]string{}
+	names, _ := s.anchoredPublicNames(ctx, accounts)
+	return names
+}
+
+// anchoredPublicNames answers the public handle of each account that has one,
+// and the name its profile shows to every reader: its nickname, else its
+// name, else its handle. A reader not told an account's computer's name is
+// told "<that name>'s computer".
+func (s *Service) anchoredPublicNames(ctx context.Context, accounts map[string]struct{}) (map[string]string, map[string]string) {
+	names, shown := map[string]string{}, map[string]string{}
 	if s.repositories == nil {
-		return names
+		return names, shown
 	}
 	for account := range accounts {
 		if user, err := s.repositories.GetUser(ctx, account); err == nil && user.Username != "" {
 			names[account] = user.Username
+			shown[account] = user.PublicName()
 		}
 	}
-	return names
+	return names, shown
 }
 
 // AnchoredCommitSegments returns the segments that end at a commit: of the

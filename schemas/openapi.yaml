@@ -605,7 +605,7 @@ components:
         parent: { type: string, description: The session this one was spawned in. A report naming its own session is refused. }
         spawn: { $ref: '#/components/schemas/AnchoredSpawn' }
         scope: { type: string, enum: [working-folder, origin-url] }
-        machine: { type: string }
+        machine: { type: string, description: "The name of the computer the uploader's cxt ran on, for the uploader and, while the uploader shows its computers' names (`show_computer_name`), for every reader. Any other reader is given a hidden computer instead: `computer-`, the computer's number (1 for the uploader's first computer, in the order the server first saw them, never changed) and a dash, and 12 hexadecimal digits keyed with a key of the uploader's that the server keeps. It is the same for one computer every time and different for two; clients show it as \"<name>'s computer\" or \"<name>'s computer 2\", never as it is." }
         started_at: { type: string, format: date-time }
         ended_at: { type: string, format: date-time }
         records: { type: integer, minimum: 0 }
@@ -847,7 +847,7 @@ components:
         records: { type: integer, minimum: 0 }
         commands: { type: integer, minimum: 0 }
         segments: { type: integer, minimum: 0 }
-        machine: { type: string }
+        machine: { type: string, description: "As the session report's `machine` is told to the reader." }
         started_at: { type: string, format: date-time }
         ended_at: { type: string, format: date-time }
         content: { type: boolean, description: True when the report names the document that holds the conversation. }
@@ -860,6 +860,7 @@ components:
         uploader: { type: string, description: The account the session belongs to. }
         shared: { type: boolean, description: True when the session belongs to another account. The summary then holds only what is open. }
         uploader_name: { type: string, description: The uploader's public handle, given with a session that is not the caller's. }
+        uploader_display_name: { type: string, description: "The name the uploader's profile shows (nickname, else name, else handle), given with uploader_name." }
         updated_at: { type: string, format: date-time }
         archived_at:
           type: string
@@ -1766,6 +1767,7 @@ components:
           enum: ["", ko, en]
         created_at: { type: string, format: date-time }
         show_token_activity: { type: boolean, description: "Whether other viewers see the user's token activity (default true). Always present in the user's own account (/me)." }
+        show_computer_name: { type: boolean, description: "Whether other readers are told the names of the user's computers on the user's sessions and collectors (default false). The user always is. Always present in the user's own account (/me)." }
 
     Repository:
       type: object
@@ -2924,8 +2926,10 @@ paths:
       description: >-
         Readable by whoever may view the repository, which is a viewer and, in a public repository, a visitor who is not signed in. The uploader reads all of it. Anyone else reads what is open: a
         segment that is not open keeps its place with `hidden` set and says nothing else, the uncommitted
-        part is cut to its open beginning (`partial` when it goes on), and the machine label, worktree names,
-        agent calls, turn marks, commit author emails and the content document's hash are left out. A
+        part is cut to its open beginning (`partial` when it goes on), and worktree names,
+        agent calls, turn marks, commit author emails and the content document's hash are left out. The machine
+        label, and the computer where each part was worked, are told only while the uploader shows its computers'
+        names (`show_computer_name`); otherwise `machine` is a hidden computer and no part names a computer. A
         session nothing is open of is reported as not found.
       tags: [anchored-sessions]
       responses:
@@ -3854,10 +3858,11 @@ paths:
                       additionalProperties: false
                       required: [heard_at, failing, own]
                       properties:
-                        id: { type: string, pattern: '^[0-9a-f]{20}$', description: Given to a reader who is signed in. }
+                        id: { type: string, pattern: '^[0-9a-f]{20}$', description: "Given to a reader who is signed in. Keyed with a key of the member's, so it says nothing of the computer's name." }
                         by: { type: string, description: The public handle of the member. }
+                        by_name: { type: string, description: "The name the member's profile shows (nickname, else name, else handle), given with by." }
                         name: { type: string, maxLength: 80, description: The name the member gave the collector. It holds in every repository. }
-                        machine: { type: string }
+                        machine: { type: string, description: "The collector's computer: its name for its member, and for another reader while the member shows its computers' names (`show_computer_name`); a hidden computer (`computer-`, its number and a dash, and 12 hexadecimal digits) otherwise. Given to a reader who is signed in." }
                         cxt_version: { type: string }
                         heard_at: { type: string, format: date-time }
                         cloud: { type: string, description: The short identifier of the cloud session the collector runs in. }
@@ -4946,6 +4951,7 @@ paths:
                 avatar: { type: string, description: "Profile picture data URL (empty value = remove)" }
                 locale: { type: string, enum: ["", ko, en], description: "UI display language (empty value = unset)" }
                 show_token_activity: { type: boolean, description: "Whether other viewers see the account's token activity" }
+                show_computer_name: { type: boolean, description: "Whether other readers are told the names of the account's computers. It applies to everything the account uploaded, before and after it is changed." }
       responses:
         "200":
           description: OK

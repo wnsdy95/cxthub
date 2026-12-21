@@ -288,11 +288,22 @@ that work is committed and the commit is pushed. A sub-agent's session opens
 whole once the point of its parent that started it is open. What was opened
 stays open, even after a forced push.
 
-Commit author emails, worktree names, the host name in a session's report and
-the calls between agents are shown to the uploader alone. The collector's own
-report is not: whoever is signed in and may view the repository sees each
-collector's owner, host name and cxt version next to the pushes it made; what
-went wrong in a run is shown only to its owner. The server's operator can read
+Commit author emails, worktree names and the calls between agents are shown
+to the uploader alone. The collector's own report is not: whoever is signed in
+and may view the repository sees each collector's owner and cxt version next
+to the pushes it made; what went wrong in a run is shown only to its owner.
+
+A computer's host name often holds its owner's real name ("Alex-Kims-MacBook-
+Pro"). By default the server shows it to its uploader alone, on sessions,
+worktrees and collectors. Every other reader sees "alex's computer" instead,
+with the name the uploader's profile shows, and "alex's computer 2" and so on
+for the uploader's later computers. A computer keeps its number, and its name
+cannot be worked out from what readers are told. Turn on **Show my computer's
+name on my sessions** in your account settings to show the names, including
+the computer recorded for each part of a session, to everyone who may read
+those sessions and collectors. The setting applies when the data is read, to everything you
+uploaded, before and after you change it. A name you give a collector is
+always shown. The server's operator can read
 everything that is uploaded, and the server does not stop a repository member
 who learned the identifier of a conversation document some other way from
 reading it (see the [CLI reference](docs/CLI.md#cxt-segments-push)).

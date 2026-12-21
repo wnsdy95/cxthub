@@ -22,6 +22,7 @@ import { AgentExchangeContext, type AgentExchangeLinks } from './AgentExchangeRo
 import { CONVERSATION_MODES, DEFAULT_CONVERSATION_MODE, conversationItems, type ConversationMode } from '../conversationView';
 import { delegateResultCandidates, messageText, notificationName, taskNotificationCall, workflowMessage } from '../agentExchange';
 import { copiedCommand } from '../telemetry/events';
+import { computerText } from '../computerName';
 
 type Href = (selection?: AnchoredSelection) => string;
 
@@ -111,7 +112,7 @@ export function AnchoredSessionView({ repo, provider, sessionId, segment, rest, 
           <p className="anchor-card-meta anchor-shared">{t('anchored.sharedBy', { name: listed?.uploader_name || t('anchored.aMember') })}</p>
         )}
         <p className="anchor-card-meta">
-          {body.machine && <><em>{body.machine}</em> · </>}
+          {body.machine && <><em>{computerText(body.machine, listed?.uploader_display_name || listed?.uploader_name, t('anchored.aMember'), t)}</em> · </>}
           {body.started_at && <time dateTime={body.started_at}>{when(body.started_at)}</time>}
           {body.ended_at && <> – <time dateTime={body.ended_at}>{when(body.ended_at)}</time></>}
           {(body.started_at || body.ended_at) && ' · '}

@@ -58,8 +58,8 @@ func (storage *PostgresStore) updateUserPreferences(ctx context.Context, userID 
 	if err != nil {
 		return domain.User{}, err
 	}
-	result, err := storage.db(ctx).Exec(ctx, `UPDATE users SET nickname=$2, avatar=$3, locale=$4, show_token_activity=$5 WHERE id=$1`,
-		userID, updated.Nickname, updated.Avatar, updated.Locale, updated.TokenActivityShown())
+	result, err := storage.db(ctx).Exec(ctx, `UPDATE users SET nickname=$2, avatar=$3, locale=$4, show_token_activity=$5, show_computer_name=$6 WHERE id=$1`,
+		userID, updated.Nickname, updated.Avatar, updated.Locale, updated.TokenActivityShown(), updated.ComputerNameShown())
 	if err != nil {
 		return domain.User{}, mapPGConstraint(err)
 	}

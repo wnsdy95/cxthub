@@ -94,3 +94,35 @@ func TestSessionToolsSayWhereEachPartWasWorked(t *testing.T) {
 		t.Fatalf("the rest: %v", got["worked_in"])
 	}
 }
+
+// The session tools never answer a session's machine label, and answer the
+// computer where a part was worked only as the reader's view holds it: the
+// server gives another reader a hidden computer, or nothing, unless the
+// uploader shows its computers' names (app.TestComputerNamesReachOtherReadersOnlyWhileShown).
+func TestSessionToolsAnswerNoComputerTheViewDoesNotHold(t *testing.T) {
+	server, queries, user, repo := sessionToolFixture(t)
+	sha := strings.Repeat("a", 40)
+	hidden := domain.HiddenComputer([]byte("key-of-member-a-"), "Alex-Kims-MacBook-Pro", 0)
+	local := &domain.AnchoredOrigin{Kind: domain.AnchoredOriginLocal}
+	queries.sessions = []domain.AnchoredSessionSummary{{Provider: domain.ProviderClaude, SessionID: "theirs", Segments: 1, Machine: hidden, Shared: true,
+		Uploader: "member-a", UploaderName: "alex", Commits: []domain.AnchoredSummaryCommit{{SHA: sha, SegmentNo: 1, Origin: local}}}}
+	queries.segments = []domain.AnchoredCommitSegment{{Provider: domain.ProviderClaude, SessionID: "theirs", SegmentNo: 1, Rule: "printed-number",
+		Segment: domain.AnchoredSegment{Origin: local, Commits: []domain.AnchoredCommit{{SHA: sha}}}}}
+	queries.session = domain.AnchoredSession{Uploader: "member-a", Body: domain.AnchoredSessionBody{Machine: hidden,
+		Segments: []domain.AnchoredSegment{{AnchoredRange: domain.AnchoredRange{FirstEvent: 0, Events: 1}, Origin: local}}}}
+	queries.page = domain.AnchoredFragmentPage{Total: 1, Open: [][2]int{{0, 1}}, NextIndex: -1}
+	for tool, args := range map[string]map[string]any{
+		"session_list":   {"repository": string(repo.ID)},
+		"session_commit": {"repository": string(repo.ID), "commit": sha},
+		"session_read":   {"repository": string(repo.ID), "provider": "claude", "session": "theirs"},
+	} {
+		raw, _ := json.Marshal(args)
+		result, err := server.runTool(systemTestContext(), user, tool, raw)
+		if err != nil {
+			t.Fatalf("%s: %v", tool, err)
+		}
+		if strings.Contains(result, "Alex") || strings.Contains(result, "Kims") || strings.Contains(result, `"computer"`) || strings.Contains(result, hidden) {
+			t.Fatalf("%s answered a computer: %s", tool, result)
+		}
+	}
+}

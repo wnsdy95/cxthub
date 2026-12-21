@@ -9,6 +9,9 @@ type UserPreferencesPatch struct {
 	// ShowTokenActivity says whether other viewers see the user's token
 	// activity.
 	ShowTokenActivity *bool
+	// ShowComputerName says whether other readers are told the names of the
+	// user's computers.
+	ShowComputerName *bool
 }
 
 func ApplyUserPreferences(user User, patch UserPreferencesPatch) (User, error) {
@@ -31,6 +34,10 @@ func ApplyUserPreferences(user User, patch UserPreferencesPatch) (User, error) {
 	if patch.ShowTokenActivity != nil {
 		shown := *patch.ShowTokenActivity
 		user.ShowTokenActivity = &shown
+	}
+	if patch.ShowComputerName != nil {
+		shown := *patch.ShowComputerName
+		user.ShowComputerName = &shown
 	}
 	if err := ValidateUserRecord(user); err != nil {
 		return User{}, err

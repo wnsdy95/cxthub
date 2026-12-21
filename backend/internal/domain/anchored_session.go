@@ -347,8 +347,11 @@ type AnchoredSessionSummary struct {
 	Shared   bool   `json:"shared,omitempty"`
 	// UploaderName is the uploader's public handle, given with a session that
 	// is not the caller's: not every reader may read the member list.
-	UploaderName string    `json:"uploader_name,omitempty"`
-	UpdatedAt    time.Time `json:"updated_at"`
+	UploaderName string `json:"uploader_name,omitempty"`
+	// UploaderDisplayName is the name the uploader's profile shows, given
+	// with UploaderName.
+	UploaderDisplayName string    `json:"uploader_display_name,omitempty"`
+	UpdatedAt           time.Time `json:"updated_at"`
 	// ArchivedAt is set for an archived session. A list holds archived
 	// sessions too, so that the list of archived sessions can be shown;
 	// every other view leaves them out.

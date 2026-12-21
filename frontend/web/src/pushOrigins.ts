@@ -1,4 +1,5 @@
 import type { PushCollector, PushOrigin, PushOriginView } from './types';
+import { hiddenComputerNumber } from './computerName';
 
 /**
  * Where a commit without a session came from, as far as the server knows.
@@ -54,10 +55,13 @@ export function ownFailingCollectors(view: PushOriginView | undefined): PushColl
 /**
  * How a collector is named, by the first that holds: the name its member gave it; the title of the cloud session it
  * runs in, as the reader's list of sessions shows it; its machine's label, or for a cloud collector the session's short
- * identifier. `title` looks up a session's title; it gives nothing for a session the reader does not have.
+ * identifier. A computer whose name its member does not show is a hidden computer: it is named by whose it is and a
+ * short code (computerName.ts). `title` looks up a session's title; it gives nothing for a session the reader does not
+ * have.
  */
 export type CollectorLabel =
   | { kind: 'name' | 'title' | 'machine'; text: string }
+  | { kind: 'computer'; by: string; number: number }
   | { kind: 'cloud'; id: string }
   | { kind: 'none' };
 
@@ -67,6 +71,8 @@ export function collectorLabel(collector: PushCollector | undefined, title: (pro
   const titled = collector.session && title(collector.session.provider, collector.session.session_id);
   if (titled) return { kind: 'title', text: titled };
   if (collector.cloud) return { kind: 'cloud', id: collector.cloud };
+  const number = hiddenComputerNumber(collector.machine);
+  if (number !== null) return { kind: 'computer', by: collector.by_name || collector.by || '', number };
   if (collector.machine) return { kind: 'machine', text: collector.machine };
   return { kind: 'none' };
 }

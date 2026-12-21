@@ -66,15 +66,17 @@ func (service *IdentityService) UpdateAccount(ctx context.Context, user domain.U
 			return service.userPreferences.UpdateUserPreferences(ctx, user.ID, patch)
 		}
 		updated, err := service.mutateUpdateProfile(ctx, user, username, patch)
-		if err != nil || patch.ShowTokenActivity == nil {
+		if err != nil || (patch.ShowTokenActivity == nil && patch.ShowComputerName == nil) {
 			return updated, err
 		}
-		// Storing the user leaves the token activity setting as it was; it
-		// changes only as a preference, here in the same transaction.
+		// Storing the user leaves the token activity and computer name
+		// settings as they were; they change only as preferences, here in the
+		// same transaction.
 		if service.userPreferences == nil {
 			return domain.User{}, fmt.Errorf("%w: account preferences unavailable", domain.ErrConflict)
 		}
-		return service.userPreferences.UpdateUserPreferences(ctx, user.ID, domain.UserPreferencesPatch{ShowTokenActivity: patch.ShowTokenActivity})
+		return service.userPreferences.UpdateUserPreferences(ctx, user.ID, domain.UserPreferencesPatch{ShowTokenActivity: patch.ShowTokenActivity,
+			ShowComputerName: patch.ShowComputerName})
 	})
 }
 

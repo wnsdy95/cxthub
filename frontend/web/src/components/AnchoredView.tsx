@@ -20,6 +20,7 @@ import {
   type AnchoredBranchUse, type AnchoredCommitRow, type AnchoredHeldEntry, type AnchoredHeldGroup, type AnchoredIndex, type AnchoredRemote,
 } from '../anchoredSessions';
 import { layoutGitGraph, type GitRow } from '../anchoredGraph';
+import { computerText, hiddenComputerText } from '../computerName';
 import { collectorLabel, commitOrigin, mayRename, originNoteState, waitingPushes, ownFailingCollectors, pushOriginsByHead, type CommitOrigin } from '../pushOrigins';
 import { CollectorName, CollectorNaming, useCollectorText, WaitingSection, type CollectorContext } from './CollectorWaiting';
 import { gitWebUrl } from '../urls';
@@ -88,7 +89,9 @@ export function AnchoredView({ repo, member = true, manage = false, archived = f
   }), [repo.id, index, t, member, manage, archived]);
   const collectorText = (collector: PushCollector) => {
     const label = collectorLabel(collector, naming.title);
-    return label.kind === 'cloud' ? t('anchored.cloudCollector', { id: label.id }) : label.kind === 'none' ? '' : label.text;
+    if (label.kind === 'cloud') return t('anchored.cloudCollector', { id: label.id });
+    if (label.kind === 'computer') return hiddenComputerText(label.by || t('anchored.aMember'), label.number, t);
+    return label.kind === 'none' ? '' : label.text;
   };
   const heldChangesAt = index.held.changesAt;
   useEffect(() => anchoredHeldClock(heldChangesAt, heldNow, setHeldNow), [heldChangesAt, heldNow]);
@@ -185,10 +188,10 @@ export function AnchoredView({ repo, member = true, manage = false, archived = f
           {index.worktrees.map(worktree => {
             const on = shown.kind === 'worktree' && shown.name === worktree.name && (shown.machine ?? '') === worktree.machine;
             // The machine tells worktrees apart only when there is more than one.
-            const machine = machines > 1 ? worktree.machine : '';
+            const machine = machines > 1 ? computerText(worktree.machine, undefined, t('anchored.aMember'), t) : '';
             return (
               <li key={worktree.key}>
-                <AppLink className={`anchor-nav-item${on ? ' on' : ''}`} aria-current={on ? 'page' : undefined} title={[worktree.name, worktree.machine].filter(Boolean).join(' · ')}
+                <AppLink className={`anchor-nav-item${on ? ' on' : ''}`} aria-current={on ? 'page' : undefined} title={[worktree.name, computerText(worktree.machine, undefined, t('anchored.aMember'), t)].filter(Boolean).join(' · ')}
                   href={href({ kind: 'worktree', name: worktree.name, ...(worktree.machine ? { machine: worktree.machine } : {}) })}>
                   <span className="anchor-nav-name">{worktree.name}</span>
                   {(machine || worktree.removed) && (
@@ -540,7 +543,7 @@ function SessionCard({ summary, selection, index, href, children }: {
         {summary.sub && <span className="ref-badge">{t('anchored.subSession')}</span>}
         {summary.uncommitted?.unplaced && <span className="ref-badge pending">{t('anchored.unplaced')}</span>}
         {!summary.content && <span className="ref-badge archived">{t('anchored.noContentBadge')}</span>}
-        {summary.machine && <em>{summary.machine}</em>}
+        {summary.machine && <em>{computerText(summary.machine, summary.uploader_display_name || summary.uploader_name, t('anchored.aMember'), t)}</em>}
         {summary.started_at && <time dateTime={summary.started_at}>{when(summary.started_at, true)}</time>}
       </div>
       {/* What a record and a command are is said on hover, as on the session's own page. */}
@@ -1255,7 +1258,7 @@ function WorktreeDetail({ repo, index, notes, name, machine, href }: {
   return (
     <>
       <h5 className="anchor-detail-title">
-        {t('anchored.worktreeTitle')} <code>{name}</code> {machine && <em>{machine}</em>}{' '}
+        {t('anchored.worktreeTitle')} <code>{name}</code> {machine && <em>{computerText(machine, undefined, t('anchored.aMember'), t)}</em>}{' '}
         {worktree?.removed && <span className="ref-badge archived">{t('anchored.removedWorktree')}</span>}
       </h5>
       {worktree?.current && (

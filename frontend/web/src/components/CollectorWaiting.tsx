@@ -7,6 +7,7 @@ import { createContext, useContext, useEffect, useId, useState } from 'react';
 import type { PushCollector, PushOriginView } from '../types';
 import { clampWaitDays, collectorLabel, MAX_WAIT_DAYS, mayRename, mayStopWaiting, waitingPushes } from '../pushOrigins';
 import { anchoredShortSha } from '../anchoredSessions';
+import { hiddenComputerText } from '../computerName';
 import { useNameCollector, useSetPushOriginWait, useStopWaitingForCollector } from '../hooks';
 import { when } from '../timeFormat';
 import { useT } from '../i18n';
@@ -32,6 +33,7 @@ export function useCollectorText(): (collector: PushCollector | undefined) => st
     const label = collectorLabel(collector, title);
     switch (label.kind) {
       case 'cloud': return t('anchored.cloudCollector', { id: label.id });
+      case 'computer': return hiddenComputerText(label.by || t('anchored.aMember'), label.number, t);
       case 'none': return t('anchored.originSomeComputer');
       default: return label.text;
     }

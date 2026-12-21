@@ -280,7 +280,8 @@ func TestPushOriginWaiting(t *testing.T) {
 	second := CollectorReport{Machine: "vm", Cloud: &CollectorCloudSession{Provider: CloudProviderClaude, ID: "cse_02Second"}, ShortLived: true}
 	cloudA, _ := first.Heard("member-a", pushed.Add(-2*day))
 	cloudB, _ := second.Heard("member-a", pushed.Add(-8*day))
-	if cloudA.Machine == cloudB.Machine || cloudA.ID() == cloudB.ID() || !cloudA.ShortLived {
+	keyed := ComputerNames{Settings: map[string]ComputerNameSetting{"member-a": {Key: []byte("key-of-member-a-")}}}
+	if cloudA.Machine == cloudB.Machine || cloudA.ID(keyed) == cloudB.ID(keyed) || !cloudA.ShortLived {
 		t.Fatalf("two cloud sessions of one account share a collector: %#v %#v", cloudA, cloudB)
 	}
 	cloud := []ReportedCollector{cloudA, cloudB}
@@ -350,8 +351,19 @@ func TestCloudCollectorReport(t *testing.T) {
 	if old.Machine != "laptop" || old.Cloud != nil || old.ShortLived {
 		t.Fatalf("a report without a session: %#v", old)
 	}
-	if !ValidCollectorID(old.ID()) || ValidCollectorID("not-an-id") || old.ID() == collector.ID() {
-		t.Fatalf("collector IDs %q %q", old.ID(), collector.ID())
+	keyed := ComputerNames{Settings: map[string]ComputerNameSetting{"member-a": {Key: []byte("key-of-member-a-")}}}
+	if !ValidCollectorID(old.ID(keyed)) || ValidCollectorID("not-an-id") || old.ID(keyed) == collector.ID(keyed) {
+		t.Fatalf("collector IDs %q %q", old.ID(keyed), collector.ID(keyed))
+	}
+	// The ID is keyed with the account's key: without it there is none, and
+	// with another key it is another one, so it cannot be computed from the
+	// account and a guessed computer name.
+	if (ComputerNames{}).CollectorID("member-a", "laptop") != "" {
+		t.Fatal("an ID without the account's key")
+	}
+	other := ComputerNames{Settings: map[string]ComputerNameSetting{"member-a": {Key: []byte("another-key-....")}}}
+	if old.ID(other) == old.ID(keyed) {
+		t.Fatal("the ID does not depend on the key")
 	}
 	if !ValidCollectorName("") || !ValidCollectorName("Build box") || ValidCollectorName(" padded") ||
 		ValidCollectorName("two\nlines") || ValidCollectorName(strings.Repeat("n", CollectorNameLimit+1)) {
@@ -373,26 +385,49 @@ func TestPushCollectors(t *testing.T) {
 	cloud.StoppedAt, cloud.StoppedBy = &stopped, "member-a"
 	stored = append(stored, cloud)
 	handles := map[string]string{"member-a": "alice"}
-	given := map[string]string{stored[1].ID(): "Build box"}
+	shown := map[string]string{"member-a": "Alice"}
+	settings := map[string]ComputerNameSetting{"member-a": {Key: []byte("key-of-member-a-")}, "member-b": {Key: []byte("key-of-member-b-")}}
+	computers := func(reader string) ComputerNames { return ComputerNames{Reader: reader, Settings: settings} }
+	id := func(collector ReportedCollector) string { return collector.ID(computers("")) }
+	given := map[string]string{id(stored[1]): "Build box"}
+	desk := HiddenComputer(settings["member-b"].Key, "desk", 0)
 	want := []PushCollector{
-		{ID: stored[0].ID(), By: "alice", Machine: "laptop", Version: "1.2.3", HeardAt: at.UTC(), Failing: true, RunError: "the upload was refused", Own: true},
-		{ID: stored[1].ID(), Name: "Build box", Machine: "desk", Version: "1.2.2", HeardAt: at.Add(time.Hour).UTC()},
+		{ID: id(stored[0]), By: "alice", ByName: "Alice", Machine: "laptop", Version: "1.2.3", HeardAt: at.UTC(), Failing: true, RunError: "the upload was refused", Own: true},
+		// Another account's computer is hidden while it does not show its
+		// computers' names; the name its member gave it is shown.
+		{ID: id(stored[1]), Name: "Build box", Machine: desk, Version: "1.2.2", HeardAt: at.Add(time.Hour).UTC()},
 		// A cloud collector is shown by its session's short identifier, never
 		// by the key it is stored under.
-		{ID: cloud.ID(), Cloud: "01234567", HeardAt: at.UTC(), ShortLived: true, Stopped: true},
+		{ID: id(cloud), Cloud: "01234567", HeardAt: at.UTC(), ShortLived: true, Stopped: true},
 	}
-	if got := PushCollectors(stored, "member-a", handles, given); !reflect.DeepEqual(got, want) {
+	if !IsHiddenComputer(desk) {
+		t.Fatalf("hidden computer %q", desk)
+	}
+	if got := PushCollectors(stored, computers("member-a"), handles, shown, given); !reflect.DeepEqual(got, want) {
 		t.Fatalf("to its owner\n got %#v\nwant %#v", got, want)
 	}
 	want[0].RunError, want[0].Own = "", false
-	if got := PushCollectors(stored, "member-c", handles, given); !reflect.DeepEqual(got, want) {
+	want[0].Machine = HiddenComputer(settings["member-a"].Key, "laptop", 0)
+	if got := PushCollectors(stored, computers("member-c"), handles, shown, given); !reflect.DeepEqual(got, want) {
 		t.Fatalf("to another member\n got %#v\nwant %#v", got, want)
 	}
+	// member-b shows its computers' names: every reader who is told the
+	// collectors is told it.
+	settings["member-b"] = ComputerNameSetting{Shown: true, Key: settings["member-b"].Key}
+	want[1].Machine = "desk"
+	if got := PushCollectors(stored, computers("member-c"), handles, shown, given); !reflect.DeepEqual(got, want) {
+		t.Fatalf("to another member, the names shown\n got %#v\nwant %#v", got, want)
+	}
 	want = []PushCollector{{HeardAt: at.UTC(), Failing: true}, {HeardAt: at.Add(time.Hour).UTC()}, {HeardAt: at.UTC(), ShortLived: true, Stopped: true}}
-	if got := PushCollectors(stored, "", handles, given); !reflect.DeepEqual(got, want) {
+	if got := PushCollectors(stored, computers(""), handles, shown, given); !reflect.DeepEqual(got, want) {
 		t.Fatalf("to a reader who is not signed in\n got %#v\nwant %#v", got, want)
 	}
-	if none := PushCollectors(nil, "member-a", handles, given); none == nil || len(none) != 0 {
+	// An account the server does not know: no ID and no computer.
+	unknown := PushCollectors([]ReportedCollector{{Account: "member-x", Machine: "laptop", HeardAt: at}}, computers("member-c"), handles, shown, given)
+	if unknown[0].ID != "" || unknown[0].Machine != "" {
+		t.Fatalf("a collector of an unknown account: %#v", unknown[0])
+	}
+	if none := PushCollectors(nil, computers("member-a"), handles, shown, given); none == nil || len(none) != 0 {
 		t.Fatalf("no collectors: %#v", none)
 	}
 }

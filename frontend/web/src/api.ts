@@ -107,7 +107,7 @@ async function call<T>(method: string, path: string, body?: unknown, idpToken?: 
 }
 
 /** The fields of PATCH /me; each one present is changed. */
-export type UserPatch = { username?: string; nickname?: string; avatar?: string; locale?: string; show_token_activity?: boolean };
+export type UserPatch = { username?: string; nickname?: string; avatar?: string; locale?: string; show_token_activity?: boolean; show_computer_name?: boolean };
 
 const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/;
 

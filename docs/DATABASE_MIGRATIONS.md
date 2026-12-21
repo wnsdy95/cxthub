@@ -55,10 +55,10 @@ and offline tooling; production roots do not receive its apply capability.
 
 ## Current release catalog
 
-This source release requires the complete 203-file SQL bundle, from
-`0001_init.sql` through `0204_public_storage_out_of_space.sql` (0186 is not used).
+This source release requires the complete 204-file SQL bundle, from
+`0001_init.sql` through `0205_computer_name_setting.sql` (0186 is not used).
 Its catalog digest is
-`e85e172b4e03c5496b7177513557bf392f36cd2b35036479862d0cef384fe950`, matching
+`428f428e17de9da6a595ac27f32685b1d36d7dbf1cd4fb35011e4f38f533fed3`, matching
 `releasedMigrationCatalogSHA256` in
 `backend/internal/adapters/store/migration_manifest.go`. Ship that exact bundle
 with the corresponding API, MCP, worker and operator artifacts. The current
@@ -227,6 +227,16 @@ counts a space again when one of its repositories is made public or private.
 A repository's own account is unchanged. Last, every measured space with a
 public repository is counted again once (one `visibility.changed` row in its
 ledger). Follow [Upgrading to 0204](#upgrading-to-0204).
+
+**`0205_computer_name_setting.sql` only adds; it destroys nothing and changes
+no stored report.** It adds three columns to `users`: `show_computer_name`
+(`false` in every row), `computer_key` (a random UUID in each row) and
+`computer_numbers` (the number of each computer the person already uploaded
+from, filled by the migration). With them, the server tells other readers a
+person's computer names only when that person shows them, and "alex's
+computer 2" otherwise. Because the key's default is volatile, adding it
+rewrites `users` once under the lock `ALTER TABLE` takes. Follow
+[Upgrading to 0205](#upgrading-to-0205).
 
 There is no automatic destructive schema downgrade. Do not remove Codex
 settings, edit migration receipts, rewrite historical SQL, or point an old
@@ -870,6 +880,81 @@ with its owners and rights, rotate the epoch of every restored repository as
 for [Upgrading to 0171](#upgrading-to-0171), and start the previous release
 against it. What was written after the backup is lost; the usage comes back
 when each cxt uploads its sessions again.
+
+### Upgrading to 0205
+
+A database that holds 0204 needs only 0205. cxt sends the name of the computer
+it runs on (the machine label) with each session, worktree list and collector
+report, and that name often holds its owner's real name. From this release the
+server tells it to other readers only while its uploader's new account setting
+**Show my computer's name on my sessions** is on. It is off by default. Other
+readers are told a keyed identifier instead (`computer-`, the computer's
+number and a dash, and 12 hexadecimal digits made with the uploader's
+`computer_key`), which the web app shows as "alex's computer" or "alex's
+computer 2". A collector's `id` is keyed the same way. What 0205 does:
+
+- `users.show_computer_name BOOLEAN NOT NULL DEFAULT false`: every existing
+  person starts hidden, which is the new default;
+- `users.computer_key UUID NOT NULL DEFAULT gen_random_uuid()`: each existing
+  row is given its own random key. The default is volatile, so `ALTER TABLE`
+  rewrites `users` once under an `ACCESS EXCLUSIVE` lock bounded by
+  `lock_timeout` (5 s). To estimate it beforehand:
+  `SELECT pg_size_pretty(pg_total_relation_size('users')), count(*) FROM users;`
+- `users.computer_numbers JSONB NOT NULL DEFAULT '{}'`: for each person, the
+  keyed digest of each computer (never its name) and its number, 1 for the
+  first one the server saw. The migration numbers the computers already
+  known, in the order of the first session uploaded from each and the first
+  report of each collector (cloud sessions are not counted), with
+  `hmac()` of `pgcrypto`, which `0001` installs. It reads `anchored_sessions`
+  and `reported_collectors` once, under the same lock. The server numbers a
+  new computer when it is first uploaded from, and never renumbers one.
+
+No stored report, worktree list, collector, name or audit entry is changed:
+the setting applies when the data is read. It needs no runtime rights script,
+because rights on `users` are given on the whole table. In order, in the
+maintenance window with every API, MCP and worker process stopped (the
+offline sequence above):
+
+1. Take the backup the offline sequence requires.
+2. Apply the migrations with this release's operator image
+   (`cxt-admin migrate --apply`, as the migration principal).
+3. Start this release's API, MCP and worker. Each verifies the 204-file
+   catalog, and a server of the previous release refuses the database.
+
+The web app can go first. The new web app on an older server shows no
+setting, because the server does not send `show_computer_name`, names people
+by their username where the server sends no `uploader_display_name` or
+`by_name`, and shows what the older server sends: no computer on another
+person's session, and the collectors' names as before, until this release's
+API is running. An older web app on this server shows the hidden identifier
+(`computer-1-…`) where a name was, so do not leave the old web app in front of
+this release's API.
+
+An API, MCP or worker of the previous release refuses to start once 0205 is
+applied (the database holds a migration its image does not know). One that is
+already running keeps running until it restarts, but that is the unproven
+mixed-version state the offline sequence rules out, and a platform restart
+would then leave the service down. Stop them before step 1, as above.
+Rolling back to the previous release's API after 0205 is therefore not a
+redeploy: fix forward, or restore the backup of step 1 with the previous
+release (see [Failure and rollback](#failure-and-rollback)). No cxt release is needed: every cxt keeps
+sending the machine label. Collector IDs change once with this release, and a
+web page left open over the deploy reads them again on its next refresh. To
+check afterwards:
+
+```sql
+SELECT version FROM schema_migrations WHERE version = '0205_computer_name_setting.sql';
+SELECT count(*), count(*) FILTER (WHERE show_computer_name), count(DISTINCT computer_key),
+       count(*) FILTER (WHERE computer_numbers <> '{}') FROM users;
+```
+
+The second query shows every user, 0 shown, as many distinct keys as users,
+and the number of people who uploaded from a computer.
+
+0205 is not undone by editing the migration history. Since it only adds, a
+fault in this release is fixed forward. If the previous release must run
+again, restore the backup of step 1 as for earlier releases. The settings
+people changed after the backup are lost.
 
 ### Upgrading to 0204
 

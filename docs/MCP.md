@@ -127,8 +127,9 @@ segment read or, on the first page of a whole session, for each part as
 `unknown`), `session_url` when the report names the cloud session (in another
 account's session only where the part's own commit names it in its
 `Claude-Session:` trailer), and
-`computer` only in the caller's own sessions and only when its CLI was told
-to send it (`cxt config segments.computer on`). `made_by_session` is the cloud
+`computer` only when the uploader's CLI was told to send it (`cxt config
+segments.computer on`), and in another account's session only while that
+account shows its computers' names (an account setting, off by default). `made_by_session` is the cloud
 session a commit's `Claude-Session:` trailer names. A report from before these
 fields carries none of them. See [the CLI guide](https://github.com/wnsdy95/cxthub/blob/main/docs/CLI.md#where-each-segment-was-worked).
 

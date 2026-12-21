@@ -442,7 +442,7 @@ func TestAReaderWithoutAnAccountReadsWhatIsOpen(t *testing.T) {
 	}
 	seen, err := service.GetAnchoredSession(visitor, repo, domain.ProviderClaude, "session-1")
 	if err != nil || !reflect.DeepEqual(seen, theirs) || seen.Body.Segments[0].Hidden || !seen.Body.Segments[1].Hidden || seen.Body.Uncommitted != nil ||
-		seen.Body.Machine != "" || len(seen.Body.Content.Parts) != 0 || len(seen.Body.AgentCalls) != 0 {
+		!domain.IsHiddenComputer(seen.Body.Machine) || len(seen.Body.Content.Parts) != 0 || len(seen.Body.AgentCalls) != 0 {
 		t.Fatalf("what a reader without an account reads: %+v %v", seen.Body, err)
 	}
 	listed, err := service.ListAnchoredSessions(visitor, repo)

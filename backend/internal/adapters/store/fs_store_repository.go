@@ -235,13 +235,13 @@ func readJSON(path string, v any) error {
 // --- User ---
 
 // UpsertUser stores a user's identity and display settings. The token
-// activity setting stays as it is stored, as in PostgreSQL: it changes only
-// as a preference (UpdateUserPreferences).
+// activity and computer name settings stay as they are stored, as in
+// PostgreSQL: they change only as preferences (UpdateUserPreferences).
 func (s *FSStore) UpsertUser(_ context.Context, user domain.User) error {
-	user.ShowTokenActivity = nil
+	user.ShowTokenActivity, user.ShowComputerName = nil, nil
 	var stored domain.User
 	if readJSON(filepath.Join(s.usersDir(), opaqueName(user.ID)+".json"), &stored) == nil && stored.ID == user.ID {
-		user.ShowTokenActivity = stored.ShowTokenActivity
+		user.ShowTokenActivity, user.ShowComputerName = stored.ShowTokenActivity, stored.ShowComputerName
 	}
 	return s.writeUser(user)
 }

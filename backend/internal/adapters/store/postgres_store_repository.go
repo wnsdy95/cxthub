@@ -41,10 +41,26 @@ func (s *PostgresStore) RepositoryOrganizationAccess(ctx context.Context, id, ac
 // pgUserColumns are the columns of a user, in the order pgUserFields scans
 // them; pgUserFields reads show_token_activity into the user only where it
 // differs from the default, so that nil means the default in every store.
-const pgUserColumns = `id, email, name, COALESCE(username,''), COALESCE(nickname,''), COALESCE(avatar,''), COALESCE(locale,''), created_at, show_token_activity`
+const pgUserColumns = `id, email, name, COALESCE(username,''), COALESCE(nickname,''), COALESCE(avatar,''), COALESCE(locale,''), created_at, show_token_activity, show_computer_name`
 
 func pgUserFields(u *domain.User) []any {
-	return []any{&u.ID, &u.Email, &u.Name, &u.Username, &u.Nickname, &u.Avatar, &u.Locale, &u.CreatedAt, pgTokenActivitySetting{u}}
+	return []any{&u.ID, &u.Email, &u.Name, &u.Username, &u.Nickname, &u.Avatar, &u.Locale, &u.CreatedAt, pgTokenActivitySetting{u}, pgComputerNameSetting{u}}
+}
+
+// pgComputerNameSetting scans users.show_computer_name into a user, as
+// pgTokenActivitySetting does: nil is the default.
+type pgComputerNameSetting struct{ user *domain.User }
+
+func (setting pgComputerNameSetting) Scan(value any) error {
+	shown, ok := value.(bool)
+	if !ok {
+		return fmt.Errorf("%w: show_computer_name is not a boolean", domain.ErrIntegrity)
+	}
+	setting.user.ShowComputerName = nil
+	if shown != domain.DefaultShowComputerName {
+		setting.user.ShowComputerName = &shown
+	}
+	return nil
 }
 
 // pgTokenActivitySetting scans users.show_token_activity into a user.
@@ -63,8 +79,9 @@ func (setting pgTokenActivitySetting) Scan(value any) error {
 }
 
 // UpsertUser stores a user's identity and display settings. It never writes
-// show_token_activity: a new user gets the column's default, and the setting
-// changes only as a preference (UpdateUserPreferences).
+// show_token_activity, show_computer_name or computer_key: a new user gets
+// the columns' defaults, and the settings change only as preferences
+// (UpdateUserPreferences).
 func (s *PostgresStore) UpsertUser(ctx context.Context, u domain.User) error {
 	if err := domain.ValidateUserRecord(u); err != nil {
 		return err
