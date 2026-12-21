@@ -136,6 +136,7 @@ Thumbs.db
 !/docs/REPOSITORY_DISTRIBUTION.md
 !/docs/TELEMETRY.md
 !/docs/DATABASE_MIGRATIONS.md
+!/docs/SUSPECTED_SECRETS.md
 
 # Local operator setup guide; do not include in the public repository.
 /docs/GITHUB_CONNECTIONS_SETUP.md
