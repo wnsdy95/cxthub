@@ -1,6 +1,9 @@
 package domain
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
 
 func TestUploadPathsHidesCheckoutsAndHomeOnEveryOS(t *testing.T) {
 	cases := []struct {
@@ -122,5 +125,38 @@ func TestUploadPathsWithoutRootsOrHome(t *testing.T) {
 	}
 	if got := NewUploadPaths([]string{"", "/"}, "").Hide("/a/b"); got != "/a/b" {
 		t.Fatalf("an empty or one-letter root hid %q", got)
+	}
+}
+
+// withoutLocalPathsPlain is WithoutLocalPaths without the checks that keep
+// its expressions off text they cannot match.
+func withoutLocalPathsPlain(text string, homes ...string) string {
+	for _, home := range append(append([]string(nil), homes...), wellKnownHomes...) {
+		text = withoutHome(text, home)
+	}
+	text = encodedFolderName.ReplaceAllString(text, "${1}<project>")
+	text = withoutAnyHome(driveHome, text)
+	return withoutAnyHome(unixHome, text)
+}
+
+// The checks before the expressions change nothing they write.
+func TestWithoutLocalPathsWritesWhatThePlainExpressionsWrite(t *testing.T) {
+	pieces := []string{"/Users/alex", "/Users/alex/", "/Users/Shared/x", "/users/bo/", "/Uſers/cy/", "/home/dee/", "/home", "/root/",
+		"C:\\Users\\eve\\", "c:/users/fay/", "C:\\\\Users\\\\gus\\\\", "/c/Users/hal/", "/mnt/d/users/ida/", "-Users-alex-code-repo",
+		"-home-dee-x", "C--Users-eve-y", "//", "/", "\\", " ", "\n", ".", "~", "-", "app/home/page.tsx", "users", "Users", "home", "x", "\"", "é"}
+	var seed uint32 = 1
+	next := func(n int) int {
+		seed = seed*1664525 + 1013904223
+		return int(seed>>8) % n
+	}
+	for round := 0; round < 20000; round++ {
+		var b strings.Builder
+		for range 1 + next(12) {
+			b.WriteString(pieces[next(len(pieces))])
+		}
+		text := b.String()
+		if got, want := WithoutLocalPaths(text, "/Users/alex"), withoutLocalPathsPlain(text, "/Users/alex"); got != want {
+			t.Fatalf("%q: %q, the plain expressions %q", text, got, want)
+		}
 	}
 }

@@ -113,10 +113,16 @@ type masks struct {
 // hidePaths hides the local paths in s, except in a data: URL, whose bytes
 // are no text.
 func hidePaths(paths *domain.UploadPaths, s string) string {
-	if strings.HasPrefix(s, "data:") && strings.Contains(s[:min(len(s), 128)], ";base64,") {
+	if dataURI(s) {
 		return s
 	}
 	return paths.Hide(s)
+}
+
+// dataURI reports whether s is the bytes of a file written as a data: URI,
+// whose paths hidePaths leaves as they are.
+func dataURI(s string) bool {
+	return strings.HasPrefix(s, "data:") && strings.Contains(s[:min(len(s), 128)], ";base64,")
 }
 
 func scrubEvents(input []domain.Event, m masks) []domain.Event {
@@ -182,6 +188,50 @@ func UploadPathsFor(repoRoot string) *domain.UploadPaths {
 	return domain.NewUploadPaths(roots, home)
 }
 
+// scrubStandardNeeds holds, for a standard pattern with no literal text to
+// begin with (which regexp would search for itself), a check for text every
+// one of its matches holds, so that a text without it is not searched with
+// the expression: "bearer" in any case (no letter of it has a form outside
+// ASCII that (?i) takes for it), and "://". A pattern is known by its
+// expression; one that is changed loses its check and is searched as before.
+var scrubStandardNeeds = func() []func(string) bool {
+	bySource := map[string]func(string) bool{
+		`(?i)\b(bearer\s+)[A-Za-z0-9._~+/=-]{16,}`:               func(s string) bool { return containsFoldASCII(s, "bearer") },
+		"\\b([a-z][a-z0-9+.-]*://[^/\\s:@\"'`]+:)[^@/\\s\"'`]+@": func(s string) bool { return strings.Contains(s, "://") },
+	}
+	needs := make([]func(string) bool, len(scrubStandardPatterns))
+	for i, p := range scrubStandardPatterns {
+		needs[i] = bySource[p.re.String()]
+	}
+	return needs
+}()
+
+// containsFoldASCII reports whether s holds word, a lower case ASCII word,
+// in any case.
+func containsFoldASCII(s, word string) bool {
+	upper := word[0] - ('a' - 'A')
+	for i := 0; i+len(word) <= len(s); i++ {
+		if c := s[i]; c != word[0] && c != upper {
+			continue
+		}
+		match := true
+		for j := 1; j < len(word); j++ {
+			c := s[i+j]
+			if c >= 'A' && c <= 'Z' {
+				c += 'a' - 'A'
+			}
+			if c != word[j] {
+				match = false
+				break
+			}
+		}
+		if match {
+			return true
+		}
+	}
+	return false
+}
+
 func maskString(s string, tier ScrubTier) string {
 	if s == "" {
 		return s
@@ -189,6 +239,9 @@ func maskString(s string, tier ScrubTier) string {
 	// ReplaceAllString copies even unmatched input. Avoid those full-text copies
 	// while keeping each exact pattern and its replacement order.
 	for i, p := range scrubStandardPatterns {
+		if need := scrubStandardNeeds[i]; need != nil && !need(s) {
+			continue
+		}
 		if scrubStandardMatchers[i].MatchString(s) {
 			s = p.re.ReplaceAllString(s, p.repl)
 		}

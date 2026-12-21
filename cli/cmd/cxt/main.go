@@ -221,11 +221,23 @@ func run(args []string) error {
 		}
 		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 		defer stop()
-		counter, err := newSuspectedCounter()
+		// --timings prints how long each step took to stderr: step names,
+		// durations and counts only.
+		var timings *delivcli.SuspectedTimings
+		var timed func(string, time.Duration, int)
+		if slices.Contains(args[2:], "--timings") {
+			timings = delivcli.NewSuspectedTimings()
+			timed = timings.Add
+		}
+		counter, err := newSuspectedCounter(timed)
 		if err != nil {
 			return err
 		}
-		return delivcli.RunSecretsSuspectedCount(ctx, counter, cwd, slices.Contains(args[2:], "--json"), os.Stdout)
+		err = delivcli.RunSecretsSuspectedCount(ctx, counter, cwd, slices.Contains(args[2:], "--json"), os.Stdout)
+		if timings != nil {
+			timings.Write(os.Stderr)
+		}
+		return err
 	}
 	// Process-level configuration resolves the shared repo root and environment
 	// overrides. Persisted remotes and authentication are loaded lazily by their

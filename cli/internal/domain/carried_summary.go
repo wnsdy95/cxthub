@@ -405,9 +405,20 @@ func WithoutLocalPaths(text string, homes ...string) string {
 	for _, home := range append(append([]string(nil), homes...), wellKnownHomes...) {
 		text = withoutHome(text, home)
 	}
-	text = encodedFolderName.ReplaceAllString(text, "${1}<project>")
-	text = withoutAnyHome(driveHome, text)
-	return withoutAnyHome(unixHome, text)
+	// Each expression runs only on text that holds what all its matches hold:
+	// -Users- or -home-; users, in any case, before a separator (a long s,
+	// which (?i) also takes for s, is looked at as one); or /home/.
+	if strings.Contains(text, "-Users-") || strings.Contains(text, "-home-") {
+		text = encodedFolderName.ReplaceAllString(text, "${1}<project>")
+	}
+	users := func() bool { return holdsUsersFolder(text) || strings.Contains(text, "\u017f") }
+	if users() {
+		text = withoutAnyHome(driveHome, text)
+	}
+	if users() || strings.Contains(text, "/home/") {
+		text = withoutAnyHome(unixHome, text)
+	}
+	return text
 }
 
 // sharedFolders are folders under /Users or C:\Users that hold no account:

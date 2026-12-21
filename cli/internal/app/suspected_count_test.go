@@ -5,6 +5,7 @@ import (
 	"errors"
 	"reflect"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/wnsdy95/cxthub-cli/internal/domain"
@@ -16,11 +17,14 @@ import (
 type suspectedContentFake struct {
 	text  map[string]string
 	fail  map[string]bool
+	mu    sync.Mutex
 	asked []string
 }
 
 func (f *suspectedContentFake) ReadSessionParts(_ context.Context, root string, records domain.SessionRecordRanges, ids []string, from domain.SessionPartResume) (domain.SessionPartsRead, error) {
+	f.mu.Lock()
 	f.asked = append(f.asked, string(records.Provider)+" "+records.ID+" "+strings.Join(ids, ","))
+	f.mu.Unlock()
 	if f.fail[records.ID] {
 		return domain.SessionPartsRead{}, errors.New("unreadable")
 	}
@@ -50,18 +54,36 @@ func TestSuspectedCountCountsEveryToolsSessions(t *testing.T) {
 	service := NewSuspectedCountService(NewSegmentReportService(git, claude, codex), map[domain.ProviderKind]outbound.SessionContentSource{
 		domain.ProviderClaude: content, domain.ProviderCodex: content,
 	}, SuspectedFilters{
-		Find: func(doc domain.CIRDocument, root string) map[string]string {
+		Find: func(doc domain.CIRDocument, root string) map[string]SuspectedHit {
 			if root != "/work/app" {
-				t.Fatalf("read at %q", root)
+				t.Errorf("read at %q", root)
 			}
-			found := map[string]string{}
-			for _, word := range strings.Fields(doc.Events[0].Blocks[0].Text) {
+			text := doc.Events[0].Blocks[0].Text
+			// Each session's text is seen in one place.
+			from := map[string]string{
+				"e:alpha a:beta r:path/to/x r:stand-in": "agent",
+				"e:alpha r:tracked a:listed":            "user",
+				"r:left a:beta":                         "command",
+			}[text]
+			found := map[string]SuspectedHit{}
+			for _, word := range strings.Fields(text) {
 				kind := map[string]string{"e": "env", "a": "assignment", "r": "run"}[word[:1]]
-				found[word[2:]] = kind
+				found[word[2:]] = SuspectedHit{Kind: kind, From: from}
 			}
 			return found
 		},
-		Kinds:       []string{"env", "assignment", "run"},
+		Kinds:   []string{"env", "assignment", "run"},
+		Sources: []string{"user", "agent", "command"},
+		Shape: func(kind, value string) string {
+			if kind != "run" {
+				return ""
+			}
+			if strings.Contains(value, "-") {
+				return "dashed"
+			}
+			return "plain"
+		},
+		Shapes:      []string{"plain", "dashed"},
 		PathLike:    func(value string) bool { return strings.Count(value, "/") >= 2 },
 		Placeholder: func(value string) bool { return value == "stand-in" },
 		Tracked: func(_ context.Context, root string, values []string) (map[string]bool, error) {
@@ -91,6 +113,16 @@ func TestSuspectedCountCountsEveryToolsSessions(t *testing.T) {
 	total := domain.SuspectedKindCount{Kind: "total", Found: 7, Sessions: 3, AfterPathLike: 6, AfterPlaceholder: 5, AfterTracked: 4, AfterRegistered: 3, RemainingSessions: 3}
 	if count.Total != total {
 		t.Fatalf("total %+v", count.Total)
+	}
+	// What is left, by the first place each string was seen in and, for a
+	// kind with shapes, by shape.
+	left := []domain.SuspectedLeft{
+		{Kind: "env", BySource: []domain.SuspectedBucket{{Name: "user", Count: 1, Sessions: 2}}},
+		{Kind: "assignment", BySource: []domain.SuspectedBucket{{Name: "agent", Count: 1, Sessions: 2}}},
+		{Kind: "run", ByShape: []domain.SuspectedBucket{{Name: "plain", Count: 1, Sessions: 1}}, BySource: []domain.SuspectedBucket{{Name: "command", Count: 1, Sessions: 1}}},
+	}
+	if count.Version != domain.SuspectedCountVersion || !reflect.DeepEqual(count.Left, left) {
+		t.Fatalf("version %d left:\n%+v\nwant\n%+v", count.Version, count.Left, left)
 	}
 	if want := []string{"alpha", "beta", "left", "listed", "path/to/x", "stand-in", "tracked"}; !reflect.DeepEqual(trackedAsked, want) {
 		t.Fatalf("tracked asked about %v", trackedAsked)

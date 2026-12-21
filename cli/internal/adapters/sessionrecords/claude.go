@@ -40,6 +40,9 @@ type ClaudeRecords struct {
 	projects string
 	// cache is the directory of the read cache; empty reads every file anew.
 	cache string
+	// narrow decodes only the files whose folders a scan finds in the
+	// repository (claude_scan.go), several at a time.
+	narrow bool
 }
 
 // NewClaudeRecords reads the session files under the given projects directory.
@@ -50,6 +53,16 @@ func NewClaudeRecords(projects string) *ClaudeRecords { return &ClaudeRecords{pr
 // nothing is written anywhere.
 func (r *ClaudeRecords) WithCache(dir string) *ClaudeRecords {
 	r.cache = dir
+	return r
+}
+
+// Narrowed decodes only the session files a scan of their working folders
+// finds in the repository, and decodes those several at a time. It gives
+// the sessions of the repository that reading every file gives; what it
+// leaves out are the files of other folders, with what could not be read in
+// them. It writes nothing anywhere.
+func (r *ClaudeRecords) Narrowed() *ClaudeRecords {
+	r.narrow = true
 	return r
 }
 
@@ -336,6 +349,19 @@ func (r *ClaudeRecords) ReadSessionRecords(ctx context.Context, scope domain.Ses
 	}
 
 	inScope := newScopeMemo(scope)
+	var decoded []claudeFile
+	skipSub := map[string]bool{}
+	if r.narrow {
+		subPaths := make([]string, 0, len(order))
+		for _, key := range order {
+			subPaths = append(subPaths, groups[key].file.path)
+		}
+		sessions, skipSub = narrowClaudeFiles(sessions, subPaths, inScope)
+		decoded = make([]claudeFile, len(sessions))
+		claudeEach(len(sessions), func(index int) {
+			decoded[index] = r.read(sessions[index], wanted)
+		})
+	}
 	// One session can be written into files under several project folders:
 	// Claude Code begins a new file under another folder when the session
 	// goes on from another working folder, starting it with a copy of
@@ -346,13 +372,17 @@ func (r *ClaudeRecords) ReadSessionRecords(ctx context.Context, scope domain.Ses
 	// not bring that work here, nor take this work there.
 	files := map[string][]claudeFile{}
 	var ids []string
-	for _, path := range sessions {
+	for index, path := range sessions {
 		if err := ctx.Err(); err != nil {
 			return domain.SessionRecordBatch{}, err
 		}
 		id := strings.TrimSuffix(filepath.Base(path), ".jsonl")
 		if _, seen := files[id]; !seen {
 			ids = append(ids, id)
+		}
+		if decoded != nil {
+			files[id] = append(files[id], decoded[index])
+			continue
 		}
 		files[id] = append(files[id], r.read(path, wanted))
 	}
@@ -383,6 +413,9 @@ func (r *ClaudeRecords) ReadSessionRecords(ctx context.Context, scope domain.Ses
 			return domain.SessionRecordBatch{}, err
 		}
 		group := groups[key]
+		if skipSub[group.file.path] {
+			continue
+		}
 		file := r.read(group.file.path, nil)
 		session := domain.RecordedSession{
 			Provider: domain.ProviderClaude, ID: group.file.agent, Sub: true, Parent: group.parent,

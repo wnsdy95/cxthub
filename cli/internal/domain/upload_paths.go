@@ -101,6 +101,12 @@ func driveCaseSpellings(spellings []string) []string {
 // Hide writes the paths in text as UploadPaths says: checkout roots first,
 // the longest first, then the home folder.
 func (p *UploadPaths) Hide(text string) string {
+	return p.HideHomes(p.HideRoots(text))
+}
+
+// HideRoots is the first step of Hide: the checkout roots, the longest
+// first.
+func (p *UploadPaths) HideRoots(text string) string {
 	if p == nil || text == "" {
 		return text
 	}
@@ -108,6 +114,16 @@ func (p *UploadPaths) Hide(text string) string {
 		if strings.Contains(text, root) {
 			text = withoutRoot(text, root)
 		}
+	}
+	return text
+}
+
+// HideHomes is the second step of Hide: the home folders. It only takes out
+// text and writes ~ or <project> in its place, after the separator before
+// it, if any; it joins no two parts of the text.
+func (p *UploadPaths) HideHomes(text string) string {
+	if p == nil || text == "" {
+		return text
 	}
 	if mayHoldHome(text, p.homes) {
 		text = WithoutLocalPaths(text, p.homes...)

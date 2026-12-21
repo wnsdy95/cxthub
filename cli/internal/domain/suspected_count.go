@@ -14,7 +14,13 @@ type SuspectedCount struct {
 	Unread   int                  `json:"unread"`
 	Kinds    []SuspectedKindCount `json:"kinds"`
 	Total    SuspectedKindCount   `json:"total"`
+	// Left breaks down what remains of each kind, in the order of Kinds
+	// (version 2).
+	Left []SuspectedLeft `json:"left"`
 }
+
+// SuspectedCountVersion is the version of SuspectedCount's JSON form.
+const SuspectedCountVersion = 2
 
 // SuspectedKindCount counts the distinct strings one rule found, across the
 // repository's sessions, and what remains after each filter in turn.
@@ -35,4 +41,22 @@ type SuspectedKindCount struct {
 	// RemainingSessions is how many sessions hold at least one string that
 	// remains after every filter.
 	RemainingSessions int `json:"remaining_sessions"`
+}
+
+// SuspectedLeft breaks down the strings one rule found that remain after
+// every filter: by their shape, and by the place in a conversation they were
+// seen in. Each string is counted once in each breakdown, so each one's
+// counts add up to the rule's AfterRegistered.
+type SuspectedLeft struct {
+	Kind     string            `json:"kind"`
+	ByShape  []SuspectedBucket `json:"by_shape,omitempty"`
+	BySource []SuspectedBucket `json:"by_source"`
+}
+
+// SuspectedBucket is how many remaining strings are of one shape or were
+// seen in one place, and how many sessions hold them.
+type SuspectedBucket struct {
+	Name     string `json:"name"`
+	Count    int    `json:"count"`
+	Sessions int    `json:"sessions"`
 }

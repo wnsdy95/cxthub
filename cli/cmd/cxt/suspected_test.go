@@ -67,6 +67,9 @@ func TestSecretsSuspectedCountPrintsCountsOnlyAndWritesNothing(t *testing.T) {
 		"export AUTH_" + "TOKEN=" + tracked,
 		"export PRIVATE_" + "TOKEN=" + listed,
 		"token " + known,
+		// A token the standard scrub masks, after a secret name: its mark
+		// is no value.
+		"export GH_" + "TOKEN=" + known,
 	}, "\n")
 	line := func(kind, uuid, at string, content any) string {
 		raw, err := json.Marshal(map[string]any{"type": kind, "uuid": uuid, "sessionId": "secrets", "promptId": "s1", "timestamp": "2031-01-02T03:00:" + at + "Z", "cwd": repo, "gitBranch": "main", "message": map[string]any{"content": content}})
@@ -87,6 +90,10 @@ func TestSecretsSuspectedCountPrintsCountsOnlyAndWritesNothing(t *testing.T) {
 	before := segmentsTestTree(t, base)
 	asJSON := segmentsTestRun(t, "secrets", "suspected", "--count", "--json")
 	table := segmentsTestRun(t, "secrets", "suspected", "--count")
+	// --timings writes to standard error only.
+	if timed := segmentsTestRun(t, "secrets", "suspected", "--count", "--timings"); timed != table {
+		t.Fatalf("--timings changed the output:\n%s", timed)
+	}
 	if diff := segmentsTestTreeDiff(before, segmentsTestTree(t, base)); diff != "" {
 		t.Fatalf("the count changed a file in the repository or the home directory:\n%s", diff)
 	}
@@ -109,7 +116,7 @@ func TestSecretsSuspectedCountPrintsCountsOnlyAndWritesNothing(t *testing.T) {
 	if err := json.Unmarshal([]byte(asJSON), &count); err != nil {
 		t.Fatalf("output is not a count: %v\n%s", err, asJSON)
 	}
-	if count.Version != 1 || count.Tier != "standard" || count.Sessions < 1 {
+	if count.Version != domain.SuspectedCountVersion || count.Tier != "standard" || count.Sessions < 1 {
 		t.Fatalf("count = %+v", count)
 	}
 	kinds := map[string]domain.SuspectedKindCount{}
@@ -131,7 +138,20 @@ func TestSecretsSuspectedCountPrintsCountsOnlyAndWritesNothing(t *testing.T) {
 	if count.Total.Found != 6 || count.Total.AfterRegistered != 3 || count.Total.RemainingSessions != 1 {
 		t.Fatalf("total = %+v", count.Total)
 	}
-	if !strings.Contains(table, "random-looking string") || !strings.Contains(table, "total") {
-		t.Fatalf("table:\n%s", table)
+	// What is left of the random-looking strings: the run, from a
+	// person's message, of no separator.
+	for _, left := range count.Left {
+		if left.Kind != "entropy_run" {
+			continue
+		}
+		if len(left.ByShape) != 1 || left.ByShape[0] != (domain.SuspectedBucket{Name: "unbroken", Count: 1, Sessions: 1}) ||
+			len(left.BySource) != 1 || left.BySource[0] != (domain.SuspectedBucket{Name: "user_prompt", Count: 1, Sessions: 1}) {
+			t.Fatalf("left = %+v", left)
+		}
+	}
+	for _, want := range []string{"random-looking string", "total", "left in", "What is left of random-looking string", "a person's message"} {
+		if !strings.Contains(table, want) {
+			t.Fatalf("table has no %q:\n%s", want, table)
+		}
 	}
 }

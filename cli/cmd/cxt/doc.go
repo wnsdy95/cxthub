@@ -68,7 +68,7 @@
 //	                          apply team defaults, list backups, or restore a backup
 //	secrets push|pull [-p <passphrase>] [--remember] [--rotate (push only)] [--force (pull only)]
 //	                          share .cxtsecrets with end-to-end encryption
-//	secrets suspected --count [--json]
+//	secrets suspected --count [--json] [--timings]
 //	                          count the strings that look like secrets in this repository's sessions, without showing any
 //	hooks install|uninstall   manage Git hooks manually
 //	hooks install|uninstall --user

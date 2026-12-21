@@ -74,8 +74,8 @@ func TestSuspectedInDocLooksAfterTheStandardScrub(t *testing.T) {
 		{Kind: "message", Input: map[string]interface{}{"media_type": "image/png", "data": suspectedTestValue("image", 64)}},
 	}}
 	found := SuspectedInDoc(doc, t.TempDir())
-	if len(found) != 1 || found[run] != SuspectedEntropy {
-		t.Fatalf("found %d strings, kinds %v", len(found), kindsOf(found))
+	if len(found) != 1 || found[run].Kind != SuspectedEntropy {
+		t.Fatalf("found %d strings", len(found))
 	}
 }
 
@@ -138,5 +138,129 @@ func TestScrubOutputIsUnchangedByTheCount(t *testing.T) {
 	}
 	if got, err := ScrubPolicyFingerprint(root); err != nil || got != "8f7bdf3c86f32fb1545d60e2ad7329588908469504215112e7c2b87d92001bd1" {
 		t.Errorf("the fingerprint of the masking policy changed: %s %v", got, err)
+	}
+}
+
+// The finders that run the expressions only where they can match find what
+// the expressions find over the whole text.
+func TestSuspectedFindersMatchTheExpressions(t *testing.T) {
+	pieces := []string{"API_KEY", "TOKEN", "my_SECRET_X", "PASSWORD", "CREDENTIALS", "=", "='", "\"", "'", ":", ": ", " = ",
+		"password", "Password", "pwd", "api-key", "ApiKey", "access_key", "client_secret", "auth_token", "private-key", "token",
+		" ", "\t", "\n", "\f", "\r", "_", "-", "+", "/", ".", ",", ";", "«", "ſecret", "K", "é", "x", "Z9", "abc123", "-",
+		suspectedTestValue("a", 12), suspectedTestValue("b", 30), suspectedTestValue("c", 45), strings.Repeat("ab12", 12)}
+	seed := sha256.Sum256([]byte("finders"))
+	next := func(n int) int {
+		seed = sha256.Sum256(seed[:])
+		return int(seed[0])<<8 | int(seed[1])%n
+	}
+	for round := 0; round < 30000; round++ {
+		var b strings.Builder
+		for range 1 + next(30)%30 {
+			b.WriteString(pieces[next(len(pieces))%len(pieces)])
+		}
+		s := b.String()
+		if got, want := suspectedEnvMatches(s), scrubStrictPatterns[0].re.FindAllStringSubmatchIndex(s, -1); !reflect.DeepEqual(got, want) {
+			t.Fatalf("env %q: %v, want %v", s, got, want)
+		}
+		if got, want := suspectedAssignmentMatches(s), suspectedAssignmentRe.FindAllStringSubmatchIndex(s, -1); !reflect.DeepEqual(got, want) {
+			t.Fatalf("assignment %q: %v, want %v", s, got, want)
+		}
+		if got, want := suspectedEntropyRuns(s), entropyRunRe.FindAllString(s, -1); !reflect.DeepEqual(got, want) {
+			t.Fatalf("runs %q: %v, want %v", s, got, want)
+		}
+	}
+}
+
+// A value the standard scrub masked is not found again by the name before
+// it.
+func TestFindSuspectedSkipsWhatIsMasked(t *testing.T) {
+	found := map[string]SuspectedKind{}
+	FindSuspected(maskString("API_"+"TOKEN=gh"+"p_"+suspectedTestValue("masked", 40), ScrubStandard), found)
+	if len(found) != 0 {
+		t.Fatalf("found %d strings in masked text", len(found))
+	}
+}
+
+// suspectedReference is the count's search done the plain way: every text
+// with its paths hidden and the standard patterns masked, then each
+// expression run over all of it.
+func suspectedReference(doc domain.CIRDocument, repoRoot string) map[string]SuspectedKind {
+	found := map[string]SuspectedKind{}
+	paths := UploadPathsFor(repoRoot)
+	look := func(s string) string {
+		s = maskString(hidePaths(paths, s), ScrubStandard)
+		var assigned []string
+		add := func(value string, kind SuspectedKind) {
+			if strings.Contains(value, scrubMark) {
+				return
+			}
+			if kind != SuspectedEntropy {
+				assigned = append(assigned, value)
+			}
+			if earlier, ok := found[value]; ok && suspectedRank(earlier) <= suspectedRank(kind) {
+				return
+			}
+			found[value] = kind
+		}
+		for _, at := range scrubStrictPatterns[0].re.FindAllStringSubmatchIndex(s, -1) {
+			add(s[at[5]:at[1]], SuspectedEnv)
+		}
+		for _, at := range suspectedAssignmentRe.FindAllStringSubmatchIndex(s, -1) {
+			if value := s[at[2]:at[3]]; suspectedLettersAndDigits(value) {
+				add(value, SuspectedAssignment)
+			}
+		}
+		for _, run := range entropyRunRe.FindAllString(s, -1) {
+			if isLikelySecretRun(run) && !suspectedHoldsAny(run, assigned) {
+				add(run, SuspectedEntropy)
+			}
+		}
+		return s
+	}
+	scrubEvents(doc.Events, masks{text: look, media: func(s string) string { return s }})
+	return found
+}
+
+// The count's shortcuts (suspectedMayFind, the hiding of paths in two
+// steps, the finders) find what the plain search finds, in texts with the
+// repository's folders, home folders, names, keys and runs.
+func TestSuspectedInDocFindsWhatThePlainSearchFinds(t *testing.T) {
+	paths, options := LoadLocalPaths, LoadScrubOptions
+	t.Cleanup(func() { LoadLocalPaths, LoadScrubOptions = paths, options })
+	LoadLocalPaths = func(string) ([]string, string) { return []string{"/Users/dev/my.repo", "/tmp/wt-2"}, "/Users/dev" }
+	LoadScrubOptions = func(string) ScrubOptions { return ScrubOptions{} }
+	long, mixed := suspectedTestValue("long", 30), suspectedTestValue("mixed", 44)
+	pieces := []string{"/Users/dev/my.repo", "/Users/dev/my.repo/", "/Users/dev/my.repo/.claude/worktrees/x/", "/tmp/wt-2/src", "/Users/dev",
+		"/Users/other/x", "/home/someone/y", "C:\\Users\\dev\\z", "-Users-dev-my-repo", "~/", "=", "+", "/", "-", "_", ".", " ", "\n", "\"",
+		"TOKEN=", "API_KEY=", "password: ", "token", "Secret", "ſecret", "«redacted:x»", "gh" + "p_" + suspectedTestValue("gh", 36),
+		"https://app:" + suspectedTestValue("pw", 12) + "@host/x", "Bearer " + suspectedTestValue("bearer", 20),
+		long, mixed, long[:20], mixed[:25], "abcdefghij", "ABCDEFGHIJ", "0123456789", strings.Repeat("ab12", 11)}
+	seed := sha256.Sum256([]byte("in doc"))
+	next := func(n int) int {
+		seed = sha256.Sum256(seed[:])
+		return (int(seed[0])<<8 | int(seed[1])) % n
+	}
+	for round := 0; round < 3000; round++ {
+		var texts []string
+		for range 1 + next(4) {
+			var b strings.Builder
+			for range 1 + next(25) {
+				b.WriteString(pieces[next(len(pieces))])
+			}
+			texts = append(texts, b.String())
+		}
+		doc := domain.CIRDocument{Events: []domain.Event{
+			{Kind: domain.EventMessage, Role: "user", Blocks: []domain.ContentBlock{{Type: "text", Text: texts[0]}}},
+			{Kind: domain.EventToolCall, CallID: "c", ToolName: "shell", Input: map[string]any{"command": texts[len(texts)-1]}},
+			{Kind: domain.EventToolResult, CallID: "c", Output: texts[len(texts)/2]},
+		}}
+		want := suspectedReference(doc, "/Users/dev/my.repo")
+		got := map[string]SuspectedKind{}
+		for value, hit := range SuspectedInDoc(doc, "/Users/dev/my.repo") {
+			got[value] = hit.Kind
+		}
+		if !reflect.DeepEqual(got, want) {
+			t.Fatalf("texts %q: found %d strings, the plain search %d", texts, len(got), len(want))
+		}
 	}
 }
