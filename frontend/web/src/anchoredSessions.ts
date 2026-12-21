@@ -92,6 +92,27 @@ export interface AnchoredCommitRow extends GitNode {
   pulls: number[];
   merged?: number;
   /**
+   * How the pull request in `merged` became this commit when its branch is not among the commit's parents: `squash`,
+   * one commit made of them all, or `rebase`, its commits copied onto the base, this one the last. `mergedCommits` is
+   * how many commits the pull request lists.
+   */
+  mergeKind?: 'squash' | 'rebase';
+  mergedCommits?: number;
+  /** When the commit was written, as the remote lists it: a copy keeps it. */
+  authoredAt?: string;
+  /** The other commits the server stored with this one's author, author time and subject, among those listed here. */
+  copies?: string[];
+  /**
+   * What a rebase, a force-push or a cherry-pick made of this commit. `rebasedAs`: no branch holds this commit any
+   * more, and this is the copy that stands for it now. `earlier`: the earlier versions of this commit that `rebasedAs`
+   * names. `pickedAs`: a branch still holds this commit, and these copies were cherry-picked from it. `pickedFrom`:
+   * the commit this one was cherry-picked from.
+   */
+  rebasedAs?: string;
+  earlier?: string[];
+  pickedAs?: string[];
+  pickedFrom?: string;
+  /**
    * The sessions of the pull request merged as this commit, by key, each once: those with a segment that ends at one
    * of its other commits, the newest commit's first, leaving out a session that has a segment in `links`. A squash
    * leaves those commits out of the history of the branch it lands on, and stands for them. Absent when no other
@@ -412,6 +433,63 @@ function branchUse(row: AnchoredBranchRow, at?: string): AnchoredBranchUse {
   }) ?? row.current;
 }
 
+/**
+ * How a pull request whose branch is not among the parents of the commit it was merged as became that commit. A rebase
+ * copies the branch's newest commit, which keeps its author time and subject; a squash makes a new commit. The server's
+ * copies say so where it sends them; otherwise the two commits are compared, when the branch's newest is listed.
+ */
+function mergeKind(merged: AnchoredCommitRow, head: AnchoredCommitRow | undefined, headSha: string): 'squash' | 'rebase' {
+  if (merged.copies?.includes(headSha) || head?.copies?.includes(merged.sha)) return 'rebase';
+  if (head?.remote && head.authoredAt && head.authoredAt === merged.authoredAt && head.subject === merged.subject) return 'rebase';
+  return 'squash';
+}
+
+/**
+ * What a rebase, a force-push or a cherry-pick made of each listed commit, from the copies the server names. Of two
+ * copies the one committed earlier is the original. Where a branch still holds the original (it is reachable from a
+ * branch's newest commit among the listed commits) the copy was cherry-picked from it, and the graph joins the two with
+ * a dotted line while both lanes go on. Otherwise the original is an earlier version that a rebase or a force-push left:
+ * it is said to be rebased as the copy that stands for it now, the one a branch holds or else the newest, and the graph
+ * joins the newest earlier commit of its lane to that copy with a dotted line, where that lane ends. The commits of a
+ * merged pull request are left out: the merge stands for them.
+ */
+function copyRelations(commitBySha: Map<string, AnchoredCommitRow>, branches: RemoteBranch[], pulls: RemotePull[]): void {
+  const listed = (sha: string) => commitBySha.get(sha)?.remote === true;
+  const onBranch = new Set<string>();
+  const walk = branches.map(branch => branch.sha);
+  while (walk.length > 0) {
+    const sha = walk.pop()!;
+    if (onBranch.has(sha) || !listed(sha)) continue;
+    onBranch.add(sha);
+    walk.push(...commitBySha.get(sha)!.parents);
+  }
+  const mergedAway = new Set(pulls.filter(pull => pull.state === 'merged' && !pull.fork).flatMap(pull => pull.commits));
+  // A commit some listed commit names as a parent, or merged from, is not the newest of its lane.
+  const hasChild = new Set<string>();
+  for (const row of commitBySha.values()) for (const sha of [...row.parents, ...(row.mergedFrom ?? [])]) hasChild.add(sha);
+  const order = (row: AnchoredCommitRow) => time(row.at);
+  const later = (a: AnchoredCommitRow, b: AnchoredCommitRow) => order(a) > order(b) || (order(a) === order(b) && a.sha > b.sha);
+  for (const original of [...commitBySha.values()].sort((a, b) => a.sha.localeCompare(b.sha))) {
+    if (!original.remote || !original.copies || mergedAway.has(original.sha)) continue;
+    const copies = original.copies.filter(listed).map(sha => commitBySha.get(sha)!).filter(copy => later(copy, original));
+    if (copies.length === 0) continue;
+    const newest = copies.reduce((best, copy) => (later(copy, best) ? copy : best));
+    if (onBranch.has(original.sha)) {
+      original.pickedAs = copies.map(copy => copy.sha);
+      for (const copy of copies) {
+        copy.pickedFrom ??= original.sha;
+        if (copy.pickedFrom === original.sha) pushUnique(copy.joined ??= [], original.sha);
+      }
+      continue;
+    }
+    const held = copies.filter(copy => onBranch.has(copy.sha));
+    const now = held.length > 0 ? held.reduce((best, copy) => (later(copy, best) ? copy : best)) : newest;
+    original.rebasedAs = now.sha;
+    pushUnique(now.earlier ??= [], original.sha);
+    if (!hasChild.has(original.sha)) pushUnique(now.joined ??= [], original.sha);
+  }
+}
+
 export function buildAnchoredIndex(
   listed: AnchoredSessionSummary[], lifetimes: BranchLifetime[] = [],
   extra: { worktrees?: ReportedWorktree[]; remote?: AnchoredRemote; now?: number } = {},
@@ -436,7 +514,8 @@ export function buildAnchoredIndex(
   const commitBySha = new Map<string, AnchoredCommitRow>();
   for (const commit of remote?.commits ?? []) {
     commitBySha.set(commit.sha, { sha: commit.sha, parents: commit.parents, at: commit.committed_at, subject: commit.subject, links: [], remote: true,
-      author: commit.author_name ?? '', heads: [], pulls: [], ...(commit.head ? { pushHead: commit.head } : {}) });
+      author: commit.author_name ?? '', heads: [], pulls: [], ...(commit.head ? { pushHead: commit.head } : {}),
+      ...(commit.authored_at ? { authoredAt: commit.authored_at } : {}), ...(commit.copies?.length ? { copies: [...commit.copies] } : {}) });
   }
   for (const summary of summaries) {
     for (const commit of summary.commits) {
@@ -460,13 +539,17 @@ export function buildAnchoredIndex(
     const merged = pull.merge_sha ? commitBySha.get(pull.merge_sha) : undefined;
     if (merged) {
       merged.merged = pull.number;
-      // A squash or rebase leaves the branch out of the commit's parents: the graph joins them with a dotted line.
-      // Only a commit read from the remote has its parents, so only it can be told not to have the branch among them.
+      // A squash or rebase leaves the branch out of the commit's parents: the graph draws the branch merged into it all
+      // the same, and its lane ends there. Only a commit read from the remote has its parents, so only it can be told
+      // not to have the branch among them.
       if (pull.state === 'merged' && !pull.fork && merged.remote && pull.head_sha && pull.head_sha !== merged.sha && !merged.parents.includes(pull.head_sha)) {
-        (merged.joined ??= []).push(pull.head_sha);
+        (merged.mergedFrom ??= []).push(pull.head_sha);
+        merged.mergeKind = mergeKind(merged, commitBySha.get(pull.head_sha), pull.head_sha);
+        merged.mergedCommits = pull.commits.length;
       }
     }
   }
+  copyRelations(commitBySha, remote?.branches ?? [], pulls);
   // A commit a pull request was merged as, also by a squash, stands for that pull request's commits: it is named with
   // their sessions. Its own links stay what they are, so opening it shows what it showed before, and a session it has a
   // segment of is named by that segment, not counted a second time.

@@ -3,6 +3,7 @@ import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { I18nProvider, translate } from '../src/i18n/index.tsx';
+import { ko } from '../src/i18n/locales/ko';
 import { AnchoredView } from '../src/components/AnchoredView.tsx';
 import { EventStream } from '../src/components/EventStream.tsx';
 import { AgentExchangeContext } from '../src/components/AgentExchangeRow.tsx';
@@ -904,4 +905,51 @@ console.log('sessions tab: lists by worktree, branch and commit; a session opens
   assert.match(page, /<summary>12 sub-sessions<\/summary><ul class="anchor-sub"><li class="anchor-sub-more">Showing 10 of 12: [^<]*<button type="button" class="ghost mini">Show all 12<\/button><\/li><li>.*?Child commit/s);
   assert.equal(count(page, /child-\d\d-se/g), 20, 'ten are listed, each linked by its address and named in its tooltip');
   assert.doesNotMatch(page, /child-00-session/, 'the smallest without a commit waits');
+}
+
+// Merged work reads as merged: a squash merge meets main on a solid line at a merge node with a mark, and its row says
+// how it was merged. A rebased branch keeps its earlier version, joined to its copy by a dotted line; a cherry-pick is
+// joined to its original. Each relation is said in words, never by the line alone.
+{
+  const copy = (letter: string, minute: number, subject: string, authored: number, parents: string[], copies: string[] = []): RemoteCommit =>
+    ({ sha: sha(letter), parents: parents.map(sha), author_name: 'Dev', authored_at: at(authored), committed_at: at(minute), subject, ...(copies.length ? { copies: copies.map(sha) } : {}) });
+  // main: a - f (squash of pull request 8: b, c) - 4 (cherry-pick of p, which fix holds). topic: rebased from 1 onto f as 3.
+  const page: RemoteGitView = {
+    default_branch: 'main', synced_at: at(58),
+    branches: [{ name: 'main', sha: sha('4') }, { name: 'topic', sha: sha('3') }, { name: 'fix', sha: sha('9') }],
+    pulls: [{ number: 8, title: 'Parser', state: 'merged', head_ref: 'parser', head_sha: sha('c'), base_ref: 'main', merge_sha: sha('f'), commits: [sha('b'), sha('c')], updated_at: at(57) }],
+    commits: [copy('a', 1, 'Start', 1, []), copy('b', 2, 'Parse', 2, ['a']), copy('c', 3, 'Parse more', 3, ['b']), copy('1', 4, 'Topic work', 4, ['a'], ['3']),
+      copy('9', 5, 'Fix it', 5, ['a'], ['4']), copy('f', 6, 'Parser (#8)', 6, ['a']), copy('3', 7, 'Topic work', 4, ['f'], ['1']), copy('4', 8, 'Fix it', 5, ['f'], ['9'])],
+  };
+  const show = (selection?: AnchoredSelection) => {
+    const client = new QueryClient({ defaultOptions: { queries: { staleTime: Infinity } } });
+    client.setQueryData(['remote-git', repo.id], { pageParams: [''], pages: [page] });
+    client.setQueryData(['reported-worktrees', repo.id], []);
+    client.setQueryData(['anchored-notes', repo.id], []);
+    client.setQueryData(['me'], { id: 'alice-id', username: 'alice' });
+    client.setQueryData(['anchored-sessions', repo.id], []);
+    client.setQueryData(['branch-lifetimes', repo.id], []);
+    return renderToStaticMarkup(createElement(I18nProvider, null, createElement(QueryClientProvider, { client },
+      createElement(AnchoredView, { repo, selection, href: (target?: AnchoredSelection) => anchoredPath(repository, target) }))));
+  };
+  const html = show();
+  const row = (letter: string) => html.match(new RegExp(`<li class="anchor-commit-row"><a [^>]*data-commit="${letter}{40}".*?</li>`, 's'))?.[0] ?? '';
+  const squash = row('f');
+  assert.match(squash, /<span class="anchor-commit-subject"><span class="ref-badge" data-merge="squash">Squash-merged #8 · 2 commits<\/span>Parser \(#8\)<\/span>/);
+  assert.match(squash, /<g data-node="squash"><circle [^>]*fill="var\(--bg\)"[^>]*><\/circle><circle [^>]*><\/circle><path d="M [^"]+ Z" [^>]*><\/path><\/g>/, 'a merge node with the squash mark');
+  assert.match(squash, /<path d="M [^"]+" stroke="[^"]+" fill="none" data-merged="true"><\/path>/, 'the branch leaves the squash commit on a solid line');
+  assert.doesNotMatch(squash, /data-joined/);
+  assert.doesNotMatch(row('c'), /stroke-dasharray/, 'the branch\'s lane is solid down from where it was merged');
+  const earlier = row('1');
+  assert.match(earlier, /<\/a><span class="anchor-commit-rel"><span class="anchor-relation" data-relation="rebased">Rebased as <a [^>]*commit=3{40}"[^>]*><code>3{10}<\/code><\/a><\/span><\/span><\/li>/,
+    'the earlier version says what it was rebased as, with a link beside the row\'s own link');
+  assert.match(row('3'), /data-joined="true"[^>]*stroke-dasharray="4 3"|stroke-dasharray="4 3"[^>]*data-joined="true"/, 'the copy is joined to the earlier version by a dotted line');
+  assert.match(row('9'), /data-relation="picked-as">Cherry-picked as <a [^>]*><code>4{10}<\/code><\/a>/);
+  assert.match(row('4'), /data-relation="picked-from">Cherry-picked from <a [^>]*><code>9{10}<\/code><\/a>/);
+  assert.match(row('a'), /<circle cx="[^"]+" cy="23" r="4" fill="[^"]+"><\/circle>/, 'a commit with one parent keeps the plain dot');
+  // Opened, the copy names its earlier version.
+  assert.match(show({ kind: 'commit', sha: sha('3') }), /<p class="anchor-card-meta anchor-relations"><span class="anchor-relation" data-relation="earlier">Earlier version: <a [^>]*><code>1{10}<\/code><\/a><\/span><\/p>/);
+  assert.match(show({ kind: 'commit', sha: sha('f') }), /<p class="anchor-card-meta" data-merge="squash">Squash-merged #8 · 2 commits<\/p>/);
+  // In Korean too.
+  assert.equal(translate('ko', 'anchored.mergedRebase', { number: 40, count: 5 }), ko.anchored.mergedRebase.replace('{number}', '40').replace('{count}', '5'));
 }

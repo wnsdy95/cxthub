@@ -30,6 +30,10 @@ type remoteGitCommitView struct {
 	CommittedAt time.Time `json:"committed_at"`
 	Subject     string    `json:"subject"`
 	Head        string    `json:"head,omitempty"`
+	// Copies names the other stored commits with the same author time,
+	// author and subject: what a rebase, a force-push or a cherry-pick made
+	// of the commit, or what it was made from. Commit numbers only.
+	Copies []string `json:"copies,omitempty"`
 }
 
 // remoteGitCommitsView is a page of the commit list. Next is where the
@@ -80,7 +84,8 @@ func (s *Server) getRemoteGit(w http.ResponseWriter, r *http.Request) {
 	commits := remoteGitCommitsView{Commits: make([]remoteGitCommitView, 0, len(page.Commits))}
 	for _, commit := range page.Commits {
 		commits.Commits = append(commits.Commits, remoteGitCommitView{SHA: commit.SHA, Parents: append([]string{}, commit.Parents...),
-			AuthorName: commit.AuthorName, AuthoredAt: commit.AuthoredAt, CommittedAt: commit.CommittedAt, Subject: commit.Subject, Head: commit.Head})
+			AuthorName: commit.AuthorName, AuthoredAt: commit.AuthoredAt, CommittedAt: commit.CommittedAt, Subject: commit.Subject, Head: commit.Head,
+			Copies: append([]string(nil), page.Copies[commit.SHA]...)})
 	}
 	if page.Next != nil {
 		commits.Next = page.Next.String()

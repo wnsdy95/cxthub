@@ -719,6 +719,11 @@ components:
         committed_at: { type: string, format: date-time }
         subject: { type: string, maxLength: 1024, description: The first paragraph of the commit message on one line. }
         head: { type: string, pattern: '^[0-9a-f]{40}([0-9a-f]{24})?$', description: "The newest commit of the push the server was reading when it first stored this commit. The commit came with that push, and `/repos/{repoID}/push-origins` says where that push came from. Absent for a commit that was not stored while reading a push the server had just seen, as every commit of the first read of a repository." }
+        copies:
+          type: array
+          maxItems: 16
+          description: The other commits the server stored for the repository that have the same author, author time and subject. A rebase, a force-push or a cherry-pick made one of them from the other. Only commit numbers are given, and only of commits this list holds, on this page or another. Absent when there are none.
+          items: { type: string, pattern: '^[0-9a-f]{40}([0-9a-f]{24})?$' }
     RemoteGitCommits:
       type: object
       required: [commits]

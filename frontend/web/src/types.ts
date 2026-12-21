@@ -531,7 +531,13 @@ export interface AnchoredNote {
 export interface ReportedWorktree { machine?: string; name: string; branch?: string; removed: boolean; first_seen_at: string; last_seen_at: string }
 /** Commits, branches and pull requests as the server read them from the hosting provider. */
 /** `head` is the newest commit of the push the server was reading when it first stored the commit; absent when it came with no push the server saw. */
-export interface RemoteCommit { sha: string; parents: string[]; author_name?: string; authored_at: string; committed_at: string; subject: string; head?: string }
+/**
+ * `copies`: the other stored commits with the same author, author time and subject, which a rebase, a force-push or a
+ * cherry-pick made of this one, or this one of them. A server from before it does not send it.
+ */
+export interface RemoteCommit {
+  sha: string; parents: string[]; author_name?: string; authored_at: string; committed_at: string; subject: string; head?: string; copies?: string[];
+}
 /** A collector is the program of cxt that uploads sessions from one computer. `run_error` is given to its owner only; `by`, `machine` and `cxt_version` to signed-in readers only. */
 /**
  * A collector as the reader is told of it. `id` is given to a reader who is signed in. It is named by the first of

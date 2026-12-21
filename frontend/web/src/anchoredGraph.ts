@@ -5,18 +5,42 @@
 export interface GitNode {
   sha: string; parents: string[]; at: string;
   /**
+   * The newest commit of each pull request merged as this commit by squash or
+   * by rebase. Git does not list it as a parent, but the graph draws it as one:
+   * a solid line, where the branch's lane meets this commit and ends.
+   * Reachability (commitsNotOn) ignores it.
+   */
+  mergedFrom?: string[];
+  /**
    * Commits drawn joining this one with a dotted line though they are not
-   * its parents: the newest commit of a branch whose pull request was merged
-   * as this commit by squash or rebase. Reachability ignores them.
+   * its parents: an earlier version of this commit, which a rebase or a
+   * force-push left, or the commit it was cherry-picked from. Reachability
+   * ignores them.
    */
   joined?: string[];
 }
 
-/** The commits a node is drawn from: its parents, then the commits it joined that are not among them. */
-function edgesOf(node: GitNode, joins: boolean): { sha: string; soft: boolean }[] {
+/** Which edges besides the parents are laid out: none, the merges only, or the merges and the dotted joins. */
+type Extra = 'none' | 'merges' | 'all';
+
+/**
+ * The commits a node is drawn from: its parents, then the pull request heads it
+ * was merged from, then the commits it joined. Each commit once.
+ */
+function edgesOf(node: GitNode, extra: Extra): { sha: string; soft: boolean }[] {
   const parents = [...new Set(node.parents)];
-  const soft = joins ? [...new Set(node.joined ?? [])].filter(sha => sha !== node.sha && !parents.includes(sha)) : [];
-  return [...parents.map(sha => ({ sha, soft: false })), ...soft.map(sha => ({ sha, soft: true }))];
+  const seen = new Set([node.sha, ...parents]);
+  const edges = parents.map(sha => ({ sha, soft: false }));
+  const add = (shas: string[] | undefined, soft: boolean) => {
+    for (const sha of shas ?? []) {
+      if (seen.has(sha)) continue;
+      seen.add(sha);
+      edges.push({ sha, soft });
+    }
+  };
+  if (extra !== 'none') add(node.mergedFrom, false);
+  if (extra === 'all') add(node.joined, true);
+  return edges;
 }
 
 function time(value: string): number {
@@ -26,13 +50,14 @@ function time(value: string): number {
 
 /**
  * Children before their parents; among the commits that are ready, the newest
- * first. With `joins`, a commit also comes before the commits it joined.
+ * first. With `extra`, a commit also comes before the pull request heads it was
+ * merged from ('merges'), and before the commits it joined ('all').
  */
-export function orderGitNodes<Node extends GitNode>(nodes: Node[], joins = false): Node[] {
+export function orderGitNodes<Node extends GitNode>(nodes: Node[], extra: Extra = 'none'): Node[] {
   const byId = new Map(nodes.map(node => [node.sha, node]));
   const waiting = new Map<string, number>(nodes.map(node => [node.sha, 0]));
   for (const node of nodes) {
-    for (const { sha: parent } of edgesOf(node, joins)) {
+    for (const { sha: parent } of edgesOf(node, extra)) {
       if (byId.has(parent)) waiting.set(parent, waiting.get(parent)! + 1);
     }
   }
@@ -43,7 +68,7 @@ export function orderGitNodes<Node extends GitNode>(nodes: Node[], joins = false
     const node = ready.shift()!;
     ordered.push(node);
     let added = false;
-    for (const { sha: parent } of edgesOf(node, joins)) {
+    for (const { sha: parent } of edgesOf(node, extra)) {
       if (!byId.has(parent)) continue;
       const left = waiting.get(parent)! - 1;
       waiting.set(parent, left);
@@ -65,8 +90,10 @@ export interface GitRow<Node> {
   outgoing: (string | null)[];
   /** Other lanes that were waiting for this commit; they end here. */
   mergesIn: number[];
-  /** Lanes the second and later parents continue on. */
+  /** Lanes the second and later parents continue on, and the lanes of the pull requests merged as this commit. */
   branchesOut: number[];
+  /** Those of `branchesOut` that lead to a pull request's newest commit this commit was merged as by squash or rebase. */
+  mergedOut: number[];
   /** Lanes in `incoming` and `outgoing` that carry only a dotted line: the way to a commit this one or one above joined. */
   incomingSoft: boolean[];
   outgoingSoft: boolean[];
@@ -78,17 +105,25 @@ export interface GitRow<Node> {
 
 /**
  * Lays commits out in lanes the way `git log --graph` does. `pin` keeps one
- * line, usually the default branch, on the first lane. A commit's joined
- * commits are laid out like further parents on lanes marked soft; if they
- * would close a loop, they are left out and the graph is the plain one.
+ * line, usually the default branch, on the first lane. The pull request heads a
+ * commit was merged from are laid out like further parents, so the branch's
+ * lane ends where it was merged; the commits it joined are laid out the same
+ * way on lanes marked soft. Should the joins close a loop they are left out,
+ * and should the merges close one too, the graph is the plain one.
  */
 export function layoutGitGraph<Node extends GitNode>(nodes: Node[], pin?: string): { rows: GitRow<Node>[]; laneCount: number } {
   const available = new Set(nodes.map(node => node.sha));
-  let joins = nodes.some(node => node.joined?.length);
-  let ordered = orderGitNodes(nodes, joins);
-  if (ordered.length < nodes.length) {
-    joins = false;
-    ordered = orderGitNodes(nodes);
+  let extra: Extra = 'none';
+  let ordered = orderGitNodes(nodes);
+  for (const tried of ['all', 'merges'] as const) {
+    if (tried === 'all' && !nodes.some(node => node.joined?.length)) continue;
+    if (tried === 'merges' && !nodes.some(node => node.mergedFrom?.length)) continue;
+    const attempt = orderGitNodes(nodes, tried);
+    if (attempt.length === nodes.length) {
+      extra = tried;
+      ordered = attempt;
+      break;
+    }
   }
   const lanes: (string | null)[] = [];
   const soft: boolean[] = [];
@@ -124,10 +159,12 @@ export function layoutGitGraph<Node extends GitNode>(nodes: Node[], pin?: string
         open(other, null, false);
       }
     }
-    const shown = edgesOf(node, joins).filter(edge => available.has(edge.sha));
+    const shown = edgesOf(node, extra).filter(edge => available.has(edge.sha));
     const real = shown.filter(edge => !edge.soft);
     const branchesOut: number[] = [];
     const softOut: number[] = [];
+    const mergedOut: number[] = [];
+    const mergedFrom = new Set(extra === 'none' ? [] : node.mergedFrom ?? []);
     // The commit's own lane goes on only to its first parent. Neither a joined
     // commit nor a later parent takes it: where the first parent is not shown
     // the lane ends, the row says that history goes on below, and the parents
@@ -146,6 +183,7 @@ export function layoutGitGraph<Node extends GitNode>(nodes: Node[], pin?: string
       } else if (!parent.soft) soft[target] = false;
       branchesOut.push(target);
       if (parent.soft) softOut.push(target);
+      else if (mergedFrom.has(parent.sha) && !node.parents.includes(parent.sha)) mergedOut.push(target);
     }
     while (lanes.length > 0 && lanes[lanes.length - 1] === null) {
       lanes.pop();
@@ -153,7 +191,7 @@ export function layoutGitGraph<Node extends GitNode>(nodes: Node[], pin?: string
     }
     const realParents = new Set(node.parents);
     const cut = [...realParents].some(parent => !available.has(parent));
-    rows.push({ node, lane, incoming, outgoing: [...lanes], mergesIn, branchesOut, incomingSoft, outgoingSoft: lanes.map((_, index) => soft[index] ?? false), softOut, cut });
+    rows.push({ node, lane, incoming, outgoing: [...lanes], mergesIn, branchesOut, mergedOut, incomingSoft, outgoingSoft: lanes.map((_, index) => soft[index] ?? false), softOut, cut });
     laneCount = Math.max(laneCount, incoming.length, lanes.length, lane + 1);
   }
   return { rows, laneCount };

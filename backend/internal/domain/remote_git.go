@@ -487,4 +487,22 @@ type RemoteGitPage struct {
 	Pulls         []RemotePull
 	Commits       []RemoteCommit
 	Next          *RemoteCommitCursor
+	// Copies names, for a commit of the page, the other stored commits with
+	// its key (RemoteCommitKey): what a rebase, a force-push or a
+	// cherry-pick left of it, or what it was made from. Only commit numbers
+	// are named, and only of commits the same list holds. At most
+	// RemoteCommitCopyLimit for each commit.
+	Copies map[string][]string
+}
+
+// RemoteCommitCopyLimit bounds the copies named for one commit of a page.
+const RemoteCommitCopyLimit = 16
+
+// CopyKey returns the commit's key when it can name its copies: a commit
+// without an author email or a subject has nothing a copy is told by.
+func (c RemoteCommit) CopyKey() (RemoteCommitKey, bool) {
+	if c.AuthorEmail == "" || c.Subject == "" || c.AuthoredAt.IsZero() {
+		return RemoteCommitKey{}, false
+	}
+	return c.Key(), true
 }

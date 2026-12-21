@@ -1225,7 +1225,11 @@ details.memory-box > summary { cursor: pointer; color: var(--purple); list-style
 .anchor-split { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 20px; align-items: start; }
 .anchor-commit { display: flex; align-items: center; gap: 8px; height: 46px; padding: 0 8px 0 4px; border-left: 2px solid transparent; color: var(--text); text-decoration: none; }
 .anchor-lanes { flex: none; }
-.anchor-lanes line, .anchor-lanes path { stroke-width: 1.6; }
+/* The graph's line width, colors and dashes are set in anchoredGraphStyle.ts. */
+.anchor-commit-row { display: flex; align-items: center; }
+.anchor-commit-row > .anchor-commit { flex: 1; min-width: 0; }
+.anchor-commit-rel { flex: none; display: flex; gap: 8px; padding: 0 8px; color: var(--muted); font-size: 0.72rem; white-space: nowrap; }
+.anchor-relations { display: flex; flex-wrap: wrap; gap: 4px 12px; }
 .anchor-commit-text { min-width: 0; flex: 1; }
 .anchor-commit .ref-badge { margin-right: 6px; }
 .anchor-commit.in { background: rgba(46, 125, 91, 0.08); }

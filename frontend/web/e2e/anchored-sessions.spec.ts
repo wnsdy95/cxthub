@@ -682,7 +682,7 @@ test('the graph holds commits no session made, and a note can be written where n
   expect(unexpected).toEqual([]);
 });
 
-test('a pull request merged by squash is joined to its branch by a dotted line; a merge commit keeps its own line', async ({ page }) => {
+test('a pull request merged by squash is drawn merged into the commit it became; a merge commit keeps its own line', async ({ page }) => {
   const errors = capturePageErrors(page);
   const base = fixture('member', [], true);
   // Pull request 8 of the branch quiet (d) was merged by squash as f, on top of e.
@@ -696,17 +696,18 @@ test('a pull request merged by squash is joined to its branch by a dotted line; 
 
   await page.goto('/alice/app?tab=sessions');
   const squash = page.locator(`[data-commit="${sha('f')}"]`);
-  await expect(squash).toContainText('#8');
-  await expect(squash.locator('path[data-joined]')).toHaveCount(1);
-  await expect(squash.locator('path[data-joined]')).toHaveAttribute('stroke-dasharray', '4 3');
-  // The dotted line runs past e down to d, the newest commit of the branch, where it ends.
-  await expect(page.locator(`[data-commit="${sha('e')}"] line[stroke-dasharray="4 3"]`)).toHaveCount(1);
-  await expect(page.locator(`[data-commit="${sha('d')}"] line[stroke-dasharray="4 3"]`)).toHaveCount(1);
-  await expect(page.locator(`[data-commit="${sha('c')}"] [stroke-dasharray="4 3"]`)).toHaveCount(0);
-  // Pull request 7 was merged by a merge commit: its line is a Git parent, drawn solid.
-  await expect(page.locator(`[data-commit="${sha('e')}"] path[data-joined]`)).toHaveCount(0);
+  await expect(squash.locator('[data-merge="squash"]')).toHaveText('Squash-merged #8 · 1 commit');
+  await expect(squash.locator('g[data-node="squash"]')).toHaveCount(1);
+  // The branch meets f on a solid line, as a merged branch does, and ends there.
+  await expect(squash.locator('path[data-merged]')).toHaveCount(1);
+  await expect(squash.locator('path[data-merged]')).not.toHaveAttribute('stroke-dasharray', /./);
+  await expect(page.locator('.anchor-commit [stroke-dasharray="4 3"]')).toHaveCount(0);
+  // Pull request 7 was merged by a merge commit: its line is a Git parent, drawn solid, and it says nothing more.
+  await expect(page.locator(`[data-commit="${sha('e')}"] path[data-merged]`)).toHaveCount(0);
   await expect(page.locator(`[data-commit="${sha('e')}"] path`)).toHaveCount(1);
   await expect(page.locator(`[data-commit="${sha('e')}"] path:not([stroke-dasharray])`)).toHaveCount(1);
+  await expect(page.locator(`[data-commit="${sha('e')}"] [data-merge]`)).toHaveCount(0);
+  await expect(page.locator(`[data-commit="${sha('e')}"] .ref-badge`).last()).toHaveText('#7');
 
   expect(errors).toEqual([]);
   expect(unexpected).toEqual([]);
@@ -755,7 +756,7 @@ test('a squash commit is listed with the sessions of its pull request\'s commits
 
   await page.goto('/alice/app?tab=sessions');
   const squash = page.locator(`[data-commit="${sha('f')}"]`);
-  await expect(squash.locator('.anchor-commit-subject')).toHaveText(/#7Fix the parser \(#7\)$/);
+  await expect(squash.locator('.anchor-commit-subject')).toHaveText(/Squash-merged #7 · 2 commitsFix the parser \(#7\)$/);
   await expect(squash.locator('[data-through="7"]')).toHaveText('1 session via #7');
   await expect(squash.locator('[data-through="7"]')).toHaveAttribute('title', 'The sessions of the commits of pull request #7, which was merged as this commit. Open the commit to see them.');
   expect(await throughShown(squash)).toEqual({ count: true, pull: 'whole' });
