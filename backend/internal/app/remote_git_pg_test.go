@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"reflect"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -223,8 +224,20 @@ func TestPGRemoteGitRequestsAreHeardWhenTheyAreCommitted(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// The worker's loop reads the clock from its own goroutines while the
+	// test moves it, so the clock is read and moved under a lock.
+	var clockLock sync.Mutex
 	clock := time.Now().UTC().Add(-10 * time.Minute).Truncate(time.Second)
-	worker.now = func() time.Time { return clock }
+	worker.now = func() time.Time {
+		clockLock.Lock()
+		defer clockLock.Unlock()
+		return clock
+	}
+	setClock := func(at time.Time) {
+		clockLock.Lock()
+		defer clockLock.Unlock()
+		clock = at
+	}
 	if err := worker.SyncRemoteGit(context.Background(), repo); err != nil {
 		t.Fatal(err)
 	}
@@ -281,7 +294,7 @@ func TestPGRemoteGitRequestsAreHeardWhenTheyAreCommitted(t *testing.T) {
 			// none is, so the state is put back to that of the pass alone.
 			state := mustRemoteGitState(t, storage, repo)
 			state.RequestedAt = nil
-			if err := storage.FinishRemoteGitSync(ctx, state.Ended(clock, false, false)); err != nil {
+			if err := storage.FinishRemoteGitSync(ctx, state.Ended(worker.now(), false, false)); err != nil {
 				return err
 			}
 			_, err := service.ReadRemoteGit(ctx, repo, domain.RemoteCommitCursor{}, 2)
@@ -321,7 +334,7 @@ func TestPGRemoteGitRequestsAreHeardWhenTheyAreCommitted(t *testing.T) {
 			read <- struct{}{}
 		}
 	}
-	clock = time.Now().UTC().Truncate(time.Second).Add(time.Second)
+	setClock(time.Now().UTC().Truncate(time.Second).Add(time.Second))
 	running, cancel := context.WithCancel(context.Background())
 	ended := make(chan struct{})
 	go func() { defer close(ended); worker.Run(running) }()
@@ -330,7 +343,7 @@ func TestPGRemoteGitRequestsAreHeardWhenTheyAreCommitted(t *testing.T) {
 	case <-time.After(10 * time.Second):
 		t.Fatal("the loop did not read the repository that was due when it started")
 	}
-	clock = clock.Add(domain.RemoteGitRequestSpacing)
+	setClock(worker.now().Add(domain.RemoteGitRequestSpacing))
 	if err := service.RequestRemoteGitRefresh(ctx, repo); err != nil {
 		t.Fatal(err)
 	}

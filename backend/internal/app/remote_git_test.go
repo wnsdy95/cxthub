@@ -7,6 +7,7 @@ import (
 	"reflect"
 	"sort"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -24,8 +25,12 @@ func remoteGitTestTime(seconds int) time.Time {
 }
 
 // remoteGitTestProvider is a hosting provider that holds a repository in
-// memory and answers a page at a time, as the real one does.
+// memory and answers a page at a time, as the real one does. The worker's
+// loop reads with several passes at once, as it may with the real provider,
+// so the record of requests is kept under a lock. A test changes the
+// repository itself only while no pass runs.
 type remoteGitTestProvider struct {
+	mu            sync.Mutex
 	pageSize      int
 	defaultBranch string
 	heads         map[string]string
@@ -71,12 +76,16 @@ func (provider *remoteGitTestProvider) pull(number, updated int, head string, co
 }
 
 func (provider *remoteGitTestProvider) request(origin, request string) error {
+	provider.mu.Lock()
 	provider.requests = append(provider.requests, request)
 	provider.origins[origin]++
-	if provider.before != nil {
-		provider.before(request)
+	before, failure := provider.before, provider.failures[request]
+	provider.mu.Unlock()
+	// The hook runs outside the lock: it may wait for the test.
+	if before != nil {
+		before(request)
 	}
-	return provider.failures[request]
+	return failure
 }
 
 func remoteGitTestPage[T any](all []T, page, size int) ([]T, bool) {
