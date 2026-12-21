@@ -28,6 +28,7 @@ import { NotFound } from './components/NotFound';
 import { loginReason, markSignIn, signInEntry, type SignInMode } from './signIn';
 import { repositoryRoleLabel } from './accountText';
 import { applyPageMeta, pageMeta } from './pageMeta';
+import type { AuthSource } from './telemetry/events';
 
 // A request an Enterprise's Require SSO policy refused, from any query or mutation, is
 // announced once on the page with the link to verify, instead of only as each part's error.
@@ -70,6 +71,8 @@ function Root() {
   // The sign-in card drawn over a public page: the form it opens in, and whether
   // it appeared because the repository at this address cannot be shown.
   const [forceLogin, setForceLogin] = useState<false | SignInMode>(false);
+  // Which button opened the card, for product analytics; a page that needs an account opens it as 'gate'.
+  const [signInSource, setSignInSource] = useState<AuthSource>('gate');
   const [repositoryUnavailable, setRepositoryUnavailable] = useState(false);
 
   // When route type changes (repository ↔ profile, etc.), the Root is re-rendered to dispatch the correct component. Since navigate() synthesizes a popstate event, we subscribe here to re-evaluate on path changes.
@@ -94,12 +97,14 @@ function Root() {
     }
   }, [authed]);
 
-  function openSignIn(mode: SignInMode) {
+  function openSignIn(mode: SignInMode, source: AuthSource = 'header') {
     markSignIn('pushed', history, location.href);
+    setSignInSource(source);
     setForceLogin(mode);
   }
   function openSignInForUnavailable() {
     markSignIn('replaced', history, location.href);
+    setSignInSource('gate');
     setRepositoryUnavailable(true);
     setForceLogin('login');
   }
@@ -163,13 +168,14 @@ function Root() {
       <Login
         key={forceLogin || 'login'}
         initialMode={forceLogin || 'login'}
+        source={forceLogin ? signInSource : 'gate'}
         reason={reason ? t(reason.key, reason.vars) : undefined}
         onBack={leaveSignIn}
       />
     );
     if (r?.kind === 'notFound') return !authed && forceLogin ? signIn() : <NotFound onSignIn={openSignIn} />;
     // The same element before /me answers, signed in and signed out, so that /me answering does not draw the page again.
-    if (r?.kind === 'user' && (authed || !forceLogin)) return <UserProfile username={r.username} onLogin={() => openSignIn('login')} />;
+    if (r?.kind === 'user' && (authed || !forceLogin)) return <UserProfile username={r.username} onLogin={() => openSignIn('login', 'profile')} />;
     // The tab GitHub sends back after its App settings were saved: a short note, signed in or not, not a second copy of the connections page.
     if (r?.kind === 'githubConnections' && !forceLogin && new URLSearchParams(location.search).get('result') === 'updated') return <GitHubSettingsSaved />;
     if (!authed) {

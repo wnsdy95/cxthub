@@ -7,7 +7,8 @@ import { copyOrSelect, type CopyOutcome } from '../copyText';
 import codexLogo from '../assets/codex.webp';
 import claudeLogo from '../assets/claude.webp';
 import { AppLink } from './AppLink';
-import { MarketingFooter, MarketingHeader, type SignInMode } from './MarketingChrome';
+import { MarketingFooter, MarketingHeader, type OpenSignIn } from './MarketingChrome';
+import { track } from '../telemetry/events';
 
 const INSTALL =
   'curl -fsSL https://raw.githubusercontent.com/wnsdy95/cxthub/main/distrib/install | sh';
@@ -42,7 +43,7 @@ function ProductShot({ src, label }: { src: string; label: string }) {
 }
 
 /** An install command with its own Copy button, which says what happened, and the systems it is for. */
-function InstallBox({ label, command, platforms }: { label?: string; command: string; platforms: string }) {
+function InstallBox({ label, command, platforms, kind }: { label?: string; command: string; platforms: string; kind: 'install_unix' | 'install_windows' }) {
   const t = useT();
   const code = useRef<HTMLElement>(null);
   const [outcome, setOutcome] = useState<CopyOutcome | null>(null);
@@ -51,6 +52,7 @@ function InstallBox({ label, command, platforms }: { label?: string; command: st
 
   async function copy() {
     const result = await copyOrSelect(command, code.current);
+    track('command_copied', { command: kind, result });
     setOutcome(result);
     window.clearTimeout(timer.current);
     if (result === 'copied') timer.current = window.setTimeout(() => setOutcome(null), 1500);
@@ -70,7 +72,7 @@ function InstallBox({ label, command, platforms }: { label?: string; command: st
   );
 }
 
-export function Landing({ onSignIn }: { onSignIn?: (mode: SignInMode) => void }) {
+export function Landing({ onSignIn }: { onSignIn?: OpenSignIn }) {
   const t = useT();
   const me = useMe().data;
 
@@ -114,8 +116,8 @@ export function Landing({ onSignIn }: { onSignIn?: (mode: SignInMode) => void })
         </div>
         <p className="hero-integrations-note">{t('landing.pillNote')}</p>
 
-        <InstallBox label={t('landing.installLabel')} command={INSTALL} platforms={t('landing.installPlatforms')} />
-        <InstallBox label={t('landing.installLabel')} command={INSTALL_WINDOWS} platforms={t('landing.installPlatformsWindows')} />
+        <InstallBox label={t('landing.installLabel')} command={INSTALL} kind="install_unix" platforms={t('landing.installPlatforms')} />
+        <InstallBox label={t('landing.installLabel')} command={INSTALL_WINDOWS} kind="install_windows" platforms={t('landing.installPlatformsWindows')} />
         <ol className="get-started" aria-label={t('landing.stepsLabel')}>
           <li>{t('landing.step1')}</li>
           <li>{t('landing.step2')}</li>
@@ -128,7 +130,7 @@ export function Landing({ onSignIn }: { onSignIn?: (mode: SignInMode) => void })
         </ol>
         {me ? signedInActions : (
           <div className="landing-actions">
-            <button className="btn-primary lg" onClick={() => onSignIn?.('signup')}>{t('landing.ctaSignUp')}</button>
+            <button className="btn-primary lg" onClick={() => onSignIn?.('signup', 'hero')}>{t('landing.ctaSignUp')}</button>
           </div>
         )}
         <a className="landing-source" href="https://github.com/wnsdy95/cxthub" target="_blank" rel="noreferrer">
@@ -238,10 +240,10 @@ export function Landing({ onSignIn }: { onSignIn?: (mode: SignInMode) => void })
         <span className="hero-eyebrow">{t('landing.ctaKicker')}</span>
         <h2>{t('landing.ctaTitle')}</h2>
         <p>{t('landing.ctaBody')}</p>
-        <InstallBox command={INSTALL} platforms={t('landing.installPlatforms')} />
-        <InstallBox command={INSTALL_WINDOWS} platforms={t('landing.installPlatformsWindows')} />
+        <InstallBox command={INSTALL} kind="install_unix" platforms={t('landing.installPlatforms')} />
+        <InstallBox command={INSTALL_WINDOWS} kind="install_windows" platforms={t('landing.installPlatformsWindows')} />
         {me ? signedInActions : (
-          <button className="btn-primary lg" onClick={() => onSignIn?.('signup')}>
+          <button className="btn-primary lg" onClick={() => onSignIn?.('signup', 'cta_bottom')}>
             {t('landing.ctaSignUp')}
           </button>
         )}

@@ -23,6 +23,7 @@ import {
 import type { FirebaseError } from 'firebase/app';
 import type { MsgKey, Vars } from './i18n';
 import { AuthFlow, AuthStepError } from './auth-flow';
+import type { ErrorCategory } from './telemetry/events';
 
 export { AuthStepError } from './auth-flow';
 
@@ -56,12 +57,50 @@ function translateAuthError(error: unknown, t: (k: MsgKey, v?: Vars) => string):
     error.message = t(keys[error.step], { email: error.email });
     return error;
   }
-  return new Error(fbErrMessage(error, t));
+  return fbError(error, t);
 }
 
 // dev IDP token ("dev:<email>:<name>"). Compatible with local cxtd(auth=dev).
 export function devIdpToken(email: string, name: string): string {
   return `dev:${email}:${name || email}`;
+}
+
+/**
+ * A sign-in error from Firebase, with its user message and, for product analytics, the category of its code
+ * (telemetry/events.ts): never the code or the message itself.
+ */
+export class AuthFailure extends Error {
+  constructor(message: string, readonly category: ErrorCategory) { super(message); }
+}
+
+/** The category of a Firebase error code: the visitor stopped it, the provider refused it, the request was wrong. */
+export function firebaseErrorCategory(e: unknown): ErrorCategory {
+  const code = e && typeof e === 'object' && 'code' in e ? String((e as { code: unknown }).code) : '';
+  switch (code) {
+    case 'auth/popup-closed-by-user':
+    case 'auth/cancelled-popup-request':
+    case 'auth/user-cancelled':
+      return 'cancelled';
+    case 'auth/invalid-credential':
+    case 'auth/wrong-password':
+    case 'auth/user-not-found':
+    case 'auth/user-disabled':
+    case 'auth/popup-blocked':
+    case 'auth/credential-already-in-use':
+    case 'auth/account-exists-with-different-credential':
+    case 'auth/operation-not-allowed':
+      return 'refused';
+    case 'auth/network-request-failed':
+      return 'network';
+    case 'auth/internal-error':
+      return 'server';
+    default:
+      return code.startsWith('auth/') ? 'client' : 'unknown';
+  }
+}
+
+function fbError(e: unknown, t: (k: MsgKey, v?: Vars) => string): AuthFailure {
+  return new AuthFailure(fbErrMessage(e, t), firebaseErrorCategory(e));
 }
 
 // Map Firebase error codes (auth/…) to user messages. Otherwise, return the original message.
@@ -103,7 +142,7 @@ export async function firebaseEmailSignUp(email: string, password: string, t: (k
     await sendEmailVerification(cred.user);
     await fbSignOut(auth); // Do not keep login state before authentication
   } catch (e) {
-    throw new Error(fbErrMessage(e, t));
+    throw fbError(e, t);
   }
 }
 

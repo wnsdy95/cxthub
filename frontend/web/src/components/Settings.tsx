@@ -32,6 +32,7 @@ import { avatarColor } from './Avatar';
 import { ErrorText, useDateFormat } from './SpaceParts';
 import { CopyCommand } from './CopyCommand';
 import { MAX_RETENTION_DAYS, parseRetentionDays, retentionDaysText, retentionShortens } from '../retention';
+import { copiedCommand } from '../telemetry/events';
 
 // resizeToDataURL reduces uploaded images to a 256px square JPEG data URL (center crop).
 // Stores the record as is, keeping it small (server limit ~700KB).
@@ -467,7 +468,7 @@ function CliTokenSection() {
         </div>
       ))}
       {tok && (
-        <CopyCommand text={`cxt login ${tok}`} />
+        <CopyCommand text={`cxt login ${tok}`} onCopy={copiedCommand('login')} />
       )}
       {tok && <p className="warn-red">{tr('settings.tokenOnce')}</p>}
       <ErrorText error={create.error ?? revoke.error} />

@@ -7,6 +7,19 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- Product analytics count more of the site: opening the sign-in card and
+  from where, sign-in and sign-up failures by category, resending the
+  verification e-mail, signing out, approving `cxt login` on
+  `/login/device`, MCP application approvals and revocations, CLI and
+  upload tokens and web sessions, every copy button (`cxt` install, `cxt
+  login`, upload tokens, `cxt segments remove`, invitation links and the two
+  `cxt setup` steps on `/connect/github`), leaving for GitHub, linking GitHub
+  to the account, unpairing a GitHub repository, the pricing page's plan
+  buttons, billing switch and contact link, the language switch and profile
+  changes. Every property is a fixed value; `docs/TELEMETRY.md` lists them.
+
 ## [0.4.1] - 2026-12-21
 
 ### Added
@@ -41,6 +54,7 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   sending the browser to the connections page with `result=updated`, signed
   in or not, which says "Saved on GitHub. You can close this tab."; it
   changes nothing and ignores the `installation_id`.
+
 - cxthub.io now tells search engines and link previews what each page is. The
   page declares English and carries a title, a description and Open Graph
   and Twitter card text; on each navigation the public

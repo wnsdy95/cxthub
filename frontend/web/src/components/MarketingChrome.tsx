@@ -7,11 +7,15 @@ import { LocaleSwitcher } from './LocaleSwitcher';
 import { HeaderActions } from './HeaderActions';
 import { AppLink } from './AppLink';
 import type { SignInMode } from '../signIn';
+import type { AuthSource } from '../telemetry/events';
 import { LEGAL_LINKS, legalLinksReady } from '../billing';
 import { OPERATOR, ownTermsPage } from '../legal';
 import { ConsentLink } from './ConsentBanner';
 
 export type { SignInMode };
+
+/** Opens the sign-in card in a form, saying which button opened it (product analytics, telemetry/events.ts). */
+export type OpenSignIn = (mode: SignInMode, source?: AuthSource) => void;
 
 export function MarketingLink({ to, current, children }: { to: string; current?: boolean; children: ReactNode }) {
   return <AppLink href={to} aria-current={current ? 'page' : undefined}>{children}</AppLink>;
@@ -29,7 +33,7 @@ const SECTIONS = [
  * landing page they jump to its sections, elsewhere they open the landing page
  * at that section.
  */
-export function MarketingHeader({ onSignIn, page }: { onSignIn?: (mode: SignInMode) => void; page?: 'landing' | 'pricing' }) {
+export function MarketingHeader({ onSignIn, page }: { onSignIn?: OpenSignIn; page?: 'landing' | 'pricing' }) {
   const t = useT();
   const me = useMe().data;
   return (
@@ -51,8 +55,8 @@ export function MarketingHeader({ onSignIn, page }: { onSignIn?: (mode: SignInMo
           <HeaderActions user={me} />
         ) : (
           <>
-            <button className="ghost" onClick={() => onSignIn?.('login')}>{t('common.signIn')}</button>
-            <button className="btn-primary" onClick={() => onSignIn?.('signup')}>{t('common.signUp')}</button>
+            <button className="ghost" onClick={() => onSignIn?.('login', 'header')}>{t('common.signIn')}</button>
+            <button className="btn-primary" onClick={() => onSignIn?.('signup', 'header')}>{t('common.signUp')}</button>
           </>
         )}
       </div>

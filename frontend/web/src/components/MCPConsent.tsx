@@ -4,6 +4,7 @@ import { useMe } from '../hooks';
 import { useT } from '../i18n';
 import { entryErrorMessage } from '../entryErrors';
 import { LocaleSwitcher } from './LocaleSwitcher';
+import { errorCategory, track } from '../telemetry/events';
 
 export function MCPConsent({ requestId }: { requestId: string }) {
   const t = useT();
@@ -39,8 +40,10 @@ export function MCPConsent({ requestId }: { requestId: string }) {
     setFailure(null);
     try {
       const result = await api.decideOAuthConsent(requestId, approve);
+      track('mcp_app_changed', { action: approve ? 'approved' : 'declined', result: 'success' });
       location.assign(result.redirect_url);
     } catch (cause) {
+      track('mcp_app_changed', { action: approve ? 'approved' : 'declined', result: 'failure', error_category: errorCategory(cause) });
       setFailure({ cause });
       setBusy(false);
     }

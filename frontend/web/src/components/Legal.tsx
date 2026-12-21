@@ -2,7 +2,7 @@ import { useEffect } from 'react';
 import { useLocale, useT } from '../i18n';
 import { LEGAL_DOCUMENTS, LEGAL_EFFECTIVE_DATE, LEGAL_PATHS, LEGAL_VARS, OPERATOR, legalBlocks, legalDateVars, type LegalDocument } from '../legal';
 import { ConsentLink } from './ConsentBanner';
-import { MarketingFooter, MarketingHeader, MarketingLink, type SignInMode } from './MarketingChrome';
+import { MarketingFooter, MarketingHeader, MarketingLink, type OpenSignIn } from './MarketingChrome';
 
 /** The section on personal data, which describes the analytics choice and offers it again. */
 const PRIVACY_SECTION = 'legal.terms.s11Title';
@@ -29,7 +29,7 @@ export function OperatorDetails() {
 }
 
 /** The terms of service, or the refund and automatic renewal policy, of the hosted service. */
-export function LegalPage({ doc, onSignIn }: { doc: LegalDocument; onSignIn?: (mode: SignInMode) => void }) {
+export function LegalPage({ doc, onSignIn }: { doc: LegalDocument; onSignIn?: OpenSignIn }) {
   const t = useT();
   const document = LEGAL_DOCUMENTS[doc];
   const other: LegalDocument = doc === 'terms' ? 'refund' : 'terms';

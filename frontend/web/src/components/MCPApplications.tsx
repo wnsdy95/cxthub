@@ -3,10 +3,11 @@ import {api} from '../api';
 import {useT} from '../i18n';
 import {mcpServerUrl} from '../urls';
 import {ErrorText,useDateFormat} from './SpaceParts';
+import {errorCategory,track} from '../telemetry/events';
 export function MCPApplications(){
  const t=useT();const qc=useQueryClient();const {dateTime}=useDateFormat();const apps=useQuery({queryKey:['mcpApplications'],queryFn:api.mcpApplications});
  const audit=useQuery({queryKey:['accountAudit'],queryFn:api.accountAudit});
- const revoke=useMutation({mutationFn:api.revokeMCPApplication,onSuccess:async()=>{await Promise.all([qc.invalidateQueries({queryKey:['mcpApplications']}),qc.invalidateQueries({queryKey:['accountAudit']})]);}});
+ const revoke=useMutation({mutationFn:api.revokeMCPApplication,onError:error=>track('mcp_app_changed',{action:'revoked',result:'failure',error_category:errorCategory(error)}),onSuccess:async()=>{track('mcp_app_changed',{action:'revoked',result:'success'});await Promise.all([qc.invalidateQueries({queryKey:['mcpApplications']}),qc.invalidateQueries({queryKey:['accountAudit']})]);}});
  const error=apps.error??audit.error??revoke.error;
  return <section className="account-card" aria-labelledby="account-mcp-title"><div className="account-card-toolbar"><div><h3 id="account-mcp-title">{t('mcpApplications.title')}</h3><p className="hint">{t('mcpApplications.hint')}</p></div>
   <button type="button" className="ghost mini" disabled={apps.isFetching} onClick={()=>void apps.refetch()}>{t('mcpApplications.refresh')}</button></div>

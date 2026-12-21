@@ -9,7 +9,7 @@ import { Logo } from './Logo';
 import { HeaderActions } from './HeaderActions';
 import { useMe } from '../hooks';
 import { AppLink } from './AppLink';
-import { errorCategory, track, type ErrorCategory } from '../telemetry/events';
+import { copiedSetup, errorCategory, track, type ErrorCategory } from '../telemetry/events';
 import { ErrorText, LoadingNote, useDateFormat } from './SpaceParts';
 import { CopyCommand } from './CopyCommand';
 import { useGitHubConnection } from '../hooks';
@@ -39,9 +39,9 @@ export function GitHubPairingSteps({ repository }: { repository?: string | null 
   {repository && <p className="hint">{t('github.stepsJustCreated', { name: repository })}</p>}
   <ol>
    <li>{t('github.stepClone')}</li>
-   <li>{t('github.stepSetup')} <CopyCommand text={`cxt setup ${address}`} /></li>
+   <li>{t('github.stepSetup')} <CopyCommand text={`cxt setup ${address}`} onCopy={copiedSetup('github_setup')} /></li>
    <li>{t('github.stepPair')}</li>
-   <li>{t('github.stepAgain')} <CopyCommand text="cxt setup" /></li>
+   <li>{t('github.stepAgain')} <CopyCommand text="cxt setup" onCopy={copiedSetup('github_setup_again')} /></li>
    <li>{t('github.stepPublic')}</li>
   </ol>
  </div>;
@@ -80,7 +80,7 @@ export function GitHubConnectionsPage() {
   return () => document.removeEventListener('visibilitychange', seen);
  }, [refetch]);
  const onOpenGitHub = () => { openedGitHub.current = true; };
- const identity = useMutation({ mutationFn: () => api.githubStart(), onSuccess: v => location.assign(v.url) });
+ const identity = useMutation({ mutationFn: () => api.githubStart(), onSuccess: v => { track('github_connect_started', { surface: 'identity' }); location.assign(v.url); } });
  // GitHub sends the browser back here with the result of a connection: counted once per return.
  const counted = useRef(false);
  useEffect(() => {
@@ -138,7 +138,7 @@ function OwnerConnection({ owner, personal, repository, me, paired, onOpenGitHub
  const [team, setTeam] = useState(''), [remoteTeam, setRemoteTeam] = useState(''), [sync, setSync] = useState(false);
  const refresh = () => qc.invalidateQueries({ queryKey: ['github-connections'] });
  const edit = useMutation({ mutationFn: (patch: Omit<GitHubEdit, 'generation'>) => api.githubEdit(owner.namespace.id, { ...patch, generation: c?.generation ?? 0 }), onSuccess: refresh, onError: refresh });
- const connect = useMutation({ mutationFn: () => api.githubStart(owner.namespace.id, c?.installation.id ?? 0), onSuccess: v => location.assign(v.url) });
+ const connect = useMutation({ mutationFn: () => api.githubStart(owner.namespace.id, c?.installation.id ?? 0), onSuccess: v => { track('github_connect_started', { surface: 'owner' }); location.assign(v.url); } });
  const busy = edit.isPending || connect.isPending;
  const repo = owner.context_repos.find(r => r.id === local);
  const available = c?.enabled && (c.status === 'connected' || c.status === 'team_access_required');
@@ -150,7 +150,7 @@ function OwnerConnection({ owner, personal, repository, me, paired, onOpenGitHub
  // possible by Git remote: each is offered, none is made without a click.
  const toAdd = c ? repositoriesToAdd(c, owner.context_repos, paired) : [];
  const suggestions = c ? suggestedPairings(remaining, owner.context_repos, paired) : [];
- const pair = (binding: { repository_id: string; context_repo_id: string; external_id: number }) => edit.mutate({ action: 'bind', binding }, { onSuccess: () => track('github_repository_paired', { result: 'success' }), onError: (error) => track('github_repository_paired', { result: 'failure', error_category: errorCategory(error) }) });
+ const pair = (binding: { repository_id: string; context_repo_id: string; external_id: number }) => edit.mutate({ action: 'bind', binding }, { onSuccess: () => track('github_repository_paired', { result: 'success', action: 'paired' }), onError: (error) => track('github_repository_paired', { result: 'failure', action: 'paired', error_category: errorCategory(error) }) });
  const chooseRemote = (value: string) => {
   setExternal(value);
   // The CXTHub repository with the same Git remote is chosen with it, when there is exactly one.
@@ -175,7 +175,7 @@ function OwnerConnection({ owner, personal, repository, me, paired, onOpenGitHub
   <ErrorText error={connect.error || edit.error} />
   {c?.enabled && <>
    <h3>{t('github.repositories')}</h3><p className="hint">{t('github.repositoriesHint')}</p>
-   <ul className="github-binding-list">{c.bindings.map(b => <li key={b.context_repo_id}><span>{c.repositories.find(r => r.id === b.external_id)?.full_name ?? `GitHub #${b.external_id}`} → {repositoryPath(owner.repositories.find(r => r.id === b.repository_id)) ?? b.repository_id}</span><button type="button" className="ghost mini" disabled={busy} onClick={() => { if (confirm(t('github.unbindConfirm'))) edit.mutate({ action: 'unbind', binding: b }); }}>{t('github.unlink')}</button></li>)}</ul>
+   <ul className="github-binding-list">{c.bindings.map(b => <li key={b.context_repo_id}><span>{c.repositories.find(r => r.id === b.external_id)?.full_name ?? `GitHub #${b.external_id}`} → {repositoryPath(owner.repositories.find(r => r.id === b.repository_id)) ?? b.repository_id}</span><button type="button" className="ghost mini" disabled={busy} onClick={() => { if (confirm(t('github.unbindConfirm'))) edit.mutate({ action: 'unbind', binding: b }, { onSuccess: () => track('github_repository_paired', { result: 'success', action: 'unpaired' }), onError: (error) => track('github_repository_paired', { result: 'failure', action: 'unpaired', error_category: errorCategory(error) }) }); }}>{t('github.unlink')}</button></li>)}</ul>
    {available && <div className="github-controls">
     <GitHubRepositoryPicker label={t('github.remoteRepository')} value={external} placeholder={t('github.choose')} empty={t('github.pickerEmpty')}
      options={remaining.map(r => ({ value: String(r.id), label: r.full_name }))} onChange={chooseRemote}

@@ -21,6 +21,7 @@ import { EventStream } from './EventStream';
 import { AgentExchangeContext, type AgentExchangeLinks } from './AgentExchangeRow';
 import { CONVERSATION_MODES, DEFAULT_CONVERSATION_MODE, conversationItems, type ConversationMode } from '../conversationView';
 import { delegateResultCandidates, messageText, notificationName, taskNotificationCall, workflowMessage } from '../agentExchange';
+import { copiedCommand } from '../telemetry/events';
 
 type Href = (selection?: AnchoredSelection) => string;
 
@@ -146,7 +147,7 @@ export function AnchoredSessionView({ repo, provider, sessionId, segment, rest, 
         {mayArchive && (confirming ? (
           <p className="anchor-archive-confirm" role="group" aria-label={t(archivedAt ? 'anchored.restoreSession' : 'anchored.archiveSession')}>
             {t(archivedAt ? 'anchored.restoreWarning' : 'anchored.archiveWarning')}{' '}
-            {!archivedAt && <span className="anchor-archive-remove">{t('anchored.archiveNotRemove')} <CopyCommand text={`cxt segments remove ${provider} ${sessionId} --yes`} /></span>}{' '}
+            {!archivedAt && <span className="anchor-archive-remove">{t('anchored.archiveNotRemove')} <CopyCommand text={`cxt segments remove ${provider} ${sessionId} --yes`}  onCopy={copiedCommand('segments_remove')} /></span>}{' '}
             <button type="button" disabled={archive.isPending} onClick={() => setArchived(!archivedAt)}>
               {archive.isPending ? t('anchored.archiveSaving') : t(archivedAt ? 'anchored.restoreSession' : 'anchored.archiveSession')}
             </button>{' '}

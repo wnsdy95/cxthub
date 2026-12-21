@@ -9,9 +9,10 @@ import { useMe } from '../hooks';
 import { useT } from '../i18n';
 import { checkoutPath, forgetChoice, rememberChoice, takeChoice } from '../pricingChoice';
 import { navigate } from '../route';
-import { MarketingFooter, MarketingHeader, type SignInMode } from './MarketingChrome';
+import { MarketingFooter, MarketingHeader, type OpenSignIn } from './MarketingChrome';
 import { PlanComparison, PricingFaq } from './PricingDetails';
 import { useDateFormat } from './SpaceParts';
+import { track } from '../telemetry/events';
 
 const TIERS: BillingTier[] = ['free', 'basic', 'pro', 'enterprise'];
 
@@ -49,14 +50,15 @@ export function promotionActive(catalog: BillingCatalog, now = Date.now()): bool
 }
 
 /** The enquiry for a custom contract: a link once its address is configured. */
-export function ContactLink({ className }: { className?: string }) {
+export function ContactLink({ className, surface = 'pricing' }: { className?: string; surface?: 'pricing' | 'billing' }) {
   const t = useT();
   const href = contactLink();
   if (!href) return <span className={className}>{t('pricing.contactText')}</span>;
+  const counted = () => track('contact_clicked', { surface });
   // A mail address opens the mail program, not a new tab.
   return href.startsWith('mailto:')
-    ? <a className={className} href={href}>{t('pricing.contact')}</a>
-    : <a className={className} href={href} target="_blank" rel="noopener noreferrer">{t('pricing.contact')}</a>;
+    ? <a className={className} href={href} onClick={counted}>{t('pricing.contact')}</a>
+    : <a className={className} href={href} target="_blank" rel="noopener noreferrer" onClick={counted}>{t('pricing.contact')}</a>;
 }
 
 export function EnterpriseFeatures() {
@@ -123,7 +125,7 @@ function PlanCard({ plan, interval, promo, offer, onChoose, signedIn }: { plan: 
   </article>;
 }
 
-export function Pricing({ onSignIn }: { onSignIn?: (mode: SignInMode) => void }) {
+export function Pricing({ onSignIn }: { onSignIn?: OpenSignIn }) {
   const t = useT();
   const me = useMe().data;
   const { catalog, state } = useBillingCatalogState();
@@ -147,16 +149,17 @@ export function Pricing({ onSignIn }: { onSignIn?: (mode: SignInMode) => void })
   // The launch offer is announced only while a plan that has it can be bought.
   const promo = state === 'ready' && promotionActive(catalog);
   const choose = (tier: BillingTier) => {
+    track('plan_selected', { plan: tier, billing_period: interval, signed_in: !!me });
     if (tier === 'free') {
       if (me) navigate(`/${encodeURIComponent(me.username)}`);
-      else onSignIn?.('signup');
+      else onSignIn?.('signup', 'pricing_plan');
       return;
     }
     const choice = { tier, interval };
     if (me) { navigate(checkoutPath(choice)); return; }
     if (!onSignIn) return;
     rememberChoice(choice);
-    onSignIn('signup');
+    onSignIn('signup', 'pricing_plan');
   };
   return (
     <div className="landing pricing-page">
@@ -168,7 +171,7 @@ export function Pricing({ onSignIn }: { onSignIn?: (mode: SignInMode) => void })
           <p>{t('pricing.subtitle')}</p>
           <p className="pricing-public" role="note">{t('pricing.publicFree')}</p>
           <div className="auth-tabs pricing-interval" role="group" aria-label={t('pricing.intervalAria')}>
-            {(['monthly', 'annual'] as const).map((value) => <button key={value} type="button" className={interval === value ? 'on' : ''} aria-pressed={interval === value} onClick={() => setBillingInterval(value)}>{t(`pricing.${value}`)}</button>)}
+            {(['monthly', 'annual'] as const).map((value) => <button key={value} type="button" className={interval === value ? 'on' : ''} aria-pressed={interval === value} onClick={() => { if (value !== interval) track('billing_period_toggled', { billing_period: value }); setBillingInterval(value); }}>{t(`pricing.${value}`)}</button>)}
           </div>
           {promo && offers.some((offer, i) => TIERS[i] !== 'free' && offer === 'open') && <p className="pricing-notice" role="note">{t('pricing.promoUntil', { date: date(catalog.promotion_until) })}</p>}
         </section>

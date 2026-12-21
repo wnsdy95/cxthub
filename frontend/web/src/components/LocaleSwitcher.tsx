@@ -3,6 +3,7 @@ import { useLocale, useT, type Locale } from '../i18n';
 import { en } from '../i18n/locales/en';
 import { ko } from '../i18n/locales/ko';
 import { useMe, useUpdateMe } from '../hooks';
+import { track } from '../telemetry/events';
 
 export function LocaleSwitcher({ className }: { className?: string }) {
   const [locale, setLocale] = useLocale();
@@ -12,6 +13,7 @@ export function LocaleSwitcher({ className }: { className?: string }) {
 
   function change(next: Locale) {
     if (next === locale) return;
+    track('locale_changed', { locale_to: next === 'ko' ? 'ko' : 'en', signed_in: !!me });
     setLocale(next); // Immediate application locally (including non-logged-in users)
     if (me) updateMe.mutate({ locale: next }); // Sync to account if logged in (local remains unchanged on failure)
   }

@@ -7,11 +7,12 @@ import { useLogout, useMe } from '../hooks';
 import { useT } from '../i18n';
 import { entryErrorMessage } from '../entryErrors';
 import { LocaleSwitcher } from './LocaleSwitcher';
+import { errorCategory, track } from '../telemetry/events';
 
 export function DeviceApprove({ code }: { code: string }) {
   const t = useT();
   const me = useMe().data;
-  const logout = useLogout();
+  const logout = useLogout('device_page');
   const [state, setState] = useState<'idle' | 'busy' | 'done' | 'error'>('idle');
   // The cause, not its words: the message follows a language change on this page.
   const [err, setErr] = useState<unknown>(null);
@@ -20,8 +21,10 @@ export function DeviceApprove({ code }: { code: string }) {
     setState('busy');
     try {
       await api.approveDevice(code);
+      track('device_approved', { result: 'success' });
       setState('done');
     } catch (x) {
+      track('device_approved', { result: 'failure', error_category: errorCategory(x) });
       setErr(x);
       setState('error');
     }
