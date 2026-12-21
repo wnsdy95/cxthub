@@ -6,9 +6,15 @@ import { expect, test, type Page } from '@playwright/test';
 // What a page of a private repository may say, none of which may reach PostHog: names in the path, a token in the
 // query, the fragment, the title, link targets, classes, ids, labels, text, and what is typed or chosen in a form.
 const CANARIES = [
-  'alice', 'private-repo', 'abc123secret', 'fragment-secret', 'Secret Document Title', 'invite-token-77', 'repo-link',
-  'danger-zone', 'delete-button-id', 'Delete the repository', 'typed-secret-slug', 'bob-choice', 'Unresponsive panel',
+  'alice', 'private-repo', 'abc123secret', 'fragment-secret', 'Secret Document Title', 'invite-token-77',
+  'delete-button-id', 'Delete the repository', 'typed-secret-slug', 'bob-choice', 'Unresponsive panel', 'later-added',
 ];
+// Class names come from the app's code, never from what a visitor stores. A recording keeps them, since a page is laid
+// out by them; clicks and heatmaps never send them.
+const CLASS_NAMES = ['repo-link', 'danger-zone'];
+// Every address sent is the repository page's route template (the page moves to its settings during the test).
+const TEMPLATE = /^http:\/\/127\.0\.0\.1:\d+\/:owner\/:repo(\/[\w:-]+)*$/;
+const INTERACTIONS = ['$autocapture', '$rageclick', '$dead_click', '$$heatmap', '$snapshot'];
 const PAGE = '/alice/private-repo?tab=sessions&token=abc123secret#fragment-secret';
 const HTML = `<!doctype html><html><head><title>Secret Document Title alice/private-repo</title></head><body>
 <nav><a id="lnk" class="repo-link" href="/alice/private-repo/invitations/invite-token-77" data-owner="alice">alice/private-repo</a></nav>
@@ -70,26 +76,53 @@ async function interact(page: Page) {
   await page.selectOption('#sel', 'bob-choice');
   await page.click('#save');
   await page.click('#dead');
+  // A dead click is decided after a few seconds without a change on the page.
+  await page.waitForTimeout(3_500);
+  // A change after the first snapshot: a mutation with text, a link and a title, and a move to another address.
+  await page.evaluate(() => {
+    const added = document.createElement('a');
+    added.href = '/alice/private-repo/later-added?token=abc123secret';
+    added.title = 'alice later-added';
+    added.textContent = 'later-added alice';
+    document.body.appendChild(added);
+    document.getElementById('delete-button-id')!.setAttribute('aria-label', 'Delete the repository later-added');
+    history.pushState({}, '', '/alice/private-repo/settings?token=abc123secret#fragment-secret');
+  });
   await page.mouse.move(10, 10);
   await page.mouse.move(200, 120);
-  // A dead click is decided after a few seconds; heatmaps are sent every few seconds and when the visitor leaves.
-  await page.waitForTimeout(3_500);
+  // Heatmaps are sent every few seconds and when the visitor leaves.
+  await page.waitForTimeout(1_000);
   await page.evaluate(() => window.dispatchEvent(new Event('beforeunload')));
 }
 
 const names = (sent: Record<string, unknown>[]) => sent.map((e) => String(e.event));
 const leaks = (bodies: string[]) => CANARIES.filter((c) => bodies.some((b) => b.includes(c)));
+const classLeaks = (sent: Record<string, unknown>[]) =>
+  CLASS_NAMES.filter((c) => sent.some((e) => e.event !== '$snapshot' && JSON.stringify(e).includes(c)));
+const counted = (sent: Record<string, unknown>[]) => names(sent).filter((n) => INTERACTIONS.includes(n));
 
-test('with consent, clicks and heatmaps carry only tags, positions and the route template', async ({ page }) => {
+test('with consent, clicks, heatmaps and the recording carry only tags, positions, layout and the route template', async ({ page }) => {
   const { sent, bodies } = await open(page, true);
   await interact(page);
-  await expect.poll(() => names(sent), { timeout: 20_000 }).toEqual(expect.arrayContaining(['$autocapture', '$rageclick', '$dead_click', '$$heatmap']));
+  await expect.poll(() => names(sent), { timeout: 20_000 }).toEqual(expect.arrayContaining(INTERACTIONS));
   expect(leaks(bodies)).toEqual([]);
+  expect(classLeaks(sent)).toEqual([]);
+  const recorded = sent.filter((e) => e.event === '$snapshot')
+    .flatMap((e) => (e.properties as { $snapshot_data: { type: number }[] }).$snapshot_data);
+  expect(recorded.some((e) => e.type === 2), 'the page was recorded in full once').toBe(true);
+  expect(recorded.some((e) => e.type === 3), 'and its changes after').toBe(true);
   for (const event of sent) {
     const properties = event.properties as Record<string, unknown>;
-    if (typeof properties.$current_url === 'string') expect(properties.$current_url).toMatch(/\/:owner\/:repo$/);
+    if (typeof properties.$current_url === 'string') expect(properties.$current_url).toMatch(TEMPLATE);
     if (event.event === '$$heatmap') {
-      for (const key of Object.keys(properties.$heatmap_data as object)) expect(key).toMatch(/\/:owner\/:repo$/);
+      for (const key of Object.keys(properties.$heatmap_data as object)) expect(key).toMatch(TEMPLATE);
+    }
+    if (event.event === '$snapshot') {
+      const recorded = properties.$snapshot_data as { type: number; data: Record<string, unknown> }[];
+      for (const e of recorded) {
+        if (e.type === 4) expect(e.data.href).toMatch(TEMPLATE);
+        if (e.type === 5) expect(String((e.data.payload as { href: string }).href)).toMatch(TEMPLATE);
+      }
     }
     for (const element of (properties.$elements as Record<string, unknown>[] | undefined) ?? []) {
       expect(Object.keys(element).every((k) => ['tag_name', 'nth_child', 'nth_of_type'].includes(k))).toBe(true);
@@ -97,15 +130,15 @@ test('with consent, clicks and heatmaps carry only tags, positions and the route
   }
 });
 
-test('without consent, no click or heatmap leaves', async ({ page }) => {
+test('without consent, no click, heatmap or recording leaves', async ({ page }) => {
   const without = await open(page, false);
   await interact(page);
   await page.waitForTimeout(3_000);
-  expect(names(without.sent).filter((n) => ['$autocapture', '$rageclick', '$dead_click', '$$heatmap'].includes(n))).toEqual([]);
+  expect(counted(without.sent)).toEqual([]);
   expect(leaks(without.bodies)).toEqual([]);
 });
 
-test('withdrawing consent stops clicks at once', async ({ page }) => {
+test('withdrawing consent stops clicks and the recording at once', async ({ page }) => {
   const { sent, bodies } = await open(page, true);
   await page.click('#delete-button-id');
   await expect.poll(() => names(sent), { timeout: 15_000 }).toContain('$autocapture');
@@ -113,6 +146,6 @@ test('withdrawing consent stops clicks at once', async ({ page }) => {
   const before = sent.length;
   await interact(page);
   await page.waitForTimeout(3_000);
-  expect(names(sent.slice(before)).filter((n) => ['$autocapture', '$rageclick', '$dead_click', '$$heatmap'].includes(n))).toEqual([]);
+  expect(counted(sent.slice(before))).toEqual([]);
   expect(leaks(bodies)).toEqual([]);
 });

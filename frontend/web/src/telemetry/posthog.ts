@@ -7,7 +7,7 @@ import 'posthog-js/dist/web-vitals';
 // The dead-click observer, bundled for the same reason; it runs only when interactions are on (see interactionOptions).
 import 'posthog-js/dist/dead-clicks-autocapture';
 import type { AnalyticsConfig } from './analytics';
-import { scrubCapture } from './analyticsScrub';
+import { recordedAttribute, scrubCapture } from './analyticsScrub';
 
 /**
  * Whether clicks, heatmaps, rage clicks and dead clicks may leave: the visitor consented (consent.ts) and the new
@@ -32,6 +32,53 @@ function interactionOptions(on: boolean) {
  * Where the SDK keeps its anonymous identity. Without the visitor's consent (consent.ts) it is page memory only, for
  * one page load. With it, localStorage, so that a funnel can span visits; never a cookie.
  */
+/**
+ * The masked session recording (PR 5b): every text and input masked, every attribute masked except the few that lay
+ * a page out (recordedAttribute), no network, console, canvas or fonts, and events left uncompressed so that
+ * scrubCapture can read and rebuild them. It starts only with interactions, and the recorder is fetched from this
+ * site's own bundle only then.
+ */
+const RECORDING_OPTIONS = {
+  maskAllInputs: true,
+  maskTextSelector: '*',
+  maskAttributeFn: (name: string, value: string) => (recordedAttribute(name, value) ? value : '*'),
+  recordHeaders: false,
+  recordBody: false,
+  recordCrossOriginIframes: false,
+  collectFonts: false,
+  captureJsonLd: false,
+  compress_events: false,
+};
+
+/**
+ * What PostHog's remote configuration would say, given here because the page asks for none: recording may run (it runs
+ * only when started), and autocapture, dead clicks and heatmaps follow the options passed to init. Read at init.
+ */
+function preloadRemoteConfig(token: string): void {
+  const holder = window as unknown as { _POSTHOG_REMOTE_CONFIG?: Record<string, { config: Record<string, unknown> }> };
+  holder._POSTHOG_REMOTE_CONFIG = {
+    ...holder._POSTHOG_REMOTE_CONFIG,
+    [token]: { config: { sessionRecording: { endpoint: '/s/' }, autocapture_opt_out: false, captureDeadClicks: true, heatmaps: true } },
+  };
+}
+
+let recorder: Promise<unknown> | null = null;
+
+/** Starts the masked recording, once the recorder has loaded, if interactions are still on by then. */
+function startRecording(): void {
+  recorder ??= import('posthog-js/dist/posthog-recorder');
+  void recorder.then(() => {
+    if (!interactions) return;
+    posthog.set_config({ disable_session_recording: false });
+    posthog.startSessionRecording(true);
+  }).catch(() => undefined);
+}
+
+function stopRecording(): void {
+  posthog.stopSessionRecording();
+  posthog.set_config({ disable_session_recording: true });
+}
+
 function persistenceFor(storesId: boolean): 'localStorage' | 'memory' {
   return storesId ? 'localStorage' : 'memory';
 }
@@ -45,6 +92,7 @@ function persistenceFor(storesId: boolean): 'localStorage' | 'memory' {
  */
 export function initPostHog(config: AnalyticsConfig, storesId: boolean, webVitals: boolean, clicks: boolean): void {
   interactions = clicks;
+  if (typeof window !== 'undefined') preloadRemoteConfig(config.key);
   posthog.init(config.key, {
     api_host: config.host,
     // Cookieless without a project setting. Memory until the visitor consents; then localStorage, never a cookie.
@@ -58,12 +106,15 @@ export function initPostHog(config: AnalyticsConfig, storesId: boolean, webVital
     capture_pageleave: false,
     capture_exceptions: false,
     capture_performance: webVitals ? { web_vitals: true, network_timing: false, web_vitals_attribution: false } : false,
-    disable_session_recording: true,
+    disable_session_recording: true, // until startRecording
+    session_recording: RECORDING_OPTIONS,
+    enable_recording_console_log: false,
     disable_surveys: true,
     disable_product_tours: true,
     disable_conversations: true,
     disable_web_experiments: true,
-    // Loads no script from PostHog (no recorder, surveys or site apps), and asks for no feature flags or remote config.
+    // Loads no script from PostHog (the recorder and observers come from this site), and asks for no feature flags or
+    // remote configuration (preloadRemoteConfig stands in for it).
     disable_external_dependency_loading: true,
     advanced_disable_flags: true,
     advanced_disable_toolbar_metrics: true,
@@ -73,6 +124,7 @@ export function initPostHog(config: AnalyticsConfig, storesId: boolean, webVital
     save_campaign_params: false,
     before_send: (result) => scrubCapture(result, undefined, interactions),
   });
+  if (clicks) startRecording();
 }
 
 /**
@@ -89,12 +141,14 @@ export function setStoresId(storesId: boolean): void {
 }
 
 /**
- * Turns the interactions on or off in this page. Off takes effect at the next capture whatever the SDK does, since
- * scrubCapture drops them; the SDK's own observers are stopped too.
+ * Turns the interactions (and the masked recording) on or off in this page. Off takes effect at the next capture
+ * whatever the SDK does, since scrubCapture drops them; the SDK's own observers and the recorder are stopped too.
  */
 export function setInteractions(on: boolean): void {
   interactions = on;
   posthog.set_config(interactionOptions(on));
+  if (on) startRecording();
+  else stopRecording();
 }
 
 /** Removes every key posthog-js writes to localStorage or sessionStorage ("ph_<key>_…", "__ph_opt_in_out_<key>"). */
