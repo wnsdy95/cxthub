@@ -30,7 +30,7 @@ import { Rich, useT } from '../i18n';
 import { AppLink } from './AppLink';
 import { MadeBySession, WorkedIn } from './WorkedIn';
 import { CopyCommand } from './CopyCommand';
-import { copiedCommand, copiedSetup, track } from '../telemetry/events';
+import { copiedCommand, copiedSetup, track, type SESSIONS_VIEWS } from '../telemetry/events';
 import { AnchoredSessionView } from './AnchoredSessionView';
 import { Markdown } from './Markdown';
 
@@ -123,6 +123,14 @@ export function AnchoredView({ repo, member = true, manage = false, archived = f
     countedConversation.current = conversationKey;
     track('conversation_opened', { provider: conversation.provider, to_event: conversation.event !== undefined });
   }, [conversationKey, conversation]);
+  // A change of list or commit, never the first one shown: the page view counts that. A session or search is not a view.
+  const view = sessionsView(!selection || (selection.kind === 'held' && !member) ? undefined : selection);
+  const viewFor = useRef(view);
+  useEffect(() => {
+    if (viewFor.current === view) return;
+    viewFor.current = view;
+    if (view) track('sessions_view_changed', { selection: view });
+  }, [view]);
 
   if (sessionsQ.isLoading) return <div className="skel" role="status" aria-label={t('anchored.loading')} style={{ height: 120 }} />;
   // The list of work before a push is a member's own; anyone else is shown every session instead.
@@ -510,6 +518,14 @@ function ProviderMark({ provider }: { provider: AnchoredSessionSummary['provider
 }
 
 /** One session in a list: who it is, how large, and where to open it. */
+/** The kind of list a selection shows, for counting; a commit with a base is a comparison. */
+function sessionsView(selection?: AnchoredSelection): (typeof SESSIONS_VIEWS)[number] | null {
+  if (!selection) return 'all';
+  if (selection.kind === 'session' || selection.kind === 'search') return null;
+  if (selection.kind === 'commit') return selection.base ? 'compare' : 'commit';
+  return selection.kind;
+}
+
 function SessionCard({ summary, selection, index, href, children }: {
   summary: AnchoredSessionSummary; selection: AnchoredSelection; index: AnchoredIndex; href: AnchoredHref; children?: ReactNode;
 }) {

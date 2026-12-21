@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '../api';
 import { useT } from '../i18n';
+import { trackedOutcome } from '../telemetry/events';
 import { auditSinkHeaderValueNeeded, auditSinkPending, type AuditSinkView } from '../enterpriseAuditSink';
 import { useDateFormat } from './SpaceParts';
 
@@ -23,10 +24,10 @@ export function EnterpriseAuditSink({ id, owner }: { id: string; owner: boolean 
  const save = useMutation({
   mutationFn: (rotate: boolean) => api.configureEnterpriseAuditSink(id, { ...form, url: form.url.trim(), rotate_secret: rotate, revision: data?.revision ?? '' }),
   onSuccess: (saved) => { setSecret(saved.signing_secret ?? ''); setDraft(null); qc.setQueryData<AuditSinkView>(key, { ...saved, signing_secret: undefined }); },
-  onSettled: refresh,
+  ...trackedOutcome('enterprise_setting_changed', { setting: 'audit_sink', action: 'configured' }, refresh),
  });
- const remove = useMutation({ mutationFn: () => api.removeEnterpriseAuditSink(id, data?.revision ?? ''), onSuccess: () => { setSecret(''); setDraft(null); }, onSettled: refresh });
- const test = useMutation({ mutationFn: () => api.testEnterpriseAuditSink(id), onSettled: refresh });
+ const remove = useMutation({ mutationFn: () => api.removeEnterpriseAuditSink(id, data?.revision ?? ''), onSuccess: () => { setSecret(''); setDraft(null); }, ...trackedOutcome('enterprise_setting_changed', { setting: 'audit_sink', action: 'removed' }, refresh) });
+ const test = useMutation({ mutationFn: () => api.testEnterpriseAuditSink(id), ...trackedOutcome('enterprise_setting_changed', { setting: 'audit_sink', action: 'tested' }, refresh) });
  const busy = save.isPending || remove.isPending || test.isPending;
  // The stored header value is sent only to the origin it was saved for.
  const headerNeeded = auditSinkHeaderValueNeeded(data, form);

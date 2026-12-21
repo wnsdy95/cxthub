@@ -11,6 +11,7 @@ import { generatePassphrase, passphraseError } from '../passphrase';
 import { buildZip, b64ToBytes, saveBlob } from '../zip';
 import { useT, Rich } from '../i18n';
 import { Modal } from './Portal';
+import { trackFailure, trackSuccess } from '../telemetry/events';
 
 // Chromium File System Access API support for writing .cxtsecrets directly to a selected local folder.
 declare global {
@@ -437,7 +438,9 @@ export function SecretsPanel({
       qc.invalidateQueries({ queryKey: ['secrets', repoId] });
       setMsg(t('about.encryptedSaved'));
       setLines('');
+      trackSuccess('repository_setting_changed', { setting: 'secrets' });
     } catch (x) {
+      trackFailure('repository_setting_changed', { setting: 'secrets' }, x);
       const changed = x instanceof ApiError && x.code === 'secrets_conflict';
       if (changed) setConflict(true);
       setMsg(changed ? t('secrets.editConflict') : x instanceof Error ? x.message : String(x));

@@ -19,6 +19,14 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   to the account, unpairing a GitHub repository, the pricing page's plan
   buttons, billing switch and contact link, the language switch and profile
   changes. Every property is a fixed value; `docs/TELEMETRY.md` lists them.
+- Product analytics count changes to how people work together, each with
+  whether it succeeded and, if not, the category of the error (never its text):
+  invitations, members, teams, creating, renaming and deleting organizations,
+  enterprises and repositories, repository settings and transfers, enterprise
+  join requests, enterprise and organization settings, requests to change a
+  setting, notes, archived sessions, and the computers that report pushes. The
+  sessions tab also counts a switch between its lists. Nothing names the
+  repository, person, team or value changed. See `docs/TELEMETRY.md`.
 
 ## [0.4.1] - 2026-12-21
 

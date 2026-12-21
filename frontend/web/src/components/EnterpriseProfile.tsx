@@ -13,6 +13,7 @@ import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tansta
 import { api } from '../api';
 import { useMe, useOrganizations } from '../hooks';
 import { useT } from '../i18n';
+import { countedRun } from '../telemetry/events';
 import { replacePath } from '../route';
 import { safeAvatarUrl } from '../urls';
 import { auditActionLabel, ENTERPRISE_TABS, enterpriseTabFromSearch, leaveEnterpriseTab, ORGANIZATION_ROLES, spaceRoleLabel, type EnterpriseTab } from '../accountText';
@@ -100,7 +101,7 @@ function EnterpriseBody({ enterprise }: { enterprise: Enterprise }) {
     <ul className="management-rows">{members.data?.map((member) => <li key={member.user_id}><span>{memberLabel(member)}</span>{canAdmin && <MemberAssignment enterpriseId={enterprise.id} userId={member.user_id} organizations={organizations.data ?? []} assignment={assignments.data?.find((a) => a.user_id === member.user_id)} label={memberLabel(member)} assignable={member.role === 'member' && member.user_id !== me?.id} />}{role === 'owner' || role === 'admin' && member.role === 'member' ? <><select aria-label={`${memberLabel(member)} ${t('dashboard.roleChangeAria')}`} value={member.role} disabled={busy} onChange={(event) => { const value = event.target.value as EnterpriseMembership['role']; mutation.mutate(() => api.setEnterpriseMember(enterprise.id, member.user_id, value)); }}>{(role === 'owner' ? ORGANIZATION_ROLES : ['member'] as const).map((item) => <option key={item} value={item}>{spaceRoleLabel(t, item)}</option>)}</select><button className="ghost mini" disabled={busy} onClick={() => mutation.mutate(() => api.removeEnterpriseMember(enterprise.id, member.user_id))}>{t('common.remove')}</button></> : <span className="role">{spaceRoleLabel(t, member.role)}</span>}</li>)}</ul>
     {canAdmin && <InvitationManager kind="enterprise" spaceId={enterprise.id} owner={role === 'owner'} />}
    </section>}
-   {tab === 'policies' && <EnterprisePolicies key={JSON.stringify(enterprise.policy)} value={enterprise.policy} disabled={!canAdmin || busy} onSave={(policy) => mutation.mutate(() => api.updateEnterprise(enterprise.id, { policy }))} />}
+   {tab === 'policies' && <EnterprisePolicies key={JSON.stringify(enterprise.policy)} value={enterprise.policy} disabled={!canAdmin || busy} onSave={(policy) => mutation.mutate(countedRun('enterprise_setting_changed', { setting: 'policy', action: 'configured' }, () => api.updateEnterprise(enterprise.id, { policy })))} />}
    {tab === 'audit' && canAdmin && <AuditList
     title={t('enterprise.audit')}
     loading={audit.isLoading}
@@ -114,7 +115,7 @@ function EnterpriseBody({ enterprise }: { enterprise: Enterprise }) {
      createdAt: event.created_at,
     }))}
    />}
-   {tab === 'settings' && canAdmin && <><EnterpriseSettings enterprise={enterprise} disabled={busy} onSave={(patch) => mutation.mutate(() => api.updateEnterprise(enterprise.id, patch))} /><EnterpriseDomains id={enterprise.id} owner={role === 'owner'} /><EnterpriseAuditSink id={enterprise.id} owner={role === 'owner'} /><EnterpriseRetention id={enterprise.id} owner={role === 'owner'} /><EnterpriseIPAllowlist id={enterprise.id} /><EnterpriseSCIM id={enterprise.id} owner={role === 'owner'} /></>}
+   {tab === 'settings' && canAdmin && <><EnterpriseSettings enterprise={enterprise} disabled={busy} onSave={(patch) => mutation.mutate(countedRun('enterprise_setting_changed', { setting: 'profile', action: 'configured' }, () => api.updateEnterprise(enterprise.id, patch)))} /><EnterpriseDomains id={enterprise.id} owner={role === 'owner'} /><EnterpriseAuditSink id={enterprise.id} owner={role === 'owner'} /><EnterpriseRetention id={enterprise.id} owner={role === 'owner'} /><EnterpriseIPAllowlist id={enterprise.id} /><EnterpriseSCIM id={enterprise.id} owner={role === 'owner'} /></>}
    {tab === 'settings' && role === 'owner' && <RenameSpace key={enterprise.slug} kind="enterprise" id={enterprise.id} slug={enterprise.slug} />}
    {tab === 'settings' && canAdmin && <DeleteEnterprise enterprise={enterprise} />}
   </main>

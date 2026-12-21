@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '../api';
 import { useT } from '../i18n';
+import { trackedOutcome } from '../telemetry/events';
 import {
   MAX_ENTERPRISE_RETENTION_DAYS, MIN_ENTERPRISE_RETENTION_DAYS, parseEnterpriseRetentionDays, retentionDeletesMore, retentionRepositoryName,
   type RetentionPreview, type RetentionView,
@@ -36,14 +37,16 @@ export function EnterpriseRetention({ id, owner }: { id: string; owner: boolean 
       return api.saveEnterpriseRetention(id, { days: value, revision: data?.revision ?? '', confirm });
     },
     onSuccess: (next) => { if (next) { saved(next); setDraft(null); setPreview(null); } },
-    onSettled: refresh,
+    // A change the owner did not confirm was never sent.
+    ...trackedOutcome('enterprise_setting_changed', (_value: number, next) => (next === null ? null : { setting: 'retention', action: 'configured' }), refresh),
   });
   const remove = useMutation({
     mutationFn: () => api.removeEnterpriseRetention(id, data?.revision ?? ''),
     onSuccess: () => { setDraft(null); setPreview(null); },
-    onSettled: refresh,
+    ...trackedOutcome('enterprise_setting_changed', { setting: 'retention', action: 'removed' }, refresh),
   });
-  const hold = useMutation({ mutationFn: ({ repository, held }: { repository: string; held: boolean }) => api.setEnterpriseLegalHold(id, repository, held), onSuccess: saved, onSettled: refresh });
+  const hold = useMutation({ mutationFn: ({ repository, held }: { repository: string; held: boolean }) => api.setEnterpriseLegalHold(id, repository, held), onSuccess: saved,
+    ...trackedOutcome('enterprise_setting_changed', ({ held }: { repository: string; held: boolean }) => ({ setting: 'legal_hold', action: held ? 'enabled' : 'disabled' }), refresh) });
   const busy = count.isPending || save.isPending || remove.isPending || hold.isPending;
   const error = count.error || save.error || remove.error || hold.error || view.error;
   if (data && !data.available) return <section className="management-policy" aria-label={t('enterpriseRetention.title')}>

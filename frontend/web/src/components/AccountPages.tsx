@@ -3,6 +3,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '../api';
 import { useCreateOrganization, useOrganizations } from '../hooks';
 import { useT } from '../i18n';
+import { trackedOutcome } from '../telemetry/events';
 import { accountPath, accountCreationPath, enterprisePath, navigate, type AccountSection } from '../route';
 import type { User } from '../types';
 import { safeAvatarUrl } from '../urls';
@@ -115,7 +116,7 @@ function CreateOrganization() {
 
 function CreateEnterprise() {
   const client = useQueryClient();
-  const create = useMutation({ mutationFn: ({ name, slug }: { name: string; slug: string }) => api.createEnterprise(name, slug), onSuccess: async (enterprise) => {
+  const create = useMutation({ mutationFn: ({ name, slug }: { name: string; slug: string }) => api.createEnterprise(name, slug), ...trackedOutcome('space_created', { kind: 'enterprise' }), onSuccess: async (enterprise) => {
     await client.invalidateQueries({ queryKey: ['enterprises'] });
     navigate(enterprisePath(enterprise.slug));
   } });

@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '../api';
 import { useT } from '../i18n';
+import { trackedOutcome } from '../telemetry/events';
 import type { AssurancePolicy, CredentialApprovalInput } from '../federation';
 import { useDateFormat } from './SpaceParts';
 
@@ -12,8 +13,8 @@ export function EnterpriseCredentialAssurances({ id, owner }: { id: string; owne
   qc.invalidateQueries({ queryKey: key }), qc.invalidateQueries({ queryKey: ['enterpriseAudit', id] }),
   qc.invalidateQueries({ queryKey: ['enterpriseOIDC', id] }), qc.invalidateQueries({ queryKey: ['enterpriseSAML', id] }),
  ]);
- const approve = useMutation({ mutationFn: ({ target, proof }: { target: string; proof: CredentialApprovalInput }) => api.approveCredential(id, target, proof), onSettled: refresh });
- const revoke = useMutation({ mutationFn: (target: string) => api.revokeCredentialAssurance(id, target), onSettled: refresh });
+ const approve = useMutation({ mutationFn: ({ target, proof }: { target: string; proof: CredentialApprovalInput }) => api.approveCredential(id, target, proof), ...trackedOutcome('enterprise_setting_changed', { setting: 'credential_assurance', action: 'approved' }, refresh) });
+ const revoke = useMutation({ mutationFn: (target: string) => api.revokeCredentialAssurance(id, target), ...trackedOutcome('enterprise_setting_changed', { setting: 'credential_assurance', action: 'revoked' }, refresh) });
  const data = query.data; const error = query.error || approve.error || revoke.error;
  // Refresh at the next displayed deadline, not on a polling loop. Server
  // commands still recheck every condition; the timer only keeps labels current.
@@ -50,7 +51,7 @@ export function EnterpriseCredentialAssurances({ id, owner }: { id: string; owne
 
 function AssurancePolicyEditor({ id, policy, onSaved }: { id: string; policy: AssurancePolicy; onSaved: () => Promise<unknown> }) {
  const t = useT(); const [hours, setHours] = useState(policy.max_age_hours);
- const save = useMutation({ mutationFn: () => api.assurancePolicy(id, { revision: policy.revision, max_age_hours: hours }), onSettled: onSaved });
+ const save = useMutation({ mutationFn: () => api.assurancePolicy(id, { revision: policy.revision, max_age_hours: hours }), ...trackedOutcome('enterprise_setting_changed', { setting: 'credential_assurance', action: 'configured' }, onSaved) });
  return <details className="identity-editor"><summary>{t('credentialAssurance.duration')}</summary>
   <form onSubmit={e => { e.preventDefault(); save.mutate(); }}>
    <p className="hint">{t('credentialAssurance.policyNote')}</p>

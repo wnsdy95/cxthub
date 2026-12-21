@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '../api';
 import { useT } from '../i18n';
+import { trackedOutcome } from '../telemetry/events';
 import type { SAMLInput, SAMLView, SAMLSigningInput } from '../federation';
 import { useDateFormat } from './SpaceParts';
 
@@ -10,7 +11,7 @@ export function EnterpriseSAML({ id, owner }: { id: string; owner: boolean }) {
  const query = useQuery({ queryKey: key, queryFn: () => api.samlView(id) });
  const refresh = () => Promise.all([qc.invalidateQueries({ queryKey: key }), qc.invalidateQueries({ queryKey: ['enterpriseOIDC', id] }), qc.invalidateQueries({ queryKey: ['enterpriseAudit', id] })]);
  const verify = useMutation({ mutationFn: () => api.samlAuthorize(id), onSuccess: ({ url }) => window.location.assign(url) });
- const disable = useMutation({ mutationFn: (revision: string) => api.samlDisable(id, revision), onSettled: refresh });
+ const disable = useMutation({ mutationFn: (revision: string) => api.samlDisable(id, revision), ...trackedOutcome('enterprise_setting_changed', { setting: 'saml', action: 'disabled' }, refresh) });
  const view = query.data; const error = query.error || verify.error || disable.error;
  return <section className="management-policy enterprise-identity" aria-label={t('enterpriseSAML.title')}>
   <h2>{t('enterpriseSAML.title')}</h2>
@@ -35,7 +36,8 @@ export function EnterpriseSAML({ id, owner }: { id: string; owner: boolean }) {
 function SAMLSigning({ id, view, onSaved }: { id: string; view: SAMLView; onSaved: () => Promise<unknown> }) {
  const t = useT(); const [confirmed, setConfirmed] = useState(false); const { dateTime } = useDateFormat();
  const c = view.connection!; const r = c.rotation;
- const change = useMutation({ mutationFn: (action: SAMLSigningInput['action']) => api.samlSigning(id, { action, revision: c.revision, trust_confirmed: confirmed }), onSettled: onSaved });
+ const change = useMutation({ mutationFn: (action: SAMLSigningInput['action']) => api.samlSigning(id, { action, revision: c.revision, trust_confirmed: confirmed }),
+  ...trackedOutcome('enterprise_setting_changed', (action: SAMLSigningInput['action']) => (action === 'cancel' ? null : { setting: 'saml', action: 'configured' }), onSaved) });
  const button = (action: SAMLSigningInput['action'], label: string, blocked = false) => <button disabled={change.isPending || blocked} onClick={() => change.mutate(action)}>{label}</button>;
  return <section aria-label={t('enterpriseSAML.signing')}>
   <h3>{t('enterpriseSAML.signing')}</h3>
@@ -57,7 +59,7 @@ function SAMLSigning({ id, view, onSaved }: { id: string; view: SAMLView; onSave
 function SAMLEditor({ id, view, onSaved }: { id: string; view: SAMLView; onSaved: () => Promise<unknown> }) {
  const t = useT();
  const [form, setForm] = useState<SAMLInput>({ domain: view.connection?.domain ?? '', metadata: '', revision: view.connection?.revision ?? '' });
- const save = useMutation({ mutationFn: () => api.samlConfigure(id, form), onSuccess: async () => { setForm(f => ({ ...f, metadata: '' })); await onSaved(); } });
+ const save = useMutation({ mutationFn: () => api.samlConfigure(id, form), ...trackedOutcome('enterprise_setting_changed', { setting: 'saml', action: 'configured' }), onSuccess: async () => { setForm(f => ({ ...f, metadata: '' })); await onSaved(); } });
  return <details className="identity-editor"><summary>{t('enterpriseSAML.configure')}</summary><form onSubmit={e => { e.preventDefault(); save.mutate(); }}>
   <p className="hint">{t('enterpriseSAML.setup')}</p>
   <label>{t('enterpriseSAML.entity')}<input readOnly value={view.entity_id} /></label>
