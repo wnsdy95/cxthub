@@ -351,6 +351,87 @@ The events and their properties are defined once, in
 `frontend/web/src/telemetry/events.ts`; `track()` only accepts what is listed
 there, and the scrubber reads the same list. Change this table with it.
 
+### First upload (our own database)
+
+The step after the web funnel, a first `cxt` upload, is not a PostHog event.
+Nothing about it leaves the server; it is counted in our own database with
+the read-only queries below. They return only daily or weekly counts and
+medians, never an account, repository or session. Their numbers cannot be
+joined to a PostHog funnel, which has no account or repository identifiers.
+
+An upload is a row in `anchored_sessions`: `uploader` is the account
+(`users.id`) that sent it and `created_at` is when the server first took it
+(a later revision keeps it). Run the queries from a read-only connection;
+they open a `READ ONLY` transaction and change nothing.
+
+```sql
+BEGIN TRANSACTION READ ONLY;
+
+-- 1. Accounts whose first cxt upload happened each day (Seoul time), and how
+--    long after the account was created it came.
+WITH first_upload AS (
+  SELECT uploader, min(created_at) AS at
+  FROM anchored_sessions
+  GROUP BY uploader
+)
+SELECT (f.at AT TIME ZONE 'Asia/Seoul')::date AS day,
+       count(*) AS accounts,
+       count(*) FILTER (WHERE f.at < u.created_at + interval '1 day') AS within_1_day,
+       count(*) FILTER (WHERE f.at < u.created_at + interval '7 days') AS within_7_days,
+       round((percentile_cont(0.5) WITHIN GROUP (
+         ORDER BY extract(epoch FROM f.at - u.created_at)) / 3600)::numeric, 1) AS median_hours_after_sign_up
+FROM first_upload f
+JOIN users u ON u.id = f.uploader
+WHERE f.at >= now() - interval '90 days'
+GROUP BY day
+ORDER BY day;
+
+-- 2. Of the accounts created each week, how many made a first upload within
+--    seven days of signing up.
+SELECT date_trunc('week', u.created_at AT TIME ZONE 'Asia/Seoul')::date AS sign_up_week,
+       count(*) AS accounts,
+       count(*) FILTER (WHERE EXISTS (
+         SELECT 1 FROM anchored_sessions s
+         WHERE s.uploader = u.id AND s.created_at < u.created_at + interval '7 days'
+       )) AS uploaded_within_7_days
+FROM users u
+WHERE u.created_at >= now() - interval '90 days'
+GROUP BY sign_up_week
+ORDER BY sign_up_week;
+
+-- 3. Repositories whose first upload happened each day, and how long after
+--    the repository was created it came.
+WITH first_upload AS (
+  SELECT repo_id, min(created_at) AS at
+  FROM anchored_sessions
+  GROUP BY repo_id
+)
+SELECT (f.at AT TIME ZONE 'Asia/Seoul')::date AS day,
+       count(*) AS repositories,
+       count(*) FILTER (WHERE f.at < r.created_at + interval '1 day') AS within_1_day,
+       round((percentile_cont(0.5) WITHIN GROUP (
+         ORDER BY extract(epoch FROM f.at - r.created_at)) / 3600)::numeric, 1) AS median_hours_after_creation
+FROM first_upload f
+JOIN repos r ON r.id = f.repo_id
+WHERE f.at >= now() - interval '90 days'
+GROUP BY day
+ORDER BY day;
+
+COMMIT;
+```
+
+What they cannot see:
+
+- **Removed sessions.** Removing a session deletes its row and keeps only a
+  tombstone without the upload time (`anchored_session_removals`). An account
+  or repository whose first session was removed shows its earliest remaining
+  upload instead, and one with no session left does not appear.
+- **Deleted repositories and accounts.** Their sessions go with them.
+- **The latest weeks.** In the second query, accounts created less than seven
+  days ago have not had their seven days yet, so the latest week reads low.
+
+Times are grouped by the day in Seoul, the same day the terms use.
+
 ### Consent and storage
 
 - **No cookie, ever.** The SDK never writes one.
