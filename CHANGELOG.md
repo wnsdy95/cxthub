@@ -27,6 +27,13 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   setting, notes, archived sessions, and the computers that report pushes. The
   sessions tab also counts a switch between its lists. Nothing names the
   repository, person, team or value changed. See `docs/TELEMETRY.md`.
+- With the visitor's consent, product analytics also count clicks, rage
+  clicks and dead clicks, and draw heatmaps, from the date the current terms
+  take effect. Only the kind of element, its position on the page and the
+  page's route template are sent, never its text, link or what was typed. The
+  banner says so in English and Korean, declining stops them at once, and a
+  browser test checks that no private text on the page reaches PostHog. See
+  `docs/TELEMETRY.md`.
 
 ## [0.4.1] - 2026-12-21
 

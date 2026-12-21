@@ -61,13 +61,17 @@ export function startAnalytics(): void {
   void import('./posthog')
     .then((module) => {
       let stores = storesAnonymousId();
-      module.initPostHog(config, stores, newCollectionStarted());
-      // A choice made in this page takes effect at once: see setStoresId.
+      const started = newCollectionStarted();
+      // Clicks and heatmaps need the same consent as the stored ID, and begin on the same date as web vitals.
+      module.initPostHog(config, stores, started, started && stores);
+      // A choice made in this page takes effect at once: see setStoresId and setInteractions.
       onConsentChange(() => {
         const next = storesAnonymousId();
         if (next === stores) return;
         stores = next;
+        if (!next) module.setInteractions(false);
         module.setStoresId(next);
+        if (next && started) module.setInteractions(true);
       });
       setAnalyticsSink(module.captureEvent);
       let last = '';

@@ -1,5 +1,5 @@
 // What may reach PostHog from the page is listed here, never what may not. The events are the page view, the
-// product events of events.ts and web vitals (page-load timings). Each carries the route template of the page, never its address: owner names,
+// product events of events.ts, web vitals (page-load timings) and, with consent, clicks and heatmaps (INTERACTIONS). Each carries the route template of the page, never its address: owner names,
 // repository names, session and invitation identifiers and tokens are in paths, queries, fragments, the referrer and
 // the document title. A product event keeps only the properties events.ts lists for it, each with a listed value.
 import type { CaptureResult } from 'posthog-js';
@@ -26,6 +26,18 @@ const METRIC_WORDS: Record<string, readonly string[]> = {
 };
 const METRIC_NUMBERS = new Set(['value', 'delta', 'timestamp']);
 const METRIC_IDS = new Set(['$session_id', '$window_id']);
+
+/** Clicks (autocapture), rage clicks, dead clicks and heatmaps: sent only with consent, and reduced by scrubInteraction. */
+export const INTERACTIONS = new Set(['$autocapture', '$rageclick', '$dead_click', '$$heatmap']);
+
+/** The kinds of DOM event autocapture reports (posthog.ts asks for these only). */
+const INTERACTION_EVENT_TYPES = ['click', 'submit', 'change'];
+
+/** The kinds of point a heatmap holds. */
+const HEATMAP_POINT_TYPES = ['click', 'rageclick', 'deadclick', 'mousemove'];
+
+/** An element's tag: letters, digits and hyphens (custom elements), never more. */
+const TAG = /^[a-z][a-z0-9-]{0,63}$/;
 
 /** Properties of an event that carry an address. Each is reduced to a route template (or, for another site, to its origin). */
 const ADDRESS_PROPERTIES = new Set([
@@ -68,10 +80,12 @@ export function scrubPageAddress(address: string, ownOrigin: string = appOrigin(
  * A page view or a product event reduced to what is listed, or null for any other event. Addresses become route
  * templates; the title of the document, query strings, fragments and anything the library adds that is not listed are
  * dropped, and so is everything set on a person. A product event's own properties stay only when events.ts lists
- * them for that event with that value; a page view keeps only its language and tab (PAGE_VIEW_PROPERTIES).
+ * them for that event with that value; a page view keeps only its language and tab (PAGE_VIEW_PROPERTIES). Clicks
+ * and heatmaps pass only when `interactions` says the visitor consented and their collection has begun.
  */
-export function scrubCapture(result: CaptureResult | null, ownOrigin: string = appOrigin()): CaptureResult | null {
+export function scrubCapture(result: CaptureResult | null, ownOrigin: string = appOrigin(), interactions = false): CaptureResult | null {
   if (result?.event === WEB_VITALS) return scrubWebVitals(result, ownOrigin);
+  if (result && INTERACTIONS.has(result.event)) return interactions ? scrubInteraction(result, ownOrigin) : null;
   if (!result || (result.event !== PAGE_VIEW && !isProductEvent(result.event))) return null;
   const product = result.event !== PAGE_VIEW;
   const properties: Record<string, unknown> = {};
@@ -140,5 +154,86 @@ function scrubWebVitals(result: CaptureResult, ownOrigin: string): CaptureResult
     metrics++;
   }
   if (metrics === 0) return null;
+  return { uuid: result.uuid, event: result.event, properties, ...(result.timestamp ? { timestamp: result.timestamp } : {}) };
+}
+
+/** A whole number at least zero, as a position or a count must be. */
+function count(value: unknown): value is number {
+  return typeof value === 'number' && Number.isInteger(value) && value >= 0;
+}
+
+/**
+ * One element of a click's path, reduced to its tag and its position among its siblings. Its text, classes, id, link,
+ * attributes and anything else the SDK may add are dropped, whatever the SDK's own masking did.
+ */
+function scrubElement(element: unknown): { tag_name: string; nth_child?: number; nth_of_type?: number } | null {
+  if (!element || typeof element !== 'object') return null;
+  const record = element as Record<string, unknown>;
+  const tag = typeof record.tag_name === 'string' ? record.tag_name.toLowerCase() : '';
+  if (!TAG.test(tag)) return null;
+  return {
+    tag_name: tag,
+    ...(count(record.nth_child) ? { nth_child: record.nth_child } : {}),
+    ...(count(record.nth_of_type) ? { nth_of_type: record.nth_of_type } : {}),
+  };
+}
+
+/** The SDK's text form of an element path, written again from the reduced elements (never kept from the SDK). */
+function elementsChain(elements: { tag_name: string; nth_child?: number; nth_of_type?: number }[]): string {
+  return elements.map((e) => `${e.tag_name}:${e.nth_child !== undefined ? `nth-child="${e.nth_child}"` : ''}${e.nth_of_type !== undefined ? `nth-of-type="${e.nth_of_type}"` : ''}`).join(';');
+}
+
+/** A heatmap's points, each a position, whether the element was fixed, and its kind; keyed by the page's route template. */
+function scrubHeatmap(data: unknown, ownOrigin: string): Record<string, Record<string, unknown>[]> | null {
+  if (!data || typeof data !== 'object') return null;
+  const out: Record<string, Record<string, unknown>[]> = {};
+  for (const [address, points] of Object.entries(data as Record<string, unknown>)) {
+    // Only the app's own pages: a point is a place on one of them.
+    const page = scrubPageAddress(address, ownOrigin);
+    if (!(page.startsWith('/') || (ownOrigin !== '' && page.startsWith(`${ownOrigin}/`))) || !Array.isArray(points)) continue;
+    for (const point of points) {
+      if (!point || typeof point !== 'object') continue;
+      const p = point as Record<string, unknown>;
+      if (!finiteNumber(p.x) || !finiteNumber(p.y) || typeof p.type !== 'string' || !HEATMAP_POINT_TYPES.includes(p.type)) continue;
+      (out[page] ??= []).push({ x: p.x, y: p.y, target_fixed: p.target_fixed === true, type: p.type });
+    }
+  }
+  return Object.keys(out).length ? out : null;
+}
+
+/**
+ * A click, rage click, dead click or heatmap reduced to the listed SDK properties, the page's route template, the kind
+ * of DOM event, the clicked element's path as tags and positions, a heatmap's points, the viewport's size (which a
+ * heatmap is drawn against) and a dead click's timings. Nothing names what the element says, links to or holds.
+ */
+function scrubInteraction(result: CaptureResult, ownOrigin: string): CaptureResult | null {
+  const properties: Record<string, unknown> = {};
+  for (const [name, value] of Object.entries(result.properties ?? {})) {
+    if (ADDRESS_PROPERTIES.has(name)) {
+      if (typeof value !== 'string' || value === '') continue;
+      const reduced = name.endsWith('pathname') ? routeTemplate(value) : scrubPageAddress(value, ownOrigin);
+      if (reduced !== '') properties[name] = reduced;
+    } else if (ALLOWED_PROPERTIES.has(name)) {
+      properties[name] = value;
+    } else if (name === '$event_type') {
+      if (typeof value === 'string' && INTERACTION_EVENT_TYPES.includes(value)) properties[name] = value;
+    } else if (name === '$ce_version' || name === '$viewport_width' || name === '$viewport_height') {
+      if (count(value)) properties[name] = value;
+    } else if (name.startsWith('$dead_click_')) {
+      // Timings and which of them ran out: numbers and booleans only.
+      if (finiteNumber(value) || typeof value === 'boolean') properties[name] = value;
+    }
+  }
+  if (result.event === '$$heatmap') {
+    const heatmap = scrubHeatmap(result.properties?.$heatmap_data, ownOrigin);
+    if (!heatmap) return null;
+    properties.$heatmap_data = heatmap;
+  } else {
+    const raw = result.properties?.$elements;
+    const elements = (Array.isArray(raw) ? raw : []).map(scrubElement).filter((e): e is NonNullable<typeof e> => e !== null);
+    if (!elements.length) return null;
+    properties.$elements = elements;
+    properties.$elements_chain = elementsChain(elements);
+  }
   return { uuid: result.uuid, event: result.event, properties, ...(result.timestamp ? { timestamp: result.timestamp } : {}) };
 }
