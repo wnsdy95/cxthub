@@ -7,6 +7,8 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.4.1] - 2026-12-21
+
 ### Added
 
 - The analytics banner, the terms' personal-data article and
@@ -235,6 +237,20 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   there; a download that has no answer after the last try still stops the
   install, before anything is replaced. The script is read from the main
   branch, so this holds for installs of 0.4.0 too.
+
+### Upgrade notes
+
+- Server: deploy the server before this cxt reaches computers. In the
+  maintenance window, before the new API, MCP and worker start, apply
+  migrations 0203 and 0204; neither needs a rights script. A database that
+  does not hold 0202 yet takes it first, with
+  `schemas/db/runtime_rights/0202.sql` right after it (see 0.4.0). See
+  "Upgrading to 0203" and "Upgrading to 0204" in
+  docs/DATABASE_MIGRATIONS.md.
+- macOS and Linux: nothing to do; computers with automatic updates install
+  cxt 0.4.1 by themselves. Each then rebuilds the conversations it still
+  holds once (content version 4).
+- Windows: run `cxt update`.
 
 ## [0.4.0] - 2026-12-15
 
@@ -2462,7 +2478,8 @@ the upgrade notes before deploying.
 - Workspace access control, pending-session review, shared settings, and
   end-to-end encrypted secret-mask distribution.
 
-[Unreleased]: https://github.com/wnsdy95/cxthub/compare/v0.4.0...HEAD
+[Unreleased]: https://github.com/wnsdy95/cxthub/compare/v0.4.1...HEAD
+[0.4.1]: https://github.com/wnsdy95/cxthub/compare/v0.4.0...v0.4.1
 [0.4.0]: https://github.com/wnsdy95/cxthub/compare/v0.3.5...v0.4.0
 [0.3.5]: https://github.com/wnsdy95/cxthub/compare/v0.3.4...v0.3.5
 [0.3.4]: https://github.com/wnsdy95/cxthub/compare/v0.3.3...v0.3.4
