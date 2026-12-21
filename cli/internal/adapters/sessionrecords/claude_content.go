@@ -34,6 +34,9 @@ type ClaudeContent struct {
 	// scrubWorkers bounds the workers that scrub parts; zero is as many as
 	// Go runs threads (WithScrubWorkers).
 	scrubWorkers int
+	// withoutPatternScrub leaves the pattern scrub out
+	// (WithoutPatternScrub).
+	withoutPatternScrub bool
 }
 
 // NewClaudeContent creates the reader.
@@ -46,6 +49,16 @@ func NewClaudeContent() *ClaudeContent {
 // computer. Zero, the default, uses as many as Go runs threads.
 func (c *ClaudeContent) WithScrubWorkers(n int) *ClaudeContent {
 	c.scrubWorkers = n
+	return c
+}
+
+// WithoutPatternScrub reads the conversation with the values listed in
+// .cxtsecrets masked, as always, but without the pattern scrub and without
+// hiding local paths: what the count of suspected secrets reads, which applies
+// the steps it needs itself (capture.SuspectedInDoc). Nothing read so is
+// uploaded.
+func (c *ClaudeContent) WithoutPatternScrub() *ClaudeContent {
+	c.withoutPatternScrub = true
 	return c
 }
 
@@ -166,7 +179,7 @@ func (c *ClaudeContent) ReadSessionParts(ctx context.Context, repoRoot string, r
 	// The pattern scrub of each part runs beside the conversion of the parts
 	// after it; the parts are returned once every one is scrubbed.
 	parts := make([]domain.SessionPartRead, len(cut))
-	scrubber := newPartScrubber(parts, repoRoot, scrubWorkers(c.scrubWorkers, len(cut)))
+	scrubber := newPartScrubber(parts, repoRoot, scrubWorkers(c.scrubWorkers, len(cut)), c.withoutPatternScrub)
 	defer func() {
 		if scrubber != nil {
 			scrubber.wait()

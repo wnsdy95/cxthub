@@ -212,6 +212,21 @@ func run(args []string) error {
 		}
 		return delivcli.RunSegments(ctx, reporter, cwd, asJSON, os.Stdout)
 	}
+	if args[1] == "secrets" && slices.Contains(args[2:], "suspected") {
+		// The count of suspected secrets reads what `cxt segments` reads and
+		// the conversations, and builds no store, server client or cache.
+		cwd, err := os.Getwd()
+		if err != nil {
+			return err
+		}
+		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
+		defer stop()
+		counter, err := newSuspectedCounter()
+		if err != nil {
+			return err
+		}
+		return delivcli.RunSecretsSuspectedCount(ctx, counter, cwd, slices.Contains(args[2:], "--json"), os.Stdout)
+	}
 	// Process-level configuration resolves the shared repo root and environment
 	// overrides. Persisted remotes and authentication are loaded lazily by their
 	// adapters in buildContainer.

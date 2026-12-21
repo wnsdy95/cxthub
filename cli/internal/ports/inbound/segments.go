@@ -89,3 +89,10 @@ type SessionForkInput struct {
 	Branch  string
 	To      domain.ProviderKind
 }
+
+// SuspectedCounter counts the strings that look like secrets in the
+// conversations of the repository holding cwd. It writes and uploads nothing,
+// and its result holds counts only.
+type SuspectedCounter interface {
+	CountSuspected(ctx context.Context, cwd string) (domain.SuspectedCount, error)
+}

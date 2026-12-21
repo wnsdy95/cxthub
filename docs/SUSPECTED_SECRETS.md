@@ -1,6 +1,7 @@
 # Suspected secrets
 
-Status: design. Nothing here is implemented yet. Baseline: `3f4ea2d`,
+Status: design. Phase 0, the count, is built (`cxt secrets suspected
+--count`); nothing else here is implemented yet. Baseline: `3f4ea2d`,
 2026-12-21. The decisions below were made by the owner; the open points are
 listed under [Open points](#open-points).
 
@@ -360,7 +361,14 @@ The text for the later web setting:
 ## Phasing
 
 0. `cxt secrets suspected --count`: counts only, to measure false positives on
-   real sessions before anything is masked.
+   real sessions before anything is masked. Built: it reads Claude Code and
+   Codex sessions through the readers `cxt segments` uses, with `.cxtsecrets`
+   and local paths masked as on upload, and looks for suspected strings after
+   the standard patterns, so what it counts is what the step would ask about.
+   Values `.cxtsecrets` lists are masked before it looks, so the `listed`
+   column is normally zero; it counts only a listed value that step leaves,
+   such as one shorter than `secrets.minlen`. It prints counts
+   only; see [CLI](CLI.md#cxt-secrets).
 1. The CLI: the setting, the fourth masking step, the list of open questions,
    the hook line, `cxt secrets suspected`, reading answers from the records,
    remembered answers and `cxt secrets add --suspected`. Claude Code first.

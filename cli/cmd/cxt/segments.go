@@ -47,6 +47,50 @@ func newSegmentReporter(cache string) (*app.SegmentReportService, error) {
 	return app.NewSegmentReportService(gitctx.NewSessionGitRecords(), claude, codex), nil
 }
 
+// newSuspectedCounter counts the strings that look like secrets in the
+// conversations of the same sessions. The conversations are read with the
+// values in .cxtsecrets masked and without the pattern scrub, which the count
+// applies itself (capture.SuspectedInDoc). It writes nothing anywhere.
+func newSuspectedCounter() (*app.SuspectedCountService, error) {
+	reports, err := newSegmentReporter("")
+	if err != nil {
+		return nil, err
+	}
+	injectScrubOptions()
+	codexSessions, err := providerfs.CodexSessionsDir()
+	if err != nil {
+		return nil, err
+	}
+	kinds := make([]string, len(capture.SuspectedKinds))
+	for index, kind := range capture.SuspectedKinds {
+		kinds[index] = string(kind)
+	}
+	return app.NewSuspectedCountService(reports, map[domain.ProviderKind]outbound.SessionContentSource{
+		domain.ProviderClaude: sessionrecords.NewClaudeContent().WithoutPatternScrub(),
+		domain.ProviderCodex:  sessionrecords.NewCodexContent(filepath.Dir(codexSessions)).WithoutPatternScrub(),
+	}, app.SuspectedFilters{
+		Find: func(doc domain.CIRDocument, root string) map[string]string {
+			found := capture.SuspectedInDoc(doc, root)
+			out := make(map[string]string, len(found))
+			for value, kind := range found {
+				out[value] = string(kind)
+			}
+			return out
+		},
+		Kinds:       kinds,
+		PathLike:    capture.SuspectedPathLike,
+		Placeholder: capture.SuspectedPlaceholder,
+		Tracked:     gitctx.TrackedStrings,
+		Registered:  capture.SuspectedRegistered,
+		Tier: func(root string) string {
+			if tier := capture.LoadScrubOptions(root).Tier; tier != "" {
+				return string(tier)
+			}
+			return string(capture.ScrubStandard)
+		},
+	}), nil
+}
+
 // newSegmentUploader adds the repository's server to the same readers. It
 // builds no local store.
 func newSegmentUploader(cfg config, cache string, background bool) (*app.SegmentUploadService, error) {

@@ -20,6 +20,7 @@ import (
 type partScrubber struct {
 	parts    []domain.SessionPartRead
 	repoRoot string
+	pattern  func(domain.CIRDocument, string) domain.CIRDocument
 	queue    chan int
 	done     sync.WaitGroup
 	mu       sync.Mutex
@@ -42,9 +43,14 @@ func scrubWorkers(limit, parts int) int {
 }
 
 // newPartScrubber scrubs the parts as they are handed over; parts is the
-// slice the reader fills, with one place for each part.
-func newPartScrubber(parts []domain.SessionPartRead, repoRoot string, workers int) *partScrubber {
-	s := &partScrubber{parts: parts, repoRoot: repoRoot, queue: make(chan int, len(parts))}
+// slice the reader fills, with one place for each part. Without a pattern
+// scrub (withoutPatternScrub) the events are left as decoded.
+func newPartScrubber(parts []domain.SessionPartRead, repoRoot string, workers int, withoutPatternScrub bool) *partScrubber {
+	pattern := scrubPart
+	if withoutPatternScrub {
+		pattern = func(doc domain.CIRDocument, _ string) domain.CIRDocument { return doc }
+	}
+	s := &partScrubber{parts: parts, repoRoot: repoRoot, pattern: pattern, queue: make(chan int, len(parts))}
 	for range workers {
 		s.done.Add(1)
 		go s.work()
@@ -69,7 +75,7 @@ func (s *partScrubber) work() {
 	}()
 	for index := range s.queue {
 		part := &s.parts[index]
-		part.Events = scrubPart(domain.CIRDocument{Envelope: part.Envelope, Events: part.Events}, s.repoRoot).Events
+		part.Events = s.pattern(domain.CIRDocument{Envelope: part.Envelope, Events: part.Events}, s.repoRoot).Events
 	}
 }
 
