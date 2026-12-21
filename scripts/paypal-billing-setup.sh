@@ -12,7 +12,9 @@
 # whose Pro and Enterprise plans exist (the server runs without Basic's plans
 # and refuses only Basic's checkout until they are set). PRODUCT_ID reuses an existing catalog product
 # instead of creating one. The webhook already registered for the URL is
-# reused.
+# reused. WEBHOOK_URL defaults to the API's own domain, so PayPal's
+# deliveries, which carry the subscriber's name and email, reach the API
+# without passing through the web host's /api rewrite.
 #
 # The REST app's client ID and secret are read with `read -s` and kept in
 # this process's shell variables only: curl gets them through a config read
@@ -25,7 +27,7 @@ set -euo pipefail
 
 ENVIRONMENT=${1:?usage: paypal-billing-setup.sh sandbox|live OUT_DIR [WEBHOOK_URL]}
 OUT_DIR=${2:?usage: paypal-billing-setup.sh sandbox|live OUT_DIR [WEBHOOK_URL]}
-WEBHOOK_URL=${3:-https://cxthub.io/api/v1/billing/paypal/webhook}
+WEBHOOK_URL=${3:-https://api.cxthub.io/api/v1/billing/paypal/webhook}
 RUN_TAG=${RUN_TAG:-$(date -u +%Y%m%d)}
 TIERS=${TIERS:-BASIC PRO ENTERPRISE}
 PRODUCT_ID=${PRODUCT_ID:-}

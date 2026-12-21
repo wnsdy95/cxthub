@@ -175,7 +175,10 @@ optionally, the four `PAYPAL_PLAN_BASIC_{MONTHLY,ANNUAL}_{PROMO,REGULAR}`
 setting them, give the operator's own spaces Pro and enterprises Enterprise
 (or a repository Basic) with `cxt-admin billing-grant`, so that Free's 1 GiB does not stop their
 uploads. `scripts/paypal-billing-setup.sh` creates
-the plans and the webhook and prints the values that are not secret. Without
+the plans and the webhook and prints the values that are not secret. The
+webhook points at `https://api.cxthub.io/api/v1/billing/paypal/webhook`, the
+API's own domain, not the web host's `/api` rewrite; editing a webhook's URL
+in PayPal keeps its ID, so `PAYPAL_WEBHOOK_ID` stays the same. Without
 every required variable the API logs `billing: off: set ...` and answers 503 on the
 billing routes; `cxthub-mcp` needs none of them. After a deploy, the API log
 shows `billing: on (PayPal live)`, and any plan whose prices differ from the

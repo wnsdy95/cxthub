@@ -69,6 +69,10 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   them are kept). Migration 0205 adds the setting, the key and the numbers to
   `users`, and numbers the computers already known; see
   `docs/DATABASE_MIGRATIONS.md`. `cxt` is unchanged.
+- `scripts/paypal-billing-setup.sh` registers PayPal's webhook at
+  `https://api.cxthub.io/api/v1/billing/paypal/webhook` by default, the API's
+  own domain, instead of going through the web host's `/api` rewrite, so
+  deliveries that carry a subscriber's name and email reach the API directly.
 
 ### Fixed
 
