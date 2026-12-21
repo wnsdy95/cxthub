@@ -397,7 +397,8 @@ function CommitNode({ x, y, color, missing, merge, squash }: { x: number; y: num
  * a commit to an earlier version of it, which a rebase or a force-push left, or
  * to the commit it was cherry-picked from. The row's text says each of these.
  */
-function Lanes({ row, width, missing }: { row: GitRow<AnchoredCommitRow>; width: number; missing: boolean }) {
+function Lanes({ row, width, missing, height = ROW }: { row: GitRow<AnchoredCommitRow>; width: number; missing: boolean; height?: number }) {
+  // The node stays level with the subject and meta line; a taller row only draws its lines on below.
   const mid = ROW / 2, x = laneX(row.lane);
   const lines: ReactNode[] = [];
   row.incoming.forEach((waiting, lane) => {
@@ -406,25 +407,25 @@ function Lanes({ row, width, missing }: { row: GitRow<AnchoredCommitRow>; width:
     if (waiting !== row.node.sha) {
       // A line passing by can turn solid here, where a commit of this row reaches the same commit by a parent of its own.
       const bottom = row.outgoingSoft[lane] ?? top;
-      if (top === bottom) lines.push(<line key={`pass${lane}`} x1={laneX(lane)} y1={0} x2={laneX(lane)} y2={ROW} stroke={laneColor(lane)} strokeDasharray={dash(top)} />);
+      if (top === bottom) lines.push(<line key={`pass${lane}`} x1={laneX(lane)} y1={0} x2={laneX(lane)} y2={height} stroke={laneColor(lane)} strokeDasharray={dash(top)} />);
       else {
         lines.push(<line key={`pass${lane}`} x1={laneX(lane)} y1={0} x2={laneX(lane)} y2={mid} stroke={laneColor(lane)} strokeDasharray={dash(top)} />);
-        lines.push(<line key={`pass${lane}b`} x1={laneX(lane)} y1={mid} x2={laneX(lane)} y2={ROW} stroke={laneColor(lane)} strokeDasharray={dash(bottom)} />);
+        lines.push(<line key={`pass${lane}b`} x1={laneX(lane)} y1={mid} x2={laneX(lane)} y2={height} stroke={laneColor(lane)} strokeDasharray={dash(bottom)} />);
       }
     } else if (lane === row.lane) lines.push(<line key="in" x1={x} y1={0} x2={x} y2={mid} stroke={laneColor(lane)} strokeDasharray={dash(top)} />);
     else lines.push(<path key={`join${lane}`} d={`M ${laneX(lane)} 0 C ${laneX(lane)} ${mid} ${x} ${mid * 0.4} ${x} ${mid}`} stroke={laneColor(lane)} fill="none" strokeDasharray={dash(top)} />);
   });
-  if (row.outgoing[row.lane] != null) lines.push(<line key="out" x1={x} y1={mid} x2={x} y2={ROW} stroke={laneColor(row.lane)} strokeDasharray={dash(row.outgoingSoft[row.lane])} />);
-  else if (row.cut) lines.push(<line key="cut" x1={x} y1={mid} x2={x} y2={ROW} stroke={laneColor(row.lane)} strokeDasharray={GRAPH_STYLE.cutDash} />);
+  if (row.outgoing[row.lane] != null) lines.push(<line key="out" x1={x} y1={mid} x2={x} y2={height} stroke={laneColor(row.lane)} strokeDasharray={dash(row.outgoingSoft[row.lane])} />);
+  else if (row.cut) lines.push(<line key="cut" x1={x} y1={mid} x2={x} y2={height} stroke={laneColor(row.lane)} strokeDasharray={GRAPH_STYLE.cutDash} />);
   for (const lane of row.branchesOut) {
     const soft = row.softOut.includes(lane);
-    lines.push(<path key={`fork${lane}`} d={`M ${x} ${mid} C ${laneX(lane)} ${mid * 1.6} ${laneX(lane)} ${mid} ${laneX(lane)} ${ROW}`} stroke={laneColor(lane)} fill="none"
+    lines.push(<path key={`fork${lane}`} d={`M ${x} ${mid} C ${laneX(lane)} ${mid * 1.6} ${laneX(lane)} ${mid} ${laneX(lane)} ${height}`} stroke={laneColor(lane)} fill="none"
       strokeDasharray={dash(soft)} data-joined={soft || undefined} data-merged={(!soft && row.mergedOut.includes(lane)) || undefined} />);
   }
   const commit = row.node;
   const squash = Boolean(commit.mergedFrom?.length);
   return (
-    <svg className="anchor-lanes" width={width} height={ROW} aria-hidden="true" strokeWidth={GRAPH_STYLE.lineWidth}>
+    <svg className="anchor-lanes" width={width} height={height} aria-hidden="true" strokeWidth={GRAPH_STYLE.lineWidth}>
       {lines}
       <CommitNode x={x} y={mid} color={laneColor(row.lane)} missing={missing} merge={squash || commit.parents.length > 1} squash={squash} />
     </svg>
@@ -435,18 +436,19 @@ function Lanes({ row, width, missing }: { row: GitRow<AnchoredCommitRow>; width:
 function CopyRelations({ commit, href, detail = false }: { commit: AnchoredCommitRow; href: AnchoredHref; detail?: boolean }) {
   const t = useT();
   const link = (sha: string) => <AppLink key={sha} href={href({ kind: 'commit', sha })} data-relation-to={sha}><code>{anchoredShortSha(sha)}</code></AppLink>;
-  const parts: [string, string, string[]][] = [];
+  // A row also carries a shorter label, shown in its place when the row is too narrow for the whole one.
+  const parts: [string, string, string[], string?][] = [];
   if (commit.rebasedAs) parts.push(['rebased', t('anchored.rebasedAs'), [commit.rebasedAs]]);
-  if (commit.pickedAs?.length) parts.push(['picked-as', t('anchored.pickedAs'), commit.pickedAs]);
-  if (commit.pickedFrom) parts.push(['picked-from', t('anchored.pickedFrom'), [commit.pickedFrom]]);
+  if (commit.pickedAs?.length) parts.push(['picked-as', t('anchored.pickedAs'), commit.pickedAs, t('anchored.pickedAsShort')]);
+  if (commit.pickedFrom) parts.push(['picked-from', t('anchored.pickedFrom'), [commit.pickedFrom], t('anchored.pickedFromShort')]);
   // The commit that stands for earlier versions says so where it is opened.
   if (detail && commit.earlier?.length) parts.push(['earlier', t('anchored.earlierVersion'), commit.earlier]);
   if (parts.length === 0) return null;
   return (
     <>
-      {parts.map(([kind, label, shas]) => (
+      {parts.map(([kind, label, shas, short]) => (
         <span key={kind} className="anchor-relation" data-relation={kind}>
-          {label} {shas.map((sha, index) => <Fragment key={sha}>{index > 0 && ', '}{link(sha)}</Fragment>)}
+          {detail || !short || short === label ? label : <><span className="anchor-relation-long">{label}</span><span className="anchor-relation-short">{short}</span></>}{' '}{shas.map((sha, index) => <Fragment key={sha}>{index > 0 && ', '}{link(sha)}</Fragment>)}
         </span>
       ))}
     </>
@@ -491,11 +493,15 @@ function AnchoredCommits({ index, origins, selected, base, highlighted, marked, 
           const origin = none && sessionsRead ? commitOrigin(origins, commit.pushHead) : undefined;
           // Where its segments were worked, kind by kind; the row is a link, so the session's address is on the commit's page.
           const worked = anchoredCommitWorkedIn(commit.links);
+          // What a rebase or a cherry-pick made of the commit is said on a line of its own below the meta line, so that
+          // neither cuts the other: the row grows by that line, and its lanes with it.
+          const related = Boolean(commit.rebasedAs || commit.pickedAs?.length || commit.pickedFrom);
           return (
             <li key={commit.sha} className="anchor-commit-row">
-              <AppLink className={`anchor-commit${on ? ' on' : ''}${highlighted.includes(commit.sha) ? ' hl' : ''}${marked.includes(commit.sha) ? ' in' : ''}`}
-                href={href({ kind: 'commit', sha: commit.sha, ...(base ? { base } : {}) })} aria-current={on ? 'true' : undefined} data-commit={commit.sha} data-lane={row.lane}>
-                <Lanes row={row} width={width} missing={missing} />
+              <AppLink className={`anchor-commit${related ? ' has-rel' : ''}${on ? ' on' : ''}${highlighted.includes(commit.sha) ? ' hl' : ''}${marked.includes(commit.sha) ? ' in' : ''}`}
+                href={href({ kind: 'commit', sha: commit.sha, ...(base ? { base } : {}) })} aria-current={on ? 'true' : undefined} data-commit={commit.sha} data-lane={row.lane}
+                style={related ? { height: ROW + GRAPH_STYLE.relationLine } : undefined}>
+                <Lanes row={row} width={width} missing={missing} height={related ? ROW + GRAPH_STYLE.relationLine : ROW} />
                 <span className="anchor-commit-text">
                   <span className="anchor-commit-subject">
                     {commit.heads.map(name => <span key={name} className="ref-badge branch">{name}</span>)}
@@ -523,8 +529,8 @@ function AnchoredCommits({ index, origins, selected, base, highlighted, marked, 
                   </span>
                 </span>
               </AppLink>
-              {/* Beside the row's own link, not in it: a link holds no other link. */}
-              {(commit.rebasedAs || commit.pickedAs?.length || commit.pickedFrom) && <span className="anchor-commit-rel"><CopyRelations commit={commit} href={href} /></span>}
+              {/* Below the row's text, but beside the row's own link in the markup: a link holds no other link. */}
+              {related && <span className="anchor-commit-rel" style={{ left: width + 14, top: ROW - 2, height: GRAPH_STYLE.relationLine, lineHeight: `${GRAPH_STYLE.relationLine}px` }}><CopyRelations commit={commit} href={href} /></span>}
             </li>
           );
         })}

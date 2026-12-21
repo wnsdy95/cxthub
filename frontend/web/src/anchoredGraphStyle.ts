@@ -6,6 +6,8 @@ export const GRAPH_STYLE = {
   /** The width of one lane, and the height of one row, in pixels. */
   lane: 14,
   row: 46,
+  /** The line a row grows by to say what a rebase or a cherry-pick made of its commit. */
+  relationLine: 18,
   /** The lanes take these colors in turn. */
   laneColors: ['#16181d', '#2e7d5b', '#8250df', '#b4452c', '#0969da', '#bf8700'],
   /** Every line of the graph. */

@@ -941,15 +941,18 @@ console.log('sessions tab: lists by worktree, branch and commit; a session opens
   assert.doesNotMatch(squash, /data-joined/);
   assert.doesNotMatch(row('c'), /stroke-dasharray/, 'the branch\'s lane is solid down from where it was merged');
   const earlier = row('1');
-  assert.match(earlier, /<\/a><span class="anchor-commit-rel"><span class="anchor-relation" data-relation="rebased">Rebased as <a [^>]*commit=3{40}"[^>]*><code>3{10}<\/code><\/a><\/span><\/span><\/li>/,
+  assert.match(earlier, /<\/a><span class="anchor-commit-rel" style="left:\d+px;top:44px;height:18px;line-height:18px"><span class="anchor-relation" data-relation="rebased">Rebased as <a [^>]*commit=3{40}"[^>]*><code>3{10}<\/code><\/a><\/span><\/span><\/li>/,
     'the earlier version says what it was rebased as, with a link beside the row\'s own link');
   assert.match(row('3'), /data-joined="true"[^>]*stroke-dasharray="4 3"|stroke-dasharray="4 3"[^>]*data-joined="true"/, 'the copy is joined to the earlier version by a dotted line');
-  assert.match(row('9'), /data-relation="picked-as">Cherry-picked as <a [^>]*><code>4{10}<\/code><\/a>/);
-  assert.match(row('4'), /data-relation="picked-from">Cherry-picked from <a [^>]*><code>9{10}<\/code><\/a>/);
+  assert.match(row('9'), /data-relation="picked-as"><span class="anchor-relation-long">Cherry-picked as<\/span><span class="anchor-relation-short">Picked as<\/span> <a [^>]*><code>4{10}<\/code><\/a>/);
+  assert.match(row('4'), /data-relation="picked-from"><span class="anchor-relation-long">Cherry-picked from<\/span><span class="anchor-relation-short">Picked from<\/span> <a [^>]*><code>9{10}<\/code><\/a>/);
   assert.match(row('a'), /<circle cx="[^"]+" cy="23" r="4" fill="[^"]+"><\/circle>/, 'a commit with one parent keeps the plain dot');
   // Opened, the copy names its earlier version.
   assert.match(show({ kind: 'commit', sha: sha('3') }), /<p class="anchor-card-meta anchor-relations"><span class="anchor-relation" data-relation="earlier">Earlier version: <a [^>]*><code>1{10}<\/code><\/a><\/span><\/p>/);
   assert.match(show({ kind: 'commit', sha: sha('f') }), /<p class="anchor-card-meta" data-merge="squash">Squash-merged #8 · 2 commits<\/p>/);
+  assert.match(earlier, /<a [^>]*style="height:64px"/, 'a row with a relation is taller by its line, so the relation cuts no meta text');
+  assert.match(earlier, /<svg class="anchor-lanes" width="\d+" height="64"/, 'and its lanes go on down that line');
+  assert.doesNotMatch(row('a'), /style="height/, 'a row without a relation keeps its height');
   // In Korean too.
   assert.equal(translate('ko', 'anchored.mergedRebase', { number: 40, count: 5 }), ko.anchored.mergedRebase.replace('{number}', '40').replace('{count}', '5'));
 }

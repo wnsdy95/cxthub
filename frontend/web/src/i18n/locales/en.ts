@@ -1682,6 +1682,8 @@ export const en: Messages = {
     earlierVersion: 'Earlier version:',
     pickedAs: 'Cherry-picked as',
     pickedFrom: 'Cherry-picked from',
+    pickedAsShort: 'Picked as',
+    pickedFromShort: 'Picked from',
     throughPull: 'via #{number}',
     throughPullHint: 'The sessions of the commits of pull request #{number}, which was merged as this commit. Open the commit to see them.',
     origin_cxt: 'no agent session',
