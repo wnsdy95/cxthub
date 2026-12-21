@@ -104,9 +104,26 @@ func TestDocumentCompressionRetainedEncoderBudget(test *testing.T) {
 	runtime.GC()
 	var before, after runtime.MemStats
 	runtime.ReadMemStats(&before)
+	// Eight callers start together, as concurrent requests do. The encoder
+	// hands out its most recently returned state first, so callers one at
+	// a time would only ever warm one state, whatever the pool's size.
+	const callers = 8
+	encoded := make([]int, callers)
+	start := make(chan struct{})
+	var workers sync.WaitGroup
+	for caller := range callers {
+		workers.Go(func() {
+			<-start
+			for range 64 / callers {
+				encoded[caller] += len(encoder.EncodeAll(body, nil))
+			}
+		})
+	}
+	close(start)
+	workers.Wait()
 	var encodedBytes int
-	for range 64 {
-		encodedBytes += len(encoder.EncodeAll(body, nil))
+	for _, n := range encoded {
+		encodedBytes += n
 	}
 	runtime.GC()
 	runtime.ReadMemStats(&after)
