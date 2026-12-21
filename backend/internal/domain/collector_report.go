@@ -1,7 +1,6 @@
 package domain
 
 import (
-	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
 	"regexp"
@@ -174,17 +173,13 @@ func (c ReportedCollector) Forgotten(now time.Time) bool {
 	return c.ShortLived && now.Sub(c.HeardAt) > ShortLivedCollectorKeptFor
 }
 
-// ID names the collector in what a reader is told, without saying whose it
-// is: the same account and machine always give the same ID.
-func (c ReportedCollector) ID() string { return CollectorID(c.Account, c.Machine) }
-
-// CollectorID is the ID of the collector of account under machine.
-func CollectorID(account, machine string) string {
-	sum := sha256.Sum256([]byte(account + "\x00" + machine))
-	return hex.EncodeToString(sum[:10])
+// ID is the ID the collector is told by to readers (ComputerNames.CollectorID).
+func (c ReportedCollector) ID(computers ComputerNames) string {
+	return computers.CollectorID(c.Account, c.Machine)
 }
 
-// ValidCollectorID reports whether id has the form CollectorID gives.
+// ValidCollectorID reports whether id has the form ComputerNames.CollectorID
+// gives.
 func ValidCollectorID(id string) bool {
 	if len(id) != 20 {
 		return false
@@ -435,15 +430,14 @@ func NamedCollectors(origins []PushOrigin, collectors []ReportedCollector, reade
 }
 
 // Label is how an audit entry names a collector: its cloud session's
-// short identifier, or its machine's label.
+// short identifier, or that it runs on a computer. The computer's name is not
+// written: an audit entry is read by others, and is not changed when the
+// collector's account later hides its computers' names.
 func (c ReportedCollector) Label() string {
 	if c.Cloud != nil {
 		return "cloud session " + c.Cloud.Short()
 	}
-	if c.Machine == "" {
-		return "unnamed machine"
-	}
-	return c.Machine
+	return "a computer"
 }
 
 // PushCollector is a collector as a reader of the repository is told of it.
@@ -453,11 +447,15 @@ func (c ReportedCollector) Label() string {
 //
 // The collector is named, by whoever shows it, by the first of: Name, the
 // name its member gave it; the title of Session, the cloud session it runs
-// in, as the reader's list of sessions shows it; Machine, its machine's
-// label, or for a collector in a cloud session "Cloud session" and Cloud.
+// in, as the reader's list of sessions shows it; Machine, what the reader is
+// told of its computer (ComputerNames.Label: its name, or a hidden computer
+// shown with By), or for a collector in a cloud session "Cloud session" and
+// Cloud.
 type PushCollector struct {
-	ID      string    `json:"id,omitempty"`
-	By      string    `json:"by,omitempty"`
+	ID string `json:"id,omitempty"`
+	By string `json:"by,omitempty"`
+	// ByName is the name By's profile shows, given with By.
+	ByName  string    `json:"by_name,omitempty"`
 	Name    string    `json:"name,omitempty"`
 	Machine string    `json:"machine,omitempty"`
 	Version string    `json:"cxt_version,omitempty"`
@@ -491,20 +489,26 @@ type PushOriginView struct {
 }
 
 // PushCollectors turns the stored collectors into what one reader is told.
-// reader is the account that reads, empty for a reader who is not signed in;
-// handles holds the public handle of each account that has one, and names
-// the name each member gave a collector, by CollectorID.
-func PushCollectors(collectors []ReportedCollector, reader string, handles map[string]string, names map[string]string) []PushCollector {
+// computers says who reads (empty for a reader who is not signed in) and what
+// that reader is told of each account's computers; handles holds the public
+// handle of each account that has one, shown the name its profile shows, and
+// names the name each member gave a collector, by its ID.
+func PushCollectors(collectors []ReportedCollector, computers ComputerNames, handles, shown map[string]string, names map[string]string) []PushCollector {
+	reader := computers.Reader
 	told := make([]PushCollector, 0, len(collectors))
 	for _, collector := range collectors {
 		entry := PushCollector{HeardAt: collector.HeardAt.UTC(), Failing: collector.RunError != "", ShortLived: collector.ShortLived,
 			Stopped: collector.StoppedAt != nil}
 		if reader != "" {
-			entry.ID, entry.By, entry.Version, entry.Name = collector.ID(), handles[collector.Account], collector.Version, names[collector.ID()]
+			id := collector.ID(computers)
+			entry.ID, entry.By, entry.ByName, entry.Version = id, handles[collector.Account], shown[collector.Account], collector.Version
+			if id != "" {
+				entry.Name = names[id]
+			}
 			if collector.Cloud != nil {
 				entry.Cloud = collector.Cloud.Short()
 			} else {
-				entry.Machine = collector.Machine
+				entry.Machine = computers.Label(collector.Account, collector.Machine)
 			}
 			if entry.Own = reader == collector.Account; entry.Own {
 				entry.RunError = collector.RunError

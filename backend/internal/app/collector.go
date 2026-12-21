@@ -40,24 +40,42 @@ func (s *Service) ReportCollector(ctx context.Context, repo domain.ContentHash, 
 			return struct{}{}, err
 		}
 		collector, claims := report.Heard(actor, time.Now())
-		return struct{}{}, store.PutCollectorReport(bound, repo, collector, claims)
+		if err := store.PutCollectorReport(bound, repo, collector, claims); err != nil {
+			return struct{}{}, err
+		}
+		if collector.Cloud != nil {
+			return struct{}{}, nil
+		}
+		return struct{}{}, s.numberComputer(bound, actor, collector.Machine)
 	})
 	return err
 }
 
 // collectorByID finds a collector of the repository by the ID readers are
-// told.
-func collectorByID(ctx context.Context, store outbound.CollectorStore, repo domain.ContentHash, id string) (domain.ReportedCollector, error) {
+// told, which is keyed with its account's key (domain.ComputerNames).
+func (s *Service) collectorByID(ctx context.Context, store outbound.CollectorStore, repo domain.ContentHash, id string) (domain.ReportedCollector, error) {
 	collectors, err := store.ListReportedCollectors(ctx, repo)
 	if err != nil {
 		return domain.ReportedCollector{}, err
 	}
+	computers, err := s.computerNames(ctx, "", collectorAccounts(collectors))
+	if err != nil {
+		return domain.ReportedCollector{}, err
+	}
 	for _, collector := range collectors {
-		if collector.ID() == id {
+		if found := collector.ID(computers); found != "" && found == id {
 			return collector, nil
 		}
 	}
 	return domain.ReportedCollector{}, domain.ErrNotFound
+}
+
+func collectorAccounts(collectors []domain.ReportedCollector) map[string]struct{} {
+	accounts := make(map[string]struct{}, len(collectors))
+	for _, collector := range collectors {
+		accounts[collector.Account] = struct{}{}
+	}
+	return accounts
 }
 
 var errCollectorNotOwn = errors.New("collector of another account")
@@ -82,7 +100,7 @@ func (s *Service) StopWaitingForCollector(ctx context.Context, repo domain.Conte
 	// The audit entry's reason is known before the write: whose collector,
 	// which, and whether there is anything to do.
 	found, err := repositoryRead(ctx, s, func(bound context.Context) (domain.ReportedCollector, error) {
-		return collectorByID(bound, store, repo, id)
+		return s.collectorByID(bound, store, repo, id)
 	})
 	if errors.Is(err, domain.ErrNotFound) {
 		// A collector that is not there is answered as one of another account
@@ -100,7 +118,7 @@ func (s *Service) StopWaitingForCollector(ctx context.Context, repo domain.Conte
 		if err != nil {
 			return struct{}{}, err
 		}
-		collector, err := collectorByID(bound, store, repo, id)
+		collector, err := s.collectorByID(bound, store, repo, id)
 		if own && (errors.Is(err, domain.ErrNotFound) || (err == nil && collector.Account != actor)) {
 			// Whether the collector exists is not said to a caller whose it
 			// is not before that caller is known to manage the repository.
@@ -178,7 +196,7 @@ func (s *Service) NameCollector(ctx context.Context, repo domain.ContentHash, id
 		if err != nil {
 			return struct{}{}, err
 		}
-		collector, err := collectorByID(bound, store, repo, id)
+		collector, err := s.collectorByID(bound, store, repo, id)
 		if err != nil {
 			return struct{}{}, err
 		}
@@ -202,7 +220,7 @@ func (s *Service) PushOrigins(ctx context.Context, repo domain.ContentHash) (dom
 		view       domain.PushOriginView
 		collectors []domain.ReportedCollector
 		names      map[string]string
-		reader     string
+		computers  domain.ComputerNames
 	}
 	got, err := repositoryRead(ctx, s, func(bound context.Context) (read, error) {
 		store, err := s.collectorStore()
@@ -232,7 +250,11 @@ func (s *Service) PushOrigins(ctx context.Context, repo domain.ContentHash) (dom
 			}
 		}
 		names := map[string]string{}
+		computers := domain.ComputerNames{Reader: reader}
 		if reader != "" {
+			if computers, err = s.computerNames(bound, reader, collectorAccounts(collectors)); err != nil {
+				return read{}, err
+			}
 			accounts := make([]string, 0, len(collectors))
 			seen := map[string]bool{}
 			for _, collector := range collectors {
@@ -246,13 +268,15 @@ func (s *Service) PushOrigins(ctx context.Context, repo domain.ContentHash) (dom
 				return read{}, err
 			}
 			for _, name := range given {
-				names[domain.CollectorID(name.Account, name.Machine)] = name.Name
+				if id := computers.CollectorID(name.Account, name.Machine); id != "" {
+					names[id] = name.Name
+				}
 			}
 		}
 		now := time.Now()
 		kept, origins := domain.NamedCollectors(domain.PushOrigins(seen, claims, collectors, days, now), collectors, reader, now)
 		view := domain.PushOriginView{Pushes: origins, WaitDays: days}
-		return read{view, kept, names, reader}, nil
+		return read{view, kept, names, computers}, nil
 	})
 	if err != nil {
 		return domain.PushOriginView{}, err
@@ -261,8 +285,9 @@ func (s *Service) PushOrigins(ctx context.Context, repo domain.ContentHash) (dom
 	for _, collector := range got.collectors {
 		accounts[collector.Account] = struct{}{}
 	}
-	got.view.Collectors = domain.PushCollectors(got.collectors, got.reader, s.anchoredAccountNames(ctx, accounts), got.names)
-	if got.reader != "" {
+	handles, shown := s.anchoredPublicNames(ctx, accounts)
+	got.view.Collectors = domain.PushCollectors(got.collectors, got.computers, handles, shown, got.names)
+	if got.computers.Reader != "" {
 		s.nameCloudCollectors(ctx, repo, got.collectors, got.view)
 	}
 	return got.view, nil

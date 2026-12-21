@@ -50,6 +50,25 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   upload, came back on a later day) within seven days of signing up, with an
   optional list of test accounts to leave out. Only counts, percentages and
   medians come out, and nothing is sent to PostHog.
+- Account settings have "Show my computer's name on my sessions", off by
+  default. While it is off, no one but you sees your computer's name:
+  sessions, summaries, search, worktrees, the computers that report pushes and
+  the MCP tools show "alex's computer" instead, with the name your profile
+  shows, and "alex's computer 2" for your second computer. The setting applies
+  when sessions are read, to past and future sessions alike; stored names are
+  never rewritten. Names given to a computer that reports pushes stay visible.
+
+### Changed
+
+- The server hides computer names from other readers by default. A hidden
+  computer is `computer-<number>-<12 hex>`: the computer's number, given in
+  the order the server first saw it and never changed, and a digest keyed with
+  a random per-account key, so it is stable across reads but cannot be guessed
+  from the host name. The identifiers of computers that report pushes now use
+  the same key, so they change once after the upgrade (the names members gave
+  them are kept). Migration 0205 adds the setting, the key and the numbers to
+  `users`, and numbers the computers already known; see
+  `docs/DATABASE_MIGRATIONS.md`. `cxt` is unchanged.
 
 ### Fixed
 

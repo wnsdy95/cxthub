@@ -1575,7 +1575,11 @@ tab can say of a commit without a session where it was pushed from. Git
 records in a clone each push that clone made, whether or not cxt ran at that
 moment. The collector sends the newest 200 of those pushes (branch, commit and
 the clone's own time), this computer's label, the version of cxt, and what
-went wrong in its run, on one line, when the run failed. It sends this when
+went wrong in its run, on one line, when the run failed. Other readers see
+this computer's label only while your account shows your computers' names.
+Otherwise they see "alex's computer" or "alex's computer 2" (see
+[Where each segment was worked](#where-each-segment-was-worked)). A name you
+give the collector is always shown. It sends this when
 there is something the server was not told yet: the clone pushed or fetched,
 or the run ended otherwise than the last one it reported. From that the server
 says of each push one of four things. A push a collector named was made on a
@@ -1719,7 +1723,13 @@ worked. Only the uploader reads the address otherwise.
 Where a part was worked names the computer only after
 `cxt config segments.computer on`, and only for local and Codex parts; it is
 off by default. (The report's machine label, which tells the uploader's own
-computers apart and which only the uploader reads, is sent as before.) A
+computers apart, is sent as before.) The server shows both names to the
+uploader. It shows them to other readers only while the uploader's account
+setting **Show my computer's name on my sessions** is on. It is off by
+default, and other readers then see "alex's computer" (with the name the
+uploader's profile shows), or from the uploader's second computer on "alex's
+computer 2", in place of the machine label, and no computer where a part was worked. The
+setting applies to every report, before and after it is changed. A
 server from before these fields is sent the report again without them; the
 run then sends every report without them, and for a day later runs send and
 compare them so, before offering the fields again.
@@ -1955,7 +1965,7 @@ Reading a key prints its effective local value. Supported keys are:
 | Key | Values | Default | Effect |
 |---|---|---|---|
 | `segments.auto` | `on`, `off`, `default` | `on` | Whether hooks wake the collector. `off` leaves uploads to `cxt push`. |
-| `segments.computer` | `on`, `off`, `default` | `off` | Whether session reports name this computer as where a local or Codex segment was worked. Only the session's uploader reads the name. |
+| `segments.computer` | `on`, `off`, `default` | `off` | Whether session reports name this computer as where a local or Codex segment was worked. Only the session's uploader reads the name, unless the account shows its computers' names (account setting, off by default). |
 | `segments.peer_messages` | `on`, `off`, `default` | `on` | Whether a message from another Claude session is uploaded with its words, masked like the rest. `off` uploads a one-line stub that names the session instead. Changing it uploads the conversations again. |
 | `segments.hide_paths` | `on`, `off`, `default` | `on` | Whether a path in an uploaded conversation is written relative to the repository's checkout, or `~/...` under the home folder. `off` uploads paths as the tools wrote them, home folder and all. Changing it uploads the conversations again. |
 | `secrets.scrub` | `off`, `standard`, `strict`, `default` | `standard` | Pattern-based scrub tier for uploaded conversations |

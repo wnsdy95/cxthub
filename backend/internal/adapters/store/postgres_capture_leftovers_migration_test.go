@@ -41,7 +41,7 @@ var captureLeftoverChanged = []string{
 // checked on their own.
 var (
 	captureLeftoverLaterTables  = []string{"anchored_session_usage", "billing_subscriptions", "billing_events", "billing_state", "repository_transfers", "storage_repository_accounts", "storage_repository_objects", "storage_repository_ledger", "enterprise_join_requests", "billing_coverage_refunds", "anchored_session_replaced_reports", "setting_change_requests", "setting_change_emails", "collector_names", "upload_tokens", "billing_contracts", "billing_contract_invoices", "billing_contract_events", "enterprise_audit_sinks", "enterprise_audit_outbox", "storage_kept_blobs", "blob_remote_bodies", "blob_remote_deletions", "enterprise_access_policies", "enterprise_access_denials", "enterprise_ip_policies", "enterprise_ip_denials", "enterprise_scim_tokens", "enterprise_scim_users", "enterprise_retention_policies", "repository_legal_holds", "blob_rewrites"}
-	captureLeftoverLaterColumns = map[string][]string{"users": {"show_token_activity"}, "repositories": {"replaced_report_retention_days", "deleted_at", "deleted_by", "purged_at"}, "repos": {"push_origin_wait_days"}, "repo_blobs": {"change_xid"},
+	captureLeftoverLaterColumns = map[string][]string{"users": {"show_token_activity", "show_computer_name", "computer_key", "computer_numbers"}, "repositories": {"replaced_report_retention_days", "deleted_at", "deleted_by", "purged_at"}, "repos": {"push_origin_wait_days"}, "repo_blobs": {"change_xid"},
 		"namespaces": {"deleted_at"}, "organizations": {"deleted_at"}, "enterprises": {"deleted_at"},
 		"reported_collectors": {"short_lived", "cloud_provider", "cloud_session", "cloud_transcript", "stopped_at", "stopped_by"}}
 	// The tables a later migration drops: 0194 drops the v2 read index.
@@ -196,8 +196,8 @@ func TestPGDropCaptureLeftoversKeepsWhatStays(test *testing.T) {
 	before := captureLeftoverImage(test, ctx, storage)
 
 	users := captureLeftoverText(test, ctx, storage, `SELECT count(*)::text FROM users`)
-	if n, err := storage.ApplyPublicMigrations(ctx, bundle); err != nil || n != 33 {
-		test.Fatal("apply 0171 to 0204 with the operator path", n, err)
+	if n, err := storage.ApplyPublicMigrations(ctx, bundle); err != nil || n != 34 {
+		test.Fatal("apply 0171 to 0205 with the operator path", n, err)
 	}
 	// 0184 adds a column no repository has a value in: no retention period.
 	if set := captureLeftoverText(test, ctx, storage, `SELECT count(*)::text FROM repositories WHERE replaced_report_retention_days IS NOT NULL`); set != "0" {

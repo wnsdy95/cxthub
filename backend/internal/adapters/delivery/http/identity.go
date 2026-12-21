@@ -453,7 +453,8 @@ func (s *Server) me(w http.ResponseWriter, r *http.Request) {
 
 // updateMe updates account settings. nil fields are unchanged (partial PATCH).
 // username is a heavy change that alters the URL (422 format error / 409 conflict), nickname is free.
-// show_token_activity says whether other viewers see the account's token activity.
+// show_token_activity says whether other viewers see the account's token activity,
+// show_computer_name whether other readers are told its computers' names.
 // An older web client may still send load_mode, the removed load preference: the decoder ignores it.
 func (s *Server) updateMe(w http.ResponseWriter, r *http.Request) {
 	var body struct {
@@ -462,13 +463,14 @@ func (s *Server) updateMe(w http.ResponseWriter, r *http.Request) {
 		Avatar            *string `json:"avatar"`
 		Locale            *string `json:"locale"`
 		ShowTokenActivity *bool   `json:"show_token_activity"`
+		ShowComputerName  *bool   `json:"show_computer_name"`
 	}
 	if !s.decode(w, r, &body) {
 		return
 	}
 	u, _ := userFrom(r.Context())
 	out, err := s.id.UpdateAccount(r.Context(), u, body.Username, domain.UserPreferencesPatch{Nickname: body.Nickname, Avatar: body.Avatar,
-		Locale: body.Locale, ShowTokenActivity: body.ShowTokenActivity})
+		Locale: body.Locale, ShowTokenActivity: body.ShowTokenActivity, ShowComputerName: body.ShowComputerName})
 	s.respond(w, out.WithTokenActivitySetting(), err)
 }
 

@@ -69,6 +69,9 @@ export const en: Messages = {
   tokenActivityLabel: 'Show my token activity to others',
   tokenActivityHint: 'Your profile shows the output tokens your sessions used each day. When this is off, only you see it. Changes immediately.',
   tokenActivityError: 'Could not change this setting. Try again.',
+  computerNameLabel: "Show my computer's name on my sessions",
+  computerNameHint: "Shows your computers' names, including the computer recorded for each part of a session, to everyone who can read your sessions. cxt sends the name of the computer it runs on, which often holds your own name. When this is off, other people see “alex's computer” or “alex's computer 2” instead; you always see the names. It applies to everything you uploaded, before and after you change it.",
+  computerNameError: 'Could not change this setting. Try again.',
  },
  accountNav: {
   menu: 'Profile menu',
@@ -1619,6 +1622,8 @@ export const en: Messages = {
     publicAboutLink: 'What is CXTHub?',
     emptyOpen: 'Nothing of this repository\'s sessions is pushed yet.',
     aMember: 'a member',
+    hiddenComputer: "{name}'s computer",
+    hiddenComputerNumbered: "{name}'s computer {number}",
     summary: 'Summary at this commit',
     summaryFacts: 'Worth keeping',
     summaryTasks: 'Left to do',

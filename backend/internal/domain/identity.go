@@ -102,6 +102,31 @@ type User struct {
 	// It is changed only as a preference (UpdateUserPreferences): storing a
 	// user otherwise leaves it as it is stored.
 	ShowTokenActivity *bool `json:"show_token_activity,omitempty"`
+	// ShowComputerName is the user's choice whether other readers are told
+	// the names of the user's computers (computer_name.go); nil is the
+	// default (DefaultShowComputerName). Like ShowTokenActivity it is changed
+	// only as a preference.
+	ShowComputerName *bool `json:"show_computer_name,omitempty"`
+}
+
+// PublicName is the name the user's profile shows to every reader: the
+// nickname, else the name, else the username.
+func (u User) PublicName() string {
+	for _, name := range []string{u.Nickname, u.Name, u.Username} {
+		if strings.TrimSpace(name) != "" {
+			return name
+		}
+	}
+	return ""
+}
+
+// ComputerNameShown reports whether other readers are told the names of the
+// user's computers.
+func (u User) ComputerNameShown() bool {
+	if u.ShowComputerName == nil {
+		return DefaultShowComputerName
+	}
+	return *u.ShowComputerName
 }
 
 // TokenActivityShown reports whether other viewers see the user's token
@@ -113,11 +138,13 @@ func (u User) TokenActivityShown() bool {
 	return *u.ShowTokenActivity
 }
 
-// WithTokenActivitySetting returns the user with the setting spelled out, as
+// WithTokenActivitySetting returns the user with its settings spelled out, as
 // the user's own account answers it.
 func (u User) WithTokenActivitySetting() User {
 	shown := u.TokenActivityShown()
 	u.ShowTokenActivity = &shown
+	computer := u.ComputerNameShown()
+	u.ShowComputerName = &computer
 	return u
 }
 

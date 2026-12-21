@@ -138,12 +138,13 @@ export function useCreateOrganizationRepository() {
   });
 }
 /** The profile fields a change sets, as product analytics names them; the language is counted as locale_changed. */
-function profileFields(patch: UserPatch): ('username' | 'nickname' | 'avatar' | 'token_activity')[] {
-  const fields: ('username' | 'nickname' | 'avatar' | 'token_activity')[] = [];
+function profileFields(patch: UserPatch): ('username' | 'nickname' | 'avatar' | 'token_activity' | 'computer_name')[] {
+  const fields: ('username' | 'nickname' | 'avatar' | 'token_activity' | 'computer_name')[] = [];
   if (patch.username !== undefined) fields.push('username');
   if (patch.nickname !== undefined) fields.push('nickname');
   if (patch.avatar !== undefined) fields.push('avatar');
   if (patch.show_token_activity !== undefined) fields.push('token_activity');
+  if (patch.show_computer_name !== undefined) fields.push('computer_name');
   return fields;
 }
 

@@ -186,6 +186,7 @@ export function AccountSettings({ user }: { user: User }) {
             <LocaleSwitcher className="in-form" />
           </div>
           <TokenActivityPreference user={user} />
+          <ComputerNamePreference user={user} />
           </section>
 
           <div className="account-savebar">
@@ -248,6 +249,36 @@ function TokenActivityPreference({ user }: { user: User }) {
         aria-describedby="account-token-activity-hint"
         onChange={(event) => {
           if (!update.isPending) update.mutate({ show_token_activity: event.target.checked });
+        }}
+      />
+    </div>
+  );
+}
+
+// Whether other readers are told the names of this person's computers on their sessions, worktrees and collectors:
+// off by default, when they are told "name · computer 3f9a" instead. It applies at once to everything already
+// uploaded, and stays hidden on a server that has no such setting.
+export function ComputerNamePreference({ user }: { user: User }) {
+  const t = useT();
+  const update = useUpdateMe();
+  if (typeof user.show_computer_name !== 'boolean') return null;
+  const shown = update.isPending ? update.variables?.show_computer_name === true : user.show_computer_name;
+  return (
+    <div className="account-preference-row">
+      <div>
+        <label className="account-field-label" htmlFor="account-computer-name">{t('accountUI.computerNameLabel')}</label>
+        <p className="hint" id="account-computer-name-hint">{t('accountUI.computerNameHint')}</p>
+        {update.isError && <p className="err" role="alert">{t('accountUI.computerNameError')}</p>}
+      </div>
+      <input
+        id="account-computer-name"
+        type="checkbox"
+        role="switch"
+        className="account-switch"
+        checked={shown}
+        aria-describedby="account-computer-name-hint"
+        onChange={(event) => {
+          if (!update.isPending) update.mutate({ show_computer_name: event.target.checked });
         }}
       />
     </div>

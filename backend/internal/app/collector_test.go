@@ -76,7 +76,10 @@ func TestCollectorReportsSayWhereAPushCameFrom(t *testing.T) {
 	if collector.HeardAt.Before(start) || collector.HeardAt.After(heard) {
 		t.Fatalf("the collector was heard at %v, outside %v..%v", collector.HeardAt, start, heard)
 	}
-	if want := (domain.PushCollector{ID: domain.CollectorID("member-a", "laptop"), By: "alice", Machine: "laptop", Version: "1.2.3", HeardAt: collector.HeardAt, Failing: true, RunError: "the upload was refused", Own: true}); collector != want {
+	if !domain.ValidCollectorID(collector.ID) {
+		t.Fatalf("the collector's ID: %q", collector.ID)
+	}
+	if want := (domain.PushCollector{ID: collector.ID, By: "alice", ByName: "Alice", Machine: "laptop", Version: "1.2.3", HeardAt: collector.HeardAt, Failing: true, RunError: "the upload was refused", Own: true}); collector != want {
 		t.Fatalf("the collector as its owner reads it: %#v", collector)
 	}
 	zero := 0
@@ -89,10 +92,34 @@ func TestCollectorReportsSayWhereAPushCameFrom(t *testing.T) {
 	if !reflect.DeepEqual(own.Pushes, wantPushes) {
 		t.Fatalf("pushes after the first report:\n got %#v\nwant %#v", own.Pushes, wantPushes)
 	}
-	// Another member is told whose collector it is, and not what went wrong.
-	if theirs := read("member-b"); len(theirs.Collectors) != 1 ||
-		theirs.Collectors[0] != (domain.PushCollector{ID: domain.CollectorID("member-a", "laptop"), By: "alice", Machine: "laptop", Version: "1.2.3", HeardAt: collector.HeardAt, Failing: true}) || !reflect.DeepEqual(theirs.Pushes, wantPushes) {
+	// Another member is told whose collector it is, and not what went wrong,
+	// nor, while Alice does not show her computers' names, the laptop's name:
+	// a hidden computer stands in its place.
+	theirs := read("member-b")
+	if len(theirs.Collectors) != 1 || !domain.IsHiddenComputer(theirs.Collectors[0].Machine) ||
+		theirs.Collectors[0] != (domain.PushCollector{ID: collector.ID, By: "alice", ByName: "Alice", Machine: theirs.Collectors[0].Machine, Version: "1.2.3", HeardAt: collector.HeardAt, Failing: true}) || !reflect.DeepEqual(theirs.Pushes, wantPushes) {
 		t.Fatalf("as another member reads it: %#v", theirs)
+	}
+	hidden := theirs.Collectors[0].Machine
+	// The laptop is Alice's first computer: numbered when she first reported
+	// from it.
+	if !strings.HasPrefix(hidden, "computer-1-") {
+		t.Fatalf("the laptop's number: %q", hidden)
+	}
+	// Alice shows her computers' names, and hides them again.
+	showComputer := func(shown bool) {
+		t.Helper()
+		if _, err := storage.UpdateUserPreferences(system, "member-a", domain.UserPreferencesPatch{ShowComputerName: &shown}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	showComputer(true)
+	if theirs := read("member-b"); theirs.Collectors[0].Machine != "laptop" || theirs.Collectors[0].ID != collector.ID {
+		t.Fatalf("as another member reads it, the names shown: %#v", theirs.Collectors)
+	}
+	showComputer(false)
+	if theirs := read("member-b"); theirs.Collectors[0].Machine != hidden {
+		t.Fatalf("as another member reads it, the names hidden again: %#v", theirs.Collectors)
 	}
 
 	// Bob's collector, on a machine without a label, claims nothing. Then the
@@ -216,6 +243,10 @@ func TestStopWaitingForACollector(t *testing.T) {
 	service, storage, repo, fixture := collectorOrganizationFixture(t)
 	system := systemTestContext()
 	alice := anchoredActor("member-a")
+	// A collector's ID is keyed with its account's key: the account is known.
+	if err := storage.UpsertUser(system, domain.User{ID: "member-a", Username: "alice", Email: "alice@example.test", Name: "Alice"}); err != nil {
+		t.Fatal(err)
+	}
 	report := domain.CollectorReport{Machine: "old-laptop", Pushes: []domain.CollectorPush{}}
 	if err := service.ReportCollector(alice, repo, report); err != nil {
 		t.Fatal(err)
@@ -235,7 +266,7 @@ func TestStopWaitingForACollector(t *testing.T) {
 	if err := service.StopWaitingForCollector(anchoredActor("member-b"), repo, id); !errors.Is(err, domain.ErrForbidden) {
 		t.Fatalf("another member stopped the wait: %v", err)
 	}
-	if err := service.StopWaitingForCollector(alice, repo, domain.CollectorID("member-a", "elsewhere")); !errors.Is(err, domain.ErrForbidden) && !errors.Is(err, domain.ErrNotFound) {
+	if err := service.StopWaitingForCollector(alice, repo, "0123456789abcdef0123"); !errors.Is(err, domain.ErrForbidden) && !errors.Is(err, domain.ErrNotFound) {
 		t.Fatalf("a collector that does not exist: %v", err)
 	}
 	if err := service.StopWaitingForCollector(alice, repo, "not an id"); !errors.Is(err, domain.ErrValidation) {
@@ -272,7 +303,9 @@ func TestStopWaitingForACollector(t *testing.T) {
 	}
 	got := collectorAudit(t, storage, fixture)
 	// Each entry names whose collector was stopped, and which.
-	which := ": collector " + id + " (old-laptop) of member-a"
+	// The audit entry names the collector by its keyed ID, never by its
+	// computer's name: an audit entry is not hidden again later.
+	which := ": collector " + id + " (a computer) of member-a"
 	want := []string{"collector.waiting_stopped by " + fixture.owner.ID + which, "collector.waiting_stopped by keeper" + which, "collector.waiting_stopped by member-a" + which}
 	slices.Sort(want)
 	if !slices.Equal(got, want) {
@@ -316,8 +349,11 @@ func TestPushOriginWaitPeriod(t *testing.T) {
 // repository; a cloud collector's session when the reader may read it; and
 // otherwise its machine or its session's short identifier.
 func TestCollectorNames(t *testing.T) {
-	service, _, repo := anchoredSessionFixture(t)
+	service, storage, repo := anchoredSessionFixture(t)
 	alice, bob := anchoredActor("member-a"), anchoredActor("member-b")
+	if err := storage.UpsertUser(systemTestContext(), domain.User{ID: "member-a", Username: "alice", Email: "alice@example.test", Name: "Alice"}); err != nil {
+		t.Fatal(err)
+	}
 	cloud := domain.CollectorReport{Machine: "vm", ShortLived: true,
 		Cloud: &domain.CollectorCloudSession{Provider: domain.CloudProviderClaude, ID: "cse_01Synthetic", Transcript: "session-1"}, Pushes: []domain.CollectorPush{}}
 	if err := service.ReportCollector(alice, repo, cloud); err != nil {

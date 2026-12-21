@@ -72,6 +72,9 @@ export const ko = {
   tokenActivityLabel: '다른 사람에게 내 토큰 활동 보이기',
   tokenActivityHint: '프로필에 내 세션이 날마다 쓴 출력 토큰 수가 나옵니다. 끄면 나만 봅니다. 저장 없이 바로 적용됩니다.',
   tokenActivityError: '이 설정을 바꾸지 못했습니다. 다시 시도하세요.',
+  computerNameLabel: '내 세션에 컴퓨터 이름 표시',
+  computerNameHint: '세션의 각 부분이 작업된 컴퓨터를 포함해, 내 컴퓨터 이름을 내 세션을 읽을 수 있는 모든 사람에게 보여 줍니다. cxt는 실행 중인 컴퓨터의 이름을 보내며, 이 이름에는 흔히 본인 이름이 들어 있습니다. 이 설정이 꺼져 있으면 다른 사람에게는 “alex의 컴퓨터” 또는 “alex의 컴퓨터 2”가 대신 보입니다. 본인에게는 항상 이름이 보입니다. 바꾸기 전과 후에 올린 모든 것에 적용됩니다.',
+  computerNameError: '이 설정을 바꾸지 못했습니다. 다시 시도하세요.',
  },
  accountNav: {
   menu: '프로필 메뉴',
@@ -1622,6 +1625,8 @@ export const ko = {
     publicAboutLink: 'CXTHub 알아보기',
     emptyOpen: '이 레포지토리에는 아직 푸시된 세션이 없습니다.',
     aMember: '팀원',
+    hiddenComputer: '{name}의 컴퓨터',
+    hiddenComputerNumbered: '{name}의 컴퓨터 {number}',
     summary: '이 커밋의 요약',
     summaryFacts: '기억할 것',
     summaryTasks: '남은 일',

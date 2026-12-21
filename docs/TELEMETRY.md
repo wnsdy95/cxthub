@@ -329,7 +329,7 @@ the error's text.
 | `billing_period_toggled` | The monthly/annual switch on `/pricing` changed. | `billing_period` |
 | `contact_clicked` | The contact link for a custom contract was followed. | `surface`: `pricing`, `billing` |
 | `locale_changed` | The language switch changed the page's language. | `locale_to`: `en`, `ko`; `signed_in`: boolean (`locale` is the language before) |
-| `profile_changed` | A profile setting was saved. One event per field changed. | `field`: `username`, `nickname`, `avatar`, `token_activity`; `result`; `error_category` |
+| `profile_changed` | A profile setting was saved. One event per field changed. | `field`: `username`, `nickname`, `avatar`, `token_activity`, `computer_name`; `result`; `error_category` |
 | `invitation_changed` | An invitation was created, resent, withdrawn, accepted or declined. | `scope`: `repository`, `organization`, `enterprise`; `action`: `created`, `resent`, `cancelled`, `accepted`, `declined`; `result`: `success`, `failure`; `error_category` |
 | `member_changed` | A member's role changed, a member was removed, or an enterprise member was assigned to or unassigned from an organization. | `scope`; `action`: `role_changed`, `removed`, `assigned`, `unassigned`; `role`, the new role, only on a role change: `viewer`, `puller`, `member`, `maintainer`, `owner`, `admin`; `result`: `success`, `failure`; `error_category` |
 | `team_changed` | An organization team was created, edited or deleted, or a member was added to or removed from it. | `action`: `created`, `updated`, `deleted`, `member_added`, `member_removed`; `result`: `success`, `failure`; `error_category` |

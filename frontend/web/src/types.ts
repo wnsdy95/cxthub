@@ -14,6 +14,8 @@ export interface User {
   locale?: string;
 /** Whether others see this person's token activity on their profile. Missing on a server that has no such setting. */
   show_token_activity?: boolean;
+/** Whether other readers are told the names of this person's computers. Off by default; missing on a server that has no such setting. */
+  show_computer_name?: boolean;
 }
 
 /** Allowlist user field for anonymous/profile public endpoint. No account ID, email, or personal settings. */
@@ -480,7 +482,7 @@ export interface AnchoredSessionSummary {
   /** The account the session belongs to. `shared` is true when that is another member: the summary then holds only what is open to the team. */
   uploader?: string; shared?: boolean;
   /** The uploader's public handle, given with a session that is not the caller's. */
-  uploader_name?: string;
+  uploader_name?: string; uploader_display_name?: string;
   /** Present for an archived session: it is listed only among the archived sessions. */
   archived_at?: string;
 }
@@ -537,7 +539,7 @@ export interface RemoteCommit { sha: string; parents: string[]; author_name?: st
  * may read that session), and `machine`, or for a collector in a cloud session "Cloud session" and `cloud`.
  */
 export interface PushCollector {
-  id?: string; by?: string; name?: string; machine?: string; cxt_version?: string; heard_at: string;
+  id?: string; by?: string; by_name?: string; name?: string; machine?: string; cxt_version?: string; heard_at: string;
   cloud?: string; session?: { provider: string; session_id: string }; short_lived?: boolean;
   /** Someone stopped waiting for it in this repository; its next report clears it. */
   stopped?: boolean;
