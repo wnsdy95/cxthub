@@ -70,6 +70,9 @@ The destination is selected in this order:
 2. `/usr/local/bin`, when writable; or
 3. `$HOME/.local/bin`.
 
+A selected directory that does not exist yet is created, `CXT_INSTALL_DIR`
+included.
+
 When the selected directory is not already in `PATH`, the installer adds a
 marked entry to the appropriate shell startup file. It warns when another
 `cxt` comes first on `PATH`, because `cxt` would then run that file instead.

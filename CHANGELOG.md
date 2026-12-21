@@ -51,6 +51,24 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   optional list of test accounts to leave out. Only counts, percentages and
   medians come out, and nothing is sent to PostHog.
 
+### Fixed
+
+- The GitHub connections page shows a repository added in the installation's
+  settings on GitHub also when GitHub opened in a background tab or in a window
+  side by side. The page now also reads the connections again when its window
+  takes the focus, and a click on "Add repository…", "Add on GitHub" or
+  "Missing a repository?" starts reading them every 5 seconds for 2 minutes
+  at once, without waiting for the page to be hidden and shown again.
+- Right after "Verify GitHub account", when the GitHub App is not installed
+  yet, the connections page says that installing the App is the next step,
+  instead of asking to choose repositories that cannot be chosen yet.
+- `distrib/install` creates the folder `CXT_INSTALL_DIR` names when it does
+  not exist yet, as it already did for its default folder, instead of
+  stopping. `install.ps1` already did.
+- `docs/GITHUB_CONNECTIONS.md` says which origin each GitHub App URL uses:
+  the callback and setup URLs are on `CXT_PUBLIC_URL` (the web origin), and
+  the webhook URL can be on the API origin, as in production.
+
 ## [0.4.1] - 2026-12-21
 
 ### Added

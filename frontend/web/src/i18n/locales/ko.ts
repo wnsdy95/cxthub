@@ -734,6 +734,7 @@ export const ko = {
     title: "GitHub 연결",
     intro: "CXTHub는 push된 커밋을 GitHub에서 읽습니다. 여기서 연결해야 레포지토리의 세션이 그 커밋 아래에 나타납니다. 로그인과는 별개이며, 누가 레포지토리를 읽을 수 있는지는 여전히 CXTHub에서 정합니다.",
     callbackSuccess: "GitHub 승인이 확인됐습니다. 아래에서 연결할 코드 저장소와 팀을 고르세요.",
+    callbackInstallNext: "GitHub 계정이 확인됐습니다. 다음 단계로 아래에서 계정이나 조직의 “GitHub App 연결”을 눌러 GitHub App을 설치하세요. 그다음 여기서 코드 저장소와 팀 매핑을 고를 수 있습니다.",
     approvalRequired: "GitHub 조직의 설치 승인을 기다리고 있습니다. 관리자가 승인한 뒤 여기서 연결을 다시 시작하세요.",
     updated: "GitHub에서 GitHub App 변경 사항을 저장했습니다. 추가한 코드 저장소는 1분 안에 아래에 나타나며, 여기서 하나씩 짝지을 수 있습니다.",
     savedTitle: "GitHub에 저장됨",

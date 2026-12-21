@@ -731,6 +731,7 @@ export const en: Messages = {
     title: "GitHub connections",
     intro: "CXTHub reads your pushed commits from GitHub. A repository’s sessions appear under its commits only after you connect it here. This is separate from signing in, and who can read a repository is still decided in CXTHub.",
     callbackSuccess: "GitHub authorization verified. Choose repositories and team mappings below.",
+    callbackInstallNext: "GitHub account verified. Next, install the GitHub App: choose “Connect GitHub App” below for your account or an organization. Then you can choose repositories and team mappings here.",
     approvalRequired: "GitHub organization approval is pending. After an administrator approves the installation, start Connect again here.",
     updated: "Your changes to the GitHub App were saved on GitHub. Repositories you added appear below within a minute; pair each one here.",
     savedTitle: "Saved on GitHub",

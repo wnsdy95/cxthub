@@ -130,11 +130,36 @@ client secrets or imply that signing in installs the server App.
 
 ### Server GitHub App
 
-Register an App installable by the intended personal and organization accounts:
+Register an App installable by the intended personal and organization accounts.
+The three URLs do not all use the same origin:
 
-- Callback URL: `<public-origin>/api/v1/github/callback`.
-- Setup URL: `<public-origin>/api/v1/github/setup`.
-- Webhook URL: `<public-origin>/api/v1/github/webhook`, with a strong webhook secret.
+- Callback URL: `<CXT_PUBLIC_URL>/api/v1/github/callback`. The server sends
+  GitHub exactly this address as the OAuth `redirect_uri` (`CXT_PUBLIC_URL`
+  followed by the path), so the registered one must match it. The callback reads
+  the person's CXTHub session cookie, so it must be on the origin the browser
+  signed in on: the web origin, which forwards `/api/` to the API.
+- Setup URL: `<CXT_PUBLIC_URL>/api/v1/github/setup`. The server does not build
+  this one; GitHub sends the browser here after an installation. It also reads
+  the session cookie and starts the authorization that returns to the callback,
+  so it uses the same origin as the callback.
+- Webhook URL: `<API origin>/api/v1/github/webhook`, with a strong webhook
+  secret. GitHub calls it from its own servers, signed with the secret and
+  without a cookie, so it can point at the API service directly.
+
+When the API is not on an origin of its own, all three use `CXT_PUBLIC_URL`.
+After the callback or setup, the server sends the browser to
+`<CXT_WEB_URL>/connect/github`, or to `<CXT_PUBLIC_URL>/connect/github` when
+`CXT_WEB_URL` is not set.
+
+In production, `CXT_PUBLIC_URL` is the web origin `https://cxthub.io`, and the
+API has its own origin, `https://api.cxthub.io`:
+
+| URL | Production value |
+| --- | --- |
+| Callback URL | `https://cxthub.io/api/v1/github/callback` |
+| Setup URL | `https://cxthub.io/api/v1/github/setup` |
+| Webhook URL | `https://api.cxthub.io/api/v1/github/webhook` |
+
 - Leave **Request user authorization (OAuth) during installation** disabled. The
   setup endpoint starts a separate PKCE authorization flow after installation.
 - **Redirect on update** is optional: adding repositories works without it.
@@ -231,10 +256,13 @@ picks up the result when the person comes back:
    Enter, Space, Escape) and screen readers, and on phones. Choosing **Add
    repository…** or closing the menu keeps the repository already chosen, and
    the item is there even when nothing is left to pair.
-3. When the connections tab is seen again (`visibilitychange`), it reads the
-   connections at once. If GitHub was opened from it, it then reads every 5
-   seconds for 2 minutes, then every 30 seconds while a connection is pending
-   or due. GitHub's `installation_repositories` webhook marks the connection
+3. A click on any of these three links starts reading the connections every
+   5 seconds for 2 minutes at once: a tab opened in the background, or a
+   window side by side, never hides the connections page. When the
+   connections tab is seen again (`visibilitychange`), or its window takes the
+   focus (`focus`), it reads the connections at once, and if GitHub was opened
+   from it, the 2 minutes of 5-second reads start again. Then it reads every
+   30 seconds while a connection is pending or due. GitHub's `installation_repositories` webhook marks the connection
    pending, and the worker reads the installation again within about 20
    seconds. This works with **Redirect on update** off.
 4. Each GitHub repository not paired yet, with exactly one unpaired CXTHub
@@ -293,8 +321,9 @@ organization), and a "Missing a repository?" link under the list goes there
 too, as does the **Add repository…** item of the GitHub repository menu; each
 opens in a new tab (see [Adding repositories](#adding-repositories)). While
 the connection is being checked the lists are hidden; the page reads it again
-every 30 seconds, at once when the tab is seen again, and every 5 seconds for
-2 minutes after the person comes back from GitHub.
+every 30 seconds, at once when the tab is seen again or its window takes the
+focus, and every 5 seconds for 2 minutes after a link to GitHub is clicked and
+again after the person comes back from GitHub.
 
 Until `cxt setup` has run once in a clone, the repository is not offered for
 pairing; the page and Settings show the order instead: clone, `cxt setup`

@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { GitHubRepositoryPicker } from './GitHubRepositoryPicker';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '../api';
-import { connectionsPollInterval, githubResultKey, installationSettingsURL, repositoriesToAdd, suggestedPairings, type GitHubOwner, type GitHubEdit } from '../github';
+import { connectionsPollInterval, githubInstalled, githubResultKey, watchConnectionsPage, installationSettingsURL, repositoriesToAdd, suggestedPairings, type GitHubOwner, type GitHubEdit } from '../github';
 import { navigate } from '../route';
 import { useT } from '../i18n';
 import { Logo } from './Logo';
@@ -62,24 +62,22 @@ export function GitHubConnectionsPage() {
  const t = useT();
  const me = useMe().data;
  const params = new URLSearchParams(location.search), selected = params.get('namespace'), result = params.get('result'), resultKey = githubResultKey(result, params.get('reason'));
- // The installation's settings on GitHub open in a new tab. When this tab is seen again the page reads the
- // connections at once, and, if GitHub was opened from here, every 5 seconds for 2 minutes: the repositories added
- // there arrive with a webhook and a worker pass (about 20 seconds). Then every 30 seconds while one is due.
+ // The installation's settings on GitHub open in a new tab. A click on a link to them starts reading the connections
+ // every 5 seconds for 2 minutes: the repositories added there arrive with a webhook and a worker pass (about 20
+ // seconds). A tab opened in the background, or a window side by side, never hides this page, so the polling does not
+ // wait for it to be seen again. When this tab is seen again, or its window takes the focus, the page reads at once,
+ // and, if GitHub was opened from here, starts the 2 minutes again. Then every 30 seconds while one is due.
  const [returnedAt, setReturnedAt] = useState<number | null>(null);
- const openedGitHub = useRef(false);
  const query = useQuery({ queryKey: ['github-connections'], queryFn: api.githubOverview,
   refetchInterval: q => connectionsPollInterval(returnedAt, Date.now(), Boolean(q.state.data?.owners.some(o => o.connection?.enabled && (o.connection.status === 'pending' || Date.parse(o.connection.next_sync) <= Date.now() + 30_000)))) });
  const { refetch } = query;
+ const watch = useRef<ReturnType<typeof watchConnectionsPage> | null>(null);
  useEffect(() => {
-  const seen = () => {
-   if (document.visibilityState !== 'visible') return;
-   if (openedGitHub.current) { openedGitHub.current = false; setReturnedAt(Date.now()); }
-   void refetch();
-  };
-  document.addEventListener('visibilitychange', seen);
-  return () => document.removeEventListener('visibilitychange', seen);
+  const watching = watchConnectionsPage({ doc: document, win: window }, refetch, setReturnedAt);
+  watch.current = watching;
+  return () => { watching.stop(); if (watch.current === watching) watch.current = null; };
  }, [refetch]);
- const onOpenGitHub = () => { openedGitHub.current = true; };
+ const onOpenGitHub = () => watch.current?.openedGitHub();
  const identity = useMutation({ mutationFn: () => api.githubStart(), onSuccess: v => { track('github_connect_started', { surface: 'identity' }); location.assign(v.url); } });
  // GitHub sends the browser back here with the result of a connection: counted once per return.
  const counted = useRef(false);
@@ -96,9 +94,12 @@ export function GitHubConnectionsPage() {
  const personal = query.data?.owners.find(o => o.namespace.kind === 'user') ?? null;
  // A CXTHub repository is paired in at most one connection: what any connection pairs is not offered again.
  const paired = new Set(query.data?.owners.flatMap(o => o.connection?.bindings.map(b => b.context_repo_id) ?? []) ?? []);
+ // Right after the GitHub account is verified there may be no installation yet, and nothing to choose: whether the
+ // next step is to install the App is told once the connections are read.
+ const shownResult = result === 'connected' && !query.error ? (query.data ? githubResultKey(result, null, githubInstalled(query.data)) : null) : resultKey;
  return <div className="page github-connections"><header className="topbar"><AppLink className="linkish-logo" aria-label={t('common.home')} href={me ? `/${encodeURIComponent(me.username)}` : '/'}><span className="brand sm"><Logo /></span></AppLink><div className="who">{me && <HeaderActions user={me} />}</div></header>
   <main className="github-connections-body"><h1>{t('github.title')}</h1><p className="hint">{t('github.intro')}</p>
-   {resultKey && <p role="status" className={result === 'failed' ? 'err' : 'hint'}>{t(resultKey)}</p>}
+   {shownResult && <p role="status" className={result === 'failed' ? 'err' : 'hint'}>{t(shownResult)}</p>}
    {query.isPending && <LoadingNote />}
    <ErrorText error={query.error} />
    {query.data && !query.data.enabled && <p role="status">{t('github.notConfigured')}</p>}

@@ -72,6 +72,14 @@ run pinned CXT_VERSION=v0.3.1 CXT_SHA256="$program_sha"
 if [ "$status" = 0 ] && installed && grep -Fq "sha256 is CXT_SHA256" "$RUN/out"; then pass "installs a program whose sha256 is CXT_SHA256"; else fail "installs a program whose sha256 is CXT_SHA256" "$RUN/out"; fi
 if grep -Fq "/releases/download/v0.3.1/$asset" "$RUN/curl.log" && ! grep -Fq latest "$RUN/curl.log"; then pass "CXT_VERSION pins the tag"; else fail "CXT_VERSION pins the tag" "$RUN/curl.log"; fi
 
+# CXT_INSTALL_DIR may name a folder that does not exist yet: it is created.
+run missing-dir CXT_INSTALL_DIR="$T/run/missing-dir/not/yet/there"
+if [ "$status" = 0 ] && [ -x "$T/run/missing-dir/not/yet/there/cxt" ] && grep -Fq "Installed: $T/run/missing-dir/not/yet/there/cxt" "$RUN/out"; then
+  pass "creates a CXT_INSTALL_DIR that does not exist"
+else
+  fail "creates a CXT_INSTALL_DIR that does not exist" "$RUN/out"
+fi
+
 other="$(printf '%064d' 0)"
 run other CXT_VERSION=v0.3.1 CXT_SHA256="$other"
 if [ "$status" = 1 ] && ! installed && grep -Fq "not CXT_SHA256 $other. Nothing was installed." "$RUN/out"; then
