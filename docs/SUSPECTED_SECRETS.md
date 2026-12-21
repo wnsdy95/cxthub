@@ -1,0 +1,377 @@
+# Suspected secrets
+
+Status: design. Nothing here is implemented yet. Baseline: `3f4ea2d`,
+2026-12-21. The decisions below were made by the owner; the open points are
+listed under [Open points](#open-points).
+
+cxt masks a conversation before it leaves the computer: the values listed in
+`.cxtsecrets`, then local paths, then the pattern scrub of the configured tier
+(`secrets.scrub`), all in `capture.ScrubDoc`. This design adds one step for
+text that looks like a secret but is not registered: cxt masks it until the
+person says what it is, and the coding agent asks the person in its own
+conversation.
+
+It covers Claude Code and Codex. Gemini CLI is out of scope.
+
+## Contract
+
+- **Off by default.** The step runs only in a repository where
+  `cxt config secrets.suspected ask` was set. Off, every upload is what it is
+  today, byte for byte, and so is the masking policy's fingerprint.
+- **Registered keys are never asked about.** A value in `.cxtsecrets` is
+  masked as today. So is everything the standard patterns mask.
+- **Nothing is blocked.** Git and the agent run as today. The step changes
+  what is uploaded, never whether a command or a turn completes.
+- **No answer means masked.** A suspected string leaves the computer only
+  masked, as `«redacted:suspected»`, until a person answers that it is not a
+  secret.
+- **The value is never shown in full** in a question, the conversation, a
+  command line, shell history, hook output or a cxt log.
+- **The passphrase is never asked for in a conversation.**
+
+## Detection
+
+What the pattern scrub masks today
+(`cli/internal/adapters/capture/secret_scrubber.go`, called for each part by
+`scrubPart` in `cli/internal/adapters/sessionrecords/part_scrub.go`):
+
+| Tier | Masks |
+|---|---|
+| `off` | No patterns. Local paths are still hidden. |
+| `standard` (default) | Private key blocks, AWS access keys (`AKIA…`), CXTHub upload tokens (`cxt_up_…`), GitHub tokens (`github_pat_…`, `ghp_` and its kin), `sk-…` keys, Slack tokens (`xox…`), JWTs, `Bearer …` values, and the password in `scheme://user:password@host`. |
+| `strict` | `standard`, plus `NAME=value` where an upper-case name holds SECRET, TOKEN, PASSWORD, PASSWD, APIKEY, API_KEY, PRIVATE_KEY or CREDENTIAL and the value has six characters or more, plus runs of 40 or more characters of `[A-Za-z0-9+/_=-]` that hold upper case, lower case and digits, are not plain hexadecimal, and have a Shannon entropy of at least 4.2 bits per character. |
+
+**Decided:** the automatic scrub stays as it is, and only the uncertain
+middle is asked about. A string is suspected when it is:
+
+1. the value of a secret-named `NAME=value` (the `strict` rule);
+2. a high-entropy run (the `strict` rule);
+3. the value of a settings-style assignment: `password: …`, `"api_key": "…"`,
+   `token = …`, `client_secret=…` and their kin, in any case, when the value
+   has eight characters or more and holds both letters and digits.
+
+With `secrets.suspected ask` these are masked until answered, whatever the
+tier. With `secrets.scrub strict` they were masked already; the step lets the
+person release a string that is not a secret. With `secrets.scrub off` the
+step does nothing.
+
+A candidate is not asked about when it:
+
+- looks like a path (two or more `/`);
+- is a placeholder (`xxxx`, `example`, `changeme`, `<…>`, `${…}`, `$NAME`, a
+  call such as `getenv(…)`);
+- is in a file the repository tracks at `HEAD` (one batched `git grep -F`):
+  the team holds it already, and this removes most test data, hashes and
+  lock-file integrity values;
+- is listed in `.cxtsecrets`, or was answered before (see
+  [Remembered answers](#remembered-answers)).
+
+Commit SHAs, other hexadecimal hashes and UUIDs never reach the step: the
+entropy rule leaves plain hexadecimal out.
+
+### Measured so far
+
+Counted without printing any string:
+
+| Corpus | Size | Hits before filters | After filters |
+|---|---|---|---|
+| One Claude Code session | 1.1 MB | 19 distinct entropy runs, every one a path | 0 |
+| This repository's tracked text files, standing in for files an agent reads | 18.6 MB | 412 entropy runs, 98 assignments | 148 + 9 by shape; 0 once strings the repository tracks are left out |
+
+Asking about every `strict` hit would mean about twenty questions per
+megabyte of conversation. With the filters, an ordinary session is expected to
+give none or a few. One session is not enough to say so; see
+[Open points](#open-points).
+
+## What is held while a question is open
+
+**Decided:** only the string is held, by masking it. The session is uploaded,
+cut and opened as today.
+
+The answer "not a secret" changes the masking policy's fingerprint
+(`ScrubPolicyFingerprint` in `cli/internal/adapters/capture/cxtsecrets.go`).
+A changed policy makes the collector read the session from its beginning and
+upload its conversation again (see "Automatic upload" in [CLI](CLI.md)), sealed
+parts included, now with the string as written. Answers given before one run
+are applied in one rebuild.
+
+Masking stays deterministic: the same records and the same answers give the
+same document, so chunks the server holds are not sent again.
+
+The collector keeps the questions it has not had answered under
+`<git-dir>/cxt/`. An entry holds where the value is (the session file, the
+record and the position in it) and a keyed HMAC of the value, never the value.
+
+## Asking
+
+The collector finds candidates while it masks. The agent learns of them from
+hooks cxt already registers:
+
+- `UserPromptSubmit` and `SessionStart` add one line to the
+  `additionalContext` they already give (`writeContext` in
+  `cli/internal/adapters/delivery/hook/handler.go`): how many strings were
+  masked as suspected, that the agent should run `cxt secrets suspected` and
+  ask the person, and that it must not answer for them.
+- No new hook is added and `Stop` is not used: a `Stop` hook that keeps the
+  agent going would block it, and nothing is urgent while the strings are
+  masked.
+
+`cxt secrets suspected` prints each question with a short code (for example
+`S-7Q4K`), the exact question text and the exact option labels. The agent asks
+with its question tool, or in plain text where it has none, and the person
+answers. The answer is written by the tool into its own records, which the
+collector reads anyway. Neither the agent nor the person needs to run another
+command for the answer to count.
+
+A commit made in a terminal or a graphical Git program, or a session that has
+ended, changes nothing: the strings are masked by the collector either way.
+They are asked about at the next prompt of an agent session in the
+repository, or answered in a terminal with `cxt secrets suspected`.
+
+The MCP server stays read-only and plays no part: the server never holds a
+suspected string unmasked.
+
+### Options
+
+| Option | Who may choose it |
+|---|---|
+| Mask and add to team keys | A person (see [Trust](#trust)) |
+| Mask on this computer only | A person, or the agent alone |
+| Not a secret | A person |
+
+## What the person sees
+
+Each question says where the string came from, so that the person can decide.
+For each string:
+
+1. **Session and turn:** the turn number, the local time to the minute, and the
+   first few words of that turn's prompt.
+2. **Source,** from the record that holds the string: the output of a command
+   (the command line, for example `env` or `cat .env`); a file read (the path
+   relative to the repository and the line, `~/…` outside it); a file the agent
+   wrote or edited (path and line); the output of another tool (its name); the
+   agent's own message; or the person's prompt.
+3. **One line of context,** about 60 characters around the string.
+4. **The value, shortened:** its kind, its length, and at most four leading and
+   four trailing characters, together no more than a quarter of its length. A
+   value shorter than 16 characters shows no characters at all.
+5. **Whether it opens to the team:** already open (its commit, or a copy with
+   the same author time, author and subject, is on the remote, so the masked
+   text is what others read, and "not a secret" would show them the value);
+   may open once pushed (committed, not on the remote); or not committed (only
+   the uploader reads it until it is committed and pushed). It is decided from
+   local Git with the rule the server opens by (`PublishableRanges`) and says
+   "may", since the local copy of the remote's branches can be stale.
+
+Every text in a question (the prompt excerpt, the command line, the context
+line) is taken after masking, and any other suspected string in it is masked
+too. The full value is shown only by
+`cxt secrets suspected show <code> --reveal`, and only to a terminal.
+
+Strings from one source, such as one read of `.env`, form one question: the
+source once, then one line per string. Its options are "mask all and add to
+team keys", "mask all on this computer only" and "choose one by one"; "not a
+secret" is given one string at a time, with codes such as `S-7Q4K.2`. A string
+found in several places is one question that names the first and counts the
+others. At most five questions are given at a time.
+
+```text
+3 suspected secrets from one source (S-7Q4K)
+Turn 12 · 14:32 · "check the deploy settings"
+Source: output of `cat .env`
+  line 2  DB_PASSWORD=●●● (assignment, 14 characters)
+  line 3  STRIPE_KEY=rk_l…Q9vZ (random-looking, 32 characters)
+  line 5  SESSION_SECRET=Hq3m…0dLs (random-looking, 64 characters)
+Opens to the team: in commit a1b2c3d, may open once pushed
+All three were uploaded masked.
+[Mask all and add to team keys S-7Q4K] [Mask all on this computer only S-7Q4K] [Choose one by one S-7Q4K]
+```
+
+## Trust
+
+The agent runs commands as the person's own user. It can act without asking:
+by mistake, in an auto-approve mode, in a headless or cloud session with
+nobody present, or because text it read told it to.
+
+**Decided:** the agent alone may only mask on this computer. "Not a secret" and
+"add to team keys" take effect only on an answer that a person gave. No command
+lets an agent answer "not a secret".
+
+The collector takes an answer as the person's when all of these hold:
+
+1. it carries the code cxt issued;
+2. it is a record the tool writes for the person: the result of the agent's
+   question tool, or a prompt the person typed. Text the agent wrote and the
+   output of any other tool (a web page, a file) never count;
+3. its text is exactly one of the option labels, and the question-tool call
+   holds cxt's question text;
+4. it was given in the same session, after the code was issued.
+
+An answer typed into `cxt secrets suspected` in a terminal also counts. A
+program can imitate a terminal, so this is weaker evidence.
+
+What this guarantees: no mistake of the agent, no auto-approve mode, no
+session without a person and no instruction hidden in a page or a file
+uploads a suspected string unmasked. What it cannot guarantee: a program that
+deliberately edits the tool's records or cxt's state as the same user, or a
+person who answers without reading. The value also stays in the tool's own
+records on the computer, which cxt does not change.
+
+## Adding a team key
+
+The answer "mask and add to team keys" adds the value to the repository's
+`.cxtsecrets` and shares it encrypted, as `cxt secrets push` does. From then on
+it is masked for everyone, like any registered key.
+
+```text
+cxt secrets add --suspected <code>
+```
+
+- It takes a code, never a value, and only the code of a question cxt asked:
+  an agent cannot use it to mask ordinary words. It reads the value again from
+  the place the question recorded, checks it against the HMAC, and prints
+  nothing of it.
+- It needs the person's answer. Without one, the string is masked on this
+  computer only, and the command says so.
+- The passphrase comes from `CXT_SECRETS_PASSPHRASE` or from the credential
+  `--remember` saved; `-p` is refused, since a command line is recorded. With
+  no passphrase the string is masked on this computer only, and the person is
+  told to run the command in their own terminal. An agent must never ask for
+  the passphrase in the conversation; the question and the command output say
+  so.
+
+It follows the editing revision and baseline of `cxt secrets push` and `pull`
+(`syncSecrets` in `cli/internal/adapters/delivery/cli/secrets_sync.go`), under
+the same lock:
+
+1. When the local `.cxtsecrets` is what the baseline recorded, it pulls the
+   newest list, adds the value and pushes with that revision. On
+   `secrets_conflict` it does so again, at most twice: the change only adds a
+   line.
+2. When the person has edits they have not pushed, it pushes nothing: it does
+   not send someone's draft. The string is masked on this computer only, and
+   the person is told to push their edits first.
+3. With no baseline, it pulls when the server holds a list and no local file
+   exists, and stops with an explanation when a local file exists. It never
+   suggests deleting the baseline.
+4. With no baseline and no list on the server, it creates the list.
+
+On success the question is closed. The server records the change as it records
+any push of the list (`repository.secrets.updated`). On any failure the string
+stays masked on this computer, and the message names the reason and the
+command to run again.
+
+## Remembered answers
+
+**Decided:** "not a secret" and "mask on this computer only" are kept as keyed
+HMACs, per person and repository, on this computer, under `<git-dir>/cxt/`. The
+key is random and stays on the computer. A string answered once is not asked
+about again in that clone. Another computer asks once more.
+
+## Sessions uploaded before
+
+**Decided:** only on request.
+`cxt secrets suspected --scan-uploaded` reads the sessions already uploaded
+from the tools' records and asks about what it finds. A string masked then is
+masked in a new upload of the conversation, which replaces the stored one. The
+earlier document is deleted when no report names it, but its pieces stay in
+the server's storage until the operator removes unused pieces, and others may
+have read it. The command says to revoke the key.
+
+## Several computers, Windows, offline
+
+- Each computer's collector masks and asks about its own records. Answers kept
+  on one computer do not reach another; team keys do, through
+  `cxt secrets pull`.
+- Clones keep their state apart under their own Git directory; the worktrees of
+  one clone share it.
+- On Windows `.cxtsecrets` may be UTF-16 (`LoadSecrets`); `add` keeps a file
+  readable as it was. Terminal answers are tested with the Windows console.
+- Offline, masking and questions work as usual; adding a team key fails and
+  the string stays masked on this computer.
+
+## Server and deployment
+
+**Decided:** the first version is the CLI only. The setting and the answers are
+local, and team keys use the existing encrypted list. There is no migration, so
+only cxt is released.
+
+A later web setting, syncing answers or counting them on the server needs a
+migration. Every server checks migrations at startup and refuses a newer
+schema, so the database and all servers (`cxtd`, `cxt-mcp`, workers) go out
+together in one offline window, then the web app, then cxt.
+
+## Audit and analytics
+
+- Adding a team key is recorded as `repository.secrets.updated`, with who and
+  when; the server cannot read the value.
+- "Not a secret" is local in the first version and has no audit record. When
+  answers are synced, `secrets.suspected_dismissed` records who, when, the
+  kind and how many, never a string or a hash.
+- cxt sends no product analytics today. The first version shows counts locally
+  (`cxt secrets suspected --stats`). Counts per kind (found, asked, masked,
+  added to team keys, not a secret, time to answer in buckets) may later go in
+  the collector's report and in [Telemetry](TELEMETRY.md). No string, hash or
+  shortened value is ever sent.
+
+## Tests
+
+- Off: uploads and the policy fingerprint are unchanged; every existing masking
+  test passes.
+- On: each kind is masked as `«redacted:suspected»`; the standard patterns
+  still mask as before; each filter; the same input and answers give the same
+  document.
+- "Not a secret" uploads the string as written, and several answers cause one
+  rebuild.
+- Answers: a code in the agent's text, in a web page or file result, in another
+  session, or with another option text does not count; a question-tool answer
+  and a typed prompt do; in both Claude Code and Codex records.
+- Sources: command output, file read with path and line, file write, another
+  tool, the agent's message and the prompt, in both tools' records; grouping;
+  the three states of opening to the team.
+- No full value in any question, command output, hook output or log: all output
+  is searched for the raw string.
+- `add`: refuses `-p`; without a passphrase masks locally; retries a conflict;
+  pushes nothing over unpushed edits; both cases without a baseline; UTF-16.
+- Hooks still always exit 0.
+- A corpus of false positives: hashes, SHAs, UUIDs, base64 test data,
+  lock-file integrity values, long paths.
+
+## Docs to change when it is built
+
+- [CLI](CLI.md): `cxt secrets` (`suspected`, `add --suspected`), the masking
+  steps under "Automatic upload", `secrets.suspected` under `cxt config`, and
+  the hook line under "Hooks".
+- [Architecture](ARCHITECTURE.md): the fourth masking step.
+- README (privacy) and CHANGELOG.
+
+The text for the later web setting:
+
+- English: "Ask me about strings that look like secrets". "When this is on,
+  cxt masks text that looks like a secret but is not in .cxtsecrets, and your
+  coding agent asks you about each one. You can mask it and add it to the
+  team's keys, mask it on this computer only, or say it is not a secret. Until
+  you answer, it stays masked. Keys in .cxtsecrets are always masked and never
+  asked about."
+- `ko.ts`: the keys `suspectedSecretsLabel`, `suspectedSecretsHint` and
+  `suspectedSecretsError`, with the Korean text written in that file when the
+  web setting is built.
+
+## Phasing
+
+0. `cxt secrets suspected --count`: counts only, to measure false positives on
+   real sessions before anything is masked.
+1. The CLI: the setting, the fourth masking step, the list of open questions,
+   the hook line, `cxt secrets suspected`, reading answers from the records,
+   remembered answers and `cxt secrets add --suspected`. Claude Code first.
+2. Codex, `--scan-uploaded`, terminal answers on Windows.
+3. The web setting, synced answers, counts and audit records (a server change).
+
+## Open points
+
+- **Codex question tool.** Whether Codex has a question tool whose answer it
+  records as the person's is not verified. Without one, Codex sessions are
+  asked in plain text and use the person's typed prompt as the answer.
+- **False positives beyond one session.** The figures above come from one
+  session and from the repository's own files. Step 0 measures real sessions
+  before the filters are settled.
