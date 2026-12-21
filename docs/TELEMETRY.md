@@ -351,13 +351,15 @@ The events and their properties are defined once, in
 `frontend/web/src/telemetry/events.ts`; `track()` only accepts what is listed
 there, and the scrubber reads the same list. Change this table with it.
 
-### First upload (our own database)
+### Activation funnel (our own database)
 
-The step after the web funnel, a first `cxt` upload, is not a PostHog event.
-Nothing about it leaves the server; it is counted in our own database with
-the read-only queries below. They return only daily or weekly counts and
-medians, never an account, repository or session. Their numbers cannot be
-joined to a PostHog funnel, which has no account or repository identifiers.
+The steps after the web funnel, from connecting GitHub to a first `cxt`
+upload and coming back, are not PostHog events. Nothing about them leaves the
+server; they are counted in our own database with the read-only queries
+below. They return only daily or weekly counts, percentages and medians,
+never an account, repository, session or installation ID, a name or an
+e-mail. Their numbers cannot be joined to a PostHog funnel, which has no
+account or repository identifiers.
 
 An upload is a row in `anchored_sessions`: `uploader` is the account
 (`users.id`) that sent it and `created_at` is when the server first took it
@@ -420,6 +422,89 @@ ORDER BY day;
 COMMIT;
 ```
 
+The fourth query is the sign-up funnel. For the accounts created each week
+(the last 12 weeks), it counts how many reached each step within seven days
+of signing up, the share of the week's sign-ups, and the median hours from
+sign-up to the step. Steps are counted whatever their order: someone invited
+into a repository joins it before connecting GitHub, and both still count.
+
+| Step | Table and column | When it counts |
+|------|------------------|----------------|
+| `signed_up` | `users.created_at` | Every account in the week. |
+| `connected_github` | `github_requests`: `body->>'ActorID'`, `body->>'Consumed'`, `body->>'ExpiresAt'` | The account left for GitHub to link its identity or connect an installation, and GitHub sent it back (`Consumed`). The request keeps no start time; it expires ten minutes after it starts, so the step's time is `ExpiresAt` minus ten minutes. |
+| `joined_repository` | `memberships.created_at` | The account created a CXTHub repository (it becomes its owner) or was added to one. |
+| `set_up_cxt` | `sessions.created_at` where `kind = 'cli'`; `upload_tokens.created_at` | The first `cxt login` approved on `/login/device`, or the first upload token, whichever came first. |
+| `first_upload` | `anchored_sessions.created_at`, `uploader` | The account's first upload. |
+| `came_back` | `anchored_sessions.created_at`, `uploader` | An upload of another session on a later day (Seoul time) than the first upload. |
+
+Internal test accounts are counted unless their IDs are listed in
+`excluded_accounts` at the top of the query, which is empty by default.
+
+```sql
+BEGIN TRANSACTION READ ONLY;
+
+-- 4. The sign-up funnel: of the accounts created each week (last 12 weeks,
+--    Seoul time), how many reached each step within seven days of signing up,
+--    in any order, and the median hours from sign-up to the step.
+WITH excluded_accounts AS (
+  -- Internal test accounts to leave out. Empty by default, so every account
+  -- is counted; to use it, list account IDs (users.id): '{id-1,id-2}'.
+  SELECT unnest('{}'::text[]) AS id
+),
+cohort AS (
+  SELECT u.id, u.created_at AS signed_up,
+         date_trunc('week', u.created_at AT TIME ZONE 'Asia/Seoul')::date AS week
+  FROM users u
+  WHERE u.created_at >= (date_trunc('week', now() AT TIME ZONE 'Asia/Seoul')
+                         - interval '11 weeks') AT TIME ZONE 'Asia/Seoul'
+    AND u.id NOT IN (SELECT id FROM excluded_accounts)
+),
+first_upload AS (
+  SELECT uploader AS id, min(created_at) AS at
+  FROM anchored_sessions
+  GROUP BY uploader
+),
+steps AS (
+  SELECT c.id, c.week, c.signed_up, s.step, s.name, s.at
+  FROM cohort c
+  CROSS JOIN LATERAL (VALUES
+    (1, 'signed_up', c.signed_up),
+    (2, 'connected_github', (
+      SELECT min((r.body->>'ExpiresAt')::timestamptz - interval '10 minutes')
+      FROM github_requests r
+      WHERE r.body->>'ActorID' = c.id AND (r.body->>'Consumed')::boolean)),
+    (3, 'joined_repository', (
+      SELECT min(m.created_at) FROM memberships m WHERE m.user_id = c.id)),
+    (4, 'set_up_cxt', LEAST(
+      (SELECT min(s.created_at) FROM sessions s WHERE s.user_id = c.id AND s.kind = 'cli'),
+      (SELECT min(t.created_at) FROM upload_tokens t WHERE t.user_id = c.id))),
+    (5, 'first_upload', (SELECT f.at FROM first_upload f WHERE f.id = c.id)),
+    (6, 'came_back', (
+      SELECT min(a.created_at)
+      FROM anchored_sessions a JOIN first_upload f ON f.id = a.uploader
+      WHERE a.uploader = c.id
+        AND (a.created_at AT TIME ZONE 'Asia/Seoul')::date
+          > (f.at AT TIME ZONE 'Asia/Seoul')::date))
+  ) AS s(step, name, at)
+),
+reached AS (
+  SELECT week, step, name,
+         at IS NOT NULL AND at < signed_up + interval '7 days' AS reached,
+         extract(epoch FROM at - signed_up) / 3600 AS hours
+  FROM steps
+)
+SELECT week AS sign_up_week, step, name,
+       count(*) FILTER (WHERE reached) AS accounts,
+       round(100.0 * count(*) FILTER (WHERE reached) / count(*), 1) AS percent_of_sign_ups,
+       round((percentile_cont(0.5) WITHIN GROUP (ORDER BY hours)
+              FILTER (WHERE reached))::numeric, 1) AS median_hours
+FROM reached
+GROUP BY week, step, name
+ORDER BY week, step;
+
+COMMIT;
+```
+
 What they cannot see:
 
 - **Removed sessions.** Removing a session deletes its row and keeps only a
@@ -427,8 +512,20 @@ What they cannot see:
   or repository whose first session was removed shows its earliest remaining
   upload instead, and one with no session left does not appear.
 - **Deleted repositories and accounts.** Their sessions go with them.
-- **The latest weeks.** In the second query, accounts created less than seven
-  days ago have not had their seven days yet, so the latest week reads low.
+- **The latest weeks.** In the second and fourth queries, accounts created
+  less than seven days ago have not had their seven days yet, so the latest
+  week reads low.
+- **Revoked `cxt login` tokens.** Revoking one deletes its row, so an account
+  whose only CLI token was revoked shows `set_up_cxt` only through an upload
+  token.
+- **GitHub outside the connect flow.** Signing up or in with GitHub as the
+  sign-in provider is not a connection. Only a connect request started from
+  CXTHub is counted, and it is counted once GitHub sends the browser back,
+  even if linking then failed.
+- **Repository access through an organization or team.** Only a direct
+  membership (`memberships`) counts as `joined_repository`.
+- **A re-upload is not a return.** A later revision of the same session keeps
+  its first time, so `came_back` needs another session.
 
 Times are grouped by the day in Seoul, the same day the terms use.
 

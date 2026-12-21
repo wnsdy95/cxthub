@@ -43,10 +43,13 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   banner says so in English and Korean, declining stops them at once, and a
   browser test checks that no private text on the page reaches PostHog. See
   `docs/TELEMETRY.md`.
-- `docs/TELEMETRY.md` documents read-only SQL that counts first `cxt` uploads
-  in our own database: accounts and repositories whose first upload happened
-  each day, how long after sign-up or creation it came, and how many accounts
-  of each sign-up week uploaded within seven days. Nothing is sent to PostHog.
+- `docs/TELEMETRY.md` documents read-only SQL that measures activation in our
+  own database: accounts and repositories whose first `cxt` upload happened
+  each day and how long after sign-up or creation it came, and a weekly
+  sign-up funnel (connected GitHub, joined a repository, set up `cxt`, first
+  upload, came back on a later day) within seven days of signing up, with an
+  optional list of test accounts to leave out. Only counts, percentages and
+  medians come out, and nothing is sent to PostHog.
 
 ## [0.4.1] - 2026-12-21
 
