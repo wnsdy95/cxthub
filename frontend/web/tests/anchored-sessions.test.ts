@@ -762,3 +762,36 @@ test('copies the server names are told apart: an earlier version a rebase left, 
     commit('5', 10, ['1'], ['2'])] } as unknown as AnchoredRemote });
   assert.equal(twice.commitBySha.get(sha('2'))!.rebasedAs, sha('4'), 'the copy topic holds, not the newer one no branch holds');
 });
+
+test('where the commits read so far cannot tell whether a branch holds the original, no lane ends: both go on', () => {
+  const commit = (letter: string, minute: number, parents: string[], copies: string[] = []): RemoteCommit =>
+    ({ sha: sha(letter), parents: parents.map(sha), author_name: 'Dev', authored_at: at(1), committed_at: at(minute), subject: letter,
+      ...(copies.length ? { copies: copies.map(sha) } : {}) });
+  // fix: a - p - x - h, cherry-picked p onto main as e. The page read so far holds h but not x, which is below it.
+  const commits = [commit('a', 1, []), commit('p', 2, ['a'], ['e']), commit('x', 3, ['p']), commit('h', 4, ['x']), commit('b', 5, ['a']), commit('e', 6, ['b'], ['p'])];
+  const branches = [{ name: 'main', sha: sha('e') }, { name: 'fix', sha: sha('h') }];
+  const index = (listed: RemoteCommit[], heads = branches) => buildAnchoredIndex([], [], { remote: { default_branch: 'main', synced_at: at(58), branches: heads, pulls: [], commits: listed } as unknown as AnchoredRemote });
+  const row = (built: AnchoredIndex, letter: string) => built.commitBySha.get(sha(letter))!;
+  const whole = index(commits);
+  assert.deepEqual([row(whole, 'p').pickedAs, row(whole, 'p').rebasedAs], [[sha('e')], undefined], 'fix holds p');
+
+  const gap = index(commits.filter(entry => entry.sha !== sha('x')));
+  assert.deepEqual([row(gap, 'p').pickedAs, row(gap, 'p').rebasedAs], [[sha('e')], undefined], 'fix may hold p beyond what was read: its lane does not end');
+  assert.equal(row(gap, 'e').pickedFrom, sha('p'));
+  assert.deepEqual(row(gap, 'e').joined, [sha('p')]);
+  // The layout keeps the lane of p going on above it.
+  assert.equal(row(gap, 'e').earlier, undefined);
+
+  // A branch head that is not read yet may hold p too.
+  const unread = index(commits.filter(entry => ![sha('x'), sha('h')].includes(entry.sha)));
+  assert.deepEqual([row(unread, 'p').pickedAs, row(unread, 'p').rebasedAs], [[sha('e')], undefined]);
+
+  // Once fix is gone and everything below the heads is read, p is an earlier version: rebased as e.
+  const gone = index(commits, [branches[0]]);
+  assert.deepEqual([row(gone, 'p').rebasedAs, row(gone, 'p').pickedAs], [sha('e'), undefined]);
+  // A gap below a commit made before p cannot lead to p: what was read tells. A gap below one made after it can.
+  const older = index([commit('a', 1, ['y']), ...commits.slice(1)], [branches[0]]);
+  assert.deepEqual([row(older, 'p').rebasedAs, row(older, 'p').pickedAs], [sha('e'), undefined], 'the missing y is a parent of a, committed before p');
+  const newer = index([commit('a', 1, []), commit('p', 2, ['a'], ['e']), commit('b', 5, ['a']), commit('e', 6, ['b', 'z'], ['p'])], [branches[0]]);
+  assert.deepEqual([row(newer, 'p').rebasedAs, row(newer, 'p').pickedAs], [undefined, [sha('e')]], 'the missing z, a parent of e, may lead to p');
+});

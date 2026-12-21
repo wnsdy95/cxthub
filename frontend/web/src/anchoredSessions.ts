@@ -448,7 +448,8 @@ function mergeKind(merged: AnchoredCommitRow, head: AnchoredCommitRow | undefine
  * What a rebase, a force-push or a cherry-pick made of each listed commit, from the copies the server names. Of two
  * copies the one committed earlier is the original. Where a branch still holds the original (it is reachable from a
  * branch's newest commit among the listed commits) the copy was cherry-picked from it, and the graph joins the two with
- * a dotted line while both lanes go on. Otherwise the original is an earlier version that a rebase or a force-push left:
+ * a dotted line while both lanes go on. So it is where the listed commits cannot tell: a branch head not listed, or a
+ * branch's history that leaves the listed commits above the original, may still hold it. Otherwise the original is an earlier version that a rebase or a force-push left:
  * it is said to be rebased as the copy that stands for it now, the one a branch holds or else the newest, and the graph
  * joins the newest earlier commit of its lane to that copy with a dotted line, where that lane ends. The commits of a
  * merged pull request are left out: the merge stands for them.
@@ -456,13 +457,24 @@ function mergeKind(merged: AnchoredCommitRow, head: AnchoredCommitRow | undefine
 function copyRelations(commitBySha: Map<string, AnchoredCommitRow>, branches: RemoteBranch[], pulls: RemotePull[]): void {
   const listed = (sha: string) => commitBySha.get(sha)?.remote === true;
   const onBranch = new Set<string>();
+  // Where a walk from a branch head left the listed commits, the newest commit time from which the history beyond
+  // could still reach a listed commit: a commit committed no later than it may be on a branch the list cannot show.
+  let unknownFrom = -Infinity;
   const walk = branches.map(branch => branch.sha);
+  // A head not listed may be one the server has not read yet, of any age: nothing can then be told.
+  if (walk.some(head => !listed(head))) unknownFrom = Infinity;
   while (walk.length > 0) {
     const sha = walk.pop()!;
     if (onBranch.has(sha) || !listed(sha)) continue;
     onBranch.add(sha);
-    walk.push(...commitBySha.get(sha)!.parents);
+    const row = commitBySha.get(sha)!;
+    for (const parent of row.parents) {
+      if (listed(parent)) walk.push(parent);
+      else unknownFrom = Math.max(unknownFrom, time(row.at));
+    }
   }
+  // Whether a branch may still hold the commit: it does, or the commits read so far cannot tell that it does not.
+  const mayBeOnBranch = (row: AnchoredCommitRow) => onBranch.has(row.sha) || !(time(row.at) > unknownFrom);
   const mergedAway = new Set(pulls.filter(pull => pull.state === 'merged' && !pull.fork).flatMap(pull => pull.commits));
   // A commit some listed commit names as a parent, or merged from, is not the newest of its lane.
   const hasChild = new Set<string>();
@@ -474,7 +486,8 @@ function copyRelations(commitBySha: Map<string, AnchoredCommitRow>, branches: Re
     const copies = original.copies.filter(listed).map(sha => commitBySha.get(sha)!).filter(copy => later(copy, original));
     if (copies.length === 0) continue;
     const newest = copies.reduce((best, copy) => (later(copy, best) ? copy : best));
-    if (onBranch.has(original.sha)) {
+    // Where it cannot be told, both lanes go on: a lane never ends at the edge of what was read.
+    if (mayBeOnBranch(original)) {
       original.pickedAs = copies.map(copy => copy.sha);
       for (const copy of copies) {
         copy.pickedFrom ??= original.sha;
