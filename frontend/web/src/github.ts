@@ -17,10 +17,14 @@ const failureKeys = {
  app_auth: 'github.failedAppAuth', github_unavailable: 'github.failedUnavailable', installation: 'github.failedInstallation',
  permission: 'github.failedPermission', changed: 'github.failedChanged', other: 'github.callbackFailed',
 } as const;
-/** The message key of the result the connections page was sent back with, or null when there is none. */
-export function githubResultKey(result: string | null, reason: string | null) {
+/**
+ * The message key of the result the connections page was sent back with, or null when there is none. `installed`
+ * says whether any owner has an installation of the App yet: right after the person verified their GitHub account
+ * there is none, and nothing can be chosen until the App is installed, so the message says that is the next step.
+ */
+export function githubResultKey(result: string | null, reason: string | null, installed = true) {
  if (!result) return null;
- if (result === 'connected') return 'github.callbackSuccess' as const;
+ if (result === 'connected') return installed ? 'github.callbackSuccess' as const : 'github.callbackInstallNext' as const;
  if (result === 'approval-required') return 'github.approvalRequired' as const;
  if (result === 'updated') return 'github.updated' as const;
  if (result === 'cancelled') return failureKeys.cancelled;
@@ -75,9 +79,37 @@ export function suggestedPairings<R extends { id: number; full_name: string }, T
  }
  return out;
 }
-/** How often the connections page reads again: every 5 seconds for 2 minutes after GitHub sent the person back. */
+/** Whether any owner on the connections page has an installation of the GitHub App. */
+export function githubInstalled(overview: Pick<GitHubOverview, 'owners'>) {
+ return overview.owners.some(o => o.connection !== null);
+}
+/**
+ * How often the connections page reads again: every 5 seconds for 2 minutes after a link to GitHub was clicked, or
+ * after this page was seen again since.
+ */
 export const updatedPollMs = 5_000, updatedPollFor = 120_000;
 export function connectionsPollInterval(updatedAt: number | null, now: number, due: boolean) {
  if (updatedAt !== null && now - updatedAt < updatedPollFor) return updatedPollMs;
  return due ? 30_000 : false;
+}
+/**
+ * Reads the connections again when the page is seen again: when its tab is shown, or its window takes the focus. A
+ * tab opened in the background, or a window side by side, never hides the page, so a window's focus counts too. The
+ * returned `openedGitHub` is called when a link to GitHub is clicked: it starts the 5-second reads at once, and they
+ * start again when the page is next seen. The returned function removes the listeners.
+ */
+export function watchConnectionsPage(on: { doc: Pick<Document, 'visibilityState' | 'addEventListener' | 'removeEventListener'>; win: Pick<Window, 'addEventListener' | 'removeEventListener'> },
+ refetch: () => unknown, startPolling: (at: number) => void, now: () => number = Date.now) {
+ let opened = false;
+ const seen = () => {
+  if (on.doc.visibilityState !== 'visible') return;
+  if (opened) { opened = false; startPolling(now()); }
+  void refetch();
+ };
+ on.doc.addEventListener('visibilitychange', seen);
+ on.win.addEventListener('focus', seen);
+ return {
+  openedGitHub: () => { opened = true; startPolling(now()); },
+  stop: () => { on.doc.removeEventListener('visibilitychange', seen); on.win.removeEventListener('focus', seen); },
+ };
 }
