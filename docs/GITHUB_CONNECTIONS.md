@@ -82,7 +82,8 @@ provider verification are reported separately from code completion.
 - An owner of an Enterprise and of its organization can map a GitHub team to the
   organization, and to one of its teams (`identity_group_github.go`). The people
   in it who verified their account and agreed become members, never more. They
-  are told by e-mail.
+  are told by e-mail. The form is in the Enterprise's settings, under Access by
+  groups.
   - Only mapped teams are read: every five minutes, and at once after a webhook.
     Only a complete read changes anything, and a person loses access only when
     two reads in a row miss them.
@@ -97,7 +98,8 @@ provider verification are reported separately from code completion.
   - A person can leave the organization by themselves. That is remembered for
     that organization: the team does not add them again until they accept an
     invitation or return. What a group of an identity provider gives cannot be
-    left: there the company decides.
+    left: there the company decides. The button is on the organization's page, for
+    owners in its danger zone; coming back is under My organizations.
   - While the Enterprise has a SCIM token, a GitHub team adds only people whom
     the provider named. Who had access before keeps it until the provider names
     them; the Enterprise's groups list them (`unprovisioned`).

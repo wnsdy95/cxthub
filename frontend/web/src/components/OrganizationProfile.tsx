@@ -2,6 +2,7 @@ import { GitHubConnectionsLink } from './GitHubConnections';
 import { RenameSpace } from './NamespaceAdministration';
 import { DeleteOrganization } from './DeleteSpace';
 import { JoinRequestForm, JoinRequests } from './EnterpriseJoins';
+import { LeaveOrganization, LeaveOrganizationRow } from './LeaveOrganization';
 import { InvitationManager } from './CollaborationInvitations';
 import { OrganizationTeams } from './OrganizationTeams';
 import { StorageUsage } from './StorageUsage';
@@ -97,7 +98,8 @@ export function OrganizationProfile({ data }: { data: PublicOrganization }) {
   return (
     <SpaceShell space={organization} kind={t('organization.label')} role={role && spaceRoleLabel(t, role)} tab={tab} onTab={select} tabsLabel={t('organization.tabsAria')}
       tabs={shown.map((id) => ({ id, label: labels[id], href: organizationTabAddress(location.pathname, location.search, id) }))}
-      facts={<p className="ds-meta">{joinedId ? t('organization.roleLabel', { role: role ? spaceRoleLabel(t, role) : t('organization.roleLoading') }) : t('organization.publicProfile')}</p>}>
+      facts={<><p className="ds-meta">{joinedId ? t('organization.roleLabel', { role: role ? spaceRoleLabel(t, role) : t('organization.roleLoading') }) : t('organization.publicProfile')}</p>
+        {joinedId && role && role !== 'owner' && <LeaveOrganization organization={{ id: joinedId, name: organization.name, effective_role: role }} />}</>}>
       {tab === 'repositories' && (
         <OrganizationRepositories
           publicRepositories={data.repositories ?? []}
@@ -120,6 +122,7 @@ export function OrganizationProfile({ data }: { data: PublicOrganization }) {
         {(role === 'owner' || (organization as Organization).can_delete === true) && <DangerSection>
           {role === 'owner' && <RenameSpace key={organization.slug} kind="organization" id={organization.id} slug={organization.slug} />}
           <DeleteOrganization organization={organization as Organization} />
+          {role === 'owner' && <LeaveOrganizationRow organization={{ id: organization.id, name: organization.name, effective_role: role }} />}
         </DangerSection>}
       </div>}
     </SpaceShell>
