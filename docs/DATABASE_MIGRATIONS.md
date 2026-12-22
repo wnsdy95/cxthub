@@ -966,8 +966,8 @@ with it. For a repository, the live owners of its organization, or the user of
 its personal space, can too, and they get the e-mails. Only a deletion that
 nobody who can decide is left for ends its year without a notice. `ALTER TABLE`
 takes the
-`ACCESS EXCLUSIVE` lock of `repositories` and `organization_audit_events`
-without rewriting them; `lock_timeout` is 5 s.
+`ACCESS EXCLUSIVE` lock of `repositories`, `organization_audit_events` and
+`users` (whose foreign key goes) without rewriting them; `lock_timeout` is 5 s.
 
 The window is the one for [0206](#upgrading-to-0206): apply, run
 `schemas/db/runtime_rights/0208.sql` as the migration principal, check without
