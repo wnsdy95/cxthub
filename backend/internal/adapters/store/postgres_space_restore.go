@@ -53,15 +53,15 @@ func (s *PostgresStore) DeletionParents(ctx context.Context, id string) (organiz
 	return organization, enterprise, mapNoRows(err)
 }
 
-func (s *PostgresStore) ForgetArchivedAccess(ctx context.Context, organizationID, userID string) ([]string, error) {
-	return s.forgetArchived(ctx, `SELECT cxt_forget_archived_access($1,$2)`, organizationID, userID)
+func (s *PostgresStore) ForgetArchivedAccess(ctx context.Context, organizationID, userID string) ([]domain.ArchivedCreation, error) {
+	return s.forgetArchived(ctx, `SELECT kind, id, heir FROM cxt_forget_archived_access($1,$2)`, organizationID, userID)
 }
 
-func (s *PostgresStore) ForgetArchivedAccount(ctx context.Context, enterpriseID, userID string) ([]string, error) {
-	return s.forgetArchived(ctx, `SELECT cxt_forget_archived_account($1,$2)`, enterpriseID, userID)
+func (s *PostgresStore) ForgetArchivedAccount(ctx context.Context, enterpriseID, userID string) ([]domain.ArchivedCreation, error) {
+	return s.forgetArchived(ctx, `SELECT kind, id, heir FROM cxt_forget_archived_account($1,$2)`, enterpriseID, userID)
 }
 
-func (s *PostgresStore) forgetArchived(ctx context.Context, query, space, userID string) ([]string, error) {
+func (s *PostgresStore) forgetArchived(ctx context.Context, query, space, userID string) ([]domain.ArchivedCreation, error) {
 	if err := s.requireIdentityTransaction(ctx); err != nil {
 		return nil, err
 	}
@@ -69,7 +69,7 @@ func (s *PostgresStore) forgetArchived(ctx context.Context, query, space, userID
 	if err != nil {
 		return nil, err
 	}
-	return pgx.CollectRows(rows, pgx.RowTo[string])
+	return pgx.CollectRows(rows, pgx.RowToStructByPos[domain.ArchivedCreation])
 }
 
 func (s *PostgresStore) ListWaitingDeletions(ctx context.Context, after string, limit int) ([]domain.WaitingDeletion, error) {

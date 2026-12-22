@@ -779,6 +779,8 @@ its audit events:
 - its membership in the Enterprise (and its owner recovery code);
 - the same in what was deleted in the Enterprise and can still be restored
   ([Deleting and restoring](REPOSITORY_ORGANIZATIONS.md#deleting-and-restoring));
+  a deleted repository it created goes to another owner
+  (`enterprise.scim.deleted_repository_moved`);
 - its CLI and MCP identity approvals for the Enterprise
   (`enterprise.credential.revoked` for each).
 

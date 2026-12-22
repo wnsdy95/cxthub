@@ -35,11 +35,10 @@ type SpaceDeletionStore interface {
 	// ForgetArchivedAccess takes the direct access of someone who left an
 	// organization out of its deleted repositories, and ForgetArchivedAccount
 	// all access of a deprovisioned account out of what was deleted on its
-	// own in an enterprise. The first answers the repositories it left to
-	// their creator, the second what it left as "repository:<id>" (its
-	// creator) and "organization:<id>" (its last owner).
-	ForgetArchivedAccess(ctx context.Context, organizationID, userID string) ([]string, error)
-	ForgetArchivedAccount(ctx context.Context, enterpriseID, userID string) ([]string, error)
+	// own in an enterprise. Both answer the repositories the person created
+	// and what the person keeps.
+	ForgetArchivedAccess(ctx context.Context, organizationID, userID string) ([]domain.ArchivedCreation, error)
+	ForgetArchivedAccount(ctx context.Context, enterpriseID, userID string) ([]domain.ArchivedCreation, error)
 	ListWaitingDeletions(ctx context.Context, after string, limit int) ([]domain.WaitingDeletion, error)
 	// FinalizeDeletion decides that a waiting deletion is deleted for good,
 	// with those inside it. domain.ErrDeletionHeld: a legal hold keeps it.

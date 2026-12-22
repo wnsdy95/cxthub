@@ -431,7 +431,8 @@ func TestPGDeletionEmailsAreNotKept(t *testing.T) {
 }
 
 // Who leaves the organization and loses the direct access loses it in the
-// deleted repositories too; "retain" keeps it, and the creator stays.
+// deleted repositories too, and one they created goes to another owner;
+// "retain" keeps it.
 func TestPGLeavingAnOrganizationAndItsDeletedRepositories(t *testing.T) {
 	f := newDeletionFlow(t)
 	f.exec(`INSERT INTO memberships(repository_id,user_id,role,created_at) VALUES($1,$2,'owner',now())`, f.repo.ID, f.other.ID)
@@ -474,10 +475,14 @@ func TestPGLeavingAnOrganizationAndItsDeletedRepositories(t *testing.T) {
 		t.Fatalf("a former member restores: %v", err)
 	}
 	leave(f.owner, "revoke")
-	if !sees(f.owner) {
-		t.Fatal("the creator lost it")
+	if sees(f.owner) {
+		t.Fatal("the creator who left still sees the deletion")
 	}
-	if got := f.text(`SELECT reason FROM organization_audit_events WHERE organization_id=$1 AND target_id=$2 AND action='organization.member.removed'`, f.org.ID, f.owner.ID); !strings.Contains(got, "creator of deleted repositories: 1") {
+	f.age(d.ID, domain.DeletionGraceMonths, 1)
+	if err := f.s.DeleteForGood(f.ctx, f.owner.ID, d.ID, d.Name); !errors.Is(err, domain.ErrNotFound) {
+		t.Fatalf("the creator who left deletes it for good: %v", err)
+	}
+	if got := f.text(`SELECT reason FROM organization_audit_events WHERE organization_id=$1 AND target_id=$2 AND action='organization.member.removed'`, f.org.ID, f.owner.ID); !strings.Contains(got, "went to another owner: 1") {
 		t.Errorf("the audit event: %q", got)
 	}
 	views, err := f.s.ListDeletions(f.ctx, second.ID)
@@ -485,12 +490,11 @@ func TestPGLeavingAnOrganizationAndItsDeletedRepositories(t *testing.T) {
 		t.Fatal(views, err)
 	}
 	for _, person := range views[0].People {
-		if person.UserID == f.other.ID {
-			t.Fatalf("the list still names the former member: %+v", views[0].People)
+		if person.UserID == f.other.ID || person.UserID == f.owner.ID || person.Role != "owner" {
+			t.Fatalf("the list shows more than the new owner: %+v", views[0].People)
 		}
 	}
-	// Left out of the restore, the creator is no owner of it any more.
-	if _, err := f.s.RestoreDeletion(f.ctx, second.ID, d.ID, nil, []string{f.owner.ID}); err != nil {
+	if _, err := f.s.RestoreDeletion(f.ctx, second.ID, d.ID, nil, nil); err != nil {
 		t.Fatal(err)
 	}
 	for _, user := range []domain.User{f.owner, f.other} {
@@ -499,6 +503,35 @@ func TestPGLeavingAnOrganizationAndItsDeletedRepositories(t *testing.T) {
 		}
 	}
 	if got := f.text(`SELECT owner_id FROM repositories WHERE id=$1`, f.repo.ID); got != second.ID {
+		t.Errorf("the repository belongs to %s", got)
+	}
+}
+
+// An organization's list shows the role in the organization: the creator of
+// one of its repositories is a member. Left out of the restore, they are no
+// owner of the repository any more.
+func TestPGDeletionPeopleAndTheCreator(t *testing.T) {
+	f := newDeletionFlow(t)
+	f.exec(`UPDATE repositories SET owner_id=$2 WHERE id=$1`, f.repo.ID, f.other.ID)
+	f.exec(`INSERT INTO memberships(repository_id,user_id,role,created_at) VALUES($1,$2,'owner',now())`, f.repo.ID, f.other.ID)
+	d := f.deleteOrganization()
+	roles := map[string]string{}
+	for _, person := range d.People {
+		roles[person.UserID] = person.Role
+	}
+	if len(roles) != 2 || roles[f.owner.ID] != "owner" || roles[f.other.ID] != "member" {
+		t.Fatalf("the people: %v", roles)
+	}
+	if _, err := f.s.RestoreDeletion(f.ctx, f.owner.ID, d.ID, nil, []string{f.owner.ID}); !errors.Is(err, domain.ErrDeletionNoOwner) {
+		t.Fatalf("restored with a repository's creator alone: %v", err)
+	}
+	if _, err := f.s.RestoreDeletion(f.ctx, f.owner.ID, d.ID, nil, []string{f.other.ID}); err != nil {
+		t.Fatal(err)
+	}
+	if role, ok := f.s.RoleOf(f.ctx, f.repo.ID, f.other.ID); ok {
+		t.Errorf("the creator who was left out is %s", role)
+	}
+	if got := f.text(`SELECT owner_id FROM repositories WHERE id=$1`, f.repo.ID); got != f.owner.ID {
 		t.Errorf("the repository belongs to %s", got)
 	}
 }
@@ -567,6 +600,8 @@ func TestPGDeprovisionedAccountAndWhatIsDeleted(t *testing.T) {
 	if archived(f.repo.ID, person.ID) == "0" {
 		t.Fatal("the fixture archived nothing of the person")
 	}
+	exec(`UPDATE repositories SET owner_id=$2 WHERE id=$1`, f.repo.ID, person.ID)
+	exec(`UPDATE deletion_records r SET record=record||jsonb_build_object('owner_id',$2::text) FROM deletions d WHERE d.id=r.deletion_id AND d.subject_id=$1 AND r.table_name='repositories'`, f.repo.ID, person.ID)
 	// The organization too, on its own, with the person as another owner.
 	exec(`UPDATE organization_memberships SET role='owner' WHERE organization_id=$1 AND user_id=$2`, org.ID, person.ID)
 	if err := f.s.DeleteOrganization(f.ctx, owner.ID, org.ID, org.Slug); err != nil {
@@ -583,6 +618,12 @@ func TestPGDeprovisionedAccountAndWhatIsDeleted(t *testing.T) {
 	}
 	if views, err := f.s.ListDeletions(f.ctx, person.ID); err != nil || len(views) != 0 {
 		t.Errorf("the person sees %+v %v", views, err)
+	}
+	if got := f.one(`SELECT owner_id FROM repositories WHERE id=$1`, f.repo.ID); got != owner.ID {
+		t.Errorf("the repository the person created belongs to %s", got)
+	}
+	if got := f.one(`SELECT count(*)::text FROM enterprise_audit_events WHERE enterprise_id=$1 AND action='enterprise.scim.deleted_repository_moved' AND target_id=$2`, ep, "repository:"+f.repo.ID+":"+owner.ID); got != "1" {
+		t.Errorf("%s audit events name the repository's new owner", got)
 	}
 	deprovision(owner.ID)
 	if archived(org.ID, owner.ID) == "0" {

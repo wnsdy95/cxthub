@@ -128,6 +128,15 @@ type WaitingDeletion struct {
 	Above DeletionAbove
 }
 
+// ArchivedCreation is something deleted that hung on an account that left: a
+// repository it created, now Heir's, or, with Heir "", what it keeps: a
+// repository nobody else can own, or an organization it is the last owner of.
+type ArchivedCreation struct {
+	Kind SpaceKind
+	ID   string
+	Heir string
+}
+
 // DeletionAbove is what became of the space a deletion belongs to: nothing,
 // or it is deleted and waits itself, or it is deleted for good.
 type DeletionAbove string
