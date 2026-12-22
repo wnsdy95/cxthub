@@ -20,6 +20,12 @@ type BillingProvider interface {
 	// the subscription in a state that cannot be cancelled (already
 	// cancelled, expired, or never approved).
 	CancelSubscription(ctx context.Context, subscriptionID, reason string) error
+	// SuspendSubscription stops the payments of an active subscription, and
+	// ActivateSubscription lets those of a suspended one go on. Both answer
+	// domain.ErrConflict when the provider holds the subscription in another
+	// state, which includes the one asked for: what holds is read after.
+	SuspendSubscription(ctx context.Context, subscriptionID, reason string) error
+	ActivateSubscription(ctx context.Context, subscriptionID, reason string) error
 	// ReviseQuantity asks the provider to change a subscription's quantity.
 	// ApproveURL is set when the subscriber must approve the change.
 	ReviseQuantity(context.Context, BillingRevision) (BillingProviderRevision, error)

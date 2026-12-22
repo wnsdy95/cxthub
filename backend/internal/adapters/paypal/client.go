@@ -336,25 +336,38 @@ func (c *Client) GetSubscription(ctx context.Context, id string) (outbound.Billi
 }
 
 func (c *Client) CancelSubscription(ctx context.Context, id, reason string) error {
+	return c.changeStatus(ctx, id, "cancel", reason)
+}
+
+func (c *Client) SuspendSubscription(ctx context.Context, id, reason string) error {
+	return c.changeStatus(ctx, id, "suspend", reason)
+}
+
+func (c *Client) ActivateSubscription(ctx context.Context, id, reason string) error {
+	return c.changeStatus(ctx, id, "activate", reason)
+}
+
+// changeStatus asks for one of a subscription's changes of status: cancel,
+// suspend or activate.
+func (c *Client) changeStatus(ctx context.Context, id, change, reason string) error {
 	if !providerID.MatchString(id) {
 		return domain.ErrNotFound
 	}
-	status, pe, err := c.call(ctx, http.MethodPost, "/v1/billing/subscriptions/"+id+"/cancel", map[string]string{"reason": reason}, "", nil)
+	status, _, err := c.call(ctx, http.MethodPost, "/v1/billing/subscriptions/"+id+"/"+change, map[string]string{"reason": reason}, "", nil)
 	if err != nil {
 		return err
 	}
-	switch {
-	case status == http.StatusNoContent || status == http.StatusOK:
+	switch status {
+	case http.StatusNoContent, http.StatusOK:
 		return nil
-	case status == http.StatusNotFound:
+	case http.StatusNotFound:
 		return domain.ErrNotFound
-	case status == http.StatusUnprocessableEntity:
-		// SUBSCRIPTION_STATUS_INVALID: already cancelled, expired or never
-		// approved.
-		_ = pe
-		return fmt.Errorf("%w: the subscription cannot be cancelled in its state", domain.ErrConflict)
+	case http.StatusUnprocessableEntity:
+		// SUBSCRIPTION_STATUS_INVALID: for a cancellation, already
+		// cancelled, expired or never approved.
+		return fmt.Errorf("%w: paypal cannot %s the subscription in its state", domain.ErrConflict, change)
 	}
-	return failure("cancellation " + strconv.Itoa(status))
+	return failure(change + " " + strconv.Itoa(status))
 }
 
 type reviseAnswer struct {
