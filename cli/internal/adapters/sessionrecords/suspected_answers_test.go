@@ -18,7 +18,7 @@ type answerLine = map[string]any
 // the content is made up.
 func TestWhoAnsweredASuspectedQuestion(t *testing.T) {
 	const session, at = "0a0a0a0a-0000-4000-8000-000000000001", "2031-01-02T03:00:10.000Z"
-	card := domain.SuspectedCards(domain.SuspectedAsked{Code: "S-7Q4K", Total: 1, Source: "your message", Strings: []domain.SuspectedAskedString{{Number: 1, Kind: "entropy_run", Length: 44, Shown: "Ab…Cd"}}}, false, true)[0]
+	card := domain.SuspectedCards(domain.SuspectedAsked{Code: "S-7Q4K", Total: 1, Source: "your message", Strings: []domain.SuspectedAskedString{{Number: 1, Kind: "entropy_run", Length: 44, Shown: "Ab…Cd"}}}, false, domain.SuspectedInTerminal)[0]
 	release, mask := card.Options[1].Label, card.Options[0].Label
 	options := func() []any {
 		var out []any
@@ -76,6 +76,8 @@ func TestWhoAnsweredASuspectedQuestion(t *testing.T) {
 		"the card timed out":           {asked(func(_, r answerLine) { r["toolUseResult"].(answerLine)["afkTimeoutMs"] = 60000 }), "", domain.SuspectedAutomatic},
 		"a program answers":            {asked(func(_, r answerLine) { r["entrypoint"] = "sdk-cli" }), "", domain.SuspectedNoTerminal},
 		"in the desktop app":           {asked(func(_, r answerLine) { r["entrypoint"] = "claude-desktop" }), "", domain.SuspectedNoTerminal},
+		"in a cloud session":           {asked(func(_, r answerLine) { r["entrypoint"] = "remote_desktop" }), "", domain.SuspectedNoTerminal},
+		"typed in a cloud session":     {typed(func(p answerLine) { p["entrypoint"] = "remote_desktop"; p["promptSource"] = "sdk" }), "", domain.SuspectedNoTerminal},
 		"an old version":               {asked(func(_, r answerLine) { delete(r, "entrypoint") }), "", domain.SuspectedNoTerminal},
 		"another question":             {asked(func(c, r answerLine) { reword(card, input(c), r, "May I go on? S-7Q4K") }), "", domain.SuspectedReworded},
 		"another description":          {asked(func(c, _ answerLine) { input(c)["options"].([]any)[1].(answerLine)["description"] = "It stays masked." }), "", domain.SuspectedReworded},

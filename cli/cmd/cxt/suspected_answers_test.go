@@ -311,8 +311,11 @@ func TestSuspectedIsNotReleasedOutsideATerminal(t *testing.T) {
 	if strings.Contains(list, `"Not a secret `) || !strings.HasPrefix(call.Questions[0].Options[1].Label, "Decide in a terminal ") {
 		t.Fatalf("an app is offered:\n%s", list)
 	}
+	if !strings.Contains(call.Questions[0].Options[1].Description, "cxt secrets suspected show "+ref) || !strings.Contains(list, "tell them plainly") {
+		t.Errorf("an app is not told what to do instead:\n%s", list)
+	}
 	f.raw("work", map[string]any{"type": "user", "promptId": "typed", "entrypoint": "claude-desktop", "promptSource": "sdk", "message": map[string]any{"role": "user", "content": "Not a secret " + ref}})
-	if list := f.agent("work", "claude-desktop", "secrets", "suspected"); !strings.Contains(list, "about "+ref+" did not count: this session does not run in a terminal") {
+	if list := f.agent("work", "claude-desktop", "secrets", "suspected"); !strings.Contains(list, "about "+ref+" was not taken: outside a terminal") || !strings.Contains(list, "in their own terminal, in this repository: cxt secrets suspected show "+ref) {
 		t.Errorf("the listing does not say why:\n%s", list)
 	}
 	f.run("push")
@@ -323,9 +326,13 @@ func TestSuspectedIsNotReleasedOutsideATerminal(t *testing.T) {
 	if list := f.run("secrets", "suspected"); !strings.Contains(list, "No suspected secrets") {
 		t.Errorf("masking in an app does not count:\n%s", list)
 	}
+	t.Setenv("CLAUDE_CODE_REMOTE", "true")
 	other := suspectedCmdValue("app other", 44)
 	f.write("work", suspectedCmdRecord{"user", "w2", "p2", "02", "and " + other})
 	f.run("push")
+	if list := f.agent("work", "remote_desktop", "secrets", "suspected"); !strings.Contains(list, `"label":"Decide later S-`) || strings.Contains(list, "show S-") {
+		t.Errorf("a cloud session is sent to a terminal it has not:\n%s", list)
+	}
 	state, _, err := capture.SuspectedStrings.Load(f.repo)
 	if err != nil {
 		t.Fatal(err)

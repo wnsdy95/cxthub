@@ -120,6 +120,39 @@ name (`TestSuspectedWordyLeavesNamesAndCatchesKeys` prints them with
 
 It does not catch a passphrase made of words that no secret name stands before.
 
+### Paths
+
+A random-looking string with two or more slashes is left out as a path. That
+rule would also leave out many keys that a secret name stands before: standard
+base64 holds two slashes in 5 to 40 of 100 strings.
+
+**Decided:** the value of a secret-named assignment is asked about with two
+slashes or more too, unless it reads as a path (`SuspectedPath` in
+`cli/internal/adapters/capture/suspected.go`). It does when, with UUIDs taken
+out and cut at `/` and the other separators:
+
+- no part of 13 characters or more, other than one of digits only, has less than
+  80 % of its characters in words; and
+- less than 30 % of the characters are in parts that hold small and capital
+  letters and have less than 65 % of their characters in words.
+
+So `/run/secrets/db`, `~/keys/x.pem` and `./certs/dev/key.pem` are not asked
+about. A path with a long random folder in it is. On synthetic values, 20,000 of
+each length with two slashes or more
+(`TestSuspectedPathLeavesPathsAndCatchesKeys`):
+
+| Value after a secret name | Holds two slashes | Of those asked about, before | Now |
+|---|---:|---:|---:|
+| base64, 24 characters | 5.4 % | none | 99.11 % |
+| base64, 32 | 8.8 % | none | 99.83 % |
+| base64, 40 | 12.9 % | none | 99.97 % |
+| base64, 44 | 15.1 % | none | 99.98 % |
+| base64, 64 | 26.5 % | none | 100.00 % |
+| base64, 88 | 40.0 % | none | 100.00 % |
+| paths made of words, 20,000 | all | none | none |
+
+The count (`--count`) follows the same rule.
+
 ### Measured so far
 
 Counted without printing any string:
@@ -389,7 +422,12 @@ A field that is missing or unknown counts as no person, so a version of the tool
 that writes other records keeps the strings masked. The entry point of an app is
 taken from an environment variable that any program can set or inherit, so it is
 no evidence. In every session but one in the terminal the question therefore
-offers "Decide in a terminal" in place of "Not a secret". `claude -p` alone is
+offers "Decide in a terminal" in place of "Not a secret", with the command to
+run there. If the person says "Not a secret" all the same, the agent is told to
+say plainly that it was not taken, that the string stays masked, and that
+command. A cloud session has no terminal of the person's: there the option is
+"Decide later" and the string stays masked. The accepted entry points are one
+list, `suspectedPersonPrompts` in `cli/internal/domain/suspected_answers.go`. `claude -p` alone is
 never offered the question tool.
 
 An option also has to stand in the call with cxt's own description and nothing

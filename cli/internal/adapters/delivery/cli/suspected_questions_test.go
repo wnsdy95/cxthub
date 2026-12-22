@@ -200,7 +200,7 @@ func TestAnAgentIsGivenTheQuestionsToAsk(t *testing.T) {
 		asked[index].Total = len(asked[index].Strings)
 	}
 	fake, out := &suspectedQuestionsFake{asked: asked, refused: []domain.SuspectedRefusal{{Session: "claude/s", Ref: "S-ZZZZ", Why: domain.SuspectedReworded}, {Session: "claude/other", Ref: "S-YYYY", Why: domain.SuspectedReworded}}}, &bytes.Buffer{}
-	terminal := suspectedTerminal{in: strings.NewReader("n\nn\n"), out: out, session: "claude/s", release: true}
+	terminal := suspectedTerminal{in: strings.NewReader("n\nn\n"), out: out, session: "claude/s", place: domain.SuspectedInTerminal}
 	if _, err := askSuspected(context.Background(), fake, "/work", terminal); err != nil {
 		t.Fatal(err)
 	}
@@ -208,7 +208,7 @@ func TestAnAgentIsGivenTheQuestionsToAsk(t *testing.T) {
 	if !reflect.DeepEqual(fake.given, []string{"claude/s S-AAAA"}) || fake.answers != nil {
 		t.Errorf("given %v, answers %v", fake.given, fake.answers)
 	}
-	for _, want := range []string{`about S-ZZZZ did not count: the question or its options were not exactly`, `{"questions":[{"question":"2 suspected secrets from one source (S-AAAA): line 2 DB_PASSWORD=●●● (assignment, 14 characters); line 5 blob`,
+	for _, want := range []string{`about S-ZZZZ was not taken: the question or its options were not exactly`, `{"questions":[{"question":"2 suspected secrets from one source (S-AAAA): line 2 DB_PASSWORD=●●● (assignment, 14 characters); line 5 blob`,
 		`"label":"Choose one by one S-AAAA"`, "Do not answer for them", "cxt secrets suspected mask <code>"} {
 		if !strings.Contains(out.String(), want) {
 			t.Errorf("no %q in:\n%s", want, out)
@@ -237,18 +237,20 @@ func TestAnAgentIsGivenTheQuestionsToAsk(t *testing.T) {
 func TestTheAgentSessionIsReadFromTheEnvironment(t *testing.T) {
 	const id = "0a0a0a0a-0000-4000-8000-000000000001"
 	for name, c := range map[string]struct {
-		env      map[string]string
-		session  string
-		terminal bool
+		env     map[string]string
+		session string
+		place   domain.SuspectedAskPlace
 	}{
-		"in a terminal":  {map[string]string{"CLAUDECODE": "1", "CLAUDE_CODE_SESSION_ID": id, "CLAUDE_CODE_ENTRYPOINT": "cli"}, "claude/" + id, true},
-		"in an app":      {map[string]string{"CLAUDECODE": "1", "CLAUDE_CODE_SESSION_ID": id, "CLAUDE_CODE_ENTRYPOINT": "claude-desktop"}, "claude/" + id, false},
-		"no agent":       {map[string]string{"CLAUDE_CODE_SESSION_ID": id}, "", false},
-		"no session":     {map[string]string{"CLAUDECODE": "1"}, "", false},
-		"no name at all": {map[string]string{"CLAUDECODE": "1", "CLAUDE_CODE_SESSION_ID": "../x"}, "", false},
+		"in a terminal":  {map[string]string{"CLAUDECODE": "1", "CLAUDE_CODE_SESSION_ID": id, "CLAUDE_CODE_ENTRYPOINT": "cli"}, "claude/" + id, domain.SuspectedInTerminal},
+		"in an app":      {map[string]string{"CLAUDECODE": "1", "CLAUDE_CODE_SESSION_ID": id, "CLAUDE_CODE_ENTRYPOINT": "claude-desktop"}, "claude/" + id, domain.SuspectedInApp},
+		"in the cloud":   {map[string]string{"CLAUDECODE": "1", "CLAUDE_CODE_SESSION_ID": id, "CLAUDE_CODE_ENTRYPOINT": "remote_desktop", "CLAUDE_CODE_REMOTE": "true"}, "claude/" + id, domain.SuspectedInCloud},
+		"nothing said":   {map[string]string{"CLAUDECODE": "1", "CLAUDE_CODE_SESSION_ID": id}, "claude/" + id, domain.SuspectedInApp},
+		"no agent":       {map[string]string{"CLAUDE_CODE_SESSION_ID": id}, "", domain.SuspectedInApp},
+		"no session":     {map[string]string{"CLAUDECODE": "1"}, "", domain.SuspectedInApp},
+		"no name at all": {map[string]string{"CLAUDECODE": "1", "CLAUDE_CODE_SESSION_ID": "../x"}, "", domain.SuspectedInApp},
 	} {
-		if session, terminal := agentSession(func(key string) string { return c.env[key] }); session != c.session || terminal != c.terminal {
-			t.Errorf("%s: %q %v", name, session, terminal)
+		if session, place := agentSession(func(key string) string { return c.env[key] }); session != c.session || place != c.place {
+			t.Errorf("%s: %q %v", name, session, place)
 		}
 	}
 }

@@ -213,14 +213,14 @@ func claudeReplyOf(line []byte, session string, calls map[string]claudeAskedQues
 		return nil
 	}
 	doubt := domain.SuspectedDoubt("")
-	if entry.Entrypoint != "cli" {
+	if !domain.SuspectedPersonAnswers(entry.Entrypoint) {
 		doubt = domain.SuspectedNoTerminal
 	}
 	if len(blocks) == 1 && blocks[0].Type == "text" {
 		text, blocks = blocks[0].Text, nil
 	}
 	if len(blocks) == 0 {
-		if doubt == "" && (entry.PromptSource != "typed" || entry.Origin.Kind != "human" || entry.TextNotTyped != nil) {
+		if doubt == "" && (!domain.SuspectedPersonTyped(entry.Entrypoint, entry.PromptSource) || entry.Origin.Kind != "human" || entry.TextNotTyped != nil) {
 			doubt = domain.SuspectedAutomatic
 		}
 		return []domain.SuspectedReply{{At: at, Text: text, Typed: true, Doubt: doubt}}

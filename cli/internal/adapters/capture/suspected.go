@@ -735,6 +735,14 @@ func suspectedSourceRank(source SuspectedSource) int {
 // two or more slashes.
 func SuspectedPathLike(value string) bool { return strings.Count(value, "/") >= 2 }
 
+// SuspectedPath reports whether a suspected string is left out as a path. A
+// random-looking one is when it is path-like. The value of a secret-named
+// assignment also has to read as a path (suspectedReadsAsPath): base64 often
+// holds two slashes.
+func SuspectedPath(kind SuspectedKind, value string) bool {
+	return SuspectedPathLike(value) && (kind == SuspectedEntropy || suspectedReadsAsPath(value))
+}
+
 // SuspectedPlaceholder reports whether a suspected string stands for a value
 // rather than being one.
 func SuspectedPlaceholder(value string) bool {

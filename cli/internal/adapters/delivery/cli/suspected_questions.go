@@ -45,28 +45,33 @@ type suspectedTerminal struct {
 	// its CollectorSessionKey; empty for any other. The person answers in
 	// its records.
 	session string
-	// release says that this session runs in a person's terminal, where
-	// "not a secret" can count. What counts is decided by the records.
-	release bool
+	// place is where that session runs, which says what it can offer. What
+	// counts is decided by the records.
+	place domain.SuspectedAskPlace
 }
 
 func terminalOf(in, out *os.File) suspectedTerminal {
 	t := suspectedTerminal{in: in, out: out, person: IsTerminal(in) && IsTerminal(out) && !startedByAgent(os.Getenv)}
 	// The questions are not tried in a Windows console yet.
 	t.answers = t.person && runtime.GOOS != "windows"
-	t.session, t.release = agentSession(os.Getenv)
+	t.session, t.place = agentSession(os.Getenv)
 	return t
 }
 
-// agentSession is the Claude Code session that runs the command, and whether
-// it runs in a terminal rather than in an app or under a program.
-func agentSession(getenv func(string) string) (session string, terminal bool) {
+// agentSession is the Claude Code session that runs the command, and where it
+// runs.
+func agentSession(getenv func(string) string) (session string, place domain.SuspectedAskPlace) {
 	id := getenv("CLAUDE_CODE_SESSION_ID")
 	if getenv("CLAUDECODE") == "" || !domain.ValidAnchoredSessionID(id) {
-		return "", false
+		return "", domain.SuspectedInApp
 	}
-	entrypoint := getenv("CLAUDE_CODE_ENTRYPOINT")
-	return domain.CollectorSessionKey(domain.ProviderClaude, id), entrypoint == "" || entrypoint == "cli"
+	switch {
+	case domain.SuspectedPersonAnswers(getenv("CLAUDE_CODE_ENTRYPOINT")):
+		place = domain.SuspectedInTerminal
+	case getenv("CLAUDE_CODE_REMOTE") == "true":
+		place = domain.SuspectedInCloud
+	}
+	return domain.CollectorSessionKey(domain.ProviderClaude, id), place
 }
 
 // startedByAgent reports whether a coding agent's shell runs the command, as
@@ -272,16 +277,25 @@ func takenSuspected(ctx context.Context, questions inbound.SuspectedQuestions, c
 	refused, _ := questions.Take(ctx, cwd)
 	for _, each := range refused {
 		if each.Session == t.session {
-			fmt.Fprintf(t.out, "The answer \"Not a secret\" about %s did not count: %s. It stays masked.\n\n", each.Ref, suspectedDoubts[each.Why])
+			fmt.Fprintf(t.out, "The answer \"Not a secret\" about %s was not taken: %s. The string stays masked. %s\n\n", each.Ref, suspectedDoubts[each.Why], suspectedElsewhere(t.place, each.Ref))
 		}
 	}
 	return questions.Suspected(ctx, cwd, code)
 }
 
 var suspectedDoubts = map[domain.SuspectedDoubt]string{
-	domain.SuspectedNoTerminal: "this session does not run in a terminal, and its records do not show that a person gave the answer. The person can give it in their own terminal with cxt secrets suspected",
+	domain.SuspectedNoTerminal: "outside a terminal the session's records do not show that a person gave it",
 	domain.SuspectedAutomatic:  "the session's records do not show that a person gave it: a hook, a time limit or a program had a part in it",
 	domain.SuspectedReworded:   "the question or its options were not exactly the ones cxt gave",
+}
+
+// suspectedElsewhere says how a person can say that ref is no secret when
+// this session cannot take it.
+func suspectedElsewhere(place domain.SuspectedAskPlace, ref string) string {
+	if place == domain.SuspectedInCloud {
+		return "In a cloud session it cannot be said that it is not a secret: that takes a session in a terminal of the person's own."
+	}
+	return "The person can say it in their own terminal, in this repository: " + domain.SuspectedCommand(ref)
 }
 
 // suspectedCardsAtOnce is how many questions Claude Code's question tool
@@ -294,7 +308,7 @@ const suspectedCardsAtOnce = 4
 func giveSuspected(ctx context.Context, questions inbound.SuspectedQuestions, cwd string, list domain.SuspectedAskedList, number int, each bool, t suspectedTerminal) error {
 	var cards []domain.SuspectedCard
 	for _, asked := range list.Asked {
-		for _, card := range domain.SuspectedCards(asked, each, t.release) {
+		for _, card := range domain.SuspectedCards(asked, each, t.place) {
 			if number == 0 || len(asked.Strings) == 1 || card.Ref == fmt.Sprintf("%s.%d", asked.Code, number) {
 				cards = append(cards, card)
 			}
@@ -334,6 +348,13 @@ type one option exactly, alone in a message. Do not answer for them or advise
 is to be run. If they pick "Choose one by one", run: cxt secrets suspected show <code>
 To only mask, as the person asks or if nobody is there: cxt secrets suspected mask <code>
 `)
+	if t.place != domain.SuspectedInTerminal {
+		fmt.Fprintf(t.out, `
+"Not a secret" cannot be taken in this session. If the person says so in any
+words, or picks "Decide …", tell them plainly in your next message: it was not
+taken, the string stays masked. %s
+`, suspectedElsewhere(t.place, "<code>"))
+	}
 	return nil
 }
 

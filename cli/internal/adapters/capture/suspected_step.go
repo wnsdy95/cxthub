@@ -347,7 +347,7 @@ func (r *SuspectedReading) decide(ctx context.Context, parts []*SuspectedPart) s
 				}
 				continue
 			}
-			if !find.looked || r.passed[sum] || SuspectedPathLike(value) || SuspectedPlaceholder(value) {
+			if !find.looked || r.passed[sum] || SuspectedPlaceholder(value) {
 				continue
 			}
 			first, seen := d.fresh[value]
@@ -360,7 +360,7 @@ func (r *SuspectedReading) decide(ctx context.Context, parts []*SuspectedPart) s
 		}
 	}
 	for value, first := range d.fresh {
-		if first.kind == SuspectedEntropy && SuspectedWordy(value) {
+		if SuspectedPath(first.kind, value) || first.kind == SuspectedEntropy && SuspectedWordy(value) {
 			delete(d.fresh, value)
 		}
 	}

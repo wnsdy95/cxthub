@@ -1970,7 +1970,8 @@ set (off by default). There, text that looks like a secret but is neither in
 `«redacted:suspected»`: the value of a secret-named `NAME=value`, that of a
 settings-style assignment such as `password: …`, and a random-looking string of
 40 characters or more. It is masked wherever it stands in this clone's
-sessions. Paths, stand-ins such as `<your-key>`, random-looking names made of
+sessions. Paths (after a secret name only what reads as one, since base64 can
+hold slashes too), stand-ins such as `<your-key>`, random-looking names made of
 words such as a test's name, and strings a file the repository tracks at HEAD
 holds are left as they are. Nothing waits for an answer: Git, the agent and the
 upload go on.
@@ -2003,7 +2004,9 @@ is not word for word the one cxt gave.
 records show that you gave the answer. In the desktop app, an editor, a cloud
 session or a program they cannot show it: a program can answer by itself and
 leaves the same record. There the agent offers to mask or to decide in a
-terminal. An answer does not count either when a hook filled it in or changed
+terminal, with the command for it, `cxt secrets suspected show <code>`; if you
+say "Not a secret" all the same, it tells you that it was not taken. A cloud
+session has no terminal of yours, so there a string can only stay masked. An answer does not count either when a hook filled it in or changed
 it, or when the question timed out; the next `cxt secrets suspected` in that
 session says so. The agent itself can only mask:
 `cxt secrets suspected mask <code>`. In a Codex session, answer in a terminal.

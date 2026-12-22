@@ -3,6 +3,7 @@ package domain
 import (
 	"fmt"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -42,14 +43,51 @@ const (
 	suspectedReleaseLabel = "Not a secret "
 	suspectedChooseLabel  = "Choose one by one "
 	suspectedLaterLabel   = "Decide in a terminal "
+	suspectedOpenLabel    = "Decide later "
 	// suspectedCardStrings is how many strings a card about several names.
 	suspectedCardStrings = 6
 )
 
+// suspectedPersonPrompts are the entry points of Claude Code where its records
+// show whether a person answered, each with the sources its records give a
+// prompt the person typed. Everywhere else a program can answer by itself and
+// leave the same record (docs/SUSPECTED_SECRETS.md, "Trust"), so "not a
+// secret" does not count there. To accept another one, add it here and to
+// TestWhoAnsweredASuspectedQuestion.
+var suspectedPersonPrompts = map[string][]string{
+	"cli": {"typed"},
+}
+
+// SuspectedPersonAnswers reports whether an answer in a session started at
+// entrypoint can count as a person's.
+func SuspectedPersonAnswers(entrypoint string) bool {
+	return len(suspectedPersonPrompts[entrypoint]) > 0
+}
+
+// SuspectedPersonTyped reports whether source is what the records of
+// entrypoint give a prompt the person typed.
+func SuspectedPersonTyped(entrypoint, source string) bool {
+	return slices.Contains(suspectedPersonPrompts[entrypoint], source)
+}
+
+// SuspectedAskPlace is where an agent asks the person.
+type SuspectedAskPlace int
+
+const (
+	// SuspectedInApp: a session that cannot show that a person answered, on
+	// the person's own computer.
+	SuspectedInApp SuspectedAskPlace = iota
+	// SuspectedInTerminal: "not a secret" can count.
+	SuspectedInTerminal
+	// SuspectedInCloud: as an app, on a computer where the person has no
+	// terminal.
+	SuspectedInCloud
+)
+
 // SuspectedCards are the cards of a question: one about all of its strings,
-// or with each set, or where it has only one, one for each string. release
-// says that "not a secret" can count where the card is asked.
-func SuspectedCards(asked SuspectedAsked, each, release bool) []SuspectedCard {
+// or with each set, or where it has only one, one for each string. Only a card asked
+// in a terminal offers "not a secret".
+func SuspectedCards(asked SuspectedAsked, each bool, place SuspectedAskPlace) []SuspectedCard {
 	if asked.Gone || len(asked.Strings) == 0 {
 		return nil
 	}
@@ -57,8 +95,12 @@ func SuspectedCards(asked SuspectedAsked, each, release bool) []SuspectedCard {
 	if asked.Turn > 0 {
 		from += fmt.Sprintf(", turn %d", asked.Turn)
 	}
+	release := place == SuspectedInTerminal
 	later := func(ref string) SuspectedOption {
-		return SuspectedOption{suspectedLaterLabel + ref, "Stays masked until you run cxt secrets suspected in your own terminal; only there can you say that it is not a secret."}
+		if place == SuspectedInCloud {
+			return SuspectedOption{suspectedOpenLabel + ref, "Stays masked. Here you cannot say that it is not a secret: that takes a session in a terminal of your own."}
+		}
+		return SuspectedOption{suspectedLaterLabel + ref, "Stays masked. If it is not a secret, say so in your own terminal: " + SuspectedCommand(ref)}
 	}
 	if len(asked.Strings) > 1 && !each {
 		var named []string
@@ -92,6 +134,10 @@ func SuspectedCards(asked SuspectedAsked, each, release bool) []SuspectedCard {
 	}
 	return out
 }
+
+// SuspectedCommand is what a person runs in their own terminal, in the
+// repository, to answer about ref.
+func SuspectedCommand(ref string) string { return "cxt secrets suspected show " + ref }
 
 func (s SuspectedAsked) opensTo() string {
 	commit := s.Commit[:min(7, len(s.Commit))]

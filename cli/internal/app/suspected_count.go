@@ -39,7 +39,7 @@ type SuspectedFilters struct {
 	// for, in the order of Shapes; it answers "" for a kind it has none for.
 	Shape       func(kind, value string) string
 	Shapes      []string
-	PathLike    func(value string) bool
+	PathLike    func(kind, value string) bool
 	Placeholder func(value string) bool
 	// Wordy says a string of a kind is a name made of words.
 	Wordy func(kind, value string) bool
@@ -276,7 +276,7 @@ const (
 // alone, or nothing.
 func (s *SuspectedCountService) dropped(kind, value string) string {
 	switch {
-	case s.filters.PathLike != nil && s.filters.PathLike(value):
+	case s.filters.PathLike != nil && s.filters.PathLike(kind, value):
 		return suspectedPathLike
 	case s.filters.Placeholder != nil && s.filters.Placeholder(value):
 		return suspectedStandIn
