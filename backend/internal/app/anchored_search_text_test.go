@@ -83,6 +83,9 @@ type conversationTestStore struct {
 func (s *conversationTestStore) ListConversationBlocks(context.Context, domain.ContentHash, []domain.ContentHash) (map[domain.ContentHash][]domain.ConversationBlock, error) {
 	return nil, nil
 }
+func (s *conversationTestStore) FindConversationBlocks(context.Context, []domain.ContentHash, []string) (map[domain.ContentHash][]domain.ConversationBlock, error) {
+	return nil, nil
+}
 func (s *conversationTestStore) ReadConversationBlocks(_ context.Context, blocks []string) ([]domain.ConversationBlockText, error) {
 	found := []domain.ConversationBlockText{}
 	for _, block := range blocks {

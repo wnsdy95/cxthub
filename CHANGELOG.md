@@ -106,9 +106,12 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   at once wait for each other instead of one being refused after a second.
 - The first search after a server started read the whole table of where
   conversation texts are, with the rows of every earlier version of each
-  conversation: over a minute on the hosted server. The current documents are
-  now looked up one by one. Opening the Sessions tab also has the first search
-  prepared, and the log line of a search says where its time went.
+  conversation: over a minute on the hosted server. It now looks up where the
+  texts of the newest conversations are, one by one, and finds older ones from
+  the texts that match; the server lists the rest after it answered. Until
+  then an answer says that it may leave something out. Opening the Sessions
+  tab also has the first search prepared, and the log line of a search says
+  where its time went.
 - Two visitors who were not signed in and searched at the same time counted as
   one person, and the second was refused (429). A person's second search now
   waits for the first instead of being refused at once, and visitors share

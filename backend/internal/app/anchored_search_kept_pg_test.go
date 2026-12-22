@@ -10,8 +10,16 @@ import (
 	"testing"
 	"time"
 
+	"github.com/wnsdy95/cxthub/backend/internal/adapters/store"
 	"github.com/wnsdy95/cxthub/backend/internal/domain"
 )
+
+// broadSearchStore is a store whose text index finds too much for any query.
+type broadSearchStore struct{ *store.PostgresStore }
+
+func (broadSearchStore) MatchConversationBlocks(context.Context, string) ([]domain.ConversationMatch, error) {
+	return nil, domain.ErrSearchTooBroad
+}
 
 // conversation stores a document that says the texts, one event each, and a
 // tool call after each of them.
@@ -84,8 +92,14 @@ func TestPGSearchAnswersTheSameFromWhatItKeeps(t *testing.T) {
 			fresh := NewService(fixture.storage, fixture.storage, fixture.storage)
 			plain := NewService(fixture.storage, fixture.storage, fixture.storage)
 			plain.searchUnkept.Store(true)
+			type answer struct {
+				found domain.AnchoredSearchResult
+				err   error
+			}
+			wanted := map[string]answer{}
 			for _, query := range queries {
 				want, wantErr := plain.SearchAnchored(reader, repo, query)
+				wanted[query] = answer{want, wantErr}
 				for from, server := range map[string]*Service{"kept": service, "fresh": fresh} {
 					got, err := server.SearchAnchored(reader, repo, query)
 					if fmt.Sprint(err) != fmt.Sprint(wantErr) || !reflect.DeepEqual(got, want) {
@@ -95,6 +109,46 @@ func TestPGSearchAnswersTheSameFromWhatItKeeps(t *testing.T) {
 			}
 			fresh.searchWarming.Lock()
 			fresh.searchWarming.Unlock()
+
+			// Two servers that list the texts of two documents and look the
+			// others up while they search: by what the text index finds, and
+			// a page at a time where that is too much.
+			few := NewService(fixture.storage, fixture.storage, fixture.storage)
+			broad := broadSearchStore{fixture.storage}
+			paged := NewService(broad, broad, broad)
+			for from, server := range map[string]*Service{"few listed": few, "listed by page": paged} {
+				server.searchListed = 2
+				server.searchListing.Lock()
+				for _, query := range queries {
+					got, err := server.SearchAnchored(reader, repo, query)
+					want := wanted[query]
+					// The text index does not say which documents it lacks.
+					if server == few && got.Truncated {
+						want.found.Truncated = true
+					}
+					if fmt.Sprint(err) != fmt.Sprint(want.err) || !reflect.DeepEqual(got, want.found) {
+						t.Fatalf("%s, %s asked for %q (%s):\n got %+v %v\nwant %+v %v", when, name, query, from, got, err, want.found, want.err)
+					}
+				}
+				if kept := server.searchDirectories.get(repo); len(kept.reports) > 2 && len(kept.unlisted) == 0 {
+					t.Fatalf("%s: the first searches listed every document", when)
+				}
+				// After a search the others are listed, and nothing is left out.
+				server.searchListing.Unlock()
+				if _, err := server.SearchAnchored(reader, repo, "parser"); err != nil {
+					t.Fatal(err)
+				}
+				server.searchListing.Lock()
+				server.searchListing.Unlock()
+				if left := server.searchDirectories.get(repo).unlisted; len(left) != 0 {
+					t.Fatalf("%s: %d documents are still not listed", when, len(left))
+				}
+				for _, query := range []string{"parser", "lexer", "nothing says this"} {
+					if got, err := server.SearchAnchored(reader, repo, query); err != nil || !reflect.DeepEqual(got, wanted[query].found) {
+						t.Fatalf("%s, %s asked for %q (%s, all listed):\n got %+v %v\nwant %+v", when, name, query, from, got, err, wanted[query].found)
+					}
+				}
+			}
 		}
 	}
 	segments := func(reader context.Context, query string) []string {
@@ -144,7 +198,7 @@ func TestPGSearchAnswersTheSameFromWhatItKeeps(t *testing.T) {
 	listed.searchWarming.Lock()
 	listed.searchWarming.Unlock()
 	prepared := listed.searchDirectories.get(repo)
-	newest := prepared.newestBlocks(conversationBlocksPerSearch)
+	newest := prepared.newestBlocks(conversationNewestRead)
 	if len(prepared.blocks) == 0 || len(newest) < len(prepared.reports) {
 		t.Fatalf("the list prepared %d documents and %d blocks", len(prepared.blocks), len(newest))
 	}

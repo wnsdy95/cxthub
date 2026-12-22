@@ -42,10 +42,13 @@ type Service struct {
 	searchDirectories anchoredSearchDirectories
 	// searchTexts and searchMarks keep what the searches last read of the
 	// conversations, and searchWarming is held while more of them is read
-	// for the searches to come.
-	searchTexts   conversationTexts
-	searchMarks   conversationMarks
-	searchWarming sync.Mutex
+	// for the searches to come, and searchListing while the older ones are
+	// listed. searchListed, when a test sets it, stands for
+	// conversationDocsListed.
+	searchTexts                  conversationTexts
+	searchMarks                  conversationMarks
+	searchWarming, searchListing sync.Mutex
+	searchListed                 int
 	// searchKept and searchUnkept say, once a search asked, whether this
 	// server may read what keeping them takes (anchoredSearchStore).
 	searchKept, searchUnkept atomic.Bool

@@ -24,16 +24,19 @@ type anchoredSearchFound struct {
 	result   domain.AnchoredSearchResult
 	sessions []anchoredSearchSession
 	// blocks says where the texts of the conversations are, as far as they
-	// are indexed.
-	blocks map[domain.ContentHash][]domain.ConversationBlock
+	// are indexed, and unlisted names those it does not say it of yet
+	// (anchoredSearchDirectory).
+	blocks   map[domain.ContentHash][]domain.ConversationBlock
+	unlisted map[domain.ContentHash]struct{}
 }
 
-// anchoredSearchTimes says where the time of one search in the conversations
-// went: the block texts read from the store and how many, the text index, the
-// hits themselves, and who spoke in them.
+// anchoredSearchTimes says where the time of one search went: the reports,
+// where the texts of the conversations are, the block texts read from the
+// store and how many, the text index, the hits themselves, and who spoke in
+// them.
 type anchoredSearchTimes struct {
-	reading, matching, events, marks time.Duration
-	blocks                           int
+	reports, places, reading, matching, events, marks time.Duration
+	blocks                                            int
 }
 
 // SearchAnchored looks for one query in everything the sessions tab shows
@@ -61,30 +64,30 @@ func (s *Service) SearchAnchored(ctx context.Context, repo domain.ContentHash, r
 	}
 	defer release()
 	began := time.Now()
+	var took anchoredSearchTimes
 	found, err := repositoryRead(ctx, s, func(bound context.Context) (anchoredSearchFound, error) {
-		return s.searchAnchoredRepository(bound, repo, query)
+		return s.searchAnchoredRepository(bound, repo, query, &took)
 	})
 	if err != nil {
 		return domain.AnchoredSearchResult{}, err
 	}
 	listed := time.Now()
 	result := found.result
-	var took anchoredSearchTimes
 	segments, truncated, err := s.searchAnchoredConversations(ctx, repo, query, found, &took)
 	if err != nil {
 		return domain.AnchoredSearchResult{}, err
 	}
 	result.Hits = append(result.Hits, segments...)
 	result.Truncated = result.Truncated || truncated
-	log.Printf("session search: %d ms (repository %d, %d texts read %d, index %d, hits %d, speakers %d), %d sessions, %d hits", time.Since(began).Milliseconds(), listed.Sub(began).Milliseconds(),
-		took.blocks, took.reading.Milliseconds(), took.matching.Milliseconds(), took.events.Milliseconds(), took.marks.Milliseconds(), len(found.sessions), len(result.Hits))
+	log.Printf("session search: %d ms (repository %d, of it reports %d, places %d, %d texts read %d, index %d, hits %d, speakers %d), %d sessions, %d hits", time.Since(began).Milliseconds(), listed.Sub(began).Milliseconds(),
+		took.reports.Milliseconds(), took.places.Milliseconds(), took.blocks, took.reading.Milliseconds(), took.matching.Milliseconds(), took.events.Milliseconds(), took.marks.Milliseconds(), len(found.sessions), len(result.Hits))
 	return result, nil
 }
 
 // searchAnchoredRepository answers the hits the provider cache and the
 // reports themselves hold, and lists the conversations the reader may read,
 // newest first.
-func (s *Service) searchAnchoredRepository(ctx context.Context, repo domain.ContentHash, query string) (anchoredSearchFound, error) {
+func (s *Service) searchAnchoredRepository(ctx context.Context, repo domain.ContentHash, query string, took *anchoredSearchTimes) (anchoredSearchFound, error) {
 	found := anchoredSearchFound{result: domain.AnchoredSearchResult{Hits: []domain.AnchoredSearchHit{}}}
 	limit := domain.AnchoredSearchKindLimit
 	actor, err := anchoredReadActor(ctx)
@@ -144,7 +147,7 @@ func (s *Service) searchAnchoredRepository(ctx context.Context, repo domain.Cont
 			found.result.Hits = append(found.result.Hits, domain.AnchoredSearchHit{Kind: domain.AnchoredHitCommit, Title: commit.Subject, Commit: commit.SHA, At: &at})
 		}
 	}
-	directory, err := s.anchoredSearchReports(ctx, repo)
+	directory, err := s.anchoredSearchReports(ctx, repo, took)
 	if err != nil {
 		return found, err
 	}
@@ -174,7 +177,7 @@ func (s *Service) searchAnchoredRepository(ctx context.Context, repo domain.Cont
 			found.sessions = append(found.sessions, anchoredSearchSession{parts: content.Parts, view: view})
 		}
 	}
-	found.blocks = directory.blocks
+	found.blocks, found.unlisted = directory.blocks, directory.unlisted
 	notes, err := s.ListAnchoredNotes(ctx, repo)
 	if err != nil {
 		return found, err

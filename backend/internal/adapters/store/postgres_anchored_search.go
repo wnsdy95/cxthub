@@ -6,6 +6,8 @@ import (
 	"context"
 	"unicode/utf8"
 
+	"github.com/jackc/pgx/v5"
+
 	"github.com/wnsdy95/cxthub/backend/internal/domain"
 	"github.com/wnsdy95/cxthub/backend/internal/ports/outbound"
 )
@@ -88,20 +90,57 @@ func (s *PostgresStore) ListConversationBlocks(ctx context.Context, repo domain.
 	if len(docs) == 0 {
 		return blocks, nil
 	}
-	rows, err := s.db(ctx).Query(ctx, conversationBlocksQuery, string(repo), docs)
+	return blocks, readConversationBlockRows(ctx, s.db(ctx), blocks, conversationBlocksQuery, string(repo), docs)
+}
+
+func readConversationBlockRows(ctx context.Context, db interface {
+	Query(context.Context, string, ...any) (pgx.Rows, error)
+}, blocks map[domain.ContentHash][]domain.ConversationBlock, query string, arguments ...any) error {
+	rows, err := db.Query(ctx, query, arguments...)
 	if err != nil {
-		return nil, err
+		return err
 	}
 	defer rows.Close()
 	for rows.Next() {
 		var doc domain.ContentHash
 		var block domain.ConversationBlock
 		if err := rows.Scan(&doc, &block.FirstEvent, &block.Hash); err != nil {
-			return nil, err
+			return err
 		}
 		blocks[doc] = append(blocks[doc], block)
 	}
-	return blocks, rows.Err()
+	return rows.Err()
+}
+
+// conversationOwnersTimeout is how long a search waits for the documents of the
+// blocks that match.
+const conversationOwnersTimeout = "1500ms"
+
+// conversationOwnersQuery goes from the blocks to the documents. A block also
+// belongs to every earlier version of its conversation: those are passed over
+// in the index, and only the rows of the documents asked for are read. There
+// may still be too many of them to wait for (conversationOwnersTimeout).
+const conversationOwnersQuery = `SELECT o.doc_hash, l.first_event, b.hash FROM unnest($2::text[]) AS b(hash)
+ CROSS JOIN LATERAL (SELECT DISTINCT doc_hash FROM doc_read_block_locations_v3 WHERE block_hash=b.hash OFFSET 0) o
+ JOIN unnest($1::text[]) AS d(hash) ON d.hash=o.doc_hash
+ CROSS JOIN LATERAL (SELECT first_event FROM doc_read_block_locations_v3 WHERE block_hash=b.hash AND doc_hash=o.doc_hash OFFSET 0) l
+ ORDER BY o.doc_hash, l.first_event`
+
+func (s *PostgresStore) FindConversationBlocks(ctx context.Context, docs []domain.ContentHash, hashes []string) (map[domain.ContentHash][]domain.ConversationBlock, error) {
+	blocks := map[domain.ContentHash][]domain.ConversationBlock{}
+	if len(docs) == 0 || len(hashes) == 0 {
+		return blocks, nil
+	}
+	tx, err := s.db(ctx).Begin(ctx)
+	if err != nil {
+		return nil, err
+	}
+	// Read only: the savepoint, and the timeout set in it, end with it.
+	defer rollbackPG(tx)
+	if _, err := tx.Exec(ctx, `SET LOCAL statement_timeout = '`+conversationOwnersTimeout+`'`); err != nil {
+		return nil, err
+	}
+	return blocks, searchTimeout(readConversationBlockRows(ctx, tx, blocks, conversationOwnersQuery, docs, hashes))
 }
 
 func (s *PostgresStore) ReadConversationBlocks(ctx context.Context, blocks []string) ([]domain.ConversationBlockText, error) {

@@ -3,6 +3,8 @@ package app
 import (
 	"context"
 	"errors"
+	"maps"
+	"slices"
 	"sort"
 	"sync"
 	"time"
@@ -63,7 +65,11 @@ func (s *Service) searchAnchoredConversations(ctx context.Context, repo domain.C
 		}
 	}
 	if page.texts != nil {
-		defer page.texts.finish()
+		defer func() {
+			page.texts.finish()
+			s.listConversations(store, repo)
+		}()
+		took.places += page.placing
 		took.reading, took.matching, took.blocks = page.texts.reading, page.texts.matching, page.texts.reads
 		began := time.Now()
 		if err := page.readEvents(reads, store); err != nil {
@@ -92,6 +98,14 @@ type anchoredTextPage struct {
 	opened   int
 	asked    bool
 	matching map[domain.ContentHash]bool
+	// placed says, for the documents the directory does not list yet, where
+	// the blocks are that hold the query. It is nil until it was asked for,
+	// and stays nil when byPage: too many match, and the documents are listed
+	// instead, a page at a time (paged). placing is how long that took.
+	placed  map[domain.ContentHash][]domain.ConversationBlock
+	byPage  bool
+	paged   map[domain.ContentHash][]domain.ConversationBlock
+	placing time.Duration
 }
 
 func (p *anchoredTextPage) full() bool { return len(p.hits) >= domain.AnchoredSearchKindLimit }
@@ -105,15 +119,108 @@ func (p *anchoredTextPage) blocksInOrder() []string {
 		for _, part := range session.parts {
 			begins := first
 			first += part.Events
-			listed := p.found.blocks[part.Doc]
-			for number, block := range listed {
-				if session.view.Body.HoldsEvents(begins+block.FirstEvent, begins+anchoredBlockEnd(listed, number, part.Events)) {
-					blocks = append(blocks, block.Hash)
-				}
-			}
+			blocks = append(blocks, session.open(begins, part.Events, p.found.blocks[part.Doc])...)
 		}
 	}
 	return blocks
+}
+
+// open lists those of a document's blocks that hold something the reader may
+// read.
+func (session *anchoredSearchSession) open(begins, events int, listed []domain.ConversationBlock) []string {
+	var blocks []string
+	for number, block := range listed {
+		if session.view.Body.HoldsEvents(begins+block.FirstEvent, begins+anchoredBlockEnd(listed, number, events)) {
+			blocks = append(blocks, block.Hash)
+		}
+	}
+	return blocks
+}
+
+// older says where the texts of a document are that the directory does not
+// list yet. What the text index finds is looked up the other way round, from
+// the blocks that match to the documents that hold them, and whole is false:
+// the blocks that do not match are not named. When too many match, whole
+// documents are listed, a page at a time from this one on; one that is not
+// indexed is then not in the answer.
+func (p *anchoredTextPage) older(ctx context.Context, doc domain.ContentHash) (blocks []domain.ConversationBlock, indexed, whole bool, err error) {
+	if err := p.texts.ask(ctx); err != nil {
+		return nil, false, false, err
+	}
+	began := time.Now()
+	defer func() { p.placing += time.Since(began) }()
+	if p.placed == nil && !p.byPage {
+		p.byPage = p.texts.indexed == nil || len(p.texts.indexed) > conversationMatchesPlaced
+		if !p.byPage {
+			p.placed, err = p.texts.store.FindConversationBlocks(ctx, slices.Collect(maps.Keys(p.found.unlisted)), slices.Collect(maps.Keys(p.texts.indexed)))
+			if p.byPage = errors.Is(err, domain.ErrSearchTooBroad); err != nil && !p.byPage {
+				return nil, false, false, err
+			}
+		}
+		if p.byPage {
+			p.placed, p.paged = nil, map[domain.ContentHash][]domain.ConversationBlock{}
+		}
+	}
+	if !p.byPage {
+		blocks = p.placed[doc]
+		if len(blocks) == 0 {
+			// It holds no match, or it is not indexed.
+			p.truncated = true
+		}
+		return blocks, true, false, nil
+	}
+	if _, listed := p.paged[doc]; !listed {
+		if err := p.listOlder(ctx, doc); err != nil {
+			return nil, false, false, err
+		}
+	}
+	blocks = p.paged[doc]
+	return blocks, blocks != nil, true, nil
+}
+
+// listOlder lists a page of the documents the directory does not list yet,
+// from the given one on.
+func (p *anchoredTextPage) listOlder(ctx context.Context, from domain.ContentHash) error {
+	type place struct {
+		session        *anchoredSearchSession
+		doc            domain.ContentHash
+		begins, events int
+	}
+	var places []place
+	var docs []domain.ContentHash
+	most := p.service.docsListed()
+	for index := 0; index < len(p.found.sessions) && len(docs) < most; index++ {
+		session, first := &p.found.sessions[index], 0
+		for _, part := range session.parts {
+			begins := first
+			first += part.Events
+			_, unlisted := p.found.unlisted[part.Doc]
+			_, before := p.paged[part.Doc]
+			if !unlisted || before || (len(docs) == 0 && part.Doc != from) {
+				continue
+			}
+			if !slices.Contains(docs, part.Doc) {
+				if len(docs) == most {
+					break
+				}
+				docs = append(docs, part.Doc)
+			}
+			places = append(places, place{session, part.Doc, begins, part.Events})
+		}
+	}
+	listed, err := p.texts.store.ListConversationBlocks(ctx, p.repo, docs)
+	if err != nil {
+		return err
+	}
+	for _, doc := range docs {
+		p.paged[doc] = listed[doc]
+	}
+	var blocks []string
+	for _, place := range places {
+		blocks = append(blocks, place.session.open(place.begins, place.events, listed[place.doc])...)
+	}
+	p.texts.ahead = slices.Insert(p.texts.ahead, min(p.texts.next, len(p.texts.ahead)), blocks...)
+	return nil
 }
 
 // anchoredBlockEnd is the place after the last event of a document's block.
@@ -148,6 +255,17 @@ func (p *anchoredTextPage) search(ctx context.Context, session *anchoredSearchSe
 		begins := first
 		first += part.Events
 		blocks, indexed := p.found.blocks[part.Doc]
+		whole := true
+		if _, unlisted := p.found.unlisted[part.Doc]; unlisted && p.texts != nil {
+			if p.full() && p.placed == nil || time.Now().After(p.deadline) {
+				p.truncated = true
+				return true, nil
+			}
+			var err error
+			if blocks, indexed, whole, err = p.older(ctx, part.Doc); err != nil {
+				return false, err
+			}
+		}
 		if !indexed || p.texts == nil {
 			more, err := p.searchDocument(ctx, session, part.Doc, begins, add)
 			if err != nil || !more {
@@ -156,7 +274,7 @@ func (p *anchoredTextPage) search(ctx context.Context, session *anchoredSearchSe
 			continue
 		}
 		for number, block := range blocks {
-			if !session.view.Body.HoldsEvents(begins+block.FirstEvent, begins+anchoredBlockEnd(blocks, number, part.Events)) {
+			if whole && !session.view.Body.HoldsEvents(begins+block.FirstEvent, begins+anchoredBlockEnd(blocks, number, part.Events)) {
 				continue
 			}
 			if p.full() && !p.texts.ready(block.Hash) || time.Now().After(p.deadline) {

@@ -26,14 +26,25 @@ const (
 	// search reads itself, and conversationReadFirst how much text it goes
 	// through, before it asks the text index for the rest: the newest
 	// conversations are likely to answer it, and a new one is read here.
-	conversationBlocksPerSearch = 32
-	conversationReadFirst       = 2 << 20
+	conversationBlocksPerSearch = 16
+	// conversationNewestRead is how many blocks of the newest conversations
+	// are read before a first search is asked.
+	conversationNewestRead = 32
+	// conversationMatchesPlaced bounds the matching blocks whose documents
+	// are looked up: that goes through every version of the conversations a
+	// block belongs to. When more match, the newest documents hold some, and
+	// are listed instead.
+	conversationMatchesPlaced = 256
+	conversationReadFirst     = 2 << 20
 	// conversationReadAhead is how far past the block it needs a statement
 	// looks for others that are not kept.
 	conversationReadAhead = 64
 	// conversationWarmLimit is how long the blocks after those are read for
 	// the searches to come.
 	conversationWarmLimit = time.Minute
+	// conversationListLimit is how long the documents not listed yet are
+	// listed after a search.
+	conversationListLimit = 5 * time.Minute
 	// conversationMarksKept bounds the events whose speaker and time are kept.
 	conversationMarksKept = 20000
 	// conversationMarkReads is how many documents one search opens at once to
@@ -181,6 +192,8 @@ type conversationSearch struct {
 	used  []*conversationText
 	bytes int
 	reads int
+	// gone holds the blocks that were asked for and are not stored any more.
+	gone map[string]struct{}
 	// indexed holds the answer of the text index once it was asked, and
 	// broad says that the query matches too much for it.
 	indexed map[string][]int
@@ -199,35 +212,53 @@ func (c *conversationSearch) matches(ctx context.Context, block string) ([]int, 
 		return c.indexed[block], nil
 	}
 	text := c.kept(block)
-	if text == nil && !c.broad && (c.reads >= conversationBlocksPerSearch || c.bytes >= conversationReadFirst) {
-		began := time.Now()
-		found, err := c.store.MatchConversationBlocks(ctx, c.query)
-		c.matching = time.Since(began)
-		if err != nil && !errors.Is(err, domain.ErrSearchTooBroad) {
+	if _, gone := c.gone[block]; gone {
+		// The document was indexed again since its blocks were listed.
+		return nil, domain.ErrNotFound
+	}
+	if text == nil && (c.reads >= conversationBlocksPerSearch || c.bytes >= conversationReadFirst) {
+		if err := c.ask(ctx); err != nil {
 			return nil, err
 		}
-		if err == nil {
-			c.indexed = map[string][]int{}
-			for _, match := range found {
-				c.indexed[match.Block] = append(c.indexed[match.Block], match.Ordinal)
-			}
-			for _, ordinals := range c.indexed {
-				sort.Ints(ordinals)
-			}
+		if c.indexed != nil {
 			return c.indexed[block], nil
 		}
-		c.broad = true
 	}
 	if text == nil {
 		if err := c.read(ctx); err != nil {
 			return nil, err
 		}
 		if text = c.texts[block]; text == nil {
-			// The document was indexed again since its blocks were listed.
 			return nil, domain.ErrNotFound
 		}
 	}
 	return text.matches(c.query), nil
+}
+
+// ask has the text index answer for every block, unless it did already or the
+// query matches too much for it.
+func (c *conversationSearch) ask(ctx context.Context) error {
+	if c.indexed != nil || c.broad {
+		return nil
+	}
+	began := time.Now()
+	found, err := c.store.MatchConversationBlocks(ctx, c.query)
+	c.matching = time.Since(began)
+	if errors.Is(err, domain.ErrSearchTooBroad) {
+		c.broad = true
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	c.indexed = map[string][]int{}
+	for _, match := range found {
+		c.indexed[match.Block] = append(c.indexed[match.Block], match.Ordinal)
+	}
+	for _, ordinals := range c.indexed {
+		sort.Ints(ordinals)
+	}
+	return nil
 }
 
 // ready reports whether the block is searched without asking the store.
@@ -290,7 +321,12 @@ func (c *conversationSearch) read(ctx context.Context) error {
 	for _, block := range missing {
 		if text := made[block]; text != nil {
 			c.hold(text)
+			continue
 		}
+		if c.gone == nil {
+			c.gone = map[string]struct{}{}
+		}
+		c.gone[block] = struct{}{}
 	}
 	return nil
 }
@@ -356,11 +392,48 @@ func (s *Service) prepareAnchoredSearch(repo domain.ContentHash) {
 			return
 		}
 		directory, err := repositoryRead(ctx, s, func(bound context.Context) (*anchoredSearchDirectory, error) {
-			return s.anchoredSearchReports(bound, repo)
+			return s.anchoredSearchReports(bound, repo, &anchoredSearchTimes{})
 		})
 		if err != nil {
 			return
 		}
-		s.readConversations(ctx, store, directory.newestBlocks(conversationBlocksPerSearch))
+		s.readConversations(ctx, store, directory.newestBlocks(conversationNewestRead))
+		s.listConversations(store, repo)
+	}()
+}
+
+// listConversations finds out where the texts of the conversations are that
+// the directory kept of the repository does not list yet, the newest first,
+// so that the searches to come look in all of them. It takes half of the time
+// for itself, and one runs at a time.
+func (s *Service) listConversations(store outbound.ConversationTextStore, repo domain.ContentHash) {
+	if directory := s.searchDirectories.get(repo); directory == nil || len(directory.unlisted) == 0 || !s.searchListing.TryLock() {
+		return
+	}
+	go func() {
+		defer s.searchListing.Unlock()
+		ctx, cancel := context.WithTimeout(inbound.WithSystemActor(context.Background()), conversationListLimit)
+		defer cancel()
+		for {
+			directory := s.searchDirectories.get(repo)
+			if directory == nil {
+				return
+			}
+			docs := directory.nextUnlisted(s.docsListed())
+			if len(docs) == 0 {
+				return
+			}
+			began := time.Now()
+			listed, err := store.ListConversationBlocks(ctx, repo, docs)
+			if err != nil {
+				return
+			}
+			s.searchDirectories.listed(repo, docs, listed)
+			select {
+			case <-ctx.Done():
+				return
+			case <-time.After(time.Since(began)):
+			}
+		}
 	}()
 }
