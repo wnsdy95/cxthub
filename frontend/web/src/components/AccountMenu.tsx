@@ -1,4 +1,5 @@
 import { useEffect, useId, useRef, useState } from 'react';
+import { errorText } from '../accountText';
 import { useLogout } from '../hooks';
 import { useT } from '../i18n';
 import { accountPath } from '../route';
@@ -50,7 +51,8 @@ export function AccountMenu({ user }: { user: User }) {
       <AppLink href="/connect/github">{t('github.title')}</AppLink>
       <AppLink href={accountPath('billing')}>{t('billing.title')}</AppLink>
       <AppLink href={accountPath('account')}>{t('settings.account')}</AppLink>
-      <button type="button" className="ghost account-menu-logout" disabled={logout.isPending} onClick={() => logout.mutate()}>{t('common.logout')}</button>
+      <button type="button" className="ghost account-menu-logout" disabled={logout.isPending} onClick={() => logout.mutate(undefined, { onError: () => setOpen(true) })}>{t('common.logout')}</button>
+      {logout.error && <p className="err" role="alert">{errorText(t, logout.error)}</p>}
     </nav>}
   </div>;
 }

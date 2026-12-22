@@ -151,7 +151,7 @@ a.ghost:hover, summary.ghost:hover { color: var(--ink); background: var(--hover)
 /* Topbar — Fixed to the viewport top (sticky), below dropdown (z40+). */
 .topbar { display: flex; justify-content: space-between; align-items: center; padding: 0 28px; height: 52px;
   background: var(--bg); border-bottom: 1px solid var(--line);
-  position: sticky; top: 0; z-index: 30; }
+  position: sticky; top: var(--band-height, 0px); z-index: 30; }
 .who { display: flex; align-items: center; gap: 14px; font-size: 0.85rem; color: var(--muted); }
 
 .cols { display: grid; grid-template-columns: minmax(0, 1fr); flex: 1; min-height: 0; }
@@ -1372,3 +1372,12 @@ details.memory-box > summary { cursor: pointer; color: var(--purple); list-style
   font-family: var(--mono); font-size: 0.7rem; margin-left: 12px; }
 .landing-footer .consent-link:hover { color: var(--text); }
 .legal-document .consent-link { background: none; border: 0; padding: 0; cursor: pointer; color: inherit; font: inherit; text-decoration: underline; }
+
+/* The server is down: a page of its own, or a band above a page that was open. */
+.not-found.maintenance > * + * { margin-top: 14px; }
+.maintenance-left { display: inline-block; color: var(--ink); font-weight: 600; }
+.maintenance-left time { font-variant-numeric: tabular-nums; }
+.maintenance-band { position: sticky; top: 0; z-index: 29; display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 4px 20px;
+  padding: 10px 28px; background: var(--hover); border-bottom: 1px solid var(--line); color: var(--text); font-size: 0.85rem; }
+.maintenance-band p { margin: 0; }
+@media (max-width: 800px) { .maintenance-band { padding: 10px 20px; } }

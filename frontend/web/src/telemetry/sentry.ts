@@ -1,7 +1,7 @@
 // The Sentry SDK and its configuration. Only errorTracking.ts imports this file, and only when the build has a DSN:
 // keep every `@sentry/react` import in here, or a build without a DSN would bundle the SDK.
 import * as Sentry from '@sentry/react';
-import { ApiError } from '../api';
+import { ApiError, ServerDownError } from '../api';
 import type { ErrorTrackingConfig } from './errorTracking';
 import { routeTemplate } from './routeTemplate';
 import { scrubBreadcrumb, scrubEvent, scrubSpan } from './scrub';
@@ -53,6 +53,8 @@ export function initSentry(config: ErrorTrackingConfig): void {
     // SDK names page loads, navigations and the scope's transaction after what this returns.
     routeProvider: Sentry.createUrlRouteProvider((url) => routeTemplate(url.pathname)),
     beforeSend: (event, hint) => {
+      // The server is known to be down, and this is a request the page itself refused or saw cut off by that.
+      if (hint?.originalException instanceof ServerDownError) return null;
       const scrubbed = scrubEvent(event);
       // The text of an error the server answered is the server's own words, and names what it was asked for.
       const original = hint?.originalException;

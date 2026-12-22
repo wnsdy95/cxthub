@@ -5,7 +5,7 @@
 import { errorCategory, track, trackedOutcome, type ErrorCategory, type EventProperties } from './telemetry/events';
 import { useEffect, useRef } from 'react';
 import { useQuery, useInfiniteQuery, useMutation, useQueryClient, keepPreviousData, queryOptions } from '@tanstack/react-query';
-import { api, type UserPatch } from './api';
+import { api, ServerDownError, type UserPatch } from './api';
 import { documentReadRetry } from './readRetry';
 import type { User } from './types';
 import { AuthFailure, firebaseEnabled, devIdpToken, firebaseEmailIdToken, firebaseEmailSignUp, firebaseSocialIdToken, firebaseVerification, firebaseSignOut } from './auth';
@@ -721,8 +721,10 @@ export function useLogout(surface: 'account_menu' | 'device_page' = 'account_men
     mutationFn: async () => {
       try {
         await api.logout(); // Server deletes session + expires cookie
-      } catch {
-/* Proceed with local cleanup even if session is already gone */
+      } catch (error) {
+        // The session is still open on the server: it must not look closed.
+        if (error instanceof ServerDownError) throw error;
+        /* Proceed with local cleanup even if session is already gone */
       }
       if (firebaseEnabled) await firebaseSignOut();
     },

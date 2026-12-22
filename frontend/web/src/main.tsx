@@ -5,6 +5,7 @@ import { AppErrorBoundary } from './components/AppErrorBoundary';
 import { ConsentBanner } from './components/ConsentBanner';
 import { I18nProvider } from './i18n';
 import { upgradeLegacyHash } from './route';
+import { startServerStatus } from './serverStatus';
 import { startAnalytics } from './telemetry/analytics';
 import { startErrorTracking } from './telemetry/errorTracking';
 import '../design-system/tokens.css';
@@ -13,6 +14,8 @@ import './styles.css';
 
 // Does nothing unless this build was given VITE_SENTRY_DSN.
 startErrorTracking();
+// Requests that get no answer of our server are looked into from here on (serverStatus.ts).
+startServerStatus();
 // Does nothing unless this build was given VITE_POSTHOG_KEY and VITE_POSTHOG_HOST.
 startAnalytics();
 

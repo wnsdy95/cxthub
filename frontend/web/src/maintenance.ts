@@ -1,0 +1,70 @@
+// The rules of a maintenance: which planned window is on, what counts as an answer of our server, how much time is
+// left and when to ask again. No state, no network and no clock of its own; serverStatus.ts gives it those.
+
+/** A planned maintenance, in milliseconds since 1970 (UTC). */
+export interface PlannedWindow { start: number; end: number }
+
+const MINUTE = 60_000;
+const HOUR = 60 * MINUTE;
+/** The server may be stopped a little before the planned start. */
+const EARLY = 10 * MINUTE;
+/** So long after the planned end an outage is still that maintenance; later, a file nobody cleared counts no more. */
+const OVERRUN = 6 * HOUR;
+const LONGEST = 24 * HOUR;
+const UTC = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2})?Z$/;
+
+/** The windows public/maintenance.json names. What is not a window (no UTC time, an end before its start, more than a day) is left out. */
+export function plannedWindows(file: unknown): PlannedWindow[] {
+  const list = file && typeof file === 'object' ? (file as { windows?: unknown }).windows : undefined;
+  if (!Array.isArray(list)) return [];
+  return list.flatMap((entry: unknown) => {
+    const { start, end } = (entry && typeof entry === 'object' ? entry : {}) as { start?: unknown; end?: unknown };
+    if (typeof start !== 'string' || typeof end !== 'string' || !UTC.test(start) || !UTC.test(end)) return [];
+    const window = { start: Date.parse(start), end: Date.parse(end) };
+    return window.end > window.start && window.end - window.start <= LONGEST ? [window] : [];
+  });
+}
+
+/** The window an outage at `now` belongs to: one that is on, else the one that ended last. */
+export function windowAt(windows: readonly PlannedWindow[], now: number): PlannedWindow | undefined {
+  const near = windows.filter((window) => now >= window.start - EARLY && now < window.end + OVERRUN);
+  const on = near.filter((window) => now < window.end).sort((a, b) => a.end - b.end);
+  return on[0] ?? near.sort((a, b) => b.end - a.end)[0];
+}
+
+/** What is said: planned with time left, planned but longer than that, or not planned. */
+export type Outage = { kind: 'planned'; end: number; left: number } | { kind: 'late' } | { kind: 'unplanned' };
+export function outageAt(windows: readonly PlannedWindow[], now: number): Outage {
+  const window = windowAt(windows, now);
+  if (!window) return { kind: 'unplanned' };
+  return now < window.end ? { kind: 'planned', end: window.end, left: window.end - now } : { kind: 'late' };
+}
+
+/** The time left as 9:05 or 1:09:05, never below 0:00. A started second counts whole, so 0:00 is the end. */
+export function countdown(left: number): string {
+  const seconds = Math.max(0, Math.ceil(left / 1000));
+  const two = (value: number) => String(value).padStart(2, '0');
+  const hours = Math.floor(seconds / 3600), minutes = Math.floor(seconds / 60) % 60;
+  return hours ? `${hours}:${two(minutes)}:${two(seconds % 60)}` : `${minutes}:${two(seconds % 60)}`;
+}
+
+/** Whether a body is an error in our server's own form. A proxy, or a stopped service's page, answers something else. */
+export function isServerError(body: unknown): boolean {
+  const error = body && typeof body === 'object' ? (body as { error?: unknown }).error : undefined;
+  if (!error || typeof error !== 'object') return false;
+  const { code, message } = error as { code?: unknown; message?: unknown };
+  return typeof code === 'string' || typeof message === 'string';
+}
+
+/** How long to wait before asking again whether the server is back. `random` is from 0 to 1, so that readers do not all ask at once. */
+export function nextCheck({ now, since, windows, hidden, random }: { now: number; since: number; windows: readonly PlannedWindow[]; hidden: boolean; random: number }): number {
+  const between = (from: number, to: number) => from + random * (to - from);
+  const outage = outageAt(windows, now);
+  const left = outage.kind === 'planned' ? outage.left : Infinity;
+  const wait = hidden ? between(4.5 * MINUTE, 5.5 * MINUTE)
+    : outage.kind === 'planned' && left > 5 * MINUTE ? between(2 * MINUTE, 3 * MINUTE)
+      : now - since > 10 * MINUTE && outage.kind !== 'planned' ? between(MINUTE, 2 * MINUTE)
+        : between(20_000, 40_000);
+  // Once soon after the planned end, whatever the pace.
+  return Math.min(wait, left + between(1_000, 20_000));
+}
