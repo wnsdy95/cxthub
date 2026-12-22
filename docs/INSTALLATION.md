@@ -710,7 +710,7 @@ with `cxt-admin account`. The person must be told what became of the request
 | Deleted repositories, organizations and enterprises nobody else owns | deleted for good, without the wait |
 | Plans the person pays for | cancelled at PayPal; another space keeps its plan until the period that was paid ends |
 | Handle | free again; the account is shown as "Deleted account", `deleted-` and eight characters |
-| Sessions and notes in other people's repositories | stay there, under "Deleted account" |
+| Sessions and notes in other people's repositories | stay there, under "Deleted account", without the names of the person's computers |
 | Commits in other people's repositories | stay, with the name and address Git wrote into them |
 | Subscriptions and invoices, audit logs of organizations and enterprises, "who did it" fields | stay, with the bare account ID |
 | E-mails at Resend (address, subject and text) | not deleted by the command; gone when Resend's own period for sent e-mails ends |
@@ -727,9 +727,6 @@ delete it first), while an operator contract pays for their own space, and
 while a legal hold keeps something only they could restore.
 
 ### Steps
-
-**Not used yet:** reports of sessions that stay in other people's repositories
-still name the person's computers.
 
 Days count from the request.
 
