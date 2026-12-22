@@ -187,6 +187,18 @@
    "valid": true
   },
   {
+   "value": "...",
+   "valid": true
+  },
+  {
+   "value": ".",
+   "valid": false
+  },
+  {
+   "value": "..",
+   "valid": false
+  },
+  {
    "value": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
    "valid": true
   },

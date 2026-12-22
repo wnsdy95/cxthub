@@ -60,9 +60,6 @@ func (s *IdentityService) samlSettings(c domain.SAMLConnection) (outbound.SAMLSe
 	}
 	return settings, nil
 }
-func (s *IdentityService) verifiedSAMLDomain(ctx context.Context, c domain.SAMLConnection) error {
-	return s.verifiedConnectionDomain(ctx, domain.OIDCConnection{EnterpriseID: c.EnterpriseID, Domain: c.Domain})
-}
 func (s *IdentityService) GetSAMLView(ctx context.Context, actor, id, token string) (SAMLView, error) {
 	var out SAMLView
 	if !s.canReadEnterprise(ctx, id, actor) {
@@ -102,34 +99,8 @@ func (s *IdentityService) GetSAMLView(ctx context.Context, actor, id, token stri
 	c.TrustRevision = ""
 	c.PrivateKey = ""
 	out.Connection = &c
-	_, err = st.GetFederationIdentity(ctx, id, "saml", actor)
-	out.Linked = err == nil
-	if err != nil && !errors.Is(err, domain.ErrNotFound) {
-		return out, err
-	}
-	if token != "" {
-		sess, _, err := s.resolveSessionRecord(ctx, token)
-		if err == nil && sess.Kind == "web" && sess.UserID == actor {
-			proof, err := st.GetFederationSession(ctx, id, sess.Token)
-			if err != nil && !errors.Is(err, domain.ErrNotFound) {
-				return out, err
-			}
-			if err == nil && proof.Protocol == "saml" && proof.UserID == actor {
-				as, err := s.assuranceStore()
-				if err != nil {
-					return out, err
-				}
-				valid, err := s.federationProofCurrent(ctx, as, proof, time.Now())
-				if err != nil {
-					return out, err
-				}
-				if valid {
-					out.VerifiedUntil = &proof.ExpiresAt
-				}
-			}
-		}
-	}
-	return out, nil
+	out.Linked, out.VerifiedUntil, err = s.federationStanding(ctx, st, "saml", id, actor, token)
+	return out, err
 }
 func (s *IdentityService) ConfigureSAML(ctx context.Context, actor, id string, in SAMLConnectionInput) (SAMLView, error) {
 	if in.Metadata == "" || len(in.Metadata) > 256<<10 {
@@ -153,7 +124,7 @@ func (s *IdentityService) ConfigureSAML(ctx context.Context, actor, id string, i
 		return SAMLView{}, err
 	}
 	c := domain.SAMLConnection{EnterpriseID: id, Domain: name, Revision: domain.NewID("sc_"), Metadata: in.Metadata}
-	if err = s.verifiedSAMLDomain(ctx, c); err != nil {
+	if err = s.verifiedConnectionDomain(ctx, c.EnterpriseID, c.Domain); err != nil {
 		return SAMLView{}, err
 	}
 	old, err := st.GetSAMLConnection(ctx, id)
@@ -195,7 +166,7 @@ func (s *IdentityService) ConfigureSAML(ctx context.Context, actor, id string, i
 		if err := s.requireEnterpriseOwner(ctx, actor, id); err != nil {
 			return err
 		}
-		if err := s.verifiedSAMLDomain(ctx, c); err != nil {
+		if err := s.verifiedConnectionDomain(ctx, c.EnterpriseID, c.Domain); err != nil {
 			return err
 		}
 		cur, err := st.GetSAMLConnection(ctx, id)
@@ -254,7 +225,7 @@ func (s *IdentityService) SAMLMetadata(ctx context.Context, id string) (string, 
 	if err != nil {
 		return "", err
 	}
-	if err = s.verifiedSAMLDomain(ctx, c); err != nil {
+	if err = s.verifiedConnectionDomain(ctx, c.EnterpriseID, c.Domain); err != nil {
 		return "", err
 	}
 	settings, err := s.samlSettings(c)
@@ -264,33 +235,13 @@ func (s *IdentityService) SAMLMetadata(ctx context.Context, id string) (string, 
 	return s.saml.provider.Metadata(ctx, settings)
 }
 func (s *IdentityService) checkSAMLAttempt(ctx context.Context, st outbound.SAMLStore, a domain.SAMLAttempt) (domain.SAMLConnection, domain.Session, error) {
-	var zero domain.SAMLConnection
-	sess, err := st.LockFederationSession(ctx, a.SessionHash)
-	if err != nil || sess.UserID != a.UserID || sess.Kind != "web" || !time.Now().Before(sess.ExpiresAt) {
-		return zero, sess, domain.ErrUnauthorized
-	}
-	if !s.federationAdmits(ctx, a.EnterpriseID, a.UserID) {
-		return zero, sess, domain.ErrForbidden
-	}
-	c, err := st.GetSAMLConnection(ctx, a.EnterpriseID)
+	var c domain.SAMLConnection
+	sess, err := s.admitFederationAttempt(ctx, st, federationAttempt{"saml", a.EnterpriseID, a.UserID, a.SessionHash, a.ConnectionRevision, a.ExpiresAt}, func() (_ federationConnection, err error) {
+		c, err = st.GetSAMLConnection(ctx, a.EnterpriseID)
+		return federationConnection{c.EvidenceRevision(), c.Issuer, c.Domain}, err
+	})
 	if err != nil {
-		return zero, sess, err
-	}
-	if c.EvidenceRevision() != a.ConnectionRevision || !time.Now().Before(a.ExpiresAt) {
-		return zero, sess, domain.ErrConflict
-	}
-	if err = s.verifiedSAMLDomain(ctx, c); err != nil {
-		return zero, sess, err
-	}
-	identity, err := st.GetFederationIdentity(ctx, a.EnterpriseID, "saml", a.UserID)
-	if err != nil && !errors.Is(err, domain.ErrNotFound) {
-		return zero, sess, err
-	}
-	if errors.Is(err, domain.ErrNotFound) && time.Since(sess.CreatedAt) > 10*time.Minute {
-		return zero, sess, domain.ErrRecentIdentityLogin
-	}
-	if err == nil && identity.Issuer != c.Issuer {
-		return zero, sess, domain.ErrConflict
+		return domain.SAMLConnection{}, sess, err
 	}
 	return c, sess, nil
 }

@@ -48,12 +48,12 @@ func (s *IdentityService) federationStore() (outbound.FederationStore, error) {
 	}
 	return st, nil
 }
-func (s *IdentityService) verifiedConnectionDomain(ctx context.Context, c domain.OIDCConnection) error {
+func (s *IdentityService) verifiedConnectionDomain(ctx context.Context, enterprise, name string) error {
 	st, ok := s.repositories.(outbound.EnterpriseDomainStore)
 	if !ok {
 		return domain.ErrFederationUnavailable
 	}
-	d, err := st.GetEnterpriseDomain(ctx, c.EnterpriseID, c.Domain)
+	d, err := st.GetEnterpriseDomain(ctx, enterprise, name)
 	if errors.Is(err, domain.ErrNotFound) {
 		return domain.ErrVerifiedDomainRequired
 	}
@@ -96,35 +96,47 @@ func (s *IdentityService) GetOIDCView(ctx context.Context, actor, id, token stri
 	out.Configured = true
 	c.Secret = ""
 	out.Connection = &c
-	_, err = st.GetFederationIdentity(ctx, id, "oidc", actor)
-	out.Linked = err == nil
-	if err != nil && !errors.Is(err, domain.ErrNotFound) {
-		return out, err
-	}
-	if token != "" {
-		sess, _, err := s.resolveSessionRecord(ctx, token)
-		if err == nil && sess.Kind == "web" && sess.UserID == actor {
-			proof, err := st.GetFederationSession(ctx, id, sess.Token)
-			if err != nil && !errors.Is(err, domain.ErrNotFound) {
-				return out, err
-			}
-			if err == nil && proof.Protocol == "oidc" && proof.UserID == actor {
-				as, err := s.assuranceStore()
-				if err != nil {
-					return out, err
-				}
-				valid, err := s.federationProofCurrent(ctx, as, proof, time.Now())
-				if err != nil {
-					return out, err
-				}
-				if valid {
-					out.VerifiedUntil = &proof.ExpiresAt
-				}
-			}
-		}
-	}
-	return out, nil
+	out.Linked, out.VerifiedUntil, err = s.federationStanding(ctx, st, "oidc", id, actor, token)
+	return out, err
 }
+
+// federationStanding says whether the account is linked to an identity of the
+// enterprise's provider in the protocol, and until when the web session the
+// token names is verified with it, if it is.
+func (s *IdentityService) federationStanding(ctx context.Context, st outbound.FederationStore, protocol, id, actor, token string) (linked bool, until *time.Time, err error) {
+	_, err = st.GetFederationIdentity(ctx, id, protocol, actor)
+	linked = err == nil
+	if err != nil && !errors.Is(err, domain.ErrNotFound) {
+		return linked, nil, err
+	}
+	if token == "" {
+		return linked, nil, nil
+	}
+	sess, _, err := s.resolveSessionRecord(ctx, token)
+	if err != nil || sess.Kind != "web" || sess.UserID != actor {
+		return linked, nil, nil
+	}
+	proof, err := st.GetFederationSession(ctx, id, sess.Token)
+	if errors.Is(err, domain.ErrNotFound) {
+		return linked, nil, nil
+	}
+	if err != nil {
+		return linked, nil, err
+	}
+	if proof.Protocol != protocol || proof.UserID != actor {
+		return linked, nil, nil
+	}
+	as, err := s.assuranceStore()
+	if err != nil {
+		return linked, nil, err
+	}
+	valid, err := s.federationProofCurrent(ctx, as, proof, time.Now())
+	if err != nil || !valid {
+		return linked, nil, err
+	}
+	return linked, &proof.ExpiresAt, nil
+}
+
 func (s *IdentityService) ConfigureOIDC(ctx context.Context, actor, id string, in OIDCConnectionInput) (OIDCView, error) {
 	if len(in.Issuer) > 2048 || in.ClientID == "" || len(in.ClientID) > 256 || in.ClientSecret == "" || len(in.ClientSecret) > 4096 {
 		return OIDCView{}, domain.ErrValidation
@@ -161,7 +173,7 @@ func (s *IdentityService) ConfigureOIDC(ctx context.Context, actor, id string, i
 			return OIDCView{}, lapsed
 		}
 	}
-	if err = s.verifiedConnectionDomain(ctx, c); err != nil {
+	if err = s.verifiedConnectionDomain(ctx, c.EnterpriseID, c.Domain); err != nil {
 		return OIDCView{}, err
 	}
 	settings := outbound.OIDCSettings{Issuer: c.Issuer, ClientID: c.ClientID, ClientSecret: in.ClientSecret, AuthMethod: c.AuthMethod, RedirectURI: s.federation.callback}
@@ -176,7 +188,7 @@ func (s *IdentityService) ConfigureOIDC(ctx context.Context, actor, id string, i
 		if err := s.requireEnterpriseOwner(ctx, actor, id); err != nil {
 			return err
 		}
-		if err := s.verifiedConnectionDomain(ctx, c); err != nil {
+		if err := s.verifiedConnectionDomain(ctx, c.EnterpriseID, c.Domain); err != nil {
 			return err
 		}
 		old, err := st.GetOIDCConnection(ctx, id)
@@ -220,34 +232,60 @@ func (s *IdentityService) DisableOIDC(ctx context.Context, actor, id, revision s
 }
 func newFederationRandom() string { return domain.NewID("") + domain.NewID("") }
 
-func (s *IdentityService) checkFederationAttempt(ctx context.Context, st outbound.FederationStore, a domain.OIDCAttempt) (domain.OIDCConnection, domain.Session, error) {
-	var zero domain.OIDCConnection
-	sess, err := st.LockFederationSession(ctx, a.SessionHash)
-	if err != nil || sess.UserID != a.UserID || sess.Kind != "web" || !time.Now().Before(sess.ExpiresAt) {
-		return zero, sess, domain.ErrUnauthorized
+// federationAttempt is what admitting an attempt to verify with an identity
+// provider asks of it, in either protocol.
+type federationAttempt struct {
+	protocol, enterprise, user, session, revision string
+	expires                                       time.Time
+}
+
+// federationConnection is what it asks of the connection.
+type federationConnection struct{ revision, issuer, domain string }
+
+// admitFederationAttempt says whether an attempt may go on: its web session
+// is still signed in as the same account, which may verify with the
+// enterprise; the connection is the one it began with and its domain is
+// verified; and an account not linked yet signed in at most ten minutes
+// before. It locks the session.
+func (s *IdentityService) admitFederationAttempt(ctx context.Context, st outbound.FederationStore, a federationAttempt, connection func() (federationConnection, error)) (domain.Session, error) {
+	sess, err := st.LockFederationSession(ctx, a.session)
+	if err != nil || sess.UserID != a.user || sess.Kind != "web" || !time.Now().Before(sess.ExpiresAt) {
+		return sess, domain.ErrUnauthorized
 	}
-	if !s.federationAdmits(ctx, a.EnterpriseID, a.UserID) {
-		return zero, sess, domain.ErrForbidden
+	if !s.federationAdmits(ctx, a.enterprise, a.user) {
+		return sess, domain.ErrForbidden
 	}
-	c, err := st.GetOIDCConnection(ctx, a.EnterpriseID)
+	c, err := connection()
 	if err != nil {
-		return zero, sess, err
+		return sess, err
 	}
-	if c.Revision != a.ConnectionRevision || !time.Now().Before(a.ExpiresAt) {
-		return zero, sess, domain.ErrConflict
+	if c.revision != a.revision || !time.Now().Before(a.expires) {
+		return sess, domain.ErrConflict
 	}
-	if err = s.verifiedConnectionDomain(ctx, c); err != nil {
-		return zero, sess, err
+	if err = s.verifiedConnectionDomain(ctx, a.enterprise, c.domain); err != nil {
+		return sess, err
 	}
-	identity, err := st.GetFederationIdentity(ctx, a.EnterpriseID, "oidc", a.UserID)
+	identity, err := st.GetFederationIdentity(ctx, a.enterprise, a.protocol, a.user)
 	if err != nil && !errors.Is(err, domain.ErrNotFound) {
-		return zero, sess, err
+		return sess, err
 	}
 	if errors.Is(err, domain.ErrNotFound) && time.Since(sess.CreatedAt) > 10*time.Minute {
-		return zero, sess, domain.ErrRecentIdentityLogin
+		return sess, domain.ErrRecentIdentityLogin
 	}
-	if err == nil && identity.Issuer != c.Issuer {
-		return zero, sess, domain.ErrConflict
+	if err == nil && identity.Issuer != c.issuer {
+		return sess, domain.ErrConflict
+	}
+	return sess, nil
+}
+
+func (s *IdentityService) checkFederationAttempt(ctx context.Context, st outbound.FederationStore, a domain.OIDCAttempt) (domain.OIDCConnection, domain.Session, error) {
+	var c domain.OIDCConnection
+	sess, err := s.admitFederationAttempt(ctx, st, federationAttempt{"oidc", a.EnterpriseID, a.UserID, a.SessionHash, a.ConnectionRevision, a.ExpiresAt}, func() (_ federationConnection, err error) {
+		c, err = st.GetOIDCConnection(ctx, a.EnterpriseID)
+		return federationConnection{c.Revision, c.Issuer, c.Domain}, err
+	})
+	if err != nil {
+		return domain.OIDCConnection{}, sess, err
 	}
 	return c, sess, nil
 }
@@ -271,7 +309,7 @@ func (s *IdentityService) BeginOIDC(ctx context.Context, actor, id, token string
 	if err != nil {
 		return out, err
 	}
-	if err = s.verifiedConnectionDomain(ctx, c); err != nil {
+	if err = s.verifiedConnectionDomain(ctx, c.EnterpriseID, c.Domain); err != nil {
 		return out, err
 	}
 	settings, err := s.oidcSettings(c)

@@ -152,16 +152,9 @@ func (worker *Deleted) Run(ctx context.Context) {
 	if worker.store == nil {
 		return
 	}
-	ticker := time.NewTicker(time.Minute)
-	defer ticker.Stop()
-	for {
-		select {
-		case <-ctx.Done():
-			return
-		case <-ticker.C:
-			if _, err := worker.Process(ctx); err != nil && ctx.Err() == nil {
-				log.Printf("deleted repository purge failed: %v", err)
-			}
+	everyMinute(ctx, func() {
+		if _, err := worker.Process(ctx); err != nil && ctx.Err() == nil {
+			log.Printf("deleted repository purge failed: %v", err)
 		}
-	}
+	})
 }

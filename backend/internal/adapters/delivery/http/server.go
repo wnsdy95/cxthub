@@ -87,42 +87,35 @@ func NewServer(b Backend, id IdentityBackend) *Server {
 }
 
 func (server *Server) SetRepositoryAssetCommands(commands inbound.RepositoryAssetCommands) error {
-	if commands == nil {
+	if isNil(commands) {
 		return fmt.Errorf("%w: repository asset commands are required", domain.ErrValidation)
-	}
-	switch value := reflect.ValueOf(commands); value.Kind() {
-	case reflect.Chan, reflect.Func, reflect.Interface, reflect.Map, reflect.Pointer, reflect.Slice:
-		if value.IsNil() {
-			return fmt.Errorf("%w: repository asset commands are required", domain.ErrValidation)
-		}
 	}
 	server.repositoryAssets = commands
 	return nil
 }
 
 func (server *Server) SetDocumentQueries(queries inbound.DocumentQueries, profile inbound.DocumentQueryProfile) error {
-	if err := server.SetDocumentEventQueries(queries, profile); err != nil {
-		return err
-	}
-	server.documentViews = queries
-	return nil
-}
-
-func (server *Server) SetDocumentEventQueries(queries inbound.DocumentEventQueries, profile inbound.DocumentQueryProfile) error {
 	if profile != inbound.DocumentQueryCompatibility && profile != inbound.DocumentQueryVerifiedRoots {
 		return fmt.Errorf("%w: explicit document query profile is required", domain.ErrValidation)
 	}
-	if queries == nil {
+	if isNil(queries) {
 		return fmt.Errorf("%w: document event queries are required", domain.ErrValidation)
 	}
-	switch value := reflect.ValueOf(queries); value.Kind() {
-	case reflect.Chan, reflect.Func, reflect.Interface, reflect.Map, reflect.Pointer, reflect.Slice:
-		if value.IsNil() {
-			return fmt.Errorf("%w: document event queries are required", domain.ErrValidation)
-		}
-	}
-	server.documentQueryProfile = profile
+	server.documentViews, server.documentQueryProfile = queries, profile
 	return nil
+}
+
+// isNil says whether a part to wire is missing: nil, or a nil pointer or the
+// like dressed as a value.
+func isNil(part any) bool {
+	if part == nil {
+		return true
+	}
+	switch value := reflect.ValueOf(part); value.Kind() {
+	case reflect.Chan, reflect.Func, reflect.Interface, reflect.Map, reflect.Pointer, reflect.Slice:
+		return value.IsNil()
+	}
+	return false
 }
 
 // loadCookieCfg reads cookie attributes from CXT_COOKIE_SECURE / _SAMESITE / _DOMAIN.

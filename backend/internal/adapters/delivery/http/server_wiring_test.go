@@ -13,32 +13,32 @@ import (
 )
 
 // A stand-in that is only handed over: none of its methods is called.
-type wiringEventQueries struct{ inbound.DocumentEventQueries }
+type wiringQueries struct{ inbound.DocumentQueries }
 
-// The reader of document events is wired with a named profile, and is not a
+// The reader of documents is wired with a named profile, and is not a
 // nil pointer dressed as a value. A refused wiring changes nothing.
-func TestDocumentEventQueriesNeedAProfileAndAReader(t *testing.T) {
+func TestDocumentQueriesNeedAProfileAndAReader(t *testing.T) {
 	server := &Server{}
 	for name, test := range map[string]struct {
-		queries inbound.DocumentEventQueries
+		queries inbound.DocumentQueries
 		profile inbound.DocumentQueryProfile
 	}{
-		"no profile":         {&wiringEventQueries{}, 0},
-		"an unknown profile": {&wiringEventQueries{}, 3},
+		"no profile":         {&wiringQueries{}, 0},
+		"an unknown profile": {&wiringQueries{}, 3},
 		"no reader":          {nil, inbound.DocumentQueryCompatibility},
-		"a nil pointer":      {(*wiringEventQueries)(nil), inbound.DocumentQueryVerifiedRoots},
+		"a nil pointer":      {(*wiringQueries)(nil), inbound.DocumentQueryVerifiedRoots},
 	} {
-		if err := server.SetDocumentEventQueries(test.queries, test.profile); !errors.Is(err, domain.ErrValidation) || server.documentQueryProfile != 0 {
+		if err := server.SetDocumentQueries(test.queries, test.profile); !errors.Is(err, domain.ErrValidation) || server.documentQueryProfile != 0 || server.documentViews != nil {
 			t.Errorf("%s: %v, profile now %d", name, err, server.documentQueryProfile)
 		}
 	}
 	for _, profile := range []inbound.DocumentQueryProfile{inbound.DocumentQueryCompatibility, inbound.DocumentQueryVerifiedRoots} {
-		if err := server.SetDocumentEventQueries(&wiringEventQueries{}, profile); err != nil || server.documentQueryProfile != profile {
+		if err := server.SetDocumentQueries(&wiringQueries{}, profile); err != nil || server.documentQueryProfile != profile || server.documentViews == nil {
 			t.Errorf("profile %d: %v, profile now %d", profile, err, server.documentQueryProfile)
 		}
 	}
 	// A value of a kind that cannot be nil is a reader.
-	if err := server.SetDocumentEventQueries(wiringEventQueries{}, inbound.DocumentQueryCompatibility); err != nil {
+	if err := server.SetDocumentQueries(wiringQueries{}, inbound.DocumentQueryCompatibility); err != nil {
 		t.Errorf("a reader that is a plain value: %v", err)
 	}
 }

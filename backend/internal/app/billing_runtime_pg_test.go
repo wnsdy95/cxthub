@@ -46,7 +46,7 @@ func TestPGBillingPoliciesAsTheRuntimeAccount(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer db.Close()
+	t.Cleanup(db.Close) // after the cleanup of the role below
 
 	role := domain.NewID("cxt_runtime_test_")
 	quoted := pgx.Identifier{role}.Sanitize()
@@ -54,8 +54,11 @@ func TestPGBillingPoliciesAsTheRuntimeAccount(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() {
-		_, _ = db.Exec(ctx, "DROP OWNED BY "+quoted)
-		_, _ = db.Exec(ctx, "DROP ROLE "+quoted)
+		for _, drop := range []string{"DROP OWNED BY ", "DROP ROLE "} {
+			if _, err := db.Exec(ctx, drop+quoted); err != nil {
+				t.Errorf("%s%s: %v", drop, quoted, err)
+			}
+		}
 	})
 	for _, grant := range append([]string{"GRANT USAGE ON SCHEMA public TO %s", "GRANT SELECT ON ALL TABLES IN SCHEMA public TO %s"}, runtimeStorageRights...) {
 		if _, err := db.Exec(ctx, strings.ReplaceAll(grant, "%s", quoted)); err != nil {
