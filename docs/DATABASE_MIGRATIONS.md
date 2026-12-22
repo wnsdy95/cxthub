@@ -1010,10 +1010,11 @@ seconds. 0210 adds the tables of an index made for this search
 - `search_repositories`: how far each repository is indexed, and its session
   reports as a search reads them, for a server that has just started.
 
-The migration creates them empty, with a trigger on `repositories` (a short
-`SHARE ROW EXCLUSIVE` lock bounded by `lock_timeout`, 5 s). It reads and writes
-no row. In order, in the maintenance window with every API, MCP and worker
-process stopped (the offline sequence above):
+The migration creates them empty, with a trigger on `repositories` and foreign
+keys to `repos` (a short `SHARE ROW EXCLUSIVE` lock on each, bounded by
+`lock_timeout`, 5 s). It reads and writes no row. In order, in the maintenance
+window with every API, MCP and worker process stopped (the offline sequence
+above):
 
 1. Take the backup the offline sequence requires, and delete it within 30 days
    as [0208](#upgrading-to-0208) says.
