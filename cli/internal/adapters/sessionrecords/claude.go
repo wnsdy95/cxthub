@@ -40,6 +40,11 @@ type ClaudeRecords struct {
 	projects string
 	// cache is the directory of the read cache; empty reads every file anew.
 	cache string
+	// narrow decodes only the files whose folders a scan finds in the
+	// repository (claude_scan.go), several at a time.
+	narrow bool
+	// index, when set, is told what the lines of each file decoded are.
+	index *ClaudeLineIndex
 }
 
 // NewClaudeRecords reads the session files under the given projects directory.
@@ -53,9 +58,29 @@ func (r *ClaudeRecords) WithCache(dir string) *ClaudeRecords {
 	return r
 }
 
+// Narrowed decodes only the session files a scan of their working folders
+// finds in the repository, and decodes those several at a time. It gives
+// the sessions of the repository that reading every file gives; what it
+// leaves out are the files of other folders, with what could not be read in
+// them. It writes nothing anywhere.
+func (r *ClaudeRecords) Narrowed() *ClaudeRecords {
+	r.narrow = true
+	return r
+}
+
+// WithLineIndex fills index for a ClaudeContent, when Narrowed and without a
+// cache.
+func (r *ClaudeRecords) WithLineIndex(index *ClaudeLineIndex) *ClaudeRecords {
+	r.index = index
+	return r
+}
+
 // read returns a session file's records, from the cache when the file is as
 // it was when it was last read.
 func (r *ClaudeRecords) read(path string, wanted map[string]struct{}) claudeFile {
+	if r.narrow && r.cache == "" {
+		return readClaudeFileAtOnce(path, wanted, r.index)
+	}
 	if r.cache == "" {
 		return readClaudeFile(path, wanted, false)
 	}
@@ -209,6 +234,10 @@ type claudeBlock struct {
 	ToolUseID string          `json:"tool_use_id"`
 	Content   json.RawMessage `json:"content"`
 	Input     claudeToolInput `json:"input"`
+	// tokens is claudeResultTokens of the content, when tokensRead says it
+	// was read with the line (strictLine) and Content was not kept.
+	tokens     []string
+	tokensRead bool
 }
 
 // claudeToolInput is what is read of a tool call's input: the command a Bash
@@ -336,6 +365,33 @@ func (r *ClaudeRecords) ReadSessionRecords(ctx context.Context, scope domain.Ses
 	}
 
 	inScope := newScopeMemo(scope)
+	var decoded []claudeFile
+	var decodedSubs map[string]claudeFile
+	skipSub := map[string]bool{}
+	if r.narrow {
+		subPaths := make([]string, 0, len(order))
+		for _, key := range order {
+			subPaths = append(subPaths, groups[key].file.path)
+		}
+		sessions, skipSub = narrowClaudeFiles(sessions, subPaths, inScope)
+		decoded = make([]claudeFile, len(sessions))
+		claudeEach(len(sessions), func(index int) {
+			decoded[index] = r.read(sessions[index], wanted)
+		})
+		// The files of the sub-sessions are read beside each other too.
+		var keep []string
+		for _, path := range subPaths {
+			if !skipSub[path] {
+				keep = append(keep, path)
+			}
+		}
+		read := make([]claudeFile, len(keep))
+		claudeEach(len(keep), func(index int) { read[index] = r.read(keep[index], nil) })
+		decodedSubs = make(map[string]claudeFile, len(keep))
+		for index, path := range keep {
+			decodedSubs[path] = read[index]
+		}
+	}
 	// One session can be written into files under several project folders:
 	// Claude Code begins a new file under another folder when the session
 	// goes on from another working folder, starting it with a copy of
@@ -346,13 +402,17 @@ func (r *ClaudeRecords) ReadSessionRecords(ctx context.Context, scope domain.Ses
 	// not bring that work here, nor take this work there.
 	files := map[string][]claudeFile{}
 	var ids []string
-	for _, path := range sessions {
+	for index, path := range sessions {
 		if err := ctx.Err(); err != nil {
 			return domain.SessionRecordBatch{}, err
 		}
 		id := strings.TrimSuffix(filepath.Base(path), ".jsonl")
 		if _, seen := files[id]; !seen {
 			ids = append(ids, id)
+		}
+		if decoded != nil {
+			files[id] = append(files[id], decoded[index])
+			continue
 		}
 		files[id] = append(files[id], r.read(path, wanted))
 	}
@@ -383,7 +443,13 @@ func (r *ClaudeRecords) ReadSessionRecords(ctx context.Context, scope domain.Ses
 			return domain.SessionRecordBatch{}, err
 		}
 		group := groups[key]
-		file := r.read(group.file.path, nil)
+		if skipSub[group.file.path] {
+			continue
+		}
+		file, held := decodedSubs[group.file.path]
+		if !held {
+			file = r.read(group.file.path, nil)
+		}
 		session := domain.RecordedSession{
 			Provider: domain.ProviderClaude, ID: group.file.agent, Sub: true, Parent: group.parent,
 			Scope: domain.SessionScopeFolder, FileCopies: group.copies, Source: group.file.path, UsageRead: true, Items: file.items,
@@ -760,17 +826,11 @@ func continueClaudeFile(earlier claudeFile, wanted map[string]struct{}, all bool
 		}
 	}
 	reader := bufio.NewReaderSize(file, 1<<16)
-	seen := make(map[string]struct{}, len(out.items))
-	for _, item := range out.items {
-		seen[item.ID] = struct{}{}
-	}
-	pending := make(map[string]claudePending, len(out.end.pending))
-	for id, command := range out.end.pending {
-		pending[id] = command
-	}
-	turn, offset, lines := out.end.turn, out.end.offset, out.end.lines
+	fold := newClaudeFold(out, wanted, all)
+	offset, lines := out.end.offset, out.end.lines
 	ended := func() claudeFile {
-		out.end = claudeEnd{offset: offset, hash: read.Sum(nil), lines: lines, turn: turn, pending: pending}
+		out = fold.file()
+		out.end = claudeEnd{offset: offset, hash: read.Sum(nil), lines: lines, turn: fold.turn, pending: fold.pending}
 		return out
 	}
 	for number := lines + 1; ; number++ {
@@ -779,94 +839,172 @@ func continueClaudeFile(earlier claudeFile, wanted map[string]struct{}, all bool
 			// A line without its newline is still being written. It is left
 			// for the next read, as live capture does.
 			if err != io.EOF {
-				out.readErr = err
+				fold.out.readErr = err
 			}
 			return ended(), true
 		}
 		read.Write(line)
 		offset, lines = offset+int64(len(line)), number
-		if len(bytes.TrimSpace(line)) == 0 {
-			continue
-		}
-		var entry claudeEntry
-		if json.Unmarshal(line, &entry) != nil {
-			if out.badLines == 0 {
-				out.firstBadLine = number
-			}
-			out.badLines++
-			continue
-		}
-		if !claudeConversation(entry) {
-			continue
-		}
-		entry.Cwd = platform.FolderKey(entry.Cwd)
-		// The content reader takes the same lines for records
-		// (claudeListedRecord).
-		at, timeErr := time.Parse(time.RFC3339Nano, entry.Timestamp)
-		if entry.UUID == "" || timeErr != nil {
-			out.badEntries++
-			continue
-		}
-		if out.session == "" {
-			out.session = entry.SessionID
-		}
-		// The tool writes its turn identifier on user records only; the
-		// assistant records that follow belong to the same turn.
-		if entry.PromptID != "" {
-			turn = entry.PromptID
-		}
-		if _, dup := seen[entry.UUID]; dup {
-			continue
-		}
-		seen[entry.UUID] = struct{}{}
-		item := domain.RecordedItem{ID: entry.UUID, Turn: turn, AtMs: at.UnixMilli(), Folder: entry.Cwd}
-		item.SetOrigin(claudeOrigin(entry.Entrypoint))
-		if entry.GitBranch == "HEAD" {
-			item.Detached = true
-		} else {
-			item.Branch = entry.GitBranch
-		}
-		run := entry.ToolUseResult.RunID
-		message := claudeMessageOf(entry.Message)
-		if entry.Type == "assistant" {
-			item.Usage = message.usage()
-		}
-		for _, block := range message.blocks() {
-			switch block.Type {
-			case "tool_use":
-				if claudeWritingTools[block.Name] {
-					if file := claudeWrittenFile(block.Input.File, entry.Cwd); file != "" {
-						item.SetWrote(append(item.Wrote(), file))
-					}
-				}
-				if block.Name == "Bash" && block.ID != "" {
-					// What the command's text says of where it ran is read
-					// now, and only that is kept of the text.
-					command := claudePending{StartedMs: item.AtMs, Folder: entry.Cwd}
-					command.ReadTextFrom(block.Input.Command, claudeHome())
-					pending[block.ID] = command
-				}
-				if _, want := wanted[block.ID]; (want || all) && block.ID != "" {
-					out.calls[block.ID] = entry.UUID
-				}
-			case "tool_result":
-				// What the tool returned is the result's; the record holds
-				// one result.
-				if _, known := out.runs[run]; run != "" && block.ToolUseID != "" && !known {
-					out.runs[run] = claudeRun{Call: block.ToolUseID, Record: string(entry.SourceToolAssistantUUID)}
-				}
-				run = ""
-				started, running := pending[block.ToolUseID]
-				if !running {
-					continue
-				}
-				delete(pending, block.ToolUseID)
-				started.EndedMs, started.Tokens = item.AtMs, claudeResultTokens(block.Content)
-				item.Commands = append(item.Commands, started)
-			}
-		}
-		out.items = append(out.items, item)
+		fold.take(number, parseClaudeLine(line))
 	}
+}
+
+// claudeParsedLine is what one line of a session file says, whatever the lines
+// before it say: it can be read beside them.
+type claudeParsedLine struct {
+	blank, bad bool
+	// conversation is false for a line that is no record.
+	conversation bool
+	entry        claudeEntry
+	at           time.Time
+	timeErr      error
+	usage        *domain.RecordedUsage
+	blocks       []claudeBlock
+	peek         claudePeek
+	// looked is what a search for suspected strings made of the line, when
+	// one was asked for (claude_look.go).
+	looked claudeLooked
+}
+
+func parseClaudeLine(line []byte) claudeParsedLine {
+	if len(bytes.TrimSpace(line)) == 0 {
+		return claudeParsedLine{blank: true}
+	}
+	out := claudeParsedLine{}
+	if json.Unmarshal(line, &out.entry) != nil {
+		return claudeParsedLine{bad: true}
+	}
+	out.peek = peekClaudeEntry(line, out.entry)
+	if !claudeConversation(out.entry) {
+		return claudeParsedLine{peek: out.peek}
+	}
+	out.conversation = true
+	out.entry.Cwd = platform.FolderKey(out.entry.Cwd)
+	// The content reader takes the same lines for records
+	// (claudeListedRecord).
+	out.at, out.timeErr = time.Parse(time.RFC3339Nano, out.entry.Timestamp)
+	if out.entry.UUID == "" || out.timeErr != nil {
+		return out
+	}
+	message := claudeMessageOf(out.entry.Message)
+	if out.entry.Type == "assistant" {
+		out.usage = message.usage()
+	}
+	out.blocks = message.blocks()
+	out.entry.Message = nil
+	return out
+}
+
+// claudeFold puts the lines of a session file together, in their order.
+type claudeFold struct {
+	out     claudeFile
+	wanted  map[string]struct{}
+	all     bool
+	seen    map[string]struct{}
+	pending map[string]claudePending
+	turn    string
+	// later, when set, is given each commit search of a command's output
+	// instead of its being made at once (readClaudeFileAtOnce).
+	later func(content json.RawMessage, item, command int)
+}
+
+// newClaudeFold goes on from what was read before.
+func newClaudeFold(out claudeFile, wanted map[string]struct{}, all bool) *claudeFold {
+	f := &claudeFold{out: out, wanted: wanted, all: all, turn: out.end.turn,
+		seen: make(map[string]struct{}, len(out.items)), pending: make(map[string]claudePending, len(out.end.pending))}
+	for _, item := range out.items {
+		f.seen[item.ID] = struct{}{}
+	}
+	for id, command := range out.end.pending {
+		f.pending[id] = command
+	}
+	return f
+}
+
+func (f *claudeFold) file() claudeFile { return f.out }
+
+func (f *claudeFold) take(number int, line claudeParsedLine) {
+	out, entry := &f.out, &line.entry
+	switch {
+	case line.blank:
+		return
+	case line.bad:
+		if out.badLines == 0 {
+			out.firstBadLine = number
+		}
+		out.badLines++
+		return
+	case !line.conversation:
+		return
+	case entry.UUID == "" || line.timeErr != nil:
+		out.badEntries++
+		return
+	}
+	if out.session == "" {
+		out.session = entry.SessionID
+	}
+	// The tool writes its turn identifier on user records only; the
+	// assistant records that follow belong to the same turn.
+	if entry.PromptID != "" {
+		f.turn = entry.PromptID
+	}
+	if _, dup := f.seen[entry.UUID]; dup {
+		return
+	}
+	f.seen[entry.UUID] = struct{}{}
+	item := domain.RecordedItem{ID: entry.UUID, Turn: f.turn, AtMs: line.at.UnixMilli(), Folder: entry.Cwd}
+	item.SetOrigin(claudeOrigin(entry.Entrypoint))
+	if entry.GitBranch == "HEAD" {
+		item.Detached = true
+	} else {
+		item.Branch = entry.GitBranch
+	}
+	run := entry.ToolUseResult.RunID
+	if entry.Type == "assistant" {
+		item.Usage = line.usage
+	}
+	for _, block := range line.blocks {
+		switch block.Type {
+		case "tool_use":
+			if claudeWritingTools[block.Name] {
+				if file := claudeWrittenFile(block.Input.File, entry.Cwd); file != "" {
+					item.SetWrote(append(item.Wrote(), file))
+				}
+			}
+			if block.Name == "Bash" && block.ID != "" {
+				// What the command's text says of where it ran is read
+				// now, and only that is kept of the text.
+				command := claudePending{StartedMs: item.AtMs, Folder: entry.Cwd}
+				command.ReadTextFrom(block.Input.Command, claudeHome())
+				f.pending[block.ID] = command
+			}
+			if _, want := f.wanted[block.ID]; (want || f.all) && block.ID != "" {
+				out.calls[block.ID] = entry.UUID
+			}
+		case "tool_result":
+			// What the tool returned is the result's; the record holds
+			// one result.
+			if _, known := out.runs[run]; run != "" && block.ToolUseID != "" && !known {
+				out.runs[run] = claudeRun{Call: block.ToolUseID, Record: string(entry.SourceToolAssistantUUID)}
+			}
+			run = ""
+			started, running := f.pending[block.ToolUseID]
+			if !running {
+				continue
+			}
+			delete(f.pending, block.ToolUseID)
+			started.EndedMs = item.AtMs
+			if block.tokensRead {
+				started.Tokens = block.tokens
+			} else if f.later != nil {
+				f.later(block.Content, len(out.items), len(item.Commands))
+			} else {
+				started.Tokens = claudeResultTokens(block.Content)
+			}
+			item.Commands = append(item.Commands, started)
+		}
+	}
+	out.items = append(out.items, item)
 }
 
 // claudeMessage is what is read of a record's message: its content blocks

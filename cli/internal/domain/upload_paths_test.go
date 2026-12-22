@@ -1,6 +1,10 @@
 package domain
 
-import "testing"
+import (
+	"math/rand"
+	"strings"
+	"testing"
+)
 
 func TestUploadPathsHidesCheckoutsAndHomeOnEveryOS(t *testing.T) {
 	cases := []struct {
@@ -122,5 +126,69 @@ func TestUploadPathsWithoutRootsOrHome(t *testing.T) {
 	}
 	if got := NewUploadPaths([]string{"", "/"}, "").Hide("/a/b"); got != "/a/b" {
 		t.Fatalf("an empty or one-letter root hid %q", got)
+	}
+}
+
+// withoutLocalPathsPlain is WithoutLocalPaths without the checks that keep
+// its expressions off text they cannot match.
+func withoutLocalPathsPlain(text string, homes ...string) string {
+	for _, home := range append(append([]string(nil), homes...), wellKnownHomes...) {
+		text = withoutHome(text, home)
+	}
+	text = encodedFolderName.ReplaceAllString(text, "${1}<project>")
+	text = withoutAnyHome(driveHome, text)
+	return withoutAnyHome(unixHome, text)
+}
+
+// The checks before the expressions change nothing they write.
+func TestWithoutLocalPathsWritesWhatThePlainExpressionsWrite(t *testing.T) {
+	pieces := []string{"/Users/alex", "/Users/alex/", "/Users/Shared/x", "/users/bo/", "/Uſers/cy/", "/home/dee/", "/home", "/root/",
+		"C:\\Users\\eve\\", "c:/users/fay/", "C:\\\\Users\\\\gus\\\\", "/c/Users/hal/", "/mnt/d/users/ida/", "-Users-alex-code-repo",
+		"-home-dee-x", "C--Users-eve-y", "//", "/", "\\", " ", "\n", ".", "~", "-", "app/home/page.tsx", "users", "Users", "home", "x", "\"", "é"}
+	var seed uint32 = 1
+	next := func(n int) int {
+		seed = seed*1664525 + 1013904223
+		return int(seed>>8) % n
+	}
+	for round := 0; round < 200000; round++ {
+		var b strings.Builder
+		for range 1 + next(12) {
+			b.WriteString(pieces[next(len(pieces))])
+		}
+		text := b.String()
+		if got, want := WithoutLocalPaths(text, "/Users/alex"), withoutLocalPathsPlain(text, "/Users/alex"); got != want {
+			t.Fatalf("%q: %q, the plain expressions %q", text, got, want)
+		}
+	}
+}
+
+// usersFolderAt finds what looking at every place finds.
+func TestUsersFolderAtFindsTheFirst(t *testing.T) {
+	plain := func(text string) int {
+		for i := 0; i+5 < len(text); i++ {
+			if strings.EqualFold(text[i:i+5], "users") && !strings.Contains(text[i:i+5], "\u017f") && (text[i+5] == '/' || text[i+5] == '\\') {
+				return i
+			}
+		}
+		return -1
+	}
+	random := rand.New(rand.NewSource(4))
+	pieces := []string{"u", "s", "e", "r", "s", "U", "S", "users", "Users", "USERS", "user", "/", "\\", "x", " ", "é", "sers/", "\u0013", "\u0015sers/"}
+	found := 0
+	for range 300000 {
+		var b strings.Builder
+		for range random.Intn(12) {
+			b.WriteString(pieces[random.Intn(len(pieces))])
+		}
+		got, want := usersFolderAt(b.String()), plain(b.String())
+		if got != want {
+			t.Fatalf("%q: %d, want %d", b.String(), got, want)
+		}
+		if want >= 0 {
+			found++
+		}
+	}
+	if found == 0 {
+		t.Fatal("no text held one")
 	}
 }

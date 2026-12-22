@@ -51,21 +51,37 @@ func (*SessionGitRecords) ReadGitRecords(ctx context.Context, cwd string) (domai
 	if err != nil {
 		return domain.GitRecords{}, nil, err
 	}
+	// These three need nothing of each other, so Git is asked all of them at
+	// once: most of the time goes into starting it. The commits are read last,
+	// after the HEAD logs: a commit made meanwhile that a log names is then
+	// among them.
+	asking, stop := context.WithCancel(ctx)
+	defer stop()
+	remote := gitAsk(func() ([]byte, error) {
+		return gitRead(asking, roots.WorktreeRoot, nil, "config", "--get", "remote."+FollowedRemote(asking, roots.WorktreeRoot)+".url")
+	})
+	worktrees := gitAsk(func() ([]byte, error) {
+		return gitRead(asking, roots.WorktreeRoot, nil, "worktree", "list", "--porcelain")
+	})
+	refStorage := gitAsk(func() ([]byte, error) {
+		return gitRead(asking, roots.WorktreeRoot, nil, "config", "--get", "extensions.refstorage")
+	})
+
 	records := domain.GitRecords{Root: roots.SharedRoot, CaseInsensitive: platform.FoldersIgnoreCase}
-	if raw, err := gitRead(ctx, roots.WorktreeRoot, nil, "config", "--get", "remote."+FollowedRemote(ctx, roots.WorktreeRoot)+".url"); err == nil {
+	if raw, err := remote(); err == nil {
 		records.Origin = NormalizeRemoteURL(string(raw))
 	} else if ctx.Err() != nil {
 		return domain.GitRecords{}, nil, ctx.Err()
 	}
 
-	listed, err := gitRead(ctx, roots.WorktreeRoot, nil, "worktree", "list", "--porcelain")
+	listed, err := worktrees()
 	if err != nil {
 		return domain.GitRecords{}, nil, err
 	}
 	records.Worktrees = parseWorktreeList(string(listed))
 	logs := headLogPaths(common, records.Worktrees)
 	var unread []domain.UnreadSessionRecord
-	if format, _ := gitRead(ctx, roots.WorktreeRoot, nil, "config", "--get", "extensions.refstorage"); strings.TrimSpace(string(format)) == "reftable" {
+	if format, _ := refStorage(); strings.TrimSpace(string(format)) == "reftable" {
 		// HEAD logs are files only in the files backend. Report instead of
 		// silently reading no branch moves and no commits made here.
 		unread = append(unread, domain.UnreadSessionRecord{Source: filepath.Join(common, "logs", "HEAD"), Reason: "Git HEAD logs are stored as reftable and are not read"})
@@ -104,6 +120,21 @@ func (*SessionGitRecords) ReadGitRecords(ctx context.Context, cwd string) (domai
 		return domain.GitRecords{}, nil, err
 	}
 	return records, unread, nil
+}
+
+// gitAsk starts do and returns what waits for its answer.
+func gitAsk[T any](do func() (T, error)) func() (T, error) {
+	var answer T
+	var err error
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		answer, err = do()
+	}()
+	return func() (T, error) {
+		<-done
+		return answer, err
+	}
 }
 
 func gitCommonDir(ctx context.Context, worktree string) (string, error) {
@@ -284,6 +315,14 @@ func readCommitObjects(ctx context.Context, worktree string) ([]domain.RecordedC
 	if shas.Len() == 0 {
 		return nil, nil
 	}
+	// The branches are read after the objects, so that a commit made meanwhile
+	// is not listed as on none. What a commit says never changes, so that is
+	// read beside them.
+	asking, stop := context.WithCancel(ctx)
+	defer stop()
+	described := gitAsk(func() ([]byte, error) {
+		return gitRead(asking, worktree, shas.Bytes(), "log", "--no-walk=unsorted", "--stdin", "--format=%H%x1f%ct%x1f%at%x1f%ae%x1f%P%x1f%(trailers:key=Claude-Session,valueonly,unfold,separator=%x1e)%x1f%s")
+	})
 	onBranch := map[string]struct{}{}
 	// An empty repository has no branch to walk; Git then reports an error and
 	// nothing is reachable.
@@ -294,12 +333,12 @@ func readCommitObjects(ctx context.Context, worktree string) ([]domain.RecordedC
 	} else if ctx.Err() != nil {
 		return nil, ctx.Err()
 	}
-	described, err := gitRead(ctx, worktree, shas.Bytes(), "log", "--no-walk=unsorted", "--stdin", "--format=%H%x1f%ct%x1f%at%x1f%ae%x1f%P%x1f%(trailers:key=Claude-Session,valueonly,unfold,separator=%x1e)%x1f%s")
+	texts, err := described()
 	if err != nil {
 		return nil, err
 	}
 	var commits []domain.RecordedCommit
-	for _, line := range strings.Split(string(described), "\n") {
+	for _, line := range strings.Split(string(texts), "\n") {
 		fields := strings.SplitN(line, "\x1f", 7)
 		if len(fields) != 7 {
 			continue

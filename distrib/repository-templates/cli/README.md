@@ -81,6 +81,7 @@ Every command of this group is also `cxt segments <command>`.
 
 - [`cxt settings pull|list|restore [n]`](docs/CLI.md#cxt-settings): apply team defaults, list backups, or restore a backup
 - [`cxt secrets push|pull [-p <passphrase>] [--remember] [--rotate (push only)] [--force (pull only)]`](docs/CLI.md#cxt-secrets): share .cxtsecrets with end-to-end encryption
+- [`cxt secrets suspected --count [--json] [--timings]`](docs/CLI.md#cxt-secrets): count the strings that look like secrets in this repository's sessions, without showing any
 - [`cxt hooks install|uninstall`](docs/CLI.md#cxt-hooks): manage Git hooks manually
 - [`cxt hooks install|uninstall --user`](docs/CLI.md#cxt-hooks): add, or remove and keep off, the agent hooks in ~/.claude/settings.json and ~/.codex/hooks.json
 - [`cxt config <key> [value]`](docs/CLI.md#cxt-config): inspect or set segments.auto, capture.identity, secrets.scrub, secrets.redact, secrets.minlen

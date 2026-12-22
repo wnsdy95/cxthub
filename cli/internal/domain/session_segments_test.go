@@ -2,9 +2,12 @@ package domain
 
 import (
 	"encoding/json"
+	"math/rand"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
+	"unicode"
 )
 
 // All records below are synthetic. Times are milliseconds on an arbitrary day.
@@ -62,6 +65,36 @@ func segmentRanges(session SegmentedSession) [][2]string {
 }
 
 var segmentMain = RecordedWorktree{Root: "/work/app", Main: true, Current: "main"}
+
+// commitNumberTokensPlain reads every character.
+func commitNumberTokensPlain(text string) []string {
+	var tokens []string
+	for _, word := range strings.FieldsFunc(text, func(r rune) bool { return r != '_' && !unicode.IsLetter(r) && !unicode.IsDigit(r) }) {
+		if len(word) >= 7 && len(word) <= 40 && strings.Trim(word, "0123456789abcdef") == "" && !slices.Contains(tokens, word) {
+			tokens = append(tokens, word)
+		}
+	}
+	return tokens
+}
+
+func TestCommitNumberTokensFindsWhatReadingEveryCharacterFinds(t *testing.T) {
+	random := rand.New(rand.NewSource(2))
+	pieces := []string{"abc", "1234", "0f", "abcdef0", "g", "_", " ", "\n", "é", "…", "٣", "-", "A", "\xff", "0123456789abcdef0123456789abcdef"}
+	held := 0
+	for range 100000 {
+		var b strings.Builder
+		for range random.Intn(14) {
+			b.WriteString(pieces[random.Intn(len(pieces))])
+		}
+		got, want := CommitNumberTokens(b.String()), commitNumberTokensPlain(b.String())
+		if held += len(want); !reflect.DeepEqual(got, want) {
+			t.Fatalf("%q: %q, want %q", b.String(), got, want)
+		}
+	}
+	if held == 0 {
+		t.Fatal("no text held a token")
+	}
+}
 
 func TestCommitNumberTokens(t *testing.T) {
 	text := "[main abc1234] change\n" +

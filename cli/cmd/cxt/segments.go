@@ -47,6 +47,136 @@ func newSegmentReporter(cache string) (*app.SegmentReportService, error) {
 	return app.NewSegmentReportService(gitctx.NewSessionGitRecords(), claude, codex), nil
 }
 
+// newSuspectedCounter counts the strings that look like secrets in the
+// conversations of the same sessions. The conversations are read with the
+// values in .cxtsecrets masked and without the pattern scrub, which the count
+// applies itself (capture.SuspectedInDoc). The Claude Code reader decodes
+// only the session files that may hold the repository's sessions
+// (ClaudeRecords.Narrowed). It writes nothing anywhere. timed, when set, is
+// told how long each step took.
+func newSuspectedCounter(timed func(step string, took time.Duration, count int)) (*app.SuspectedCountService, error) {
+	projects, err := providerfs.ClaudeProjectsDir()
+	if err != nil {
+		return nil, err
+	}
+	codexSessions, err := providerfs.CodexSessionsDir()
+	if err != nil {
+		return nil, err
+	}
+	injectScrubOptions()
+	// What the record reader learns of each line, the content reader uses. The
+	// lines are also looked through as they are read, which takes the
+	// repository's masking settings, so Git is read first.
+	lines := sessionrecords.NewClaudeLineIndex()
+	var git outbound.GitRecordSource = lookingGitRecords{gitctx.NewSessionGitRecords(), lines}
+	var claude outbound.SessionRecordSource = sessionrecords.NewClaudeRecords(projects).Narrowed().WithLineIndex(lines)
+	var codex outbound.SessionRecordSource = sessionrecords.NewCodexRecords(filepath.Dir(codexSessions), gitctx.NormalizeRemoteURL).InRanges()
+	if timed != nil {
+		git = timedGitRecords{git, timed}
+		claude = timedSessionRecords{claude, "find the Claude Code sessions", timed}
+		codex = timedSessionRecords{codex, "find the Codex sessions", timed}
+	}
+	claudeContent := sessionrecords.NewClaudeContent().WithoutPatternScrub().ReadingAtOnce().WithLineIndex(lines)
+	hitsOf := func(found map[string]capture.SuspectedHit) map[string]app.SuspectedHit {
+		out := make(map[string]app.SuspectedHit, len(found))
+		for value, hit := range found {
+			out[value] = app.SuspectedHit{Kind: string(hit.Kind), From: string(hit.From)}
+		}
+		return out
+	}
+	return app.NewSuspectedCountService(app.NewSegmentReportService(git, claude, codex).ReadingAtOnce(), map[domain.ProviderKind]outbound.SessionContentSource{
+		domain.ProviderClaude: claudeContent,
+		domain.ProviderCodex:  sessionrecords.NewCodexContent(filepath.Dir(codexSessions)).WithoutPatternScrub(),
+	}, app.SuspectedFilters{
+		Find: func(doc domain.CIRDocument, root string) map[string]app.SuspectedHit {
+			return hitsOf(capture.SuspectedInDoc(doc, root))
+		},
+		Read: func(ctx context.Context, root string, session domain.SessionRecordRanges, ids []string) (map[string]app.SuspectedHit, bool, error) {
+			found, read, err := claudeContent.SuspectedIn(ctx, root, session, ids)
+			return hitsOf(found), read, err
+		},
+		Kinds:   names(capture.SuspectedKinds),
+		Sources: names(capture.SuspectedSources),
+		Shape: func(kind, value string) string {
+			return capture.SuspectedShape(capture.SuspectedKind(kind), value)
+		},
+		Shapes:      capture.SuspectedShapes,
+		PathLike:    capture.SuspectedPathLike,
+		Placeholder: capture.SuspectedPlaceholder,
+		Tracked:     gitctx.TrackedStrings,
+		Registered:  capture.SuspectedRegistered,
+		Tier: func(root string) string {
+			if tier := capture.LoadScrubOptions(root).Tier; tier != "" {
+				return string(tier)
+			}
+			return string(capture.ScrubStandard)
+		},
+		Timed: timed,
+	}), nil
+}
+
+func names[T ~string](values []T) []string {
+	out := make([]string, len(values))
+	for index, value := range values {
+		out[index] = string(value)
+	}
+	return out
+}
+
+// lookingGitRecords has the lines index look through what is read after Git
+// for the repository Git names.
+type lookingGitRecords struct {
+	*gitctx.SessionGitRecords
+	lines *sessionrecords.ClaudeLineIndex
+}
+
+func (g lookingGitRecords) ReadGitRecords(ctx context.Context, cwd string) (domain.GitRecords, []domain.UnreadSessionRecord, error) {
+	records, unread, err := g.SessionGitRecords.ReadGitRecords(ctx, cwd)
+	if err == nil {
+		g.lines.LookAs(records.Root)
+	}
+	return records, unread, err
+}
+
+// timedGitRecords tells how long reading Git took, the commits' files
+// included.
+type timedGitRecords struct {
+	outbound.GitRecordSource
+	timed func(step string, took time.Duration, count int)
+}
+
+func (g timedGitRecords) ReadGitRecords(ctx context.Context, cwd string) (domain.GitRecords, []domain.UnreadSessionRecord, error) {
+	started := time.Now()
+	records, unread, err := g.GitRecordSource.ReadGitRecords(ctx, cwd)
+	g.timed("read Git", time.Since(started), len(records.Worktrees))
+	return records, unread, err
+}
+
+func (g timedGitRecords) CommitFiles(ctx context.Context, root, sha string) ([]string, error) {
+	source, ok := g.GitRecordSource.(outbound.CommitFileSource)
+	if !ok {
+		return nil, domain.ErrNotFound
+	}
+	started := time.Now()
+	files, err := source.CommitFiles(ctx, root, sha)
+	g.timed("read a commit's files", time.Since(started), 1)
+	return files, err
+}
+
+// timedSessionRecords tells how long a tool's records took to read.
+type timedSessionRecords struct {
+	source outbound.SessionRecordSource
+	step   string
+	timed  func(step string, took time.Duration, count int)
+}
+
+func (t timedSessionRecords) ReadSessionRecords(ctx context.Context, scope domain.SessionRecordScope) (domain.SessionRecordBatch, error) {
+	started := time.Now()
+	batch, err := t.source.ReadSessionRecords(ctx, scope)
+	t.timed(t.step, time.Since(started), len(batch.Sessions))
+	return batch, err
+}
+
 // newSegmentUploader adds the repository's server to the same readers. It
 // builds no local store.
 func newSegmentUploader(cfg config, cache string, background bool) (*app.SegmentUploadService, error) {

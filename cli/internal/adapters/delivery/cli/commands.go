@@ -93,6 +93,8 @@ var commandCatalog = []commandGroup{
 			summary: "apply team defaults, list backups, or restore a backup"},
 		{names: []string{"secrets"}, usage: "secrets push|pull [-p <passphrase>] [--remember] [--rotate (push only)] [--force (pull only)]", reference: "`cxt secrets`",
 			summary: "share .cxtsecrets with end-to-end encryption"},
+		{names: []string{"secrets"}, usage: "secrets suspected --count [--json] [--timings]", reference: "`cxt secrets`",
+			summary: "count the strings that look like secrets in this repository's sessions, without showing any"},
 		{names: []string{"hooks"}, usage: "hooks install|uninstall", reference: "`cxt hooks`",
 			summary: "manage Git hooks manually"},
 		{names: []string{"hooks"}, usage: "hooks install|uninstall --user", reference: "`cxt hooks`",

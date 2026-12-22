@@ -1,6 +1,7 @@
 package domain
 
 import (
+	"slices"
 	"sort"
 	"strings"
 )
@@ -22,6 +23,9 @@ import (
 type UploadPaths struct {
 	// roots are the spellings of every root, longest first.
 	roots []string
+	// short are the roots no other root begins: a text with none of them
+	// holds no root.
+	short []string
 	// homes are the spellings of the writer's home folder.
 	homes []string
 }
@@ -59,7 +63,13 @@ func NewUploadPaths(roots []string, home string) *UploadPaths {
 		}
 		return spellings[i] < spellings[j]
 	})
-	return &UploadPaths{roots: spellings, homes: homes}
+	var short []string
+	for index := len(spellings) - 1; index >= 0; index-- {
+		if !slices.ContainsFunc(short, func(kept string) bool { return strings.HasPrefix(spellings[index], kept) }) {
+			short = append(short, spellings[index])
+		}
+	}
+	return &UploadPaths{roots: spellings, short: short, homes: homes}
 }
 
 // privateRoot says whether a root tells where something private is kept: it
@@ -101,13 +111,43 @@ func driveCaseSpellings(spellings []string) []string {
 // Hide writes the paths in text as UploadPaths says: checkout roots first,
 // the longest first, then the home folder.
 func (p *UploadPaths) Hide(text string) string {
+	return p.HideHomes(p.HideRoots(text))
+}
+
+// HideRoots is the first step of Hide: the checkout roots, the longest
+// first.
+func (p *UploadPaths) HideRoots(text string) string {
 	if p == nil || text == "" {
+		return text
+	}
+	if !slices.ContainsFunc(p.short, func(root string) bool { return strings.Contains(text, root) }) {
 		return text
 	}
 	for _, root := range p.roots {
 		if strings.Contains(text, root) {
 			text = withoutRoot(text, root)
 		}
+	}
+	return text
+}
+
+// RootBegins says whether text begins with one of the roots.
+func (p *UploadPaths) RootBegins(text string) bool {
+	return slices.ContainsFunc(p.short, func(root string) bool { return strings.HasPrefix(text, root) })
+}
+
+// HoldLineEnd says whether a root or a home holds a line end.
+func (p *UploadPaths) HoldLineEnd() bool {
+	holds := func(folder string) bool { return strings.ContainsAny(folder, "\r\n") }
+	return slices.ContainsFunc(p.roots, holds) || slices.ContainsFunc(p.homes, holds)
+}
+
+// HideHomes is the second step of Hide: the home folders. It only takes out
+// text and writes ~ or <project> in its place, after the separator before
+// it, if any; it joins no two parts of the text.
+func (p *UploadPaths) HideHomes(text string) string {
+	if p == nil || text == "" {
+		return text
 	}
 	if mayHoldHome(text, p.homes) {
 		text = WithoutLocalPaths(text, p.homes...)
@@ -134,17 +174,40 @@ func mayHoldHome(text string, homes []string) bool {
 
 // holdsUsersFolder says whether text holds "users" in any case followed by
 // a separator, as every /Users and C:\Users path does.
-func holdsUsersFolder(text string) bool {
-	for i := 0; i+5 < len(text); i++ {
-		if text[i]|0x20 != 'u' {
+func holdsUsersFolder(text string) bool { return usersFolderAt(text) >= 0 }
+
+// usersFolderAt is where the first of them begins, or -1.
+//
+// It looks at the character that would be the separator, and where that is
+// none, at how far on the word could begin at the earliest.
+func usersFolderAt(text string) int {
+	for i := 0; i+5 < len(text); {
+		skip := usersFolderSkip[text[i+5]]
+		if skip > 0 {
+			i += int(skip)
 			continue
 		}
-		if text[i+1]|0x20 == 's' && text[i+2]|0x20 == 'e' && text[i+3]|0x20 == 'r' && text[i+4]|0x20 == 's' && (text[i+5] == '/' || text[i+5] == '\\') {
-			return true
+		if text[i]|0x20 == 'u' && text[i+1]|0x20 == 's' && text[i+2]|0x20 == 'e' && text[i+3]|0x20 == 'r' && text[i+4]|0x20 == 's' {
+			return i
 		}
+		i += 6
 	}
-	return false
+	return -1
 }
+
+// usersFolderSkip is, for the character five after a place, how much further
+// on "users" and a separator can begin at the earliest: nothing for a
+// separator itself.
+var usersFolderSkip = func() (skip [256]uint8) {
+	for c := range skip {
+		skip[c] = 6
+	}
+	for at, c := range []byte("users") {
+		skip[c], skip[c-'a'+'A'] = uint8(5-at), uint8(5-at)
+	}
+	skip['/'], skip['\\'] = 0, 0
+	return skip
+}()
 
 // withoutRoot writes a path that starts with root relative to it: the
 // separator after root goes with it, and so does a Claude Code worktree

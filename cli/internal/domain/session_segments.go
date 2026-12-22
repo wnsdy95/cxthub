@@ -529,36 +529,54 @@ type SegmentReport struct {
 // to 40 lowercase hexadecimal digits standing alone as a word. Each token is
 // returned once, in order of first appearance.
 func CommitNumberTokens(text string) []string {
+	const short, long = 7, 40
 	var tokens []string
 	var seen map[string]struct{}
-	start, hex := -1, true
-	flush := func(end int) {
-		if start >= 0 && hex && end-start >= 7 && end-start <= 40 {
-			token := text[start:end]
-			if _, dup := seen[token]; !dup {
-				if seen == nil {
-					seen = map[string]struct{}{}
-				}
-				seen[token] = struct{}{}
-				tokens = append(tokens, token)
-			}
+	// A token holds one of every 7 characters in a row, so most of the text
+	// is passed over.
+	for from := 0; from+short <= len(text); {
+		at := from + short - 1
+		for at >= from && commitNumberByte(text[at]) {
+			at--
 		}
-		start, hex = -1, true
-	}
-	for index, r := range text {
-		if r == '_' || unicode.IsLetter(r) || unicode.IsDigit(r) {
-			if start < 0 {
-				start = index
-			}
-			if !(r >= '0' && r <= '9') && !(r >= 'a' && r <= 'f') {
-				hex = false
-			}
+		if at >= from {
+			from = at + 1
 			continue
 		}
-		flush(index)
+		start, end := from, from+short
+		for end < len(text) && commitNumberByte(text[end]) {
+			end++
+		}
+		from = end
+		if end-start > long || wordEndsAt(text, start) || wordBeginsAt(text, end) {
+			continue
+		}
+		token := text[start:end]
+		if _, dup := seen[token]; !dup {
+			if seen == nil {
+				seen = map[string]struct{}{}
+			}
+			seen[token] = struct{}{}
+			tokens = append(tokens, token)
+		}
 	}
-	flush(len(text))
 	return tokens
+}
+
+func commitNumberByte(c byte) bool { return c >= '0' && c <= '9' || c >= 'a' && c <= 'f' }
+
+func wordRune(r rune) bool { return r == '_' || unicode.IsLetter(r) || unicode.IsDigit(r) }
+
+// wordEndsAt and wordBeginsAt say whether the character before at, or the
+// one at it, belongs to a word.
+func wordEndsAt(text string, at int) bool {
+	r, size := utf8.DecodeLastRuneInString(text[:at])
+	return size > 0 && wordRune(r)
+}
+
+func wordBeginsAt(text string, at int) bool {
+	r, size := utf8.DecodeRuneInString(text[at:])
+	return size > 0 && wordRune(r)
 }
 
 // BranchAt reads the branch a worktree was on at a time from its HEAD log.

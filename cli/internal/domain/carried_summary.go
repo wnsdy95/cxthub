@@ -405,9 +405,98 @@ func WithoutLocalPaths(text string, homes ...string) string {
 	for _, home := range append(append([]string(nil), homes...), wellKnownHomes...) {
 		text = withoutHome(text, home)
 	}
-	text = encodedFolderName.ReplaceAllString(text, "${1}<project>")
-	text = withoutAnyHome(driveHome, text)
-	return withoutAnyHome(unixHome, text)
+	// Each expression runs only where text holds what all its matches hold:
+	// -Users- or -home-; users, in any case, before a separator; or /home/.
+	// (?i) also takes a long s for s, so a text with one is searched whole.
+	if strings.Contains(text, "-Users-") || strings.Contains(text, "-home-") {
+		text = encodedFolderName.ReplaceAllString(text, "${1}<project>")
+	}
+	if strings.Contains(text, "\u017f") {
+		text = withoutAnyHome(driveHome, text)
+		return withoutAnyHome(unixHome, text)
+	}
+	text = withoutAnyHomeAt(driveHome, text, driveHomeAt)
+	return withoutAnyHomeAt(unixHome, text, unixHomeAt)
+}
+
+// driveHomeAt is where the first users folder begins that follows a drive's
+// colon, as in all that driveHome matches, or -1.
+func driveHomeAt(text string) int {
+	for from := 0; ; {
+		at := usersFolderAt(text[from:])
+		if at < 0 {
+			return -1
+		}
+		at += from
+		before := strings.TrimSuffix(text[:at], "/")
+		if len(before) == at {
+			before = strings.TrimSuffix(strings.TrimSuffix(before, `\`), `\`)
+		}
+		if len(before) < at && strings.HasSuffix(before, ":") {
+			return at
+		}
+		from = at + 1
+	}
+}
+
+// unixHomeAt is where the first users or /home folder begins that a path can
+// start at, as in all that unixHome matches, or -1: after no character of a
+// path, after //, or for users after a drive's letter.
+func unixHomeAt(text string) int {
+	starts := func(at int) bool {
+		return at == 0 || !pathByte(text[at-1]) || strings.HasSuffix(text[:at], "//")
+	}
+	home := -1
+	for from := 0; ; {
+		at := strings.Index(text[from:], "/home/")
+		if at < 0 {
+			break
+		}
+		if at += from; starts(at) {
+			home = at
+			break
+		}
+		from = at + 1
+	}
+	for from := 0; ; {
+		at := usersFolderAt(text[from:])
+		if at < 0 || home >= 0 && from+at > home {
+			return home
+		}
+		at += from
+		if at > 0 && text[at-1] == '/' && (starts(at-1) || at > 2 && asciiLetter(text[at-2]) && text[at-3] == '/') {
+			return at
+		}
+		from = at + 1
+	}
+}
+
+// withoutAnyHomeAt is withoutAnyHome run only on the words of text that at
+// finds something in; every match of home holds what at finds. A match holds
+// no white space but the one character before its path, and there the start
+// of a word stands for that character: it is kept as it is either way.
+func withoutAnyHomeAt(home *regexp.Regexp, text string, at func(string) int) string {
+	const space = " \t\n"
+	var out strings.Builder
+	last := 0
+	for from := 0; ; {
+		found := at(text[from:])
+		if found < 0 {
+			break
+		}
+		start, end := from+strings.LastIndexAny(text[from:from+found], space)+1, len(text)
+		if after := strings.IndexAny(text[from+found:], space); after >= 0 {
+			end = from + found + after
+		}
+		out.WriteString(text[last:start])
+		out.WriteString(withoutAnyHome(home, text[start:end]))
+		from, last = end, end
+	}
+	if last == 0 {
+		return text
+	}
+	out.WriteString(text[last:])
+	return out.String()
 }
 
 // sharedFolders are folders under /Users or C:\Users that hold no account:

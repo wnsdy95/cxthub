@@ -1,6 +1,7 @@
 # Suspected secrets
 
-Status: design. Nothing here is implemented yet. Baseline: `3f4ea2d`,
+Status: design. Phase 0, the count, is built (`cxt secrets suspected
+--count`); nothing else here is implemented yet. Baseline: `3f4ea2d`,
 2026-12-21. The decisions below were made by the owner; the open points are
 listed under [Open points](#open-points).
 
@@ -77,11 +78,55 @@ Counted without printing any string:
 |---|---|---|---|
 | One Claude Code session | 1.1 MB | 19 distinct entropy runs, every one a path | 0 |
 | This repository's tracked text files, standing in for files an agent reads | 18.6 MB | 412 entropy runs, 98 assignments | 148 + 9 by shape; 0 once strings the repository tracks are left out |
+| Phase 0 on one computer (958 Claude Code session files, 3.3 GB), four repositories | 41 sessions | 757 distinct strings, 701 of them random-looking | 130 in 11 sessions, 125 of them random-looking |
 
 Asking about every `strict` hit would mean about twenty questions per
 megabyte of conversation. With the filters, an ordinary session is expected to
 give none or a few. One session is not enough to say so; see
 [Open points](#open-points).
+
+### Time budget
+
+**Decided:** `cxt secrets suspected --count` finishes within 1 second in every
+repository, and every step of this design that runs at a hook or at upload
+stays within the same budget. The target was 3 seconds first.
+
+Most of the first count's 30 to 40 seconds went to finding a repository's
+sessions: every Claude Code session file on the computer was decoded, whatever
+folder it worked in. The count now decodes only the files whose working
+folders (their `"cwd"` fields, found by a scan of the bytes) are in the
+repository, and stops the scan of a file at the first folder that is.
+
+A file of the repository is read once. Each line is parsed in one pass, several
+lines at a time, and looked through for suspected strings while it is there;
+the sessions are then cut, and what was found in the records that count is put
+together. A line of an unusual shape is left to the full decoder, so the result
+is the same. The search runs its expressions only on the pieces of a text that
+hold a secret name, a key or a long mixed run. `git grep` looks only for the
+strings the filters before it leave and a single pass over the tracked files
+has seen. Git's reads that need nothing of each other run at the same time, and
+so do those of the Codex history.
+
+The settings and the values `.cxtsecrets` lists are read once, and one pass over
+a line looks for all of the listed values. Reading them for every line took
+most of the time in a repository that lists any.
+
+On synthetic data on 4 cores with a warm disk cache, with the same counts:
+
+| | First fast version | Now |
+|---|---:|---:|
+| 28 sessions and 84 sub-agents | 18.5 s | 2.5 s |
+| four sessions of 520 MB together | 30.2 s | 2.7 s |
+
+On a computer with real sessions, four repositories took 0.24 to 0.59 s once
+their files were in the disk cache. The first run in the largest one took 2.9 s.
+The count keeps no index and no cache on disk, so what is left grows with the
+session files on the computer: about 0.6 s of the 2.5 and 2.7 s above is reading
+4.4 GB of them and the Codex history to find the repository's own.
+
+The plan for phase 1 is that the step at upload looks only at the
+sessions being uploaded, which the collector has read already, so that it does
+not find sessions again; phase 1 has to measure that against the same budget.
 
 ## What is held while a question is open
 
@@ -360,7 +405,16 @@ The text for the later web setting:
 ## Phasing
 
 0. `cxt secrets suspected --count`: counts only, to measure false positives on
-   real sessions before anything is masked.
+   real sessions before anything is masked. Built: it reads Claude Code and
+   Codex sessions through the readers `cxt segments` uses, with `.cxtsecrets`
+   and local paths masked as on upload, and looks for suspected strings after
+   the standard patterns, so what it counts is what the step would ask about.
+   A value that holds a mark of the standard scrub (`API_TOKEN=«redacted:…»`)
+   is masked already and not counted. Values `.cxtsecrets` lists are masked
+   before it looks, so the `listed` column is normally zero; it counts only a
+   listed value that step leaves, such as one shorter than `secrets.minlen`.
+   What is left is broken down by where it was seen and, for random-looking
+   strings, by shape. It prints counts only; see [CLI](CLI.md#cxt-secrets).
 1. The CLI: the setting, the fourth masking step, the list of open questions,
    the hook line, `cxt secrets suspected`, reading answers from the records,
    remembered answers and `cxt secrets add --suspected`. Claude Code first.

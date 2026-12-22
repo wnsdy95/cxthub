@@ -34,6 +34,14 @@ type ClaudeContent struct {
 	// scrubWorkers bounds the workers that scrub parts; zero is as many as
 	// Go runs threads (WithScrubWorkers).
 	scrubWorkers int
+	// withoutPatternScrub leaves the pattern scrub out
+	// (WithoutPatternScrub).
+	withoutPatternScrub bool
+	// atOnce decodes the lines and converts the parts several at a time
+	// (ReadingAtOnce).
+	atOnce bool
+	// index says what the lines of files read before are.
+	index *ClaudeLineIndex
 }
 
 // NewClaudeContent creates the reader.
@@ -46,6 +54,32 @@ func NewClaudeContent() *ClaudeContent {
 // computer. Zero, the default, uses as many as Go runs threads.
 func (c *ClaudeContent) WithScrubWorkers(n int) *ClaudeContent {
 	c.scrubWorkers = n
+	return c
+}
+
+// WithoutPatternScrub reads the conversation with the values listed in
+// .cxtsecrets masked, as always, but without the pattern scrub and without
+// hiding local paths: what the count of suspected secrets reads, which applies
+// the steps it needs itself (capture.SuspectedInDoc). Nothing read so is
+// uploaded.
+func (c *ClaudeContent) WithoutPatternScrub() *ClaudeContent {
+	c.withoutPatternScrub = true
+	return c
+}
+
+// ReadingAtOnce decodes the lines of a session several at a time and converts
+// its parts beside each other, for the count of suspected secrets. The events
+// are the ones a read in turn gives; the envelope of each part says only what
+// that part's own records say, and nothing read so can be gone on from.
+func (c *ClaudeContent) ReadingAtOnce() *ClaudeContent {
+	c.atOnce = true
+	return c
+}
+
+// WithLineIndex takes what the lines of a file are from the index a
+// ClaudeRecords filled, for a file that has not changed since.
+func (c *ClaudeContent) WithLineIndex(index *ClaudeLineIndex) *ClaudeContent {
+	c.index = index
 	return c
 }
 
@@ -163,10 +197,13 @@ func (c *ClaudeContent) ReadSessionParts(ctx context.Context, repoRoot string, r
 	// Another Claude session's message keeps its words unless the
 	// repository's policy asks for the stub (segments.peer_messages off).
 	decoder := c.codec.WithPeerStubs(capture.LoadScrubOptions(repoRoot).PeerStubs)
+	if c.atOnce {
+		return c.partsAtOnce(ctx, repoRoot, records.ID, ids, cut, sealed, lines, decoder, events)
+	}
 	// The pattern scrub of each part runs beside the conversion of the parts
 	// after it; the parts are returned once every one is scrubbed.
 	parts := make([]domain.SessionPartRead, len(cut))
-	scrubber := newPartScrubber(parts, repoRoot, scrubWorkers(c.scrubWorkers, len(cut)))
+	scrubber := newPartScrubber(parts, repoRoot, scrubWorkers(c.scrubWorkers, len(cut)), c.withoutPatternScrub)
 	defer func() {
 		if scrubber != nil {
 			scrubber.wait()
@@ -176,26 +213,9 @@ func (c *ClaudeContent) ReadSessionParts(ctx context.Context, repoRoot string, r
 		if err := ctx.Err(); err != nil {
 			return domain.SessionPartsRead{}, err
 		}
-		var raw bytes.Buffer
-		for _, id := range ids[at : at+held] {
-			raw.Write(lines[id].lead)
-			raw.Write(lines[id].raw)
-		}
-		// The same two masking steps capture applies: the repository's listed
-		// secret values on the tool's bytes, then the pattern scrub on events.
-		scrubbed, _, err := capture.ScrubSecrets(raw.Bytes(), repoRoot)
+		doc, counts, err := convertClaudePart(ctx, repoRoot, records.ID, ids[at:at+held], lines, decoder, envelope, events)
 		if err != nil {
 			return domain.SessionPartsRead{}, err
-		}
-		doc, perLine, err := decoder.DecodeAppendCounted(ctx, scrubbed, envelope, events)
-		if err != nil {
-			return domain.SessionPartsRead{}, fmt.Errorf("session %s: %w", records.ID, err)
-		}
-		// The codec counts every line; a record's count takes in the lines
-		// queued before it.
-		counts, counted := foldLeadCounts(perLine, ids[at:at+held], lines)
-		if !counted {
-			return domain.SessionPartsRead{}, fmt.Errorf("session %s: the records were not converted line by line", records.ID)
 		}
 		envelope = doc.Envelope
 		events += len(doc.Events)
@@ -217,11 +237,77 @@ func (c *ClaudeContent) ReadSessionParts(ctx context.Context, repoRoot string, r
 	return out, nil
 }
 
+// convertClaudePart converts the records of one part, with the lines queued
+// before them, into events, and counts the events of each record.
+func convertClaudePart(ctx context.Context, repoRoot, session string, ids []string, lines map[string]claudeRecordLine, decoder *codec.ClaudeCodec, envelope domain.Envelope, events int) (domain.CIRDocument, []int, error) {
+	var raw bytes.Buffer
+	size := 0
+	for _, id := range ids {
+		size += len(lines[id].lead) + len(lines[id].raw)
+	}
+	raw.Grow(size)
+	for _, id := range ids {
+		raw.Write(lines[id].lead)
+		raw.Write(lines[id].raw)
+	}
+	// The same two masking steps capture applies: the repository's listed
+	// secret values on the tool's bytes, then the pattern scrub on events.
+	scrubbed, _, err := capture.ScrubSecrets(raw.Bytes(), repoRoot)
+	if err != nil {
+		return domain.CIRDocument{}, nil, err
+	}
+	doc, perLine, err := decoder.DecodeAppendCounted(ctx, scrubbed, envelope, events)
+	if err != nil {
+		return domain.CIRDocument{}, nil, fmt.Errorf("session %s: %w", session, err)
+	}
+	// The codec counts every line; a record's count takes in the lines
+	// queued before it.
+	counts, counted := foldLeadCounts(perLine, ids, lines)
+	if !counted {
+		return domain.CIRDocument{}, nil, fmt.Errorf("session %s: the records were not converted line by line", session)
+	}
+	return doc, counts, nil
+}
+
+// partsAtOnce converts the parts beside each other (ReadingAtOnce). Each is
+// scrubbed as it is converted; the events are numbered once all are there.
+func (c *ClaudeContent) partsAtOnce(ctx context.Context, repoRoot, session string, ids []string, cut []int, sealed bool, lines map[string]claudeRecordLine, decoder *codec.ClaudeCodec, events int) (domain.SessionPartsRead, error) {
+	parts, errs := make([]domain.SessionPartRead, len(cut)), make([]error, len(cut))
+	from := make([]int, len(cut))
+	for index := 1; index < len(cut); index++ {
+		from[index] = from[index-1] + cut[index-1]
+	}
+	claudeEach(len(cut), func(index int) {
+		if errs[index] = ctx.Err(); errs[index] != nil {
+			return
+		}
+		doc, counts, err := convertClaudePart(ctx, repoRoot, session, ids[from[index]:from[index]+cut[index]], lines, decoder, domain.Envelope{}, 0)
+		if err != nil {
+			errs[index] = err
+			return
+		}
+		if !c.withoutPatternScrub {
+			doc.Events = scrubPart(doc, repoRoot).Events
+		}
+		parts[index] = domain.SessionPartRead{Counts: counts, Events: doc.Events, Envelope: doc.Envelope, Sealed: sealed || index < len(cut)-1}
+	})
+	for index := range parts {
+		if errs[index] != nil {
+			return domain.SessionPartsRead{}, errs[index]
+		}
+		for at := range parts[index].Events {
+			parts[index].Events[at].Seq += events
+		}
+		events += len(parts[index].Events)
+	}
+	return domain.SessionPartsRead{Parts: parts}, nil
+}
+
 // linesInOrder reads the lines of the wanted records at or after start and
 // says whether every one of ids was found and each begins after the one
 // before it.
 func (c *ClaudeContent) linesInOrder(ctx context.Context, files []string, start claudeAt, wanted map[string]struct{}, ids []string) (map[string]claudeRecordLine, bool, error) {
-	lines, err := claudeRecordLines(ctx, files, start, wanted)
+	lines, err := claudeRecordLines(ctx, files, start, wanted, c.atOnce, c.index)
 	if err != nil {
 		return nil, false, err
 	}
@@ -240,14 +326,14 @@ func (c *ClaudeContent) linesInOrder(ctx context.Context, files []string, start 
 // records that begin at or after start, keyed by record identifier, each with
 // the queued lines read with it. The first line under an identifier, in the
 // first file that holds it, is the record, as in the reader that listed them.
-func claudeRecordLines(ctx context.Context, files []string, start claudeAt, wanted map[string]struct{}) (map[string]claudeRecordLine, error) {
+func claudeRecordLines(ctx context.Context, files []string, start claudeAt, wanted map[string]struct{}, atOnce bool, known *ClaudeLineIndex) (map[string]claudeRecordLine, error) {
 	lines := make(map[string]claudeRecordLine, len(wanted))
 	for index := start.file; index < len(files); index++ {
 		from := int64(0)
 		if index == start.file {
 			from = start.offset
 		}
-		if err := claudeFileRecordLines(ctx, files[index], claudeAt{file: index, offset: from}, wanted, lines); err != nil {
+		if err := claudeFileRecordLines(ctx, files[index], claudeAt{file: index, offset: from}, wanted, lines, atOnce, known); err != nil {
 			return nil, err
 		}
 	}
@@ -261,7 +347,7 @@ func claudeRecordLines(ctx context.Context, files []string, start claudeAt, want
 // apart only within one record's: a place to go on from is always after a
 // record line, so a read that goes on from there reads every lead it reaches
 // whole, and gives what a read from the start gives.
-func claudeFileRecordLines(ctx context.Context, path string, start claudeAt, wanted map[string]struct{}, lines map[string]claudeRecordLine) error {
+func claudeFileRecordLines(ctx context.Context, path string, start claudeAt, wanted map[string]struct{}, lines map[string]claudeRecordLine, atOnce bool, index *ClaudeLineIndex) error {
 	file, err := providerfs.OpenRegularFile(path)
 	if err != nil {
 		return err
@@ -270,11 +356,59 @@ func claudeFileRecordLines(ctx context.Context, path string, start claudeAt, wan
 	if _, err := file.Seek(start.offset, io.SeekStart); err != nil {
 		return err
 	}
-	reader := bufio.NewReaderSize(file, 1<<16)
 	offset := start.offset
 	var lead []byte
 	leads := 0
 	queued := map[string]struct{}{}
+	take := func(line []byte, peek claudePeek) {
+		begins := offset
+		offset += int64(len(line))
+		switch peek.kind {
+		case claudePeekQueued:
+			if _, dup := queued[peek.id]; dup && peek.id != "" {
+				return
+			}
+			queued[peek.id] = struct{}{}
+			lead, leads = append(lead, line...), leads+1
+		case claudePeekRecord:
+			// What was queued before a record goes with it, or with nothing.
+			held, heldLeads := lead, leads
+			lead, leads = nil, 0
+			clear(queued)
+			if _, want := wanted[peek.id]; !want {
+				return
+			}
+			if _, dup := lines[peek.id]; dup {
+				return
+			}
+			lines[peek.id] = claudeRecordLine{raw: line, at: claudeAt{file: start.file, offset: begins}, lead: held, leads: heldLeads}
+		}
+	}
+	if indexed, ok := index.of(path); ok && start.offset == 0 {
+		if held, ok := indexed.lines(path); ok {
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+			for number, line := range held {
+				take(line, indexed.peeks[number])
+			}
+			return nil
+		}
+	}
+	if atOnce {
+		return claudeWindows(file, claudeWindow, true, func(window [][]byte) error {
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+			peeks := make([]claudePeek, len(window))
+			claudeEachLine(window, func(index int) { peeks[index] = peekClaudeLine(window[index]) })
+			for index, line := range window {
+				take(line, peeks[index])
+			}
+			return nil
+		})
+	}
+	reader := bufio.NewReaderSize(file, 1<<16)
 	for number := 0; ; number++ {
 		if number%4096 == 0 {
 			if err := ctx.Err(); err != nil {
@@ -289,40 +423,44 @@ func claudeFileRecordLines(ctx context.Context, path string, start claudeAt, wan
 			}
 			return nil
 		}
-		begins := offset
-		offset += int64(len(line))
-		var entry claudeEntry
-		if json.Unmarshal(line, &entry) != nil {
-			continue
-		}
-		if entry.Type == "attachment" {
-			if !claudeQueuedCommand(line) {
-				continue
-			}
-			if _, dup := queued[entry.UUID]; dup && entry.UUID != "" {
-				continue
-			}
-			queued[entry.UUID] = struct{}{}
-			lead, leads = append(lead, line...), leads+1
-			continue
-		}
-		if !claudeListedRecord(entry) {
-			// No record to the reader that lists them: what was queued
-			// waits for the next one.
-			continue
-		}
-		// What was queued before a record goes with it, or with nothing.
-		held, heldLeads := lead, leads
-		lead, leads = nil, 0
-		clear(queued)
-		if _, want := wanted[entry.UUID]; !want {
-			continue
-		}
-		if _, dup := lines[entry.UUID]; dup {
-			continue
-		}
-		lines[entry.UUID] = claudeRecordLine{raw: line, at: claudeAt{file: start.file, offset: begins}, lead: held, leads: heldLeads}
+		take(line, peekClaudeLine(line))
 	}
+}
+
+// claudePeek is what a line is to the content reader, and its identifier.
+type claudePeek struct {
+	kind claudePeekKind
+	id   string
+}
+
+type claudePeekKind int
+
+const (
+	// claudePeekOther is no record to the reader that lists them: what was
+	// queued waits for the next one.
+	claudePeekOther claudePeekKind = iota
+	claudePeekQueued
+	claudePeekRecord
+)
+
+func peekClaudeLine(line []byte) claudePeek {
+	var entry claudeEntry
+	if json.Unmarshal(line, &entry) != nil {
+		return claudePeek{}
+	}
+	return peekClaudeEntry(line, entry)
+}
+
+func peekClaudeEntry(line []byte, entry claudeEntry) claudePeek {
+	switch {
+	case entry.Type == "attachment":
+		if claudeQueuedCommand(line) {
+			return claudePeek{claudePeekQueued, entry.UUID}
+		}
+	case claudeListedRecord(entry):
+		return claudePeek{claudePeekRecord, entry.UUID}
+	}
+	return claudePeek{}
 }
 
 // claudeListedRecord reports whether a line is a record to the reader that

@@ -1919,6 +1919,7 @@ hooks is not given them by `pull`.
 ```text
 cxt secrets push [-p <passphrase>] [--remember] [--rotate]
 cxt secrets pull [-p <passphrase>] [--remember] [--force]
+cxt secrets suspected --count [--json] [--timings]
 ```
 
 Encrypts or decrypts the repository's `.cxtsecrets` list locally. The
@@ -1950,6 +1951,31 @@ separate secure channel.
 
 The scrubber is defense in depth, not a credential-management system. Revoke
 any secret that may have entered a session.
+
+`suspected --count` counts the strings in this repository's Claude Code and
+Codex sessions that look like a secret but are neither masked by the
+configured `secrets.scrub` tier nor listed in `.cxtsecrets`. It reads the same
+records as `cxt segments` and needs no server or login; it writes and uploads
+nothing. For each kind of string (a secret-named `NAME=value`, a settings-style
+assignment, a random-looking string) it prints how many distinct strings were
+found, how many sessions hold them, and how many each filter leaves out in
+turn: path-like strings, stand-ins such as `<your-key>`, strings a file the
+repository tracks at HEAD already holds, and `.cxtsecrets` entries; then what
+is left and how many sessions it is left in. What is left is broken down by
+the first place in a conversation each string was seen in (a person's message,
+the agent's own text, a file the agent wrote, a command's output, a file the
+agent read, another tool's input or output), and the random-looking strings
+also by shape:
+
+- begins like a service key (`sk_`, `pk_`, `glpat-`, `AIza` and the like);
+- two or more words of letters only between separators, as in a test name;
+- no underscore or hyphen, as base64 or a hash is written;
+- anything else.
+
+`--json` prints the same counts as JSON (`"version": 2`). `--timings` prints
+how long each step took to standard error: step names, seconds and counts
+only. The command never prints a string, a part of one or a hash of one. See
+[Suspected secrets](https://github.com/wnsdy95/cxthub/blob/main/docs/SUSPECTED_SECRETS.md).
 
 ## Configuration
 

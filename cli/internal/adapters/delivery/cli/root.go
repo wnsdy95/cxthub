@@ -52,6 +52,9 @@ type Container struct {
 	Segments inbound.SegmentReporter
 	// SegmentUpload uploads that report to the repository's server, one report per session.
 	SegmentUpload inbound.SegmentUploader
+	// SuspectedCount counts the strings that look like secrets in the same
+	// sessions' conversations, without showing or writing any.
+	SuspectedCount inbound.SuspectedCounter
 	// SegmentCare finds and puts right what is wrong between the sessions on
 	// the server and the records on this computer.
 	SegmentCare inbound.SegmentCare
@@ -410,6 +413,15 @@ func Run(c *Container, args []string) error {
 		// Share .cxtsecrets with end-to-end encryption: push encrypts the local file for the server;
 		// pull decrypts server ciphertext into local .cxtsecrets. The passphrase never reaches the server.
 		sub := parsed.first()
+		if sub == "suspected" {
+			// Counts only; reads the records on this computer and needs no
+			// server, login or passphrase.
+			var counter inbound.SuspectedCounter
+			if c != nil {
+				counter = c.SuspectedCount
+			}
+			return RunSecretsSuspectedCount(ctx, counter, cwd, parsed.has("--json"), os.Stdout)
+		}
 		if sub != "push" && sub != "pull" {
 			return fmt.Errorf("usage: cxt secrets push|pull [-p <team passphrase>] [--remember] [--rotate] [--force (pull only)]")
 		}

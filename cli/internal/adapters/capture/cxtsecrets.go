@@ -131,44 +131,122 @@ func scrubValues(raw []byte, secrets []string, repoRoot string) []byte {
 	return raw
 }
 
-func scrubListed(raw []byte, secrets []string, repoRoot string) ([]byte, int) {
+// ListedSecrets returns a check for raw bytes that ScrubSecrets would change
+// in repoRoot. The bytes of a file can be asked about line by line: a listed
+// value holds no line end. The list and the settings are read once, here.
+func ListedSecrets(repoRoot string) (holds func(raw []byte) bool, err error) {
+	secrets, err := LoadSecrets(repoRoot)
+	if err != nil {
+		return nil, err
+	}
 	if len(secrets) == 0 {
-		return raw, 0
+		return func([]byte) bool { return false }, nil
 	}
-	secrets = append([]string(nil), secrets...)
-	opt := LoadScrubOptions(repoRoot)
-	redact := opt.Redact
-	if redact == "" {
-		redact = RedactedToken
-	}
-	minLen := opt.MinLen
+	// Something is replaced exactly when a form is in the bytes as they are:
+	// the first form that is there is found before anything has changed.
+	return anyOf(listedForms(secrets, LoadScrubOptions(repoRoot).MinLen)), nil
+}
+
+// listedForms are the bytes replaced for the listed values, in the order they
+// are replaced in: each value as it is and, where that differs, as JSON
+// escapes it. A value shorter than minLen (4 when it is not set) is left out,
+// so that not every other word is replaced.
+func listedForms(secrets []string, minLen int) [][]byte {
 	if minLen <= 0 {
 		minLen = 4
 	}
 	// Replace long values first — to prevent trailing parts from being exposed when shorter values are substrings of longer ones.
 	// (e.g., "secret" should be replaced before "secretvalue" to avoid leaving "value").
+	secrets = append([]string(nil), secrets...)
 	sort.Slice(secrets, func(i, j int) bool { return len(secrets[i]) > len(secrets[j]) })
-	n := 0
+	var forms [][]byte
 	for _, v := range secrets {
 		if len(v) < minLen {
-			continue // Prevent excessive replacements (ignore too short values)
+			continue
 		}
-		forms := []string{v}
+		forms = append(forms, []byte(v))
 		if enc, err := json.Marshal(v); err == nil {
 			if e := string(enc[1 : len(enc)-1]); e != v { // Remove quotes from JSON escaped string
-				forms = append(forms, e)
+				forms = append(forms, []byte(e))
 			}
-		}
-		for _, f := range forms {
-			c := bytes.Count(raw, []byte(f))
-			if c == 0 {
-				continue
-			}
-			raw = bytes.ReplaceAll(raw, []byte(f), []byte(redact))
-			n += c
 		}
 	}
+	return forms
+}
+
+func scrubListed(raw []byte, secrets []string, repoRoot string) ([]byte, int) {
+	if len(secrets) == 0 {
+		return raw, 0
+	}
+	opt := LoadScrubOptions(repoRoot)
+	redact := opt.Redact
+	if redact == "" {
+		redact = RedactedToken
+	}
+	n := 0
+	for _, form := range listedForms(secrets, opt.MinLen) {
+		c := bytes.Count(raw, form)
+		if c == 0 {
+			continue
+		}
+		raw = bytes.ReplaceAll(raw, form, []byte(redact))
+		n += c
+	}
 	return raw, n
+}
+
+// anyOf returns a check for bytes that hold one of forms. It looks for all of
+// them in one pass (Wu and Manber's search): the two bytes at the end of a
+// window as long as the shortest form say how far no form can end.
+func anyOf(forms [][]byte) func(raw []byte) bool {
+	if len(forms) == 0 {
+		return func([]byte) bool { return false }
+	}
+	shortest := len(forms[0])
+	for _, form := range forms {
+		shortest = min(shortest, len(form))
+	}
+	if shortest < 2 {
+		return func(raw []byte) bool {
+			for _, form := range forms {
+				if bytes.Contains(raw, form) {
+					return true
+				}
+			}
+			return false
+		}
+	}
+	pair := func(b []byte, end int) int { return int(b[end-1])<<8 | int(b[end]) }
+	furthest := min(shortest-1, 255)
+	var shift [1 << 16]uint8
+	for index := range shift {
+		shift[index] = uint8(furthest)
+	}
+	ending := map[int][][]byte{}
+	for _, form := range forms {
+		for end := 1; end < shortest; end++ {
+			at := pair(form, end)
+			shift[at] = uint8(min(int(shift[at]), shortest-1-end))
+		}
+		at := pair(form, shortest-1)
+		ending[at] = append(ending[at], form)
+	}
+	return func(raw []byte) bool {
+		for end := shortest - 1; end < len(raw); {
+			at := pair(raw, end)
+			if skip := int(shift[at]); skip > 0 {
+				end += skip
+				continue
+			}
+			for _, form := range ending[at] {
+				if bytes.HasPrefix(raw[end-shortest+1:], form) {
+					return true
+				}
+			}
+			end++
+		}
+		return false
+	}
 }
 
 // GenerateFromEnv extracts values from repoRoot/.env (= after the = sign) to create .cxtsecrets.

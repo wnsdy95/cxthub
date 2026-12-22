@@ -271,6 +271,19 @@ func claudeUserSpeaker(marks claudeMarks, sessionID, text string, peerStubs bool
 	return claudeUserWriter(marks, sessionID, text)
 }
 
+// ClaudeKeepsUserText says whether the text of a user record gives one user
+// message with that very text, whoever wrote it: it is no message of another
+// Claude session, which is kept in a frame or as a stub, and does not start
+// one. origin is the record's origin mark, if it has one. It may say false of
+// a text that is kept too.
+func ClaudeKeepsUserText(origin json.RawMessage, text string) bool {
+	if _, _, cross := claudeCrossSessionOf(readClaudeOrigin(origin), text); cross {
+		return false
+	}
+	_, _, started := claudeStartedMessage(text)
+	return !started
+}
+
 // claudeUserWriter says who wrote the text of a user record or a queued
 // message. The record's own marks decide first. Then the shared text rules
 // decide, for what carries no mark (older versions, and the kinds the tool

@@ -15,11 +15,20 @@ import (
 type SegmentReportService struct {
 	git     outbound.GitRecordSource
 	sources []outbound.SessionRecordSource
+	// atOnce reads the tools' records at the same time.
+	atOnce bool
 }
 
 // NewSegmentReportService creates the service over Git and the given tools.
 func NewSegmentReportService(git outbound.GitRecordSource, sources ...outbound.SessionRecordSource) *SegmentReportService {
 	return &SegmentReportService{git: git, sources: sources}
+}
+
+// ReadingAtOnce reads every tool's records at the same time. The inputs are
+// put together in the order of the tools, as reading them one by one does.
+func (s *SegmentReportService) ReadingAtOnce() *SegmentReportService {
+	s.atOnce = true
+	return s
 }
 
 var _ inbound.SegmentReporter = (*SegmentReportService)(nil)
@@ -44,8 +53,24 @@ func (s *SegmentReportService) read(ctx context.Context, cwd string) (domain.Seg
 		inputs.CommitFiles = commitFilesOf(ctx, source, git.Root)
 	}
 	scope := git.ScopeOf()
-	for _, source := range s.sources {
-		batch, err := source.ReadSessionRecords(ctx, scope)
+	batches := make([]domain.SessionRecordBatch, len(s.sources))
+	errs := make([]error, len(s.sources))
+	if s.atOnce {
+		var wg sync.WaitGroup
+		for index, source := range s.sources {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				batches[index], errs[index] = source.ReadSessionRecords(ctx, scope)
+			}()
+		}
+		wg.Wait()
+	}
+	for index, source := range s.sources {
+		if !s.atOnce {
+			batches[index], errs[index] = source.ReadSessionRecords(ctx, scope)
+		}
+		batch, err := batches[index], errs[index]
 		if err != nil {
 			return domain.SegmentInputs{}, err
 		}

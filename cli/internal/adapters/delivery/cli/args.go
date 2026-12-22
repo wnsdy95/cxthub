@@ -68,7 +68,7 @@ var commandArgSpecs = map[string]commandArgSpec{
 	"login":     {usage: "cxt login [token|-t <token>] [--server <server-url>]", maxArgs: 1, flags: commandFlags([]string{"-t", "--server"}, nil)},
 	"logout":    {usage: "cxt logout"},
 	"segments":  {usage: segmentsUsage, maxArgs: 3, flags: commandFlags([]string{"--at", "--branch", "--to"}, []string{"--json", "--yes", "--usage", "--drop-missing"})},
-	"secrets":   {usage: "cxt secrets push|pull [-p <passphrase>] [--remember] [--rotate (push only)] [--force (pull only)]", minArgs: 1, maxArgs: 1, flags: commandFlags([]string{"-p"}, []string{"--remember", "--rotate", "--force"})},
+	"secrets":   {usage: "cxt secrets push|pull [-p <passphrase>] [--remember] [--rotate (push only)] [--force (pull only)] | cxt secrets suspected --count [--json] [--timings]", minArgs: 1, maxArgs: 1, flags: commandFlags([]string{"-p"}, []string{"--remember", "--rotate", "--force", "--count", "--json", "--timings"})},
 	"settings":  {usage: "cxt settings pull|list|restore [n]", minArgs: 1, maxArgs: 2},
 	"hooks":     {usage: "cxt hooks install|uninstall [--user]", minArgs: 1, maxArgs: 1, flags: commandFlags(nil, []string{"--user"})},
 	"hook":      {usage: "cxt hook --provider claude|codex --event <event>", flags: commandFlags([]string{"--provider", "--event"}, nil)},
@@ -334,7 +334,9 @@ func validateCommand(cmd string, p *parsedCommand, spec commandArgSpec) error {
 			valid = false
 		}
 	case "secrets":
-		valid = sub == "push" && only("-p", "--remember", "--rotate") || sub == "pull" && only("-p", "--remember", "--force")
+		_, count := flags["--count"]
+		valid = sub == "push" && only("-p", "--remember", "--rotate") || sub == "pull" && only("-p", "--remember", "--force") ||
+			sub == "suspected" && count && only("--count", "--json", "--timings")
 	case "settings":
 		switch sub {
 		case "list":
