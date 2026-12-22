@@ -141,7 +141,7 @@ func TestRemoteGitReadHTTP(t *testing.T) {
 			{Number: 2, Title: "Second", State: domain.RemotePullMerged, HeadRef: "topic", HeadSHA: a, BaseRef: "main", MergeSHA: b, Fork: true, Commits: []string{a}, Truncated: false, UpdatedAt: synced},
 			{Number: 1, Title: "First", State: domain.RemotePullOpen, HeadRef: "other", HeadSHA: b, BaseRef: "main", UpdatedAt: synced},
 		},
-		Commits: []domain.RemoteCommit{commit, root}, Next: &next}
+		Commits: []domain.RemoteCommit{commit, root}, Next: &next, Copies: map[string][]string{a: {b}}}
 	response = bpHTTP(t, handler, http.MethodGet, base+"/remote-git?limit=2", "", true)
 	if response.Code != 200 {
 		t.Fatalf("status=%d: %s", response.Code, response.Body.String())
@@ -167,11 +167,11 @@ func TestRemoteGitReadHTTP(t *testing.T) {
 	if first.DefaultBranch != "main" || !first.SyncedAt.Equal(synced) || !reflect.DeepEqual(first.Branches, backend.page.Branches) || first.Next != next.String() || len(first.Pulls) != 2 || len(first.Commits) != 2 {
 		t.Fatalf("the first page: %+v", first)
 	}
-	if got := string(first.Commits[0]); got != `{"sha":"`+a+`","parents":["`+b+`"],"author_name":"Author","authored_at":"2031-01-02T02:00:00Z","committed_at":"2031-01-02T02:59:00Z","subject":"A subject","head":"`+a+`"}` {
+	if got := string(first.Commits[0]); got != `{"sha":"`+a+`","parents":["`+b+`"],"author_name":"Author","authored_at":"2031-01-02T02:00:00Z","committed_at":"2031-01-02T02:59:00Z","subject":"A subject","head":"`+a+`","copies":["`+b+`"]}` {
 		t.Fatalf("a commit: %s", got)
 	}
-	if got := string(first.Commits[1]); !strings.Contains(got, `"parents":[]`) || strings.Contains(got, `"head"`) {
-		t.Fatalf("a commit without parents, stored with no push the server saw: %s", got)
+	if got := string(first.Commits[1]); !strings.Contains(got, `"parents":[]`) || strings.Contains(got, `"head"`) || strings.Contains(got, `"copies"`) {
+		t.Fatalf("a commit without parents or copies, stored with no push the server saw: %s", got)
 	}
 	if got := string(first.Pulls[0]); got != `{"number":2,"title":"Second","state":"merged","head_ref":"topic","head_sha":"`+a+`","base_ref":"main","merge_sha":"`+b+`","fork":true,"commits":["`+a+`"],"truncated":false,"updated_at":"2031-01-02T03:00:00Z"}` {
 		t.Fatalf("a merged pull request: %s", got)

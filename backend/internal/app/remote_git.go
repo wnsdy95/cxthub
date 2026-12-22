@@ -97,6 +97,9 @@ func (s *Service) ReadRemoteGit(ctx context.Context, repo domain.ContentHash, be
 			page.Next = &next
 		}
 		page.Commits = commits
+		if page.Copies, err = remoteCommitCopies(bound, store, repo, commits); err != nil {
+			return domain.RemoteGitPage{}, err
+		}
 		return page, nil
 	})
 	if err != nil {
@@ -110,6 +113,49 @@ func (s *Service) ReadRemoteGit(ctx context.Context, repo domain.ContentHash, be
 		}
 	}
 	return page, nil
+}
+
+// remoteCommitCopies names, for each commit of a page, the other stored
+// commits of the repository with its key, in one lookup for the whole page.
+// It reads only what the remote list holds: a commit only a session report
+// names is never among them, so a copy is a commit the same reader may read
+// on another page of this list. Only commit numbers are given out.
+func remoteCommitCopies(ctx context.Context, store outbound.RemoteGitStore, repo domain.ContentHash, commits []domain.RemoteCommit) (map[string][]string, error) {
+	keys := make([]domain.RemoteCommitKey, 0, len(commits))
+	for _, commit := range commits {
+		if key, ok := commit.CopyKey(); ok {
+			keys = append(keys, key)
+		}
+	}
+	copies := map[string][]string{}
+	if len(keys) == 0 {
+		return copies, nil
+	}
+	found, err := store.FindRemoteCommitCopies(ctx, repo, keys)
+	if err != nil {
+		return nil, err
+	}
+	byKey := map[domain.RemoteCommitKey][]string{}
+	for _, commit := range found {
+		key := commit.Key()
+		byKey[key] = append(byKey[key], commit.SHA)
+	}
+	for _, commit := range commits {
+		key, ok := commit.CopyKey()
+		if !ok {
+			continue
+		}
+		for _, sha := range byKey[key] {
+			if sha == commit.SHA {
+				continue
+			}
+			if len(copies[commit.SHA]) == domain.RemoteCommitCopyLimit {
+				break
+			}
+			copies[commit.SHA] = append(copies[commit.SHA], sha)
+		}
+	}
+	return copies, nil
 }
 
 // RequestRemoteGitRefresh asks for the provider to be read again soon. It

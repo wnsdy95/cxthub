@@ -7,7 +7,7 @@
 // and the notes written where no session explains it.
 // A session opens as its whole conversation with a divider where each
 // segment begins.
-import { createContext, useContext, useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
+import { createContext, Fragment, useContext, useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
 import { navigate, type AnchoredSelection } from '../route';
 import type { AnchoredNote, AnchoredNoteTarget, AnchoredSearchHit, AnchoredSessionSummary, AnchoredSummary, PushCollector, RemotePull, Repo } from '../types';
 import {
@@ -20,6 +20,7 @@ import {
   type AnchoredBranchUse, type AnchoredCommitRow, type AnchoredHeldEntry, type AnchoredHeldGroup, type AnchoredIndex, type AnchoredRemote,
 } from '../anchoredSessions';
 import { layoutGitGraph, type GitRow } from '../anchoredGraph';
+import { GRAPH_STYLE } from '../anchoredGraphStyle';
 import { computerText, hiddenComputerText } from '../computerName';
 import { collectorLabel, commitOrigin, mayRename, originNoteState, waitingPushes, ownFailingCollectors, pushOriginsByHead, type CommitOrigin } from '../pushOrigins';
 import { CollectorName, CollectorNaming, useCollectorText, WaitingSection, type CollectorContext } from './CollectorWaiting';
@@ -39,9 +40,6 @@ type AnchoredHref = (selection?: AnchoredSelection) => string;
 /** Whether the reader is a member: one who has sessions and worktrees of their own and may write notes. */
 const Member = createContext(true);
 const COMMIT_STEP = 100;
-const LANE = 14;
-const ROW = 46;
-const LANE_COLORS = ['#16181d', '#2e7d5b', '#8250df', '#b4452c', '#0969da', '#bf8700'];
 /** How cxt is installed, as the README and the landing page give it. */
 const CXT_INSTALL = 'curl -fsSL https://raw.githubusercontent.com/wnsdy95/cxthub/main/distrib/install | sh';
 /** The same on Windows, in PowerShell. */
@@ -371,19 +369,36 @@ function Failure({ message, error, retry }: { message: string; error: Error; ret
   );
 }
 
+const { lane: LANE, row: ROW } = GRAPH_STYLE;
 const laneX = (lane: number) => lane * LANE + LANE / 2;
-const laneColor = (lane: number) => LANE_COLORS[lane % LANE_COLORS.length];
+const laneColor = (lane: number) => GRAPH_STYLE.laneColors[lane % GRAPH_STYLE.laneColors.length];
 
-/** The dash of a line that only joins a squash or rebase merge to the branch it came from. */
-const JOINED_DASH = '4 3';
-const dash = (soft: boolean | undefined) => (soft ? JOINED_DASH : undefined);
+const dash = (soft: boolean | undefined) => (soft ? GRAPH_STYLE.joinDash : undefined);
+
+/** The node of a commit: a dot; a ring around a dot where lines merge, with a small mark for a squash or rebase merge; hollow where the remote lacks it. */
+function CommitNode({ x, y, color, missing, merge, squash }: { x: number; y: number; color: string; missing: boolean; merge: boolean; squash: boolean }) {
+  const { node, squashMark } = GRAPH_STYLE;
+  if (missing) return <circle cx={x} cy={y} r={node.missingRadius} fill="var(--bg)" stroke={color} strokeWidth={node.missingWidth} strokeDasharray={node.missingDash} />;
+  if (!merge) return <circle cx={x} cy={y} r={node.radius} fill={color} />;
+  const mx = x + squashMark.dx, my = y + squashMark.dy, size = squashMark.size;
+  return (
+    <g data-node={squash ? 'squash' : 'merge'}>
+      <circle cx={x} cy={y} r={node.mergeRadius - node.mergeRing / 2} fill="var(--bg)" stroke={color} strokeWidth={node.mergeRing} />
+      <circle cx={x} cy={y} r={node.mergeDot} fill={color} />
+      {squash && <path d={`M ${mx} ${my - size} L ${mx + size} ${my} L ${mx} ${my + size} L ${mx - size} ${my} Z`} fill={color} />}
+    </g>
+  );
+}
 
 /**
  * The lanes of one row: the lines passing by, those meeting at the commit, and
- * those leaving it. A dotted line is no Git parent: it leads from a commit a
- * pull request was merged as to the newest commit of the branch it came from.
+ * those leaving it. A pull request merged by squash or rebase leaves on a solid
+ * line, as a merged branch does. A dotted line is no Git parent: it leads from
+ * a commit to an earlier version of it, which a rebase or a force-push left, or
+ * to the commit it was cherry-picked from. The row's text says each of these.
  */
-function Lanes({ row, width, missing }: { row: GitRow<AnchoredCommitRow>; width: number; missing: boolean }) {
+function Lanes({ row, width, missing, height = ROW }: { row: GitRow<AnchoredCommitRow>; width: number; missing: boolean; height?: number }) {
+  // The node stays level with the subject and meta line; a taller row only draws its lines on below.
   const mid = ROW / 2, x = laneX(row.lane);
   const lines: ReactNode[] = [];
   row.incoming.forEach((waiting, lane) => {
@@ -392,27 +407,51 @@ function Lanes({ row, width, missing }: { row: GitRow<AnchoredCommitRow>; width:
     if (waiting !== row.node.sha) {
       // A line passing by can turn solid here, where a commit of this row reaches the same commit by a parent of its own.
       const bottom = row.outgoingSoft[lane] ?? top;
-      if (top === bottom) lines.push(<line key={`pass${lane}`} x1={laneX(lane)} y1={0} x2={laneX(lane)} y2={ROW} stroke={laneColor(lane)} strokeDasharray={dash(top)} />);
+      if (top === bottom) lines.push(<line key={`pass${lane}`} x1={laneX(lane)} y1={0} x2={laneX(lane)} y2={height} stroke={laneColor(lane)} strokeDasharray={dash(top)} />);
       else {
         lines.push(<line key={`pass${lane}`} x1={laneX(lane)} y1={0} x2={laneX(lane)} y2={mid} stroke={laneColor(lane)} strokeDasharray={dash(top)} />);
-        lines.push(<line key={`pass${lane}b`} x1={laneX(lane)} y1={mid} x2={laneX(lane)} y2={ROW} stroke={laneColor(lane)} strokeDasharray={dash(bottom)} />);
+        lines.push(<line key={`pass${lane}b`} x1={laneX(lane)} y1={mid} x2={laneX(lane)} y2={height} stroke={laneColor(lane)} strokeDasharray={dash(bottom)} />);
       }
     } else if (lane === row.lane) lines.push(<line key="in" x1={x} y1={0} x2={x} y2={mid} stroke={laneColor(lane)} strokeDasharray={dash(top)} />);
     else lines.push(<path key={`join${lane}`} d={`M ${laneX(lane)} 0 C ${laneX(lane)} ${mid} ${x} ${mid * 0.4} ${x} ${mid}`} stroke={laneColor(lane)} fill="none" strokeDasharray={dash(top)} />);
   });
-  if (row.outgoing[row.lane] != null) lines.push(<line key="out" x1={x} y1={mid} x2={x} y2={ROW} stroke={laneColor(row.lane)} strokeDasharray={dash(row.outgoingSoft[row.lane])} />);
-  else if (row.cut) lines.push(<line key="cut" x1={x} y1={mid} x2={x} y2={ROW} stroke={laneColor(row.lane)} strokeDasharray="2 3" />);
+  if (row.outgoing[row.lane] != null) lines.push(<line key="out" x1={x} y1={mid} x2={x} y2={height} stroke={laneColor(row.lane)} strokeDasharray={dash(row.outgoingSoft[row.lane])} />);
+  else if (row.cut) lines.push(<line key="cut" x1={x} y1={mid} x2={x} y2={height} stroke={laneColor(row.lane)} strokeDasharray={GRAPH_STYLE.cutDash} />);
   for (const lane of row.branchesOut) {
-    lines.push(<path key={`fork${lane}`} d={`M ${x} ${mid} C ${laneX(lane)} ${mid * 1.6} ${laneX(lane)} ${mid} ${laneX(lane)} ${ROW}`} stroke={laneColor(lane)} fill="none"
-      strokeDasharray={dash(row.softOut.includes(lane))} data-joined={row.softOut.includes(lane) || undefined} />);
+    const soft = row.softOut.includes(lane);
+    lines.push(<path key={`fork${lane}`} d={`M ${x} ${mid} C ${laneX(lane)} ${mid * 1.6} ${laneX(lane)} ${mid} ${laneX(lane)} ${height}`} stroke={laneColor(lane)} fill="none"
+      strokeDasharray={dash(soft)} data-joined={soft || undefined} data-merged={(!soft && row.mergedOut.includes(lane)) || undefined} />);
   }
+  const commit = row.node;
+  const squash = Boolean(commit.mergedFrom?.length);
   return (
-    <svg className="anchor-lanes" width={width} height={ROW} aria-hidden="true">
+    <svg className="anchor-lanes" width={width} height={height} aria-hidden="true" strokeWidth={GRAPH_STYLE.lineWidth}>
       {lines}
-      {missing
-        ? <circle cx={x} cy={mid} r={3.5} fill="var(--bg)" stroke={laneColor(row.lane)} strokeWidth={1.5} strokeDasharray="2.5 2" />
-        : <circle cx={x} cy={mid} r={4} fill={laneColor(row.lane)} />}
+      <CommitNode x={x} y={mid} color={laneColor(row.lane)} missing={missing} merge={squash || commit.parents.length > 1} squash={squash} />
     </svg>
+  );
+}
+
+/** What a rebase, a force-push or a cherry-pick made of a commit, in words, each other commit linked. */
+function CopyRelations({ commit, href, detail = false }: { commit: AnchoredCommitRow; href: AnchoredHref; detail?: boolean }) {
+  const t = useT();
+  const link = (sha: string) => <AppLink key={sha} href={href({ kind: 'commit', sha })} data-relation-to={sha}><code>{anchoredShortSha(sha)}</code></AppLink>;
+  // A row also carries a shorter label, shown in its place when the row is too narrow for the whole one.
+  const parts: [string, string, string[], string?][] = [];
+  if (commit.rebasedAs) parts.push(['rebased', t('anchored.rebasedAs'), [commit.rebasedAs]]);
+  if (commit.pickedAs?.length) parts.push(['picked-as', t('anchored.pickedAs'), commit.pickedAs, t('anchored.pickedAsShort')]);
+  if (commit.pickedFrom) parts.push(['picked-from', t('anchored.pickedFrom'), [commit.pickedFrom], t('anchored.pickedFromShort')]);
+  // The commit that stands for earlier versions says so where it is opened.
+  if (detail && commit.earlier?.length) parts.push(['earlier', t('anchored.earlierVersion'), commit.earlier]);
+  if (parts.length === 0) return null;
+  return (
+    <>
+      {parts.map(([kind, label, shas, short]) => (
+        <span key={kind} className="anchor-relation" data-relation={kind}>
+          {detail || !short || short === label ? label : <><span className="anchor-relation-long">{label}</span><span className="anchor-relation-short">{short}</span></>}{' '}{shas.map((sha, index) => <Fragment key={sha}>{index > 0 && ', '}{link(sha)}</Fragment>)}
+        </span>
+      ))}
+    </>
   );
 }
 
@@ -454,15 +493,22 @@ function AnchoredCommits({ index, origins, selected, base, highlighted, marked, 
           const origin = none && sessionsRead ? commitOrigin(origins, commit.pushHead) : undefined;
           // Where its segments were worked, kind by kind; the row is a link, so the session's address is on the commit's page.
           const worked = anchoredCommitWorkedIn(commit.links);
+          // What a rebase or a cherry-pick made of the commit is said on a line of its own below the meta line, so that
+          // neither cuts the other: the row grows by that line, and its lanes with it.
+          const related = Boolean(commit.rebasedAs || commit.pickedAs?.length || commit.pickedFrom);
           return (
-            <li key={commit.sha}>
-              <AppLink className={`anchor-commit${on ? ' on' : ''}${highlighted.includes(commit.sha) ? ' hl' : ''}${marked.includes(commit.sha) ? ' in' : ''}`}
-                href={href({ kind: 'commit', sha: commit.sha, ...(base ? { base } : {}) })} aria-current={on ? 'true' : undefined} data-commit={commit.sha} data-lane={row.lane}>
-                <Lanes row={row} width={width} missing={missing} />
+            <li key={commit.sha} className="anchor-commit-row">
+              <AppLink className={`anchor-commit${related ? ' has-rel' : ''}${on ? ' on' : ''}${highlighted.includes(commit.sha) ? ' hl' : ''}${marked.includes(commit.sha) ? ' in' : ''}`}
+                href={href({ kind: 'commit', sha: commit.sha, ...(base ? { base } : {}) })} aria-current={on ? 'true' : undefined} data-commit={commit.sha} data-lane={row.lane}
+                style={related ? { height: ROW + GRAPH_STYLE.relationLine } : undefined}>
+                <Lanes row={row} width={width} missing={missing} height={related ? ROW + GRAPH_STYLE.relationLine : ROW} />
                 <span className="anchor-commit-text">
                   <span className="anchor-commit-subject">
                     {commit.heads.map(name => <span key={name} className="ref-badge branch">{name}</span>)}
-                    {commit.merged !== undefined && <span className="ref-badge">#{commit.merged}</span>}
+                    {/* A pull request merged by squash or rebase says so in words where the graph draws it merged. */}
+                    {commit.merged !== undefined && (commit.mergeKind
+                      ? <span className="ref-badge" data-merge={commit.mergeKind}>{t(commit.mergeKind === 'rebase' ? 'anchored.mergedRebase' : 'anchored.mergedSquash', { number: commit.merged, count: commit.mergedCommits ?? 0 })}</span>
+                      : <span className="ref-badge">#{commit.merged}</span>)}
                     {commit.sha === base && <span className="ref-badge pending">{t('anchored.compareBase')}</span>}
                     {commit.subject || t('anchored.noSubject')}
                   </span>
@@ -483,6 +529,8 @@ function AnchoredCommits({ index, origins, selected, base, highlighted, marked, 
                   </span>
                 </span>
               </AppLink>
+              {/* Below the row's text, but beside the row's own link in the markup: a link holds no other link. */}
+              {related && <span className="anchor-commit-rel" style={{ left: width + 14, top: ROW - 2, height: GRAPH_STYLE.relationLine, lineHeight: `${GRAPH_STYLE.relationLine}px` }}><CopyRelations commit={commit} href={href} /></span>}
             </li>
           );
         })}
@@ -755,6 +803,14 @@ function CommitDetail({ repo, index, notes, sha, base, href, onHighlight, origin
           {commit.heads.map(name => <AppLink key={name} className="ref-badge branch" href={href({ kind: 'branch', name })}>{name}</AppLink>)}
           {commit.pulls.map(number => index.pulls.find(pull => pull.number === number)).map(pull => pull && <PullLink key={pull.number} pull={pull} href={href} />)}
         </p>
+      )}
+      {commit?.mergeKind && commit.merged !== undefined && (
+        <p className="anchor-card-meta" data-merge={commit.mergeKind}>
+          {t(commit.mergeKind === 'rebase' ? 'anchored.mergedRebase' : 'anchored.mergedSquash', { number: commit.merged, count: commit.mergedCommits ?? 0 })}
+        </p>
+      )}
+      {commit && (commit.rebasedAs || commit.pickedAs?.length || commit.pickedFrom || commit.earlier?.length) && (
+        <p className="anchor-card-meta anchor-relations"><CopyRelations commit={commit} href={href} detail /></p>
       )}
       <div className="anchor-compare-bar">
         {base

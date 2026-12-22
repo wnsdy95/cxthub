@@ -1225,7 +1225,22 @@ details.memory-box > summary { cursor: pointer; color: var(--purple); list-style
 .anchor-split { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 20px; align-items: start; }
 .anchor-commit { display: flex; align-items: center; gap: 8px; height: 46px; padding: 0 8px 0 4px; border-left: 2px solid transparent; color: var(--text); text-decoration: none; }
 .anchor-lanes { flex: none; }
-.anchor-lanes line, .anchor-lanes path { stroke-width: 1.6; }
+/* The graph's line width, colors and dashes are set in anchoredGraphStyle.ts. */
+/* A row that says what a rebase or a cherry-pick made of its commit is taller by that line (relationLine), set
+   below its text and beside the row's own link, which holds no other link. */
+.anchor-commit-row { position: relative; }
+.anchor-commit.has-rel { align-items: flex-start; }
+.anchor-commit.has-rel .anchor-commit-text { padding-top: 5px; }
+/* Nothing on the line is cut: when the line is narrow a cherry-pick takes its shorter label, and a relation that still
+   does not fit moves whole onto a next line, which is not shown (the row's text and the open commit still say it). */
+.anchor-commit-rel { position: absolute; right: 8px; display: flex; flex-wrap: wrap; gap: 4px 12px; overflow: hidden;
+  container-type: inline-size; color: var(--muted); font-size: 0.72rem; white-space: nowrap; }
+.anchor-relation-short { display: none; }
+@container (max-width: 190px) {
+  .anchor-relation-long { display: none; }
+  .anchor-relation-short { display: inline; }
+}
+.anchor-relations { display: flex; flex-wrap: wrap; gap: 4px 12px; }
 .anchor-commit-text { min-width: 0; flex: 1; }
 .anchor-commit .ref-badge { margin-right: 6px; }
 .anchor-commit.in { background: rgba(46, 125, 91, 0.08); }
@@ -1262,11 +1277,13 @@ details.memory-box > summary { cursor: pointer; color: var(--purple); list-style
 .anchor-commit.hl { border-left-color: #d29922; background: rgba(210, 153, 34, 0.1); }
 .anchor-commit.on.hl { border-left-color: var(--ink); }
 .anchor-commit-subject { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 0.86rem; }
-.anchor-commit-meta { display: flex; align-items: center; gap: 8px; min-width: 0; overflow: hidden; white-space: nowrap; color: var(--muted); font-size: 0.72rem; }
+/* The line holds one line of items: an item that does not fit moves whole onto a next line, which is not shown, so
+   no item is cut mid-word. */
+.anchor-commit-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; height: 18px; min-width: 0; overflow: hidden; white-space: nowrap; color: var(--muted); font-size: 0.72rem; }
 .anchor-commit-meta > * { flex: none; }
 /* Where a commit without a session was pushed from is the last thing on its line, cut with an ellipsis when the line
    is too narrow, not mid-word. */
-.anchor-commit-meta [data-origin] { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.anchor-commit-meta [data-origin] { flex: 1 1 0; min-width: min(8ch, 100%); overflow: hidden; text-overflow: ellipsis; }
 /* The number of sessions that came through a merge commit's pull request is never cut. The pull request they came
    through, which the subject also names, takes only what is left of the line and is cut with an ellipsis; when even
    the number does not fit, the commit's short name gives way to it, also with an ellipsis. */

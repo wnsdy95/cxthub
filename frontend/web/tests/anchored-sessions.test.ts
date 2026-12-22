@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import {
   anchoredBranchCommits, anchoredCompare, anchoredKey, anchoredNotesFor, anchoredOpenStarts, anchoredPartIndex, anchoredPartners, anchoredParts, anchoredSegmentCommits, anchoredStart,
   anchoredHeldClock, anchoredSessionTitle, anchoredSnippet, anchoredStream, buildAnchoredIndex, HELD_STALE_MS,
-  type AnchoredHeld, type AnchoredRemote,
+  type AnchoredHeld, type AnchoredIndex, type AnchoredRemote,
 } from '../src/anchoredSessions';
 import type { AnchoredNote, AnchoredSessionBody, AnchoredSessionSummary, BranchLifetime, RemoteCommit } from '../src/types';
 
@@ -594,7 +594,7 @@ test('notes are found by exactly the target they were written about', () => {
   assert.deepEqual(found({ kind: 'commit', commit: sha('f') }), []);
 });
 
-test('a pull request merged by squash joins its branch to the commit it became; a merge commit needs no join', () => {
+test('a pull request merged by squash is drawn merged into the commit it became; a merge commit needs nothing more', () => {
   const commit = (letter: string, minute: number, ...parents: string[]): RemoteCommit =>
     ({ sha: sha(letter), parents: parents.map(sha), author_name: 'Dev', authored_at: at(minute), committed_at: at(minute), subject: letter });
   const pull = (number: number, head: string, merged: string, extra: Record<string, unknown> = {}) =>
@@ -606,11 +606,13 @@ test('a pull request merged by squash joins its branch to the commit it became; 
   } as unknown as AnchoredRemote;
   const index = buildAnchoredIndex([], [], { remote });
   const row = (letter: string) => index.commits.find(entry => entry.sha === sha(letter))!;
-  assert.deepEqual(row('s').joined, [sha('f')], 'the squash commit joins the branch it came from');
-  assert.equal(row('s').merged, 1);
-  assert.equal(row('m').joined, undefined, 'a merge commit already has the branch as a parent');
-  assert.equal(row('o').joined, undefined, 'a fork lives in another repository, and a commit does not join itself');
-  assert.equal(row('a').joined, undefined, 'only a merged pull request joins');
+  assert.deepEqual(row('s').mergedFrom, [sha('f')], 'the squash commit is merged from the branch it came from');
+  assert.equal(row('s').joined, undefined, 'not by a dotted line');
+  assert.deepEqual([row('s').merged, row('s').mergeKind, row('s').mergedCommits], [1, 'squash', 1]);
+  assert.equal(row('m').mergedFrom, undefined, 'a merge commit already has the branch as a parent');
+  assert.equal(row('m').mergeKind, undefined);
+  assert.equal(row('o').mergedFrom, undefined, 'a fork lives in another repository, and a commit does not merge itself');
+  assert.equal(row('a').mergedFrom, undefined, 'only a merged pull request is drawn merged');
 
   // A merge commit that only a session report names has no known parents yet: it is not joined.
   const report = summary('local-merge', { segments: 1, commits: [{ sha: sha('l'), segment_no: 1, rule: 'printed-number', subject: 'Merge feature', created_at: at(9), on_remote: true }] });
@@ -618,7 +620,7 @@ test('a pull request merged by squash joins its branch to the commit it became; 
   const merge = local.commits.find(entry => entry.sha === sha('l'))!;
   assert.equal(merge.remote, false);
   assert.equal(merge.merged, 6);
-  assert.equal(merge.joined, undefined, 'its parents are not known, so a join could stand where a parent is');
+  assert.equal(merge.mergedFrom, undefined, 'its parents are not known, so the branch could be one of them');
 });
 
 test('a commit a pull request was merged as is named with the sessions of the pull request\'s commits, each once', () => {
@@ -696,4 +698,100 @@ test('a search snippet is read as text, with each place the query was found set 
   assert.deepEqual(parts.filter(part => part.found).map(part => part.text), ['Retry', 'retry'], 'every place is found, whatever its case');
   assert.deepEqual(anchoredSnippet('a b', 'x'), [{ text: 'a b', found: false }]);
   assert.deepEqual(anchoredSnippet('ab', 'a'), [{ text: 'ab', found: false }], 'a query too short to search marks nothing');
+});
+
+test('a rebase merge is told from a squash by what the commit kept of the branch\'s newest commit', () => {
+  const commit = (letter: string, minute: number, subject: string, authored: number, parents: string[], copies?: string[]): RemoteCommit =>
+    ({ sha: sha(letter), parents: parents.map(sha), author_name: 'Dev', authored_at: at(authored), committed_at: at(minute), subject,
+      ...(copies ? { copies: copies.map(sha) } : {}) });
+  const pull = (number: number, head: string, merged: string, commits: string[]) =>
+    ({ number, title: `pull ${number}`, state: 'merged', head_ref: `b${number}`, head_sha: sha(head), base_ref: 'main', merge_sha: sha(merged), commits: commits.map(sha), updated_at: at(50) });
+  // Pull request 1 (b1, b2) was merged by rebase as c1, c2; pull request 2 (d) by squash as s.
+  const commits = [commit('a', 1, 'start', 1, []), commit('1', 2, 'one', 2, ['a']), commit('2', 3, 'two', 3, ['1']), commit('c', 4, 'one', 2, ['a']),
+    commit('e', 5, 'two', 3, ['c']), commit('d', 6, 'fix', 6, ['a']), commit('f', 7, 'fix (#2)', 7, ['e'])];
+  const remote = { default_branch: 'main', synced_at: at(58), branches: [{ name: 'main', sha: sha('f') }], commits,
+    pulls: [pull(1, '2', 'e', ['1', '2']), pull(2, 'd', 'f', ['d'])] } as unknown as AnchoredRemote;
+  const row = (index: AnchoredIndex, letter: string) => index.commitBySha.get(sha(letter))!;
+  // A server from before the copies: the two commits are compared.
+  const compared = buildAnchoredIndex([], [], { remote });
+  assert.deepEqual([row(compared, 'e').mergeKind, row(compared, 'e').mergedCommits, row(compared, 'e').mergedFrom], ['rebase', 2, [sha('2')]]);
+  assert.deepEqual([row(compared, 'f').mergeKind, row(compared, 'f').mergedFrom], ['squash', [sha('d')]]);
+  for (const letter of ['1', '2', 'c', 'e']) assert.equal(row(compared, letter).rebasedAs ?? row(compared, letter).pickedFrom ?? row(compared, letter).joined, undefined,
+    'without the server\'s copies nothing is said of copies');
+  // The branch's newest commit is not listed: the server's copies tell.
+  const told = buildAnchoredIndex([], [], { remote: { ...remote, commits: commits.filter(entry => entry.sha !== sha('2')).map(entry => entry.sha === sha('e') ? { ...entry, copies: [sha('2')] } : entry) } as unknown as AnchoredRemote });
+  assert.equal(row(told, 'e').mergeKind, 'rebase');
+  // With the copies the server sends, the commits of the merged pull request are not said to be rebased: the merge stands for them.
+  const withCopies = buildAnchoredIndex([], [], { remote: { ...remote, commits: commits.map(entry => ({ ...entry,
+    copies: ({ [sha('1')]: [sha('c')], [sha('c')]: [sha('1')], [sha('2')]: [sha('e')], [sha('e')]: [sha('2')] } as Record<string, string[]>)[entry.sha] })) } as unknown as AnchoredRemote });
+  for (const letter of ['1', '2', 'c', 'e']) {
+    const entry = row(withCopies, letter);
+    assert.deepEqual([entry.rebasedAs, entry.pickedAs, entry.pickedFrom, entry.earlier, entry.joined], [undefined, undefined, undefined, undefined, undefined], letter);
+  }
+});
+
+test('copies the server names are told apart: an earlier version a rebase left, or a cherry-pick from a commit a branch still holds', () => {
+  const commit = (letter: string, minute: number, parents: string[], copies: string[] = []): RemoteCommit =>
+    ({ sha: sha(letter), parents: parents.map(sha), author_name: 'Dev', authored_at: at(1), committed_at: at(minute), subject: letter,
+      ...(copies.length ? { copies: copies.map(sha) } : {}) });
+  // topic was a - 1 - 2 and was rebased onto b as 3 - 4 (3 copies 1, 4 copies 2). fix (a - p) was cherry-picked onto main as q.
+  const remote = {
+    default_branch: 'main', synced_at: at(58),
+    branches: [{ name: 'main', sha: sha('q') }, { name: 'topic', sha: sha('4') }, { name: 'fix', sha: sha('p') }],
+    commits: [commit('a', 1, []), commit('1', 2, ['a'], ['3']), commit('2', 3, ['1'], ['4']), commit('p', 4, ['a'], ['e']), commit('b', 5, ['a']),
+      commit('3', 6, ['b'], ['1']), commit('4', 7, ['3'], ['2']), commit('e', 8, ['b'], ['p']), commit('q', 9, ['e'])],
+    pulls: [],
+  } as unknown as AnchoredRemote;
+  const index = buildAnchoredIndex([], [], { remote });
+  const row = (letter: string) => index.commitBySha.get(sha(letter))!;
+  assert.deepEqual([row('1').rebasedAs, row('2').rebasedAs], [sha('3'), sha('4')], 'each earlier commit names the copy that stands for it now');
+  assert.deepEqual([row('3').earlier, row('4').earlier], [[sha('1')], [sha('2')]]);
+  assert.deepEqual(row('4').joined, [sha('2')], 'only the newest earlier commit is joined, where its lane ends');
+  assert.equal(row('3').joined, undefined, 'an earlier commit with a later one on top of it is not joined');
+  assert.deepEqual(row('p').pickedAs, [sha('e')], 'fix still holds p: e was cherry-picked from it');
+  assert.equal(row('e').pickedFrom, sha('p'));
+  assert.deepEqual(row('e').joined, [sha('p')], 'the copy is joined to its original, and both lanes go on');
+  assert.equal(row('p').rebasedAs, undefined);
+  assert.equal(row('3').rebasedAs, undefined, 'the later copy is no earlier version');
+
+  // Once the branch is gone, its commit and a copy elsewhere read as a rebase. A copy a branch holds stands for the
+  // commit before a newer one no branch holds.
+  const gone = buildAnchoredIndex([], [], { remote: { ...remote, branches: (remote.branches as { name: string; sha: string }[]).filter(branch => branch.name !== 'fix') } as unknown as AnchoredRemote });
+  assert.deepEqual([gone.commitBySha.get(sha('p'))!.rebasedAs, gone.commitBySha.get(sha('p'))!.pickedAs], [sha('e'), undefined]);
+  const twice = buildAnchoredIndex([], [], { remote: { ...remote, commits: [...(remote.commits as RemoteCommit[]).map(entry => entry.sha === sha('2') ? { ...entry, copies: [sha('4'), sha('5')] } : entry),
+    commit('5', 10, ['1'], ['2'])] } as unknown as AnchoredRemote });
+  assert.equal(twice.commitBySha.get(sha('2'))!.rebasedAs, sha('4'), 'the copy topic holds, not the newer one no branch holds');
+});
+
+test('where the commits read so far cannot tell whether a branch holds the original, no lane ends: both go on', () => {
+  const commit = (letter: string, minute: number, parents: string[], copies: string[] = []): RemoteCommit =>
+    ({ sha: sha(letter), parents: parents.map(sha), author_name: 'Dev', authored_at: at(1), committed_at: at(minute), subject: letter,
+      ...(copies.length ? { copies: copies.map(sha) } : {}) });
+  // fix: a - p - x - h, cherry-picked p onto main as e. The page read so far holds h but not x, which is below it.
+  const commits = [commit('a', 1, []), commit('p', 2, ['a'], ['e']), commit('x', 3, ['p']), commit('h', 4, ['x']), commit('b', 5, ['a']), commit('e', 6, ['b'], ['p'])];
+  const branches = [{ name: 'main', sha: sha('e') }, { name: 'fix', sha: sha('h') }];
+  const index = (listed: RemoteCommit[], heads = branches) => buildAnchoredIndex([], [], { remote: { default_branch: 'main', synced_at: at(58), branches: heads, pulls: [], commits: listed } as unknown as AnchoredRemote });
+  const row = (built: AnchoredIndex, letter: string) => built.commitBySha.get(sha(letter))!;
+  const whole = index(commits);
+  assert.deepEqual([row(whole, 'p').pickedAs, row(whole, 'p').rebasedAs], [[sha('e')], undefined], 'fix holds p');
+
+  const gap = index(commits.filter(entry => entry.sha !== sha('x')));
+  assert.deepEqual([row(gap, 'p').pickedAs, row(gap, 'p').rebasedAs], [[sha('e')], undefined], 'fix may hold p beyond what was read: its lane does not end');
+  assert.equal(row(gap, 'e').pickedFrom, sha('p'));
+  assert.deepEqual(row(gap, 'e').joined, [sha('p')]);
+  // The layout keeps the lane of p going on above it.
+  assert.equal(row(gap, 'e').earlier, undefined);
+
+  // A branch head that is not read yet may hold p too.
+  const unread = index(commits.filter(entry => ![sha('x'), sha('h')].includes(entry.sha)));
+  assert.deepEqual([row(unread, 'p').pickedAs, row(unread, 'p').rebasedAs], [[sha('e')], undefined]);
+
+  // Once fix is gone and everything below the heads is read, p is an earlier version: rebased as e.
+  const gone = index(commits, [branches[0]]);
+  assert.deepEqual([row(gone, 'p').rebasedAs, row(gone, 'p').pickedAs], [sha('e'), undefined]);
+  // A gap below a commit made before p cannot lead to p: what was read tells. A gap below one made after it can.
+  const older = index([commit('a', 1, ['y']), ...commits.slice(1)], [branches[0]]);
+  assert.deepEqual([row(older, 'p').rebasedAs, row(older, 'p').pickedAs], [sha('e'), undefined], 'the missing y is a parent of a, committed before p');
+  const newer = index([commit('a', 1, []), commit('p', 2, ['a'], ['e']), commit('b', 5, ['a']), commit('e', 6, ['b', 'z'], ['p'])], [branches[0]]);
+  assert.deepEqual([row(newer, 'p').rebasedAs, row(newer, 'p').pickedAs], [undefined, [sha('e')]], 'the missing z, a parent of e, may lead to p');
 });

@@ -426,3 +426,54 @@ func TestPGViewRevisionMovesWhenAReadOfTheGitHostEnds(t *testing.T) {
 		t.Fatalf("the mark of what is no repository: %v", err)
 	}
 }
+
+// The page names each commit's copies from the stored commits of its own
+// repository alone, in one lookup for the page, also on PostgreSQL.
+func TestPGRemoteGitPageNamesTheCopiesOfEachCommit(t *testing.T) {
+	service, storage, repo := remoteGitPG(t)
+	_, _, other := remoteGitPG(t)
+	ctx := systemTestContext()
+	provider := newRemoteGitTestProvider(100)
+	base := provider.chain(2, "")
+	earlier := provider.commit(base)
+	provider.heads["main"], provider.heads["topic"] = base, earlier
+	worker, err := NewRemoteGitSync(RemoteGitSyncConfig{Metadata: storage, Blobs: storage, Repositories: storage, Reader: provider})
+	if err != nil {
+		t.Fatal(err)
+	}
+	clock := remoteGitTestTime(100000)
+	worker.now = func() time.Time { return clock }
+	if err := worker.SyncRemoteGit(context.Background(), repo); err != nil {
+		t.Fatal(err)
+	}
+	// topic is rebased onto a newer main and force-pushed.
+	newer := provider.commit(base)
+	rebased := provider.copyOf(earlier, newer)
+	provider.heads["main"], provider.heads["topic"] = newer, rebased
+	clock = clock.Add(time.Hour)
+	if err := service.RequestRemoteGitRefresh(ctx, repo); err != nil {
+		t.Fatal(err)
+	}
+	clock = clock.Add(domain.RemoteGitRequestSpacing)
+	if err := worker.SyncRemoteGit(context.Background(), repo); err != nil {
+		t.Fatal(err)
+	}
+	// Another repository holds a commit with the same key.
+	foreign := provider.commits[earlier]
+	foreign.SHA, foreign.Parents = remoteGitTestSHA(0x777), nil
+	if _, err := storage.PutRemoteCommits(ctx, other, []domain.RemoteCommit{foreign}); err != nil {
+		t.Fatal(err)
+	}
+	page, err := service.ReadRemoteGit(ctx, repo, domain.RemoteCommitCursor{}, domain.RemoteGitPageLimit)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := map[string][]string{earlier: {rebased}, rebased: {earlier}}; !reflect.DeepEqual(page.Copies, want) {
+		t.Fatalf("copies: %v, want %v", page.Copies, want)
+	}
+	// A page that holds only the copy still names the earlier version on a later page.
+	first, err := service.ReadRemoteGit(ctx, repo, domain.RemoteCommitCursor{}, 1)
+	if err != nil || len(first.Commits) != 1 || first.Commits[0].SHA != rebased || !reflect.DeepEqual(first.Copies, map[string][]string{rebased: {earlier}}) {
+		t.Fatalf("the first page: %+v %v", first, err)
+	}
+}

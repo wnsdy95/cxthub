@@ -52,29 +52,108 @@ test('a branch holds the commits its base does not have yet', () => {
   assert.deepEqual(commitsNotOn(window, 'f2', 'd'), { shas: ['f2', 'f1'], complete: false });
 });
 
-test('a squash merge is joined to the branch it came from by a dotted lane, and reachability ignores it', () => {
+test('a squash merge is drawn as a merge: the branch meets the commit it became on a solid line and ends there', () => {
   // main: a - s (pull request of f1 - f2, merged by squash as s); the branch keeps f2 as its newest commit.
-  const squashed = [node('a', 1), node('f1', 2, 'a'), node('f2', 3, 'f1'), { ...node('s', 4, 'a'), joined: ['f2'] }];
-  const { rows } = layoutGitGraph(squashed, 's');
-  const shape = Object.fromEntries(rows.map(row => [row.node.sha, { lane: row.lane, out: row.branchesOut, soft: row.softOut, merges: row.mergesIn }]));
+  const squashed = [node('a', 1), node('f1', 2, 'a'), node('f2', 3, 'f1'), { ...node('s', 4, 'a'), mergedFrom: ['f2'] }];
+  const { rows, laneCount } = layoutGitGraph(squashed, 's');
+  assert.equal(laneCount, 2);
+  const shape = Object.fromEntries(rows.map(row => [row.node.sha, { lane: row.lane, out: row.branchesOut, merged: row.mergedOut, soft: row.softOut, merges: row.mergesIn }]));
   assert.deepEqual(shape, {
-    s: { lane: 0, out: [1], soft: [1], merges: [] },
-    f2: { lane: 1, out: [], soft: [], merges: [] },
-    f1: { lane: 1, out: [], soft: [], merges: [] },
-    a: { lane: 0, out: [], soft: [], merges: [1] },
+    s: { lane: 0, out: [1], merged: [1], soft: [], merges: [] },
+    f2: { lane: 1, out: [], merged: [], soft: [], merges: [] },
+    f1: { lane: 1, out: [], merged: [], soft: [], merges: [] },
+    a: { lane: 0, out: [], merged: [], soft: [], merges: [1] },
   });
-  const [s, f2, f1] = rows;
-  assert.deepEqual(s.outgoingSoft, [false, true], 'from the squash commit down to the branch the lane is dotted');
-  assert.deepEqual(f2.incomingSoft, [false, true]);
-  assert.deepEqual(f2.outgoingSoft, [false, false], 'below the branch its own parents are solid lines');
-  assert.deepEqual(f1.incomingSoft, [false, false]);
-  assert.equal(rows.some(row => row.cut), false);
+  const [s, f2] = rows;
+  assert.deepEqual(s.incoming, ['s'], 'nothing of the branch is drawn above the commit it became');
+  assert.deepEqual(s.outgoingSoft, [false, false], 'the line from the squash commit down to the branch is solid');
+  assert.deepEqual(f2.incoming, ['a', 'f2']);
+  assert.equal(rows.some(row => row.cut || row.incomingSoft.some(Boolean)), false);
   const byId = new Map(squashed.map(entry => [entry.sha, entry]));
-  assert.deepEqual(commitsNotOn(byId, 'f2', 's'), { shas: ['f2', 'f1'], complete: true }, 'the squashed branch is not reachable from main');
+  assert.deepEqual(commitsNotOn(byId, 'f2', 's'), { shas: ['f2', 'f1'], complete: true }, 'Git reachability ignores the squash: the branch is not reachable from main');
+});
+
+test('a rebase merge is drawn the same way: the copied commits on main, the branch meeting the last of them', () => {
+  // main: a - b1' - b2' (pull request of b1 - b2, merged by rebase; b2' is what it was merged as).
+  const history = [node('a', 1), node('b1', 2, 'a'), node('b2', 3, 'b1'), node('c1', 4, 'a'), { ...node('c2', 5, 'c1'), mergedFrom: ['b2'] }];
+  const { rows } = layoutGitGraph(history, 'c2');
+  const shape = Object.fromEntries(rows.map(row => [row.node.sha, [row.lane, row.mergedOut, row.mergesIn]]));
+  assert.deepEqual(shape, { c2: [0, [1], []], c1: [0, [], []], b2: [1, [], []], b1: [1, [], []], a: [0, [], [1]] });
+  assert.deepEqual(rows[0].incoming, ['c2'], 'the branch does not go on above the merge');
+});
+
+test('a branch that merged main into itself before it was squashed meets main twice, and its lane ends at the squash', () => {
+  // main: a - m1 - s; the branch: a - f1 - fm (merge of m1) ; the pull request was squashed as s.
+  const history = [node('a', 1), node('f1', 2, 'a'), node('m1', 3, 'a'), node('fm', 4, 'f1', 'm1'), { ...node('s', 5, 'm1'), mergedFrom: ['fm'] }];
+  const { rows } = layoutGitGraph(history, 's');
+  const shape = Object.fromEntries(rows.map(row => [row.node.sha, [row.lane, row.branchesOut, row.mergedOut, row.mergesIn]]));
+  assert.deepEqual(shape, {
+    s: [0, [1], [1], []],
+    fm: [1, [0], [], []],
+    m1: [0, [], [], []],
+    f1: [1, [], [], []],
+    a: [0, [], [], [1]],
+  }, 'the branch reaches main\'s lane at m1 by its own merge, and ends at s by the squash');
+  assert.deepEqual(rows[0].incoming, ['s']);
+});
+
+test('an open branch keeps its lane up to its newest commit', () => {
+  const history = [node('a', 1), node('t1', 2, 'a'), node('t2', 3, 't1'), node('b', 4, 'a')];
+  const { rows } = layoutGitGraph(history, 'b');
+  const shape = Object.fromEntries(rows.map(row => [row.node.sha, [row.lane, row.mergesIn, row.mergedOut]]));
+  assert.deepEqual(shape, { b: [0, [], []], t2: [1, [], []], t1: [1, [], []], a: [0, [1], []] });
+  assert.deepEqual(rows[1].incoming, ['a'], 'the open branch begins at its newest commit');
+});
+
+test('a rebased branch keeps its earlier version on a lane that ends at the copy on a dotted line', () => {
+  // The branch was a - e1 - e2; it was rebased onto b as b - r1 - r2. r2 joined e2, the newest earlier commit.
+  const history = [node('a', 1), node('e1', 2, 'a'), node('e2', 3, 'e1'), node('b', 4, 'a'), node('r1', 5, 'b'), { ...node('r2', 6, 'r1'), joined: ['e2'] }];
+  const { rows } = layoutGitGraph(history, 'b');
+  const shape = Object.fromEntries(rows.map(row => [row.node.sha, [row.lane, row.softOut, row.mergedOut]]));
+  assert.deepEqual(shape, { r2: [1, [2], []], r1: [1, [], []], b: [0, [], []], e2: [2, [], []], e1: [2, [], []], a: [0, [], []] });
+  assert.deepEqual(rows.find(row => row.node.sha === 'a')!.mergesIn, [2], 'the earlier version began at a');
+  const r2 = rows[0];
+  assert.deepEqual(r2.incoming, ['b'], 'nothing of the earlier version is drawn above its copy');
+  assert.equal(r2.outgoingSoft[2], true, 'the earlier lane leaves the copy dotted');
+  const e2 = rows.find(row => row.node.sha === 'e2')!;
+  assert.equal(e2.incomingSoft[2], true);
+  assert.equal(e2.outgoingSoft[2], false, 'below the newest earlier commit its own history is solid');
+  const byId = new Map(history.map(entry => [entry.sha, entry]));
+  assert.deepEqual(commitsNotOn(byId, 'r2', 'b'), { shas: ['r2', 'r1'], complete: true }, 'reachability ignores the dotted line');
+});
+
+test('a cherry-picked commit is joined to its original on a dotted line, and both lanes go on', () => {
+  // fix: a - p - q (still a branch); main: a - b - p' - c, p' cherry-picked from p.
+  const history = [node('a', 1), node('p', 2, 'a'), node('b', 3, 'a'), node('q', 4, 'p'), { ...node('pc', 5, 'b'), joined: ['p'] }, node('c', 6, 'pc')];
+  const { rows } = layoutGitGraph(history, 'c');
+  const shape = Object.fromEntries(rows.map(row => [row.node.sha, [row.lane, row.softOut, row.mergesIn]]));
+  assert.deepEqual(shape, { c: [0, [], []], pc: [0, [1], []], q: [2, [], []], b: [0, [], []], p: [2, [], [1]], a: [0, [], [2]] });
+  const pc = rows.find(row => row.node.sha === 'pc')!;
+  assert.deepEqual(pc.outgoing, ['b', 'p'], 'main goes on below the copy, and a dotted line leaves it for the original');
+  assert.deepEqual(pc.outgoingSoft, [false, true]);
+  const q = rows.find(row => row.node.sha === 'q')!;
+  assert.deepEqual(q.outgoing, ['b', 'p', 'p'], 'the original\'s branch goes on above it, on a solid lane of its own');
+  assert.deepEqual(q.outgoingSoft, [false, true, false]);
+  const p = rows.find(row => row.node.sha === 'p')!;
+  assert.deepEqual(p.mergesIn, [1], 'the dotted line ends at the original');
+});
+
+test('a merge that would close a loop is left out; a dotted join is dropped first', () => {
+  // s was merged from f2, and joined x; x was made on top of s, so the join loops, but the merge does not.
+  const history = [node('a', 1), node('f2', 2, 'a'), { ...node('s', 3, 'a'), mergedFrom: ['f2'], joined: ['x'] }, node('x', 4, 's')];
+  const { rows } = layoutGitGraph(history, 's');
+  assert.equal(rows.length, history.length);
+  assert.equal(rows.some(row => row.softOut.length > 0), false, 'the looping join is left out');
+  assert.deepEqual(rows.find(row => row.node.sha === 's')!.mergedOut.length, 1, 'the merge is still drawn');
+  // A merge that itself loops leaves the plain graph.
+  const looped = [node('a', 1), { ...node('s', 2, 'a'), mergedFrom: ['f2'] }, node('f2', 3, 's')];
+  const plain = layoutGitGraph(looped);
+  assert.equal(plain.rows.length, looped.length);
+  assert.equal(plain.rows.some(row => row.mergedOut.length > 0), false);
 });
 
 test('a joined commit that a real line already reaches only adds a dotted curve', () => {
-  // c is a child of f2 above s: the lane to f2 is a line of its own, and stays solid.
+  // s joined f2 (a copy of it); c is a child of f2 above s: the lane to f2 is a line of its own, and stays solid.
   const history = [node('a', 1), node('f2', 2, 'a'), { ...node('s', 3, 'a'), joined: ['f2'] }, node('c', 4, 'f2')];
   const { rows } = layoutGitGraph(history, 's');
   const s = rows.find(row => row.node.sha === 's')!;
