@@ -19,8 +19,10 @@
 -- any more. A membership someone else gave has no row here, and one whose
 -- role was changed by hand has manual_at: neither is ended by a group. A
 -- person of the second kind who left the last group that gave the
--- membership has left_at, until an owner removes or keeps them. The rows go
--- with the membership they record.
+-- membership has left_at, until an owner removes or keeps them. One that an
+-- undo restored has restored_at: it stays although no group gives it, until a
+-- mapped group gives it again and so manages it again. The rows go with the
+-- membership they record.
 --
 -- identity_group_changes holds one row for each change of a group or a
 -- mapping that gave or ended access. Changes of one group, with one cause and
@@ -67,6 +69,7 @@ CREATE TABLE identity_group_grants (
   manual_at timestamptz,
   left_at timestamptz,
   left_group text,
+  restored_at timestamptz,
   FOREIGN KEY (organization_id, user_id) REFERENCES organization_memberships(organization_id, user_id) ON DELETE CASCADE,
   FOREIGN KEY (team_id, user_id) REFERENCES team_memberships(team_id, user_id) ON DELETE CASCADE,
   CHECK (left_at IS NULL OR manual_at IS NOT NULL)
@@ -81,13 +84,22 @@ CREATE TABLE identity_group_changes (
   group_id text NOT NULL,
   group_name text NOT NULL,
   mapping_id text,
-  cause text NOT NULL CHECK (cause IN ('members', 'group_deleted', 'mapping_created', 'mapping_removed', 'identity')),
+  cause text NOT NULL CHECK (cause IN ('members', 'group_deleted', 'mapping_created', 'mapping_removed', 'identity', 'organization_restored')),
   actor text NOT NULL,
   account text NOT NULL,
   created_at timestamptz NOT NULL,
   given bigint NOT NULL DEFAULT 0 CHECK (given >= 0),
   ended bigint NOT NULL DEFAULT 0 CHECK (ended >= 0),
+  -- When it last took somebody in or changed access. The owners are told of
+  -- a large loss once that is some minutes ago; what follows after the e-mail
+  -- is another change.
+  changed_at timestamptz NOT NULL,
   notified_at timestamptz,
+  -- An undo works in steps: when it began, how many memberships it had to
+  -- settle and how many are left.
+  undo_started_at timestamptz,
+  undo_total bigint NOT NULL DEFAULT 0 CHECK (undo_total >= 0),
+  undo_left bigint NOT NULL DEFAULT 0 CHECK (undo_left >= 0),
   undone_at timestamptz,
   undone_by text,
   CHECK ((undone_at IS NULL) = (undone_by IS NULL))

@@ -29,8 +29,10 @@ const (
 	// cause and actor, count as one.
 	IdentityGroupChangeWindow = time.Hour
 	// IdentityGroupNotice is how many people lose access by one change
-	// before the enterprise's owners are told.
+	// before the enterprise's owners are told, once nothing was added to it
+	// for IdentityGroupQuiet: a provider may send one request per person.
 	IdentityGroupNotice = 20
+	IdentityGroupQuiet  = 5 * time.Minute
 	// IdentityGroupChangesShown is how many changes, and IdentityGroupStaysShown
 	// how many people who stayed behind, the settings list.
 	IdentityGroupChangesShown = 100
@@ -45,8 +47,12 @@ const (
 	IdentityGroupDeleted        IdentityGroupCause = "group_deleted"
 	IdentityGroupMappingCreated IdentityGroupCause = "mapping_created"
 	IdentityGroupMappingRemoved IdentityGroupCause = "mapping_removed"
-	// IdentityGroupIdentity: a person's identity was linked or activated.
+	// IdentityGroupIdentity: a person's identity was linked or activated, or
+	// the person was added to or removed from the enterprise by hand.
 	IdentityGroupIdentity IdentityGroupCause = "identity"
+	// IdentityGroupOrganizationRestored: a deleted organization came back,
+	// and its groups may have changed meanwhile.
+	IdentityGroupOrganizationRestored IdentityGroupCause = "organization_restored"
 )
 
 // IdentityGroupMapping gives the people of a group membership of an
@@ -57,6 +63,7 @@ type IdentityGroupMapping struct {
 	GroupID        string    `json:"group_id"`
 	OrganizationID string    `json:"organization_id"`
 	TeamID         string    `json:"team_id,omitempty"`
+	TeamName       string    `json:"team_name,omitempty"`
 	CreatedBy      string    `json:"created_by"`
 	CreatedAt      time.Time `json:"created_at"`
 }
@@ -75,13 +82,20 @@ type IdentityGroupChange struct {
 	Cause        IdentityGroupCause `json:"cause"`
 	// Actor is who the enterprise's audit log names, Account the account an
 	// organization's log does.
-	Actor     string     `json:"actor"`
-	Account   string     `json:"-"`
-	CreatedAt time.Time  `json:"created_at"`
-	Given     int        `json:"given"`
-	Ended     int        `json:"ended"`
-	UndoneAt  *time.Time `json:"undone_at,omitempty"`
-	UndoneBy  string     `json:"undone_by,omitempty"`
+	Actor     string    `json:"actor"`
+	Account   string    `json:"-"`
+	CreatedAt time.Time `json:"created_at"`
+	Given     int       `json:"given"`
+	Ended     int       `json:"ended"`
+	// Pending: people still wait for it to take effect. It cannot be undone yet.
+	Pending bool `json:"pending"`
+	// UndoStartedAt is set once an undo restored something. UndoLeft of its
+	// UndoTotal memberships are not settled yet.
+	UndoStartedAt *time.Time `json:"undo_started_at,omitempty"`
+	UndoTotal     int        `json:"undo_total"`
+	UndoLeft      int        `json:"undo_left"`
+	UndoneAt      *time.Time `json:"undone_at,omitempty"`
+	UndoneBy      string     `json:"undone_by,omitempty"`
 }
 
 // IdentityGroupAccess is one membership a group gave or ended.
@@ -109,6 +123,7 @@ type IdentityGroupStepResult struct {
 type IdentityGroupStay struct {
 	OrganizationID string    `json:"organization_id"`
 	TeamID         string    `json:"team_id,omitempty"`
+	TeamName       string    `json:"team_name,omitempty"`
 	UserID         string    `json:"user_id"`
 	Role           string    `json:"role"`
 	GroupName      string    `json:"group_name"`
@@ -132,7 +147,8 @@ type IdentityGroupPreview struct {
 
 // IdentityGroupRestored is what an undo did, in memberships. The others were
 // skipped: Already a member, Deactivated by the company, team or
-// organization Gone, or in an organization the owner does Not own.
+// organization Gone, or in an organization the owner does Not own. Total and
+// Left are of the whole undo, the other counts of one request.
 type IdentityGroupRestored struct {
 	Organizations int  `json:"organizations"`
 	Teams         int  `json:"teams"`
@@ -140,5 +156,7 @@ type IdentityGroupRestored struct {
 	Deactivated   int  `json:"deactivated"`
 	Gone          int  `json:"gone"`
 	NotOwned      int  `json:"not_owned"`
+	Total         int  `json:"total"`
+	Left          int  `json:"left"`
 	More          bool `json:"more"`
 }

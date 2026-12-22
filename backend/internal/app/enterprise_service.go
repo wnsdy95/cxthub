@@ -230,7 +230,10 @@ func (s *IdentityService) UpdateEnterpriseMember(ctx context.Context, user, id, 
 		if err = st.PutEnterpriseMember(ctx, domain.EnterpriseMembership{EnterpriseID: id, UserID: target, Role: next, CreatedAt: time.Now().UTC()}); err != nil {
 			return err
 		}
-		return s.enterpriseAudit(ctx, id, user, "enterprise.member.updated", target)
+		if err = s.enterpriseAudit(ctx, id, user, "enterprise.member.updated", target); err != nil || exists {
+			return err
+		}
+		return s.personGroupAccess(ctx, id, scimActor{audit: user, account: user}, target, false)
 	})
 }
 func (s *IdentityService) RemoveEnterpriseMember(ctx context.Context, user, id, target string) error {
@@ -268,7 +271,10 @@ func (s *IdentityService) RemoveEnterpriseMember(ctx context.Context, user, id, 
 		if err = s.invalidateOwnerRecovery(ctx, id, target); err != nil {
 			return err
 		}
-		return s.enterpriseAudit(ctx, id, user, "enterprise.member.removed", target)
+		if err = s.enterpriseAudit(ctx, id, user, "enterprise.member.removed", target); err != nil {
+			return err
+		}
+		return s.personGroupAccess(ctx, id, scimActor{audit: user, account: user}, target, true)
 	})
 }
 

@@ -51,8 +51,13 @@ type IdentityGroupAccessStore interface {
 	// when the group is not mapped, or nobody of them has an active linked
 	// identity, and answers how many it queued.
 	QueueIdentityGroupChange(ctx context.Context, c domain.IdentityGroupChange, subjects []string, ends bool) (int, error)
-	// QueueIdentityGroupPerson queues one account of the enterprise.
-	QueueIdentityGroupPerson(ctx context.Context, c domain.IdentityGroupChange, userID string) (int, error)
+	// QueueIdentityGroupPerson queues one account that a mapped group holds or
+	// gave something to.
+	QueueIdentityGroupPerson(ctx context.Context, c domain.IdentityGroupChange, userID string, ends bool) (int, error)
+	// QueueIdentityGroupOrganization queues everyone with a recorded
+	// membership of the organization, also when its group or mapping is gone,
+	// and everyone in a group mapped to it.
+	QueueIdentityGroupOrganization(ctx context.Context, c domain.IdentityGroupChange, organizationID string) (int, error)
 	// StepIdentityGroups gives and ends the access of at most limit queued
 	// people, those who may lose access first, by the groups as they are now.
 	StepIdentityGroups(ctx context.Context, enterpriseID string, limit int, now time.Time) (domain.IdentityGroupStepResult, error)
@@ -66,13 +71,15 @@ type IdentityGroupAccessStore interface {
 	ListIdentityGroupChanges(ctx context.Context, enterpriseID string, limit int) ([]domain.IdentityGroupChange, error)
 	GetIdentityGroupChange(ctx context.Context, enterpriseID, id string) (domain.IdentityGroupChange, error)
 	// RestoreIdentityGroupChange restores at most limit memberships the
-	// change ended, in the organizations owner owns, as given by hand.
+	// change ended, in the organizations owner owns. No group ends them until
+	// one gives them again.
 	RestoreIdentityGroupChange(ctx context.Context, change domain.IdentityGroupChange, owner string, limit int, now time.Time) (domain.IdentityGroupRestored, []domain.IdentityGroupAccess, error)
 	ListIdentityGroupStays(ctx context.Context, enterpriseID string, limit int) ([]domain.IdentityGroupStay, error)
 	// KeepIdentityGroupStay takes a person off the list of those who stayed.
 	KeepIdentityGroupStay(ctx context.Context, enterpriseID, organizationID, teamID, userID string) error
 	// ClaimIdentityGroupNotice answers a change that ended the access of at
-	// least atLeast people and that nobody was told about, once.
+	// least atLeast people, that is quiet for domain.IdentityGroupQuiet and
+	// that nobody was told about, once.
 	ClaimIdentityGroupNotice(ctx context.Context, atLeast int, now time.Time) (domain.IdentityGroupChange, bool, error)
 	// PruneIdentityGroupChanges deletes changes older than before.
 	PruneIdentityGroupChanges(ctx context.Context, before time.Time) (int, error)
