@@ -6,8 +6,8 @@ import { api } from '../api';
 import { useT, type MsgKey } from '../i18n';
 import { spaceRoleLabel } from '../accountText';
 import {
-  chosenNames, deletionErrorKey, finalBlock, leftOutUnasked, namesReady, ownerStays, refusedNames, restoreBlock,
-  type DeletedKind, type Deletion, type FinalBlock,
+  chosenNames, deletionErrorKey, finalBlock, leftOutUnasked, namesReady, ownerStays, planPayment, plansUntil, refusedNames, restoreBlock,
+  type DeletedKind, type Deletion, type DeletionPlan, type FinalBlock,
 } from '../deletions';
 import { serverTime } from '../serverStatus';
 import { useUiStore } from '../store';
@@ -74,6 +74,7 @@ function DeletionRow({ deletion, onRestore, onFinal }: { deletion: Deletion; onR
   }, [released, release.isError]);
   const blocked = restoreBlock(deletion);
   const final = finalBlock(deletion, serverTime());
+  const planUntil = plansUntil(deletion);
   const inside = deletion.names.filter((name) => name.id !== deletion.subject_id);
   const whose = <span className="ds-vh"> {deletion.name}</span>;
   const reasons: Record<FinalBlock, string> = {
@@ -87,6 +88,7 @@ function DeletionRow({ deletion, onRestore, onFinal }: { deletion: Deletion; onR
         {deletion.kind === 'repository' && !blocked && ` ${t(deletion.storage_counted ? 'deletions.storageCounted' : 'deletions.storageNotCounted')}`}</p>
       {final && <p id={reasonId} className="ds-small ds-read">{reasons[final]}</p>}
       {!blocked && deletion.holds.length === 0 && <p className="ds-small ds-read">{t('deletions.finalBy', { date: date(deletion.final_by) })}</p>}
+      {planUntil && !deletion.access_refused && <p className="ds-small ds-read">{t('deletions.planBy', { count: deletion.plans.length, date: dateTime(planUntil) })}</p>}
       {deletion.bare && <p className="ds-small ds-read">{t('deletions.bare')}</p>}
       {deletion.email_refused && <p className="ds-small ds-read">{t('deletions.emailRefused')}</p>}
       {inside.length > 0 && <details className="ds-small acct-more"><summary>{t('deletions.inside', { count: inside.length })}</summary>
@@ -105,6 +107,25 @@ function DeletionRow({ deletion, onRestore, onFinal }: { deletion: Deletion; onR
   </li>;
 }
 
+const PAYMENTS = { renews: 'deletions.planRenews', ends: 'deletions.planEnds', payerGone: 'deletions.planPayerGone', payerLeftOut: 'deletions.planPayerLeftOut' } as const satisfies Record<ReturnType<typeof planPayment>, MsgKey>;
+
+/** What becomes of the plans; it changes with the people left out, so it is read out again. */
+function RestoredPlans({ deletion, without }: { deletion: Deletion; without: ReadonlySet<string> }) {
+  const t = useT(); const { date } = useDateFormat();
+  const own = (plan: DeletionPlan) => plan.kind === deletion.kind;
+  function text(plan: DeletionPlan): string {
+    const what = own(plan) ? t('deletions.planOwn') : t('deletions.planOf', { name: plan.name });
+    const tier = t(`pricing.name_${plan.tier}`);
+    if (!plan.until) return t('deletions.planStays', { what, tier });
+    const payer = deletion.people.find((person) => person.user_id === plan.renews_with);
+    return t(PAYMENTS[planPayment(plan, without)], { what, tier, date: date(plan.until), person: payer ? payer.name || payer.username : '' });
+  }
+  return <div className="ds-stack ds-stack-s" aria-live="polite">
+    {deletion.plans.map((plan) => <p key={`${plan.kind}/${plan.name}`} className="ds-read">{text(plan)}</p>)}
+    {!deletion.plans.some(own) && <p className="ds-small ds-read">{t(deletion.plans.length > 0 ? 'deletions.planRest' : 'deletions.noPlan')}</p>}
+  </div>;
+}
+
 function RestoreSheet({ deletion, onClose, onDone }: { deletion: Deletion; onClose: () => void; onDone: (leftOut: boolean) => void }) {
   const t = useT(); const qc = useQueryClient();
   const [without, setWithout] = useState<ReadonlySet<string>>(new Set());
@@ -121,6 +142,7 @@ function RestoreSheet({ deletion, onClose, onDone }: { deletion: Deletion; onClo
   const owner = ownerStays(deletion, without);
   const ready = owner && namesReady(deletion, names) && !restore.isPending;
   const close = () => { if (!restore.isPending) onClose(); };
+  const pays = (id: string) => deletion.plans.some((plan) => plan.renews && plan.renews_with === id);
   function submit(event: FormEvent) { event.preventDefault(); if (ready) restore.mutate(chosenNames(deletion, names)); }
   function toggle(id: string, back: boolean) {
     setWithout((before) => { const next = new Set(before); if (back) next.delete(id); else next.add(id); return next; });
@@ -132,11 +154,12 @@ function RestoreSheet({ deletion, onClose, onDone }: { deletion: Deletion; onClo
     {deletion.people.length > 0 ? <>
       <p className="ds-read">{t('deletions.restoreLead')}</p>
       <fieldset className="ds-choices" disabled={restore.isPending} aria-label={t('deletions.people', { count: deletion.people.length })}>
-        {deletion.people.map((person) => <Check key={person.user_id} label={person.name || person.username} hint={`@${person.username} · ${spaceRoleLabel(t, person.role)}`}
+        {deletion.people.map((person) => <Check key={person.user_id} label={person.name || person.username} hint={<>@{person.username} · {spaceRoleLabel(t, person.role)}{pays(person.user_id) && <><br />{t('deletions.payerHint')}</>}</>}
           checked={!without.has(person.user_id)} onChange={(event) => toggle(person.user_id, event.target.checked)} />)}
       </fieldset></> : <p className="ds-read">{t(deletion.bare ? 'deletions.bare' : 'deletions.restoreAlone')}</p>}
     {!owner && <p className="ds-err" role="alert">{t('deletions.errorNoOwner')}</p>}
-    <p className="ds-small ds-read">{t('deletions.noPlan')}{!deletion.bare && ` ${t('deletions.notBack')}`}</p>
+    <RestoredPlans deletion={deletion} without={without} />
+    {!deletion.bare && <p className="ds-small ds-read">{t('deletions.notBack')}</p>}
     {!taken && <DeletionError error={restore.error} />}
     <div className="ds-row">
       <button className="ds-btn ds-btn-1 ds-btn-l" disabled={!ready} aria-busy={restore.isPending || undefined}>{t(restore.isPending ? 'deletions.restoring' : 'deletions.restore')}</button>

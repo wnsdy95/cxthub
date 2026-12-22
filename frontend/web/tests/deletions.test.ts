@@ -7,7 +7,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { I18nProvider } from '../src/i18n/index.tsx';
 import { api, ApiError } from '../src/api.ts';
 import { Deletions } from '../src/components/Deletions.tsx';
-import { chosenNames, deletionErrorKey, finalBlock, leftOutUnasked, namesReady, ownerStays, refusedNames, restoreBlock, type Deletion } from '../src/deletions.ts';
+import { chosenNames, deletionErrorKey, finalBlock, leftOutUnasked, namesReady, ownerStays, planPayment, plansUntil, refusedNames, restoreBlock, type Deletion, type DeletionPlan } from '../src/deletions.ts';
 
 const owner = { user_id: 'u1', username: 'alice', name: 'Alice', role: 'owner' };
 const member = { user_id: 'u2', username: 'bob', name: '', role: 'member' };
@@ -15,8 +15,9 @@ const deletion: Deletion = {
   id: 'del_1', kind: 'organization', subject_id: 'ent_1', name: 'acme', deleted_by: 'u1', deleted_at: '2020-01-10T09:00:00Z', state: 'waiting',
   bare: false, parent_deleted: false, names: [{ id: 'ent_1', kind: 'organization', name: 'acme', taken: false }, { id: 'ws_1', kind: 'repository', name: 'app', taken: false }],
   people: [owner, member], holds: [], final_from: '2020-04-10T09:00:00Z', final_by: '2099-01-10T09:00:00Z',
-  storage_counted: false, can_delete_for_good: true, access_refused: false, can_release_holds: false, email_refused: false,
+  storage_counted: false, can_delete_for_good: true, access_refused: false, can_release_holds: false, email_refused: false, plans: [],
 };
+const plan: DeletionPlan = { kind: 'organization', name: 'acme', tier: 'pro', until: '2099-03-03T12:00:00Z', renews: true };
 const hold = { repository_id: 'ws_1', enterprise_id: 'ep_1' };
 const from = Date.parse(deletion.final_from);
 
@@ -60,6 +61,23 @@ test('a refused name is marked only where it is known which one it is', () => {
   assert.deepEqual(refusedNames(list('ent_1', 'ws_1'), { ent_1: 'acme-2' }), ['ws_1'], 'another one was taken on the way');
   assert.deepEqual(refusedNames(list('ent_1', 'ws_1'), { ent_1: 'acme-2', ws_1: 'app-2' }), [], 'one of two: the server does not say which');
   assert.deepEqual(refusedNames(list(), {}), [], 'the list could not be read again');
+});
+
+test('a payment goes on unless the account that pays has no access or is left out', () => {
+  assert.equal(planPayment(plan, new Set(['u2'])), 'renews', 'they have access through the space above');
+  const paid = { ...plan, renews_with: 'u2' };
+  assert.equal(planPayment(paid, new Set(['u1'])), 'renews');
+  assert.equal(planPayment(paid, new Set(['u2'])), 'payerLeftOut');
+  assert.equal(planPayment({ ...plan, renews: false }, new Set()), 'ends');
+  assert.equal(planPayment({ ...plan, renews: false, payer_gone: true }, new Set()), 'payerGone');
+});
+
+test('the list says until when the paid plans come back', () => {
+  const grant = { ...plan, until: null, renews: false };
+  assert.equal(plansUntil({ ...deletion, plans: [grant] }), undefined);
+  assert.equal(plansUntil({ ...deletion, plans: [grant, plan, { ...plan, kind: 'repository', until: '2099-02-01T12:00:00Z' }] }), '2099-02-01T12:00:00Z');
+  assert.match(render({ ...deletion, plans: [plan] }), /Its paid plan comes back if it is restored before Mar 3, 2099/);
+  assert.doesNotMatch(render(deletion), /paid plan/);
 });
 
 test('a taken name needs a new one, and only those are sent', () => {

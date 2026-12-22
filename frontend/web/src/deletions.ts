@@ -6,6 +6,19 @@ import type { MsgKey } from './i18n';
 export type DeletedKind = 'repository' | 'organization' | 'enterprise';
 export interface DeletionName { id: string; kind: DeletedKind; name: string; /** Another took it: a restore needs a new one. */ taken: boolean }
 export interface DeletionPerson { user_id: string; username: string; name: string; role: string }
+/** A plan that comes back with a restore before `until`; null is a grant without an end. */
+export interface DeletionPlan {
+  kind: DeletedKind;
+  name: string;
+  tier: 'basic' | 'pro' | 'enterprise';
+  until: string | null;
+  /** The automatic payment goes on when everybody comes back, the next one at `until`. */
+  renews: boolean;
+  /** The account that pays, when leaving it out ends the renewal. */
+  renews_with?: string;
+  /** It is not renewed because the account that pays has no access any more. */
+  payer_gone?: boolean;
+}
 export interface Deletion {
   id: string;
   kind: DeletedKind;
@@ -28,6 +41,7 @@ export interface Deletion {
   access_refused: boolean;
   can_release_holds: boolean;
   email_refused: boolean;
+  plans: DeletionPlan[];
 }
 export interface DeletionRestored { kind: DeletedKind; subject_id: string; left_out: Record<string, number> }
 
@@ -58,6 +72,17 @@ export function ownerStays(deletion: Deletion, without: ReadonlySet<string>): bo
   return deletion.kind === 'repository' || deletion.people.length === 0
     || deletion.people.some((person) => person.role === 'owner' && !without.has(person.user_id));
 }
+
+/** What becomes of a plan's automatic payment when these people are left out. */
+export type PlanPayment = 'renews' | 'ends' | 'payerGone' | 'payerLeftOut';
+export function planPayment(plan: DeletionPlan, without: ReadonlySet<string>): PlanPayment {
+  if (!plan.renews) return plan.payer_gone ? 'payerGone' : 'ends';
+  return plan.renews_with && without.has(plan.renews_with) ? 'payerLeftOut' : 'renews';
+}
+
+/** Until when every plan still comes back, or undefined when none of them ends. */
+export const plansUntil = (deletion: Deletion): string | undefined =>
+  deletion.plans.flatMap((plan) => plan.until ?? []).sort((a, b) => Date.parse(a) - Date.parse(b))[0];
 
 /** Every name that another took needs a new one. */
 export const namesReady = (deletion: Deletion, names: Readonly<Record<string, string>>): boolean =>

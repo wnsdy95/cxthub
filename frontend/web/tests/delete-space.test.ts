@@ -54,7 +54,7 @@ test('the repository control is there when allowed, asks for no name, and says w
   assert.match(opened, /can be restored under Settings &gt; Deleted until it is deleted for good\./);
   assert.match(opened, /For the first three months it does not count toward storage/);
   assert.match(opened, /kept for at least three months\. After that an owner can delete it for good\. If nobody decides, that happens a year after the deletion/);
-  assert.match(opened, /cancelled at once, and the rest of the paid period is not refunded/);
+  assert.match(opened, /stop at once, without a refund\. If you restore it within the period already paid for, the plan and its automatic renewal go on\./);
   assert.match(opened, /name can be used again right away/);
   assert.match(opened, /<button type="button" class="ds-btn ds-btn-l">I agree<\/button>/);
   assert.equal(repositoryDeleteName(repository), 'acme/app');
