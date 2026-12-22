@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { restoreAll, undoState, type GroupChange, type GroupRestored } from '../src/enterpriseGroups';
+import { githubAccessEnds, restoreAll, undoState, type GroupChange, type GroupRestored } from '../src/enterpriseGroups';
 
 const change = (over: Partial<GroupChange> = {}): GroupChange => ({ id: 'c', group_name: 'g', cause: 'members', created_at: '', given: 0, ended: 3, pending: false, undo_total: 0, undo_left: 0, ...over });
 const answer = (over: Partial<GroupRestored> = {}): GroupRestored => ({ organizations: 2, teams: 1, already: 0, deactivated: 1, gone: 0, not_owned: 0, total: 8, left: 4, more: true, ...over });
@@ -26,4 +26,9 @@ test('an undo that fails halfway stops there', async () => {
   let calls = 0;
   await assert.rejects(restoreAll(async () => { calls++; if (calls === 2) throw new Error('lost'); return answer(); }, () => {}), /lost/);
   assert.equal(calls, 2);
+});
+
+test('what lost GitHub teams gave ends seven days after they were lost', () => {
+  assert.equal(githubAccessEnds({ organization_id: 'o', read_at: '2026-12-20T00:00:00Z' }), null);
+  assert.equal(githubAccessEnds({ organization_id: 'o', read_at: '2026-12-20T00:00:00Z', lost_at: '2026-12-28T10:00:00Z', lost_reason: 'refused' }), '2027-01-04T10:00:00.000Z');
 });

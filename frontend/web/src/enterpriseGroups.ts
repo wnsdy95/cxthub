@@ -3,9 +3,9 @@ import type { User } from './types';
 /** What a group of the identity provider gives: membership of an organization, and of one of its teams. */
 export interface GroupMapping { id: string; group_id: string; organization_id: string; team_id?: string; team_name?: string; created_at: string }
 
-export interface IdentityGroup { id: string; display_name: string; mappings: GroupMapping[] }
+export interface IdentityGroup { id: string; display_name: string; /** A group of the identity provider, or a GitHub team. */ source: 'scim' | 'github'; mappings: GroupMapping[] }
 
-export const GROUP_CAUSES = ['members', 'group_deleted', 'mapping_created', 'mapping_removed', 'identity', 'organization_restored'] as const;
+export const GROUP_CAUSES = ['members', 'group_deleted', 'mapping_created', 'mapping_removed', 'identity', 'organization_restored', 'source_lost', 'account_unlinked'] as const;
 
 /** A change of a group or a mapping that gave or ended access, and how far its undo came. */
 export interface GroupChange {
@@ -29,7 +29,28 @@ export interface GroupStay {
   user?: Pick<User, 'username'>;
 }
 
-export interface GroupsView { available: boolean; groups: IdentityGroup[]; changes: GroupChange[]; stays: GroupStay[] }
+/** What the server knows of reading the mapped GitHub teams of an organization. */
+export interface GitHubSource {
+  organization_id: string; read_at: string; lost_at?: string; ended_at?: string;
+  lost_reason?: 'disconnected' | 'suspended' | 'removed' | 'refused' | 'unreachable';
+}
+
+/** Someone who left an organization by themselves. */
+export interface GroupLeaver { organization_id: string; user_id: string; left_at: string; user?: Pick<User, 'username'> }
+
+/** Someone who has access through GitHub teams only and whom the identity provider has not named. */
+export interface UnprovisionedPerson { user_id: string; organization_ids: string[]; user?: Pick<User, 'username'> }
+
+export interface GroupsView {
+  available: boolean; groups: IdentityGroup[]; changes: GroupChange[]; stays: GroupStay[];
+  /** A server from before GitHub teams sends none of these. */
+  sources?: GitHubSource[]; leavers?: GroupLeaver[]; unprovisioned?: UnprovisionedPerson[]; unprovisioned_total?: number;
+}
+
+/** When the access of GitHub teams that cannot be read ends: seven days after they were lost. Null while they are read. */
+export function githubAccessEnds(source: GitHubSource): string | null {
+  return source.lost_at ? new Date(Date.parse(source.lost_at) + 7 * 86_400_000).toISOString() : null;
+}
 
 /** What a mapping would change, in people. */
 export interface GroupPreview { joining: number; members: number; waiting: number; losing: number; losing_team: number; teams_by_hand: number }

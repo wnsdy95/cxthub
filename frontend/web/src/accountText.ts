@@ -39,6 +39,7 @@ export function errorText(t: Translate, error: unknown): string {
     if (error.status === 401) return t('accountErrors.signedOut');
     if (error.status === 403) return t('accountErrors.forbidden');
     if (error.status === 404) return t('accountErrors.notFound');
+    if (error.code === 'managed_by_github_team') return t('accountErrors.managedByGitHubTeam');
     if (error.code === 'managed_by_group') return t('accountErrors.managedByGroup');
     if (error.status === 409 || error.status === 412) return t('accountErrors.conflict');
     if (error.status === 429) return t('accountErrors.tooMany');

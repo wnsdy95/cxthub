@@ -22,7 +22,19 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   seven days, with an undo. Anyone can now leave an organization by themselves
   (`POST /api/v1/organizations/{id}/leave`); GitHub teams do not add them again
   until they accept an invitation or return. Apply migrations 0212 and 0213 and
+- GitHub teams in an Enterprise's settings: an owner of the Enterprise and of
+  its organization can give the people of a GitHub team access to the
+  organization, and to one of its teams, without inviting each of them. The page
+  says first how many it adds. Only people who verified their GitHub account and
+  agreed to this are added; they are told by e-mail. When the teams can no longer
+  be read, the page and an e-mail say why and until when; the access ends after
+  seven days, with an undo. Where an identity provider sends people, the page
+  names who has access through GitHub only. Apply migrations 0212 and 0213 and
   run `schemas/db/runtime_rights/0212.sql` and `0213.sql` before starting the API.
+- Anyone can leave an organization by themselves, on its page; owners do it at
+  the end of its settings. The page says first what they lose and what stays.
+  GitHub teams do not add them again until they accept an invitation or choose to
+  come back.
 - The web app announces a planned maintenance: from a week before it, every page
   says at its top when it is, in the reader's time zone, until the reader closes
   it. `frontend/web/public/maintenance.json` names the site it is for in
