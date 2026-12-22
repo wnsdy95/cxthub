@@ -1,0 +1,589 @@
+//go:build postgres
+
+package app
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"math/rand/v2"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/wnsdy95/cxthub/backend/internal/adapters/store"
+	"github.com/wnsdy95/cxthub/backend/internal/domain"
+	"github.com/wnsdy95/cxthub/backend/internal/ports/outbound"
+)
+
+// packing is a worker that does not rest.
+func (f *pgSearchFixture) packing(t *testing.T) *SearchPacking {
+	t.Helper()
+	worker, err := NewSearchPacking(SearchPackingConfig{Metadata: f.storage, Blobs: f.storage, Repositories: f.storage})
+	if err != nil {
+		t.Fatal(err)
+	}
+	worker.rest = func(ctx context.Context, _ time.Duration) error { return ctx.Err() }
+	return worker
+}
+
+// exec runs a statement on the database of the fixture.
+func (f *pgSearchFixture) exec(t *testing.T, statement string, arguments ...any) {
+	t.Helper()
+	db, err := pgxpool.New(context.Background(), collaborationDSN(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if _, err := db.Exec(context.Background(), statement, arguments...); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// pack brings the packs of the fixture's repository up to date.
+func (f *pgSearchFixture) pack(t *testing.T, worker *SearchPacking) {
+	t.Helper()
+	for range 100 {
+		if more, err := worker.repository(systemTestContext(), f.repo); err != nil {
+			t.Fatal(err)
+		} else if !more {
+			return
+		}
+	}
+	t.Fatal("the packs are never up to date")
+}
+
+// packedSearchTexts are the words of the random conversations: a few that
+// are frequent, many that are not, and some without space around them.
+var packedSearchTexts = []string{"the", "the", "the", "parser", "Parser", "session", "of", "of", "is", "a", "x", "foo.bar", "foo_bar", "=>", "--flag", "100%", "it's", "(see", "note)",
+	"\ud55c\uad6d\uc5b4", "\ud55c\uad6d", "\u6f22\u5b57\u304b\u306a", "\u6f22", "caf\u00e9", "\u0130stanbul", "re\u0301sume\u0301", "\U0001f600", "\\", "\"quoted\"", "tab\tbed", "line\nbreak",
+	strings.Repeat("abcdef", 15), "0123456789abcdef0123456789abcdef01234567"}
+
+func packedSearchText(random *rand.Rand) string {
+	words := make([]string, random.IntN(9))
+	for index := range words {
+		if words[index] = packedSearchTexts[random.IntN(len(packedSearchTexts))]; random.IntN(5) == 0 {
+			words[index] = fmt.Sprintf("word%d", random.IntN(400))
+		}
+	}
+	separator := " "
+	if random.IntN(6) == 0 {
+		separator = []string{"", ".", "\n", "  "}[random.IntN(4)]
+	}
+	return strings.Join(words, separator)
+}
+
+func packedSearchQuery(random *rand.Rand) string {
+	runes := []rune(packedSearchText(random) + " " + packedSearchText(random))
+	from := random.IntN(len(runes))
+	return string(runes[from:min(len(runes), from+3+random.IntN(12))])
+}
+
+// randomConversation stores a conversation of one or two documents whose
+// events are of every kind, and gives the texts a search finds.
+func (f *pgSearchFixture) randomConversation(t *testing.T, random *rand.Rand, events int) (*domain.AnchoredContent, []string) {
+	t.Helper()
+	content := &domain.AnchoredContent{Events: events}
+	var texts []string
+	for first := 0; first < events; {
+		count := events - first
+		if first == 0 && random.IntN(3) == 0 {
+			count = 1 + random.IntN(events)
+		}
+		doc := domain.SessionDoc{CIR: domain.CIRDocument{}}
+		doc.CIR.Envelope.CIRVersion, doc.CIR.Envelope.SourceProvider = "2", "codex"
+		for index := first; index < first+count; index++ {
+			event := domain.CIREvent{Kind: domain.EventMessage, Seq: index, Role: []domain.Role{domain.RoleUser, domain.RoleAssistant, domain.RoleSystem}[random.IntN(3)],
+				Blocks: []domain.ContentBlock{{Type: "text", Text: packedSearchText(random)}}}
+			if random.IntN(4) > 0 {
+				event.TS = time.Date(2026, 12, 1, 10, index, random.IntN(60), random.IntN(3)*1000, time.UTC).Format(time.RFC3339Nano)
+			}
+			if random.IntN(5) == 0 {
+				event.AgentMessage, event.AgentAuthor = true, "/root/reviewer"
+			}
+			if random.IntN(40) == 0 {
+				// Too long for its start to say when it was.
+				event.Blocks[0].Text += strings.Repeat(" padding", 3000)
+			}
+			doc.CIR.Events = append(doc.CIR.Events, event)
+		}
+		raw, err := domain.CanonicalBytes(doc.CIR)
+		if err != nil {
+			t.Fatal(err)
+		}
+		doc.Hash = domain.HashContent(raw)
+		if _, err := f.storage.PutDoc(systemTestContext(), f.repo, doc); err != nil {
+			t.Fatal(err)
+		}
+		index, err := domain.BuildDocReadIndex(doc)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, event := range index.Events {
+			texts = append(texts, strings.ToLower(event.Text))
+		}
+		content.Parts = append(content.Parts, domain.AnchoredContentPart{Doc: doc.Hash, Events: count})
+		first += count
+	}
+	return content, texts
+}
+
+// packedSearchHit is what tells one conversation hit from another.
+type packedSearchHit struct {
+	session string
+	event   int
+}
+
+// A search with packs finds what a look at each text the reader is given
+// finds, however old the packs are, and says the same of it as a search that
+// reads each document.
+func TestPGPackedSearchFindsWhatTheTextsHold(t *testing.T) {
+	fixture := newPGSearchFixture(t)
+	repo := fixture.repo
+	random := rand.New(rand.NewPCG(210, 3))
+	readers := map[string]context.Context{"member-a": anchoredActor(fixture.users["member-a"]), "member-b": anchoredActor(fixture.users["member-b"]), "a visitor": context.Background()}
+	texts := map[string][]string{}
+	put := func(name, account string, events int) {
+		t.Helper()
+		body := fixture.report(t, name, 6)
+		body.Content, texts[name] = fixture.randomConversation(t, random, events)
+		// The parts of a report: one that is pushed, one that is not, and
+		// one after the last commit.
+		first, second := random.IntN(events+1), 0
+		second = first + random.IntN(events-first+1)
+		part := func(from, to int) domain.AnchoredRange {
+			return domain.AnchoredRange{First: "m1", Last: "m2", FirstOrdinal: from, LastOrdinal: max(from, to-1), FirstEvent: from, Events: to - from}
+		}
+		body.Records = events
+		commits := [][]domain.AnchoredCommit{body.Segments[0].Commits, body.Segments[1].Commits}
+		body.Segments = nil
+		for number, at := range [][2]int{{0, first}, {first, second}} {
+			if at[1] > at[0] {
+				body.Segments = append(body.Segments, domain.AnchoredSegment{AnchoredRange: part(at[0], at[1]), Commits: commits[number]})
+			}
+		}
+		if body.Uncommitted.AnchoredRange = part(second, events); second == events {
+			body.Uncommitted = nil
+		}
+		if _, err := fixture.service.PutAnchoredSession(readers[account], repo, domain.ProviderCodex, name, body); err != nil {
+			t.Fatal(err)
+		}
+	}
+	worker := fixture.packing(t)
+	kept := NewService(fixture.storage, fixture.storage, fixture.storage)
+	compare := func(when string, rounds int, whole bool) {
+		t.Helper()
+		plain := NewService(fixture.storage, fixture.storage, fixture.storage)
+		plain.searchUnkept.Store(true)
+		found := 0
+		for range rounds {
+			query, err := domain.NormalizeAnchoredSearchQuery(packedSearchQuery(random))
+			if err != nil || len([]rune(query)) < domain.AnchoredSearchTextMin {
+				continue
+			}
+			for name, reader := range readers {
+				directory, err := repositoryRead(systemTestContext(), plain, func(bound context.Context) (*anchoredSearchDirectory, error) {
+					return plain.anchoredSearchReports(bound, repo, &anchoredSearchTimes{})
+				})
+				if err != nil {
+					t.Fatal(err)
+				}
+				var want []packedSearchHit
+				more := false
+				for _, report := range directory.reports {
+					view, ok := report.view(fixture.users[name])
+					if !ok {
+						continue
+					}
+					ofSession := 0
+					for event, text := range texts[report.session.SessionID] {
+						if _, _, open := view.Body.EventPart(event); !open || !strings.Contains(text, query) {
+							continue
+						}
+						if ofSession == domain.AnchoredSearchSessionHits || len(want) == domain.AnchoredSearchKindLimit {
+							more = true
+							break
+						}
+						ofSession++
+						want = append(want, packedSearchHit{report.session.SessionID, event})
+					}
+				}
+				found += len(want)
+				fresh := NewService(fixture.storage, fixture.storage, fixture.storage)
+				reference, err := plain.SearchAnchored(reader, repo, query)
+				if err != nil {
+					t.Fatal(err)
+				}
+				for from, server := range map[string]*Service{"kept": kept, "fresh": fresh} {
+					got, err := server.SearchAnchored(reader, repo, query)
+					if err != nil {
+						t.Fatalf("%s, %s asked for %q (%s): %v", when, name, query, from, err)
+					}
+					var hits []packedSearchHit
+					for _, hit := range got.Hits {
+						if hit.Kind == domain.AnchoredHitSegment {
+							hits = append(hits, packedSearchHit{hit.SessionID, *hit.Event})
+						}
+					}
+					if !slices.Equal(hits, want) {
+						t.Fatalf("%s, %s asked for %q (%s):\n got %v\nwant %v", when, name, query, from, hits, want)
+					}
+					if whole && more && !got.Truncated {
+						t.Fatalf("%s, %s asked for %q (%s): the answer does not say that there is more", when, name, query, from)
+					}
+					if whole && !more && got.Truncated && len(got.Hits) < domain.AnchoredSearchKindLimit {
+						t.Fatalf("%s, %s asked for %q (%s): the answer says that there is more", when, name, query, from)
+					}
+					// Everything the answer says, as it is sent.
+					one, _ := json.Marshal(got.Hits)
+					other, _ := json.Marshal(reference.Hits)
+					if string(one) != string(other) {
+						t.Fatalf("%s, %s asked for %q (%s):\n got %s\nwant %s", when, name, query, from, one, other)
+					}
+				}
+			}
+		}
+		if found < rounds {
+			t.Fatalf("%s: %d hits in %d rounds", when, found, rounds)
+		}
+	}
+	covered := func() (packs, docs int) {
+		t.Helper()
+		set, err := kept.searchPacks(systemTestContext(), repo, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if set == nil {
+			return 0, 0
+		}
+		return len(set.packs), len(set.docs)
+	}
+
+	accounts := []string{"member-a", "member-b"}
+	for number := range 12 {
+		put(fmt.Sprintf("session-%02d", number), accounts[number%2], 1+random.IntN(40))
+	}
+	put("long-session", "member-a", 700)
+	compare("before any pack", 15, false)
+	fixture.pack(t, worker)
+	if packs, docs := covered(); packs != 1 || docs < 13 {
+		t.Fatalf("%d documents in %d packs", docs, packs)
+	}
+	compare("with one pack", 40, true)
+
+	// Conversations the packs do not hold yet, and ones that went on.
+	for number := range 6 {
+		put(fmt.Sprintf("session-%02d", 3*number), accounts[number%2], 1+random.IntN(60))
+	}
+	compare("with a pack that is behind", 20, false)
+	for number := range 8 {
+		put(fmt.Sprintf("later-%02d", number), accounts[number%2], 1+random.IntN(20))
+		fixture.pack(t, worker)
+	}
+	if packs, _ := covered(); packs < 2 || packs > 6 {
+		t.Fatalf("%d packs after eight uploads", packs)
+	}
+	compare("with several packs", 40, true)
+
+	for _, name := range []string{"session-01", "long-session"} {
+		if _, err := fixture.service.SetAnchoredSessionArchived(readers["member-"+map[bool]string{true: "a", false: "b"}[name == "long-session"]], repo, domain.ProviderCodex, name, true); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := fixture.service.RemoveAnchoredSession(readers["member-a"], repo, domain.ProviderCodex, "session-02"); err != nil {
+		t.Fatal(err)
+	}
+	compare("after some were archived and one removed", 20, true)
+	fixture.pack(t, worker)
+	compare("after the packs were cleaned", 20, true)
+	set, err := kept.searchPacks(systemTestContext(), repo, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	directory := kept.searchDirectories.get(repo)
+	for _, report := range directory.reports {
+		for _, doc := range report.session.Body.Content.Docs() {
+			if report.session.SessionID == "long-session" && set.holds(doc) {
+				t.Fatal("most of a pack was not searched any more, and it was not made again")
+			}
+		}
+	}
+}
+
+// movedPacksStore is a store whose packs are replaced while a search runs.
+type movedPacksStore struct {
+	*store.PostgresStore
+	before func()
+}
+
+func (s *movedPacksStore) ReadSearchPackGroups(ctx context.Context, groups []domain.SearchPackGroup) (map[domain.SearchPackGroup][]byte, error) {
+	if before := s.before; before != nil && !groups[0].Marks {
+		s.before = nil
+		before()
+	}
+	return s.PostgresStore.ReadSearchPackGroups(ctx, groups)
+}
+
+// stoppedPacksStore fails when a number of packs were stored.
+type stoppedPacksStore struct {
+	outbound.SearchIndexStore
+	left int
+}
+
+var errStoppedPacks = errors.New("stopped")
+
+func (s *stoppedPacksStore) PutSearchPack(ctx context.Context, repo domain.ContentHash, pack domain.ConversationPackParts, replaced []int64) error {
+	if s.left--; s.left < 0 {
+		return errStoppedPacks
+	}
+	return s.SearchIndexStore.PutSearchPack(ctx, repo, pack, replaced)
+}
+
+// Whatever is wrong with the packs, a search answers as it does without them.
+func TestPGSearchAnswersWhateverThePacksAre(t *testing.T) {
+	fixture := newPGSearchFixture(t)
+	service, storage, repo := fixture.service, fixture.storage, fixture.repo
+	alice, bob := anchoredActor(fixture.users["member-a"]), anchoredActor(fixture.users["member-b"])
+	put := func(name string, events int) {
+		t.Helper()
+		if _, err := service.PutAnchoredSession(alice, repo, domain.ProviderClaude, name, fixture.report(t, name, events)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	exec := func(statement string) {
+		t.Helper()
+		fixture.exec(t, statement, string(repo))
+	}
+	answers := func(server *Service) string {
+		t.Helper()
+		var said []any
+		for _, reader := range []context.Context{alice, bob} {
+			for _, query := range []string{"lexer", "of session-1", "event 1 of session-2 talks", "nothing says this", "it_is \\"} {
+				got, err := server.SearchAnchored(reader, repo, query)
+				if err != nil {
+					t.Fatal(err)
+				}
+				said = append(said, query, got.Hits)
+			}
+		}
+		raw, err := json.Marshal(said)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(raw)
+	}
+	for number := range 9 {
+		put(fmt.Sprintf("session-%d", number), 9+number)
+	}
+	plain := NewService(storage, storage, storage)
+	plain.searchUnkept.Store(true)
+	want := answers(plain)
+	check := func(when string, server *Service) {
+		t.Helper()
+		if got := answers(server); got != want {
+			t.Fatalf("%s:\n got %s\nwant %s", when, got, want)
+		}
+	}
+	fresh := func() *Service { return NewService(storage, storage, storage) }
+
+	// A worker that stops anywhere leaves what it stored, and the next one
+	// goes on from there.
+	worker := fixture.packing(t)
+	worker.turn = 0
+	if more, err := worker.repository(systemTestContext(), repo); err != nil || !more {
+		t.Fatal("a turn without time packed everything", more, err)
+	}
+	worker.turn = time.Minute
+	worker.store = &stoppedPacksStore{SearchIndexStore: storage}
+	if _, err := worker.repository(systemTestContext(), repo); !errors.Is(err, errStoppedPacks) {
+		t.Fatal("a worker that stops:", err)
+	}
+	check("before any pack", fresh())
+	worker.store = storage
+	fixture.pack(t, worker)
+	check("with the packs", fresh())
+	if packs, err := storage.ListSearchPacks(systemTestContext(), repo); err != nil || len(packs) != 1 {
+		t.Fatal("packs", packs, err)
+	}
+
+	// The packs are put together while a search reads them, and while the
+	// server keeps the ones there were.
+	moved := &movedPacksStore{PostgresStore: storage}
+	keeps := NewService(moved, moved, moved)
+	check("a server that keeps the packs", keeps)
+	put("session-9", 9)
+	want = answers(plain)
+	fixture.pack(t, worker)
+	check("after another pack", keeps)
+	replace := func() {
+		packs, err := storage.ListSearchPacks(systemTestContext(), repo)
+		if err != nil {
+			t.Error(err)
+			return
+		}
+		var sources []domain.ConversationPackSource
+		var replaced []int64
+		set, err := readSearchPacks(systemTestContext(), storage, repo, packs, nil)
+		if err != nil {
+			t.Error(err)
+			return
+		}
+		for _, pack := range set.packs {
+			lists, listErr := storage.ReadWholeSearchPack(systemTestContext(), pack.id, false)
+			marks, markErr := storage.ReadWholeSearchPack(systemTestContext(), pack.id, true)
+			if listErr != nil || markErr != nil {
+				t.Error(listErr, markErr)
+				return
+			}
+			sources, replaced = append(sources, domain.ConversationPackSource{Pack: pack.pack, Lists: lists, Marks: marks}), append(replaced, pack.id)
+		}
+		merged, err := domain.MergeConversationPacks(sources, func(domain.ContentHash) bool { return true })
+		if err == nil {
+			err = storage.PutSearchPack(systemTestContext(), repo, merged, replaced)
+		}
+		if err != nil {
+			t.Error(err)
+		}
+	}
+	moved.before = replace
+	check("while the packs are put together", keeps)
+	if moved.before != nil {
+		t.Fatal("the packs were not put together")
+	}
+	moved.before = func() { exec(`DELETE FROM search_packs WHERE repo_id=$1`) }
+	check("while the packs are deleted", keeps)
+	check("without packs", fresh())
+	fixture.pack(t, worker)
+
+	// Packs that say something else than the texts, or nothing.
+	for what, statement := range map[string]string{
+		"short words": `UPDATE search_packs SET words=substring(words FROM 1 FOR length(words)-1) WHERE repo_id=$1`,
+		"documents":   `UPDATE search_packs SET docs=substring(docs FROM 1 FOR 40) WHERE repo_id=$1`,
+		"lists":       `UPDATE search_pack_groups SET body='\xffffff' WHERE kind=1 AND pack IN (SELECT pack FROM search_packs WHERE repo_id=$1)`,
+		"no lists":    `DELETE FROM search_pack_groups WHERE kind=1 AND pack IN (SELECT pack FROM search_packs WHERE repo_id=$1)`,
+		"marks":       `UPDATE search_pack_groups SET body='\xffffff' WHERE kind=2 AND pack IN (SELECT pack FROM search_packs WHERE repo_id=$1)`,
+		"no marks":    `DELETE FROM search_pack_groups WHERE kind=2 AND pack IN (SELECT pack FROM search_packs WHERE repo_id=$1)`,
+		"reports":     `UPDATE search_repositories SET reports=substring(reports FROM 1 FOR 100) WHERE repo_id=$1`,
+		"old reports": `UPDATE search_repositories SET reports='old' WHERE repo_id=$1`,
+	} {
+		exec(statement)
+		check(what, fresh())
+		exec(`DELETE FROM search_packs WHERE repo_id=$1`)
+		exec(`DELETE FROM search_repositories WHERE repo_id=$1`)
+		fixture.pack(t, worker)
+	}
+	// The lists of other words: what they name is not what is asked for.
+	exec(`UPDATE search_pack_groups g SET body=(SELECT o.body FROM search_pack_groups o WHERE o.pack=g.pack AND o.kind=1 AND o.place=(SELECT max(place) FROM search_pack_groups m WHERE m.pack=g.pack AND m.kind=1)-g.place)
+ WHERE kind=1 AND pack IN (SELECT pack FROM search_packs WHERE repo_id=$1)`)
+	for _, reader := range []context.Context{alice, bob} {
+		for _, query := range []string{"lexer", "names", "quoted"} {
+			got, err := fresh().SearchAnchored(reader, repo, query)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, hit := range got.Hits {
+				if hit.Kind == domain.AnchoredHitSegment && !strings.Contains(strings.ToLower(hit.Snippet), query) {
+					t.Fatalf("a hit for %q says %q", query, hit.Snippet)
+				}
+			}
+		}
+	}
+
+	// The account may not read them.
+	unpacked := fresh()
+	unpacked.searchUnpacked.Store(true)
+	check("without rights on the packs", unpacked)
+}
+
+// The reports stored for a server that starts are used only as far as they
+// are those of the repository, and are few to read.
+func TestPGStoredSearchReports(t *testing.T) {
+	fixture := newPGSearchFixture(t)
+	storage, repo := fixture.storage, fixture.repo
+	alice := anchoredActor(fixture.users["member-a"])
+	put := func(name string, events int) {
+		t.Helper()
+		if _, err := fixture.service.PutAnchoredSession(alice, repo, domain.ProviderClaude, name, fixture.report(t, name, events)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for number := range 5 {
+		put(fmt.Sprintf("session-%d", number), 9)
+	}
+	worker := fixture.packing(t)
+	fixture.pack(t, worker)
+	read := func(server *Service, before *anchoredSearchDirectory) *anchoredSearchDirectory {
+		t.Helper()
+		directory, err := repositoryRead(systemTestContext(), server, func(bound context.Context) (*anchoredSearchDirectory, error) {
+			revision, err := storage.RepositoryRevision(bound, repo)
+			if err != nil {
+				return nil, err
+			}
+			return server.currentAnchoredReports(bound, storage, repo, revision, before)
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return directory
+	}
+	said := func(directory *anchoredSearchDirectory) string {
+		t.Helper()
+		var reports []any
+		for _, report := range directory.reports {
+			reports = append(reports, report.mark, report.session, report.stored, report.open, report.commits)
+		}
+		raw, err := json.Marshal(reports)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(raw)
+	}
+	same := func(when string, changed int) {
+		t.Helper()
+		started := NewService(storage, storage, storage)
+		stored := read(started, nil)
+		if all := read(started, &anchoredSearchDirectory{}); said(stored) != said(all) {
+			t.Fatalf("%s: the stored reports are\n%s\nwant\n%s", when, said(stored), said(all))
+		}
+		if stored.changed != changed {
+			t.Fatalf("%s: %d reports were read, want %d", when, stored.changed, changed)
+		}
+	}
+	same("after they were stored", 0)
+	put("session-1", 12)
+	put("session-5", 6)
+	// Two are new, and one of these was there before.
+	same("after two more uploads", 3)
+	if _, err := fixture.service.RemoveAnchoredSession(alice, repo, domain.ProviderClaude, "session-2"); err != nil {
+		t.Fatal(err)
+	}
+	same("after one was removed", 4)
+	// They are not stored again for a while, and the repository is looked
+	// at again then.
+	fixture.pack(t, worker)
+	same("after another turn", 4)
+	due := func() bool {
+		t.Helper()
+		next, err := storage.NextSearchRepository(systemTestContext(), domain.ContentHash(string(repo)[:len(repo)-1]), storedSearchReportsFormat())
+		if err != nil {
+			t.Fatal(err)
+		}
+		return next == repo
+	}
+	if due() {
+		t.Fatal("the repository is to be looked at again at once")
+	}
+	fixture.exec(t, `UPDATE search_repositories SET reports_at=reports_at-interval '1 hour', again_at=again_at-interval '1 hour' WHERE repo_id=$1`, string(repo))
+	if !due() {
+		t.Fatal("the repository is not looked at again")
+	}
+	fixture.pack(t, worker)
+	same("after they were stored again", 0)
+	if due() {
+		t.Fatal("the repository is looked at for ever")
+	}
+}

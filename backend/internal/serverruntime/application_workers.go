@@ -67,6 +67,10 @@ func newApplicationWorkers(storage store.Store, config ApplicationWorkerConfig) 
 	if err != nil {
 		return nil, fmt.Errorf("configure retention worker: %w", err)
 	}
+	searchPacking, err := app.NewSearchPacking(app.SearchPackingConfig{Metadata: storage, Blobs: storage, Repositories: storage})
+	if err != nil {
+		return nil, fmt.Errorf("configure search packs worker: %w", err)
+	}
 	var workers []workerBinding
 	if config.GitHubWorker != nil {
 		workers = append(workers, workerBinding{name: "github", run: config.GitHubWorker.Run})
@@ -82,5 +86,6 @@ func newApplicationWorkers(storage store.Store, config ApplicationWorkerConfig) 
 		{name: "replaced-report-maintenance", run: maintenanceWorkers.Replaced.Run},
 		{name: "deleted-repository-maintenance", run: maintenanceWorkers.Deleted.Run},
 		{name: "enterprise-retention", run: retentionWorker.Run},
+		{name: "search-packs", run: searchPacking.Run},
 	}...), nil
 }

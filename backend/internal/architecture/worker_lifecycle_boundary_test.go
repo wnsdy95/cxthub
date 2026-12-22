@@ -149,6 +149,9 @@ func TestAPIStartupDoesNotLaunchUnownedWorkers(test *testing.T) {
 			// Enterprise retention periods, which cxt-worker runs with the
 			// other maintenance in the bounded workers profile.
 			"retentionWorker.Run",
+			// The packs of the session search, which cxt-worker fills with the
+			// other maintenance in the bounded workers profile.
+			"searchPacking.Run",
 			// Audit sinks are delivered where the identity encryption key is.
 			"auditSinks.Run",
 			// What a large change of an identity provider's group left to do.
@@ -164,7 +167,7 @@ func TestAPIStartupDoesNotLaunchUnownedWorkers(test *testing.T) {
 				test.Error("API worker must be registered exactly once", method, registered[method])
 			}
 		}
-		if len(registered) != 19 {
+		if len(registered) != 20 {
 			test.Error("API registered an unexpected additional worker", registered)
 		}
 		for position, method := range registrationOrder {
