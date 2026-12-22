@@ -52,6 +52,12 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   `cxt-admin billing-pause` lets the operator decide when PayPal would charge
   too early. Apply migration 0211 and run `schemas/db/runtime_rights/0211.sql`
   before starting the API.
+- `cxt-admin account` lets the operator delete an account on request: it shows
+  what the deletion does, then cancels the plans the person pays for, deletes
+  the personal repositories for good and empties the account, which others see
+  as "Deleted account". It refuses while the person is the only owner of an
+  organization or enterprise. Nobody can take a handle that looks like a
+  deleted account's. The steps are in `docs/INSTALLATION.md`.
 
 ### Changed
 

@@ -68,7 +68,7 @@ func (s *IdentityService) mutateCreateOrganization(ctx context.Context, creator 
 	if slug == "" {
 		slug = domain.Slugify(name, "organization")
 	}
-	if !domain.ValidNamespaceSlug(slug) || reservedUsernames[slug] {
+	if !domain.ValidNamespaceSlug(slug) || reservedHandle(slug) {
 		return domain.Organization{}, domain.ErrValidation
 	}
 	if _, err := s.organization.GetNamespaceBySlug(ctx, slug); err == nil {
