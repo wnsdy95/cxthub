@@ -457,8 +457,12 @@ func TestPGGroupMappingsFollowTeamsAndOrganizations(t *testing.T) {
 	}
 	f.set(t, g)
 	f.set(t, g, "a")
-	if err := f.s.RemoveEnterpriseOrganization(ctx, owner, f.enterprise.ID, org); err != nil {
-		t.Fatal(err)
+	if kept, err := f.s.RemoveEnterpriseOrganization(ctx, owner, f.enterprise.ID, org); err != nil || kept != 1 {
+		t.Fatalf("people of groups who stay: %d %v", kept, err)
+	}
+	var target string
+	if err := f.pool.QueryRow(ctx, `SELECT target_id FROM enterprise_audit_events WHERE enterprise_id=$1 AND action='enterprise.organization.removed'`, f.enterprise.ID).Scan(&target); err != nil || target != org+":group_people_kept=1" {
+		t.Fatalf("the audit log: %q %v", target, err)
 	}
 	if out, err := f.s.RestoreIdentityGroupChange(ctx, owner, f.enterprise.ID, f.lastChange(t, domain.IdentityGroupMembersChanged).ID); err != nil || out != (domain.IdentityGroupRestored{}) {
 		t.Fatalf("an undo after the organization left: %+v %v", out, err)
@@ -537,7 +541,7 @@ func TestPGGroupLossOfManyIsTold(t *testing.T) {
 			t.Fatal(err)
 		}
 		for _, m := range mail.sent {
-			if strings.Contains(m.Text, f.enterprise.Name) && strings.Contains(m.Text, `20 people lost access`) && strings.Contains(m.Text, `"Sales"`) {
+			if strings.Contains(m.Text, f.enterprise.Name) && strings.Contains(m.Text, `20 people lost access`) && strings.Contains(m.Text, `"Sales"`) && strings.Contains(m.Text, "/restore") && !strings.Contains(m.Text+m.HTML, "https://") {
 				n++
 			}
 		}

@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"html"
 	"log"
-	"net/url"
 	"time"
 
 	"github.com/wnsdy95/cxthub/backend/internal/domain"
@@ -631,11 +630,14 @@ func (s *IdentityService) notifyGroupLoss(ctx context.Context, c domain.Identity
 	}
 }
 
+// groupLossMessage names the API's undo: a button for it comes with the
+// settings page, which then replaces the path by a link.
 func (s *IdentityService) groupLossMessage(e domain.Enterprise, c domain.IdentityGroupChange, to string) domain.EmailMessage {
-	when, link := c.CreatedAt.UTC().Format(time.RFC3339), s.invitationEmail.baseURL+"/enterprises/"+url.PathEscape(e.Slug)+"?tab=settings"
-	text := fmt.Sprintf("%d people lost access in the enterprise %s through its identity provider's group \"%s\" (change %s, started %s).\n\nIf this was a mistake, an enterprise owner can restore the access within 30 days in the enterprise settings: %s",
-		c.Ended, e.Name, c.GroupName, c.ID, when, link)
-	body := fmt.Sprintf(`<h1>People lost access in CXTHub</h1><p>%d people lost access in the enterprise <strong>%s</strong> through its identity provider's group <strong>%s</strong> (change <code>%s</code>, started %s).</p><p>If this was a mistake, an enterprise owner can restore the access within 30 days in the <a href="%s">enterprise settings</a>.</p>`,
-		c.Ended, html.EscapeString(e.Name), html.EscapeString(c.GroupName), html.EscapeString(c.ID), html.EscapeString(when), html.EscapeString(link))
+	when := c.CreatedAt.UTC().Format(time.RFC3339)
+	undo := "POST /api/v1/enterprises/" + e.ID + "/group-changes/" + c.ID + "/restore"
+	text := fmt.Sprintf("%d people lost access in the enterprise %s through its identity provider's group \"%s\" (change %s, started %s).\n\nIf this was a mistake, an enterprise owner can restore the access within 30 days through the API: %s. Repeat the request while its answer has \"more\": true.",
+		c.Ended, e.Name, c.GroupName, c.ID, when, undo)
+	body := fmt.Sprintf(`<h1>People lost access in CXTHub</h1><p>%d people lost access in the enterprise <strong>%s</strong> through its identity provider's group <strong>%s</strong> (change <code>%s</code>, started %s).</p><p>If this was a mistake, an enterprise owner can restore the access within 30 days through the API: <code>%s</code>. Repeat the request while its answer has <code>"more": true</code>.</p>`,
+		c.Ended, html.EscapeString(e.Name), html.EscapeString(c.GroupName), html.EscapeString(c.ID), html.EscapeString(when), html.EscapeString(undo))
 	return domain.EmailMessage{From: s.invitationEmail.from, To: []string{to}, Subject: "CXTHub: people lost access through a group", Text: text, HTML: body}
 }

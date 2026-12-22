@@ -29,6 +29,7 @@ type EnterpriseIdentity interface {
 	AssignEnterpriseMember(ctx context.Context, actor, enterpriseID, organizationID, target string, assign bool) error
 	JoinEnterpriseOrganization(ctx context.Context, actor, enterpriseID, organizationID string, role domain.OrganizationRole) error
 	LinkEnterpriseOrganization(context.Context, string, string, string, bool) error
+	RemoveEnterpriseOrganization(ctx context.Context, actor, enterpriseID, organizationID string) (int, error)
 	ListEnterpriseAudit(context.Context, string, string) ([]domain.EnterpriseAuditEvent, error)
 	EnterpriseAuditPage(ctx context.Context, actor, enterpriseID, cursor string, limit int) (domain.EnterpriseAuditPage, error)
 	EffectiveOrganizationPolicy(context.Context, string, string) (domain.OrganizationPolicy, error)
@@ -150,8 +151,8 @@ func (s *Server) putEnterpriseOrganization(w http.ResponseWriter, r *http.Reques
 }
 func (s *Server) deleteEnterpriseOrganization(w http.ResponseWriter, r *http.Request) {
 	u, _ := userFrom(r.Context())
-	err := s.id.LinkEnterpriseOrganization(r.Context(), u.ID, r.PathValue("enterpriseID"), r.PathValue("organizationID"), false)
-	s.respond(w, map[string]string{"status": "removed"}, err)
+	kept, err := s.id.RemoveEnterpriseOrganization(r.Context(), u.ID, r.PathValue("enterpriseID"), r.PathValue("organizationID"))
+	s.respond(w, map[string]any{"status": "removed", "group_people_kept": kept}, err)
 }
 func (s *Server) listEnterpriseAudit(w http.ResponseWriter, r *http.Request) {
 	u, _ := userFrom(r.Context())

@@ -6521,7 +6521,7 @@ paths:
           description: Invalid request
     delete:
       summary: "Remove an organization from an enterprise"
-      description: "An owner or admin of the enterprise removes it alone; the organization's own owners cannot. Repositories, memberships, and organization policy preferences are retained; without a plan of its own the organization has Free."
+      description: "An owner or admin of the enterprise removes it alone; the organization's own owners cannot. Repositories, memberships, and organization policy preferences are retained, those that a group of the identity provider gave included, from now on as given by hand; without a plan of its own the organization has Free."
       parameters:
         - {"name": "enterpriseID", "in": "path", "required": true, "schema": {"type": "string"}}
         - {"name": "organizationID", "in": "path", "required": true, "schema": {"type": "string"}}
@@ -6530,7 +6530,7 @@ paths:
           description: Successful operation
           content:
             application/json:
-              schema: {"type": "object", "properties": {"status": {"type": "string"}}}
+              schema: {"type": "object", "properties": {"status": {"type": "string"}, "group_people_kept": {"type": "integer", "description": "How many people that groups had brought stay in the organization."}}}
         "401":
           description: Authentication required
         "403":

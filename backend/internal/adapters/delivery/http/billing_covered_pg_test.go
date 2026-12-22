@@ -227,7 +227,7 @@ func TestPGEnterpriseCoverEndsAnOrganizationsPlanAndRefundsTheRest(t *testing.T)
 	}
 
 	// Removed from the enterprise, the organization is on Free.
-	if err := f.ids.RemoveEnterpriseOrganization(f.ctx, alice.ID, enterprise.ID, org.ID); err != nil {
+	if _, err := f.ids.RemoveEnterpriseOrganization(f.ctx, alice.ID, enterprise.ID, org.ID); err != nil {
 		t.Fatal(err)
 	}
 	if space := f.mustSpace(token, orgSubject); space.Entitlement.Tier != domain.BillingTierFree || space.CoveredBy != "" {
@@ -505,7 +505,7 @@ func TestPGEnterpriseCoverRefundsWhatPayPalCan(t *testing.T) {
 	_, refusing := join("Refused Org", "monthly", func(id string) { refused = f.fake.Pay(id, 2400, now.Add(-24*time.Hour)) })
 	f.fake.RefuseRefunds[refused] = true
 	leaving, leavingSubject := join("Leaving Org", "monthly", func(id string) { f.fake.Pay(id, 2400, now.Add(-24*time.Hour)) })
-	if err := f.ids.RemoveEnterpriseOrganization(f.ctx, alice.ID, enterprise.ID, leaving.ID); err != nil {
+	if _, err := f.ids.RemoveEnterpriseOrganization(f.ctx, alice.ID, enterprise.ID, leaving.ID); err != nil {
 		t.Fatal(err)
 	}
 	if space := f.mustSpace(token, leavingSubject); space.Entitlement.Tier != domain.BillingTierFree {

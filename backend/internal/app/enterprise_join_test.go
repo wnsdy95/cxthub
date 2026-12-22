@@ -314,13 +314,13 @@ func runEnterpriseJoinContract(t *testing.T, st enterpriseJoinTestStore) {
 
 	// Leaving: an owner or admin of the enterprise removes an organization;
 	// the organization's own owner cannot.
-	if err := s.RemoveEnterpriseOrganization(ctx, f.owner.ID, enterprise.ID, f.organization.ID); !errors.Is(err, domain.ErrForbidden) {
+	if _, err := s.RemoveEnterpriseOrganization(ctx, f.owner.ID, enterprise.ID, f.organization.ID); !errors.Is(err, domain.ErrForbidden) {
 		t.Fatalf("the organization's owner removed it: %v", err)
 	}
-	if err := s.RemoveEnterpriseOrganization(ctx, colleague.ID, enterprise.ID, f.organization.ID); err != nil || in(f.organization.ID) != "" {
+	if _, err := s.RemoveEnterpriseOrganization(ctx, colleague.ID, enterprise.ID, f.organization.ID); err != nil || in(f.organization.ID) != "" {
 		t.Fatalf("an enterprise admin removed it: %v", err)
 	}
-	if err := s.RemoveEnterpriseOrganization(ctx, head.ID, enterprise.ID, f.organization.ID); !errors.Is(err, domain.ErrNotFound) {
+	if _, err := s.RemoveEnterpriseOrganization(ctx, head.ID, enterprise.ID, f.organization.ID); !errors.Is(err, domain.ErrNotFound) {
 		t.Fatalf("removing an organization twice: %v", err)
 	}
 }
