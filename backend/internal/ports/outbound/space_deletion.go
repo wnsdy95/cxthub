@@ -14,6 +14,17 @@ import (
 // ended the billing; each refuses what is deleted already with
 // domain.ErrNotFound.
 type SpaceDeletionStore interface {
+	// ArchiveDeletion records a deletion and copies what it takes away, so
+	// that RestoreDeletion can put it back. It comes before anything of it
+	// is changed; repositories and organizations are the IDs of all of those
+	// it deletes.
+	ArchiveDeletion(ctx context.Context, deletion domain.SpaceDeletion, repositories, organizations []string) error
+	// RestoreDeletion puts a waiting deletion back, under the names it had
+	// or those names gives by ID, and without what the accounts in without
+	// held. It answers how many rows of which table it left out. A name
+	// taken meanwhile and an organization or enterprise without an owner
+	// are domain.ErrConflict. The caller decided the authority.
+	RestoreDeletion(ctx context.Context, id string, names map[string]string, without []string, at time.Time) (map[string]int64, error)
 	// DeleteRepositoryRecord deletes a repository and what grants anything
 	// on it. Its content goes once its grace has ended
 	// (domain.DeletionGraceEnds, PurgeNextDeletedRepository).

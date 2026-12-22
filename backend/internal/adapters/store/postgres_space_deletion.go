@@ -51,6 +51,32 @@ func (s *PostgresStore) requireIdentityTransaction(ctx context.Context) error {
 	return nil
 }
 
+// ArchiveDeletion copies what a deletion takes away (migration 0208).
+func (s *PostgresStore) ArchiveDeletion(ctx context.Context, d domain.SpaceDeletion, repositories, organizations []string) error {
+	if err := s.requireIdentityTransaction(ctx); err != nil {
+		return err
+	}
+	_, err := s.db(ctx).Exec(ctx, `SELECT cxt_archive_deletion($1,$2,$3,$4,$5,$6,$7::text[],$8::text[])`,
+		d.ID, string(d.Kind), d.SubjectID, d.Name, d.DeletedBy, d.DeletedAt.UTC(), repositories, organizations)
+	return mapPGConstraint(err)
+}
+
+// RestoreDeletion puts back what ArchiveDeletion copied.
+func (s *PostgresStore) RestoreDeletion(ctx context.Context, id string, names map[string]string, without []string, at time.Time) (map[string]int64, error) {
+	if err := s.requireIdentityTransaction(ctx); err != nil {
+		return nil, err
+	}
+	if names == nil {
+		names = map[string]string{}
+	}
+	if without == nil {
+		without = []string{}
+	}
+	leftOut := map[string]int64{}
+	err := s.db(ctx).QueryRow(ctx, `SELECT cxt_restore_deletion($1,$2,$3::text[],$4)`, id, names, without, at.UTC()).Scan(&leftOut)
+	return leftOut, mapPGConstraint(err)
+}
+
 // DeleteRepositoryRecord tombstones a repository: it answers 404 from then
 // on, its address can be used again at once, and what granted anything on it
 // (memberships, team grants, invites, old addresses, pending notifications)
