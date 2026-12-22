@@ -285,3 +285,19 @@ test('a server from before unlinking verifies the account as before', async ({ p
  await expect(section.getByRole('button')).toHaveCount(0);
  expect(started).toEqual([{ namespace_id: '', installation_id: 0 }]);
 });
+
+test('coming back from GitHub signed in to another account names the verified one', async ({ page }) => {
+ let identity: { external_id: number; login: string } | null = { external_id: 99, login: 'jane-gh' };
+ await installApiFixture(page, ({ pathname }) => {
+  if (pathname === '/api/v1/me') return { body: { id: 'jane', email: 'jane@example.test', name: 'Jane', username: 'jane', locale: 'en' } };
+  if (pathname === '/api/v1/github/connections') return { body: { enabled: true, identity, identity_teams: [], owners: [] } };
+  return undefined;
+ });
+ await page.goto('/connect/github?result=failed&reason=another_account');
+ await expect(page.getByText('Your verified GitHub account here is @jane-gh, but you came back from GitHub signed in to another one. Sign in to GitHub as @jane-gh and start again, or unlink @jane-gh below first.')).toBeVisible();
+ // Unlinked meanwhile, there is no account to name.
+ identity = null;
+ await page.reload();
+ await expect(page.getByRole('button', { name: 'Verify GitHub account' })).toBeVisible();
+ await expect(page.getByText('Your verified GitHub account here is')).toHaveCount(0);
+});

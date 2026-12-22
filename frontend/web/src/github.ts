@@ -18,7 +18,7 @@ export interface GitHubEdit { generation: number; action: 'refresh' | 'disconnec
 const failureKeys = {
  state: 'github.failedState', cancelled: 'github.failedCancelled', code_refused: 'github.failedCode',
  app_auth: 'github.failedAppAuth', github_unavailable: 'github.failedUnavailable', installation: 'github.failedInstallation',
- permission: 'github.failedPermission', changed: 'github.failedChanged', account_taken: 'github.failedTaken', other: 'github.callbackFailed',
+ permission: 'github.failedPermission', changed: 'github.failedChanged', account_taken: 'github.failedTaken', another_account: 'github.failedAnother', other: 'github.callbackFailed',
 } as const;
 /**
  * The message key of the result the connections page was sent back with, or null when there is none. `installed`

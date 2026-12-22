@@ -992,6 +992,7 @@ export const ko = {
     failedPermission: "이 CXTHub 소유자를 더 이상 관리할 수 없어 연결하지 않았습니다. 관리자에게 요청하세요.",
     failedChanged: "GitHub에 다녀오는 사이 연결이 바뀌었습니다. 아래에서 확인하고, 필요하면 다시 시작하세요.",
     failedTaken: "이미 다른 CXTHub 계정에서 인증한 GitHub 계정입니다. 그 계정으로 로그인해 ‘GitHub 연결’에서 연결을 해제한 다음 여기에서 다시 시작하세요.",
+    failedAnother: "여기에서 인증한 GitHub 계정은 @{login}인데, 다른 GitHub 계정으로 로그인한 상태로 돌아왔습니다. GitHub에 @{login} 계정으로 로그인한 다음 다시 시작하거나, 먼저 아래에서 @{login} 연결을 해제하세요.",
     notConfigured: "이 서버의 GitHub App 연결이 아직 설정되지 않았습니다.",
     identity: "협업용 GitHub 계정",
     identityHint: "내가 속한 조직이 GitHub 팀과 이 계정을 맞춰 보고 나를 CXTHub 팀에 추가할 수 있습니다. 인증만으로 접근 권한이 생기지는 않습니다. 계정 설정의 ‘GitHub 로그인 연결’은 로그인에만 쓰이므로 이 인증을 대신하지 못합니다.",

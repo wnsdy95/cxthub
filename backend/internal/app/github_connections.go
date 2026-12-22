@@ -182,12 +182,20 @@ func (g *GitHubConnections) Complete(ctx context.Context, actor, state, code str
 			return e
 		}
 		var old domain.GitHubIdentity
+		taken := false
 		for _, i := range all {
 			if i.UserID == actor {
 				old = i
 			} else if i.ExternalID == proof.Identity.ExternalID {
-				return &domain.GitHubError{Reason: domain.GitHubFailureTaken, Err: domain.ErrConflict}
+				taken = true
 			}
+		}
+		// Which account to sign in to on GitHub comes first: it solves both.
+		if old.ExternalID != 0 && old.ExternalID != proof.Identity.ExternalID {
+			return &domain.GitHubError{Reason: domain.GitHubFailureAnotherAccount, Err: domain.ErrConflict}
+		}
+		if taken {
+			return &domain.GitHubError{Reason: domain.GitHubFailureTaken, Err: domain.ErrConflict}
 		}
 		proof.Identity.TeamAccessAt = old.TeamAccessAt
 		if p.NamespaceID == "" {

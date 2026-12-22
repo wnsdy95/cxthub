@@ -60,7 +60,7 @@ export function GitHubConnectionsLink({ namespace }: { namespace?: string }) {
 /** The category of a failed GitHub callback, by the reason the server gave (github.ts names them). */
 export function githubFailureCategory(result: string, reason: string | null): ErrorCategory {
  if (result === 'cancelled' || reason === 'cancelled') return 'cancelled';
- if (reason === 'code_refused' || reason === 'app_auth' || reason === 'installation' || reason === 'permission' || reason === 'account_taken') return 'refused';
+ if (reason === 'code_refused' || reason === 'app_auth' || reason === 'installation' || reason === 'permission' || reason === 'account_taken' || reason === 'another_account') return 'refused';
  if (reason === 'github_unavailable') return 'server';
  if (reason === 'state' || reason === 'changed') return 'client';
  return 'unknown';
@@ -103,11 +103,14 @@ export function GitHubConnectionsPage() {
  // Right after the GitHub account is verified there may be no installation yet, and nothing to choose: whether the
  // next step is to install the App is told once the connections are read.
  const shownResult = result === 'connected' && !query.error ? (query.data ? githubResultKey(result, null, githubInstalled(query.data)) : null) : resultKey;
+ // One message names the verified account, which the connections say; without it, only that connecting failed.
+ const login = query.data?.identity?.login;
+ const resultText = shownResult === 'github.failedAnother' ? (login ? t(shownResult, { login }) : query.isPending ? null : t('github.callbackFailed')) : shownResult && t(shownResult);
  const page = <main><header className="acct-head"><h1>{t('github.title')}</h1><p className="ds-soft ds-read">{t('github.intro')}</p></header>
    <div className="ds-stack ds-wide">
-    {shownResult && (result === 'failed' || result === 'cancelled'
-     ? <Note level="bad" word={t('common.errorWord')} role="status"><p>{t(shownResult)}</p></Note>
-     : <Note level={result === 'approval-required' ? 'warn' : 'info'} word={t('common.noteWord')} role="status"><p>{t(shownResult)}</p></Note>)}
+    {resultText && (result === 'failed' || result === 'cancelled'
+     ? <Note level="bad" word={t('common.errorWord')} role="status"><p>{resultText}</p></Note>
+     : <Note level={result === 'approval-required' ? 'warn' : 'info'} word={t('common.noteWord')} role="status"><p>{resultText}</p></Note>)}
     {query.isPending && <LoadingNote />}
     <ErrorText error={query.error} />
     {query.data && !query.data.enabled && <Note word={t('common.noteWord')} role="status"><p>{t('github.notConfigured')}</p></Note>}

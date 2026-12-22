@@ -120,6 +120,17 @@ func runGitHubUnlinkContract(t *testing.T, g *GitHubConnections, f teamFixture, 
 	if reason, _ := domain.GitHubFailureOf(err); reason != domain.GitHubFailureTaken || !errors.Is(err, domain.ErrConflict) {
 		t.Fatalf("a GitHub account another account verified: %v", err)
 	}
+	// Signed in on GitHub to another account than the verified one, also when
+	// that one is somebody else's, the verified one stays.
+	for _, as := range []domain.GitHubIdentity{{ExternalID: person.ExternalID + 1, Login: "second"}, operator} {
+		err = verify(f.member.ID, "", 0, as, true)
+		if reason, _ := domain.GitHubFailureOf(err); reason != domain.GitHubFailureAnotherAccount || !errors.Is(err, domain.ErrConflict) {
+			t.Fatalf("back from GitHub as %s: %v", as.Login, err)
+		}
+	}
+	if v := view(f.member.ID); v.Identity == nil || v.Identity.ExternalID != person.ExternalID || v.Identity.TeamAccessAt == nil {
+		t.Fatalf("the verified account changed: %+v", v.Identity)
+	}
 	if view(f.outsider.ID).Identity != nil || view(f.member.ID).Identity == nil {
 		t.Fatal("the GitHub account moved")
 	}

@@ -6,7 +6,7 @@ import { githubResultKey } from '../src/github.ts';
 import { en } from '../src/i18n/locales/en.ts';
 import { ko } from '../src/i18n/locales/ko.ts';
 
-const reasons = ['state', 'code_refused', 'app_auth', 'github_unavailable', 'installation', 'permission', 'changed', 'account_taken'];
+const reasons = ['state', 'code_refused', 'app_auth', 'github_unavailable', 'installation', 'permission', 'changed', 'account_taken', 'another_account'];
 const text = (locale: typeof en, key: string) => key.split('.').reduce<any>((at, part) => at?.[part], locale) as string | undefined;
 
 test('each failure reason has its own message in English and Korean', () => {
