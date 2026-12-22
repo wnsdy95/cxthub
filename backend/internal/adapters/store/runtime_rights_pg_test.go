@@ -3,11 +3,13 @@
 package store
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -24,14 +26,24 @@ func runtimeRightsAccount(t *testing.T, fixture *processAdmissionPGFixture, pref
 	if _, err := fixture.observer.Exec(fixture.ctx, "CREATE ROLE "+quoted+" NOLOGIN NOINHERIT NOSUPERUSER NOCREATEDB NOCREATEROLE"); err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() {
-		_, _ = fixture.observer.Exec(fixture.ctx, "DROP OWNED BY "+quoted)
-		_, _ = fixture.observer.Exec(fixture.ctx, "DROP ROLE "+quoted)
-	})
+	t.Cleanup(func() { dropTestAccount(t, fixture, quoted) })
 	if _, err := fixture.observer.Exec(fixture.ctx, "GRANT USAGE ON SCHEMA public TO "+quoted); err != nil {
 		t.Fatal(err)
 	}
 	return role
+}
+
+// dropTestAccount removes an account a test made and what it was given. It
+// has a context of its own: the one of the fixture has ended by then.
+func dropTestAccount(t *testing.T, fixture *processAdmissionPGFixture, quoted string) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	for _, drop := range []string{"DROP OWNED BY ", "DROP ROLE "} {
+		if _, err := fixture.observer.Exec(ctx, drop+quoted); err != nil {
+			t.Errorf("%s%s: %v", drop, quoted, err)
+		}
+	}
 }
 
 // runtimeRight answers whether an account may do what on a table.
