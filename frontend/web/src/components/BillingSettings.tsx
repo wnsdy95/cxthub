@@ -337,7 +337,9 @@ export function BillingSettings() {
   });
   const confirm = useMutation({
     mutationFn: (id: string) => api.billingConfirm(id),
-    onSuccess: (data, id) => {
+    onSuccess: async (data, id) => {
+      // A list asked for before the confirmation does not take its place when it comes later.
+      await qc.cancelQueries({ queryKey: ['billing'] });
       qc.setQueryData(['billing'], data);
       setNotice('confirmed');
       const confirmed = data.spaces.find((space) => space.subscription?.subscription_id === id)?.subscription;

@@ -76,6 +76,30 @@ async function billingFixture(page: Page, overview: BillingOverview, answer: (ca
 const card = (page: Page, space: BillingSpace) => page.locator('section.billing-space-card', { has: page.locator(`#billing-space-${space.subject.kind}-${space.subject.id}`) });
 const row = (page: Page, space: BillingSpace) => page.locator('li.billing-repository', { has: page.locator(`#billing-space-${space.subject.kind}-${space.subject.id}`) });
 
+test('a list of plans asked for before the confirmation does not take its place when it comes later', async ({ page }) => {
+  const errors = capturePageErrors(page);
+  await billingFixture(page, free);
+  // The lists asked for on opening the page are answered only once the confirmation is shown, with the plan of before.
+  let release = () => {};
+  const confirmed = new Promise<void>((resolve) => { release = resolve; });
+  await page.route((url) => url.pathname === '/api/v1/billing', async (route) => {
+    await confirmed;
+    // A request the page gave up is not answered any more.
+    await route.fulfill({ json: free }).catch(() => undefined);
+  });
+  const asked = page.waitForRequest((request) => new URL(request.url()).pathname === '/api/v1/billing');
+  await page.goto('/settings/billing?subscription_id=I-TEST1&ba_token=BA-1&token=EC-1&paypal=return');
+  await asked;
+  await expect(page.getByRole('status').filter({ hasText: 'Your subscription is confirmed.' })).toBeVisible();
+  await expect(page.locator('#billing-space-namespace-ns-org')).toHaveText('Acme: Pro');
+  release();
+  // Long enough for a late answer to be read and drawn.
+  await page.waitForLoadState('networkidle');
+  await page.waitForTimeout(300);
+  await expect(page.locator('#billing-space-namespace-ns-org')).toHaveText('Acme: Pro');
+  expect(errors).toEqual([]);
+});
+
 test('coming back from PayPal confirms the subscription once and cleans the address', async ({ page }) => {
   const errors = capturePageErrors(page);
   const fixture = await billingFixture(page, free);
