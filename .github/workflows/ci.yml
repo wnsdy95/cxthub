@@ -489,21 +489,17 @@ jobs:
   # with goreleaser as the Release workflow does, then rebuilds the commit in a
   # git worktree as the script does, with the newest Go, which fetches the
   # toolchain cli/go.mod pins through GOTOOLCHAIN as the owner's computer
-  # does, and compares the six programs (Windows included) byte for byte. The
-  # macOS run uses macOS's own /bin/bash 3.2, which the owner's computer may
-  # run the script with. Each run compares builds of its own host; the Linux
-  # run also keeps its snapshot for release-reproducibility-across-hosts and
-  # release-windows-snapshot.
+  # does, and compares the six programs (Windows included) byte for byte. It
+  # also keeps its snapshot for release-windows-snapshot. The same check on
+  # macOS, and the comparison of a Linux build with a rebuild on macOS, are in
+  # release-macos.yml: this workflow has no macOS job, because the services
+  # are distributed only after it passed (distribute.yml) and GitHub often has
+  # no macOS runner to give.
   release-reproducibility:
-    name: release-reproducibility (${{ matrix.os }})
-    runs-on: ${{ matrix.os }}
+    runs-on: ubuntu-latest
     timeout-minutes: 30
     needs: changes
     if: ${{ !cancelled() && needs.changes.outputs.go != 'false' }}
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-latest, macos-latest]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -524,12 +520,10 @@ jobs:
           cache: false
       - name: Rebuild as scripts/sign-release.sh does and compare byte for byte
         run: |
-          if [ "$RUNNER_OS" = macOS ]; then PATH="/bin:$PATH"; fi
           bash --version | head -n 1
           go version
           bash scripts/sign-release.sh --check-reproducible dist "$(jq -er .version dist/metadata.json)"
-      - name: Keep the Linux snapshot for the comparison across hosts
-        if: runner.os == 'Linux'
+      - name: Keep the snapshot for release-windows-snapshot
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: release-snapshot-linux
@@ -540,47 +534,8 @@ jobs:
             dist/metadata.json
           if-no-files-found: error
           retention-days: 3
-      - name: Verify the release signing script with macOS's bash
-        if: runner.os == 'macOS'
-        run: |
-          PATH="/bin:$PATH"
-          bash --version | head -n 1
-          bash scripts/test-sign-release.sh
 
-  # The pairing that is signed: the Release workflow builds the draft with
-  # goreleaser on Linux, and the owner rebuilds it on macOS. This rebuilds the
-  # Linux run's snapshot on macOS, as scripts/sign-release.sh does on the
-  # owner's computer, and compares the programs byte for byte, so that a
-  # build that depends on the host fails here and not when the owner signs.
-  release-reproducibility-across-hosts:
-    runs-on: macos-latest
-    timeout-minutes: 30
-    needs: [changes, release-reproducibility]
-    # Only when both runs passed: a failed run already says what differs.
-    if: ${{ !cancelled() && needs.changes.outputs.go != 'false' && needs.release-reproducibility.result == 'success' }}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          fetch-depth: 0
-          persist-credentials: false
-      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
-        with:
-          go-version: stable
-          cache: false
-      # Outside the checkout, whose working tree must stay clean.
-      - name: Fetch the Linux run's snapshot
-        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
-        with:
-          name: release-snapshot-linux
-          path: ${{ runner.temp }}/linux-dist
-      - name: Rebuild on macOS and compare with the Linux goreleaser build
-        run: |
-          PATH="/bin:$PATH"
-          bash --version | head -n 1
-          go version
-          bash scripts/sign-release.sh --check-reproducible "$RUNNER_TEMP/linux-dist" "$(jq -er .version "$RUNNER_TEMP/linux-dist/metadata.json")"
-
-  # The Windows programs a release publishes, run on Windows: the Linux run's
+  # The Windows programs a release publishes, run on Windows: the
   # snapshot zip for each architecture, checked against checksums.txt and
   # unpacked with Windows' own zip support, and its cxt.exe started there.
   # scripts/windows-smoke.ps1 runs the commands cxt 0.3.2's update runs on a

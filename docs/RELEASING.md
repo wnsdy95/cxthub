@@ -34,17 +34,21 @@ tag does not deploy a hosted CXTHub service.
 ## Before tagging
 
 1. Confirm the release commit is on `main` and the working tree is clean.
-2. Confirm all required GitHub checks pass for that commit, including both
-   `release-reproducibility` runs, which show that the release build still
-   rebuilds byte for byte on each host,
-   `release-reproducibility-across-hosts`, which rebuilds the Linux
-   goreleaser snapshot on macOS: the pairing you sign, a draft built on Linux
-   and your rebuild on a Mac, and `v032-accepts-snapshot`, which shows that
-   computers running v0.3.2 install a release of that commit and that this
-   release installs the next one
-   ([Compatibility with v0.3.2](#compatibility-with-v032)). **Do not tag a
-   commit whose `v032-accepts-snapshot` run on `main` failed**, and do not
-   re-run it until it passes by chance: find out why it failed first.
+2. Confirm all required GitHub checks pass for that commit, including:
+   - `release-reproducibility`, which shows that the release build still
+     rebuilds byte for byte on Linux;
+   - `release-reproducibility-macos` of the workflow **Release checks on
+     macOS**, which shows the same on macOS and rebuilds a Linux goreleaser
+     snapshot there: the pairing you sign, a draft built on Linux and your
+     rebuild on a Mac. It is not part of CI, so a green CI run does not say
+     that it passed. GitHub cancels it when no macOS runner is free for 15
+     minutes; run it again then. **Do not tag a commit it failed for or has
+     not passed for**;
+   - `v032-accepts-snapshot`, which shows that computers running v0.3.2
+     install a release of that commit and that this release installs the next
+     one ([Compatibility with v0.3.2](#compatibility-with-v032)). **Do not tag
+     a commit whose `v032-accepts-snapshot` run on `main` failed**, and do not
+     re-run it until it passes by chance: find out why it failed first.
 3. Review user-visible changes and update `CHANGELOG.md`.
 4. Run the local release gate:
 
@@ -420,8 +424,9 @@ computer, so nothing is lost by waiting.
 2. Run the same comparison on a snapshot of the tagged commit, as in
    [Before tagging](#before-tagging), with `GOTOOLCHAIN` pinned as shown
    there; without it, a newer local Go differs on every platform. If that
-   also differs, the build itself stopped being reproducible, which the
-   `release-reproducibility` jobs should have caught; fix it on `main`.
+   also differs, the build itself stopped being reproducible, which
+   `release-reproducibility` and `release-reproducibility-macos` should have
+   caught; fix it on `main`.
 3. Delete the draft (`gh release delete vX.Y.Z --repo wnsdy95/cxthub`; a draft
    was never published), keep the tag, and release the next patch version.
 4. If no innocent cause shows, treat it as a possible compromise of the build
@@ -574,7 +579,10 @@ These checks hold this:
   asset a release has, the Windows zips and `cxt-release-2.txt` included,
   and fails if a cxt asks for one besides `releases/latest`,
   `cxt-release.txt`, its signatures and its own platform's `.tar.gz`.
-- The `release-reproducibility` jobs check goreleaser's own archives: that
+- `release-reproducibility` in CI and `release-reproducibility-macos` in
+  **Release checks on macOS** (`release-macos.yml`, on `main` and on pull
+  requests that change what a release is built or signed from) check
+  goreleaser's own archives: that
   each of the four `cxt_<os>_<arch>.tar.gz` is there and holds exactly
   `cxt`, `LICENSE`, `NOTICE` and `THIRD_PARTY_NOTICES.md`, and each
   `cxt_windows_<arch>.zip` exactly `cxt.exe` and the same three files

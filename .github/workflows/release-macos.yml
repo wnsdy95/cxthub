@@ -1,0 +1,120 @@
+name: Release checks on macOS
+
+# What only a Mac can show about a release build. The Release workflow builds a
+# draft with goreleaser on Linux, and the owner signs it only when a rebuild on
+# the owner's Mac is byte-identical (scripts/sign-release.sh). This does the
+# same with a snapshot, so that a build that depends on the host fails here and
+# not when the owner signs.
+#
+# It is not part of CI (ci.yml). The services are distributed only after CI
+# passed on main (distribute.yml), and GitHub cancels a job that got no macOS
+# runner for 15 minutes: that says nothing about the change, and kept server
+# changes from being distributed. Before a release is tagged, this has to have
+# passed for its commit (docs/RELEASING.md); one that was cancelled is run
+# again.
+on:
+  push:
+    branches: [main]
+  pull_request:
+    # What a release is built, packed and signed from.
+    paths:
+      - "cli/**"
+      - "distrib/**"
+      - ".goreleaser.yaml"
+      - "NOTICE"
+      - "THIRD_PARTY_NOTICES.md"
+      - "scripts/sign-release.sh"
+      - "scripts/test-sign-release.sh"
+      - ".github/workflows/release.yml"
+      - ".github/workflows/release-macos.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  # As in ci.yml: a newer push to a pull request supersedes its older run, and
+  # runs of main are never cancelled.
+  group: release-macos-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  linux-snapshot:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: cli/go.mod
+          cache: false
+      - name: Build a snapshot as the Release workflow builds a release
+        uses: goreleaser/goreleaser-action@a4f02ab5355a589de60d917a659ce617ed19b3de # v7
+        with:
+          version: "~> v2"
+          args: release --snapshot --clean
+      - name: Keep it for the comparison on macOS
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: release-snapshot-linux
+          path: |
+            dist/cxt_*.tar.gz
+            dist/cxt_*.zip
+            dist/checksums.txt
+            dist/metadata.json
+          if-no-files-found: error
+          retention-days: 3
+
+  # One job, so that one macOS runner is enough. It uses macOS's own
+  # /bin/bash 3.2, which the owner's computer may run the script with.
+  release-reproducibility-macos:
+    runs-on: macos-latest
+    timeout-minutes: 45
+    needs: linux-snapshot
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: cli/go.mod
+          cache: false
+      - name: Build a snapshot on macOS as the Release workflow builds a release
+        uses: goreleaser/goreleaser-action@a4f02ab5355a589de60d917a659ce617ed19b3de # v7
+        with:
+          version: "~> v2"
+          args: release --snapshot --clean
+      # The newest Go fetches the toolchain cli/go.mod pins, as the owner's
+      # computer does.
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: stable
+          cache: false
+      # Outside the checkout, whose working tree must stay clean.
+      - name: Fetch the Linux snapshot
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: release-snapshot-linux
+          path: ${{ runner.temp }}/linux-dist
+      # The pairing that is signed: a draft built on Linux, rebuilt on a Mac.
+      - name: Rebuild on macOS and compare with the Linux goreleaser build
+        run: |
+          PATH="/bin:$PATH"
+          bash --version | head -n 1
+          go version
+          bash scripts/sign-release.sh --check-reproducible "$RUNNER_TEMP/linux-dist" "$(jq -er .version "$RUNNER_TEMP/linux-dist/metadata.json")"
+      # The steps below run even when the one above failed: together they say
+      # whether the host or the way of building makes the difference.
+      - name: Rebuild on macOS and compare with the macOS goreleaser build
+        if: ${{ !cancelled() }}
+        run: |
+          PATH="/bin:$PATH"
+          bash scripts/sign-release.sh --check-reproducible dist "$(jq -er .version dist/metadata.json)"
+      - name: Verify the release signing script with macOS's bash
+        if: ${{ !cancelled() }}
+        run: |
+          PATH="/bin:$PATH"
+          bash scripts/test-sign-release.sh
