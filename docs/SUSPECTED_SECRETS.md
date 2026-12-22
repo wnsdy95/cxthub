@@ -1,9 +1,9 @@
 # Suspected secrets
 
 Status: phase 0, the count (`cxt secrets suspected --count`), and the first
-part of phase 1 are built: the setting, the masking step, the list of questions
-and answers in a terminal. Asking in the agent's conversation and team keys are
-not built yet; see [Phasing](#phasing). Baseline: `3f4ea2d`, 2026-12-21. The decisions below were made by the owner; the open points are
+two parts of phase 1 are built: the setting, the masking step, the list of
+questions, answers in a terminal, and asking in a Claude Code conversation.
+Team keys are not built yet; see [Phasing](#phasing). Baseline: `3f4ea2d`, 2026-12-21. The decisions below were made by the owner; the open points are
 listed under [Open points](#open-points).
 
 cxt masks a conversation before it leaves the computer: the values listed in
@@ -184,9 +184,18 @@ local server (`TestMeasureSuspectedStep`):
 | the same: `cxt push` of every session | 8.00 s | 8.95 s |
 | two sessions of 130 MB: one went on, with a new string | 0.70 s | 0.96 s |
 | the same: `cxt push` of every session | 9.63 s | 9.54 s |
+| four sessions of 130 MB, 520 MB: one went on, with a new string | 0.95 s | 1.23 s |
+| the same: `cxt push` of every session | 19.6 s | 18.8 s |
 
-Listing the questions of a session of 130 MB takes 0.9 s. The hooks do nothing
-for this step yet.
+The last two rows were timed once, with the second part of phase 1. In that
+largest set the step adds 0.3 s to a run that takes a second without it. With a
+question open, a run also reads the asking session's file from where the
+question was given, which added nothing measurable. A run that applies "Not a
+secret" reads every session again: 4.3 s for one of 130 MB, 15.5 s for the four,
+in the background.
+
+A hook takes 0.01 s beside the server's answer. Listing the questions takes
+0.8 s with one session of 130 MB, and 1.1 s with four.
 
 ## What is held while a question is open
 
@@ -266,12 +275,33 @@ repository, or answered in a terminal with `cxt secrets suspected`.
 The MCP server stays read-only and plays no part: the server never holds a
 suspected string unmasked.
 
+**Built so (Claude Code):**
+
+- The line is given at the start of a session and at the first prompt after new
+  questions, not at every prompt. A session without a person (its entry point
+  is `sdk-…`, as with `claude -p`) and Codex are given none.
+- Run by the agent of a session, the listing ends with the input of the
+  question tool, at most four questions a call, and notes for each the session,
+  the time, the size of the session's file and a keyed HMAC of its text and
+  options. Answers are looked for from there on, only in the sessions named, and
+  only while a note stands: until an answer, or for 30 days.
+- A question about several strings offers "Mask all on this computer only" and
+  "Choose one by one", which is no answer: the agent then runs
+  `cxt secrets suspected show <code>`, which gives a question for each string.
+- Answers are applied before a run reads the masking policy, so several cause
+  one rebuild, and before a listing. When a string is answered twice, the later
+  answer counts.
+- A string as a question shows it (`●●●`, `Hq3m…0dLs`) is not asked about when
+  it stands in the conversation again.
+- Typed while the agent works, an option is queued by the tool in another kind
+  of record and does not count; typed again it does.
+
 ### Options
 
 | Option | Who may choose it |
 |---|---|
 | Mask and add to team keys | A person (see [Trust](#trust)) |
-| Mask on this computer only | A person, or the agent alone |
+| Mask on this computer only | A person, or the agent alone (`cxt secrets suspected mask <code>`) |
 | Not a secret | A person |
 
 ## What the person sees
@@ -342,6 +372,31 @@ The collector takes an answer as the person's when all of these hold:
    holds cxt's question text;
 4. it was given in the same session, after the code was issued.
 
+**Which records are a person's** was checked with Claude Code 2.1.355 and a
+local stand-in for the model, by comparing the records of each way to answer:
+
+| Who answers | What the record shows | "Not a secret" |
+|---|---|---|
+| A person picks, in the terminal | entry point `cli`, decision from `user_temporary`, a part of kind `answer` | counts |
+| A person types a prompt, in the terminal | entry point `cli`, source `typed`, origin `human` | counts |
+| A `PreToolUse` or `PermissionRequest` hook fills the answer in | decision from `hook`, `executedInput` | no |
+| A `PostToolUse` hook rewrites the answer | no part of kind `answer` | no |
+| The question times out (`askUserQuestionTimeout`) | `afkTimeoutMs`, no part of kind `answer` | no |
+| A program that runs Claude Code through the SDK, by itself | decision from `user_temporary`, as a person's; entry point not `cli` | no |
+| A person in an app that runs Claude Code through the SDK | cannot be told from the row above | no |
+
+A field that is missing or unknown counts as no person, so a version of the tool
+that writes other records keeps the strings masked. The entry point of an app is
+taken from an environment variable that any program can set or inherit, so it is
+no evidence. In every session but one in the terminal the question therefore
+offers "Decide in a terminal" in place of "Not a secret". `claude -p` alone is
+never offered the question tool.
+
+An option also has to stand in the call with cxt's own description and nothing
+beside it, so that the agent cannot say something else about it. Masking
+counts in every session and whoever asked for it: it is what happens without an
+answer.
+
 An answer typed into `cxt secrets suspected` in a terminal also counts. A
 program can imitate a terminal, so this is weaker evidence. The command takes no
 answer when standard input or output is not a terminal, or when `CLAUDECODE`,
@@ -351,7 +406,8 @@ which Claude Code sets for the commands it runs, `CODEX_THREAD_ID` or
 What this guarantees: no mistake of the agent, no auto-approve mode, no
 session without a person and no instruction hidden in a page or a file
 uploads a suspected string unmasked. What it cannot guarantee: a program that
-deliberately edits the tool's records or cxt's state as the same user, or a
+deliberately edits the tool's records or cxt's state as the same user, or types
+into a terminal in place of a person, or a
 person who answers without reading. The value also stays in the tool's own
 records on the computer, which cxt does not change.
 
@@ -511,13 +567,17 @@ The text for the later web setting:
 1. The CLI, Claude Code first, in three parts:
    1. Built: the setting, the fourth masking step, the list of open questions,
       `cxt secrets suspected` with answers in a terminal, and remembered answers.
-   2. The hook line, and reading answers from Claude Code's records.
+   2. Built: the hook line, and reading answers from Claude Code's records.
    3. `cxt secrets add --suspected`.
 2. Codex, `--scan-uploaded`, terminal answers on Windows.
 3. The web setting, synced answers, counts and audit records (a server change).
 
 ## Open points
 
+- **"Not a secret" in the desktop app and editors.** It counts only in the
+  terminal, since a program's answer leaves the same record there (see
+  [Trust](#trust)). The records of the real desktop app were not seen; should
+  they show that a person answered, they can be added.
 - **Codex question tool.** Whether Codex has a question tool whose answer it
   records as the person's is not verified. Without one, Codex sessions are
   asked in plain text and use the person's typed prompt as the answer.

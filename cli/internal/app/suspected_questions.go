@@ -36,6 +36,17 @@ type SuspectedRules struct {
 	Mask func(text string, values []string) string
 	// OnRemote answers which commits a branch of the remote holds here.
 	OnRemote func(ctx context.Context, cwd string, commits []string) map[string]bool
+	SuspectedRecords
+}
+
+// SuspectedRecords are the records of agent sessions a person's answers are
+// read from. A session is named by its CollectorSessionKey.
+type SuspectedRecords struct {
+	// Place is where the next records of a session go.
+	Place func(session string) (file string, offset int64)
+	// Replies reads what was answered in a session, in order: from is where
+	// in its files to begin, codes are the questions looked for.
+	Replies func(ctx context.Context, session string, from map[string]int64, codes []string) ([]domain.SuspectedReply, error)
 }
 
 // SuspectedQuestionService shows the questions about suspected strings and
@@ -109,6 +120,80 @@ func (s *SuspectedQuestionService) Answer(ctx context.Context, cwd, code string,
 		return nil
 	})
 	return answered, err
+}
+
+// Give notes that cards were given to an agent session. It changes nothing of
+// what is masked: a card only says which answer can count from now on.
+func (s *SuspectedQuestionService) Give(_ context.Context, cwd, session string, cards []domain.SuspectedCard) error {
+	if len(cards) == 0 {
+		return nil
+	}
+	file, offset := s.rules.Place(session)
+	return s.rules.Update(cwd, func(state *domain.SuspectedState) error {
+		state.Give(session, file, offset, s.now(), cards)
+		return nil
+	})
+}
+
+// Take applies the answers a person gave in the agent sessions that were
+// given questions. It reads their records from where they were when the
+// question was given, and writes only when there is an answer.
+func (s *SuspectedQuestionService) Take(ctx context.Context, cwd string) ([]domain.SuspectedRefusal, error) {
+	return TakeSuspectedAnswers(ctx, cwd, s.rules)
+}
+
+// TakeSuspectedAnswers is SuspectedQuestionService.Take for a run that shows
+// no question. Of rules it needs Load, Update and Replies. A session whose
+// records cannot be read keeps its strings masked and stops no other.
+func TakeSuspectedAnswers(ctx context.Context, cwd string, rules SuspectedRules) ([]domain.SuspectedRefusal, error) {
+	state, ok, err := rules.Load(cwd)
+	if err != nil || !ok || len(state.Given) == 0 {
+		return nil, err
+	}
+	from, codes := map[string]map[string]int64{}, map[string][]string{}
+	var sessions []string
+	for _, given := range state.Given {
+		if from[given.Session] == nil {
+			from[given.Session] = map[string]int64{}
+			sessions = append(sessions, given.Session)
+		}
+		if at, ok := from[given.Session][given.File]; !ok || given.Offset < at {
+			from[given.Session][given.File] = given.Offset
+		}
+		code, _, _ := strings.Cut(given.Ref, ".")
+		codes[given.Session] = append(codes[given.Session], code)
+	}
+	replies := map[string][]domain.SuspectedReply{}
+	var failed error
+	for _, session := range sessions {
+		read, err := rules.Replies(ctx, session, from[session], codes[session])
+		if err != nil {
+			failed = err
+			continue
+		}
+		if len(read) > 0 {
+			replies[session] = read
+		}
+	}
+	// Nothing is written when no answer counts.
+	var refused []domain.SuspectedRefusal
+	take := func(state *domain.SuspectedState) int {
+		answered := 0
+		refused = nil
+		for _, session := range sessions {
+			more, doubted := state.Take(session, replies[session])
+			answered += more
+			refused = append(refused, doubted...)
+		}
+		return answered
+	}
+	if len(replies) == 0 || take(&state) == 0 {
+		return refused, failed
+	}
+	if err := rules.Update(cwd, func(state *domain.SuspectedState) error { take(state); return nil }); err != nil {
+		return refused, err
+	}
+	return refused, failed
 }
 
 // suspectedSession is a session's conversation as the questions read it. Its
@@ -274,6 +359,11 @@ func (s *SuspectedQuestionService) ask(ctx context.Context, cwd string, state do
 	asked := domain.SuspectedAsked{Code: question.Code}
 	provider, id, _ := strings.Cut(question.Session, "/")
 	asked.Session = domain.SessionUploadKey{Provider: domain.ProviderKind(provider), SessionID: id}
+	for _, whole := range state.Questions {
+		if whole.Code == question.Code {
+			asked.Total = len(whole.Strings)
+		}
+	}
 	values := map[int]string{}
 	for _, held := range question.Strings {
 		asked.Strings = append(asked.Strings, domain.SuspectedAskedString{Number: held.Number, Kind: held.Kind, Length: held.Length, Shown: "●●●", Others: len(held.Places) - 1})

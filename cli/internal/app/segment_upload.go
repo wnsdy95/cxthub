@@ -64,6 +64,9 @@ type SegmentUploadService struct {
 	state        outbound.CollectorStateStore
 	now          func() time.Time
 	contentEpoch func(ctx context.Context, cwd string) string
+	// takeAnswers applies what a person answered about suspected strings
+	// (WithSuspectedAnswers).
+	takeAnswers func(ctx context.Context, cwd string)
 }
 
 // timeNow is the collector's time, or the computer's without a collector
@@ -377,6 +380,14 @@ func (s *SegmentUploadService) WithCollectorState(state outbound.CollectorStateS
 	return s
 }
 
+// WithSuspectedAnswers applies, before a run reads any conversation, what a
+// person answered in an agent session about strings masked as suspected
+// secrets. It never fails the run: without it they stay masked.
+func (s *SegmentUploadService) WithSuspectedAnswers(take func(ctx context.Context, cwd string)) *SegmentUploadService {
+	s.takeAnswers = take
+	return s
+}
+
 // WithRemoteReadRequests makes an automatic run ask the server to read the
 // repository from its Git host when origin's branches, as this clone holds
 // them, are not what they were when it last asked: this computer pushed or
@@ -523,6 +534,9 @@ func serverCode(err error) string {
 // the run a person asks for: it reads everything, sends every report and lets
 // the server say what changed.
 func (s *SegmentUploadService) PushSegments(ctx context.Context, cwd string) (domain.SegmentPushResult, error) {
+	if s.takeAnswers != nil {
+		s.takeAnswers(ctx, cwd)
+	}
 	return s.push(ctx, cwd, nil, nil, false)
 }
 
@@ -544,6 +558,9 @@ func (s *SegmentUploadService) PushSessionDroppingMissing(ctx context.Context, c
 }
 
 func (s *SegmentUploadService) pushNamed(ctx context.Context, cwd string, keys []domain.SessionUploadKey, dropMissing bool) (domain.SegmentPushResult, error) {
+	if s.takeAnswers != nil {
+		s.takeAnswers(ctx, cwd)
+	}
 	only := make(map[string]bool, len(keys))
 	for _, key := range keys {
 		only[domain.CollectorSessionKey(key.Provider, key.SessionID)] = true
@@ -599,6 +616,10 @@ func (s *SegmentUploadService) CollectSegments(ctx context.Context, cwd string) 
 		state.EnabledAt = now.Format(time.RFC3339Nano)
 	}
 	run := &collectorRun{state: &state, enabledAt: enabledAt}
+	// Before the epoch, which an answer changes.
+	if s.takeAnswers != nil {
+		s.takeAnswers(ctx, cwd)
+	}
 	if s.contentEpoch != nil {
 		run.epoch = s.contentEpoch(ctx, cwd)
 	}

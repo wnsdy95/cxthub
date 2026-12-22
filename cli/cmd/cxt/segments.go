@@ -254,6 +254,11 @@ func newSegmentUploader(cfg config, cache string, background bool) (*app.Segment
 	// told from one made on a computer where cxt does not run.
 	printed, _, _ := buildVersions()
 	service.WithCollectorReports(remote, gitctx.OriginPushes, printed)
+	service.WithSuspectedAnswers(func(ctx context.Context, cwd string) {
+		if rules, err := suspectedRules(); err == nil {
+			_, _ = app.TakeSuspectedAnswers(ctx, cwd, rules)
+		}
+	})
 	return service.WithBranchIDs(gitctx.NewBranchIDs(), remote, gitctx.NewBranchID).WithWorktreeList(remote), nil
 }
 
