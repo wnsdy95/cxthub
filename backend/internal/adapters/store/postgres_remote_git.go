@@ -540,6 +540,34 @@ func (s *PostgresStore) ListRemotePulls(ctx context.Context, repo domain.Content
 	return pulls, rows.Err()
 }
 
+var _ outbound.RemotePullTitles = (*PostgresStore)(nil)
+
+func (s *PostgresStore) ListRemotePullTitles(ctx context.Context, repo domain.ContentHash) ([]domain.RemotePull, error) {
+	if err := validateHash(repo); err != nil {
+		return nil, err
+	}
+	rows, err := s.db(ctx).Query(ctx, `SELECT number, body->>'title', body->>'head_ref', body->>'updated_at' FROM remote_git_pulls WHERE repo_id=$1 ORDER BY number DESC`, repo)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (domain.RemotePull, error) {
+		var pull domain.RemotePull
+		var title, head, updated *string
+		if err := row.Scan(&pull.Number, &title, &head, &updated); err != nil {
+			return pull, err
+		}
+		if title == nil || head == nil || updated == nil {
+			return pull, fmt.Errorf("%w: invalid stored pull request", domain.ErrIntegrity)
+		}
+		at, err := time.Parse(time.RFC3339, *updated)
+		if err != nil {
+			return pull, fmt.Errorf("%w: invalid stored pull request: %v", domain.ErrIntegrity, err)
+		}
+		pull.Title, pull.HeadRef, pull.UpdatedAt = *title, *head, at.UTC()
+		return pull, nil
+	})
+}
+
 var _ outbound.RemotePushStore = (*PostgresStore)(nil)
 
 func (s *PostgresStore) RecordRemotePushes(ctx context.Context, repo domain.ContentHash, pushes []domain.RemoteBranchPush) error {
