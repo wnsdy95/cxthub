@@ -28,7 +28,7 @@ func New(key string) *Mailer {
 	return &Mailer{key: strings.TrimSpace(key), now: time.Now, client: &http.Client{Timeout: 10 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}}
 }
 func (m *Mailer) Send(ctx context.Context, key string, message domain.EmailMessage) (string, error) {
-	if refusal := m.quota.closed(m.now(), message.Deferrable); refusal != nil {
+	if refusal := m.quota.closed(m.now(), message.Priority); refusal != nil {
 		return "", refusal
 	}
 	raw, err := json.Marshal(message)
@@ -60,7 +60,7 @@ func (m *Mailer) Send(ctx context.Context, key string, message domain.EmailMessa
 		return result.ID, nil
 	}
 	if resp.StatusCode == http.StatusTooManyRequests && (result.Name == "daily_quota_exceeded" || result.Name == "monthly_quota_exceeded") {
-		return "", m.quota.refused(key, result.Name, m.now(), message.Deferrable)
+		return "", m.quota.refused(key, result.Name, m.now(), message.Priority)
 	}
 	// 408 and 409 can be the answer about a request that is still going on.
 	e := &outbound.EmailDeliveryError{Reason: "provider_rejected",

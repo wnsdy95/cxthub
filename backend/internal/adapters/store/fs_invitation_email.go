@@ -84,6 +84,9 @@ func (s *FSStore) CountInvitationEmails(ctx context.Context, createdBy string, s
 			continue
 		}
 		invite, err := s.GetCollaborationInvite(ctx, strings.TrimSuffix(e.Name(), ".json"))
+		if errors.Is(err, domain.ErrNotFound) {
+			continue
+		}
 		if err != nil {
 			return 0, err
 		}

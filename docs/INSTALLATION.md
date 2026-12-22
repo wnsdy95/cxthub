@@ -648,8 +648,12 @@ invitation is made as usual, no e-mail is queued (`not_sent`), and the inviter
 copies its link.
 
 Resend's Free plan sends 100 e-mails a day, until midnight UTC, and 3,000 a
-month. When a quota is used up, nothing is lost: the e-mails wait until midnight
-UTC and are tried again, once a day while the month's quota is used up. From 80
-of a day's e-mails on, requests to change a setting wait too, so that
-invitations still go. The server logs once a day `e-mail: ERROR: Resend refuses
+month. When a quota is used up, e-mails wait until midnight UTC and are tried
+again, once a day while the month's quota is used up. From 80 of a day's
+e-mails on, requests to change a setting wait too, so that invitations still
+go. From 90 on invitations also wait: the last ten are for what cannot wait and
+for the e-mails that others send with the same Resend account, such as
+Firebase's to verify an address at sign-up or to reset a password. Those count
+toward the same 100, and this server sees them only in the number Resend tells
+it with its own next e-mail. The server logs once a day `e-mail: ERROR: Resend refuses
 e-mail until ...: daily_quota_exceeded` (or `monthly_quota_exceeded`).

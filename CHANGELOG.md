@@ -89,7 +89,8 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - E-mails that Resend refuses because the day's or the month's quota is used up
   wait until midnight UTC instead of being given up. When 80 of the Free plan's
   100 a day are used, the e-mails about requests to change a setting wait too,
-  so that invitations still go.
+  so that invitations still go; from 90 on invitations wait too, so that sign-up
+  and password e-mails sent with the same account still go.
 - One account causes at most 20 invitation e-mails in 24 hours. Beyond that an
   invitation is made without an e-mail, and the inviter copies its link.
 - The default sender of e-mail is `noreply@mail.cxthub.io`. A server that sends

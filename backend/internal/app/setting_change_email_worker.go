@@ -116,7 +116,7 @@ func (worker *SettingChangeEmailWorker) Process(ctx context.Context) (bool, erro
 	// idempotency key is the same on every attempt for this recipient, unless
 	// a quota refused them all.
 	message := j.Message
-	message.Deferrable = true
+	message.Priority = domain.EmailLow
 	sendCtx, cancel := context.WithTimeout(ctx, emailSendTimeout)
 	providerID, sendErr := worker.sender.Send(sendCtx, emailDeliveryKey("setting-change/"+j.RequestID+"/"+domain.HashToken(j.RecipientID), j.EmailDelivery), message)
 	cancel()

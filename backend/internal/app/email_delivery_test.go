@@ -2,6 +2,9 @@ package app
 
 import (
 	"errors"
+	"os"
+	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -59,7 +62,30 @@ func TestEmailDeliveryWaitsForTheQuota(t *testing.T) {
 }
 
 func TestInvitationEmailsOfOneAccountADay(t *testing.T) {
-	runInvitationEmailsOfOneAccountADay(t, store.NewFSStore(t.TempDir()))
+	dir := t.TempDir()
+	runInvitationEmailsOfOneAccountADay(t, store.NewFSStore(dir))
+	// An e-mail whose invitation is gone does not stop the next one.
+	st := store.NewFSStore(dir)
+	invitations, err := filepath.Glob(filepath.Join(dir, "collaboration-invites", "*.json"))
+	if err != nil || len(invitations) == 0 {
+		t.Fatal(invitations, err)
+	}
+	invite, err := st.GetCollaborationInvite(systemTestContext(), strings.TrimSuffix(filepath.Base(invitations[0]), ".json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	before, err := st.CountInvitationEmails(systemTestContext(), invite.CreatedBy, time.Time{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range invitations {
+		if err := os.Remove(path); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if after, err := st.CountInvitationEmails(systemTestContext(), invite.CreatedBy, time.Time{}); err != nil || before == 0 || after != 0 {
+		t.Fatalf("%d, then %d: %v", before, after, err)
+	}
 }
 
 func runInvitationEmailsOfOneAccountADay(t *testing.T, st emailTestStore) {

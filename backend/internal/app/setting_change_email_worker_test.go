@@ -82,7 +82,7 @@ func TestSettingChangeEmailRetriesAsInvitationEmail(t *testing.T) {
 		})
 	}
 
-	if last := mailer.messages[len(mailer.messages)-1]; !last.Deferrable {
+	if last := mailer.messages[len(mailer.messages)-1]; last.Priority != domain.EmailLow {
 		t.Fatal("it does not wait for the e-mails that cannot")
 	}
 
