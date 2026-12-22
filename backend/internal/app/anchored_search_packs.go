@@ -86,7 +86,7 @@ func (s *Service) searchPackStore(ctx context.Context) (outbound.SearchPackStore
 		}
 		if !readable {
 			if !s.searchUnpacked.Swap(true) {
-				log.Print("session search: this server's database account may not read the search packs; searches take longer until schemas/db/runtime_rights/0210.sql is run and the server started again")
+				log.Print("session search: this server's database account may not read the search packs or may not execute pg_control_system(); searches take longer until schemas/db/runtime_rights/0210.sql is run, or that right given, and the server started again")
 			}
 			return nil, nil
 		}

@@ -108,7 +108,7 @@ func (w *SearchPacking) Run(ctx context.Context) {
 		writable, err = w.store.SearchPacksWritable(ctx)
 	}
 	if !writable {
-		log.Print("search packs: this server's database account may not write the search packs; they are not brought up to date until schemas/db/runtime_rights/0210.sql is run and the server started again")
+		log.Print("search packs: this server's database account may not write the search packs or may not execute pg_control_system(); they are not brought up to date until schemas/db/runtime_rights/0210.sql is run, or that right given, and the server started again")
 		return
 	}
 	ticker := time.NewTicker(searchPackingTick)

@@ -37,7 +37,14 @@ func (s *PostgresStore) searchPackRights(ctx context.Context, tables, rights []s
 	return held, err
 }
 
+// SearchPacksReadable asks for pg_control_system() as well: reading and
+// writing the stored reports calls it. Everyone may execute it unless whoever
+// runs the database server revoked that, which no script of ours can undo.
 func (s *PostgresStore) SearchPacksReadable(ctx context.Context) (bool, error) {
+	var named bool
+	if err := s.db(ctx).QueryRow(ctx, `SELECT has_function_privilege(current_user, 'pg_catalog.pg_control_system()', 'EXECUTE')`).Scan(&named); err != nil || !named {
+		return false, err
+	}
 	return s.searchPackRights(ctx, []string{"public.search_packs", "public.search_pack_groups", "public.search_repositories"}, []string{"SELECT", "SELECT", "SELECT"})
 }
 

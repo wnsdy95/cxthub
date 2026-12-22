@@ -768,6 +768,16 @@ Without it nothing fails: the session search answers as before 0210, the API
 does not fill the tables, and each server's log says so once and names this
 script. Rights are read when a server starts, so run it before starting them.
 
+Both also call `pg_control_system()`, to tell stored row versions of this
+database server from those of another. PostgreSQL lets everyone execute it. On
+a server where that was revoked they do without the tables in the same way, and
+the log names the function. No script can give the right back but one that a
+superuser runs. To see it, as the server's account:
+
+```sql
+SELECT has_function_privilege('pg_control_system()', 'EXECUTE');
+```
+
 One script comes without a migration: `schemas/db/runtime_rights/0062.sql` lets
 a principal that writes `repos` delete from `github_identities`. Run it before
 the release in which a person can unlink their GitHub account; without it only

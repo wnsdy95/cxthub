@@ -12,7 +12,8 @@ import (
 // whether a reader may be shown what is found, and what it says, is read from
 // the reports and the documents.
 type SearchPackStore interface {
-	// SearchPacksReadable reports whether this process's account may read the packs.
+	// SearchPacksReadable reports whether this process's account may do
+	// everything that reading the packs and the stored reports takes.
 	SearchPacksReadable(ctx context.Context) (bool, error)
 	// ListSearchPacks names the packs of the repository, in the order they were made.
 	ListSearchPacks(ctx context.Context, repo domain.ContentHash) ([]domain.SearchPack, error)
@@ -35,7 +36,8 @@ type SearchPackStore interface {
 // besides.
 type SearchIndexStore interface {
 	SearchPackStore
-	// SearchPacksWritable reports whether this process's account may write the packs.
+	// SearchPacksWritable reports whether this process's account may write
+	// the packs and the reports as well as read them.
 	SearchPacksWritable(ctx context.Context) (bool, error)
 	// NextSearchRepository names the first repository after the given one that is to be looked at: one that changed since
 	// its packs were checked or was to be looked at again by now, or whose stored reports are of another database or do
