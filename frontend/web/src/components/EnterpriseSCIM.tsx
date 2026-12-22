@@ -26,10 +26,10 @@ export function EnterpriseSCIM({ id, owner }: { id: string; owner: boolean }) {
  const data = view.data;
  const busy = create.isPending || revoke.isPending;
  const error = create.error || revoke.error || view.error;
- if (data && !data.available) return <Section title={t('enterpriseSCIM.title')}><p className="ds-soft">{t('enterpriseSCIM.unavailable')}</p></Section>;
+ if (data && !data.available) return <Section anchor="scim" title={t('enterpriseSCIM.title')}><p className="ds-soft">{t('enterpriseSCIM.unavailable')}</p></Section>;
  const full = scimActiveTokens(data) >= SCIM_ACTIVE_TOKENS;
  const people = t('enterpriseSCIM.identities', { count: String(data?.total ?? 0) });
- return <Section title={t('enterpriseSCIM.title')} lead={t('enterpriseSCIM.note')} className="enterprise-scim"><div className="ds-stack ds-stack-l ds-wide">
+ return <Section anchor="scim" title={t('enterpriseSCIM.title')} lead={t('enterpriseSCIM.note')} className="enterprise-scim"><div className="ds-stack ds-stack-l ds-wide">
   {view.isPending && <LoadingNote />}
   {(data?.base_url || data?.join_url) && <div className="ds-form">
    {data.base_url && <CopyField label={t('enterpriseSCIM.baseURL')} value={data.base_url} />}

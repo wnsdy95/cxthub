@@ -3,7 +3,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '../api';
 import { useT } from '../i18n';
 import { trackedOutcome } from '../telemetry/events';
-import { auditSinkHeaderValueNeeded, auditSinkPending, type AuditSinkView } from '../enterpriseAuditSink';
+import { auditSinkHeaderValueNeeded, auditSinkPending, auditSinkReason, type AuditSinkView } from '../enterpriseAuditSink';
 import { CopyField, Field, Note, SecretInput, Section, useLeaveGuard } from './Form';
 import { useAsk } from './Sheet';
 import { ShownOnce } from './ShownOnce';
@@ -42,16 +42,16 @@ export function EnterpriseAuditSink({ id, owner }: { id: string; owner: boolean 
  const error = save.error || remove.error || test.error || view.error;
  const [ask, sheet] = useAsk();
  const leaving = useLeaveGuard(Boolean(form.url || form.header_value) || form.header_name !== (data?.header_name ?? ''));
- if (data && !data.available) return <Section title={t('enterpriseAuditSink.title')}><p className="ds-soft">{t('enterpriseAuditSink.unavailable')}</p></Section>;
+ if (data && !data.available) return <Section anchor="audit-delivery" title={t('enterpriseAuditSink.title')}><p className="ds-soft">{t('enterpriseAuditSink.unavailable')}</p></Section>;
  const endpoint = data?.configured ? `${data.origin ?? ''}${data.url_hint ?? ''}` : '';
  const state = data?.state ?? 'ok';
- return <Section title={t('enterpriseAuditSink.title')} lead={t('enterpriseAuditSink.note')} className="enterprise-audit-sink"><div className="ds-stack ds-wide">
+ return <Section anchor="audit-delivery" title={t('enterpriseAuditSink.title')} lead={t('enterpriseAuditSink.note')} className="enterprise-audit-sink"><div className="ds-stack ds-wide">
   {view.isPending && <LoadingNote />}
   {data?.state === 'suspended' && <Note level="bad" word={t('common.warningWord')} role="status">
    <p>{t('enterpriseAuditSink.suspended', { since: data.failing_since ? dateTime(data.failing_since) : '\u2014' })}{owner ? ` ${t('enterpriseAuditSink.suspendedResume')}` : ''}</p>
   </Note>}
   {data?.configured && <div className="ds-stack ds-stack-s ds-wide">
-   <p className="ds-row"><span className={`ds-b${state === 'ok' ? ' ds-b-ok' : state === 'suspended' ? ' ds-b-bad' : ' ds-b-warn'}`}>{t(`enterpriseAuditSink.state_${state}`)}</span> <span>{t('enterpriseAuditSink.pending', { count: auditSinkPending(data) })}</span></p>
+   <p className="ds-row"><span className={`ds-b${state === 'ok' ? ' ds-b-ok' : state === 'suspended' ? ' ds-b-bad' : ' ds-b-warn'}`}>{t(`enterpriseAuditSink.state_${state}`)}</span> <span>{t('enterpriseAuditSink.pending', { count: data.pending, shown: auditSinkPending(data) })}</span></p>
    <dl className="ds-dl">
     <dt>{t('enterpriseAuditSink.endpoint')}</dt><dd><code>{endpoint}</code>{data.header_name ? <> · {data.header_name}</> : null}</dd>
     {data.last_delivered_at && <><dt>{t('enterpriseAuditSink.lastDelivered')}</dt><dd><time dateTime={data.last_delivered_at}>{dateTime(data.last_delivered_at)}</time></dd></>}
@@ -59,7 +59,7 @@ export function EnterpriseAuditSink({ id, owner }: { id: string; owner: boolean 
     {data.next_attempt && data.state !== 'ok' && data.state !== 'suspended' && <><dt>{t('enterpriseAuditSink.nextAttempt')}</dt><dd><time dateTime={data.next_attempt}>{dateTime(data.next_attempt)}</time></dd></>}
     {data.previous_key_until && <><dt>{t('enterpriseAuditSink.previousKey')}</dt><dd><time dateTime={data.previous_key_until}>{dateTime(data.previous_key_until)}</time></dd></>}
    </dl>
-   {data.last_error && <p className="ds-err">{t('enterpriseAuditSink.lastError', { code: data.last_error, status: String(data.last_status || '\u2014') })}</p>}
+   {data.last_error && <p className="ds-err">{t('enterpriseAuditSink.lastError', { reason: auditSinkReason(t, data.last_error, data.last_status) })}</p>}
   </div>}
   {secret && <ShownOnce title={t('enterpriseAuditSink.secret')} note={t('enterpriseAuditSink.secretOnce')} done={t('enterpriseAuditSink.secretSaved')} onDone={() => setSecret('')}><CopyField label={t('enterpriseAuditSink.secret')} value={secret} /></ShownOnce>}
   {owner && <form className="ds-form" onSubmit={(event) => { event.preventDefault(); save.mutate(false); }}>
@@ -78,7 +78,7 @@ export function EnterpriseAuditSink({ id, owner }: { id: string; owner: boolean 
    </div>
   </form>}
   {test.data && <p className={test.data.delivered ? 'ds-soft' : 'ds-err'} role="status">
-   {test.data.delivered ? t('enterpriseAuditSink.testDelivered', { status: String(test.data.status ?? '') }) : t('enterpriseAuditSink.testFailed', { code: test.data.error ?? '', status: String(test.data.status || '\u2014') })}
+   {test.data.delivered ? t('enterpriseAuditSink.testDelivered', { status: String(test.data.status ?? '') }) : t('enterpriseAuditSink.testFailed', { reason: auditSinkReason(t, test.data.error, test.data.status) })}
   </p>}
   <ErrorText error={error} />
   {sheet}{leaving}

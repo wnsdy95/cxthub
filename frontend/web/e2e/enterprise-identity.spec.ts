@@ -100,7 +100,7 @@ test('identity UI reports availability and clears secrets after a revisioned sav
  await section.getByText('Configure OpenID Connect', { exact: true }).click();
  await expect(section.getByLabel('Client secret', { exact: true })).toHaveValue('');
  await expect(section).toContainText('This browser session has not been verified.');
- await expect(page.locator('.enterprise-identity-intro')).toContainText('This does not add members, open repositories or force single sign-on.');
+ await expect(page.locator('.enterprise-identity-intro')).toContainText('Single sign-on becomes required only once an owner turns on Require SSO below.');
  await section.screenshot({ path: testInfo.outputPath('enterprise-identity.png') });
  expect(submitted?.domain).toBe('example.test');
  expect(errors).toEqual([]);

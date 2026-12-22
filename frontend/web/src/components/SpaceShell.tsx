@@ -46,5 +46,5 @@ export function SpaceShell<T extends string>({ space, kind, facts, tabs, tabsLab
 /** What cannot be undone, or takes the address away, last on the settings tab. */
 export function DangerSection({ children }: { children: ReactNode }) {
   const t = useT();
-  return <section className="ds-sec ds-sec-2" aria-labelledby="space-danger"><header><h2 id="space-danger">{t('settings.dangerZone')}</h2><p className="ds-meta">{t('settings.dangerZoneHint')}</p></header><ul className="ds-rows">{children}</ul></section>;
+  return <section className="ds-sec ds-sec-2" id="danger" aria-labelledby="space-danger"><header><h2 id="space-danger">{t('settings.dangerZone')}</h2><p className="ds-meta">{t('settings.dangerZoneHint')}</p></header><ul className="ds-rows">{children}</ul></section>;
 }

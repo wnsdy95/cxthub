@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { translate } from '../src/i18n';
 import { auditSinkHeaderValueNeeded, auditSinkOrigin, auditSinkPending } from '../src/enterpriseAuditSink';
 
 test('the origin of an audit sink URL is its scheme, host and port beyond 443', () => {
@@ -26,4 +27,6 @@ test('a kept header needs its value again when the endpoint leaves its origin or
 test('the waiting count shows its bound', () => {
   assert.equal(auditSinkPending({ pending: 3 }), '3');
   assert.equal(auditSinkPending({ pending: 1000, pending_more: true }), '1000+');
+  const said = (pending: number, pending_more = false) => translate('en', 'enterpriseAuditSink.pending', { count: pending, shown: auditSinkPending({ pending, pending_more }) });
+  assert.deepEqual([said(0), said(1), said(214), said(1000, true)], ['0 events waiting', '1 event waiting', '214 events waiting', '1000+ events waiting']);
 });

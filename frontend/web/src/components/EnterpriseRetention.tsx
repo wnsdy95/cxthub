@@ -61,9 +61,9 @@ export function EnterpriseRetention({ id, owner }: { id: string; owner: boolean 
     ...trackedOutcome('enterprise_setting_changed', ({ held }: { repository: string; held: boolean }) => ({ setting: 'legal_hold', action: held ? 'enabled' : 'disabled' }), refresh) });
   const busy = count.isPending || begin.isPending || save.isPending || remove.isPending || hold.isPending;
   const error = count.error || begin.error || save.error || remove.error || hold.error || view.error;
-  if (data && !data.available) return <Section title={t('enterpriseRetention.title')}><p className="ds-soft">{t('enterpriseRetention.unavailable')}</p></Section>;
+  if (data && !data.available) return <Section anchor="retention" title={t('enterpriseRetention.title')}><p className="ds-soft">{t('enterpriseRetention.unavailable')}</p></Section>;
   const pending = data?.configured && data.effective_at && new Date(data.effective_at).getTime() > Date.now();
-  return <Section title={t('enterpriseRetention.title')} lead={t('enterpriseRetention.note')} className="enterprise-retention"><div className="ds-stack ds-wide">
+  return <Section anchor="retention" title={t('enterpriseRetention.title')} lead={t('enterpriseRetention.note')} className="enterprise-retention"><div className="ds-stack ds-wide">
     {view.isPending && <LoadingNote />}
     {data && !data.configured && <p>{t('enterpriseRetention.none')}</p>}
     {data?.configured && <div className="ds-stack ds-stack-s">

@@ -16,7 +16,7 @@ import { AppLink } from './AppLink';
 import { AskRow } from './AskRow';
 import { AvatarSquare } from './Avatar';
 import { CopyCommand } from './CopyCommand';
-import { Field, Note, SaveBar, Section, Switch, useFocusRefused } from './Form';
+import { Field, Note, SaveBar, Section, SectionList, Switch, useFocusRefused } from './Form';
 import { GitHubAccount } from './GitHubAccount';
 import { MCPApplications } from './MCPApplications';
 import { PictureUpload } from './PictureUpload';
@@ -29,8 +29,16 @@ export function AccountSettings({ user }: { user: User }) {
   const t = useT();
   return (
     <>
-      <Section title={t('accountUI.profileTitle')} lead={t('accountUI.profileHint')}><ProfileForm user={user} /></Section>
-      <Section title={t('accountUI.preferencesTitle')} lead={t('accountUI.preferencesHint')}>
+      <SectionList sections={[
+        ['profile', t('accountUI.profileTitle')],
+        ['preferences', t('accountUI.preferencesTitle')],
+        ['connections', t('accountUI.connectionsTitle')],
+        ['upload-tokens', t('uploadTokens.title')],
+        ['mcp', t('mcpApplications.title')],
+        ['storage', t('storage.title')],
+      ]} />
+      <Section anchor="profile" title={t('accountUI.profileTitle')} lead={t('accountUI.profileHint')}><ProfileForm user={user} /></Section>
+      <Section anchor="preferences" title={t('accountUI.preferencesTitle')} lead={t('accountUI.preferencesHint')}>
         <div className="ds-stack ds-wide">
           <div>
             <TokenActivityPreference user={user} />
@@ -38,7 +46,7 @@ export function AccountSettings({ user }: { user: User }) {
           </div>
         </div>
       </Section>
-      <Section title={t('accountUI.connectionsTitle')} lead={t('accountUI.connectionsHint')}>
+      <Section anchor="connections" title={t('accountUI.connectionsTitle')} lead={t('accountUI.connectionsHint')}>
         <div className="ds-stack ds-stack-l ds-wide">
           <ul className="ds-rows">
             <li>

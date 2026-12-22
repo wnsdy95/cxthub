@@ -63,7 +63,7 @@ type StoragePlan = 'free' | 'team' | 'enterprise' | 'basic' | 'pro' | 'enterpris
 /** The storage of a personal account: measured only once it is asked for. */
 export function PersonalStorageUsage() {
   const t = useT(); const [open, setOpen] = useState(false);
-  return <Section title={t('storage.title')}>
+  return <Section anchor="storage" title={t('storage.title')}>
     <details className="ds-stack-details" open={open} onToggle={e => setOpen(e.currentTarget.open)}><summary>{t('accountUI.storageHint')}</summary>{open && <StorageUsage namespace="self" canReconcile heading="h3" />}</details>
   </Section>;
 }

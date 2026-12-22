@@ -185,7 +185,7 @@ export function Dashboard() {
               : tab === 'settings' ? <>
                 <h1 className="ds-page-title">{t('dashboard.repositorySettings')}</h1>
                 {user && atLeast(role, 'owner') ? <RepositorySettings repositoryMetadata={selected} /> : <div className="ds-stack ds-stack-l ds-wide">
-                  <AccessDenied message={user && role ? `${t('dashboard.repositoryAccessDenied')} ${t('dashboard.askOwner', { role })}` : t('dashboard.repositoryAccessDenied')} />
+                  <AccessDenied message={user && role ? `${t('dashboard.repositoryAccessDenied')} ${t('dashboard.askOwner', { role: t(`roles.${role}_name`) })}` : t('dashboard.repositoryAccessDenied')} />
                   {user && role && <SettingChangeRequest kind="repository" targetId={selected.id} choices={repositorySettingChoices(t)} />}
                 </div>}
               </> : <>
@@ -363,7 +363,7 @@ function InvitePanel({ repositoryId }: { repositoryId: string }) {
                   <div className="ds-acts">
                     <span className={`ds-b${level ? ` ds-b-${level}` : ''}`}>{expired && status === 'pending' ? t('dashboard.expired') : status ? t(`dashboard.inviteStatus_${status}`) : invite.status}</span>
                     {invite.status === 'pending' && <>
-                      <CopyButton text={address(invite)} label={`${t('dashboard.copyLink')}, ${who}`} target={() => null} onCopy={copied} />
+                      {!expired && <CopyButton text={address(invite)} label={`${t('dashboard.copyLink')}, ${who}`} target={() => null} onCopy={copied} />}
                       <button type="button" className="ds-btn ds-btn-s" disabled={revoke.isPending} onClick={() => ask({ text: t('dashboard.revokeConfirm'), action: t('dashboard.revoke'), keep: t('dashboard.revokeKeep'), run: () => revoke.mutate({ repositoryId, token: invite.token }) })}>{t('dashboard.revoke')}<span className="ds-vh">, {who}</span></button>
                     </>}
                   </div>

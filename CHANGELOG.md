@@ -145,6 +145,16 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Deleting a repository, an organization or an enterprise asks in a box over
   the page. It says that what is deleted is kept for at least three months and
   how it can be restored, and its button is "I agree".
+- The settings of an account and of an enterprise start with such a list too, the
+  account menu leads to what was deleted, and an invite link that has expired can
+  no longer be copied. The only owner of an enterprise reads why their role stays,
+  as in an organization; the server refused the change before as well.
+- The audit logs of organizations and enterprises say in words, in English and
+  Korean, everything the server records there. More than 90 kinds of entry, such
+  as SCIM changes, deletions and sent sessions, were shown under the server's
+  names. The reason of a failed audit log delivery is a sentence as well.
+- In Korean, the roles of a repository have Korean names, with the English word
+  beside them where a role is chosen.
 - The web app asks before a member is removed, an invitation cancelled, an
   invite link revoked, a repository's visibility handed over to GitHub, a note
   deleted, or an identity connection, a domain or a recovery code given up. An

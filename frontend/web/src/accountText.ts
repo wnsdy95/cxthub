@@ -100,11 +100,37 @@ export const AUDIT_ACTIONS = [
   'enterprise.retention.set', 'enterprise.retention.removed', 'enterprise.retention.hold_placed', 'enterprise.retention.hold_released', 'enterprise.retention.run',
   'enterprise.group.mapping_created', 'enterprise.group.mapping_removed', 'enterprise.group.access_changed', 'enterprise.group.access_restored',
   'enterprise.group.stay_kept', 'enterprise.group.stay_removed',
+  'organization.deleted', 'organization.setting_change.requested', 'organization.enterprise.join.requested',
+  'organization.enterprise.join.accepted', 'organization.enterprise.join.declined', 'organization.enterprise.join.cancelled',
+  'repository.deleted', 'repository.setting_change.requested', 'repository.access_settings.updated', 'repository.profile.updated',
+  'repository.settings.updated', 'repository.secrets.updated', 'repository.replaced_report_retention.updated',
+  'repository.ownership.updated', 'repository.member.updated', 'repository.member.removed', 'repository.invitation.accepted',
+  'invitation.decline', 'invitation.resend', 'enterprise.deleted', 'enterprise.organization.join.requested',
+  'enterprise.organization.join.accepted', 'enterprise.organization.join.declined', 'enterprise.organization.join.cancelled',
+  'enterprise.organization.joined_as_owner', 'enterprise.organization.joined_as_member', 'enterprise.member.assigned',
+  'enterprise.member.unassigned', 'enterprise.audit_sink.endpoint_changed', 'enterprise.audit_sink.header_changed',
+  'enterprise.audit_sink.signing_key_rotated', 'enterprise.audit_sink.removed', 'enterprise.audit_sink.tested',
+  'enterprise.audit_sink.event_skipped', 'enterprise.audit_sink.suspended', 'enterprise.scim.token_created',
+  'enterprise.scim.token_revoked', 'enterprise.scim.user_provisioned', 'enterprise.scim.user_updated', 'enterprise.scim.user_deactivated',
+  'enterprise.scim.user_reactivated', 'enterprise.scim.user_deleted', 'enterprise.scim.user_linked', 'enterprise.scim.member_added',
+  'enterprise.scim.deprovisioned', 'enterprise.scim.deprovision_kept', 'enterprise.scim.group_created', 'enterprise.scim.group_updated',
+  'enterprise.scim.group_members_changed', 'enterprise.scim.group_deleted', 'enterprise.scim.deleted_repository_moved',
+  'enterprise.audit_sink.configured', 'enterprise.saml.signing.prepare', 'enterprise.saml.signing.activate',
+  'enterprise.saml.signing.cancel', 'enterprise.saml.signing.rollback', 'enterprise.saml.signing.retire',
+  'organization.group_mapping.created', 'organization.group_mapping.removed', 'repository.restored', 'repository.deleted_for_good',
+  'repository.holds_released', 'organization.restored', 'organization.deleted_for_good', 'organization.holds_released',
+  'enterprise.restored', 'enterprise.deleted_for_good', 'enterprise.holds_released', 'github.disconnect', 'github.refresh', 'github.bind',
+  'github.unbind', 'github.map-team', 'github.unmap-team', 'anchored_session.reported', 'anchored_session.archived',
+  'anchored_session.restored', 'anchored_session.removed', 'anchored_session.allowed', 'anchored_session.converted',
+  'anchored_session.publications_reopened', 'anchored_session.usage_reported', 'anchored_session.usage_refreshed',
+  'anchored_summary.stored', 'anchored_note.created', 'anchored_note.updated', 'anchored_note.deleted', 'branch_ledger.registered',
+  'worktrees.reported', 'collector.reported', 'collector.renamed', 'collector.waiting_stopped', 'collector.wait_days.updated',
+  'context.updated', 'context.chunks.stored', 'context.objects.stored', 'remote_git.refresh_requested',
 ] as const;
 
 /** The key that names an audit action, or null for an action this page does not know. */
 export function auditActionKey(action: string): MsgKey | null {
-  return (AUDIT_ACTIONS as readonly string[]).includes(action) ? (`auditLog.${action.replace(/\./g, '_')}` as MsgKey) : null;
+  return (AUDIT_ACTIONS as readonly string[]).includes(action) ? (`auditLog.${action.replace(/[.-]/g, '_')}` as MsgKey) : null;
 }
 
 /** An audit action as a sentence fragment. An action this page does not know is shown as recorded. */

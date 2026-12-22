@@ -1,3 +1,7 @@
+import type { MsgKey, Vars } from './i18n';
+
+type Translate = (key: MsgKey, vars?: Vars) => string;
+
 /** An enterprise's audit sink and how its delivery goes, as the server answers it. */
 export interface AuditSinkView {
   available: boolean;
@@ -60,4 +64,13 @@ export function auditSinkHeaderValueNeeded(view: Pick<AuditSinkView, 'configured
 /** The number of waiting events as the page shows it: 1000+ past the count's bound. */
 export function auditSinkPending(view: Pick<AuditSinkView, 'pending' | 'pending_more'>): string {
   return view.pending_more ? `${view.pending}+` : String(view.pending);
+}
+
+/** The reasons the server gives for a batch that was not taken: backend/internal/app/enterprise_audit_sink.go and its sender. */
+export const AUDIT_SINK_REASONS = ['secret_unreadable', 'invalid_destination', 'blocked_destination', 'encoding_failed', 'transport_failed', 'http_error'] as const;
+
+/** Why a batch was not taken, as a sentence. The server's code is never the sentence. */
+export function auditSinkReason(t: Translate, code: string | undefined, status: number | undefined): string {
+  const reason = AUDIT_SINK_REASONS.find((known) => known === code);
+  return t(reason ? `enterpriseAuditSink.reason_${reason}` : 'enterpriseAuditSink.reason_other', { status: String(status || '\u2014') });
 }

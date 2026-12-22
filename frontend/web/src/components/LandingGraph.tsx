@@ -4,7 +4,7 @@ import type { CSSProperties } from 'react';
 import type { AnchoredCommitRow } from '../anchoredSessions';
 import { layoutGitGraph, type GitRow } from '../anchoredGraph';
 import { laneColor, lanePitch } from '../anchoredGraphStyle';
-import { useT } from '../i18n';
+import { useLocale, useT } from '../i18n';
 import { Lanes } from './AnchoredGraph';
 import { ProviderMark } from './ProviderMark';
 
@@ -30,6 +30,9 @@ const Comma = () => <span className="ds-vh">, </span>;
 
 function Row({ row, open }: { row: GitRow<SampleCommit>; open: boolean }) {
   const t = useT();
+  // Korean names the pull request before the count, as the list of commits does.
+  const korean = useLocale() === 'ko';
+  const through = (pull: string, sessions: string) => (korean ? `${pull} ${sessions}` : `${sessions} ${pull}`);
   const commit = row.node;
   return (
     <div className={`anchor-commit-row${open ? ' on' : ''}`}>
@@ -46,7 +49,7 @@ function Row({ row, open }: { row: GitRow<SampleCommit>; open: boolean }) {
           <span>{commit.author} · {commit.day}</span><Comma />
           <span className="anchor-commit-held">
             <ProviderMark provider={commit.held} />
-            <span>{commit.through ? `${t('anchored.throughCount', { count: commit.through })} ${t('anchored.throughPull', { number: commit.merged ?? 0 })}` : t('anchored.segmentCount', { count: 1 })}</span>
+            <span>{commit.through ? through(t('anchored.throughPull', { number: commit.merged ?? 0 }), t('anchored.throughCount', { count: commit.through })) : t('anchored.segmentCount', { count: 1 })}</span>
           </span>
         </span>
       </div>

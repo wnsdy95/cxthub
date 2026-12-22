@@ -90,7 +90,7 @@ export function EnterpriseGroups({ id, owner, organizations }: { id: string; own
   const mapped = data?.groups.filter((group) => group.mappings.length > 0) ?? [];
   const changes = data?.changes ?? [];
   const busy = removal.isPending || askRemoval.isPending || settle.isPending;
-  return <Section title={t('enterpriseGroups.title')} lead={t('enterpriseGroups.note')} className="enterprise-groups"><div className="ds-stack ds-stack-l ds-wide">
+  return <Section anchor="groups" title={t('enterpriseGroups.title')} lead={t('enterpriseGroups.note')} className="enterprise-groups"><div className="ds-stack ds-stack-l ds-wide">
     {view.isPending && <LoadingNote />}
     <ErrorText error={view.error ?? removal.error ?? askRemoval.error ?? settle.error} />
     {data && <div className="ds-stack ds-wide">

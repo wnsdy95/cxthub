@@ -327,6 +327,17 @@ test('removing a member and revoking an invite link each ask first', async ({ pa
   done();
 });
 
+test('a link that has expired can be revoked but not copied', async ({ page }) => {
+  const done = await open(page, PAGES.members);
+  const rows = page.locator('.invites').getByRole('listitem');
+  const expired = rows.filter({ hasText: 'Expired' });
+  await expect(expired).toHaveCount(1);
+  await expect(expired.getByRole('button', { name: /^Copy/ })).toHaveCount(0);
+  await expect(expired.getByRole('button', { name: /^Revoke/ })).toBeEnabled();
+  await expect(rows.getByRole('button', { name: /^Copy/ })).toHaveCount(1);
+  done();
+});
+
 test('two settings forms are saved apart: a change in one does not wait in the other', async ({ page }) => {
   const done = await open(page, PAGES.settings);
   const permissions = page.getByRole('region', { name: 'Permissions', exact: true });

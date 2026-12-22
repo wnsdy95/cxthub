@@ -31,7 +31,7 @@ export function EnterpriseDomains({ id, owner }: { id: string; owner: boolean })
   ? ask({ text: t(`enterpriseDomains.${action}ConfirmSso`, { domain: row.domain }), action: t(action === 'verify' ? 'enterpriseDomains.verify' : 'enterpriseDomains.renew'), run: () => run(action, row) })
   : run(action, row));
  const error = mutation.error || list.error;
- return <Section title={t('enterpriseDomains.title')} lead={t('enterpriseDomains.note')} className="enterprise-domains"><div className="ds-stack ds-wide">
+ return <Section anchor="domains" title={t('enterpriseDomains.title')} lead={t('enterpriseDomains.note')} className="enterprise-domains"><div className="ds-stack ds-wide">
   {owner && <form className="ds-wide" onSubmit={(event) => { event.preventDefault(); mutation.mutate({ action: 'request', domain: name, revision: '' }); }}>
    <Field label={t('enterpriseDomains.name')}>{control => <div className="ds-with-btn">
     <input {...control} className="ds-input" value={name} onChange={(event) => setName(event.target.value)} required maxLength={253} placeholder="example.com" spellCheck={false} disabled={mutation.isPending} />
