@@ -72,6 +72,14 @@ func (s *PostgresStore) ReadMarkedAnchoredSessions(ctx context.Context, repo dom
 	return sessions, publications, nil
 }
 
+// conversationBlocksQuery looks the documents up one by one. The table also
+// holds the blocks of every earlier version of each conversation, hundreds of
+// times what the current ones have, and for a repository of many sessions the
+// planner would otherwise read all of it.
+const conversationBlocksQuery = `SELECT l.doc_hash, l.first_event, l.block_hash FROM unnest($2::text[]) AS d(hash)
+ CROSS JOIN LATERAL (SELECT 1 FROM repo_blobs WHERE repo_id=$1 AND kind='doc' AND hash=d.hash OFFSET 0) held
+ CROSS JOIN LATERAL (SELECT doc_hash, first_event, block_hash FROM doc_read_block_locations_v3 WHERE doc_hash=d.hash ORDER BY first_event OFFSET 0) l`
+
 func (s *PostgresStore) ListConversationBlocks(ctx context.Context, repo domain.ContentHash, docs []domain.ContentHash) (map[domain.ContentHash][]domain.ConversationBlock, error) {
 	if err := validateHash(repo); err != nil {
 		return nil, err
@@ -80,9 +88,7 @@ func (s *PostgresStore) ListConversationBlocks(ctx context.Context, repo domain.
 	if len(docs) == 0 {
 		return blocks, nil
 	}
-	rows, err := s.db(ctx).Query(ctx, `SELECT l.doc_hash, l.first_event, l.block_hash FROM doc_read_block_locations_v3 l
- JOIN repo_blobs rb ON rb.repo_id=$1 AND rb.kind='doc' AND rb.hash=l.doc_hash
- WHERE l.doc_hash = ANY($2::text[]) ORDER BY l.doc_hash, l.first_event`, string(repo), docs)
+	rows, err := s.db(ctx).Query(ctx, conversationBlocksQuery, string(repo), docs)
 	if err != nil {
 		return nil, err
 	}

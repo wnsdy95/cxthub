@@ -139,6 +139,20 @@ func TestPGSearchAnswersTheSameFromWhatItKeeps(t *testing.T) {
 	if listed.searchDirectories.get(repo) == nil {
 		t.Fatal("the list kept nothing for a search")
 	}
+	// It also has the first search prepared: where the texts are, and the
+	// newest of them.
+	listed.searchWarming.Lock()
+	listed.searchWarming.Unlock()
+	prepared := listed.searchDirectories.get(repo)
+	newest := prepared.newestBlocks(conversationBlocksPerSearch)
+	if len(prepared.blocks) == 0 || len(newest) < len(prepared.reports) {
+		t.Fatalf("the list prepared %d documents and %d blocks", len(prepared.blocks), len(newest))
+	}
+	for _, block := range newest {
+		if listed.searchTexts.get(block) == nil {
+			t.Fatal("a block of the newest conversations is not kept")
+		}
+	}
 	was, err := listed.SearchAnchored(bob, repo, "parser")
 	if now, nowErr := service.SearchAnchored(bob, repo, "parser"); err != nil || nowErr != nil || !reflect.DeepEqual(was, now) {
 		t.Fatalf("a search after the list: %+v %v, want %+v %v", was, err, now, nowErr)
