@@ -244,8 +244,17 @@ func claudeReplyOf(line []byte, session string, calls map[string]claudeAskedQues
 	if doubt == "" && (entry.Permission.Decision != "accept" || entry.Permission.Source != "user_temporary" || len(entry.ExecutedInput) > 0 || result.AfkTimeoutMs != nil || !answered) {
 		doubt = domain.SuspectedAutomatic
 	}
+	// Answers are kept by the question's text: with the same text twice in a
+	// call it is not known under which options the person picked.
+	times := map[string]int{}
+	for _, question := range call.Questions {
+		times[question.Question]++
+	}
 	var out []domain.SuspectedReply
 	for _, question := range call.Questions {
+		if times[question.Question] > 1 {
+			question.Options = nil
+		}
 		if picked, ok := result.Answers[question.Question].(string); ok {
 			out = append(out, domain.SuspectedReply{At: at, Text: picked, Question: question.Question, Options: question.Options, Doubt: doubt})
 		}

@@ -220,8 +220,9 @@ local server (`TestMeasureSuspectedStep`):
 | four sessions of 130 MB, 520 MB: one went on, with a new string | 0.95 s | 1.23 s |
 | the same: `cxt push` of every session | 19.6 s | 18.8 s |
 
-The last two rows were timed once, with the second part of phase 1. In that
-largest set the step adds 0.3 s to a run that takes a second without it. With a
+**The 520 MB set is over the limit of one second:** a run takes 1.23 s with the
+step, and 0.95 s without it. The last two rows were timed once, with the second
+part of phase 1. With a
 question open, a run also reads the asking session's file from where the
 question was given, which added nothing measurable. A run that applies "Not a
 secret" reads every session again: 4.3 s for one of 130 MB, 15.5 s for the four,
@@ -431,7 +432,9 @@ list, `suspectedPersonPrompts` in `cli/internal/domain/suspected_answers.go`. `c
 never offered the question tool.
 
 An option also has to stand in the call with cxt's own description and nothing
-beside it, so that the agent cannot say something else about it. Masking
+beside it, so that the agent cannot say something else about it. Two questions
+with the same text in one call do not count: the record does not say under which
+one the person picked. Masking
 counts in every session and whoever asked for it: it is what happens without an
 answer.
 
