@@ -228,8 +228,12 @@ Manual renewal revokes the old invitation and creates a new ID and mail request.
 
 API/UI status separates invitation acceptance from email state (`queued`,
 `sending`, `retrying`, `accepted` by Resend, `attention`, `cancelled`, `not_sent`).
-No delivery webhook is configured, so inbox delivery and bounce events are not
-asserted. No key or raw provider error response is persisted or returned. The
+What became of an accepted e-mail comes later, by [Resend's
+webhook](INSTALLATION.md#what-became-of-an-e-mail): one that bounced, was
+suppressed or failed shows as `attention` with that reason, and `accepted` goes
+on meaning only that Resend took it. The outcome is kept by the provider's ID in
+a table of its own, because the event can come before the ID is stored, and
+events come in any order: the newest one counts. No key or raw provider error response is persisted or returned. The
 outbox contains recipient and body data and belongs inside the same protected
 backup/access boundary as invitations. Keep the same Resend account for queued
 retries; account migration requires reconciling in-flight requests first.

@@ -572,6 +572,9 @@ func (s *IdentityService) OffboardOrganizationMember(ctx context.Context, actor,
 		if err := s.checkOrganizationRemoval(ctx, actor, org, target); err != nil {
 			return err
 		}
+		if err := s.refuseManagedByGroup(ctx, org, "", target); err != nil {
+			return err
+		}
 		if err := s.checkOrganizationDocumentIdentities(ctx, org); err != nil {
 			return err
 		}
@@ -607,7 +610,30 @@ func (s *IdentityService) OffboardOrganizationMember(ctx context.Context, actor,
 				return err
 			}
 		}
-		audit := organizationAudit(ctx, org, actor, "organization.member.removed", "user", target, "repository_access="+access, time.Now().UTC())
+		reason := "repository_access=" + access
+		if store, err := s.deletionStore(); err == nil && access == "revoke" {
+			// A deleted repository cannot be transferred, so one they created
+			// goes to another owner here; the record says so.
+			created, err := store.ForgetArchivedAccess(ctx, org, target)
+			if err != nil {
+				return err
+			}
+			moved, kept := 0, 0
+			for _, repository := range created {
+				if repository.Heir != "" {
+					moved++
+				} else {
+					kept++
+				}
+			}
+			if moved > 0 {
+				reason += fmt.Sprintf("; deleted repositories that went to another owner: %d", moved)
+			}
+			if kept > 0 {
+				reason += fmt.Sprintf("; still the creator of deleted repositories: %d", kept)
+			}
+		}
+		audit := organizationAudit(ctx, org, actor, "organization.member.removed", "user", target, reason, time.Now().UTC())
 		return s.organization.RemoveOrganizationMemberWithAudit(ctx, org, target, audit)
 	})
 }

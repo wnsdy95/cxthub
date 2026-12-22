@@ -71,9 +71,11 @@ func TestPGPublicRepositoryLeavesItsSpaceAt0204(test *testing.T) {
 		test.Fatalf("before 0204: home %d, away %d", space(home), space(away))
 	}
 
-	// 0204 and every later migration (0205 adds the computer-name setting).
-	if n, err := storage.ApplyMigrations(ctx, bundle); err != nil || n != 2 {
-		test.Fatal("apply 0204 to 0205", n, err)
+	// 0204 and every later migration (0205 adds the computer-name setting, 0206
+	// the identity provider groups, 0207 what they give access to, 0208 the archive
+	// of deletions, 0209 what became of e-mails).
+	if n, err := storage.ApplyMigrations(ctx, bundle); err != nil || n != 6 {
+		test.Fatal("apply 0204 to 0209", n, err)
 	}
 	if err := storage.VerifyMigrations(ctx, bundle); err != nil {
 		test.Fatal(err)

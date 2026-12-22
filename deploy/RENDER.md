@@ -58,8 +58,16 @@ tables of this release (`schemas/db/runtime_rights/0161_0170.sql`,
 `schemas/db/runtime_rights/0193.sql`,
 `schemas/db/runtime_rights/0195.sql`,
 `schemas/db/runtime_rights/0196.sql`,
-`schemas/db/runtime_rights/0197.sql` and
-`schemas/db/runtime_rights/0199.sql`), verify,
+`schemas/db/runtime_rights/0197.sql`,
+`schemas/db/runtime_rights/0198.sql`,
+`schemas/db/runtime_rights/0199.sql`,
+`schemas/db/runtime_rights/0200.sql`,
+`schemas/db/runtime_rights/0201.sql`,
+`schemas/db/runtime_rights/0202.sql`,
+`schemas/db/runtime_rights/0206.sql`,
+`schemas/db/runtime_rights/0207.sql`,
+`schemas/db/runtime_rights/0208.sql` and
+`schemas/db/runtime_rights/0209.sql`), verify,
 then start runtime services with their separate DML credentials. On Render,
 [`render-runtime-rights.yaml`](render-runtime-rights.yaml) gives those rights
 from inside the database's private network, with the IP allow list closed:
@@ -68,7 +76,7 @@ lines, then delete the job. An unprepared or mismatched schema refuses startup.
 This is a release requirement, not an automatically provisioned Render service
 or pre-deploy hook. No new resources or credential grants are activated here.
 
-Use the complete **181-migration** bundle and digest in the
+Use the complete **207-migration** bundle and digest in the
 [current release catalog](../docs/DATABASE_MIGRATIONS.md#current-release-catalog).
 Bounded API, MCP, and worker roles use process admission **protocol 7**. The
 historical schema-152 and protocol-v2/v3 qualifications are not current release
@@ -379,8 +387,51 @@ batches of 200 rows with `lock_timeout` 500 ms and a 250 ms pause. Watch its
 log for `deleted repositories: repository ws_..., holds nothing any more`,
 and for `deleted repository purge failed` (taken again a minute later).
 Deleted content cannot be recovered except from a backup taken before its
-purge; Render's point-in-time recovery restores the whole database. See
+purge (from 0208 on, before that it can be restored in the product); Render's point-in-time recovery restores the whole database. See
 [Upgrading to 0196](../docs/DATABASE_MIGRATIONS.md#upgrading-to-0196).
+
+### Upgrading a 0208 database to 0209
+
+Migration 0209 adds two empty tables for what became of e-mails and for
+notices. After `--apply`, run `schemas/db/runtime_rights/0209.sql` as the
+migration principal (or the rights job, which runs every script), then start
+the services; the API does not start without it. Set up [Resend's
+webhook](../docs/INSTALLATION.md#what-became-of-an-e-mail) afterwards, any day:
+its address is `https://api.cxthub.io/api/v1/email/resend/webhook`, the API's
+own domain, and `RESEND_WEBHOOK_SECRET` belongs to `cxthub-api` only. See
+[Upgrading to 0209](../docs/DATABASE_MIGRATIONS.md#upgrading-to-0209).
+
+### Upgrading a 0207 database to 0208
+
+Migration 0208 keeps what a deletion takes away, so that it can be restored.
+After `--apply`, run `schemas/db/runtime_rights/0208.sql` as the migration
+principal (or the rights job, which runs every script), then start the
+services; the API does not start without it. Watch the log of `cxthub-api` for
+`deletions:`. Delete the backup taken by hand for the window within 30 days.
+See [Upgrading to 0208](../docs/DATABASE_MIGRATIONS.md#upgrading-to-0208).
+
+### Upgrading a 0206 database to 0207
+
+Migration 0207 adds what an identity provider's groups give access to; it
+changes no row. It shares the window of 0206: after `--apply`, run `schemas/db/runtime_rights/0206.sql` and
+`schemas/db/runtime_rights/0207.sql` as the migration principal (or the rights
+job, which runs every script), then start the services. The API does not start
+without them. `cxthub-api` then works off large group changes in the background
+(every 10 s, at most 5 s each time); watch its log for `identity groups:`. See
+[Upgrading to 0207](../docs/DATABASE_MIGRATIONS.md#upgrading-to-0207) and
+[What a group gives access to](../docs/ENTERPRISE_IDENTITY.md#what-a-group-gives-access-to).
+
+### Upgrading a 0205 database to 0206
+
+Migration 0206 adds the tables of SCIM Groups (an identity provider's groups
+and who is in them); it changes no row. The window is the one for 0200 with
+this release's rights step: after `--apply`, run
+`schemas/db/runtime_rights/0206.sql` as the migration principal (or the rights
+job, which runs every script), then start the services. The API checks those
+rights at start and does not start without them (its log names the script).
+Nothing new is configured. See
+[Upgrading to 0206](../docs/DATABASE_MIGRATIONS.md#upgrading-to-0206) and
+[SCIM Groups](../docs/ENTERPRISE_IDENTITY.md#scim-groups).
 
 ### Upgrading a 0203 database to 0204
 

@@ -13,8 +13,8 @@ import (
 	"github.com/wnsdy95/cxthub/backend/internal/domain"
 )
 
-// The content of a deleted repository stays, whole, until the grace period
-// ends: the purge does not begin before, and no other maintenance deletes
+// The content of a deleted repository stays, whole, until somebody deletes it
+// for good: the purge does not begin before, and no other maintenance deletes
 // from it, fails on it or lets it hold up the repositories after it.
 func TestPGDeletedRepositoryKeepsItsContentThroughTheGrace(t *testing.T) {
 	f := newChunkSweepFixture(t)
@@ -92,41 +92,42 @@ func TestPGDeletedRepositoryKeepsItsContentThroughTheGrace(t *testing.T) {
 		t.Errorf("the chunk cleanup visited the deleted repository: %+v %v", sweep, err)
 	}
 
-	// deletedAgo dates the deletion so that its grace ends in left.
-	graceEndsIn := func(left time.Duration) {
-		t.Helper()
-		ends := time.Now().UTC().Add(left)
-		deleted := ends.AddDate(0, -domain.DeletionGraceMonths, 0)
-		for ; domain.DeletionGraceEnds(deleted).After(ends); deleted = deleted.Add(-time.Hour) {
-		}
-		for ; domain.DeletionGraceEnds(deleted).Before(ends); deleted = deleted.Add(time.Minute) {
-		}
-		exec(`UPDATE repositories SET deleted_at=$2 WHERE id=$1`, repository, deleted)
+	// Time alone deletes nothing, and a legal hold refuses the decision.
+	exec(`UPDATE repositories SET deleted_at=now()-interval '2 years' WHERE id=$1`, repository)
+	deletion := "del_" + repository
+	exec(`INSERT INTO deletions(id,kind,subject_id,name,deleted_by,deleted_at,state_at) VALUES($1,'repository',$2,'kept','u_grace',now()-interval '2 years',now())`, deletion, repository)
+	exec(`INSERT INTO deletion_subjects(deletion_id,kind,subject_id) VALUES($1,'repository',$2)`, deletion, repository)
+	finalize := func() error {
+		return st.WithinIdentity(ctx, func(ctx context.Context) error {
+			return st.FinalizeDeletion(ctx, deletion, domain.DeletionRequested, "u_grace", time.Now())
+		})
 	}
-	graceEndsIn(24 * time.Hour)
 	if purge, err := st.PurgeNextDeletedRepository(ctx, justBefore); err != nil || purge.Repository == repository {
-		t.Fatalf("the purge a day before the grace ends: %+v %v", purge, err)
+		t.Fatalf("the purge of a deletion nobody decided about: %+v %v", purge, err)
 	}
-	if now := content(); now != before {
-		t.Fatalf("the content changed during the grace:\n%s\n%s", before, now)
-	}
-	graceEndsIn(-2 * time.Minute)
-	// A legal hold keeps the content past the grace, also when the
-	// enterprise that placed it is deleted, until the hold is released.
 	enterprise := domain.NewID("ent_")
 	exec(`INSERT INTO enterprises(id,slug,record,deleted_at) VALUES($1,'deleted-'||$1,jsonb_build_object('id',$1::text),now())`, enterprise)
 	exec(`INSERT INTO repository_legal_holds(repository_id,enterprise_id,held_by,held_at) VALUES($1,$2,'u_grace',now())`, repository, enterprise)
+	if err := finalize(); !errors.Is(err, domain.ErrDeletionHeld) {
+		t.Fatalf("decided under a legal hold: %v", err)
+	}
 	if purge, err := st.PurgeNextDeletedRepository(ctx, justBefore); err != nil || purge.Repository == repository {
 		t.Fatalf("the purge under a legal hold: %+v %v", purge, err)
 	}
 	if now := content(); now != before {
-		t.Fatalf("the content changed under a legal hold:\n%s\n%s", before, now)
+		t.Fatalf("the content changed before it was decided:\n%s\n%s", before, now)
 	}
 	exec(`DELETE FROM repository_legal_holds WHERE repository_id=$1`, repository)
+	if err := finalize(); err != nil {
+		t.Fatal(err)
+	}
+	if err := finalize(); !errors.Is(err, domain.ErrDeletionDecided) {
+		t.Fatalf("decided twice: %v", err)
+	}
 	for batch := 0; ; batch++ {
 		purge, err := st.PurgeNextDeletedRepository(ctx, justBefore)
 		if err != nil || purge.Repository != repository || batch > 50 {
-			t.Fatalf("the purge once the grace ended: %+v %v", purge, err)
+			t.Fatalf("the purge once it was decided: %+v %v", purge, err)
 		}
 		if purge.Purged {
 			break
@@ -134,40 +135,5 @@ func TestPGDeletedRepositoryKeepsItsContentThroughTheGrace(t *testing.T) {
 	}
 	if now := content(); now != "0 0" {
 		t.Fatalf("left after the purge: %s", now)
-	}
-}
-
-// The purge decides in SQL when a grace ends, everything else with
-// domain.DeletionGraceEnds: both name the same instant, whatever time zone
-// the connection has.
-func TestPGDeletionGraceEndsAsTheDomainSays(t *testing.T) {
-	f := newChunkSweepFixture(t)
-	conn, err := f.store.pool.Acquire(f.ctx)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer conn.Release()
-	if _, err := conn.Exec(f.ctx, `SET TIME ZONE 'Asia/Seoul'`); err != nil {
-		t.Fatal(err)
-	}
-	defer conn.Exec(f.ctx, `RESET TIME ZONE`)
-	rows, err := conn.Query(f.ctx, `SELECT deleted_at, `+deletionGraceEnds+` FROM (
-		SELECT timestamptz '2026-10-01 14:59:59.5+00' + n * interval '10 hours' AS deleted_at FROM generate_series(1,1500) n) d`)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer rows.Close()
-	compared := 0
-	for ; rows.Next(); compared++ {
-		var deleted, ends time.Time
-		if err := rows.Scan(&deleted, &ends); err != nil {
-			t.Fatal(err)
-		}
-		if want := domain.DeletionGraceEnds(deleted); !ends.Equal(want) {
-			t.Fatalf("deleted %s: PostgreSQL says %s, the domain %s", deleted.UTC(), ends.UTC(), want)
-		}
-	}
-	if err := rows.Err(); err != nil || compared != 1500 {
-		t.Fatal(compared, err)
 	}
 }

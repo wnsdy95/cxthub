@@ -25,6 +25,7 @@ import (
 
 const (
 	SCIMSchemaUser         = "urn:ietf:params:scim:schemas:core:2.0:User"
+	SCIMSchemaGroup        = "urn:ietf:params:scim:schemas:core:2.0:Group"
 	SCIMSchemaListResponse = "urn:ietf:params:scim:api:messages:2.0:ListResponse"
 	SCIMSchemaPatchOp      = "urn:ietf:params:scim:api:messages:2.0:PatchOp"
 	SCIMSchemaError        = "urn:ietf:params:scim:api:messages:2.0:Error"
@@ -152,18 +153,22 @@ type SCIMUser struct {
 }
 
 // ETag is the resource's weak entity tag (RFC 7644 §3.14).
-func (u SCIMUser) ETag() string { return `W/"` + strconv.FormatInt(u.Version, 10) + `"` }
+func (u SCIMUser) ETag() string { return scimETag(u.Version) }
 
 // MatchesETag says whether an If-Match header admits the current version:
 // an empty header or "*" always does.
-func (u SCIMUser) MatchesETag(ifMatch string) bool {
+func (u SCIMUser) MatchesETag(ifMatch string) bool { return scimMatchesETag(u.Version, ifMatch) }
+
+func scimETag(version int64) string { return `W/"` + strconv.FormatInt(version, 10) + `"` }
+
+func scimMatchesETag(version int64, ifMatch string) bool {
 	ifMatch = strings.TrimSpace(ifMatch)
 	if ifMatch == "" || ifMatch == "*" {
 		return true
 	}
 	for _, tag := range strings.Split(ifMatch, ",") {
 		tag = strings.TrimPrefix(strings.TrimSpace(tag), "W/")
-		if tag == `"`+strconv.FormatInt(u.Version, 10)+`"` {
+		if tag == `"`+strconv.FormatInt(version, 10)+`"` {
 			return true
 		}
 	}
@@ -421,8 +426,12 @@ type SCIMPatchOperation struct {
 	Value json.RawMessage `json:"value,omitempty"`
 }
 
-// ParseSCIMPatch reads the body of a PATCH.
+// ParseSCIMPatch reads the body of a PATCH of a User.
 func ParseSCIMPatch(raw []byte) ([]SCIMPatchOperation, error) {
+	return parseSCIMPatch(raw, SCIMMaxOperations)
+}
+
+func parseSCIMPatch(raw []byte, limit int) ([]SCIMPatchOperation, error) {
 	var body struct {
 		Schemas    []string             `json:"schemas"`
 		Operations []SCIMPatchOperation `json:"Operations"`
@@ -433,8 +442,8 @@ func ParseSCIMPatch(raw []byte) ([]SCIMPatchOperation, error) {
 	if !scimContains(body.Schemas, SCIMSchemaPatchOp) {
 		return nil, scimInvalid("invalidValue", "schemas must include %s", SCIMSchemaPatchOp)
 	}
-	if len(body.Operations) == 0 || len(body.Operations) > SCIMMaxOperations {
-		return nil, scimInvalid("invalidValue", "a PATCH holds 1 to %d operations", SCIMMaxOperations)
+	if len(body.Operations) == 0 || len(body.Operations) > limit {
+		return nil, scimInvalid("invalidValue", "a PATCH holds 1 to %d operations", limit)
 	}
 	for i := range body.Operations {
 		op := &body.Operations[i]
@@ -493,8 +502,11 @@ func ApplySCIMPatch(u SCIMUser, ops []SCIMPatchOperation) (SCIMUser, error) {
 // `emails[type eq "work"].value` is ("emails", `[type eq "work"].value`).
 func scimPath(path string) (string, string) {
 	path = strings.TrimSpace(path)
-	if strings.HasPrefix(strings.ToLower(path), strings.ToLower(SCIMSchemaUser)+":") {
-		path = path[len(SCIMSchemaUser)+1:]
+	for _, schema := range []string{SCIMSchemaUser, SCIMSchemaGroup} {
+		if len(path) > len(schema) && path[len(schema)] == ':' && strings.EqualFold(path[:len(schema)], schema) {
+			path = path[len(schema)+1:]
+			break
+		}
 	}
 	if i := strings.IndexByte(path, '['); i >= 0 {
 		return strings.ToLower(path[:i]), path[i:]
@@ -575,9 +587,9 @@ func (u *SCIMUser) patchEmail(op, selector string, value json.RawMessage) error 
 }
 
 // SCIMFilter is the one filter a list supports: attribute eq value, on
-// userName, externalId or id.
+// userName (a User), displayName (a Group), externalId or id.
 type SCIMFilter struct {
-	Attribute string // "username", "externalid", "id" or ""
+	Attribute string // "username", "displayname", "externalid", "id" or ""
 	Value     string
 }
 
@@ -598,7 +610,7 @@ func ParseSCIMFilter(filter string) (SCIMFilter, error) {
 }
 
 // parseSCIMEq reads `attribute eq "value"`; the attribute is answered in
-// lower case, without the User schema's prefix.
+// lower case, without its schema's prefix.
 func parseSCIMEq(filter string) (string, string, error) {
 	filter = strings.TrimSpace(filter)
 	fields := strings.SplitN(filter, " ", 3)

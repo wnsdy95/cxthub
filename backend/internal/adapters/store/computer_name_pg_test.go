@@ -116,8 +116,8 @@ VALUES ($1, 'claude', $2, $3, jsonb_build_object('machine', $4::text), 'sha256:'
 	exec(`INSERT INTO reported_collectors (repo_id, account, machine, cxt_version, run_error, heard_at) VALUES ($1, $2, 'build-box', '1.0.0', '', $3)`, string(repo), account, at.Add(2*time.Hour))
 	exec(`INSERT INTO reported_collectors (repo_id, account, machine, cxt_version, run_error, heard_at, cloud_provider, cloud_session) VALUES ($1, $2, 'cloud-key', '1.0.0', '', $3, 'claude', 'cse_0123456789')`, string(repo), account, at.Add(-2*time.Hour))
 
-	if n, err := storage.ApplyMigrations(ctx, bundle); err != nil || n != 1 {
-		test.Fatal("apply 0205", n, err)
+	if n, err := storage.ApplyMigrations(ctx, bundle); err != nil || n != 5 {
+		test.Fatal("apply 0205 to 0209", n, err)
 	}
 	settings, err := storage.ComputerNameSettings(ctx, []string{account})
 	if err != nil {

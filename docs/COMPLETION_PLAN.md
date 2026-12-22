@@ -125,7 +125,15 @@ starts.
    Deprovisioning removes only what the IdP granted. Migration
    `NNNN_enterprise_scim`.
 5. **SCIM Groups** (M–L): groups mapped to organization and team membership.
-   Migration `NNNN_enterprise_scim_groups`.
+   The `Groups` service and its tables are built (migration
+   `0206_identity_groups`, see
+   [SCIM Groups](ENTERPRISE_IDENTITY.md#scim-groups)). So is the server part
+   of what they give access to (migration `0207_identity_group_access`, see
+   [What a group gives access
+   to](ENTERPRISE_IDENTITY.md#what-a-group-gives-access-to)): mappings, access
+   given by hand stays, a change can be undone for 30 days, and people a group
+   left behind are listed. Next: its settings page. Then GitHub teams and SAML
+   group attributes as further sources of the same groups.
 6. **Retention preview** (M): the policy and what it would delete; it deletes
    nothing. Migration `NNNN_enterprise_retention`.
 7. **Retention deletion** (L): tombstones, a restore window and a purge

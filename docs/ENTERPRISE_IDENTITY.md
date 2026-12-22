@@ -376,6 +376,9 @@ Use this order for every API replica:
    print configuration. Run `cxt-admin identity-keys` to inspect up to 100 values.
    Follow each returned `next` cursor with `--after` until `complete` is true.
    Inspection authenticates values but writes neither credentials nor receipts.
+   It includes the secrets of deleted enterprises that can still be restored
+   (`archived_...`), so use the migration credential: a key they need is counted
+   as used, and applying reseals them.
 5. Apply with `cxt-admin identity-keys --apply --operation rotation-1 --actor <operator-id> --reason <reason>`.
    Repeat using the returned cursor until complete. Each bounded page commits
    replacements and its audit receipt together. A failed page rolls back; earlier
@@ -774,6 +777,10 @@ its audit events:
   no longer reach them (organization audit `organization.member.removed`, with
   the token in the reason);
 - its membership in the Enterprise (and its owner recovery code);
+- the same in what was deleted in the Enterprise and can still be restored
+  ([Deleting and restoring](REPOSITORY_ORGANIZATIONS.md#deleting-and-restoring));
+  a deleted repository it created goes to another owner
+  (`enterprise.scim.deleted_repository_moved`);
 - its CLI and MCP identity approvals for the Enterprise
   (`enterprise.credential.revoked` for each).
 
@@ -785,7 +792,7 @@ repository in one of its organizations (creator access is not a grant to
 remove; transfer the repository). Settings show what a deactivated identity's
 account still holds, so an owner can resolve it. Reactivation gives back the
 Enterprise membership only; organization memberships are given again by their
-owners (SCIM Groups are not supported yet). An identity whose `externalId`
+owners ([SCIM Groups](#scim-groups) do not give any yet). An identity whose `externalId`
 changes is deprovisioned from its old account and relinked by the new subject.
 
 **Tokens.** A token (`cxtscim_` and 64 hexadecimal digits) is shown once; only
@@ -806,6 +813,7 @@ and `.token_revoked`.
   `replace`, `remove`; with or without a path, all operations or none) and
   DELETE. `userName` is unique without regard to case, `externalId` exactly;
   a repeat answers 409 `uniqueness`.
+- `Groups`: see [SCIM Groups](#scim-groups).
 - `ServiceProviderConfig`, `ResourceTypes` and `Schemas` describe exactly
   that: patch, filter and ETags supported; bulk, sort and password change not.
 - Kept attributes: `userName`, `externalId`, `active`, `displayName`, `name`
@@ -818,7 +826,7 @@ and `.token_revoked`.
   `scimType`). Bodies are `application/scim+json` or `application/json` up to
   64 KiB (413 beyond). Each Enterprise's service takes 600 requests a minute
   (429 with `Retry-After`). Every resource, discovery included, needs the
-  token; session cookies are ignored. Groups answer 404.
+  token; session cookies are ignored. Any other resource answers 404.
 
 Audit events (never attribute values): `enterprise.scim.user_provisioned`,
 `.user_updated`, `.user_deactivated`, `.user_reactivated`, `.user_deleted`,
@@ -828,12 +836,13 @@ the account. A provisioned identity without an account counts as no seat.
 
 **Deleting the Enterprise** ends its SCIM tokens in the same transaction; a
 SCIM request running then answers 401 and writes nothing. What else its
-identity provider and its settings left stays in the database until the final
-deletion, which is not built yet: the provisioned identities (names, e-mail
-addresses and links), the tokens' names and hashes, the IP allowlist and its
-refusal records, the retention period and the legal holds. None of it has any
-effect meanwhile, and the same person can be provisioned into another
-Enterprise.
+identity provider and its settings left stays in the database until the
+Enterprise is [restored or deleted for
+good](REPOSITORY_ORGANIZATIONS.md#deleting-and-restoring): the provisioned
+identities (names, e-mail addresses and links), its groups and who is in them,
+the tokens' names and hashes, the IP allowlist and its refusal records, the
+retention period and the legal holds. None of it has any effect meanwhile, and
+the same person can be provisioned into another Enterprise.
 
 The Enterprise's audit log stays: who did what and when, with the IDs of
 accounts, tokens and identities, never an attribute of a provisioned person.
@@ -844,6 +853,127 @@ This is PostgreSQL-only (the FS development store reports SCIM unavailable).
 Apply migration 0200 and run `schemas/db/runtime_rights/0200.sql` before the
 compatible API starts; the API refuses to start without those rights, because
 every OIDC or SAML verification reads the provisioned identities.
+
+### SCIM Groups
+
+The provider may also send its groups and who is in them (RFC 7643 §4.2).
+A group gives access only where an owner mapped it: see [What a group gives
+access to](#what-a-group-gives-access-to). Until then it changes nothing for the
+people in it.
+
+`Groups` under the same base URL, with the same token, errors, ETags and
+allowance as `Users`:
+
+- list (`filter` with `displayName eq`, without regard to case, `externalId eq`
+  or `id eq`; `startIndex`, `count` up to 100), create, get, replace (PUT),
+  PATCH and DELETE. `displayName` is unique in the Enterprise without regard
+  to case, `externalId` exactly; a repeat answers 409 `uniqueness`.
+- PATCH takes `add` and `replace` of `displayName`, `externalId` and
+  `members`; `remove` of `members[value eq "<id>"]`, of the `members` its
+  value lists, or of `members` without a value (everyone). All operations of a
+  request or none; repeating what is already so changes nothing.
+- A PUT keeps what its body leaves out, so a rename that does not list the
+  members does not empty the group; `"members": []` does.
+- A member is the `id` of a `User` of this service: provision people before
+  their groups. A value that is not one, or a group as a member, answers 400
+  and changes nothing. For nested groups, let the provider send the people.
+- `excludedAttributes=members`, or `attributes` that do not name `members`,
+  leaves the members out of any answer. Excluding only a part of them
+  (`members.display`) does not.
+- At most 1,000 groups an Enterprise (403 beyond), 5,000 members a group,
+  1,000 operations a PATCH and 1 MiB a body. A page of the list ends before
+  it holds more than 20,000 members in all; read on from `startIndex` plus
+  `itemsPerPage`.
+
+A deactivated identity stays in its groups for as long as the provider says so;
+a deleted one leaves them. A deleted Enterprise keeps its groups unused. Audit
+events: `enterprise.scim.group_created`, `.group_updated` (name or
+`externalId`), `.group_members_changed` (how many joined and left) and
+`.group_deleted`, with the group's ID and never its name. Apply migration 0206
+and run `schemas/db/runtime_rights/0206.sql` before the compatible API starts;
+the API refuses to start without those rights.
+
+**Checked with local fixtures only**, written from the two providers'
+documentation: the requests Okta and Microsoft Entra ID send. No real Okta or
+Entra tenant has been connected to `Groups`, and Google Workspace has not been
+checked at all.
+
+### What a group gives access to
+
+An Enterprise owner who also owns an organization of it maps a group to that
+organization, and to one of its teams if they choose. Everyone in the group
+whose provisioned identity is active and linked to an account, and who is a
+member of the Enterprise, becomes a **member** there. A group never makes or unmakes an owner, admin or maintainer,
+and direct repository roles are not touched. A preview says first how many
+people a mapping adds, or how many lose access when it is removed.
+
+- **By hand wins.** A membership someone gave by hand is never ended by a
+  group. A role changed by hand makes the membership one given by hand.
+- **The last source.** A membership a group gave ends when no mapped group
+  gives it any more: the person leaves the last such group, the group or the
+  mapping is deleted, or the identity is deactivated. Leaving an organization
+  ends the person's teams there, those given by hand included.
+- **A deactivated identity gets nothing** from any group until it is active
+  again. An identity linked later gets its groups' access with the link.
+- **Nor does someone removed from the Enterprise.** When an admin removes a
+  person from the Enterprise by hand, what groups gave them ends, although the
+  provider still lists them. Added again, they get it back.
+- **Not removed by hand.** While a mapped group gives a membership, removing
+  the person answers 409 `managed_by_group`: take them out of the group or
+  remove the mapping.
+- **A lapsed plan** stops new mappings (402). Existing ones go on giving and
+  ending access, and can be removed.
+- A deleted team turns its mappings into mappings of the organization alone.
+  An organization that leaves the Enterprise loses its mappings and keeps its
+  people, as given by hand; the answer and the audit event say how many
+  people of groups that is. A mapping to a deleted organization stays in the
+  database and gives nothing.
+- A group has at most 20 mappings.
+
+**When a change ends access by mistake.** The settings list each change of the
+last 30 days that gave or ended access; changes of one group by one actor
+within an hour are one, because some providers send a request per person. An
+owner can restore what a change ended in one step, teams given by hand
+included, for the organizations they own. The provider's next synchronization
+does not end them again: a restored membership stays while no mapped group
+gives it. Once a group gives it again, the group manages it again and ends it
+when the person leaves. People who are members already, whom the company
+deactivated, who are no longer in the Enterprise, or whose team or
+organization is gone are skipped and counted. A change that is still taking
+effect answers 409 until it is done. When one change ends the access of 20
+people or more, the Enterprise's owners and admins get an e-mail, if the server
+sends e-mail. It goes out once nothing was added to the change for 5 minutes;
+because a change takes in new requests for an hour, that can be a little over
+an hour after it began. What follows the e-mail is another change.
+
+**Who stayed behind.** A person whose role was changed by hand stays when their
+last group stops giving the membership. The settings list them with the group
+and the time, until an owner removes or keeps them.
+
+**Large changes take effect in steps.** A change of up to 100 people is one
+transaction with the provider's request. A larger one is stored first and
+settled in further short transactions, those who lose access first; until their
+turn people keep the access they had, although `Groups` already answers the new
+members. The request goes on with it for 5 seconds and the API's background
+worker finishes it. With 5,000 people, three mappings and a database held to a
+tenth of a CPU, that took about 40 seconds, and no step held the lock that all
+identity changes share for longer than 1 second (storing the change itself:
+1.5 seconds). An undo works in the same steps: when its answer says `more`, the
+caller repeats the call. There, everything that change ended (20,000
+memberships) was back after 12 calls and a minute.
+
+Audit: the Enterprise's log records `enterprise.group.mapping_created`,
+`.mapping_removed`, `.access_changed` (the group, the change and how many
+memberships each step gave and ended), `.access_restored`, `.stay_kept` and
+`.stay_removed`. Each
+organization's log names every person who got or lost a membership
+(`organization.member.updated`, `.removed`, `team.member.updated`, `.removed`)
+with the group, mapping and change as the reason, and
+`organization.group_mapping.created` and `.removed`.
+
+Apply migration 0207 and run `schemas/db/runtime_rights/0207.sql` before the
+compatible API starts. This is an API only so far: the settings page follows.
+**Checked with local fixtures only**, as `Groups` above.
 
 ### Identity provider setup
 
@@ -866,6 +996,9 @@ them, open the join page as them, and see the identity become **Linked**.
    connection to the same Okta org that is the Okta user ID,
    `user.getInternalProperty("id")`; with SAML it is the value configured as
    the persistent Name ID.
+4. To send groups, also enable **Push Groups** among the provisioning actions,
+   then choose the groups in the **Push Groups** tab. Okta sends only the
+   people the app is assigned to.
 
 **Microsoft Entra ID** (enterprise application, automatic provisioning):
 
@@ -882,9 +1015,13 @@ them, open the join page as them, and see the identity become **Linked**.
    so an OIDC verification of an Entra identity does not match `objectId`.
 4. Entra sends `active` as the strings `"True"` and `"False"` in PATCH and
    capitalises operations (`Replace`); both are accepted.
+5. To send groups, keep **Mappings → Provision Microsoft Entra ID Groups** on
+   with `displayName` as the matching attribute, and assign the groups to the
+   application. Entra sends the direct members of an assigned group, not those
+   of a group inside it. Two groups with one name: the second answers 409.
 
-Not supported yet: SCIM Groups (mapping groups to organizations or teams),
-bulk operations, sorting, and attributes beyond those above. Customer IdP
+Not supported yet: access from groups (mapping a group to an organization or a
+team), bulk operations, sorting, and attributes beyond those above. Customer IdP
 acceptance remains a separate step; the protocol is tested with local fixtures
 of the requests Okta and Entra send.
 
@@ -917,8 +1054,8 @@ is implemented and what remains, by slice:
    the proxies on both paths](#which-address-counts).
 4. SCIM Users are implemented ([SCIM provisioning](#scim-provisioning)): atomic
    PATCH with ETags, deprovisioning that never removes the last owner and
-   advertises only supported operations. SCIM Groups, mapped to organizations
-   and teams, remain.
+   advertises only supported operations. [SCIM Groups](#scim-groups) are kept;
+   mapping them to organizations and teams remains.
 5. Retention and durable security-audit delivery are implemented (see
    [Retention policy](#retention-policy) and
    [Audit log delivery](#audit-log-delivery)). Retention defaults preserve

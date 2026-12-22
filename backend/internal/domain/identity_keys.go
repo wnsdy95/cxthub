@@ -17,7 +17,7 @@ func (s IdentitySecret) Purpose() (string, error) {
 		return "", ErrIntegrity
 	}
 	switch s.Kind {
-	case "oidc_connection":
+	case "oidc_connection", "archived_oidc":
 		if s.ID == s.EnterpriseID {
 			return s.ID + ":" + s.Revision, nil
 		}
@@ -25,11 +25,11 @@ func (s IdentitySecret) Purpose() (string, error) {
 		if s.ID != "" {
 			return s.ID, nil
 		}
-	case "saml_key":
+	case "saml_key", "archived_saml_key":
 		if s.ID == s.EnterpriseID {
 			return "saml:" + s.ID + ":" + s.Revision, nil
 		}
-	case "saml_alternate":
+	case "saml_alternate", "archived_saml_other":
 		if s.ID == s.EnterpriseID {
 			return "saml-rotation:" + s.ID + ":" + s.Revision, nil
 		}
@@ -64,7 +64,8 @@ func IdentitySecretCursor(after string) (string, string, error) {
 		return "", "", ErrValidation
 	}
 	switch k {
-	case "oidc_connection", "oidc_verifier", "saml_key", "saml_alternate", "audit_sink_url", "audit_sink_secret", "audit_sink_previous", "audit_sink_header":
+	case "oidc_connection", "oidc_verifier", "saml_key", "saml_alternate", "audit_sink_url", "audit_sink_secret", "audit_sink_previous", "audit_sink_header",
+		"archived_oidc", "archived_saml_key", "archived_saml_other":
 	default:
 		return "", "", ErrValidation
 	}

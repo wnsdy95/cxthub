@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/base64"
 	"os"
 	"path/filepath"
 	"strings"
@@ -61,5 +62,22 @@ func TestResendKeyOnlyConfiguration(t *testing.T) {
 	t.Setenv("RESEND_API_KEY", "")
 	if err := configureInvitationEmail(s, ":8907", ""); err != nil {
 		t.Fatal("disabled email blocked inbox", err)
+	}
+}
+
+func TestResendWebhookSecret(t *testing.T) {
+	s := app.NewIdentityService(nil, store.NewFSStore(t.TempDir()))
+	t.Setenv("RESEND_WEBHOOK_SECRET", "")
+	if err := configureEmailEvents(s); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("RESEND_WEBHOOK_SECRET", "synthetic-secret")
+	if err := configureEmailEvents(s); err == nil || strings.Contains(err.Error(), "synthetic") {
+		t.Fatal("a malformed secret", err)
+	}
+	// The file store keeps no outcomes.
+	t.Setenv("RESEND_WEBHOOK_SECRET", "whsec_"+base64.StdEncoding.EncodeToString([]byte("synthetic-secret-synthetic")))
+	if configureEmailEvents(s) == nil {
+		t.Fatal("a webhook without a store for it")
 	}
 }

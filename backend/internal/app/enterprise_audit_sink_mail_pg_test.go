@@ -4,6 +4,7 @@ package app
 
 import (
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -35,12 +36,24 @@ func TestPGEnterpriseAuditSinkSuspendedMail(t *testing.T) {
 		t.Fatal(err)
 	}
 	secret := view.SigningSecret
+	notices, _ := s.NoticeEmailWorker()
+	send := func() {
+		t.Helper()
+		for sent := true; sent; {
+			var err error
+			if sent, err = notices.Send(ctx); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	auditSinkExec(t, db, `DELETE FROM notice_emails WHERE $1<>''`, ep)
 	suspend := func() {
 		t.Helper()
 		auditSinkRename(t, s, owner, ep, "Unreachable "+domain.NewID(""))
 		auditSinkExec(t, db, `UPDATE enterprise_audit_sinks SET failures=40, failing_since=now()-interval '7 days 1 minute', next_attempt=now()-interval '1 second' WHERE enterprise_id=$1`, ep)
 		sink.set(503, nil)
 		auditSinkProcess(t, worker, true)
+		send()
 	}
 	// Before the sink fails nothing is sent; one failure is not a suspension.
 	if len(mailer.messages) != 0 {
@@ -74,6 +87,7 @@ func TestPGEnterpriseAuditSinkSuspendedMail(t *testing.T) {
 	// A retry finds nothing due, and a failure of a suspended sink is not a
 	// new suspension.
 	auditSinkProcess(t, worker, false)
+	send()
 	if len(mailer.messages) != 2 {
 		t.Fatalf("mail after a retry: %d", len(mailer.messages))
 	}
@@ -90,6 +104,25 @@ func TestPGEnterpriseAuditSinkSuspendedMail(t *testing.T) {
 	}
 	if len(mailer.messages) != 2 {
 		t.Fatalf("the second suspension was attempted %d times", len(mailer.messages))
+	}
+	// What the provider did not take is tried again, and goes a month later.
+	mailer.err = nil
+	auditSinkExec(t, db, `UPDATE notice_emails SET next_attempt=now() WHERE state='retrying' AND $1<>''`, ep)
+	send()
+	if len(mailer.messages) != 4 || !slices.Contains(mailer.keys[len(mailer.keys)-4:len(mailer.keys)-2], mailer.keys[len(mailer.keys)-1]) || mailer.messages[3].Priority != domain.EmailLow {
+		t.Fatalf("tried again: %d %q", len(mailer.messages), mailer.keys)
+	}
+	left := func() (n int) {
+		if err := db.QueryRow(ctx, `SELECT count(*) FROM notice_emails WHERE id LIKE '%'||$1||'%'`, ep).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	if err := notices.Prune(ctx, time.Now().Add(29*24*time.Hour)); err != nil || left() != 4 {
+		t.Fatalf("after 29 days: %d, %v", left(), err)
+	}
+	if err := notices.Prune(ctx, time.Now().Add(31*24*time.Hour)); err != nil || left() != 0 {
+		t.Fatalf("after 31 days: %d, %v", left(), err)
 	}
 }
 

@@ -222,3 +222,5 @@ All replicas must use the same settings and Resend account. `CXT_WEB_URL` points
 to the public frontend domain; invitation URLs never use the private API host.
 The existing warm instance/CPU setting also keeps the email outbox worker alive
 without an incoming request. Restart/redeploy after key or sender changes.
+Terraform does not set `RESEND_WEBHOOK_SECRET`; see [What became of an
+e-mail](../docs/INSTALLATION.md#what-became-of-an-e-mail).

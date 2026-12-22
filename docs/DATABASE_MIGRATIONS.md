@@ -55,10 +55,10 @@ and offline tooling; production roots do not receive its apply capability.
 
 ## Current release catalog
 
-This source release requires the complete 204-file SQL bundle, from
-`0001_init.sql` through `0205_computer_name_setting.sql` (0186 is not used).
+This source release requires the complete 208-file SQL bundle, from
+`0001_init.sql` through `0209_email_outcomes.sql` (0186 is not used).
 Its catalog digest is
-`428f428e17de9da6a595ac27f32685b1d36d7dbf1cd4fb35011e4f38f533fed3`, matching
+`215840053bc4bf39e6717aa788dd5b192c3523f0f3939df5f8ef4c82cfcfd6c6`, matching
 `releasedMigrationCatalogSHA256` in
 `backend/internal/adapters/store/migration_manifest.go`. Ship that exact bundle
 with the corresponding API, MCP, worker and operator artifacts. The current
@@ -237,6 +237,36 @@ person's computer names only when that person shows them, and "alex's
 computer 2" otherwise. Because the key's default is volatile, adding it
 rewrites `users` once under the lock `ALTER TABLE` takes. Follow
 [Upgrading to 0205](#upgrading-to-0205).
+
+**`0206_identity_groups.sql` only adds; it destroys nothing and changes no
+existing row.** It creates two empty tables, `identity_groups` and
+`identity_group_members`: the groups an Enterprise's identity provider sends
+over SCIM and who is in them. The tables need
+runtime rights of their own: `schemas/db/runtime_rights/0206.sql` gives them,
+and the API of this release does not start without them. Follow
+[Upgrading to 0206](#upgrading-to-0206).
+
+**`0207_identity_group_access.sql` only adds; it destroys nothing and changes no
+existing row.** It creates five empty tables, `identity_group_mappings`,
+`identity_group_grants`, `identity_group_changes`, `identity_group_ended` and
+`identity_group_pending`, for what those groups give access to, and an index of
+the owners in `organization_memberships`. The tables need
+`schemas/db/runtime_rights/0207.sql`, and the API of this release does not
+start without it. Follow [Upgrading to 0207](#upgrading-to-0207).
+
+**`0208_deletion_restore.sql` destroys nothing.** It creates `deletions`,
+`deletion_subjects`, `deletion_records` and `deletion_emails`: what a deletion
+of a repository, organization or enterprise takes away is kept there until it
+is restored or deleted for good. It lists what earlier releases deleted, as
+far as its content is still there. The API of this release does not start
+without `schemas/db/runtime_rights/0208.sql`. Follow [Upgrading to
+0208](#upgrading-to-0208).
+
+**`0209_email_outcomes.sql` only adds; it destroys nothing.** It creates two
+empty tables, `email_outcomes` and `notice_emails`, and adds five columns with
+defaults to `deletion_emails`. The API of this release does not start without
+`schemas/db/runtime_rights/0209.sql`. Follow [Upgrading to
+0209](#upgrading-to-0209).
 
 There is no automatic destructive schema downgrade. Do not remove Codex
 settings, edit migration receipts, rewrite historical SQL, or point an old
@@ -671,6 +701,50 @@ Without it the orphan chunk cleanup fails on every repository that has a
 document (the log says `chunk cleanup failed: ... permission denied for table
 blob_rewrites`) and removes and reports nothing; every request works.
 
+Migration 0206 creates two tables, `identity_groups` and
+`identity_group_members`: the groups of an Enterprise's identity provider and
+who is in them. Its script gives a principal that writes `repos` read, insert,
+update and delete rights on both (the identity provider deletes groups and
+members), and a principal that only reads `repos` (the MCP server's) nothing:
+access is decided by the memberships. The API checks these rights at start and refuses to
+start without them, naming this script: deleting a provisioned identity takes
+it out of its groups.
+
+```sh
+psql "$CXT_POSTGRES_DSN" -v ON_ERROR_STOP=1 -f schemas/db/runtime_rights/0206.sql
+```
+
+Migration 0207 creates five tables: what the groups give access to, and what
+their changes did. Its script gives the same rights to the same principals on
+all five. The API checks them at start too: every change of an organization's or
+a team's members marks the membership a group gave.
+
+```sh
+psql "$CXT_POSTGRES_DSN" -v ON_ERROR_STOP=1 -f schemas/db/runtime_rights/0207.sql
+```
+
+Migration 0208 creates the archive of deletions. Its script lets a principal
+that writes `repos` execute the functions that archive, restore and end a
+deletion, and gives it read, insert, update and delete rights on
+`deletion_emails`. It gives nobody a right on `deletions`,
+`deletion_subjects` and `deletion_records`: the archive holds members and
+sealed secrets, and only the functions reach it. The two functions that rotate
+the key of those secrets stay with the migration principal, which runs
+`cxt-admin identity-keys`. The API checks these rights at start.
+
+```sh
+psql "$CXT_POSTGRES_DSN" -v ON_ERROR_STOP=1 -f schemas/db/runtime_rights/0208.sql
+```
+
+Migration 0209 creates two tables: what became of the e-mails the provider
+accepted, and a queue of notices. Its script gives a principal that writes
+`repos` read, insert, update and delete rights on both, and a principal that
+only reads `repos` nothing. The API checks these rights at start.
+
+```sh
+psql "$CXT_POSTGRES_DSN" -v ON_ERROR_STOP=1 -f schemas/db/runtime_rights/0209.sql
+```
+
 ## Operator image and invocation
 
 `deploy/Dockerfile.migrate` builds only the PostgreSQL-tagged `cxt-admin` executable
@@ -880,6 +954,212 @@ with its owners and rights, rotate the epoch of every restored repository as
 for [Upgrading to 0171](#upgrading-to-0171), and start the previous release
 against it. What was written after the backup is lost; the usage comes back
 when each cxt uploads its sessions again.
+
+### Upgrading to 0209
+
+A database that holds 0208 needs only 0209; one that holds 0207 applies both in
+the same window. It creates two empty tables:
+
+- `email_outcomes`: what the provider says became of an e-mail it accepted
+  (delivered, bounced, complained, suppressed or failed), by the provider's ID.
+  No address.
+- `notice_emails`: the queue of the e-mails that an audit sink was suspended
+  and that a change of a group ended many people's access. Until now each was
+  sent once, and lost when the provider refused it.
+
+It also adds five columns with constant defaults to `deletion_emails`, which
+takes its `ACCESS EXCLUSIVE` lock without rewriting it. It reads no table that
+grows with the content and takes milliseconds at any size; `lock_timeout` is
+5 s, after which it stops and changes nothing.
+
+The last notice of a deletion now counts only if the provider did not tell that
+it failed to arrive. An address that refused it gets no other; a corrected one
+does at once. A notice that never went out is sent again after 30 days (7
+before).
+
+The window is the one for [0208](#upgrading-to-0208): apply
+(`{"mode":"apply","applied":1,"verified":true}` from 0208, `"applied":2` from
+0207), run `schemas/db/runtime_rights/0209.sql` as the migration principal
+(after 0208's), check without `--apply`, and start this release's API, MCP and
+workers. **Without the rights step the API does not start** and names the
+script. MCP needs no new right. Nothing has to be configured:
+`RESEND_WEBHOOK_SECRET` is optional and can come later, see [What became of an
+e-mail](INSTALLATION.md#what-became-of-an-e-mail).
+
+A server of the previous release refuses to start once 0209 is applied
+(`schema mismatch`), so going back means restoring the backup taken before
+`--apply`; prefer to fix forward. To see that it worked, as the operator:
+
+```sql
+SELECT version FROM schema_migrations WHERE version = '0209_email_outcomes.sql';
+SELECT (SELECT count(*) FROM email_outcomes), (SELECT count(*) FROM notice_emails);  -- 0, 0
+SELECT r.rolname, has_table_privilege(r.oid, 'public.email_outcomes', 'INSERT'),
+       has_table_privilege(r.oid, 'public.notice_emails', 'DELETE')  -- true twice for the API's account, false for MCP's
+  FROM pg_roles r
+ WHERE r.oid IN (SELECT (aclexplode(c.relacl)).grantee FROM pg_class c WHERE c.oid = 'public.repos'::regclass);
+```
+
+### Upgrading to 0208
+
+A database that holds 0207 needs only 0208. From this release whoever could
+delete a repository, organization or enterprise can restore it
+(`GET /api/v1/deletions`), and nothing is deleted for good three months after a
+deletion any more: somebody decides it, or a year passes. What that means for
+people is in [Deleting and
+restoring](REPOSITORY_ORGANIZATIONS.md#deleting-and-restoring).
+
+**Apply it less than three months after the release that began to keep deleted
+content (0196, "Changed") was deployed.** That release deletes the content for
+good after three months by itself; the API of this release does not.
+
+The migration creates four tables and the functions of the rights step, adds
+`repositories.storage_waived` (false for every row that exists), and
+replaces the view `storage_source_objects` and the function
+`cxt_storage_refresh_key`, so that a waived repository is not counted. It drops
+the foreign keys from `organization_audit_events` to the account that acted,
+because the operator and the end of the year act too, and no account did. It
+then lists every deletion of an earlier release whose content is still there,
+marked `bare`: its members and settings were not kept, so the account that
+deleted it can restore it, as its owner; the creator of a repository comes back
+with it. For a repository, the live owners of its organization, or the user of
+its personal space, can too, and they get the e-mails. Only a deletion that
+nobody who can decide is left for ends its year without a notice. `ALTER TABLE`
+takes the
+`ACCESS EXCLUSIVE` lock of `repositories`, `organization_audit_events` and
+`users` (whose foreign key goes) without rewriting them; `lock_timeout` is 5 s.
+
+The window is the one for [0206](#upgrading-to-0206): apply, run
+`schemas/db/runtime_rights/0208.sql` as the migration principal, check without
+`--apply`, and start this release's API, MCP and workers. **Without the rights
+step the API does not start** and names the script. Nothing new is configured.
+Its owners are told by e-mail through the provider of invitation e-mails
+(`RESEND_API_KEY`). **Without a provider nothing is deleted for good by
+itself**: the API logs once a day `deletions: del_... is not deleted for good
+by itself: ...`.
+
+**Backups.** What is deleted for good must be gone from backups at the latest
+30 days later. Delete every backup taken by hand for a maintenance window,
+this one included, within 30 days, and keep the provider's retention at or
+under 30 days.
+
+**Deleting earlier, on request.** Nobody can do this in the product. After an
+online meeting that confirmed who is asking, that they own what was deleted,
+and that no other owner objects, the operator runs, as the migration
+principal:
+
+```sh
+cxt-admin deletion --list
+cxt-admin deletion --id del_...
+cxt-admin deletion --id del_... --confirm NAME --meeting 2026-12-31 --asked-by u_... --apply
+```
+
+The second command prints what the third deletes for good. The account that
+asked must be one that could decide itself. A legal hold refuses it;
+`--release-holds` with the same arguments releases the holds of an enterprise
+nobody owns any more, and deletes nothing. The audit log says that the
+operator did it, who asked and the day of the meeting.
+
+**The archive in later migrations.** `deletion_records` holds rows as JSON, by
+table and column name, and a restore inserts them again. A migration that
+renames or drops a column of an archived table, or adds one without a default
+that must not be NULL, changes `deletion_records` in the same way. A test
+fails for every new table that belongs to a repository, organization or
+enterprise until it is decided what a deletion does with it.
+
+A server of the previous release refuses to start once 0208 is applied
+(`schema mismatch`), so going back means restoring the backup taken before
+`--apply`; prefer to fix forward. To see that it worked, as the operator:
+
+```sql
+SELECT version FROM schema_migrations WHERE version = '0208_deletion_restore.sql';
+SELECT state, bare, count(*) FROM deletions GROUP BY 1, 2;
+SELECT r.rolname, has_function_privilege(r.oid, 'public.cxt_read_deletion(text)', 'EXECUTE'),
+       has_table_privilege(r.oid, 'public.deletion_records', 'SELECT')  -- true, then false
+  FROM pg_roles r
+ WHERE r.oid IN (SELECT (aclexplode(c.relacl)).grantee FROM pg_class c WHERE c.oid = 'public.repos'::regclass);
+```
+
+### Upgrading to 0207
+
+A database that holds 0206 needs only 0207; one that holds 0205 applies both in
+the same window. It adds five empty tables for [groups that give
+access](ENTERPRISE_IDENTITY.md#what-a-group-gives-access-to) and an index of the
+owners in `organization_memberships`, and changes no row.
+
+The tables' foreign keys take a `SHARE ROW EXCLUSIVE` lock on `enterprises`,
+`organizations`, `organization_memberships`, `team_memberships` and `users`
+until the migration commits: reads go on, writes to those tables wait.
+It waits at most 5 s for a lock (`lock_timeout`) and otherwise stops and
+changes nothing. Only the index reads existing rows, once for every
+organization member.
+
+The window is the one for [0206](#upgrading-to-0206), and one window serves
+both: apply (`{"mode":"apply","applied":2,"verified":true}` from 0205), run
+`schemas/db/runtime_rights/0206.sql` and then
+`schemas/db/runtime_rights/0207.sql` as the migration principal, check without
+`--apply`, and start this release's API, MCP and workers. **Without the rights
+step the API does not start**: it stops with `the API's database account lacks
+SELECT on identity_group_mappings, ...` and names both scripts. MCP needs no
+new right. Nothing new is configured, and nobody's access changes until an
+owner maps a group.
+
+A server of the previous release refuses to start once 0207 is applied
+(`schema mismatch`), so going back means restoring the backup taken before
+`--apply`; prefer to fix forward. One that is still running would keep
+serving, but it must not: a role it changes by hand would not be marked, and a
+person it adds to an organization by hand could later lose the membership with
+their group. The offline sequence rules that state out.
+
+To see that it worked, as the operator:
+
+```sql
+SELECT version FROM schema_migrations WHERE version = '0207_identity_group_access.sql';
+SELECT r.rolname, has_table_privilege(r.oid, 'public.identity_group_mappings', 'SELECT'),
+       has_table_privilege(r.oid, 'public.identity_group_pending', 'DELETE')
+  FROM pg_roles r
+ WHERE r.oid IN (SELECT (aclexplode(c.relacl)).grantee FROM pg_class c WHERE c.oid = 'public.repos'::regclass);
+```
+
+### Upgrading to 0206
+
+A database that holds 0205 needs only 0206. It adds two empty tables,
+`identity_groups` and `identity_group_members`, for [SCIM
+Groups](ENTERPRISE_IDENTITY.md#scim-groups), and changes no row. The tables'
+foreign keys take a `SHARE ROW EXCLUSIVE` lock on `enterprises` and
+`organizations` until the migration commits: reads go on, and a write to one
+of those two tables waits. The migration waits at most 5 s for that lock
+(`lock_timeout`) and otherwise stops and changes nothing; it reads no existing
+row, so it takes the same few milliseconds at any database size.
+
+The window is the one for [0200](#upgrading-to-0200) with this release's
+rights step: stop the API, MCP and workers of the previous release, take the
+backup the offline sequence requires, apply with the operator image of this
+release (`{"mode":"apply","applied":1,"verified":true}`), run
+`schemas/db/runtime_rights/0206.sql` as the migration principal (one `NOTICE`
+per principal with rights on `repos`), check without `--apply`, and start this
+release's API, MCP and workers. **Without the rights step the API of this
+release does not start**: it stops with `the API's database account lacks
+SELECT on identity_groups, ...: run schemas/db/runtime_rights/0206.sql`. Run
+the script, then start the API again. MCP needs no new right. Nothing new is
+configured.
+
+A server of the previous release refuses to start once 0206 is applied (the
+database holds a migration its image does not know: `schema mismatch`), so
+going back means restoring the backup taken before `--apply`; prefer to fix
+forward. One that is still running does not use the two tables and would keep
+serving until it restarts, but that is the mixed-version state the offline
+sequence rules out. What it would do wrong: an identity it deletes stays named
+in its groups.
+
+To see that it worked, as the operator:
+
+```sql
+SELECT version FROM schema_migrations WHERE version = '0206_identity_groups.sql';
+SELECT r.rolname, has_table_privilege(r.oid, 'public.identity_groups', 'SELECT'),
+       has_table_privilege(r.oid, 'public.identity_group_members', 'DELETE')
+  FROM pg_roles r
+ WHERE r.oid IN (SELECT (aclexplode(c.relacl)).grantee FROM pg_class c WHERE c.oid = 'public.repos'::regclass);
+```
 
 ### Upgrading to 0205
 
@@ -1456,53 +1736,19 @@ What one deletion does, in one transaction under the identity lock:
 - An organization is deleted with its repositories, an enterprise with its
   organizations and theirs.
 
-The content of a deleted repository stays in the database, out of everybody's
-reach, for three calendar months after its deletion (in UTC, at the latest on
-the last day of the third month), and as long after that as a legal hold on it
-is not released (a row in `repository_legal_holds`, which outlives the
-deletion of its enterprise). It still counts toward its space's storage.
-Releases before this one deleted it about a minute after the deletion. Nothing
-restores it yet, but an operator can still find it. The other maintenance
-leaves it alone too: the retention of kept reports, the storage count of kept
-reports, waiting document jobs, the orphan chunk cleanup and the Git reads
-skip a deleted repository.
+What was deleted waits, with its content, until somebody restores it or
+deletes it for good: see [Deleting and
+restoring](REPOSITORY_ORGANIZATIONS.md#deleting-and-restoring) and [Upgrading
+to 0208](#upgrading-to-0208). The other maintenance leaves the content alone
+meanwhile: the retention of kept reports, the storage count of kept reports,
+waiting document jobs, the orphan chunk cleanup and the Git reads skip a
+deleted repository.
 
-**Deploy the MCP server first.** The MCP server of a release before this one
-answers no list and no tool call, for any account, while a deleted repository
-still has content. Deploy the MCP server of this release, check that it
-answers a `repository_list`, and only then deploy the API, which begins to
-keep content.
+**Deploy the MCP server first** when the running one is of a release before
+the content was kept: such an MCP server answers no list and no tool call, for
+any account, while a deleted repository still has content.
 
-**Deleting it earlier, on request.** Nobody can do this in the product; an
-operator can:
-
-1. Meet the person online. Confirm that they are an owner of what was deleted,
-   and that no other owner objects. Agree on exactly what is to go.
-2. As the account that applied the migrations, look at what it is. For one
-   repository, with its ID (`repository.deleted` in the audit log names it):
-
-   ```sql
-   SELECT r.id, r.name, r.deleted_at, r.deleted_by, r.purged_at,
-          EXISTS (SELECT 1 FROM repository_legal_holds h WHERE h.repository_id = r.id) AS held
-     FROM repositories r WHERE r.id = 'ws_...';
-   ```
-
-   Stop when `held` is true: the hold must be released first. The repositories
-   of a deleted organization are those with its `owner_namespace_id`.
-3. End the three months for that repository alone:
-
-   ```sql
-   UPDATE repositories SET deleted_at = deleted_at - interval '3 months'
-    WHERE id = 'ws_...' AND deleted_at IS NOT NULL AND purged_at IS NULL
-      AND NOT EXISTS (SELECT 1 FROM repository_legal_holds h WHERE h.repository_id = repositories.id);
-   ```
-
-   It must say `UPDATE 1`. This cannot be undone. The maintenance below takes
-   it within a minute; `purged_at` is set when it is done. The real date of
-   the deletion stays in the audit event. Write down the date of the meeting,
-   who asked, and the ID.
-
-After those three months the API's maintenance
+Once it is deleted for good, the API's maintenance
 (`deleted-repository-maintenance`, once a minute for at most 45 s) deletes
 it: per content store, its blob grants (each blob no repository holds any
 more goes with them; a blob another repository holds stays), then its

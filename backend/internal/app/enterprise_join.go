@@ -358,42 +358,54 @@ func (s *IdentityService) ListEnterpriseJoins(ctx context.Context, actor string)
 
 // RemoveEnterpriseOrganization takes an organization out of an enterprise:
 // an owner or admin of the enterprise does it alone. The organization keeps
-// its people and repositories and, without a plan of its own, has Free.
-func (s *IdentityService) RemoveEnterpriseOrganization(ctx context.Context, actor, enterpriseID, organizationID string) error {
-	return s.withIdentity(ctx, func(ctx context.Context) error {
+// its people and repositories and, without a plan of its own, has Free. The
+// answer is how many of its people a group of the enterprise had brought to
+// it or to one of its teams: they stay too, from now on as if added by hand.
+func (s *IdentityService) RemoveEnterpriseOrganization(ctx context.Context, actor, enterpriseID, organizationID string) (int, error) {
+	return identityResult(ctx, s, func(ctx context.Context) (int, error) {
+		kept := 0
 		if role, ok := s.EnterpriseRoleOf(ctx, enterpriseID, actor); !ok || !role.AtLeast(domain.EnterpriseAdmin) {
-			return domain.ErrForbidden
+			return 0, domain.ErrForbidden
 		}
 		est, err := s.enterpriseStore()
 		if err != nil {
-			return err
+			return 0, err
 		}
 		prior, err := est.OrganizationEnterprise(ctx, organizationID)
 		if err != nil {
-			return err
+			return 0, err
 		}
 		if prior.ID != enterpriseID {
-			return domain.ErrNotFound
+			return 0, domain.ErrNotFound
 		}
 		org, err := s.organization.GetOrganization(ctx, organizationID)
 		if err != nil {
-			return err
+			return 0, err
 		}
 		if err := s.checkOrganizationDocumentIdentities(ctx, organizationID); err != nil {
-			return err
+			return 0, err
 		}
 		// An own plan the enterprise's plan covers ends here, if it has
 		// not yet: a removed organization is on Free at once.
 		if err := s.endSpaceCoveredPlans(ctx, org.NamespaceID); err != nil {
-			return err
+			return 0, err
+		}
+		if st, err := s.groupAccessStore(); err == nil {
+			if kept, err = st.DropIdentityGroupMappingsOf(ctx, organizationID); err != nil {
+				return 0, err
+			}
 		}
 		if err := est.SetOrganizationEnterprise(ctx, organizationID, ""); err != nil {
-			return err
+			return 0, err
 		}
-		if err := s.enterpriseAudit(ctx, enterpriseID, actor, "enterprise.organization.removed", organizationID); err != nil {
-			return err
+		target := organizationID
+		if kept > 0 {
+			target += fmt.Sprintf(":group_people_kept=%d", kept)
 		}
-		return s.putSpaceStoragePolicies(ctx, org.NamespaceID)
+		if err := s.enterpriseAudit(ctx, enterpriseID, actor, "enterprise.organization.removed", target); err != nil {
+			return 0, err
+		}
+		return kept, s.putSpaceStoragePolicies(ctx, org.NamespaceID)
 	})
 }
 
@@ -532,6 +544,9 @@ func (s *IdentityService) AssignEnterpriseMember(ctx context.Context, actor, ent
 		case role != domain.OrganizationMember:
 			return fmt.Errorf("%w: the organization's owners and admins are changed by the organization", domain.ErrConflict)
 		default:
+			if err := s.refuseManagedByGroup(ctx, organizationID, "", target); err != nil {
+				return err
+			}
 			audit := organizationAudit(ctx, organizationID, actor, "organization.member.removed", "user", target, "unassigned by enterprise "+enterpriseID, now)
 			if err := s.organization.RemoveOrganizationMemberWithAudit(ctx, organizationID, target, audit); err != nil {
 				return err

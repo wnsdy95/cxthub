@@ -37,6 +37,35 @@ func TestAPIRefusesToStartWithoutTheAuditSinkRights(t *testing.T) {
 	}
 }
 
+type groupRights struct {
+	missing []string
+	err     error
+}
+
+func (r groupRights) IdentityGroupRightsMissing(context.Context) ([]string, error) {
+	return r.missing, r.err
+}
+
+// The API does not start while its account lacks a right of the scripts of
+// 0206 and 0207, and names them.
+func TestAPIRefusesToStartWithoutTheIdentityGroupRights(t *testing.T) {
+	ctx := context.Background()
+	err := requireIdentityGroupRights(ctx, groupRights{missing: []string{"DELETE on identity_group_members"}})
+	if err == nil || !strings.Contains(err.Error(), "DELETE on identity_group_members") || !strings.Contains(err.Error(), "runtime_rights/0206.sql and 0207.sql") {
+		t.Fatalf("missing rights: %v", err)
+	}
+	failure := errors.New("connection lost")
+	if err := requireIdentityGroupRights(ctx, groupRights{err: failure}); !errors.Is(err, failure) {
+		t.Fatalf("a failed check: %v", err)
+	}
+	if err := requireIdentityGroupRights(ctx, groupRights{}); err != nil {
+		t.Fatalf("every right: %v", err)
+	}
+	if err := requireIdentityGroupRights(ctx, struct{}{}); err != nil {
+		t.Fatalf("a store without groups: %v", err)
+	}
+}
+
 type scimRights struct {
 	missing []string
 	err     error
@@ -64,5 +93,45 @@ func TestAPIRefusesToStartWithoutTheSCIMRights(t *testing.T) {
 	}
 	if err := requireSCIMRights(ctx, struct{}{}); err != nil {
 		t.Fatalf("a store without SCIM: %v", err)
+	}
+}
+
+type emailRights struct{ missing []string }
+
+func (r emailRights) EmailRightsMissing(context.Context) ([]string, error) { return r.missing, nil }
+
+// Nor while it lacks a right of 0209's script.
+func TestAPIRefusesToStartWithoutTheEmailRights(t *testing.T) {
+	err := requireEmailRights(context.Background(), emailRights{missing: []string{"SELECT on email_outcomes"}})
+	if err == nil || !strings.Contains(err.Error(), "SELECT on email_outcomes") || !strings.Contains(err.Error(), "runtime_rights/0209.sql") {
+		t.Fatalf("missing rights: %v", err)
+	}
+	if err := requireEmailRights(context.Background(), emailRights{}); err != nil {
+		t.Fatalf("every right: %v", err)
+	}
+}
+
+type deletionRights struct {
+	missing []string
+	err     error
+}
+
+func (r deletionRights) DeletionRightsMissing(context.Context) ([]string, error) {
+	return r.missing, r.err
+}
+
+// The API does not start while its account lacks a right of 0208's script.
+func TestAPIRefusesToStartWithoutTheDeletionRights(t *testing.T) {
+	ctx := context.Background()
+	err := requireDeletionRights(ctx, deletionRights{missing: []string{"EXECUTE on cxt_read_deletion"}})
+	if err == nil || !strings.Contains(err.Error(), "EXECUTE on cxt_read_deletion") || !strings.Contains(err.Error(), "runtime_rights/0208.sql") {
+		t.Fatalf("missing rights: %v", err)
+	}
+	failure := errors.New("connection lost")
+	if err := requireDeletionRights(ctx, deletionRights{err: failure}); !errors.Is(err, failure) {
+		t.Fatalf("a failed check: %v", err)
+	}
+	if err := requireDeletionRights(ctx, deletionRights{}); err != nil {
+		t.Fatalf("every right: %v", err)
 	}
 }

@@ -218,6 +218,35 @@ func TestPGRepositoryNetworkREST(t *testing.T) {
 		t.Fatalf("refusals recorded %d times", denied)
 	}
 
+	// A deleted repository is restored and deleted for good from the office
+	// only, and at home the list does not say who had access to it.
+	spare, err := ids.CreateOrganizationRepository(ctx, owner, org.ID, "Spare")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = ids.DeleteRepository(ctx, owner.ID, spare.ID, org.Slug+"/"+spare.Slug); err != nil {
+		t.Fatal(err)
+	}
+	got = call(direct, "GET", "/api/v1/deletions", home, nil, session.Token, nil)
+	listed, _ := got.body["deletions"].([]any)
+	if got.status != 200 || len(listed) != 1 {
+		t.Fatalf("the deletions from home: %d %v", got.status, got.body)
+	}
+	deleted := listed[0].(map[string]any)
+	if people, _ := deleted["people"].([]any); deleted["access_refused"] != true || len(people) != 0 {
+		t.Fatalf("from home the list shows %v", deleted)
+	}
+	deletionPath := "/api/v1/deletions/" + deleted["id"].(string)
+	if got = call(direct, "DELETE", deletionPath, home, nil, session.Token, map[string]any{"confirm": deleted["name"]}); got.status != 403 || got.code != "enterprise_ip_not_allowed" {
+		t.Fatalf("deleted for good from home: %d %v", got.status, got.body)
+	}
+	if got = call(direct, "POST", deletionPath+"/restore", home, nil, session.Token, map[string]any{}); got.status != 403 || got.code != "enterprise_ip_not_allowed" {
+		t.Fatalf("restored from home: %d %v", got.status, got.body)
+	}
+	if got = call(direct, "POST", deletionPath+"/restore", office, nil, session.Token, map[string]any{}); got.status != 200 {
+		t.Fatalf("restored from the office: %d %v", got.status, got.body)
+	}
+
 	// A public repository is read by anyone from anywhere; its writes are
 	// still restricted.
 	public := domain.VisibilityPublic

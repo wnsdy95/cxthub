@@ -318,6 +318,7 @@ func (s *Server) registerIdentity(mux *http.ServeMux) {
 	s.registerTeamRoutes(mux)
 	s.registerGitHubRoutes(mux)
 	s.registerBillingRoutes(mux)
+	mux.HandleFunc("POST /api/v1/email/resend/webhook", s.resendWebhook)
 	s.registerEnterpriseRoutes(mux)
 	mux.HandleFunc("GET /api/v1/repository-connections", s.optionalUser(s.resolveRepositoryConnection))
 	// cxt asks which repository a clone's Git origin belongs to, to connect
@@ -332,6 +333,11 @@ func (s *Server) registerIdentity(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/v1/organizations/{organizationID}", s.requireUser(s.getOrganization))
 	mux.HandleFunc("PATCH /api/v1/organizations/{organizationID}", s.requireUser(s.patchOrganization))
 	mux.HandleFunc("DELETE /api/v1/organizations/{organizationID}", s.requireUser(s.deleteOrganization))
+	// What was deleted: restored, or deleted for good, by whoever could delete it.
+	mux.HandleFunc("GET /api/v1/deletions", s.requireUser(s.listDeletions))
+	mux.HandleFunc("POST /api/v1/deletions/{deletionID}/restore", s.requireUser(s.restoreDeletion))
+	mux.HandleFunc("DELETE /api/v1/deletions/{deletionID}", s.requireUser(s.deleteForGood))
+	mux.HandleFunc("DELETE /api/v1/deletions/{deletionID}/legal-holds", s.requireUser(s.releaseDeletionHolds))
 	mux.HandleFunc("GET /api/v1/public/organizations/{slug}", s.optionalUser(s.publicOrganization))
 	mux.HandleFunc("GET /api/v1/organizations/{organizationID}/members", s.requireUser(s.listOrganizationMembers))
 	mux.HandleFunc("PATCH /api/v1/organizations/{organizationID}/members/{userID}", s.requireUser(s.patchOrganizationMember))

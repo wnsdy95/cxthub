@@ -361,7 +361,13 @@ func (s *IdentityService) changeSCIMUser(ctx context.Context, token domain.SCIMT
 		if err := s.enterpriseAudit(ctx, token.EnterpriseID, token.Actor(), action, next.ID); err != nil {
 			return domain.SCIMUser{}, err
 		}
-		return next, s.auditSCIMLink(ctx, token.Actor(), old, next)
+		if err := s.auditSCIMLink(ctx, token.Actor(), old, next); err != nil {
+			return domain.SCIMUser{}, err
+		}
+		if next.Active && next.LinkedUserID != "" && (!old.Active || next.LinkedUserID != old.LinkedUserID) {
+			return next, s.personGroupAccess(ctx, token.EnterpriseID, scimActorOf(token), next.LinkedUserID, false)
+		}
+		return next, nil
 	})
 }
 
@@ -378,9 +384,10 @@ func scimSameProfile(a, b domain.SCIMProfile) bool {
 }
 
 // DeleteSCIMUser deletes an identity: its account's access in the
-// enterprise is removed first, as for deactivation.
+// enterprise is removed first, as for deactivation, and it leaves its
+// groups.
 func (s *IdentityService) DeleteSCIMUser(ctx context.Context, token domain.SCIMToken, id, ifMatch string) error {
-	st, err := s.scimStore()
+	st, groups, err := s.scimGroupStore()
 	if err != nil {
 		return err
 	}
@@ -399,6 +406,9 @@ func (s *IdentityService) DeleteSCIMUser(ctx context.Context, token domain.SCIMT
 			if err := s.deprovisionSCIMAccount(ctx, token.EnterpriseID, scimActorOf(token), old.ID, old.LinkedUserID); err != nil {
 				return err
 			}
+		}
+		if err := groups.RemoveIdentityGroupSubject(ctx, token.EnterpriseID, domain.IdentityGroupSCIM, id, time.Now().UTC()); err != nil {
+			return err
 		}
 		if err := st.DeleteSCIMUser(ctx, token.EnterpriseID, id); err != nil {
 			return err
@@ -543,6 +553,23 @@ func (s *IdentityService) deprovisionSCIMAccount(ctx context.Context, enterprise
 			return err
 		}
 	}
+	// What was deleted in the enterprise and may be restored forgets the
+	// account too.
+	if store, err := s.deletionStore(); err == nil {
+		created, err := store.ForgetArchivedAccount(ctx, enterpriseID, user)
+		if err != nil {
+			return err
+		}
+		for _, what := range created {
+			action, target := "enterprise.scim.deprovision_kept", user
+			if what.Heir != "" {
+				action, target = "enterprise.scim.deleted_repository_moved", what.Heir
+			}
+			if err := s.enterpriseAudit(ctx, enterpriseID, actor, action, string(what.Kind)+":"+what.ID+":"+target); err != nil {
+				return err
+			}
+		}
+	}
 	if role, member := s.EnterpriseRoleOf(ctx, enterpriseID, user); member {
 		kept := false
 		if role == domain.EnterpriseOwner {
@@ -673,7 +700,10 @@ func (s *IdentityService) linkSCIMBinding(ctx context.Context, binding domain.Fe
 	if err := st.PutSCIMUser(ctx, u); err != nil {
 		return err
 	}
-	return s.auditSCIMLink(ctx, binding.UserID, old, u)
+	if err := s.auditSCIMLink(ctx, binding.UserID, old, u); err != nil || !u.Active {
+		return err
+	}
+	return s.personGroupAccess(ctx, binding.EnterpriseID, scimActor{audit: binding.UserID, account: binding.UserID}, binding.UserID, false)
 }
 
 // federationAdmits says whether the account may start or complete an OIDC

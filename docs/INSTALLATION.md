@@ -657,3 +657,29 @@ Firebase's to verify an address at sign-up or to reset a password. Those count
 toward the same 100, and this server sees them only in the number Resend tells
 it with its own next e-mail. The server logs once a day `e-mail: ERROR: Resend refuses
 e-mail until ...: daily_quota_exceeded` (or `monthly_quota_exceeded`).
+
+### What became of an e-mail
+
+Resend tells later whether an e-mail arrived, by a webhook. It needs a server
+that Resend can reach and PostgreSQL. Without it everything works, and
+`accepted` is all that is known: an invitation that bounced looks sent, and the
+year of a deletion counts from a notice that nobody got.
+
+1. In Resend, add a webhook to `https://<the API's own domain>/api/v1/email/resend/webhook`.
+2. Choose these five events and no other: `email.delivered`, `email.bounced`,
+   `email.complained`, `email.suppressed` and `email.failed`. Do not choose
+   opens and clicks: the server does not use them, and they would be data
+   about readers.
+3. Put the webhook's signing secret, which begins with `whsec_`, into
+   `RESEND_WEBHOOK_SECRET` of the API, and restart it. Without a secret the
+   address answers 404. A secret that cannot be right stops the start.
+4. Send an invitation to `bounced@resend.dev`, Resend's own test address. The
+   invitation shows `attention` with the reason `bounced` after a moment.
+
+Look at the webhook's state in Resend once a month: after deliveries that failed
+for long, Resend can switch it off, and nothing here notices. Then switch it on
+again and let it deliver the failed events again.
+
+The server keeps, for each e-mail, Resend's ID, the newest event and its time:
+no address and no text of the provider. It forgets them after 90 days, except
+for what is deleted and can still be restored.

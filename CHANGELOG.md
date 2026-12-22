@@ -9,6 +9,21 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- The server learns what became of its e-mails from a webhook in Resend
+  (`RESEND_WEBHOOK_SECRET`, optional). An invitation whose e-mail bounced shows
+  it, and the last notice before a deletion's year ends counts only if it did
+  not fail to arrive. The steps are in `docs/INSTALLATION.md`. Apply migration
+  0209 and run `schemas/db/runtime_rights/0209.sql` before starting the API.
+- Deleted repositories, organizations and enterprises can be restored, with
+  everybody who had access, by whoever could delete them, until they are
+  deleted for good. That is possible for its owners from three calendar
+  months after the deletion, and happens by itself after a year, a month after the owners were
+  told by e-mail; a legal hold stops it. The storage of a deleted repository
+  does not count for the three months. API only (`/api/v1/deletions`); the
+  pages follow. `cxt-admin deletion` lets the operator delete one earlier, on
+  request after an online meeting, and `cxt-admin identity-keys` also reseals
+  the secrets of deleted enterprises. Apply migration 0208 and run
+  `schemas/db/runtime_rights/0208.sql` before starting the API.
 - When the server is down, the web app says so. An address opened meanwhile
   shows a maintenance page and opens by itself when the server is back; a page
   that was open stays as it is under a band, a form keeps its text, and nothing
@@ -23,6 +38,28 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   secret, or Vercel's headers without one, leaves the address undetermined, which
   a list refuses. `CXT_PROXY_PROBE_TOKEN` lets the operator measure both counts.
   Unset, nothing changes. The steps are in `deploy/RENDER.md`.
+- Groups give access: an owner of an Enterprise and of one of its
+  organizations maps a SCIM group to that organization, and to a team if they
+  choose. The people in it become members, never more, until no mapped group
+  gives it. Memberships given or changed by hand stay, and whoever stays
+  behind is listed. What a change ended can be restored for 30 days, and
+  owners and admins get an e-mail when one change ends the access of 20
+  people or more. API only (`/api/v1/enterprises/{id}/groups`,
+  `/group-mappings`, `/group-changes`, `/group-stays`); the settings page
+  follows. Apply migration 0207 and run
+  `schemas/db/runtime_rights/0207.sql` with those of 0206, before starting the
+  API.
+- SCIM Groups (RFC 7643 §4.2): an Enterprise's identity provider can send its
+  groups and who is in them to `/api/v1/scim/v2/enterprises/{id}/Groups` (list
+  with `displayName`, `externalId` or `id eq` filters, create, get, replace,
+  PATCH, delete), with the token, errors and ETags of SCIM Users,
+  `excludedAttributes=members`, up to 1,000 groups of 5,000 members and
+  bodies up to 1 MiB. `ResourceTypes` and `Schemas` list Group. A group gives
+  access only where an owner maps it. Changes are audited. Deleting a provisioned identity takes it out of
+  its groups. Checked with local fixtures of Okta's and Entra's requests, not
+  with a real tenant. Apply migration 0206 and run
+  `schemas/db/runtime_rights/0206.sql` right after it, before starting the
+  API.
 - `GET /billing` says what the next payment charges (`next_payment_cents`)
   when the server is certain of it: a configured plan whose prices PayPal
   confirmed. Otherwise the field is left out.
@@ -86,6 +123,8 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- The e-mails that an audit sink was suspended, and that a group's change ended
+  many people's access, are queued and tried again; each was sent once.
 - E-mails that Resend refuses because the day's or the month's quota is used up
   wait until midnight UTC instead of being given up. When 80 of the Free plan's
   100 a day are used, the e-mails about requests to change a setting wait too,
@@ -96,10 +135,9 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - The default sender of e-mail is `noreply@mail.cxthub.io`. A server that sends
   from `noreply@cxthub.com` without `RESEND_FROM` must set it now.
 - The content of a deleted repository, also one deleted with its organization or
-  enterprise, is kept on the server for three calendar months, and longer under a
-  legal hold; it was deleted about a minute later. It is out of everybody's reach
-  at once, as before. Nobody can restore it themselves yet, and it counts toward
-  its space's storage. The deletion dialogs say so.
+  enterprise, is kept on the server until it is deleted for good; it was
+  deleted about a minute later. It is out of everybody's reach at once, as
+  before.
 - The server hides computer names from other readers by default. A hidden
   computer is `computer-<number>-<12 hex>`: the computer's number, given in
   the order the server first saw it and never changed, and a digest keyed with
@@ -116,6 +154,8 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- `cxt doctor` names the commands that connect a clone to a repository that was
+  deleted and created again, instead of `cxt segments push`.
 - Deleting a repository no longer makes the MCP tools fail for every account
   until the deleted repository's content is gone, and neither does a repository
   whose record cannot be read.

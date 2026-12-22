@@ -26,6 +26,7 @@ type IdentityService struct {
 	organization             outbound.OrganizationStore
 	teams                    outbound.TeamStore
 	invitationEmail          *invitationEmailConfig
+	emailEvents              outbound.EmailEventReader
 	domainResolver           outbound.DomainTXTResolver
 	federation               *federationConfig
 	saml                     *samlConfig

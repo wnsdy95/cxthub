@@ -341,6 +341,7 @@ func (s *IdentityService) deleteSpace(ctx context.Context, actor string, decide 
 		}
 		cancelled[id] = true
 	}
+	var stays string
 	err = s.withIdentity(ctx, func(ctx context.Context) error {
 		scope, err := decide(ctx)
 		if err != nil {
@@ -353,8 +354,16 @@ func (s *IdentityService) deleteSpace(ctx context.Context, actor string, decide 
 		if err := s.endDeletionBilling(ctx, scope, cancelled, now); err != nil {
 			return err
 		}
+		if len(scope.organizations) == 0 && scope.enterprise == nil && len(scope.repositories) == 1 {
+			stays = scope.repositories[0].OwnerNamespaceID
+		}
 		return s.applyDeletion(ctx, store, actor, scope, now)
 	})
+	if err == nil && stays != "" {
+		// Counting can take a second for a large space, so it does not hold
+		// the identity lock; the daily count would correct it too.
+		s.recountSpace(ctx, store, stays, "")
+	}
 	if err != nil && len(cancelled) > 0 {
 		// Nothing was deleted, but PayPal has cancelled: a retry takes the
 		// cancelled subscriptions as done.
@@ -474,6 +483,9 @@ func (s *IdentityService) applyDeletion(ctx context.Context, store outbound.Spac
 	for _, organization := range scope.organizations {
 		namespaces[organization.NamespaceID] = true
 	}
+	if err := s.archiveDeletion(ctx, store, actor, scope, now); err != nil {
+		return err
+	}
 	if err := s.cancelDeletedTransfers(ctx, actor, scope, namespaces, now); err != nil {
 		return err
 	}
@@ -526,6 +538,34 @@ func (s *IdentityService) applyDeletion(ctx context.Context, store outbound.Spac
 		}
 	}
 	return nil
+}
+
+// archiveDeletion keeps what a deletion is about to take away.
+func (s *IdentityService) archiveDeletion(ctx context.Context, store outbound.SpaceDeletionStore, actor string, scope deletionScope, now time.Time) error {
+	deletion := domain.SpaceDeletion{ID: domain.NewID("del_"), DeletedBy: actor, DeletedAt: now}
+	switch {
+	case scope.enterprise != nil:
+		deletion.Kind, deletion.SubjectID, deletion.Name = domain.SpaceEnterprise, scope.enterprise.ID, scope.enterprise.Slug
+	case len(scope.organizations) == 1:
+		deletion.Kind, deletion.SubjectID, deletion.Name = domain.SpaceOrganization, scope.organizations[0].ID, scope.organizations[0].Slug
+	case len(scope.repositories) == 1:
+		deletion.Kind, deletion.SubjectID, deletion.Name = domain.SpaceRepository, scope.repositories[0].ID, s.repositoryDeletionName(ctx, scope.repositories[0])
+	default:
+		return fmt.Errorf("%w: a deletion deletes one thing", domain.ErrIntegrity)
+	}
+	repositories := make([]string, 0, len(scope.repositories))
+	for _, repository := range scope.repositories {
+		repositories = append(repositories, repository.ID)
+	}
+	organizations := make([]string, 0, len(scope.organizations))
+	for _, organization := range scope.organizations {
+		organizations = append(organizations, organization.ID)
+	}
+	if err := store.ArchiveDeletion(ctx, deletion, repositories, organizations); err != nil {
+		return err
+	}
+	_, err := s.queueDeletionMail(ctx, store, deletion, domain.DeletionMailDeleted, "", now, time.Time{})
+	return err
 }
 
 // cancelDeletedTransfers cancels the pending transfer requests of the

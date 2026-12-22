@@ -16,7 +16,7 @@ import (
 // Deleting a repository, organization or enterprise (migration 0196) keeps
 // its row as a tombstone and scrubs its name, in the identity transaction;
 // the content of a deleted repository stays until its grace ends
-// (domain.DeletionGraceEnds) and then goes, a batch at a time
+// (domain.DeletionGraceEnds) and somebody deletes it for good; then it goes, a batch at a time
 // (PurgeNextDeletedRepository).
 
 var (
@@ -37,10 +37,6 @@ const (
 	deletedRepositoryPurgeLockTimeout = "500ms"
 )
 
-// deletionGraceEnds is domain.DeletionGraceEnds of the column deleted_at. The
-// months are counted in UTC, not in the time zone of the connection.
-var deletionGraceEnds = fmt.Sprintf(`((deleted_at AT TIME ZONE 'UTC') + interval '%d months') AT TIME ZONE 'UTC'`, domain.DeletionGraceMonths)
-
 // requireIdentityTransaction refuses a deletion outside WithinIdentity: the
 // authority it was decided on holds only under the identity lock.
 func (s *PostgresStore) requireIdentityTransaction(ctx context.Context) error {
@@ -49,6 +45,32 @@ func (s *PostgresStore) requireIdentityTransaction(ctx context.Context) error {
 		return fmt.Errorf("%w: a deletion runs in the identity transaction", domain.ErrConflict)
 	}
 	return nil
+}
+
+// ArchiveDeletion copies what a deletion takes away (migration 0208).
+func (s *PostgresStore) ArchiveDeletion(ctx context.Context, d domain.SpaceDeletion, repositories, organizations []string) error {
+	if err := s.requireIdentityTransaction(ctx); err != nil {
+		return err
+	}
+	_, err := s.db(ctx).Exec(ctx, `SELECT cxt_archive_deletion($1,$2,$3,$4,$5,$6,$7::text[],$8::text[])`,
+		d.ID, string(d.Kind), d.SubjectID, d.Name, d.DeletedBy, d.DeletedAt.UTC(), repositories, organizations)
+	return mapPGConstraint(err)
+}
+
+// RestoreDeletion puts back what ArchiveDeletion copied.
+func (s *PostgresStore) RestoreDeletion(ctx context.Context, id string, names map[string]string, without []string, at time.Time) (map[string]int64, error) {
+	if err := s.requireIdentityTransaction(ctx); err != nil {
+		return nil, err
+	}
+	if names == nil {
+		names = map[string]string{}
+	}
+	if without == nil {
+		without = []string{}
+	}
+	leftOut := map[string]int64{}
+	err := s.db(ctx).QueryRow(ctx, `SELECT cxt_restore_deletion($1,$2,$3::text[],$4)`, id, names, without, at.UTC()).Scan(&leftOut)
+	return leftOut, deletionError(err)
 }
 
 // DeleteRepositoryRecord tombstones a repository: it answers 404 from then
@@ -142,6 +164,7 @@ func (s *PostgresStore) DeleteEnterpriseRecord(ctx context.Context, enterpriseID
 	if _, err = s.db(ctx).Exec(ctx, `SELECT cxt_release_deleted_enterprise($1)`, enterpriseID); err != nil {
 		return mapPGConstraint(err)
 	}
+	// A token that worked before the deletion works no more after a restore.
 	_, err = s.db(ctx).Exec(ctx, `UPDATE enterprise_scim_tokens SET revoked_at=$2, revoked_by='system' WHERE enterprise_id=$1 AND revoked_at IS NULL`, enterpriseID, at.UTC())
 	return mapPGConstraint(err)
 }
@@ -169,26 +192,27 @@ func (s *PostgresStore) BillingSubjectDeleted(ctx context.Context, subject domai
 }
 
 // DropDeletedEnterpriseAuditSinks deletes, with its sealed URL and secrets,
-// the audit sink of each deleted enterprise once its outbox is delivered, or
-// at once when the sink is suspended (no owner is left to resume it; its
-// outbox goes with it). A sink leased to a delivery is left to the next
-// pass.
+// the audit sink of each enterprise deleted for good once its outbox is
+// delivered, or at once when the sink is suspended (its outbox goes with
+// it). A sink leased to a delivery is left to the next pass.
 func (s *PostgresStore) DropDeletedEnterpriseAuditSinks(ctx context.Context, now time.Time) (int, error) {
-	tag, err := s.db(ctx).Exec(ctx, `DELETE FROM enterprise_audit_sinks k USING enterprises e
-		WHERE e.id=k.enterprise_id AND e.deleted_at IS NOT NULL
-		  AND (k.lease_until IS NULL OR k.lease_until < $1)
-		  AND (k.suspended_at IS NOT NULL OR NOT EXISTS (SELECT 1 FROM enterprise_audit_outbox o WHERE o.enterprise_id=k.enterprise_id))`, now.UTC())
-	if err != nil {
-		return 0, err
+	var dropped int
+	err := s.db(ctx).QueryRow(ctx, `SELECT cxt_drop_final_audit_sinks($1)`, now.UTC()).Scan(&dropped)
+	return dropped, err
+}
+
+// FinishDeletion ends one deletion whose repositories are purged.
+func (s *PostgresStore) FinishDeletion(ctx context.Context) (string, error) {
+	var id *string
+	if err := s.db(ctx).QueryRow(ctx, `SELECT cxt_finish_deletion()`).Scan(&id); err != nil || id == nil {
+		return "", mapPGConstraint(err)
 	}
-	return int(tag.RowsAffected()), nil
+	return *id, nil
 }
 
 // PurgeNextDeletedRepository takes one step of the purge of the first
-// deleted repository after after, in identifier order, whose grace has ended,
-// which no legal hold keeps and whose content is not purged yet. Any hold
-// counts, also one of an enterprise deleted since: the deletion takes away
-// the links that say whether the hold still applies (repositoryLegallyHeld).
+// repository after after, in identifier order, that is being deleted for
+// good (FinalizeDeletion) and whose content is not purged yet.
 // One step is one transaction that deletes at most
 // deletedRepositoryPurgeBatch rows and waits at most
 // deletedRepositoryPurgeLockTimeout for a lock. The steps, per content store
@@ -200,9 +224,7 @@ func (s *PostgresStore) DropDeletedEnterpriseAuditSinks(ctx context.Context, now
 // caller pauses between calls.
 func (s *PostgresStore) PurgeNextDeletedRepository(ctx context.Context, after string) (domain.DeletedRepositoryPurge, error) {
 	var purge domain.DeletedRepositoryPurge
-	err := s.db(ctx).QueryRow(ctx, `SELECT id, deleted_at FROM repositories
-		WHERE deleted_at IS NOT NULL AND purged_at IS NULL AND id>$1 AND `+deletionGraceEnds+`<=now()
-		  AND NOT EXISTS (SELECT 1 FROM repository_legal_holds h WHERE h.repository_id=repositories.id) ORDER BY id LIMIT 1`, after).Scan(&purge.Repository, &purge.DeletedAt)
+	err := s.db(ctx).QueryRow(ctx, `SELECT id, deleted_at FROM cxt_next_final_repository($1)`, after).Scan(&purge.Repository, &purge.DeletedAt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return domain.DeletedRepositoryPurge{}, nil
 	}
