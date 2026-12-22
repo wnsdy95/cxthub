@@ -345,9 +345,16 @@ the e-mails about a deletion link to.
   one as the last owner or as a repository's creator; one that has not passed a
   required sign-in still holds its role, so it has. If the roles cannot
   be read, nothing is restored. A payment that stays stopped is cancelled at
-  PayPal, and the plan stays until the period paid for ends; so it is too when it
-  is restored less than an hour before the next payment. The account that paid is
-  told by e-mail in both cases. Whoever leaves later is as before.
+  PayPal, and the plan stays until the period paid for ends. The account that paid
+  is told by e-mail in both cases. Whoever leaves later is as before.
+- **Never after the next payment was due.** From an hour before the date on which
+  the next payment would have been, a restored plan's payments are not started
+  again but cancelled at PayPal, because it is not known whether PayPal would then
+  charge what fell due while it was deleted. When PayPal does not answer, the plan
+  is kept for up to 72 hours after that date, only to learn whether a start that
+  was sent in time arrived; an answer that the payments are still suspended cancels
+  them at once. When the deletion itself failed, the payments go on also after
+  that date: nothing was deleted, so every payment is owed.
 - **Without a plan.** Once the period paid for is over, the subscription is
   cancelled at PayPal, and it comes back as after its plan ended: everything
   can be read, and a space above the limits of Free takes no new uploads until
