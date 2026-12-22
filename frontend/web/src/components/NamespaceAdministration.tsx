@@ -106,7 +106,7 @@ export function TransferNamespace({repository}:{repository:Repository}) {
   <div className="ds-acts">{open.can_cancel && <button type="button" className="ds-btn" disabled={Boolean(cancel.waiting)} onClick={()=>cancel.send({id:open.id,action:'cancel'})}>{cancel.waiting?.id===open.id?t('namespace.cancelling'):t('namespace.cancelRequest')}</button>}</div>
   {error && <div className="ds-full"><ErrorText error={error} /></div>}
  </li>;
- return <DangerRow name={t('namespace.transfer')} action={t('namespace.sendRequest')} startOpen={sending} text={<><p>{t('namespace.transferLead')}</p>
+ return <DangerRow name={t('namespace.transfer')} action={t('namespace.sendRequest')} startOpen={sending} onClose={()=>{if(!sending){setDestination('');setConfirmed(false);request.reset();}}} text={<><p>{t('namespace.transferLead')}</p>
   {latest && latest.status!=='accepted' && <p role="status">{t(`namespace.last_${latest.status as 'declined'|'cancelled'|'expired'}`,{destination:latest.destination_slug})}</p>}</>}>{close=><>
    <p className="ds-small ds-read">{t('namespace.transferHint')}</p>
    {current.data?.repository_bytes!==undefined && <p className="ds-small ds-read">{t('namespace.sizeHint',{size:bytesLabel(current.data.repository_bytes)})}</p>}

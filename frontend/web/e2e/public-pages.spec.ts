@@ -57,8 +57,10 @@ for (const [language, first] of [['en-US', 'en'], ['ko-KR', 'ko']] as const) {
         const shows = async (shown: 'en' | 'ko') => {
           await expect(main.getByRole('heading', { level: 1 })).toHaveText(words[shown].legal[doc].title);
           await expect(page.locator('html')).toHaveAttribute('lang', shown);
-          // The bar and the footer stay in the browser's language, and say so where the document is in another one.
+          // The bar names the document in the document's language. The rest of it and the footer stay in the browser's, and say so where the document is in another one.
           await expect(page.getByRole('banner').getByRole('button', { name: words[first].common.signIn })).toBeVisible();
+          await expect(page.locator('.app-crumb-name')).toHaveText(words[shown].legal[doc].title);
+          await expect(page.locator('.app-crumb-name')).toHaveAttribute('lang', shown);
           await expect(page.getByRole('contentinfo')).toContainText(words[first].landing.footerTagline);
           await expect(page.locator('.doc-page')).toHaveAttribute('lang', first);
           await expect(page.locator('.doc-body')).toHaveAttribute('lang', shown);

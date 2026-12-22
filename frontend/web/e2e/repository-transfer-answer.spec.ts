@@ -161,6 +161,12 @@ test('Send transfer request says Sending… and is sent once', async ({ page }) 
   await page.goto('/alice/notes?tab=settings');
   await page.getByRole('button', { name: 'Send transfer request', exact: true }).click();
   const box = page.getByRole('group', { name: 'Request a repository transfer', exact: true });
+  // Escape forgets what was typed, as in every other box of the danger zone.
+  await page.getByLabel('Destination creator', { exact: true }).fill('mina');
+  await page.keyboard.press('Escape');
+  await expect(box).toHaveCount(0);
+  await page.getByRole('button', { name: 'Send transfer request', exact: true }).click();
+  await expect(page.getByLabel('Destination creator', { exact: true })).toHaveValue('');
   await page.getByLabel('Destination creator', { exact: true }).fill('bob');
   await page.getByLabel('Ask bob to take alice/notes. Its address changes when they accept', { exact: true }).check();
   await pressTwice(box.getByRole('button', { name: 'Send transfer request', exact: true }));

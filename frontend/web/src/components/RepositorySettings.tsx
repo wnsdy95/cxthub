@@ -54,8 +54,10 @@ function VisibilityForm({ repository }: SettingsProps) {
     event.preventDefault();
     if (!dirty || save.isPending) return;
     const send = () => save.mutate({ repositoryId: repository.id, patch });
+    // What was public for a moment may have been read: this cannot be taken back.
+    if (patch.visibility === 'public') ask({ text: `${t('settings.publicConfirm')} ${t('settings.publicWarn')}`, action: t('settings.publicDo'), keep: t('settings.keepPrivate'), run: send });
     // A public repository is free with unlimited storage; a private one has its plan's limit again.
-    if (patch.visibility === 'private') ask({ text: t('settings.privateStorageConfirm'), action: t('settings.privateDo'), keep: t('settings.keepPublic'), run: send });
+    else if (patch.visibility === 'private') ask({ text: t('settings.privateStorageConfirm'), action: t('settings.privateDo'), keep: t('settings.keepPublic'), run: send });
     else send();
   }
 
@@ -228,7 +230,8 @@ function PrimaryOwnerRow({ repository, members }: SettingsProps & { members: Mem
   const transfer = useTransferRepository();
   const ready = target !== '' && typed === repository.name;
   return (
-    <DangerRow name={t('settings.transferTitle')} text={<Rich>{t('settings.transferWarn', { owner: repository.owner_username, slug: repository.slug })}</Rich>} action={t('settings.transfer')}>
+    <DangerRow name={t('settings.transferTitle')} text={<Rich>{t('settings.transferWarn', { owner: repository.owner_username, slug: repository.slug })}</Rich>} action={t('settings.transfer')}
+      onClose={() => { if (!transfer.isPending) { setTarget(''); setTyped(''); transfer.reset(); } }}>
       {(close) => <>
         <Field label={t('settings.transferToAria')}>{(control) => (
           <Select {...control} value={target} onChange={(event) => setTarget(event.target.value)}>

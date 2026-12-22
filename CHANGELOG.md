@@ -159,6 +159,7 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   with the account, no longer counts. The legal pages link to the Korean
   original, which governs, and from it to the English translation, whatever
   the browser's language is (`?lang=ko`, `?lang=en`).
+- Making a repository public asks first and says who can read what from then on.
 - A sub-session that made no commit of its own is named by the segment of its
   parent it worked in, not as work that was never committed.
 - The server hides computer names from other readers by default. A hidden

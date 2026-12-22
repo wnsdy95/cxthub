@@ -39,10 +39,9 @@ export const legalVersionPath = (doc: LegalDocument, lang: Locale) => `${LEGAL_P
 /**
  * The terms of service, or the refund and automatic renewal policy, of the hosted service. The Korean version is the
  * original and governs, so either version opens whatever the browser's language is: `lang` names the one asked for. The
- * bar and the footer stay in the browser's language, as every other page does.
+ * rest of the bar and the footer stay in the browser's language, as every other page does.
  */
 export function LegalPage({ doc, lang, onSignIn }: { doc: LegalDocument; lang?: Locale; onSignIn?: OpenSignIn }) {
-  const t = useT();
   const locale = useLocale();
   const shown = lang ?? locale;
   usePageLanguage(shown);
@@ -53,11 +52,18 @@ export function LegalPage({ doc, lang, onSignIn }: { doc: LegalDocument; lang?: 
   }, [doc, shown]);
   return (
     <div className="ds doc-page" lang={locale}>
-      <PublicBar onSignIn={onSignIn} crumb={<span className="app-crumb"><span className="app-crumb-name">{t(LEGAL_DOCUMENTS[doc].title)}</span></span>} />
+      <PublicBar onSignIn={onSignIn} crumb={<LocaleScope locale={shown}><Crumb doc={doc} /></LocaleScope>} />
       <LocaleScope locale={shown}><Document doc={doc} /></LocaleScope>
       <MarketingFooter current={doc} />
     </div>
   );
+}
+
+/** The document's title in the bar, in the document's language and not in the browser's. */
+function Crumb({ doc }: { doc: LegalDocument }) {
+  const t = useT();
+  const locale = useLocale();
+  return <span className="app-crumb"><span className="app-crumb-name" lang={locale}>{t(LEGAL_DOCUMENTS[doc].title)}</span></span>;
 }
 
 function Document({ doc }: { doc: LegalDocument }) {

@@ -14,9 +14,14 @@ export function Sheet({ title, onClose, children }: { title: ReactNode; onClose:
   useEffect(() => {
     const dialog = box.current!;
     const opener = openerNow();
+    // The page behind stops scrolling (pages.css). Its scrollbar goes with that, but the space it took must stay,
+    // or the page would move sideways.
+    const root = document.documentElement;
+    const gutter = root.style.scrollbarGutter;
+    if (window.innerWidth > root.clientWidth) root.style.scrollbarGutter = 'stable';
     dialog.showModal();
     (dialog.querySelector<HTMLElement>('[data-first]') ?? dialog.querySelector<HTMLElement>(FIELD) ?? dialog).focus();
-    return () => { dialog.close(); focusOpener(opener); };
+    return () => { dialog.close(); root.style.scrollbarGutter = gutter; focusOpener(opener); };
   }, []);
   // React sends events of a portal on to the parts around it: a form sent in here is not the form behind it.
   return createPortal(

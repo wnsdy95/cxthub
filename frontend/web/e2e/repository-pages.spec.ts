@@ -119,6 +119,70 @@ test('making a public repository private asks in a sheet: focus on the way out, 
   done();
 });
 
+test('making a private repository public asks in a sheet that says who can read what, and Escape keeps it private', async ({ page }) => {
+  const patches: unknown[] = [];
+  const done = await open(page, PAGES.settings);
+  await page.route('**/api/v1/repositories/r1', async (route) => {
+    patches.push(route.request().postDataJSON());
+    await route.fulfill({ contentType: 'application/json', body: '{}' });
+  });
+  const visibility = page.getByRole('region', { name: 'Visibility', exact: true });
+  await visibility.getByRole('radio', { name: /^Public/ }).check();
+  const save = visibility.getByRole('button', { name: 'Save', exact: true });
+  await save.click();
+  const sheet = page.getByRole('dialog', { name: 'Make this repository public?', exact: true });
+  await expect(sheet).toContainText('lets anyone, member or not, read this repository');
+  await expect(sheet).toContainText('cannot be taken back');
+  await expect(sheet.getByRole('button', { name: 'Keep it private', exact: true })).toBeFocused();
+  await expectAccessible(page, 'the question about going public');
+  await page.keyboard.press('Escape');
+  await expect(sheet).toHaveCount(0);
+  await expect(save).toBeFocused();
+  expect(patches).toEqual([]);
+  await save.click();
+  await sheet.getByRole('button', { name: 'Make it public', exact: true }).click();
+  await expect.poll(() => patches).toEqual([{ visibility: 'public' }]);
+  done();
+});
+
+for (const [width, height] of [[1440, 900], [375, 812]] as const) {
+  test(`the page behind a sheet neither scrolls nor moves at ${width} px`, async ({ page }) => {
+    await page.setViewportSize({ width, height });
+    const done = await open(page, PAGES.settings, { repository: { visibility: 'public' } });
+    const visibility = page.getByRole('region', { name: 'Visibility', exact: true });
+    await visibility.getByRole('radio', { name: /^Private/ }).check();
+    const save = visibility.getByRole('button', { name: 'Save', exact: true });
+    const at = () => page.evaluate(() => scrollY);
+    const place = async () => ({ y: await at(), box: await save.boundingBox() });
+    await page.mouse.move(width / 2, height / 2);
+    await page.mouse.wheel(0, 200);
+    await expect.poll(at).toBeGreaterThan(0);
+    await save.click();
+    const sheet = page.getByRole('dialog', { name: 'Make this repository private?', exact: true });
+    await expect(sheet).toBeVisible();
+    const before = await place();
+    const inside = (await sheet.boundingBox())!;
+    // Nothing is to happen, so there is nothing to wait for but the time in which it would.
+    for (const [x, y] of [[5, height - 5], [inside.x + inside.width / 2, inside.y + 20]] as const) {
+      await page.mouse.move(x, y);
+      await page.mouse.wheel(0, 500);
+      await page.waitForTimeout(400);
+      expect(await place(), `the wheel at ${Math.round(x)}, ${Math.round(y)}`).toEqual(before);
+    }
+    for (const key of ['PageDown', 'ArrowDown', 'End']) {
+      await page.keyboard.press(key);
+      await page.waitForTimeout(400);
+      expect(await place(), key).toEqual(before);
+    }
+    await page.keyboard.press('Escape');
+    await expect(sheet).toHaveCount(0);
+    expect(await place(), 'the page is where it was').toEqual(before);
+    await page.mouse.wheel(0, 500);
+    await expect.poll(at, 'and scrolls again').toBeGreaterThan(before.y);
+    done();
+  });
+}
+
 test('two settings forms are saved apart: a change in one does not wait in the other', async ({ page }) => {
   const done = await open(page, PAGES.settings);
   const permissions = page.getByRole('region', { name: 'Permissions', exact: true });
