@@ -127,6 +127,9 @@ func (f *pauseFlow) state() string {
 	return state
 }
 
+// noAccess is why a buyer's payments do not go on, when that is why.
+const noAccess = "You no longer have access to it, so your payment does not go on."
+
 func (f *pauseFlow) mails() []string {
 	f.t.Helper()
 	worker, ok := f.ids.NoticeEmailWorker()
@@ -206,7 +209,7 @@ func TestPGPauseRestoreInTimeGoesOn(t *testing.T) {
 		t.Fatalf("after the restore: %+v, activated %d", stored, f.changes("activate"))
 	}
 	mails := f.mails()
-	if len(mails) != 1 || !strings.Contains(mails[0], "payments for "+f.name+" continue") || !strings.Contains(mails[0], "Basic plan goes on") || !strings.Contains(mails[0], f.until.Format("2 January 2006")) {
+	if len(mails) != 1 || !strings.Contains(mails[0], "Payments continue for a restored repository\nThe plan of "+f.name+" goes on") || !strings.Contains(mails[0], "Next payment: "+f.until.UTC().Format("January 2, 2006")) {
 		t.Fatalf("the buyer's e-mails: %v", mails)
 	}
 	if s := f.mustSpace(f.token, repositoryOf(f.repo.ID)); s.Entitlement.Tier != domain.BillingTierBasic {
@@ -382,7 +385,7 @@ func TestPGPauseNextPaymentIsNear(t *testing.T) {
 	f.ends(time.Now().Add(50 * time.Minute))
 	f.mustPass()
 	f.expect("the worker in the last hour", "done", domain.BillingCancelled, true)
-	if mails := f.mails(); f.changes("activate") != 0 || len(mails) != 1 || !strings.Contains(mails[0], "is not renewed") {
+	if mails := f.mails(); f.changes("activate") != 0 || len(mails) != 1 || !strings.Contains(mails[0], "is not renewed") || strings.Contains(mails[0], noAccess) {
 		t.Fatalf("activated %d times, e-mails %v", f.changes("activate"), mails)
 	}
 	// A deletion that failed changes nothing about what is owed.
@@ -552,7 +555,7 @@ func TestPGPauseBuyerWithoutAccess(t *testing.T) {
 	f.mustPass()
 	f.expect("not renewed", "done", domain.BillingCancelled, true)
 	mails := f.mails()
-	if len(mails) != 2 || !strings.Contains(mails[1], "is not renewed") || !strings.Contains(mails[1], "nothing more will be charged") {
+	if len(mails) != 2 || !strings.Contains(mails[1], "is not renewed") || !strings.Contains(mails[1], noAccess) {
 		t.Fatalf("the buyer's e-mails: %v", mails)
 	}
 }
@@ -662,7 +665,7 @@ func TestPGPauseBuyerAccessCriterion(t *testing.T) {
 	f.restore(id)
 	f.mustPass()
 	f.expect("a member without a role", "done", domain.BillingCancelled, true)
-	if mails := f.mails(); len(mails) != 2 || !strings.Contains(mails[1], "nothing more will be charged") {
+	if mails := f.mails(); len(mails) != 2 || !strings.Contains(mails[1], noAccess) {
 		t.Fatalf("the buyer's e-mails: %v", mails)
 	}
 	// Removed before the deletion.
@@ -805,5 +808,46 @@ func TestPGPauseEveryPlanOfAnEnterprise(t *testing.T) {
 	f.mustPass()
 	for _, f.sub = range subs {
 		f.expect("restored", "done", domain.BillingActive, true)
+	}
+}
+
+// The owners' e-mail about a deletion names the plan only when a restore on a
+// later day lets it go on, and only the plan of what was deleted itself.
+func TestPGPauseOwnersEmail(t *testing.T) {
+	f := newPauseFlow(t)
+	told := func(id string) string {
+		t.Helper()
+		var text string
+		if err := f.db.QueryRow(f.ctx, `SELECT message->>'text' FROM deletion_emails WHERE deletion_id=$1 AND kind='deleted' AND recipient_id=$2`, id, f.owner.ID).Scan(&text); err != nil {
+			t.Fatal(err)
+		}
+		return text
+	}
+	id := f.delete()
+	if text, day := told(id), f.until.UTC().Format("January 2, 2006"); !strings.Contains(text, "Its Basic plan is paused") || !strings.Contains(text, "before "+day+", the plan goes on") || !strings.Contains(text, "Paid until: "+day) {
+		t.Fatalf("a plan that can go on: %s", text)
+	}
+	f.restore(id)
+	f.mustPass()
+	// Cancelled before, it does not renew.
+	if status, out := f.call("POST", "/api/v1/billing/cancel", f.token, map[string]any{"subject": repositoryOf(f.repo.ID)}, nil); status != http.StatusOK {
+		t.Fatalf("cancel: %d %v", status, out)
+	}
+	if text := told(f.delete()); strings.Contains(text, " plan ") {
+		t.Fatalf("a cancelled plan: %s", text)
+	}
+	// Only a repository in it has a plan.
+	f = newPauseFlow(t)
+	org, _ := f.organization(f.owner, "Without A Plan")
+	repo, err := f.ids.CreateOrganizationRepository(f.ctx, f.owner, org.ID, "paid")
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.sub = f.subscribe(f.token, repositoryOf(repo.ID), "basic", "monthly", 0)
+	if err := f.ids.DeleteOrganization(f.ctx, f.owner.ID, org.ID, org.Slug); err != nil {
+		t.Fatal(err)
+	}
+	if text := told(f.deletion()); strings.Contains(text, " plan ") || len(f.plans()) != 1 {
+		t.Fatalf("a plan of a repository in it: %s", text)
 	}
 }

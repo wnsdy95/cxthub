@@ -1,0 +1,23 @@
+{{name}} was deleted
+
+Nobody can reach the {{kind}} any more, but nothing is lost yet: you can restore it.
+
+Its {{plan}} plan is paused, and nothing is charged while it is deleted. If you restore it before {{paid_until}}, the plan goes on. The person who pays for it now then keeps paying, unless they have no access any more. After that day the plan does not come back, and the payments are cancelled.
+
+Deleted: {{deleted}}
+Paid until: {{paid_until}}
+Can be deleted for good from: {{from}}
+Deleted for good by itself on: {{date}}
+
+Restore the {{kind}}:
+https://cxthub.io/settings/deletions
+
+To have it deleted for good earlier, write to the contact address in our terms (https://cxthub.io/legal/terms). It is done after an online meeting that confirms who is asking.
+
+You receive this because you are an owner of {{name}}.
+
+This address does not receive replies. Write to {{contact}}.
+
+CXTHub: https://cxthub.io
+Terms: https://cxthub.io/legal/terms
+Refunds: https://cxthub.io/legal/refund

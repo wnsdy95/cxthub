@@ -138,7 +138,8 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   and from the same day. Once that period is over, or when it is deleted for
   good, the subscription is cancelled. The payments do not go on when the
   account that pays has no access any more. `GET /api/v1/deletions` says in
-  `plans` what comes back, the account that pays is told by e-mail, and
+  `plans` what comes back, the account that pays is told by e-mail after a
+  restore, the owners' e-mail about a deletion names the plan it pauses, and
   `cxt-admin billing-pause` lets the operator decide when PayPal would charge
   too early. Apply migration 0211 and run `schemas/db/runtime_rights/0211.sql`
   before starting the API.

@@ -346,7 +346,12 @@ the e-mails about a deletion link to.
   required sign-in still holds its role, so it has. If the roles cannot
   be read, nothing is restored. A payment that stays stopped is cancelled at
   PayPal, and the plan stays until the period paid for ends. The account that paid
-  is told by e-mail in both cases. Whoever leaves later is as before.
+  is told by e-mail in both cases, and also that it has no access any more if
+  that is so when the payment is cancelled. Whoever leaves later is as before.
+- **What the owners are told.** The e-mail about a deletion names the plan of what
+  was deleted, and the day before which a restore lets it go on, if it is paid by
+  PayPal, would renew, and that day is not today. Plans of repositories in it are
+  only on the page of deletions.
 - **Never after the next payment was due.** From an hour before the date on which
   the next payment would have been, a restored plan's payments are not started
   again but cancelled at PayPal, because it is not known whether PayPal would then
